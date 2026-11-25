@@ -211,7 +211,6 @@ impl AppState {
             self.relayout_notes(); // notification app icons
             for o in &mut self.outs {
                 o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full; // its app icons
-                o.drop_mut(Kind::WsPanel).surf.change = Change::Full;
             }
             self.dirty_dock();
         }

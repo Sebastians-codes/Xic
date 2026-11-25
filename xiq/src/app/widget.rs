@@ -347,6 +347,7 @@ impl AppState {
                     // else its place on this output.
                     label: if w.name.is_empty() { w.idx.to_string() } else { w.name.clone() },
                     active: w.active,
+                    act: self.ws_anim.get(&w.id).map_or(w.active as u8 as f32, |a| a.active.value()),
                     urgent: w.urgent,
                     icons,
                     windows: mine.len(),

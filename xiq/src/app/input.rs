@@ -76,7 +76,6 @@ impl AppState {
     }
 
     /// Pointer over the date in the open bar (Notch.qml `dateMa`).
-    /// Over the open bar's workspace dots (the workspaces droplet's trigger).
     pub(super) fn date_hover(&self) -> bool {
         self.pointer.is_some_and(|p| p.kind == Kind::Bar)
             && self.ptr_reveal() >= 0.99
@@ -113,10 +112,8 @@ impl AppState {
         let np_src = on_active && (self.np_zone_hover() || self.hover[Kind::Np.code()]);
         let cal_src = on_active && (self.date_hover() || self.hover[Kind::Cal.code()]);
         let sys_src = on_active && (self.sys_dot_hover() || self.hover[Kind::Sys.code()]);
-        // (No workspaces panel off the dots any more: they just switch.)
-        let ws_src = false;
         // Hovering one droplet's trigger drops the others' grace holds.
-        if np_src || cal_src || sys_src || ws_src {
+        if np_src || cal_src || sys_src {
             if !np_src {
                 self.np_hold_until = None;
             }
@@ -126,21 +123,17 @@ impl AppState {
             if !sys_src {
                 self.sys_hold_until = None;
             }
-            if !ws_src {
-                self.ws_hold_until = None;
-            }
         }
         let np_open = Self::grace(np_src, &mut self.np_src_was, &mut self.np_hold_until, now);
         let cal_open = Self::grace(cal_src, &mut self.cal_src_was, &mut self.cal_hold_until, now);
         let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now);
-        let ws_open = Self::grace(ws_src, &mut self.ws_src_was, &mut self.ws_hold_until, now);
 
         // The launcher (bottom edge) doesn't hold the bar open.
         // The closed bar opens from the clock pill's tip only (its last 30%):
         // the rest of it — and the strip a tucked pill leaves — just shows
         // the pill. Once open, anywhere on the bar keeps it open.
         let bar_opens = self.hover[Kind::Bar.code()] && self.bar_hover_opens();
-        let any = on_active && (bar_opens || [Kind::Np, Kind::Cal, Kind::Sys, Kind::WsPanel].iter().any(|k| self.hover[k.code()]));
+        let any = on_active && (bar_opens || [Kind::Np, Kind::Cal, Kind::Sys].iter().any(|k| self.hover[k.code()]));
         if any {
             self.latch_until = None;
         } else if self.any_was {
@@ -149,9 +142,9 @@ impl AppState {
         self.any_was = any;
         let latch = self.latch_until.is_some_and(|t| now < t);
 
-        let expanded = any || latch || np_open || cal_open || sys_open || ws_open || self.pinned;
+        let expanded = any || latch || np_open || cal_open || sys_open || self.pinned;
         let retracted = |t: &crate::ui::anim::Tween| t.value() < 0.001 && t.target() == 0.0;
-        let panels_retracted = retracted(&self.np_ext) && retracted(&self.cal_ext) && retracted(&self.sys_ext) && retracted(&self.ws_ext);
+        let panels_retracted = retracted(&self.np_ext) && retracted(&self.cal_ext) && retracted(&self.sys_ext);
         self.bar_wants = expanded || !panels_retracted;
         self.reveal.to(if self.bar_wants { 1.0 } else { 0.0 });
 
@@ -173,7 +166,6 @@ impl AppState {
             }
         }
         self.cal_ext.to(if cal_open && show_bar { 1.0 } else { 0.0 });
-        self.ws_ext.to(if ws_open && show_bar { 1.0 } else { 0.0 });
         self.sys_ext.to(if sys_open && show_bar { 1.0 } else { 0.0 });
     }
 
@@ -217,12 +209,10 @@ impl AppState {
         self.np_hold_until = None;
         self.cal_hold_until = None;
         self.sys_hold_until = None;
-        self.ws_hold_until = None;
         self.latch_until = None;
         (self.np_src_was, self.cal_src_was, self.sys_src_was, self.any_was) = (false, false, false, false);
-        self.ws_src_was = false;
         let up = |t: &crate::ui::anim::Tween| t.value() < 0.001;
-        if !(up(&self.np_ext) && up(&self.cal_ext) && up(&self.sys_ext) && up(&self.ws_ext)) {
+        if !(up(&self.np_ext) && up(&self.cal_ext) && up(&self.sys_ext)) {
             return; // update_open retracts them; switch once they're up
         }
         let resume = self.fading.take().filter(|(o, _)| *o == po).map(|(_, a)| a);
@@ -237,7 +227,7 @@ impl AppState {
     /// Timers still pending (the loop must keep waking to expire them).
     pub(super) fn timers_pending(&self) -> bool {
         let now = Instant::now();
-        [self.np_hold_until, self.cal_hold_until, self.sys_hold_until, self.ws_hold_until, self.latch_until].iter().any(|t| t.is_some_and(|t| now < t))
+        [self.np_hold_until, self.cal_hold_until, self.sys_hold_until, self.latch_until].iter().any(|t| t.is_some_and(|t| now < t))
     }
 
     /// Pointer entered one of our surfaces.
@@ -318,7 +308,6 @@ impl AppState {
             Kind::Bar => self.ptr_reveal(),
             Kind::Np => self.np_ext.value(),
             Kind::Cal => self.cal_ext.value(),
-            Kind::WsPanel => self.ws_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
             Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings => 1.0,

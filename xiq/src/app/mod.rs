@@ -124,9 +124,6 @@ pub struct AppState {
     /// Calendar panel unroll, same animation.
     pub cal_ext: crate::ui::anim::Tween,
     /// Workspaces droplet unroll (same animation).
-    pub ws_ext: crate::ui::anim::Tween,
-    ws_src_was: bool,
-    ws_hold_until: Option<Instant>,
     /// Playback position (s) shown in the panel; polled while it is open.
     pub np_pos: f64,
     /// Pointer over each surface kind (any output), indexed by `Kind as usize`.
@@ -262,7 +259,6 @@ impl AppState {
             drop_w: crate::ui::anim::Anim::spring(N::DROP_PAD as f32 * 2.0, N::DROP_W_K, 1.0).with_eps(PX_EPS),
             np_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             cal_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
-            ws_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             today: crate::bar::calendar::today(),
             art_loader: crate::bar::art::ArtLoader::spawn(),
             vol_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
@@ -506,7 +502,6 @@ impl AppState {
                     // Workspaces applets and the dock follow windows and workspaces.
                     for o in &mut self.outs {
                         o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full;
-                        o.drop_mut(Kind::WsPanel).surf.change = Change::Full;
                     }
                     self.dirty_dock();
                     if self.launcher.open {
@@ -588,8 +583,15 @@ impl AppState {
         let mut looks =
             [self.vol_disp.step(dt), self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.sys_dot_disp.step(dt)]
                 .contains(&true);
+        let mut ws_moving = false;
         for a in self.ws_anim.values_mut() {
-            looks |= a.active.step(dt) | a.hover.step(dt);
+            let moved = a.active.step(dt);
+            ws_moving |= moved;
+            looks |= moved | a.hover.step(dt);
+        }
+        if ws_moving {
+            // The workspaces applets ride the same switch animation.
+            self.dirty_drop(Kind::W(W::Ws));
         }
         for i in self.ws_ind.values_mut() {
             looks |= i.step(dt);
@@ -612,10 +614,6 @@ impl AppState {
             || fading;
         let np = self.np_ext.step(dt);
         let cal = self.cal_ext.step(dt);
-        let wsp = self.ws_ext.step(dt);
-        if wsp {
-            self.dirty_drop(Kind::WsPanel);
-        }
         let launcher = self.step_launcher(dt);
         let sys = self.step_sys(dt) | self.step_tuck(dt);
         let widgets = self.step_widgets(dt) | self.step_wdata(dt) | self.step_notes(dt) | self.step_wallpaper_anim(dt);
@@ -628,12 +626,12 @@ impl AppState {
         if cal {
             self.dirty_drop(Kind::Cal);
         }
-        if np || cal || sys || wsp {
+        if np || cal || sys {
             // The bar draws the panels' backgrounds (one silhouette, one
             // blur): it redraws as they unroll.
             self.dirty();
         }
-        bar || np || cal || wsp || launcher || sys || widgets
+        bar || np || cal || launcher || sys || widgets
     }
 
     /// True while anything animates or a hover timer is pending — the loop
@@ -668,7 +666,6 @@ impl AppState {
                 || self.drop_w.is_active()
                 || self.np_ext.is_active()
                 || self.cal_ext.is_active()
-                || self.ws_ext.is_active()
                 || self.looks_active()
                 || self.launcher_active()
                 || self.sys_active()
@@ -685,7 +682,6 @@ impl AppState {
             || self.drop_w.is_active()
             || self.np_ext.is_active()
             || self.cal_ext.is_active()
-            || self.ws_ext.is_active()
             || self.timers_pending()
             || self.looks_active()
             || self.launcher_active()

@@ -147,6 +147,11 @@ fn run_direct(cmd: &Cmd) -> Result<String, String> {
                 }
             }
         }
+        // The power menu without the bar: niri's own exit dialog, so there's
+        // always a way out from the keyboard.
+        Cmd::Launcher { mode: Some(crate::launcher::Mode::Power), .. } if std::env::var_os("NIRI_SOCKET").is_some() => {
+            run(&["niri", "msg", "action", "quit"])?;
+        }
         Cmd::Bar(_) | Cmd::Status | Cmd::Launcher { .. } | Cmd::Night(_) | Cmd::Accent(_) | Cmd::Wallpaper(_) | Cmd::Backdrop | Cmd::Dock(_) | Cmd::DockPin(_) | Cmd::Settings | Cmd::Scale(_) | Cmd::Applet(_) => return Err("the bar isn't running".into()),
     }
     Ok(String::new())
@@ -269,6 +274,11 @@ impl Server {
             if BufReader::new(&mut stream).read_line(&mut line).is_err() {
                 continue;
             }
+            // The client gave up waiting (the bar was stuck) and did it
+            // itself: don't do it a second time.
+            if hung_up(stream.as_raw_fd()) {
+                continue;
+            }
             let words: Vec<&str> = line.split_whitespace().collect();
             let reply = match handle(parse(&words)) {
                 Ok(s) => format!("ok {s}\n"),
@@ -277,6 +287,12 @@ impl Server {
             let _ = stream.write_all(reply.as_bytes());
         }
     }
+}
+
+/// The peer closed its end (POLLRDHUP / POLLHUP), without waiting.
+fn hung_up(fd: RawFd) -> bool {
+    let mut p = libc::pollfd { fd, events: libc::POLLRDHUP, revents: 0 };
+    unsafe { libc::poll(&mut p, 1, 0) > 0 && p.revents & (libc::POLLRDHUP | libc::POLLHUP) != 0 }
 }
 
 impl Drop for Server {
@@ -299,19 +315,21 @@ pub fn client(args: &[String]) -> i32 {
         return 2;
     }
     let path = socket_path();
+    // No bar running, or one that's stuck: do it directly, so keybinds keep
+    // working either way.
+    let direct = || {
+        let cmd = parse(&words).expect("validated above");
+        match run_direct(&cmd) {
+            Ok(_) => 0,
+            Err(e) => {
+                eprintln!("xiq: {e}");
+                1
+            }
+        }
+    };
     let mut stream = match UnixStream::connect(&path) {
         Ok(s) => s,
-        // No bar running: do it directly, so keybinds keep working.
-        Err(_) => {
-            let cmd = parse(&words).expect("validated above");
-            return match run_direct(&cmd) {
-                Ok(_) => 0,
-                Err(e) => {
-                    eprintln!("xiq: {e}");
-                    1
-                }
-            };
-        }
+        Err(_) => return direct(),
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     if stream.write_all(format!("{}\n", words.join(" ")).as_bytes()).is_err() {
@@ -321,6 +339,13 @@ pub fn client(args: &[String]) -> i32 {
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
     let reply = reply.trim_end();
+    if reply.is_empty() {
+        // No answer in time. Hanging up first tells the bar to skip this
+        // request if it gets to it later (no doing it twice).
+        drop(stream);
+        eprintln!("xiq: the bar didn't answer; doing it directly");
+        return direct();
+    }
     match reply.split_once(' ').unwrap_or((reply, "")) {
         ("ok", rest) => {
             if !rest.is_empty() {

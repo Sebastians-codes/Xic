@@ -29,12 +29,10 @@ pub enum Kind {
     Dock,
     /// The settings panel.
     Settings,
-    /// The workspaces droplet (under the bar's workspace dots).
-    WsPanel,
 }
 
 /// Number of distinct [`Kind`]s (`Kind::code` < this; 5 bits in `sid`).
-pub const KINDS: usize = 12 + W::ALL.len();
+pub const KINDS: usize = 11 + W::ALL.len();
 
 impl Kind {
     /// Dense code: 0 = bar, then the panels, then one per widget.
@@ -52,7 +50,6 @@ impl Kind {
             Kind::Carousel => 8 + W::ALL.len(),
             Kind::Dock => 9 + W::ALL.len(),
             Kind::Settings => 10 + W::ALL.len(),
-            Kind::WsPanel => 11 + W::ALL.len(),
         }
     }
 
@@ -69,7 +66,6 @@ impl Kind {
             c if c == 8 + W::ALL.len() => Kind::Carousel,
             c if c == 9 + W::ALL.len() => Kind::Dock,
             c if c == 10 + W::ALL.len() => Kind::Settings,
-            c if c == 11 + W::ALL.len() => Kind::WsPanel,
             _ => Kind::Bar,
         }
     }
@@ -93,7 +89,7 @@ impl Kind {
     /// Surfaces that belong to the bar (hovering them makes their output
     /// the active one); not the launcher, widgets or the menu.
     pub fn follows_bar(self) -> bool {
-        matches!(self, Kind::Bar | Kind::Np | Kind::Cal | Kind::Sys | Kind::WsPanel)
+        matches!(self, Kind::Bar | Kind::Np | Kind::Cal | Kind::Sys)
     }
 
     pub fn is_widget(self) -> bool {

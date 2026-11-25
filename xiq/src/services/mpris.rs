@@ -249,13 +249,23 @@ impl Mpris {
             .unwrap_or(0.0)
     }
 
+    /// Send a player method without waiting for the reply: a busy or hung
+    /// player must never stall the caller (the bar's main loop). The
+    /// message is flushed to the bus before this returns.
+    fn send(&self, bus: &str, method: &str, args: impl FnOnce(dbus::Message) -> dbus::Message) {
+        let Ok(msg) = dbus::Message::new_method_call(bus, PATH, PLAYER, method) else { return };
+        let mut msg = args(msg);
+        msg.set_no_reply(true);
+        let ch = self.conn.channel();
+        if ch.send(msg).is_err() {
+            eprintln!("xiq: mpris {method}: send failed");
+        }
+        ch.flush();
+    }
+
     /// Call a no-argument `org.mpris.MediaPlayer2.Player` method.
     pub fn call(&self, name: &str, method: &str) {
-        let bus = format!("{PREFIX}{name}");
-        let r: Result<(), _> = self.conn.with_proxy(bus, PATH, TIMEOUT).method_call(PLAYER, method, ());
-        if let Err(e) = r {
-            eprintln!("xiq: mpris {method}: {e}");
-        }
+        self.send(&format!("{PREFIX}{name}"), method, |m| m);
     }
 
     pub fn play_pause(&self, name: &str) {
@@ -275,17 +285,11 @@ impl Mpris {
         let bus = format!("{PREFIX}{name}");
         let Some(id) = self.track_ids.get(&bus).cloned() else { return };
         let us = (secs.max(0.0) * 1e6) as i64;
-        let r: Result<(), _> =
-            self.conn.with_proxy(bus.as_str(), PATH, TIMEOUT).method_call(PLAYER, "SetPosition", (id, us));
-        match r {
-            Ok(()) => {
-                // Optimistic; the player's Seeked signal confirms.
-                if let Some(p) = self.players.get_mut(&bus) {
-                    p.pos_us = us;
-                    p.pos_at = Some(Instant::now());
-                }
-            }
-            Err(e) => eprintln!("xiq: mpris SetPosition: {e}"),
+        self.send(&bus, "SetPosition", |m| m.append2(id, us));
+        // Optimistic; the player's Seeked signal confirms.
+        if let Some(p) = self.players.get_mut(&bus) {
+            p.pos_us = us;
+            p.pos_at = Some(Instant::now());
         }
     }
 }

@@ -54,7 +54,6 @@ impl AppState {
             let ns = match kind {
                 Kind::Np => "xiq-np",
                 Kind::Sys => "xiq-sys",
-                Kind::WsPanel => "xiq-workspaces",
                 _ => "xiq-cal",
             };
             let surface = comp.create_surface(qh, id);
@@ -114,9 +113,6 @@ impl AppState {
             if self.outs[i].drop(Kind::Sys).surf.ready() {
                 self.render_sys(i, qh);
             }
-            if self.outs[i].drop(Kind::WsPanel).surf.ready() {
-                self.render_ws_panel(i, qh);
-            }
             for w in W::ALL {
                 if self.outs[i].drop(Kind::W(w)).surf.ready() {
                     self.render_widget(i, Kind::W(w), qh);
@@ -159,7 +155,6 @@ impl AppState {
         let ext_h = match kind {
             Kind::Np => g.ext_h(self.np_ext.value()),
             Kind::Cal => g.ext_h(self.cal_ext.value()),
-            Kind::WsPanel => g.ext_h(self.ws_ext.value()),
             _ => ((self.sys_body.value() * self.sys_ext.value().clamp(0.0, 1.0)).round() as u32).min(g.h),
         };
         if ext_h == 0 {
@@ -177,83 +172,12 @@ impl AppState {
         })
     }
 
-    /// The workspaces droplet's geometry on monitor `i`: under the bar's
-    /// workspace dots, sized to this monitor's workspaces (the Overview).
-    fn ws_panel_geom(&mut self, i: usize, sw: u32, bar_surf_w: u32) -> Option<crate::bar::nowplaying::Geom> {
-        let views = self.ws_views(i, 1.0);
-        if views.is_empty() {
-            return None;
-        }
-        let (bw, h) = crate::widgets::ws::size(2, &crate::widgets::Ctx { ws: &views, ..self.widget_ctx() });
-        let f = crate::bar::nowplaying::F;
-        let dots_x = self.outs[i].hits.iter().filter(|h| matches!(h.target, Target::Workspace(_))).map(|h| h.track.x).min()?;
-        let left = (sw.saturating_sub(bar_surf_w) / 2) as i32;
-        let margin_left = (left + dots_x as i32 - 16 - f as i32).max(0);
-        Some(crate::bar::nowplaying::Geom { margin_left, w: bw + 2 * f, h, body_w: bw })
-    }
-
-    /// The workspaces droplet: this monitor's workspaces with their apps,
-    /// click one to go there (its background is the bar's).
-    pub(super) fn render_ws_panel(&mut self, i: usize, qh: &QueueHandle<AppState>) {
-        let ext = if i == self.active_out { self.ws_ext.value() } else { 0.0 };
-        let Some(g) = self.outs[i].drop(Kind::WsPanel).geom else {
-            self.outs[i].drop_mut(Kind::WsPanel).surf.change = Change::Nothing;
-            return;
-        };
-        let ext_h = g.ext_h(ext);
-        let views = if ext_h > 0 { self.ws_views(i, 1.0) } else { Vec::new() };
-        let hov = self.drop_hover_target.filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::WsPanel && p.out == i) && ext >= 0.99);
-        let (content, hits) = if ext_h > 0 {
-            crate::widgets::ws::build(2, g.body_w, g.h, &crate::widgets::Ctx { ws: &views, hover: hov, ..self.widget_ctx() })
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let AppState { fonts, outs, shm, comp, trim_due, .. } = self;
-        let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
-        let d = outs[i].drop_mut(Kind::WsPanel);
-        if ext_h == 0 && d.drawn_h.is_none_or(|h| h == 0) {
-            if d.drawn_h == Some(0) {
-                d.surf.unmap();
-                d.drawn_h = None;
-                d.geom = None;
-                *trim_due = true;
-            }
-            d.surf.change = Change::Nothing;
-            return;
-        }
-        if d.surf.request_map() {
-            return;
-        }
-        // The droplet's shape (invisible: the bar draws it) and the cards.
-        let f = crate::bar::nowplaying::F as f32;
-        let mut items = vec![crate::ui::scene::Item::Droplet { x: f, y: 0.0, w: g.body_w as f32, ext: ext_h as f32, fillet: f, radius: 18.0, color: [0, 0, 0, 0] }];
-        items.extend(content);
-        d.hits = if ext >= 0.99 { hits } else { Vec::new() };
-        let input = if ext > 0.05 { vec![[f as i32, 0, g.body_w as i32, ext_h as i32]] } else { vec![] };
-        let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
-            Some(r) => Some(r),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
-                d.surf.change = Change::Nothing;
-                return;
-            }
-            None => None,
-        };
-        d.surf.set_blur(None, comp, qh, None);
-        let committed = d.surf.present(shm, comp, qh, sid(i, Kind::WsPanel), input, changed, |b, clip| {
-            crate::bar::nowplaying::draw(b, &items, ext_h, clip, fonts);
-        });
-        if committed {
-            d.drawn_h = Some(ext_h);
-            d.surf.prev_items = items;
-        }
-    }
-
     /// How tall the bar surface must be now: its own height, or down to the
     /// bottom of any panel that is (or is about to be) open.
     fn bar_surface_h(&self, i: usize) -> u32 {
         let mut h = N::SURFACE_H;
         if i == self.active_out {
-            let open = [(Kind::Np, self.np_ext.target().max(self.np_ext.value())), (Kind::Cal, self.cal_ext.target().max(self.cal_ext.value())), (Kind::Sys, self.sys_ext.target().max(self.sys_ext.value())), (Kind::WsPanel, self.ws_ext.target().max(self.ws_ext.value()))];
+            let open = [(Kind::Np, self.np_ext.target().max(self.np_ext.value())), (Kind::Cal, self.cal_ext.target().max(self.cal_ext.value())), (Kind::Sys, self.sys_ext.target().max(self.sys_ext.value()))];
             for (k, e) in open {
                 if e > 0.0 {
                     if let Some(g) = self.outs[i].drop(k).geom {
@@ -308,11 +232,6 @@ impl AppState {
                     self.place_drop(i, Kind::Sys, sg, qh);
                 }
             }
-            if self.ws_ext.target() > 0.0 || self.outs[i].drop(Kind::WsPanel).drawn_h.is_some() {
-                if let Some(wg) = self.ws_panel_geom(i, sw, w) {
-                    self.place_drop(i, Kind::WsPanel, wg, qh);
-                }
-            }
         }
 
         // Taller while a panel is open (it draws their backgrounds); back to
@@ -350,7 +269,7 @@ impl AppState {
             o.bar.change = Change::Full; // (applies with the next commit)
         }
         let panel_shapes: Vec<crate::ui::scene::Item> =
-            [Kind::Np, Kind::Cal, Kind::Sys, Kind::WsPanel].iter().filter_map(|k| self.panel_shape(i, *k)).collect();
+            [Kind::Np, Kind::Cal, Kind::Sys].iter().filter_map(|k| self.panel_shape(i, *k)).collect();
 
         let reveal = self.reveal_of(i);
         // A now-playing widget on this monitor replaces the song droplet.
@@ -383,7 +302,7 @@ impl AppState {
         };
 
         // The workspaces droplet: this output's dots, the bar's animations.
-        use crate::bar::notch::{pill_dots, shared_droplet_items, ws_dots_w, WsDot, PILL_DOTS_GAP};
+        use crate::bar::notch::{ws_droplet_items, DropAt, WsDot};
         let dots: Vec<WsDot> = if ws_drop {
             model
                 .comp
@@ -399,14 +318,9 @@ impl AppState {
             Vec::new()
         };
         let ind = ws_ind.get(&out.name).map(|i| (i.left.value(), i.right.value()));
-        // With the clock pill: the dots ride in it, after the time — the pill
-        // widens for them and eases back to just the clock as the bar opens.
-        let fold = if ws_drop && !clock_out && !dots.is_empty() { ws_drop_reveal * (1.0 - reveal.clamp(0.0, 1.0)) } else { 0.0 };
-        let dots_ext = ((PILL_DOTS_GAP + ws_dots_w(&dots)) * fold).round() as u32;
-        let bump_w = bump_w + dots_ext;
 
         // model -> scene tree -> display list -> pixels.
-        let root = notch_scene(model, &look, &out.name, bar_w, bump_w, g.side_f, slide, clock_out, dots_ext);
+        let root = notch_scene(model, &look, &out.name, bar_w, bump_w, g.side_f, slide, clock_out);
         // (Laid out in the bar's own height: the surface may be taller while
         // a panel is open — that part only holds the panels' backgrounds.)
         let mut items = crate::ui::scene::layout(&root, w, h.min(N::SURFACE_H), fonts);
@@ -446,13 +360,15 @@ impl AppState {
         if hidden {
             items.clear(); // the bar's away: only the droplets below
         }
-        pill_dots(&mut items, &dots, w, bump_w, dots_ext, fold, ind);
-        if ws_drop && clock_out {
-            // No clock pill: the dots hang centred on their own…
-            shared_droplet_items(&mut items, "", &dots, w, bump_w, reveal, slide, ws_drop_reveal, 0.0, 0.0, true, ind);
+        if ws_drop {
+            // The workspace dots: their own droplet right of the clock pill
+            // (tucking away with it: autohide / dodge), or in its place with
+            // the clock off. Both roll up into the bar like the song.
+            let (anchor, out_of_sight) = if clock_out { (DropAt::InClock, 0.0) } else { (DropAt::RightOfClock, tuck) };
+            ws_droplet_items(&mut items, &dots, w, bump_w, reveal, slide, ws_drop_reveal * (1.0 - out_of_sight), anchor, ind);
         }
-        // …and the song where it always hangs, left of where the pill
-        // would be (it shows with the clock off too).
+        // The song where it always hangs, left of the clock pill (or where
+        // it would be: it shows with the clock off too).
         out.np_zone = droplet_items(&mut items, &model.np.song, w, bump_w, reveal, slide, drop_reveal, drop_w);
         // Input region = exactly what is painted: the visible part of the bar
         // body plus the bump. Without this the whole rectangular surface

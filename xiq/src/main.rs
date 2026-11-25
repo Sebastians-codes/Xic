@@ -57,6 +57,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() {
         std::process::exit(ipc::client(&args));
     }
+    // The bar runs as a child of a tiny supervisor (this same binary, before
+    // it loads anything) that restarts it if it crashes.
+    if std::env::var_os("XIQ_CHILD").is_none() {
+        std::process::exit(supervise());
+    }
+
+    // Control socket for keybinds (`xiq volume up`, ...) — and the single-
+    // instance lock: a live xiq already holds it, so this one leaves before
+    // drawing anything (exit 0: nothing for a restart loop to retry).
+    let control = match ipc::Server::bind() {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            eprintln!("xiq: {e}; exiting");
+            return Ok(());
+        }
+        Err(e) => {
+            eprintln!("xiq: control socket unavailable: {e}");
+            None
+        }
+    };
 
     unsafe {
         // Keep the allocator lean for a long-running, mostly idle process:
@@ -120,15 +140,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("xiq: pactl not found; polling volume every 2 s");
     }
 
-    // Control socket for keybinds (`xiq volume up`, ...).
-    let control = match ipc::Server::bind() {
-        Ok(s) => Some(s),
-        Err(e) => {
-            eprintln!("xiq: control socket unavailable: {e}");
-            None
-        }
-    };
-
     let tfd = timerfd_1hz();
     let wl_fd = conn.backend().poll_fd().as_raw_fd();
     let mut last = monotonic_ns();
@@ -171,7 +182,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         // surface under windows — or no free buffer yet) must not wait for
         // the next unrelated event: wake soon and retry.
         let timeout = if was_animating && app.only_visualizer() {
-            16
+            app.ambient_wait_ms()
         } else if was_animating {
             8
         } else if app.frames_pending() {
@@ -287,6 +298,56 @@ fn main() -> Result<(), Box<dyn Error>> {
         app.dbg_time(t1 - t0, t1.elapsed());
     }
     Ok(())
+}
+
+/// The running bar's pid, for the supervisor's signal handler.
+static CHILD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn forward_sig(sig: i32) {
+    STOP.store(true, Ordering::SeqCst);
+    let pid = CHILD.load(Ordering::SeqCst);
+    if pid > 0 {
+        unsafe { libc::kill(pid, sig) };
+    }
+}
+
+/// Keep the bar up: run it (`XIQ_CHILD=1`) and restart it after a crash.
+/// A clean exit (quit, SIGTERM, "another xiq is running") ends it; so do
+/// five crashes in a row within 10 s of starting each (a broken build:
+/// don't spin). Stop signals are passed on to the bar. Restarts re-run the
+/// path xiq was started by, so they pick up a freshly installed build.
+fn supervise() -> i32 {
+    unsafe {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(sig, forward_sig as *const () as usize);
+        }
+    }
+    let exe = std::env::args_os().next().filter(|a| std::path::Path::new(a).is_absolute()).map(std::path::PathBuf::from);
+    let Some(exe) = exe.or_else(|| std::env::current_exe().ok()) else { return 1 };
+    let mut fails = 0;
+    loop {
+        let start = std::time::Instant::now();
+        let mut child = match std::process::Command::new(&exe).env("XIQ_CHILD", "1").spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("xiq: can't start {}: {e}", exe.display());
+                return 1;
+            }
+        };
+        CHILD.store(child.id() as i32, Ordering::SeqCst);
+        let status = child.wait();
+        CHILD.store(0, Ordering::SeqCst);
+        if STOP.load(Ordering::SeqCst) || status.as_ref().is_ok_and(|s| s.success()) {
+            return 0;
+        }
+        fails = if start.elapsed() < std::time::Duration::from_secs(10) { fails + 1 } else { 1 };
+        if fails >= 5 {
+            eprintln!("xiq: crashed {fails} times in a row; giving up");
+            return 1;
+        }
+        eprintln!("xiq: the bar exited ({status:?}); restarting");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }
 
 fn monotonic_ns() -> u64 {

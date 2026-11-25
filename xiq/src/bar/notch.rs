@@ -99,7 +99,7 @@ impl Indicator {
 /// dot row, once the width animations settle: (left, right) in px.
 pub(crate) fn indicator_target(model: &BarModel, output: &str) -> Option<(f32, f32)> {
     let mut x = 0.0;
-    for ws in model.comp.on_output(output) {
+    for ws in model.comp.on_output_named(output) {
         let w = if ws.active { N::WS_ACTIVE } else { N::WS_DOT } as f32;
         if ws.active {
             return Some((x, x + w));
@@ -162,7 +162,7 @@ pub(crate) fn droplet_items(
     drop_reveal: f32,
     drop_w: f32,
 ) -> Option<Rect> {
-    let (x, pill_top, y_open) = hang(items, surf_w, bump_w, reveal, slide, drop_reveal, drop_w, false)?;
+    let (x, pill_top, y_open) = hang(items, surf_w, bump_w, reveal, slide, drop_reveal, drop_w, DropAt::LeftOfClock)?;
     let drop_w = drop_w.round();
     let dr = drop_reveal.clamp(0.0, 1.0);
     // The text rides inside the (whole) pill and fades in over the first half
@@ -209,92 +209,41 @@ pub fn ws_droplet_w(dots: &[WsDot]) -> f32 {
     2.0 * WSD_PAD + (n - active) * WSD_DOT + active * WSD_ACTIVE + (n - 1.0) * WSD_GAP
 }
 
-/// The workspaces droplet sharing its spot with the song: one pill, the
-/// (already truncated) song on the outside, the dots in the middle next to
-/// the clock. Each part grows with its own roll (`ws_reveal`, `song_reveal`);
-/// as the bar opens the dots fold away (the bar has its own) and only the
-/// song rides into the bar. Returns the song's hover zone, as
-/// `droplet_items` does.
+/// Where a droplet hangs off the bar's bottom edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropAt {
+    /// Left of the clock pill (the song).
+    LeftOfClock,
+    /// Right of the clock pill, mirroring the song (the workspace dots).
+    RightOfClock,
+    /// In the pill's place, starting where it would (no clock pill).
+    InClock,
+}
+
+/// The workspaces droplet: this output's dots in a droplet of their own,
+/// right of the clock pill (or in its place without one). It rolls up into
+/// the bar as the bar opens, like the song droplet, the dots fading as they
+/// go (the open bar has its own).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn shared_droplet_items(
+pub(crate) fn ws_droplet_items(
     items: &mut Vec<crate::ui::scene::Item>,
-    song: &str,
     dots: &[WsDot],
     surf_w: u32,
     bump_w: u32,
     reveal: f32,
     slide: u32,
     ws_reveal: f32,
-    song_reveal: f32,
-    song_w: f32,
-    center: bool,
+    anchor: DropAt,
     ind: Option<(f32, f32)>,
-) -> Option<Rect> {
-    let r = reveal.clamp(0.0, 1.0);
-    let (wr, sr) = (ws_reveal.clamp(0.0, 1.0), song_reveal.clamp(0.0, 1.0));
-    let song_part = (song_w * sr).round();
-    // With the song beside them the dots give up most of their left pad.
-    let ws_full = if dots.is_empty() { 0.0 } else { ws_droplet_w(dots) - (WSD_PAD - 4.0) * sr };
-    let ws_part = (ws_full * wr * (1.0 - r)).round();
-    let total = ws_part + song_part;
-    if total < 1.0 {
-        return None;
-    }
-    let (x, pill_top, y_open) = hang(items, surf_w, bump_w, reveal, slide, wr.max(sr), total, center)?;
-    // Dots: fade with their roll and out as the bar opens.
-    let fade = (wr * 2.0).min(1.0) * (1.0 - r);
-    let cy = pill_top + N::DROP_H as f32 / 2.0;
-    let row = x + song_part + WSD_PAD - (WSD_PAD - 4.0) * sr;
-    ws_dot_row(items, dots, row, cy, x + total, fade, ind);
-    if song_part < 1.0 {
-        return None;
-    }
-    let mut color = N::fg();
-    color[3] = ((sr * 2.0).min(1.0) * 255.0) as u8;
-    let sx = x;
-    items.push(crate::ui::scene::Item::Text {
-        rect: Rect::new(sx as u32, pill_top as u32, song_part as u32, N::DROP_H),
-        text: song.to_string(),
-        color,
-        size: N::DROP_SIZE,
-        family: Family::Mono,
-        tracking: 0.0,
-        halign: HAlign::Center,
-        valign: Align::Center,
-        clip: true,
-        tag: None,
-    });
-    Some(Rect::new(sx as u32, y_open.round() as u32, song_part as u32, N::DROP_H))
-}
-
-/// Gap between the clock's time and the workspace dots in the pill.
-pub const PILL_DOTS_GAP: f32 = 16.0;
-
-/// The dot row's width (every dot at rest, the active one wide).
-pub fn ws_dots_w(dots: &[WsDot]) -> f32 {
-    let n = dots.len() as f32;
-    if n == 0.0 {
-        return 0.0;
-    }
-    let active = dots.iter().filter(|d| d.active).count() as f32;
-    (n - active) * WSD_DOT + active * WSD_ACTIVE + (n - 1.0) * WSD_GAP
-}
-
-/// The workspace dots inside the clock pill, after the time: the pill is
-/// `ext` wider for them (`bump_w` includes it) and `fold` (0..1) says how
-/// far they're out — they fold away as the bar opens.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pill_dots(items: &mut Vec<crate::ui::scene::Item>, dots: &[WsDot], surf_w: u32, bump_w: u32, ext: u32, fold: f32, ind: Option<(f32, f32)>) {
-    if ext == 0 || dots.is_empty() {
+) {
+    if dots.is_empty() {
         return;
     }
-    let x0 = (surf_w as f32 - bump_w as f32) / 2.0;
-    // The time is centred in the pill minus `ext` (PAD_H either side).
-    let row = x0 + (bump_w - ext) as f32 - N::PAD_H as f32 + PILL_DOTS_GAP;
-    let end = x0 + bump_w as f32 - N::PAD_H as f32;
-    // (Level with the time, which sits 2 px above the bump's centre.)
-    let cy = N::BAR_H as f32 + (N::BUMP_H as f32 - 4.0) / 2.0;
-    ws_dot_row(items, dots, row.round(), cy, end + 0.5, fold.clamp(0.0, 1.0), ind);
+    let w = ws_droplet_w(dots).round();
+    let Some((x, pill_top, _)) = hang(items, surf_w, bump_w, reveal, slide, ws_reveal, w, anchor) else { return };
+    let fade = (ws_reveal.clamp(0.0, 1.0) * 2.0).min(1.0) * (1.0 - reveal.clamp(0.0, 1.0));
+    let cy = pill_top + N::DROP_H as f32 / 2.0;
+    ws_dot_row(items, dots, x + WSD_PAD, cy, x + w, fade, ind);
 }
 
 /// As in the bar: dim dots growing / shrinking with their width animations,
@@ -337,11 +286,10 @@ fn ws_dot_row(items: &mut Vec<crate::ui::scene::Item>, dots: &[WsDot], row: f32,
     }
 }
 
-/// The droplet shape hanging left of the clock bump (song or workspaces),
-/// or in the bump's place with no bump (`center`):
+/// The droplet shape hanging off the bar's bottom edge at `anchor`:
 /// pushes it and returns (x, pill top, its y when open), or `None` while
 /// it's up / there's no room.
-fn hang(items: &mut Vec<crate::ui::scene::Item>, surf_w: u32, bump_w: u32, reveal: f32, slide: u32, drop_reveal: f32, drop_w: f32, center: bool) -> Option<(f32, f32, f32)> {
+fn hang(items: &mut Vec<crate::ui::scene::Item>, surf_w: u32, bump_w: u32, reveal: f32, slide: u32, drop_reveal: f32, drop_w: f32, anchor: DropAt) -> Option<(f32, f32, f32)> {
     let dr = drop_reveal.clamp(0.0, 1.0);
     if dr < 0.001 {
         return None;
@@ -356,10 +304,15 @@ fn hang(items: &mut Vec<crate::ui::scene::Item>, surf_w: u32, bump_w: u32, revea
     let y_screen = (y_exact - (1.0 - r) * bar_h).round();
     let y = y_screen + slide as f32;
     let drop_w = drop_w.round();
-    // Left of the clock bump, or in the bump's place with no clock pill —
-    // starting where it would, so a song droplet beside it meets it in two
-    // quarter fillets (a clean half circle), as it meets the pill.
-    let x = if center { surf_w as f32 / 2.0 - bump_w as f32 / 2.0 } else { surf_w as f32 / 2.0 - bump_w as f32 / 2.0 - 2.0 * N::FILLET as f32 - drop_w }.round();
+    // Two quarter fillets (2·FILLET) from the pill's edge, so a droplet
+    // beside it meets it in a clean half circle; or in the pill's place.
+    let (mid, half, gap) = (surf_w as f32 / 2.0, bump_w as f32 / 2.0, 2.0 * N::FILLET as f32);
+    let x = match anchor {
+        DropAt::LeftOfClock => mid - half - gap - drop_w,
+        DropAt::RightOfClock => mid + half + gap,
+        DropAt::InClock => mid - half,
+    }
+    .round();
     if x < 0.0 {
         return None; // no room (very narrow output)
     }
@@ -444,7 +397,6 @@ pub(crate) fn notch_scene(
     side_f: u32,
     slide: u32,
     clock_out: bool,
-    dots_ext: u32,
 ) -> Node {
     // The clock is out on the desktop: no bump at all (and no fillets
     // flaring into one) — the bar's bottom edge runs straight.
@@ -464,7 +416,7 @@ pub(crate) fn notch_scene(
             Column::new()
                 .align(Align::Center)
                 .child(centered(pill_area(model, look, output, pill_w)))
-                .child(centered(if clock_out { Panel::new().size(bump_w, 0).into() } else { bump_area(&model.clock, bump_w, dots_ext) })),
+                .child(centered(if clock_out { Panel::new().size(bump_w, 0).into() } else { bump_area(&model.clock, bump_w) })),
         )
         .into()
 }
@@ -486,9 +438,7 @@ pub(crate) fn pill_area(model: &BarModel, look: &Look, output: &str, pill_w: u32
 }
 
 /// The bump's clock text, centered in a transparent sizing panel.
-/// `ext`: extra width on the right for the workspace dots (the time stays
-/// centred in the rest).
-pub(crate) fn bump_area(clock: &str, bump_w: u32, ext: u32) -> Node {
+pub(crate) fn bump_area(clock: &str, bump_w: u32) -> Node {
     Stack::new()
         .child(Panel::new().size(bump_w, N::BUMP_H).tag(Target::Clock))
         .child({
@@ -502,7 +452,6 @@ pub(crate) fn bump_area(clock: &str, bump_w: u32, ext: u32) -> Node {
                     .valign(Align::Center),
             );
             p.insets.b = 4;
-            p.insets.r = ext;
             p
         })
         .into()
@@ -538,7 +487,7 @@ pub(crate) fn fade(mut c: [u8; 4], a: f32) -> [u8; 4] {
 /// (see `render_bar`), so a switch reads as one pill travelling across.
 pub(crate) fn ws_dots(model: &BarModel, look: &Look, output: &str) -> Node {
     let mut row = Row::new().gap(N::WS_GAP).align(Align::Center);
-    for ws in model.comp.on_output(output) {
+    for ws in model.comp.on_output_named(output) {
         let (act, hov) = look
             .ws
             .get(&ws.id)
@@ -740,7 +689,7 @@ mod tests {
             crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap(),
         );
         for slide in [0, 10, 30, N::BAR_H] {
-            let root = notch_scene(&model, &look, "A", 1050, 103, 12, slide, false, 0);
+            let root = notch_scene(&model, &look, "A", 1050, 103, 12, slide, false);
             let items = crate::ui::scene::layout(&root, 1094, N::SURFACE_H, &fonts);
             let Some(crate::ui::scene::Item::Notch { bar, bump, .. }) = items.first() else { panic!() };
             assert_eq!(bar.y, slide, "top edge sits on the screen edge after the slide");
@@ -757,7 +706,7 @@ mod tests {
         let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
         let fonts = crate::ui::render::font::FontSet::new(p(), p());
         let (w, h) = (1094, N::SURFACE_H);
-        let root = notch_scene(&model, &look, "A", 1050, 103, 12, 0, true, 0);
+        let root = notch_scene(&model, &look, "A", 1050, 103, 12, 0, true);
         let items = crate::ui::scene::layout(&root, w, h, &fonts);
         assert!(!items.iter().any(|it| matches!(it, crate::ui::scene::Item::Text { text, .. } if text == "21:30")), "no clock");
         let mut fb = crate::ui::render::fb::Framebuf::new(w, h);

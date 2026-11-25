@@ -1,15 +1,14 @@
 //! Data and motion for the sys widgets: 2 s samples into the graph
 //! histories (CPU, RAM, network rates, CPU clock), the eased values the
 //! widgets animate with (graph scroll, charging pulse, VPN lock, sliding
-//! highlights, Bluetooth arcs) and the output level meter (`parec` on the
-//! default sink's monitor, only while the audio widget exists).
+//! highlights, Bluetooth arcs) and the output level meter (the default
+//! sink's monitor, captured in-process, only while a widget shows it).
 //!
 //! Nothing here runs unless a widget needs it.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
-use std::process::{Child, ChildStdout, Command, Stdio};
 
 use super::*;
 use crate::bar::syspanel::PROFILES;
@@ -21,6 +20,9 @@ const SCROLL_S: f32 = 0.6;
 /// The spinning record and spectrum bars redraw at most this often (30
 /// fps looks smooth for both, at half the cost of every display frame).
 const VIS_FRAME: Duration = Duration::from_millis(33);
+/// The vinyl record alone (no spectrum bars) at 20 fps: it turns once every
+/// 10 s, so that still reads as smooth, for two thirds of the redraws.
+const VINYL_FRAME: Duration = Duration::from_millis(50);
 /// Vinyl: one turn every 10 s.
 const SPIN_RAD_S: f32 = std::f32::consts::TAU / 10.0;
 /// Charging pulse: one breath this long, every `PULSE_EVERY`.
@@ -73,10 +75,10 @@ fn cpu_freq() -> (f32, f32) {
     (if n > 0 { ghz(sum / n) } else { 0.0 }, ghz(max))
 }
 
-/// Peak level of the default output, from `parec` on its monitor.
+/// Peak level of the default output (and its samples, for the spectrum),
+/// captured in-process (`services::capture`, no helper program).
 pub struct PeakReader {
-    child: Child,
-    out: ChildStdout,
+    out: std::fs::File,
     buf: Vec<u8>,
     /// A sample's first byte left over from an odd-length read.
     carry: Option<u8>,
@@ -84,21 +86,8 @@ pub struct PeakReader {
 
 impl PeakReader {
     pub fn spawn() -> Option<Self> {
-        let mut child = Command::new("parec")
-            .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--channels=1", "--latency-msec=30"])
-            .arg(format!("--rate={}", crate::services::spectrum::RATE))
-            .args(["--client-name=xiq", "--stream-name=level meter", "--raw"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let out = child.stdout.take()?;
-        unsafe {
-            let fd = out.as_raw_fd();
-            libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
-        }
-        Some(Self { child, out, buf: vec![0; 4096], carry: None })
+        let out = crate::services::capture::spawn(crate::services::spectrum::RATE)?;
+        Some(Self { out, buf: vec![0; 4096], carry: None })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -106,7 +95,7 @@ impl PeakReader {
     }
 
     /// Append what arrived to `samples` (-1..1); returns its peak. Err
-    /// when parec is gone.
+    /// when the capture stopped.
     pub fn read(&mut self, samples: &mut Vec<f32>) -> Result<Option<f32>, ()> {
         let mut peak: Option<f32> = None;
         loop {
@@ -133,13 +122,6 @@ impl PeakReader {
     }
 }
 
-impl std::ops::Drop for PeakReader {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 /// Widget data and animations.
 pub struct WData {
     pub series: Series,
@@ -159,6 +141,8 @@ pub struct WData {
     bands_on: bool,
     /// Last visualizer redraw (record spin, bars): capped at `VIS_FRAME`.
     vis_at: Option<Instant>,
+    /// The visualizer's frame interval right now (`VIS_FRAME` / `VINYL_FRAME`).
+    vis_frame: Duration,
     /// Last level-meter-only redraw (same cap).
     meter_at: Option<Instant>,
     /// Vinyl spin: angle, angular velocity, and whether it should turn.
@@ -186,6 +170,7 @@ impl Default for WData {
             spectrum: Default::default(),
             bands_on: false,
             vis_at: None,
+            vis_frame: VIS_FRAME,
             meter_at: None,
             spin: 0.0,
             spin_vel: 0.0,
@@ -358,7 +343,7 @@ impl AppState {
     /// the animations, advance them, redraw the sys widgets if they moved.
     pub(super) fn step_wdata(&mut self, dt: f32) -> bool {
         let wave = self.widgets.any_style(W::Np, crate::widgets::player::WAVE);
-        // parec only runs for the designs that show live audio: the wave
+        // Audio capture only runs for the designs that show live audio: the wave
         // player and the audio meter.
         let want_peak = wave || self.widgets.any_style(W::Audio, crate::widgets::audio::METER);
         if want_peak && self.wdata.peak.is_none() {
@@ -392,12 +377,33 @@ impl AppState {
         let spun = self.wdata.step_spin(dt);
         self.wdata.bands_on = wave;
         let bars = wave && self.wdata.step_bands(dt);
-        let due = self.wdata.vis_at.is_none_or(|t| t.elapsed() >= VIS_FRAME);
+        self.wdata.vis_frame = if wave { VIS_FRAME } else { VINYL_FRAME };
+        let due = self.wdata.vis_at.is_none_or(|t| t.elapsed() >= self.wdata.vis_frame);
         if (spun || bars) && due {
             self.wdata.vis_at = Some(Instant::now());
             self.outs.iter_mut().for_each(|o| o.drop_mut(Kind::W(W::Np)).surf.change = Change::Full);
         }
         moved || spun || bars
+    }
+
+    /// How long the main loop may sleep while only ambient motion runs
+    /// (record, bars, meter, graph scroll): until the next of their capped
+    /// frames is due — not every display frame. Never under 8 ms (a frame
+    /// that comes due but has nothing new mustn't turn into a busy loop).
+    pub fn ambient_wait_ms(&self) -> i32 {
+        let left = |at: Option<Instant>, frame: Duration| at.map_or(Duration::ZERO, |t| frame.saturating_sub(t.elapsed()));
+        let d = &self.wdata;
+        let vis = d.spin_on || d.spin_vel > 0.0 || (d.bands_on && d.peak.is_some() && d.spectrum.busy());
+        let ambient = [&d.scroll, &d.pulse].iter().any(|t| t.is_active()) || d.level.is_active();
+        let mut wait: Option<Duration> = None;
+        if vis {
+            wait = Some(left(d.vis_at, d.vis_frame));
+        }
+        if ambient {
+            let m = left(d.meter_at, VIS_FRAME);
+            wait = Some(wait.map_or(m, |w| w.min(m)));
+        }
+        wait.map_or(16, |w| (w.as_millis() as i32).clamp(8, 50))
     }
 
     pub(super) fn dirty_sys_widgets(&mut self) {
@@ -425,7 +431,7 @@ impl AppState {
             }
             Ok(None) => {}
             Err(()) => {
-                eprintln!("xiq: level meter (parec) stopped");
+                eprintln!("xiq: audio capture stopped");
                 self.wdata.peak = None;
             }
         }
