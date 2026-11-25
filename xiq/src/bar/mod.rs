@@ -3,6 +3,7 @@
 
 pub mod art;
 pub mod calendar;
+pub mod full;
 pub mod notch;
 pub mod nowplaying;
 pub mod syspanel;

@@ -58,11 +58,20 @@ pub struct BarMon {
     /// Background look (card / glass / clear / frosted) for everything of
     /// xiq's on this monitor; `None` = the shared one.
     pub look: Option<u8>,
+    /// The bar's style ([`BAR_STYLES`]): the notch, or a classic bar.
+    pub style: u8,
 }
+
+/// Bar styles: the notch (hides, the clock pill hanging), a full-width bar
+/// and a floating one (always there, tray and status icons in it).
+pub const BAR_STYLES: [&str; 3] = ["Notch", "Full", "Floating"];
+pub const STYLE_NOTCH: u8 = 0;
+pub const STYLE_FULL: u8 = 1;
+pub const STYLE_FLOAT: u8 = 2;
 
 impl Default for BarMon {
     fn default() -> Self {
-        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: false, look: None }
+        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: false, look: None, style: STYLE_NOTCH }
     }
 }
 
@@ -103,6 +112,7 @@ impl BarPrefs {
                         clock_mode: m["clock_mode"].as_u64().map_or(fallback.clock_mode, |x| x.min(2) as u8),
                         reserve: m["reserve"].as_bool().unwrap_or(fallback.reserve),
                         look: m["look"].as_u64().map(|l| l.min(3) as u8),
+                        style: m["style"].as_u64().map_or(STYLE_NOTCH, |s| s.min(2) as u8),
                     })
                 })
                 .collect(),
@@ -117,7 +127,7 @@ impl BarPrefs {
         let m: serde_json::Map<String, serde_json::Value> = self
             .monitors
             .iter()
-            .map(|(k, b)| (k.clone(), serde_json::json!({"now_playing": b.np, "ws_droplet": b.ws_drop, "clock": b.clock, "clock_mode": b.clock_mode, "reserve": b.reserve, "look": b.look})))
+            .map(|(k, b)| (k.clone(), serde_json::json!({"now_playing": b.np, "ws_droplet": b.ws_drop, "clock": b.clock, "clock_mode": b.clock_mode, "reserve": b.reserve, "look": b.look, "style": b.style})))
             .collect();
         let v = serde_json::json!({ "monitors": m, "clock_mode": self.fallback.clock_mode, "reserve": self.fallback.reserve });
         let tmp = path.with_extension("json.tmp");

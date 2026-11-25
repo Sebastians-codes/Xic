@@ -108,8 +108,15 @@ impl Month {
 /// Panel placement: body starts `2 * filletR` right of the bump, as in
 /// Notch.qml (`left: screen/2 + bumpW/2 + 2*filletR`, `bodyW: 284`).
 pub fn geom(screen_w: u32, bump_w: u32) -> Option<Geom> {
-    let left = screen_w as i32 / 2 + bump_w as i32 / 2 + 2 * N::FILLET as i32;
-    if left as u32 + BODY_W + F > screen_w {
+    geom_at(screen_w, screen_w as i32 / 2 + bump_w as i32 / 2 + 2 * N::FILLET as i32)
+}
+
+/// Its body's width.
+pub const WIDTH: u32 = BODY_W;
+
+/// The calendar with its body's left edge at screen x `left`.
+pub fn geom_at(screen_w: u32, left: i32) -> Option<Geom> {
+    if left < F as i32 || left as u32 + BODY_W + F > screen_w {
         return None;
     }
     let h = PAD_V + HEADER_H + GAP + WEEK_H + GAP + 6 * CELL_H + PAD_V;

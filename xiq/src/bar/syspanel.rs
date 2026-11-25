@@ -43,6 +43,11 @@ pub fn panel_h(content_h: u32) -> u32 {
 pub fn geom(screen_w: u32, bar_w: u32, bump_w: u32, surf_h: u32) -> Option<Geom> {
     let left = screen_w as i32 / 2 + bump_w as i32 / 2 + 2 * N::FILLET as i32;
     let right = screen_w as i32 / 2 + bar_w as i32 / 2 - N::PAD_H as i32 - 10;
+    geom_span(left, right, surf_h)
+}
+
+/// The panel with its body from screen x `left` to `right`.
+pub fn geom_span(left: i32, right: i32, surf_h: u32) -> Option<Geom> {
     let body_w = right - left;
     if body_w < 200 {
         return None;

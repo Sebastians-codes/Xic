@@ -148,7 +148,7 @@ impl AppState {
         self.bar_wants = expanded || !panels_retracted;
         self.reveal.to(if self.bar_wants { 1.0 } else { 0.0 });
 
-        let show_bar = expanded || self.reveal.value() > 0.001;
+        let show_bar = expanded || self.reveal_of(self.active_out) > 0.001;
         // A widget detached on this monitor replaces its panel here.
         let active = self.outs.get(self.active_out).map(|o| o.name.clone()).unwrap_or_default();
         let np_target =
@@ -185,6 +185,9 @@ impl AppState {
     /// Reveal of output `i`'s bar: the active output's, a previous one
     /// still collapsing, or closed.
     pub(super) fn reveal_of(&self, i: usize) -> f32 {
+        if self.bar_style(i) != STYLE_NOTCH {
+            return 1.0; // a classic bar is always there
+        }
         if i == self.active_out {
             self.reveal.value()
         } else {
@@ -362,7 +365,7 @@ impl AppState {
             return;
         }
         // Right-click on the bar (not on its levels): the bar's menu.
-        if !left && p.kind == Kind::Bar && !self.hit_at().is_some_and(|h| matches!(h.target, Target::Volume | Target::Brightness)) {
+        if !left && p.kind == Kind::Bar && !self.hit_at().is_some_and(|h| matches!(h.target, Target::Volume | Target::Brightness | Target::Tray(_))) {
             self.open_bar_menu(p.out, p.x, p.y);
             return;
         }
@@ -407,7 +410,7 @@ impl AppState {
             Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
             Target::CalPrev if left => self.cal_shift(-1),
             Target::CalNext if left => self.cal_shift(1),
-            Target::Tray(i) if p.kind == Kind::Sys => self.tray_press(i, left, p.out, p.x, p.y),
+            Target::Tray(i) if matches!(p.kind, Kind::Sys | Kind::Bar) => self.tray_press(i, left, p.out, p.kind, p.x, p.y),
             t if left && matches!(p.kind, Kind::Sys | Kind::W(_)) => self.sys_press(t, hit.track, p.x),
             _ => {}
         }
@@ -534,7 +537,7 @@ impl AppState {
             return;
         }
         // Over a tray icon: the app's own scroll action (e.g. its volume).
-        if let Some(Target::Tray(i)) = self.hit_at().map(|h| h.target).filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Sys)) {
+        if let Some(Target::Tray(i)) = self.hit_at().map(|h| h.target).filter(|_| self.pointer.is_some_and(|p| matches!(p.kind, Kind::Sys | Kind::Bar))) {
             self.scroll_acc += value;
             let steps = (self.scroll_acc / SCROLL_STEP).trunc();
             if steps != 0.0 {
@@ -674,6 +677,28 @@ mod tests {
         }
         assert!(app.reveal_of(0) > 0.99 && app.reveal_of(1) < 0.01);
         assert!(app.fading.is_none(), "collapsed bar is let go");
+    }
+
+    #[test]
+    fn classic_bar_is_open_and_its_dot_opens_the_sys_panel() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        // Two monitors on an inert output object (a socket pair, no server).
+        let (sock, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        for name in ["A", "B"] {
+            let wl = <WlOutput as wayland_client::Proxy>::inert(backend.downgrade());
+            let mut o = Out::new(wl);
+            o.name = name.into();
+            app.outs.push(o);
+        }
+        // (Straight into the map: `edit` would save to the real bar.json.)
+        app.bar_prefs.monitors.insert("A".into(), super::super::scale::BarMon { style: STYLE_FULL, ..Default::default() });
+        assert_eq!(app.reveal_of(0), 1.0, "a classic bar is always there");
+        assert_eq!(app.reveal_of(1), 0.0, "the notch on the other monitor stays closed");
+        let dot = Rect::new(1800, 0, 20, N::BAR_H);
+        app.outs[0].hits = vec![Hit { area: dot, track: dot, target: Target::SysDot }];
+        app.on_enter(sid(0, Kind::Bar), 1805.0, 20.0);
+        assert_eq!(app.sys_ext.target(), 1.0, "hovering its dot opens the system panel");
     }
 
     #[test]

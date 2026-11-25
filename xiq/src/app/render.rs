@@ -147,7 +147,7 @@ impl AppState {
     /// Panel `kind`'s background on monitor `i` as it is now (unrolled so
     /// far), in screen coordinates — drawn by the bar, so bar and panel are
     /// one shape with one blur (two surfaces blurred apart left a seam).
-    fn panel_shape(&self, i: usize, kind: Kind) -> Option<crate::ui::scene::Item> {
+    pub(super) fn panel_shape(&self, i: usize, kind: Kind) -> Option<crate::ui::scene::Item> {
         if i != self.active_out {
             return None;
         }
@@ -174,7 +174,7 @@ impl AppState {
 
     /// How tall the bar surface must be now: its own height, or down to the
     /// bottom of any panel that is (or is about to be) open.
-    fn bar_surface_h(&self, i: usize) -> u32 {
+    pub(super) fn bar_surface_h(&self, i: usize) -> u32 {
         let mut h = N::SURFACE_H;
         if i == self.active_out {
             let open = [(Kind::Np, self.np_ext.target().max(self.np_ext.value())), (Kind::Cal, self.cal_ext.target().max(self.cal_ext.value())), (Kind::Sys, self.sys_ext.target().max(self.sys_ext.value()))];
@@ -198,6 +198,14 @@ impl AppState {
             self.outs[i].bar.change = Change::Nothing;
             return;
         };
+        // The bar's style (Settings → Bar): the notch below, or a classic bar.
+        let style = self.bar_style(i);
+        if self.outs[i].bar_style != style {
+            self.bar_style_switch(i, style);
+        }
+        if style != STYLE_NOTCH {
+            return self.render_classic_bar(i, qh, w, h, style);
+        }
 
         // Once the screen width is known, shrink to the notch footprint and
         // let the compositor center it (top-only anchor). This frame still

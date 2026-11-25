@@ -590,6 +590,8 @@ pub struct Out {
     pub hits: Vec<Hit>,
     /// The now-playing droplet's hover zone in the open bar, if shown.
     pub np_zone: Option<Rect>,
+    /// The bar style the bar surface is set up for (`scale::BAR_STYLES`).
+    pub bar_style: u8,
 }
 
 impl Out {
@@ -617,6 +619,7 @@ impl Out {
             launcher_kb: false,
             hits: Vec::new(),
             np_zone: None,
+            bar_style: 0,
         }
     }
 

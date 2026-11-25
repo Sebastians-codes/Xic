@@ -56,6 +56,12 @@ impl Geom {
         let sw = screen_w as i32;
         let left = sw / 2 - bar_w as i32 / 2 + N::PAD_H as i32 + N::FILLET as i32 + 8;
         let right = sw / 2 - bump_w as i32 / 2 - 2 * N::FILLET as i32;
+        Self::span(left, right, line_h)
+    }
+
+    /// The panel with its body from screen x `left` to `right` (the classic
+    /// bars hang it under the song).
+    pub fn span(left: i32, right: i32, line_h: u32) -> Option<Self> {
         let body_w = right - left;
         if body_w < 120 {
             return None; // too narrow to be useful

@@ -40,6 +40,7 @@ mod input;
 mod render;
 mod surface;
 mod sys;
+mod fullbar;
 mod wdata;
 #[cfg(test)]
 pub fn wdata_for_preview() -> wdata::WData {
@@ -61,6 +62,7 @@ pub mod scale;
 mod settings;
 
 pub use crate::bar::notch::*;
+pub use scale::{BAR_STYLES, STYLE_FLOAT, STYLE_FULL, STYLE_NOTCH};
 pub use input::*;
 pub use surface::*;
 
@@ -237,7 +239,7 @@ pub struct AppState {
     /// `XIQ_DEBUG_ACTIVE`: step / render time and loop passes this second.
     dbg: (Duration, Duration, u32),
     tray_items: Vec<crate::services::tray::TrayItem>,
-    /// Where the last tray click was (output, sys-panel point): its menu
+    /// Where the last tray click was (output, screen point): its menu
     /// opens there.
     tray_click: Option<(usize, f64, f64)>,
     /// The open tray menu's item and entries.

@@ -434,6 +434,34 @@ pub enum Icon {
     Check,
     /// A bell (a notification without an icon).
     Bell,
+    /// A speaker with sound waves (volume), and struck through (muted).
+    Speaker,
+    SpeakerMuted,
+    /// A sun (screen brightness).
+    Sun,
+    /// Wi-Fi (arcs over a dot), and a wired network (three linked boxes).
+    Wifi,
+    Ethernet,
+    /// A lightning bolt (charging).
+    Bolt,
+}
+
+/// A band of a ring (radii `r0`..`r1`) between angles `a0`..`a1` (radians,
+/// y down: -π/2 points up), as one polygon.
+fn arc_band(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Vec<P> {
+    const N: usize = 14;
+    let at = |r: f32, t: f32| (cx + r * t.cos(), cy + r * t.sin());
+    let mut v: Vec<P> = (0..=N).map(|i| at(r1, a0 + (a1 - a0) * i as f32 / N as f32)).collect();
+    v.extend((0..=N).rev().map(|i| at(r0, a0 + (a1 - a0) * i as f32 / N as f32)));
+    v
+}
+
+/// A bar of width `t` from `a` to `b`, as one polygon.
+fn stroke(a: P, b: P, t: f32) -> Vec<P> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+    let (nx, ny) = (-dy / l * t / 2.0, dx / l * t / 2.0);
+    vec![(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)]
 }
 
 /// A full circle polygon.
@@ -472,6 +500,63 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 ],
                 circle(x + s * 0.5, y + s * 0.86, s * 0.09),
             ]
+        }
+        Icon::Speaker | Icon::SpeakerMuted => {
+            let p = |a: f32, b: f32| (x + s * a, y + s * b);
+            let mut v = vec![vec![p(0.04, 0.36), p(0.24, 0.36), p(0.5, 0.12), p(0.5, 0.88), p(0.24, 0.64), p(0.04, 0.64)]];
+            if icon == Icon::Speaker {
+                let q = std::f32::consts::FRAC_PI_4;
+                v.push(arc_band(x + s * 0.5, y + s * 0.5, s * 0.17, s * 0.26, -q, q));
+                v.push(arc_band(x + s * 0.5, y + s * 0.5, s * 0.34, s * 0.43, -q, q));
+            } else {
+                // An × right of the cone: one cross-shaped polygon (no
+                // overlap, so a translucent colour stays even).
+                let (cx, cy, r, t) = (x + s * 0.78, y + s * 0.5, s * 0.17, s * 0.06);
+                let rot = |dx: f32, dy: f32| {
+                    let k = std::f32::consts::FRAC_1_SQRT_2;
+                    (cx + (dx - dy) * k, cy + (dx + dy) * k)
+                };
+                v.push(
+                    [(t, -r), (t, -t), (r, -t), (r, t), (t, t), (t, r), (-t, r), (-t, t), (-r, t), (-r, -t), (-t, -t), (-t, -r)]
+                        .iter()
+                        .map(|&(a, b)| rot(a, b))
+                        .collect(),
+                );
+            }
+            v
+        }
+        Icon::Sun => {
+            let (cx, cy) = (x + s * 0.5, y + s * 0.5);
+            let mut v = vec![circle(cx, cy, s * 0.2)];
+            for k in 0..8 {
+                let t = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (c, sn) = (t.cos(), t.sin());
+                v.push(stroke((cx + c * s * 0.32, cy + sn * s * 0.32), (cx + c * s * 0.47, cy + sn * s * 0.47), s * 0.1));
+            }
+            v
+        }
+        Icon::Wifi => {
+            let (cx, cy) = (x + s * 0.5, y + s * 0.86);
+            let (a0, a1) = (-3.0 * std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4);
+            vec![
+                circle(cx, cy - s * 0.02, s * 0.09),
+                arc_band(cx, cy, s * 0.24, s * 0.34, a0, a1),
+                arc_band(cx, cy, s * 0.46, s * 0.56, a0, a1),
+                arc_band(cx, cy, s * 0.68, s * 0.78, a0, a1),
+            ]
+        }
+        Icon::Ethernet => vec![
+            rect_poly(x + s * 0.34, y + s * 0.06, s * 0.32, s * 0.28),
+            rect_poly(x + s * 0.45, y + s * 0.34, s * 0.1, s * 0.12),
+            rect_poly(x + s * 0.14, y + s * 0.46, s * 0.72, s * 0.09),
+            rect_poly(x + s * 0.14, y + s * 0.55, s * 0.09, s * 0.11),
+            rect_poly(x + s * 0.77, y + s * 0.55, s * 0.09, s * 0.11),
+            rect_poly(x + s * 0.03, y + s * 0.66, s * 0.31, s * 0.28),
+            rect_poly(x + s * 0.66, y + s * 0.66, s * 0.31, s * 0.28),
+        ],
+        Icon::Bolt => {
+            let p = |a: f32, b: f32| (x + s * a, y + s * b);
+            vec![vec![p(0.62, 0.0), p(0.14, 0.58), p(0.46, 0.58), p(0.36, 1.0), p(0.86, 0.4), p(0.54, 0.4)]]
         }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.

@@ -208,6 +208,7 @@ impl AppState {
         if self.icons.as_mut().is_some_and(|i| i.take()) {
             self.dirty_launcher();
             self.dirty_drop(Kind::Sys); // tray icons
+            self.dirty(); // (in a classic bar too)
             self.relayout_notes(); // notification app icons
             for o in &mut self.outs {
                 o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full; // its app icons

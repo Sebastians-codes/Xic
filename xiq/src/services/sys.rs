@@ -82,9 +82,12 @@ fn disk_used(path: &str) -> Option<f32> {
     Some((used / (used + s.f_bavail as f64)).clamp(0.0, 1.0) as f32)
 }
 
+/// The machine's own battery (None on a desktop). A wireless mouse or
+/// keyboard reports itself as a "Battery" too, with scope "Device": skipped.
 fn battery() -> Option<(f32, bool)> {
     let dir = std::fs::read_dir("/sys/class/power_supply").ok()?.flatten().map(|e| e.path()).find(|p| {
         std::fs::read_to_string(p.join("type")).is_ok_and(|t| t.trim() == "Battery")
+            && std::fs::read_to_string(p.join("scope")).map_or(true, |s| s.trim() != "Device")
     })?;
     let cap: f32 = std::fs::read_to_string(dir.join("capacity")).ok()?.trim().parse().ok()?;
     let status = std::fs::read_to_string(dir.join("status")).unwrap_or_default();

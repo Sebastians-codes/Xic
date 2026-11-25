@@ -60,6 +60,8 @@ pub enum Act {
     LockAfter(u8),
     /// Screens off after the lock: index into `idle::OFF_CHOICES`.
     ScreensOff(u8),
+    /// The bar's style on this monitor (`BAR_STYLES`).
+    BarStyle(u8),
 }
 
 impl Act {
@@ -86,6 +88,7 @@ impl Act {
             Act::FrostContents => (18, 0, 0),
             Act::LockAfter(k) => (19, k, 0),
             Act::ScreensOff(k) => (20, k, 0),
+            Act::BarStyle(s) => (21, s, 0),
         }
     }
     fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
@@ -111,6 +114,7 @@ impl Act {
             18 => Act::FrostContents,
             19 => Act::LockAfter(a),
             20 => Act::ScreensOff(a),
+            21 => Act::BarStyle(a),
             _ => return None,
         })
     }
@@ -226,7 +230,7 @@ const KEY_OPEN: u32 = 3 << 24;
 pub fn height(_v: &View) -> u32 {
     PAD + SEG_H + GAP + 6
         + HEAD_H + 2 * ROW_H + GAP
-        + HEAD_H + 5 * ROW_H + GAP
+        + HEAD_H + 6 * ROW_H + GAP
         + HEAD_H + 3 * ROW_H + GAP
         + HEAD_H + 2 * ROW_H + GAP
         + HEAD_H + 6 * ROW_H
@@ -339,28 +343,47 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
     // BAR
     head(&mut items, y, "BAR");
     y += HEAD_H;
-    label(&mut items, y, "Now playing", "the song droplet under the clock");
+    let styles: Vec<String> = BAR_STYLES.iter().map(|s| s.to_string()).collect();
+    let notch = m.bar.style == STYLE_NOTCH;
+    let sub = if notch { "hides away; the clock pill hangs from the top" } else { "always there: tray, volume, network, battery" };
+    label(&mut items, y, "Style", sub);
+    seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &styles, Some(m.bar.style as usize), &|k| Act::BarStyle(k as u8));
+    y += ROW_H;
+    let sub = if notch { "the song droplet under the clock" } else { "the song beside the clock" };
+    label(&mut items, y, "Now playing", sub);
     switch(&mut items, &mut hits, x1 - 46, y, m.bar.np, Act::BarNp.target());
     y += ROW_H;
     // (Same spot as the song droplet: they share it, the song cut shorter.)
     let shared = m.bar.np;
-    let why = if shared { "workspace dots beside the song while the bar is in" } else { "workspace dots beside the clock while the bar is in" };
+    let why = if !notch {
+        "notch only"
+    } else if shared {
+        "workspace dots beside the song while the bar is in"
+    } else {
+        "workspace dots beside the clock while the bar is in"
+    };
     label(&mut items, y, "Workspaces droplet", why);
-    switch(&mut items, &mut hits, x1 - 46, y, m.bar.ws_drop, Act::BarWs.target());
+    switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.ws_drop && notch, Act::BarWs.target(), notch);
     y += ROW_H;
     label(&mut items, y, "Clock", "");
     switch(&mut items, &mut hits, x1 - 46, y, m.bar.clock, Act::BarClock.target());
     y += ROW_H;
     let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
-    label(&mut items, y, "Clock pill", "");
-    seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
+    if notch {
+        label(&mut items, y, "Clock pill", "");
+        seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
+    } else {
+        label(&mut items, y, "Clock pill", "notch only");
+    }
     y += ROW_H;
-    // (Only for an always-visible pill: a hiding one reserves nothing.)
-    let can = m.bar.clock && m.bar.clock_mode == 0;
-    let why = match (m.bar.clock, m.bar.clock_mode) {
-        (false, _) => "off while the clock is hidden".to_string(),
-        (_, 1) => "off while the clock pill is set to Autohide".to_string(),
-        (_, 2) => "off while the clock pill is set to Dodge windows".to_string(),
+    // (Only for an always-visible pill: a hiding one reserves nothing. A
+    // classic bar always reserves its space.)
+    let can = notch && m.bar.clock && m.bar.clock_mode == 0;
+    let why = match (notch, m.bar.clock, m.bar.clock_mode) {
+        (false, _, _) => "a Full or Floating bar always keeps windows below it".to_string(),
+        (_, false, _) => "off while the clock is hidden".to_string(),
+        (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
+        (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
         _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
     };
     label(&mut items, y, "Reserve space", &why);
@@ -560,6 +583,10 @@ impl AppState {
             }
             Act::ClockMode(m) => {
                 self.bar_prefs.edit(&name, |b| b.clock_mode = m.min(2));
+                self.redraw_all();
+            }
+            Act::BarStyle(s) => {
+                self.bar_prefs.edit(&name, |b| b.style = s.min(STYLE_FLOAT));
                 self.redraw_all();
             }
             Act::Reserve => {
@@ -769,7 +796,7 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2)] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
     }

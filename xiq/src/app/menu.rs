@@ -14,7 +14,7 @@ const HEAD_H: u32 = 24;
 const SEP_H: u32 = 9;
 const TEXT: f32 = 13.0;
 /// How far up-left of the pointer the menu opens (so it opens under it).
-const NUDGE: i32 = 10;
+pub(super) const NUDGE: i32 = 10;
 /// Pointer away from xiq this long with a menu open: it closes.
 const MENU_AWAY: Duration = Duration::from_millis(400);
 const PICKER_AWAY: Duration = Duration::from_millis(1500);
@@ -479,13 +479,13 @@ impl AppState {
     /// An app's menu arrived (after a right-click on its tray icon): open
     /// it where that click was.
     pub(super) fn open_tray_menu(&mut self, key: String, entries: Vec<crate::services::tray::MenuEntry>) {
-        let Some((out, px, py)) = self.tray_click else { return };
+        // (Where the click was, on the screen.)
+        let Some((out, sx, sy)) = self.tray_click else { return };
         let Some(o) = self.outs.get(out) else { return };
-        let ml = o.drop(Kind::Sys).geom.map_or(0, |g| g.margin_left);
         let (mw, mh) = size(&Content::Tray(&entries), self.fonts.as_ref().unwrap());
         let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
-        let x = (ml + px as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
-        let y = (N::BAR_H as i32 + py as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
+        let x = (sx as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
+        let y = (sy as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
         self.close_menu();
         self.outs[out].drop_mut(Kind::Menu).pos = None;
         self.tray_menu = Some((key, entries));

@@ -18,7 +18,7 @@ impl AppState {
 
     /// Tray icons as the panel draws them (theme icons via the launcher's
     /// icon loader, which fetches them in the background).
-    fn tray_icons(&mut self) -> Vec<syspanel::TrayIcon> {
+    pub(super) fn tray_icons(&mut self) -> Vec<syspanel::TrayIcon> {
         let items: Vec<_> = self.tray_visible().cloned().collect();
         items
             .into_iter()
@@ -41,19 +41,27 @@ impl AppState {
                 crate::services::tray::Event::Items(items) => {
                     self.tray_items = items;
                     self.dirty_drop(Kind::Sys);
+                    self.dirty(); // (a classic bar shows them too)
                 }
                 crate::services::tray::Event::Menu { key, entries } => self.open_tray_menu(key, entries),
             }
         }
     }
 
-    /// A click on tray icon `i` of the sys panel on output `out` at panel
-    /// point (px, py).
-    pub(super) fn tray_press(&mut self, i: u8, left: bool, out: usize, px: f64, py: f64) {
+    /// A click on tray icon `i` on output `out` at point (px, py) of the
+    /// sys panel or (a classic bar's) bar.
+    pub(super) fn tray_press(&mut self, i: u8, left: bool, out: usize, kind: Kind, px: f64, py: f64) {
         let Some(key) = self.tray_visible().nth(i as usize).map(|t| t.key.clone()) else { return };
-        let ml = self.outs.get(out).and_then(|o| o.drop(Kind::Sys).geom).map_or(0, |g| g.margin_left);
-        let (x, y) = (ml + px as i32, N::BAR_H as i32 + py as i32);
-        self.tray_click = Some((out, px, py));
+        // Screen point: the panel hangs at its margin under the bar; the
+        // bar spans the screen (its menu opens just under it).
+        let (x, y) = if kind == Kind::Sys {
+            let ml = self.outs.get(out).and_then(|o| o.drop(Kind::Sys).geom).map_or(0, |g| g.margin_left);
+            (ml + px as i32, N::BAR_H as i32 + py as i32)
+        } else {
+            (px as i32, N::BAR_H as i32 + super::menu::NUDGE)
+        };
+        let _ = py;
+        self.tray_click = Some((out, x as f64, y as f64));
         if let Some(t) = self.tray.as_ref() {
             use crate::services::tray::Cmd;
             t.send(if left { Cmd::Activate { key, x, y } } else { Cmd::Menu { key, x, y } });
@@ -143,8 +151,13 @@ impl AppState {
     /// graphs them.
     pub(super) fn sys_tick(&mut self) {
         let graphs = self.widgets.needs_samples();
-        if (self.sys_ext.target() > 0.0 || graphs) && self.ticks % 2 == 0 {
+        // (A classic bar shows the battery and network: every 5 s.)
+        let bar = self.classic_bar_any() && self.ticks % 5 == 0;
+        if ((self.sys_ext.target() > 0.0 || graphs) && self.ticks % 2 == 0) || bar {
             let s = self.sampler.sample();
+            if s.battery != self.sys_stats.battery || s.route != self.sys_stats.route {
+                self.dirty();
+            }
             if graphs {
                 self.wdata.push_sample(&s);
                 self.dirty_sys_widgets();
