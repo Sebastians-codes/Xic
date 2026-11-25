@@ -335,15 +335,15 @@ fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
 
 /// The window border xiq's outline asks for: (active, inactive) colours as
 /// RRGGBBAA hex, or `None` for off. xiq's own outline (`deco_for`: the
-/// text colour at 22%, or the accent as drawn at 90%) at half strength, on
+/// text colour at 22%, or the accent as drawn at 90%) at about two thirds, on
 /// every window alike: xiq draws its line just inside the edge, over its
 /// dark card, where it reads soft; the compositor draws a window's just
 /// outside, over the wallpaper, where the same colour stood out far more.
 fn border_colours(outline: u8, fg: Rgba, accent: Rgba) -> Option<(String, String)> {
     let h = |c: Rgba, a: f32| format!("{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], (c[3] as f32 * a) as u8);
     let c = match outline {
-        1 => h(fg, 0.11),
-        2 => h(accent, 0.45),
+        1 => h(fg, 0.16),
+        2 => h(accent, 0.65),
         _ => return None,
     };
     Some((c.clone(), c))
