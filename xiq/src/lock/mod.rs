@@ -22,6 +22,7 @@ use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_shm::{self, WlShm};
@@ -37,7 +38,7 @@ use crate::ui::render::fb::Buf;
 use crate::ui::render::font::{FontSet, Painter};
 use crate::wl::keyboard::Keyboard;
 
-use view::{Status, View};
+use view::{Hit, Song, Status, View};
 
 /// One output's lock surface.
 struct Screen {
@@ -50,6 +51,8 @@ struct Screen {
     /// Its buffers (two: one shown, one to draw) and which are free.
     pool: Option<Pool>,
     dirty: bool,
+    /// Click targets in the last frame.
+    hits: Vec<(crate::ui::render::fb::Rect, Hit)>,
 }
 
 struct Pool {
@@ -82,6 +85,17 @@ struct State {
     unlock: bool,
     fonts: FontSet,
     wallpapers: serde_json::Value,
+    pointer: Option<WlPointer>,
+    /// The screen under the pointer and where on it.
+    ptr: Option<(usize, f64, f64)>,
+    hover: Option<Hit>,
+    /// The song playing (MPRIS) and its art.
+    mpris: Option<crate::services::mpris::Mpris>,
+    np: crate::services::NowPlaying,
+    art_loader: Option<crate::bar::art::ArtLoader>,
+    art: Option<(String, std::sync::Arc<Vec<u32>>)>,
+    /// The boot lock's compositor switch: its label and what it switches to.
+    session: Option<(&'static str, &'static str)>,
 }
 
 fn state_dir() -> Option<PathBuf> {
@@ -122,7 +136,8 @@ fn now_strings() -> (String, String) {
 }
 
 /// `xiq lock`: returns the process exit code.
-pub fn run(_args: &[String]) -> i32 {
+pub fn run(args: &[String]) -> i32 {
+    let boot = args.iter().any(|a| a == "--boot");
     if !pam::installed() {
         eprintln!("xiq lock: /etc/pam.d/{} is missing (fedup sync installs it); not locking — no password could unlock", pam::SERVICE);
         return 2;
@@ -167,7 +182,16 @@ pub fn run(_args: &[String]) -> i32 {
         unlock: false,
         fonts: FontSet::new(mono, sans),
         wallpapers,
+        pointer: None,
+        ptr: None,
+        hover: None,
+        mpris: crate::services::mpris::Mpris::connect(),
+        np: Default::default(),
+        art_loader: crate::bar::art::ArtLoader::spawn(),
+        art: None,
+        session: if boot { session_switch() } else { None },
     };
+    st.refresh_song();
     for g in globals.contents().clone_list() {
         st.bind(globals.registry(), g.name, &g.interface, g.version, &qh);
     }
@@ -201,12 +225,17 @@ pub fn run(_args: &[String]) -> i32 {
             continue;
         };
         let fd = guard.connection_fd().as_raw_fd();
-        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        let r = unsafe { libc::poll(&mut p, 1, timeout) };
-        if r > 0 {
+        let mut pfds = vec![libc::pollfd { fd, events: libc::POLLIN, revents: 0 }];
+        let extra: Vec<i32> = [st.mpris.as_ref().map(|m| m.fd()), st.art_loader.as_ref().map(|l| l.fd())].into_iter().flatten().collect();
+        pfds.extend(extra.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }));
+        let r = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as u64, timeout) };
+        if r > 0 && pfds[0].revents != 0 {
             let _ = guard.read();
         } else {
             drop(guard);
+        }
+        if pfds[1..].iter().any(|p| p.revents != 0) {
+            st.on_media();
         }
         if queue.dispatch_pending(&mut st).is_err() {
             break;
@@ -245,7 +274,7 @@ impl State {
             "wl_seat" if self.seat.is_none() => self.seat = Some(reg.bind(name, version.min(7), qh, ())),
             "wl_output" => {
                 let output: WlOutput = reg.bind(name, version.min(4), qh, name);
-                self.screens.push(Screen { output, name: String::new(), surface: None, lock_surface: None, size: None, bg: Vec::new(), pool: None, dirty: true });
+                self.screens.push(Screen { output, name: String::new(), surface: None, lock_surface: None, size: None, bg: Vec::new(), pool: None, dirty: true, hits: Vec::new() });
             }
             "ext_session_lock_manager_v1" => self.manager = Some(reg.bind(name, 1, qh, ())),
             _ => {}
@@ -340,6 +369,68 @@ impl State {
         }
     }
 
+    /// Player or art news.
+    fn on_media(&mut self) {
+        let changed = self.mpris.as_mut().is_some_and(|m| m.on_readable().unwrap_or(false));
+        if changed {
+            self.refresh_song();
+        }
+        if let Some(l) = &self.art_loader {
+            for (url, img) in l.take() {
+                if url == self.np.art_url {
+                    if let Some(img) = img {
+                        let n = 256;
+                        self.art = Some((url, std::sync::Arc::new(crate::bar::art::cover_square(&img, n))));
+                        self.dirty_main();
+                    }
+                }
+            }
+        }
+    }
+
+    fn refresh_song(&mut self) {
+        let Some(m) = &self.mpris else { return };
+        let np = m.now_playing();
+        if np.art_url != self.np.art_url && !np.art_url.is_empty() {
+            if let Some(l) = &self.art_loader {
+                l.request(&np.art_url);
+            }
+        }
+        self.np = np;
+        self.dirty_main();
+    }
+
+    fn dirty_main(&mut self) {
+        let m = self.main_index();
+        if let Some(s) = self.screens.get_mut(m) {
+            s.dirty = true;
+        }
+    }
+
+    fn click(&mut self) {
+        let Some((i, x, y)) = self.ptr else { return };
+        let Some(hit) = self.screens.get(i).and_then(|s| s.hits.iter().find(|(r, _)| (x as u32) >= r.x && (x as u32) < r.right() && (y as u32) >= r.y && (y as u32) < r.bottom()).map(|(_, h)| *h)) else { return };
+        let player = self.np.player.clone();
+        match hit {
+            Hit::Prev => self.mpris.iter().for_each(|m| m.previous(&player)),
+            Hit::PlayPause => self.mpris.iter().for_each(|m| m.play_pause(&player)),
+            Hit::Next => self.mpris.iter().for_each(|m| m.next(&player)),
+            Hit::Session => {
+                if let Some((_, to)) = self.session {
+                    switch_session(to);
+                }
+            }
+        }
+    }
+
+    fn update_hover(&mut self) {
+        let h = self.ptr.and_then(|(i, x, y)| self.screens.get(i).and_then(|s| s.hits.iter().find(|(r, _)| (x as u32) >= r.x && (x as u32) < r.right() && (y as u32) >= r.y && (y as u32) < r.bottom()).map(|(_, h)| *h)));
+        if h != self.hover {
+            self.hover = h;
+            self.dirty_main();
+        }
+    }
+
     fn caps(&self) -> bool {
         self.keyboard.caps()
     }
@@ -365,11 +456,28 @@ impl State {
             }
             let Some(pool) = s.pool.as_mut() else { continue };
             let Some(slot) = pool.busy.iter().position(|b| !b) else { continue };
-            let v = View { main: i == main, clock: &clock, date: &date, typed: self.password.chars().count(), status: self.status, caps, shake };
+            let song = (!self.np.player.is_empty()).then(|| Song {
+                title: if self.np.title.is_empty() { "Unknown" } else { &self.np.title },
+                artist: &self.np.artist,
+                playing: self.np.playing,
+                art: self.art.as_ref().filter(|(u, _)| *u == self.np.art_url).map(|(_, px)| (px, 256)),
+            });
+            let v = View {
+                main: i == main,
+                clock: &clock,
+                date: &date,
+                typed: self.password.chars().count(),
+                status: self.status,
+                caps,
+                shake,
+                song,
+                session: self.session.map(|(label, _)| label),
+                hover: self.hover,
+            };
             let n = (w * h) as usize;
             let px = unsafe { std::slice::from_raw_parts_mut(pool.map.as_mut_ptr().add(slot * n * 4) as *mut u32, n) };
             let mut b = Buf::new(px, w, h, w);
-            view::frame(&mut b, &s.bg, w, h, &v, &self.fonts);
+            s.hits = view::frame(&mut b, &s.bg, w, h, &v, &self.fonts);
             pool.busy[slot] = true;
             surface.attach(Some(&pool.bufs[slot]), 0, 0);
             surface.damage_buffer(0, 0, w as i32, h as i32);
@@ -461,6 +569,9 @@ impl Dispatch<WlSeat, ()> for State {
             if caps.contains(wl_seat::Capability::Keyboard) && st.keyboard_proxy.is_none() {
                 st.keyboard_proxy = Some(seat.get_keyboard(qh, ()));
             }
+            if caps.contains(wl_seat::Capability::Pointer) && st.pointer.is_none() {
+                st.pointer = Some(seat.get_pointer(qh, ()));
+            }
         }
     }
 }
@@ -486,6 +597,56 @@ impl Dispatch<WlKeyboard, ()> for State {
             _ => {}
         }
     }
+}
+
+impl Dispatch<WlPointer, ()> for State {
+    fn event(st: &mut Self, _: &WlPointer, ev: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match ev {
+            wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
+                st.ptr = st.screens.iter().position(|s| s.surface.as_ref() == Some(&surface)).map(|i| (i, surface_x, surface_y));
+                st.update_hover();
+            }
+            wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+                if let Some(p) = st.ptr.as_mut() {
+                    (p.1, p.2) = (surface_x, surface_y);
+                }
+                st.update_hover();
+            }
+            wl_pointer::Event::Leave { .. } => {
+                st.ptr = None;
+                st.update_hover();
+            }
+            wl_pointer::Event::Button { state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => st.click(),
+            _ => {}
+        }
+    }
+}
+
+/// The compositor not running, if installed: (button label, its name).
+fn session_switch() -> Option<(&'static str, &'static str)> {
+    let has = |p: &str| std::path::Path::new(p).exists();
+    if std::env::var_os("NIRI_SOCKET").is_some() {
+        has("/usr/share/wayland-sessions/hyprland-uwsm.desktop").then_some(("Switch to Hyprland", "hyprland"))
+    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        has("/usr/bin/niri-session").then_some(("Switch to niri", "niri"))
+    } else {
+        None
+    }
+}
+
+/// Start `to` from now on (`~/.zprofile` reads the choice) and end this
+/// session: tty1 logs in again and starts it, at its boot lock.
+fn switch_session(to: &str) {
+    if let Some(d) = state_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("session"), format!("{to}\n"));
+    }
+    let argv: &[&str] = if std::env::var_os("NIRI_SOCKET").is_some() {
+        &["niri", "msg", "action", "quit", "--skip-confirmation"]
+    } else {
+        &["hyprctl", "dispatch", "exit"]
+    };
+    let _ = std::process::Command::new(argv[0]).args(&argv[1..]).status();
 }
 
 wayland_client::delegate_noop!(State: ignore WlCompositor);
