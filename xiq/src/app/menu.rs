@@ -794,6 +794,14 @@ impl AppState {
             _ => return,
         };
         let (mw, mh) = if m.picker { (super::picker::W, super::picker::H) } else { size(&content, self.fonts.as_ref().unwrap()) };
+        // Shadows on: room around the menu for its shadow. The surface opens
+        // that much up-left (so the menu itself stays where it was asked
+        // for) — except against the screen's top / left edge, where the
+        // content moves in instead.
+        let room = if N::shadows() { 20 } else { 0 };
+        let (mx, my) = ((m.x - room).max(0), (m.y - room).max(0));
+        let (dx, dy) = ((m.x - mx) as u32, (m.y - my) as u32);
+        let (sw_, sh_) = (mw + dx + room as u32, mh + dy + room as u32);
         let pick = self.pick;
         let wall_opts = self.wall_accent_options(i);
         let output = self.outs[i].output.clone();
@@ -809,40 +817,49 @@ impl AppState {
             d.surf.surface = Some(surface);
             d.surf.layer = Some(layer);
         }
-        if d.pos != Some((m.x, m.y)) {
+        if d.pos != Some((m.x, m.y)) || d.geom.map(|g| (g.w, g.h)) != Some((sw_, sh_)) {
             if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
                 layer.set_layer(Layer::Overlay);
                 layer.set_anchor(Anchor::Top | Anchor::Left);
                 layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
                 layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                layer.set_size(crate::app::up(mw, d.surf.sc()), crate::app::up(mh, d.surf.sc()));
-                layer.set_margin(crate::app::upi(m.y, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(m.x, d.surf.sc()));
+                layer.set_size(crate::app::up(sw_, d.surf.sc()), crate::app::up(sh_, d.surf.sc()));
+                layer.set_margin(crate::app::upi(my, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(mx, d.surf.sc()));
                 surface.commit();
             }
             d.pos = Some((m.x, m.y));
+            d.geom = Some(crate::bar::nowplaying::Geom { margin_left: 0, w: sw_, h: sh_, body_w: mw });
         }
         if d.surf.request_map() {
             return;
         }
         let hover = drop_hover_target.filter(|t| matches!(t, Target::MenuRow(_)));
-        let (items, hits) = if m.picker {
+        let (mut items, hits) = if m.picker {
             super::picker::layout(&pick, *drop_hover_target, fonts, &wall_opts.0, wall_opts.1)
         } else {
             layout(&content, hover, fonts)
         };
-        d.hits = hits;
-        let input = vec![[0, 0, mw as i32, mh as i32]];
+        crate::ui::scene::translate_items(&mut items, dx, dy);
+        let shift = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+        d.hits = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
+        let input = vec![[dx as i32, dy as i32, mw as i32, mh as i32]];
         let changed = crate::ui::scene::damage(&d.surf.prev_items, &items, fonts);
         if changed.is_none() && d.drawn_h.is_some() {
             d.surf.change = Change::Nothing;
             return;
         }
-        let frost = frost_theme.then(|| crate::app::rounded_rects(0, 0, mw as i32, mh as i32, 13.0, 13.0));
+        let frost = frost_theme.then(|| crate::app::rounded_rects(dx as i32, dy as i32, mw as i32, mh as i32, 13.0, 13.0));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
+        // The theme's outline / shadow / glass rim, like the rest of xiq.
+        let deco = N::chrome_deco();
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Menu), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
+            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         if committed {
             d.drawn_h = Some(mh);
             d.surf.prev_items = items;

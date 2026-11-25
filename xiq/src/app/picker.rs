@@ -333,7 +333,12 @@ impl AppState {
         let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
         let sw = o.screen_w as i32;
         let (cx, cy) = match self.pointer.filter(|p| p.kind == Kind::Menu && p.out == m.out) {
-            Some(p) => (m.x + p.x as i32, m.y + p.y as i32),
+            // (The menu's surface starts up-left of it by its shadow room.)
+            Some(p) => {
+                let room = if N::shadows() { 20 } else { 0 };
+                let (ox, oy) = ((m.x - room).max(0), (m.y - room).max(0));
+                (ox + p.x as i32, oy + p.y as i32)
+            }
             None => (sw / 2, sh / 2 - H as i32 / 2 + 24),
         };
         let x = (cx - W as i32 / 2).clamp(0, (sw - W as i32).max(0));
@@ -356,7 +361,12 @@ impl AppState {
                 return;
             }
             Target::PickWheel => {
-                let (h, s) = wheel_at(x, y);
+                // (Pointer back into the picker's own layout: the wheel's
+                // area may sit shifted on the surface — the menu's shadow room.)
+                let (cx0, cy0) = wheel_center();
+                let ox = track.x as f64 - (cx0 - WHEEL_R) as u32 as f64;
+                let oy = track.y as f64 - (cy0 - WHEEL_R) as u32 as f64;
+                let (h, s) = wheel_at(x - ox, y - oy);
                 p.hsv = (h, s, v);
             }
             Target::PickValue => p.hsv = (h, s, slider_frac(track, x)),
