@@ -298,7 +298,10 @@ impl AppState {
         let np_widget = !self.bar_prefs.np(name);
         let clock_out = !self.bar_prefs.clock(name);
         // A tucked clock pill slides further up, out of the surface.
-        let tuck = if clock_out { 0.0 } else { self.tuck_of(i) };
+        // (With the clock off, the workspaces droplet in its place tucks
+        // away as the pill would: autohide / dodge.)
+        let ws_in_clock = clock_out && self.bar_prefs.of(name).ws_drop;
+        let tuck = if clock_out && !ws_in_clock { 0.0 } else { self.tuck_of(i) };
         let drop_reveal = if np_widget { 0.0 } else { self.drop_reveal.value() };
         let ws_drop = self.bar_prefs.of(name).ws_drop;
         let ws_drop_reveal = self.ws_drop.value();
@@ -384,7 +387,7 @@ impl AppState {
             // The workspace dots: their own droplet right of the clock pill
             // (tucking away with it: autohide / dodge), or in its place with
             // the clock off. Both roll up into the bar like the song.
-            let (anchor, out_of_sight) = if clock_out { (DropAt::InClock, 0.0) } else { (DropAt::RightOfClock, tuck) };
+            let (anchor, out_of_sight) = if clock_out { (DropAt::InClock, tuck) } else { (DropAt::RightOfClock, tuck) };
             ws_droplet_items(&mut items, &dots, w, bump_w, reveal, slide, ws_drop_reveal * (1.0 - out_of_sight), anchor, ind);
         }
         // The song where it always hangs, left of the clock pill (or where

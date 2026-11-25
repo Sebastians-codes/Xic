@@ -424,7 +424,9 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         y += ROW_H;
         let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
         // (The notch's clock pill, or a classic bar itself: how it hides.)
-        label(&mut items, y, if notch { "Clock pill" } else { "Behaviour" }, "");
+        // (The clock off, the workspaces droplet in its place goes by it.)
+        let what = if !notch { "Behaviour" } else if !m.bar.clock && m.bar.ws_drop { "Droplet" } else { "Clock pill" };
+        label(&mut items, y, what, "");
         seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
         y += ROW_H;
         // (Only for an always-visible pill: a hiding one reserves nothing. A
