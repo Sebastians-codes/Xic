@@ -83,6 +83,11 @@ impl Keyboard {
         self.set_modifiers(0, 0, 0, 0);
     }
 
+    /// Caps Lock is on.
+    pub fn caps(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| s.mod_name_is_active(xkb::MOD_NAME_CAPS, xkb::STATE_MODS_LOCKED))
+    }
+
     /// Ctrl is held (known only while one of our surfaces has keyboard
     /// focus — a widget gets it when clicked).
     pub fn ctrl(&self) -> bool {

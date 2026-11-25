@@ -279,7 +279,7 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
             };
         }
         (Choice::Look(l), Some(w)) => (super::widget::LOOKS[l as usize], w.look == l),
-        (Choice::LookAll, _) => ("Use this look everywhere", false),
+        (Choice::LookAll, _) => ("Use this style everywhere", false),
         (Choice::Outline(o), Some(w)) => (["No outline", "Subtle outline", "Accent outline"][o as usize % 3], w.outline == o),
         (Choice::Shadow, Some(w)) => ("Drop shadow", w.shadow),
         (Choice::FrostAccent, Some(w)) => ("Frosted accents", w.frost_accent.unwrap_or(false)),
@@ -739,14 +739,23 @@ impl AppState {
                 self.outs[out].drop_mut(wk).surf.change = Change::Full;
             }
             Choice::LookAll => {
-                let look = w.look;
+                // This applet's whole style on every applet: background,
+                // outline, shadows, frosting (so their edges match).
+                let src = w.clone();
                 for w in self.widgets.0.values_mut().chain(self.widgets.1.values_mut()) {
-                    w.look = look;
+                    w.look = src.look;
+                    w.outline = src.outline;
+                    w.shadow = src.shadow;
+                    w.text_shadow = src.text_shadow;
+                    w.frost_accent = src.frost_accent;
+                    w.frost_contents = src.frost_contents;
                 }
                 self.widgets.save();
                 for o in &mut self.outs {
                     for k in W::ALL {
-                        o.drop_mut(Kind::W(k)).surf.change = Change::Full;
+                        let d = o.drop_mut(Kind::W(k));
+                        d.surf.prev_items.clear();
+                        d.surf.change = Change::Full;
                     }
                 }
             }

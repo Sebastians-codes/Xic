@@ -53,6 +53,10 @@ pub enum Act {
     Fps(u8),
     /// Frosted contents (text, marks, accents) everywhere.
     FrostContents,
+    /// Lock after idle: index into `idle::LOCK_CHOICES`.
+    LockAfter(u8),
+    /// Screens off after the lock: index into `idle::OFF_CHOICES`.
+    ScreensOff(u8),
 }
 
 impl Act {
@@ -77,6 +81,8 @@ impl Act {
             Act::FrostAccents => (16, 0, 0),
             Act::Fps(k) => (17, k, 0),
             Act::FrostContents => (18, 0, 0),
+            Act::LockAfter(k) => (19, k, 0),
+            Act::ScreensOff(k) => (20, k, 0),
         }
     }
     fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
@@ -100,6 +106,8 @@ impl Act {
             16 => Act::FrostAccents,
             17 => Act::Fps(a),
             18 => Act::FrostContents,
+            19 => Act::LockAfter(a),
+            20 => Act::ScreensOff(a),
             _ => return None,
         })
     }
@@ -132,6 +140,7 @@ pub struct View {
     pub here: usize,
     pub sel: usize,
     pub bar_look: u8,
+    pub idle: super::idle::IdlePrefs,
 }
 
 /// The panel's height (the same however many monitors: one tab each).
@@ -140,6 +149,7 @@ pub fn height(_v: &View) -> u32 {
         + HEAD_H + 2 * ROW_H + GAP
         + HEAD_H + 5 * ROW_H + GAP
         + HEAD_H + 3 * ROW_H + GAP
+        + HEAD_H + 2 * ROW_H + GAP
         + HEAD_H + 6 * ROW_H
         + PAD - 6
 }
@@ -295,6 +305,22 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>, V
     switch_if(&mut items, &mut hits, x1 - 46, y, m.dock_reserve && can, Act::DockReserve.target(), can);
     y += ROW_H + GAP;
 
+    // LOCK & IDLE (all monitors)
+    head(&mut items, y, "LOCK & IDLE");
+    y += HEAD_H;
+    let mins = |m: &u32, never: &str| if *m == 0 { never.to_string() } else { format!("{m} min") };
+    let lock_labels: Vec<String> = super::idle::LOCK_CHOICES.iter().map(|m| mins(m, "Never")).collect();
+    let on = super::idle::LOCK_CHOICES.iter().position(|m| *m == v.idle.lock_min);
+    label(&mut items, y, "Lock after", "idle this long (it also locks before suspend)");
+    seg(&mut items, &mut hits, x1 - 62 * 6, y + (ROW_H - SEG_H) / 2, 62, &lock_labels, on, &|k| Act::LockAfter(k as u8));
+    y += ROW_H;
+    let off_labels: Vec<String> = super::idle::OFF_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("+{m} min") }).collect();
+    let on = super::idle::OFF_CHOICES.iter().position(|m| *m == v.idle.off_min);
+    let why = if v.idle.lock_min == 0 { "off while it never locks" } else { "screens off this long after the lock" };
+    label(&mut items, y, "Screens off", why);
+    seg(&mut items, &mut hits, x1 - 72 * 4, y + (ROW_H - SEG_H) / 2, 72, &off_labels, on, &|k| Act::ScreensOff(k as u8));
+    y += ROW_H + GAP;
+
     // THEME (all monitors)
     head(&mut items, y, "THEME \u{00b7} ALL MONITORS");
     y += HEAD_H;
@@ -357,6 +383,7 @@ impl AppState {
             here: here_k,
             sel: self.settings_tab.unwrap_or(here_k).min(named.len().saturating_sub(1)),
             bar_look: N::bar_look(),
+            idle: self.idle_prefs,
         }
     }
 
@@ -480,6 +507,14 @@ impl AppState {
                 crate::app::picker::save_theme();
                 self.forget_frames();
                 self.dirty_dock();
+            }
+            Act::LockAfter(k) => {
+                let m = super::idle::LOCK_CHOICES.get(k as usize).copied().unwrap_or(5);
+                self.set_idle_prefs(super::idle::IdlePrefs { lock_min: m, ..self.idle_prefs });
+            }
+            Act::ScreensOff(k) => {
+                let m = super::idle::OFF_CHOICES.get(k as usize).copied().unwrap_or(1);
+                self.set_idle_prefs(super::idle::IdlePrefs { off_min: m, ..self.idle_prefs });
             }
             Act::Colours => {
                 // The colour picker opens over the bar's menu spot.
@@ -607,6 +642,7 @@ mod tests {
             here: 0,
             sel: 0,
             bar_look: 0,
+            idle: Default::default(),
         }
     }
 

@@ -11,6 +11,7 @@ mod bar;
 mod config;
 mod ipc;
 mod launcher;
+mod lock;
 mod model;
 mod services;
 mod ui;
@@ -54,6 +55,10 @@ enum Src {
 fn main() -> Result<(), Box<dyn Error>> {
     // `xiq <command>`: act as the client of the running bar.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `xiq lock`: the lock screen (its own process, not a client).
+    if args.first().map(String::as_str) == Some("lock") {
+        std::process::exit(lock::run(&args[1..]));
+    }
     if !args.is_empty() {
         std::process::exit(ipc::client(&args));
     }
@@ -139,6 +144,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if app.vol_events.is_none() {
         eprintln!("xiq: pactl not found; polling volume every 2 s");
     }
+
+    // Lock before suspend / on `loginctl lock-session` (logind).
+    app::idle::start_logind();
 
     let tfd = timerfd_1hz();
     let wl_fd = conn.backend().poll_fd().as_raw_fd();

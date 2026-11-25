@@ -1,0 +1,4 @@
+# PAM for the xiq lock screen (xiq lock): the login stack, so the boot
+# lock also unlocks gnome-keyring (pam_gnome_keyring is in /etc/pam.d/login).
+# Installed by fedup (profile packages.toml).
+auth        include     login

@@ -51,7 +51,8 @@ pub fn local_clock_for_preview() -> crate::widgets::Clock {
 }
 mod widget;
 mod menu;
-mod picker;
+pub(crate) mod picker;
+pub(crate) mod idle;
 mod notifs;
 mod wallpaper;
 mod carousel;
@@ -73,6 +74,10 @@ pub struct AppState {
     pub comp: Option<WlCompositor>,
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub seat: Option<wayland_client::protocol::wl_seat::WlSeat>,
+    /// Idle notifications (lock / screens off) and their settings.
+    pub idle_mgr: Option<wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1>,
+    pub idle_notes: Vec<wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::ExtIdleNotificationV1>,
+    pub idle_prefs: idle::IdlePrefs,
     pub display: Option<wayland_client::protocol::wl_display::WlDisplay>,
     pub wl_pointer: Option<wayland_client::protocol::wl_pointer::WlPointer>,
     pub rel_mgr: Option<wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
@@ -242,6 +247,7 @@ impl AppState {
         picker::load_theme();
         Self {
             fonts: Some(fonts),
+            idle_prefs: idle::IdlePrefs::load(),
             model: BarModel::default(),
             reveal: crate::ui::anim::Anim::spring(0.0, N::REVEAL_K, 1.0), // start collapsed
             runner: Some(crate::services::Runner::new()),

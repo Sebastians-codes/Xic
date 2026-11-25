@@ -291,9 +291,22 @@ pub fn set_frost_accents(on: bool) {
 static ACCENT_OVR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static SECONDARY_OVR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The secondary was picked by hand: it no longer follows the wallpaper
+/// (the accent still does).
+static SECONDARY_MANUAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn secondary_manual() -> bool {
+    SECONDARY_MANUAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_secondary_manual(on: bool) {
+    SECONDARY_MANUAL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Draw with these primary / secondary colours until cleared (`None`).
+/// (A hand-picked secondary stays.)
 pub fn set_wall_colours(c: Option<(Rgba, Rgba)>) {
     let (a, s) = c.map_or((0, 0), |(a, s)| (u32::from_be_bytes(a).max(1), u32::from_be_bytes(s).max(1)));
+    let s = if secondary_manual() { 0 } else { s };
     ACCENT_OVR.store(a, std::sync::atomic::Ordering::Relaxed);
     SECONDARY_OVR.store(s, std::sync::atomic::Ordering::Relaxed);
 }

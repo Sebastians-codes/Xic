@@ -65,6 +65,11 @@ impl AppState {
             }
             "wl_seat" => {
                 self.seat = Some(registry.bind(name, bindable_ver::<WlSeat>(version), qh, ()));
+                self.setup_idle(qh);
+            }
+            "ext_idle_notifier_v1" => {
+                self.idle_mgr = Some(registry.bind(name, 1, qh, ()));
+                self.setup_idle(qh);
             }
             "wl_output" => {
                 let idx = self.outs.len();

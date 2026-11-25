@@ -217,6 +217,11 @@ impl AppState {
             }
             Target::WallColours => {
                 self.wall.match_colours = !self.wall.match_colours;
+                if self.wall.match_colours {
+                    // Matching again: the secondary follows the wallpaper too.
+                    N::set_secondary_manual(false);
+                    crate::app::picker::save_theme();
+                }
                 self.wall.save();
                 self.redraw_all();
             }
