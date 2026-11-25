@@ -48,6 +48,16 @@ pub struct Widget {
     pub frost_contents: Option<bool>,
     /// Grouped applets (the same id, on the same monitor) move as one.
     pub group: Option<u32>,
+    /// The compositor's blur behind the card; `None` = with the Frosted
+    /// look only (see [`Widget::blurred`]).
+    pub blur: Option<bool>,
+}
+
+impl Widget {
+    /// Blurred behind: as set, else with the Frosted look.
+    pub fn blurred(&self) -> bool {
+        self.blur.unwrap_or(self.look == LOOK_FROST)
+    }
 }
 
 pub const LOOK_CARD: u8 = 0;
@@ -250,6 +260,7 @@ impl Widgets {
                         frost_accent: w["frost_accent"].as_bool(),
                         frost_contents: w["frost_contents"].as_bool(),
                         group: w["group"].as_u64().map(|g| g as u32),
+                        blur: w["blur"].as_bool(),
                     };
                     // "kind@output" (older files: just "kind").
                     let kind = W::from_key(k.split('@').next()?)?;
@@ -268,7 +279,7 @@ impl Widgets {
                         "output": w.output, "x": w.x, "y": w.y, "locked": w.locked, "top": w.top,
                         "style": w.style, "look": w.look, "mirror": w.mirror, "scale": w.scale, "size": w.size.map(|(a, b)| [a, b]),
                         "outline": w.outline, "shadow": w.shadow, "text_shadow": w.text_shadow, "frost_accent": w.frost_accent, "frost_contents": w.frost_contents,
-                        "group": w.group,
+                        "group": w.group, "blur": w.blur,
                     });
                     (format!("{}@{out}", k.key()), v)
                 })
@@ -491,7 +502,7 @@ impl AppState {
     /// before the drop, and start the detach animation.
     fn add_widget(&mut self, w: W, out: usize, x: i32, y: i32) {
         let name = self.outs[out].name.clone();
-        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
+        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
         // Detached on this monitor before: everything as it was (design,
         // look, place, lock, layer).
         let widget = self.widgets.1.remove(&(w, name.clone())).map(|old| Widget { mirror: false, ..old }).unwrap_or(fresh);
@@ -1049,7 +1060,8 @@ impl AppState {
         let scale_rect = |r: Rect| Rect::new(sz(r.x), sz(r.y), sz(r.w), sz(r.h));
         let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: scale_rect(h.area), track: scale_rect(h.track), target: h.target }).collect();
         let blur = self.blur();
-        let frosted = w.look == LOOK_FROST;
+        // (A see-through card of any look can have the blur too.)
+        let frosted = w.blurred() && w.look != LOOK_CLEAR;
         let AppState { fonts, outs, shm, comp, .. } = self;
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let d = outs[i].drop_mut(wk);
@@ -1211,7 +1223,7 @@ mod tests {
         let mut o = Out::new(<wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade()));
         (o.name, o.screen_w, o.geom_w, o.geom_h) = ("A".into(), 1920, 1920, 1080);
         app.outs.push(o);
-        let w = |x, y| Widget { output: "A".into(), x, y, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
+        let w = |x, y| Widget { output: "A".into(), x, y, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
         // Two cards one above the other (touching), one far away.
         for (k, (x, y)) in [(W::Clock, (100, 100)), (W::Cal, (100, 306)), (W::Stats, (900, 600))] {
             app.widgets.0.insert((k, "A".into()), w(x, y));
@@ -1237,9 +1249,9 @@ mod tests {
 
     #[test]
     fn widgets_round_trip_json() {
-        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
+        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
         let ws = Widgets(
-            [((W::Np, "OUT-A".into()), Widget { group: Some(7), ..w("OUT-A", -12, 3, false) }), ((W::Np, "OUT-B".into()), w("OUT-B", 40, 5, false))].into_iter().collect(),
+            [((W::Np, "OUT-A".into()), Widget { group: Some(7), blur: Some(true), ..w("OUT-A", -12, 3, false) }), ((W::Np, "OUT-B".into()), w("OUT-B", 40, 5, false))].into_iter().collect(),
             [((W::Cal, "OUT-A".into()), w("OUT-A", 5, 1, false))].into_iter().collect(),
         );
         assert_eq!(Widgets::parse(&ws.to_json()), ws, "two monitors, each its own now playing");
@@ -1251,7 +1263,7 @@ mod tests {
 
     #[test]
     fn mirrored_edits_follow_but_others_dont() {
-        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
+        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
         let mut ws = Widgets::default();
         ws.0.insert((W::Stats, "A".into()), w("A", true));
         ws.0.insert((W::Stats, "B".into()), w("B", true));

@@ -38,6 +38,8 @@ pub enum Choice {
     Look(u8),
     /// Give every applet this one's background look.
     LookAll,
+    /// The compositor's blur behind it.
+    Blur,
     /// Outline: off / subtle / accent.
     Outline(u8),
     /// A drop shadow under the card.
@@ -192,7 +194,7 @@ fn rows(c: &Content) -> Vec<Row> {
             }
             v.push(head("background"));
             v.extend((0..super::widget::LOOKS.len() as u8).map(|l| Row::Item(Choice::Look(l))));
-            v.extend([Row::Item(Choice::LookAll), Row::Item(Choice::Accent), Row::Sep]);
+            v.extend([Row::Item(Choice::Blur), Row::Item(Choice::LookAll), Row::Item(Choice::Accent), Row::Sep]);
             v.push(head("edges"));
             v.extend((0..3).map(|o| Row::Item(Choice::Outline(o))));
             v.extend([Row::Item(Choice::Shadow), Row::Item(Choice::TextShadow), Row::Item(Choice::FrostAccent), Row::Item(Choice::FrostContents), Row::Sep]);
@@ -274,6 +276,7 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
             (names.get(s as usize).copied().unwrap_or("?"), w.style == s)
         }
         (Choice::Mirror, Some(w)) => ("Show on all monitors", w.mirror),
+        (Choice::Blur, Some(w)) => ("Blur behind", w.blurred()),
         (Choice::Group, Some(w)) => (if w.group.is_some() { "Ungroup" } else { "Group with applets it touches" }, false),
         (Choice::ResetSize, Some(w)) => {
             return match w.size {
@@ -707,6 +710,10 @@ impl AppState {
                     self.edit_widget(k, out, |w| w.locked = locked);
                 }
             }
+            Choice::Blur => {
+                let on = !w.blurred();
+                self.edit_widget(wk, out, |w| w.blur = Some(on))
+            }
             Choice::Group => {
                 if w.group.is_some() {
                     self.ungroup(wk, out);
@@ -755,7 +762,7 @@ impl AppState {
             }
             Choice::LookAll => {
                 // This applet's whole style on every applet: background,
-                // outline, shadows, frosting (so their edges match).
+                // blur, outline, shadows, frosting (so their edges match).
                 let src = w.clone();
                 for w in self.widgets.0.values_mut().chain(self.widgets.1.values_mut()) {
                     w.look = src.look;
@@ -764,6 +771,7 @@ impl AppState {
                     w.text_shadow = src.text_shadow;
                     w.frost_accent = src.frost_accent;
                     w.frost_contents = src.frost_contents;
+                    w.blur = src.blur;
                 }
                 self.widgets.save();
                 for o in &mut self.outs {
@@ -890,7 +898,7 @@ mod tests {
     fn every_choice_has_a_row_target() {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
         let fonts = FontSet::new(p(), p());
-        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
+        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
         for k in [Kind::W(W::Np), Kind::W(W::Cal), Kind::W(W::Stats)] {
             let c = Content::Widget(k, &w);
             let (_, hits) = layout(&c, None, &fonts);
