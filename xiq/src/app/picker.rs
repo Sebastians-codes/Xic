@@ -307,7 +307,76 @@ pub fn save_theme() {
     }
 }
 
+/// Ghostty and niri follow xiq's theme: xiq writes a small file each of them
+/// includes (`~/.config/ghostty/xiq.ghostty`, `~/.config/niri/xiq.kdl`, both
+/// git-ignored), and asks them to reload when it changes.
+fn hex6(c: Rgba) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+/// Ghostty: the theme's background (with its opacity), text and accent.
+fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
+    let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
+    let opacity = (bg[3] as f32 / 255.0).clamp(0.6, 1.0);
+    format!(
+        "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
+         background = {}\nforeground = {}\ncursor-color = {}\ncursor-text = {}\n\
+         selection-background = {}\nselection-foreground = {}\nbackground-opacity = {:.2}\n",
+        hex6(bg),
+        hex6(fg),
+        hex6(accent),
+        hex6(bg),
+        hex6(sel),
+        hex6(fg),
+        opacity
+    )
+}
+
+/// niri: the focus ring follows xiq's outline (off / subtle / accent), the
+/// window shadows its shadow switch.
+fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
+    let ring = match outline {
+        1 => format!("    focus-ring {{\n        width 1\n        active-color \"{}38\"\n        inactive-color \"#00000000\"\n    }}\n", hex6(fg)),
+        2 => format!("    focus-ring {{\n        width 1\n        active-color \"{}e6\"\n        inactive-color \"#00000000\"\n    }}\n", hex6(accent)),
+        _ => "    focus-ring { off; }\n".to_string(),
+    };
+    let shadow = if shadow {
+        "    shadow {\n        on\n        softness 24\n        spread 2\n        offset x=0 y=4\n        color \"#00000070\"\n    }\n"
+    } else {
+        "    shadow { off; }\n"
+    };
+    format!("// Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; config.kdl includes it.\nlayout {{\n{ring}{shadow}}}\n")
+}
+
+/// Write `text` to `path` if it differs; true if it did.
+fn write_if_changed(path: &std::path::Path, text: &str) -> bool {
+    if std::fs::read_to_string(path).is_ok_and(|t| t == text) {
+        return false;
+    }
+    let tmp = path.with_extension("xiq-tmp");
+    std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_ok()
+}
+
 impl AppState {
+    /// Bring Ghostty's and niri's theme files up to date (cheap when
+    /// nothing changed: a compare). With the wallpaper's colours matched,
+    /// the focused monitor's are the ones shown.
+    pub(super) fn export_theme(&mut self) {
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
+        let wall = if self.wall.match_colours { self.outs.get(self.focused_out()).and_then(|o| o.wall.col_shown) } else { None };
+        let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
+        let (bg, fg) = (Role::Background.get(), Role::Text.get());
+        let gdir = home.join(".config/ghostty");
+        if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent)) {
+            // Ghostty reloads its config on SIGUSR2 (every open window).
+            let _ = std::process::Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
+        }
+        let ndir = home.join(".config/niri");
+        if ndir.is_dir() && write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent)) && std::env::var_os("NIRI_SOCKET").is_some() {
+            let _ = std::process::Command::new("niri").args(["msg", "action", "load-config-file"]).stdout(std::process::Stdio::null()).status();
+        }
+    }
+
     /// Set a theme colour and redraw everything.
     pub(super) fn apply_color(&mut self, role: Role, c: Rgba) {
         role.set(c);
