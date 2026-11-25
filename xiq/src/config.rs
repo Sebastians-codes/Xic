@@ -303,8 +303,9 @@ pub fn theme_track() -> Rgba {
     SECONDARY_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes()
 }
 
+/// (The accent is always opaque — see-through is the frosted look's job.)
 pub fn set_accent(c: Rgba) {
-    ACCENT_RT.store(u32::from_be_bytes(c), std::sync::atomic::Ordering::Relaxed);
+    ACCENT_RT.store(u32::from_be_bytes([c[0], c[1], c[2], 255]), std::sync::atomic::Ordering::Relaxed);
 }
 
 static SECONDARY_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(TRACK));
@@ -385,10 +386,12 @@ impl Role {
 
     pub fn get(self) -> Rgba {
         match self {
-            Role::Primary => accent(),
+            // (The chosen colours, never the frosted ones they're drawn
+            // with: saving those compounded the frosting at every save.)
+            Role::Primary => accent_solid(),
             Role::Secondary => track(),
             Role::Background => bg(),
-            Role::Text => fg(),
+            Role::Text => fg_raw(),
         }
     }
 
