@@ -64,8 +64,6 @@ pub enum Act {
     BarStyle(u8),
     /// Frosting everywhere: off / accents / everything (contents).
     Frost(u8),
-    /// The terminal's opacity: index into `N::TERM_CHOICES`.
-    TermOpacity(u8),
 }
 
 impl Act {
@@ -94,7 +92,6 @@ impl Act {
             Act::ScreensOff(k) => (20, k, 0),
             Act::BarStyle(s) => (21, s, 0),
             Act::Frost(k) => (22, k, 0),
-            Act::TermOpacity(k) => (23, k, 0),
         }
     }
     fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
@@ -122,7 +119,6 @@ impl Act {
             20 => Act::ScreensOff(a),
             21 => Act::BarStyle(a),
             22 => Act::Frost(a),
-            23 => Act::TermOpacity(a),
             _ => return None,
         })
     }
@@ -241,7 +237,7 @@ pub fn height(_v: &View) -> u32 {
         + HEAD_H + 6 * ROW_H + GAP
         + HEAD_H + 3 * ROW_H + GAP
         + HEAD_H + 2 * ROW_H + GAP
-        + HEAD_H + 6 * ROW_H
+        + HEAD_H + 5 * ROW_H
         + PAD - 6
 }
 
@@ -471,11 +467,6 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
     label(&mut items, y, "Frosted", "see-through accents, or all text too");
     seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
     y += ROW_H;
-    let term_labels: Vec<String> = N::TERM_CHOICES.iter().map(|p| format!("{p}%")).collect();
-    let on = N::TERM_CHOICES.iter().position(|p| *p == N::term_opacity());
-    label(&mut items, y, "Terminal opacity", "Ghostty's background");
-    seg(&mut items, &mut hits, x1 - 56 * 6, y + (ROW_H - SEG_H) / 2, 56, &term_labels, on, &|k| Act::TermOpacity(k as u8));
-    y += ROW_H;
     let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
     let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
     label(&mut items, y, "Frame rate", "animations and redraws (Auto: the display's)");
@@ -649,11 +640,6 @@ impl AppState {
                 crate::app::picker::save_theme();
                 self.forget_frames();
                 self.dirty_dock();
-            }
-            Act::TermOpacity(k) => {
-                N::set_term_opacity(N::TERM_CHOICES.get(k as usize).copied().unwrap_or(90));
-                crate::app::picker::save_theme();
-                self.export_theme(); // (Ghostty follows right away)
             }
             Act::Fps(k) => {
                 N::set_fps_cap(N::FPS_CHOICES.get(k as usize).copied().unwrap_or(0));

@@ -285,7 +285,6 @@ pub fn load_theme() {
     N::set_frost_accents(v["frost_accents"].as_bool().unwrap_or(false));
     N::set_frost_contents(v["frost_contents"].as_bool().unwrap_or(false));
     N::set_fps_cap(v["fps"].as_u64().map_or(0, |f| f.min(1000) as u16));
-    N::set_term_opacity(v["term_opacity"].as_u64().map_or(90, |p| p.min(100) as u8));
     N::set_secondary_manual(v["secondary_manual"].as_bool().unwrap_or(false));
 }
 
@@ -301,7 +300,6 @@ pub fn save_theme() {
     m.insert("frost_accents".into(), N::frost_accents().into());
     m.insert("frost_contents".into(), N::frost_contents().into());
     m.insert("fps".into(), N::fps_cap().into());
-    m.insert("term_opacity".into(), N::term_opacity().into());
     m.insert("secondary_manual".into(), N::secondary_manual().into());
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, serde_json::Value::Object(m).to_string()).is_ok() {
@@ -316,9 +314,9 @@ fn hex6(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// Ghostty: the theme's background colour, text and accent, and the
-/// terminal opacity set in xiq (its own: not the look's).
-fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba, opacity: u8) -> String {
+/// Ghostty: the theme's background as xiq draws it (with the focused
+/// monitor's look: frosted / glass see-through), text and accent.
+fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
     let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
     format!(
         "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
@@ -330,7 +328,7 @@ fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba, opacity: u8) -> String {
         hex6(bg),
         hex6(sel),
         hex6(fg),
-        opacity as f32 / 100.0,
+        bg[3] as f32 / 255.0,
     )
 }
 
@@ -399,9 +397,21 @@ impl AppState {
         // As xiq draws it: frosted with Settings → Theme's frosted accents.
         let accent = if N::frost_accents() || N::frost_contents() { N::frosted(accent) } else { accent };
         let fg = Role::Text.get();
-        let bg = Role::Background.get();
+        // The background as the focused monitor's look draws it.
+        let mut bg = Role::Background.get();
+        let name = self.outs.get(self.focused_out()).map(|o| o.name.clone()).unwrap_or_default();
+        let look = self.bar_prefs.of(&name).look.unwrap_or_else(|| {
+            N::set_monitor_look(None);
+            N::bar_look()
+        });
+        bg[3] = match look {
+            1 => (bg[3] as f32 * 0.62) as u8,
+            2 => 0,
+            3 => (bg[3] as f32 * 0.45) as u8,
+            _ => bg[3],
+        };
         let gdir = home.join(".config/ghostty");
-        if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent, N::term_opacity())) {
+        if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent)) {
             // Ghostty reloads its config on SIGUSR2 (every open window).
             let _ = std::process::Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
         }

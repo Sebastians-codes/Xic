@@ -240,19 +240,6 @@ pub fn set_fps_cap(f: u16) {
     FPS_CAP.store(f, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The terminal's (Ghostty's) background opacity, % (Settings → Theme):
-/// its own, not the look's — a wall of thin text needs more behind it than
-/// xiq's cards do.
-static TERM_OPACITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(90);
-pub const TERM_CHOICES: [u8; 6] = [50, 60, 70, 80, 90, 100];
-
-pub fn term_opacity() -> u8 {
-    TERM_OPACITY.load(std::sync::atomic::Ordering::Relaxed)
-}
-pub fn set_term_opacity(p: u8) {
-    TERM_OPACITY.store(p.clamp(10, 100), std::sync::atomic::Ordering::Relaxed);
-}
-
 /// A frosted colour back to the plain one ([`frosted`] undone).
 pub fn unfrosted(c: Rgba) -> Rgba {
     let drop = |v: u8| ((v as f32 - 255.0 * 0.32) / 0.68).round().clamp(0.0, 255.0) as u8;
