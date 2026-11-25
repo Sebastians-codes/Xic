@@ -285,6 +285,7 @@ pub fn load_theme() {
     N::set_frost_accents(v["frost_accents"].as_bool().unwrap_or(false));
     N::set_frost_contents(v["frost_contents"].as_bool().unwrap_or(false));
     N::set_fps_cap(v["fps"].as_u64().map_or(0, |f| f.min(1000) as u16));
+    N::set_term_opacity(v["term_opacity"].as_u64().map_or(90, |p| p.min(100) as u8));
     N::set_secondary_manual(v["secondary_manual"].as_bool().unwrap_or(false));
 }
 
@@ -300,6 +301,7 @@ pub fn save_theme() {
     m.insert("frost_accents".into(), N::frost_accents().into());
     m.insert("frost_contents".into(), N::frost_contents().into());
     m.insert("fps".into(), N::fps_cap().into());
+    m.insert("term_opacity".into(), N::term_opacity().into());
     m.insert("secondary_manual".into(), N::secondary_manual().into());
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, serde_json::Value::Object(m).to_string()).is_ok() {
@@ -314,22 +316,21 @@ fn hex6(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// Ghostty: the theme's background colour, text and accent (its opacity
-/// stays Ghostty's own).
-fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
+/// Ghostty: the theme's background colour, text and accent, and the
+/// terminal opacity set in xiq (its own: not the look's).
+fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba, opacity: u8) -> String {
     let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
-    // (Colours only: how see-through the terminal is stays Ghostty's own
-    // `background-opacity`, so it stays readable over any wallpaper.)
     format!(
         "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
          background = {}\nforeground = {}\ncursor-color = {}\ncursor-text = {}\n\
-         selection-background = {}\nselection-foreground = {}\n",
+         selection-background = {}\nselection-foreground = {}\nbackground-opacity = {:.2}\n",
         hex6(bg),
         hex6(fg),
         hex6(accent),
         hex6(bg),
         hex6(sel),
         hex6(fg),
+        opacity as f32 / 100.0,
     )
 }
 
@@ -400,7 +401,7 @@ impl AppState {
         let fg = Role::Text.get();
         let bg = Role::Background.get();
         let gdir = home.join(".config/ghostty");
-        if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent)) {
+        if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent, N::term_opacity())) {
             // Ghostty reloads its config on SIGUSR2 (every open window).
             let _ = std::process::Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
         }

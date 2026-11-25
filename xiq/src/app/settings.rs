@@ -62,6 +62,10 @@ pub enum Act {
     ScreensOff(u8),
     /// The bar's style on this monitor (`BAR_STYLES`).
     BarStyle(u8),
+    /// Frosting everywhere: off / accents / everything (contents).
+    Frost(u8),
+    /// The terminal's opacity: index into `N::TERM_CHOICES`.
+    TermOpacity(u8),
 }
 
 impl Act {
@@ -89,6 +93,8 @@ impl Act {
             Act::LockAfter(k) => (19, k, 0),
             Act::ScreensOff(k) => (20, k, 0),
             Act::BarStyle(s) => (21, s, 0),
+            Act::Frost(k) => (22, k, 0),
+            Act::TermOpacity(k) => (23, k, 0),
         }
     }
     fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
@@ -115,6 +121,8 @@ impl Act {
             19 => Act::LockAfter(a),
             20 => Act::ScreensOff(a),
             21 => Act::BarStyle(a),
+            22 => Act::Frost(a),
+            23 => Act::TermOpacity(a),
             _ => return None,
         })
     }
@@ -369,25 +377,26 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
     switch(&mut items, &mut hits, x1 - 46, y, m.bar.clock, Act::BarClock.target());
     y += ROW_H;
     let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
-    if notch {
-        label(&mut items, y, "Clock pill", "");
-        seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
-    } else {
-        label(&mut items, y, "Clock pill", "notch only");
-    }
+    // (The notch's clock pill, or a classic bar itself: how it hides.)
+    label(&mut items, y, if notch { "Clock pill" } else { "Behaviour" }, "");
+    seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
     y += ROW_H;
     // (Only for an always-visible pill: a hiding one reserves nothing. A
     // classic bar always reserves its space.)
     let can = notch && m.bar.clock && m.bar.clock_mode == 0;
     let why = match (notch, m.bar.clock, m.bar.clock_mode) {
-        (false, _, _) => "a Full or Floating bar always keeps windows below it".to_string(),
+        (false, _, 0) => "windows stay below the bar".to_string(),
+        (false, _, 1) => "off while the bar is set to Autohide".to_string(),
+        (false, _, _) => "off while the bar is set to Dodge windows".to_string(),
         (_, false, _) => "off while the clock is hidden".to_string(),
         (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
         (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
         _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
     };
     label(&mut items, y, "Reserve space", &why);
-    switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
+    if notch {
+        switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
+    } // (a classic bar reserves its space by itself while always visible)
     y += ROW_H + GAP;
 
     // DOCK
@@ -458,11 +467,16 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
     label(&mut items, y, "Shadow", "a soft drop shadow under the same");
     switch(&mut items, &mut hits, x1 - 46, y, N::shadows(), Act::Shadow.target());
     y += ROW_H;
-    label(&mut items, y, "Frosted accents", "see-through accent colour everywhere (applets can differ)");
-    switch(&mut items, &mut hits, x1 - 46, y, N::frost_accents(), Act::FrostAccents.target());
+    // (Everything frosted includes the accents.)
+    let frost_labels: Vec<String> = ["Off", "Accents", "Everything"].iter().map(|s| s.to_string()).collect();
+    let on = if N::frost_contents() { 2 } else if N::frost_accents() { 1 } else { 0 };
+    label(&mut items, y, "Frosted", "see-through accents, or all text too");
+    seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
     y += ROW_H;
-    label(&mut items, y, "Frosted contents", "text, marks and accents frosted (any background; applets can differ)");
-    switch(&mut items, &mut hits, x1 - 46, y, N::frost_contents(), Act::FrostContents.target());
+    let term_labels: Vec<String> = N::TERM_CHOICES.iter().map(|p| format!("{p}%")).collect();
+    let on = N::TERM_CHOICES.iter().position(|p| *p == N::term_opacity());
+    label(&mut items, y, "Terminal opacity", "Ghostty's background");
+    seg(&mut items, &mut hits, x1 - 56 * 6, y + (ROW_H - SEG_H) / 2, 56, &term_labels, on, &|k| Act::TermOpacity(k as u8));
     y += ROW_H;
     let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
     let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
@@ -630,6 +644,18 @@ impl AppState {
                 crate::app::picker::save_theme();
                 self.forget_frames();
                 self.dirty_dock();
+            }
+            Act::Frost(k) => {
+                N::set_frost_accents(k >= 1);
+                N::set_frost_contents(k >= 2);
+                crate::app::picker::save_theme();
+                self.forget_frames();
+                self.dirty_dock();
+            }
+            Act::TermOpacity(k) => {
+                N::set_term_opacity(N::TERM_CHOICES.get(k as usize).copied().unwrap_or(90));
+                crate::app::picker::save_theme();
+                self.export_theme(); // (Ghostty follows right away)
             }
             Act::Fps(k) => {
                 N::set_fps_cap(N::FPS_CHOICES.get(k as usize).copied().unwrap_or(0));

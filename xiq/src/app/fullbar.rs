@@ -22,6 +22,23 @@ impl AppState {
         (0..self.outs.len()).any(|i| self.bar_style(i) != STYLE_NOTCH)
     }
 
+    /// A classic bar on monitor `i` slides away (the clock pill's setting:
+    /// autohide, or dodge while a window covers it) — never while one of
+    /// its panels or its menu is open.
+    pub(super) fn classic_tucked(&self, i: usize) -> bool {
+        let Some(o) = self.outs.get(i) else { return false };
+        let panels = i == self.active_out
+            && [&self.np_ext, &self.cal_ext, &self.sys_ext].iter().any(|t| t.target() > 0.0 || t.value() > 0.001);
+        if panels || self.menu.is_some_and(|m| m.out == i) {
+            return false;
+        }
+        match self.bar_prefs.of(&o.name).clock_mode {
+            1 => true,
+            2 => self.dock_covered(i, Rect::new(0, 0, o.screen_w.max(1), N::BAR_H)),
+            _ => false,
+        }
+    }
+
     /// The style changed: set the surface up afresh (anchors, size, the
     /// reserved space and where the panels hang are all re-sent).
     pub(super) fn bar_style_switch(&mut self, i: usize, style: u8) {
@@ -75,6 +92,11 @@ impl AppState {
 
     pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, h: u32, style: u8) {
         let sw = if self.outs[i].screen_w > 0 { self.outs[i].screen_w } else { w };
+        let prefs_mode = self.bar_prefs.of(&self.outs[i].name).clock_mode;
+        // Slid up out of sight by this much (autohide / dodge): the shadow
+        // under it goes too.
+        let away = N::BAR_H + if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
+        let shift = (self.tuck_of(i) * away as f32).round() as u32;
         // Across the top edge (the compositor gives it the screen's width),
         // taller while a panel is open: it draws their backgrounds.
         let want_h = self.bar_surface_h(i);
@@ -89,11 +111,12 @@ impl AppState {
                 o.sized = true;
                 o.bar_req_h = want_h;
             }
-            // Always there: windows tile below it.
-            let zone = N::BAR_H as i32;
+            // Always visible: windows tile below it. Hiding (autohide /
+            // dodge): it floats over them, on the screen edge.
+            let zone = if prefs_mode == 0 { N::BAR_H as i32 } else { -1 };
             if o.bar_zone != zone {
                 if let Some(layer) = &o.bar.layer {
-                    layer.set_exclusive_zone(upi(zone, o.ui_scale()));
+                    layer.set_exclusive_zone(if zone < 0 { -1 } else { upi(zone, o.ui_scale()) });
                 }
                 o.bar_zone = zone;
                 o.bar.change = Change::Full;
@@ -160,9 +183,17 @@ impl AppState {
             });
         }
         let (bar, _) = full::frame(style, w);
-        let input = vec![[bar.x as i32, bar.y as i32, bar.w as i32, bar.h as i32]];
+        // What shows of it (slid up by `shift`); tucked all the way, a thin
+        // strip along the screen edge peeks it out.
+        let vis = (bar.bottom() as i32 - shift as i32).max(0);
+        let input = if vis < 4 {
+            vec![[0, 0, w as i32, 4]]
+        } else {
+            vec![[bar.x as i32, (bar.y as i32 - shift as i32).max(0), bar.w as i32, vis - (bar.y as i32 - shift as i32).max(0)]]
+        };
         // Partial redraw: only what changed (a level, the clock, a hover).
-        let changed = if out.bar.prev_slide == Some(0) {
+        // A sliding bar moves every pixel: full frames.
+        let changed = if shift == 0 && out.bar.prev_slide == Some(0) {
             match crate::ui::scene::damage(&out.bar.prev_items, &items, fonts) {
                 Some(r) => Some(r),
                 None if out.bar.input.as_ref() == Some(&input) && out.bar.settled() => {
@@ -174,7 +205,17 @@ impl AppState {
         } else {
             None
         };
-        let frost = frost_theme.then(|| out.bar.trace_region(&shapes, w, h, fonts));
+        // (Blur behind the shapes, slid up with them.)
+        let frost = frost_theme.then(|| {
+            out.bar
+                .trace_region(&shapes, w, h, fonts)
+                .into_iter()
+                .filter_map(|[x, y, rw, rh]| {
+                    let (y0, y1) = ((y - shift as i32).max(0), y + rh - shift as i32);
+                    (y1 > y0).then_some([x, y0, rw, y1 - y0])
+                })
+                .collect::<Vec<_>>()
+        });
         out.bar.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline / shadow: a full bar's top and ends lie on the screen edge.
         let deco = N::chrome_deco();
@@ -189,11 +230,14 @@ impl AppState {
             deco_c.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
             deco_c.over(&mut b.clipped(clip), deco);
+            if shift > 0 {
+                b.shift_up(shift);
+            }
         });
         out.bar.deco = deco_c;
         if committed {
             out.bar.prev_items = items;
-            out.bar.prev_slide = Some(0);
+            out.bar.prev_slide = Some(shift);
         }
     }
 }

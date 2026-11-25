@@ -199,6 +199,9 @@ impl AppState {
     }
 
     pub(super) fn clock_tucked(&self, i: usize) -> bool {
+        if self.bar_style(i) != STYLE_NOTCH {
+            return self.classic_tucked(i);
+        }
         let closed = self.reveal_of(i) < 0.02;
         let name = self.outs.get(i).map(|o| o.name.as_str()).unwrap_or("");
         match self.bar_prefs.of(name).clock_mode {

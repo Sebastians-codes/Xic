@@ -679,20 +679,39 @@ mod tests {
         assert!(app.fading.is_none(), "collapsed bar is let go");
     }
 
-    #[test]
-    fn classic_bar_is_open_and_its_dot_opens_the_sys_panel() {
+    /// An app with monitors "A" (a classic bar of `style`, behaving as
+    /// `mode`: always / autohide / dodge) and "B" (the notch), on inert
+    /// output objects (a socket pair, no server).
+    fn two_monitors(style: u8, mode: u8) -> AppState {
         let mut app = AppState { runner: None, ..Default::default() };
-        // Two monitors on an inert output object (a socket pair, no server).
-        let (sock, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::mem::forget(peer);
         let backend = wayland_client::backend::Backend::connect(sock).unwrap();
         for name in ["A", "B"] {
             let wl = <WlOutput as wayland_client::Proxy>::inert(backend.downgrade());
             let mut o = Out::new(wl);
             o.name = name.into();
+            o.screen_w = 1920;
             app.outs.push(o);
         }
         // (Straight into the map: `edit` would save to the real bar.json.)
-        app.bar_prefs.monitors.insert("A".into(), super::super::scale::BarMon { style: STYLE_FULL, ..Default::default() });
+        app.bar_prefs.monitors.insert("A".into(), super::super::scale::BarMon { style, clock_mode: mode, ..Default::default() });
+        app
+    }
+
+    #[test]
+    fn classic_bar_autohides_but_not_with_a_panel_open() {
+        let mut app = two_monitors(STYLE_FLOAT, 1);
+        assert!(app.clock_tucked(0), "autohide: away");
+        app.sys_ext.to(1.0);
+        assert!(!app.clock_tucked(0), "its system panel is open: it stays");
+        let app = two_monitors(STYLE_FULL, 0);
+        assert!(!app.clock_tucked(0), "always visible");
+    }
+
+    #[test]
+    fn classic_bar_is_open_and_its_dot_opens_the_sys_panel() {
+        let mut app = two_monitors(STYLE_FULL, 0);
         assert_eq!(app.reveal_of(0), 1.0, "a classic bar is always there");
         assert_eq!(app.reveal_of(1), 0.0, "the notch on the other monitor stays closed");
         let dot = Rect::new(1800, 0, 20, N::BAR_H);
