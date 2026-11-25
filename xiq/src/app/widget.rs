@@ -811,7 +811,11 @@ impl AppState {
         let dx = (x.round() as i32 - cur.0).clamp(-bx, (sw - br).max(-bx));
         let dy = (y.round() as i32 - cur.1).clamp(-by, (sh - bb).max(-by));
         let moved = Rect::new((bx + dx) as u32, (by + dy) as u32, b.w, b.h);
-        let (sx, sy) = snap(moved, o.screen_w, sh as u32, o.bar_zone.max(0) as u32, crate::bar::full::gaps().0, &self.cards_except(out, members));
+        let (sx, sy) = if N::snap_on() {
+            snap(moved, o.screen_w, sh as u32, o.bar_zone.max(0) as u32, crate::bar::full::gaps().0, &self.cards_except(out, members))
+        } else {
+            (0, 0)
+        };
         self.shift_group(out, members, dx + sx, dy + sy);
     }
 
@@ -891,7 +895,7 @@ impl AppState {
         let (fx, sw) = (F as i32, o.screen_w as i32);
         let mut nx = (x.round() as i32).clamp(-fx, (sw - g.w as i32 + fx).max(-fx));
         let mut ny = (y.round() as i32).clamp(0, (sh as i32 - g.h as i32).max(0));
-        if let Some(card) = self.card_at(kind, out, nx, ny) {
+        if let Some(card) = self.card_at(kind, out, nx, ny).filter(|_| N::snap_on()) {
             // (What the bar reserves at the top: below it.)
             let top = o.bar_zone.max(0) as u32;
             let (dx, dy) = snap(card, o.screen_w, sh, top, crate::bar::full::gaps().0, &self.cards_except(out, &[kind]));

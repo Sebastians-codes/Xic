@@ -895,6 +895,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_widget_choice_lands_on_its_row() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::mem::forget(peer);
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        let mut o = Out::new(<wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade()));
+        o.name = "A".into();
+        app.outs.push(o);
+        for k in W::ALL {
+            let wk = Kind::W(k);
+            let w = Widget { output: "A".into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 2, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+            app.widgets.0.insert((k, "A".into()), w.clone());
+            let i = choices(&Content::Widget(wk, &w)).iter().position(|c| *c == Choice::Outline(0)).unwrap();
+            app.menu = Some(Menu { widget: wk, tray: false, picker: false, out: 0, x: 0, y: 0 });
+            app.menu_choose(i as u8);
+            assert_eq!(app.widgets.get(wk, "A").map(|w| w.outline), Some(0), "{k:?}: No outline");
+        }
+    }
+
+    #[test]
     fn every_choice_has_a_row_target() {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
         let fonts = FontSet::new(p(), p());

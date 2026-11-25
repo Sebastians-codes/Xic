@@ -78,6 +78,8 @@ pub enum Act {
     BarStyle(u8),
     /// Show monitor k's page p (the sidebar).
     Nav(u8, u8),
+    /// Dragged applets snap (edges, the bar, each other).
+    Snap,
     /// Frosting everywhere: off / accents / everything (contents).
     Frost(u8),
 }
@@ -108,6 +110,7 @@ impl Act {
             Act::ScreensOff(k) => (20, k, 0),
             Act::BarStyle(s) => (21, s, 0),
             Act::Nav(k, p) => (24, k, p),
+            Act::Snap => (25, 0, 0),
             Act::Frost(k) => (22, k, 0),
         }
     }
@@ -136,6 +139,7 @@ impl Act {
             20 => Act::ScreensOff(a),
             21 => Act::BarStyle(a),
             24 => Act::Nav(a, b),
+            25 => Act::Snap,
             22 => Act::Frost(a),
             _ => return None,
         })
@@ -512,6 +516,9 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
         label(&mut items, y, "Frame rate", "animations and redraws (Auto: the display's)");
         seg(&mut items, &mut hits, x1 - 64 * 5, y + (ROW_H - SEG_H) / 2, 64, &fps_labels, on, &|k| Act::Fps(k as u8));
+        y += ROW_H;
+        label(&mut items, y, "Snap applets", "one gap from edges, the bar and other applets");
+        switch(&mut items, &mut hits, x1 - 46, y, N::snap_on(), Act::Snap.target());
         }
     }
     let _ = y;
@@ -608,6 +615,10 @@ impl AppState {
         let name = self.outs[i].name.clone();
         match act {
             Act::Tab(k) => self.settings_tab = Some(k as usize),
+            Act::Snap => {
+                N::set_snap(!N::snap_on());
+                crate::app::picker::save_theme();
+            }
             Act::Nav(k, p) => {
                 self.settings_tab = Some(k as usize);
                 self.settings_page = p.min(PAGE_THEME);

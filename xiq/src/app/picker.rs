@@ -285,6 +285,7 @@ pub fn load_theme() {
     N::set_frost_accents(v["frost_accents"].as_bool().unwrap_or(false));
     N::set_frost_contents(v["frost_contents"].as_bool().unwrap_or(false));
     N::set_fps_cap(v["fps"].as_u64().map_or(0, |f| f.min(1000) as u16));
+    N::set_snap(v["snap"].as_bool().unwrap_or(true));
     N::set_secondary_manual(v["secondary_manual"].as_bool().unwrap_or(false));
 }
 
@@ -300,6 +301,7 @@ pub fn save_theme() {
     m.insert("frost_accents".into(), N::frost_accents().into());
     m.insert("frost_contents".into(), N::frost_contents().into());
     m.insert("fps".into(), N::fps_cap().into());
+    m.insert("snap".into(), N::snap_on().into());
     m.insert("secondary_manual".into(), N::secondary_manual().into());
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, serde_json::Value::Object(m).to_string()).is_ok() {

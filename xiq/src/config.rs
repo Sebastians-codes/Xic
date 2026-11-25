@@ -240,6 +240,17 @@ pub fn set_fps_cap(f: u16) {
     FPS_CAP.store(f, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Dragged applets snap to the edges, the bar and each other (Settings →
+/// Theme).
+static SNAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn snap_on() -> bool {
+    SNAP.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_snap(on: bool) {
+    SNAP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A frosted colour back to the plain one ([`frosted`] undone).
 pub fn unfrosted(c: Rgba) -> Rgba {
     let drop = |v: u8| ((v as f32 - 255.0 * 0.32) / 0.68).round().clamp(0.0, 255.0) as u8;
