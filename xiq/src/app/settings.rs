@@ -12,17 +12,31 @@ use super::*;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 use crate::widgets::mix;
 
-const W: u32 = 620;
+/// The sidebar (monitors and their pages, then the shared pages) and the
+/// page beside it.
+const SIDE_W: u32 = 210;
+const W: u32 = SIDE_W + 640;
 const PAD: u32 = 24;
-const HEAD_H: u32 = 34;
+const SIDE_PAD: u32 = 12;
+const SIDE_HEAD: u32 = 28;
+const SIDE_ROW: u32 = 32;
+const SIDE_GAP: u32 = 10;
+/// The page's title row.
+const TITLE_H: u32 = 48;
+
+/// The pages: per monitor (display, bar, dock), then for all of them.
+const PAGES: [&str; 5] = ["Display", "Bar", "Dock", "Lock & idle", "Theme"];
+const PAGE_DISPLAY: u8 = 0;
+const PAGE_BAR: u8 = 1;
+const PAGE_DOCK: u8 = 2;
+const PAGE_LOCK: u8 = 3;
+const PAGE_THEME: u8 = 4;
+/// The most rows a page has (the bar's).
+const PAGE_ROWS: u32 = 6;
 const ROW_H: u32 = 40;
 const SEG_H: u32 = 28;
-const GAP: u32 = 10;
 /// Room around the panel for its drop shadow (shadows on).
 const SHADOW_ROOM: u32 = 28;
-/// A section label's row is HEAD_H tall with its text centred: this much
-/// sits above the text.
-const HEAD_TRIM: u32 = 12;
 
 /// What a press on the panel does (per-monitor ones act on the selected
 /// monitor's tab).
@@ -62,6 +76,8 @@ pub enum Act {
     ScreensOff(u8),
     /// The bar's style on this monitor (`BAR_STYLES`).
     BarStyle(u8),
+    /// Show monitor k's page p (the sidebar).
+    Nav(u8, u8),
     /// Frosting everywhere: off / accents / everything (contents).
     Frost(u8),
 }
@@ -91,10 +107,11 @@ impl Act {
             Act::LockAfter(k) => (19, k, 0),
             Act::ScreensOff(k) => (20, k, 0),
             Act::BarStyle(s) => (21, s, 0),
+            Act::Nav(k, p) => (24, k, p),
             Act::Frost(k) => (22, k, 0),
         }
     }
-    fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
+    fn from_code((k, a, b): (u8, u8, u8)) -> Option<Act> {
         Some(match k {
             0 => Act::Tab(a),
             1 => Act::Scale(a),
@@ -118,6 +135,7 @@ impl Act {
             19 => Act::LockAfter(a),
             20 => Act::ScreensOff(a),
             21 => Act::BarStyle(a),
+            24 => Act::Nav(a, b),
             22 => Act::Frost(a),
             _ => return None,
         })
@@ -150,6 +168,8 @@ pub struct View {
     /// The monitor the panel is on, and the tab shown.
     pub here: usize,
     pub sel: usize,
+    /// The page shown (`PAGES`).
+    pub page: u8,
     pub bar_look: u8,
     pub idle: super::idle::IdlePrefs,
 }
@@ -230,15 +250,14 @@ fn key_switch(t: Target) -> u32 {
 }
 const KEY_OPEN: u32 = 3 << 24;
 
-/// The panel's height (the same however many monitors: one tab each).
-pub fn height(_v: &View) -> u32 {
-    PAD + SEG_H + GAP + 6
-        + HEAD_H + 2 * ROW_H + GAP
-        + HEAD_H + 6 * ROW_H + GAP
-        + HEAD_H + 3 * ROW_H + GAP
-        + HEAD_H + 2 * ROW_H + GAP
-        + HEAD_H + 5 * ROW_H
-        + PAD - 6
+/// The panel's height: the tallest page, or the sidebar if it's taller
+/// (it grows with the monitors) — the same on every page, so switching
+/// pages never resizes it.
+pub fn height(v: &View) -> u32 {
+    let page = PAD + TITLE_H + PAGE_ROWS * ROW_H + PAD;
+    let mons = v.mons.len().max(1) as u32;
+    let side = PAD + mons * (SIDE_HEAD + PAGE_LOCK as u32 * SIDE_ROW + SIDE_GAP) + SIDE_HEAD + 2 * SIDE_ROW + PAD;
+    page.max(side)
 }
 
 /// Display list + pointer targets.
@@ -258,7 +277,8 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         clip: false,
         tag: None,
     };
-    let (x0, x1) = (PAD, W - PAD);
+    // (The page sits right of the sidebar.)
+    let (x0, x1) = (SIDE_W + PAD, W - PAD);
     // Segmented control: labels in equal cells, the chosen one in accent.
     let seg = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, cell: u32, labels: &[String], on: Option<usize>, act: &dyn Fn(usize) -> Act| {
         let total = cell * labels.len() as u32;
@@ -303,7 +323,6 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         hits.push(Hit { area: r, track: r, target: t });
     };
     let switch = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target| switch_if(items, hits, x, y, on, t, true);
-    let head = |items: &mut Vec<Item>, y: u32, s: &str| items.push(text(Rect::new(x0, y, x1 - x0, HEAD_H), s, N::dim(), 11.0, 1.5, HAlign::Left));
     // A setting's name, with a quiet line under it when it needs one.
     let label = |items: &mut Vec<Item>, y: u32, name: &str, sub: &str| {
         if sub.is_empty() {
@@ -314,164 +333,188 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         }
     };
 
-    let mut y = PAD;
-    // Monitor tabs (the one the panel is on marked with a dot).
-    let tabs: Vec<String> = v
-        .mons
-        .iter()
-        .enumerate()
-        .map(|(k, m)| if k == v.here { format!("{}  \u{2022}", m.name) } else { m.name.clone() })
-        .collect();
-    let tab_w = ((x1 - x0) / tabs.len().max(1) as u32).min(200);
-    seg(&mut items, &mut hits, x0, y, tab_w, &tabs, Some(v.sel), &|k| Act::Tab(k as u8));
-    y += SEG_H + GAP + 6;
-    let Some(m) = v.mons.get(v.sel) else { return (items, hits) };
-    items.push(text(Rect::new(x1 - 160, PAD, 160, SEG_H), &format!("{}\u{00d7}{}", m.size.0, m.size.1), N::dim(), 11.0, 0.0, HAlign::Right));
-
-    // DISPLAY: size and background look on this monitor.
-    head(&mut items, y - HEAD_TRIM, "DISPLAY");
-    y += HEAD_H - HEAD_TRIM;
-    let scale_labels: Vec<String> = STEPS.iter().map(|s| format!("{}%", (s * 100.0).round())).collect();
-    let cell = 52;
-    label(&mut items, y, "Size", "xiq on this monitor");
-    let on = STEPS.iter().position(|s| (s - m.scale).abs() < 0.01);
-    seg(&mut items, &mut hits, x1 - cell * STEPS.len() as u32, y + (ROW_H - SEG_H) / 2, cell, &scale_labels, on, &|s| Act::Scale(s as u8));
-    y += ROW_H;
-    let looks: Vec<String> = super::widget::LOOKS.iter().map(|s| s.to_string()).collect();
-    let lcell = 84;
-    // (Everything of xiq's except the applets, which have their own looks.)
-    label(&mut items, y, "Background", "bar, dock, launcher, notifications, menus");
-    seg(&mut items, &mut hits, x1 - lcell * looks.len() as u32, y + (ROW_H - SEG_H) / 2, lcell, &looks, Some(m.look as usize), &|l| Act::BarLook(l as u8));
-    y += ROW_H + GAP;
-
-    // BAR
-    head(&mut items, y, "BAR");
-    y += HEAD_H;
-    let styles: Vec<String> = BAR_STYLES.iter().map(|s| s.to_string()).collect();
-    let notch = m.bar.style == STYLE_NOTCH;
-    let sub = if notch { "hides away; the clock pill hangs from the top" } else { "always there: tray, volume, network, battery" };
-    label(&mut items, y, "Style", sub);
-    seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &styles, Some(m.bar.style as usize), &|k| Act::BarStyle(k as u8));
-    y += ROW_H;
-    let sub = if notch { "the song droplet under the clock" } else { "the song beside the clock" };
-    label(&mut items, y, "Now playing", sub);
-    switch(&mut items, &mut hits, x1 - 46, y, m.bar.np, Act::BarNp.target());
-    y += ROW_H;
-    // (Same spot as the song droplet: they share it, the song cut shorter.)
-    let shared = m.bar.np;
-    let why = if !notch {
-        "notch only"
-    } else if shared {
-        "workspace dots beside the song while the bar is in"
-    } else {
-        "workspace dots beside the clock while the bar is in"
+    // ---- the sidebar: each monitor and its pages, then the shared ones.
+    items.push(Item::Panel { rect: Rect::new(0, 0, SIDE_W, h), style: Style::default().bg(N::hover_tint()).radius(20.0), tag: None });
+    let (sx, sw) = (SIDE_PAD, SIDE_W - 2 * SIDE_PAD);
+    let side_head = |items: &mut Vec<Item>, y: u32, s: &str, right: &str| {
+        items.push(text(Rect::new(sx + 10, y, sw - 10, SIDE_HEAD), &s.to_uppercase(), N::dim(), 11.0, 1.5, HAlign::Left));
+        if !right.is_empty() {
+            items.push(text(Rect::new(sx, y, sw - 8, SIDE_HEAD), right, N::dim(), 10.0, 0.0, HAlign::Right));
+        }
     };
-    label(&mut items, y, "Workspaces droplet", why);
-    switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.ws_drop && notch, Act::BarWs.target(), notch);
-    y += ROW_H;
-    label(&mut items, y, "Clock", "");
-    switch(&mut items, &mut hits, x1 - 46, y, m.bar.clock, Act::BarClock.target());
-    y += ROW_H;
-    let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
-    // (The notch's clock pill, or a classic bar itself: how it hides.)
-    label(&mut items, y, if notch { "Clock pill" } else { "Behaviour" }, "");
-    seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
-    y += ROW_H;
-    // (Only for an always-visible pill: a hiding one reserves nothing. A
-    // classic bar always reserves its space.)
-    let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock || m.bar.ws_drop);
-    let why = match (notch, m.bar.clock, m.bar.clock_mode) {
-        (false, _, 0) => "windows stay below the bar".to_string(),
-        (false, _, 1) => "off while the bar is set to Autohide".to_string(),
-        (false, _, _) => "off while the bar is set to Dodge windows".to_string(),
-        (_, false, _) if !m.bar.ws_drop => "off while the clock and workspaces droplet are off".to_string(),
-        (_, false, 0) => "windows stay below the workspaces droplet".to_string(),
-        (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
-        (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
-        _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
-    };
-    label(&mut items, y, "Reserve space", &why);
-    switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
-    y += ROW_H + GAP;
-
-    // DOCK
-    head(&mut items, y, "DOCK");
-    y += HEAD_H;
-    let edge_labels: Vec<String> = Edge::ALL.iter().map(|e| e.label().to_string()).collect();
-    let ecell = 72;
-    label(&mut items, y, "Show", "");
-    let sx = x1 - ecell * 4;
-    switch(&mut items, &mut hits, sx - 46 - 16, y, m.dock_on, Act::DockOn.target());
-    let on = m.dock_on.then(|| Edge::ALL.iter().position(|e| *e == m.dock_edge)).flatten();
-    seg(&mut items, &mut hits, sx, y + (ROW_H - SEG_H) / 2, ecell, &edge_labels, on, &|e| Act::DockEdge(e as u8));
-    y += ROW_H;
-    let mode_labels: Vec<String> = Mode::ALL.iter().map(|x| x.label().to_string()).collect();
-    label(&mut items, y, "Behaviour", "");
-    let on = Mode::ALL.iter().position(|x| *x == m.dock_mode);
-    seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &mode_labels, on, &|k| Act::DockMode(k as u8));
-    y += ROW_H;
-    let can = m.dock_on && m.dock_mode == Mode::Always;
-    let why = if !m.dock_on {
-        "off while the dock is hidden here".to_string()
-    } else if m.dock_mode != Mode::Always {
-        format!("off while the dock is set to {}", m.dock_mode.label())
-    } else {
-        "windows stay clear of the dock's edge".to_string()
-    };
-    label(&mut items, y, "Reserve space", &why);
-    switch_if(&mut items, &mut hits, x1 - 46, y, m.dock_reserve && can, Act::DockReserve.target(), can);
-    y += ROW_H + GAP;
-
-    // LOCK & IDLE (all monitors)
-    head(&mut items, y, "LOCK & IDLE");
-    y += HEAD_H;
-    let mins = |m: &u32, never: &str| if *m == 0 { never.to_string() } else { format!("{m} min") };
-    let lock_labels: Vec<String> = super::idle::LOCK_CHOICES.iter().map(|m| mins(m, "Never")).collect();
-    let on = super::idle::LOCK_CHOICES.iter().position(|m| *m == v.idle.lock_min);
-    label(&mut items, y, "Lock after", "idle this long (it also locks before suspend)");
-    seg(&mut items, &mut hits, x1 - 62 * 6, y + (ROW_H - SEG_H) / 2, 62, &lock_labels, on, &|k| Act::LockAfter(k as u8));
-    y += ROW_H;
-    let off_labels: Vec<String> = super::idle::OFF_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("+{m} min") }).collect();
-    let on = super::idle::OFF_CHOICES.iter().position(|m| *m == v.idle.off_min);
-    let why = if v.idle.lock_min == 0 { "off while it never locks" } else { "screens off this long after the lock" };
-    label(&mut items, y, "Screens off", why);
-    seg(&mut items, &mut hits, x1 - 72 * 4, y + (ROW_H - SEG_H) / 2, 72, &off_labels, on, &|k| Act::ScreensOff(k as u8));
-    y += ROW_H + GAP;
-
-    // THEME (all monitors)
-    head(&mut items, y, "THEME \u{00b7} ALL MONITORS");
-    y += HEAD_H;
-    let button = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, r: Rect, label: &str, act: Act| {
+    let side_row = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, y: u32, s: &str, act: Act, on: bool| {
+        let r = Rect::new(sx, y, sw, SIDE_ROW - 2);
         let t = act.target();
-        let bg = if hover == Some(t) { N::sel_tint() } else { N::hover_tint() };
-        items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((r.h / 2) as f32), tag: None });
-        items.push(text(r, label, N::fg(), 13.0, 0.0, HAlign::Center));
+        let f = anim.get(key_switch(t), on as u8 as f32);
+        let bg = mix(if hover == Some(t) { N::hover_tint() } else { [0, 0, 0, 0] }, N::sel_tint(), f);
+        if bg[3] > 0 {
+            items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius(10.0), tag: None });
+        }
+        items.push(text(Rect::new(r.x + 14, r.y, r.w - 18, r.h), s, mix(N::dim(), N::fg(), f.max((hover == Some(t)) as u8 as f32)), 13.0, 0.0, HAlign::Left));
         hits.push(Hit { area: r, track: r, target: t });
     };
-    let bw = 150;
-    button(&mut items, &mut hits, Rect::new(x1 - 2 * bw - 10, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Colours\u{2026}", Act::Colours);
-    button(&mut items, &mut hits, Rect::new(x1 - bw, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Wallpapers\u{2026}", Act::Wallpapers);
-    label(&mut items, y, "Colours & wallpapers", "");
-    y += ROW_H;
-    // Outline / shadow: the bar, launcher, dock, wallpapers and this panel
-    // (applets have their own, in their right-click menu).
-    let outline_labels: Vec<String> = N::OUTLINES.iter().map(|s| s.to_string()).collect();
-    label(&mut items, y, "Outline", "bar, launcher, dock, wallpapers, settings");
-    seg(&mut items, &mut hits, x1 - 90 * 3, y + (ROW_H - SEG_H) / 2, 90, &outline_labels, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
-    y += ROW_H;
-    label(&mut items, y, "Shadow", "a soft drop shadow under the same");
-    switch(&mut items, &mut hits, x1 - 46, y, N::shadows(), Act::Shadow.target());
-    y += ROW_H;
-    // (Everything frosted includes the accents.)
-    let frost_labels: Vec<String> = ["Off", "Accents", "Everything"].iter().map(|s| s.to_string()).collect();
-    let on = if N::frost_contents() { 2 } else if N::frost_accents() { 1 } else { 0 };
-    label(&mut items, y, "Frosted", "see-through accents, or all text too");
-    seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
-    y += ROW_H;
-    let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
-    let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
-    label(&mut items, y, "Frame rate", "animations and redraws (Auto: the display's)");
-    seg(&mut items, &mut hits, x1 - 64 * 5, y + (ROW_H - SEG_H) / 2, 64, &fps_labels, on, &|k| Act::Fps(k as u8));
+    let mut sy = PAD;
+    for (k, m) in v.mons.iter().enumerate() {
+        // (The monitor the panel is on marked with a dot.)
+        let name = if k == v.here { format!("{} \u{2022}", m.name) } else { m.name.clone() };
+        side_head(&mut items, sy, &name, &format!("{}\u{00d7}{}", m.size.0, m.size.1));
+        sy += SIDE_HEAD;
+        for (p, label) in PAGES.iter().enumerate().take(PAGE_LOCK as usize) {
+            side_row(&mut items, &mut hits, sy, label, Act::Nav(k as u8, p as u8), v.sel == k && v.page == p as u8);
+            sy += SIDE_ROW;
+        }
+        sy += SIDE_GAP;
+    }
+    side_head(&mut items, sy, "All monitors", "");
+    sy += SIDE_HEAD;
+    for p in [PAGE_LOCK, PAGE_THEME] {
+        side_row(&mut items, &mut hits, sy, PAGES[p as usize], Act::Nav(v.sel as u8, p), v.page == p);
+        sy += SIDE_ROW;
+    }
+
+    // ---- the page: its title, then its rows.
+    let Some(m) = v.mons.get(v.sel) else { return (items, hits) };
+    let title = if v.page < PAGE_LOCK { format!("{} \u{00b7} {}", PAGES[v.page as usize], m.name) } else { PAGES[v.page as usize].to_string() };
+    items.push(text(Rect::new(x0, PAD, x1 - x0, TITLE_H - 12), &title, N::fg(), 17.0, 0.0, HAlign::Left));
+    let mut y = PAD + TITLE_H;
+    match v.page {
+        PAGE_DISPLAY => {
+        let scale_labels: Vec<String> = STEPS.iter().map(|s| format!("{}%", (s * 100.0).round())).collect();
+        let cell = 52;
+        label(&mut items, y, "Size", "xiq on this monitor");
+        let on = STEPS.iter().position(|s| (s - m.scale).abs() < 0.01);
+        seg(&mut items, &mut hits, x1 - cell * STEPS.len() as u32, y + (ROW_H - SEG_H) / 2, cell, &scale_labels, on, &|s| Act::Scale(s as u8));
+        y += ROW_H;
+        let looks: Vec<String> = super::widget::LOOKS.iter().map(|s| s.to_string()).collect();
+        let lcell = 84;
+        // (Everything of xiq's except the applets, which have their own looks.)
+        label(&mut items, y, "Background", "bar, dock, launcher, notifications, menus");
+        seg(&mut items, &mut hits, x1 - lcell * looks.len() as u32, y + (ROW_H - SEG_H) / 2, lcell, &looks, Some(m.look as usize), &|l| Act::BarLook(l as u8));
+        y += ROW_H;
+        }
+        PAGE_BAR => {
+        let styles: Vec<String> = BAR_STYLES.iter().map(|s| s.to_string()).collect();
+        let notch = m.bar.style == STYLE_NOTCH;
+        let sub = if notch { "hides away; the clock pill hangs from the top" } else { "always there: tray, volume, network, battery" };
+        label(&mut items, y, "Style", sub);
+        seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &styles, Some(m.bar.style as usize), &|k| Act::BarStyle(k as u8));
+        y += ROW_H;
+        let sub = if notch { "the song droplet under the clock" } else { "the song beside the clock" };
+        label(&mut items, y, "Now playing", sub);
+        switch(&mut items, &mut hits, x1 - 46, y, m.bar.np, Act::BarNp.target());
+        y += ROW_H;
+        // (Same spot as the song droplet: they share it, the song cut shorter.)
+        let shared = m.bar.np;
+        let why = if !notch {
+            "notch only"
+        } else if shared {
+            "workspace dots beside the song while the bar is in"
+        } else {
+            "workspace dots beside the clock while the bar is in"
+        };
+        label(&mut items, y, "Workspaces droplet", why);
+        switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.ws_drop && notch, Act::BarWs.target(), notch);
+        y += ROW_H;
+        label(&mut items, y, "Clock", "");
+        switch(&mut items, &mut hits, x1 - 46, y, m.bar.clock, Act::BarClock.target());
+        y += ROW_H;
+        let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
+        // (The notch's clock pill, or a classic bar itself: how it hides.)
+        label(&mut items, y, if notch { "Clock pill" } else { "Behaviour" }, "");
+        seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
+        y += ROW_H;
+        // (Only for an always-visible pill: a hiding one reserves nothing. A
+        // classic bar always reserves its space.)
+        let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock || m.bar.ws_drop);
+        let why = match (notch, m.bar.clock, m.bar.clock_mode) {
+            (false, _, 0) => "windows stay below the bar".to_string(),
+            (false, _, 1) => "off while the bar is set to Autohide".to_string(),
+            (false, _, _) => "off while the bar is set to Dodge windows".to_string(),
+            (_, false, _) if !m.bar.ws_drop => "off while the clock and workspaces droplet are off".to_string(),
+            (_, false, 0) => "windows stay below the workspaces droplet".to_string(),
+            (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
+            (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
+            _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
+        };
+        label(&mut items, y, "Reserve space", &why);
+        switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
+        y += ROW_H;
+        }
+        PAGE_DOCK => {
+        let edge_labels: Vec<String> = Edge::ALL.iter().map(|e| e.label().to_string()).collect();
+        let ecell = 72;
+        label(&mut items, y, "Show", "");
+        let sx = x1 - ecell * 4;
+        switch(&mut items, &mut hits, sx - 46 - 16, y, m.dock_on, Act::DockOn.target());
+        let on = m.dock_on.then(|| Edge::ALL.iter().position(|e| *e == m.dock_edge)).flatten();
+        seg(&mut items, &mut hits, sx, y + (ROW_H - SEG_H) / 2, ecell, &edge_labels, on, &|e| Act::DockEdge(e as u8));
+        y += ROW_H;
+        let mode_labels: Vec<String> = Mode::ALL.iter().map(|x| x.label().to_string()).collect();
+        label(&mut items, y, "Behaviour", "");
+        let on = Mode::ALL.iter().position(|x| *x == m.dock_mode);
+        seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &mode_labels, on, &|k| Act::DockMode(k as u8));
+        y += ROW_H;
+        let can = m.dock_on && m.dock_mode == Mode::Always;
+        let why = if !m.dock_on {
+            "off while the dock is hidden here".to_string()
+        } else if m.dock_mode != Mode::Always {
+            format!("off while the dock is set to {}", m.dock_mode.label())
+        } else {
+            "windows stay clear of the dock's edge".to_string()
+        };
+        label(&mut items, y, "Reserve space", &why);
+        switch_if(&mut items, &mut hits, x1 - 46, y, m.dock_reserve && can, Act::DockReserve.target(), can);
+        y += ROW_H;
+        }
+        PAGE_LOCK => {
+        let mins = |m: &u32, never: &str| if *m == 0 { never.to_string() } else { format!("{m} min") };
+        let lock_labels: Vec<String> = super::idle::LOCK_CHOICES.iter().map(|m| mins(m, "Never")).collect();
+        let on = super::idle::LOCK_CHOICES.iter().position(|m| *m == v.idle.lock_min);
+        label(&mut items, y, "Lock after", "idle this long (it also locks before suspend)");
+        seg(&mut items, &mut hits, x1 - 62 * 6, y + (ROW_H - SEG_H) / 2, 62, &lock_labels, on, &|k| Act::LockAfter(k as u8));
+        y += ROW_H;
+        let off_labels: Vec<String> = super::idle::OFF_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("+{m} min") }).collect();
+        let on = super::idle::OFF_CHOICES.iter().position(|m| *m == v.idle.off_min);
+        let why = if v.idle.lock_min == 0 { "off while it never locks" } else { "screens off this long after the lock" };
+        label(&mut items, y, "Screens off", why);
+        seg(&mut items, &mut hits, x1 - 72 * 4, y + (ROW_H - SEG_H) / 2, 72, &off_labels, on, &|k| Act::ScreensOff(k as u8));
+        y += ROW_H;
+        }
+        _ => {
+        let button = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, r: Rect, label: &str, act: Act| {
+            let t = act.target();
+            let bg = if hover == Some(t) { N::sel_tint() } else { N::hover_tint() };
+            items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((r.h / 2) as f32), tag: None });
+            items.push(text(r, label, N::fg(), 13.0, 0.0, HAlign::Center));
+            hits.push(Hit { area: r, track: r, target: t });
+        };
+        let bw = 150;
+        button(&mut items, &mut hits, Rect::new(x1 - 2 * bw - 10, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Colours\u{2026}", Act::Colours);
+        button(&mut items, &mut hits, Rect::new(x1 - bw, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Wallpapers\u{2026}", Act::Wallpapers);
+        label(&mut items, y, "Colours & wallpapers", "");
+        y += ROW_H;
+        // Outline / shadow: the bar, launcher, dock, wallpapers and this panel
+        // (applets have their own, in their right-click menu).
+        let outline_labels: Vec<String> = N::OUTLINES.iter().map(|s| s.to_string()).collect();
+        label(&mut items, y, "Outline", "bar, launcher, dock, wallpapers, settings");
+        seg(&mut items, &mut hits, x1 - 90 * 3, y + (ROW_H - SEG_H) / 2, 90, &outline_labels, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
+        y += ROW_H;
+        label(&mut items, y, "Shadow", "a soft drop shadow under the same");
+        switch(&mut items, &mut hits, x1 - 46, y, N::shadows(), Act::Shadow.target());
+        y += ROW_H;
+        // (Everything frosted includes the accents.)
+        let frost_labels: Vec<String> = ["Off", "Accents", "Everything"].iter().map(|s| s.to_string()).collect();
+        let on = if N::frost_contents() { 2 } else if N::frost_accents() { 1 } else { 0 };
+        label(&mut items, y, "Frosted", "see-through accents, or all text too");
+        seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
+        y += ROW_H;
+        let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
+        let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
+        label(&mut items, y, "Frame rate", "animations and redraws (Auto: the display's)");
+        seg(&mut items, &mut hits, x1 - 64 * 5, y + (ROW_H - SEG_H) / 2, 64, &fps_labels, on, &|k| Act::Fps(k as u8));
+        }
+    }
+    let _ = y;
     (items, hits)
 }
 
@@ -499,6 +542,7 @@ impl AppState {
                 .collect(),
             here: here_k,
             sel: self.settings_tab.unwrap_or(here_k).min(named.len().saturating_sub(1)),
+            page: self.settings_page.min(PAGE_THEME),
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
         }
@@ -564,6 +608,10 @@ impl AppState {
         let name = self.outs[i].name.clone();
         match act {
             Act::Tab(k) => self.settings_tab = Some(k as usize),
+            Act::Nav(k, p) => {
+                self.settings_tab = Some(k as usize);
+                self.settings_page = p.min(PAGE_THEME);
+            }
             Act::Scale(s) => {
                 if let Some(&v) = STEPS.get(s as usize) {
                     self.set_ui_scale(i, v);
@@ -800,6 +848,7 @@ mod tests {
                 .collect(),
             here: 0,
             sel: 0,
+            page: std::env::var("XIQ_PAGE").ok().and_then(|p| p.parse().ok()).unwrap_or(PAGE_BAR),
             bar_look: 0,
             idle: Default::default(),
         }
@@ -807,7 +856,7 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2)] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3)] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
     }
@@ -815,17 +864,21 @@ mod tests {
     #[test]
     fn everything_fits_and_the_height_is_fixed() {
         let f = fonts();
-        let h = height(&view(1));
         for n in 1..=4 {
-            let v = view(n);
-            assert_eq!(height(&v), h, "same height for {n} monitors");
-            let (_, hits) = layout(&v, None, &f, &SetAnim::default());
-            for hit in &hits {
-                assert!(hit.area.x >= PAD && hit.area.right() <= W - PAD, "{:?}", hit.area);
-                assert!(hit.area.bottom() <= h - PAD + 1, "{:?} below {h}", hit.area);
+            let h = height(&view(n));
+            for page in 0..PAGES.len() as u8 {
+                let v = View { page, ..view(n) };
+                assert_eq!(height(&v), h, "{n} monitors: every page the same height");
+                let (_, hits) = layout(&v, None, &f, &SetAnim::default());
+                for hit in &hits {
+                    let nav = matches!(hit.target, Target::Setting(24, ..));
+                    let (l, r) = if nav { (SIDE_PAD, SIDE_W - SIDE_PAD) } else { (SIDE_W + PAD, W - PAD) };
+                    assert!(hit.area.x >= l && hit.area.right() <= r, "page {page}: {:?} outside {l}..{r}", hit.area);
+                    assert!(hit.area.bottom() <= h - PAD + 1, "page {page}: {:?} below {h}", hit.area);
+                }
+                let nav = hits.iter().filter(|h| matches!(h.target, Target::Setting(24, ..))).count();
+                assert_eq!(nav, 3 * n + 2, "three pages per monitor, two shared");
             }
-            let tabs = hits.iter().filter(|h| matches!(h.target, Target::Setting(0, ..))).count();
-            assert_eq!(tabs, n, "a tab per monitor");
         }
     }
 

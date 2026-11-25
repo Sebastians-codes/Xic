@@ -222,6 +222,8 @@ pub struct AppState {
     settings: Option<usize>,
     /// The monitor tab it shows (None: its own monitor's).
     settings_tab: Option<usize>,
+    /// Its page (Settings' sidebar): kept between openings.
+    settings_page: u8,
     /// The settings panel's motion (switches, rows, opening).
     settings_anim: settings::SetAnim,
     /// Since when the pointer has been off every xiq surface while a menu
