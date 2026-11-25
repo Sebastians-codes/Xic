@@ -296,7 +296,10 @@ impl AppState {
             y += h + GAP;
         }
         let total_h = y - GAP + F;
-        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: win_w, h: total_h, body_w: CARD_W };
+        // Shadows on: room left of and below the cards for their shadow (the
+        // surface hangs off the top-right corner, so it grows that way).
+        let m = if N::shadows() { 28 } else { 0 };
+        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: win_w + m, h: total_h + m, body_w: CARD_W };
         self.place_notes(i, g, qh);
 
         // Per card: shape, content (card-relative -> surface), its clip.
@@ -332,6 +335,21 @@ impl AppState {
             }
             cards.push((shape, content, clip));
         }
+        // (Everything one margin right: the room for the shadow is on the left.)
+        if m > 0 {
+            for (shape, content, clip) in &mut cards {
+                crate::ui::scene::translate_items(std::slice::from_mut(shape), m, 0);
+                crate::ui::scene::translate_items(content, m, 0);
+                clip.x += m;
+            }
+            for r in &mut input {
+                r[0] += m as i32;
+            }
+            for h in &mut hits {
+                h.area.x += m;
+                h.track.x += m;
+            }
+        }
         let animating = mine.iter().any(|&k| self.notes[k].ext.is_active());
         let blur = self.blur();
         let frosted = AppState::frost_theme();
@@ -363,11 +381,12 @@ impl AppState {
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline (Settings → Theme); the cards grow out of the screen's
         // right edge: none along it.
-        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        let deco = N::chrome_deco();
         let open = crate::ui::render::deco::Open { right: true, ..crate::ui::render::deco::Open::NONE };
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Notifs), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
+            dc.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
             let r = crate::ui::scene::CpuRenderer::new(fonts);
             for (shape, content, cclip) in &cards {
                 r.render(std::slice::from_ref(shape), &mut b.clipped(clip));
@@ -376,7 +395,6 @@ impl AppState {
                     r.render(content, &mut b.clipped(c));
                 }
             }
-            dc.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;

@@ -17,6 +17,8 @@ const HEAD_H: u32 = 34;
 const ROW_H: u32 = 40;
 const SEG_H: u32 = 28;
 const GAP: u32 = 10;
+/// Room around the panel for its drop shadow (shadows on).
+const SHADOW_ROOM: u32 = 28;
 /// A section label's row is HEAD_H tall with its text centred: this much
 /// sits above the text.
 const HEAD_TRIM: u32 = 12;
@@ -551,7 +553,10 @@ impl AppState {
         }
         let view = self.settings_view(i);
         let h = height(&view);
-        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: W, h, body_w: W };
+        // Shadows on: room around the panel for its shadow (it's centred,
+        // so the margin just grows the surface evenly).
+        let m = if N::shadows() { SHADOW_ROOM } else { 0 };
+        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: W + 2 * m, h: h + 2 * m, body_w: W };
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         let output = self.outs[i].output.clone();
         let (blur, frosted) = (self.blur(), AppState::frost_theme());
@@ -577,7 +582,7 @@ impl AppState {
                 layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
                 // Focused as it opens: Escape / Q close it straight away.
                 layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-                layer.set_size(up(W, d.surf.sc()), up(h, d.surf.sc()));
+                layer.set_size(up(W + 2 * m, d.surf.sc()), up(h + 2 * m, d.surf.sc()));
             }
             d.geom = Some(g);
             d.surf.change = Change::Full;
@@ -586,9 +591,11 @@ impl AppState {
             return;
         }
         let hover = drop_hover_target.filter(|t| matches!(t, Target::Setting(..)));
-        let (items, hits) = layout(&view, hover, fonts);
-        d.hits = hits;
-        let input = vec![[0, 0, W as i32, h as i32]];
+        let (mut items, hits) = layout(&view, hover, fonts);
+        crate::ui::scene::translate_items(&mut items, m, m);
+        let shift = |r: Rect| Rect::new(r.x + m, r.y + m, r.w, r.h);
+        d.hits = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
+        let input = vec![[m as i32, m as i32, W as i32, h as i32]];
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
@@ -597,14 +604,15 @@ impl AppState {
             }
             None => None,
         };
-        let frost = frosted.then(|| crate::app::rounded_rects(0, 0, W as i32, h as i32, 20.0, 20.0));
+        let frost = frosted.then(|| crate::app::rounded_rects(m as i32, m as i32, W as i32, h as i32, 20.0, 20.0));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
-        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        let deco = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Settings), input, changed, |b, clip| {
+            // Shadow under, the panel, the outline over it.
             b.clipped(clip).fill(0);
-            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
+            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;

@@ -264,7 +264,10 @@ impl AppState {
             return;
         }
         let bw = body_w(sw);
-        let (w, h) = (bw + 2 * F, H);
+        // Shadows on: room above and beside the picker for its shadow (it
+        // rises from the bottom edge, centred: the surface grows evenly).
+        let m = if N::shadows() { 28 } else { 0 };
+        let (w, h) = (bw + 2 * F + 2 * m, H + m);
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         let output = self.outs[i].output.clone();
         {
@@ -319,16 +322,18 @@ impl AppState {
             return;
         }
         let ext_h = (H as f32 * c.ext.value()).round() as u32;
-        let (items, hits) = layout(c, &wall, bw, ext_h, *drop_hover_target, fonts);
-        d.hits = if c.ext.value() > 0.95 { hits } else { Vec::new() };
-        let top = H - ext_h;
-        let input = vec![[F as i32, top as i32, bw as i32, ext_h as i32]];
+        let (mut items, hits) = layout(c, &wall, bw, ext_h, *drop_hover_target, fonts);
+        crate::ui::scene::translate_items(&mut items, m, m);
+        let shift = |r: Rect| Rect::new(r.x + m, r.y + m, r.w, r.h);
+        d.hits = if c.ext.value() > 0.95 { hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect() } else { Vec::new() };
+        let top = H - ext_h + m;
+        let input = vec![[(F + m) as i32, top as i32, bw as i32, ext_h as i32]];
         // At rest only what changed is repainted (hover, a thumbnail); while
         // it rolls or glides, whole frames.
         // Gliding while fully open: only the row band (counter, cards, name)
         // changes — repaint just that, over a flat fill instead of
         // re-rasterizing the whole droplet each frame.
-        let band = Rect::new(F, PAD - 4, bw, TITLE_H + 12 + IMG_H + 14 + NAME_H + 8);
+        let band = Rect::new(F + m, PAD - 4 + m, bw, TITLE_H + 12 + IMG_H + 14 + NAME_H + 8);
         let glide_only = !c.ext.is_active() && c.ext.value() > 0.999 && c.pos.is_active();
         let changed = if c.ext.is_active() {
             None
@@ -346,10 +351,11 @@ impl AppState {
         };
         let frost = frost_theme.then(|| d.surf.trace_region(&items[..1], w, h, fonts));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
-        let inner = Rect::new(F + PAD, 0, bw - 2 * PAD, H);
+        let inner = Rect::new(F + PAD + m, m, bw - 2 * PAD, H);
         let bg = crate::ui::render::fb::premul(N::bar_bg());
-        // Outline (Settings → Theme); it rises from the screen's bottom edge.
-        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        // Outline / shadow (Settings → Theme); it rises from the screen's
+        // bottom edge (no line there).
+        let deco = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Carousel), input, changed, |b, clip| {
             let r = crate::ui::scene::CpuRenderer::new(fonts);
@@ -358,6 +364,7 @@ impl AppState {
                 b.clipped(clip).fill(bg);
             } else {
                 b.clipped(clip).fill(0);
+                dc.under(&mut b.clipped(clip), &items[..1], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
                 r.render(&items[..1], &mut b.clipped(clip));
             }
             // Content: cut where the droplet hasn't risen yet, and at the
@@ -366,7 +373,6 @@ impl AppState {
             if vis.w > 0 && vis.h > 0 {
                 r.render(&items[1..], &mut b.clipped(vis));
             }
-            dc.under(&mut b.clipped(clip), &items[..1], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;

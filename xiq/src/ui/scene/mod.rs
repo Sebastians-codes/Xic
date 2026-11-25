@@ -301,6 +301,19 @@ mod tests {
     }
 
     #[test]
+    fn translate_moves_every_kind() {
+        let mut v = vec![
+            Item::Panel { rect: Rect::new(1, 2, 3, 4), style: Style::default(), tag: None },
+            Item::Pill { x: 1.0, y: 2.0, w: 3.0, h: 4.0, color: [0; 4] },
+            Item::Rise { x: 1.0, bottom: 10.0, w: 3.0, ext: 4.0, fillet: 1.0, radius: 1.0, color: [0; 4] },
+        ];
+        translate_items(&mut v, 5, 7);
+        assert!(matches!(v[0], Item::Panel { rect, .. } if rect == Rect::new(6, 9, 3, 4)));
+        assert!(matches!(v[1], Item::Pill { x, y, .. } if x == 6.0 && y == 9.0));
+        assert!(matches!(v[2], Item::Rise { x, bottom, .. } if x == 6.0 && bottom == 17.0));
+    }
+
+    #[test]
     fn partial_redraw_equals_full_redraw() {
         let f = fonts();
         // Calendar: hover moves between days, then the month changes.
@@ -404,6 +417,61 @@ pub fn map_colors(items: &mut [Item], f: impl Fn([u8; 4]) -> [u8; 4]) {
             }
             Item::Panel { style, .. } => style.bg = style.bg.map(&f),
             _ => {}
+        }
+    }
+}
+
+/// Move a display list by (`dx`, `dy`) px — to leave room around a surface's
+/// shapes (a drop shadow) without laying it out again.
+pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    let (fx, fy) = (dx as f32, dy as f32);
+    let r = |rc: &mut Rect| {
+        rc.x += dx;
+        rc.y += dy;
+    };
+    for it in items {
+        match it {
+            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } => r(rect),
+            Item::Notch { bar, bump, .. } => {
+                r(bar);
+                r(bump);
+            }
+            Item::Droplet { x, y, .. } | Item::Card { x, y, .. } | Item::Pill { x, y, .. } => {
+                *x += fx;
+                *y += fy;
+            }
+            Item::Disc { cx, cy, .. } | Item::Rays { cx, cy, .. } | Item::Arc { cx, cy, .. } | Item::Wheel { cx, cy, .. } => {
+                *cx += fx;
+                *cy += fy;
+            }
+            Item::Line { x0, y0, x1, y1, .. } => {
+                *x0 += fx;
+                *x1 += fx;
+                *y0 += fy;
+                *y1 += fy;
+            }
+            Item::Hang { x, edge, .. } => {
+                *x += fx;
+                *edge += fy;
+            }
+            Item::Rise { x, bottom, .. } => {
+                *x += fx;
+                *bottom += fy;
+            }
+            Item::SideDrop { edge, top, .. } => {
+                *edge += fx;
+                *top += fy;
+            }
+            Item::Cover { rect, fade, .. } => {
+                r(rect);
+                if let Some((l, rr, _)) = fade {
+                    *l += dx;
+                    *rr += dx;
+                }
+            }
         }
     }
 }
