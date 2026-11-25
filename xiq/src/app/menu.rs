@@ -512,12 +512,14 @@ impl AppState {
             Edge::Right => (sw - dw as i32, (sh - dh as i32) / 2),
         };
         let (mut x, mut y) = (ox + px as i32 - NUDGE, oy + py as i32 - NUDGE);
-        // Open away from the dock's edge.
+        // Open away from the dock's edge — from the dock itself, not its
+        // surface's shadow room.
+        let room = super::dock::dock_room() as i32;
         match edge {
-            Edge::Bottom => y = oy - mh as i32 - 6,
-            Edge::Top => y = oy + dh as i32 + 6,
-            Edge::Left => x = ox + dw as i32 + 6,
-            Edge::Right => x = ox - mw as i32 - 6,
+            Edge::Bottom => y = oy + room - mh as i32 - 6,
+            Edge::Top => y = oy + dh as i32 - room + 6,
+            Edge::Left => x = ox + dw as i32 - room + 6,
+            Edge::Right => x = ox + room - mw as i32 - 6,
         }
         let x = x.clamp(0, (sw - mw as i32).max(0));
         let y = y.clamp(0, (sh - mh as i32).max(0));

@@ -629,6 +629,9 @@ impl AppState {
                 }
             }
         }
+        if self.settings_anim.closed() {
+            self.finish_settings_close();
+        }
         let launcher = self.step_launcher(dt);
         let sys = self.step_sys(dt) | self.step_tuck(dt);
         let widgets = self.step_widgets(dt) | self.step_wdata(dt) | self.step_notes(dt) | self.step_wallpaper_anim(dt);

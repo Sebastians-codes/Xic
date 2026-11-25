@@ -231,6 +231,15 @@ pub struct DockDrag {
 }
 
 /// Where a dragged icon would land among `n`.
+/// Room (layout px) around the dock for its drop shadow, on the three sides
+/// away from its screen edge (Settings → Theme → Shadow).
+pub const DOCK_ROOM: u32 = 24;
+
+/// The room in force now.
+pub fn dock_room() -> u32 {
+    if N::shadows() { DOCK_ROOM } else { 0 }
+}
+
 fn drop_slot(d: &DockDrag, n: usize) -> usize {
     let centre = (F + PAD + d.k as u32 * CELL + ICON / 2) as f64 + (d.cur - d.start);
     let s = ((centre - (F + PAD) as f64 - ICON as f64 / 2.0) / CELL as f64).round();
@@ -656,6 +665,15 @@ impl AppState {
         let edge = self.dock_edge(i);
         let len = body_len(entries.len());
         let (w, h) = if edge.vertical() { (THICK, len + 2 * F) } else { (len + 2 * F, THICK) };
+        // The surface: the dock plus its shadow room on the three sides away
+        // from its edge; (sx, sy) where the dock sits in it.
+        let room = dock_room();
+        let (sx, sy, sw2, sh2) = match edge {
+            Edge::Bottom => (room, room, w + 2 * room, h + room),
+            Edge::Top => (room, 0, w + 2 * room, h + room),
+            Edge::Left => (0, room, w + room, h + 2 * room),
+            Edge::Right => (room, room, w + room, h + 2 * room),
+        };
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         let output = self.outs[i].output.clone();
         let reserve = self.dock_reserve(i);
@@ -670,7 +688,7 @@ impl AppState {
                 d.surf.surface = Some(surface);
                 d.surf.layer = Some(layer);
             }
-            if o.dock.geom != Some((w, h, edge, reserve)) {
+            if o.dock.geom != Some((sw2, sh2, edge, reserve)) {
                 if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
                     layer.set_layer(Layer::Top);
                     layer.set_anchor(match edge {
@@ -682,10 +700,10 @@ impl AppState {
                     // Reserved: windows keep clear of its edge (by its thickness).
                     layer.set_exclusive_zone(if reserve { crate::app::upi(THICK as i32, d.surf.sc()) } else { -1 });
                     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                    layer.set_size(crate::app::up(w, d.surf.sc()), crate::app::up(h, d.surf.sc()));
+                    layer.set_size(crate::app::up(sw2, d.surf.sc()), crate::app::up(sh2, d.surf.sc()));
                     let _ = surface;
                 }
-                o.dock.geom = Some((w, h, edge, reserve));
+                o.dock.geom = Some((sw2, sh2, edge, reserve));
                 d.surf.change = Change::Full;
             }
         }
@@ -793,6 +811,12 @@ impl AppState {
                 Edge::Right => [w as i32 - t, F as i32, t, len as i32],
             }]
         };
+        // Everything into place in the surface (the shadow room around it).
+        crate::ui::scene::translate_items(&mut items, sx, sy);
+        let shift = |r: Rect| Rect::new(r.x + sx, r.y + sy, r.w, r.h);
+        let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
+        let vis = shift(vis);
+        let input: Vec<[i32; 4]> = input.into_iter().map(|[x, y, w, h]| [x + sx as i32, y + sy as i32, w, h]).collect();
         let moving = self.outs[i].dock.ext.as_ref().is_some_and(|t| t.is_active());
         let blur = self.blur();
         let frosted = AppState::frost_theme();
@@ -815,10 +839,10 @@ impl AppState {
                 None => None,
             }
         };
-        let frost = (frosted && ext > 0.01).then(|| d.surf.trace_region(&items[..1], w, h, fonts));
+        let frost = (frosted && ext > 0.01).then(|| d.surf.trace_region(&items[..1], sw2, sh2, fonts));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
-        // Outline (Settings → Theme); none along the screen edge it sits on.
-        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        // Outline / shadow (Settings → Theme); none along its screen edge.
+        let deco = N::chrome_deco();
         let open = crate::ui::render::deco::Open {
             top: edge == Edge::Top,
             bottom: edge == Edge::Bottom,
@@ -829,13 +853,13 @@ impl AppState {
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
+            dc.under(&mut b.clipped(clip), &items[..1], deco, open, fonts);
             let r = crate::ui::scene::CpuRenderer::new(fonts);
             r.render(&items[..1], &mut b.clipped(clip));
             let v = Rect::intersect(clip, vis);
             if v.w > 0 && v.h > 0 {
                 r.render(&items[1..], &mut b.clipped(v));
             }
-            dc.under(&mut b.clipped(clip), &items[..1], deco, open, fonts);
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;

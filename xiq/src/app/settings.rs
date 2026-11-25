@@ -152,6 +152,8 @@ pub struct View {
 #[derive(Default)]
 pub struct SetAnim {
     tweens: std::cell::RefCell<std::collections::HashMap<u32, crate::ui::anim::Tween>>,
+    /// Fading out: the panel goes once that's done.
+    pub closing: bool,
 }
 
 impl SetAnim {
@@ -176,11 +178,32 @@ impl SetAnim {
     /// Opening: forget the last time's controls (they start where they
     /// are) and fade the panel in.
     pub fn open(&mut self) {
+        self.closing = false;
         let m = self.tweens.get_mut();
         m.clear();
         let mut t = crate::ui::anim::Tween::out_cubic(0.0, 0.18);
         t.to(1.0);
         m.insert(KEY_OPEN, t);
+    }
+
+    /// Closing: fade out (and sink a little) from wherever it is.
+    pub fn close(&mut self) {
+        self.closing = true;
+        let m = self.tweens.get_mut();
+        let from = m.get(&KEY_OPEN).map_or(1.0, |t| t.value());
+        let mut t = crate::ui::anim::Tween::out_cubic(from, 0.14);
+        t.to(0.0);
+        m.insert(KEY_OPEN, t);
+    }
+
+    /// The fade-out has finished: time to take the panel away.
+    pub fn closed(&self) -> bool {
+        self.closing && self.tweens.borrow().get(&KEY_OPEN).is_none_or(|t| !t.is_active())
+    }
+
+    /// A control's current value, without retargeting it.
+    pub fn peek(&self, key: u32) -> Option<f32> {
+        self.tweens.borrow().get(&key).map(|t| t.value())
     }
 
     /// Anything still moving.
@@ -461,9 +484,11 @@ impl AppState {
 
     /// Open (on the focused monitor) or close the panel.
     pub(super) fn toggle_settings(&mut self) {
-        if let Some(i) = self.settings.take() {
-            if let Some(o) = self.outs.get_mut(i) {
-                o.drop_mut(Kind::Settings).surf.change = Change::Full; // unmap
+        if self.settings.is_some() {
+            // Fade out first (`finish_settings_close` takes it away).
+            if !self.settings_anim.closing {
+                self.settings_anim.close();
+                self.dirty_settings();
             }
             return;
         }
@@ -481,6 +506,16 @@ impl AppState {
         self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
     }
 
+    /// The fade-out finished: take the panel away (unmapped next frame).
+    pub(super) fn finish_settings_close(&mut self) {
+        self.settings_anim.closing = false;
+        if let Some(i) = self.settings.take() {
+            if let Some(o) = self.outs.get_mut(i) {
+                o.drop_mut(Kind::Settings).surf.change = Change::Full;
+            }
+        }
+    }
+
     pub(super) fn dirty_settings(&mut self) {
         if let Some(o) = self.settings.and_then(|i| self.outs.get_mut(i)) {
             o.drop_mut(Kind::Settings).surf.change = Change::Full;
@@ -488,6 +523,9 @@ impl AppState {
     }
 
     pub(super) fn settings_press(&mut self, t: Target) {
+        if self.settings_anim.closing {
+            return; // (fading out: no more presses)
+        }
         let Target::Setting(k, a, b) = t else { return };
         let Some(act) = Act::from_code((k, a, b)) else { return };
         // Per-monitor settings act on the selected tab's monitor.
@@ -658,8 +696,8 @@ impl AppState {
         }
         let hover = drop_hover_target.filter(|t| matches!(t, Target::Setting(..)));
         let (mut items, hits) = layout(&view, hover, fonts, settings_anim);
-        // Opening: fades in, rising the last few px.
-        let open = settings_anim.get(KEY_OPEN, 1.0);
+        // Opening: fades in, rising the last few px; closing: the reverse.
+        let open = settings_anim.peek(KEY_OPEN).unwrap_or(1.0);
         if open < 1.0 {
             crate::ui::scene::map_colors(&mut items, |c| [c[0], c[1], c[2], (c[3] as f32 * open) as u8]);
             if let Some(Item::Panel { style, .. }) = items.first_mut() {
