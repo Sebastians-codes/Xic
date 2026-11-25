@@ -1,0 +1,228 @@
+# xiq architecture
+
+xiq is an optimized Wayland desktop shell: a layer-shell bar first, growing into
+a Quickshell-like visual system (custom designs, floating surfaces, hover,
+modals) with a much smaller footprint than Qt/QML.
+
+Design choices locked in (2026-11-24):
+- **Language:** Rust.
+- **Authoring:** a type-safe **Rust builder DSL** that constructs the scene tree
+  (no config language, no scripting runtime; change = recompile).
+- **Rendering:** **GPU** (wgpu) as the target backend; a CPU `wl_shm` renderer is
+  the interim/fallback implementation behind the same `Renderer` trait.
+
+## Where it lives
+
+The source is part of the fedup dotfiles repo (`~/.config/fedup/xiq`;
+`~/source/projects/xiq` is a symlink to it). Build output is redirected to
+`~/.cache/xiq/target` by `.cargo/config.toml` (fedup auto-pushes; the target
+dir is ~2 GB). fedup's shared `packages.toml` has a post hook that runs
+`cargo install --path . --root ~/.local --locked` when the source is newer
+than `~/.local/bin/xiq`; niri and Hyprland start and bind that binary.
+
+## Layering
+
+Organised by *what things are*: features (`bar/`, `launcher/`) build on the
+toolkit (`ui/`) and on system access (`services/`); `app/` orchestrates;
+`wl/` is the Wayland plumbing. A new feature gets its own directory.
+
+```
+main.rs       bootstrap, client mode, one poll() over every event source
+config.rs     every tunable: features, palette, fonts, sizes, timings
+ipc.rs        control socket + client (`xiq volume up`, ...)
+model.rs      BarModel: shared state to display (pure)
+
+app/          orchestration
+  mod.rs      AppState; event intake (MPRIS, volume, backlight, art, IPC)
+  surface.rs  Kind/sid, Surf (buffers, frame pacing, damage), Out
+  render.rs   surface creation, frames for every surface
+  input.rs    pointer + the hover state machine
+  control.rs  IPC command handling
+
+bar/          the notch bar
+  notch.rs      geometry, scene builder, workspace indicator, droplet, hits
+  nowplaying.rs now-playing droplet panel (pure)
+  calendar.rs   calendar droplet panel (pure)
+  art.rs        album-art fetch (curl) + decode (zune) worker
+
+launcher/     the app launcher
+  fuzzy.rs    optimal-alignment fuzzy matching (DP), 0..1 quality
+  calc.rs     calculator row (arithmetic parser)
+
+services/     talking to the system
+  mod.rs        volume/backlight read, set, change events; command runner
+  mpris.rs      native MPRIS over D-Bus (libdbus)
+  compositor/   niri + Hyprland backends (workspaces, focus)
+
+ui/           the toolkit (pure, tested)
+  anim.rs       springs + tweens
+  scene/        scene graph, builder DSL, CPU renderer, damage diff
+  render/       framebuffer, fonts, path rasterizer
+
+wl/           Wayland plumbing
+  dispatch.rs   Dispatch impls: compositor events -> state changes
+  shm.rs        wl_shm memfd/pool/buffer allocation
+```
+
+Pure layers (`ui/`, `bar/` panels, `launcher/` algorithms, `model.rs`) are
+unit-tested with no compositor; integration layers are exercised end-to-end
+by hand (launch + screenshot), with their decision logic factored out and
+tested.
+
+## Event sources (nothing polls)
+
+One `poll()` waits on: the Wayland socket, a 1 Hz timerfd (clock), the
+compositor IPC socket, the session D-Bus (MPRIS `PropertiesChanged`,
+`Seeked`, `NameOwnerChanged`), the album-art worker's wake pipe, `pactl
+subscribe` (volume), the backlight's `actual_brightness` (sysfs notify,
+`POLLPRI`) and the control socket. The playback position is extrapolated
+locally between MPRIS events. Volume/brightness fall back to a 2 s poll only
+where their event source is missing.
+
+The sys panel (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) costs
+nothing while closed. Open, it reads stats straight from the kernel every
+2 s (`/proc/stat`, `/proc/meminfo`, `statvfs`, sysfs battery,
+`/proc/net/route`), and a worker thread refreshes the slower sources every
+3 s (`nmcli`, `bluetoothctl`, `pactl`, `powerprofilesctl`, fedup's HTTP API
+every 60 s), waking the loop through a pipe. Its clicks go through that
+worker too. The night light (`services/nightlight.rs`) is one `wlsunset`
+that xiq owns: debounced restarts, with state in
+`$XDG_STATE_HOME/xiq/nightlight.json`.
+
+## Desktop widgets
+
+Click a panel's background (now playing, calendar) or a sys panel
+section's background (stats, network, Bluetooth, audio, night light,
+power) and it detaches into a desktop widget (`widgets/` draws them,
+`app/widget.rs` hosts them). The card peels off: its fillets retract, its
+top corners round, and it drops away (`Item::Card`). It then sits on the
+Bottom layer, or the Top layer if you choose. Drag it anywhere. Layer
+surfaces can't be moved by the compositor, so a drag changes the margins,
+measured from the position the compositor confirmed through a
+`wl_display.sync`. Right-click opens a menu: style (now playing), lock,
+layer, position presets, back to the bar. State is kept in
+`$XDG_STATE_HOME/xiq/widgets.json`, keyed by the output names the
+compositor reports; a missing output falls back to the first connected
+one. Data flows only while a widget needs it: 2 s samples feed the
+graphs, the sys worker refreshes the network/BT/audio/power lists, and
+`parec` on the default monitor drives the audio level meter.
+
+## Rendering: partial redraws
+
+Each frame is a display list (`Vec<Item>`). `scene::damage` diffs it against
+the previous frame's list; only the union of the changed items' bounds is
+cleared, redrawn (into a clipped `Buf`) and reported as `wl_surface.damage`.
+`app::surface::Damage` tracks, per buffer slot, what changed while that slot
+was not on screen (double buffering). Frames where the bar slides are full.
+A test asserts partial == full redraw pixel-for-pixel.
+
+## Control API
+
+`xiq <command>` talks to the running bar over
+`$XDG_RUNTIME_DIR/xiq-$WAYLAND_DISPLAY.sock` (one line in, one line out):
+`volume up|down|set|mute|unmute|toggle-mute`, `brightness up|down|set`,
+`media play-pause|play|pause|next|previous|seek`, `bar open|close|toggle`,
+`launcher toggle|open|close|power|windows`, `night on|off|toggle`,
+`status` (JSON). Meant for compositor keybinds.
+
+## Scene graph (the core abstraction)
+
+A retained tree of `Node`s. Containers lay out children; leaves draw.
+
+- Containers: `Row`, `Column`, `Stack` (overlay), plus `Spacer` for flexible gaps.
+- Leaves: `Rect` (fill/border/radius/shadow), `Text`, later `Icon`/`Image`.
+- Every node carries a `Style` (colors, radius, border, padding, gap, opacity)
+  and resolves to a hit-rect for input.
+
+Layout is a two-pass measure/arrange (flex-like) producing positioned drawables.
+The builder DSL is just functions returning `Node`:
+
+```rust
+Row::new()
+    .gap(8)
+    .child(Rect::new().w(4).h(16).bg(ACCENT).radius(2))
+    .child(Text::new("xiq").size(14).color(FG))
+    .spacer()
+    .child(Text::dynamic(/* reads model */).size(14))
+    .style(Style::bg(BG).radius(0))
+```
+
+## Renderer seam
+
+```rust
+trait Renderer {
+    fn resize(&mut self, w: u32, h: u32);
+    fn render(&mut self, root: &Node, size: Size) -> Frame; // Frame -> shm/dmabuf
+}
+```
+
+- `CpuRenderer` (now): walks the tree, draws into a `render::fb` framebuffer
+  (rounded rects, borders, shadows, AA text). Presents via `wl_shm`.
+- `GpuRenderer` (milestone 2): wgpu pipeline; same scene tree, shaders for
+  rounded rects/shadows/blur; presents via wayland-egl or dmabuf.
+
+Swapping backends touches only `app.rs`/`shm.rs`, never the scene or DSL.
+
+## Blur reality (Wayland constraint)
+
+A client cannot sample what's composited behind its surface. Frosted-glass
+requires one of:
+1. compositor blur hints (Hyprland `blur`, KDE; niri support varies), or
+2. xiq rendering the wallpaper itself (a background layer surface) and blurring
+   that copy — the Quickshell approach.
+
+Plan: default to translucent-flat + shadow (cheap, works everywhere); treat true
+blur as an opt-in per compositor backend.
+
+## Input & surfaces (milestone 3+)
+
+- `wl_seat` pointer/keyboard -> hit-test the scene tree -> hover/focus/press
+  states feed `Style` variants; click handlers are part of the DSL.
+- Multi-surface manager: bar (layer-shell, exclusive zone), popovers/modals
+  (on-demand layer-shell surfaces), floating windows. This is how "floating
+  stuff / hovers / modals" appear.
+
+## Compositor backends (`src/compositor/`)
+
+Data feeds the model, not the view. `compositor::detect()` picks a backend
+from the environment — `NIRI_SOCKET` → niri, `HYPRLAND_INSTANCE_SIGNATURE` →
+Hyprland — with no configuration. Both produce the neutral `CompState`
+(`Workspace { id, idx, name, output, active, urgent }` + focused title) behind
+the `Backend` trait, and expose one non-blocking fd that joins the main
+`poll()` (Wayland + timerfd + IPC), so idle CPU stays ~0.
+
+- niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
+  pushed up front, incremental events after. Actions (`FocusWorkspace` by id)
+  use a short-lived second connection.
+- Hyprland: `.socket2.sock` event lines trigger one re-query per drained batch
+  of `j/workspaces`, `j/monitors`, `j/activewindow` on `.socket.sock`;
+  `urgent>>` is resolved via `j/clients`. Actions: `dispatch workspace <id>`.
+
+Each bar shows the workspaces whose `output` equals its `wl_output.name`.
+Event parsing is pure and unit-tested against captured JSON.
+
+## Configuration
+
+User configuration is Rust (`config.rs`, builder DSL + theme): type-checked,
+zero runtime cost, change = recompile (decided 2026-11-24).
+
+## Roadmap
+
+1. ✅ Layer-shell bar renders (CPU), refactored into pure layers, 15 tests.
+2. Scene graph + builder DSL, bar re-expressed through it, CPU `Renderer`.
+3. `GpuRenderer` (wgpu) behind the same trait; animation/damage.
+4. Input: hover/focus/click; popover + modal surfaces.
+5. niri IPC -> real workspaces/title/focus in the model.
+6. Hyprland backend; theme presets; wallpaper/blur.
+
+## Performance notes
+
+- Release profile: `opt-level=3`, `lto=fat`, `codegen-units=1`, `panic=abort`,
+  `strip` -> ~630 KB binary, ~13 MB RSS on the CPU path.
+- Idle: zero redraws (dirty flag); a clock tick is one small full redraw of a
+  32px bar (sub-millisecond) — the earlier release->commit spin was a real bug,
+  fixed by not marking dirty on buffer release.
+- No per-frame allocation when nothing changed; clock string only reformatted
+  when its value changes.
+- GPU path will use surface damage for partial present; per-region CPU damage is
+  deferred (negligible at 1 Hz) until it earns its complexity.

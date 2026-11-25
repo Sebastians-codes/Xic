@@ -1,0 +1,336 @@
+//! Driving the launcher: opening it on the focused output, keyboard and
+//! pointer input, carrying out what it launches, and drawing its panel.
+//!
+//! The launcher's logic lives in `crate::launcher` (pure); this is the glue
+//! to surfaces, animation, processes and the compositor.
+
+use std::process::{Command, Stdio};
+
+use super::*;
+use crate::launcher::{view, Effect, Key, Mode};
+
+/// Delay before focusing a chosen window: releasing the launcher's keyboard
+/// focus hands focus back to the previous window, which would undo an
+/// immediate switch (as the QML launcher found).
+const FOCUS_DELAY: Duration = Duration::from_millis(120);
+
+impl AppState {
+    /// `xiq launcher <toggle|open|close|power|windows>`.
+    pub fn launcher_cmd(&mut self, open: Option<Mode>, toggle: bool) {
+        match open {
+            None => self.launcher_close(),
+            Some(mode) if self.launcher.open => {
+                if toggle || self.launcher.mode == mode {
+                    self.launcher_close();
+                } else {
+                    self.launcher.mode = mode;
+                    self.launcher.rebuild();
+                    self.dirty_launcher();
+                }
+            }
+            Some(mode) => self.launcher_open(mode),
+        }
+    }
+
+    fn launcher_open(&mut self, mode: Mode) {
+        if self.outs.is_empty() {
+            return;
+        }
+        // The output with keyboard focus; fall back to the first.
+        let out = self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0);
+        if self.l_out.is_some_and(|o| o != out) {
+            // Still rolling up on another output: finish that instantly.
+            self.dirty_launcher();
+            self.l_ext.set(0.0);
+        }
+        let comp = self.backend.as_ref().map_or("", |b| b.name());
+        self.launcher.open(mode, self.model.comp.windows.clone(), comp);
+        self.l_out = Some(out);
+        self.l_ext.to(1.0);
+        // Open at the right height for the results (no initial resize).
+        self.l_body.set(view::body_h(self.launcher.rows.len()));
+        self.l_sel.set(0.0);
+        self.dirty_launcher();
+    }
+
+    pub(super) fn launcher_close(&mut self) {
+        self.launcher.close();
+        self.l_ext.to(0.0);
+        self.dirty_launcher();
+    }
+
+    pub(super) fn dirty_launcher(&mut self) {
+        if let Some(o) = self.l_out.and_then(|i| self.outs.get_mut(i)) {
+            o.drop_mut(Kind::Launcher).surf.change = Change::Full;
+        }
+    }
+
+    /// A key from the keyboard layer (only meaningful while open).
+    pub fn on_key(&mut self, k: Key) {
+        if self.settings.is_some() && !self.launcher.open {
+            return self.settings_key(k);
+        }
+        if self.carousel.is_some() {
+            return self.carousel_key(k);
+        }
+        if !self.launcher.open {
+            return;
+        }
+        if k == Key::Pin {
+            if let Some(id) = self.launcher.selected_app_id() {
+                self.dock_pin_toggle(&id);
+                if let Some(o) = self.l_out.filter(|o| !self.dock_on(*o)) {
+                    self.set_dock_on(o, true);
+                }
+            }
+            return;
+        }
+        let before = (self.launcher.query.clone(), self.launcher.mode);
+        if let Some(e) = self.launcher.key(k) {
+            self.perform(e);
+        }
+        if (self.launcher.query.clone(), self.launcher.mode) != before {
+            // New results: the highlight jumps to the top, no glide.
+            self.l_sel.set(self.launcher.sel as f32);
+        }
+        if !self.launcher.open {
+            self.launcher_close();
+        }
+        self.dirty_launcher();
+    }
+
+    /// Activate launcher row `i` (click).
+    pub(super) fn launcher_activate(&mut self, i: usize) {
+        if let Some(e) = self.launcher.activate(i) {
+            self.perform(e);
+        }
+        if !self.launcher.open {
+            self.launcher_close();
+        }
+    }
+
+    /// Carry out what the launcher decided.
+    fn perform(&mut self, e: Effect) {
+        let prep = self.launcher.wants_prep(&e).then_some(N::NIRI_LAUNCH_PREP);
+        match e {
+            Effect::Spawn(argv) => match prep {
+                // Run the prep, then exec the app with its argv untouched.
+                Some(p) => {
+                    let mut v = vec!["sh".into(), "-c".into(), format!("{p} >/dev/null 2>&1; exec \"$@\""), "sh".into()];
+                    v.extend(argv);
+                    self.spawn_detached(&v);
+                }
+                None => self.spawn_detached(&argv),
+            },
+            Effect::Shell(cmd) => {
+                let cmd = match prep {
+                    Some(p) => format!("{p} >/dev/null 2>&1; {cmd}"),
+                    None => cmd,
+                };
+                self.spawn_detached(&["sh".into(), "-c".into(), cmd]);
+            }
+            Effect::FocusWindow(id) => self.pending_focus = Some((id, Instant::now() + FOCUS_DELAY)),
+            Effect::Copy(text) => self.spawn_detached(&["wl-copy".into(), "--".into(), text]),
+            Effect::Internal(cmd) => self.spawn_detached(&["sh".into(), "-c".into(), cmd]),
+        }
+    }
+
+    /// Start a program in its own session (it outlives xiq), stdio closed,
+    /// from $HOME. The child is reaped on the tick.
+    pub(super) fn spawn_detached(&mut self, argv: &[String]) {
+        let Some((prog, args)) = argv.split_first() else { return };
+        let mut cmd = Command::new(prog);
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Some(home) = std::env::var_os("HOME") {
+            cmd.current_dir(home);
+        }
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        match cmd.spawn() {
+            Ok(child) => self.children.push(child),
+            Err(e) => eprintln!("xiq: launch {prog}: {e}"),
+        }
+    }
+
+    /// Reap exited launches (no zombies).
+    pub(super) fn reap(&mut self) {
+        self.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+    }
+
+    /// Per-frame launcher work; true if it moved (redraw).
+    pub(super) fn step_launcher(&mut self, dt: f32) -> bool {
+        for k in self.keyboard.due(Instant::now()) {
+            self.on_key(k);
+        }
+        if self.launcher.poll_index() {
+            self.dirty_launcher();
+        }
+        if self.pending_focus.as_ref().is_some_and(|(_, t)| Instant::now() >= *t) {
+            if let (Some((id, _)), Some(b)) = (self.pending_focus.take(), self.backend.as_ref()) {
+                b.focus_window(&id);
+            }
+        }
+        self.l_body.to(view::body_h(self.launcher.rows.len()));
+        let sel = self.launcher.sel as f32;
+        if (sel - self.l_sel.target()).abs() > 1.5 {
+            self.l_sel.set(sel); // wraps / page jumps: no long glide
+        } else {
+            self.l_sel.to(sel);
+        }
+        // A bottom dock dives first; the launcher rises once it's gone.
+        let wait = self.l_ext.target() > 0.5
+            && self.l_ext.value() < 0.001
+            && self.l_out.is_some_and(|o| self.dock_in_the_way(o, super::dock::Edge::Bottom));
+        let ext = !wait && self.l_ext.step(dt);
+        let moved = [ext, self.l_body.step(dt), self.l_sel.step(dt)].contains(&true) || wait;
+        if moved {
+            self.dirty_launcher();
+        }
+        moved
+    }
+
+    pub(super) fn launcher_active(&self) -> bool {
+        self.l_ext.is_active()
+            || self.l_body.is_active()
+            || self.l_sel.is_active()
+            || self.keyboard.repeating()
+            || self.launcher.indexing()
+            || self.pending_focus.is_some()
+    }
+
+    /// The icon worker has finished icons.
+    pub fn on_icons_readable(&mut self) {
+        if self.icons.as_mut().is_some_and(|i| i.take()) {
+            self.dirty_launcher();
+            self.dirty_drop(Kind::Sys); // tray icons
+            self.relayout_notes(); // notification app icons
+            for o in &mut self.outs {
+                o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full; // its app icons
+                o.drop_mut(Kind::WsPanel).surf.change = Change::Full;
+            }
+            self.dirty_dock();
+        }
+    }
+
+    /// Create (or resize) the launcher surface on output `i`: an overlay
+    /// anchored to the bottom edge, centered, bar-wide.
+    fn place_launcher(&mut self, i: usize, g: view::Geom, qh: &QueueHandle<AppState>) {
+        let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        let output = self.outs[i].output.clone();
+        let o = &mut self.outs[i];
+        let d = &mut o.drops[Kind::Launcher.drop_idx()];
+        if d.surf.surface.is_none() {
+            let id = sid(i, Kind::Launcher);
+            let surface = comp.create_surface(qh, id);
+            let layer = shell.get_layer_surface(&surface, Some(&output), Layer::Overlay, "xiq-launcher".into(), qh, id);
+            surface.set_buffer_scale(1);
+            d.surf.surface = Some(surface);
+            d.surf.layer = Some(layer);
+        }
+        // (Re)send all layer state when unknown: on creation, resize, and
+        // after an unmap (which resets anchor/size/keyboard mode).
+        if o.launcher_geom != Some(g) {
+            if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
+                // The layer too: niri resets an unmapped surface's layer to
+                // Background, which put the reopened launcher behind windows.
+                layer.set_layer(Layer::Overlay);
+                layer.set_anchor(Anchor::Bottom);
+                layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
+                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
+                if d.drawn_h.is_none() {
+                    surface.commit(); // unmapped: ask for a Configure now
+                }
+            }
+            o.launcher_geom = Some(g);
+            o.launcher_kb = false;
+            d.surf.change = Change::Full;
+        }
+    }
+
+    pub(super) fn render_launcher(&mut self, i: usize, qh: &QueueHandle<AppState>) {
+        let sw = self.outs[i].screen_w;
+        if sw == 0 {
+            self.outs[i].drop_mut(Kind::Launcher).surf.change = Change::Nothing;
+            return;
+        }
+        let g = view::Geom::for_screen(sw);
+        self.place_launcher(i, g, qh);
+        let anim = view::Anim { ext: self.l_ext.value(), body_h: self.l_body.value(), sel: self.l_sel.value() };
+        let ext_h = anim.ext_h();
+        let want_kb = self.launcher.open && self.l_out == Some(i);
+        let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
+        let AppState { fonts, outs, shm, comp, launcher, icons, trim_due, .. } = self;
+        let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
+        let o = &mut outs[i];
+        let kb_change = o.launcher_kb != want_kb;
+        let d = &mut o.drops[Kind::Launcher.drop_idx()];
+        if ext_h == 0 && d.drawn_h.is_none_or(|h| h == 0) && !kb_change {
+            // Rolled away and the blank frame is on screen: free the buffers
+            // (4.6 MB for a 1080p-wide launcher) until it's opened again.
+            if d.drawn_h == Some(0) {
+                d.surf.unmap();
+                d.drawn_h = None;
+                // Unmapped = reset to just-created: re-send everything.
+                o.launcher_geom = None;
+                o.launcher_kb = false;
+                *trim_due = true;
+            }
+            d.surf.change = Change::Nothing;
+            return;
+        }
+        if kb_change {
+            if let Some(layer) = &d.surf.layer {
+                // Exclusive while open: typing goes straight to the search.
+                layer.set_keyboard_interactivity(if want_kb {
+                    KeyboardInteractivity::Exclusive
+                } else {
+                    KeyboardInteractivity::None
+                });
+            }
+        }
+        if d.surf.request_map() {
+            return; // (re)opening: the keyboard mode rides on this commit
+        }
+        // Icons at the pixels they'll take (crisp at any UI scale).
+        let icon_px = crate::app::up(view::ICON, d.surf.sc());
+        let (items, hits) = view::items(&g, launcher, &anim, fonts, |name| icons.as_mut().and_then(|ic| ic.get_px(name, icon_px)));
+        d.hits = hits;
+        let input = if anim.ext > 0.05 {
+            vec![[g.body_x as i32, g.h.saturating_sub(ext_h) as i32, g.body_w as i32, ext_h as i32]]
+        } else {
+            vec![]
+        };
+        let changed = if kb_change {
+            None
+        } else {
+            match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
+                Some(r) => Some(r),
+                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                    d.surf.change = Change::Nothing;
+                    return;
+                }
+                None => None,
+            }
+        };
+        // Frosted with the bar's look: blur behind the risen body.
+        let frost = frost_theme.then(|| d.surf.trace_region(&items[..1.min(items.len())], g.w, g.h, fonts));
+        d.surf.set_blur(blur.as_ref(), comp, qh, frost);
+        let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Launcher), input, changed, |b, clip| {
+            view::draw(b, &items, &g, ext_h, clip, fonts);
+        });
+        if committed {
+            d.drawn_h = Some(ext_h);
+            d.surf.prev_items = items;
+            o.launcher_kb = want_kb;
+            if ext_h == 0 {
+                d.surf.change = Change::Full; // come back to unmap
+            }
+        }
+    }
+}

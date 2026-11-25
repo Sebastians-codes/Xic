@@ -1,0 +1,424 @@
+//! The theme picker (any widget's menu → "Colours…"): four colours —
+//! primary (fills), secondary (tracks), background, text — each from a hue /
+//! saturation wheel, a brightness slider and an alpha slider, or a preset
+//! swatch. Changes apply live and are saved when you let go, in
+//! `$XDG_STATE_HOME/xiq/theme.json`.
+
+use std::path::PathBuf;
+
+use super::*;
+use crate::config::Role;
+use crate::ui::scene::{Align, HAlign, Item, Style};
+
+pub const W: u32 = 304;
+const PAD: u32 = 14;
+const HEAD_H: u32 = 22;
+const ROLE_H: u32 = 26;
+const WHEEL_R: f32 = 86.0;
+const SLIDER_H: u32 = 20;
+const SWATCH_R: f32 = 9.0;
+pub const H: u32 =
+    PAD + HEAD_H + 6 + ROLE_H + 12 + 2 * WHEEL_R as u32 + 14 + SLIDER_H + 6 + SLIDER_H + 12 + 2 * SWATCH_R as u32 + PAD;
+
+type Rgba = [u8; 4];
+
+/// Presets per role (the theme's original colour first).
+fn swatches(role: Role) -> [Rgba; 8] {
+    match role {
+        Role::Background => [
+            N::BG,
+            [0x14, 0x14, 0x15, 0xFF],
+            [0x25, 0x25, 0x30, 0xFF],
+            [0x1e, 0x20, 0x30, 0xFF],
+            [0x2b, 0x2b, 0x2b, 0xFF],
+            [0x00, 0x00, 0x00, 0xFF],
+            [0x1c, 0x1c, 0x24, 0xB8], // glassy
+            [0x1c, 0x1c, 0x24, 0x80],
+        ],
+        Role::Secondary => [
+            N::TRACK,
+            [0xff, 0xff, 0xff, 0x14],
+            [0xff, 0xff, 0xff, 0x45],
+            [0x60, 0x60, 0x79, 0xFF],
+            [0xb4, 0xd4, 0xcf, 0x40],
+            [0x7e, 0x98, 0xe8, 0x40],
+            [0xd8, 0x64, 0x7e, 0x40],
+            [0xf3, 0xbe, 0x7c, 0x40],
+        ],
+        Role::Primary | Role::Text => [
+            N::FG,
+            [0xb4, 0xd4, 0xcf, 0xFF], // teal
+            [0x7e, 0x98, 0xe8, 0xFF], // periwinkle
+            [0x6e, 0x94, 0xb2, 0xFF], // steel
+            [0xd8, 0x64, 0x7e, 0xFF], // rose
+            [0xf3, 0xbe, 0x7c, 0xFF], // amber
+            [0x8f, 0xc7, 0x9a, 0xFF], // green
+            [0xff, 0xff, 0xff, 0xFF], // white
+        ],
+    }
+}
+
+fn role_y() -> u32 {
+    PAD + HEAD_H + 6
+}
+
+fn wheel_center() -> (f32, f32) {
+    ((W / 2) as f32, (role_y() + ROLE_H + 12) as f32 + WHEEL_R)
+}
+
+fn value_rect() -> Rect {
+    Rect::new(PAD, (wheel_center().1 + WHEEL_R) as u32 + 14, W - 2 * PAD, SLIDER_H)
+}
+
+fn alpha_rect() -> Rect {
+    let v = value_rect();
+    Rect::new(PAD, v.bottom() + 6, W - 2 * PAD, SLIDER_H)
+}
+
+fn swatch_center(i: usize) -> (f32, f32) {
+    let y = alpha_rect().bottom() + 12 + SWATCH_R as u32;
+    let step = (W - 2 * PAD) as f32 / 8.0;
+    (PAD as f32 + step * (i as f32 + 0.5), y as f32)
+}
+
+/// The picker state: which role, its colour as HSV, its alpha.
+#[derive(Clone, Copy, Debug)]
+pub struct Pick {
+    pub role: Role,
+    pub hsv: (f32, f32, f32),
+    pub alpha: u8,
+}
+
+impl Default for Pick {
+    fn default() -> Self {
+        Self::of(Role::Primary)
+    }
+}
+
+impl Pick {
+    pub fn of(role: Role) -> Self {
+        let c = role.get();
+        Self { role, hsv: N::to_hsv(c), alpha: c[3] }
+    }
+
+    pub fn color(&self) -> Rgba {
+        let (h, s, v) = self.hsv;
+        let mut c = N::hsv(h, s, v);
+        c[3] = if self.role == Role::Primary { 0xFF } else { self.alpha };
+        c
+    }
+}
+
+/// A slider row: small label, track filled with `fill`, knob.
+#[allow(clippy::too_many_arguments)]
+fn slider(items: &mut Vec<Item>, hits: &mut Vec<Hit>, r: Rect, label: &str, frac: f32, fill: Rgba, t: Target, hover: Option<Target>) {
+    items.push(Item::Text {
+        rect: Rect::new(r.x, r.y, 44, r.h),
+        text: label.to_uppercase(),
+        color: N::dim(),
+        size: 10.0,
+        family: Family::Sans,
+        tracking: 1.2,
+        halign: HAlign::Left,
+        valign: Align::Center,
+        clip: false,
+        tag: None,
+    });
+    let track = Rect::new(r.x + 50, r.y + r.h / 2 - 3, r.w - 56, 6);
+    // Neutral controls: only the picker's text and background follow the
+    // theme, so its tools never change under you as you pick.
+    items.push(Item::Panel { rect: track, style: Style::default().bg([0xff, 0xff, 0xff, 0x29]).radius(3.0), tag: None });
+    let f = (track.w as f32 * frac.clamp(0.0, 1.0)).round() as u32;
+    if f > 0 {
+        items.push(Item::Panel { rect: Rect::new(track.x, track.y, f, track.h), style: Style::default().bg(fill).radius(3.0), tag: None });
+    }
+    let k = if hover == Some(t) { 8.0 } else { 7.0 };
+    items.push(Item::Pill { x: (track.x + f) as f32 - k, y: (track.y + 3) as f32 - k, w: 2.0 * k, h: 2.0 * k, color: [0xee, 0xee, 0xee, 0xff] });
+    hits.push(Hit { area: r, track, target: t });
+}
+
+/// The picker's display list and targets (it wears the theme it edits).
+/// `wall`: accent candidates from this monitor's wallpaper (shown for the
+/// primary, in the alpha row it doesn't use), and which one is in use.
+pub fn layout(p: &Pick, hover: Option<Target>, fonts: &FontSet, wall: &[Rgba], wall_pick: Option<usize>) -> (Vec<Item>, Vec<Hit>) {
+    let (h, s, v) = p.hsv;
+    let color = p.color();
+    let opaque = [color[0], color[1], color[2], 0xFF];
+    let (fg, dim) = (N::fg(), N::dim());
+    let mut items = vec![Item::Panel { rect: Rect::new(0, 0, W, H), style: Style::default().bg(N::menu_bg()).radius(14.0), tag: None }];
+    let mut hits = Vec::new();
+    let text = |r: Rect, t: &str, c, size, tracking, halign| Item::Text {
+        rect: r,
+        text: fonts.elide(Family::Sans, t, size, r.w),
+        color: c,
+        size,
+        family: Family::Sans,
+        tracking,
+        halign,
+        valign: Align::Center,
+        clip: false,
+        tag: None,
+    };
+    items.push(text(Rect::new(PAD, PAD, 100, HEAD_H), "COLOURS", dim, 11.0, 1.5, HAlign::Left));
+    let hex = if color[3] == 0xFF {
+        format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
+    } else {
+        format!("#{:02x}{:02x}{:02x}{:02x}", color[0], color[1], color[2], color[3])
+    };
+    items.push(text(Rect::new(W - PAD - 120, PAD, 94, HEAD_H), &hex, fg, 12.0, 0.0, HAlign::Right));
+    items.push(Item::Panel { rect: Rect::new(W - PAD - 18, PAD + 2, 18, 18), style: Style::default().bg(color).radius(9.0), tag: None });
+
+    // Role switch: four segments, each with its colour dot.
+    // Segments sized to their labels, the spare room shared out.
+    let natural: Vec<u32> = Role::ALL.iter().map(|r| fonts.measure(Family::Sans, r.label(), 11.0, 0.0) + 26).collect();
+    let spare = (W - 2 * PAD).saturating_sub(natural.iter().sum()) / 4;
+    let mut rx = PAD;
+    for (i, role) in Role::ALL.iter().enumerate() {
+        let rw = natural[i] + spare;
+        let r = Rect::new(rx, role_y(), rw, ROLE_H);
+        rx += rw;
+        let t = Target::PickRole(i as u8);
+        let on = *role == p.role;
+        let bg = if on { [0xff, 0xff, 0xff, 0x24] } else if hover == Some(t) { [0xff, 0xff, 0xff, 0x12] } else { [0, 0, 0, 0] };
+        items.push(Item::Panel { rect: Rect::new(r.x + 1, r.y, r.w - 2, r.h), style: Style::default().bg(bg).radius(8.0), tag: None });
+        let c = role.get();
+        items.push(Item::Pill { x: (r.x + 7) as f32, y: (r.y + r.h / 2 - 4) as f32, w: 8.0, h: 8.0, color: [c[0], c[1], c[2], 0xFF] });
+        items.push(text(Rect::new(r.x + 18, r.y, r.w - 20, r.h), role.label(), if on { fg } else { dim }, 11.0, 0.0, HAlign::Left));
+        hits.push(Hit { area: r, track: r, target: t });
+    }
+
+    // Wheel + marker.
+    let (cx, cy) = wheel_center();
+    // Always the full-brightness wheel (brightness is the slider below).
+    items.push(Item::Wheel { cx, cy, r: WHEEL_R, value: 1.0 });
+    let a = h * std::f32::consts::TAU;
+    let (mx, my) = (cx + WHEEL_R * s * a.sin(), cy - WHEEL_R * s * a.cos());
+    items.push(Item::Arc { cx: mx, cy: my, r: 7.0, width: 3.0, start: 0.0, sweep: std::f32::consts::TAU, color: [0xff, 0xff, 0xff, 0xff] });
+    items.push(Item::Arc { cx: mx, cy: my, r: 9.5, width: 1.5, start: 0.0, sweep: std::f32::consts::TAU, color: [0, 0, 0, 0x99] });
+    let wr = Rect::new((cx - WHEEL_R) as u32, (cy - WHEEL_R) as u32, 2 * WHEEL_R as u32, 2 * WHEEL_R as u32);
+    hits.push(Hit { area: wr, track: wr, target: Target::PickWheel });
+
+    slider(&mut items, &mut hits, value_rect(), "light", v, opaque, Target::PickValue, hover);
+    if p.role != Role::Primary {
+        slider(&mut items, &mut hits, alpha_rect(), "alpha", p.alpha as f32 / 255.0, color, Target::PickAlpha, hover);
+    } else if !wall.is_empty() {
+        // The wallpaper's accents, to pick from.
+        let r = alpha_rect();
+        items.push(text(Rect::new(r.x, r.y, 110, r.h), "WALLPAPER", dim, 10.0, 1.2, HAlign::Left));
+        let (d, gap) = (16.0f32, 10.0f32);
+        let n = wall.len() as f32;
+        let mut x = (W - PAD) as f32 - n * d - (n - 1.0) * gap - 3.0;
+        let cy = r.y as f32 + r.h as f32 / 2.0;
+        for (k, c) in wall.iter().enumerate() {
+            let t = Target::PickWall(k as u8);
+            let (sx, sy) = (x + d / 2.0, cy);
+            if wall_pick == Some(k) || hover == Some(t) {
+                items.push(Item::Arc { cx: sx, cy: sy, r: d / 2.0 + 3.0, width: 1.5, start: 0.0, sweep: std::f32::consts::TAU, color: if wall_pick == Some(k) { fg } else { dim } });
+            }
+            items.push(Item::Pill { x, y: cy - d / 2.0, w: d, h: d, color: *c });
+            let hr = Rect::new((x - 4.0) as u32, r.y, d as u32 + 8, r.h);
+            hits.push(Hit { area: hr, track: hr, target: t });
+            x += d + gap;
+        }
+    }
+
+    for (i, c) in swatches(p.role).iter().enumerate() {
+        let (sx, sy) = swatch_center(i);
+        let t = Target::PickSwatch(i as u8);
+        if *c == color || hover == Some(t) {
+            items.push(Item::Arc { cx: sx, cy: sy, r: SWATCH_R + 3.0, width: 1.5, start: 0.0, sweep: std::f32::consts::TAU, color: fg });
+        }
+        // A faint ring so dark / translucent swatches still read.
+        items.push(Item::Arc { cx: sx, cy: sy, r: SWATCH_R - 0.5, width: 1.0, start: 0.0, sweep: std::f32::consts::TAU, color: [0xff, 0xff, 0xff, 0x30] });
+        items.push(Item::Pill { x: sx - SWATCH_R, y: sy - SWATCH_R, w: 2.0 * SWATCH_R, h: 2.0 * SWATCH_R, color: *c });
+        let r = Rect::new((sx - SWATCH_R - 3.0) as u32, (sy - SWATCH_R - 3.0) as u32, 2 * SWATCH_R as u32 + 6, 2 * SWATCH_R as u32 + 6);
+        hits.push(Hit { area: r, track: r, target: t });
+    }
+    (items, hits)
+}
+
+/// (hue, saturation) for a point on the wheel.
+pub fn wheel_at(x: f64, y: f64) -> (f32, f32) {
+    let (cx, cy) = wheel_center();
+    let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+    let h = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.0);
+    (h, ((dx * dx + dy * dy).sqrt() / WHEEL_R).min(1.0))
+}
+
+fn theme_file() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+    Some(base.join("xiq/theme.json"))
+}
+
+/// "#rrggbb" or "#rrggbbaa" -> colour.
+pub fn parse_hex(s: &str) -> Option<Rgba> {
+    let s = s.trim().trim_start_matches('#');
+    let v = u32::from_str_radix(s, 16).ok()?;
+    match s.len() {
+        6 => Some([(v >> 16) as u8, (v >> 8) as u8, v as u8, 0xFF]),
+        8 => Some(v.to_be_bytes()),
+        _ => None,
+    }
+}
+
+fn hex(c: Rgba) -> String {
+    format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
+}
+
+/// Load the saved theme (startup).
+pub fn load_theme() {
+    let v = theme_file()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .unwrap_or_default();
+    for role in Role::ALL {
+        if let Some(c) = v[role.key()].as_str().and_then(parse_hex) {
+            role.set(c);
+        }
+    }
+    N::set_bar_look(v["bar_look"].as_u64().unwrap_or(0) as u8);
+}
+
+pub fn save_theme() {
+    let Some(path) = theme_file() else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut m: serde_json::Map<String, serde_json::Value> = Role::ALL.iter().map(|r| (r.key().to_string(), hex(r.get()).into())).collect();
+    m.insert("bar_look".into(), N::bar_look().into());
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::Value::Object(m).to_string()).is_ok() {
+        let _ = std::fs::rename(tmp, path);
+    }
+}
+
+impl AppState {
+    /// Set a theme colour and redraw everything.
+    pub(super) fn apply_color(&mut self, role: Role, c: Rgba) {
+        role.set(c);
+        self.dirty();
+        for o in &mut self.outs {
+            for d in o.drops.iter_mut() {
+                d.surf.change = Change::Full;
+            }
+        }
+    }
+
+    /// Open the picker where the menu was (from its "Colours…").
+    pub(super) fn open_picker(&mut self) {
+        let Some(m) = self.menu else { return };
+        self.pick = Pick::of(self.pick.role);
+        // Open around the pointer (it starts inside: never stranded beside
+        // a bigger panel), or centred if the pointer isn't on the menu.
+        let o = &self.outs[m.out];
+        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sw = o.screen_w as i32;
+        let (cx, cy) = match self.pointer.filter(|p| p.kind == Kind::Menu && p.out == m.out) {
+            Some(p) => (m.x + p.x as i32, m.y + p.y as i32),
+            None => (sw / 2, sh / 2 - H as i32 / 2 + 24),
+        };
+        let x = (cx - W as i32 / 2).clamp(0, (sw - W as i32).max(0));
+        let y = (cy - 24).clamp(0, (sh - H as i32).max(0));
+        self.outs[m.out].drop_mut(Kind::Menu).pos = None; // new size
+        self.menu = Some(menu::Menu { picker: true, tray: false, x, y, ..m });
+        self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
+    }
+
+    /// A press / drag on the picker at (x, y).
+    pub(super) fn pick(&mut self, t: Target, track: Rect, x: f64, y: f64) {
+        let p = &mut self.pick;
+        let (h, s, v) = p.hsv;
+        match t {
+            Target::PickRole(i) => {
+                *p = Pick::of(Role::ALL[i as usize % Role::ALL.len()]);
+                if let Some(m) = self.menu {
+                    self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
+                }
+                return;
+            }
+            Target::PickWheel => {
+                let (h, s) = wheel_at(x, y);
+                p.hsv = (h, s, v);
+            }
+            Target::PickValue => p.hsv = (h, s, slider_frac(track, x)),
+            Target::PickAlpha => p.alpha = (slider_frac(track, x) * 255.0).round() as u8,
+            Target::PickSwatch(i) => {
+                let c = swatches(p.role)[i as usize % 8];
+                p.hsv = N::to_hsv(c);
+                p.alpha = c[3];
+            }
+            _ => return,
+        }
+        let (role, c) = (p.role, p.color());
+        self.apply_color(role, c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsv_round_trips_and_hex_parses() {
+        for c in swatches(Role::Primary) {
+            let (h, s, v) = N::to_hsv(c);
+            let back = N::hsv(h, s, v);
+            for i in 0..3 {
+                assert!((back[i] as i32 - c[i] as i32).abs() <= 1, "{c:?} -> {back:?}");
+            }
+        }
+        assert_eq!(parse_hex("#ff8000"), Some([0xff, 0x80, 0x00, 0xff]));
+        assert_eq!(parse_hex("#1c1c2480"), Some([0x1c, 0x1c, 0x24, 0x80]));
+        assert_eq!(parse_hex("nope"), None);
+    }
+
+    #[test]
+    fn wheel_maps_angle_to_hue_and_distance_to_saturation() {
+        let (cx, cy) = wheel_center();
+        let (h, s) = wheel_at(cx as f64, (cy - WHEEL_R) as f64);
+        assert!(h.abs() < 0.01 || (h - 1.0).abs() < 0.01, "top is red: {h}");
+        assert!((s - 1.0).abs() < 0.01);
+        let (h, s) = wheel_at((cx + WHEEL_R / 2.0) as f64, cy as f64);
+        assert!((h - 0.25).abs() < 0.01 && (s - 0.5).abs() < 0.01, "right, halfway: {h} {s}");
+    }
+
+    #[test]
+    fn layout_fits_and_has_all_controls() {
+        let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
+        let fonts = FontSet::new(p(), p());
+        for role in Role::ALL {
+            let (_, hits) = layout(&Pick::of(role), None, &fonts, &[[0xff, 0, 0, 0xff], [0, 0xff, 0, 0xff]], Some(0));
+            assert_eq!(hits.iter().any(|h| h.target == Target::PickWall(1)), role == Role::Primary, "wallpaper accents for the primary");
+            assert!(hits.iter().all(|h| h.area.right() <= W && h.area.bottom() <= H));
+            let has = |t: Target| hits.iter().any(|h| h.target == t);
+            assert!(has(Target::PickWheel) && has(Target::PickValue) && has(Target::PickRole(3)) && has(Target::PickSwatch(7)));
+            assert_eq!(has(Target::PickAlpha), role != Role::Primary, "alpha for all but the (opaque) primary");
+        }
+    }
+
+    /// `XIQ_PREVIEW=/path.ppm cargo test picker_preview -- --ignored`
+    #[test]
+    #[ignore]
+    fn picker_preview() {
+        let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
+        let p = Pick::of(Role::Primary);
+        let wall = [[0xe8, 0x9a, 0x6c, 0xff], [0x5c, 0xb8, 0xd8, 0xff], [0xc4, 0x8c, 0xd8, 0xff]];
+        let (items, _) = layout(&p, Some(Target::PickWall(2)), &fonts, &wall, Some(0));
+        let mut fb = crate::ui::render::fb::Framebuf::new(W, H);
+        fb.view().fill(0xFF_44_55_66);
+        crate::ui::scene::CpuRenderer::new(&fonts).render(&items, &mut fb.view());
+        let mut out = format!("P6 {W} {H} 255\n").into_bytes();
+        for y in 0..H {
+            for x in 0..W {
+                let p = fb.pixel(x, y);
+                out.extend([(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+}

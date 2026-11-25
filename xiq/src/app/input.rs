@@ -1,0 +1,727 @@
+//! Pointer input and the hover state machine (Notch.qml): what opens and
+//! closes as the pointer moves, presses, drags and scrolls.
+
+use super::*;
+
+/// A laid-out pointer target: `area` receives input (generous); `track` is
+/// the drawn element (the slider/seek track, or the icon box).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub area: Rect,
+    pub track: Rect,
+    pub target: Target,
+}
+
+/// An in-progress press on a slider (levels or seek).
+#[derive(Clone, Copy, Debug)]
+pub struct Drag {
+    pub target: Target,
+    pub track: Rect,
+    pub press_x: f64,
+    /// Moved past the threshold: it's a drag, not a click.
+    pub dragged: bool,
+    pub left: bool,
+}
+
+/// Where the pointer is: which output, which surface, surface coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct Ptr {
+    pub out: usize,
+    pub kind: Kind,
+    pub x: f64,
+    pub y: f64,
+}
+
+use crate::config::{DRAG_THRESHOLD, SCROLL_STEP};
+/// Notch.qml `npGrace`/`calGrace`: a droplet panel stays open this long
+/// after the pointer leaves both its trigger (song text / date) and it.
+pub(super) const NP_GRACE: Duration = Duration::from_millis(N::GRACE_MS);
+/// Notch.qml `latchT`: the bar stays open this long after the pointer leaves
+/// it, so crossing between the bar and the panel can't flicker it shut.
+pub(super) const LATCH: Duration = Duration::from_millis(N::LATCH_MS);
+
+/// Slider position under `x` as 0..=1 of `track`.
+pub fn slider_frac(track: Rect, x: f64) -> f32 {
+    if track.w == 0 {
+        return 0.0;
+    }
+    ((x - track.x as f64) / track.w as f64).clamp(0.0, 1.0) as f32
+}
+
+
+impl AppState {
+    pub(super) fn hit_at(&self) -> Option<Hit> {
+        let p = self.pointer?;
+        let out = self.outs.get(p.out)?;
+        let (x, y) = (p.x.max(0.0) as u32, p.y.max(0.0) as u32);
+        let hits = match p.kind {
+            Kind::Bar => &out.hits,
+            k => &out.drop(k).hits,
+        };
+        hits.iter()
+            .copied()
+            .find(|h| x >= h.area.x && x < h.area.right() && y >= h.area.y && y < h.area.bottom())
+    }
+
+    /// Pointer over the now-playing text in the open bar (Notch.qml
+    /// `dropZone`, enabled only when the droplet is out and the bar open).
+    pub(super) fn np_zone_hover(&self) -> bool {
+        let Some(p) = self.pointer.filter(|p| p.kind == Kind::Bar) else { return false };
+        if self.ptr_reveal() < 0.99 || self.drop_reveal.value() < 0.5 {
+            return false;
+        }
+        let Some(z) = self.outs.get(p.out).and_then(|o| o.np_zone) else { return false };
+        let (x, y) = (p.x, p.y);
+        x >= z.x as f64 && x < z.right() as f64 && y >= z.y as f64 && y < z.bottom() as f64
+    }
+
+    /// Pointer over the date in the open bar (Notch.qml `dateMa`).
+    /// Over the open bar's workspace dots (the workspaces droplet's trigger).
+    pub(super) fn date_hover(&self) -> bool {
+        self.pointer.is_some_and(|p| p.kind == Kind::Bar)
+            && self.ptr_reveal() >= 0.99
+            && self.hit_at().is_some_and(|h| h.target == Target::Date)
+    }
+
+    /// One droplet's hover source with its grace timer: open while `src`,
+    /// and for `NP_GRACE` after it ends. Returns whether it is open.
+    pub(super) fn grace(src: bool, was: &mut bool, until: &mut Option<Instant>, now: Instant) -> bool {
+        if src {
+            *until = None;
+        } else if *was {
+            *until = Some(now + NP_GRACE);
+        }
+        *was = src;
+        src || until.is_some_and(|t| now < t)
+    }
+
+    /// The hover state machine from Notch.qml: what is open follows where
+    /// the pointer is, with grace timers so crossing gaps doesn't flicker.
+    ///
+    /// - np panel: open while hovering the song text or the panel, and for
+    ///   `NP_GRACE` after leaving both. Calendar: same, with the date.
+    /// - hovering one droplet's trigger drops the other's grace hold, so only
+    ///   one panel lingers (Notch.qml clears `sysHoldOpen`/`calHoldOpen`).
+    /// - bar: open while hovering the bar or a panel, for `LATCH` after, while
+    ///   a panel is open, and until every panel has fully rolled back up.
+    pub(super) fn update_open(&mut self) {
+        let now = Instant::now();
+        self.follow_pointer_output();
+        // Only the active output's surfaces open things (the pointer can be
+        // on another output while this one's panels roll up).
+        let on_active = self.pointer.is_none_or(|p| !p.kind.follows_bar() || p.out == self.active_out);
+        let np_src = on_active && (self.np_zone_hover() || self.hover[Kind::Np.code()]);
+        let cal_src = on_active && (self.date_hover() || self.hover[Kind::Cal.code()]);
+        let sys_src = on_active && (self.sys_dot_hover() || self.hover[Kind::Sys.code()]);
+        // (No workspaces panel off the dots any more: they just switch.)
+        let ws_src = false;
+        // Hovering one droplet's trigger drops the others' grace holds.
+        if np_src || cal_src || sys_src || ws_src {
+            if !np_src {
+                self.np_hold_until = None;
+            }
+            if !cal_src {
+                self.cal_hold_until = None;
+            }
+            if !sys_src {
+                self.sys_hold_until = None;
+            }
+            if !ws_src {
+                self.ws_hold_until = None;
+            }
+        }
+        let np_open = Self::grace(np_src, &mut self.np_src_was, &mut self.np_hold_until, now);
+        let cal_open = Self::grace(cal_src, &mut self.cal_src_was, &mut self.cal_hold_until, now);
+        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now);
+        let ws_open = Self::grace(ws_src, &mut self.ws_src_was, &mut self.ws_hold_until, now);
+
+        // The launcher (bottom edge) doesn't hold the bar open.
+        // The closed bar opens from the clock pill's tip only (its last 30%):
+        // the rest of it — and the strip a tucked pill leaves — just shows
+        // the pill. Once open, anywhere on the bar keeps it open.
+        let bar_opens = self.hover[Kind::Bar.code()] && self.bar_hover_opens();
+        let any = on_active && (bar_opens || [Kind::Np, Kind::Cal, Kind::Sys, Kind::WsPanel].iter().any(|k| self.hover[k.code()]));
+        if any {
+            self.latch_until = None;
+        } else if self.any_was {
+            self.latch_until = Some(now + LATCH);
+        }
+        self.any_was = any;
+        let latch = self.latch_until.is_some_and(|t| now < t);
+
+        let expanded = any || latch || np_open || cal_open || sys_open || ws_open || self.pinned;
+        let retracted = |t: &crate::ui::anim::Tween| t.value() < 0.001 && t.target() == 0.0;
+        let panels_retracted = retracted(&self.np_ext) && retracted(&self.cal_ext) && retracted(&self.sys_ext) && retracted(&self.ws_ext);
+        self.bar_wants = expanded || !panels_retracted;
+        self.reveal.to(if self.bar_wants { 1.0 } else { 0.0 });
+
+        let show_bar = expanded || self.reveal.value() > 0.001;
+        // A widget detached on this monitor replaces its panel here.
+        let active = self.outs.get(self.active_out).map(|o| o.name.clone()).unwrap_or_default();
+        let np_target =
+            if np_open && show_bar && !self.model.np.player.is_empty() && self.bar_prefs.np(&active) { 1.0 } else { 0.0 };
+        let cal_open = cal_open && !self.widgets.has_on(W::Cal, &active);
+        if np_target > 0.0 && self.np_ext.target() == 0.0 {
+            self.refresh_position(); // fresh position as it opens
+        }
+        self.np_ext.to(np_target);
+        if cal_open && show_bar && self.cal_ext.target() == 0.0 {
+            // A fresh open always starts on the current month.
+            if self.cal_offset != 0 && self.cal_ext.value() < 0.001 {
+                self.cal_offset = 0;
+                self.dirty_drop(Kind::Cal);
+            }
+        }
+        self.cal_ext.to(if cal_open && show_bar { 1.0 } else { 0.0 });
+        self.ws_ext.to(if ws_open && show_bar { 1.0 } else { 0.0 });
+        self.sys_ext.to(if sys_open && show_bar { 1.0 } else { 0.0 });
+    }
+
+    /// Is the pointer on the bar somewhere that opens (or holds) it?
+    fn bar_hover_opens(&self) -> bool {
+        let Some(p) = self.pointer.filter(|p| p.kind == Kind::Bar) else { return false };
+        if self.reveal_of(p.out) > 0.3 {
+            return true; // open (or opening): the whole bar holds it
+        }
+        let Some(name) = self.outs.get(p.out).map(|o| o.name.as_str()) else { return true };
+        if !self.bar_prefs.clock(name) {
+            return true; // no pill: the hover area opens it, as before
+        }
+        tip_opens(p.y, self.tuck_of(p.out))
+    }
+
+    /// Reveal of output `i`'s bar: the active output's, a previous one
+    /// still collapsing, or closed.
+    pub(super) fn reveal_of(&self, i: usize) -> f32 {
+        if i == self.active_out {
+            self.reveal.value()
+        } else {
+            self.fading.filter(|(o, _)| *o == i).map_or(0.0, |(_, a)| a.value())
+        }
+    }
+
+    /// Reveal of the bar under the pointer.
+    pub(super) fn ptr_reveal(&self) -> f32 {
+        self.pointer.map_or(0.0, |p| self.reveal_of(p.out))
+    }
+
+    /// The bar and its panels live on one output at a time: the one the
+    /// pointer uses. Moving to another output's bar or panel lets go of the
+    /// old one (its holds drop, its panels roll up); once they're up, the
+    /// active output switches and the old bar collapses on its own.
+    fn follow_pointer_output(&mut self) {
+        let Some(po) = self.pointer.filter(|p| p.kind.follows_bar()).map(|p| p.out) else { return };
+        if po == self.active_out {
+            return;
+        }
+        self.np_hold_until = None;
+        self.cal_hold_until = None;
+        self.sys_hold_until = None;
+        self.ws_hold_until = None;
+        self.latch_until = None;
+        (self.np_src_was, self.cal_src_was, self.sys_src_was, self.any_was) = (false, false, false, false);
+        self.ws_src_was = false;
+        let up = |t: &crate::ui::anim::Tween| t.value() < 0.001;
+        if !(up(&self.np_ext) && up(&self.cal_ext) && up(&self.sys_ext) && up(&self.ws_ext)) {
+            return; // update_open retracts them; switch once they're up
+        }
+        let resume = self.fading.take().filter(|(o, _)| *o == po).map(|(_, a)| a);
+        let fresh = crate::ui::anim::Anim::spring(0.0, N::REVEAL_K, 1.0);
+        let mut old = std::mem::replace(&mut self.reveal, resume.unwrap_or(fresh));
+        old.to(0.0);
+        self.fading = Some((self.active_out, old));
+        self.active_out = po;
+        self.dirty();
+    }
+
+    /// Timers still pending (the loop must keep waking to expire them).
+    pub(super) fn timers_pending(&self) -> bool {
+        let now = Instant::now();
+        [self.np_hold_until, self.cal_hold_until, self.sys_hold_until, self.ws_hold_until, self.latch_until].iter().any(|t| t.is_some_and(|t| now < t))
+    }
+
+    /// Pointer entered one of our surfaces.
+    /// UI scale of the surface `kind` on output `out` (pointer coordinates
+    /// arrive in pixels; layout works unscaled).
+    fn ptr_scale(&self, out: usize, kind: Kind) -> f64 {
+        if kind == Kind::Wall {
+            return 1.0;
+        }
+        self.outs.get(out).map_or(1.0, |o| o.ui_scale() as f64)
+    }
+
+    pub fn on_enter(&mut self, id: u32, x: f64, y: f64) {
+        let (out, kind) = unsid(id);
+        let s = self.ptr_scale(out, kind);
+        let (x, y) = (x / s, y / s);
+        self.pointer = Some(Ptr { out, kind, x, y });
+        self.hover[kind.code()] = true;
+        if kind == Kind::Dock {
+            self.dirty_dock();
+        }
+        self.update_open();
+    }
+
+    /// Pointer left one of our surfaces.
+    pub fn on_leave(&mut self, id: Option<u32>) {
+        let kind = id.map(|i| unsid(i).1);
+        if kind.is_none_or(|k| k == Kind::Dock) {
+            self.dirty_dock();
+        }
+        match kind {
+            Some(k) => self.hover[k.code()] = false,
+            None => self.hover = [false; KINDS],
+        }
+        // Enter for the new surface may already have arrived; only clear the
+        // pointer if it still refers to the surface being left.
+        if self.pointer.is_some_and(|p| kind.is_none_or(|k| p.kind == k)) {
+            self.pointer = None;
+        }
+        let picking = self.drag.is_some_and(|d| matches!(d.target, Target::PickWheel | Target::PickValue | Target::PickAlpha));
+        if kind == Some(Kind::Menu) && self.w_drag.is_none() && !picking {
+            self.close_menu(); // moved off the menu
+        }
+        self.scroll_acc = 0.0;
+        self.ws_hover = None;
+        self.set_drop_hover_target(None);
+        self.update_open();
+    }
+
+    pub(super) fn set_drop_hover_target(&mut self, t: Option<Target>) {
+        if self.drop_hover_target != t {
+            self.drop_hover_target = t;
+            self.dirty_drop(Kind::Np);
+            self.dirty_drop(Kind::Cal);
+            self.dirty_drop(Kind::Sys);
+            self.dirty_dock();
+            self.dirty_settings();
+            if let Some(m) = self.menu {
+                self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
+            }
+        }
+    }
+
+    /// Show the calendar `delta` months away (‹ / › / scroll).
+    pub(super) fn cal_shift(&mut self, delta: i32) {
+        self.cal_offset += delta;
+        self.dirty_drop(Kind::Cal);
+    }
+
+    /// Button pressed. Bar: workspace dots focus on left press; level
+    /// sliders start a press that becomes a drag or a click on release.
+    /// Now-playing: seek on press (and drag), transport on left press.
+    /// Calendar: ‹ / › change month. Each only while its surface is fully
+    /// open (Notch.qml `barFullyOpen`).
+    pub fn on_press(&mut self, left: bool) {
+        let Some(p) = self.pointer else { return };
+        let open = match p.kind {
+            Kind::Bar => self.ptr_reveal(),
+            Kind::Np => self.np_ext.value(),
+            Kind::Cal => self.cal_ext.value(),
+            Kind::WsPanel => self.ws_ext.value(),
+            Kind::Launcher => self.l_ext.value(),
+            Kind::Sys => self.sys_ext.value(),
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings => 1.0,
+        } >= 0.99;
+        if !open {
+            return;
+        }
+        // The widget menu: a choice, or any click elsewhere dismisses it.
+        if p.kind == Kind::Menu {
+            match self.hit_at() {
+                Some(Hit { target: Target::MenuRow(i), .. }) => self.menu_choose(i),
+                Some(Hit { target: t @ (Target::PickWheel | Target::PickValue | Target::PickAlpha), track, .. }) => {
+                    self.drag = Some(Drag { target: t, track, press_x: p.x, dragged: true, left });
+                    self.pick(t, track, p.x, p.y);
+                }
+                Some(Hit { target: Target::PickWall(k), .. }) => self.pick_wall_accent(p.out, k as usize),
+                Some(Hit { target: t @ (Target::PickSwatch(_) | Target::PickRole(_)), track, .. }) => {
+                    self.pick(t, track, p.x, p.y);
+                    picker::save_theme();
+                }
+                _ => {}
+            }
+            return;
+        }
+        self.close_menu();
+        if p.kind == Kind::Carousel {
+            if let Some(t) = self.hit_at().map(|h| h.target) {
+                self.carousel_press(t);
+            }
+            return;
+        }
+        if p.kind == Kind::Settings {
+            if let Some(t) = self.hit_at().map(|h| h.target) {
+                self.settings_press(t);
+            }
+            return;
+        }
+        if p.kind == Kind::Dock {
+            match self.hit_at().map(|h| h.target) {
+                Some(Target::DockItem(k)) => self.dock_press(p.out, k as usize, left),
+                // Right-click on the dock's background: its settings.
+                _ if !left => self.open_dock_menu_at(p.out, None, p.x, p.y),
+                _ => {}
+            }
+            return;
+        }
+        // A notification card: it and everything below it roll away.
+        if p.kind == Kind::Notifs {
+            if let Some(Target::Notif(k)) = self.hit_at().map(|h| h.target) {
+                self.pop_note(p.out, k as usize);
+            }
+            return;
+        }
+        // Right-click on the bar (not on its levels): the bar's menu.
+        if !left && p.kind == Kind::Bar && !self.hit_at().is_some_and(|h| matches!(h.target, Target::Volume | Target::Brightness)) {
+            self.open_bar_menu(p.out, p.x, p.y);
+            return;
+        }
+        let control = self.hit_at().is_some_and(|h| widget::is_control(h.target));
+        if p.kind.is_widget() && !control {
+            if !left {
+                self.open_menu(p.kind, p.out, p.x, p.y);
+            } else if self.widgets.get(p.kind, &self.outs[p.out].name).is_some_and(|w| !w.locked) {
+                self.start_drag(p.kind, p.out, p.x, p.y);
+            }
+            return;
+        }
+        // Clicking a panel's background detaches it onto the desktop.
+        if left && matches!(p.kind, Kind::Np | Kind::Cal) && !control {
+            self.detach(p.kind, p.out);
+            return;
+        }
+        if let Some(Hit { target: Target::SysSection(w), area, .. }) = self.hit_at().filter(|_| left && p.kind == Kind::Sys) {
+            self.detach_section(w, p.out, area);
+            return;
+        }
+        let Some(hit) = self.hit_at() else { return };
+        let player = self.model.np.player.clone();
+        match hit.target {
+            Target::Workspace(id) if left => {
+                if let Some(b) = self.backend.as_ref() {
+                    b.focus_workspace(id);
+                }
+            }
+            t @ (Target::Volume | Target::Brightness) => {
+                self.drag = Some(Drag { target: t, track: hit.track, press_x: p.x, dragged: false, left });
+            }
+            Target::Seek if left => {
+                self.drag = Some(Drag { target: Target::Seek, track: hit.track, press_x: p.x, dragged: true, left });
+                self.seek_to(slider_frac(hit.track, p.x));
+            }
+            Target::Prev if left => self.mpris.iter().for_each(|m| m.previous(&player)),
+            Target::Next if left => self.mpris.iter().for_each(|m| m.next(&player)),
+            Target::PlayPause if left => self.mpris.iter().for_each(|m| m.play_pause(&player)),
+            Target::LauncherRow(i) if left => self.launcher_activate(i as usize),
+            Target::LauncherRow(i) => self.open_launcher_menu(p.out, i as usize, p.x, p.y),
+            Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
+            Target::CalPrev if left => self.cal_shift(-1),
+            Target::CalNext if left => self.cal_shift(1),
+            Target::Tray(i) if p.kind == Kind::Sys => self.tray_press(i, left, p.out, p.x, p.y),
+            t if left && matches!(p.kind, Kind::Sys | Kind::W(_)) => self.sys_press(t, hit.track, p.x),
+            _ => {}
+        }
+    }
+
+    /// Pointer moved: drag the active slider (left button, past threshold),
+    /// and track hover inside the panel.
+    pub fn on_motion(&mut self, x: f64, y: f64) {
+        let s = self.pointer.map_or(1.0, |p| self.ptr_scale(p.out, p.kind));
+        let (x, y) = (x / s, y / s);
+        if let Some(p) = self.pointer.as_mut() {
+            p.x = x;
+            p.y = y;
+        }
+        if let Some(d) = self.w_drag {
+            self.drag_widget(d, x, y);
+            return;
+        }
+        if self.dock_drag.is_some() {
+            return self.dock_drag_motion();
+        }
+        let target = self.hit_at().map(|h| h.target);
+        let on_panel = self.pointer.is_some_and(|p| {
+            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings)
+        });
+        self.set_drop_hover_target(target.filter(|_| on_panel));
+        // Hovering a launcher row selects it.
+        if let Some(Target::LauncherRow(i)) = target.filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Launcher)) {
+            if self.launcher.sel != i as usize {
+                self.launcher.hover(i as usize);
+                self.dirty_launcher();
+            }
+        }
+        // Workspace hover tint in the bar (only while it is open).
+        self.ws_hover = match target {
+            Some(Target::Workspace(id)) if !on_panel && self.ptr_reveal() >= 0.99 => Some(id),
+            _ => None,
+        };
+        self.update_open();
+
+        let Some(mut d) = self.drag else { return };
+        if !d.left {
+            return;
+        }
+        if d.target == Target::Seek {
+            self.seek_to(slider_frac(d.track, x));
+            return;
+        }
+        if matches!(d.target, Target::PickWheel | Target::PickValue | Target::PickAlpha) {
+            self.pick(d.target, d.track, x, y);
+            return;
+        }
+        if d.target == Target::SysNightSlider {
+            self.set_night_temp(crate::bar::syspanel::slider_temp(d.track, x));
+            return;
+        }
+        if !d.dragged && (x - d.press_x).abs() < DRAG_THRESHOLD {
+            return;
+        }
+        d.dragged = true;
+        self.drag = Some(d);
+        self.set_level(d.target, slider_frac(d.track, x));
+    }
+
+    /// Button released: a press that never became a drag is a click —
+    /// volume toggles mute, brightness toggles the night light (any button).
+    pub fn on_release(&mut self) {
+        if self.w_drag.is_some() {
+            self.end_drag();
+            return;
+        }
+        if self.dock_drag.is_some() {
+            return self.dock_release();
+        }
+        if let Some(p) = self.pointer.filter(|p| p.kind.is_widget()) {
+            self.release_focus(p.kind, p.out);
+        }
+        let Some(d) = self.drag.take() else { return };
+        if matches!(d.target, Target::PickWheel | Target::PickValue | Target::PickAlpha) {
+            picker::save_theme(); // the theme, once you let go
+            return;
+        }
+        if d.dragged {
+            return;
+        }
+        match d.target {
+            Target::Volume => {
+                let muted = !self.model.muted;
+                if let Some(r) = self.runner.as_ref() {
+                    crate::services::set_muted(r, muted);
+                }
+                self.hold_until = Some(Instant::now() + POLL_HOLD);
+                self.resync_pending = true;
+                let v = self.model.vol;
+                if self.model.set_volume(v, muted) {
+                    self.dirty();
+                }
+            }
+            Target::Brightness => self.toggle_night(),
+            _ => {}
+        }
+    }
+
+    /// Vertical scroll (`value` > 0 = down): nudge the level under the
+    /// pointer by 5% per step. Touchpad deltas accumulate into steps.
+    /// Over the open calendar, scrolling flips months instead.
+    pub fn on_scroll(&mut self, value: f64) {
+        if let Some(Target::DockItem(k)) = self.hit_at().map(|h| h.target).filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Dock)) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.dock_scroll(k as usize, steps as i32);
+            }
+            return;
+        }
+        if self.pointer.is_some_and(|p| p.kind == Kind::Carousel) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.carousel_move(steps as i32);
+            }
+            return;
+        }
+        // Over a tray icon: the app's own scroll action (e.g. its volume).
+        if let Some(Target::Tray(i)) = self.hit_at().map(|h| h.target).filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Sys)) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.tray_scroll(i, -(steps as i32) * 120);
+            }
+            return;
+        }
+        if self.pointer.is_some_and(|p| p.kind == Kind::Launcher) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.launcher.scroll_by(steps as isize);
+                self.dirty_launcher();
+            }
+            return;
+        }
+        let on_cal = self.pointer.is_some_and(|p| {
+            (p.kind == Kind::Cal && self.cal_ext.value() >= 0.99) || p.kind == Kind::W(W::Cal)
+        });
+        if on_cal {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.cal_shift(steps as i32);
+            }
+            return;
+        }
+        if self.ptr_reveal() < 0.99 || self.pointer.is_some_and(|p| p.kind != Kind::Bar) {
+            return;
+        }
+        let Some(hit) = self.hit_at() else { return };
+        if !matches!(hit.target, Target::Volume | Target::Brightness) {
+            return;
+        }
+        self.scroll_acc += value;
+        let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+        if steps == 0.0 {
+            return;
+        }
+        self.scroll_acc -= steps * SCROLL_STEP;
+        let cur = if hit.target == Target::Volume { self.model.vol.min(1.0) } else { self.model.bright };
+        self.set_level(hit.target, (cur - steps as f32 * 0.05).clamp(0.0, 1.0));
+    }
+}
+
+/// The closed bar's clock pill shows y ∈ [0, BUMP_H·(1 − tuck)); only its
+/// tip — the last 30% — opens the bar (and not while it's mostly tucked).
+fn tip_opens(y: f64, tuck: f32) -> bool {
+    let shown = N::BUMP_H as f64 * (1.0 - tuck as f64);
+    shown > N::BUMP_H as f64 * 0.5 && y >= shown * 0.7
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    pub(super) fn slider_frac_maps_and_clamps() {
+        let t = Rect::new(100, 0, 56, 6);
+        assert_eq!(slider_frac(t, 100.0), 0.0);
+        assert_eq!(slider_frac(t, 128.0), 0.5);
+        assert_eq!(slider_frac(t, 90.0), 0.0, "left of track clamps to 0");
+        assert_eq!(slider_frac(t, 400.0), 1.0, "right of track clamps to 1");
+    }
+
+    #[test]
+    pub(super) fn click_toggles_mute_drag_sets_volume() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        app.reveal.set(1.0);
+        let track = Rect::new(100, 19, 56, 6);
+        // Click (no movement) -> mute toggles.
+        app.drag = Some(Drag { target: Target::Volume, track, press_x: 120.0, dragged: false, left: true });
+        app.on_release();
+        assert!(app.model.muted);
+        // Small jitter below the threshold is still a click.
+        app.drag = Some(Drag { target: Target::Volume, track, press_x: 120.0, dragged: false, left: true });
+        app.on_motion(122.0, 20.0);
+        app.on_release();
+        assert!(!app.model.muted, "second click unmutes");
+    }
+
+    #[test]
+    pub(super) fn panel_grace_and_bar_hold() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        app.model.np.player = "xiq-test-no-such-player".into();
+        // Hovering the panel opens it and holds the bar open.
+        app.on_enter(sid(0, Kind::Np), 30.0, 30.0);
+        assert_eq!(app.np_ext.target(), 1.0);
+        assert_eq!(app.reveal.target(), 1.0);
+        // Leaving: the grace timer keeps it open.
+        app.on_leave(Some(sid(0, Kind::Np)));
+        assert_eq!(app.np_ext.target(), 1.0, "800 ms grace");
+        // Grace + latch expired: the panel rolls up first...
+        app.np_hold_until = Some(Instant::now() - Duration::from_millis(1));
+        app.latch_until = Some(Instant::now() - Duration::from_millis(1));
+        app.np_ext = crate::ui::anim::Tween::new(1.0, 0.32);
+        app.update_open();
+        assert_eq!(app.np_ext.target(), 0.0);
+        assert_eq!(app.reveal.target(), 1.0, "bar waits for the panel to retract");
+        // ...and only once it is fully up does the bar collapse.
+        for _ in 0..20 {
+            app.np_ext.step(0.05);
+        }
+        app.update_open();
+        assert_eq!(app.reveal.target(), 0.0);
+    }
+
+    #[test]
+    fn only_the_clock_tip_opens_the_closed_bar() {
+        let h = N::BUMP_H as f64;
+        assert!(!tip_opens(5.0, 0.0), "the pill's top just shows it");
+        assert!(tip_opens(h - 2.0, 0.0), "its tip opens the bar");
+        assert!(!tip_opens(2.0, 1.0), "tucked away: the edge strip only peeks it out");
+    }
+
+    #[test]
+    fn bar_opens_only_on_the_hovered_output() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let tip = N::BUMP_H as f64 - 2.0; // the clock pill's tip opens the bar
+        app.on_enter(sid(1, Kind::Bar), 10.0, tip);
+        assert_eq!(app.active_out, 1);
+        assert_eq!(app.reveal.target(), 1.0);
+        for _ in 0..40 {
+            app.step(1.0 / 60.0);
+        }
+        assert!(app.reveal_of(1) > 0.99 && app.reveal_of(0) == 0.0, "other output stays closed");
+        // Moving to output 0's bar: it opens there, output 1 collapses.
+        app.on_leave(Some(sid(1, Kind::Bar)));
+        app.on_enter(sid(0, Kind::Bar), 10.0, tip);
+        assert_eq!(app.active_out, 0);
+        assert_eq!(app.reveal.target(), 1.0);
+        for _ in 0..60 {
+            app.step(1.0 / 60.0);
+        }
+        assert!(app.reveal_of(0) > 0.99 && app.reveal_of(1) < 0.01);
+        assert!(app.fading.is_none(), "collapsed bar is let go");
+    }
+
+    #[test]
+    pub(super) fn crossing_bar_to_panel_keeps_bar_open() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        app.on_enter(sid(0, Kind::Bar), 10.0, N::BUMP_H as f64 - 2.0);
+        app.on_leave(Some(sid(0, Kind::Bar)));
+        assert_eq!(app.reveal.target(), 1.0, "latch holds the bar during the gap");
+        app.on_enter(sid(0, Kind::Np), 10.0, 10.0);
+        assert_eq!(app.reveal.target(), 1.0);
+    }
+
+    #[test]
+    pub(super) fn calendar_opens_holds_and_hands_off() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        // Hovering the calendar panel opens it and holds the bar open.
+        app.on_enter(sid(0, Kind::Cal), 40.0, 40.0);
+        assert_eq!(app.cal_ext.target(), 1.0);
+        assert_eq!(app.reveal.target(), 1.0);
+        // Leave: 800 ms grace keeps it open...
+        app.on_leave(Some(sid(0, Kind::Cal)));
+        assert_eq!(app.cal_ext.target(), 1.0, "grace");
+        // ...unless the other droplet's trigger is hovered: only one lingers.
+        app.model.np.player = "xiq-test-no-such-player".into();
+        app.on_enter(sid(0, Kind::Np), 10.0, 10.0);
+        assert_eq!(app.cal_ext.target(), 0.0, "np hover drops the calendar's hold");
+        assert_eq!(app.np_ext.target(), 1.0);
+    }
+
+    #[test]
+    pub(super) fn calendar_month_resets_on_a_fresh_open() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        app.cal_offset = 3;
+        app.on_enter(sid(0, Kind::Cal), 40.0, 40.0);
+        assert_eq!(app.cal_offset, 0, "opens on the current month");
+        app.cal_shift(2);
+        app.update_open();
+        assert_eq!(app.cal_offset, 2, "navigation sticks while it stays open");
+    }
+}

@@ -1,0 +1,588 @@
+//! Settings: one panel for what's per monitor — UI scale and the dock —
+//! plus the look (bar background, colours, wallpapers). Opens centred on
+//! the focused monitor from the launcher ("Settings"), the bar's
+//! right-click menu or `xiq settings`. It takes the keyboard while open:
+//! Escape or Q closes it.
+//!
+//! Monitors are listed as the compositor names them; nothing is assumed.
+
+use super::dock::{Edge, Mode};
+use super::scale::STEPS;
+use super::*;
+use crate::ui::scene::{Align, HAlign, Item, Style};
+
+const W: u32 = 620;
+const PAD: u32 = 24;
+const HEAD_H: u32 = 34;
+const ROW_H: u32 = 40;
+const SEG_H: u32 = 28;
+const GAP: u32 = 10;
+/// A section label's row is HEAD_H tall with its text centred: this much
+/// sits above the text.
+const HEAD_TRIM: u32 = 12;
+
+/// What a press on the panel does (per-monitor ones act on the selected
+/// monitor's tab).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Show monitor k's settings.
+    Tab(u8),
+    Scale(u8),
+    BarNp,
+    BarWs,
+    BarClock,
+    /// The clock pill's behaviour (always / autohide / dodge).
+    ClockMode(u8),
+    /// Reserve the bar's space (windows tile below it).
+    Reserve,
+    DockOn,
+    DockEdge(u8),
+    DockMode(u8),
+    /// Reserve the dock's space.
+    DockReserve,
+    BarLook(u8),
+    Colours,
+    Wallpapers,
+}
+
+impl Act {
+    fn code(self) -> (u8, u8, u8) {
+        match self {
+            Act::Tab(k) => (0, k, 0),
+            Act::Scale(s) => (1, s, 0),
+            Act::BarNp => (2, 0, 0),
+            Act::BarClock => (3, 0, 0),
+            Act::ClockMode(m) => (4, m, 0),
+            Act::Reserve => (5, 0, 0),
+            Act::DockOn => (6, 0, 0),
+            Act::DockEdge(e) => (7, e, 0),
+            Act::DockMode(m) => (8, m, 0),
+            Act::DockReserve => (9, 0, 0),
+            Act::BarLook(l) => (10, l, 0),
+            Act::Colours => (11, 0, 0),
+            Act::Wallpapers => (12, 0, 0),
+            Act::BarWs => (13, 0, 0),
+        }
+    }
+    fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
+        Some(match k {
+            0 => Act::Tab(a),
+            1 => Act::Scale(a),
+            2 => Act::BarNp,
+            3 => Act::BarClock,
+            4 => Act::ClockMode(a),
+            5 => Act::Reserve,
+            6 => Act::DockOn,
+            7 => Act::DockEdge(a),
+            8 => Act::DockMode(a),
+            9 => Act::DockReserve,
+            10 => Act::BarLook(a),
+            11 => Act::Colours,
+            12 => Act::Wallpapers,
+            13 => Act::BarWs,
+            _ => return None,
+        })
+    }
+    fn target(self) -> Target {
+        let (k, a, b) = self.code();
+        Target::Setting(k, a, b)
+    }
+}
+
+/// One monitor's settings as the panel shows them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mon {
+    pub name: String,
+    /// Its background look (its own, else the shared one).
+    pub look: u8,
+    pub size: (u32, u32),
+    pub scale: f32,
+    pub bar: super::scale::BarMon,
+    pub dock_on: bool,
+    pub dock_edge: Edge,
+    pub dock_mode: Mode,
+    pub dock_reserve: bool,
+}
+
+/// Everything the panel shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub mons: Vec<Mon>,
+    /// The monitor the panel is on, and the tab shown.
+    pub here: usize,
+    pub sel: usize,
+    pub bar_look: u8,
+}
+
+/// The panel's height (the same however many monitors: one tab each).
+pub fn height(_v: &View) -> u32 {
+    PAD + SEG_H + GAP + 6
+        + HEAD_H + 2 * ROW_H + GAP
+        + HEAD_H + 5 * ROW_H + GAP
+        + HEAD_H + 3 * ROW_H + GAP
+        + HEAD_H + ROW_H
+        + PAD - 6
+}
+
+/// Display list + pointer targets.
+pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>, Vec<Hit>) {
+    let h = height(v);
+    let mut items = vec![Item::Panel { rect: Rect::new(0, 0, W, h), style: Style::default().bg(N::menu_bg()).radius(20.0), tag: None }];
+    let mut hits = Vec::new();
+    let text = |r: Rect, t: &str, col, size, tracking, halign| Item::Text {
+        rect: r,
+        text: fonts.elide(Family::Sans, t, size, r.w),
+        color: col,
+        size,
+        family: Family::Sans,
+        tracking,
+        halign,
+        valign: Align::Center,
+        clip: false,
+        tag: None,
+    };
+    let (x0, x1) = (PAD, W - PAD);
+    // Segmented control: labels in equal cells, the chosen one in accent.
+    let seg = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, cell: u32, labels: &[String], on: Option<usize>, act: &dyn Fn(usize) -> Act| {
+        let total = cell * labels.len() as u32;
+        items.push(Item::Panel { rect: Rect::new(x, y, total, SEG_H), style: Style::default().bg(N::track()).radius((SEG_H / 2) as f32), tag: None });
+        for (k, l) in labels.iter().enumerate() {
+            let r = Rect::new(x + k as u32 * cell, y, cell, SEG_H);
+            let t = act(k).target();
+            let sel = on == Some(k);
+            if sel {
+                items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::accent() });
+            } else if hover == Some(t) {
+                items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::hover_tint() });
+            }
+            let col = if sel { N::on_accent() } else if hover == Some(t) { N::fg() } else { N::dim() };
+            items.push(text(r, l, col, 12.0, 0.0, HAlign::Center));
+            hits.push(Hit { area: r, track: r, target: t });
+        }
+    };
+    let switch_if = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target, enabled: bool| {
+        let r = Rect::new(x, y + (ROW_H - 24) / 2, 46, 24);
+        if !enabled {
+            // Greyed out: off, no target.
+            items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: N::hover_tint() });
+            items.push(Item::Pill { x: (r.x + 2) as f32, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: N::dot() });
+            return;
+        }
+        let track = if on { N::accent() } else if hover == Some(t) { N::dot() } else { N::track() };
+        items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: track });
+        let kx = if on { r.right() - 22 } else { r.x + 2 };
+        items.push(Item::Pill { x: kx as f32, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: if on { N::on_accent() } else { N::fg() } });
+        hits.push(Hit { area: r, track: r, target: t });
+    };
+    let switch = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target| switch_if(items, hits, x, y, on, t, true);
+    let head = |items: &mut Vec<Item>, y: u32, s: &str| items.push(text(Rect::new(x0, y, x1 - x0, HEAD_H), s, N::dim(), 11.0, 1.5, HAlign::Left));
+    // A setting's name, with a quiet line under it when it needs one.
+    let label = |items: &mut Vec<Item>, y: u32, name: &str, sub: &str| {
+        if sub.is_empty() {
+            items.push(text(Rect::new(x0, y, 220, ROW_H), name, N::fg(), 13.0, 0.0, HAlign::Left));
+        } else {
+            items.push(text(Rect::new(x0, y, 220, ROW_H / 2 + 4), name, N::fg(), 13.0, 0.0, HAlign::Left));
+            items.push(text(Rect::new(x0, y + ROW_H / 2, 300, ROW_H / 2 - 4), sub, N::dim(), 11.0, 0.0, HAlign::Left));
+        }
+    };
+
+    let mut y = PAD;
+    // Monitor tabs (the one the panel is on marked with a dot).
+    let tabs: Vec<String> = v
+        .mons
+        .iter()
+        .enumerate()
+        .map(|(k, m)| if k == v.here { format!("{}  \u{2022}", m.name) } else { m.name.clone() })
+        .collect();
+    let tab_w = ((x1 - x0) / tabs.len().max(1) as u32).min(200);
+    seg(&mut items, &mut hits, x0, y, tab_w, &tabs, Some(v.sel), &|k| Act::Tab(k as u8));
+    y += SEG_H + GAP + 6;
+    let Some(m) = v.mons.get(v.sel) else { return (items, hits) };
+    items.push(text(Rect::new(x1 - 160, PAD, 160, SEG_H), &format!("{}\u{00d7}{}", m.size.0, m.size.1), N::dim(), 11.0, 0.0, HAlign::Right));
+
+    // DISPLAY: size and background look on this monitor.
+    head(&mut items, y - HEAD_TRIM, "DISPLAY");
+    y += HEAD_H - HEAD_TRIM;
+    let scale_labels: Vec<String> = STEPS.iter().map(|s| format!("{}%", (s * 100.0).round())).collect();
+    let cell = 52;
+    label(&mut items, y, "Size", "xiq on this monitor");
+    let on = STEPS.iter().position(|s| (s - m.scale).abs() < 0.01);
+    seg(&mut items, &mut hits, x1 - cell * STEPS.len() as u32, y + (ROW_H - SEG_H) / 2, cell, &scale_labels, on, &|s| Act::Scale(s as u8));
+    y += ROW_H;
+    let looks: Vec<String> = super::widget::LOOKS.iter().map(|s| s.to_string()).collect();
+    let lcell = 84;
+    // (Everything of xiq's except the applets, which have their own looks.)
+    label(&mut items, y, "Background", "bar, dock, launcher, notifications, menus");
+    seg(&mut items, &mut hits, x1 - lcell * looks.len() as u32, y + (ROW_H - SEG_H) / 2, lcell, &looks, Some(m.look as usize), &|l| Act::BarLook(l as u8));
+    y += ROW_H + GAP;
+
+    // BAR
+    head(&mut items, y, "BAR");
+    y += HEAD_H;
+    label(&mut items, y, "Now playing", "the song droplet under the clock");
+    switch(&mut items, &mut hits, x1 - 46, y, m.bar.np, Act::BarNp.target());
+    y += ROW_H;
+    // (Same spot as the song droplet: they share it, the song cut shorter.)
+    let shared = m.bar.np;
+    let why = if shared { "workspace dots beside the song while the bar is in" } else { "workspace dots beside the clock while the bar is in" };
+    label(&mut items, y, "Workspaces droplet", why);
+    switch(&mut items, &mut hits, x1 - 46, y, m.bar.ws_drop, Act::BarWs.target());
+    y += ROW_H;
+    label(&mut items, y, "Clock", "");
+    switch(&mut items, &mut hits, x1 - 46, y, m.bar.clock, Act::BarClock.target());
+    y += ROW_H;
+    let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
+    label(&mut items, y, "Clock pill", "");
+    seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
+    y += ROW_H;
+    // (Only for an always-visible pill: a hiding one reserves nothing.)
+    let can = m.bar.clock && m.bar.clock_mode == 0;
+    let why = match (m.bar.clock, m.bar.clock_mode) {
+        (false, _) => "off while the clock is hidden".to_string(),
+        (_, 1) => "off while the clock pill is set to Autohide".to_string(),
+        (_, 2) => "off while the clock pill is set to Dodge windows".to_string(),
+        _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
+    };
+    label(&mut items, y, "Reserve space", &why);
+    switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
+    y += ROW_H + GAP;
+
+    // DOCK
+    head(&mut items, y, "DOCK");
+    y += HEAD_H;
+    let edge_labels: Vec<String> = Edge::ALL.iter().map(|e| e.label().to_string()).collect();
+    let ecell = 72;
+    label(&mut items, y, "Show", "");
+    let sx = x1 - ecell * 4;
+    switch(&mut items, &mut hits, sx - 46 - 16, y, m.dock_on, Act::DockOn.target());
+    let on = m.dock_on.then(|| Edge::ALL.iter().position(|e| *e == m.dock_edge)).flatten();
+    seg(&mut items, &mut hits, sx, y + (ROW_H - SEG_H) / 2, ecell, &edge_labels, on, &|e| Act::DockEdge(e as u8));
+    y += ROW_H;
+    let mode_labels: Vec<String> = Mode::ALL.iter().map(|x| x.label().to_string()).collect();
+    label(&mut items, y, "Behaviour", "");
+    let on = Mode::ALL.iter().position(|x| *x == m.dock_mode);
+    seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &mode_labels, on, &|k| Act::DockMode(k as u8));
+    y += ROW_H;
+    let can = m.dock_on && m.dock_mode == Mode::Always;
+    let why = if !m.dock_on {
+        "off while the dock is hidden here".to_string()
+    } else if m.dock_mode != Mode::Always {
+        format!("off while the dock is set to {}", m.dock_mode.label())
+    } else {
+        "windows stay clear of the dock's edge".to_string()
+    };
+    label(&mut items, y, "Reserve space", &why);
+    switch_if(&mut items, &mut hits, x1 - 46, y, m.dock_reserve && can, Act::DockReserve.target(), can);
+    y += ROW_H + GAP;
+
+    // THEME (all monitors)
+    head(&mut items, y, "THEME \u{00b7} ALL MONITORS");
+    y += HEAD_H;
+    let button = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, r: Rect, label: &str, act: Act| {
+        let t = act.target();
+        let bg = if hover == Some(t) { N::sel_tint() } else { N::hover_tint() };
+        items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((r.h / 2) as f32), tag: None });
+        items.push(text(r, label, N::fg(), 13.0, 0.0, HAlign::Center));
+        hits.push(Hit { area: r, track: r, target: t });
+    };
+    let bw = 150;
+    button(&mut items, &mut hits, Rect::new(x1 - 2 * bw - 10, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Colours\u{2026}", Act::Colours);
+    button(&mut items, &mut hits, Rect::new(x1 - bw, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Wallpapers\u{2026}", Act::Wallpapers);
+    label(&mut items, y, "Colours & wallpapers", "");
+    (items, hits)
+}
+
+impl AppState {
+    fn settings_view(&self, here: usize) -> View {
+        let named: Vec<usize> = (0..self.outs.len()).filter(|&i| !self.outs[i].name.is_empty()).collect();
+        let here_k = named.iter().position(|&i| i == here).unwrap_or(0);
+        View {
+            mons: named
+                .iter()
+                .map(|&i| {
+                    let o = &self.outs[i];
+                    Mon {
+                        name: o.name.clone(),
+                        look: self.bar_prefs.of(&o.name).look.unwrap_or(N::bar_look()),
+                        size: (o.screen_px.max(o.geom_w), o.geom_h),
+                        scale: o.ui_scale(),
+                        bar: self.bar_prefs.of(&o.name),
+                        dock_on: self.dock_on(i),
+                        dock_edge: self.dock_edge(i),
+                        dock_mode: self.dock_mode(i),
+                        dock_reserve: self.dock_reserve(i),
+                    }
+                })
+                .collect(),
+            here: here_k,
+            sel: self.settings_tab.unwrap_or(here_k).min(named.len().saturating_sub(1)),
+            bar_look: N::bar_look(),
+        }
+    }
+
+    /// Index of the `k`th named monitor (the panel lists only named ones).
+    fn settings_out(&self, k: u8) -> Option<usize> {
+        self.outs.iter().enumerate().filter(|(_, o)| !o.name.is_empty()).nth(k as usize).map(|(i, _)| i)
+    }
+
+    /// Open (on the focused monitor) or close the panel.
+    pub(super) fn toggle_settings(&mut self) {
+        if let Some(i) = self.settings.take() {
+            if let Some(o) = self.outs.get_mut(i) {
+                o.drop_mut(Kind::Settings).surf.change = Change::Full; // unmap
+            }
+            return;
+        }
+        let i = self.focused_out();
+        if self.outs.get(i).is_none() {
+            return;
+        }
+        self.close_menu();
+        if self.launcher.open {
+            self.launcher_close();
+        }
+        self.settings = Some(i);
+        self.settings_tab = None; // opens on its own monitor's tab
+        self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
+    }
+
+    pub(super) fn dirty_settings(&mut self) {
+        if let Some(o) = self.settings.and_then(|i| self.outs.get_mut(i)) {
+            o.drop_mut(Kind::Settings).surf.change = Change::Full;
+        }
+    }
+
+    pub(super) fn settings_press(&mut self, t: Target) {
+        let Target::Setting(k, a, b) = t else { return };
+        let Some(act) = Act::from_code((k, a, b)) else { return };
+        // Per-monitor settings act on the selected tab's monitor.
+        let here = self.settings.unwrap_or(0);
+        let named: Vec<usize> = (0..self.outs.len()).filter(|&i| !self.outs[i].name.is_empty()).collect();
+        let here_k = named.iter().position(|&i| i == here).unwrap_or(0);
+        let sel = self.settings_tab.unwrap_or(here_k);
+        let Some(i) = self.settings_out(sel as u8) else { return };
+        let name = self.outs[i].name.clone();
+        match act {
+            Act::Tab(k) => self.settings_tab = Some(k as usize),
+            Act::Scale(s) => {
+                if let Some(&v) = STEPS.get(s as usize) {
+                    self.set_ui_scale(i, v);
+                }
+            }
+            Act::BarNp => {
+                self.bar_prefs.edit(&name, |b| b.np = !b.np);
+                self.redraw_all();
+            }
+            Act::BarWs => {
+                self.bar_prefs.edit(&name, |b| b.ws_drop = !b.ws_drop);
+                if self.bar_prefs.of(&name).ws_drop {
+                    self.ws_drop.set(0.0); // drop in fresh
+                    self.ws_drop.to(1.0);
+                }
+                self.redraw_all();
+            }
+            Act::BarClock => {
+                self.bar_prefs.edit(&name, |b| b.clock = !b.clock);
+                self.redraw_all();
+            }
+            Act::ClockMode(m) => {
+                self.bar_prefs.edit(&name, |b| b.clock_mode = m.min(2));
+                self.redraw_all();
+            }
+            Act::Reserve => {
+                self.bar_prefs.edit(&name, |b| b.reserve = !b.reserve);
+                self.redraw_all();
+            }
+            Act::DockOn => {
+                let on = !self.dock_on(i);
+                self.set_dock_on(i, on);
+            }
+            Act::DockEdge(e) => {
+                let edge = Edge::ALL[e as usize % 4];
+                self.dock_set(|s| {
+                    s.set_edge(&name, edge);
+                    s.set_on(&name, true);
+                });
+            }
+            Act::DockMode(m) => self.dock_set(|s| s.set_mode(&name, Mode::ALL[m as usize % 3])),
+            Act::DockReserve => {
+                let r = !self.dock.reserve_of(&name);
+                self.dock_set(|s| s.set_reserve(&name, r));
+            }
+            Act::BarLook(l) => {
+                self.bar_prefs.edit(&name, |b| b.look = Some(l));
+                self.redraw_all();
+            }
+            Act::Colours => {
+                // The colour picker opens over the bar's menu spot.
+                self.toggle_settings();
+                self.open_bar_menu(here, 0.0, 0.0);
+                return self.open_picker();
+            }
+            Act::Wallpapers => {
+                self.toggle_settings();
+                return self.toggle_carousel(here);
+            }
+        }
+        self.dirty_settings();
+    }
+
+    pub(super) fn settings_key(&mut self, k: crate::launcher::Key) {
+        use crate::launcher::Key;
+        if matches!(&k, Key::Escape) || matches!(&k, Key::Text(t) if t.eq_ignore_ascii_case("q")) {
+            self.toggle_settings();
+        }
+    }
+
+    pub(super) fn render_settings(&mut self, i: usize, qh: &QueueHandle<AppState>) {
+        if self.settings != Some(i) {
+            let d = self.outs[i].drop_mut(Kind::Settings);
+            if d.drawn_h.is_some() {
+                d.surf.unmap();
+                d.drawn_h = None;
+                d.geom = None;
+                self.trim_due = true;
+            }
+            self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Nothing;
+            return;
+        }
+        let view = self.settings_view(i);
+        let h = height(&view);
+        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: W, h, body_w: W };
+        let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        let output = self.outs[i].output.clone();
+        let (blur, frosted) = (self.blur(), AppState::frost_theme());
+        let AppState { fonts, outs, shm, drop_hover_target, .. } = self;
+        let (Some(fonts), Some(shm)) = (fonts.as_ref(), shm.as_ref()) else { return };
+        let d = outs[i].drop_mut(Kind::Settings);
+        if d.surf.surface.is_none() {
+            let id = sid(i, Kind::Settings);
+            let surface = comp.create_surface(qh, id);
+            let layer = shell.get_layer_surface(&surface, Some(&output), Layer::Overlay, "xiq-settings".into(), qh, id);
+            surface.set_buffer_scale(1);
+            d.surf.surface = Some(surface);
+            d.surf.layer = Some(layer);
+        }
+        if d.geom != Some(g) {
+            if let Some(layer) = &d.surf.layer {
+                // An unmap resets a layer surface to its just-created state,
+                // and niri drops the layer with it: without this a reopened
+                // panel can land under windows.
+                layer.set_layer(Layer::Overlay);
+                // No anchors: layer-shell centres it.
+                layer.set_anchor(Anchor::empty());
+                layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
+                // Focused as it opens: Escape / Q close it straight away.
+                layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+                layer.set_size(up(W, d.surf.sc()), up(h, d.surf.sc()));
+            }
+            d.geom = Some(g);
+            d.surf.change = Change::Full;
+        }
+        if d.surf.request_map() {
+            return;
+        }
+        let hover = drop_hover_target.filter(|t| matches!(t, Target::Setting(..)));
+        let (items, hits) = layout(&view, hover, fonts);
+        d.hits = hits;
+        let input = vec![[0, 0, W as i32, h as i32]];
+        let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
+            Some(r) => Some(r),
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                d.surf.change = Change::Nothing;
+                return;
+            }
+            None => None,
+        };
+        let frost = frosted.then(|| crate::app::rounded_rects(0, 0, W as i32, h as i32, 20.0, 20.0));
+        d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
+        let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Settings), input, changed, |b, clip| {
+            b.clipped(clip).fill(0);
+            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+        });
+        if committed {
+            d.drawn_h = Some(h);
+            d.surf.prev_items = items;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fonts() -> FontSet {
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS))
+    }
+
+    fn view(n: usize) -> View {
+        View {
+            mons: (0..n)
+                .map(|k| Mon {
+                    name: format!("OUT-{k}"),
+                    look: 0,
+                    size: (1920, 1080),
+                    scale: 1.0,
+                    bar: super::super::scale::BarMon { clock: k == 0, ..Default::default() },
+                    dock_on: k == 0,
+                    dock_edge: Edge::Bottom,
+                    dock_mode: Mode::Dodge,
+                    dock_reserve: false,
+                })
+                .collect(),
+            here: 0,
+            sel: 0,
+            bar_look: 0,
+        }
+    }
+
+    #[test]
+    fn codes_round_trip() {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers] {
+            assert_eq!(Act::from_code(a.code()), Some(a));
+        }
+    }
+
+    #[test]
+    fn everything_fits_and_the_height_is_fixed() {
+        let f = fonts();
+        let h = height(&view(1));
+        for n in 1..=4 {
+            let v = view(n);
+            assert_eq!(height(&v), h, "same height for {n} monitors");
+            let (_, hits) = layout(&v, None, &f);
+            for hit in &hits {
+                assert!(hit.area.x >= PAD && hit.area.right() <= W - PAD, "{:?}", hit.area);
+                assert!(hit.area.bottom() <= h - PAD + 1, "{:?} below {h}", hit.area);
+            }
+            let tabs = hits.iter().filter(|h| matches!(h.target, Target::Setting(0, ..))).count();
+            assert_eq!(tabs, n, "a tab per monitor");
+        }
+    }
+
+    /// `XIQ_PREVIEW=/tmp/s.ppm XIQ_SCALE=1.5 cargo test settings_preview -- --ignored`
+    /// (also checks scaled drawing: the same layout, drawn larger).
+    #[test]
+    #[ignore]
+    fn settings_preview() {
+        let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        let f = fonts();
+        let v = view(2);
+        let (items, _) = layout(&v, None, &f);
+        let (w, h) = (up(W, sc), up(height(&v), sc));
+        let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
+        fb.view().fill(0xFF_44_50_60);
+        let mut b = fb.view().with_scale(sc);
+        crate::ui::scene::CpuRenderer::new(&f).render(&items, &mut b.clipped(Rect::new(0, 0, W, height(&v))));
+        let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+        for y in 0..h {
+            for x in 0..w {
+                let p = fb.pixel(x, y);
+                out.extend([(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+}

@@ -1,0 +1,203 @@
+//! Compositor backends: live workspace + focused-window state for the bar,
+//! and the actions the bar can request (focus a workspace).
+//!
+//! The bar only ever sees the neutral [`CompState`]; which compositor produced
+//! it is decided once at startup by [`detect`] from the environment
+//! (`NIRI_SOCKET` / `HYPRLAND_INSTANCE_SIGNATURE`). No configuration needed.
+//!
+//! Each backend exposes one non-blocking fd that the main `poll()` loop
+//! watches next to the Wayland socket, so idle CPU stays ~0: we only wake when
+//! the compositor actually pushes an event.
+
+pub mod hyprland;
+pub mod niri;
+
+use std::io;
+use std::os::fd::RawFd;
+
+/// A workspace in compositor-neutral form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workspace {
+    /// Stable compositor id, used for focus actions.
+    pub id: i64,
+    /// Ordering key within its output (niri `idx`, Hyprland id).
+    pub idx: i64,
+    pub name: String,
+    /// Output (connector) name as the compositor reports it — matches `wl_output.name`.
+    pub output: String,
+    /// Visible on its output.
+    pub active: bool,
+    pub urgent: bool,
+}
+
+/// A window, for the launcher's window switcher.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    /// Compositor id (niri window id / Hyprland address), for focusing.
+    pub id: String,
+    pub title: String,
+    /// App id / class (`com.mitchellh.ghostty`, `steam`).
+    pub app_id: String,
+    /// Workspace name it's on.
+    pub workspace: String,
+    /// Workspace id (matches `Workspace::id`).
+    pub ws_id: Option<i64>,
+    pub focused: bool,
+    /// Floating (else tiled: in niri a tiled window spans the work area).
+    pub floating: bool,
+    /// Position and size in its workspace's view (output-relative,
+    /// logical), when the compositor says (niri: floating windows).
+    pub rect: Option<[i32; 4]>,
+}
+
+/// Everything the bar and launcher need from the compositor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompState {
+    /// All workspaces, sorted by (output, idx).
+    pub workspaces: Vec<Workspace>,
+    /// Title of the focused window ("" when none).
+    pub title: String,
+    /// Windows, most recently focused first (Alt-Tab order).
+    pub windows: Vec<Window>,
+    /// Output (connector name) with keyboard focus — where the launcher opens.
+    pub focused_output: String,
+}
+
+impl CompState {
+    /// The workspaces shown on one output's bar, in order.
+    pub fn on_output<'a>(&'a self, output: &'a str) -> impl Iterator<Item = &'a Workspace> + 'a {
+        self.workspaces.iter().filter(move |w| w.output == output)
+    }
+
+    /// `on_output` minus niri's spare: the unnamed empty workspace it keeps
+    /// at the end, when the others are named (e.g. pinned "1".."10").
+    pub fn on_output_named<'a>(&'a self, output: &'a str) -> impl Iterator<Item = &'a Workspace> + 'a {
+        let named = self.on_output(output).any(|w| !w.name.is_empty());
+        self.on_output(output)
+            .filter(move |w| !named || !w.name.is_empty() || w.active || self.windows.iter().any(|x| x.ws_id == Some(w.id)))
+    }
+
+    pub(crate) fn sort(&mut self) {
+        self.workspaces
+            .sort_by(|a, b| a.output.cmp(&b.output).then(a.idx.cmp(&b.idx)).then(a.id.cmp(&b.id)));
+    }
+}
+
+pub trait Backend {
+    /// Short name for logs.
+    fn name(&self) -> &'static str;
+    /// The fd to poll for readability.
+    fn fd(&self) -> RawFd;
+    /// Drain pending events. `Ok(true)` if the state changed. An error means
+    /// the connection is gone (the bar keeps running without live data).
+    fn on_readable(&mut self) -> io::Result<bool>;
+    fn state(&self) -> &CompState;
+    /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
+    fn focus_workspace(&self, id: i64);
+    /// Ask the compositor to focus a window (by [`Window::id`]).
+    fn focus_window(&self, id: &str);
+    /// Do something to a window (dock menu).
+    fn window_action(&self, id: &str, a: WinAction);
+}
+
+/// Things the dock's menu can do to a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WinAction {
+    Close,
+    Fullscreen,
+    ToggleFloating,
+    /// To the monitor with this output name.
+    MoveToMonitor(String),
+}
+
+/// Pick the backend for the running compositor.
+pub fn detect() -> Option<Box<dyn Backend>> {
+    if let Ok(path) = std::env::var("NIRI_SOCKET") {
+        if !path.is_empty() {
+            match niri::Niri::connect(&path) {
+                Ok(b) => return Some(Box::new(b)),
+                Err(e) => eprintln!("xiq: niri IPC unavailable: {e}"),
+            }
+        }
+    }
+    if let Ok(sig) = std::env::var("HYPRLAND_INSTANCE_SIGNATURE") {
+        if !sig.is_empty() {
+            match hyprland::Hyprland::connect(&sig) {
+                Ok(b) => return Some(Box::new(b)),
+                Err(e) => eprintln!("xiq: Hyprland IPC unavailable: {e}"),
+            }
+        }
+    }
+    None
+}
+
+/// Line reader over a non-blocking stream: accumulates bytes and yields
+/// complete `\n`-terminated lines. Shared by both backends.
+#[derive(Default)]
+pub struct Lines {
+    buf: Vec<u8>,
+}
+
+impl Lines {
+    /// Read everything currently available from `r` and return the complete
+    /// lines. `Err(UnexpectedEof)` when the peer closed the connection.
+    pub fn drain(&mut self, r: &mut impl io::Read) -> io::Result<Vec<String>> {
+        let mut chunk = [0u8; 16 * 1024];
+        let mut eof = false;
+        loop {
+            match r.read(&mut chunk) {
+                Ok(0) => {
+                    eof = true;
+                    break;
+                }
+                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        let mut out = Vec::new();
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.buf.drain(..=pos).collect();
+            out.push(String::from_utf8_lossy(&line[..line.len() - 1]).into_owned());
+        }
+        // Hand over the last complete lines first; the next call (which reads
+        // 0 bytes again) reports the closed connection.
+        if eof && out.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_split_across_reads() {
+        let mut l = Lines::default();
+        let mut a: &[u8] = b"one\ntw";
+        assert_eq!(l.drain(&mut a).unwrap(), ["one"]);
+        assert_eq!(l.buf, b"tw", "partial line is kept for the next read");
+        let mut b: &[u8] = b"o\n";
+        assert_eq!(l.drain(&mut b).unwrap(), ["two"]);
+        let mut c: &[u8] = b"";
+        assert!(l.drain(&mut c).is_err(), "closed with nothing left -> error");
+    }
+
+    #[test]
+    fn on_output_filters() {
+        let ws = |id, out: &str| Workspace {
+            id,
+            idx: id,
+            name: id.to_string(),
+            output: out.into(),
+            active: false,
+            urgent: false,
+        };
+        let s = CompState { workspaces: vec![ws(1, "A"), ws(2, "B"), ws(3, "A")], title: String::new(), ..Default::default() };
+        let ids: Vec<_> = s.on_output("A").map(|w| w.id).collect();
+        assert_eq!(ids, [1, 3]);
+    }
+}

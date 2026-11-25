@@ -1,0 +1,417 @@
+//! Wayland protocol plumbing: `Dispatch` implementations that translate
+//! compositor events into state changes on [`AppState`].
+//!
+//! This is the only module (besides `main`) that names protocol event enums.
+//! It keeps no logic of its own beyond decoding events.
+
+use wayland_client::globals::GlobalListContents;
+use wayland_client::protocol::wl_buffer::{self, WlBuffer};
+use wayland_client::protocol::wl_callback::WlCallback;
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
+use wayland_client::protocol::wl_pointer::{self, WlPointer};
+use wayland_client::protocol::wl_region::WlRegion;
+use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_shm::WlShm;
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1;
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::{self, ExtBackgroundEffectManagerV1};
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
+use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{self, ZwpRelativePointerV1};
+
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+    self, ZwlrLayerSurfaceV1,
+};
+
+use crate::app::{unsid, AppState, Kind, Out};
+use crate::wl::shm::BufKey;
+
+/// Clamp an advertised global version to what our generated bindings know.
+fn bindable_ver<T: Proxy>(advertised: u32) -> u32 {
+    advertised.min(T::interface().version)
+}
+
+impl AppState {
+    /// React to a registry global advertisement (startup and hotplug).
+    pub fn on_global(
+        &mut self,
+        registry: &WlRegistry,
+        name: u32,
+        iface: &str,
+        version: u32,
+        qh: &QueueHandle<Self>,
+    ) {
+        match iface {
+            "wl_compositor" => {
+                self.comp = Some(registry.bind(name, bindable_ver::<WlCompositor>(version), qh, ()));
+            }
+            "wl_shm" => {
+                self.shm = Some(registry.bind(name, bindable_ver::<WlShm>(version), qh, ()));
+            }
+            "zwlr_layer_shell_v1" => {
+                self.layer_shell =
+                    Some(registry.bind(name, bindable_ver::<ZwlrLayerShellV1>(version), qh, ()));
+            }
+            "ext_background_effect_manager_v1" => {
+                self.blur_mgr = Some(registry.bind(name, 1, qh, ()));
+            }
+            "zwp_relative_pointer_manager_v1" => {
+                self.rel_mgr = Some(registry.bind(name, 1, qh, ()));
+            }
+            "wl_seat" => {
+                self.seat = Some(registry.bind(name, bindable_ver::<WlSeat>(version), qh, ()));
+            }
+            "wl_output" => {
+                let idx = self.outs.len();
+                let output: WlOutput =
+                    registry.bind(name, bindable_ver::<WlOutput>(version), qh, idx as u32);
+                self.outs.push(Out::new(output));
+            }
+            _ => {}
+        }
+        self.setup_surfaces(qh);
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for AppState {
+    fn event(
+        state: &mut Self,
+        proxy: &WlRegistry,
+        event: <WlRegistry as Proxy>::Event,
+        _data: &GlobalListContents,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global { name, interface, version } => {
+                state.on_global(proxy, name, &interface, version, qh);
+            }
+            wl_registry::Event::GlobalRemove { name } => {
+                let _ = name; // teardown on layer Closed; full hot-unplug later
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlOutput, u32> for AppState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlOutput,
+        event: <WlOutput as Proxy>::Event,
+        data: &u32,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        let Some(out) = state.outs.get_mut(*data as usize) else { return };
+        match event {
+            wl_output::Event::Mode { flags, width, height, .. } => {
+                // `Mode` is sent for every supported mode; only the current
+                // one matters. It is just a fallback — the full-width layer
+                // Configure is authoritative for the logical width.
+                let current = matches!(flags, WEnum::Value(f) if f.contains(wl_output::Mode::Current));
+                if current {
+                    out.geom_w = width.max(0) as u32;
+                    out.geom_h = height.max(0) as u32;
+                }
+            }
+            wl_output::Event::Name { name } => {
+                out.name = name;
+                out.dirty_all(); // widgets are per monitor (by name)
+                state.scale_for_name(*data as usize);
+            }
+            wl_output::Event::Done => out.dirty_all(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwlrLayerSurfaceV1, u32> for AppState {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrLayerSurfaceV1,
+        event: <ZwlrLayerSurfaceV1 as Proxy>::Event,
+        data: &u32,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        // User data is the surface id: output index + surface kind.
+        let (idx, kind) = unsid(*data);
+        let panel = kind != Kind::Bar;
+        let Some(out) = state.outs.get_mut(idx) else { return };
+        match event {
+            zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
+                proxy.ack_configure(serial);
+                // The bar's first Configure (stretched across the top edge)
+                // carries the output's logical width.
+                let s = if kind == Kind::Wall { 1.0 } else { out.ui_scale() };
+                if !panel && out.screen_w == 0 && width > 0 {
+                    out.screen_px = width;
+                    out.screen_w = (width as f32 / out.ui_scale()).round() as u32;
+                    // Everything placed by the screen width can show now
+                    // (widgets skip a monitor until it's known).
+                    out.dirty_all();
+                }
+                let fallback_w = if panel { 0 } else { out.geom_w };
+                let w = if width > 0 { width } else { fallback_w };
+                let h = if height > 0 { height } else if panel { 0 } else { crate::app::up(crate::config::SURFACE_H, s) };
+                if w == 0 || h == 0 {
+                    return; // wait for geometry
+                }
+                // Size change forces a full redraw (buffers reallocate).
+                let surf = out.surf_mut(kind);
+                surf.awaiting_conf = false;
+                surf.scale = s;
+                if surf.conf_px != Some((w, h)) {
+                    surf.resized(w, h);
+                }
+            }
+            zwlr_layer_surface_v1::Event::Closed => out.surf_mut(kind).reset(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlSurface, u32> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlSurface,
+        _event: <WlSurface as Proxy>::Event,
+        _data: &u32,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlBuffer, BufKey> for AppState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlBuffer,
+        event: <WlBuffer as Proxy>::Event,
+        data: &BufKey,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            // Mark the slot reusable. Do NOT force a redraw here: that would
+            // spin release->commit->release at the compositor's frame rate.
+            let (idx, kind) = unsid(data.surf);
+            if let Some(o) = state.outs.get_mut(idx) {
+                if let Some(b) = o.surf_mut(kind).buffers.as_mut() {
+                    b.mark_free(data.slot);
+                }
+            }
+        }
+    }
+}
+
+impl Dispatch<WlCallback, u32> for AppState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlCallback,
+        _event: <WlCallback as Proxy>::Event,
+        data: &u32,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        let (idx, kind) = unsid(*data);
+        if let Some(o) = state.outs.get_mut(idx) {
+            o.surf_mut(kind).frame_cb = None;
+        }
+    }
+}
+
+/// A widget move has been applied by the compositor (see `MoveSync`).
+impl Dispatch<WlCallback, crate::app::MoveSync> for AppState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlCallback,
+        _event: <WlCallback as Proxy>::Event,
+        data: &crate::app::MoveSync,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        let (idx, kind) = unsid(data.sid);
+        if let Some(o) = state.outs.get_mut(idx) {
+            o.drop_mut(kind).applied = Some(data.pos);
+        }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for AppState {
+    fn event(
+        state: &mut Self,
+        seat: &WlSeat,
+        event: <WlSeat as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(cap) } = event {
+            if cap.contains(wl_seat::Capability::Pointer) {
+                state.wl_pointer = Some(seat.get_pointer(qh, ()));
+            }
+            if cap.contains(wl_seat::Capability::Keyboard) {
+                seat.get_keyboard(qh, ());
+            }
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for AppState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlKeyboard,
+        event: <WlKeyboard as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        // We only get keyboard focus on the launcher (the only surface that
+        // asks for it), and only while it is open.
+        match event {
+            wl_keyboard::Event::Keymap { format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1), fd, size } => {
+                state.keyboard.set_keymap(fd, size);
+            }
+            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => match ks {
+                wl_keyboard::KeyState::Pressed => {
+                    if let Some(k) = state.keyboard.press(key) {
+                        state.on_key(k);
+                    }
+                }
+                wl_keyboard::KeyState::Released => state.keyboard.release(key),
+                _ => {}
+            },
+            wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => {
+                state.keyboard.set_modifiers(mods_depressed, mods_latched, mods_locked, group);
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => state.keyboard.set_repeat(rate, delay),
+            wl_keyboard::Event::Leave { .. } => state.keyboard.leave(),
+            _ => {}
+        }
+    }
+}
+
+/// Which effects the compositor offers (we only use blur).
+impl Dispatch<ExtBackgroundEffectManagerV1, ()> for AppState {
+    fn event(
+        state: &mut Self,
+        _: &ExtBackgroundEffectManagerV1,
+        event: <ExtBackgroundEffectManagerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
+            state.blur_ok = flags.into_result().is_ok_and(|f| f.contains(ext_background_effect_manager_v1::Capability::Blur));
+            eprintln!("xiq: compositor blur {}", if state.blur_ok { "available" } else { "unavailable" });
+            state.redraw_all();
+        }
+    }
+}
+
+impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for AppState {
+    fn event(
+        _: &mut Self,
+        _: &ExtBackgroundEffectSurfaceV1,
+        _: <ExtBackgroundEffectSurfaceV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpRelativePointerManagerV1, ()> for AppState {
+    fn event(
+        _: &mut Self,
+        _: &ZwpRelativePointerManagerV1,
+        _: <ZwpRelativePointerManagerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// Pointer motion as deltas (only while dragging a widget): independent of
+/// where the compositor has the surface, so moving it can't feed back.
+impl Dispatch<ZwpRelativePointerV1, ()> for AppState {
+    fn event(
+        state: &mut Self,
+        _: &ZwpRelativePointerV1,
+        event: <ZwpRelativePointerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion { dx, dy, .. } = event {
+            state.on_relative_motion(dx, dy);
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for AppState {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlPointer,
+        event: <WlPointer as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        // We only receive enter/leave for our own surfaces (and only inside
+        // their input regions). Surfaces carry their id (`app::sid`: output
+        // index + surface kind) as user data.
+        match event {
+            wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
+                if let Some(&id) = surface.data::<u32>() {
+                    state.on_enter(id, surface_x, surface_y);
+                }
+            }
+            wl_pointer::Event::Leave { surface, .. } => state.on_leave(surface.data::<u32>().copied()),
+            wl_pointer::Event::Motion { surface_x, surface_y, .. } => state.on_motion(surface_x, surface_y),
+            wl_pointer::Event::Button { button, state: WEnum::Value(bs), .. } => {
+                // linux/input-event-codes.h
+                const BTN_LEFT: u32 = 0x110;
+                const BTN_RIGHT: u32 = 0x111;
+                const BTN_MIDDLE: u32 = 0x112;
+                if !matches!(button, BTN_LEFT | BTN_RIGHT | BTN_MIDDLE) {
+                    return;
+                }
+                match bs {
+                    wl_pointer::ButtonState::Pressed => state.on_press(button == BTN_LEFT),
+                    wl_pointer::ButtonState::Released => state.on_release(),
+                    _ => {}
+                }
+            }
+            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
+                state.on_scroll(value);
+            }
+            _ => {}
+        }
+    }
+}
+
+// Ignored event sources.
+impl Dispatch<WlShm, ()> for AppState {
+    fn event(_: &mut Self, _: &WlShm, _: <WlShm as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlCompositor, ()> for AppState {
+    fn event(_: &mut Self, _: &WlCompositor, _: <WlCompositor as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<ZwlrLayerShellV1, ()> for AppState {
+    fn event(_: &mut Self, _: &ZwlrLayerShellV1, _: <ZwlrLayerShellV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlRegion, ()> for AppState {
+    fn event(_: &mut Self, _: &WlRegion, _: <WlRegion as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlShmPool, ()> for AppState {
+    fn event(_: &mut Self, _: &WlShmPool, _: <WlShmPool as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}

@@ -1,0 +1,515 @@
+//! The system panel (Notch.qml `sysPanel` + SysContent.qml): geometry and
+//! display list (pure; `app` presents it and performs the actions).
+//!
+//! It hangs under the bar right of the clock bump, from `2·filletR` past the
+//! bump to just inside the bar's right end, and unrolls like the other
+//! panels. Unlike them its height follows its content (the network,
+//! Bluetooth and audio lists vary). Sections, top to bottom: stats, fedup
+//! (when `fedup serve` runs), wifi, vpn (when any), bluetooth, audio output
+//! and input, night light, power profile.
+
+use crate::app::Hit;
+use crate::bar::nowplaying::{Geom, F};
+use crate::config as N;
+use crate::model::Target;
+use crate::services::nightlight::NightLight;
+use crate::services::sys::{Snapshot, Stats};
+use crate::ui::render::fb::Rect;
+use crate::ui::render::font::{Family, FontSet};
+use crate::ui::scene::{Align, HAlign, Item, Style};
+use crate::widgets::W;
+
+const PAD_V: u32 = 14;
+const PAD_X: u32 = 16;
+const GAP: u32 = 12;
+const ROW: u32 = 24;
+const LABEL_H: u32 = 18;
+const TEXT: f32 = 13.0;
+const SMALL: f32 = 11.0;
+const BAR_X: u32 = 54;
+const VALUE_W: u32 = 50;
+const TOGGLE_W: u32 = 22;
+
+/// Power profiles: (powerprofilesctl name, pill label).
+pub const PROFILES: [(&str, &str); 3] = [("balanced", "bal"), ("performance", "perf"), ("power-saver", "save")];
+
+/// Panel height for a content height (padding included).
+pub fn panel_h(content_h: u32) -> u32 {
+    content_h + 2 * PAD_V
+}
+
+/// Placement for a screen. `surf_h` is the surface height — at least the
+/// panel's (`app` rounds it up so small content changes don't resize).
+pub fn geom(screen_w: u32, bar_w: u32, bump_w: u32, surf_h: u32) -> Option<Geom> {
+    let left = screen_w as i32 / 2 + bump_w as i32 / 2 + 2 * N::FILLET as i32;
+    let right = screen_w as i32 / 2 + bar_w as i32 / 2 - N::PAD_H as i32 - 10;
+    let body_w = right - left;
+    if body_w < 200 {
+        return None;
+    }
+    Some(Geom { margin_left: left - F as i32, w: body_w as u32 + 2 * F, h: surf_h, body_w: body_w as u32 })
+}
+
+/// Everything the panel shows.
+pub struct View<'a> {
+    pub stats: &'a Stats,
+    pub snap: &'a Snapshot,
+    pub night: &'a NightLight,
+    pub hover: Option<Target>,
+    /// Tray icons (running apps), left to right.
+    pub tray: &'a [TrayIcon],
+}
+
+/// A tray item as the panel shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayIcon {
+    /// `services::tray::ICON`² pixels (None: a dot).
+    pub px: Option<std::sync::Arc<Vec<u32>>>,
+    pub title: String,
+}
+
+const TRAY_GAP: u32 = 10;
+
+/// The laid-out panel: items, pointer targets, content height.
+pub struct Layout {
+    pub items: Vec<Item>,
+    pub hits: Vec<Hit>,
+    pub content_h: u32,
+}
+
+struct B<'a> {
+    out: Vec<Item>,
+    hits: Vec<Hit>,
+    x: u32,
+    w: u32,
+    y: u32,
+    first: bool,
+    fonts: &'a FontSet,
+    hover: Option<Target>,
+}
+
+impl B<'_> {
+    /// Start a child of the column (spacing between children).
+    fn next(&mut self, h: u32) -> u32 {
+        if !self.first {
+            self.y += GAP;
+        }
+        self.first = false;
+        let y = self.y;
+        self.y += h;
+        y
+    }
+
+    /// Where the next child will start (for section areas).
+    fn mark(&self) -> u32 {
+        if self.first { self.y } else { self.y + GAP }
+    }
+
+    fn text(&mut self, r: Rect, s: &str, color: [u8; 4], size: f32, family: Family, tracking: f32, halign: HAlign) {
+        let s = self.fonts.elide(family, s, size, r.w);
+        self.out.push(Item::Text { rect: r, text: s, color, size, family, tracking, halign, valign: Align::Center, clip: false, tag: None });
+    }
+
+    fn label(&mut self, x: u32, y: u32, h: u32, s: &str) {
+        self.text(Rect::new(x, y, 200, h), &s.to_uppercase(), N::dim(), TEXT, Family::Sans, 1.5, HAlign::Left);
+    }
+
+    fn rect(&mut self, r: Rect, color: [u8; 4], radius: f32) {
+        self.out.push(Item::Panel { rect: r, style: Style::default().bg(color).radius(radius), tag: None });
+    }
+
+    fn hit(&mut self, area: Rect, track: Rect, target: Target) {
+        self.hits.push(Hit { area, track, target });
+    }
+
+    fn separator(&mut self) {
+        let y = self.next(1);
+        let (x, w) = (self.x, self.w);
+        self.rect(Rect::new(x, y, w, 1), N::hover_tint(), 0.0);
+    }
+
+    /// A stat row: LABEL ▬▬▬▬▬▬ value.
+    fn stat(&mut self, label: &str, frac: f32, value: &str, value_c: [u8; 4]) {
+        let y = self.next(ROW);
+        let (x, w) = (self.x, self.w);
+        self.label(x, y, ROW, label);
+        let tw = w.saturating_sub(BAR_X + 8 + VALUE_W);
+        self.rect(Rect::new(x + BAR_X, y + 9, tw, 6), N::track(), 3.0);
+        let fill = (tw as f32 * frac.clamp(0.0, 1.0)).round() as u32;
+        if fill > 0 {
+            self.rect(Rect::new(x + BAR_X, y + 9, fill, 6), N::accent(), 3.0);
+        }
+        self.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), value, value_c, TEXT, Family::Mono, 0.0, HAlign::Right);
+    }
+
+    /// The 22×6 on/off pill (the active-workspace pill's shape).
+    fn toggle(&mut self, x: u32, y: u32, h: u32, on: bool, target: Target) {
+        let hov = self.hover == Some(target);
+        let c = match (on, hov) {
+            (true, _) => N::accent(),
+            (false, true) => N::dot(),
+            (false, false) => N::track(),
+        };
+        let pill = Rect::new(x, y + (h - 6) / 2, TOGGLE_W, 6);
+        self.rect(pill, c, 3.0);
+        self.hit(Rect::new(x.saturating_sub(4), y, TOGGLE_W + 8, h), pill, target);
+    }
+
+    /// LABEL (toggle) value — a section header.
+    fn header(&mut self, label: &str, toggle: Option<(bool, Target)>, value: &str) {
+        let y = self.next(ROW);
+        let x = self.x;
+        self.label(x, y, ROW, label);
+        let mut vx = x + self.fonts.measure(Family::Sans, &label.to_uppercase(), TEXT, 1.5) + 10;
+        if let Some((on, t)) = toggle {
+            self.toggle(vx, y, ROW, on, t);
+            vx += TOGGLE_W + 10;
+        }
+        if !value.is_empty() {
+            self.text(Rect::new(vx, y, 160, ROW), value, N::fg(), TEXT, Family::Mono, 0.0, HAlign::Left);
+        }
+    }
+
+    /// A selectable list row: ● name ............ value.
+    fn item(&mut self, name: &str, value: &str, active: bool, target: Target) {
+        let y = self.next(ROW);
+        let (x, w) = (self.x, self.w);
+        let r = Rect::new(x, y, w, ROW);
+        if self.hover == Some(target) {
+            self.rect(r, N::hover_tint(), 6.0);
+        } else if active {
+            self.rect(r, N::sel_tint(), 6.0);
+        }
+        self.rect(Rect::new(x + 8, y + (ROW - 5) / 2, 5, 5), if active { N::accent() } else { N::dot() }, 2.5);
+        let vw = if value.is_empty() { 0 } else { 70 };
+        let nc = if active { N::fg() } else { N::dim() };
+        self.text(Rect::new(x + 22, y, w.saturating_sub(22 + 8 + vw), ROW), name, nc, TEXT, Family::Sans, 0.0, HAlign::Left);
+        if vw > 0 {
+            self.text(Rect::new(x + w - 8 - vw, y, vw, ROW), value, N::dim(), TEXT, Family::Mono, 0.0, HAlign::Right);
+        }
+        self.hit(r, r, target);
+    }
+}
+
+fn pct(f: f32) -> String {
+    format!("{}%", (f * 100.0).round() as u32)
+}
+
+/// Lay out the panel for a body `body_w` wide (content starts at `PAD_V`).
+pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
+    let mut b = B { out: Vec::new(), hits: Vec::new(), x: F + PAD_X, w: body_w - 2 * PAD_X, y: PAD_V, first: true, fonts, hover: v.hover };
+    let s = v.stats;
+    let snap = v.snap;
+
+    // Section backgrounds detach into desktop widgets (targets added last,
+    // so the controls inside win).
+    let mut sections: Vec<(W, u32, u32)> = Vec::new();
+
+    // Stats.
+    let y0 = b.mark();
+    if let Some((bat, charging)) = s.battery {
+        b.stat("bat", bat, &format!("{}{}", if charging { "+" } else { "" }, pct(bat)), N::fg());
+    }
+    b.stat("cpu", s.cpu, &pct(s.cpu), N::fg());
+    b.stat("ram", s.ram, &pct(s.ram), N::fg());
+    b.stat("disk", s.disk, &pct(s.disk), N::fg());
+    sections.push((W::Stats, y0, b.y));
+
+    // fedup (only while `fedup serve` answers).
+    if let Some(f) = &snap.fedup {
+        b.separator();
+        let y = b.next(LABEL_H);
+        let (x, w) = (b.x, b.w);
+        b.label(x, y, LABEL_H, "fedup");
+        if f.orphaned > 0 {
+            let t = format!("{} orphaned", f.orphaned);
+            let tw = fonts.measure(Family::Mono, &t, SMALL, 0.0) + 14;
+            b.rect(Rect::new(x + w - tw, y, tw, LABEL_H), N::track(), 9.0);
+            b.text(Rect::new(x + w - tw, y, tw, LABEL_H), &t, N::fg(), SMALL, Family::Mono, 0.0, HAlign::Center);
+        }
+        let synced = f.managed == f.desired;
+        let frac = if f.desired > 0 { f.managed as f32 / f.desired as f32 } else { 0.0 };
+        b.stat("pkgs", frac, &format!("{}/{}", f.managed, f.desired), if synced { N::fg() } else { N::dim() });
+        // Updates pill: filled + clickable when pending, calm when synced.
+        let y = b.next(ROW);
+        let t = if f.updates > 0 {
+            format!("\u{21bb}  {} update{}", f.updates, if f.updates == 1 { "" } else { "s" })
+        } else {
+            "\u{2713}  up to date".to_string()
+        };
+        let pw = fonts.measure(Family::Sans, &t, 12.0, 0.0) + 24;
+        let pill = Rect::new(x, y, pw, ROW);
+        let hov = b.hover == Some(Target::SysUpdates);
+        let (bg, fg) = if f.updates > 0 { (N::accent(), N::on_accent()) } else if hov { (N::hover_tint(), N::dim()) } else { (N::track(), N::dim()) };
+        b.rect(pill, bg, 12.0);
+        b.text(pill, &t, fg, 12.0, Family::Sans, 0.0, HAlign::Center);
+        b.hit(pill, pill, Target::SysUpdates);
+        for (name, n) in &f.managers {
+            let y = b.next(ROW);
+            b.rect(Rect::new(x + 8, y + (ROW - 5) / 2, 5, 5), N::accent(), 2.5);
+            b.text(Rect::new(x + 22, y, w.saturating_sub(22 + 56), ROW), name, N::fg(), TEXT, Family::Sans, 0.0, HAlign::Left);
+            b.text(Rect::new(x + w - 56, y, 48, ROW), &n.to_string(), N::fg(), TEXT, Family::Mono, 0.0, HAlign::Right);
+        }
+    }
+    b.separator();
+
+    let y0 = b.mark();
+    // Wi-Fi: wired / network name / wifi / off, then the networks.
+    let wired = s.route.starts_with("en") || s.route.starts_with("eth");
+    let net_name = snap.nets.iter().find(|n| n.connected).map(|n| n.ssid.clone());
+    let status = if wired {
+        "wired".to_string()
+    } else if let Some(n) = net_name {
+        n
+    } else if !s.route.is_empty() {
+        "wifi".to_string()
+    } else {
+        "off".to_string()
+    };
+    b.header("wifi", Some((snap.wifi_on, Target::SysWifi)), &status);
+    if snap.wifi_on {
+        for (i, n) in snap.nets.iter().enumerate() {
+            b.item(&n.ssid, &format!("{}%", n.signal), n.connected, Target::SysNet(i as u8));
+        }
+    }
+
+    // VPN (only when NetworkManager has VPN/WireGuard connections).
+    if !snap.vpns.is_empty() {
+        let active = snap.vpns.iter().find(|v| v.active).map_or("off", |v| v.name.as_str()).to_string();
+        b.header("vpn", None, &active);
+        for (i, vp) in snap.vpns.iter().enumerate() {
+            b.item(&vp.name, if vp.active { "connected" } else { "" }, vp.active, Target::SysVpn(i as u8));
+        }
+    }
+
+    sections.push((W::Net, y0, b.y));
+
+    // Bluetooth (when there's an adapter).
+    let y0 = b.mark();
+    if let Some(on) = snap.bt_on {
+        b.header("bt", Some((on, Target::SysBt)), "");
+        if on {
+            for (i, d) in snap.bt.iter().enumerate() {
+                let bat = d.battery.map(|p| format!("{p}%")).unwrap_or_default();
+                b.item(&d.name, &bat, d.connected, Target::SysBtDev(i as u8));
+            }
+        }
+        sections.push((W::Bt, y0, b.y));
+    }
+    b.separator();
+
+    // Audio devices.
+    let y0 = b.mark();
+    if !snap.sinks.is_empty() {
+        let y = b.next(LABEL_H);
+        let x = b.x;
+        b.label(x, y, LABEL_H, "output");
+        for (i, d) in snap.sinks.iter().enumerate() {
+            b.item(&d.label, "", d.name == snap.sink, Target::SysSink(i as u8));
+        }
+    }
+    if !snap.sources.is_empty() {
+        let y = b.next(LABEL_H);
+        let x = b.x;
+        b.label(x, y, LABEL_H, "input");
+        for (i, d) in snap.sources.iter().enumerate() {
+            b.item(&d.label, "", d.name == snap.source, Target::SysSource(i as u8));
+        }
+    }
+    sections.push((W::Audio, y0, b.y));
+    b.separator();
+
+    // Night light: NIGHT (toggle) ▬▬▬●▬▬ 4500K.
+    let y0 = b.mark();
+    {
+        let y = b.next(ROW);
+        let (x, w) = (b.x, b.w);
+        let n = v.night;
+        b.label(x, y, ROW, "night");
+        b.toggle(x + BAR_X, y, ROW, n.enabled, Target::SysNight);
+        let sx = x + BAR_X + TOGGLE_W + 12;
+        let sw = (x + w).saturating_sub(sx + 8 + VALUE_W);
+        let frac = (n.temp - N::NIGHT_MIN) as f32 / (N::NIGHT_MAX - N::NIGHT_MIN) as f32;
+        let (track_c, fill_c) = if n.enabled { (N::track(), N::accent()) } else { (N::sel_tint(), N::solid(N::dim())) };
+        let track = Rect::new(sx, y + 9, sw, 6);
+        b.rect(track, track_c, 3.0);
+        let fill = (sw as f32 * frac).round() as u32;
+        b.rect(Rect::new(sx, y + 9, fill.max(1), 6), fill_c, 3.0);
+        b.rect(Rect::new((sx + fill).saturating_sub(6), y + 6, 12, 12), fill_c, 6.0);
+        b.hit(Rect::new(sx.saturating_sub(6), y, sw + 12, ROW), track, Target::SysNightSlider);
+        let vc = if n.enabled { N::fg() } else { N::dim() };
+        b.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), &format!("{}K", n.temp), vc, TEXT, Family::Mono, 0.0, HAlign::Right);
+    }
+
+    sections.push((W::Night, y0, b.y));
+
+    // Power profile pills (left) and the tray (right).
+    if !snap.profile.is_empty() || !v.tray.is_empty() {
+        b.separator();
+        let y0 = b.mark();
+        let y = b.next(26);
+        if !snap.profile.is_empty() {
+            sections.push((W::Power, y0, y0 + 26));
+        }
+        // Tray: icons right-aligned; the hovered one's name to their left.
+        let ic = crate::services::tray::ICON;
+        let mut tx = b.x + b.w;
+        for (i, t) in v.tray.iter().enumerate().rev() {
+            tx -= ic;
+            let r = Rect::new(tx, y + (26 - ic) / 2, ic, ic);
+            let target = Target::Tray(i as u8);
+            if b.hover == Some(target) {
+                b.rect(Rect::new(r.x - 4, r.y - 4, ic + 8, ic + 8), N::hover_tint(), 8.0);
+                let tw = fonts.measure(Family::Sans, &t.title, 12.0, 0.0).min(160);
+                let left = b.x + b.w - (ic + TRAY_GAP) * v.tray.len() as u32 - tw - 6;
+                b.text(Rect::new(left, y, tw + 2, 26), &t.title, N::dim(), 12.0, Family::Sans, 0.0, HAlign::Right);
+            }
+            match &t.px {
+                Some(px) => b.out.push(Item::Image { rect: r, radius: 0.0, px: px.clone() }),
+                None => b.rect(Rect::new(r.x + ic / 2 - 3, r.y + ic / 2 - 3, 6, 6), N::accent(), 3.0),
+            }
+            b.hit(Rect::new(r.x - 4, y, ic + 8, 26), r, target);
+            tx -= TRAY_GAP;
+        }
+        let mut px = b.x;
+        for (i, (id, label)) in PROFILES.iter().enumerate().filter(|_| !snap.profile.is_empty()) {
+            let sel = snap.profile == *id;
+            let t = label.to_uppercase();
+            let pw = fonts.measure(Family::Sans, &t, TEXT, 1.2) + 18;
+            let pill = Rect::new(px, y + 1, pw, ROW);
+            let hov = b.hover == Some(Target::SysProfile(i as u8));
+            let bg = if sel { N::accent() } else if hov { N::hover_tint() } else { N::track() };
+            b.rect(pill, bg, 12.0);
+            b.text(pill, &t, if sel { N::on_accent() } else { N::fg() }, TEXT, Family::Sans, 1.2, HAlign::Center);
+            b.hit(pill, pill, Target::SysProfile(i as u8));
+            px += pw + 4;
+        }
+        let _ = px;
+    }
+
+    for (w, y0, y1) in sections.into_iter().filter(|(_, y0, y1)| y1 > y0) {
+        let area = Rect::new(F, y0.saturating_sub(GAP / 2), body_w, y1 - y0 + GAP);
+        b.hits.push(Hit { area, track: area, target: Target::SysSection(w) });
+    }
+    let content_h = b.y - PAD_V;
+    Layout { items: b.out, hits: b.hits, content_h }
+}
+
+/// The full display list at unroll `ext_h`: the droplet shape plus content.
+pub fn items(g: &Geom, lay: &Layout, ext_h: u32) -> Vec<Item> {
+    if ext_h == 0 {
+        return Vec::new();
+    }
+    let mut v = vec![Item::Droplet {
+        x: F as f32,
+        y: 0.0,
+        w: g.body_w as f32,
+        ext: ext_h as f32,
+        fillet: F as f32,
+        radius: 18.0,
+        color: N::bar_bg(),
+    }];
+    v.extend(lay.items.iter().cloned());
+    v
+}
+
+/// Night-light temperature for a pointer x over the slider track.
+pub fn slider_temp(track: Rect, x: f64) -> u32 {
+    let f = crate::app::slider_frac(track, x);
+    N::NIGHT_MIN + (f * (N::NIGHT_MAX - N::NIGHT_MIN) as f32).round() as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::sys::{AudioDev, Net, Vpn};
+
+    fn fonts() -> FontSet {
+        let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
+        FontSet::new(p(), p())
+    }
+
+    #[test]
+    fn geometry_spans_bump_to_bar_end() {
+        // 1920: left = 960 + 51 + 24 = 1035, right = 960 + 525 - 20 - 10 = 1455.
+        let g = geom(1920, 1050, 103, 300).unwrap();
+        assert_eq!(g.body_w, 420);
+        assert_eq!(g.margin_left, 1035 - F as i32);
+        assert_eq!(g.h, 300);
+    }
+
+    #[test]
+    fn layout_grows_with_lists_and_exposes_targets() {
+        let f = fonts();
+        let stats = Stats { cpu: 0.5, ram: 0.25, disk: 0.75, battery: Some((1.0, false)), route: "enp2s0".into() };
+        let nl = NightLight::fixed(true, 4500);
+        let empty = Snapshot { wifi_on: true, profile: "balanced".into(), ..Default::default() };
+        let small = layout(420, &View { stats: &stats, snap: &empty, night: &nl, hover: None, tray: &[] }, &f);
+        let full = Snapshot {
+            wifi_on: true,
+            nets: vec![Net { ssid: "Home".into(), signal: 90, connected: true }, Net { ssid: "Cafe".into(), signal: 40, connected: false }],
+            vpns: vec![Vpn { name: "Proton".into(), active: true }],
+            bt_on: Some(true),
+            sinks: vec![AudioDev { name: "a".into(), label: "Speakers".into() }],
+            sink: "a".into(),
+            profile: "balanced".into(),
+            ..Default::default()
+        };
+        let big = layout(420, &View { stats: &stats, snap: &full, night: &nl, hover: None, tray: &[] }, &f);
+        assert!(big.content_h > small.content_h, "lists add rows");
+        let targets: Vec<Target> = big.hits.iter().map(|h| h.target).collect();
+        for t in [Target::SysWifi, Target::SysNet(1), Target::SysVpn(0), Target::SysBt, Target::SysSink(0), Target::SysNight, Target::SysNightSlider, Target::SysProfile(2)] {
+            assert!(targets.contains(&t), "missing {t:?}");
+        }
+    }
+
+    #[test]
+    fn slider_maps_to_temperature() {
+        let t = Rect::new(100, 0, 200, 6);
+        assert_eq!(slider_temp(t, 100.0), N::NIGHT_MIN);
+        assert_eq!(slider_temp(t, 300.0), N::NIGHT_MAX);
+        assert_eq!(slider_temp(t, 200.0), (N::NIGHT_MIN + N::NIGHT_MAX) / 2);
+    }
+
+    /// Renders the panel with this machine's live data to a PPM for eyeballing:
+    /// `XIQ_PREVIEW=/path.ppm cargo test sys_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn sys_preview() {
+        let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
+        let mut sampler = crate::services::sys::Sampler::default();
+        sampler.sample();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let stats = sampler.sample();
+        let w = crate::services::sys::SysWorker::spawn().unwrap();
+        w.set_active(true);
+        let snap = loop {
+            if let Some(s) = w.take() {
+                break s;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let nl = NightLight::fixed(false, 4500);
+        let hover = Some(Target::SysSink(1));
+        let probe = layout(420, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[] }, &f);
+        let g = geom(1920, 1050, 103, panel_h(probe.content_h)).unwrap();
+        let lay = layout(g.body_w, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[] }, &f);
+        let items = items(&g, &lay, g.h);
+        let mut fb = crate::ui::render::fb::Framebuf::new(g.w, g.h + 10);
+        {
+            let mut b = fb.view();
+            b.fill(0xFF_30_30_30);
+            crate::ui::scene::CpuRenderer::new(&f).render(&items, &mut b);
+        }
+        let mut out = format!("P6 {} {} 255\n", fb.w, fb.h).into_bytes();
+        for y in 0..fb.h {
+            for x in 0..fb.w {
+                let p = fb.pixel(x, y);
+                out.extend([(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+}

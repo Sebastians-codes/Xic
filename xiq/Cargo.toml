@@ -1,0 +1,36 @@
+[package]
+name = "xiq"
+version = "0.1.0"
+edition = "2021"
+description = "A tiny Wayland desktop shell — layer-shell bar first, whole desktop eventually"
+license = "MIT"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", default-features = false, features = ["client"] }
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "unstable", "staging"] }
+ab_glyph = "0.2"
+ab_glyph_rasterizer = "0.1"
+memmap2 = "0.9"
+libc = "0.2"
+serde_json = "1"
+zune-jpeg = "0.4"
+zune-png = "0.4"
+zune-core = "0.4"
+dbus = "0.9"
+xkbcommon = { version = "0.8", default-features = false, features = ["wayland"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# A compositor client must hit frame deadlines even in `cargo run`: optimize
+# our code lightly (fast rebuilds) and dependencies fully (built once, cached).
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

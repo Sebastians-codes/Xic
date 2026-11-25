@@ -1,0 +1,322 @@
+//! Driving the system panel: opening it from the sys dot, feeding it data,
+//! carrying out its actions, and drawing it. The layout lives in
+//! `crate::bar::syspanel` (pure), the data sources in `crate::services::sys`.
+
+use super::*;
+use crate::bar::syspanel::{self, View};
+use crate::services::sys::SysAction;
+
+/// The surface height is the panel height rounded up to this, so a list
+/// growing by a row doesn't resize (reallocate) the surface every time.
+const SURF_STEP: u32 = 96;
+
+impl AppState {
+    /// The visible tray items, in order (`Target::Tray(i)` indexes this).
+    fn tray_visible(&self) -> impl Iterator<Item = &crate::services::tray::TrayItem> {
+        self.tray_items.iter().filter(|t| t.visible())
+    }
+
+    /// Tray icons as the panel draws them (theme icons via the launcher's
+    /// icon loader, which fetches them in the background).
+    fn tray_icons(&mut self) -> Vec<syspanel::TrayIcon> {
+        let items: Vec<_> = self.tray_visible().cloned().collect();
+        items
+            .into_iter()
+            .map(|t| {
+                let px = t.px.clone().or_else(|| {
+                    let ic = self.icons.as_mut()?.get(&t.icon_name)?;
+                    (ic.len() == (crate::services::tray::ICON * crate::services::tray::ICON) as usize).then_some(ic)
+                });
+                let title = if t.title.is_empty() { t.id.clone() } else { t.title.clone() };
+                syspanel::TrayIcon { px, title }
+            })
+            .collect()
+    }
+
+    /// The tray worker has news: items changed, or a menu arrived.
+    pub fn on_tray_readable(&mut self) {
+        let Some(t) = self.tray.as_ref() else { return };
+        for ev in t.take() {
+            match ev {
+                crate::services::tray::Event::Items(items) => {
+                    self.tray_items = items;
+                    self.dirty_drop(Kind::Sys);
+                }
+                crate::services::tray::Event::Menu { key, entries } => self.open_tray_menu(key, entries),
+            }
+        }
+    }
+
+    /// A click on tray icon `i` of the sys panel on output `out` at panel
+    /// point (px, py).
+    pub(super) fn tray_press(&mut self, i: u8, left: bool, out: usize, px: f64, py: f64) {
+        let Some(key) = self.tray_visible().nth(i as usize).map(|t| t.key.clone()) else { return };
+        let ml = self.outs.get(out).and_then(|o| o.drop(Kind::Sys).geom).map_or(0, |g| g.margin_left);
+        let (x, y) = (ml + px as i32, N::BAR_H as i32 + py as i32);
+        self.tray_click = Some((out, px, py));
+        if let Some(t) = self.tray.as_ref() {
+            use crate::services::tray::Cmd;
+            t.send(if left { Cmd::Activate { key, x, y } } else { Cmd::Menu { key, x, y } });
+        }
+    }
+
+    pub(super) fn tray_scroll(&mut self, i: u8, delta: i32) {
+        let Some(key) = self.tray_visible().nth(i as usize).map(|t| t.key.clone()) else { return };
+        if let Some(t) = self.tray.as_ref() {
+            t.send(crate::services::tray::Cmd::Scroll { key, delta });
+        }
+    }
+
+    /// Pointer over the sys dot in the open bar (Notch.qml `sysDotMa`).
+    pub(super) fn sys_dot_hover(&self) -> bool {
+        self.pointer.is_some_and(|p| p.kind == Kind::Bar)
+            && self.ptr_reveal() >= 0.99
+            && self.hit_at().is_some_and(|h| h.target == Target::SysDot)
+    }
+
+    /// Showing, opening or rolling up.
+    fn sys_visible(&self) -> bool {
+        self.sys_ext.target() > 0.0 || self.sys_ext.value() > 0.001
+    }
+
+    /// Panel height for the current data (layout height doesn't depend on
+    /// the width: rows are fixed-height, only text is elided).
+    fn sys_panel_h(&mut self) -> u32 {
+        let tray = self.tray_icons();
+        let (Some(fonts), Some(night)) = (self.fonts.as_ref(), self.night.as_ref()) else { return 0 };
+        let v = View { stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray };
+        syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
+    }
+
+    /// Surface height for placing the panel (see [`SURF_STEP`]).
+    pub(super) fn sys_surf_h(&self) -> u32 {
+        let h = self.sys_body.target().max(self.sys_body.value()).ceil() as u32;
+        h.div_ceil(SURF_STEP).max(1) * SURF_STEP
+    }
+
+    /// Per-frame: data only flows while it's open; the height eases to fit.
+    pub(super) fn step_sys(&mut self, dt: f32) -> bool {
+        let open = self.sys_ext.target() > 0.0;
+        if let Some(w) = self.sys_worker.as_ref() {
+            // Widgets showing network / Bluetooth / audio / power keep it on.
+            w.set_active(open || self.widgets.needs_snapshot());
+        }
+        if open && self.sys_ext.value() < 0.001 && self.sys_body.target() == 0.0 {
+            // Opening: fresh stats, and start at the right height.
+            self.sys_stats = self.sampler.sample();
+            let h = self.sys_panel_h() as f32;
+            self.sys_body.set(h);
+        }
+        if self.sys_visible() {
+            let h = self.sys_panel_h() as f32;
+            if self.sys_ext.value() < 0.001 {
+                self.sys_body.set(h);
+            } else {
+                self.sys_body.to(h);
+            }
+        } else if self.sys_body.target() != 0.0 {
+            self.sys_body.set(0.0);
+        }
+        if let Some(n) = self.night.as_mut() {
+            n.tick(); // a debounced apply that's due (sys_active keeps us awake)
+        }
+        let moved = [self.sys_ext.step(dt), self.sys_body.step(dt)].contains(&true);
+        if moved {
+            self.dirty_drop(Kind::Sys);
+        }
+        // The panel's surface is sized where the bar is drawn: a new height
+        // (lists arrived after opening) needs that pass too, else the panel
+        // stays cut off at its old size until the bar happens to redraw.
+        let surf_h = (self.sys_body.target() > 0.0).then(|| self.sys_surf_h());
+        let placed = self.outs.get(self.active_out).and_then(|o| o.drop(Kind::Sys).geom).map(|g| g.h);
+        if surf_h.is_some() && placed.is_some() && surf_h != placed {
+            self.dirty();
+        }
+        moved
+    }
+
+    pub(super) fn sys_active(&self) -> bool {
+        self.sys_ext.is_active() || self.sys_body.is_active() || self.night.as_ref().is_some_and(|n| n.pending())
+    }
+
+    /// 1 Hz: machine stats every 2 s while the panel is open or a widget
+    /// graphs them.
+    pub(super) fn sys_tick(&mut self) {
+        let graphs = self.widgets.needs_samples();
+        if (self.sys_ext.target() > 0.0 || graphs) && self.ticks % 2 == 0 {
+            let s = self.sampler.sample();
+            if graphs {
+                self.wdata.push_sample(&s);
+                self.dirty_sys_widgets();
+            }
+            if s != self.sys_stats {
+                self.sys_stats = s;
+                self.dirty_drop(Kind::Sys);
+            }
+        }
+    }
+
+    /// The worker has a fresh snapshot.
+    pub fn on_sys_readable(&mut self) {
+        if let Some(snap) = self.sys_worker.as_ref().and_then(|w| w.take()) {
+            if snap != self.sys_snap {
+                self.sys_snap = snap;
+                self.dirty_drop(Kind::Sys);
+            }
+        }
+    }
+
+    fn sys_act(&mut self, a: SysAction) {
+        if let Some(w) = self.sys_worker.as_ref() {
+            w.act(a);
+        }
+        self.dirty_drop(Kind::Sys);
+    }
+
+    /// A left press on a sys panel target. State flips optimistically; the
+    /// worker's refresh right after the action confirms (or reverts) it.
+    pub(super) fn sys_press(&mut self, t: Target, track: Rect, x: f64) {
+        let snap = &mut self.sys_snap;
+        match t {
+            Target::SysUpdates => {
+                let term = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "foot".into());
+                let cmd = "fedup update; exec \"$SHELL\"".to_string();
+                self.spawn_detached(&[term, "-e".into(), "sh".into(), "-c".into(), cmd]);
+            }
+            Target::SysWifi => {
+                snap.wifi_on = !snap.wifi_on;
+                let on = snap.wifi_on;
+                self.sys_act(SysAction::WifiPower(on));
+            }
+            Target::SysNet(i) => {
+                if let Some(n) = snap.nets.get(i as usize).filter(|n| !n.connected) {
+                    let ssid = n.ssid.clone();
+                    self.sys_act(SysAction::WifiConnect(ssid));
+                }
+            }
+            Target::SysVpn(i) => {
+                if let Some(v) = snap.vpns.get_mut(i as usize) {
+                    v.active = !v.active;
+                    let a = SysAction::Vpn(v.name.clone(), v.active);
+                    self.sys_act(a);
+                }
+            }
+            Target::SysBt => {
+                if let Some(on) = snap.bt_on.as_mut() {
+                    *on = !*on;
+                    let a = SysAction::BtPower(*on);
+                    self.sys_act(a);
+                }
+            }
+            Target::SysBtDev(i) => {
+                if let Some(d) = snap.bt.get(i as usize) {
+                    let a = SysAction::Bt(d.mac.clone(), !d.connected);
+                    self.sys_act(a);
+                }
+            }
+            Target::SysSink(i) => {
+                if let Some(d) = snap.sinks.get(i as usize) {
+                    snap.sink = d.name.clone();
+                    let a = SysAction::DefaultSink(d.name.clone());
+                    self.sys_act(a);
+                }
+            }
+            Target::SysSource(i) => {
+                if let Some(d) = snap.sources.get(i as usize) {
+                    snap.source = d.name.clone();
+                    let a = SysAction::DefaultSource(d.name.clone());
+                    self.sys_act(a);
+                }
+            }
+            Target::SysProfile(i) => {
+                if let Some((id, _)) = syspanel::PROFILES.get(i as usize) {
+                    snap.profile = id.to_string();
+                    self.sys_act(SysAction::Profile(id.to_string()));
+                }
+            }
+            Target::SysNight => self.toggle_night(),
+            Target::SysNightSlider => {
+                self.drag = Some(Drag { target: t, track, press_x: x, dragged: true, left: true });
+                self.set_night_temp(syspanel::slider_temp(track, x));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn toggle_night(&mut self) {
+        if let Some(n) = self.night.as_mut() {
+            n.toggle();
+        }
+        self.dirty();
+        self.dirty_drop(Kind::Sys);
+    }
+
+    pub(super) fn set_night_temp(&mut self, t: u32) {
+        if let Some(n) = self.night.as_mut() {
+            n.set_temp(t);
+        }
+        self.dirty();
+        self.dirty_drop(Kind::Sys);
+    }
+
+    pub(super) fn render_sys(&mut self, i: usize, qh: &QueueHandle<AppState>) {
+        let tray = self.tray_icons();
+        let ext = if i == self.active_out { self.sys_ext.value() } else { 0.0 };
+        let body = self.sys_body.value();
+        let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
+        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, .. } = self;
+        let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
+        else {
+            return;
+        };
+        let d = outs[i].drop_mut(Kind::Sys);
+        let Some(g) = d.geom else {
+            d.surf.change = Change::Nothing;
+            return;
+        };
+        let ext_h = ((body * ext.clamp(0.0, 1.0)).round() as u32).min(g.h);
+        if ext_h == 0 && d.drawn_h.is_none_or(|h| h == 0) {
+            if d.drawn_h == Some(0) {
+                d.surf.unmap();
+                d.drawn_h = None;
+                d.geom = None; // unmapped = reset: re-send everything
+                *trim_due = true;
+            }
+            d.surf.change = Change::Nothing;
+            return;
+        }
+        if d.surf.request_map() {
+            return;
+        }
+        let hover = drop_hover_target.filter(|_| ext >= 0.99);
+        let lay = syspanel::layout(g.body_w, &View { stats: sys_stats, snap: sys_snap, night, hover, tray: &tray }, fonts);
+        let mut items = syspanel::items(&g, &lay, ext_h);
+        // (The background is drawn — and frosted — by the bar.)
+        if let Some(crate::ui::scene::Item::Droplet { color, .. }) = items.first_mut() {
+            *color = [0, 0, 0, 0];
+        }
+        d.hits = lay.hits;
+        let input = if ext > 0.05 { vec![[crate::bar::nowplaying::F as i32, 0, g.body_w as i32, ext_h as i32]] } else { vec![] };
+        let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
+            Some(r) => Some(r),
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                d.surf.change = Change::Nothing;
+                return;
+            }
+            None => None,
+        };
+        let _ = frost_theme;
+        let frost: Option<Vec<[i32; 4]>> = None;
+        d.surf.set_blur(blur.as_ref(), comp, qh, frost);
+        let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Sys), input, changed, |b, clip| {
+            crate::bar::nowplaying::draw(b, &items, ext_h, clip, fonts);
+        });
+        if committed {
+            d.drawn_h = Some(ext_h);
+            d.surf.prev_items = items;
+            if ext_h == 0 {
+                d.surf.change = Change::Full;
+            }
+        }
+    }
+}

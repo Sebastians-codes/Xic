@@ -1,0 +1,5 @@
+# Build output lives outside the fedup repo (it's ~2 GB and fedup auto-pushes):
+# relative paths here resolve against this project dir (~/.config/fedup/xiq),
+# so this is ~/.cache/xiq/target.
+[build]
+target-dir = "../../../.cache/xiq/target"

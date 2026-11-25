@@ -1,0 +1,218 @@
+//! The bar's data model: what to display, decoupled from how it's drawn.
+//!
+//! This layer is pure and fully testable — no Wayland, no pixels. It knows
+//! when content actually changed so the renderer can redraw only when needed.
+//! Workspaces/title arrive live from the compositor backend; volume and
+//! brightness from `services` (polled, and set optimistically on input).
+
+use crate::services::compositor::CompState;
+use crate::services::NowPlaying;
+
+/// Something on the bar the pointer can act on. Attached to scene panels as
+/// a tag; layout reports where each one ended up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// A workspace dot (compositor workspace id): click focuses it.
+    Workspace(i64),
+    /// Volume level: drag sets, click toggles mute, wheel nudges.
+    Volume,
+    /// Brightness level: drag sets, click toggles night light, wheel nudges.
+    Brightness,
+    /// Now-playing panel: seek bar (press/drag seeks).
+    Seek,
+    Prev,
+    PlayPause,
+    Next,
+    /// The date in the bar: hovering it opens the calendar.
+    Date,
+    /// The clock bump: click to detach the clock onto the desktop.
+    Clock,
+    /// Calendar: previous / next month, and a day cell (grid index 0..42).
+    CalPrev,
+    CalNext,
+    CalDay(u8),
+    /// A launcher result row (index into its rows).
+    LauncherRow(u16),
+    /// The sys dot at the bar's right end: hovering it opens the sys panel.
+    SysDot,
+    /// Sys panel: fedup's updates pill (opens `fedup update` in a terminal).
+    SysUpdates,
+    /// Sys panel: Wi-Fi radio toggle, and a network row (index).
+    SysWifi,
+    SysNet(u8),
+    /// Sys panel: a VPN row (click brings it up / down).
+    SysVpn(u8),
+    /// Sys panel: Bluetooth power toggle, and a paired device row.
+    SysBt,
+    SysBtDev(u8),
+    /// Sys panel: audio output / input rows (click makes it the default).
+    SysSink(u8),
+    SysSource(u8),
+    /// Sys panel: night light toggle and temperature slider.
+    SysNight,
+    SysNightSlider,
+    /// Sys panel: power profile pill (index into `syspanel::PROFILES`).
+    SysProfile(u8),
+    /// A row of a widget's right-click menu.
+    MenuRow(u8),
+    /// The accent picker: wheel, brightness slider, a preset swatch.
+    PickWheel,
+    PickValue,
+    PickSwatch(u8),
+    /// The picker: which colour (primary / secondary / background / text),
+    /// and its alpha.
+    PickRole(u8),
+    PickAlpha,
+    /// The wallpaper carousel: a thumbnail, auto-rotate, interval, shuffle.
+    WallThumb(u16),
+    /// A dock icon.
+    DockItem(u8),
+    /// A control on the settings panel (`settings::Act` code).
+    Setting(u8, u8, u8),
+    WallAuto,
+    WallInterval(u8),
+    WallShuffle,
+    /// Each monitor its own wallpaper.
+    WallPerMonitor,
+    /// Accent colours from the wallpaper.
+    WallColours,
+    /// Choose accent candidate k for the selected wallpaper.
+    WallAccent(u8),
+    /// Colour picker: the kth accent from this monitor's wallpaper.
+    PickWall(u8),
+    /// A notification card (index into its monitor's stack).
+    Notif(u8),
+    /// A tray icon (index into the visible tray items).
+    Tray(u8),
+    /// Background of a sys panel section: click detaches it as a widget.
+    SysSection(crate::widgets::W),
+}
+
+/// Whether the bar needs to be redrawn this frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Change {
+    Nothing,
+    #[default]
+    /// Redraw (first frame, resize, clock/title/workspace change).
+    Full,
+}
+
+#[derive(Clone, Debug)]
+pub struct BarModel {
+    /// Live compositor state (workspaces for every output + focused title),
+    /// from whichever backend `compositor::detect` picked.
+    pub comp: CompState,
+    /// MPRIS now playing (drives the droplet left of the clock).
+    pub np: NowPlaying,
+    /// Volume/brightness levels 0..=1 and whether a backlight exists.
+    pub vol: f32,
+    pub muted: bool,
+    pub bright: f32,
+    pub has_backlight: bool,
+    /// Cached clock ("HH:MM") and date ("TUE · NOV 24"); only reformatted when
+    /// the value changes.
+    pub clock: String,
+    pub date: String,
+}
+
+impl Default for BarModel {
+    fn default() -> Self {
+        Self {
+            comp: CompState::default(),
+            np: NowPlaying::default(),
+            vol: 0.0,
+            muted: false,
+            bright: 0.0,
+            has_backlight: false,
+            clock: String::new(),
+            date: String::new(),
+        }
+    }
+}
+
+impl BarModel {
+    /// Update volume/mute; returns true only if either changed.
+    pub fn set_volume(&mut self, vol: f32, muted: bool) -> bool {
+        let changed = (self.vol - vol).abs() > 0.0005 || self.muted != muted;
+        self.vol = vol;
+        self.muted = muted;
+        changed
+    }
+
+    /// Update brightness (`None` = no backlight); true only if changed.
+    pub fn set_brightness(&mut self, b: Option<f32>) -> bool {
+        let (has, v) = (b.is_some(), b.unwrap_or(0.0));
+        let changed = self.has_backlight != has || (self.bright - v).abs() > 0.0005;
+        self.has_backlight = has;
+        self.bright = v;
+        changed
+    }
+
+    /// Replace now-playing; returns true only if it changed.
+    pub fn set_np(&mut self, np: &NowPlaying) -> bool {
+        if self.np == *np {
+            false
+        } else {
+            self.np = np.clone();
+            true
+        }
+    }
+
+    /// Replace the compositor state; returns true only if it changed.
+    pub fn set_comp(&mut self, s: &CompState) -> bool {
+        if self.comp == *s {
+            false
+        } else {
+            self.comp = s.clone();
+            true
+        }
+    }
+
+    /// Update the clock; returns true only if the text changed.
+    pub fn set_clock(&mut self, now: &str) -> bool {
+        if self.clock == now {
+            false
+        } else {
+            self.clock = now.to_string();
+            true
+        }
+    }
+
+    /// Update the date; returns true only if the text changed.
+    pub fn set_date(&mut self, date: &str) -> bool {
+        if self.date == date {
+            false
+        } else {
+            self.date = date.to_string();
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_clock_reports_change_only_when_value_differs() {
+        let mut m = BarModel::default();
+        assert!(m.set_clock("13:52"), "first set must report change");
+        assert!(!m.set_clock("13:52"), "same value must report no change");
+        assert!(m.set_clock("13:53"), "new value must report change");
+    }
+
+    #[test]
+    fn set_date_reports_change_only_when_value_differs() {
+        let mut m = BarModel::default();
+        assert!(m.set_date("TUE · NOV 24"));
+        assert!(!m.set_date("TUE · NOV 24"));
+    }
+
+    #[test]
+    fn set_comp_reports_change_only_when_value_differs() {
+        let mut m = BarModel::default();
+        let s = CompState { workspaces: Vec::new(), title: "x".into(), ..Default::default() };
+        assert!(m.set_comp(&s));
+        assert!(!m.set_comp(&s));
+    }
+}

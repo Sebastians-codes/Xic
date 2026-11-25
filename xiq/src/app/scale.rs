@@ -1,0 +1,291 @@
+//! Per-monitor UI scale: xiq's own size on each monitor (the compositor's
+//! output scale is left alone). Saved by output name in
+//! `$XDG_STATE_HOME/xiq/scale.json`; any monitor, nothing hard-coded.
+//!
+//! Layout stays in its usual coordinates; surfaces are sized `scale` times
+//! larger and the renderer draws the vectors and text at that size, so a
+//! scaled UI is as crisp as an unscaled one.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use super::*;
+
+/// The steps offered (settings panel, `xiq scale`).
+pub const STEPS: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
+
+fn state_file() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+    Some(base.join("xiq/scale.json"))
+}
+
+fn load_all() -> BTreeMap<String, f32> {
+    let v: serde_json::Value =
+        state_file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    v.as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, s)| Some((k.clone(), (s.as_f64()? as f32).clamp(0.5, 3.0))))
+        .collect()
+}
+
+fn save_all(m: &BTreeMap<String, f32>) {
+    let Some(path) = state_file() else { return };
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::json!(m).to_string()).is_ok() {
+        let _ = std::fs::rename(tmp, path);
+    }
+}
+
+/// One monitor's bar: the now-playing droplet and the clock pill on or
+/// off, the pill's behaviour (0 always, 1 autohide, 2 dodge), and whether
+/// its space is reserved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarMon {
+    pub np: bool,
+    /// The workspaces droplet (in the song droplet's spot, when that's
+    /// off or an applet).
+    pub ws_drop: bool,
+    pub clock: bool,
+    pub clock_mode: u8,
+    pub reserve: bool,
+    /// Background look (card / glass / clear / frosted) for everything of
+    /// xiq's on this monitor; `None` = the shared one.
+    pub look: Option<u8>,
+}
+
+impl Default for BarMon {
+    fn default() -> Self {
+        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: false, look: None }
+    }
+}
+
+/// Per-monitor bar settings (`bar.json`), by output name. Missing = the
+/// defaults (or the older file's shared values).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarPrefs {
+    pub monitors: BTreeMap<String, BarMon>,
+    /// For monitors without their own settings.
+    pub fallback: BarMon,
+}
+
+impl BarPrefs {
+    fn file() -> Option<PathBuf> {
+        state_file().map(|p| p.with_file_name("bar.json"))
+    }
+    pub fn load() -> Self {
+        let v: serde_json::Value =
+            Self::file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // (Older files: a flat map, or shared clock_mode / reserve.)
+        let fallback = BarMon {
+            clock_mode: v["clock_mode"].as_u64().unwrap_or(0).min(2) as u8,
+            reserve: v["reserve"].as_bool().unwrap_or(false),
+            ..Default::default()
+        };
+        let mons = if v["monitors"].is_object() { &v["monitors"] } else { &v };
+        Self {
+            monitors: mons
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, m)| m.is_object())
+                .map(|(k, m)| {
+                    (k.clone(), BarMon {
+                        np: m["now_playing"].as_bool().unwrap_or(true),
+                        ws_drop: m["ws_droplet"].as_bool().unwrap_or(false),
+                        clock: m["clock"].as_bool().unwrap_or(true),
+                        clock_mode: m["clock_mode"].as_u64().map_or(fallback.clock_mode, |x| x.min(2) as u8),
+                        reserve: m["reserve"].as_bool().unwrap_or(fallback.reserve),
+                        look: m["look"].as_u64().map(|l| l.min(3) as u8),
+                    })
+                })
+                .collect(),
+            fallback,
+        }
+    }
+    pub fn save(&self) {
+        let Some(path) = Self::file() else { return };
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let m: serde_json::Map<String, serde_json::Value> = self
+            .monitors
+            .iter()
+            .map(|(k, b)| (k.clone(), serde_json::json!({"now_playing": b.np, "ws_droplet": b.ws_drop, "clock": b.clock, "clock_mode": b.clock_mode, "reserve": b.reserve, "look": b.look})))
+            .collect();
+        let v = serde_json::json!({ "monitors": m, "clock_mode": self.fallback.clock_mode, "reserve": self.fallback.reserve });
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, v.to_string()).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
+    pub fn of(&self, name: &str) -> BarMon {
+        self.monitors.get(name).copied().unwrap_or(self.fallback)
+    }
+    /// Change monitor `name`'s settings (saved).
+    pub fn edit(&mut self, name: &str, f: impl FnOnce(&mut BarMon)) {
+        let mut b = self.of(name);
+        f(&mut b);
+        self.monitors.insert(name.to_string(), b);
+        self.save();
+    }
+    pub fn np(&self, name: &str) -> bool {
+        self.of(name).np
+    }
+    pub fn clock(&self, name: &str) -> bool {
+        self.of(name).clock
+    }
+}
+
+/// The saved scale for monitor `name` (1 if none).
+pub fn load_for(name: &str) -> f32 {
+    if name.is_empty() {
+        return 1.0;
+    }
+    load_all().get(name).copied().unwrap_or(1.0)
+}
+
+/// Snap to a hundredth (keeps sizes stable across save/load).
+fn snap(s: f32) -> f32 {
+    (s.clamp(0.5, 3.0) * 100.0).round() / 100.0
+}
+
+impl AppState {
+    /// The clock pill is tucked away on monitor `i` (its behaviour): while
+    /// the bar is closed (autohide), or a window covers the top centre
+    /// (dodge). The hover area stays, so the bar still opens.
+    /// Per frame: ease each monitor's clock pill in or out. Pointing at the
+    /// top edge (the bar's surface) peeks it out; it stays a moment after.
+    pub(super) fn step_tuck(&mut self, dt: f32) -> bool {
+        const PEEK_HOLD: Duration = Duration::from_millis(650);
+        let now = Instant::now();
+        let mut moved = false;
+        for i in 0..self.outs.len() {
+            let on_bar = self.pointer.is_some_and(|p| p.kind == Kind::Bar && p.out == i);
+            if on_bar {
+                self.outs[i].tuck_hold = Some(now + PEEK_HOLD);
+            }
+            let peek = on_bar || self.outs[i].tuck_hold.is_some_and(|t| now < t);
+            let want = self.clock_tucked(i) && !peek;
+            let t = self.outs[i].tuck.get_or_insert_with(|| crate::ui::anim::Tween::new(if want { 1.0 } else { 0.0 }, N::UNROLL_S));
+            t.to(if want { 1.0 } else { 0.0 });
+            if t.step(dt) {
+                self.outs[i].bar.change = Change::Full;
+                moved = true;
+            }
+        }
+        moved || self.outs.iter().any(|o| o.tuck_hold.is_some_and(|t| now < t))
+    }
+
+    /// How far monitor `i`'s clock pill is tucked away (0 showing, 1 gone).
+    pub(super) fn tuck_of(&self, i: usize) -> f32 {
+        self.outs.get(i).and_then(|o| o.tuck.as_ref()).map_or(0.0, |t| t.value())
+    }
+
+    pub(super) fn clock_tucked(&self, i: usize) -> bool {
+        let closed = self.reveal_of(i) < 0.02;
+        let name = self.outs.get(i).map(|o| o.name.as_str()).unwrap_or("");
+        match self.bar_prefs.of(name).clock_mode {
+            1 => closed,
+            2 => {
+                let Some(o) = self.outs.get(i) else { return false };
+                let w = 200;
+                closed && self.dock_covered(i, Rect::new(o.screen_w.saturating_sub(w) / 2, 0, w, N::BAR_H))
+            }
+            _ => false,
+        }
+    }
+
+    /// Set monitor `out`'s UI scale (saved; applied on the next frame).
+    pub(super) fn set_ui_scale(&mut self, out: usize, s: f32) {
+        let Some(o) = self.outs.get_mut(out) else { return };
+        let s = snap(s);
+        if !o.name.is_empty() {
+            let mut all = load_all();
+            if (s - 1.0).abs() < 1e-4 {
+                all.remove(&o.name);
+            } else {
+                all.insert(o.name.clone(), s);
+            }
+            save_all(&all);
+        }
+        if (o.ui_scale() - s).abs() > 1e-4 {
+            o.rescale = Some(s);
+            o.bar.change = Change::Full; // wake the render loop
+        }
+    }
+
+    /// Monitor `i` learned its name: its saved scale, if different.
+    pub(crate) fn scale_for_name(&mut self, i: usize) {
+        let Some(o) = self.outs.get_mut(i) else { return };
+        let s = load_for(&o.name);
+        if (o.ui_scale() - s).abs() > 1e-4 {
+            o.rescale = Some(s);
+            o.bar.change = Change::Full;
+        }
+    }
+
+    /// A pending scale change on monitor `i`: every xiq surface there (not
+    /// the wallpaper) is resized in place — it keeps showing its last frame
+    /// until the compositor confirms the new size, then redraws. Nothing is
+    /// unmapped, so nothing blinks.
+    pub(super) fn apply_rescale(&mut self, i: usize, _qh: &QueueHandle<AppState>) {
+        let Some(s) = self.outs.get_mut(i).and_then(|o| o.rescale.take()) else { return };
+        let o = &mut self.outs[i];
+        o.scale = s;
+        let wall = Kind::Wall.drop_idx();
+        let rescale = |surf: &mut Surf| {
+            surf.scale = s;
+            // The last size, in the new layout units, until the Configure.
+            if let Some((w, h)) = surf.conf_px {
+                surf.conf = Some(((w as f32 / s).round() as u32, (h as f32 / s).round() as u32));
+            }
+            // Regions and the frame are in pixels: send / draw them again.
+            surf.input = None;
+            surf.blur_sent = None;
+            surf.prev_items.clear();
+            surf.prev_slide = None;
+            surf.change = Change::Full;
+        };
+        for (k, d) in o.drops.iter_mut().enumerate() {
+            if k == wall {
+                continue;
+            }
+            rescale(&mut d.surf);
+            // Forget what was sent: sizes and margins go out again, scaled.
+            d.geom = None;
+            d.pos = None;
+        }
+        rescale(&mut o.bar);
+        o.sized = false; // re-sends the bar's size
+        o.screen_w = if o.screen_px > 0 { (o.screen_px as f32 / s).round() as u32 } else { o.screen_w };
+        o.carousel_geom = None;
+        o.launcher_geom = None;
+        o.dock.geom = None;
+        o.hits.clear();
+        o.np_zone = None;
+        if self.pointer.is_some_and(|p| p.out == i) {
+            self.pointer = None; // its coordinates were in the old units
+        }
+        self.outs[i].dirty_all();
+        self.trim_due = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_snap_and_clamp() {
+        assert_eq!(snap(1.499_99), 1.5);
+        assert_eq!(snap(9.0), 3.0);
+        assert!(STEPS.contains(&1.0));
+    }
+}

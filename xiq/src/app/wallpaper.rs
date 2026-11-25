@@ -1,0 +1,660 @@
+//! Wallpapers (niri; Hyprland keeps hyprpaper): one background surface per
+//! monitor, crossfading when the wallpaper changes, auto-rotating on a timer
+//! if you like — and the carousel to pick one (`xiq wallpaper picker`, or the
+//! bar's right-click menu): a cover-flow band of every wallpaper in the
+//! folder with the auto-rotate settings beneath.
+//!
+//! A wallpaper at rest costs no memory here: the pixels exist only while a
+//! frame is drawn or a crossfade runs (the old image is decoded again for
+//! it), then the buffers are released — the compositor keeps the picture.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::*;
+use crate::services::wallpaper::{list, Done, Job};
+use crate::ui::anim::Tween;
+
+const FADE_S: f32 = 0.9;
+/// A colour you changed eases over this.
+const COLOUR_S: f32 = 0.35;
+/// Fade frames are full-screen blends: 30 fps is plenty for a fade.
+const FADE_FRAME: Duration = Duration::from_millis(33);
+/// Auto-rotate choices (minutes).
+pub const INTERVALS: [u32; 5] = [1, 3, 5, 15, 30];
+
+/// Saved settings (`$XDG_STATE_HOME/xiq/wallpaper.json`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct WallSettings {
+    pub dir: PathBuf,
+    pub current: Option<PathBuf>,
+    pub auto: bool,
+    pub minutes: u32,
+    pub shuffle: bool,
+    /// Each monitor its own wallpaper (and its own rotation — on the one
+    /// shared timer, so they always change together).
+    pub per_monitor: bool,
+    /// Per monitor (by output name), when `per_monitor`.
+    pub monitors: std::collections::BTreeMap<String, PathBuf>,
+    /// When rotation next changes the wallpaper (unix seconds), so a
+    /// restart carries on the countdown instead of starting it over.
+    pub next_at: Option<u64>,
+    /// Take the accent colours from each monitor's wallpaper.
+    pub match_colours: bool,
+    /// Which accent candidate you chose, per wallpaper (path -> index).
+    pub accent_picks: std::collections::BTreeMap<String, u8>,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn state_file() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+    Some(base.join("xiq/wallpaper.json"))
+}
+
+impl WallSettings {
+    /// The default folder: the first of `config::WALLPAPER_DIRS` that has images.
+    fn default_dir() -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        N::WALLPAPER_DIRS
+            .iter()
+            .map(|d| home.join(d))
+            .find(|d| !list(d).is_empty())
+            .unwrap_or_else(|| home.join(N::WALLPAPER_DIRS[0]))
+    }
+
+    pub fn load() -> Self {
+        let v: serde_json::Value = state_file()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        Self {
+            dir: v["dir"].as_str().map(PathBuf::from).unwrap_or_else(Self::default_dir),
+            current: v["current"].as_str().map(PathBuf::from).filter(|p| p.is_file()),
+            auto: v["auto"].as_bool().unwrap_or(true),
+            minutes: v["minutes"].as_u64().map(|m| m as u32).filter(|m| INTERVALS.contains(m)).unwrap_or(3),
+            shuffle: v["shuffle"].as_bool().unwrap_or(true),
+            per_monitor: v["per_monitor"].as_bool().unwrap_or(false),
+            monitors: v["monitors"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, p)| Some((k.clone(), PathBuf::from(p.as_str()?))))
+                .filter(|(_, p)| p.is_file())
+                .collect(),
+            next_at: v["next_at"].as_u64(),
+            match_colours: v["match_colours"].as_bool().unwrap_or(false),
+            accent_picks: v["accent_picks"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, i)| Some((k.clone(), i.as_u64()? as u8)))
+                .collect(),
+        }
+    }
+
+    /// What monitor `name` shows.
+    pub fn current_for(&self, name: &str) -> Option<PathBuf> {
+        if self.per_monitor {
+            if let Some(p) = self.monitors.get(name) {
+                return Some(p.clone());
+            }
+        }
+        self.current.clone()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = state_file() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let v = serde_json::json!({
+            "dir": self.dir, "current": self.current, "auto": self.auto,
+            "minutes": self.minutes, "shuffle": self.shuffle,
+            "per_monitor": self.per_monitor, "monitors": self.monitors,
+            "next_at": self.next_at, "match_colours": self.match_colours,
+            "accent_picks": self.accent_picks,
+        });
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, v.to_string()).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
+}
+
+/// One monitor's wallpaper state.
+#[derive(Default)]
+pub struct WallOut {
+    /// What's on screen.
+    shown: Option<PathBuf>,
+    /// The change in progress: decoded old / new pictures, and the fade.
+    want: Option<PathBuf>,
+    old_px: Option<Arc<Vec<u32>>>,
+    new_px: Option<Arc<Vec<u32>>>,
+    need_old: bool,
+    fade: Option<Tween>,
+    fade_frame: Option<Instant>,
+    /// Release the buffers once the last frame is shown.
+    drop_at: Option<Instant>,
+    /// Size the decode was for.
+    size: (u32, u32),
+    /// The wallpaper's colours (primary, secondary rgb): the shown one's,
+    /// and the incoming one's (taking over as it fades in).
+    pub colours: Option<crate::services::wallpaper::Palette>,
+    next_colours: Option<crate::services::wallpaper::Palette>,
+    /// The wallpaper `colours` belong to (whose accent pick applies).
+    colours_of: Option<PathBuf>,
+    /// What this monitor draws with now (primary, secondary), easing from
+    /// `col_from` to `col_to` — with the wallpaper's fade, or quicker for a
+    /// colour you picked.
+    pub col_shown: Option<([u8; 4], [u8; 4])>,
+    col_from: Option<([u8; 4], [u8; 4])>,
+    col_to: Option<([u8; 4], [u8; 4])>,
+    col_t: Option<Tween>,
+}
+
+/// Deterministic-enough pick for shuffle (no rand crate): time-seeded,
+/// `salt` keeps monitors picking at the same instant apart.
+fn pick_other(n: usize, not: Option<usize>, salt: u64) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let mut x = t ^ 0x9E37_79B9_7F4A_7C15 ^ salt.wrapping_mul(0xD1B5_4A32_D192_ED03);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    let mut i = (x % n as u64) as usize;
+    if Some(i) == not {
+        i = (i + 1) % n;
+    }
+    i
+}
+
+/// Packed lerp of opaque premultiplied pixels, t in 0..=256.
+fn lerp_px(a: u32, b: u32, t: u32) -> u32 {
+    let rb = ((a & 0x00ff00ff) * (256 - t) + (b & 0x00ff00ff) * t) >> 8 & 0x00ff00ff;
+    let g = (((a >> 8) & 0xff) * (256 - t) + ((b >> 8) & 0xff) * t) >> 8 & 0xff;
+    0xFF00_0000 | rb | g << 8
+}
+
+impl AppState {
+    /// Wallpapers are xiq's job under niri (Hyprland runs hyprpaper).
+    pub(super) fn wallpaper_enabled(&self) -> bool {
+        N::WALLPAPER && self.backend.as_ref().is_some_and(|b| b.name() == "niri")
+    }
+
+    pub fn wall_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.wall_loader.as_ref().map(|l| l.fd())
+    }
+
+    /// Set the wallpaper (and remember it): on monitor `out` alone when
+    /// each monitor has its own, else everywhere. Restarts the one shared
+    /// rotation timer, so monitors keep changing together.
+    pub(super) fn set_wallpaper(&mut self, path: PathBuf, out: Option<usize>) {
+        let targets: Vec<usize> = match out.filter(|_| self.wall.per_monitor) {
+            Some(i) => vec![i],
+            None => (0..self.outs.len()).collect(),
+        };
+        for &i in &targets {
+            let Some(o) = self.outs.get(i) else { continue };
+            if self.wall.per_monitor && !o.name.is_empty() {
+                self.wall.monitors.insert(o.name.clone(), path.clone());
+            }
+        }
+        if out.is_none() || !self.wall.per_monitor {
+            self.wall.current = Some(path.clone());
+        }
+        // A change (by hand or by rotation) restarts the countdown.
+        self.restart_wall_timer();
+        for i in targets {
+            if i < self.outs.len() {
+                self.outs[i].wall.want = Some(path.clone());
+                self.request_wall(i);
+            }
+        }
+        self.dirty_carousel();
+    }
+
+    /// The next / previous wallpaper (`xiq wallpaper next|prev`, rotation):
+    /// on monitor `out` (each its own), or every monitor — each stepping
+    /// from its own wallpaper when they differ.
+    pub(super) fn step_wallpaper(&mut self, dir: i32, out: Option<usize>) {
+        let paths = list(&self.wall.dir);
+        if paths.is_empty() {
+            return;
+        }
+        let pick = |cur: Option<usize>, salt: u64| {
+            if self.wall.shuffle && dir > 0 {
+                pick_other(paths.len(), cur, salt)
+            } else {
+                match cur {
+                    Some(c) => (c as i32 + dir).rem_euclid(paths.len() as i32) as usize,
+                    None => 0,
+                }
+            }
+        };
+        let pos = |p: Option<PathBuf>| p.and_then(|c| paths.iter().position(|x| *x == c));
+        if !self.wall.per_monitor {
+            let i = pick(pos(self.wall.current.clone()), 0);
+            return self.set_wallpaper(paths[i].clone(), None);
+        }
+        let targets: Vec<usize> = match out {
+            Some(i) => vec![i],
+            None => (0..self.outs.len()).collect(),
+        };
+        let mut taken: Vec<usize> = Vec::new();
+        let mut picks = Vec::new();
+        for i in targets {
+            let Some(o) = self.outs.get(i) else { continue };
+            let mut k = pick(pos(self.wall.current_for(&o.name)), i as u64 + 1);
+            // Shuffling several at once: not the same picture twice.
+            if self.wall.shuffle && dir > 0 && paths.len() > taken.len() {
+                while taken.contains(&k) {
+                    k = (k + 1) % paths.len();
+                }
+            }
+            taken.push(k);
+            picks.push((i, k));
+        }
+        for (i, k) in picks {
+            self.set_wallpaper(paths[k].clone(), Some(i));
+        }
+    }
+
+    /// Ask the worker for what output `i` needs (once its size is known).
+    fn request_wall(&mut self, i: usize) {
+        let Some((w, h)) = self.outs[i].drop(Kind::Wall).surf.conf else { return };
+        let (Some(loader), Some(want)) = (self.wall_loader.as_ref(), self.outs[i].wall.want.clone()) else { return };
+        let o = &mut self.outs[i].wall;
+        o.size = (w, h);
+        o.new_px = None;
+        o.old_px = None;
+        // Crossfade from what's shown (decoded again: nothing is kept).
+        o.need_old = o.shown.as_ref().is_some_and(|s| *s != want);
+        if o.need_old {
+            loader.send(Job::Full { path: o.shown.clone().unwrap(), w, h, out: i });
+        }
+        loader.send(Job::Full { path: want, w, h, out: i });
+    }
+
+    /// Decoded pictures / thumbnails arrived.
+    pub fn on_wall_readable(&mut self) {
+        let Some(loader) = self.wall_loader.as_ref() else { return };
+        for done in loader.take() {
+            match done {
+                Done::Full { path, out, px, w, h, pal } => {
+                    if std::env::var_os("XIQ_DEBUG_WALL").is_some() {
+                        eprintln!("wall[{out}] decoded {} {w}x{h} ok={}", path.display(), px.is_some());
+                    }
+                    let Some(o) = self.outs.get_mut(out).map(|o| &mut o.wall) else { continue };
+                    if o.size != (w, h) {
+                        continue; // stale (the monitor changed size since)
+                    }
+                    if o.want.as_ref() == Some(&path) && o.new_px.is_none() {
+                        o.next_colours = pal;
+                        o.new_px = px;
+                    } else if o.shown.as_ref() == Some(&path) && o.need_old {
+                        o.old_px = px;
+                    }
+                    let ready = o.new_px.is_some() && (!o.need_old || o.old_px.is_some());
+                    if ready {
+                        let mut t = Tween::new(0.0, FADE_S);
+                        t.to(1.0);
+                        o.fade = if o.need_old { Some(t) } else { None };
+                        let colours_changed = o.colours != o.next_colours || o.colours_of != o.want;
+                        o.colours = o.next_colours.clone();
+                        o.colours_of = o.want.clone();
+                        self.outs[out].drop_mut(Kind::Wall).surf.change = Change::Full;
+                        if colours_changed && self.wall.match_colours {
+                            // Its xiq takes on the new wallpaper's colours.
+                            self.outs[out].dirty_all();
+                        }
+                    }
+                }
+                Done::Thumb { path, px } => self.on_thumb(path, px),
+            }
+        }
+    }
+
+    /// Per frame: fades, carousel motion, rotation, releasing buffers.
+    pub(super) fn step_wallpaper_anim(&mut self, dt: f32) -> bool {
+        let mut moved = false;
+        let now = Instant::now();
+        for i in 0..self.outs.len() {
+            let o = &mut self.outs[i].wall;
+            let mut redraw = false;
+            if let Some(t) = o.fade.as_mut() {
+                moved |= t.step(dt);
+                if o.fade_frame.is_none_or(|f| now.duration_since(f) >= FADE_FRAME) || !t.is_active() {
+                    o.fade_frame = Some(now);
+                    redraw = true;
+                }
+            }
+            let release = o.drop_at.is_some_and(|t| now >= t);
+            if release {
+                o.drop_at = None;
+            }
+            if redraw {
+                self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Full;
+            }
+            if release {
+                // At rest: the decoded pictures are gone already; the idle
+                // shm buffer's memory goes back too (the shown one stays —
+                // the compositor reads it again).
+                let s = &self.outs[i].drop(Kind::Wall).surf;
+                match s.buffers.as_ref() {
+                    Some(b) if b.free_slot().is_some() => b.release_idle(),
+                    // Not released yet: try again shortly.
+                    Some(_) => self.outs[i].wall.drop_at = Some(now + Duration::from_millis(500)),
+                    None => {}
+                }
+                self.trim_due = true;
+            }
+        }
+        if self.wall.auto && self.wall_next_at.is_none() && self.wallpaper_enabled() {
+            // Carry on a saved countdown (xiq restarted, a new login); due
+            // while away: change shortly.
+            let full = self.wall.minutes as u64 * 60;
+            match self.wall.next_at {
+                Some(at) if at.saturating_sub(unix_now()) <= full => {
+                    let left = at.saturating_sub(unix_now()).max(2);
+                    self.wall_next_at = Some(now + Duration::from_secs(left));
+                }
+                _ => self.restart_wall_timer(),
+            }
+        }
+        if self.wall_next_at.is_some_and(|t| now >= t) && self.wallpaper_enabled() {
+            // One timer for all: every monitor changes at the same moment.
+            self.step_wallpaper(1, None);
+        }
+        moved |= self.step_carousel(dt);
+        moved |= self.step_dock(dt);
+        moved |= self.step_colours(dt);
+        moved
+    }
+
+    pub(super) fn wallpaper_active(&self) -> bool {
+        self.outs.iter().any(|o| o.wall.fade.as_ref().is_some_and(|t| t.is_active()) || o.wall.drop_at.is_some())
+            || self.carousel_active()
+            || self.dock_active()
+            || self.outs.iter().any(|o| o.wall.col_t.is_some())
+    }
+
+    /// The colours monitor `i` draws with: its wallpaper's (secondary at
+    /// the theme's own alpha), when matching is on.
+    pub(super) fn wall_colours(&self, i: usize) -> Option<([u8; 4], [u8; 4])> {
+        if !self.wall.match_colours {
+            return None;
+        }
+        let o = &self.outs.get(i)?.wall;
+        let pal = o.colours.as_ref()?;
+        // Your pick for this wallpaper, else the first candidate.
+        let k = o.colours_of.as_ref().and_then(|p| self.wall.accent_picks.get(&p.to_string_lossy().to_string())).copied().unwrap_or(0) as usize;
+        let accent = pal.accents.get(k).or(pal.accents.first())?;
+        // Lightness set against the background (same contrast for every hue).
+        let bg = N::bg();
+        let (p, s) = crate::services::wallpaper::tones(*accent, pal.secondary, [bg[0], bg[1], bg[2]]);
+        let a = N::theme_track()[3];
+        Some(([p[0], p[1], p[2], 255], [s[0], s[1], s[2], a]))
+    }
+
+    /// Per frame: ease each monitor's colours towards what they should be
+    /// (its wallpaper's when matching, else the theme's).
+    pub(super) fn step_colours(&mut self, dt: f32) -> bool {
+        let theme = (N::accent(), N::track()); // (no override outside drawing)
+        let mut moved = false;
+        for i in 0..self.outs.len() {
+            let target = self.wall_colours(i).unwrap_or(theme);
+            let fading = self.outs[i].wall.fade.as_ref().is_some_and(|t| t.is_active());
+            let o = &mut self.outs[i].wall;
+            if o.col_to != Some(target) {
+                // Start from what's on screen now (mid-ease included).
+                o.col_from = Some(o.col_shown.unwrap_or(target));
+                o.col_to = Some(target);
+                let mut t = Tween::new(0.0, if fading { FADE_S } else { COLOUR_S });
+                t.to(1.0);
+                o.col_t = Some(t);
+            }
+            let Some(t) = o.col_t.as_mut() else { continue };
+            t.step(dt);
+            let k = t.value().clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let (Some(a), Some(b)) = (o.col_from, o.col_to) else { continue };
+            let mix = |x: [u8; 4], y: [u8; 4]| std::array::from_fn(|j| (x[j] as f32 + (y[j] as f32 - x[j] as f32) * k).round() as u8);
+            let shown = (mix(a.0, b.0), mix(a.1, b.1));
+            if o.col_shown != Some(shown) {
+                o.col_shown = Some(shown);
+                self.outs[i].dirty_all();
+                moved = true;
+            }
+            if !self.outs[i].wall.col_t.as_ref().is_some_and(|t| t.is_active()) {
+                self.outs[i].wall.col_t = None;
+            }
+        }
+        moved
+    }
+
+    /// Monitor `i`'s wallpaper accent candidates as they'd look (on the
+    /// current background), and which is in use (when matching).
+    pub(super) fn wall_accent_options(&self, i: usize) -> (Vec<[u8; 4]>, Option<usize>) {
+        let Some(o) = self.outs.get(i).map(|o| &o.wall) else { return (Vec::new(), None) };
+        let Some(pal) = o.colours.as_ref() else { return (Vec::new(), None) };
+        let bg = N::bg();
+        let v = pal
+            .accents
+            .iter()
+            .map(|a| {
+                let (c, _) = crate::services::wallpaper::tones(*a, pal.secondary, [bg[0], bg[1], bg[2]]);
+                [c[0], c[1], c[2], 255]
+            })
+            .collect::<Vec<_>>();
+        let pick = self.wall.match_colours.then(|| {
+            let k = o.colours_of.as_ref().and_then(|p| self.wall.accent_picks.get(&p.to_string_lossy().to_string())).copied().unwrap_or(0) as usize;
+            k.min(v.len().saturating_sub(1))
+        });
+        (v, pick)
+    }
+
+    /// Colour picker: accent `k` from monitor `i`'s wallpaper. Matching:
+    /// it's this wallpaper's pick; else it becomes the primary colour.
+    pub(super) fn pick_wall_accent(&mut self, i: usize, k: usize) {
+        let (opts, _) = self.wall_accent_options(i);
+        let Some(&c) = opts.get(k) else { return };
+        if self.wall.match_colours {
+            if let Some(p) = self.outs.get(i).and_then(|o| o.wall.colours_of.clone()) {
+                self.wall.accent_picks.insert(p.to_string_lossy().to_string(), k as u8);
+                self.wall.save();
+            }
+        } else {
+            N::Role::Primary.set(c);
+            super::picker::save_theme();
+            self.pick = super::picker::Pick::of(N::Role::Primary);
+        }
+        self.redraw_all();
+    }
+
+    /// Start the rotation countdown afresh (or stop it, auto off) — and
+    /// remember when it ends.
+    pub(super) fn restart_wall_timer(&mut self) {
+        let secs = self.wall.minutes as u64 * 60;
+        self.wall_next_at = self.wall.auto.then(|| Instant::now() + Duration::from_secs(secs));
+        self.wall.next_at = self.wall.auto.then(|| unix_now() + secs);
+        self.wall.save();
+    }
+
+    /// When rotation next needs the loop.
+    pub fn next_wall_deadline(&self) -> Option<Duration> {
+        self.wall_next_at.map(|t| t.saturating_duration_since(Instant::now()))
+    }
+
+    /// Output `i`'s background surface: create, keep sized to the output,
+    /// draw the picture (or the crossfade).
+    pub(super) fn render_wall(&mut self, i: usize, qh: &QueueHandle<AppState>) {
+        if !self.wallpaper_enabled() {
+            self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Nothing;
+            return;
+        }
+        let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        let output = self.outs[i].output.clone();
+        {
+            let d = self.outs[i].drop_mut(Kind::Wall);
+            if d.surf.surface.is_none() {
+                let id = sid(i, Kind::Wall);
+                let surface = comp.create_surface(qh, id);
+                let layer = shell.get_layer_surface(&surface, Some(&output), Layer::Background, "xiq-wallpaper".into(), qh, id);
+                layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+                layer.set_exclusive_zone(-1); // under everything, ignoring other zones
+                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                layer.set_size(0, 0);
+                surface.set_buffer_scale(1);
+                surface.commit();
+                d.surf.surface = Some(surface);
+                d.surf.layer = Some(layer);
+                d.surf.change = Change::Nothing;
+                return; // wait for the Configure (the output's size)
+            }
+        }
+        let Some((w, h)) = self.outs[i].drop(Kind::Wall).surf.conf else {
+            self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Nothing;
+            return;
+        };
+        // First time, or the output changed size: (re)decode for it.
+        if self.outs[i].wall.size != (w, h) {
+            let name = self.outs[i].name.clone();
+            let want = self.outs[i].wall.want.clone().or(self.outs[i].wall.shown.clone()).or(self.wall.current_for(&name));
+            match want {
+                Some(p) => {
+                    self.outs[i].wall.shown = None; // no fade into a new size
+                    self.outs[i].wall.want = Some(p);
+                    self.request_wall(i);
+                }
+                None => {
+                    if !list(&self.wall.dir).is_empty() {
+                        self.step_wallpaper(1, Some(i));
+                    }
+                }
+            }
+            self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Nothing;
+            return;
+        }
+        let o = &self.outs[i].wall;
+        let Some(new) = o.new_px.clone() else {
+            self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Nothing;
+            return;
+        };
+        let old = o.old_px.clone();
+        let t = o.fade.as_ref().map_or(1.0, |f| f.value());
+        let tt = (t.clamp(0.0, 1.0) * 256.0).round() as u32;
+        let done = o.fade.as_ref().is_none_or(|f| !f.is_active());
+        let AppState { outs, shm, .. } = self;
+        let Some(shm) = shm.as_ref() else { return };
+        let d = outs[i].drop_mut(Kind::Wall);
+        let n = (w * h) as usize;
+        if new.len() < n {
+            d.surf.change = Change::Nothing;
+            return;
+        }
+        let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Wall), vec![], None, |b, _clip| {
+            let px = &mut b.px[..n];
+            match (&old, done) {
+                (Some(old), false) if old.len() >= n => {
+                    for (k, p) in px.iter_mut().enumerate() {
+                        *p = lerp_px(old[k], new[k], tt);
+                    }
+                }
+                _ => px.copy_from_slice(&new[..n]),
+            }
+        });
+        if std::env::var_os("XIQ_DEBUG_WALL").is_some() {
+            eprintln!("wall[{i}] {w}x{h} present committed={committed} done={done} t={t:.2}");
+        }
+        if committed && done {
+            let o = &mut outs[i].wall;
+            o.shown = o.want.take();
+            o.old_px = None;
+            o.new_px = None;
+            o.fade = None;
+            o.need_old = false;
+            o.drop_at = Some(Instant::now() + Duration::from_millis(800));
+            self.trim_due = true;
+        }
+    }
+
+    /// `xiq wallpaper …`.
+    pub(super) fn wallpaper_cmd(&mut self, w: crate::ipc::WallCmd) -> Result<String, String> {
+        use crate::ipc::WallCmd;
+        if !self.wallpaper_enabled() {
+            return Err("xiq draws wallpapers under niri only".into());
+        }
+        match w {
+            // (Each monitor its own: the focused one.)
+            WallCmd::Next => self.step_wallpaper(1, Some(self.focused_out())),
+            WallCmd::Prev => self.step_wallpaper(-1, Some(self.focused_out())),
+            WallCmd::Picker => {
+                let out = self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0);
+                self.toggle_carousel(out);
+            }
+            WallCmd::Set(p) => {
+                let p = PathBuf::from(p);
+                if !p.is_file() {
+                    return Err(format!("no such file: {}", p.display()));
+                }
+                self.set_wallpaper(p, Some(self.focused_out()));
+            }
+            WallCmd::Auto(on) => {
+                self.wall.auto = on.unwrap_or(!self.wall.auto);
+                self.restart_wall_timer();
+                self.dirty_carousel();
+            }
+        }
+        let name = self.outs.get(self.focused_out()).map(|o| o.name.clone()).unwrap_or_default();
+        Ok(self.wall.current_for(&name).map(|p| p.display().to_string()).unwrap_or_default())
+    }
+
+    /// The monitor with keyboard focus (else the first).
+    pub(super) fn focused_out(&self) -> usize {
+        self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0)
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fade_lerps_opaque_pixels() {
+        assert_eq!(lerp_px(0xFF000000, 0xFFFFFFFF, 0), 0xFF000000);
+        assert_eq!(lerp_px(0xFF000000, 0xFFFFFFFF, 256), 0xFFFFFFFF);
+        let mid = lerp_px(0xFF000000, 0xFFFFFFFF, 128);
+        assert!(((mid >> 16) & 255).abs_diff(128) <= 1 && (mid >> 24) == 255);
+    }
+
+    #[test]
+    fn shuffle_never_repeats_the_current_one() {
+        for _ in 0..50 {
+            assert_ne!(pick_other(5, Some(2), 0), 2);
+            assert_ne!(pick_other(5, Some(2), 7), 2);
+        }
+        assert_eq!(pick_other(1, Some(0), 3), 0);
+    }
+
+    #[test]
+    fn each_monitor_falls_back_to_the_shared_one() {
+        let mut w = WallSettings { current: Some("/w/a.jpg".into()), ..Default::default() };
+        w.monitors.insert("OUT-A".into(), "/w/b.jpg".into());
+        // One for all: the map is ignored.
+        assert_eq!(w.current_for("OUT-A"), Some("/w/a.jpg".into()));
+        w.per_monitor = true;
+        assert_eq!(w.current_for("OUT-A"), Some("/w/b.jpg".into()));
+        assert_eq!(w.current_for("OUT-B"), Some("/w/a.jpg".into()));
+    }
+
+
+}

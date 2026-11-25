@@ -1,0 +1,496 @@
+//! xiq's configuration: everything you would want to tune, in one place.
+//!
+//! Config is Rust (ARCHITECTURE.md, decided 2026-11-24): type-checked, zero
+//! runtime cost — change a value and rebuild. Defaults reproduce the
+//! Quickshell notch (dotfiles/quickshell/notch/Notch.qml, vague.nvim
+//! palette via Theme.qml).
+//!
+//! Colors are plain (non-premultiplied) RGBA; the framebuffer premultiplies
+//! them at draw time.
+
+/// Plain RGBA (not premultiplied).
+pub type Rgba = [u8; 4];
+
+// ------------------------------------------------------------- features --
+
+/// The now-playing droplet + panel (MPRIS over D-Bus).
+pub const NOW_PLAYING: bool = true;
+/// The calendar droplet (hover the date in the open bar).
+pub const CALENDAR: bool = true;
+
+// --------------------------------------------------------------- palette --
+
+pub const BG: Rgba = [0x1c, 0x1c, 0x24, 0xFF]; // Theme.inactiveBg, opaque
+pub const FG: Rgba = [0xcd, 0xcd, 0xcd, 0xFF];
+pub const ERROR: Rgba = [0xd8, 0x64, 0x7e, 0xFF];
+/// Text on a light (FG) fill, e.g. today in the calendar (Theme.bg).
+pub const ON_FG: Rgba = [0x14, 0x14, 0x15, 0xFF];
+// Translucent whites for dots/tracks (QML rgba(1,1,1,a)).
+pub const HOVER: Rgba = [0xff, 0xff, 0xff, 0x73]; // 0.45
+/// Art placeholder / seek track (0.16).
+pub const TRACK: Rgba = [0xff, 0xff, 0xff, 0x29];
+/// Hovered calendar day (0.10).
+pub const DAY_HOVER: Rgba = [0xff, 0xff, 0xff, 0x1a];
+
+// ----------------------------------------------------------------- fonts --
+
+/// Monospace candidates (clock, song text, calendar days); first that loads.
+pub const MONO_FONTS: [&str; 4] = [
+    "/usr/share/fonts/noto/NotoSansMono-Medium.ttf", // Notch.qml uses Font.Medium
+    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+];
+/// Proportional candidates (date, panel text).
+pub const SANS_FONTS: [&str; 4] = [
+    "/usr/share/fonts/noto/NotoSans-Medium.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+];
+/// Sizes are em sizes in px, like Qt's `font.pixelSize`.
+pub const CLOCK_SIZE: f32 = 21.0;
+pub const DATE_SIZE: f32 = 11.0;
+pub const DATE_TRACK: f32 = 2.5;
+pub const DROP_SIZE: f32 = 13.0;
+
+// -------------------------------------------------------------- geometry --
+
+pub const BAR_H: u32 = 44;
+pub const BUMP_H: u32 = 38;
+/// Corner radius of the bar and the bump.
+pub const WIN_R: u32 = 18;
+/// Concave blend where the bump (and droplets) meet the bar.
+pub const FILLET: u32 = 12;
+/// Concave flare of the bar's ends into the screen top.
+pub const SIDE_F: u32 = 12;
+/// Horizontal padding inside the bar and the bump.
+pub const PAD_H: u32 = 20;
+pub const SHADOW_PAD: u32 = 10;
+/// barW = min(screen - 20, BAR_W_MAX) * 1.05 (Notch.qml).
+pub const BAR_W_MAX: u32 = 1000;
+pub const SURFACE_H: u32 = BAR_H + BUMP_H;
+
+// Workspaces.
+pub const WS_H: u32 = 6;
+pub const WS_DOT: u32 = 6;
+pub const WS_ACTIVE: u32 = 22;
+pub const WS_GAP: u32 = 8;
+
+// Right cluster: level bars + system dot.
+pub const LVL_W: u32 = 56;
+pub const LVL_GAP: u32 = 14;
+pub const SYS_DOT: u32 = 12;
+
+// Now-playing droplet (Notch.qml dropH/dropR/dropF/dropPad/dropReserve).
+pub const DROP_H: u32 = 32;
+pub const DROP_R: u32 = WIN_R;
+pub const DROP_F: u32 = FILLET;
+pub const DROP_PAD: u32 = 14;
+/// Max pill width.
+pub const DROP_RESERVE: u32 = 380;
+
+// ------------------------------------------------------------ animation --
+// Springs are critically damped (no overshoot); `k` is stiffness — higher
+// is faster. Tweens are in seconds.
+
+/// Bar reveal (hover open / collapse).
+pub const REVEAL_K: f32 = 260.0;
+/// Now-playing droplet rolling out on play / in on pause.
+pub const DROP_K: f32 = 200.0;
+/// Droplet width following the song text (~180 ms).
+pub const DROP_W_K: f32 = 500.0;
+/// Droplet panels unrolling (InOutCubic, Droplet.qml).
+pub const UNROLL_S: f32 = 0.32;
+/// Workspace slot width (OutCubic).
+pub const WS_WIDTH_S: f32 = 0.22;
+/// Hover tints, level fills, mute color (OutCubic).
+pub const FADE_S: f32 = 0.16;
+/// Workspace indicator: the edge facing the direction of travel springs
+/// with LEAD, the other trails with TRAIL — lower TRAIL = longer stretch.
+pub const IND_LEAD_K: f32 = 420.0;
+pub const IND_TRAIL_K: f32 = 130.0;
+
+// ---------------------------------------------------------- interaction --
+
+/// A droplet panel stays open this long after the pointer leaves both it
+/// and its trigger (Notch.qml npGrace / calGrace).
+pub const GRACE_MS: u64 = 800;
+/// The bar stays open this long after the pointer leaves it, so crossing
+/// between the bar and a panel can't flicker it shut (Notch.qml latchT).
+pub const LATCH_MS: u64 = 600;
+/// Pixels a press must move before it becomes a slider drag.
+pub const DRAG_THRESHOLD: f64 = 4.0;
+/// Wheel/touchpad axis units per 5% step (one wheel detent is ~10-15).
+pub const SCROLL_STEP: f64 = 10.0;
+
+// ------------------------------------------------------------- launcher --
+
+/// Highlight for the characters a launcher query matched (Theme.builtin).
+pub const ACCENT: Rgba = [0xb4, 0xd4, 0xcf, 0xFF];
+/// Web search row: the query is appended URL-encoded.
+pub const SEARCH_URL: &str = "https://kagi.com/search?q=";
+/// Run under niri before launching an app: shrinks a lone full-width window
+/// so the new one opens beside it (dotfiles/niri/autofull.py).
+pub const NIRI_LAUNCH_PREP: &str = "$HOME/.config/niri/autofull.py prepare";
+
+/// A power/session action (launcher power mode + inline in app search).
+pub struct PowerAction {
+    pub name: &'static str,
+    pub sub: &'static str,
+    /// Extra words it matches ("sleep" finds Suspend).
+    pub keywords: &'static str,
+    /// Shell command under niri / Hyprland.
+    pub niri: &'static str,
+    pub hyprland: &'static str,
+}
+
+pub const POWER: [PowerAction; 5] = [
+    PowerAction {
+        name: "Lock",
+        sub: "lock the screen",
+        keywords: "lock lockscreen screen",
+        niri: "$HOME/.config/niri/lock.py",
+        hyprland: "$HOME/.config/hypr/lock.sh",
+    },
+    PowerAction {
+        name: "Logout",
+        sub: "end the session",
+        keywords: "logout exit signout sign out quit session",
+        niri: "niri msg action quit --skip-confirmation",
+        hyprland: "hyprctl dispatch 'hl.dsp.exit()'",
+    },
+    PowerAction {
+        name: "Suspend",
+        sub: "systemctl suspend",
+        keywords: "suspend sleep hibernate standby",
+        niri: "systemctl suspend",
+        hyprland: "systemctl suspend",
+    },
+    PowerAction {
+        name: "Reboot",
+        sub: "systemctl reboot",
+        keywords: "reboot restart",
+        niri: "systemctl reboot",
+        hyprland: "systemctl reboot",
+    },
+    PowerAction {
+        name: "Shutdown",
+        sub: "systemctl poweroff",
+        keywords: "shutdown poweroff power off halt turn off",
+        niri: "systemctl poweroff",
+        hyprland: "systemctl poweroff",
+    },
+];
+
+// ------------------------------------------------------------ sys panel --
+
+/// Night light (wlsunset): your location, for its sunrise/sunset schedule.
+pub const NIGHT_LAT: &str = "57.72";
+pub const NIGHT_LON: &str = "12.94";
+/// The brightness fill while the night light is on (click the brightness
+/// level to toggle it).
+pub const NIGHT_TINT: Rgba = [0xe8, 0xb0, 0x6a, 0xFF];
+/// Temperature slider range (K).
+pub const NIGHT_MIN: u32 = 2500;
+pub const NIGHT_MAX: u32 = 6500;
+
+// ---------------------------------------------------------------- accent --
+
+/// The accent: what everything that *fills* is drawn in — level bars,
+/// rings, graphs, toggles, sliders, highlights, the workspace indicator.
+/// Picked from the colour wheel (any widget's menu → Accent colour) or
+/// `xiq accent #rrggbb`; text stays `FG`.
+static ACCENT_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(FG));
+
+pub fn accent() -> Rgba {
+    match ACCENT_OVR.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => ACCENT_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes(),
+        v => v.to_be_bytes(),
+    }
+}
+
+/// Colours taken from the wallpaper, in force while one monitor's surfaces
+/// are drawn (0 = none: the theme's own).
+static ACCENT_OVR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static SECONDARY_OVR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Draw with these primary / secondary colours until cleared (`None`).
+pub fn set_wall_colours(c: Option<(Rgba, Rgba)>) {
+    let (a, s) = c.map_or((0, 0), |(a, s)| (u32::from_be_bytes(a).max(1), u32::from_be_bytes(s).max(1)));
+    ACCENT_OVR.store(a, std::sync::atomic::Ordering::Relaxed);
+    SECONDARY_OVR.store(s, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The theme's own secondary (what wallpaper colours keep the alpha of).
+pub fn theme_track() -> Rgba {
+    SECONDARY_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes()
+}
+
+pub fn set_accent(c: Rgba) {
+    ACCENT_RT.store(u32::from_be_bytes(c), std::sync::atomic::Ordering::Relaxed);
+}
+
+static SECONDARY_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(TRACK));
+static FG_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(FG));
+static BG_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(BG));
+
+/// The secondary colour: tracks — the unfilled part of every level, ring,
+/// slider and toggle (alpha included).
+pub fn track() -> Rgba {
+    match SECONDARY_OVR.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => SECONDARY_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes(),
+        v => v.to_be_bytes(),
+    }
+}
+
+/// The background of the bar, panels, widgets and menus (alpha included:
+/// below 255 they're translucent).
+pub fn bg() -> Rgba {
+    BG_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes()
+}
+
+/// Text (alpha included).
+pub fn fg() -> Rgba {
+    FG_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes()
+}
+
+fn fg_alpha(f: f32) -> Rgba {
+    let c = fg();
+    [c[0], c[1], c[2], (c[3] as f32 * f) as u8]
+}
+
+/// Secondary text (labels, values, inactive items): the text colour, dimmed.
+pub fn dim() -> Rgba {
+    fg_alpha(0.42)
+}
+
+/// Inactive dots (unselected rows, idle workspaces).
+pub fn dot() -> Rgba {
+    fg_alpha(0.25)
+}
+
+/// Hover / selection / input-field tints, from the text colour.
+pub fn hover_tint() -> Rgba {
+    fg_alpha(0.08)
+}
+
+pub fn sel_tint() -> Rgba {
+    fg_alpha(0.06)
+}
+
+pub fn field_tint() -> Rgba {
+    fg_alpha(0.10)
+}
+
+/// The four theme roles the picker edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Primary,
+    Secondary,
+    Background,
+    Text,
+}
+
+impl Role {
+    pub const ALL: [Role; 4] = [Role::Primary, Role::Secondary, Role::Background, Role::Text];
+
+    pub fn get(self) -> Rgba {
+        match self {
+            Role::Primary => accent(),
+            Role::Secondary => track(),
+            Role::Background => bg(),
+            Role::Text => fg(),
+        }
+    }
+
+    /// Set the colour (alpha included; the primary is always opaque).
+    pub fn set(self, c: Rgba) {
+        let v = u32::from_be_bytes(c);
+        match self {
+            Role::Primary => set_accent(c),
+            Role::Secondary => SECONDARY_RT.store(v, std::sync::atomic::Ordering::Relaxed),
+            Role::Background => BG_RT.store(v, std::sync::atomic::Ordering::Relaxed),
+            Role::Text => FG_RT.store(v, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Role::Primary => "accent",
+            Role::Secondary => "secondary",
+            Role::Background => "background",
+            Role::Text => "text",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Primary => "primary",
+            Role::Secondary => "secondary",
+            Role::Background => "bg",
+            Role::Text => "text",
+        }
+    }
+}
+
+/// Text on an accent-filled background: near-black on light accents,
+/// near-white on dark ones (never the theme's text colour, which may be
+/// dark too).
+pub fn on_accent() -> Rgba {
+    let [r, g, b, _] = accent();
+    let lum = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+    if lum > 140.0 { ON_FG } else { [0xf2, 0xf2, 0xf2, 0xFF] }
+}
+
+/// `c` blended over the background: for anything drawn *on top of* another
+/// shape (a knob over its track, a fill over a track), so translucent theme
+/// colours don't stack into a muddy see-through.
+pub fn solid(c: Rgba) -> Rgba {
+    let b = bg();
+    let a = c[3] as f32 / 255.0;
+    let mixc = |i: usize| (c[i] as f32 * a + b[i] as f32 * (1.0 - a)).round() as u8;
+    let out_a = (c[3] as f32 + b[3] as f32 * (1.0 - a)).round().min(255.0) as u8;
+    [mixc(0), mixc(1), mixc(2), out_a]
+}
+
+/// HSV (hue 0..1 from red, saturation, value) -> RGB.
+pub fn hsv(h: f32, s: f32, v: f32) -> Rgba {
+    let h = h.rem_euclid(1.0) * 6.0;
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    let to = |f: f32| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    [to(r), to(g), to(b), 0xFF]
+}
+
+/// RGB -> HSV (inverse of [`hsv`]).
+pub fn to_hsv(c: Rgba) -> (f32, f32, f32) {
+    let [r, g, b] = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    (h, if max == 0.0 { 0.0 } else { d / max }, max)
+}
+
+/// The bar's background look (bar, its panels, the launcher): 0 card,
+/// 1 glass, 2 clear, 3 frosted — the same choices widgets have.
+static BAR_LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn bar_look() -> u8 {
+    match BAR_LOOK_OVR.load(std::sync::atomic::Ordering::Relaxed) {
+        255 => BAR_LOOK.load(std::sync::atomic::Ordering::Relaxed),
+        l => l,
+    }
+}
+
+/// One monitor's own look, in force while its surfaces are drawn (255 =
+/// none: the shared one).
+static BAR_LOOK_OVR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(255);
+
+pub fn set_monitor_look(l: Option<u8>) {
+    BAR_LOOK_OVR.store(l.map_or(255, |l| l.min(3)), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn set_bar_look(l: u8) {
+    BAR_LOOK.store(l.min(3), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The background the bar family is drawn with: the theme background
+/// through the bar's look.
+pub fn bar_bg() -> Rgba {
+    let mut c = bg();
+    c[3] = match bar_look() {
+        1 => (c[3] as f32 * 0.62) as u8,
+        2 => 0,
+        3 => (c[3] as f32 * 0.45) as u8,
+        _ => c[3],
+    };
+    c
+}
+
+/// Menus (tray, bar, widget, picker) wear the bar's look — but a menu with
+/// no background at all would be unreadable, so "clear" keeps some.
+pub fn menu_bg() -> Rgba {
+    let mut c = bar_bg();
+    if bar_look() == 2 {
+        c[3] = (bg()[3] as f32 * 0.75) as u8;
+    }
+    c
+}
+
+// ------------------------------------------------------------ wallpaper --
+
+/// xiq draws the wallpaper under niri (Hyprland keeps hyprpaper).
+pub const WALLPAPER: bool = true;
+/// Where wallpapers are looked for (relative to $HOME), first with images wins.
+pub const WALLPAPER_DIRS: [&str; 3] = [".config/fedup/dotfiles/hypr/wallpapers", "Pictures/Wallpapers", "Pictures"];
+
+/// xiq's own things the launcher finds by name (ranked with your apps).
+pub struct XiqAction {
+    pub name: &'static str,
+    pub sub: &'static str,
+    pub keywords: &'static str,
+    pub cmd: &'static str,
+}
+
+pub const ACTIONS: [XiqAction; 7] = [
+    XiqAction {
+        name: "Workspaces applet",
+        sub: "this monitor's workspaces on the desktop",
+        keywords: "workspaces applet widget desktop overview",
+        cmd: "$HOME/.local/bin/xiq applet workspaces",
+    },
+    XiqAction {
+        name: "Settings",
+        sub: "interface scale per monitor, dock, look",
+        keywords: "settings preferences config scale display monitor dock look theme",
+        cmd: "$HOME/.local/bin/xiq settings",
+    },
+    XiqAction {
+        name: "Dock",
+        sub: "show or hide the dock",
+        keywords: "dock taskbar apps pinned toggle panel",
+        cmd: "$HOME/.local/bin/xiq dock toggle",
+    },
+    XiqAction {
+        name: "Backdrop",
+        sub: "a background to group applets on",
+        keywords: "backdrop background card group cluster widget panel",
+        cmd: "$HOME/.local/bin/xiq backdrop",
+    },
+    XiqAction {
+        name: "Wallpapers",
+        sub: "pick a wallpaper",
+        keywords: "wallpaper background desktop picker carousel image",
+        cmd: "$HOME/.local/bin/xiq wallpaper picker",
+    },
+    XiqAction {
+        name: "Next wallpaper",
+        sub: "switch to another wallpaper",
+        keywords: "wallpaper background next shuffle change",
+        cmd: "$HOME/.local/bin/xiq wallpaper next",
+    },
+    XiqAction {
+        name: "Night light",
+        sub: "toggle the warm screen filter",
+        keywords: "night light nightlight warm blue filter wlsunset",
+        cmd: "$HOME/.local/bin/xiq night toggle",
+    },
+];

@@ -1,0 +1,463 @@
+//! Data and motion for the sys widgets: 2 s samples into the graph
+//! histories (CPU, RAM, network rates, CPU clock), the eased values the
+//! widgets animate with (graph scroll, charging pulse, VPN lock, sliding
+//! highlights, Bluetooth arcs) and the output level meter (`parec` on the
+//! default sink's monitor, only while the audio widget exists).
+//!
+//! Nothing here runs unless a widget needs it.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::os::fd::{AsRawFd, RawFd};
+use std::process::{Child, ChildStdout, Command, Stdio};
+
+use super::*;
+use crate::bar::syspanel::PROFILES;
+use crate::ui::anim::{Anim, Tween};
+use crate::widgets::{Clock, Live, Series};
+
+/// The graphs' newest point eases in over this long.
+const SCROLL_S: f32 = 0.6;
+/// The spinning record and spectrum bars redraw at most this often (30
+/// fps looks smooth for both, at half the cost of every display frame).
+const VIS_FRAME: Duration = Duration::from_millis(33);
+/// Vinyl: one turn every 10 s.
+const SPIN_RAD_S: f32 = std::f32::consts::TAU / 10.0;
+/// Charging pulse: one breath this long, every `PULSE_EVERY`.
+const PULSE_S: f32 = 1.4;
+const PULSE_EVERY: Duration = Duration::from_millis(2800);
+
+/// Local time for the night widget.
+pub fn local_clock() -> Clock {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        Clock {
+            minutes: tm.tm_hour as f32 * 60.0 + tm.tm_min as f32 + tm.tm_sec as f32 / 60.0,
+            day_of_year: tm.tm_yday as u32 + 1,
+            utc_offset: tm.tm_gmtoff as f32 / 3600.0,
+            year: tm.tm_year + 1900,
+            month: tm.tm_mon as u32 + 1,
+            day: tm.tm_mday as u32,
+            weekday: tm.tm_wday as u32,
+        }
+    }
+}
+
+/// `/proc/net/dev` -> (rx, tx) bytes of interface `iface`.
+pub fn parse_net_dev(text: &str, iface: &str) -> Option<(u64, u64)> {
+    text.lines().find_map(|l| {
+        let (name, rest) = l.trim_start().split_once(':')?;
+        if name != iface {
+            return None;
+        }
+        let f: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        Some((*f.first()?, *f.get(8)?))
+    })
+}
+
+/// Average current CPU clock and the fastest any core may go, GHz.
+fn cpu_freq() -> (f32, f32) {
+    let (mut sum, mut n, mut max) = (0u64, 0u64, 0u64);
+    for e in std::fs::read_dir("/sys/devices/system/cpu").into_iter().flatten().flatten() {
+        let p = e.path().join("cpufreq");
+        let read = |f: &str| std::fs::read_to_string(p.join(f)).ok().and_then(|s| s.trim().parse::<u64>().ok());
+        if let Some(cur) = read("scaling_cur_freq") {
+            sum += cur;
+            n += 1;
+            max = max.max(read("cpuinfo_max_freq").unwrap_or(0));
+        }
+    }
+    let ghz = |khz: u64| khz as f32 / 1e6;
+    (if n > 0 { ghz(sum / n) } else { 0.0 }, ghz(max))
+}
+
+/// Peak level of the default output, from `parec` on its monitor.
+pub struct PeakReader {
+    child: Child,
+    out: ChildStdout,
+    buf: Vec<u8>,
+    /// A sample's first byte left over from an odd-length read.
+    carry: Option<u8>,
+}
+
+impl PeakReader {
+    pub fn spawn() -> Option<Self> {
+        let mut child = Command::new("parec")
+            .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--channels=1", "--latency-msec=30"])
+            .arg(format!("--rate={}", crate::services::spectrum::RATE))
+            .args(["--client-name=xiq", "--stream-name=level meter", "--raw"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let out = child.stdout.take()?;
+        unsafe {
+            let fd = out.as_raw_fd();
+            libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
+        }
+        Some(Self { child, out, buf: vec![0; 4096], carry: None })
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.out.as_raw_fd()
+    }
+
+    /// Append what arrived to `samples` (-1..1); returns its peak. Err
+    /// when parec is gone.
+    pub fn read(&mut self, samples: &mut Vec<f32>) -> Result<Option<f32>, ()> {
+        let mut peak: Option<f32> = None;
+        loop {
+            match self.out.read(&mut self.buf) {
+                Ok(0) => return Err(()),
+                Ok(n) => {
+                    let mut bytes: Vec<u8> = self.carry.take().into_iter().collect();
+                    bytes.extend_from_slice(&self.buf[..n]);
+                    if bytes.len() % 2 == 1 {
+                        self.carry = bytes.pop();
+                    }
+                    let mut p = 0.0f32;
+                    for c in bytes.chunks_exact(2) {
+                        let v = i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0;
+                        p = p.max(v.abs());
+                        samples.push(v);
+                    }
+                    peak = Some(peak.unwrap_or(0.0).max(p));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(peak),
+                Err(_) => return Err(()),
+            }
+        }
+    }
+}
+
+impl std::ops::Drop for PeakReader {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Widget data and animations.
+pub struct WData {
+    pub series: Series,
+    prev_net: Option<(String, u64, u64, Instant)>,
+    scroll: Tween,
+    pulse: Tween,
+    pulse_at: Option<Instant>,
+    lock: Tween,
+    audio_sel: Tween,
+    power_sel: Tween,
+    level: Anim,
+    bt: HashMap<String, Tween>,
+    pub peak: Option<PeakReader>,
+    /// Bands for the wave player (fed by the same reader).
+    spectrum: crate::services::spectrum::Spectrum,
+    /// A wave player is out (only then is the spectrum fed and stepped).
+    bands_on: bool,
+    /// Last visualizer redraw (record spin, bars): capped at `VIS_FRAME`.
+    vis_at: Option<Instant>,
+    /// Last level-meter-only redraw (same cap).
+    meter_at: Option<Instant>,
+    /// Vinyl spin: angle, angular velocity, and whether it should turn.
+    spin: f32,
+    spin_vel: f32,
+    spin_on: bool,
+    /// This frame's values (rebuilt by `step`).
+    pub live: Live,
+}
+
+impl Default for WData {
+    fn default() -> Self {
+        Self {
+            series: Series::default(),
+            prev_net: None,
+            scroll: Tween::out_cubic(1.0, SCROLL_S),
+            pulse: Tween::new(0.0, PULSE_S),
+            pulse_at: None,
+            lock: Tween::out_cubic(0.0, 0.35),
+            audio_sel: Tween::new(0.0, 0.28),
+            power_sel: Tween::new(0.0, 0.28),
+            level: Anim::spring(0.0, 900.0, 1.0),
+            bt: HashMap::new(),
+            peak: None,
+            spectrum: Default::default(),
+            bands_on: false,
+            vis_at: None,
+            meter_at: None,
+            spin: 0.0,
+            spin_vel: 0.0,
+            spin_on: false,
+            live: Live { scroll: 1.0, ..Default::default() },
+        }
+    }
+}
+
+impl WData {
+    /// A 2 s sample: append to the histories and scroll it in.
+    pub fn push_sample(&mut self, s: &crate::services::sys::Stats) {
+        self.series.cpu.push(s.cpu);
+        self.series.ram.push(s.ram);
+        let now = Instant::now();
+        let dev = std::fs::read_to_string("/proc/net/dev").unwrap_or_default();
+        match parse_net_dev(&dev, &s.route) {
+            Some((rx, tx)) => {
+                if let Some((iface, prx, ptx, t)) = &self.prev_net {
+                    let dt = now.duration_since(*t).as_secs_f32().max(0.1);
+                    if *iface == s.route {
+                        self.series.rx.push(rx.saturating_sub(*prx) as f32 / dt);
+                        self.series.tx.push(tx.saturating_sub(*ptx) as f32 / dt);
+                    }
+                }
+                self.prev_net = Some((s.route.clone(), rx, tx, now));
+            }
+            None => {
+                self.series.rx.push(0.0);
+                self.series.tx.push(0.0);
+            }
+        }
+        let (f, max) = cpu_freq();
+        self.series.freq.push(f);
+        self.series.freq_max = max;
+        if self.series.cpu.len() > 1 {
+            self.scroll.set(0.0);
+            self.scroll.to(1.0);
+        }
+    }
+
+    /// Point the animations at the current state.
+    pub fn retarget(&mut self, stats: &crate::services::sys::Stats, snap: &crate::services::sys::Snapshot, pulse: bool) {
+        self.lock.to(snap.vpns.iter().any(|v| v.active) as u8 as f32);
+        if let Some(i) = snap.sinks.iter().position(|d| d.name == snap.sink) {
+            self.audio_sel.to(i as f32);
+        }
+        if let Some(i) = PROFILES.iter().position(|(id, _)| *id == snap.profile) {
+            self.power_sel.to(i as f32);
+        }
+        for d in &snap.bt {
+            let target = if d.connected { d.battery.map_or(1.0, |b| b as f32 / 100.0) } else { 0.0 };
+            self.bt.entry(d.mac.clone()).or_insert_with(|| Tween::out_cubic(0.0, 0.7)).to(target);
+        }
+        self.bt.retain(|m, _| snap.bt.iter().any(|d| d.mac == *m));
+        let charging = pulse && stats.battery.is_some_and(|(_, c)| c);
+        if charging && !self.pulse.is_active() && self.pulse_at.is_none_or(|t| Instant::now() >= t) {
+            self.pulse.set(0.0);
+            self.pulse.to(1.0);
+            self.pulse_at = Some(Instant::now() + PULSE_EVERY);
+        }
+        if !charging {
+            self.pulse_at = None;
+        }
+    }
+
+    /// A new peak level from the meter.
+    pub fn set_level(&mut self, peak: f32) {
+        // Perceptual-ish: a square root lifts quiet passages.
+        self.level.to(peak.clamp(0.0, 1.0).sqrt());
+    }
+
+    /// Advance the record; true while it turns.
+    pub fn step_spin(&mut self, dt: f32) -> bool {
+        let target = if self.spin_on { SPIN_RAD_S } else { 0.0 };
+        // Spins up / coasts down over about a second.
+        self.spin_vel += (target - self.spin_vel) * (1.0 - (-dt * 2.2).exp());
+        if !self.spin_on && self.spin_vel < 0.005 {
+            self.spin_vel = 0.0;
+        }
+        self.spin = (self.spin + self.spin_vel * dt).rem_euclid(std::f32::consts::TAU);
+        self.live.spin = self.spin;
+        self.spin_vel > 0.0
+    }
+
+    /// Advance the spectrum; true if the bars moved.
+    pub fn step_bands(&mut self, dt: f32) -> bool {
+        let moved = self.spectrum.step(dt);
+        if moved {
+            self.live.bands = self.spectrum.bands.to_vec();
+        }
+        moved
+    }
+
+    pub fn set_spin(&mut self, on: bool) {
+        self.spin_on = on;
+    }
+
+    /// Advance; the widgets whose look moved.
+    pub fn step(&mut self, dt: f32) -> Vec<W> {
+        let mut moved = Vec::new();
+        let mut mark = |m: bool, ws: &[W]| {
+            if m {
+                for w in ws {
+                    if !moved.contains(w) {
+                        moved.push(*w);
+                    }
+                }
+            }
+        };
+        mark(self.scroll.step(dt), &[W::Stats, W::Net, W::Power]);
+        mark(self.pulse.step(dt), &[W::Stats]);
+        mark(self.lock.step(dt), &[W::Net]);
+        mark(self.audio_sel.step(dt), &[W::Audio]);
+        mark(self.power_sel.step(dt), &[W::Power]);
+        mark(self.level.step(dt), &[W::Audio]);
+        let mut bt = false;
+        for t in self.bt.values_mut() {
+            bt |= t.step(dt);
+        }
+        mark(bt, &[W::Bt]);
+        let pulse = if self.pulse.is_active() { self.pulse.value() } else { 0.0 };
+        self.live = Live {
+            scroll: self.scroll.value(),
+            pulse,
+            lock: self.lock.value(),
+            audio_sel: self.audio_sel.value(),
+            power_sel: self.power_sel.value(),
+            level: self.level.value(),
+            bt: self.bt.iter().map(|(m, t)| (m.clone(), t.value())).collect(),
+            spin: self.spin,
+            bands: self.spectrum.bands.to_vec(),
+        };
+        moved
+    }
+
+    /// A glide that follows a click (highlight, lock, Bluetooth arc).
+    pub fn interactive_active(&self) -> bool {
+        self.audio_sel.is_active() || self.power_sel.is_active() || self.lock.is_active() || self.bt.values().any(|t| t.is_active())
+    }
+
+    pub fn debug(&self) -> String {
+        format!(
+            "scroll={} pulse={} lock={} asel={} psel={} level={} bt={} spin={}/{} bands={}",
+            self.scroll.is_active(),
+            self.pulse.is_active(),
+            self.lock.is_active(),
+            self.audio_sel.is_active(),
+            self.power_sel.is_active(),
+            self.level.is_active(),
+            self.bt.values().any(|t| t.is_active()),
+            self.spin_on,
+            self.spin_vel,
+            self.bands_on && self.peak.is_some() && self.spectrum.busy()
+        )
+    }
+
+    pub fn active(&self) -> bool {
+        [&self.scroll, &self.pulse, &self.lock, &self.audio_sel, &self.power_sel].iter().any(|t| t.is_active())
+            || self.level.is_active()
+            || self.bt.values().any(|t| t.is_active())
+            || self.spin_on
+            || self.spin_vel > 0.0
+            || (self.bands_on && self.peak.is_some() && self.spectrum.busy())
+    }
+}
+
+impl AppState {
+    /// Per frame: start/stop the level meter with the audio widget, aim
+    /// the animations, advance them, redraw the sys widgets if they moved.
+    pub(super) fn step_wdata(&mut self, dt: f32) -> bool {
+        let wave = self.widgets.any_style(W::Np, crate::widgets::player::WAVE);
+        // parec only runs for the designs that show live audio: the wave
+        // player and the audio meter.
+        let want_peak = wave || self.widgets.any_style(W::Audio, crate::widgets::audio::METER);
+        if want_peak && self.wdata.peak.is_none() {
+            self.wdata.peak = PeakReader::spawn();
+        } else if !want_peak && self.wdata.peak.is_some() {
+            self.wdata.peak = None;
+            self.wdata.set_level(0.0);
+        }
+        let pulse = self.widgets.has(W::Stats);
+        self.wdata.retarget(&self.sys_stats, &self.sys_snap, pulse);
+        let moved_ws = self.wdata.step(dt);
+        // The level meter alone moves constantly while audio plays: hold it
+        // to the visualizer's frame rate.
+        // Ambient motion (graph scroll, charging pulse, level meter) runs at
+        // the visualizer's 30 fps; the interactive glides stay at full rate.
+        let level_only = !self.wdata.interactive_active();
+        let due = !level_only || self.wdata.meter_at.is_none_or(|t| t.elapsed() >= VIS_FRAME);
+        if due && !moved_ws.is_empty() {
+            if level_only {
+                self.wdata.meter_at = Some(Instant::now());
+            }
+            for o in &mut self.outs {
+                for w in &moved_ws {
+                    o.drop_mut(Kind::W(*w)).surf.change = Change::Full;
+                }
+            }
+        }
+        let moved = !moved_ws.is_empty();
+        let round = wave || self.widgets.any_style(W::Np, crate::widgets::player::VINYL);
+        self.wdata.set_spin(round && self.model.np.playing);
+        let spun = self.wdata.step_spin(dt);
+        self.wdata.bands_on = wave;
+        let bars = wave && self.wdata.step_bands(dt);
+        let due = self.wdata.vis_at.is_none_or(|t| t.elapsed() >= VIS_FRAME);
+        if (spun || bars) && due {
+            self.wdata.vis_at = Some(Instant::now());
+            self.outs.iter_mut().for_each(|o| o.drop_mut(Kind::W(W::Np)).surf.change = Change::Full);
+        }
+        moved || spun || bars
+    }
+
+    pub(super) fn dirty_sys_widgets(&mut self) {
+        for o in &mut self.outs {
+            for w in Kind::Sys.widgets() {
+                o.drop_mut(Kind::W(*w)).surf.change = Change::Full;
+            }
+        }
+    }
+
+    pub fn peak_fd(&self) -> Option<RawFd> {
+        self.wdata.peak.as_ref().map(|p| p.fd())
+    }
+
+    /// The level meter has data.
+    pub fn on_peak_readable(&mut self) {
+        let Some(p) = self.wdata.peak.as_mut() else { return };
+        let mut samples = Vec::new();
+        match p.read(&mut samples) {
+            Ok(Some(level)) => {
+                self.wdata.set_level(level);
+                if self.wdata.bands_on {
+                    self.wdata.spectrum.push(&samples);
+                }
+            }
+            Ok(None) => {}
+            Err(()) => {
+                eprintln!("xiq: level meter (parec) stopped");
+                self.wdata.peak = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn net_dev_counters() {
+        let t = "Inter-|   Receive  |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets\n\
+                 lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n enp2s0: 123456 10 0 0 0 0 0 0 654321 20 0 0 0 0 0 0\n";
+        assert_eq!(parse_net_dev(t, "enp2s0"), Some((123456, 654321)));
+        assert_eq!(parse_net_dev(t, "wlan0"), None);
+    }
+
+    #[test]
+    fn samples_scroll_in_and_highlights_glide() {
+        let mut d = WData::default();
+        let s = crate::services::sys::Stats { cpu: 0.5, ..Default::default() };
+        d.push_sample(&s);
+        d.push_sample(&s);
+        assert!(d.active(), "second sample scrolls in");
+        let snap = crate::services::sys::Snapshot { profile: "power-saver".into(), ..Default::default() };
+        d.retarget(&s, &snap, false);
+        assert!(d.step(0.05).contains(&W::Power), "the power widget moves");
+        assert!(d.live.power_sel > 0.0 && d.live.power_sel < 2.0, "glides toward the 3rd pill");
+        for _ in 0..60 {
+            d.step(1.0 / 60.0);
+        }
+        assert_eq!((d.live.scroll, d.live.power_sel), (1.0, 2.0));
+    }
+}
