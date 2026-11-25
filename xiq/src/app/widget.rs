@@ -81,6 +81,38 @@ pub fn apply_look(items: &mut Vec<Item>, look: u8, text_shadow: bool) {
     let _ = text_shadow; // (drawn soft at render time: `deco::Cache::text_shadow`)
 }
 
+/// How close (px) a dragged card's edge must come to a snap line to land on it.
+const SNAP: i32 = 12;
+
+/// Snapping a dragged `card` (screen coordinates) on a `sw`×`sh` screen
+/// whose top `top` px are the bar's: the nudge (dx, dy) that puts it on
+/// the nearest line within [`SNAP`] — one `gap` from the screen's edges
+/// and below the bar; one `gap` beside, above or below another card (or
+/// lined up with its edges) when they're side by side / one above the
+/// other. Each axis on its own; (0, 0) when nothing is near.
+pub fn snap(card: Rect, sw: u32, sh: u32, top: u32, gap: u32, others: &[Rect]) -> (i32, i32) {
+    let (x, y, w, h) = (card.x as i32, card.y as i32, card.w as i32, card.h as i32);
+    let (g, sw, sh, top) = (gap as i32, sw as i32, sh as i32, top as i32);
+    let mut xs = vec![g, sw - g - w];
+    let mut ys = vec![top + g, sh - g - h];
+    for o in others {
+        let (ox, oy, ow, oh) = (o.x as i32, o.y as i32, o.w as i32, o.h as i32);
+        // Side by side (their heights overlap, or nearly): beside it, or
+        // lined up with its top / bottom.
+        if y < oy + oh + g + SNAP && oy < y + h + g + SNAP {
+            xs.extend([ox + ow + g, ox - g - w]);
+            ys.extend([oy, oy + oh - h]);
+        }
+        // One above the other: below / above it, or lined up with its sides.
+        if x < ox + ow + g + SNAP && ox < x + w + g + SNAP {
+            ys.extend([oy + oh + g, oy - g - h]);
+            xs.extend([ox, ox + ow - w]);
+        }
+    }
+    let nearest = |at: i32, lines: &[i32]| lines.iter().map(|l| l - at).filter(|d| d.abs() <= SNAP).min_by_key(|d| d.abs()).unwrap_or(0);
+    (nearest(x, &xs), nearest(y, &ys))
+}
+
 /// Free-size limits, and how far Ctrl+drag must travel to double it.
 pub const SCALE_MIN: f32 = 0.5;
 pub const SCALE_MAX: f32 = 2.5;
@@ -89,8 +121,6 @@ const SCALE_PER_PX: f32 = 1.0 / 300.0;
 /// Detach animation length and how far the card drops away from the bar.
 pub const DETACH_S: f32 = 0.42;
 const DETACH_DROP: f32 = 28.0;
-/// Distance from the screen edges for the position presets.
-const EDGE_GAP: i32 = 24;
 
 /// Where a position preset puts a widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,15 +145,16 @@ impl Preset {
         }
     }
 
-    /// Where a `bw`×`h` card goes on a `sw`×`sh` screen: the same
-    /// `EDGE_GAP` from every edge, measured to the card itself. Cards
+    /// Where a `bw`×`h` card goes on a `sw`×`sh` screen: the same gap
+    /// from every edge (and below the bar), measured to the card itself. Cards
     /// already there (`others`, screen coordinates) are respected: the top
     /// presets stack downward below them, the bottom ones upward, center
     /// steps down past them. Returns the card's top-left corner.
-    pub fn place(self, sw: i32, sh: i32, bw: i32, h: i32, others: &[Rect]) -> (i32, i32) {
-        let g = EDGE_GAP;
+    /// `g`: the gap (the compositor's, as snapping uses); `bar`: the top
+    /// px the bar reserves.
+    pub fn place(self, sw: i32, sh: i32, bw: i32, h: i32, others: &[Rect], g: i32, bar: i32) -> (i32, i32) {
         let (left, right) = (g, sw - g - bw);
-        let (top, bottom) = (g, sh - g - h);
+        let (top, bottom) = (bar + g, sh - g - h);
         let (x, mut y) = match self {
             Preset::TopLeft => (left, top),
             Preset::TopRight => (right, top),
@@ -492,25 +523,18 @@ impl AppState {
     /// other widgets there.
     pub(super) fn place_preset(&mut self, wk: Kind, i: usize, preset: Preset) {
         let Some(o) = self.outs.get(i) else { return };
-        let Some(g) = o.drop(wk).geom else { return };
         let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
-        // The other widgets' cards on this output, in screen coordinates.
-        let others: Vec<Rect> = W::ALL
-            .iter()
-            .map(|k| Kind::W(*k))
-            .filter(|k| *k != wk)
-            .filter_map(|k| {
-                let d = o.drop(k);
-                let ((x, y), g) = (d.pos?, d.geom?);
-                d.drawn_h?; // shown here
-                Some(Rect::new((x + F as i32).max(0) as u32, y.max(0) as u32, g.body_w, g.h))
-            })
-            .collect();
-        let (bx, y) = preset.place(o.screen_w as i32, sh as i32, g.body_w as i32, g.h as i32, &others);
+        // This card and the others on this output, in screen coordinates.
+        let Some(me) = self.card_at(wk, i, 0, 0) else { return };
+        let others = self.other_cards(wk, i);
+        crate::bar::full::refresh_gaps();
+        let gap = crate::bar::full::gaps().0 as i32;
+        let (bx, y) = preset.place(o.screen_w as i32, sh as i32, me.w as i32, me.h as i32, &others, gap, o.bar_zone.max(0));
         // Only this monitor's copy: a preset is about this screen.
+        let fx = self.widgets.get(wk, &o.name).map_or(F as i32, |w| (F as f32 * w.scale).round() as i32);
         let (Kind::W(w), name) = (wk, o.name.clone()) else { return };
         if let Some(m) = self.widgets.0.get_mut(&(w, name)) {
-            (m.x, m.y) = (bx - F as i32, y);
+            (m.x, m.y) = (bx - fx, y);
         }
         self.widgets.save();
         self.outs[i].drop_mut(wk).surf.change = Change::Full;
@@ -588,6 +612,7 @@ impl AppState {
         let relative = rel.is_some();
         self.rel_ptr = rel;
         self.w_drag = Some(WidgetDrag { kind, out, grab_x: px, grab_y: py, start, acc: (0.0, 0.0), relative, scale_start, scale_acc: 0.0, size_start, size_acc: (0.0, 0.0) });
+        crate::bar::full::refresh_gaps(); // (snapping goes by the compositor's gaps)
     }
 
     pub(super) fn end_drag(&mut self) {
@@ -675,14 +700,52 @@ impl AppState {
         self.move_widget(d.kind, d.out, x0 as f64 + x - d.grab_x, y0 as f64 + y - d.grab_y);
     }
 
-    /// Put widget `kind` at margins (x, y), kept on output `out`'s screen.
+    /// Widget `kind`'s card on output `i` placed at margins (x, y), in
+    /// screen coordinates: the surface less its fillets (scaled with the
+    /// widget) and the room below for its shadow.
+    fn card_at(&self, kind: Kind, i: usize, x: i32, y: i32) -> Option<Rect> {
+        let o = self.outs.get(i)?;
+        let g = o.drop(kind).geom?;
+        let w = self.widgets.get(kind, &o.name)?;
+        let f = (F as f32 * w.scale).round() as i32;
+        let shadow = if w.shadow { (crate::ui::render::deco::SHADOW_MARGIN as f32 * w.scale).round() as u32 } else { 0 };
+        Some(Rect::new((x + f).max(0) as u32, y.max(0) as u32, g.body_w, g.h.saturating_sub(shadow)))
+    }
+
+    /// The other widgets' cards shown on output `i`.
+    fn other_cards(&self, kind: Kind, i: usize) -> Vec<Rect> {
+        let Some(o) = self.outs.get(i) else { return Vec::new() };
+        W::ALL
+            .iter()
+            .map(|k| Kind::W(*k))
+            .filter(|k| *k != kind)
+            .filter_map(|k| {
+                let d = o.drop(k);
+                d.drawn_h?; // shown here
+                let (x, y) = d.pos?;
+                self.card_at(k, i, x, y)
+            })
+            .collect()
+    }
+
+    /// Put widget `kind` at margins (x, y), kept on output `out`'s screen,
+    /// snapped (see [`snap`]) to the screen's edges, the bar and the other
+    /// widgets — one gap from each, the compositor's own between windows.
     fn move_widget(&mut self, kind: Kind, out: usize, x: f64, y: f64) {
         let Some(o) = self.outs.get(out) else { return };
         let Some(g) = o.drop(kind).geom else { return };
         let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
         let (fx, sw) = (F as i32, o.screen_w as i32);
-        let nx = (x.round() as i32).clamp(-fx, (sw - g.w as i32 + fx).max(-fx));
-        let ny = (y.round() as i32).clamp(0, (sh as i32 - g.h as i32).max(0));
+        let mut nx = (x.round() as i32).clamp(-fx, (sw - g.w as i32 + fx).max(-fx));
+        let mut ny = (y.round() as i32).clamp(0, (sh as i32 - g.h as i32).max(0));
+        if let Some(card) = self.card_at(kind, out, nx, ny) {
+            // (What the bar reserves at the top: below it.)
+            let top = o.bar_zone.max(0) as u32;
+            let (dx, dy) = snap(card, o.screen_w, sh, top, crate::bar::full::gaps().0, &self.other_cards(kind, out));
+            nx += dx;
+            ny += dy;
+        }
+        let Some(o) = self.outs.get(out) else { return };
         let name = o.name.clone();
         if let Some(w) = self.widgets.get_mut(kind, &name) {
             if (w.x, w.y) != (nx, ny) {
@@ -1044,23 +1107,43 @@ mod tests {
     #[test]
     fn presets_use_one_gap_everywhere_and_stack() {
         let (sw, sh, bw, h) = (1920, 1080, 300, 200);
-        let g = EDGE_GAP;
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[]), (g, g));
-        assert_eq!(Preset::TopRight.place(sw, sh, bw, h, &[]), (sw - g - bw, g));
-        assert_eq!(Preset::BottomLeft.place(sw, sh, bw, h, &[]), (g, sh - g - h));
-        assert_eq!(Preset::BottomRight.place(sw, sh, bw, h, &[]), (sw - g - bw, sh - g - h));
+        let g = 24;
+        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[], g, 0), (g, g));
+        assert_eq!(Preset::TopRight.place(sw, sh, bw, h, &[], g, 0), (sw - g - bw, g));
+        assert_eq!(Preset::BottomLeft.place(sw, sh, bw, h, &[], g, 0), (g, sh - g - h));
+        assert_eq!(Preset::BottomRight.place(sw, sh, bw, h, &[], g, 0), (sw - g - bw, sh - g - h));
         // A card already top-left: the next stacks below it, one gap apart.
         let a = Rect::new(g as u32, g as u32, 280, 150);
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[a]), (g, g + 150 + g));
+        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[a], g, 0), (g, g + 150 + g));
         // Two there: below both.
         let b = Rect::new(g as u32, (g + 150 + g) as u32, 300, 100);
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[a, b]), (g, g + 150 + g + 100 + g));
+        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[a, b], g, 0), (g, g + 150 + g + 100 + g));
         // Bottom presets stack upward.
         let c = Rect::new((sw - g - 300) as u32, (sh - g - 120) as u32, 300, 120);
-        assert_eq!(Preset::BottomRight.place(sw, sh, bw, h, &[c]), (sw - g - bw, sh - g - 120 - g - h));
+        assert_eq!(Preset::BottomRight.place(sw, sh, bw, h, &[c], g, 0), (sw - g - bw, sh - g - 120 - g - h));
         // No room left: the plain spot rather than off screen.
         let tall = Rect::new(g as u32, g as u32, 300, (sh - 2 * g) as u32);
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[tall]), (g, g));
+        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[tall], g, 0), (g, g));
+    }
+
+    #[test]
+    fn dragged_cards_snap_one_gap_from_everything() {
+        let (sw, sh, g) = (1920, 1080, 4);
+        // Near the top-left corner, under a 44 px bar: onto the gaps.
+        assert_eq!(snap(Rect::new(9, 55, 200, 100), sw, sh, 44, g, &[]), (4 - 9, 48 - 55));
+        // Far from everything: left alone.
+        assert_eq!(snap(Rect::new(400, 400, 200, 100), sw, sh, 44, g, &[]), (0, 0));
+        // Just below another card: one gap under it, its left edge lined up.
+        let a = Rect::new(4, 48, 260, 300);
+        assert_eq!(snap(Rect::new(10, 360, 260, 100), sw, sh, 44, g, &[a]), (-6, 352 - 360));
+        // Beside it: one gap right of it, tops lined up.
+        assert_eq!(snap(Rect::new(270, 52, 200, 100), sw, sh, 44, g, &[a]), (268 - 270, -4));
+        // A card in the same column far below: lined up with it (columns
+        // stay straight), but not pulled up against it.
+        let far = Rect::new(600, 900, 200, 100);
+        assert_eq!(snap(Rect::new(590, 300, 200, 100), sw, sh, 0, g, &[far]), (10, 0));
+        // Off to the side and far: nothing.
+        assert_eq!(snap(Rect::new(1200, 300, 200, 100), sw, sh, 0, g, &[far]), (0, 0));
     }
 
     #[test]
