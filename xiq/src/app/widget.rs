@@ -791,7 +791,7 @@ impl AppState {
         // settles onto its layer.
         // Outline / drop shadow (its right-click menu); the shadow needs room
         // below the card.
-        let deco = N::deco_for(w.outline, w.shadow);
+        let deco = N::deco_for(w.outline, w.shadow, w.look == LOOK_FROST);
         let margin = if w.shadow { sz(crate::ui::render::deco::SHADOW_MARGIN) } else { 0 };
         let surf_g = crate::bar::nowplaying::Geom { h: gs.h + margin, ..gs };
         self.place_widget(i, wk, surf_g, pos, p.is_some() || w.top, qh);

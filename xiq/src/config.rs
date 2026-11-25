@@ -521,7 +521,7 @@ pub fn set_shadows(on: bool) {
 }
 
 /// An outline mode + shadow as drawn (the colours from the theme now).
-pub fn deco_for(outline: u8, shadow: bool) -> crate::ui::render::deco::Deco {
+pub fn deco_for(outline: u8, shadow: bool, sheen: bool) -> crate::ui::render::deco::Deco {
     let outline = match outline {
         1 => Some(fg_alpha(0.22)),
         2 => {
@@ -531,12 +531,13 @@ pub fn deco_for(outline: u8, shadow: bool) -> crate::ui::render::deco::Deco {
         }
         _ => None,
     };
-    crate::ui::render::deco::Deco { outline, shadow }
+    crate::ui::render::deco::Deco { outline, shadow, sheen }
 }
 
 /// How xiq's own surfaces are decorated (Settings → Theme).
 pub fn chrome_deco() -> crate::ui::render::deco::Deco {
-    deco_for(outline_mode(), shadows())
+    // (The glass rim comes with the Frosted look.)
+    deco_for(outline_mode(), shadows(), bar_look() == 3)
 }
 
 /// The background the bar family is drawn with: the theme background

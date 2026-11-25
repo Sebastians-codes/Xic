@@ -19,13 +19,19 @@ use crate::ui::scene::Item;
 pub struct Deco {
     pub outline: Option<[u8; 4]>,
     pub shadow: bool,
+    /// Frosted glass: a soft light rim inside the edge, brightest where the
+    /// edge faces up (lit from above).
+    pub sheen: bool,
 }
 
 impl Deco {
     pub fn is_none(&self) -> bool {
-        self.outline.is_none() && !self.shadow
+        self.outline.is_none() && !self.shadow && !self.sheen
     }
 }
+
+/// The glass rim's brightness (white) at full strength.
+const SHEEN_A: f32 = 0.22;
 
 /// Shadow shape (layout px): how far down it falls and how soft it is.
 const SHADOW_DY: f32 = 4.0;
@@ -68,6 +74,7 @@ pub struct Cache {
     open: Open,
     edge: Vec<(u32, u8)>,
     shade: Vec<(u32, u8)>,
+    sheen: Vec<(u32, u8)>,
     /// Reused scratch: the shapes' render and their coverage.
     px: Vec<u32>,
     mask: Vec<u8>,
@@ -97,6 +104,7 @@ impl Cache {
             self.key.clear();
             self.edge.clear();
             self.shade.clear();
+            self.sheen.clear();
             self.edge_pending = false;
             return;
         }
@@ -104,9 +112,11 @@ impl Cache {
         if self.key.as_slice() != shapes || self.size != (w, h) || self.scale != b.s || self.deco != deco || self.open != open {
             self.edge.clear();
             self.shade.clear();
-            // The outline: read the shapes back from the frame once it's drawn
-            // (see `over`) — drawing them a second time cost a frame's worth.
-            self.edge_pending = deco.outline.is_some();
+            self.sheen.clear();
+            // The outline / glass rim: read the shapes back from the frame
+            // once it's drawn (see `over`) — drawing them a second time cost
+            // a frame's worth.
+            self.edge_pending = deco.outline.is_some() || deco.sheen;
             self.bg_alpha = shape_alpha(shapes);
             if deco.shadow {
                 // The shadow needs the shapes alone (it goes under them): a
@@ -143,18 +153,23 @@ impl Cache {
     /// Draw the outline (over the content). After [`Cache::under`] and the
     /// content: an outline still pending is traced from this frame.
     pub fn over(&mut self, b: &mut Buf, deco: Deco) {
-        let Some(c) = deco.outline else { return };
-        if self.deco != deco {
+        if self.deco != deco || (deco.outline.is_none() && !deco.sheen) {
             return;
         }
         if self.edge_pending {
             self.edge_pending = false;
             let (w, h) = self.size;
             if let Some(bb) = mask_from_frame(b.px, w, h, self.bg_alpha, &self.shade, &mut self.mask) {
-                edge(&self.mask, w, h, self.open, bb, &mut self.edge);
+                let sheen = deco.sheen.then_some(&mut self.sheen);
+                edge(&self.mask, w, h, self.open, bb, &mut self.edge, sheen);
             }
         }
-        paint(b, &self.edge, premul(c));
+        if deco.sheen {
+            paint(b, &self.sheen, premul([255, 255, 255, 255]));
+        }
+        if let Some(c) = deco.outline {
+            paint(b, &self.edge, premul(c));
+        }
     }
 }
 
@@ -326,7 +341,9 @@ fn mask(shapes: &[Item], w: u32, h: u32, s: f32, fonts: &FontSet, px: &mut Vec<u
 /// erosion", it's as thick on curves and diagonals as on straight sides.
 /// Off the surface counts as outside, except on `open` sides (the shape
 /// goes on there) and above an open top's `top_row`.
-fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>) {
+/// With `sheen`, also the glass rim: the same line, a little brighter where
+/// the edge faces up.
+fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>, mut sheen: Option<&mut Vec<(u32, u8)>>) {
     let (wi, hi) = (w as i64, h as i64);
     let top_row = (open.top_row as i64).min(hi - 1).max(0);
     // Off an open side the shape carries on as it meets that edge (its
@@ -391,6 +408,14 @@ fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>
                 let e = (2.0 * g * c as f32 / 255.0).min(255.0) as u8;
                 if e > 0 {
                     out.push((i as u32, e));
+                    if let Some(sh) = sheen.as_deref_mut() {
+                        // Up-facing (the shape below, nothing above): gy > 0.
+                        let up = if g > 0.0 { (gy / g).max(0.0) } else { 0.0 };
+                        let v = (e as f32 * SHEEN_A * (0.35 + 0.65 * up)).round() as u8;
+                        if v > 0 {
+                            sh.push((i as u32, v));
+                        }
+                    }
                 }
             }
             x += 1;
@@ -536,7 +561,7 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        edge(&m, w, h, Open::TOP, bbox(&m, w), &mut out);
+        edge(&m, w, h, Open::TOP, bbox(&m, w), &mut out, None);
         let e = dense(&out, 64);
         assert_eq!(e[2], 255, "left side outlined");
         assert_eq!(e[3], 0, "no line along the open top");
