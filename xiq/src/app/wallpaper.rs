@@ -147,10 +147,6 @@ pub struct WallOut {
     /// and the incoming one's (taking over as it fades in).
     pub colours: Option<crate::services::wallpaper::Palette>,
     next_colours: Option<crate::services::wallpaper::Palette>,
-    /// How bright the shown wallpaper's bright parts are (0..1), and the
-    /// incoming one's: a terminal over it needs enough background.
-    pub light: Option<f32>,
-    next_light: Option<f32>,
     /// The wallpaper `colours` belong to (whose accent pick applies).
     colours_of: Option<PathBuf>,
     /// What this monitor draws with now (primary, secondary), easing from
@@ -292,7 +288,7 @@ impl AppState {
         let Some(loader) = self.wall_loader.as_ref() else { return };
         for done in loader.take() {
             match done {
-                Done::Full { path, out, px, w, h, pal, light } => {
+                Done::Full { path, out, px, w, h, pal } => {
                     if std::env::var_os("XIQ_DEBUG_WALL").is_some() {
                         eprintln!("wall[{out}] decoded {} {w}x{h} ok={}", path.display(), px.is_some());
                     }
@@ -302,7 +298,6 @@ impl AppState {
                     }
                     if o.want.as_ref() == Some(&path) && o.new_px.is_none() {
                         o.next_colours = pal;
-                        o.next_light = light;
                         o.new_px = px;
                     } else if o.shown.as_ref() == Some(&path) && o.need_old {
                         o.old_px = px;
@@ -314,7 +309,6 @@ impl AppState {
                         o.fade = if o.need_old { Some(t) } else { None };
                         let colours_changed = o.colours != o.next_colours || o.colours_of != o.want;
                         o.colours = o.next_colours.clone();
-                        o.light = o.next_light;
                         o.colours_of = o.want.clone();
                         self.outs[out].drop_mut(Kind::Wall).surf.change = Change::Full;
                         if colours_changed && self.wall.match_colours {

@@ -309,71 +309,9 @@ pub fn save_theme() {
     }
 }
 
-/// Ghostty and niri follow xiq's theme: xiq writes a small file each of them
-/// includes (`~/.config/ghostty/xiq.ghostty`, `~/.config/niri/xiq.kdl`, both
-/// git-ignored), and asks them to reload when it changes.
-fn hex6(c: Rgba) -> String {
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
-}
-
-/// The least opacity a terminal background `bg` needs over a wallpaper
-/// whose bright parts are `light` (0..1) so that what shows behind its text
-/// is no lighter than [`READABLE`]: blended, `bg·a + light·(1 − a)`.
-fn readable_alpha(light: f32, bg: Rgba) -> f32 {
-    let b = (0.2126 * bg[0] as f32 + 0.7152 * bg[1] as f32 + 0.0722 * bg[2] as f32) / 255.0;
-    if light <= READABLE || b >= READABLE {
-        return 0.0; // dark enough already (or a light background: as it is)
-    }
-    ((light - READABLE) / (light - b)).clamp(0.0, 0.95)
-}
-
-/// The lightest the background behind terminal text may end up (sRGB luma).
-const READABLE: f32 = 0.2;
-
-#[cfg(test)]
-mod readable_tests {
-    use super::*;
-
-    #[test]
-    fn unblurred_look_turns_niris_blur_off_for_the_terminal() {
-        let c = [200, 200, 200, 255];
-        assert!(!niri_theme(1, true, c, c, true).contains("window-rule"));
-        let off = niri_theme(1, true, c, c, false);
-        assert!(off.contains("match app-id=\"^com\\\\.mitchellh\\\\.ghostty$\"") && off.contains("blur false"), "{off}");
-        if let Ok(p) = std::env::var("XIQ_KDL_OUT") {
-            std::fs::write(p, off).unwrap();
-        }
-    }
-
-    #[test]
-    fn thickens_only_over_bright_wallpapers() {
-        let black = [0, 0, 0, 255];
-        assert_eq!(readable_alpha(0.15, black), 0.0, "dark wallpaper: the look's own");
-        let a = readable_alpha(0.9, black);
-        assert!((a - 0.778).abs() < 0.01, "near-white: ~78% ({a})");
-        assert!((0.9 * (1.0 - a) - READABLE).abs() < 1e-3, "lands exactly on the limit");
-    }
-}
-
-/// Ghostty: the theme's background as xiq draws it (with the focused
-/// monitor's look: frosted / glass see-through), text and accent.
-/// `blur`: blurred behind, as xiq's surfaces are with this look.
-fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba, blur: bool) -> String {
-    let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
-    format!(
-        "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
-         background = {}\nforeground = {}\ncursor-color = {}\ncursor-text = {}\n\
-         selection-background = {}\nselection-foreground = {}\nbackground-opacity = {:.2}\nbackground-blur = {}\n",
-        hex6(bg),
-        hex6(fg),
-        hex6(accent),
-        hex6(bg),
-        hex6(sel),
-        hex6(fg),
-        bg[3] as f32 / 255.0,
-        blur,
-    )
-}
+/// The compositors' window borders and shadows follow xiq's theme: xiq
+/// writes a small file each includes (`~/.config/niri/xiq.kdl`,
+/// `~/.config/hypr/xiq.lua`, both git-ignored), and has them reload it.
 
 /// The window border xiq's outline asks for: (active, inactive) colours as
 /// RRGGBBAA hex, or `None` for off. xiq's own outline (`deco_for`: the
@@ -393,9 +331,7 @@ fn border_colours(outline: u8, fg: Rgba, accent: Rgba) -> Option<(String, String
 
 /// niri: the window border follows xiq's outline (off / subtle / accent),
 /// the window shadows its shadow switch.
-/// `term_blur`: the terminal blurred behind (xiq's look); off, niri's blur
-/// behind every window is switched off for it.
-fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba, term_blur: bool) -> String {
+fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
     let ring = match border_colours(outline, fg, accent) {
         Some((a, i)) => format!("    focus-ring {{ off; }}\n    border {{\n        on\n        width 1\n        active-color \"#{a}\"\n        inactive-color \"#{i}\"\n    }}\n"),
         None => "    focus-ring { off; }\n    border { off; }\n".to_string(),
@@ -405,12 +341,7 @@ fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba, term_blur: bool
     } else {
         "    shadow { off; }\n"
     };
-    let term = if term_blur {
-        ""
-    } else {
-        "window-rule {\n    match app-id=\"^com\\\\.mitchellh\\\\.ghostty$\"\n    background-effect {\n        blur false\n    }\n}\n"
-    };
-    format!("// Written by xiq (Settings → Theme: outline, shadow, accent, look) — don't edit; config.kdl includes it.\nlayout {{\n{ring}{shadow}}}\n{term}")
+    format!("// Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; config.kdl includes it.\nlayout {{\n{ring}{shadow}}}\n")
 }
 
 /// Hyprland: the same as niri — the active border from the outline, window
@@ -437,7 +368,7 @@ fn write_if_changed(path: &std::path::Path, text: &str) -> bool {
 }
 
 impl AppState {
-    /// Bring Ghostty's and niri's theme files up to date (cheap when
+    /// Bring niri's and Hyprland's theme files up to date (cheap when
     /// nothing changed: a compare). With the wallpaper's colours matched,
     /// the focused monitor's are the ones shown.
     pub(super) fn export_theme(&mut self) {
@@ -447,32 +378,6 @@ impl AppState {
         // As xiq draws it: frosted with Settings → Theme's frosted accents.
         let accent = if N::frost_accents() || N::frost_contents() { N::frosted(accent) } else { accent };
         let fg = Role::Text.get();
-        // The background as the focused monitor's look draws it.
-        let mut bg = Role::Background.get();
-        let name = self.outs.get(self.focused_out()).map(|o| o.name.clone()).unwrap_or_default();
-        let look = self.bar_prefs.of(&name).look.unwrap_or_else(|| {
-            N::set_monitor_look(None);
-            N::bar_look()
-        });
-        bg[3] = match look {
-            1 => (bg[3] as f32 * 0.62) as u8,
-            2 => 0,
-            3 => (bg[3] as f32 * 0.45) as u8,
-            _ => bg[3],
-        };
-        // Blurred behind as xiq's own surfaces are with this look: a
-        // background there at all, and see-through (or the Frosted look).
-        let term_blur = bg[3] > 0 && (Role::Background.get()[3] < 250 || look == super::widget::LOOK_FROST);
-        // ...but never so thin that text can't be read: over a bright
-        // wallpaper it thickens just enough (dark ones keep the look's).
-        if let Some(light) = self.outs.get(self.focused_out()).and_then(|o| o.wall.light) {
-            bg[3] = bg[3].max((readable_alpha(light, bg) * 255.0).round() as u8);
-        }
-        let gdir = home.join(".config/ghostty");
-        if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent, term_blur)) {
-            // Ghostty reloads its config on SIGUSR2 (every open window).
-            let _ = std::process::Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
-        }
         let hdir = home.join(".config/hypr");
         if hdir.is_dir() && write_if_changed(&hdir.join("xiq.lua"), &hypr_theme(N::outline_mode(), N::shadows(), fg, accent)) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             let _ = std::process::Command::new("hyprctl").arg("reload").stdout(std::process::Stdio::null()).status();
@@ -481,7 +386,7 @@ impl AppState {
         // (niri watches its included files: it reloads by itself — asking it
         // to as well popped a "Reloaded the configuration" toast each time.)
         if ndir.is_dir() {
-            write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent, term_blur));
+            write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent));
         }
     }
 

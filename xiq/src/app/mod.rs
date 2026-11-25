@@ -798,7 +798,7 @@ impl AppState {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.reap();
-        // Ghostty / niri follow the theme (rewritten only when it changes).
+        // niri / Hyprland follow the theme (rewritten only when it changes).
         self.export_theme();
         if std::mem::take(&mut self.trim_due) {
             unsafe { libc::malloc_trim(0) };

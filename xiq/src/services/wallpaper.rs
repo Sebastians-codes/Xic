@@ -21,8 +21,7 @@ pub enum Job {
 pub enum Done {
     /// `pal`: from its thumbnail — what the picker computes too, so the
     /// candidates match.
-    /// `light`: how bright its bright parts are ([`brightness`]).
-    Full { path: PathBuf, out: usize, px: Option<Arc<Vec<u32>>>, w: u32, h: u32, pal: Option<Palette>, light: Option<f32> },
+    Full { path: PathBuf, out: usize, px: Option<Arc<Vec<u32>>>, w: u32, h: u32, pal: Option<Palette> },
     Thumb { path: PathBuf, px: Option<Arc<Vec<u32>>> },
 }
 
@@ -87,37 +86,6 @@ pub fn cover_scale(src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Vec<u32> {
         }
     }
     out
-}
-
-/// How bright a picture's bright parts are, 0..1 (sRGB luma): the 90th
-/// percentile of its 32 px blocks' averages — blocks, since what shows
-/// behind a window is blurred; the bright tenth, since text has to read
-/// over those too.
-pub fn brightness(px: &[u32], w: u32, h: u32) -> f32 {
-    const B: u32 = 32;
-    let luma = |p: u32| (0.2126 * ((p >> 16) & 0xff) as f32 + 0.7152 * ((p >> 8) & 0xff) as f32 + 0.0722 * (p & 0xff) as f32) / 255.0;
-    let mut blocks = Vec::new();
-    for by in (0..h).step_by(B as usize) {
-        for bx in (0..w).step_by(B as usize) {
-            let (mut s, mut n) = (0.0, 0);
-            for y in (by..(by + B).min(h)).step_by(4) {
-                for x in (bx..(bx + B).min(w)).step_by(4) {
-                    if let Some(&p) = px.get((y * w + x) as usize) {
-                        s += luma(p);
-                        n += 1;
-                    }
-                }
-            }
-            if n > 0 {
-                blocks.push(s / n as f32);
-            }
-        }
-    }
-    if blocks.is_empty() {
-        return 0.0;
-    }
-    blocks.sort_by(|a, b| a.total_cmp(b));
-    blocks[(blocks.len() - 1) * 9 / 10]
 }
 
 /// A colour's hue and chroma in OKLCH (perceptual: equal steps look
@@ -339,8 +307,7 @@ impl Loader {
                         Job::Full { path, w, h, out } => {
                             let px = decode(&path).map(|img| Arc::new(cover_scale(&img.rgba, img.w, img.h, w, h)));
                             let pal = thumb(&path).and_then(|t| palette(&t));
-                            let light = px.as_ref().map(|p| brightness(p, w, h));
-                            if done_tx.send(Done::Full { path, out, px, w, h, pal, light }).is_err() {
+                            if done_tx.send(Done::Full { path, out, px, w, h, pal }).is_err() {
                                 break;
                             }
                             poke();
