@@ -383,7 +383,7 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
     y += ROW_H;
     // (Only for an always-visible pill: a hiding one reserves nothing. A
     // classic bar always reserves its space.)
-    let can = notch && m.bar.clock && m.bar.clock_mode == 0;
+    let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock);
     let why = match (notch, m.bar.clock, m.bar.clock_mode) {
         (false, _, 0) => "windows stay below the bar".to_string(),
         (false, _, 1) => "off while the bar is set to Autohide".to_string(),
@@ -394,9 +394,7 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
     };
     label(&mut items, y, "Reserve space", &why);
-    if notch {
-        switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
-    } // (a classic bar reserves its space by itself while always visible)
+    switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
     y += ROW_H + GAP;
 
     // DOCK

@@ -92,7 +92,10 @@ impl AppState {
 
     pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, h: u32, style: u8) {
         let sw = if self.outs[i].screen_w > 0 { self.outs[i].screen_w } else { w };
-        let prefs_mode = self.bar_prefs.of(&self.outs[i].name).clock_mode;
+        let (prefs_mode, prefs_reserve) = {
+            let b = self.bar_prefs.of(&self.outs[i].name);
+            (b.clock_mode, b.reserve)
+        };
         // Slid up out of sight by this much (autohide / dodge): the shadow
         // under it goes too.
         let away = N::BAR_H + if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
@@ -111,9 +114,9 @@ impl AppState {
                 o.sized = true;
                 o.bar_req_h = want_h;
             }
-            // Always visible: windows tile below it. Hiding (autohide /
-            // dodge): it floats over them, on the screen edge.
-            let zone = if prefs_mode == 0 { N::BAR_H as i32 } else { -1 };
+            // Reserving (Settings, while always visible): windows tile
+            // below it. Else it floats over them, on the screen edge.
+            let zone = if prefs_mode == 0 && prefs_reserve { N::BAR_H as i32 } else { -1 };
             if o.bar_zone != zone {
                 if let Some(layer) = &o.bar.layer {
                     layer.set_exclusive_zone(if zone < 0 { -1 } else { upi(zone, o.ui_scale()) });
