@@ -314,10 +314,11 @@ fn hex6(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// Ghostty: the theme's background (with its opacity), text and accent.
+/// Ghostty: the theme's background as xiq draws it (its look's opacity:
+/// frosted / glass are see-through, blurred behind), text and accent.
 fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
     let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
-    let opacity = (bg[3] as f32 / 255.0).clamp(0.6, 1.0);
+    let opacity = (bg[3] as f32 / 255.0).clamp(0.25, 1.0);
     format!(
         "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
          background = {}\nforeground = {}\ncursor-color = {}\ncursor-text = {}\n\
@@ -348,6 +349,21 @@ fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
     format!("// Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; config.kdl includes it.\nlayout {{\n{ring}{shadow}}}\n")
 }
 
+/// Hyprland: the same as niri — the active border from the outline, window
+/// shadows from the shadow switch.
+fn hypr_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
+    let (size, active) = match outline {
+        1 => (1, format!("rgba({:02x}{:02x}{:02x}38)", fg[0], fg[1], fg[2])),
+        2 => (1, format!("rgba({:02x}{:02x}{:02x}e6)", accent[0], accent[1], accent[2])),
+        _ => (0, "rgba(00000000)".to_string()),
+    };
+    format!(
+        "-- Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; hyprland.lua loads it.\n\
+         hl.config({{\n    general = {{\n        border_size = {size},\n        col = {{ active_border = \"{active}\", inactive_border = \"rgba(00000000)\" }},\n    }},\n\
+         \x20   decoration = {{ shadow = {{ enabled = {shadow} }} }},\n}})\n"
+    )
+}
+
 /// Write `text` to `path` if it differs; true if it did.
 fn write_if_changed(path: &std::path::Path, text: &str) -> bool {
     if std::fs::read_to_string(path).is_ok_and(|t| t == text) {
@@ -365,11 +381,28 @@ impl AppState {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
         let wall = if self.wall.match_colours { self.outs.get(self.focused_out()).and_then(|o| o.wall.col_shown) } else { None };
         let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
-        let (bg, fg) = (Role::Background.get(), Role::Text.get());
+        let fg = Role::Text.get();
+        // The background as the focused monitor's look draws it.
+        let mut bg = Role::Background.get();
+        let name = self.outs.get(self.focused_out()).map(|o| o.name.clone()).unwrap_or_default();
+        let look = self.bar_prefs.of(&name).look.unwrap_or_else(|| {
+            N::set_monitor_look(None);
+            N::bar_look()
+        });
+        bg[3] = match look {
+            1 => (bg[3] as f32 * 0.62) as u8,
+            2 => 0,
+            3 => (bg[3] as f32 * 0.45) as u8,
+            _ => bg[3],
+        };
         let gdir = home.join(".config/ghostty");
         if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent)) {
             // Ghostty reloads its config on SIGUSR2 (every open window).
             let _ = std::process::Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
+        }
+        let hdir = home.join(".config/hypr");
+        if hdir.is_dir() && write_if_changed(&hdir.join("xiq.lua"), &hypr_theme(N::outline_mode(), N::shadows(), fg, accent)) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            let _ = std::process::Command::new("hyprctl").arg("reload").stdout(std::process::Stdio::null()).status();
         }
         let ndir = home.join(".config/niri");
         if ndir.is_dir() && write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent)) && std::env::var_os("NIRI_SOCKET").is_some() {
