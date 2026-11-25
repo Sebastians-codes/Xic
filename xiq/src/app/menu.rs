@@ -50,6 +50,8 @@ pub enum Choice {
     FrostContents,
     /// Show on every monitor (mirrored) / just this one.
     Mirror,
+    /// Group with the applets it touches (they move as one) / ungroup.
+    Group,
     /// Back to the designed size (after Ctrl+drag resizing).
     ResetSize,
     /// Open the accent colour picker.
@@ -194,7 +196,7 @@ fn rows(c: &Content) -> Vec<Row> {
             v.push(head("edges"));
             v.extend((0..3).map(|o| Row::Item(Choice::Outline(o))));
             v.extend([Row::Item(Choice::Shadow), Row::Item(Choice::TextShadow), Row::Item(Choice::FrostAccent), Row::Item(Choice::FrostContents), Row::Sep]);
-            v.extend([Row::Item(Choice::Lock), Row::Item(Choice::Mirror)]);
+            v.extend([Row::Item(Choice::Lock), Row::Item(Choice::Group), Row::Item(Choice::Mirror)]);
             if let Content::Widget(_, w) = c {
                 if (w.scale - 1.0).abs() > 0.01 || w.size.is_some() {
                     v.push(Row::Item(Choice::ResetSize));
@@ -272,6 +274,7 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
             (names.get(s as usize).copied().unwrap_or("?"), w.style == s)
         }
         (Choice::Mirror, Some(w)) => ("Show on all monitors", w.mirror),
+        (Choice::Group, Some(w)) => (if w.group.is_some() { "Ungroup" } else { "Group with applets it touches" }, false),
         (Choice::ResetSize, Some(w)) => {
             return match w.size {
                 Some((a, b)) => (format!("Reset size ({a}\u{00d7}{b})"), false),
@@ -698,8 +701,18 @@ impl AppState {
         let wk = m.widget;
         match c {
             Choice::Lock => {
+                // (A group locks as one.)
                 let locked = !w.locked;
-                self.edit_widget(wk, out, |w| w.locked = locked)
+                for k in self.group_members(wk, out) {
+                    self.edit_widget(k, out, |w| w.locked = locked);
+                }
+            }
+            Choice::Group => {
+                if w.group.is_some() {
+                    self.ungroup(wk, out);
+                } else {
+                    self.group_with_neighbours(wk, out);
+                }
             }
             Choice::OnTop => self.edit_widget(wk, out, |w| w.top = true),
             Choice::Behind => self.edit_widget(wk, out, |w| w.top = false),
@@ -877,7 +890,7 @@ mod tests {
     fn every_choice_has_a_row_target() {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
         let fonts = FontSet::new(p(), p());
-        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
+        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
         for k in [Kind::W(W::Np), Kind::W(W::Cal), Kind::W(W::Stats)] {
             let c = Content::Widget(k, &w);
             let (_, hits) = layout(&c, None, &fonts);

@@ -46,6 +46,8 @@ pub struct Widget {
     pub frost_accent: Option<bool>,
     /// Frosted contents (all text and marks) here (`None`: off).
     pub frost_contents: Option<bool>,
+    /// Grouped applets (the same id, on the same monitor) move as one.
+    pub group: Option<u32>,
 }
 
 pub const LOOK_CARD: u8 = 0;
@@ -247,6 +249,7 @@ impl Widgets {
                         text_shadow: w["text_shadow"].as_bool(),
                         frost_accent: w["frost_accent"].as_bool(),
                         frost_contents: w["frost_contents"].as_bool(),
+                        group: w["group"].as_u64().map(|g| g as u32),
                     };
                     // "kind@output" (older files: just "kind").
                     let kind = W::from_key(k.split('@').next()?)?;
@@ -265,6 +268,7 @@ impl Widgets {
                         "output": w.output, "x": w.x, "y": w.y, "locked": w.locked, "top": w.top,
                         "style": w.style, "look": w.look, "mirror": w.mirror, "scale": w.scale, "size": w.size.map(|(a, b)| [a, b]),
                         "outline": w.outline, "shadow": w.shadow, "text_shadow": w.text_shadow, "frost_accent": w.frost_accent, "frost_contents": w.frost_contents,
+                        "group": w.group,
                     });
                     (format!("{}@{out}", k.key()), v)
                 })
@@ -280,6 +284,9 @@ impl Widgets {
     }
 
     pub fn save(&self) {
+        if cfg!(test) {
+            return; // (tests never touch the real widgets.json)
+        }
         let Some(path) = state_file() else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -484,7 +491,7 @@ impl AppState {
     /// before the drop, and start the detach animation.
     fn add_widget(&mut self, w: W, out: usize, x: i32, y: i32) {
         let name = self.outs[out].name.clone();
-        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
+        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
         // Detached on this monitor before: everything as it was (design,
         // look, place, lock, layer).
         let widget = self.widgets.1.remove(&(w, name.clone())).map(|old| Widget { mirror: false, ..old }).unwrap_or(fresh);
@@ -524,9 +531,19 @@ impl AppState {
     pub(super) fn place_preset(&mut self, wk: Kind, i: usize, preset: Preset) {
         let Some(o) = self.outs.get(i) else { return };
         let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
-        // This card and the others on this output, in screen coordinates.
+        // This card (its group: all of it) and the others on this output,
+        // in screen coordinates.
+        let members = self.group_members(wk, i);
+        if members.len() > 1 {
+            let Some(b) = self.group_box(i, &members) else { return };
+            let others = self.cards_except(i, &members);
+            crate::bar::full::refresh_gaps();
+            let gap = crate::bar::full::gaps().0 as i32;
+            let (bx, y) = preset.place(o.screen_w as i32, sh as i32, b.w as i32, b.h as i32, &others, gap, o.bar_zone.max(0));
+            return self.shift_group(i, &members, bx - b.x as i32, y - b.y as i32);
+        }
         let Some(me) = self.card_at(wk, i, 0, 0) else { return };
-        let others = self.other_cards(wk, i);
+        let others = self.cards_except(i, &[wk]);
         crate::bar::full::refresh_gaps();
         let gap = crate::bar::full::gaps().0 as i32;
         let (bx, y) = preset.place(o.screen_w as i32, sh as i32, me.w as i32, me.h as i32, &others, gap, o.bar_zone.max(0));
@@ -550,7 +567,7 @@ impl AppState {
             self.widgets.edit(w, &name, |v| v.mirror = false);
         } else {
             for o in self.outs.iter().map(|o| o.name.clone()).collect::<Vec<_>>() {
-                let copy = Widget { output: o.clone(), mirror: true, ..me.clone() };
+                let copy = Widget { output: o.clone(), mirror: true, group: None, ..me.clone() };
                 self.widgets.0.insert((w, o), copy);
             }
         }
@@ -581,7 +598,8 @@ impl AppState {
                 _ => {}
             }
             if let Some(old) = self.widgets.0.remove(&k) {
-                self.widgets.1.insert(k, Widget { mirror: false, ..old }); // remembered for next time
+                // (Remembered for next time; out of its group.)
+                self.widgets.1.insert(k, Widget { mirror: false, group: None, ..old });
             }
         }
         for o in &mut self.outs {
@@ -712,13 +730,13 @@ impl AppState {
         Some(Rect::new((x + f).max(0) as u32, y.max(0) as u32, g.body_w, g.h.saturating_sub(shadow)))
     }
 
-    /// The other widgets' cards shown on output `i`.
-    fn other_cards(&self, kind: Kind, i: usize) -> Vec<Rect> {
+    /// The cards shown on output `i`, but for `skip`'s.
+    fn cards_except(&self, i: usize, skip: &[Kind]) -> Vec<Rect> {
         let Some(o) = self.outs.get(i) else { return Vec::new() };
         W::ALL
             .iter()
             .map(|k| Kind::W(*k))
-            .filter(|k| *k != kind)
+            .filter(|k| !skip.contains(k))
             .filter_map(|k| {
                 let d = o.drop(k);
                 d.drawn_h?; // shown here
@@ -728,10 +746,134 @@ impl AppState {
             .collect()
     }
 
+    /// Widget `kind`'s group on output `out` (just itself when ungrouped).
+    pub(super) fn group_members(&self, kind: Kind, out: usize) -> Vec<Kind> {
+        let Some(name) = self.outs.get(out).map(|o| o.name.as_str()) else { return vec![kind] };
+        let Some(id) = self.widgets.get(kind, name).and_then(|w| w.group) else { return vec![kind] };
+        W::ALL.iter().map(|k| Kind::W(*k)).filter(|k| self.widgets.get(*k, name).is_some_and(|w| w.group == Some(id))).collect()
+    }
+
+    /// The box around a group's cards (where they are now).
+    fn group_box(&self, out: usize, members: &[Kind]) -> Option<Rect> {
+        let name = &self.outs.get(out)?.name;
+        let cards: Vec<Rect> = members
+            .iter()
+            .filter_map(|k| {
+                let w = self.widgets.get(*k, name)?;
+                self.card_at(*k, out, w.x, w.y)
+            })
+            .collect();
+        let x0 = cards.iter().map(|r| r.x).min()?;
+        let y0 = cards.iter().map(|r| r.y).min()?;
+        let x1 = cards.iter().map(|r| r.right()).max()?;
+        let y1 = cards.iter().map(|r| r.bottom()).max()?;
+        Some(Rect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+
+    /// Move every member of a group by (dx, dy).
+    fn shift_group(&mut self, out: usize, members: &[Kind], dx: i32, dy: i32) {
+        if (dx, dy) == (0, 0) {
+            return;
+        }
+        let Some(name) = self.outs.get(out).map(|o| o.name.clone()) else { return };
+        for k in members {
+            if let Some(w) = self.widgets.get_mut(*k, &name) {
+                w.x += dx;
+                w.y += dy;
+                self.outs[out].drop_mut(*k).surf.change = Change::Full;
+            }
+        }
+        if self.w_drag.is_none() {
+            self.widgets.save();
+        }
+    }
+
+    /// Dragging a grouped widget to margins (x, y): the whole group goes
+    /// along, kept on screen and snapped as one (its outer edges).
+    fn move_group(&mut self, kind: Kind, out: usize, x: f64, y: f64, members: &[Kind]) {
+        let Some(o) = self.outs.get(out) else { return };
+        let Some(cur) = self.widgets.get(kind, &o.name).map(|w| (w.x, w.y)) else { return };
+        let Some(b) = self.group_box(out, members) else { return };
+        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sw = o.screen_w as i32;
+        let (bx, by, br, bb) = (b.x as i32, b.y as i32, b.right() as i32, b.bottom() as i32);
+        let dx = (x.round() as i32 - cur.0).clamp(-bx, (sw - br).max(-bx));
+        let dy = (y.round() as i32 - cur.1).clamp(-by, (sh - bb).max(-by));
+        let moved = Rect::new((bx + dx) as u32, (by + dy) as u32, b.w, b.h);
+        let (sx, sy) = snap(moved, o.screen_w, sh as u32, o.bar_zone.max(0) as u32, crate::bar::full::gaps().0, &self.cards_except(out, members));
+        self.shift_group(out, members, dx + sx, dy + sy);
+    }
+
+    /// Group widget `kind` with every widget it touches (within a gap or
+    /// so), and those they touch, on output `out` — joining any groups
+    /// they're in. Nothing touching: nothing to group.
+    pub(super) fn group_with_neighbours(&mut self, kind: Kind, out: usize) {
+        let Some(name) = self.outs.get(out).map(|o| o.name.clone()) else { return };
+        let reach = crate::bar::full::gaps().0 as i32 + 6;
+        let shown: Vec<(Kind, Rect)> = W::ALL
+            .iter()
+            .map(|k| Kind::W(*k))
+            .filter_map(|k| {
+                let d = self.outs[out].drop(k);
+                d.drawn_h?;
+                let (x, y) = d.pos?;
+                Some((k, self.card_at(k, out, x, y)?))
+            })
+            .collect();
+        let near = |a: Rect, b: Rect| {
+            let (ax, ay, ar, ab) = (a.x as i32 - reach, a.y as i32 - reach, a.right() as i32 + reach, a.bottom() as i32 + reach);
+            ax < b.right() as i32 && (b.x as i32) < ar && ay < b.bottom() as i32 && (b.y as i32) < ab
+        };
+        let mut found = vec![kind];
+        let mut k = 0;
+        while k < found.len() {
+            let Some(r) = shown.iter().find(|(s, _)| *s == found[k]).map(|(_, r)| *r) else { k += 1; continue };
+            for (other, rect) in &shown {
+                if !found.contains(other) && near(r, *rect) {
+                    found.push(*other);
+                }
+            }
+            k += 1;
+        }
+        // (Their groups come along whole.)
+        for m in found.clone() {
+            for g in self.group_members(m, out) {
+                if !found.contains(&g) {
+                    found.push(g);
+                }
+            }
+        }
+        if found.len() < 2 {
+            return;
+        }
+        let id = self.widgets.0.values().filter_map(|w| w.group).max().map_or(1, |g| g + 1);
+        for m in &found {
+            if let Some(w) = self.widgets.get_mut(*m, &name) {
+                w.group = Some(id);
+            }
+        }
+        self.widgets.save();
+    }
+
+    /// Break widget `kind`'s group on output `out` up.
+    pub(super) fn ungroup(&mut self, kind: Kind, out: usize) {
+        let Some(name) = self.outs.get(out).map(|o| o.name.clone()) else { return };
+        for m in self.group_members(kind, out) {
+            if let Some(w) = self.widgets.get_mut(m, &name) {
+                w.group = None;
+            }
+        }
+        self.widgets.save();
+    }
+
     /// Put widget `kind` at margins (x, y), kept on output `out`'s screen,
     /// snapped (see [`snap`]) to the screen's edges, the bar and the other
     /// widgets — one gap from each, the compositor's own between windows.
     fn move_widget(&mut self, kind: Kind, out: usize, x: f64, y: f64) {
+        let members = self.group_members(kind, out);
+        if members.len() > 1 {
+            return self.move_group(kind, out, x, y, &members);
+        }
         let Some(o) = self.outs.get(out) else { return };
         let Some(g) = o.drop(kind).geom else { return };
         let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
@@ -741,7 +883,7 @@ impl AppState {
         if let Some(card) = self.card_at(kind, out, nx, ny) {
             // (What the bar reserves at the top: below it.)
             let top = o.bar_zone.max(0) as u32;
-            let (dx, dy) = snap(card, o.screen_w, sh, top, crate::bar::full::gaps().0, &self.other_cards(kind, out));
+            let (dx, dy) = snap(card, o.screen_w, sh, top, crate::bar::full::gaps().0, &self.cards_except(out, &[kind]));
             nx += dx;
             ny += dy;
         }
@@ -1061,10 +1203,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_applets_move_as_one() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::mem::forget(peer);
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        let mut o = Out::new(<wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade()));
+        (o.name, o.screen_w, o.geom_w, o.geom_h) = ("A".into(), 1920, 1920, 1080);
+        app.outs.push(o);
+        let w = |x, y| Widget { output: "A".into(), x, y, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
+        // Two cards one above the other (touching), one far away.
+        for (k, (x, y)) in [(W::Clock, (100, 100)), (W::Cal, (100, 306)), (W::Stats, (900, 600))] {
+            app.widgets.0.insert((k, "A".into()), w(x, y));
+            let d = app.outs[0].drop_mut(Kind::W(k));
+            d.geom = Some(crate::bar::nowplaying::Geom { margin_left: 0, w: 200 + 2 * F, h: 200, body_w: 200 });
+            d.pos = Some((x, y));
+            d.drawn_h = Some(200);
+        }
+        app.group_with_neighbours(Kind::W(W::Clock), 0);
+        let m = app.group_members(Kind::W(W::Clock), 0);
+        assert!(m.len() == 2 && m.contains(&Kind::W(W::Cal)), "the touching one joins; the far one doesn't: {m:?}");
+        // Dragging the calendar moves the clock along by the same amount.
+        app.move_widget(Kind::W(W::Cal), 0, 400.0, 506.0);
+        let at = |app: &AppState, k| app.widgets.get(Kind::W(k), "A").map(|w| (w.x, w.y)).unwrap();
+        assert_eq!(at(&app, W::Cal), (400, 506));
+        assert_eq!(at(&app, W::Clock), (400, 300));
+        assert_eq!(at(&app, W::Stats), (900, 600), "not in the group");
+        // Ungrouped: each on its own again.
+        app.ungroup(Kind::W(W::Clock), 0);
+        app.move_widget(Kind::W(W::Cal), 0, 500.0, 506.0);
+        assert_eq!(at(&app, W::Clock), (400, 300));
+    }
+
+    #[test]
     fn widgets_round_trip_json() {
-        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
+        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
         let ws = Widgets(
-            [((W::Np, "OUT-A".into()), w("OUT-A", -12, 3, false)), ((W::Np, "OUT-B".into()), w("OUT-B", 40, 5, false))].into_iter().collect(),
+            [((W::Np, "OUT-A".into()), Widget { group: Some(7), ..w("OUT-A", -12, 3, false) }), ((W::Np, "OUT-B".into()), w("OUT-B", 40, 5, false))].into_iter().collect(),
             [((W::Cal, "OUT-A".into()), w("OUT-A", 5, 1, false))].into_iter().collect(),
         );
         assert_eq!(Widgets::parse(&ws.to_json()), ws, "two monitors, each its own now playing");
@@ -1076,7 +1251,7 @@ mod tests {
 
     #[test]
     fn mirrored_edits_follow_but_others_dont() {
-        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
+        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None };
         let mut ws = Widgets::default();
         ws.0.insert((W::Stats, "A".into()), w("A", true));
         ws.0.insert((W::Stats, "B".into()), w("B", true));
