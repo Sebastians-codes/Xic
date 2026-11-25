@@ -333,13 +333,25 @@ fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
     )
 }
 
-/// niri: the focus ring follows xiq's outline (off / subtle / accent), the
-/// window shadows its shadow switch.
+/// The window border xiq's outline asks for: (active, inactive) colours as
+/// RRGGBBAA hex, or `None` for off. Like xiq's own outline every window gets
+/// one (the focused one stronger) — a ring on the focused one alone, outside
+/// the window, all but vanished against the light, blurred desktop.
+fn border_colours(outline: u8, fg: Rgba, accent: Rgba) -> Option<(String, String)> {
+    let h = |c: Rgba, a: u8| format!("{:02x}{:02x}{:02x}{a:02x}", c[0], c[1], c[2]);
+    match outline {
+        1 => Some((h(fg, 0x60), h(fg, 0x26))),
+        2 => Some((h(accent, 0xe6), h(accent, 0x48))),
+        _ => None,
+    }
+}
+
+/// niri: the window border follows xiq's outline (off / subtle / accent),
+/// the window shadows its shadow switch.
 fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
-    let ring = match outline {
-        1 => format!("    focus-ring {{\n        width 1\n        active-color \"{}38\"\n        inactive-color \"#00000000\"\n    }}\n", hex6(fg)),
-        2 => format!("    focus-ring {{\n        width 1\n        active-color \"{}e6\"\n        inactive-color \"#00000000\"\n    }}\n", hex6(accent)),
-        _ => "    focus-ring { off; }\n".to_string(),
+    let ring = match border_colours(outline, fg, accent) {
+        Some((a, i)) => format!("    focus-ring {{ off; }}\n    border {{\n        on\n        width 1\n        active-color \"#{a}\"\n        inactive-color \"#{i}\"\n    }}\n"),
+        None => "    focus-ring { off; }\n    border { off; }\n".to_string(),
     };
     let shadow = if shadow {
         "    shadow {\n        on\n        softness 24\n        spread 2\n        offset x=0 y=4\n        color \"#00000070\"\n    }\n"
@@ -352,14 +364,13 @@ fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
 /// Hyprland: the same as niri — the active border from the outline, window
 /// shadows from the shadow switch.
 fn hypr_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
-    let (size, active) = match outline {
-        1 => (1, format!("rgba({:02x}{:02x}{:02x}38)", fg[0], fg[1], fg[2])),
-        2 => (1, format!("rgba({:02x}{:02x}{:02x}e6)", accent[0], accent[1], accent[2])),
-        _ => (0, "rgba(00000000)".to_string()),
+    let (size, active, inactive) = match border_colours(outline, fg, accent) {
+        Some((a, i)) => (1, format!("rgba({a})"), format!("rgba({i})")),
+        None => (0, "rgba(00000000)".to_string(), "rgba(00000000)".to_string()),
     };
     format!(
         "-- Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; hyprland.lua loads it.\n\
-         hl.config({{\n    general = {{\n        border_size = {size},\n        col = {{ active_border = \"{active}\", inactive_border = \"rgba(00000000)\" }},\n    }},\n\
+         hl.config({{\n    general = {{\n        border_size = {size},\n        col = {{ active_border = \"{active}\", inactive_border = \"{inactive}\" }},\n    }},\n\
          \x20   decoration = {{ shadow = {{ enabled = {shadow} }} }},\n}})\n"
     )
 }
@@ -405,8 +416,10 @@ impl AppState {
             let _ = std::process::Command::new("hyprctl").arg("reload").stdout(std::process::Stdio::null()).status();
         }
         let ndir = home.join(".config/niri");
-        if ndir.is_dir() && write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent)) && std::env::var_os("NIRI_SOCKET").is_some() {
-            let _ = std::process::Command::new("niri").args(["msg", "action", "load-config-file"]).stdout(std::process::Stdio::null()).status();
+        // (niri watches its included files: it reloads by itself — asking it
+        // to as well popped a "Reloaded the configuration" toast each time.)
+        if ndir.is_dir() {
+            write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent));
         }
     }
 
