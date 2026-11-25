@@ -341,7 +341,8 @@ fn border_colours(outline: u8, fg: Rgba, accent: Rgba) -> Option<(String, String
     let h = |c: Rgba, a: u8| format!("{:02x}{:02x}{:02x}{a:02x}", c[0], c[1], c[2]);
     match outline {
         1 => Some((h(fg, 0x60), h(fg, 0x26))),
-        2 => Some((h(accent, 0xe6), h(accent, 0x48))),
+        // (Its alpha as xiq draws it: a frosted accent is see-through too.)
+        2 => Some((h(accent, (accent[3] as f32 * 0.9) as u8), h(accent, (accent[3] as f32 * 0.28) as u8))),
         _ => None,
     }
 }
@@ -392,6 +393,8 @@ impl AppState {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
         let wall = if self.wall.match_colours { self.outs.get(self.focused_out()).and_then(|o| o.wall.col_shown) } else { None };
         let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
+        // As xiq draws it: frosted with Settings → Theme's frosted accents.
+        let accent = if N::frost_accents() || N::frost_contents() { N::frosted(accent) } else { accent };
         let fg = Role::Text.get();
         // The background as the focused monitor's look draws it.
         let mut bg = Role::Background.get();
