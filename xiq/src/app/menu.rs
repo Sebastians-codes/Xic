@@ -282,8 +282,8 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
         (Choice::LookAll, _) => ("Use this look everywhere", false),
         (Choice::Outline(o), Some(w)) => (["No outline", "Subtle outline", "Accent outline"][o as usize % 3], w.outline == o),
         (Choice::Shadow, Some(w)) => ("Drop shadow", w.shadow),
-        (Choice::FrostAccent, Some(w)) => ("Frosted accents", w.frost_accent.unwrap_or(N::frost_accents())),
-        (Choice::FrostContents, Some(w)) => ("Frosted contents", w.frost_contents.unwrap_or(N::frost_contents())),
+        (Choice::FrostAccent, Some(w)) => ("Frosted accents", w.frost_accent.unwrap_or(false)),
+        (Choice::FrostContents, Some(w)) => ("Frosted contents", w.frost_contents.unwrap_or(false)),
         (Choice::TextShadow, Some(w)) => {
             let auto = match c {
                 Content::Widget(Kind::W(k), _) => text_shadow_auto(*k, w),
@@ -710,16 +710,21 @@ impl AppState {
                 self.edit_widget(wk, out, |w| w.shadow = on)
             }
             Choice::FrostContents => {
-                let on = !w.frost_contents.unwrap_or(N::frost_contents());
+                let on = !w.frost_contents.unwrap_or(false);
                 self.edit_widget(wk, out, |w| w.frost_contents = Some(on))
             }
             Choice::FrostAccent => {
-                let on = !w.frost_accent.unwrap_or(N::frost_accents());
+                let on = !w.frost_accent.unwrap_or(false);
                 self.edit_widget(wk, out, |w| w.frost_accent = Some(on))
             }
             Choice::TextShadow => {
                 let Kind::W(k) = wk else { return };
                 let on = !w.text_shadow.unwrap_or(text_shadow_auto(k, &w));
+                // (Drawn apart from the items: forget the frame, or "nothing
+                // changed" would skip the redraw.)
+                for o in &mut self.outs {
+                    o.drop_mut(wk).surf.prev_items.clear();
+                }
                 self.edit_widget(wk, out, |w| w.text_shadow = Some(on))
             }
             Choice::Mirror => self.toggle_mirror(wk, out),

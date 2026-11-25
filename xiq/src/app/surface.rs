@@ -496,7 +496,7 @@ impl Surf {
         // around them too, or a shrinking shape leaves its old shadow behind.
         let changed = changed.map(|r| {
             if self.deco.deco().shadow {
-                let m = crate::ui::render::deco::SHADOW_MARGIN;
+                let m = crate::ui::render::deco::SHADOW_REACH;
                 let (x, y) = (r.x.saturating_sub(m), r.y.saturating_sub(m));
                 Rect::new(x, y, r.right() + m - x, r.bottom() + m - y)
             } else {

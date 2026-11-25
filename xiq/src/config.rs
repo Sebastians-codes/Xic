@@ -251,7 +251,27 @@ pub fn unfrosted(c: Rgba) -> Rgba {
 static FROST_CONTENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn frost_contents() -> bool {
-    FROST_CONTENTS.load(std::sync::atomic::Ordering::Relaxed)
+    FROST_CONTENTS.load(std::sync::atomic::Ordering::Relaxed) && !FROST_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Theme frosting doesn't apply to applets (they have their own, in their
+/// menu): off while one is drawn.
+static FROST_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Holds the theme's frosting off until dropped (an applet being drawn).
+pub struct ThemeFrostOff;
+
+impl ThemeFrostOff {
+    pub fn new() -> Self {
+        FROST_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        ThemeFrostOff
+    }
+}
+
+impl Drop for ThemeFrostOff {
+    fn drop(&mut self) {
+        FROST_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 pub fn set_frost_contents(on: bool) {
     FROST_CONTENTS.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -260,7 +280,7 @@ pub fn set_frost_contents(on: bool) {
 static FROST_ACCENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn frost_accents() -> bool {
-    FROST_ACCENTS.load(std::sync::atomic::Ordering::Relaxed)
+    FROST_ACCENTS.load(std::sync::atomic::Ordering::Relaxed) && !FROST_OFF.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn set_frost_accents(on: bool) {
     FROST_ACCENTS.store(on, std::sync::atomic::Ordering::Relaxed);

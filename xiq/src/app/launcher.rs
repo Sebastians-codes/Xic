@@ -323,7 +323,7 @@ impl AppState {
         // Outline / shadow (Settings → Theme); it rises from the screen's
         // bottom edge (no line there). The shadow goes under the panel.
         let deco = N::chrome_deco();
-        let mut dc = std::mem::take(&mut d.surf.deco);
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Launcher), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::BOTTOM, fonts);

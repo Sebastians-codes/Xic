@@ -34,6 +34,9 @@ const SHADOW_SOFT: f32 = 10.0;
 const SHADOW_A: f32 = 0.42;
 /// Room (layout px) a surface keeps below / beside its shape for the shadow.
 pub const SHADOW_MARGIN: u32 = 18;
+/// How far (layout px) a shadow can reach from its shape: a redraw around a
+/// changed shape covers this much, or old shadow is left behind.
+pub const SHADOW_REACH: u32 = 32;
 
 /// Which sides of the surface lie on the screen edge: no outline there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +75,10 @@ pub struct Cache {
     /// no second render), and their background's alpha.
     edge_pending: bool,
     bg_alpha: u8,
+    /// Soft text shadow (applets): the text items it's for, and its pixels.
+    text_key: Vec<Item>,
+    text_size: (u32, u32, u32),
+    text: Vec<(u32, u8)>,
 }
 
 /// The shadow is worked out at 1/`Q` resolution (it's soft: nothing is
@@ -125,6 +132,14 @@ impl Cache {
         self.deco
     }
 
+    /// Take the cache out to draw with (the surface is borrowed while it
+    /// draws), leaving a stand-in that still says how the surface is
+    /// decorated — its frame commit needs to know there's a shadow.
+    pub fn take_out(&mut self) -> Cache {
+        let deco = self.deco;
+        std::mem::replace(self, Cache { deco, ..Default::default() })
+    }
+
     /// Draw the outline (over the content). After [`Cache::under`] and the
     /// content: an outline still pending is traced from this frame.
     pub fn over(&mut self, b: &mut Buf, deco: Deco) {
@@ -142,6 +157,60 @@ impl Cache {
         paint(b, &self.edge, premul(c));
     }
 }
+
+impl Cache {
+    /// A soft shadow under `texts` (text items): their glyphs, a pixel
+    /// lower, blurred a little, faint black — drawn over the background and
+    /// under the content. (A sharp offset copy reads as doubled text.)
+    pub fn text_shadow(&mut self, b: &mut Buf, texts: &[Item], fonts: &FontSet) {
+        if texts.is_empty() {
+            return;
+        }
+        let (w, h) = (b.stride, (b.px.len() as u32) / b.stride.max(1));
+        let key = (w, h, b.s.to_bits());
+        if self.text_key.as_slice() != texts || self.text_size != key {
+            self.text.clear();
+            let white: Vec<Item> = texts
+                .iter()
+                .cloned()
+                .map(|mut it| {
+                    if let Item::Text { color, .. } = &mut it {
+                        *color = [255, 255, 255, color[3].max(160)];
+                    }
+                    it
+                })
+                .collect();
+            let mut px = vec![0u32; (w * h) as usize];
+            crate::ui::scene::CpuRenderer::new(fonts).render(&white, &mut Buf::new(&mut px, w, h, w).with_scale(b.s));
+            let (wu, hu) = (w as usize, h as usize);
+            let dy = (1.0 * b.s).round().max(1.0) as usize;
+            let mut f = vec![0f32; px.len()];
+            for y in dy..hu {
+                for x in 0..wu {
+                    f[y * wu + x] = (px[(y - dy) * wu + x] >> 24) as f32;
+                }
+            }
+            let r = (1.2 * b.s).round().max(1.0) as usize;
+            let mut tmp = vec![0f32; f.len()];
+            for _ in 0..2 {
+                box_pass(&f, &mut tmp, wu, hu, r, true);
+                box_pass(&tmp, &mut f, wu, hu, r, false);
+            }
+            for (i, v) in f.iter().enumerate() {
+                let c = (v * TEXT_SHADOW_A).round().min(255.0) as u8;
+                if c > 0 {
+                    self.text.push((i as u32, c));
+                }
+            }
+            self.text_key = texts.to_vec();
+            self.text_size = key;
+        }
+        paint(b, &self.text, premul([0, 0, 0, 255]));
+    }
+}
+
+/// The text shadow's darkness at full glyph coverage (after the blur).
+const TEXT_SHADOW_A: f32 = 0.9;
 
 /// `src` at each listed pixel's coverage, inside the buffer's drawable
 /// bounds.
@@ -259,22 +328,41 @@ fn mask(shapes: &[Item], w: u32, h: u32, s: f32, fonts: &FontSet, px: &mut Vec<u
 /// goes on there) and above an open top's `top_row`.
 fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>) {
     let (wi, hi) = (w as i64, h as i64);
-    let top_row = open.top_row as i64;
+    let top_row = (open.top_row as i64).min(hi - 1).max(0);
+    // Off an open side the shape carries on as it meets that edge (its
+    // row / column there extended outward); off a closed side, nothing. So
+    // a gap that narrows to the screen edge — between two droplets — is
+    // outlined right up to it, while a solid edge row gets no line.
     let at = |x: i64, y: i64| -> f32 {
-        let v = if open.top && y < top_row {
-            255
-        } else if y < 0 {
-            if open.top { 255 } else { 0 }
-        } else if y >= hi {
-            if open.bottom { 255 } else { 0 }
-        } else if x < 0 {
-            if open.left { 255 } else { 0 }
-        } else if x >= wi {
-            if open.right { 255 } else { 0 }
-        } else {
-            m[(y * wi + x) as usize]
-        };
-        v as f32
+        let (mut x, mut y) = (x, y);
+        if open.top && y < top_row {
+            y = top_row;
+        }
+        if y < 0 {
+            if !open.top {
+                return 0.0;
+            }
+            y = 0;
+        }
+        if y >= hi {
+            if !open.bottom {
+                return 0.0;
+            }
+            y = hi - 1;
+        }
+        if x < 0 {
+            if !open.left {
+                return 0.0;
+            }
+            x = 0;
+        }
+        if x >= wi {
+            if !open.right {
+                return 0.0;
+            }
+            x = wi - 1;
+        }
+        m[(y * wi + x) as usize] as f32
     };
     let wu = w as usize;
     let full8 = |row: &[u8], x: usize| row.len() >= x + 8 && u64::from_ne_bytes(row[x..x + 8].try_into().unwrap()) == u64::MAX;

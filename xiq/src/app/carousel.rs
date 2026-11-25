@@ -345,7 +345,7 @@ impl AppState {
         let bg = crate::ui::render::fb::premul(N::bar_bg());
         // Outline (Settings → Theme); it rises from the screen's bottom edge.
         let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
-        let mut dc = std::mem::take(&mut d.surf.deco);
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Carousel), input, changed, |b, clip| {
             let r = crate::ui::scene::CpuRenderer::new(fonts);
             if glide_only && band.x <= clip.x && clip.right() <= band.right() && band.y <= clip.y && clip.bottom() <= band.bottom() {

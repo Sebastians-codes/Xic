@@ -167,9 +167,9 @@ pub(crate) fn droplet_items(
     let dr = drop_reveal.clamp(0.0, 1.0);
     // The text rides inside the (whole) pill and fades in over the first half
     // of the roll; clipped to the pill's box.
-    let alpha = ((dr * 2.0).min(1.0) * 255.0) as u8;
+    // (Scales the text colour's own alpha: a frosted one stays frosted.)
     let mut color = N::fg();
-    color[3] = alpha;
+    color[3] = ((dr * 2.0).min(1.0) * color[3] as f32) as u8;
     let rect = Rect::new(x as u32, pill_top as u32, drop_w as u32, N::DROP_H);
     items.push(crate::ui::scene::Item::Text {
         rect,

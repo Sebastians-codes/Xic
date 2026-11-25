@@ -826,7 +826,7 @@ impl AppState {
             right: edge == Edge::Right,
             top_row: 0,
         };
-        let mut dc = std::mem::take(&mut d.surf.deco);
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             let r = crate::ui::scene::CpuRenderer::new(fonts);

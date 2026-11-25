@@ -103,16 +103,18 @@ impl Anim {
 /// Easing curves used by the QML (`Easing.InOutCubic`, `Easing.OutCubic`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Ease {
+    /// Slow-fast-slow, gently: its top speed is ~1.6× the average (cubic's
+    /// is 3×), so each frame moves about half as far mid-way — unrolls and
+    /// slides look smooth even at modest frame rates.
     #[default]
-    InOutCubic,
+    InOutSine,
     OutCubic,
 }
 
 impl Ease {
     pub fn apply(self, t: f32) -> f32 {
         match self {
-            Ease::InOutCubic if t < 0.5 => 4.0 * t * t * t,
-            Ease::InOutCubic => 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0,
+            Ease::InOutSine => (1.0 - (std::f32::consts::PI * t).cos()) / 2.0,
             Ease::OutCubic => 1.0 - (1.0 - t).powi(3),
         }
     }
@@ -135,7 +137,7 @@ pub struct Tween {
 impl Tween {
     /// InOutCubic over `dur_s` seconds.
     pub fn new(v: f32, dur_s: f32) -> Self {
-        Self { from: v, to: v, value: v, t: 1.0, dur: dur_s.max(0.001), ease: Ease::InOutCubic }
+        Self { from: v, to: v, value: v, t: 1.0, dur: dur_s.max(0.001), ease: Ease::InOutSine }
     }
 
     /// OutCubic over `dur_s` seconds (QML `Behavior` on width/color).

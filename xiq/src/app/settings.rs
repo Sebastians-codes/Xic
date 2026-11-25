@@ -565,7 +565,7 @@ impl AppState {
         let frost = frosted.then(|| crate::app::rounded_rects(0, 0, W as i32, h as i32, 20.0, 20.0));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
-        let mut dc = std::mem::take(&mut d.surf.deco);
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Settings), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));

@@ -365,7 +365,7 @@ impl AppState {
         // right edge: none along it.
         let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
         let open = crate::ui::render::deco::Open { right: true, ..crate::ui::render::deco::Open::NONE };
-        let mut dc = std::mem::take(&mut d.surf.deco);
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Notifs), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             let r = crate::ui::scene::CpuRenderer::new(fonts);

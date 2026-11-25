@@ -423,7 +423,7 @@ impl AppState {
         // top edge (where the frame's top sits before the slide) gets none.
         let deco = N::chrome_deco();
         let open = crate::ui::render::deco::Open { top_row: (slide as f32 * out.bar.sc()).round() as u32, ..crate::ui::render::deco::Open::TOP };
-        let mut deco_c = std::mem::take(&mut out.bar.deco);
+        let mut deco_c = out.bar.deco.take_out();
         let committed = out.bar.present(shm, comp, qh, sid(i, Kind::Bar), input, changed, |b, clip| {
             // Transparent background; the notch silhouette is opaque.
             b.clipped(clip).fill(0);
@@ -439,6 +439,9 @@ impl AppState {
                 b.shift_up(shift);
             }
         });
+        // (Back for the next frame: kept up to date, and it tells the next
+        // commit there's a shadow to repaint around changes.)
+        out.bar.deco = deco_c;
         if committed {
             out.bar.prev_items = items;
             out.bar.prev_slide = Some(shift);

@@ -42,9 +42,9 @@ pub struct Widget {
     /// Soft shadows behind the text; `None` = automatic (on where there's
     /// no card behind it: the Clear look, the Wave player).
     pub text_shadow: Option<bool>,
-    /// Frosted accents here; `None` = as Settings → Theme says.
+    /// Frosted accents here (`None`: off — the theme's frosting is the shell's).
     pub frost_accent: Option<bool>,
-    /// Frosted contents (all text and marks) here; `None` = as the theme.
+    /// Frosted contents (all text and marks) here (`None`: off).
     pub frost_contents: Option<bool>,
 }
 
@@ -56,8 +56,8 @@ pub const LOOK_FROST: u8 = 3;
 pub const LOOKS: [&str; 4] = ["Card", "Glass", "Clear", "Frosted"];
 
 /// Apply a background look to a widget's display list (after `card`):
-/// glass makes the card translucent; clear removes it. `text_shadow` gives
-/// the text a soft shadow so it reads on any wallpaper.
+/// glass makes the card translucent; clear removes it. (The text shadow is
+/// drawn separately, blurred, when the applet is rendered.)
 pub fn apply_look(items: &mut Vec<Item>, look: u8, text_shadow: bool) {
     match look {
         LOOK_GLASS => {
@@ -78,31 +78,7 @@ pub fn apply_look(items: &mut Vec<Item>, look: u8, text_shadow: bool) {
         }
         _ => {}
     }
-    if text_shadow {
-        {
-            let mut out = Vec::with_capacity(items.len() * 2);
-            for it in items.drain(..) {
-                if let Item::Text { rect, text, size, family, tracking, halign, valign, clip, color, .. } = &it {
-                    if color[3] > 0 {
-                        out.push(Item::Text {
-                            rect: Rect::new(rect.x + 1, rect.y + 1, rect.w, rect.h),
-                            text: text.clone(),
-                            color: [0, 0, 0, (color[3] as f32 * 0.55) as u8],
-                            size: *size,
-                            family: *family,
-                            tracking: *tracking,
-                            halign: *halign,
-                            valign: *valign,
-                            clip: *clip,
-                            tag: None,
-                        });
-                    }
-                }
-                out.push(it);
-            }
-            *items = out;
-        }
-    }
+    let _ = text_shadow; // (drawn soft at render time: `deco::Cache::text_shadow`)
 }
 
 /// Free-size limits, and how far Ctrl+drag must travel to double it.
@@ -736,6 +712,9 @@ impl AppState {
 
     pub(super) fn render_widget(&mut self, i: usize, wk: Kind, qh: &QueueHandle<AppState>) {
         let Kind::W(w_kind) = wk else { return };
+        // (Settings → Theme's frosting is for xiq's shell, not applets: they
+        // frost by their own menu options only.)
+        let _frost_off = N::ThemeFrostOff::new();
         // This monitor's own widget of this kind (a monitor that's gone
         // keeps its widgets for when it's back).
         let w = self.widgets.get(wk, &self.outs[i].name).cloned();
@@ -859,7 +838,8 @@ impl AppState {
         }
         card(&mut items, p.unwrap_or(1.0));
         // Text shadow: as set, else wherever no card sits behind the text.
-        apply_look(&mut items, w.look, w.text_shadow.unwrap_or(crate::app::menu::text_shadow_auto(w_kind, &w)));
+        let text_shadow = w.text_shadow.unwrap_or(crate::app::menu::text_shadow_auto(w_kind, &w));
+        apply_look(&mut items, w.look, text_shadow);
         crate::ui::scene::scale_items(&mut items, sc);
         let scale_rect = |r: Rect| Rect::new(sz(r.x), sz(r.y), sz(r.w), sz(r.h));
         let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: scale_rect(h.area), track: scale_rect(h.track), target: h.target }).collect();
@@ -880,11 +860,7 @@ impl AppState {
         let new_deco = d.surf.deco.deco() != deco;
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             _ if new_deco => None,
-            Some(r) if margin > 0 => {
-                let (x, y) = (r.x.saturating_sub(margin), r.y.saturating_sub(margin));
-                Some(Rect::new(x, y, r.right() + margin - x, r.bottom() + margin - y))
-            }
-            Some(r) => Some(r),
+            Some(r) => Some(r), // (`present` covers the shadow's reach around it)
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                 d.surf.change = Change::Nothing;
                 return;
@@ -892,13 +868,22 @@ impl AppState {
             None => None,
         };
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
-        let mut dc = std::mem::take(&mut d.surf.deco);
+        let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, comp, qh, sid(i, wk), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
             let visible = Rect::new(clip.x, clip.y, clip.w, gs.h.saturating_sub(clip.y).min(clip.h));
             if visible.h > 0 {
-                crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(visible));
+                let r = crate::ui::scene::CpuRenderer::new(fonts);
+                if text_shadow && !items.is_empty() {
+                    // Card, then the soft text shadow, then the content.
+                    r.render(&items[..1], &mut b.clipped(visible));
+                    let texts: Vec<Item> = items.iter().filter(|it| matches!(it, Item::Text { .. })).cloned().collect();
+                    dc.text_shadow(&mut b.clipped(visible), &texts, fonts);
+                    r.render(&items[1..], &mut b.clipped(visible));
+                } else {
+                    r.render(&items, &mut b.clipped(visible));
+                }
             }
             dc.over(&mut b.clipped(clip), deco);
         });
