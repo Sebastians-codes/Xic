@@ -430,19 +430,19 @@ impl Surf {
         comp: &WlCompositor,
         qh: &QueueHandle<AppState>,
         rects: Option<Vec<[i32; 4]>>,
-    ) {
+    ) -> bool {
         let rects = rects.map(|r| up_rects(&r, self.sc()));
         if self.blur_sent == rects {
-            return;
+            return false;
         }
-        let (Some(mgr), Some(surface)) = (mgr, self.surface.as_ref()) else { return };
+        let (Some(mgr), Some(surface)) = (mgr, self.surface.as_ref()) else { return false };
         if self.blur.is_none() {
             if rects.is_none() {
-                return;
+                return false;
             }
             self.blur = Some(mgr.get_background_effect(surface, qh, ()));
         }
-        let Some(effect) = &self.blur else { return };
+        let Some(effect) = &self.blur else { return false };
         match &rects {
             Some(rs) => {
                 let region = comp.create_region(qh, ());
@@ -455,6 +455,7 @@ impl Surf {
             None => effect.set_blur_region(None),
         }
         self.blur_sent = rects;
+        true // (applies with the next commit)
     }
 
     /// Forget everything (layer surface closed).

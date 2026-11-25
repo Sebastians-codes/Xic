@@ -1075,16 +1075,19 @@ impl AppState {
         // (A new outline / shadow redraws it all; a change under the shadow
         // redraws the shadow around it too.)
         let new_deco = d.surf.deco.deco() != deco;
+        // (Sent first: a blur switched on / off changes nothing drawn, but
+        // still needs a commit to apply.)
+        let new_blur = d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             _ if new_deco => None,
             Some(r) => Some(r), // (`present` covers the shadow's reach around it)
+            None if new_blur => Some(Rect::new(0, 0, 0, 0)),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                 d.surf.change = Change::Nothing;
                 return;
             }
             None => None,
         };
-        d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, comp, qh, sid(i, wk), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
