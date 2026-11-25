@@ -48,6 +48,40 @@ pub fn local_clock() -> Clock {
     }
 }
 
+/// How long a second hand's tick takes (it rests the rest of the second).
+const TICK_S: f64 = 0.28;
+
+/// The wall clock's seconds (local) with their fraction.
+fn now_secs() -> f64 {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    d.as_secs_f64()
+}
+
+/// How far into this second's tick (0..1; 1 = resting).
+fn tick_progress() -> f32 {
+    ((now_secs().fract() / TICK_S).min(1.0)) as f32
+}
+
+/// How long until the next second starts (the next tick).
+pub fn until_next_second() -> Duration {
+    Duration::from_secs_f64((1.0 - now_secs().fract()).max(0.001))
+}
+
+/// The second hand (0..60): springs from the last second to this one with
+/// a slight overshoot (like a quartz movement), then rests.
+fn second_hand() -> f32 {
+    let t = now_secs();
+    let s = (t.floor() as u64 % 60) as f32;
+    let p = tick_progress();
+    // OutBack: past the mark a touch, then back.
+    let (c1, c3) = (1.70158f32, 2.70158f32);
+    let e = 1.0 + c3 * (p - 1.0).powi(3) + c1 * (p - 1.0).powi(2);
+    let v = s - 1.0 + e;
+    let v = if v < 0.0 { v + 60.0 } else { v };
+    // (Quantised to 1/240 of the turn's tenths: identical frames are skipped.)
+    (v * 40.0).round() / 40.0
+}
+
 /// `/proc/net/dev` -> (rx, tx) bytes of interface `iface`.
 pub fn parse_net_dev(text: &str, iface: &str) -> Option<(u64, u64)> {
     text.lines().find_map(|l| {
@@ -137,6 +171,10 @@ pub struct WData {
     bt: HashMap<String, Tween>,
     /// Stat rings (cpu, ram, disk, battery), gliding between samples.
     rings: [Tween; 4],
+    /// An analog clock shows: its second hand ticks.
+    pub clock_secs: bool,
+    /// The second hand's last drawn position (a change = a redraw).
+    sec_drawn: f32,
     /// The album art the players show (its URL), the one before it while
     /// the new one fades in, and that fade.
     pub art_shown: Option<(String, Arc<Vec<u32>>)>,
@@ -175,6 +213,8 @@ impl Default for WData {
             level: Anim::spring(0.0, 900.0, 1.0),
             bt: HashMap::new(),
             rings: std::array::from_fn(|_| Tween::out_cubic(0.0, 0.6)),
+            clock_secs: false,
+            sec_drawn: -1.0,
             art_shown: None,
             art_prev: None,
             art_fade: Tween::out_cubic(1.0, 0.5),
@@ -343,6 +383,13 @@ impl WData {
             rings |= t.step(dt);
         }
         mark(rings, &[W::Stats]);
+        let sec = self.clock_secs.then(second_hand);
+        if let Some(s) = sec {
+            if s != self.sec_drawn {
+                self.sec_drawn = s;
+                mark(true, &[W::Clock]);
+            }
+        }
         mark(self.art_fade.step(dt), &[W::Np]);
         if !self.art_fade.is_active() {
             self.art_prev = None;
@@ -359,6 +406,7 @@ impl WData {
             spin: self.spin,
             bands: self.spectrum.bands.to_vec(),
             rings: Some(std::array::from_fn(|k| self.rings[k].value())),
+            sec,
             art_prev: self.art_prev.clone(),
             art_fade: self.art_fade.value(),
         };
@@ -373,6 +421,7 @@ impl WData {
             || self.bt.values().any(|t| t.is_active())
             || self.rings.iter().any(|t| t.is_active())
             || self.art_fade.is_active()
+            || (self.clock_secs && tick_progress() < 1.0)
     }
 
     pub fn debug(&self) -> String {
@@ -397,6 +446,7 @@ impl WData {
             || self.bt.values().any(|t| t.is_active())
             || self.rings.iter().any(|t| t.is_active())
             || self.art_fade.is_active()
+            || (self.clock_secs && tick_progress() < 1.0)
             || self.spin_on
             || self.spin_vel > 0.0
             || (self.bands_on && self.peak.is_some() && self.spectrum.busy())
@@ -420,6 +470,7 @@ impl AppState {
         let url = self.model.np.art_url.clone();
         let cur = self.art_scaled.iter().filter(|(u, _, _)| *u == url).max_by_key(|(_, s, _)| *s).map(|(_, _, px)| px.clone());
         self.wdata.track_art(&url, cur.as_ref());
+        self.wdata.clock_secs = self.widgets.any_style(W::Clock, 2);
         let pulse = self.widgets.has(W::Stats);
         self.wdata.retarget(&self.sys_stats, &self.sys_snap, pulse);
         let moved_ws = self.wdata.step(dt);
@@ -472,6 +523,11 @@ impl AppState {
             wait = Some(wait.map_or(m, |w| w.min(m)));
         }
         wait.map_or(16, |w| (w.as_millis() as i32).clamp(8, 50))
+    }
+
+    /// An analog clock shows: wake when the next second starts (its tick).
+    pub fn next_clock_deadline(&self) -> Option<Duration> {
+        self.wdata.clock_secs.then(until_next_second)
     }
 
     pub(super) fn dirty_sys_widgets(&mut self) {

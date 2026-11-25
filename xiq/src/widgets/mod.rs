@@ -174,6 +174,9 @@ pub struct Live {
     /// The stat rings, eased toward each sample (cpu, ram, disk, battery);
     /// `None` (previews, tests): the raw values.
     pub rings: Option<[f32; 4]>,
+    /// The analog clock's second hand (0..60, eased through each tick);
+    /// `None`: no live seconds (previews).
+    pub sec: Option<f32>,
     /// The previous track's art while the new one fades in over it (0..1).
     pub art_prev: Option<Arc<Vec<u32>>>,
     pub art_fade: f32,

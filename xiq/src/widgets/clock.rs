@@ -66,7 +66,14 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             // Hands in the text colour; just the minute hand takes the accent.
             b.out.push(Item::Line { x0: cx, y0: cy, x1: hx, y1: hy, width: 4.0, color: N::fg() });
             b.out.push(Item::Line { x0: cx, y0: cy, x1: mx, y1: my, width: 2.5, color: N::accent() });
+            // The second hand: thin, a short tail past the centre, ticking
+            // (springing to each second, see `WData`).
+            let sec = ctx.live.sec.unwrap_or((mins.fract() * 60.0).floor());
+            let (sx, sy) = hand(sec / 60.0, FACE_R * 0.82);
+            let (tx, ty) = hand(sec / 60.0 + 0.5, FACE_R * 0.16);
+            b.out.push(Item::Line { x0: tx, y0: ty, x1: sx, y1: sy, width: 1.2, color: with_alpha(N::accent(), 0.85) });
             b.circle(cx, cy, 3.5, N::fg());
+            b.circle(cx, cy, 1.6, N::accent());
         }
         _ => {
             b.text(Rect::new(x - 2, PAD - 15, w + 8, 52), &hhmm(&c), N::fg(), 44.0, Family::Mono, 0.0, HAlign::Left);
