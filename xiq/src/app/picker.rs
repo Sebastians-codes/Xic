@@ -314,22 +314,22 @@ fn hex6(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// Ghostty: the theme's background as xiq draws it (its look's opacity:
-/// frosted / glass are see-through, blurred behind), text and accent.
+/// Ghostty: the theme's background colour, text and accent (its opacity
+/// stays Ghostty's own).
 fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
     let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
-    let opacity = (bg[3] as f32 / 255.0).clamp(0.0, 1.0);
+    // (Colours only: how see-through the terminal is stays Ghostty's own
+    // `background-opacity`, so it stays readable over any wallpaper.)
     format!(
         "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
          background = {}\nforeground = {}\ncursor-color = {}\ncursor-text = {}\n\
-         selection-background = {}\nselection-foreground = {}\nbackground-opacity = {:.2}\n",
+         selection-background = {}\nselection-foreground = {}\n",
         hex6(bg),
         hex6(fg),
         hex6(accent),
         hex6(bg),
         hex6(sel),
         hex6(fg),
-        opacity
     )
 }
 
@@ -398,19 +398,7 @@ impl AppState {
         // As xiq draws it: frosted with Settings → Theme's frosted accents.
         let accent = if N::frost_accents() || N::frost_contents() { N::frosted(accent) } else { accent };
         let fg = Role::Text.get();
-        // The background as the focused monitor's look draws it.
-        let mut bg = Role::Background.get();
-        let name = self.outs.get(self.focused_out()).map(|o| o.name.clone()).unwrap_or_default();
-        let look = self.bar_prefs.of(&name).look.unwrap_or_else(|| {
-            N::set_monitor_look(None);
-            N::bar_look()
-        });
-        bg[3] = match look {
-            1 => (bg[3] as f32 * 0.62) as u8,
-            2 => 0,
-            3 => (bg[3] as f32 * 0.45) as u8,
-            _ => bg[3],
-        };
+        let bg = Role::Background.get();
         let gdir = home.join(".config/ghostty");
         if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent)) {
             // Ghostty reloads its config on SIGUSR2 (every open window).
