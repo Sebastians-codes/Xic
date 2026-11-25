@@ -334,17 +334,17 @@ fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
 }
 
 /// The window border xiq's outline asks for: (active, inactive) colours as
-/// RRGGBBAA hex, or `None` for off. Like xiq's own outline every window gets
-/// one (the focused one stronger) — a ring on the focused one alone, outside
-/// the window, all but vanished against the light, blurred desktop.
+/// RRGGBBAA hex, or `None` for off. Exactly xiq's own outline (`deco_for`):
+/// the text colour at 22%, or the accent (as drawn) at 90% — on every
+/// window alike, as on every xiq surface.
 fn border_colours(outline: u8, fg: Rgba, accent: Rgba) -> Option<(String, String)> {
-    let h = |c: Rgba, a: u8| format!("{:02x}{:02x}{:02x}{a:02x}", c[0], c[1], c[2]);
-    match outline {
-        1 => Some((h(fg, 0x60), h(fg, 0x26))),
-        // (Its alpha as xiq draws it: a frosted accent is see-through too.)
-        2 => Some((h(accent, (accent[3] as f32 * 0.9) as u8), h(accent, (accent[3] as f32 * 0.28) as u8))),
-        _ => None,
-    }
+    let h = |c: Rgba, a: f32| format!("{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], (c[3] as f32 * a) as u8);
+    let c = match outline {
+        1 => h(fg, 0.22),
+        2 => h(accent, 0.9),
+        _ => return None,
+    };
+    Some((c.clone(), c))
 }
 
 /// niri: the window border follows xiq's outline (off / subtle / accent),
