@@ -310,7 +310,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                     d.surf.change = Change::Nothing;
                     return;
                 }
@@ -320,9 +320,17 @@ impl AppState {
         // Frosted with the bar's look: blur behind the risen body.
         let frost = frost_theme.then(|| d.surf.trace_region(&items[..1.min(items.len())], g.w, g.h, fonts));
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
+        // Outline / shadow (Settings → Theme); it rises from the screen's
+        // bottom edge (no line there). The shadow goes under the panel.
+        let deco = N::chrome_deco();
+        let mut dc = std::mem::take(&mut d.surf.deco);
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Launcher), input, changed, |b, clip| {
-            view::draw(b, &items, &g, ext_h, clip, fonts);
+            b.clipped(clip).fill(0);
+            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
+            view::draw_content(b, &items, &g, ext_h, clip, fonts);
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         if committed {
             d.drawn_h = Some(ext_h);
             d.surf.prev_items = items;

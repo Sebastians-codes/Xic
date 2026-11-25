@@ -196,6 +196,12 @@ pub struct Surf {
     /// The shapes the blur region was last traced from, and that region.
     blur_shapes: Vec<crate::ui::scene::Item>,
     blur_traced: Vec<[i32; 4]>,
+    /// The region above was traced quickly (coarse: mid-animation), and
+    /// when the shapes last changed.
+    blur_coarse: bool,
+    blur_at: Option<Instant>,
+    /// Outline / shadow coverage around its shapes (see `ui::render::deco`).
+    pub(super) deco: crate::ui::render::deco::Cache,
 }
 
 /// Layout -> compositor (pixel) units at scale `s`.
@@ -221,7 +227,29 @@ fn up_rects(rs: &[[i32; 4]], s: f32) -> Vec<[i32; 4]> {
 /// Rasterize `shapes` (opaque) into a coverage mask and turn each row's
 /// covered spans (≥ half coverage) into rectangles, merging rows whose spans
 /// are the same.
+/// [`trace`] at a quarter of the size — only cells the shapes fill
+/// completely, so the blur never shows outside them (it may stop up to 4 px
+/// short of the edges: fine for the few frames of an animation).
+pub fn trace_coarse(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
+    const Q: u32 = 4;
+    let (w4, h4) = (w / Q, h / Q);
+    if w4 == 0 || h4 == 0 {
+        return Vec::new();
+    }
+    let scaled: Vec<crate::ui::scene::Item> = {
+        let mut v = shapes.to_vec();
+        crate::ui::scene::scale_items(&mut v, 1.0 / Q as f32);
+        v
+    };
+    trace_at(&scaled, w4, h4, fonts, 250).into_iter().map(|[x, y, rw, rh]| [x * Q as i32, y * Q as i32, rw * Q as i32, rh * Q as i32]).collect()
+}
+
 pub fn trace(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
+    trace_at(shapes, w, h, fonts, 128)
+}
+
+/// Rows of the shapes' coverage (≥ `min` alpha) merged into rectangles.
+fn trace_at(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet, min: u32) -> Vec<[i32; 4]> {
     use crate::ui::scene::Item;
     if w == 0 || h == 0 || shapes.is_empty() {
         return Vec::new();
@@ -256,9 +284,9 @@ pub fn trace(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet)
             let mut v = Vec::new();
             let mut x = 0usize;
             while x < row.len() {
-                if row[x] >> 24 >= 128 {
+                if row[x] >> 24 >= min {
                     let s = x;
-                    while x < row.len() && row[x] >> 24 >= 128 {
+                    while x < row.len() && row[x] >> 24 >= min {
                         x += 1;
                     }
                     v.push((s as i32, x as i32));
@@ -317,9 +345,13 @@ impl Surf {
     /// Wants a redraw, and the compositor is ready for one. Pacing frames on
     /// `wl_surface.frame` keeps animation in step with the display instead of
     /// committing faster than it refreshes (which drops frames unevenly).
+    /// With a frame-rate cap (Settings → Theme), also not before the cap's
+    /// interval since the last frame.
     pub(super) fn ready(&self) -> bool {
+        let cap = crate::config::fps_cap();
         self.change != Change::Nothing
             && (self.frame_cb.is_none() || self.frame_at.is_none_or(|t| t.elapsed() > FRAME_TIMEOUT))
+            && (cap == 0 || self.frame_at.is_none_or(|t| t.elapsed().as_secs_f32() >= 1.0 / cap as f32))
     }
 
     /// Unmap (attach no buffer) and free the buffers — a closed panel costs
@@ -369,10 +401,25 @@ impl Surf {
     /// follows the silhouette exactly. Cached until the shapes change.
     pub(super) fn trace_region(&mut self, shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
         if self.blur_shapes.as_slice() != shapes {
-            self.blur_traced = trace(shapes, w, h, fonts);
+            // Changing frame after frame (an unroll, a slide): a quick
+            // quarter-size trace — a full one is a whole frame's work. The
+            // exact one follows once it holds still (see `present`).
+            let animating = self.blur_at.is_some_and(|t| t.elapsed() < Duration::from_millis(80));
+            self.blur_traced = if animating { trace_coarse(shapes, w, h, fonts) } else { trace(shapes, w, h, fonts) };
+            self.blur_coarse = animating;
+            self.blur_at = Some(Instant::now());
             self.blur_shapes = shapes.to_vec();
+        } else if self.blur_coarse {
+            self.blur_traced = trace(shapes, w, h, fonts);
+            self.blur_coarse = false;
         }
         self.blur_traced.clone()
+    }
+
+    /// Nothing left to refine (no coarse blur region on screen): a frame
+    /// identical to the last may be skipped.
+    pub(super) fn settled(&self) -> bool {
+        !self.blur_coarse
     }
 
     /// Ask the compositor to blur `rects` (surface coordinates) behind this
@@ -445,6 +492,17 @@ impl Surf {
         let s = self.sc();
         let Some(surface) = self.surface.clone() else { return false };
         let full = Rect::new(0, 0, w, h);
+        // A shadow reaches past the shapes that changed: repaint that much
+        // around them too, or a shrinking shape leaves its old shadow behind.
+        let changed = changed.map(|r| {
+            if self.deco.deco().shadow {
+                let m = crate::ui::render::deco::SHADOW_MARGIN;
+                let (x, y) = (r.x.saturating_sub(m), r.y.saturating_sub(m));
+                Rect::new(x, y, r.right() + m - x, r.bottom() + m - y)
+            } else {
+                r
+            }
+        });
         let changed = changed.map(|r| crate::ui::render::fb::scale_rect_out(r, s));
         let input = up_rects(&input, s);
         if self.buffers.as_ref().is_none_or(|b| b.w != w || b.h != h) {
@@ -487,7 +545,8 @@ impl Surf {
         }
         self.frame_at = Some(Instant::now());
         surface.commit();
-        self.change = Change::Nothing;
+        // (A coarse blur region: one more frame, for the exact one.)
+        self.change = if self.blur_coarse { Change::Full } else { Change::Nothing };
         true
     }
 }

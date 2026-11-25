@@ -203,11 +203,67 @@ pub const NIGHT_MAX: u32 = 6500;
 /// `xiq accent #rrggbb`; text stays `FG`.
 static ACCENT_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(FG));
 
+/// The accent as drawn: frosted (see-through, a touch lighter) when
+/// Settings → Theme's "Frosted accents" is on.
 pub fn accent() -> Rgba {
+    let c = accent_solid();
+    if frost_accents() || frost_contents() { frosted(c) } else { c }
+}
+
+/// The theme's accent itself (never frosted).
+pub fn accent_solid() -> Rgba {
     match ACCENT_OVR.load(std::sync::atomic::Ordering::Relaxed) {
         0 => ACCENT_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes(),
         v => v.to_be_bytes(),
     }
+}
+
+/// How much of a frosted accent shows (its alpha factor).
+pub const FROST_ALPHA: f32 = 0.75;
+
+/// A colour's frosted version: lifted toward white (frosted glass reads
+/// light, not darker), partly see-through.
+pub fn frosted(c: Rgba) -> Rgba {
+    let lift = |v: u8| (v as f32 + (255.0 - v as f32) * 0.32).round() as u8;
+    [lift(c[0]), lift(c[1]), lift(c[2]), (c[3] as f32 * FROST_ALPHA).round() as u8]
+}
+
+/// Frame-rate cap for xiq's animations and redraws (Settings → Theme):
+/// 0 = the display's own rate.
+static FPS_CAP: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+pub const FPS_CHOICES: [u16; 5] = [0, 120, 60, 30, 20];
+
+pub fn fps_cap() -> u16 {
+    FPS_CAP.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_fps_cap(f: u16) {
+    FPS_CAP.store(f, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A frosted colour back to the plain one ([`frosted`] undone).
+pub fn unfrosted(c: Rgba) -> Rgba {
+    let drop = |v: u8| ((v as f32 - 255.0 * 0.32) / 0.68).round().clamp(0.0, 255.0) as u8;
+    [drop(c[0]), drop(c[1]), drop(c[2]), (c[3] as f32 / FROST_ALPHA).round().min(255.0) as u8]
+}
+
+/// Frosted contents: text, marks and accents frosted everywhere (whatever
+/// the background look).
+static FROST_CONTENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn frost_contents() -> bool {
+    FROST_CONTENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_frost_contents(on: bool) {
+    FROST_CONTENTS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+static FROST_ACCENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn frost_accents() -> bool {
+    FROST_ACCENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_frost_accents(on: bool) {
+    FROST_ACCENTS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Colours taken from the wallpaper, in force while one monitor's surfaces
@@ -251,23 +307,35 @@ pub fn bg() -> Rgba {
 }
 
 /// Text (alpha included).
+/// The text colour as drawn (frosted with Settings → Theme's "Frosted
+/// contents").
 pub fn fg() -> Rgba {
+    frost_if(fg_raw())
+}
+
+fn fg_raw() -> Rgba {
     FG_RT.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes()
 }
 
+/// `c` frosted when "Frosted contents" is on.
+fn frost_if(c: Rgba) -> Rgba {
+    if frost_contents() { frosted(c) } else { c }
+}
+
+/// (Tints keep the plain text colour: they're surfaces, not contents.)
 fn fg_alpha(f: f32) -> Rgba {
-    let c = fg();
+    let c = fg_raw();
     [c[0], c[1], c[2], (c[3] as f32 * f) as u8]
 }
 
 /// Secondary text (labels, values, inactive items): the text colour, dimmed.
 pub fn dim() -> Rgba {
-    fg_alpha(0.42)
+    frost_if(fg_alpha(0.42))
 }
 
 /// Inactive dots (unselected rows, idle workspaces).
 pub fn dot() -> Rgba {
-    fg_alpha(0.25)
+    frost_if(fg_alpha(0.25))
 }
 
 /// Hover / selection / input-field tints, from the text colour.
@@ -410,6 +478,45 @@ pub fn set_monitor_look(l: Option<u8>) {
 
 pub fn set_bar_look(l: u8) {
     BAR_LOOK.store(l.min(3), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Outline around xiq's own surfaces (bar, launcher, dock, wallpapers,
+/// settings): 0 off, 1 subtle (a faint line of the text colour), 2 accent.
+static OUTLINE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Drop shadows under them.
+static SHADOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub const OUTLINES: [&str; 3] = ["Off", "Subtle", "Accent"];
+
+pub fn outline_mode() -> u8 {
+    OUTLINE.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_outline_mode(m: u8) {
+    OUTLINE.store(m.min(2), std::sync::atomic::Ordering::Relaxed);
+}
+pub fn shadows() -> bool {
+    SHADOWS.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_shadows(on: bool) {
+    SHADOWS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An outline mode + shadow as drawn (the colours from the theme now).
+pub fn deco_for(outline: u8, shadow: bool) -> crate::ui::render::deco::Deco {
+    let outline = match outline {
+        1 => Some(fg_alpha(0.22)),
+        2 => {
+            let mut c = accent();
+            c[3] = (c[3] as f32 * 0.9) as u8;
+            Some(c)
+        }
+        _ => None,
+    };
+    crate::ui::render::deco::Deco { outline, shadow }
+}
+
+/// How xiq's own surfaces are decorated (Settings → Theme).
+pub fn chrome_deco() -> crate::ui::render::deco::Deco {
+    deco_for(outline_mode(), shadows())
 }
 
 /// The background the bar family is drawn with: the theme background

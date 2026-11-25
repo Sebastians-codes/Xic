@@ -180,7 +180,7 @@ impl<'a> CpuRenderer<'a> {
                 Item::Card { x, y, w, h, fillet, top_radius, radius, color } => {
                     crate::ui::render::path::fill_card(buf, *x, *y, *w, *h, *fillet, *top_radius, *radius, *color)
                 }
-                Item::Disc { cx, cy, r, angle, size, px } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size),
+                Item::Disc { cx, cy, r, angle, size, px, alpha } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size, *alpha),
                 Item::Rays { cx, cy, r0, width, lens, color } => {
                     crate::ui::render::path::fill_rays(buf, *cx, *cy, *r0, *width, lens, *color)
                 }
@@ -384,6 +384,27 @@ mod tests {
         CpuRenderer::new(&f).render(&items, &mut fb.view());
         let lit = fb.count_where(|px| px != 0);
         assert!(lit > 20, "text should produce ink, got {lit}");
+    }
+}
+
+/// Re-colour a display list's marks (text, strokes, fills, icons — not the
+/// background shapes) through `f`.
+pub fn map_colors(items: &mut [Item], f: impl Fn([u8; 4]) -> [u8; 4]) {
+    for it in items {
+        match it {
+            Item::Text { color, .. }
+            | Item::Arc { color, .. }
+            | Item::Rays { color, .. }
+            | Item::Line { color, .. }
+            | Item::Pill { color, .. }
+            | Item::Icon { color, .. } => *color = f(*color),
+            Item::Graph { line, fill, .. } => {
+                *line = f(*line);
+                *fill = f(*fill);
+            }
+            Item::Panel { style, .. } => style.bg = style.bg.map(&f),
+            _ => {}
+        }
     }
 }
 

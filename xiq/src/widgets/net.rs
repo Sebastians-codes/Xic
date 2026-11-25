@@ -47,15 +47,19 @@ pub fn size(style: u8, ctx: &Ctx) -> (u32, u32) {
     }
 }
 
-/// The VPN lock icon at (x, y) (12 wide): shackle up = open.
-fn lock(b: &mut B, x: f32, y: f32, shut: f32, c: [u8; 4]) {
-    b.rect(Rect::new(x as u32, (y + 9.0) as u32, 12, 9), c, 2.0);
-    let lift = (1.0 - shut) * 4.0;
+/// The VPN lock icon from x, centred (shut) on the line y = `cy`, at scale
+/// `s` (1 = 12 wide, ~13 tall: for 13 px text): shackle up = open.
+fn lock(b: &mut B, x: f32, cy: f32, s: f32, shut: f32, c: [u8; 4]) {
+    // Shut, the icon runs from 4.4·s above the body's top to its bottom
+    // (9·s): centring that span puts the body's top 2.3·s above `cy`.
+    let top = cy - 2.3 * s;
+    b.rect(Rect::new(x.round() as u32, top.round() as u32, (12.0 * s).round() as u32, (9.0 * s).round() as u32), c, 2.0 * s);
+    let lift = (1.0 - shut) * 4.0 * s;
     b.out.push(Item::Arc {
-        cx: x + 6.0 + (1.0 - shut) * 2.0,
-        cy: y + 9.5 - lift,
-        r: 4.0,
-        width: 1.8,
+        cx: x + 6.0 * s + (1.0 - shut) * 2.0 * s,
+        cy: top + 0.5 * s - lift,
+        r: 4.0 * s,
+        width: 1.8 * s,
         start: -std::f32::consts::FRAC_PI_2,
         sweep: std::f32::consts::PI,
         color: c,
@@ -115,7 +119,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
                 b.rect(r, N::hover_tint(), 8.0);
             }
             let c = if v.active { mix(N::dim(), N::fg(), ctx.live.lock) } else { N::dim() };
-            lock(b, b.x as f32, y as f32 + 4.0, if v.active { ctx.live.lock } else { 0.0 }, c);
+            lock(b, b.x as f32, y as f32 + ITEM_H as f32 / 2.0, 1.0, if v.active { ctx.live.lock } else { 0.0 }, c);
             let nc = if v.active { N::fg() } else { N::dim() };
             b.text(Rect::new(b.x + 22, y, b.w - 22 - 80, ITEM_H), &v.name, nc, 13.0, Family::Sans, 0.0, HAlign::Left);
             let st = if v.active { "connected" } else { "connect" };
@@ -131,9 +135,10 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             // ↓ 543 kB/s   ↑ 4 kB/s
             b.text(Rect::new(x, y, w / 2, ROW_H), &connection(ctx), N::fg(), 13.0, Family::Sans, 0.0, HAlign::Left);
             if let Some(v) = snap.vpns.iter().find(|v| v.active) {
-                let tw = w / 2 - 20;
-                b.text(Rect::new(x + w - 20 - tw, y, tw, ROW_H), &v.name, N::dim(), 11.0, Family::Sans, 0.0, HAlign::Right);
-                lock(&mut b, (x + w - 12) as f32, y as f32 + 2.0, ctx.live.lock, N::accent());
+                // (A smaller lock, level with the 11 px name.)
+                let tw = w / 2 - 18;
+                b.text(Rect::new(x + w - 18 - tw, y, tw, ROW_H), &v.name, N::dim(), 11.0, Family::Sans, 0.0, HAlign::Right);
+                lock(&mut b, (x + w - 10) as f32, y as f32 + ROW_H as f32 / 2.0, 0.8, ctx.live.lock, N::accent());
             }
             y += ROW_H + 6;
             let s = ctx.series;

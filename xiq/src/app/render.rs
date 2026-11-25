@@ -186,6 +186,10 @@ impl AppState {
                 }
             }
         }
+        // Room below the shapes for their shadow.
+        if N::shadows() {
+            h += crate::ui::render::deco::SHADOW_MARGIN;
+        }
         h
     }
 
@@ -387,7 +391,7 @@ impl AppState {
         let changed = if shift == 0 && out.bar.prev_slide == Some(0) {
             match crate::ui::scene::damage(&out.bar.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if out.bar.input.as_ref() == Some(&input) => {
+                None if out.bar.input.as_ref() == Some(&input) && out.bar.settled() => {
                     out.bar.change = Change::Nothing; // identical frame: skip
                     return;
                 }
@@ -402,9 +406,9 @@ impl AppState {
         // flares and the bump's fillets frost too. The frame is drawn then
         // shifted up by `slide`, so the region shifts with it.
         // (Hidden bar: only the droplets, if any, to frost.)
+        let shapes: Vec<crate::ui::scene::Item> =
+            items.iter().filter(|it| matches!(it, crate::ui::scene::Item::Notch { .. } | crate::ui::scene::Item::Hang { .. } | crate::ui::scene::Item::Droplet { .. })).cloned().collect();
         let frost = frost_theme.then(|| {
-            let shapes: Vec<crate::ui::scene::Item> =
-                items.iter().filter(|it| matches!(it, crate::ui::scene::Item::Notch { .. } | crate::ui::scene::Item::Hang { .. } | crate::ui::scene::Item::Droplet { .. })).cloned().collect();
             let traced = out.bar.trace_region(&shapes, w, h, fonts);
             traced
                 .into_iter()
@@ -415,10 +419,17 @@ impl AppState {
                 .collect::<Vec<_>>()
         });
         out.bar.set_blur(blur.as_ref(), comp, qh, frost);
+        // Outline / shadow around the notch and its droplets; the screen's
+        // top edge (where the frame's top sits before the slide) gets none.
+        let deco = N::chrome_deco();
+        let open = crate::ui::render::deco::Open { top_row: (slide as f32 * out.bar.sc()).round() as u32, ..crate::ui::render::deco::Open::TOP };
+        let mut deco_c = std::mem::take(&mut out.bar.deco);
         let committed = out.bar.present(shm, comp, qh, sid(i, Kind::Bar), input, changed, |b, clip| {
             // Transparent background; the notch silhouette is opaque.
             b.clipped(clip).fill(0);
+            deco_c.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            deco_c.over(&mut b.clipped(clip), deco);
             // Animated slide in pixels (negative layer-shell margins are not
             // portable — niri clamps them to zero): reveal 0 -> the bar is
             // pushed up out of the surface and only the bump peeks at the
@@ -535,7 +546,7 @@ impl AppState {
         let input = if ext > 0.05 { vec![[crate::bar::nowplaying::F as i32, 0, g.body_w as i32, ext_h as i32]] } else { vec![] };
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                 d.surf.change = Change::Nothing; // identical frame: skip
                 return;
             }

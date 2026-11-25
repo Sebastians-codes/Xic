@@ -184,9 +184,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let timeout = if was_animating && app.only_visualizer() {
             app.ambient_wait_ms()
         } else if was_animating {
-            8
+            // (Frame-rate cap: wake right when the next capped frame is due.)
+            app.cap_wait_ms().unwrap_or(8)
         } else if app.frames_pending() {
-            20
+            app.cap_wait_ms().map_or(20, |w| w.min(20))
         } else {
             -1
         };

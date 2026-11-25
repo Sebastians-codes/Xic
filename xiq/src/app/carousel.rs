@@ -332,7 +332,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                     d.surf.change = Change::Nothing;
                     return;
                 }
@@ -343,6 +343,9 @@ impl AppState {
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let inner = Rect::new(F + PAD, 0, bw - 2 * PAD, H);
         let bg = crate::ui::render::fb::premul(N::bar_bg());
+        // Outline (Settings → Theme); it rises from the screen's bottom edge.
+        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        let mut dc = std::mem::take(&mut d.surf.deco);
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Carousel), input, changed, |b, clip| {
             let r = crate::ui::scene::CpuRenderer::new(fonts);
             if glide_only && band.x <= clip.x && clip.right() <= band.right() && band.y <= clip.y && clip.bottom() <= band.bottom() {
@@ -358,7 +361,10 @@ impl AppState {
             if vis.w > 0 && vis.h > 0 {
                 r.render(&items[1..], &mut b.clipped(vis));
             }
+            dc.under(&mut b.clipped(clip), &items[..1], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         if committed {
             d.drawn_h = Some(ext_h);
             d.surf.prev_items = items;

@@ -171,6 +171,12 @@ pub struct Live {
     pub spin: f32,
     /// Spectrum bands 0..1 (bass first) for the wave player.
     pub bands: Vec<f32>,
+    /// The stat rings, eased toward each sample (cpu, ram, disk, battery);
+    /// `None` (previews, tests): the raw values.
+    pub rings: Option<[f32; 4]>,
+    /// The previous track's art while the new one fades in over it (0..1).
+    pub art_prev: Option<Arc<Vec<u32>>>,
+    pub art_fade: f32,
 }
 
 /// Local time for the night and date widgets.

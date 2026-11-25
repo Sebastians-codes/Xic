@@ -185,7 +185,7 @@ pub fn items(g: &Geom, month: &Month, ext_h: u32, hover: Option<Target>, fonts: 
 
     // Header: ‹ MONTH YEAR ›
     let (prev, next) = arrows(&l, fonts);
-    let arrow_c = |t| if hover == Some(t) { N::fg() } else { N::dim() };
+    let arrow_c = |t| if hover == Some(t) { N::accent() } else { N::dim() };
     out.push(text(prev, "\u{2039}".into(), arrow_c(Target::CalPrev), ARROW_SIZE, Family::Sans, 0.0, HAlign::Left));
     out.push(text(next, "\u{203a}".into(), arrow_c(Target::CalNext), ARROW_SIZE, Family::Sans, 0.0, HAlign::Right));
     let header = Rect::new(l.cx, l.header_y, 7 * CELL_W, HEADER_H);
@@ -204,11 +204,11 @@ pub fn items(g: &Geom, month: &Month, ext_h: u32, hover: Option<Target>, fonts: 
         let dot = Rect::new(c.x + (CELL_W - DOT) / 2, c.y + (CELL_H - DOT) / 2, DOT, DOT);
         let is_today = month.today == Some(day);
         if is_today {
-            out.push(Item::Panel { rect: dot, style: Style::default().bg(N::fg()).radius(DOT as f32 / 2.0), tag: None });
+            out.push(Item::Panel { rect: dot, style: Style::default().bg(N::accent()).radius(DOT as f32 / 2.0), tag: None });
         } else if hover == Some(Target::CalDay(i as u8)) {
             out.push(Item::Panel { rect: dot, style: Style::default().bg(N::DAY_HOVER).radius(DOT as f32 / 2.0), tag: None });
         }
-        let color = if is_today { N::ON_FG } else { N::fg() };
+        let color = if is_today { N::on_accent() } else { N::fg() };
         out.push(text(c, day.to_string(), color, TEXT_SIZE, Family::Mono, 0.0, HAlign::Center));
     }
     out

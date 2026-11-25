@@ -35,6 +35,17 @@ pub struct Widget {
     pub size: Option<(u32, u32)>,
     /// Background look: `LOOK_CARD`, `LOOK_GLASS` or `LOOK_CLEAR`.
     pub look: u8,
+    /// Outline: 0 off, 1 subtle, 2 accent (as Settings → Theme's).
+    pub outline: u8,
+    /// A drop shadow under the card.
+    pub shadow: bool,
+    /// Soft shadows behind the text; `None` = automatic (on where there's
+    /// no card behind it: the Clear look, the Wave player).
+    pub text_shadow: Option<bool>,
+    /// Frosted accents here; `None` = as Settings → Theme says.
+    pub frost_accent: Option<bool>,
+    /// Frosted contents (all text and marks) here; `None` = as the theme.
+    pub frost_contents: Option<bool>,
 }
 
 pub const LOOK_CARD: u8 = 0;
@@ -45,9 +56,9 @@ pub const LOOK_FROST: u8 = 3;
 pub const LOOKS: [&str; 4] = ["Card", "Glass", "Clear", "Frosted"];
 
 /// Apply a background look to a widget's display list (after `card`):
-/// glass makes the card translucent; clear removes it and gives text a
-/// soft shadow so it reads on any wallpaper.
-pub fn apply_look(items: &mut Vec<Item>, look: u8) {
+/// glass makes the card translucent; clear removes it. `text_shadow` gives
+/// the text a soft shadow so it reads on any wallpaper.
+pub fn apply_look(items: &mut Vec<Item>, look: u8, text_shadow: bool) {
     match look {
         LOOK_GLASS => {
             if let Some(Item::Card { color, .. }) = items.first_mut() {
@@ -64,6 +75,11 @@ pub fn apply_look(items: &mut Vec<Item>, look: u8) {
             if let Some(Item::Card { color, .. }) = items.first_mut() {
                 color[3] = 0;
             }
+        }
+        _ => {}
+    }
+    if text_shadow {
+        {
             let mut out = Vec::with_capacity(items.len() * 2);
             for it in items.drain(..) {
                 if let Item::Text { rect, text, size, family, tracking, halign, valign, clip, color, .. } = &it {
@@ -86,7 +102,6 @@ pub fn apply_look(items: &mut Vec<Item>, look: u8) {
             }
             *items = out;
         }
-        _ => {}
     }
 }
 
@@ -220,6 +235,11 @@ impl Widgets {
                         mirror: w["mirror"].as_bool().unwrap_or(false),
                         scale: (w["scale"].as_f64().unwrap_or(1.0) as f32).clamp(SCALE_MIN, SCALE_MAX),
                         size: w["size"].as_array().and_then(|a| Some((a.first()?.as_u64()? as u32, a.get(1)?.as_u64()? as u32))),
+                        outline: w["outline"].as_u64().unwrap_or(0).min(2) as u8,
+                        shadow: w["shadow"].as_bool().unwrap_or(false),
+                        text_shadow: w["text_shadow"].as_bool(),
+                        frost_accent: w["frost_accent"].as_bool(),
+                        frost_contents: w["frost_contents"].as_bool(),
                     };
                     // "kind@output" (older files: just "kind").
                     let kind = W::from_key(k.split('@').next()?)?;
@@ -237,6 +257,7 @@ impl Widgets {
                     let v = serde_json::json!({
                         "output": w.output, "x": w.x, "y": w.y, "locked": w.locked, "top": w.top,
                         "style": w.style, "look": w.look, "mirror": w.mirror, "scale": w.scale, "size": w.size.map(|(a, b)| [a, b]),
+                        "outline": w.outline, "shadow": w.shadow, "text_shadow": w.text_shadow, "frost_accent": w.frost_accent, "frost_contents": w.frost_contents,
                     });
                     (format!("{}@{out}", k.key()), v)
                 })
@@ -456,7 +477,7 @@ impl AppState {
     /// before the drop, and start the detach animation.
     fn add_widget(&mut self, w: W, out: usize, x: i32, y: i32) {
         let name = self.outs[out].name.clone();
-        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None };
+        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
         // Detached on this monitor before: everything as it was (design,
         // look, place, lock, layer).
         let widget = self.widgets.1.remove(&(w, name.clone())).map(|old| Widget { mirror: false, ..old }).unwrap_or(fresh);
@@ -760,6 +781,9 @@ impl AppState {
         if w_kind == W::Np {
             let size = match w.style {
                 0 => crate::bar::nowplaying::art_size(&g), // the panel's own check
+                // The turning record samples its art rotated: at 2× it stays
+                // sharp (1:1 rotation blurs every pixel into its neighbours).
+                st if st == crate::widgets::player::VINYL || st == crate::widgets::player::WAVE => sz(crate::widgets::player::art_size(st) * 2),
                 st => sz(crate::widgets::player::art_size(st)), // crisp at any size
             };
             self.prepare_art(crate::app::up(size, self.outs[i].ui_scale()));
@@ -786,7 +810,12 @@ impl AppState {
         let pos = (w.x, w.y - detach_lift(p.unwrap_or(1.0)));
         // Detaching happens in front (it peels off the bar), then it
         // settles onto its layer.
-        self.place_widget(i, wk, gs, pos, p.is_some() || w.top, qh);
+        // Outline / drop shadow (its right-click menu); the shadow needs room
+        // below the card.
+        let deco = N::deco_for(w.outline, w.shadow);
+        let margin = if w.shadow { sz(crate::ui::render::deco::SHADOW_MARGIN) } else { 0 };
+        let surf_g = crate::bar::nowplaying::Geom { h: gs.h + margin, ..gs };
+        self.place_widget(i, wk, surf_g, pos, p.is_some() || w.top, qh);
 
         // Hover belongs to the widget under the pointer — not its mirror on
         // another monitor (the target is shared).
@@ -810,8 +839,27 @@ impl AppState {
                 crate::widgets::build(w_kind, w.style, g.body_w, g.h, &crate::widgets::Ctx { hover: hov, ws: &ws, ..self.widget_ctx() })
             }
         };
+        // Frosted contents here when this applet differs from the theme's
+        // setting: every mark frosted (or back to plain), background aside.
+        let contents = w.frost_contents.unwrap_or(N::frost_contents());
+        if contents != N::frost_contents() {
+            crate::ui::scene::map_colors(&mut items, |c| if contents { N::frosted(c) } else { N::unfrosted(c) });
+        }
+        // Frosted accents here when this applet differs from the theme's
+        // setting: swap the accent (any alpha) for its frosted version, or
+        // back.
+        let frost = w.frost_accent.unwrap_or(N::frost_accents());
+        if frost != N::frost_accents() {
+            let solid = N::accent_solid();
+            let fro = N::frosted(solid);
+            let (from, to, k) = if frost { (solid, fro, N::FROST_ALPHA) } else { (fro, solid, 1.0 / N::FROST_ALPHA) };
+            crate::ui::scene::map_colors(&mut items, |c| {
+                if c[..3] == from[..3] { [to[0], to[1], to[2], (c[3] as f32 * k).round().min(255.0) as u8] } else { c }
+            });
+        }
         card(&mut items, p.unwrap_or(1.0));
-        apply_look(&mut items, w.look);
+        // Text shadow: as set, else wherever no card sits behind the text.
+        apply_look(&mut items, w.look, w.text_shadow.unwrap_or(crate::app::menu::text_shadow_auto(w_kind, &w)));
         crate::ui::scene::scale_items(&mut items, sc);
         let scale_rect = |r: Rect| Rect::new(sz(r.x), sz(r.y), sz(r.w), sz(r.h));
         let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: scale_rect(h.area), track: scale_rect(h.track), target: h.target }).collect();
@@ -827,18 +875,34 @@ impl AppState {
         }
         d.hits = hits;
         let input = vec![[sz(F) as i32, 0, gs.body_w as i32, gs.h as i32]];
+        // (A new outline / shadow redraws it all; a change under the shadow
+        // redraws the shadow around it too.)
+        let new_deco = d.surf.deco.deco() != deco;
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
+            _ if new_deco => None,
+            Some(r) if margin > 0 => {
+                let (x, y) = (r.x.saturating_sub(margin), r.y.saturating_sub(margin));
+                Some(Rect::new(x, y, r.right() + margin - x, r.bottom() + margin - y))
+            }
             Some(r) => Some(r),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                 d.surf.change = Change::Nothing;
                 return;
             }
             None => None,
         };
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
+        let mut dc = std::mem::take(&mut d.surf.deco);
         let committed = d.surf.present(shm, comp, qh, sid(i, wk), input, changed, |b, clip| {
-            crate::bar::nowplaying::draw(b, &items, gs.h, clip, fonts);
+            b.clipped(clip).fill(0);
+            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
+            let visible = Rect::new(clip.x, clip.y, clip.w, gs.h.saturating_sub(clip.y).min(clip.h));
+            if visible.h > 0 {
+                crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(visible));
+            }
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         let first = committed && d.drawn_h.is_none();
         if committed {
             d.drawn_h = Some(gs.h);
@@ -870,7 +934,9 @@ impl AppState {
             clock: super::wdata::local_clock(),
             np: &self.model.np,
             np_pos: self.np_pos,
-            art: self.art_scaled.iter().filter(|(u, _, _)| *u == self.model.np.art_url).max_by_key(|(_, s, _)| *s).map(|(_, _, px)| px),
+            // (What the players show: the old track's art until the new one
+            // is in, then it fades over — see `WData::track_art`.)
+            art: self.wdata.art_shown.as_ref().map(|(_, px)| px),
             ws: &[],
         }
     }
@@ -948,7 +1014,7 @@ mod tests {
 
     #[test]
     fn widgets_round_trip_json() {
-        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None };
+        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
         let ws = Widgets(
             [((W::Np, "OUT-A".into()), w("OUT-A", -12, 3, false)), ((W::Np, "OUT-B".into()), w("OUT-B", 40, 5, false))].into_iter().collect(),
             [((W::Cal, "OUT-A".into()), w("OUT-A", 5, 1, false))].into_iter().collect(),
@@ -962,7 +1028,7 @@ mod tests {
 
     #[test]
     fn mirrored_edits_follow_but_others_dont() {
-        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None };
+        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
         let mut ws = Widgets::default();
         ws.0.insert((W::Stats, "A".into()), w("A", true));
         ws.0.insert((W::Stats, "B".into()), w("B", true));

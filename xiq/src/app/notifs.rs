@@ -350,7 +350,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &flat, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                     d.surf.change = Change::Nothing;
                     return;
                 }
@@ -361,6 +361,11 @@ impl AppState {
         let shapes: Vec<Item> = cards.iter().map(|(s, _, _)| s.clone()).collect();
         let frost = frosted.then(|| d.surf.trace_region(&shapes, win_w, total_h, fonts));
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
+        // Outline (Settings → Theme); the cards grow out of the screen's
+        // right edge: none along it.
+        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        let open = crate::ui::render::deco::Open { right: true, ..crate::ui::render::deco::Open::NONE };
+        let mut dc = std::mem::take(&mut d.surf.deco);
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Notifs), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             let r = crate::ui::scene::CpuRenderer::new(fonts);
@@ -371,7 +376,10 @@ impl AppState {
                     r.render(content, &mut b.clipped(c));
                 }
             }
+            dc.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         if committed {
             d.drawn_h = Some(total_h);
             d.surf.prev_items = flat;

@@ -62,8 +62,9 @@ pub enum Item {
     /// drifting in and out at the edges of a row).
     Cover { rect: Rect, radius: f32, sw: u32, sh: u32, px: std::sync::Arc<Vec<u32>>, dim: f32, fade: Option<(u32, u32, u32)> },
     /// Square image `px` (`size`²) as a disc of radius `r` at (cx, cy),
-    /// turned by `angle` radians (the spinning record).
-    Disc { cx: f32, cy: f32, r: f32, angle: f32, size: u32, px: std::sync::Arc<Vec<u32>> },
+    /// turned by `angle` radians (the spinning record), at `alpha` (0..1:
+    /// the new art fading in over the old on a track change).
+    Disc { cx: f32, cy: f32, r: f32, angle: f32, size: u32, px: std::sync::Arc<Vec<u32>>, alpha: f32 },
     /// Bars radiating from a circle: `lens.len()` rays evenly around
     /// (cx, cy), the first at 12 o'clock going clockwise, each starting at
     /// radius `r0` and `lens[i]` px long, `width` thick with round ends.

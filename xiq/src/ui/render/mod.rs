@@ -9,6 +9,7 @@
 //! headless against a [`fb::Framebuf`], which is how the unit tests exercise
 //! the whole pipeline without a compositor.
 
+pub mod deco;
 pub mod fb;
 pub mod font;
 pub mod path;

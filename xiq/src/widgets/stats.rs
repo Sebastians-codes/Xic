@@ -29,7 +29,17 @@ fn values(ctx: &Ctx, with_graphs: bool) -> Vec<(&'static str, f32, String, bool)
         v.push(("bat", bat, String::new(), charging));
     }
     for e in &mut v {
+        // The number is the sample; the ring glides to it.
         e.2 = format!("{}{}", if e.3 { "+" } else { "" }, pct(e.1));
+        let k = match e.0 {
+            "cpu" => 0,
+            "ram" => 1,
+            "disk" => 2,
+            _ => 3,
+        };
+        if let Some(r) = ctx.live.rings {
+            e.1 = r[k];
+        }
     }
     v
 }

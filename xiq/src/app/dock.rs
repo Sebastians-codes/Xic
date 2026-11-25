@@ -808,7 +808,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                     d.surf.change = Change::Nothing;
                     return;
                 }
@@ -817,6 +817,16 @@ impl AppState {
         };
         let frost = (frosted && ext > 0.01).then(|| d.surf.trace_region(&items[..1], w, h, fonts));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
+        // Outline (Settings → Theme); none along the screen edge it sits on.
+        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        let open = crate::ui::render::deco::Open {
+            top: edge == Edge::Top,
+            bottom: edge == Edge::Bottom,
+            left: edge == Edge::Left,
+            right: edge == Edge::Right,
+            top_row: 0,
+        };
+        let mut dc = std::mem::take(&mut d.surf.deco);
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             let r = crate::ui::scene::CpuRenderer::new(fonts);
@@ -825,7 +835,10 @@ impl AppState {
             if v.w > 0 && v.h > 0 {
                 r.render(&items[1..], &mut b.clipped(v));
             }
+            dc.under(&mut b.clipped(clip), &items[..1], deco, open, fonts);
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         if committed {
             d.drawn_h = Some(h);
             d.surf.prev_items = items;

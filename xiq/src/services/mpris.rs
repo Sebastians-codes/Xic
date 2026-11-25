@@ -60,8 +60,12 @@ impl Player {
 }
 
 /// Pick like Notch.qml: the first playing player, else the first one.
-pub fn select(players: &[&Player]) -> NowPlaying {
-    let Some(p) = players.iter().find(|p| p.playing).or(players.first()) else {
+/// The player to show: one that's playing; else the one that played last
+/// (`last`, its name) — pausing must not hand the widget to some other,
+/// idle player, or play would go there; else the first.
+pub fn select(players: &[&Player], last: &str) -> NowPlaying {
+    let p = players.iter().find(|p| p.playing).or_else(|| players.iter().find(|p| p.name == last)).or(players.first());
+    let Some(p) = p else {
         return NowPlaying::default();
     };
     let song = match (p.title.is_empty(), p.artist.is_empty()) {
@@ -107,6 +111,8 @@ pub struct Mpris {
     owners: BTreeMap<String, String>,
     /// MPRIS track id of each player's current track (needed by SetPosition).
     track_ids: BTreeMap<String, dbus::Path<'static>>,
+    /// The player that was playing most recently (its name).
+    last: String,
 }
 
 impl Mpris {
@@ -125,7 +131,7 @@ impl Mpris {
         ] {
             conn.add_match_no_cb(rule).ok()?;
         }
-        let mut me = Self { conn, players: BTreeMap::new(), owners: BTreeMap::new(), track_ids: BTreeMap::new() };
+        let mut me = Self { conn, players: BTreeMap::new(), owners: BTreeMap::new(), track_ids: BTreeMap::new(), last: String::new() };
         let names: (Vec<String>,) = me
             .conn
             .with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", TIMEOUT)
@@ -166,6 +172,9 @@ impl Mpris {
             }
         }
         self.read_position(bus, &mut p);
+        if p.playing {
+            self.last = p.name.clone();
+        }
         self.players.insert(bus.to_string(), p);
     }
 
@@ -237,7 +246,7 @@ impl Mpris {
 
     /// The player shown (Notch.qml selection) and its state.
     pub fn now_playing(&self) -> NowPlaying {
-        select(&self.players.values().collect::<Vec<_>>())
+        select(&self.players.values().collect::<Vec<_>>(), &self.last)
     }
 
     /// Extrapolated position (s) of the named player.
@@ -306,18 +315,28 @@ mod tests {
     fn playing_player_wins_and_song_is_formatted() {
         let a = player("firefox", false, "Video", "");
         let b = player("spotify", true, "five4three2one", "Layto");
-        let np = select(&[&a, &b]);
+        let np = select(&[&a, &b], "");
         assert_eq!(np.player, "spotify");
         assert!(np.playing);
         assert_eq!(np.song, "five4three2one \u{2014} Layto");
-        assert_eq!(select(&[&a]).song, "Video", "falls back to the first");
-        assert_eq!(select(&[]), NowPlaying::default());
+        assert_eq!(select(&[&a], "").song, "Video", "falls back to the first");
+        assert_eq!(select(&[], ""), NowPlaying::default());
+    }
+
+    #[test]
+    fn paused_player_stays_selected() {
+        // Spotify paused, an idle browser around (sorting first): play must
+        // still go to Spotify.
+        let a = player("brave.instance1", false, "Tab", "");
+        let b = player("spotify", false, "Song", "Artist");
+        assert_eq!(select(&[&a, &b], "spotify").player, "spotify");
+        assert_eq!(select(&[&a, &b], "gone").player, "brave.instance1", "else the first");
     }
 
     #[test]
     fn song_is_capped_at_40_chars() {
         let p = player("p", true, &"x".repeat(60), "A");
-        assert_eq!(select(&[&p]).song.chars().count(), 40);
+        assert_eq!(select(&[&p], "").song.chars().count(), 40);
     }
 
     #[test]

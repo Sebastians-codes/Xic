@@ -7,6 +7,7 @@
 //! Nothing here runs unless a widget needs it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 
@@ -134,6 +135,13 @@ pub struct WData {
     power_sel: Tween,
     level: Anim,
     bt: HashMap<String, Tween>,
+    /// Stat rings (cpu, ram, disk, battery), gliding between samples.
+    rings: [Tween; 4],
+    /// The album art the players show (its URL), the one before it while
+    /// the new one fades in, and that fade.
+    pub art_shown: Option<(String, Arc<Vec<u32>>)>,
+    art_prev: Option<Arc<Vec<u32>>>,
+    art_fade: Tween,
     pub peak: Option<PeakReader>,
     /// Bands for the wave player (fed by the same reader).
     spectrum: crate::services::spectrum::Spectrum,
@@ -166,6 +174,10 @@ impl Default for WData {
             power_sel: Tween::new(0.0, 0.28),
             level: Anim::spring(0.0, 900.0, 1.0),
             bt: HashMap::new(),
+            rings: std::array::from_fn(|_| Tween::out_cubic(0.0, 0.6)),
+            art_shown: None,
+            art_prev: None,
+            art_fade: Tween::out_cubic(1.0, 0.5),
             peak: None,
             spectrum: Default::default(),
             bands_on: false,
@@ -226,6 +238,12 @@ impl WData {
             self.bt.entry(d.mac.clone()).or_insert_with(|| Tween::out_cubic(0.0, 0.7)).to(target);
         }
         self.bt.retain(|m, _| snap.bt.iter().any(|d| d.mac == *m));
+        // (CPU from the graphs' sampler when it runs, as the widget shows.)
+        let cpu = if self.series.cpu.len() > 0 { self.series.cpu.last() } else { stats.cpu };
+        let targets = [cpu, stats.ram, stats.disk, stats.battery.map_or(0.0, |b| b.0)];
+        for (t, v) in self.rings.iter_mut().zip(targets) {
+            t.to(v.clamp(0.0, 1.0));
+        }
         let charging = pulse && stats.battery.is_some_and(|(_, c)| c);
         if charging && !self.pulse.is_active() && self.pulse_at.is_none_or(|t| Instant::now() >= t) {
             self.pulse.set(0.0);
@@ -234,6 +252,34 @@ impl WData {
         }
         if !charging {
             self.pulse_at = None;
+        }
+    }
+
+    /// The current track's art (`cur`, once scaled) for track `url`: a new
+    /// track's art fades in over the old one; while it loads the old one
+    /// stays (no placeholder flash); no art at all clears it.
+    pub fn track_art(&mut self, url: &str, cur: Option<&Arc<Vec<u32>>>) {
+        if url.is_empty() {
+            self.art_shown = None;
+            self.art_prev = None;
+            return;
+        }
+        let Some(c) = cur else { return };
+        match &self.art_shown {
+            Some((u, p)) if u == url => {
+                // The same track at another size: swap in, no fade.
+                if !Arc::ptr_eq(p, c) {
+                    self.art_shown = Some((url.to_string(), c.clone()));
+                }
+            }
+            _ => {
+                self.art_prev = self.art_shown.take().map(|(_, p)| p);
+                self.art_shown = Some((url.to_string(), c.clone()));
+                if self.art_prev.is_some() {
+                    self.art_fade.set(0.0);
+                    self.art_fade.to(1.0);
+                }
+            }
         }
     }
 
@@ -292,6 +338,15 @@ impl WData {
             bt |= t.step(dt);
         }
         mark(bt, &[W::Bt]);
+        let mut rings = false;
+        for t in &mut self.rings {
+            rings |= t.step(dt);
+        }
+        mark(rings, &[W::Stats]);
+        mark(self.art_fade.step(dt), &[W::Np]);
+        if !self.art_fade.is_active() {
+            self.art_prev = None;
+        }
         let pulse = if self.pulse.is_active() { self.pulse.value() } else { 0.0 };
         self.live = Live {
             scroll: self.scroll.value(),
@@ -303,13 +358,21 @@ impl WData {
             bt: self.bt.iter().map(|(m, t)| (m.clone(), t.value())).collect(),
             spin: self.spin,
             bands: self.spectrum.bands.to_vec(),
+            rings: Some(std::array::from_fn(|k| self.rings[k].value())),
+            art_prev: self.art_prev.clone(),
+            art_fade: self.art_fade.value(),
         };
         moved
     }
 
     /// A glide that follows a click (highlight, lock, Bluetooth arc).
     pub fn interactive_active(&self) -> bool {
-        self.audio_sel.is_active() || self.power_sel.is_active() || self.lock.is_active() || self.bt.values().any(|t| t.is_active())
+        self.audio_sel.is_active()
+            || self.power_sel.is_active()
+            || self.lock.is_active()
+            || self.bt.values().any(|t| t.is_active())
+            || self.rings.iter().any(|t| t.is_active())
+            || self.art_fade.is_active()
     }
 
     pub fn debug(&self) -> String {
@@ -332,6 +395,8 @@ impl WData {
         [&self.scroll, &self.pulse, &self.lock, &self.audio_sel, &self.power_sel].iter().any(|t| t.is_active())
             || self.level.is_active()
             || self.bt.values().any(|t| t.is_active())
+            || self.rings.iter().any(|t| t.is_active())
+            || self.art_fade.is_active()
             || self.spin_on
             || self.spin_vel > 0.0
             || (self.bands_on && self.peak.is_some() && self.spectrum.busy())
@@ -352,6 +417,9 @@ impl AppState {
             self.wdata.peak = None;
             self.wdata.set_level(0.0);
         }
+        let url = self.model.np.art_url.clone();
+        let cur = self.art_scaled.iter().filter(|(u, _, _)| *u == url).max_by_key(|(_, s, _)| *s).map(|(_, _, px)| px.clone());
+        self.wdata.track_art(&url, cur.as_ref());
         let pulse = self.widgets.has(W::Stats);
         self.wdata.retarget(&self.sys_stats, &self.sys_snap, pulse);
         let moved_ws = self.wdata.step(dt);

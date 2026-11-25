@@ -637,6 +637,20 @@ impl AppState {
     /// True while anything animates or a hover timer is pending — the loop
     /// keeps waking then.
     /// Redraw every surface everywhere.
+    /// Repaint every surface in full on its next frame — for a change the
+    /// display lists don't show (outline / shadow): forget the last frames,
+    /// so "nothing changed" can't skip the redraw.
+    pub(super) fn forget_frames(&mut self) {
+        for o in &mut self.outs {
+            o.bar.prev_items.clear();
+            o.bar.change = Change::Full;
+            for d in o.drops.iter_mut() {
+                d.surf.prev_items.clear();
+                d.surf.change = Change::Full;
+            }
+        }
+    }
+
     pub fn redraw_all(&mut self) {
         self.outs.iter_mut().for_each(|o| o.dirty_all());
     }
@@ -652,6 +666,24 @@ impl AppState {
     }
 
     /// Some surface has a redraw it couldn't present yet.
+    /// With a frame-rate cap: how long until the soonest surface waiting to
+    /// redraw may (ms) — the loop sleeps exactly that, so capped frames come
+    /// out evenly instead of on the next 8 ms tick after they're due.
+    pub fn cap_wait_ms(&self) -> Option<i32> {
+        let cap = N::fps_cap();
+        if cap == 0 {
+            return None;
+        }
+        let iv = Duration::from_secs_f32(1.0 / cap as f32);
+        let surfs = self.outs.iter().flat_map(|o| std::iter::once(&o.bar).chain(o.drops.iter().map(|d| &d.surf)));
+        surfs
+            .filter(|s| s.change != Change::Nothing)
+            .map(|s| s.frame_at.map_or(Duration::ZERO, |t| iv.saturating_sub(t.elapsed())))
+            .min()
+            .map(|d| (d.as_micros() as i32 + 999) / 1000)
+            .map(|ms| ms.max(1))
+    }
+
     pub fn frames_pending(&self) -> bool {
         self.outs.iter().any(|o| o.bar.change != Change::Nothing || o.drops.iter().any(|d| d.surf.change != Change::Nothing))
     }

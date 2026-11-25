@@ -19,6 +19,12 @@ const NUDGE: i32 = 10;
 const MENU_AWAY: Duration = Duration::from_millis(400);
 const PICKER_AWAY: Duration = Duration::from_millis(1500);
 
+/// An applet's text shadow when it isn't set: on wherever no card sits
+/// behind the text (the Clear look, the Wave player).
+pub fn text_shadow_auto(k: crate::widgets::W, w: &super::widget::Widget) -> bool {
+    w.look == super::widget::LOOK_CLEAR || (k == crate::widgets::W::Np && w.style == crate::widgets::player::WAVE)
+}
+
 /// Something the menu can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -32,6 +38,16 @@ pub enum Choice {
     Look(u8),
     /// Give every applet this one's background look.
     LookAll,
+    /// Outline: off / subtle / accent.
+    Outline(u8),
+    /// A drop shadow under the card.
+    Shadow,
+    /// Soft shadows behind the text.
+    TextShadow,
+    /// Frosted (see-through) accents.
+    FrostAccent,
+    /// Frosted contents: all text and marks.
+    FrostContents,
     /// Show on every monitor (mirrored) / just this one.
     Mirror,
     /// Back to the designed size (after Ctrl+drag resizing).
@@ -175,6 +191,9 @@ fn rows(c: &Content) -> Vec<Row> {
             v.push(head("background"));
             v.extend((0..super::widget::LOOKS.len() as u8).map(|l| Row::Item(Choice::Look(l))));
             v.extend([Row::Item(Choice::LookAll), Row::Item(Choice::Accent), Row::Sep]);
+            v.push(head("edges"));
+            v.extend((0..3).map(|o| Row::Item(Choice::Outline(o))));
+            v.extend([Row::Item(Choice::Shadow), Row::Item(Choice::TextShadow), Row::Item(Choice::FrostAccent), Row::Item(Choice::FrostContents), Row::Sep]);
             v.extend([Row::Item(Choice::Lock), Row::Item(Choice::Mirror)]);
             if let Content::Widget(_, w) = c {
                 if (w.scale - 1.0).abs() > 0.01 || w.size.is_some() {
@@ -261,6 +280,17 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
         }
         (Choice::Look(l), Some(w)) => (super::widget::LOOKS[l as usize], w.look == l),
         (Choice::LookAll, _) => ("Use this look everywhere", false),
+        (Choice::Outline(o), Some(w)) => (["No outline", "Subtle outline", "Accent outline"][o as usize % 3], w.outline == o),
+        (Choice::Shadow, Some(w)) => ("Drop shadow", w.shadow),
+        (Choice::FrostAccent, Some(w)) => ("Frosted accents", w.frost_accent.unwrap_or(N::frost_accents())),
+        (Choice::FrostContents, Some(w)) => ("Frosted contents", w.frost_contents.unwrap_or(N::frost_contents())),
+        (Choice::TextShadow, Some(w)) => {
+            let auto = match c {
+                Content::Widget(Kind::W(k), _) => text_shadow_auto(*k, w),
+                _ => false,
+            };
+            ("Text shadow", w.text_shadow.unwrap_or(auto))
+        }
         (Choice::Accent, _) => ("Colours\u{2026}", false),
         (Choice::Wallpapers, _) => ("Wallpapers\u{2026}", false),
         (Choice::AddBackdrop, _) => ("Add backdrop", false),
@@ -674,6 +704,24 @@ impl AppState {
             Choice::Place(p) => self.place_preset(wk, out, p),
             Choice::Style(s) => self.edit_widget(wk, out, |w| w.style = s),
             Choice::Look(l) => self.edit_widget(wk, out, |w| w.look = l),
+            Choice::Outline(o) => self.edit_widget(wk, out, |w| w.outline = o),
+            Choice::Shadow => {
+                let on = !w.shadow;
+                self.edit_widget(wk, out, |w| w.shadow = on)
+            }
+            Choice::FrostContents => {
+                let on = !w.frost_contents.unwrap_or(N::frost_contents());
+                self.edit_widget(wk, out, |w| w.frost_contents = Some(on))
+            }
+            Choice::FrostAccent => {
+                let on = !w.frost_accent.unwrap_or(N::frost_accents());
+                self.edit_widget(wk, out, |w| w.frost_accent = Some(on))
+            }
+            Choice::TextShadow => {
+                let Kind::W(k) = wk else { return };
+                let on = !w.text_shadow.unwrap_or(text_shadow_auto(k, &w));
+                self.edit_widget(wk, out, |w| w.text_shadow = Some(on))
+            }
             Choice::Mirror => self.toggle_mirror(wk, out),
             Choice::Accent => return self.open_picker(), // stays open as the picker
             Choice::ResetSize => {
@@ -796,7 +844,7 @@ mod tests {
     fn every_choice_has_a_row_target() {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
         let fonts = FontSet::new(p(), p());
-        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None };
+        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None };
         for k in [Kind::W(W::Np), Kind::W(W::Cal), Kind::W(W::Stats)] {
             let c = Content::Widget(k, &w);
             let (_, hits) = layout(&c, None, &fonts);

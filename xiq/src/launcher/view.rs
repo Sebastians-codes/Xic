@@ -47,7 +47,10 @@ impl Geom {
     pub fn for_screen(screen_w: u32) -> Self {
         let g = crate::bar::notch::Geom::for_screen(screen_w);
         let body_x = g.side_f + N::SHADOW_PAD;
-        Self { w: g.win_w, h: body_h(MAX_ROWS) as u32, body_x, body_w: g.bar_w, side_f: g.side_f }
+        // (Shadows on: room above the tallest panel for its shadow — the
+        // panel rises from the bottom, so this only adds space on top.)
+        let shadow = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
+        Self { w: g.win_w, h: body_h(MAX_ROWS) as u32 + shadow, body_x, body_w: g.bar_w, side_f: g.side_f }
     }
 }
 
@@ -214,10 +217,9 @@ pub fn items(
     (out, hits)
 }
 
-/// Repaint `clip`: clear it, then draw only the unrolled part (content is
-/// revealed bottom-first by the climbing edge).
-pub fn draw(b: &mut Buf, items: &[Item], g: &Geom, ext_h: u32, clip: Rect, fonts: &FontSet) {
-    b.clipped(clip).fill(0);
+/// Draw the launcher's content (its panel and rows), confined to what has
+/// risen (`ext_h`) — over whatever is already drawn (clear it first).
+pub fn draw_content(b: &mut Buf, items: &[Item], g: &Geom, ext_h: u32, clip: Rect, fonts: &FontSet) {
     let visible_top = g.h.saturating_sub(ext_h);
     let r = Rect::intersect(clip, Rect::new(0, visible_top, g.w, ext_h));
     if r.w == 0 || r.h == 0 {

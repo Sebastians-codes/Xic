@@ -280,6 +280,11 @@ pub fn load_theme() {
         }
     }
     N::set_bar_look(v["bar_look"].as_u64().unwrap_or(0) as u8);
+    N::set_outline_mode(v["outline"].as_u64().unwrap_or(0) as u8);
+    N::set_shadows(v["shadow"].as_bool().unwrap_or(false));
+    N::set_frost_accents(v["frost_accents"].as_bool().unwrap_or(false));
+    N::set_frost_contents(v["frost_contents"].as_bool().unwrap_or(false));
+    N::set_fps_cap(v["fps"].as_u64().map_or(0, |f| f.min(1000) as u16));
 }
 
 pub fn save_theme() {
@@ -289,6 +294,11 @@ pub fn save_theme() {
     }
     let mut m: serde_json::Map<String, serde_json::Value> = Role::ALL.iter().map(|r| (r.key().to_string(), hex(r.get()).into())).collect();
     m.insert("bar_look".into(), N::bar_look().into());
+    m.insert("outline".into(), N::outline_mode().into());
+    m.insert("shadow".into(), N::shadows().into());
+    m.insert("frost_accents".into(), N::frost_accents().into());
+    m.insert("frost_contents".into(), N::frost_contents().into());
+    m.insert("fps".into(), N::fps_cap().into());
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, serde_json::Value::Object(m).to_string()).is_ok() {
         let _ = std::fs::rename(tmp, path);

@@ -184,8 +184,8 @@ impl<'a> Buf<'a> {
     /// `r` centred at (cx, cy), turned by `angle` radians: bilinear
     /// sampling, anti-aliased rim.
     #[allow(clippy::too_many_arguments)]
-    pub fn blit_disc(&mut self, cx: f32, cy: f32, r: f32, angle: f32, px: &[u32], size: u32) {
-        if px.len() < (size * size) as usize || r <= 0.0 {
+    pub fn blit_disc(&mut self, cx: f32, cy: f32, r: f32, angle: f32, px: &[u32], size: u32, alpha: f32) {
+        if px.len() < (size * size) as usize || r <= 0.0 || alpha <= 0.0 {
             return;
         }
         let (sin, cos) = angle.sin_cos();
@@ -224,7 +224,7 @@ impl<'a> Buf<'a> {
                 let (y0i, y1i) = (iy.clamp(0, last) as usize * size as usize, (iy + 1).clamp(0, last) as usize * size as usize);
                 let top = lerp(px[y0i + x0i], px[y0i + x1i], wx);
                 let bot = lerp(px[y1i + x0i], px[y1i + x1i], wx);
-                self.blend_cov(x, y, lerp(top, bot, wy), (cov * 255.0) as u8);
+                self.blend_cov(x, y, lerp(top, bot, wy), (cov * alpha.min(1.0) * 255.0) as u8);
             }
         }
     }

@@ -43,6 +43,16 @@ pub enum Act {
     BarLook(u8),
     Colours,
     Wallpapers,
+    /// Outline around xiq's surfaces: off / subtle / accent.
+    Outline(u8),
+    /// Drop shadows under them.
+    Shadow,
+    /// Frosted (see-through) accents everywhere.
+    FrostAccents,
+    /// Frame-rate cap: index into `N::FPS_CHOICES`.
+    Fps(u8),
+    /// Frosted contents (text, marks, accents) everywhere.
+    FrostContents,
 }
 
 impl Act {
@@ -62,6 +72,11 @@ impl Act {
             Act::Colours => (11, 0, 0),
             Act::Wallpapers => (12, 0, 0),
             Act::BarWs => (13, 0, 0),
+            Act::Outline(m) => (14, m, 0),
+            Act::Shadow => (15, 0, 0),
+            Act::FrostAccents => (16, 0, 0),
+            Act::Fps(k) => (17, k, 0),
+            Act::FrostContents => (18, 0, 0),
         }
     }
     fn from_code((k, a, _): (u8, u8, u8)) -> Option<Act> {
@@ -80,6 +95,11 @@ impl Act {
             11 => Act::Colours,
             12 => Act::Wallpapers,
             13 => Act::BarWs,
+            14 => Act::Outline(a),
+            15 => Act::Shadow,
+            16 => Act::FrostAccents,
+            17 => Act::Fps(a),
+            18 => Act::FrostContents,
             _ => return None,
         })
     }
@@ -120,7 +140,7 @@ pub fn height(_v: &View) -> u32 {
         + HEAD_H + 2 * ROW_H + GAP
         + HEAD_H + 5 * ROW_H + GAP
         + HEAD_H + 3 * ROW_H + GAP
-        + HEAD_H + ROW_H
+        + HEAD_H + 6 * ROW_H
         + PAD - 6
 }
 
@@ -289,6 +309,26 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>, V
     button(&mut items, &mut hits, Rect::new(x1 - 2 * bw - 10, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Colours\u{2026}", Act::Colours);
     button(&mut items, &mut hits, Rect::new(x1 - bw, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Wallpapers\u{2026}", Act::Wallpapers);
     label(&mut items, y, "Colours & wallpapers", "");
+    y += ROW_H;
+    // Outline / shadow: the bar, launcher, dock, wallpapers and this panel
+    // (applets have their own, in their right-click menu).
+    let outline_labels: Vec<String> = N::OUTLINES.iter().map(|s| s.to_string()).collect();
+    label(&mut items, y, "Outline", "bar, launcher, dock, wallpapers, settings");
+    seg(&mut items, &mut hits, x1 - 90 * 3, y + (ROW_H - SEG_H) / 2, 90, &outline_labels, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
+    y += ROW_H;
+    label(&mut items, y, "Shadow", "a soft drop shadow under the same");
+    switch(&mut items, &mut hits, x1 - 46, y, N::shadows(), Act::Shadow.target());
+    y += ROW_H;
+    label(&mut items, y, "Frosted accents", "see-through accent colour everywhere (applets can differ)");
+    switch(&mut items, &mut hits, x1 - 46, y, N::frost_accents(), Act::FrostAccents.target());
+    y += ROW_H;
+    label(&mut items, y, "Frosted contents", "text, marks and accents frosted (any background; applets can differ)");
+    switch(&mut items, &mut hits, x1 - 46, y, N::frost_contents(), Act::FrostContents.target());
+    y += ROW_H;
+    let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
+    let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
+    label(&mut items, y, "Frame rate", "animations and redraws (Auto: the display's)");
+    seg(&mut items, &mut hits, x1 - 64 * 5, y + (ROW_H - SEG_H) / 2, 64, &fps_labels, on, &|k| Act::Fps(k as u8));
     (items, hits)
 }
 
@@ -413,6 +453,34 @@ impl AppState {
                 self.bar_prefs.edit(&name, |b| b.look = Some(l));
                 self.redraw_all();
             }
+            Act::Outline(m) => {
+                N::set_outline_mode(m);
+                crate::app::picker::save_theme();
+                self.forget_frames();
+                self.dirty_dock();
+            }
+            Act::Shadow => {
+                N::set_shadows(!N::shadows());
+                crate::app::picker::save_theme();
+                self.forget_frames();
+                self.dirty_dock();
+            }
+            Act::FrostAccents => {
+                N::set_frost_accents(!N::frost_accents());
+                crate::app::picker::save_theme();
+                self.forget_frames();
+                self.dirty_dock();
+            }
+            Act::Fps(k) => {
+                N::set_fps_cap(N::FPS_CHOICES.get(k as usize).copied().unwrap_or(0));
+                crate::app::picker::save_theme();
+            }
+            Act::FrostContents => {
+                N::set_frost_contents(!N::frost_contents());
+                crate::app::picker::save_theme();
+                self.forget_frames();
+                self.dirty_dock();
+            }
             Act::Colours => {
                 // The colour picker opens over the bar's menu spot.
                 self.toggle_settings();
@@ -488,7 +556,7 @@ impl AppState {
         let input = vec![[0, 0, W as i32, h as i32]];
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                 d.surf.change = Change::Nothing;
                 return;
             }
@@ -496,10 +564,15 @@ impl AppState {
         };
         let frost = frosted.then(|| crate::app::rounded_rects(0, 0, W as i32, h as i32, 20.0, 20.0));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
+        let deco = crate::ui::render::deco::Deco { shadow: false, ..N::chrome_deco() };
+        let mut dc = std::mem::take(&mut d.surf.deco);
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Settings), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
+            dc.over(&mut b.clipped(clip), deco);
         });
+        d.surf.deco = dc;
         if committed {
             d.drawn_h = Some(h);
             d.surf.prev_items = items;

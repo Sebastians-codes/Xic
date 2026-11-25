@@ -82,6 +82,19 @@ fn art_or_placeholder(b: &mut B, ctx: &Ctx, r: Rect, radius: f32) {
     }
 }
 
+/// The record's art turned by `angle`: on a track change the new art
+/// fades in over the old one (turning with it).
+#[allow(clippy::too_many_arguments)]
+fn disc(b: &mut B, ctx: &Ctx, cx: f32, cy: f32, r: f32, angle: f32, px: &Arc<Vec<u32>>) {
+    let fade = ctx.live.art_fade.clamp(0.0, 1.0);
+    let prev = ctx.live.art_prev.as_ref().filter(|p| fade < 1.0 && art_edge(p).pow(2) as usize == p.len() && !p.is_empty());
+    if let Some(p) = prev {
+        b.out.push(Item::Disc { cx, cy, r, angle, size: art_edge(p), px: p.clone(), alpha: 1.0 });
+    }
+    let alpha = if prev.is_some() { fade } else { 1.0 };
+    b.out.push(Item::Disc { cx, cy, r, angle, size: art_edge(px), px: px.clone(), alpha });
+}
+
 /// Prev / play-pause / next centred on `cx` at `cy`, icon size `s`.
 fn transport(b: &mut B, ctx: &Ctx, cx: u32, cy: u32, s: u32, gap: u32) {
     let y = cy - s / 2;
@@ -154,7 +167,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
                     // between those the frame is identical and skipped.
                     let r = a as f32 / 2.0;
                     let angle = (ctx.live.spin * r).round() / r;
-                    b.out.push(Item::Disc { cx, cy, r, angle, size: art_edge(px), px: px.clone() });
+                    disc(&mut b, ctx, cx, cy, r, angle, px);
                     // A couple of faint grooves sell the record.
                     for gr in [r * 0.62, r * 0.82] {
                         b.out.push(Item::Arc { cx, cy, r: gr, width: 1.0, start: 0.0, sweep: std::f32::consts::TAU, color: with_alpha(N::bg(), 0.25) });
@@ -192,7 +205,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             match art(ctx, a) {
                 Some(px) => {
                     let angle = (ctx.live.spin * r).round() / r;
-                    b.out.push(Item::Disc { cx, cy, r, angle, size: art_edge(px), px: px.clone() });
+                    disc(&mut b, ctx, cx, cy, r, angle, px);
                 }
                 None => {
                     b.circle(cx, cy, r, N::bg());
@@ -208,14 +221,11 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             }
             let disc = Rect::new((cx - r) as u32, (cy - r) as u32, 2 * r as u32, 2 * r as u32);
             b.hit(disc, Target::PlayPause);
-            // Title / artist with a soft shadow (no card behind them).
+            // Title / artist (no card behind them: the applet's text shadow
+            // is on by default for this design).
             let ty = wave_text_y(body_w);
-            for (dy, c) in [(1u32, with_alpha([0, 0, 0, 255], 0.6)), (0, N::fg())] {
-                b.text(Rect::new(x + dy, ty + dy, w, 20), title, c, 13.0, Family::Sans, 0.0, HAlign::Center);
-            }
-            for (dy, c) in [(1u32, with_alpha([0, 0, 0, 255], 0.6)), (0, mix(N::dim(), N::fg(), 0.4))] {
-                b.text(Rect::new(x + dy, ty + 20 + dy, w, 18), &np.artist, c, 12.0, Family::Sans, 0.0, HAlign::Center);
-            }
+            b.text(Rect::new(x, ty, w, 20), title, N::fg(), 13.0, Family::Sans, 0.0, HAlign::Center);
+            b.text(Rect::new(x, ty + 20, w, 18), &np.artist, mix(N::dim(), N::fg(), 0.4), 12.0, Family::Sans, 0.0, HAlign::Center);
         }
         _ => {}
     }
