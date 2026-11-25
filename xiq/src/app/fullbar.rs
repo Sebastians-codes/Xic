@@ -55,6 +55,7 @@ impl AppState {
         }
         if style != STYLE_NOTCH {
             self.sys_stats = self.sampler.sample(); // battery / network right away
+            full::refresh_gaps();
         }
     }
 

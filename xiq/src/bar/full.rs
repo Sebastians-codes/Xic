@@ -20,11 +20,77 @@ use crate::ui::render::font::{Family, FontSet};
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
-/// The floating bar's inset from the screen's sides and top (its bottom
-/// edge stays at `N::BAR_H`, where the panels hang).
-pub const INSET_X: u32 = 10;
-pub const INSET_TOP: u32 = 6;
-const FLOAT_R: f32 = 14.0;
+/// The floating bar lines up with the windows: inset from the screen's
+/// sides and top by the compositor's gaps, its corners as round as theirs
+/// (its bottom edge stays at `N::BAR_H`, where the panels hang — so with
+/// reserved space the windows start one gap below it). Read from the
+/// compositor's config by [`refresh_gaps`].
+static GAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(6);
+static RADIUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(14);
+/// At most this inset (the bar keeps some height).
+const GAP_MAX: u32 = 14;
+
+/// The floating bar's gap and corner radius now.
+pub fn gaps() -> (u32, u32) {
+    (GAP.load(std::sync::atomic::Ordering::Relaxed), RADIUS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// niri's `layout { gaps N }` and windows' `geometry-corner-radius N`.
+pub fn parse_niri(cfg: &str) -> (Option<f32>, Option<f32>) {
+    let num = |l: &str, key: &str| -> Option<f32> {
+        let rest = l.trim().strip_prefix(key)?;
+        rest.split(|c: char| c.is_whitespace() || c == ';').find(|t| !t.is_empty())?.parse().ok()
+    };
+    let (mut gaps, mut radius, mut depth, mut in_layout) = (None, None, 0i32, false);
+    for line in cfg.lines() {
+        let l = line.split("//").next().unwrap_or("");
+        if depth == 0 && l.trim_start().starts_with("layout") {
+            in_layout = true;
+        }
+        if in_layout && depth == 1 && gaps.is_none() {
+            gaps = num(l, "gaps");
+        }
+        if radius.is_none() {
+            radius = num(l, "geometry-corner-radius");
+        }
+        depth += l.matches('{').count() as i32 - l.matches('}').count() as i32;
+        if depth <= 0 {
+            in_layout = false;
+            depth = 0;
+        }
+    }
+    (gaps, radius)
+}
+
+/// Re-read the compositor's gaps and window rounding (niri's config, or
+/// Hyprland's `gaps_out` / `rounding`). True if they changed.
+pub fn refresh_gaps() -> bool {
+    let (mut g, mut r) = (None, None);
+    if std::env::var_os("NIRI_SOCKET").is_some() {
+        if let Some(home) = std::env::var_os("HOME") {
+            let cfg = std::env::var_os("NIRI_CONFIG")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from(home).join(".config/niri/config.kdl"));
+            (g, r) = parse_niri(&std::fs::read_to_string(cfg).unwrap_or_default());
+        }
+    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        let opt = |o: &str| -> Option<serde_json::Value> {
+            let out = std::process::Command::new("hyprctl").args(["getoption", o, "-j"]).stderr(std::process::Stdio::null()).output().ok()?;
+            serde_json::from_slice(&out.stdout).ok()
+        };
+        // gaps_out: "top right bottom left" (the top one), or an int.
+        g = opt("general:gaps_out").and_then(|v| {
+            v["custom"].as_str().and_then(|s| s.split_whitespace().next()?.parse().ok()).or_else(|| v["int"].as_f64().map(|x| x as f32))
+        });
+        r = opt("decoration:rounding").and_then(|v| v["int"].as_f64()).map(|x| x as f32);
+    }
+    let gap = g.map_or(6, |g| (g.round().max(0.0) as u32).min(GAP_MAX));
+    let radius = r.map_or(14, |r| r.round().max(0.0) as u32);
+    let changed = gaps() != (gap, radius);
+    GAP.store(gap, std::sync::atomic::Ordering::Relaxed);
+    RADIUS.store(radius, std::sync::atomic::Ordering::Relaxed);
+    changed
+}
 /// Content padding from the bar's ends, and between groups on the right.
 const PAD: u32 = 16;
 const GROUP_GAP: u32 = 18;
@@ -42,7 +108,9 @@ const BAT_H: u32 = 11;
 /// The bar's own rectangle on a surface `w` wide, and its corner radius.
 pub fn frame(style: u8, w: u32) -> (Rect, f32) {
     if style == crate::app::STYLE_FLOAT {
-        (Rect::new(INSET_X, INSET_TOP, w.saturating_sub(2 * INSET_X), N::BAR_H - INSET_TOP), FLOAT_R)
+        let (g, r) = gaps();
+        let h = N::BAR_H - g;
+        (Rect::new(g, g, w.saturating_sub(2 * g), h), (r as f32).min(h as f32 / 2.0))
     } else {
         (Rect::new(0, 0, w, N::BAR_H), 0.0)
     }
@@ -285,6 +353,13 @@ mod tests {
 
     fn tagged(l: &Laid, t: Target) -> usize {
         l.items.iter().filter(|it| matches!(it, Item::Panel { tag: Some(x), .. } | Item::Text { tag: Some(x), .. } if *x == t)).count()
+    }
+
+    #[test]
+    fn reads_niris_gaps_and_rounding() {
+        let cfg = "input { gaps 99 }\nlayout {\n    // gaps 7\n    gaps 4\n    focus-ring { width 1 }\n}\nwindow-rule {\n    geometry-corner-radius 20\n}\n";
+        assert_eq!(parse_niri(cfg), (Some(4.0), Some(20.0)));
+        assert_eq!(parse_niri("layout { }"), (None, None));
     }
 
     #[test]

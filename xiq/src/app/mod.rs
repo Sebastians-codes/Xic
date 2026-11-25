@@ -814,6 +814,10 @@ impl AppState {
             }
         }
         self.sys_tick();
+        // (A floating bar lines up with the compositor's gaps: they may change.)
+        if self.ticks % 10 == 0 && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
+            self.dirty();
+        }
         if (self.np_ext.target() > 0.0 || self.widgets.has(W::Np)) && self.model.np.playing {
             self.refresh_position();
         }

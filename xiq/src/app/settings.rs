@@ -379,12 +379,13 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
     y += ROW_H;
     // (Only for an always-visible pill: a hiding one reserves nothing. A
     // classic bar always reserves its space.)
-    let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock);
+    let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock || m.bar.ws_drop);
     let why = match (notch, m.bar.clock, m.bar.clock_mode) {
         (false, _, 0) => "windows stay below the bar".to_string(),
         (false, _, 1) => "off while the bar is set to Autohide".to_string(),
         (false, _, _) => "off while the bar is set to Dodge windows".to_string(),
-        (_, false, _) => "off while the clock is hidden".to_string(),
+        (_, false, _) if !m.bar.ws_drop => "off while the clock and workspaces droplet are off".to_string(),
+        (_, false, 0) => "windows stay below the workspaces droplet".to_string(),
         (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
         (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
         _ => "windows stay below the clock pill (the bar when pinned)".to_string(),

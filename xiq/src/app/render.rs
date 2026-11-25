@@ -268,9 +268,17 @@ impl AppState {
         } else if self.pinned {
             N::SURFACE_H.min(N::BAR_H + N::BUMP_H) as i32
         } else {
-            let name = &self.outs[i].name;
-            let pill = self.bar_prefs.clock(name) && !self.clock_tucked(i);
-            if pill { N::BUMP_H as i32 } else { -1 }
+            // What hangs from the top at rest: the clock pill, else (clock
+            // off) the workspaces droplet in its place. (Not the song: it
+            // comes and goes with playback — windows would jump.)
+            let pill = bm.clock && !self.clock_tucked(i);
+            if pill {
+                N::BUMP_H as i32
+            } else if !bm.clock && bm.ws_drop {
+                N::DROP_H as i32
+            } else {
+                -1
+            }
         };
         if self.outs[i].bar_zone != zone {
             let o = &mut self.outs[i];
