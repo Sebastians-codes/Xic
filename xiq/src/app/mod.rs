@@ -220,6 +220,8 @@ pub struct AppState {
     settings: Option<usize>,
     /// The monitor tab it shows (None: its own monitor's).
     settings_tab: Option<usize>,
+    /// The settings panel's motion (switches, rows, opening).
+    settings_anim: settings::SetAnim,
     /// Since when the pointer has been off every xiq surface while a menu
     /// is open (menus opened beside the pointer never get a leave).
     menu_away: Option<Instant>,
@@ -620,6 +622,13 @@ impl AppState {
             || fading;
         let np = self.np_ext.step(dt);
         let cal = self.cal_ext.step(dt);
+        if self.settings_anim.step(dt) {
+            if let Some(i) = self.settings {
+                if let Some(o) = self.outs.get_mut(i) {
+                    o.drop_mut(Kind::Settings).surf.change = Change::Full;
+                }
+            }
+        }
         let launcher = self.step_launcher(dt);
         let sys = self.step_sys(dt) | self.step_tuck(dt);
         let widgets = self.step_widgets(dt) | self.step_wdata(dt) | self.step_notes(dt) | self.step_wallpaper_anim(dt);
@@ -698,7 +707,8 @@ impl AppState {
     /// it redraws at 30 fps, so the loop needn't spin at display rate.
     pub fn only_visualizer(&self) -> bool {
         self.wdata.active()
-            && !(self.reveal.is_active()
+            && !(self.settings_anim.active()
+                || self.reveal.is_active()
                 || self.fading.is_some()
                 || self.drop_reveal.is_active()
                 || self.drop_w.is_active()
@@ -714,7 +724,8 @@ impl AppState {
     }
 
     pub fn any_active(&self) -> bool {
-        self.reveal.is_active()
+        self.settings_anim.active()
+            || self.reveal.is_active()
             || self.fading.is_some()
             || self.drop_reveal.is_active()
             || self.drop_w.is_active()

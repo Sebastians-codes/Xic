@@ -10,6 +10,7 @@ use super::dock::{Edge, Mode};
 use super::scale::STEPS;
 use super::*;
 use crate::ui::scene::{Align, HAlign, Item, Style};
+use crate::widgets::mix;
 
 const W: u32 = 620;
 const PAD: u32 = 24;
@@ -145,6 +146,59 @@ pub struct View {
     pub idle: super::idle::IdlePrefs,
 }
 
+/// The panel's motion: each switch's knob, each row's highlight, the panel
+/// fading in as it opens. Layout asks for a control's value toward its
+/// target; the main loop steps them.
+#[derive(Default)]
+pub struct SetAnim {
+    tweens: std::cell::RefCell<std::collections::HashMap<u32, crate::ui::anim::Tween>>,
+}
+
+impl SetAnim {
+    /// The animated value of control `key` heading for `target` (a new
+    /// control starts there: nothing slides in from nowhere).
+    pub fn get(&self, key: u32, target: f32) -> f32 {
+        let mut m = self.tweens.borrow_mut();
+        let t = m.entry(key).or_insert_with(|| crate::ui::anim::Tween::out_cubic(target, 0.2));
+        t.to(target);
+        t.value()
+    }
+
+    /// Advance; true while anything moves.
+    pub fn step(&mut self, dt: f32) -> bool {
+        let mut moved = false;
+        for t in self.tweens.get_mut().values_mut() {
+            moved |= t.step(dt);
+        }
+        moved
+    }
+
+    /// Opening: forget the last time's controls (they start where they
+    /// are) and fade the panel in.
+    pub fn open(&mut self) {
+        let m = self.tweens.get_mut();
+        m.clear();
+        let mut t = crate::ui::anim::Tween::out_cubic(0.0, 0.18);
+        t.to(1.0);
+        m.insert(KEY_OPEN, t);
+    }
+
+    /// Anything still moving.
+    pub fn active(&self) -> bool {
+        self.tweens.borrow().values().any(|t| t.is_active())
+    }
+}
+
+/// Animation keys: a switch (by its target), a row (by its action kind),
+/// the panel opening.
+fn key_switch(t: Target) -> u32 {
+    match t {
+        Target::Setting(k, a, b) => 1 << 24 | (k as u32) << 16 | (a as u32) << 8 | b as u32,
+        _ => 0,
+    }
+}
+const KEY_OPEN: u32 = 3 << 24;
+
 /// The panel's height (the same however many monitors: one tab each).
 pub fn height(_v: &View) -> u32 {
     PAD + SEG_H + GAP + 6
@@ -157,7 +211,7 @@ pub fn height(_v: &View) -> u32 {
 }
 
 /// Display list + pointer targets.
-pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>, Vec<Hit>) {
+pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) -> (Vec<Item>, Vec<Hit>) {
     let h = height(v);
     let mut items = vec![Item::Panel { rect: Rect::new(0, 0, W, h), style: Style::default().bg(N::menu_bg()).radius(20.0), tag: None }];
     let mut hits = Vec::new();
@@ -178,18 +232,27 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>, V
     let seg = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, cell: u32, labels: &[String], on: Option<usize>, act: &dyn Fn(usize) -> Act| {
         let total = cell * labels.len() as u32;
         items.push(Item::Panel { rect: Rect::new(x, y, total, SEG_H), style: Style::default().bg(N::track()).radius((SEG_H / 2) as f32), tag: None });
+        // The highlight slides from the old choice to the new (keyed by the
+        // row's action kind), the labels' colours cross-fading under it.
+        let row_key = 2 << 24 | (act(0).code().0 as u32) << 16 | (y & 0xffff);
+        let pos = on.map(|k| anim.get(row_key, k as f32));
+        for k in 0..labels.len() {
+            let r = Rect::new(x + k as u32 * cell, y, cell, SEG_H);
+            let t = act(k).target();
+            if hover == Some(t) && on != Some(k) {
+                items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::hover_tint() });
+            }
+            hits.push(Hit { area: r, track: r, target: t });
+        }
+        if let Some(p) = pos {
+            items.push(Item::Pill { x: x as f32 + p * cell as f32 + 2.0, y: y as f32 + 2.0, w: cell as f32 - 4.0, h: SEG_H as f32 - 4.0, color: N::accent() });
+        }
         for (k, l) in labels.iter().enumerate() {
             let r = Rect::new(x + k as u32 * cell, y, cell, SEG_H);
             let t = act(k).target();
-            let sel = on == Some(k);
-            if sel {
-                items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::accent() });
-            } else if hover == Some(t) {
-                items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::hover_tint() });
-            }
-            let col = if sel { N::on_accent() } else if hover == Some(t) { N::fg() } else { N::dim() };
-            items.push(text(r, l, col, 12.0, 0.0, HAlign::Center));
-            hits.push(Hit { area: r, track: r, target: t });
+            let under = pos.map_or(0.0, |p| (1.0 - (p - k as f32).abs()).clamp(0.0, 1.0));
+            let rest = if hover == Some(t) { N::fg() } else { N::dim() };
+            items.push(text(r, l, mix(rest, N::on_accent(), under), 12.0, 0.0, HAlign::Center));
         }
     };
     let switch_if = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target, enabled: bool| {
@@ -200,10 +263,12 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>, V
             items.push(Item::Pill { x: (r.x + 2) as f32, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: N::dot() });
             return;
         }
-        let track = if on { N::accent() } else if hover == Some(t) { N::dot() } else { N::track() };
-        items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: track });
-        let kx = if on { r.right() - 22 } else { r.x + 2 };
-        items.push(Item::Pill { x: kx as f32, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: if on { N::on_accent() } else { N::fg() } });
+        // The knob slides across, the track fading to the accent.
+        let f = anim.get(key_switch(t), on as u8 as f32);
+        let off = if hover == Some(t) { N::dot() } else { N::track() };
+        items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: mix(off, N::accent(), f) });
+        let kx = r.x as f32 + 2.0 + f * (r.w as f32 - 24.0);
+        items.push(Item::Pill { x: kx, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: mix(N::fg(), N::on_accent(), f) });
         hits.push(Hit { area: r, track: r, target: t });
     };
     let switch = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target| switch_if(items, hits, x, y, on, t, true);
@@ -411,6 +476,7 @@ impl AppState {
             self.launcher_close();
         }
         self.settings = Some(i);
+        self.settings_anim.open();
         self.settings_tab = None; // opens on its own monitor's tab
         self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
     }
@@ -560,7 +626,7 @@ impl AppState {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         let output = self.outs[i].output.clone();
         let (blur, frosted) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, shm, drop_hover_target, .. } = self;
+        let AppState { fonts, outs, shm, drop_hover_target, settings_anim, .. } = self;
         let (Some(fonts), Some(shm)) = (fonts.as_ref(), shm.as_ref()) else { return };
         let d = outs[i].drop_mut(Kind::Settings);
         if d.surf.surface.is_none() {
@@ -591,8 +657,17 @@ impl AppState {
             return;
         }
         let hover = drop_hover_target.filter(|t| matches!(t, Target::Setting(..)));
-        let (mut items, hits) = layout(&view, hover, fonts);
-        crate::ui::scene::translate_items(&mut items, m, m);
+        let (mut items, hits) = layout(&view, hover, fonts, settings_anim);
+        // Opening: fades in, rising the last few px.
+        let open = settings_anim.get(KEY_OPEN, 1.0);
+        if open < 1.0 {
+            crate::ui::scene::map_colors(&mut items, |c| [c[0], c[1], c[2], (c[3] as f32 * open) as u8]);
+            if let Some(Item::Panel { style, .. }) = items.first_mut() {
+                style.bg = style.bg.map(|c| [c[0], c[1], c[2], (c[3] as f32 * open) as u8]);
+            }
+        }
+        let rise = ((1.0 - open) * 10.0).round() as u32;
+        crate::ui::scene::translate_items(&mut items, m, m + rise);
         let shift = |r: Rect| Rect::new(r.x + m, r.y + m, r.w, r.h);
         d.hits = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
         let input = vec![[m as i32, m as i32, W as i32, h as i32]];
@@ -668,7 +743,7 @@ mod tests {
         for n in 1..=4 {
             let v = view(n);
             assert_eq!(height(&v), h, "same height for {n} monitors");
-            let (_, hits) = layout(&v, None, &f);
+            let (_, hits) = layout(&v, None, &f, &SetAnim::default());
             for hit in &hits {
                 assert!(hit.area.x >= PAD && hit.area.right() <= W - PAD, "{:?}", hit.area);
                 assert!(hit.area.bottom() <= h - PAD + 1, "{:?} below {h}", hit.area);
@@ -687,7 +762,7 @@ mod tests {
         let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         let f = fonts();
         let v = view(2);
-        let (items, _) = layout(&v, None, &f);
+        let (items, _) = layout(&v, None, &f, &SetAnim::default());
         let (w, h) = (up(W, sc), up(height(&v), sc));
         let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
         fb.view().fill(0xFF_44_50_60);
