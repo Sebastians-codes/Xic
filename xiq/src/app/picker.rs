@@ -314,6 +314,34 @@ fn hex6(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
+/// The least opacity a terminal background `bg` needs over a wallpaper
+/// whose bright parts are `light` (0..1) so that what shows behind its text
+/// is no lighter than [`READABLE`]: blended, `bg·a + light·(1 − a)`.
+fn readable_alpha(light: f32, bg: Rgba) -> f32 {
+    let b = (0.2126 * bg[0] as f32 + 0.7152 * bg[1] as f32 + 0.0722 * bg[2] as f32) / 255.0;
+    if light <= READABLE || b >= READABLE {
+        return 0.0; // dark enough already (or a light background: as it is)
+    }
+    ((light - READABLE) / (light - b)).clamp(0.0, 0.95)
+}
+
+/// The lightest the background behind terminal text may end up (sRGB luma).
+const READABLE: f32 = 0.2;
+
+#[cfg(test)]
+mod readable_tests {
+    use super::*;
+
+    #[test]
+    fn thickens_only_over_bright_wallpapers() {
+        let black = [0, 0, 0, 255];
+        assert_eq!(readable_alpha(0.15, black), 0.0, "dark wallpaper: the look's own");
+        let a = readable_alpha(0.9, black);
+        assert!((a - 0.778).abs() < 0.01, "near-white: ~78% ({a})");
+        assert!((0.9 * (1.0 - a) - READABLE).abs() < 1e-3, "lands exactly on the limit");
+    }
+}
+
 /// Ghostty: the theme's background as xiq draws it (with the focused
 /// monitor's look: frosted / glass see-through), text and accent.
 fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
@@ -410,6 +438,11 @@ impl AppState {
             3 => (bg[3] as f32 * 0.45) as u8,
             _ => bg[3],
         };
+        // ...but never so thin that text can't be read: over a bright
+        // wallpaper it thickens just enough (dark ones keep the look's).
+        if let Some(light) = self.outs.get(self.focused_out()).and_then(|o| o.wall.light) {
+            bg[3] = bg[3].max((readable_alpha(light, bg) * 255.0).round() as u8);
+        }
         let gdir = home.join(".config/ghostty");
         if gdir.is_dir() && write_if_changed(&gdir.join("xiq.ghostty"), &ghostty_theme(bg, fg, accent)) {
             // Ghostty reloads its config on SIGUSR2 (every open window).
