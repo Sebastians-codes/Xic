@@ -318,7 +318,7 @@ fn hex6(c: Rgba) -> String {
 /// frosted / glass are see-through, blurred behind), text and accent.
 fn ghostty_theme(bg: Rgba, fg: Rgba, accent: Rgba) -> String {
     let sel = crate::widgets::mix([bg[0], bg[1], bg[2], 255], [accent[0], accent[1], accent[2], 255], 0.35);
-    let opacity = (bg[3] as f32 / 255.0).clamp(0.25, 1.0);
+    let opacity = (bg[3] as f32 / 255.0).clamp(0.0, 1.0);
     format!(
         "# Written by xiq (Settings → Theme / Colours) — don't edit; config.ghostty includes it.\n\
          background = {}\nforeground = {}\ncursor-color = {}\ncursor-text = {}\n\
