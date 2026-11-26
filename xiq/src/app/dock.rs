@@ -565,7 +565,7 @@ impl AppState {
                 argv = t;
             }
             if self.backend.as_ref().is_some_and(|b| b.name() == "niri") {
-                let mut v = vec!["sh".into(), "-c".into(), format!("{} >/dev/null 2>&1; exec \"$@\"", N::NIRI_LAUNCH_PREP), "sh".into()];
+                let mut v = vec!["sh".into(), "-c".into(), format!("{} >/dev/null 2>&1 & exec \"$@\"", N::NIRI_LAUNCH_PREP), "sh".into()];
                 v.extend(argv);
                 argv = v;
             }

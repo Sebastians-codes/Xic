@@ -114,9 +114,10 @@ impl AppState {
         let prep = self.launcher.wants_prep(&e).then_some(N::NIRI_LAUNCH_PREP);
         match e {
             Effect::Spawn(argv) => match prep {
-                // Run the prep, then exec the app with its argv untouched.
+                // Run the prep alongside, then exec the app with its argv untouched.
+                // Never wait for it: it can sleep (autofull's 5 s undo check).
                 Some(p) => {
-                    let mut v = vec!["sh".into(), "-c".into(), format!("{p} >/dev/null 2>&1; exec \"$@\""), "sh".into()];
+                    let mut v = vec!["sh".into(), "-c".into(), format!("{p} >/dev/null 2>&1 & exec \"$@\""), "sh".into()];
                     v.extend(argv);
                     self.spawn_detached(&v);
                 }
@@ -124,7 +125,7 @@ impl AppState {
             },
             Effect::Shell(cmd) => {
                 let cmd = match prep {
-                    Some(p) => format!("{p} >/dev/null 2>&1; {cmd}"),
+                    Some(p) => format!("{p} >/dev/null 2>&1 & {cmd}"),
                     None => cmd,
                 };
                 self.spawn_detached(&["sh".into(), "-c".into(), cmd]);
