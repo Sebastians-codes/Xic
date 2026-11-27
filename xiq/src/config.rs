@@ -35,18 +35,27 @@ pub const DAY_HOVER: Rgba = [0xff, 0xff, 0xff, 0x1a];
 // ----------------------------------------------------------------- fonts --
 
 /// Monospace candidates (clock, song text, calendar days); first that loads.
-pub const MONO_FONTS: [&str; 4] = [
+pub const MONO_FONTS: [&str; 8] = [
     "/usr/share/fonts/noto/NotoSansMono-Medium.ttf", // Notch.qml uses Font.Medium
     "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+    // Debian / Ubuntu lay fonts out under truetype/
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Medium.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
 ];
 /// Proportional candidates (date, panel text).
-pub const SANS_FONTS: [&str; 4] = [
+pub const SANS_FONTS: [&str; 8] = [
     "/usr/share/fonts/noto/NotoSans-Medium.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Medium.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 ];
 /// Sizes are em sizes in px, like Qt's `font.pixelSize`.
 pub const CLOCK_SIZE: f32 = 21.0;
