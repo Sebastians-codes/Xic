@@ -286,8 +286,12 @@ impl Dispatch<WlKeyboard, ()> for AppState {
             }
             wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => match ks {
                 wl_keyboard::KeyState::Pressed => {
-                    if let Some(k) = state.keyboard.press(key) {
-                        state.on_key(k);
+                    // A page capturing the keyboard (Keybinds recording) takes
+                    // the raw key as a combo; else it goes to the launcher path.
+                    if !state.settings_key_raw(key) {
+                        if let Some(k) = state.keyboard.press(key) {
+                            state.on_key(k);
+                        }
                     }
                 }
                 wl_keyboard::KeyState::Released => state.keyboard.release(key),

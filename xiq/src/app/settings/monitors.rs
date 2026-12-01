@@ -185,7 +185,7 @@ fn content_h(pv: &PageView) -> u32 {
     h
 }
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag };
+pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag, capture: super::no_capture };
 
 fn measure(v: &View, _m: &Mon) -> u32 {
     content_h(&v.monitors)
@@ -560,6 +560,7 @@ mod tests {
             idle: Default::default(),
             niri: true,
             monitors: Default::default(),
+            kb: Default::default(),
         }
     }
 

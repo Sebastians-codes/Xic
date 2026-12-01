@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag: super::no_drag };
+pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
 
 fn measure(_v: &View, _m: &Mon) -> u32 {
     6 * ROW_H

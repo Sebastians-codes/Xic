@@ -25,6 +25,7 @@ mod lock;
 mod theme;
 mod niri;
 pub(super) mod monitors;
+pub(super) mod keybinds;
 
 /// The sidebar (monitors and their pages, then the shared pages) and the
 /// page beside it.
@@ -126,6 +127,27 @@ pub enum Act {
     MonCancel,
     /// Re-read niri's outputs.
     MonRefresh,
+    // ---- Keybinds page (kind bytes 40–49) ----
+    /// Add a new bind (opens the edit form).
+    KbAdd,
+    /// Select/bind row `a` in the filtered list (opens its edit form).
+    KbSelect(u8),
+    /// Delete the bind being edited.
+    KbDelete,
+    /// Record a key combo (starts key capture).
+    KbRecord,
+    /// Save the edit form to settings.kdl.
+    KbSave,
+    /// Cancel the edit form.
+    KbCancel,
+    /// Set the action to catalog index `a`.
+    KbAction(u8),
+    /// Focus text field `a` (0 search, 1 command, 2 argument, 3 cooldown).
+    KbField(u8),
+    /// Toggle the bind's `repeat` option.
+    KbRepeat,
+    /// Toggle the bind's `allow-when-locked` option.
+    KbLocked,
 }
 
 impl Act {
@@ -164,6 +186,16 @@ impl Act {
             Act::MonApply => (36, 0, 0),
             Act::MonCancel => (37, 0, 0),
             Act::MonRefresh => (38, 0, 0),
+            Act::KbAdd => (40, 0, 0),
+            Act::KbSelect(i) => (41, i, 0),
+            Act::KbDelete => (42, 0, 0),
+            Act::KbRecord => (43, 0, 0),
+            Act::KbSave => (44, 0, 0),
+            Act::KbCancel => (45, 0, 0),
+            Act::KbAction(a) => (46, a, 0),
+            Act::KbField(f) => (47, f, 0),
+            Act::KbRepeat => (48, 0, 0),
+            Act::KbLocked => (49, 0, 0),
         }
     }
     fn from_code((k, a, b): (u8, u8, u8)) -> Option<Act> {
@@ -201,6 +233,16 @@ impl Act {
             36 => Act::MonApply,
             37 => Act::MonCancel,
             38 => Act::MonRefresh,
+            40 => Act::KbAdd,
+            41 => Act::KbSelect(a),
+            42 => Act::KbDelete,
+            43 => Act::KbRecord,
+            44 => Act::KbSave,
+            45 => Act::KbCancel,
+            46 => Act::KbAction(a),
+            47 => Act::KbField(a),
+            48 => Act::KbRepeat,
+            49 => Act::KbLocked,
             _ => return None,
         })
     }
@@ -240,6 +282,9 @@ pub struct View {
     pub niri: bool,
     /// The Monitors page's data (a snapshot; its layout stays pure).
     pub monitors: monitors::PageView,
+    /// The Keybinds page's display snapshot (T4). Layout reads this; presses
+    /// mutate `AppState::keybinds` and the next render rebuilds it.
+    pub kb: keybinds::State,
 }
 
 /// The panel's motion: each switch's knob, each row's highlight, the panel
@@ -331,6 +376,9 @@ pub(super) struct PageMod {
     pub press: fn(&mut AppState, Act, usize, &str) -> bool,
     pub key: fn(&mut AppState, crate::launcher::Key) -> bool,
     pub drag: fn(&mut AppState, Target, DragPhase) -> bool,
+    /// A recorded key combo while the page captures the keyboard (T4). The
+    /// shell ends the capture after one combo; Escape cancels it.
+    pub capture: fn(&mut AppState, String) -> bool,
 }
 
 /// One drag's phases, delivered to the page that owns the target. `Start`
@@ -387,6 +435,9 @@ pub(super) fn no_key(_: &mut AppState, _: crate::launcher::Key) -> bool {
 pub(super) fn no_drag(_: &mut AppState, _: Target, _: DragPhase) -> bool {
     false
 }
+pub(super) fn no_capture(_: &mut AppState, _: String) -> bool {
+    false
+}
 
 /// The pages in `PAGES` order. A new page: its own module with a `PageMod`,
 /// registered here (the niri placeholders share one until T3–T6 land).
@@ -396,12 +447,12 @@ const PAGE_MODS: [PageMod; 11] = [
     dock::PAGE,
     lock::PAGE,
     theme::PAGE,
-    monitors::PAGE,
-    niri::PAGE,
-    niri::PAGE,
-    niri::PAGE,
-    niri::PAGE,
-    niri::PAGE,
+    monitors::PAGE, // Monitors (T3)
+    keybinds::PAGE, // Keybinds (T4)
+    niri::PAGE, // Autostart (T5)
+    niri::PAGE, // Input (T5)
+    niri::PAGE, // Effects (T6)
+    niri::PAGE, // Layout (T6)
 ];
 // (The registry is positional: pin its first entries to their indices.)
 const _: () = assert!(PAGE_DISPLAY == 0 && PAGE_BAR == 1 && PAGE_DOCK == 2 && PAGE_LOCK == 3 && PAGE_THEME == 4);
@@ -704,6 +755,13 @@ impl AppState {
             idle: self.idle_prefs,
             niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
             monitors: self.settings_monitors.view(),
+            kb: {
+                let mut kb = self.keybinds.clone();
+                // Derive capturing from the shell so every cancel path (Escape,
+                // page change, panel close) stays in sync with the form.
+                kb.capturing = self.settings_capture == Some(PAGE_KEYBINDS);
+                kb
+            },
         }
     }
 
@@ -883,6 +941,35 @@ impl AppState {
         self.dirty_settings();
     }
 
+    /// A raw key combo recorded while a page captures the keyboard (from the
+    /// keyboard layer, which sees modifiers and media keys the launcher's
+    /// `Key` abstraction drops). Escape cancels the capture; any other combo
+    /// goes to the capturing page and ends the capture.
+    pub(super) fn settings_capture_combo(&mut self, combo: String) {
+        let Some(p) = self.settings_capture else { return };
+        if combo == "Escape" {
+            self.settings_capture = None;
+        } else {
+            (PAGE_MODS[(p as usize).min(PAGE_MODS.len() - 1)].capture)(self, combo);
+            self.settings_capture = None;
+        }
+        self.dirty_settings();
+    }
+
+    /// While a page captures the keyboard, a raw key press becomes a recorded
+    /// combo (modifiers and media keys included). Returns true when the key
+    /// was consumed by the capture, so the dispatcher skips the launcher path.
+    /// Called from the `wl_keyboard` dispatch.
+    pub(crate) fn settings_key_raw(&mut self, key: u32) -> bool {
+        if self.settings_capture.is_none() {
+            return false;
+        }
+        if let Some(combo) = self.keyboard.bind_combo(key) {
+            self.settings_capture_combo(combo);
+        }
+        true
+    }
+
     pub(super) fn settings_key(&mut self, k: crate::launcher::Key) {
         use crate::launcher::Key;
         if self.settings_anim.closing {
@@ -1042,6 +1129,7 @@ mod tests {
             idle: Default::default(),
             niri: std::env::var_os("XIQ_NIRI").is_some(),
             monitors: Default::default(),
+            kb: Default::default(),
         }
     }
 
@@ -1069,13 +1157,21 @@ mod tests {
 
     #[test]
     fn the_niri_ranges_are_reserved_and_empty() {
-        // Monitors took kinds 30–38; the rest of the niri ranges stay empty
-        // until their pages add acts: Keybinds 40–49, Autostart 50–59,
+        // Monitors took kinds 30–38 and Keybinds 40–49; the rest of the niri
+        // ranges stay empty until their pages add acts: Autostart 50–59,
         // Input 60–69, Effects 70–79, Layout 80–89 (and 39 spare).
-        for k in 39..=89u8 {
+        for k in 30..=89u8 {
+            if (30..=38).contains(&k) || (40..=49).contains(&k) {
+                continue;
+            }
             for a in 0..=3u8 {
                 assert_eq!(Act::from_code((k, a, 0)), None, "kind {k} is reserved");
             }
+        }
+        // The Keybinds range decodes and round-trips.
+        for act in [Act::KbAdd, Act::KbSelect(3), Act::KbDelete, Act::KbRecord, Act::KbSave, Act::KbCancel, Act::KbAction(5), Act::KbField(2), Act::KbRepeat, Act::KbLocked] {
+            assert_eq!(Act::from_code(act.code()), Some(act));
+            assert!((40..=49).contains(&act.code().0));
         }
         // The existing kinds keep their codes.
         assert_eq!(Act::Tab(2).code(), (0, 2, 0));
@@ -1120,9 +1216,10 @@ mod tests {
         assert!(height(&niri) > height(&plain), "the section grows the panel");
         let d = layout(&niri, None, &f, &SetAnim::default(), 0);
         assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text == "NIRI")), "its heading");
-        // Each remaining niri page is a placeholder naming its task
-        // (Monitors is a real page now; see settings::monitors).
-        for (page, task) in [(PAGE_KEYBINDS, "T4"), (PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5"), (PAGE_EFFECTS, "T6"), (PAGE_LAYOUT, "T6")] {
+        // Each remaining niri page is a placeholder naming the task that brings
+        // it (Monitors landed with T3, Keybinds with T4; each checked in its own
+        // module).
+        for (page, task) in [(PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5"), (PAGE_EFFECTS, "T6"), (PAGE_LAYOUT, "T6")] {
             let v = View { page, ..niri.clone() };
             let d = layout(&v, None, &f, &SetAnim::default(), 0);
             assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text.contains(&format!("Coming with {task}")))), "page {page}");
