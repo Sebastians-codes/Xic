@@ -95,6 +95,8 @@ pub fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            // Other control chars: knuffel rejects them raw, so escape.
+            c if (c as u32) < 0x20 || (c as u32) == 0x7f => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
             _ => out.push(c),
         }
     }
@@ -228,12 +230,16 @@ impl Doc {
 
     /// Apply non-overlapping text edits and return the new source. An edit
     /// with `start == end` is an insertion at that offset. Edits are applied
-    /// from the end backwards so earlier spans stay valid.
+    /// from the end backwards so earlier spans stay valid; several insertions
+    /// at the same offset land in the order they were given.
     pub fn edited(&self, edits: &[(Span, String)]) -> String {
-        let mut es: Vec<&(Span, String)> = edits.iter().collect();
-        es.sort_by(|a, b| b.0.start.cmp(&a.0.start).then(b.0.end.cmp(&a.0.end)));
+        let mut es: Vec<(usize, &(Span, String))> = edits.iter().enumerate().collect();
+        // Descending by span so earlier offsets stay valid. The index tie-break
+        // (descending) reverses same-offset insertions during application, so
+        // they end up in push order rather than reversed.
+        es.sort_by(|a, b| b.1 .0.start.cmp(&a.1 .0.start).then(b.1 .0.end.cmp(&a.1 .0.end)).then(b.0.cmp(&a.0)));
         let mut out = self.src.clone();
-        for (span, text) in es {
+        for (_, (span, text)) in es {
             out.replace_range(span.start..span.end, text);
         }
         out
@@ -504,7 +510,6 @@ impl<'a> Parser<'a> {
                             if self.peek() != Some(b'}') {
                                 return Err(self.err("expected '}' in \\u escape"));
                             }
-                            self.pos -= 1; // loop increment consumes '}'
                         }
                         _ => return Err(self.err("bad string escape")),
                     }
@@ -882,8 +887,10 @@ pub struct Source {
 
 /// Read `config` and follow its `include` directives (relative to the including
 /// file's directory), depth-first in source order. `optional=true` includes
-/// that are missing are skipped; cycles are ignored. The first source is the
-/// root config; later sources override earlier ones (niri's positional merge).
+/// that are missing are skipped; cycles are ignored. This returns the files for
+/// provenance/display; it is **not** the merge order — for niri's positional
+/// merge (an include's nodes take effect at the include's position) use
+/// [`flatten_includes`].
 pub fn load_sources(config: &Path) -> io::Result<Vec<Source>> {
     let mut out = Vec::new();
     let mut seen = Vec::new();
@@ -911,6 +918,50 @@ pub fn load_sources(config: &Path) -> io::Result<Vec<Source>> {
     Ok(out)
 }
 
+/// A top-level config node with the file it came from, in niri's positional
+/// include order (see [`flatten_includes`]).
+#[derive(Clone, Debug)]
+pub struct FlatNode {
+    pub source: PathBuf,
+    pub node: Node,
+}
+
+/// The effective top-level nodes of `config` and its includes, in the order
+/// niri processes them: each `include` is expanded **at its position**, so a
+/// file included before the root's `binds` block contributes its binds first
+/// and the root's later binds override them. `include` nodes themselves are not
+/// emitted. `optional=true` missing includes are skipped; cycles are ignored.
+pub fn flatten_includes(config: &Path) -> io::Result<Vec<FlatNode>> {
+    let mut out = Vec::new();
+    let mut seen = Vec::new();
+    fn walk(path: &Path, out: &mut Vec<FlatNode>, seen: &mut Vec<PathBuf>) -> io::Result<()> {
+        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if seen.contains(&canon) {
+            return Ok(());
+        }
+        seen.push(canon);
+        let text = std::fs::read_to_string(path)?;
+        let doc = Doc::parse(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        for node in &doc.nodes {
+            if node.name == "include" {
+                let Some(rel) = node.arg_str(0) else { continue };
+                let optional = node.prop("optional").and_then(Value::as_bool).unwrap_or(false);
+                let p = dir.join(rel);
+                if optional && !p.exists() {
+                    continue;
+                }
+                walk(&p, out, seen)?;
+            } else {
+                out.push(FlatNode { source: path.to_path_buf(), node: node.clone() });
+            }
+        }
+        Ok(())
+    }
+    walk(config, &mut out, &mut seen)?;
+    Ok(out)
+}
+
 /// A bind with the file it came from (after merging includes, later wins).
 #[derive(Clone, Debug)]
 pub struct MergedBind {
@@ -918,20 +969,21 @@ pub struct MergedBind {
     pub source: PathBuf,
 }
 
-/// Merge binds across sources: a later `binds` block overrides an earlier bind
-/// with the same key (niri ≥ 25.11). First-appearance order is kept; the value
-/// and source are the last ones seen.
-pub fn merged_binds(sources: &[Source]) -> Vec<MergedBind> {
+/// Merge binds over positionally-ordered nodes ([`flatten_includes`]): a later
+/// `binds` block overrides an earlier bind with the same key (niri ≥ 25.11).
+/// First-appearance order is kept; the value and source are the last ones seen.
+pub fn merged_binds(nodes: &[FlatNode]) -> Vec<MergedBind> {
     let mut order: Vec<String> = Vec::new();
     let mut map: BTreeMap<String, MergedBind> = BTreeMap::new();
-    for s in sources {
-        for block in s.doc.nodes_named("binds") {
-            for b in binds(block) {
-                if !map.contains_key(&b.key) {
-                    order.push(b.key.clone());
-                }
-                map.insert(b.key.clone(), MergedBind { bind: b, source: s.path.clone() });
+    for f in nodes {
+        if f.node.name != "binds" {
+            continue;
+        }
+        for b in binds(&f.node) {
+            if !map.contains_key(&b.key) {
+                order.push(b.key.clone());
             }
+            map.insert(b.key.clone(), MergedBind { bind: b, source: f.source.clone() });
         }
     }
     order.into_iter().filter_map(|k| map.remove(&k)).collect()
@@ -1048,8 +1100,13 @@ pub fn upsert_output(doc: &Doc, key: &str, u: &OutputUpdate) -> String {
                 match existing {
                     Some(c) => edits.push((c.span, text)),
                     None => {
-                        let p = insert_point(&doc.src, block);
-                        edits.push((Span::new(p, p), format!("    {text}\n")));
+                        let p = block.end - 1; // index of '}'
+                        // Start a fresh line unless one already precedes '}',
+                        // so the new field can't be absorbed into the previous
+                        // child's arguments (e.g. an inline `{ scale 1 }`).
+                        let nl = p == 0 || doc.src.as_bytes()[p - 1] != b'\n';
+                        let ins = if nl { format!("\n    {text}\n") } else { format!("    {text}\n") };
+                        edits.push((Span::new(p, p), ins));
                     }
                 }
             }
@@ -1074,14 +1131,6 @@ fn render_fields(u: &OutputUpdate) -> String {
         }
     }
     s
-}
-
-/// Where to insert a new child: just before the block's closing `}`, on its
-/// own indented line.
-fn insert_point(_src: &str, block: Span) -> usize {
-    let close = block.end - 1; // index of '}'
-    // If the char before '}' isn't a newline, add one via the inserted text.
-    close
 }
 
 /// Expand a removal to the whole line when the rest of the line is blank, so
@@ -1117,8 +1166,12 @@ fn remove_line_span(src: &str, span: Span) -> Span {
 /// Insert a new output before the workspace-pin comment if present (matching
 /// output-pin.py), else before the first `workspace` node, else at the end.
 fn new_output_point(src: &str) -> usize {
-    if let Some(i) = src.find("// Fixed workspaces") {
-        return i;
+    // Only match the marker as a whole-line comment, not inside a string.
+    for (i, _) in src.match_indices("// Fixed workspaces") {
+        let line_start = src[..i].rfind('\n').map(|p| p + 1).unwrap_or(0);
+        if src[line_start..i].trim().is_empty() {
+            return i;
+        }
     }
     if let Ok(doc) = Doc::parse(src) {
         if let Some(w) = doc.node("workspace") {
@@ -1370,7 +1423,12 @@ pub fn apply_settings(niri_dir: &Path, s: &Settings) -> Result<(), String> {
     let settings_path = niri_dir.join("settings.kdl");
     let config_path = niri_dir.join("config.kdl");
     let existing = std::fs::read_to_string(&settings_path).ok();
-    let existing_doc = existing.as_deref().and_then(|t| Doc::parse(t).ok());
+    // If a settings.kdl exists but is outside the subset we can losslessly
+    // edit, refuse rather than regenerate and silently drop its content.
+    let existing_doc = match &existing {
+        Some(t) => Some(Doc::parse(t).map_err(|e| format!("existing settings.kdl won't parse ({e}); refusing to overwrite"))?),
+        None => None,
+    };
     let text = render_settings_preserving(s, existing_doc.as_ref());
     write_if_changed(&settings_path, &text).map_err(|e| format!("write settings.kdl: {e}"))?;
     if let Err(e) = validate(&config_path) {
@@ -1629,17 +1687,95 @@ mod tests {
     fn merged_binds_later_wins() {
         let root = Doc::parse("binds {\n    Mod+Q { close-window; }\n    Mod+Return { spawn \"a\"; }\n}\n").unwrap();
         let over = Doc::parse("binds {\n    Mod+Q { spawn \"b\"; }\n}\n").unwrap();
-        let sources = vec![
-            Source { path: PathBuf::from("config.kdl"), doc: root },
-            Source { path: PathBuf::from("settings.kdl"), doc: over },
+        let nodes = vec![
+            FlatNode { source: PathBuf::from("config.kdl"), node: root.node("binds").unwrap().clone() },
+            FlatNode { source: PathBuf::from("settings.kdl"), node: over.node("binds").unwrap().clone() },
         ];
-        let merged = merged_binds(&sources);
+        let merged = merged_binds(&nodes);
         assert_eq!(merged.len(), 2);
         let q = merged.iter().find(|m| m.bind.key == "Mod+Q").unwrap();
         assert_eq!(q.bind.actions[0].name, "spawn");
         assert_eq!(q.source, PathBuf::from("settings.kdl"));
         // First-appearance order kept: Mod+Q before Mod+Return.
         assert_eq!(merged[0].bind.key, "Mod+Q");
+    }
+
+    #[test]
+    fn include_merge_is_positional_not_root_first() {
+        // Bug D: an include before the root's binds must contribute first, so
+        // the root's later binds win (niri positional merge).
+        let dir = test_dir("include-order");
+        std::fs::write(dir.join("early.kdl"), "binds {\n    Mod+Q { spawn \"early\"; }\n}\n").unwrap();
+        let root = dir.join("config.kdl");
+        std::fs::write(&root, "include optional=true \"early.kdl\"\nbinds {\n    Mod+Q { close-window; }\n}\n").unwrap();
+        let flat = flatten_includes(&root).unwrap();
+        // early's binds node comes first (spliced at the include position).
+        assert_eq!(flat[0].source, dir.join("early.kdl"));
+        assert_eq!(flat[1].source, root);
+        let merged = merged_binds(&flat);
+        let q = merged.iter().find(|m| m.bind.key == "Mod+Q").unwrap();
+        assert_eq!(q.bind.actions[0].name, "close-window", "root's later bind wins");
+        assert_eq!(q.source, root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unicode_escape_does_not_leak_the_brace() {
+        // Bug A: \u{41} is 'A', with no trailing '}'.
+        let doc = Doc::parse("node \"\\u{41}\"").unwrap();
+        assert_eq!(doc.node("node").unwrap().arg(0).unwrap().as_str(), Some("A"));
+        let doc2 = Doc::parse("node \"\\u{41}\\u{42}x\"").unwrap();
+        assert_eq!(doc2.node("node").unwrap().arg(0).unwrap().as_str(), Some("ABx"));
+    }
+
+    #[test]
+    fn upsert_into_inline_block_keeps_children_separate_and_ordered() {
+        // Bug B + tester quirk: inserting several fields into a one-line block
+        // must put each on its own line, in FIELDS order, not absorbed as args.
+        let doc = Doc::parse("output \"X\" { scale 1; }\n").unwrap();
+        let u = OutputUpdate {
+            mode: Some(Change::Set(ModeSetting::Mode(Mode { width: 1920, height: 1080, refresh: Some(60.0) }))),
+            position: Some(Change::Set((1, 2))),
+            transform: Some(Change::Set(Transform::Rot90)),
+            ..Default::default()
+        };
+        let new = upsert_output(&doc, "X", &u);
+        let nd = Doc::parse(&new).unwrap();
+        let o = nd.node("output").unwrap();
+        // scale stays a single-arg child; the new fields are separate children.
+        assert_eq!(o.child("scale").unwrap().args.len(), 1);
+        assert!(o.child("mode").is_some());
+        assert!(o.child("position").is_some());
+        assert!(o.child("transform").is_some());
+        let cfg = output_cfg(o).unwrap();
+        assert_eq!(cfg.position, Some((1, 2)));
+        assert_eq!(cfg.transform, Some(Transform::Rot90));
+        // FIELDS order: mode before position before transform.
+        let names: Vec<&str> = o.children.iter().map(|c| c.name.as_str()).collect();
+        let pos = |n: &str| names.iter().position(|x| *x == n).unwrap();
+        assert!(pos("mode") < pos("position") && pos("position") < pos("transform"));
+        // An empty block also works.
+        let empty = Doc::parse("output \"Y\" {}\n").unwrap();
+        let new2 = upsert_output(&empty, "Y", &u);
+        let nd2 = Doc::parse(&new2).unwrap();
+        let o2 = nd2.node("output").unwrap();
+        assert!(o2.child("mode").is_some() && o2.child("position").is_some() && o2.child("transform").is_some());
+    }
+
+    #[test]
+    fn apply_settings_refuses_an_unparseable_existing_file() {
+        // Bug C: existing settings.kdl outside the subset (slashdash is valid
+        // niri but refused by our parser) must not be silently regenerated.
+        let dir = test_dir("apply-refuse");
+        std::fs::write(dir.join("config.kdl"), "include optional=true \"settings.kdl\"\n").unwrap();
+        let settings = dir.join("settings.kdl");
+        let hand = "/- cursor {\n    xcursor-size 32\n}\n";
+        std::fs::write(&settings, hand).unwrap();
+        let s = Settings { binds: vec![Bind { key: "Mod+X".into(), props: vec![], actions: vec![BindAction { name: "screenshot".into(), args: vec![] }] }], ..Default::default() };
+        let res = apply_settings(&dir, &s);
+        assert!(res.is_err(), "must refuse, not regenerate");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), hand, "hand content left intact");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
