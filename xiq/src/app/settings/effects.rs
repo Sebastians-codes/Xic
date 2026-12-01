@@ -50,7 +50,9 @@ impl State {
         self.ensure_loaded();
     }
     fn row_count(&self) -> u32 {
-        9 + self.e.exclusions.len() as u32
+        // blur + 4 blur params + 2 opacity + radius + add-row + status = 10,
+        // plus one row per exclusion.
+        10 + self.e.exclusions.len() as u32
     }
 }
 
@@ -91,9 +93,9 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     seg_row(c, c.y, "Corner radius", "window corners", &RADIUS, &e.corner_radius, &|i| Act::EffRadius(i as u8));
     // Exclusions: add field + Add, then a row per exclusion with Remove.
     let y = c.y;
-    c.label(y, "Keep opaque", "app-id regexes exempt from opacity");
+    c.label(y, "Keep opaque", "app-id regexes kept opaque");
     let add_w = 64;
-    field(c, c.x0 + 150, c.mid(y), c.x1 - c.x0 - 150 - add_w - 8, &st.excl_text, "^app-id$", Act::EffExclAdd);
+    field(c, c.x0 + 260, c.mid(y), c.x1 - c.x0 - 260 - add_w - 8, &st.excl_text, "^app-id$", Act::EffExclAdd);
     c.button(c.x1 - add_w, c.mid(y), add_w, SEG_H, "Add", Act::EffExclAdd);
     c.y += ROW_I;
     for (i, pat) in e.exclusions.iter().enumerate() {
@@ -245,6 +247,14 @@ mod tests {
         assert_eq!(app.effects.excl_text, "^x");
         assert!(key(&mut app, Key::Backspace));
         assert_eq!(app.effects.excl_text, "^");
+    }
+
+    #[test]
+    fn row_count_includes_the_status_row() {
+        let mut st = state();
+        st.e.exclusions = (0..5).map(|i| format!("^app{i}$")).collect();
+        // 10 fixed rows + 5 exclusions; the status row must be scrollable.
+        assert_eq!(st.row_count(), 15);
     }
 
     #[test]
