@@ -235,6 +235,8 @@ pub struct AppState {
     /// The page capturing raw keys (a keybind being recorded); Escape
     /// cancels the capture, not the panel.
     settings_capture: Option<u8>,
+    /// The Monitors page's state (niri outputs, draft arrangement, preview).
+    settings_monitors: settings::monitors::State,
     /// Since when the pointer has been off every xiq surface while a menu
     /// is open (menus opened beside the pointer never get a leave).
     menu_away: Option<Instant>,

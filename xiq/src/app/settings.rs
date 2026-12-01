@@ -24,6 +24,7 @@ mod dock;
 mod lock;
 mod theme;
 mod niri;
+pub(super) mod monitors;
 
 /// The sidebar (monitors and their pages, then the shared pages) and the
 /// page beside it.
@@ -109,6 +110,24 @@ pub enum Act {
     Snap,
     /// Frosting everywhere: off / accents / everything (contents).
     Frost(u8),
+    /// Monitors page (kinds 30–39): drag monitor k on the canvas.
+    MonDrag(u8),
+    /// Select monitor k (a click on the canvas).
+    MonSelect(u8),
+    /// Resolution/refresh: 0 = auto, else mode index + 1.
+    MonMode(u8),
+    /// niri output scale: index into the page's choices.
+    MonScale(u8),
+    /// Output transform: index into the page's choices.
+    MonTransform(u8),
+    /// Enable / disable the selected output.
+    MonOn,
+    /// Persist the arrangement to host.kdl.
+    MonApply,
+    /// Revert the live preview.
+    MonCancel,
+    /// Re-read niri's outputs.
+    MonRefresh,
 }
 
 impl Act {
@@ -139,6 +158,15 @@ impl Act {
             Act::Nav(k, p) => (24, k, p),
             Act::Snap => (25, 0, 0),
             Act::Frost(k) => (22, k, 0),
+            Act::MonDrag(k) => (30, k, 0),
+            Act::MonSelect(k) => (31, k, 0),
+            Act::MonMode(c) => (32, c, 0),
+            Act::MonScale(k) => (33, k, 0),
+            Act::MonTransform(k) => (34, k, 0),
+            Act::MonOn => (35, 0, 0),
+            Act::MonApply => (36, 0, 0),
+            Act::MonCancel => (37, 0, 0),
+            Act::MonRefresh => (38, 0, 0),
         }
     }
     fn from_code((k, a, b): (u8, u8, u8)) -> Option<Act> {
@@ -168,6 +196,15 @@ impl Act {
             24 => Act::Nav(a, b),
             25 => Act::Snap,
             22 => Act::Frost(a),
+            30 => Act::MonDrag(a),
+            31 => Act::MonSelect(a),
+            32 => Act::MonMode(a),
+            33 => Act::MonScale(a),
+            34 => Act::MonTransform(a),
+            35 => Act::MonOn,
+            36 => Act::MonApply,
+            37 => Act::MonCancel,
+            38 => Act::MonRefresh,
             _ => return None,
         })
     }
@@ -205,6 +242,8 @@ pub struct View {
     pub idle: super::idle::IdlePrefs,
     /// The niri backend is active: its section and pages show.
     pub niri: bool,
+    /// The Monitors page's data (a snapshot; its layout stays pure).
+    pub monitors: monitors::PageView,
 }
 
 /// The panel's motion: each switch's knob, each row's highlight, the panel
@@ -361,7 +400,7 @@ const PAGE_MODS: [PageMod; 11] = [
     dock::PAGE,
     lock::PAGE,
     theme::PAGE,
-    niri::PAGE,
+    monitors::PAGE,
     niri::PAGE,
     niri::PAGE,
     niri::PAGE,
@@ -668,6 +707,7 @@ impl AppState {
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
             niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
+            monitors: self.settings_monitors.view(),
         }
     }
 
@@ -678,6 +718,14 @@ impl AppState {
 
     fn settings_page_now(&self) -> u8 {
         self.settings_page.min(self.settings_max_page())
+    }
+
+    /// A page became the shown one: let it load its data (Monitors reads
+    /// niri's outputs). Kept here so the page seam's entry points stay pure.
+    fn settings_page_opened(&mut self, p: u8) {
+        if p == PAGE_MONITORS {
+            monitors::refresh(self);
+        }
     }
 
     /// Index of the `k`th named monitor (the panel lists only named ones).
@@ -711,6 +759,8 @@ impl AppState {
         self.settings_scroll = 0;
         self.settings_capture = None;
         self.settings_drag = None;
+        let p = self.settings_page_now();
+        self.settings_page_opened(p);
         self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
     }
 
@@ -755,6 +805,7 @@ impl AppState {
                 if p != self.settings_page_now() {
                     self.settings_scroll = 0;
                     self.settings_capture = None;
+                    self.settings_page_opened(p);
                 }
                 self.settings_page = p;
             }
@@ -994,6 +1045,7 @@ mod tests {
             bar_look: 0,
             idle: Default::default(),
             niri: std::env::var_os("XIQ_NIRI").is_some(),
+            monitors: Default::default(),
         }
     }
 
@@ -1014,17 +1066,17 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3)] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::MonDrag(1), Act::MonSelect(0), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
     }
 
     #[test]
     fn the_niri_ranges_are_reserved_and_empty() {
-        // Kinds 30–89 belong to the niri pages (Monitors 30–39, Keybinds
-        // 40–49, Autostart 50–59, Input 60–69, Effects 70–79, Layout
-        // 80–89); nothing decodes there until those pages add their acts.
-        for k in 30..=89u8 {
+        // Monitors took kinds 30–38; the rest of the niri ranges stay empty
+        // until their pages add acts: Keybinds 40–49, Autostart 50–59,
+        // Input 60–69, Effects 70–79, Layout 80–89 (and 39 spare).
+        for k in 39..=89u8 {
             for a in 0..=3u8 {
                 assert_eq!(Act::from_code((k, a, 0)), None, "kind {k} is reserved");
             }
@@ -1034,6 +1086,8 @@ mod tests {
         assert_eq!(Act::Nav(1, 4).code(), (24, 1, 4));
         assert_eq!(Act::Frost(2).code(), (22, 2, 0));
         assert_eq!(Act::Snap.code(), (25, 0, 0));
+        assert_eq!(Act::MonDrag(1).code(), (30, 1, 0));
+        assert_eq!(Act::MonRefresh.code(), (38, 0, 0));
     }
 
     #[test]
@@ -1070,8 +1124,9 @@ mod tests {
         assert!(height(&niri) > height(&plain), "the section grows the panel");
         let d = layout(&niri, None, &f, &SetAnim::default(), 0);
         assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text == "NIRI")), "its heading");
-        // Each niri page is a placeholder naming the task that brings it.
-        for (page, task) in [(PAGE_MONITORS, "T3"), (PAGE_KEYBINDS, "T4"), (PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5"), (PAGE_EFFECTS, "T6"), (PAGE_LAYOUT, "T6")] {
+        // Each remaining niri page is a placeholder naming its task
+        // (Monitors is a real page now; see settings::monitors).
+        for (page, task) in [(PAGE_KEYBINDS, "T4"), (PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5"), (PAGE_EFFECTS, "T6"), (PAGE_LAYOUT, "T6")] {
             let v = View { page, ..niri.clone() };
             let d = layout(&v, None, &f, &SetAnim::default(), 0);
             assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text.contains(&format!("Coming with {task}")))), "page {page}");
