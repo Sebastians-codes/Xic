@@ -40,13 +40,8 @@ const TITLE_H: u32 = 48;
 /// The pages: per monitor (display, bar, dock), for all of them (lock,
 /// theme), then niri's own — shown only while the niri backend is active.
 const PAGES: [&str; 11] = ["Display", "Bar", "Dock", "Lock & idle", "Theme", "Monitors", "Keybinds", "Autostart", "Input", "Effects", "Layout"];
-// (The per-monitor indices name the registry's first entries; the pages
-// themselves are modules now.)
-#[allow(dead_code)]
 const PAGE_DISPLAY: u8 = 0;
-#[allow(dead_code)]
 const PAGE_BAR: u8 = 1;
-#[allow(dead_code)]
 const PAGE_DOCK: u8 = 2;
 const PAGE_LOCK: u8 = 3;
 const PAGE_THEME: u8 = 4;
@@ -304,27 +299,30 @@ pub(super) struct PageMod {
 }
 
 /// One drag's phases, delivered to the page that owns the target. `Start`
-/// returns whether the drag begins (else the press is a click); `Move`
-/// carries the delta since the last motion; `End` lets go.
+/// returns whether the drag begins (else the press is a click); its x/y
+/// are panel-local layout units (the shadow margin already subtracted).
+/// `Move` carries the delta since the last motion; `End` lets go, carrying
+/// whether the travel passed the drag threshold (a click or a drag).
 #[derive(Clone, Copy, Debug)]
 #[allow(dead_code)] // the coordinates are the dragging page's (T3's canvas)
 pub(super) enum DragPhase {
     Start { x: f64, y: f64 },
     Move { dx: f64, dy: f64 },
-    End,
+    End { dragged: bool },
 }
 
 /// A pointer drag in progress on the settings surface. Coordinates are
-/// layout units on the panel's monitor; `scale` stays the one it began at
-/// (the pointer may leave the surface mid-drag).
+/// panel-local layout units (the shadow margin subtracted); `scale` and
+/// `margin` stay the ones it began at (the pointer may leave the surface
+/// mid-drag, and the shadow setting may change).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SettingsDrag {
     pub target: Target,
     pub scale: f64,
+    pub margin: f64,
     pub last: (f64, f64),
     pub acc: (f64, f64),
-    /// Travel past the threshold: a drag, not a click (pages read it).
-    #[allow(dead_code)]
+    /// Travel past the threshold: a drag, not a click (End carries it).
     pub dragged: bool,
 }
 
@@ -370,6 +368,8 @@ const PAGE_MODS: [PageMod; 11] = [
     niri::PAGE,
     niri::PAGE,
 ];
+// (The registry is positional: pin its first entries to their indices.)
+const _: () = assert!(PAGE_DISPLAY == 0 && PAGE_BAR == 1 && PAGE_DOCK == 2 && PAGE_LOCK == 3 && PAGE_THEME == 4);
 
 /// What a page draws with: the shared row helpers, positioned in the
 /// page's content box. `y` is the next row's top with the scroll applied
@@ -394,7 +394,9 @@ impl Ctx<'_> {
     /// A row's rect, skipped when fully outside the viewport. Partially
     /// visible rows keep their natural geometry (the render clips them to
     /// the viewport); only the top clamps at 0, where a scrolled row's
-    /// coordinates would go negative.
+    /// coordinates would go negative. (An item taller than the viewport's
+    /// top offset, scrolled past the top, keeps its clamped rect's centre:
+    /// a tall canvas — T3's monitors — should clip its own geometry.)
     pub fn vr(&self, x: u32, y: i32, w: u32, h: u32) -> Option<Rect> {
         let bottom = y + h as i32;
         if bottom <= self.vp.y as i32 || y >= self.vp.bottom() as i32 {
@@ -768,15 +770,20 @@ impl AppState {
 
     /// A pointer press on the panel: the page may claim it as a drag
     /// (press → motion → release); else it is a click on a control.
+    /// A drag in progress owns the pointer: further presses do nothing
+    /// until it lets go.
     pub(super) fn settings_pointer_press(&mut self, hit: Hit, x: f64, y: f64, left: bool) {
-        if self.settings_anim.closing {
+        if self.settings_anim.closing || self.settings_drag.is_some() {
             return;
         }
         if left {
             let page = self.settings_page_now();
-            if (PAGE_MODS[page as usize].drag)(self, hit.target, DragPhase::Start { x, y }) {
+            // (The surface carries the shadow margin; the page's layout
+            // doesn't — hand the page panel-local coordinates.)
+            let m = if N::shadows() { SHADOW_ROOM } else { 0 } as f64;
+            if (PAGE_MODS[page as usize].drag)(self, hit.target, DragPhase::Start { x: x - m, y: y - m }) {
                 let scale = self.pointer.map_or(1.0, |p| self.outs.get(p.out).map_or(1.0, |o| o.ui_scale() as f64));
-                self.settings_drag = Some(SettingsDrag { target: hit.target, scale, last: (x, y), acc: (0.0, 0.0), dragged: false });
+                self.settings_drag = Some(SettingsDrag { target: hit.target, scale, margin: m, last: (x - m, y - m), acc: (0.0, 0.0), dragged: false });
                 return;
             }
         }
@@ -784,26 +791,27 @@ impl AppState {
     }
 
     /// Pointer motion during a settings drag (raw surface coordinates;
-    /// the drag keeps the scale it began at, even off the surface).
+    /// the drag keeps the scale and margin it began at, even off the
+    /// surface). The page sees panel-local deltas.
     pub(super) fn settings_drag_motion(&mut self, x: f64, y: f64) {
         let Some(d) = self.settings_drag.as_mut() else { return };
-        let (x, y) = (x / d.scale, y / d.scale);
-        let (dx, dy) = d.motion(x, y);
+        let (sx, sy) = (x / d.scale, y / d.scale);
+        let (dx, dy) = d.motion(sx - d.margin, sy - d.margin);
         let target = d.target;
         if let Some(p) = self.pointer.as_mut() {
-            p.x = x;
-            p.y = y;
+            p.x = sx;
+            p.y = sy;
         }
         let page = self.settings_page_now();
         (PAGE_MODS[page as usize].drag)(self, target, DragPhase::Move { dx, dy });
         self.dirty_settings();
     }
 
-    /// The drag's button let go.
+    /// The drag's button let go: the page hears whether it was a drag.
     pub(super) fn settings_drag_release(&mut self) {
         let Some(d) = self.settings_drag.take() else { return };
         let page = self.settings_page_now();
-        (PAGE_MODS[page as usize].drag)(self, d.target, DragPhase::End);
+        (PAGE_MODS[page as usize].drag)(self, d.target, DragPhase::End { dragged: d.dragged });
         self.dirty_settings();
     }
 
@@ -1118,12 +1126,24 @@ mod tests {
 
     #[test]
     fn drag_motion_accumulates_and_flags_the_threshold() {
-        let mut d = SettingsDrag { target: Target::Setting(30, 0, 0), scale: 1.0, last: (100.0, 100.0), acc: (0.0, 0.0), dragged: false };
+        let mut d = SettingsDrag { target: Target::Setting(30, 0, 0), scale: 1.0, margin: 0.0, last: (100.0, 100.0), acc: (0.0, 0.0), dragged: false };
         assert_eq!(d.motion(102.0, 101.0), (2.0, 1.0));
         assert!(!d.dragged, "jitter under the threshold is not a drag yet");
         assert_eq!(d.motion(106.0, 101.0), (4.0, 0.0));
         assert!(d.dragged);
         assert_eq!(d.acc, (6.0, 1.0));
+    }
+
+    #[test]
+    fn a_drag_owns_the_pointer_until_release() {
+        let mut app = one_monitor();
+        app.settings = Some(0);
+        app.settings_page = PAGE_BAR;
+        app.settings_drag = Some(SettingsDrag { target: Target::Setting(30, 0, 0), scale: 1.0, margin: 0.0, last: (0.0, 0.0), acc: (0.0, 0.0), dragged: false });
+        let r = Rect::new(0, 0, 10, 10);
+        app.settings_pointer_press(Hit { area: r, track: r, target: Act::Nav(0, PAGE_LOCK).target() }, 5.0, 5.0, true);
+        assert_eq!(app.settings_page, PAGE_BAR, "a press mid-drag changes nothing");
+        assert!(app.settings_drag.is_some(), "the drag survives until release");
     }
 
     #[test]
