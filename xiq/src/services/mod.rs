@@ -18,6 +18,7 @@ pub mod compositor;
 pub mod mpris;
 pub mod niri_binds;
 pub mod niri_cfg;
+pub mod niri_effects;
 pub mod nightlight;
 pub mod notify;
 pub mod spectrum;

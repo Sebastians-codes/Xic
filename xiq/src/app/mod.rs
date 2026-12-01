@@ -239,6 +239,10 @@ pub struct AppState {
     settings_monitors: settings::monitors::State,
     /// The Keybinds page's state (T4): list, search, edit form, capture.
     keybinds: settings::keybinds::State,
+    /// The Effects page's state (T6): blur, opacity, exclusions, corner radius.
+    effects: settings::effects::State,
+    /// The Layout page's state (T6): gaps and column widths.
+    layout: settings::layout::State,
     /// Since when the pointer has been off every xiq surface while a menu
     /// is open (menus opened beside the pointer never get a leave).
     menu_away: Option<Instant>,

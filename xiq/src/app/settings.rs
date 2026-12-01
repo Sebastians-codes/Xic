@@ -26,6 +26,8 @@ mod theme;
 mod niri;
 pub(super) mod monitors;
 pub(super) mod keybinds;
+pub(super) mod effects;
+pub(super) mod layout;
 
 /// The sidebar (monitors and their pages, then the shared pages) and the
 /// page beside it.
@@ -148,6 +150,36 @@ pub enum Act {
     KbRepeat,
     /// Toggle the bind's `allow-when-locked` option.
     KbLocked,
+    // ---- Effects page (kind bytes 70–79) ----
+    /// Toggle blur on/off.
+    EffBlur,
+    /// Blur passes: index into the page's choices.
+    EffPasses(u8),
+    /// Blur offset: index into the page's choices.
+    EffOffset(u8),
+    /// Blur noise: index into the page's choices.
+    EffNoise(u8),
+    /// Blur saturation: index into the page's choices.
+    EffSat(u8),
+    /// Active-window opacity: index into the page's choices.
+    EffOpActive(u8),
+    /// Inactive-window opacity: index into the page's choices.
+    EffOpInactive(u8),
+    /// Corner radius: index into the page's choices.
+    EffRadius(u8),
+    /// Add the typed app-id exclusion.
+    EffExclAdd,
+    /// Remove exclusion `a`.
+    EffExclRemove(u8),
+    // ---- Layout page (kind bytes 80–89) ----
+    /// Gaps: index into the page's choices.
+    LayGaps(u8),
+    /// Default column width: index into the page's choices (0 = auto).
+    LayDefault(u8),
+    /// Add the typed preset proportion.
+    LayPresetAdd,
+    /// Remove preset width `a`.
+    LayPresetRemove(u8),
 }
 
 impl Act {
@@ -196,6 +228,20 @@ impl Act {
             Act::KbField(f) => (47, f, 0),
             Act::KbRepeat => (48, 0, 0),
             Act::KbLocked => (49, 0, 0),
+            Act::EffBlur => (70, 0, 0),
+            Act::EffPasses(i) => (71, i, 0),
+            Act::EffOffset(i) => (72, i, 0),
+            Act::EffNoise(i) => (73, i, 0),
+            Act::EffSat(i) => (74, i, 0),
+            Act::EffOpActive(i) => (75, i, 0),
+            Act::EffOpInactive(i) => (76, i, 0),
+            Act::EffRadius(i) => (77, i, 0),
+            Act::EffExclAdd => (78, 0, 0),
+            Act::EffExclRemove(i) => (79, i, 0),
+            Act::LayGaps(i) => (80, i, 0),
+            Act::LayDefault(i) => (81, i, 0),
+            Act::LayPresetAdd => (82, 0, 0),
+            Act::LayPresetRemove(i) => (83, i, 0),
         }
     }
     fn from_code((k, a, b): (u8, u8, u8)) -> Option<Act> {
@@ -243,6 +289,20 @@ impl Act {
             47 => Act::KbField(a),
             48 => Act::KbRepeat,
             49 => Act::KbLocked,
+            70 => Act::EffBlur,
+            71 => Act::EffPasses(a),
+            72 => Act::EffOffset(a),
+            73 => Act::EffNoise(a),
+            74 => Act::EffSat(a),
+            75 => Act::EffOpActive(a),
+            76 => Act::EffOpInactive(a),
+            77 => Act::EffRadius(a),
+            78 => Act::EffExclAdd,
+            79 => Act::EffExclRemove(a),
+            80 => Act::LayGaps(a),
+            81 => Act::LayDefault(a),
+            82 => Act::LayPresetAdd,
+            83 => Act::LayPresetRemove(a),
             _ => return None,
         })
     }
@@ -285,6 +345,10 @@ pub struct View {
     /// The Keybinds page's display snapshot (T4). Layout reads this; presses
     /// mutate `AppState::keybinds` and the next render rebuilds it.
     pub kb: keybinds::State,
+    /// The Effects page's display snapshot (T6).
+    pub effects: effects::State,
+    /// The Layout page's display snapshot (T6).
+    pub layout: layout::State,
 }
 
 /// The panel's motion: each switch's knob, each row's highlight, the panel
@@ -451,8 +515,8 @@ const PAGE_MODS: [PageMod; 11] = [
     keybinds::PAGE, // Keybinds (T4)
     niri::PAGE, // Autostart (T5)
     niri::PAGE, // Input (T5)
-    niri::PAGE, // Effects (T6)
-    niri::PAGE, // Layout (T6)
+    effects::PAGE, // Effects (T6)
+    layout::PAGE, // Layout (T6)
 ];
 // (The registry is positional: pin its first entries to their indices.)
 const _: () = assert!(PAGE_DISPLAY == 0 && PAGE_BAR == 1 && PAGE_DOCK == 2 && PAGE_LOCK == 3 && PAGE_THEME == 4);
@@ -762,6 +826,8 @@ impl AppState {
                 kb.capturing = self.settings_capture == Some(PAGE_KEYBINDS);
                 kb
             },
+            effects: self.effects.clone(),
+            layout: self.layout.clone(),
         }
     }
 
@@ -779,6 +845,15 @@ impl AppState {
     fn settings_page_opened(&mut self, p: u8) {
         if p == PAGE_MONITORS {
             monitors::refresh(self);
+        }
+        if p == PAGE_KEYBINDS {
+            self.keybinds.ensure_loaded();
+        }
+        if p == PAGE_EFFECTS {
+            self.effects.ensure_loaded();
+        }
+        if p == PAGE_LAYOUT {
+            self.layout.ensure_loaded();
         }
     }
 
@@ -1130,6 +1205,8 @@ mod tests {
             niri: std::env::var_os("XIQ_NIRI").is_some(),
             monitors: Default::default(),
             kb: Default::default(),
+            effects: Default::default(),
+            layout: Default::default(),
         }
     }
 
@@ -1157,11 +1234,11 @@ mod tests {
 
     #[test]
     fn the_niri_ranges_are_reserved_and_empty() {
-        // Monitors took kinds 30–38 and Keybinds 40–49; the rest of the niri
-        // ranges stay empty until their pages add acts: Autostart 50–59,
-        // Input 60–69, Effects 70–79, Layout 80–89 (and 39 spare).
+        // Monitors took kinds 30–38, Keybinds 40–49, Effects 70–79 and Layout
+        // 80–83; the rest stay empty until their pages add acts: Autostart
+        // 50–59, Input 60–69 (and 39, 84–89 spare).
         for k in 30..=89u8 {
-            if (30..=38).contains(&k) || (40..=49).contains(&k) {
+            if (30..=38).contains(&k) || (40..=49).contains(&k) || (70..=83).contains(&k) {
                 continue;
             }
             for a in 0..=3u8 {
@@ -1172,6 +1249,11 @@ mod tests {
         for act in [Act::KbAdd, Act::KbSelect(3), Act::KbDelete, Act::KbRecord, Act::KbSave, Act::KbCancel, Act::KbAction(5), Act::KbField(2), Act::KbRepeat, Act::KbLocked] {
             assert_eq!(Act::from_code(act.code()), Some(act));
             assert!((40..=49).contains(&act.code().0));
+        }
+        // The Effects and Layout ranges decode and round-trip.
+        for act in [Act::EffBlur, Act::EffPasses(2), Act::EffOffset(1), Act::EffNoise(3), Act::EffSat(4), Act::EffOpActive(2), Act::EffOpInactive(1), Act::EffRadius(5), Act::EffExclAdd, Act::EffExclRemove(2), Act::LayGaps(3), Act::LayDefault(2), Act::LayPresetAdd, Act::LayPresetRemove(1)] {
+            assert_eq!(Act::from_code(act.code()), Some(act));
+            assert!((70..=83).contains(&act.code().0));
         }
         // The existing kinds keep their codes.
         assert_eq!(Act::Tab(2).code(), (0, 2, 0));
@@ -1219,7 +1301,7 @@ mod tests {
         // Each remaining niri page is a placeholder naming the task that brings
         // it (Monitors landed with T3, Keybinds with T4; each checked in its own
         // module).
-        for (page, task) in [(PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5"), (PAGE_EFFECTS, "T6"), (PAGE_LAYOUT, "T6")] {
+        for (page, task) in [(PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5")] {
             let v = View { page, ..niri.clone() };
             let d = layout(&v, None, &f, &SetAnim::default(), 0);
             assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text.contains(&format!("Coming with {task}")))), "page {page}");

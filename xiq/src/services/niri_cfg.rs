@@ -104,12 +104,14 @@ pub fn quote(s: &str) -> String {
     out
 }
 
-/// Render a float without a trailing `.0` (niri writes `scale 1`, `scale 1.5`).
+/// Render a float keeping a decimal point (niri wants `proportion 1.0`, not
+/// `proportion 1`, which it parses as an integer and rejects).
 fn format_float(f: f64) -> String {
-    if f == f.trunc() && f.is_finite() && f.abs() < 1e15 {
-        format!("{}", f as i64)
+    let s = format!("{f}");
+    if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") {
+        s
     } else {
-        format!("{f}")
+        format!("{s}.0")
     }
 }
 
@@ -1227,6 +1229,11 @@ fn indent(n: usize) -> String {
     "    ".repeat(n)
 }
 
+/// Render a [`Section`] to KDL text (public wrapper for building managed files).
+pub fn render_section_text(s: &Section) -> String {
+    render_section(s, 0)
+}
+
 fn render_section(sec: &Section, depth: usize) -> String {
     let mut line = indent(depth);
     line.push_str(&sec.name);
@@ -1481,6 +1488,15 @@ pub fn apply_settings(niri_dir: &Path, s: &Settings) -> Result<(), String> {
 /// Keybinds page uses so it never disturbs the other pages' managed content.
 pub fn apply_binds(niri_dir: &Path, binds: &[Bind]) -> Result<(), String> {
     apply_managed(niri_dir, &["binds"], &render_binds_block(binds))
+}
+
+/// Regenerate the top-level sections named in `cut` from `sections`, preserving
+/// every other node in settings.kdl verbatim (validated, last-good restore).
+/// The Effects page cuts `blur`/`window-rule`; the Layout page cuts `layout`.
+/// Each page only touches its own sections, so they compose.
+pub fn apply_sections(niri_dir: &Path, cut: &[&str], sections: &[Section]) -> Result<(), String> {
+    let fragment: String = sections.iter().map(|s| render_section(s, 0)).collect();
+    apply_managed(niri_dir, cut, &fragment)
 }
 
 #[cfg(test)]

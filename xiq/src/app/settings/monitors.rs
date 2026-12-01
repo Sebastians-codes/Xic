@@ -561,6 +561,8 @@ mod tests {
             niri: true,
             monitors: Default::default(),
             kb: Default::default(),
+            effects: Default::default(),
+            layout: Default::default(),
         }
     }
 

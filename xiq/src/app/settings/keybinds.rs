@@ -73,7 +73,7 @@ impl State {
     }
 
     /// Load the merged list and the managed overrides once.
-    fn ensure_loaded(&mut self) {
+    pub(super) fn ensure_loaded(&mut self) {
         if self.loaded {
             return;
         }
@@ -201,7 +201,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     // Cooldown.
     let y = c.y;
     c.label(y, "Cooldown", "ms between fires (0 = none)");
-    field(c, c.x0 + 120, c.mid(y), 120, &e.cooldown, "0", kb.field == FIELD_COOLDOWN, Act::KbField(FIELD_COOLDOWN));
+    field(c, c.x1 - 160, c.mid(y), 120, &e.cooldown, "0", kb.field == FIELD_COOLDOWN, Act::KbField(FIELD_COOLDOWN));
     c.y += ROW_I;
     // Conflict note.
     let y = c.y;
@@ -699,6 +699,8 @@ mod tests {
             niri: true,
             monitors: Default::default(),
             kb,
+            effects: Default::default(),
+            layout: Default::default(),
         }
     }
 
@@ -782,5 +784,40 @@ mod tests {
         // The form is no longer stuck: typing edits the command field again.
         assert!(key(&mut app, Key::Text("x".into())));
         assert_eq!(app.keybinds.edit.as_ref().unwrap().command, "x");
+    }
+
+    /// Render the Keybinds page to a PPM for eyeballing:
+    /// `XIQ_PREVIEW=/path/s.ppm XIQ_SCALE=1.5 cargo test keybinds_preview -- --ignored`
+    #[test]
+    #[ignore]
+    fn keybinds_preview() {
+        let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        let scroll = std::env::var("XIQ_SCROLL").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+        let f = fonts();
+        let kb = state_with(vec![
+            entry("Mod+Q", "close-window", "config.kdl"),
+            entry("Mod+Return", "spawn-sh", "config.kdl"),
+            entry("Mod+X", "screenshot", "settings.kdl"),
+            entry("XF86AudioMute", "spawn-sh", "config.kdl"),
+        ]);
+        let v = view_with(kb);
+        let d = super::super::layout(&v, None, &f, &SetAnim::default(), scroll);
+        let h = super::super::height(&v);
+        let (w, hpx) = (crate::app::surface::up(W, sc), crate::app::surface::up(h, sc));
+        let mut fb = crate::ui::render::fb::Framebuf::new(w, hpx);
+        fb.view().fill(0xFF_44_50_60);
+        let mut b = fb.view().with_scale(sc);
+        let r = crate::ui::scene::CpuRenderer::new(&f);
+        r.render(&d.items[..d.page_start], &mut b.clipped(Rect::new(0, 0, W, h)));
+        r.render(&d.items[d.page_start..], &mut b.clipped(Rect::new(0, 0, W, h)).clipped(super::super::viewport(&v)));
+        let mut out = format!("P6 {w} {hpx} 255\n").into_bytes();
+        for y in 0..hpx {
+            for x in 0..w {
+                let p = fb.pixel(x, y);
+                out.extend([(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
     }
 }
