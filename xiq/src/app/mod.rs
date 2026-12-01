@@ -226,6 +226,15 @@ pub struct AppState {
     settings_page: u8,
     /// The settings panel's motion (switches, rows, opening).
     settings_anim: settings::SetAnim,
+    /// The shown page's scroll offset (its rows may exceed the viewport).
+    settings_scroll: u32,
+    /// The shown page's content height, as last laid out (scroll clamps).
+    settings_page_h: u32,
+    /// A pointer drag in progress on the settings panel.
+    settings_drag: Option<settings::SettingsDrag>,
+    /// The page capturing raw keys (a keybind being recorded); Escape
+    /// cancels the capture, not the panel.
+    settings_capture: Option<u8>,
     /// Since when the pointer has been off every xiq surface while a menu
     /// is open (menus opened beside the pointer never get a leave).
     menu_away: Option<Instant>,

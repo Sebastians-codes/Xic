@@ -1,16 +1,29 @@
 //! Settings: one panel for what's per monitor — UI scale and the dock —
-//! plus the look (bar background, colours, wallpapers). Opens centred on
-//! the focused monitor from the launcher ("Settings"), the bar's
-//! right-click menu or `xiq settings`. It takes the keyboard while open:
-//! Escape or Q closes it.
+//! plus the look (bar background, colours, wallpapers) and, on niri, the
+//! compositor's own settings. Opens centred on the focused monitor from the
+//! launcher ("Settings"), the bar's right-click menu or `xiq settings`. It
+//! takes the keyboard while open: Escape or Q closes it.
 //!
 //! Monitors are listed as the compositor names them; nothing is assumed.
+//!
+//! The shell (this file) owns the sidebar, the scroll, the animations and
+//! the pointer/keyboard plumbing; each page is a module behind [`PageMod`]
+//! with measure/layout/press/key/drag entry points. Pages may be taller
+//! than the panel: their rows scroll (wheel) inside a fixed viewport while
+//! the panel's height stays the same on every page.
 
 use super::dock::{Edge, Mode};
 use super::scale::STEPS;
 use super::*;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 use crate::widgets::mix;
+
+mod display;
+mod bar;
+mod dock;
+mod lock;
+mod theme;
+mod niri;
 
 /// The sidebar (monitors and their pages, then the shared pages) and the
 /// page beside it.
@@ -24,22 +37,41 @@ const SIDE_GAP: u32 = 10;
 /// The page's title row.
 const TITLE_H: u32 = 48;
 
-/// The pages: per monitor (display, bar, dock), then for all of them.
-const PAGES: [&str; 5] = ["Display", "Bar", "Dock", "Lock & idle", "Theme"];
+/// The pages: per monitor (display, bar, dock), for all of them (lock,
+/// theme), then niri's own — shown only while the niri backend is active.
+const PAGES: [&str; 11] = ["Display", "Bar", "Dock", "Lock & idle", "Theme", "Monitors", "Keybinds", "Autostart", "Input", "Effects", "Layout"];
+// (The per-monitor indices name the registry's first entries; the pages
+// themselves are modules now.)
+#[allow(dead_code)]
 const PAGE_DISPLAY: u8 = 0;
+#[allow(dead_code)]
 const PAGE_BAR: u8 = 1;
+#[allow(dead_code)]
 const PAGE_DOCK: u8 = 2;
 const PAGE_LOCK: u8 = 3;
 const PAGE_THEME: u8 = 4;
+const PAGE_MONITORS: u8 = 5;
+const PAGE_KEYBINDS: u8 = 6;
+const PAGE_AUTOSTART: u8 = 7;
+const PAGE_INPUT: u8 = 8;
+const PAGE_EFFECTS: u8 = 9;
+const PAGE_LAYOUT: u8 = 10;
 /// The most rows a page has (the bar's).
 const PAGE_ROWS: u32 = 6;
 const ROW_H: u32 = 40;
 const SEG_H: u32 = 28;
 /// Room around the panel for its drop shadow (shadows on).
 const SHADOW_ROOM: u32 = 28;
+/// Row arithmetic in the pages' signed (scrolled) coordinates.
+const ROW_I: i32 = ROW_H as i32;
 
 /// What a press on the panel does (per-monitor ones act on the selected
 /// monitor's tab).
+///
+/// Kind-byte ranges reserved for the niri pages — each page's acts stay in
+/// its range as `code`/`from_code` grow with them: Monitors 30–39, Keybinds
+/// 40–49, Autostart 50–59, Input 60–69, Effects 70–79, Layout 80–89.
+/// Existing kinds 0–25 are unchanged; Nav stays 24.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Show monitor k's settings.
@@ -176,6 +208,8 @@ pub struct View {
     pub page: u8,
     pub bar_look: u8,
     pub idle: super::idle::IdlePrefs,
+    /// The niri backend is active: its section and pages show.
+    pub niri: bool,
 }
 
 /// The panel's motion: each switch's knob, each row's highlight, the panel
@@ -254,19 +288,276 @@ fn key_switch(t: Target) -> u32 {
 }
 const KEY_OPEN: u32 = 3 << 24;
 
+// ---- the page seam -------------------------------------------------------
+
+/// A page module's entry points. The shell calls `measure` to clamp the
+/// scroll, `layout` to draw the rows (through [`Ctx`], which scrolls and
+/// clips them), `press` for a control's action (true when it handled the
+/// act), `key` for a raw key while the page captures the keyboard, and
+/// `drag` for a pointer drag on one of its targets.
+pub(super) struct PageMod {
+    pub measure: fn(&View, &Mon) -> u32,
+    pub layout: fn(&mut Ctx, &View, &Mon),
+    pub press: fn(&mut AppState, Act, usize, &str) -> bool,
+    pub key: fn(&mut AppState, crate::launcher::Key) -> bool,
+    pub drag: fn(&mut AppState, Target, DragPhase) -> bool,
+}
+
+/// One drag's phases, delivered to the page that owns the target. `Start`
+/// returns whether the drag begins (else the press is a click); `Move`
+/// carries the delta since the last motion; `End` lets go.
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)] // the coordinates are the dragging page's (T3's canvas)
+pub(super) enum DragPhase {
+    Start { x: f64, y: f64 },
+    Move { dx: f64, dy: f64 },
+    End,
+}
+
+/// A pointer drag in progress on the settings surface. Coordinates are
+/// layout units on the panel's monitor; `scale` stays the one it began at
+/// (the pointer may leave the surface mid-drag).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SettingsDrag {
+    pub target: Target,
+    pub scale: f64,
+    pub last: (f64, f64),
+    pub acc: (f64, f64),
+    /// Travel past the threshold: a drag, not a click (pages read it).
+    #[allow(dead_code)]
+    pub dragged: bool,
+}
+
+impl SettingsDrag {
+    /// The pointer moved to (x, y): the delta since the last motion, the
+    /// accumulated travel, and whether it passed the drag threshold.
+    fn motion(&mut self, x: f64, y: f64) -> (f64, f64) {
+        let (dx, dy) = (x - self.last.0, y - self.last.1);
+        self.last = (x, y);
+        self.acc.0 += dx;
+        self.acc.1 += dy;
+        if self.acc.0.hypot(self.acc.1) >= crate::config::DRAG_THRESHOLD {
+            self.dragged = true;
+        }
+        (dx, dy)
+    }
+}
+
+/// Pages with nothing to say yet (the niri placeholders, the existing
+/// pages' keyboard and drag).
+pub(super) fn no_press(_: &mut AppState, _: Act, _: usize, _: &str) -> bool {
+    false
+}
+pub(super) fn no_key(_: &mut AppState, _: crate::launcher::Key) -> bool {
+    false
+}
+pub(super) fn no_drag(_: &mut AppState, _: Target, _: DragPhase) -> bool {
+    false
+}
+
+/// The pages in `PAGES` order. A new page: its own module with a `PageMod`,
+/// registered here (the niri placeholders share one until T3–T6 land).
+const PAGE_MODS: [PageMod; 11] = [
+    display::PAGE,
+    bar::PAGE,
+    dock::PAGE,
+    lock::PAGE,
+    theme::PAGE,
+    niri::PAGE,
+    niri::PAGE,
+    niri::PAGE,
+    niri::PAGE,
+    niri::PAGE,
+    niri::PAGE,
+];
+
+/// What a page draws with: the shared row helpers, positioned in the
+/// page's content box. `y` is the next row's top with the scroll applied
+/// (it may sit above the viewport); the helpers clip every rect to the
+/// viewport, so scrolled-away rows draw nothing and receive no presses.
+pub(super) struct Ctx<'a> {
+    pub items: &'a mut Vec<Item>,
+    pub hits: &'a mut Vec<Hit>,
+    pub hover: Option<Target>,
+    pub anim: &'a SetAnim,
+    pub fonts: &'a FontSet,
+    /// The page's content box (fixed while the rows scroll inside it).
+    pub vp: Rect,
+    pub x0: u32,
+    pub x1: u32,
+    pub y: i32,
+    pub page: u8,
+    pub scroll: u32,
+}
+
+impl Ctx<'_> {
+    /// A row's rect, skipped when fully outside the viewport. Partially
+    /// visible rows keep their natural geometry (the render clips them to
+    /// the viewport); only the top clamps at 0, where a scrolled row's
+    /// coordinates would go negative.
+    pub fn vr(&self, x: u32, y: i32, w: u32, h: u32) -> Option<Rect> {
+        let bottom = y + h as i32;
+        if bottom <= self.vp.y as i32 || y >= self.vp.bottom() as i32 {
+            return None;
+        }
+        let y = y.max(0) as u32;
+        Some(Rect::new(x, y, w, (bottom - y as i32) as u32))
+    }
+
+    /// A pointer target: the visible part of its rect (presses can't land
+    /// on a scrolled-away sliver).
+    fn hr(&self, r: Rect) -> Rect {
+        let y = r.y.max(self.vp.y);
+        let bottom = r.bottom().min(self.vp.bottom());
+        Rect::new(r.x, y, r.w, bottom.saturating_sub(y))
+    }
+
+    /// A control's vertical centre within its row.
+    pub fn mid(&self, y: i32) -> i32 {
+        y + (ROW_H as i32 - SEG_H as i32) / 2
+    }
+
+    pub fn text(&mut self, r: Rect, t: &str, col: [u8; 4], size: f32, tracking: f32, halign: HAlign) {
+        self.items.push(Item::Text {
+            rect: r,
+            text: self.fonts.elide(Family::Sans, t, size, r.w),
+            color: col,
+            size,
+            family: Family::Sans,
+            tracking,
+            halign,
+            valign: Align::Center,
+            clip: false,
+            tag: None,
+        });
+    }
+
+    /// Segmented control: labels in equal cells, the chosen one in accent.
+    pub fn seg(&mut self, x: u32, y: i32, cell: u32, labels: &[String], on: Option<usize>, act: &dyn Fn(usize) -> Act) {
+        let Some(r0) = self.vr(x, y, cell * labels.len() as u32, SEG_H) else { return };
+        self.items.push(Item::Panel { rect: r0, style: Style::default().bg(N::track()).radius((SEG_H / 2) as f32), tag: None });
+        // The highlight slides from the old choice to the new (keyed by the
+        // row's action kind and its unscrolled place), the labels' colours
+        // cross-fading under it.
+        let row_key = 2 << 24 | (act(0).code().0 as u32) << 16 | ((y + self.scroll as i32) as u32 & 0xffff);
+        let pos = on.map(|k| self.anim.get(row_key, k as f32));
+        for k in 0..labels.len() {
+            let Some(r) = self.vr(x + k as u32 * cell, y, cell, SEG_H) else { continue };
+            let t = act(k).target();
+            if self.hover == Some(t) && on != Some(k) {
+                self.items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::hover_tint() });
+            }
+            let r = self.hr(r);
+            self.hits.push(Hit { area: r, track: r, target: t });
+        }
+        if let Some(p) = pos {
+            // (A pill's float coordinates survive the scroll; the render
+            // clips it to the viewport.)
+            let py = y as f32 + 2.0;
+            if py + SEG_H as f32 - 4.0 > self.vp.y as f32 && py < self.vp.bottom() as f32 {
+                self.items.push(Item::Pill { x: x as f32 + p * cell as f32 + 2.0, y: py, w: cell as f32 - 4.0, h: SEG_H as f32 - 4.0, color: N::accent() });
+            }
+        }
+        for (k, l) in labels.iter().enumerate() {
+            let Some(r) = self.vr(x + k as u32 * cell, y, cell, SEG_H) else { continue };
+            let t = act(k).target();
+            let under = pos.map_or(0.0, |p| (1.0 - (p - k as f32).abs()).clamp(0.0, 1.0));
+            let rest = if self.hover == Some(t) { N::fg() } else { N::dim() };
+            self.text(r, l, mix(rest, N::on_accent(), under), 12.0, 0.0, HAlign::Center);
+        }
+    }
+
+    pub fn switch_if(&mut self, x: u32, y: i32, on: bool, t: Target, enabled: bool) {
+        let ry = y + (ROW_H as i32 - 24) / 2;
+        if !enabled {
+            // Greyed out: off, no target.
+            if let Some(r) = self.vr(x, ry, 46, 24) {
+                self.items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: N::hover_tint() });
+                self.items.push(Item::Pill { x: (r.x + 2) as f32, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: N::dot() });
+            }
+            return;
+        }
+        // The knob slides across, the track fading to the accent.
+        let f = self.anim.get(key_switch(t), on as u8 as f32);
+        let off = if self.hover == Some(t) { N::dot() } else { N::track() };
+        if ry + 24 > self.vp.y as i32 && ry < self.vp.bottom() as i32 {
+            self.items.push(Item::Pill { x: x as f32, y: ry as f32, w: 46.0, h: 24.0, color: mix(off, N::accent(), f) });
+            let kx = x as f32 + 2.0 + f * (46.0 - 24.0);
+            self.items.push(Item::Pill { x: kx, y: (ry + 2) as f32, w: 20.0, h: 20.0, color: mix(N::fg(), N::on_accent(), f) });
+        }
+        if let Some(r) = self.vr(x, ry, 46, 24) {
+            let r = self.hr(r);
+            self.hits.push(Hit { area: r, track: r, target: t });
+        }
+    }
+
+    pub fn switch(&mut self, x: u32, y: i32, on: bool, t: Target) {
+        self.switch_if(x, y, on, t, true);
+    }
+
+    /// A setting's name, with a quiet line under it when it needs one.
+    pub fn label(&mut self, y: i32, name: &str, sub: &str) {
+        if sub.is_empty() {
+            if let Some(r) = self.vr(self.x0, y, 220, ROW_H) {
+                self.text(r, name, N::fg(), 13.0, 0.0, HAlign::Left);
+            }
+        } else {
+            if let Some(r) = self.vr(self.x0, y, 220, ROW_H / 2 + 4) {
+                self.text(r, name, N::fg(), 13.0, 0.0, HAlign::Left);
+            }
+            if let Some(r) = self.vr(self.x0, y + ROW_H as i32 / 2, 300, ROW_H / 2 - 4) {
+                self.text(r, sub, N::dim(), 11.0, 0.0, HAlign::Left);
+            }
+        }
+    }
+
+    pub fn button(&mut self, x: u32, y: i32, w: u32, h: u32, label: &str, act: Act) {
+        let Some(r) = self.vr(x, y, w, h) else { return };
+        let t = act.target();
+        let bg = if self.hover == Some(t) { N::sel_tint() } else { N::hover_tint() };
+        self.items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((r.h / 2) as f32), tag: None });
+        self.text(r, label, N::fg(), 13.0, 0.0, HAlign::Center);
+        let r = self.hr(r);
+        self.hits.push(Hit { area: r, track: r, target: t });
+    }
+}
+
+/// A laid-out panel: the display list, its pointer targets, where the
+/// page's items start (the fixed chrome ends — they draw clipped to the
+/// viewport), the page content's full height, and the scroll applied.
+pub struct Drawn {
+    pub items: Vec<Item>,
+    pub hits: Vec<Hit>,
+    pub page_start: usize,
+    pub content_h: u32,
+    pub scroll: u32,
+}
+
 /// The panel's height: the tallest page, or the sidebar if it's taller
-/// (it grows with the monitors) — the same on every page, so switching
-/// pages never resizes it.
+/// (it grows with the monitors and the niri section) — the same on every
+/// page, so switching pages never resizes it.
 pub fn height(v: &View) -> u32 {
     let page = PAD + TITLE_H + PAGE_ROWS * ROW_H + PAD;
     let mons = v.mons.len().max(1) as u32;
-    let side = PAD + mons * (SIDE_HEAD + PAGE_LOCK as u32 * SIDE_ROW + SIDE_GAP) + SIDE_HEAD + 2 * SIDE_ROW + PAD;
+    let mut side = PAD + mons * (SIDE_HEAD + PAGE_LOCK as u32 * SIDE_ROW + SIDE_GAP) + SIDE_HEAD + 2 * SIDE_ROW;
+    if v.niri {
+        side += SIDE_GAP + SIDE_HEAD + (PAGE_LAYOUT - PAGE_MONITORS + 1) as u32 * SIDE_ROW;
+    }
+    side += PAD;
     page.max(side)
 }
 
-/// Display list + pointer targets.
-pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) -> (Vec<Item>, Vec<Hit>) {
+/// The page's content box: right of the sidebar, under the title, inside
+/// the panel's padding. Rows scroll within it; it never moves.
+fn viewport(v: &View) -> Rect {
+    Rect::new(SIDE_W, PAD + TITLE_H, W - SIDE_W, height(v) - 2 * PAD - TITLE_H)
+}
+
+/// Display list + pointer targets, the page's rows scrolled by `scroll`
+/// (clamped to the content).
+pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, scroll: u32) -> Drawn {
     let h = height(v);
+    let vp = viewport(v);
     let mut items = vec![Item::Panel { rect: Rect::new(0, 0, W, h), style: Style::default().bg(N::menu_bg()).radius(20.0), tag: None }];
     let mut hits = Vec::new();
     let text = |r: Rect, t: &str, col, size, tracking, halign| Item::Text {
@@ -281,63 +572,8 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         clip: false,
         tag: None,
     };
-    // (The page sits right of the sidebar.)
-    let (x0, x1) = (SIDE_W + PAD, W - PAD);
-    // Segmented control: labels in equal cells, the chosen one in accent.
-    let seg = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, cell: u32, labels: &[String], on: Option<usize>, act: &dyn Fn(usize) -> Act| {
-        let total = cell * labels.len() as u32;
-        items.push(Item::Panel { rect: Rect::new(x, y, total, SEG_H), style: Style::default().bg(N::track()).radius((SEG_H / 2) as f32), tag: None });
-        // The highlight slides from the old choice to the new (keyed by the
-        // row's action kind), the labels' colours cross-fading under it.
-        let row_key = 2 << 24 | (act(0).code().0 as u32) << 16 | (y & 0xffff);
-        let pos = on.map(|k| anim.get(row_key, k as f32));
-        for k in 0..labels.len() {
-            let r = Rect::new(x + k as u32 * cell, y, cell, SEG_H);
-            let t = act(k).target();
-            if hover == Some(t) && on != Some(k) {
-                items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::hover_tint() });
-            }
-            hits.push(Hit { area: r, track: r, target: t });
-        }
-        if let Some(p) = pos {
-            items.push(Item::Pill { x: x as f32 + p * cell as f32 + 2.0, y: y as f32 + 2.0, w: cell as f32 - 4.0, h: SEG_H as f32 - 4.0, color: N::accent() });
-        }
-        for (k, l) in labels.iter().enumerate() {
-            let r = Rect::new(x + k as u32 * cell, y, cell, SEG_H);
-            let t = act(k).target();
-            let under = pos.map_or(0.0, |p| (1.0 - (p - k as f32).abs()).clamp(0.0, 1.0));
-            let rest = if hover == Some(t) { N::fg() } else { N::dim() };
-            items.push(text(r, l, mix(rest, N::on_accent(), under), 12.0, 0.0, HAlign::Center));
-        }
-    };
-    let switch_if = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target, enabled: bool| {
-        let r = Rect::new(x, y + (ROW_H - 24) / 2, 46, 24);
-        if !enabled {
-            // Greyed out: off, no target.
-            items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: N::hover_tint() });
-            items.push(Item::Pill { x: (r.x + 2) as f32, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: N::dot() });
-            return;
-        }
-        // The knob slides across, the track fading to the accent.
-        let f = anim.get(key_switch(t), on as u8 as f32);
-        let off = if hover == Some(t) { N::dot() } else { N::track() };
-        items.push(Item::Pill { x: r.x as f32, y: r.y as f32, w: r.w as f32, h: r.h as f32, color: mix(off, N::accent(), f) });
-        let kx = r.x as f32 + 2.0 + f * (r.w as f32 - 24.0);
-        items.push(Item::Pill { x: kx, y: (r.y + 2) as f32, w: 20.0, h: 20.0, color: mix(N::fg(), N::on_accent(), f) });
-        hits.push(Hit { area: r, track: r, target: t });
-    };
-    let switch = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, x: u32, y: u32, on: bool, t: Target| switch_if(items, hits, x, y, on, t, true);
-    // A setting's name, with a quiet line under it when it needs one.
-    let label = |items: &mut Vec<Item>, y: u32, name: &str, sub: &str| {
-        if sub.is_empty() {
-            items.push(text(Rect::new(x0, y, 220, ROW_H), name, N::fg(), 13.0, 0.0, HAlign::Left));
-        } else {
-            items.push(text(Rect::new(x0, y, 220, ROW_H / 2 + 4), name, N::fg(), 13.0, 0.0, HAlign::Left));
-            items.push(text(Rect::new(x0, y + ROW_H / 2, 300, ROW_H / 2 - 4), sub, N::dim(), 11.0, 0.0, HAlign::Left));
-        }
-    };
 
-    // ---- the sidebar: each monitor and its pages, then the shared ones.
+    // ---- the sidebar: each monitor and its pages, the shared ones, niri's.
     items.push(Item::Panel { rect: Rect::new(0, 0, SIDE_W, h), style: Style::default().bg(N::hover_tint()).radius(20.0), tag: None });
     let (sx, sw) = (SIDE_PAD, SIDE_W - 2 * SIDE_PAD);
     let side_head = |items: &mut Vec<Item>, y: u32, s: &str, right: &str| {
@@ -375,156 +611,31 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim) 
         side_row(&mut items, &mut hits, sy, PAGES[p as usize], Act::Nav(v.sel as u8, p), v.page == p);
         sy += SIDE_ROW;
     }
-
-    // ---- the page: its title, then its rows.
-    let Some(m) = v.mons.get(v.sel) else { return (items, hits) };
-    let title = if v.page < PAGE_LOCK { format!("{} \u{00b7} {}", PAGES[v.page as usize], m.name) } else { PAGES[v.page as usize].to_string() };
-    items.push(text(Rect::new(x0, PAD, x1 - x0, TITLE_H - 12), &title, N::fg(), 17.0, 0.0, HAlign::Left));
-    let mut y = PAD + TITLE_H;
-    match v.page {
-        PAGE_DISPLAY => {
-        let scale_labels: Vec<String> = STEPS.iter().map(|s| format!("{}%", (s * 100.0).round())).collect();
-        let cell = 52;
-        label(&mut items, y, "Size", "xiq on this monitor");
-        let on = STEPS.iter().position(|s| (s - m.scale).abs() < 0.01);
-        seg(&mut items, &mut hits, x1 - cell * STEPS.len() as u32, y + (ROW_H - SEG_H) / 2, cell, &scale_labels, on, &|s| Act::Scale(s as u8));
-        y += ROW_H;
-        let looks: Vec<String> = super::widget::LOOKS.iter().map(|s| s.to_string()).collect();
-        let lcell = 84;
-        // (Everything of xiq's except the applets, which have their own looks.)
-        label(&mut items, y, "Background", "bar, dock, launcher, notifications, menus");
-        seg(&mut items, &mut hits, x1 - lcell * looks.len() as u32, y + (ROW_H - SEG_H) / 2, lcell, &looks, Some(m.look as usize), &|l| Act::BarLook(l as u8));
-        y += ROW_H;
-        }
-        PAGE_BAR => {
-        let styles: Vec<String> = BAR_STYLES.iter().map(|s| s.to_string()).collect();
-        let notch = m.bar.style == STYLE_NOTCH;
-        let sub = if notch { "hides away; the clock pill hangs from the top" } else { "always there: tray, volume, network, battery" };
-        label(&mut items, y, "Style", sub);
-        seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &styles, Some(m.bar.style as usize), &|k| Act::BarStyle(k as u8));
-        y += ROW_H;
-        let sub = if notch { "the song droplet under the clock" } else { "the song beside the clock" };
-        label(&mut items, y, "Now playing", sub);
-        switch(&mut items, &mut hits, x1 - 46, y, m.bar.np, Act::BarNp.target());
-        y += ROW_H;
-        // (Same spot as the song droplet: they share it, the song cut shorter.)
-        let shared = m.bar.np;
-        let why = if !notch {
-            "notch only"
-        } else if shared {
-            "workspace dots beside the song while the bar is in"
-        } else {
-            "workspace dots beside the clock while the bar is in"
-        };
-        label(&mut items, y, "Workspaces droplet", why);
-        switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.ws_drop && notch, Act::BarWs.target(), notch);
-        y += ROW_H;
-        label(&mut items, y, "Clock", "");
-        switch(&mut items, &mut hits, x1 - 46, y, m.bar.clock, Act::BarClock.target());
-        y += ROW_H;
-        let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
-        // (The notch's clock pill, or a classic bar itself: how it hides.)
-        // (The clock off, the workspaces droplet in its place goes by it.)
-        let what = if !notch { "Behaviour" } else if !m.bar.clock && m.bar.ws_drop { "Droplet" } else { "Clock pill" };
-        label(&mut items, y, what, "");
-        seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
-        y += ROW_H;
-        // (Only for an always-visible pill: a hiding one reserves nothing. A
-        // classic bar always reserves its space.)
-        let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock || m.bar.ws_drop);
-        let why = match (notch, m.bar.clock, m.bar.clock_mode) {
-            (false, _, 0) => "windows stay below the bar".to_string(),
-            (false, _, 1) => "off while the bar is set to Autohide".to_string(),
-            (false, _, _) => "off while the bar is set to Dodge windows".to_string(),
-            (_, false, _) if !m.bar.ws_drop => "off while the clock and workspaces droplet are off".to_string(),
-            (_, false, 0) => "windows stay below the workspaces droplet".to_string(),
-            (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
-            (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
-            _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
-        };
-        label(&mut items, y, "Reserve space", &why);
-        switch_if(&mut items, &mut hits, x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
-        y += ROW_H;
-        }
-        PAGE_DOCK => {
-        let edge_labels: Vec<String> = Edge::ALL.iter().map(|e| e.label().to_string()).collect();
-        let ecell = 72;
-        label(&mut items, y, "Show", "");
-        let sx = x1 - ecell * 4;
-        switch(&mut items, &mut hits, sx - 46 - 16, y, m.dock_on, Act::DockOn.target());
-        let on = m.dock_on.then(|| Edge::ALL.iter().position(|e| *e == m.dock_edge)).flatten();
-        seg(&mut items, &mut hits, sx, y + (ROW_H - SEG_H) / 2, ecell, &edge_labels, on, &|e| Act::DockEdge(e as u8));
-        y += ROW_H;
-        let mode_labels: Vec<String> = Mode::ALL.iter().map(|x| x.label().to_string()).collect();
-        label(&mut items, y, "Behaviour", "");
-        let on = Mode::ALL.iter().position(|x| *x == m.dock_mode);
-        seg(&mut items, &mut hits, x1 - 120 * 3, y + (ROW_H - SEG_H) / 2, 120, &mode_labels, on, &|k| Act::DockMode(k as u8));
-        y += ROW_H;
-        let can = m.dock_on && m.dock_mode == Mode::Always;
-        let why = if !m.dock_on {
-            "off while the dock is hidden here".to_string()
-        } else if m.dock_mode != Mode::Always {
-            format!("off while the dock is set to {}", m.dock_mode.label())
-        } else {
-            "windows stay clear of the dock's edge".to_string()
-        };
-        label(&mut items, y, "Reserve space", &why);
-        switch_if(&mut items, &mut hits, x1 - 46, y, m.dock_reserve && can, Act::DockReserve.target(), can);
-        y += ROW_H;
-        }
-        PAGE_LOCK => {
-        let mins = |m: &u32, never: &str| if *m == 0 { never.to_string() } else { format!("{m} min") };
-        let lock_labels: Vec<String> = super::idle::LOCK_CHOICES.iter().map(|m| mins(m, "Never")).collect();
-        let on = super::idle::LOCK_CHOICES.iter().position(|m| *m == v.idle.lock_min);
-        label(&mut items, y, "Lock after", "idle this long (it also locks before suspend)");
-        seg(&mut items, &mut hits, x1 - 62 * 6, y + (ROW_H - SEG_H) / 2, 62, &lock_labels, on, &|k| Act::LockAfter(k as u8));
-        y += ROW_H;
-        let off_labels: Vec<String> = super::idle::OFF_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("+{m} min") }).collect();
-        let on = super::idle::OFF_CHOICES.iter().position(|m| *m == v.idle.off_min);
-        let why = if v.idle.lock_min == 0 { "off while it never locks" } else { "screens off this long after the lock" };
-        label(&mut items, y, "Screens off", why);
-        seg(&mut items, &mut hits, x1 - 72 * 4, y + (ROW_H - SEG_H) / 2, 72, &off_labels, on, &|k| Act::ScreensOff(k as u8));
-        y += ROW_H;
-        }
-        _ => {
-        let button = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, r: Rect, label: &str, act: Act| {
-            let t = act.target();
-            let bg = if hover == Some(t) { N::sel_tint() } else { N::hover_tint() };
-            items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((r.h / 2) as f32), tag: None });
-            items.push(text(r, label, N::fg(), 13.0, 0.0, HAlign::Center));
-            hits.push(Hit { area: r, track: r, target: t });
-        };
-        let bw = 150;
-        button(&mut items, &mut hits, Rect::new(x1 - 2 * bw - 10, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Colours\u{2026}", Act::Colours);
-        button(&mut items, &mut hits, Rect::new(x1 - bw, y + (ROW_H - SEG_H) / 2, bw, SEG_H), "Wallpapers\u{2026}", Act::Wallpapers);
-        label(&mut items, y, "Colours & wallpapers", "");
-        y += ROW_H;
-        // Outline / shadow: the bar, launcher, dock, wallpapers and this panel
-        // (applets have their own, in their right-click menu).
-        let outline_labels: Vec<String> = N::OUTLINES.iter().map(|s| s.to_string()).collect();
-        label(&mut items, y, "Outline", "bar, launcher, dock, wallpapers, settings");
-        seg(&mut items, &mut hits, x1 - 90 * 3, y + (ROW_H - SEG_H) / 2, 90, &outline_labels, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
-        y += ROW_H;
-        label(&mut items, y, "Shadow", "a soft drop shadow under the same");
-        switch(&mut items, &mut hits, x1 - 46, y, N::shadows(), Act::Shadow.target());
-        y += ROW_H;
-        // (Everything frosted includes the accents.)
-        let frost_labels: Vec<String> = ["Off", "Accents", "Everything"].iter().map(|s| s.to_string()).collect();
-        let on = if N::frost_contents() { 2 } else if N::frost_accents() { 1 } else { 0 };
-        label(&mut items, y, "Frosted", "see-through accents, or all text too");
-        seg(&mut items, &mut hits, x1 - 96 * 3, y + (ROW_H - SEG_H) / 2, 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
-        y += ROW_H;
-        let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
-        let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
-        label(&mut items, y, "Frame rate", "animations and redraws (Auto: the display's)");
-        seg(&mut items, &mut hits, x1 - 64 * 5, y + (ROW_H - SEG_H) / 2, 64, &fps_labels, on, &|k| Act::Fps(k as u8));
-        y += ROW_H;
-        label(&mut items, y, "Snap applets", "one gap from edges, the bar and other applets");
-        switch(&mut items, &mut hits, x1 - 46, y, N::snap_on(), Act::Snap.target());
+    if v.niri {
+        sy += SIDE_GAP;
+        side_head(&mut items, sy, "niri", "");
+        sy += SIDE_HEAD;
+        for p in PAGE_MONITORS..=PAGE_LAYOUT {
+            side_row(&mut items, &mut hits, sy, PAGES[p as usize], Act::Nav(v.sel as u8, p), v.page == p);
+            sy += SIDE_ROW;
         }
     }
-    let _ = y;
-    (items, hits)
+
+    // ---- the page: its title (fixed), then its rows (scrolling).
+    let Some(m) = v.mons.get(v.sel) else {
+        let page_start = items.len();
+        return Drawn { items, hits, page_start, content_h: 0, scroll: 0 };
+    };
+    let (x0, x1) = (SIDE_W + PAD, W - PAD);
+    let title = if v.page < PAGE_LOCK { format!("{} \u{00b7} {}", PAGES[v.page as usize], m.name) } else { PAGES[v.page as usize].to_string() };
+    items.push(text(Rect::new(x0, PAD, x1 - x0, TITLE_H - 12), &title, N::fg(), 17.0, 0.0, HAlign::Left));
+    let page_start = items.len();
+    let pm = &PAGE_MODS[v.page as usize];
+    let content_h = (pm.measure)(v, m);
+    let scroll = scroll.min(content_h.saturating_sub(vp.h));
+    let mut c = Ctx { items: &mut items, hits: &mut hits, hover, anim, fonts, vp, x0, x1, y: vp.y as i32 - scroll as i32, page: v.page, scroll };
+    (pm.layout)(&mut c, v, m);
+    Drawn { items, hits, page_start, content_h, scroll }
 }
 
 impl AppState {
@@ -551,10 +662,20 @@ impl AppState {
                 .collect(),
             here: here_k,
             sel: self.settings_tab.unwrap_or(here_k).min(named.len().saturating_sub(1)),
-            page: self.settings_page.min(PAGE_THEME),
+            page: self.settings_page_now(),
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
+            niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
         }
+    }
+
+    /// The last page reachable: the niri pages only while niri is active.
+    fn settings_max_page(&self) -> u8 {
+        if self.backend.as_ref().is_some_and(|b| b.name() == "niri") { PAGE_LAYOUT } else { PAGE_THEME }
+    }
+
+    fn settings_page_now(&self) -> u8 {
+        self.settings_page.min(self.settings_max_page())
     }
 
     /// Index of the `k`th named monitor (the panel lists only named ones).
@@ -568,6 +689,8 @@ impl AppState {
             // Fade out first (`finish_settings_close` takes it away).
             if !self.settings_anim.closing {
                 self.settings_anim.close();
+                self.settings_capture = None;
+                self.settings_drag = None;
                 self.dirty_settings();
             }
             return;
@@ -583,12 +706,17 @@ impl AppState {
         self.settings = Some(i);
         self.settings_anim.open();
         self.settings_tab = None; // opens on its own monitor's tab
+        self.settings_scroll = 0;
+        self.settings_capture = None;
+        self.settings_drag = None;
         self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
     }
 
     /// The fade-out finished: take the panel away (unmapped next frame).
     pub(super) fn finish_settings_close(&mut self) {
         self.settings_anim.closing = false;
+        self.settings_capture = None;
+        self.settings_drag = None;
         if let Some(i) = self.settings.take() {
             if let Some(o) = self.outs.get_mut(i) {
                 o.drop_mut(Kind::Settings).surf.change = Change::Full;
@@ -602,6 +730,8 @@ impl AppState {
         }
     }
 
+    /// A press on the panel: the shell takes the navigation, the page's
+    /// module takes its controls'.
     pub(super) fn settings_press(&mut self, t: Target) {
         if self.settings_anim.closing {
             return; // (fading out: no more presses)
@@ -617,128 +747,110 @@ impl AppState {
         let name = self.outs[i].name.clone();
         match act {
             Act::Tab(k) => self.settings_tab = Some(k as usize),
-            Act::Snap => {
-                N::set_snap(!N::snap_on());
-                crate::app::picker::save_theme();
-            }
             Act::Nav(k, p) => {
                 self.settings_tab = Some(k as usize);
-                self.settings_page = p.min(PAGE_THEME);
-            }
-            Act::Scale(s) => {
-                if let Some(&v) = STEPS.get(s as usize) {
-                    self.set_ui_scale(i, v);
+                let p = p.min(self.settings_max_page());
+                if p != self.settings_page_now() {
+                    self.settings_scroll = 0;
+                    self.settings_capture = None;
                 }
+                self.settings_page = p;
             }
-            Act::BarNp => {
-                self.bar_prefs.edit(&name, |b| b.np = !b.np);
-                self.redraw_all();
-            }
-            Act::BarWs => {
-                self.bar_prefs.edit(&name, |b| b.ws_drop = !b.ws_drop);
-                if self.bar_prefs.of(&name).ws_drop {
-                    self.ws_drop.set(0.0); // drop in fresh
-                    self.ws_drop.to(1.0);
+            _ => {
+                let page = self.settings_page_now();
+                if !(PAGE_MODS[page as usize].press)(self, act, i, &name) {
+                    return;
                 }
-                self.redraw_all();
-            }
-            Act::BarClock => {
-                self.bar_prefs.edit(&name, |b| b.clock = !b.clock);
-                self.redraw_all();
-            }
-            Act::ClockMode(m) => {
-                self.bar_prefs.edit(&name, |b| b.clock_mode = m.min(2));
-                self.redraw_all();
-            }
-            Act::BarStyle(s) => {
-                self.bar_prefs.edit(&name, |b| b.style = s.min(STYLE_FLOAT));
-                self.redraw_all();
-            }
-            Act::Reserve => {
-                self.bar_prefs.edit(&name, |b| b.reserve = !b.reserve);
-                self.redraw_all();
-            }
-            Act::DockOn => {
-                let on = !self.dock_on(i);
-                self.set_dock_on(i, on);
-            }
-            Act::DockEdge(e) => {
-                let edge = Edge::ALL[e as usize % 4];
-                self.dock_set(|s| {
-                    s.set_edge(&name, edge);
-                    s.set_on(&name, true);
-                });
-            }
-            Act::DockMode(m) => self.dock_set(|s| s.set_mode(&name, Mode::ALL[m as usize % 3])),
-            Act::DockReserve => {
-                let r = !self.dock.reserve_of(&name);
-                self.dock_set(|s| s.set_reserve(&name, r));
-            }
-            Act::BarLook(l) => {
-                self.bar_prefs.edit(&name, |b| b.look = Some(l));
-                self.redraw_all();
-            }
-            Act::Outline(m) => {
-                N::set_outline_mode(m);
-                crate::app::picker::save_theme();
-                self.forget_frames();
-                self.dirty_dock();
-            }
-            Act::Shadow => {
-                N::set_shadows(!N::shadows());
-                crate::app::picker::save_theme();
-                self.forget_frames();
-                self.dirty_dock();
-            }
-            Act::FrostAccents => {
-                N::set_frost_accents(!N::frost_accents());
-                crate::app::picker::save_theme();
-                self.forget_frames();
-                self.dirty_dock();
-            }
-            Act::Frost(k) => {
-                N::set_frost_accents(k >= 1);
-                N::set_frost_contents(k >= 2);
-                crate::app::picker::save_theme();
-                self.forget_frames();
-                self.dirty_dock();
-            }
-            Act::Fps(k) => {
-                N::set_fps_cap(N::FPS_CHOICES.get(k as usize).copied().unwrap_or(0));
-                crate::app::picker::save_theme();
-            }
-            Act::FrostContents => {
-                N::set_frost_contents(!N::frost_contents());
-                crate::app::picker::save_theme();
-                self.forget_frames();
-                self.dirty_dock();
-            }
-            Act::LockAfter(k) => {
-                let m = super::idle::LOCK_CHOICES.get(k as usize).copied().unwrap_or(5);
-                self.set_idle_prefs(super::idle::IdlePrefs { lock_min: m, ..self.idle_prefs });
-            }
-            Act::ScreensOff(k) => {
-                let m = super::idle::OFF_CHOICES.get(k as usize).copied().unwrap_or(1);
-                self.set_idle_prefs(super::idle::IdlePrefs { off_min: m, ..self.idle_prefs });
-            }
-            Act::Colours => {
-                // The colour picker opens over the bar's menu spot.
-                self.toggle_settings();
-                self.open_bar_menu(here, 0.0, 0.0);
-                return self.open_picker();
-            }
-            Act::Wallpapers => {
-                self.toggle_settings();
-                return self.toggle_carousel(here);
             }
         }
         self.dirty_settings();
     }
 
+    /// A pointer press on the panel: the page may claim it as a drag
+    /// (press → motion → release); else it is a click on a control.
+    pub(super) fn settings_pointer_press(&mut self, hit: Hit, x: f64, y: f64, left: bool) {
+        if self.settings_anim.closing {
+            return;
+        }
+        if left {
+            let page = self.settings_page_now();
+            if (PAGE_MODS[page as usize].drag)(self, hit.target, DragPhase::Start { x, y }) {
+                let scale = self.pointer.map_or(1.0, |p| self.outs.get(p.out).map_or(1.0, |o| o.ui_scale() as f64));
+                self.settings_drag = Some(SettingsDrag { target: hit.target, scale, last: (x, y), acc: (0.0, 0.0), dragged: false });
+                return;
+            }
+        }
+        self.settings_press(hit.target);
+    }
+
+    /// Pointer motion during a settings drag (raw surface coordinates;
+    /// the drag keeps the scale it began at, even off the surface).
+    pub(super) fn settings_drag_motion(&mut self, x: f64, y: f64) {
+        let Some(d) = self.settings_drag.as_mut() else { return };
+        let (x, y) = (x / d.scale, y / d.scale);
+        let (dx, dy) = d.motion(x, y);
+        let target = d.target;
+        if let Some(p) = self.pointer.as_mut() {
+            p.x = x;
+            p.y = y;
+        }
+        let page = self.settings_page_now();
+        (PAGE_MODS[page as usize].drag)(self, target, DragPhase::Move { dx, dy });
+        self.dirty_settings();
+    }
+
+    /// The drag's button let go.
+    pub(super) fn settings_drag_release(&mut self) {
+        let Some(d) = self.settings_drag.take() else { return };
+        let page = self.settings_page_now();
+        (PAGE_MODS[page as usize].drag)(self, d.target, DragPhase::End);
+        self.dirty_settings();
+    }
+
+    /// Wheel over the panel: scroll the page's rows (one row per step),
+    /// clamped to the content. The panel itself never resizes.
+    pub(super) fn settings_scroll_by(&mut self, steps: i32) {
+        let Some(i) = self.settings else { return };
+        let v = self.settings_view(i);
+        let max = self.settings_page_h.saturating_sub(viewport(&v).h);
+        let s = (self.settings_scroll as i32 + steps * ROW_H as i32).clamp(0, max as i32) as u32;
+        if s != self.settings_scroll {
+            self.settings_scroll = s;
+            self.dirty_settings();
+        }
+    }
+
+    /// Key-capture mode: raw keys route to the capturing page (a keybind
+    /// being recorded) until Escape cancels it. Pages start it here.
+    #[allow(dead_code)] // T4 (Keybinds) records combos through this.
+    pub(super) fn settings_capture_keys(&mut self, on: bool) {
+        self.settings_capture = on.then(|| self.settings_page_now());
+        self.dirty_settings();
+    }
+
     pub(super) fn settings_key(&mut self, k: crate::launcher::Key) {
         use crate::launcher::Key;
+        if self.settings_anim.closing {
+            return;
+        }
+        if let Some(p) = self.settings_capture {
+            // Capturing: keys are the page's; Escape ends the capture,
+            // not the panel.
+            if matches!(k, Key::Escape) {
+                self.settings_capture = None;
+            } else {
+                (PAGE_MODS[(p as usize).min(PAGE_MODS.len() - 1)].key)(self, k);
+            }
+            self.dirty_settings();
+            return;
+        }
         if matches!(&k, Key::Escape) || matches!(&k, Key::Text(t) if t.eq_ignore_ascii_case("q")) {
             self.toggle_settings();
+            return;
+        }
+        let page = self.settings_page_now();
+        if (PAGE_MODS[page as usize].key)(self, k) {
+            self.dirty_settings();
         }
     }
 
@@ -794,19 +906,25 @@ impl AppState {
             return;
         }
         let hover = drop_hover_target.filter(|t| matches!(t, Target::Setting(..)));
-        let (mut items, hits) = layout(&view, hover, fonts, settings_anim);
         // Opening: fades in, rising the last few px; closing: the reverse.
         let open = settings_anim.peek(KEY_OPEN).unwrap_or(1.0);
+        let rise = ((1.0 - open) * 10.0).round() as u32;
+        let drawn = layout(&view, hover, fonts, settings_anim, self.settings_scroll);
+        self.settings_scroll = drawn.scroll;
+        self.settings_page_h = drawn.content_h;
+        let mut items = drawn.items;
+        let page_start = drawn.page_start;
         if open < 1.0 {
             crate::ui::scene::map_colors(&mut items, |c| [c[0], c[1], c[2], (c[3] as f32 * open) as u8]);
             if let Some(Item::Panel { style, .. }) = items.first_mut() {
                 style.bg = style.bg.map(|c| [c[0], c[1], c[2], (c[3] as f32 * open) as u8]);
             }
         }
-        let rise = ((1.0 - open) * 10.0).round() as u32;
         crate::ui::scene::translate_items(&mut items, m, m + rise);
         let shift = |r: Rect| Rect::new(r.x + m, r.y + m, r.w, r.h);
-        d.hits = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
+        d.hits = drawn.hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
+        // The page's rows draw clipped to their viewport (they scroll).
+        let page_clip = Rect::new(SIDE_W + m, PAD + TITLE_H + m + rise, W - SIDE_W, h - 2 * PAD - TITLE_H);
         let input = vec![[m as i32, m as i32, W as i32, h as i32]];
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
@@ -824,7 +942,9 @@ impl AppState {
             // Shadow under, the panel, the outline over it.
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            let r = crate::ui::scene::CpuRenderer::new(fonts);
+            r.render(&items[..page_start], &mut b.clipped(clip));
+            r.render(&items[page_start..], &mut b.clipped(clip).clipped(page_clip));
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;
@@ -838,6 +958,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launcher::Key;
 
     fn fonts() -> FontSet {
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
@@ -864,7 +985,23 @@ mod tests {
             page: std::env::var("XIQ_PAGE").ok().and_then(|p| p.parse().ok()).unwrap_or(PAGE_BAR),
             bar_look: 0,
             idle: Default::default(),
+            niri: std::env::var_os("XIQ_NIRI").is_some(),
         }
+    }
+
+    /// An app with one named monitor on an inert output object (a socket
+    /// pair, no server) — enough for the panel's state machine.
+    fn one_monitor() -> AppState {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::mem::forget(peer);
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        let wl = <WlOutput as wayland_client::Proxy>::inert(backend.downgrade());
+        let mut o = Out::new(wl);
+        o.name = "A".into();
+        o.screen_w = 1920;
+        app.outs.push(o);
+        app
     }
 
     #[test]
@@ -875,41 +1012,170 @@ mod tests {
     }
 
     #[test]
+    fn the_niri_ranges_are_reserved_and_empty() {
+        // Kinds 30–89 belong to the niri pages (Monitors 30–39, Keybinds
+        // 40–49, Autostart 50–59, Input 60–69, Effects 70–79, Layout
+        // 80–89); nothing decodes there until those pages add their acts.
+        for k in 30..=89u8 {
+            for a in 0..=3u8 {
+                assert_eq!(Act::from_code((k, a, 0)), None, "kind {k} is reserved");
+            }
+        }
+        // The existing kinds keep their codes.
+        assert_eq!(Act::Tab(2).code(), (0, 2, 0));
+        assert_eq!(Act::Nav(1, 4).code(), (24, 1, 4));
+        assert_eq!(Act::Frost(2).code(), (22, 2, 0));
+        assert_eq!(Act::Snap.code(), (25, 0, 0));
+    }
+
+    #[test]
     fn everything_fits_and_the_height_is_fixed() {
         let f = fonts();
         for n in 1..=4 {
-            let h = height(&view(n));
-            for page in 0..PAGES.len() as u8 {
-                let v = View { page, ..view(n) };
-                assert_eq!(height(&v), h, "{n} monitors: every page the same height");
-                let (_, hits) = layout(&v, None, &f, &SetAnim::default());
-                for hit in &hits {
-                    let nav = matches!(hit.target, Target::Setting(24, ..));
-                    let (l, r) = if nav { (SIDE_PAD, SIDE_W - SIDE_PAD) } else { (SIDE_W + PAD, W - PAD) };
-                    assert!(hit.area.x >= l && hit.area.right() <= r, "page {page}: {:?} outside {l}..{r}", hit.area);
-                    assert!(hit.area.bottom() <= h - PAD + 1, "page {page}: {:?} below {h}", hit.area);
+            for niri in [false, true] {
+                let base = View { niri, ..view(n) };
+                let h = height(&base);
+                let pages = if niri { PAGES.len() as u8 } else { PAGE_THEME + 1 };
+                for page in 0..pages {
+                    let v = View { page, ..base.clone() };
+                    assert_eq!(height(&v), h, "{n} monitors, niri={niri}: every page the same height");
+                    let d = layout(&v, None, &f, &SetAnim::default(), 0);
+                    for hit in &d.hits {
+                        let nav = matches!(hit.target, Target::Setting(24, ..));
+                        let (l, r) = if nav { (SIDE_PAD, SIDE_W - SIDE_PAD) } else { (SIDE_W + PAD, W - PAD) };
+                        assert!(hit.area.x >= l && hit.area.right() <= r, "page {page}: {:?} outside {l}..{r}", hit.area);
+                        assert!(hit.area.bottom() <= h - PAD + 1, "page {page}: {:?} below {h}", hit.area);
+                    }
+                    let nav = d.hits.iter().filter(|h| matches!(h.target, Target::Setting(24, ..))).count();
+                    let want = 3 * n + 2 + if niri { 6 } else { 0 };
+                    assert_eq!(nav, want, "three pages per monitor, two shared, six niri");
                 }
-                let nav = hits.iter().filter(|h| matches!(h.target, Target::Setting(24, ..))).count();
-                assert_eq!(nav, 3 * n + 2, "three pages per monitor, two shared");
             }
         }
     }
 
+    #[test]
+    fn the_niri_section_only_shows_on_niri() {
+        let f = fonts();
+        let plain = view(2);
+        let niri = View { niri: true, ..plain.clone() };
+        assert!(height(&niri) > height(&plain), "the section grows the panel");
+        let d = layout(&niri, None, &f, &SetAnim::default(), 0);
+        assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text == "NIRI")), "its heading");
+        // Each niri page is a placeholder naming the task that brings it.
+        for (page, task) in [(PAGE_MONITORS, "T3"), (PAGE_KEYBINDS, "T4"), (PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5"), (PAGE_EFFECTS, "T6"), (PAGE_LAYOUT, "T6")] {
+            let v = View { page, ..niri.clone() };
+            let d = layout(&v, None, &f, &SetAnim::default(), 0);
+            assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text.contains(&format!("Coming with {task}")))), "page {page}");
+        }
+    }
+
+    #[test]
+    fn rows_clip_to_the_viewport_as_they_scroll() {
+        let f = fonts();
+        let anim = SetAnim::default();
+        let mut items = Vec::new();
+        let mut hits = Vec::new();
+        let vp = Rect::new(SIDE_W, 100, W - SIDE_W, 200);
+        let mut c = Ctx { items: &mut items, hits: &mut hits, hover: None, anim: &anim, fonts: &f, vp, x0: SIDE_W + PAD, x1: W - PAD, y: 60, page: PAGE_BAR, scroll: 40 };
+        c.label(c.y, "above", ""); // 60..100: fully above the viewport
+        c.y += ROW_I;
+        c.switch(c.x1 - 46, c.y, true, Act::Shadow.target()); // 100..140: in
+        c.y += ROW_I;
+        c.label(c.y, "partial", ""); // 140..180: in
+        c.y = 280;
+        c.label(c.y, "edge", ""); // 280..320: cut at the viewport's bottom
+        c.y = 300;
+        c.label(c.y, "below", ""); // fully below
+        assert!(!items.iter().any(|it| matches!(it, Item::Text { text, .. } if text == "above" || text == "below")));
+        // A partially visible row keeps its natural rect (the render clips
+        // it); its pointer target is the visible part only.
+        assert!(items.iter().any(|it| matches!(it, Item::Text { text, rect, .. } if text == "edge" && rect.y == 280 && rect.h == ROW_H)));
+        for h in &hits {
+            assert!(h.area.y >= 100 && h.area.bottom() <= 300, "{:?} outside the viewport", h.area);
+        }
+    }
+
+    #[test]
+    fn the_scroll_clamps_to_the_content() {
+        let f = fonts();
+        let v = view(1);
+        let d = layout(&v, None, &f, &SetAnim::default(), 9999);
+        let max = (6 * ROW_H).saturating_sub(viewport(&v).h);
+        assert_eq!(d.scroll, max, "never past the last row");
+        // Wheel steps clamp the same way (against the last laid-out height).
+        let mut app = one_monitor();
+        app.settings = Some(0);
+        app.settings_page_h = 2000;
+        let vp_h = viewport(&app.settings_view(0)).h;
+        app.settings_scroll_by(3);
+        assert_eq!(app.settings_scroll, 3 * ROW_H);
+        app.settings_scroll_by(1000);
+        assert_eq!(app.settings_scroll, 2000 - vp_h);
+        app.settings_scroll_by(-10000);
+        assert_eq!(app.settings_scroll, 0);
+    }
+
+    #[test]
+    fn drag_motion_accumulates_and_flags_the_threshold() {
+        let mut d = SettingsDrag { target: Target::Setting(30, 0, 0), scale: 1.0, last: (100.0, 100.0), acc: (0.0, 0.0), dragged: false };
+        assert_eq!(d.motion(102.0, 101.0), (2.0, 1.0));
+        assert!(!d.dragged, "jitter under the threshold is not a drag yet");
+        assert_eq!(d.motion(106.0, 101.0), (4.0, 0.0));
+        assert!(d.dragged);
+        assert_eq!(d.acc, (6.0, 1.0));
+    }
+
+    #[test]
+    fn capture_routes_keys_and_escape_cancels_it_not_the_panel() {
+        let mut app = one_monitor();
+        app.settings = Some(0);
+        app.settings_capture = Some(PAGE_KEYBINDS);
+        app.settings_key(Key::Text("q".into()));
+        assert!(app.settings.is_some(), "q is the page's while capturing");
+        assert!(app.settings_capture.is_some());
+        app.settings_key(Key::Escape);
+        assert!(app.settings.is_some() && app.settings_capture.is_none(), "Escape ends the capture");
+        app.settings_key(Key::Escape);
+        assert!(app.settings_anim.closing, "the next Escape closes the panel");
+    }
+
+    #[test]
+    fn changing_page_resets_the_scroll_and_capture() {
+        let mut app = one_monitor();
+        app.settings = Some(0);
+        app.settings_page = PAGE_BAR;
+        app.settings_scroll = 40;
+        app.settings_capture = Some(PAGE_KEYBINDS);
+        app.settings_press(Target::Setting(24, 0, PAGE_LOCK));
+        assert_eq!(app.settings_page, PAGE_LOCK);
+        assert_eq!(app.settings_scroll, 0);
+        assert!(app.settings_capture.is_none());
+        // Without the niri backend the niri pages are unreachable.
+        app.settings_press(Target::Setting(24, 0, PAGE_MONITORS));
+        assert_eq!(app.settings_page, PAGE_THEME);
+    }
+
     /// `XIQ_PREVIEW=/tmp/s.ppm XIQ_SCALE=1.5 cargo test settings_preview -- --ignored`
     /// (also checks scaled drawing: the same layout, drawn larger).
+    /// `XIQ_PAGE=n` picks a page, `XIQ_NIRI=1` shows the niri section,
+    /// `XIQ_SCROLL=n` scrolls the page's rows.
     #[test]
     #[ignore]
     fn settings_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
         let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        let scroll = std::env::var("XIQ_SCROLL").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
         let f = fonts();
         let v = view(2);
-        let (items, _) = layout(&v, None, &f, &SetAnim::default());
+        let d = layout(&v, None, &f, &SetAnim::default(), scroll);
         let (w, h) = (up(W, sc), up(height(&v), sc));
         let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
         fb.view().fill(0xFF_44_50_60);
         let mut b = fb.view().with_scale(sc);
-        crate::ui::scene::CpuRenderer::new(&f).render(&items, &mut b.clipped(Rect::new(0, 0, W, height(&v))));
+        let r = crate::ui::scene::CpuRenderer::new(&f);
+        r.render(&d.items[..d.page_start], &mut b.clipped(Rect::new(0, 0, W, height(&v))));
+        r.render(&d.items[d.page_start..], &mut b.clipped(Rect::new(0, 0, W, height(&v))).clipped(viewport(&v)));
         let mut out = format!("P6 {w} {h} 255\n").into_bytes();
         for y in 0..h {
             for x in 0..w {

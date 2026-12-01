@@ -343,8 +343,8 @@ impl AppState {
             return;
         }
         if p.kind == Kind::Settings {
-            if let Some(t) = self.hit_at().map(|h| h.target) {
-                self.settings_press(t);
+            if let Some(h) = self.hit_at() {
+                self.settings_pointer_press(h, p.x, p.y, left);
             }
             return;
         }
@@ -419,6 +419,9 @@ impl AppState {
     /// Pointer moved: drag the active slider (left button, past threshold),
     /// and track hover inside the panel.
     pub fn on_motion(&mut self, x: f64, y: f64) {
+        if self.settings_drag.is_some() {
+            return self.settings_drag_motion(x, y);
+        }
         let s = self.pointer.map_or(1.0, |p| self.ptr_scale(p.out, p.kind));
         let (x, y) = (x / s, y / s);
         if let Some(p) = self.pointer.as_mut() {
@@ -485,6 +488,9 @@ impl AppState {
         if self.dock_drag.is_some() {
             return self.dock_release();
         }
+        if self.settings_drag.is_some() {
+            return self.settings_drag_release();
+        }
         if let Some(p) = self.pointer.filter(|p| p.kind.is_widget()) {
             self.release_focus(p.kind, p.out);
         }
@@ -533,6 +539,16 @@ impl AppState {
             if steps != 0.0 {
                 self.scroll_acc -= steps * SCROLL_STEP;
                 self.carousel_move(steps as i32);
+            }
+            return;
+        }
+        // Over the settings panel: scroll the page's rows.
+        if self.pointer.is_some_and(|p| p.kind == Kind::Settings) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.settings_scroll_by(steps as i32);
             }
             return;
         }
