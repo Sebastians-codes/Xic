@@ -37,9 +37,17 @@ pub struct State {
     pub edit: Option<Edit>,
     pub message: Option<String>,
     pub loaded: bool,
+    /// Tests point this at a temp dir instead of ~/.config/niri.
+    pub dir_override: Option<std::path::PathBuf>,
 }
 
 impl State {
+    fn dir(&self) -> Option<std::path::PathBuf> {
+        if let Some(d) = &self.dir_override {
+            return Some(d.clone());
+        }
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/niri"))
+    }
     fn row_count(&self) -> u32 {
         // head + status + list + controls (+ editor while open)
         3 + self.entries.len() as u32 + if self.edit.is_some() { 2 } else { 0 }
@@ -56,7 +64,7 @@ fn measure(v: &View, _m: &Mon) -> u32 {
 }
 
 fn join(cmd: &[String]) -> String {
-    cmd.join(" ")
+    super::keybinds::join_words(cmd)
 }
 
 fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
@@ -129,12 +137,12 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
 
 // ------------------------------------------------------------------ glue --
 
-fn niri_dir() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
-    home.join(".config/niri")
-}
-
-fn state_path() -> std::path::PathBuf {
+/// Where disabled managed entries are remembered: beside the override dir in
+/// tests, else xiq's state dir.
+fn state_path(override_dir: Option<&std::path::Path>) -> std::path::PathBuf {
+    if let Some(d) = override_dir {
+        return d.join("autostart-disabled.json");
+    }
     let base = std::env::var_os("XDG_STATE_HOME")
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from)
@@ -144,15 +152,15 @@ fn state_path() -> std::path::PathBuf {
 }
 
 /// Disabled managed commands, remembered outside settings.kdl.
-fn load_disabled() -> Vec<Vec<String>> {
-    std::fs::read_to_string(state_path())
+fn load_disabled(override_dir: Option<&std::path::Path>) -> Vec<Vec<String>> {
+    std::fs::read_to_string(state_path(override_dir))
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<Vec<String>>>(&t).ok())
         .unwrap_or_default()
 }
 
-fn save_disabled(list: &[Vec<String>]) {
-    let p = state_path();
+fn save_disabled(override_dir: Option<&std::path::Path>, list: &[Vec<String>]) {
+    let p = state_path(override_dir);
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -161,7 +169,7 @@ fn save_disabled(list: &[Vec<String>]) {
 
 /// Read every source's spawn-at-startup; managed = settings.kdl.
 pub(super) fn refresh(app: &mut AppState) {
-    let dir = niri_dir();
+    let Some(dir) = app.settings_autostart.dir() else { return };
     let settings_path = dir.join("settings.kdl");
     let mut entries: Vec<Entry> = Vec::new();
     let mut managed_active: Vec<Vec<String>> = Vec::new();
@@ -183,7 +191,7 @@ pub(super) fn refresh(app: &mut AppState) {
                 }
             }
             let mut managed: Vec<Entry> = managed_active.into_iter().map(|c| Entry { command: c, source: "settings.kdl".into(), managed: true, enabled: true }).collect();
-            for c in load_disabled() {
+            for c in load_disabled(app.settings_autostart.dir_override.as_deref()) {
                 managed.push(Entry { command: c, source: "settings.kdl".into(), managed: true, enabled: false });
             }
             // Managed first, then read-only.
@@ -203,13 +211,13 @@ pub(super) fn refresh(app: &mut AppState) {
 }
 
 /// The current settings.kdl model (binds + sections) with spawns replaced.
-fn settings_with_spawns(spawns: Vec<Spawn>) -> Settings {
-    let path = niri_dir().join("settings.kdl");
+fn settings_with_spawns(dir: &std::path::Path, spawns: Vec<Spawn>) -> Settings {
+    let path = dir.join("settings.kdl");
     let existing = std::fs::read_to_string(&path).ok().and_then(|t| niri_cfg::Doc::parse(&t).ok());
     let mut s = Settings { binds: Vec::new(), spawns, sections: Vec::new() };
     if let Some(doc) = &existing {
         s.binds = doc.node("binds").map(niri_cfg::binds).unwrap_or_default();
-        for name in ["input", "blur", "window-rule", "layout"] {
+        for name in ["input", "cursor", "blur", "window-rule", "layout"] {
             for n in doc.nodes_named(name) {
                 s.sections.push(niri_cfg::section(n));
             }
@@ -221,12 +229,13 @@ fn settings_with_spawns(spawns: Vec<Spawn>) -> Settings {
 /// Persist managed enabled entries to settings.kdl; disabled to the state file.
 fn save(app: &mut AppState) {
     let st = &app.settings_autostart;
+    let Some(dir) = st.dir() else { return };
     let spawns: Vec<Spawn> = st.entries.iter().filter(|e| e.managed && e.enabled).map(|e| Spawn { command: e.command.clone() }).collect();
     let disabled: Vec<Vec<String>> = st.entries.iter().filter(|e| e.managed && !e.enabled).map(|e| e.command.clone()).collect();
-    let s = settings_with_spawns(spawns);
-    match niri_cfg::apply_settings(&niri_dir(), &s) {
+    let s = settings_with_spawns(&dir, spawns);
+    match niri_cfg::apply_settings(&dir, &s) {
         Ok(()) => {
-            save_disabled(&disabled);
+            save_disabled(st.dir_override.as_deref(), &disabled);
             app.settings_autostart.message = None;
             refresh(app);
         }
@@ -239,7 +248,7 @@ fn save(app: &mut AppState) {
 
 fn commit(app: &mut AppState) {
     let Some(edit) = app.settings_autostart.edit.take() else { return };
-    let words: Vec<String> = edit.command.split_whitespace().map(str::to_string).collect();
+    let words: Vec<String> = super::keybinds::split_words(&edit.command);
     if words.is_empty() {
         app.settings_autostart.message = Some("empty command".into());
         app.dirty_settings();
@@ -342,6 +351,7 @@ mod tests {
             edit: None,
             message: None,
             loaded: true,
+            dir_override: None,
         }
     }
 
@@ -355,13 +365,42 @@ mod tests {
     }
 
     #[test]
-    fn editor_splits_and_joins_words() {
+    fn editor_splits_and_joins_words_with_quotes() {
         let mut st = state();
         st.edit = Some(Edit { idx: Some(0), command: join(&st.entries[0].command) });
         assert_eq!(st.edit.as_ref().unwrap().command, "waybar");
+        // A spaced arg survives join -> split (quote-aware), not corrupted.
+        let spaced = vec!["sh".to_string(), "-c".to_string(), "echo hi".to_string()];
+        let line = join(&spaced);
+        assert_eq!(line, "sh -c \"echo hi\"");
+        assert_eq!(super::super::keybinds::split_words(&line), spaced);
         st.edit.as_mut().unwrap().command = "foot --server".into();
-        let words: Vec<String> = st.edit.as_ref().unwrap().command.split_whitespace().map(str::to_string).collect();
-        assert_eq!(words, vec!["foot", "--server"]);
+        assert_eq!(super::super::keybinds::split_words(&st.edit.as_ref().unwrap().command), vec!["foot", "--server"]);
+    }
+
+    #[test]
+    fn save_preserves_input_and_binds_and_records_disabled() {
+        let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let dir = base.join("test-tmp").join(format!("t5-as-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.kdl"), "include optional=true \"settings.kdl\"\n").unwrap();
+        std::fs::write(dir.join("settings.kdl"), "input {\n    touchpad {\n        tap\n    }\n}\nbinds {\n    Mod+T { spawn \"foot\"; }\n}\n").unwrap();
+        let mut app = AppState::default();
+        app.settings_autostart = State { dir_override: Some(dir.clone()), loaded: true, ..Default::default() };
+        app.settings_autostart.entries = vec![
+            Entry { command: vec!["waybar".into()], source: "settings.kdl".into(), managed: true, enabled: true },
+            Entry { command: vec!["mako".into()], source: "settings.kdl".into(), managed: true, enabled: false },
+        ];
+        save(&mut app);
+        let text = std::fs::read_to_string(dir.join("settings.kdl")).unwrap();
+        assert!(text.contains("spawn-at-startup \"waybar\""), "enabled managed written");
+        assert!(!text.contains("mako"), "disabled managed kept out of settings.kdl");
+        assert!(text.contains("tap"), "input section preserved");
+        assert!(text.contains("Mod+T"), "binds preserved");
+        let disabled = std::fs::read_to_string(dir.join("autostart-disabled.json")).unwrap();
+        assert!(disabled.contains("mako"), "disabled remembered in state");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

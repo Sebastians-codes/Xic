@@ -43,11 +43,26 @@ fn set_arg(s: &mut Section, name: &str, v: Value) {
 fn get_arg(s: &Section, name: &str) -> Option<Value> {
     child(s, name).and_then(|c| c.args.first().cloned())
 }
+/// Presence flags (tap, natural-scroll, hide-when-typing, focus-follows-mouse):
+/// niri takes NO argument — on inserts an empty child, off removes it. An
+/// existing node's properties (e.g. focus-follows-mouse max-scroll-amount)
+/// are left intact when on.
 fn set_flag(s: &mut Section, name: &str, on: bool) {
-    set_arg(s, name, Value::Bool(on));
+    if on {
+        if child(s, name).is_none() {
+            s.children.push(Section { name: name.into(), args: Vec::new(), props: Vec::new(), children: Vec::new() });
+        }
+    } else {
+        s.children.retain(|c| c.name != name);
+    }
 }
 fn get_flag(s: &Section, name: &str) -> bool {
-    child(s, name).map(|c| c.args.first().and_then(Value::as_bool).unwrap_or(true)).unwrap_or(false)
+    child(s, name).is_some()
+}
+/// Flags whose parent merges (focus-follows-mouse, hide-when-typing): a later
+/// include can enable them but never unset them, so the control is on-only.
+fn set_flag_on(s: &mut Section, name: &str) {
+    set_flag(s, name, true);
 }
 fn set_prop(s: &mut Section, key: &str, v: Value) {
     if let Some(p) = s.props.iter_mut().find(|(k, _)| k == key) {
@@ -55,9 +70,6 @@ fn set_prop(s: &mut Section, key: &str, v: Value) {
     } else {
         s.props.push((key.into(), v));
     }
-}
-fn get_prop(s: &Section, key: &str) -> Option<Value> {
-    s.props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }
 
 fn empty(name: &str) -> Section {
@@ -78,7 +90,20 @@ pub fn effective(flat: &[FlatNode]) -> (Section, Section) {
                     set_prop(&mut input, &k, v);
                 }
                 for c in part.children {
-                    replace_child(&mut input, c);
+                    if c.name == "keyboard" {
+                        // keyboard MERGES per-property (repeat-delay etc.
+                        // survive); its xkb child replaces wholesale.
+                        let kb = child_mut(&mut input, "keyboard");
+                        for kc in c.children {
+                            replace_child(kb, kc);
+                        }
+                        for (k, v) in c.props {
+                            set_prop(kb, &k, v);
+                        }
+                    } else {
+                        // Pointing-device subsections replace wholesale.
+                        replace_child(&mut input, c);
+                    }
                 }
             }
             "cursor" => {
@@ -106,15 +131,23 @@ pub struct State {
     /// Which xkb text field is being edited (0 = layout, 1 = options).
     pub edit: Option<u8>,
     pub text: String,
+    /// Tests point this at a temp dir instead of ~/.config/niri.
+    pub dir_override: Option<std::path::PathBuf>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { input: empty("input"), cursor: empty("cursor"), loaded: false, message: None, edit: None, text: String::new() }
+        State { input: empty("input"), cursor: empty("cursor"), loaded: false, message: None, edit: None, text: String::new(), dir_override: None }
     }
 }
 
 impl State {
+    fn dir(&self) -> Option<std::path::PathBuf> {
+        if let Some(d) = &self.dir_override {
+            return Some(d.clone());
+        }
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/niri"))
+    }
     fn row_count(&self) -> u32 {
         // head + status + mouse3 + touchpad4 + keyboard2 + focus1 + cursor3 + actions1
         16 + if self.edit.is_some() { 2 } else { 0 }
@@ -201,17 +234,18 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     // keyboard (xkb text fields)
     let y = c.y;
     c.label(y, "Keyboard layout", "xkb layout");
-    c.field(c.x1 - 200, c.mid(y), 200, get_prop(&xkb, "layout").and_then(|v| v.as_str().map(str::to_string)).as_deref().unwrap_or(""), "us", st.edit == Some(0), Act::Input(11, 0));
+    c.field(c.x1 - 200, c.mid(y), 200, get_arg(&xkb, "layout").and_then(|v| v.as_str().map(str::to_string)).as_deref().unwrap_or(""), "us", st.edit == Some(0), Act::Input(11, 0));
     c.y += ROW_I;
     let y = c.y;
     c.label(y, "Keyboard options", "xkb options");
-    c.field(c.x1 - 200, c.mid(y), 200, get_prop(&xkb, "options").and_then(|v| v.as_str().map(str::to_string)).as_deref().unwrap_or(""), "compose:ralt", st.edit == Some(1), Act::Input(12, 0));
+    c.field(c.x1 - 200, c.mid(y), 200, get_arg(&xkb, "options").and_then(|v| v.as_str().map(str::to_string)).as_deref().unwrap_or(""), "compose:ralt", st.edit == Some(1), Act::Input(12, 0));
     c.y += ROW_I;
 
     // focus
     let y = c.y;
-    c.label(y, "Focus follows mouse", "focus the window under the pointer");
-    c.switch(c.x1 - 46, y, get_flag(&st.input, "focus-follows-mouse"), Act::Input(7, 0).target());
+    let ffm = get_flag(&st.input, "focus-follows-mouse");
+    c.label(y, "Focus follows mouse", if ffm { "on; an include can't unset it" } else { "focus the window under the pointer" });
+    c.switch_if(c.x1 - 46, y, ffm, Act::Input(7, 0).target(), !ffm);
     c.y += ROW_I;
 
     // cursor
@@ -222,8 +256,9 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     c.seg(c.x1 - 56 * CURSOR_SIZES.len() as u32, c.mid(y), 56, &labels, on, &|k| Act::Input(8, k as u8));
     c.y += ROW_I;
     let y = c.y;
-    c.label(y, "Hide when typing", "hide the cursor while typing");
-    c.switch(c.x1 - 46, y, get_flag(&st.cursor, "hide-when-typing"), Act::Input(9, 0).target());
+    let hwt = get_flag(&st.cursor, "hide-when-typing");
+    c.label(y, "Hide when typing", if hwt { "on; an include can't unset it" } else { "hide the cursor while typing" });
+    c.switch_if(c.x1 - 46, y, hwt, Act::Input(9, 0).target(), !hwt);
     c.y += ROW_I;
     let y = c.y;
     c.label(y, "Hide after inactive", "ms of inactivity before hiding (0 = never)");
@@ -252,13 +287,9 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
 
 // ------------------------------------------------------------------ glue --
 
-fn niri_dir() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
-    home.join(".config/niri")
-}
-
 pub(super) fn refresh(app: &mut AppState) {
-    match niri_cfg::flatten_includes(&niri_dir().join("config.kdl")) {
+    let Some(dir) = app.settings_input.dir() else { return };
+    match niri_cfg::flatten_includes(&dir.join("config.kdl")) {
         Ok(flat) => {
             let (input, cursor) = effective(&flat);
             app.settings_input.input = input;
@@ -274,7 +305,7 @@ pub(super) fn refresh(app: &mut AppState) {
 /// Write the drafted input + cursor sections, preserving binds / spawns /
 /// other sections already in settings.kdl.
 fn apply(app: &mut AppState) {
-    let dir = niri_dir();
+    let Some(dir) = app.settings_input.dir() else { return };
     let path = dir.join("settings.kdl");
     let existing = std::fs::read_to_string(&path).ok().and_then(|t| niri_cfg::Doc::parse(&t).ok());
     let mut s = Settings { binds: Vec::new(), spawns: Vec::new(), sections: vec![app.settings_input.input.clone(), app.settings_input.cursor.clone()] };
@@ -307,9 +338,9 @@ fn commit_text(app: &mut AppState) {
     let xkb = child_mut(kb, "xkb");
     let key = if field == 0 { "layout" } else { "options" };
     if text.is_empty() {
-        xkb.props.retain(|(k, _)| k != key);
+        xkb.children.retain(|c| c.name != key);
     } else {
-        set_prop(xkb, key, Value::Str(text));
+        set_arg(xkb, key, Value::Str(text));
     }
     app.dirty_settings();
 }
@@ -337,20 +368,14 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
         }
         5 => set_arg(child_mut(&mut st.input, "touchpad"), "scroll-method", Value::Str(SCROLL[val as usize % SCROLL.len()].into())),
         6 => set_arg(child_mut(&mut st.input, "touchpad"), "accel-profile", Value::Str(PROFILES[val as usize % 2].into())),
-        7 => {
-            let on = !get_flag(&st.input, "focus-follows-mouse");
-            set_flag(&mut st.input, "focus-follows-mouse", on);
-        }
+        7 => set_flag_on(&mut st.input, "focus-follows-mouse"),
         8 => set_arg(&mut st.cursor, "xcursor-size", Value::Int(CURSOR_SIZES[val as usize % CURSOR_SIZES.len()])),
-        9 => {
-            let on = !get_flag(&st.cursor, "hide-when-typing");
-            set_flag(&mut st.cursor, "hide-when-typing", on);
-        }
+        9 => set_flag_on(&mut st.cursor, "hide-when-typing"),
         10 => set_arg(&mut st.cursor, "hide-after-inactive-ms", Value::Int(HIDE_MS[val as usize % HIDE_MS.len()])),
         11 | 12 => {
             let xkb = st.xkb();
             let key = if ctrl == 11 { "layout" } else { "options" };
-            st.text = get_prop(&xkb, key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            st.text = get_arg(&xkb, key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             st.edit = Some(ctrl - 11);
         }
         13 => {
@@ -432,6 +457,22 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_merges_per_property_but_xkb_replaces() {
+        let f = flat(&[
+            "input { keyboard { repeat-delay 400; xkb { layout \"us\"; } } }",
+            "input { keyboard { xkb { options \"caps:escape\"; } } }",
+        ]);
+        let (input, _) = effective(&f);
+        let kb = child(&input, "keyboard").unwrap();
+        // repeat-delay from the first file survives the second keyboard node.
+        assert_eq!(get_arg(kb, "repeat-delay").and_then(|v| v.as_i64()), Some(400));
+        // xkb replaces wholesale: the later xkb has only options.
+        let xkb = child(kb, "xkb").unwrap();
+        assert_eq!(get_arg(xkb, "options").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("caps:escape"));
+        assert!(get_arg(xkb, "layout").is_none());
+    }
+
+    #[test]
     fn cursor_props_merge_last_wins() {
         let f = flat(&["cursor { xcursor-size 24; hide-when-typing; }", "cursor { xcursor-size 32; }"]);
         let (_, cursor) = effective(&f);
@@ -446,16 +487,70 @@ mod tests {
         set_flag(child_mut(&mut input, "touchpad"), "tap", true);
         set_flag(&mut input, "focus-follows-mouse", true);
         let kb = child_mut(&mut input, "keyboard");
-        set_prop(child_mut(kb, "xkb"), "layout", Value::Str("de".into()));
+        set_arg(child_mut(kb, "xkb"), "layout", Value::Str("de".into()));
         assert_eq!(get_arg(child(&input, "mouse").unwrap(), "accel-profile").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("flat"));
         assert!(get_flag(child(&input, "touchpad").unwrap(), "tap"));
         assert!(get_flag(&input, "focus-follows-mouse"));
         let xkb = child(child(&input, "keyboard").unwrap(), "xkb").unwrap();
-        assert_eq!(get_prop(xkb, "layout").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("de"));
+        assert_eq!(get_arg(xkb, "layout").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("de"));
+        // Presence flags carry no argument; toggling off removes the node.
+        set_flag(child_mut(&mut input, "touchpad"), "tap", false);
+        assert!(!get_flag(child(&input, "touchpad").unwrap(), "tap"));
         // A rendered draft parses back (full subsections, valid niri shape).
         let sec = niri_cfg::Settings { binds: Vec::new(), spawns: Vec::new(), sections: vec![input] };
         let text = niri_cfg::render_settings(&sec);
         assert!(Doc::parse(&text).is_ok());
+        assert!(!text.contains("tap true") && !text.contains("tap false"), "presence flags take no argument");
+    }
+
+    /// The rendered draft must pass `niri validate` (read-only), not just KDL
+    /// parse: presence flags and xkb child-args are the shapes niri accepts.
+    #[test]
+    fn rendered_input_and_cursor_pass_niri_validate() {
+        let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let dir = base.join("test-tmp").join(format!("t5-input-val-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut input = empty("input");
+        set_flag(child_mut(&mut input, "mouse"), "natural-scroll", true);
+        set_arg(child_mut(&mut input, "mouse"), "accel-profile", Value::Str("flat".into()));
+        set_flag(child_mut(&mut input, "touchpad"), "tap", true);
+        set_flag(child_mut(&mut input, "touchpad"), "natural-scroll", true);
+        set_arg(child_mut(&mut input, "touchpad"), "scroll-method", Value::Str("two-finger".into()));
+        set_flag(&mut input, "focus-follows-mouse", true);
+        let kb = child_mut(&mut input, "keyboard");
+        set_arg(child_mut(kb, "xkb"), "layout", Value::Str("us,se".into()));
+        set_arg(child_mut(kb, "xkb"), "options", Value::Str("caps:escape".into()));
+        let mut cursor = empty("cursor");
+        set_arg(&mut cursor, "xcursor-size", Value::Int(24));
+        set_flag(&mut cursor, "hide-when-typing", true);
+        set_arg(&mut cursor, "hide-after-inactive-ms", Value::Int(5000));
+        let s = niri_cfg::Settings { binds: Vec::new(), spawns: Vec::new(), sections: vec![input, cursor] };
+        std::fs::write(dir.join("config.kdl"), "include optional=true \"settings.kdl\"\n").unwrap();
+        std::fs::write(dir.join("settings.kdl"), niri_cfg::render_settings(&s)).unwrap();
+        let res = niri_cfg::validate(&dir.join("config.kdl"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(res.is_ok(), "niri validate: {:?}", res.err());
+    }
+
+    /// Apply writes settings.kdl and preserves other pages' managed nodes.
+    #[test]
+    fn apply_preserves_autostart_spawns_and_binds() {
+        let base = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let dir = base.join("test-tmp").join(format!("t5-input-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.kdl"), "include optional=true \"settings.kdl\"\n").unwrap();
+        std::fs::write(dir.join("settings.kdl"), "spawn-at-startup \"waybar\";\nbinds {\n    Mod+T { spawn \"foot\"; }\n}\n").unwrap();
+        let mut app = AppState::default();
+        app.settings_input = State { dir_override: Some(dir.clone()), loaded: true, ..Default::default() };
+        set_flag(child_mut(&mut app.settings_input.input, "touchpad"), "tap", true);
+        assert!(press(&mut app, Act::Input(13, 0), 0, "A"));
+        let text = std::fs::read_to_string(dir.join("settings.kdl")).unwrap();
+        assert!(text.contains("spawn-at-startup \"waybar\""), "autostart preserved");
+        assert!(text.contains("Mod+T"), "binds preserved");
+        assert!(text.contains("tap"), "input written");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -476,7 +571,7 @@ mod tests {
             "cursor { xcursor-size 24; hide-when-typing; }",
         ]);
         let (input, cursor) = effective(&f);
-        let st = State { input, cursor, loaded: true, message: None, edit: None, text: String::new() };
+        let st = State { input, cursor, loaded: true, message: None, edit: None, text: String::new(), dir_override: None };
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let v = View {

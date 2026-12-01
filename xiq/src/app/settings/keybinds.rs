@@ -476,7 +476,7 @@ fn edit_to_bind(e: &Edit) -> Bind {
 }
 
 /// Join spawn args into a command line, quoting words with spaces.
-fn join_words(words: &[String]) -> String {
+pub(super) fn join_words(words: &[String]) -> String {
     words
         .iter()
         .map(|w| {
@@ -491,7 +491,7 @@ fn join_words(words: &[String]) -> String {
 }
 
 /// Split a command line into words (double quotes and backslash escapes).
-fn split_words(s: &str) -> Vec<String> {
+pub(super) fn split_words(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote = false;
