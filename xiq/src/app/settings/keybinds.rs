@@ -58,6 +58,9 @@ pub(in crate::app) struct Edit {
     pub allow_locked: bool,
     /// The key being edited (None when adding).
     pub original: Option<String>,
+    /// Trailing actions of a multi-action bind, preserved across an edit (the
+    /// form edits the first action only).
+    pub extra: Vec<BindAction>,
 }
 
 impl State {
@@ -282,7 +285,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
     app.keybinds.ensure_loaded();
     match act {
         Act::KbAdd => {
-            app.keybinds.edit = Some(Edit { key: String::new(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None });
+            app.keybinds.edit = Some(Edit { key: String::new(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None, extra: vec![] });
             app.keybinds.field = FIELD_COMMAND;
             app.keybinds.message = None;
         }
@@ -295,7 +298,6 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
             app.keybinds.message = None;
         }
         Act::KbRecord => {
-            app.keybinds.capturing = true;
             app.settings_capture_keys(true);
         }
         Act::KbAction(a) => {
@@ -316,7 +318,6 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
         }
         Act::KbCancel => {
             app.keybinds.edit = None;
-            app.keybinds.capturing = false;
             app.keybinds.message = None;
             app.settings_capture_keys(false);
         }
@@ -335,7 +336,7 @@ fn save(app: &mut AppState) -> bool {
         return true;
     }
     let bind = edit_to_bind(&e);
-    let new_managed = niri_binds::apply_save(&app.keybinds.managed, e.original.as_deref(), bind);
+    let new_managed = niri_binds::apply_save(&app.keybinds.managed, &app.keybinds.entries, e.original.as_deref(), bind);
     let Some(dir) = app.keybinds.dir() else { return false };
     match niri_binds::write(&dir, &new_managed) {
         Ok(()) => {
@@ -374,7 +375,7 @@ fn delete(app: &mut AppState) -> bool {
 // --------------------------------------------------------------------- key --
 
 fn key(app: &mut AppState, k: Key) -> bool {
-    if app.keybinds.capturing {
+    if app.settings_capture == Some(PAGE_KEYBINDS) {
         return false; // combos arrive through `capture`, not here
     }
     // Which field the keyboard edits.
@@ -414,7 +415,6 @@ fn key(app: &mut AppState, k: Key) -> bool {
 }
 
 fn capture(app: &mut AppState, combo: String) -> bool {
-    app.keybinds.capturing = false;
     if let Some(e) = &mut app.keybinds.edit {
         e.key = combo;
     }
@@ -445,6 +445,7 @@ fn bind_to_edit(b: &Bind) -> Edit {
         cooldown: prop("cooldown-ms").and_then(|v| v.as_i64()).map(|n| n.to_string()).unwrap_or_default(),
         allow_locked: prop("allow-when-locked").and_then(|v| v.as_bool()) == Some(true),
         original: Some(b.key.clone()),
+        extra: b.actions.get(1..).map(|s| s.to_vec()).unwrap_or_default(),
     }
 }
 
@@ -469,7 +470,9 @@ fn edit_to_bind(e: &Edit) -> Bind {
     if e.allow_locked && matches!(spec.args, ArgKind::Command | ArgKind::Shell) {
         props.push(("allow-when-locked".to_string(), Value::Bool(true)));
     }
-    Bind { key: e.key.trim().to_string(), props, actions: vec![BindAction { name: spec.name.to_string(), args }] }
+    let mut actions = vec![BindAction { name: spec.name.to_string(), args }];
+    actions.extend(e.extra.iter().cloned());
+    Bind { key: e.key.trim().to_string(), props, actions }
 }
 
 /// Join spawn args into a command line, quoting words with spaces.
@@ -587,7 +590,7 @@ mod tests {
         e.key = "Mod+W".into();
         assert!(conflict_note(&kb, &e).is_none());
         // A new bind clashing with Mod+Q conflicts.
-        let add = Edit { key: "Super+Q".into(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None };
+        let add = Edit { key: "Super+Q".into(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None, extra: vec![] };
         assert!(conflict_note(&kb, &add).is_some());
     }
 
@@ -611,7 +614,7 @@ mod tests {
         assert!(key(&mut app, Key::Backspace));
         assert_eq!(app.keybinds.query, "");
         // Edit mode: command field.
-        app.keybinds.edit = Some(Edit { key: "Mod+T".into(), action: niri_binds::action_index("spawn-sh").unwrap(), command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None });
+        app.keybinds.edit = Some(Edit { key: "Mod+T".into(), action: niri_binds::action_index("spawn-sh").unwrap(), command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None, extra: vec![] });
         app.keybinds.field = FIELD_COMMAND;
         assert!(key(&mut app, Key::Text("hi".into())));
         assert_eq!(app.keybinds.edit.as_ref().unwrap().command, "hi");
@@ -620,11 +623,9 @@ mod tests {
     #[test]
     fn capture_records_the_combo() {
         let mut app = AppState::default();
-        app.keybinds.edit = Some(Edit { key: String::new(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None });
-        app.keybinds.capturing = true;
+        app.keybinds.edit = Some(Edit { key: String::new(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None, extra: vec![] });
         assert!(capture(&mut app, "Mod+Shift+Q".into()));
         assert_eq!(app.keybinds.edit.as_ref().unwrap().key, "Mod+Shift+Q");
-        assert!(!app.keybinds.capturing);
     }
 
     #[test]
@@ -737,7 +738,7 @@ mod tests {
     fn shell_capture_combo_routes_to_the_page_and_escape_cancels() {
         let mut app = AppState::default();
         app.keybinds = state_with(vec![]);
-        app.keybinds.edit = Some(Edit { key: String::new(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None });
+        app.keybinds.edit = Some(Edit { key: String::new(), action: 0, command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None, extra: vec![] });
         app.settings_capture = Some(PAGE_KEYBINDS);
         app.settings_capture_combo("Mod+Shift+Q".into());
         assert_eq!(app.keybinds.edit.as_ref().unwrap().key, "Mod+Shift+Q");
@@ -748,5 +749,37 @@ mod tests {
         app.settings_capture_combo("Escape".into());
         assert!(app.settings_capture.is_none());
         assert_eq!(app.keybinds.edit.as_ref().unwrap().key, "", "Escape records nothing");
+    }
+
+    #[test]
+    fn edit_preserves_trailing_actions() {
+        let b = Bind {
+            key: "Mod+Q".into(),
+            props: vec![],
+            actions: vec![
+                BindAction { name: "spawn-sh".into(), args: vec![Value::Str("echo one".into())] },
+                BindAction { name: "close-window".into(), args: vec![] },
+            ],
+        };
+        let e = bind_to_edit(&b);
+        assert_eq!(e.extra.len(), 1, "trailing action carried");
+        let back = edit_to_bind(&e);
+        assert_eq!(back.actions.len(), 2, "no silent truncation");
+        assert_eq!(back.actions[0].name, "spawn-sh");
+        assert_eq!(back.actions[1].name, "close-window");
+    }
+
+    #[test]
+    fn escape_cancel_leaves_the_keyboard_live() {
+        let mut app = AppState::default();
+        app.keybinds = state_with(vec![]);
+        app.keybinds.edit = Some(Edit { key: "Mod+T".into(), action: niri_binds::action_index("spawn-sh").unwrap(), command: String::new(), arg: String::new(), repeat: true, cooldown: String::new(), allow_locked: false, original: None, extra: vec![] });
+        app.keybinds.field = FIELD_COMMAND;
+        app.settings_capture = Some(PAGE_KEYBINDS);
+        app.settings_capture_combo("Escape".into());
+        assert!(app.settings_capture.is_none());
+        // The form is no longer stuck: typing edits the command field again.
+        assert!(key(&mut app, Key::Text("x".into())));
+        assert_eq!(app.keybinds.edit.as_ref().unwrap().command, "x");
     }
 }

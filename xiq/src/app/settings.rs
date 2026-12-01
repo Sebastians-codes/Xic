@@ -719,7 +719,13 @@ impl AppState {
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
             niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
-            kb: self.keybinds.clone(),
+            kb: {
+                let mut kb = self.keybinds.clone();
+                // Derive capturing from the shell so every cancel path (Escape,
+                // page change, panel close) stays in sync with the form.
+                kb.capturing = self.settings_capture == Some(PAGE_KEYBINDS);
+                kb
+            },
         }
     }
 

@@ -301,13 +301,19 @@ pub fn upsert(managed: &mut Vec<Bind>, bind: Bind) {
 }
 
 /// The new managed list after saving an add/edit. `original` is the key being
-/// edited (None for an add); renaming removes the old override.
-pub fn apply_save(managed: &[Bind], original: Option<&str>, bind: Bind) -> Vec<Bind> {
+/// edited (None for an add); renaming removes the old managed override and, if
+/// the old key is a config bind, disables it with a no-op (config.kdl is never
+/// edited, so the old key would otherwise keep firing).
+pub fn apply_save(managed: &[Bind], entries: &[BindEntry], original: Option<&str>, bind: Bind) -> Vec<Bind> {
     let mut out = managed.to_vec();
     if let Some(o) = original {
         let no = normalize_key(o);
         if no != normalize_key(&bind.key) {
             out.retain(|b| normalize_key(&b.key) != no);
+            let old_is_config = entries.iter().find(|e| normalize_key(&e.bind.key) == no).is_some_and(|e| !e.managed);
+            if old_is_config {
+                upsert(&mut out, noop_bind(o));
+            }
         }
     }
     upsert(&mut out, bind);
@@ -403,12 +409,19 @@ mod tests {
     fn save_adds_and_renames_removing_the_old_override() {
         let managed = vec![noop_bind("Mod+Q")];
         let bind = Bind { key: "Mod+W".into(), props: vec![], actions: vec![BindAction { name: "close-window".into(), args: vec![] }] };
-        let out = apply_save(&managed, Some("Mod+Q"), bind);
+        let out = apply_save(&managed, &[], Some("Mod+Q"), bind);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].key, "Mod+W");
         // Add (no original) appends.
-        let out2 = apply_save(&out, None, noop_bind("Mod+X"));
+        let out2 = apply_save(&out, &[], None, noop_bind("Mod+X"));
         assert_eq!(out2.len(), 2);
+        // Renaming a CONFIG bind disables the old key with a no-op override.
+        let entries = vec![entry("Mod+T", "spawn", "config.kdl")];
+        let new = Bind { key: "Mod+Y".into(), props: vec![], actions: vec![BindAction { name: "screenshot".into(), args: vec![] }] };
+        let out3 = apply_save(&[], &entries, Some("Mod+T"), new);
+        assert_eq!(out3.len(), 2);
+        assert!(out3.iter().find(|b| b.key == "Mod+T").is_some_and(is_noop), "old config key disabled");
+        assert!(out3.iter().any(|b| b.key == "Mod+Y"));
     }
 
     #[test]
