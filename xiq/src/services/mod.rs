@@ -16,6 +16,7 @@
 pub mod capture;
 pub mod compositor;
 pub mod mpris;
+pub mod niri_binds;
 pub mod niri_cfg;
 pub mod nightlight;
 pub mod notify;

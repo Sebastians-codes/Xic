@@ -94,6 +94,37 @@ impl Keyboard {
         self.state.as_ref().is_some_and(|s| s.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE))
     }
 
+    /// A niri-style bind combo for a pressed key with the modifiers held now
+    /// (e.g. `Mod+Shift+Q`), for the Keybinds page's key capture. `None` for a
+    /// pure modifier key, so holding Shift alone doesn't finalize a combo.
+    /// `Mod` stands for Super (niri's TTY default).
+    pub fn bind_combo(&self, key: u32) -> Option<String> {
+        let s = self.state.as_ref()?;
+        let sym = s.key_get_one_sym(xkb::Keycode::new(key + 8));
+        if is_modifier_sym(sym) {
+            return None;
+        }
+        let name = xkb::keysym_get_name(sym);
+        let active = |n: &str| s.mod_name_is_active(n, xkb::STATE_MODS_EFFECTIVE);
+        let mut mods: Vec<&str> = Vec::new();
+        if active(xkb::MOD_NAME_LOGO) {
+            mods.push("Mod");
+        }
+        if active(xkb::MOD_NAME_CTRL) {
+            mods.push("Ctrl");
+        }
+        if active(xkb::MOD_NAME_ALT) {
+            mods.push("Alt");
+        }
+        if active(xkb::MOD_NAME_SHIFT) {
+            mods.push("Shift");
+        }
+        if active(xkb::MOD_NAME_ISO_LEVEL3_SHIFT) {
+            mods.push("Mod5");
+        }
+        Some(format_combo(&mods, &trigger_name(&name)))
+    }
+
     /// Whether a key is held (the loop must keep waking for repeats).
     pub fn repeating(&self) -> bool {
         self.held.is_some()
@@ -156,5 +187,85 @@ impl Keyboard {
                 Key::Text(text)
             }
         })
+    }
+}
+
+/// Whether a keysym is a modifier key (not a bind trigger on its own).
+fn is_modifier_sym(sym: xkb::Keysym) -> bool {
+    use xkb::keysyms as ks;
+    matches!(
+        sym.raw(),
+        ks::KEY_Shift_L | ks::KEY_Shift_R
+            | ks::KEY_Control_L | ks::KEY_Control_R
+            | ks::KEY_Alt_L | ks::KEY_Alt_R
+            | ks::KEY_Super_L | ks::KEY_Super_R
+            | ks::KEY_Meta_L | ks::KEY_Meta_R
+            | ks::KEY_Hyper_L | ks::KEY_Hyper_R
+            | ks::KEY_ISO_Level3_Shift | ks::KEY_ISO_Level5_Shift
+            | ks::KEY_Caps_Lock | ks::KEY_Num_Lock
+    )
+}
+
+/// Canonical trigger spelling: single ASCII letters upper-cased (`q` → `Q`),
+/// named keys kept as xkb reports them (`Return`, `XF86AudioPlay`, `less`).
+fn trigger_name(name: &str) -> String {
+    if name.len() == 1 && name.is_ascii() {
+        name.to_ascii_uppercase()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Join modifiers and a trigger into a niri combo (`Mod+Shift+Q`).
+fn format_combo(mods: &[&str], trigger: &str) -> String {
+    if mods.is_empty() {
+        trigger.to_string()
+    } else {
+        format!("{}+{}", mods.join("+"), trigger)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combo_formatting_and_trigger_case() {
+        assert_eq!(format_combo(&[], "Q"), "Q");
+        assert_eq!(format_combo(&["Mod"], "Q"), "Mod+Q");
+        assert_eq!(format_combo(&["Mod", "Shift"], "Q"), "Mod+Shift+Q");
+        assert_eq!(trigger_name("q"), "Q");
+        assert_eq!(trigger_name("Q"), "Q");
+        assert_eq!(trigger_name("Return"), "Return");
+        assert_eq!(trigger_name("XF86AudioPlay"), "XF86AudioPlay");
+        assert_eq!(trigger_name("less"), "less");
+    }
+
+    #[test]
+    fn modifier_keys_are_not_triggers() {
+        use xkb::keysyms as ks;
+        assert!(is_modifier_sym(xkb::Keysym::new(ks::KEY_Shift_L)));
+        assert!(is_modifier_sym(xkb::Keysym::new(ks::KEY_Super_R)));
+        assert!(is_modifier_sym(xkb::Keysym::new(ks::KEY_ISO_Level3_Shift)));
+        assert!(!is_modifier_sym(xkb::Keysym::new(ks::KEY_q)));
+        assert!(!is_modifier_sym(xkb::Keysym::new(ks::KEY_Return)));
+    }
+
+    #[test]
+    fn bind_combo_from_a_us_keymap() {
+        // A real keymap so the keysym/modifier path is exercised end to end.
+        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let Some(km) = xkb::Keymap::new_from_names(&ctx, "evdev", "pc", "us", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS) else { return };
+        let mut kb = Keyboard { keymap: Some(km.clone()), state: Some(xkb::State::new(&km)), ..Default::default() };
+        // evdev keycode for 'q' is 16 (xkb keycode 24); press with no mods.
+        let q_evdev = 16;
+        assert_eq!(kb.bind_combo(q_evdev).as_deref(), Some("Q"));
+        // Depress Super (Mod4) and press 'q' again.
+        let idx = km.mod_get_index(xkb::MOD_NAME_LOGO);
+        kb.set_modifiers(1u32 << idx, 0, 0, 0);
+        assert_eq!(kb.bind_combo(q_evdev).as_deref(), Some("Mod+Q"));
+        kb.set_modifiers(0, 0, 0, 0);
+        // A pure modifier key (left Super, evdev 125) is not a trigger.
+        assert_eq!(kb.bind_combo(125), None);
     }
 }

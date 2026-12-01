@@ -1288,22 +1288,42 @@ const MANAGED: [&str; 6] = ["binds", "spawn-at-startup", "input", "blur", "windo
 /// model; the rest of the old file is kept byte-for-byte (never silently
 /// dropped).
 pub fn render_settings_preserving(s: &Settings, existing: Option<&Doc>) -> String {
-    let mut out = render_settings(s);
+    let mut cut: Vec<&str> = MANAGED.to_vec();
+    for sec in &s.sections {
+        cut.push(sec.name.as_str());
+    }
+    let body = render_settings(s).strip_prefix(SETTINGS_HEADER).unwrap_or("").to_string();
+    compose(existing, &cut, &body)
+}
+
+/// Render just a `binds { … }` block (empty string when there are no binds).
+pub fn render_binds_block(binds: &[Bind]) -> String {
+    if binds.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("binds {\n");
+    for b in binds {
+        out.push_str(&render_bind(b));
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// Compose a managed settings.kdl: the header, then `fragment` (the freshly
+/// rendered managed content), then everything in `existing` whose top-level
+/// node name is not in `cut` — kept verbatim (comments, formatting, unmanaged
+/// nodes and other managed sections alike). The old header is not duplicated.
+fn compose(existing: Option<&Doc>, cut: &[&str], fragment: &str) -> String {
+    let mut out = String::from(SETTINGS_HEADER);
+    out.push_str(fragment);
     if let Some(doc) = existing {
-        // Cut out the nodes we regenerate (the base managed set plus whatever
-        // section names this model renders); keep all other source text as-is.
-        let mut managed: Vec<&str> = MANAGED.to_vec();
-        for sec in &s.sections {
-            managed.push(sec.name.as_str());
-        }
         let edits: Vec<(Span, String)> = doc
             .nodes
             .iter()
-            .filter(|n| managed.contains(&n.name.as_str()))
+            .filter(|n| cut.contains(&n.name.as_str()))
             .map(|n| (n.span, String::new()))
             .collect();
         let mut preserved = doc.edited(&edits);
-        // Don't duplicate the managed header.
         if let Some(rest) = preserved.strip_prefix(SETTINGS_HEADER) {
             preserved = rest.to_string();
         }
@@ -1415,24 +1435,23 @@ pub fn validate(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Write the managed settings.kdl, then validate the whole config; on failure
-/// restore the previous (last-good) settings.kdl and return the error. niri
-/// live-reloads included files, so a successful write applies by itself.
-/// `niri_dir` is the directory holding config.kdl and settings.kdl.
-pub fn apply_settings(niri_dir: &Path, s: &Settings) -> Result<(), String> {
+/// Write a managed settings.kdl built from `fragment` (regenerating the
+/// top-level nodes named in `cut`, preserving everything else), then validate
+/// the whole config; on failure restore the previous (last-good) settings.kdl
+/// and return the error. niri live-reloads included files, so a successful
+/// write applies by itself. Refuses to overwrite an existing settings.kdl that
+/// is outside the lossless subset. `niri_dir` holds config.kdl and settings.kdl.
+fn apply_managed(niri_dir: &Path, cut: &[&str], fragment: &str) -> Result<(), String> {
     let settings_path = niri_dir.join("settings.kdl");
     let config_path = niri_dir.join("config.kdl");
     let existing = std::fs::read_to_string(&settings_path).ok();
-    // If a settings.kdl exists but is outside the subset we can losslessly
-    // edit, refuse rather than regenerate and silently drop its content.
     let existing_doc = match &existing {
         Some(t) => Some(Doc::parse(t).map_err(|e| format!("existing settings.kdl won't parse ({e}); refusing to overwrite"))?),
         None => None,
     };
-    let text = render_settings_preserving(s, existing_doc.as_ref());
+    let text = compose(existing_doc.as_ref(), cut, fragment);
     write_if_changed(&settings_path, &text).map_err(|e| format!("write settings.kdl: {e}"))?;
     if let Err(e) = validate(&config_path) {
-        // Restore last-good content (or remove the file if there was none).
         match &existing {
             Some(prev) => {
                 let _ = atomic_write(&settings_path, prev);
@@ -1444,6 +1463,24 @@ pub fn apply_settings(niri_dir: &Path, s: &Settings) -> Result<(), String> {
         return Err(e);
     }
     Ok(())
+}
+
+/// Write the full managed settings.kdl from a [`Settings`] model (validated,
+/// last-good restore). Regenerates every managed section the model carries.
+pub fn apply_settings(niri_dir: &Path, s: &Settings) -> Result<(), String> {
+    let mut cut: Vec<&str> = MANAGED.to_vec();
+    for sec in &s.sections {
+        cut.push(sec.name.as_str());
+    }
+    let body = render_settings(s).strip_prefix(SETTINGS_HEADER).unwrap_or("").to_string();
+    apply_managed(niri_dir, &cut, &body)
+}
+
+/// Write only the `binds` overrides to settings.kdl, preserving every other
+/// section (input, blur, layout, spawns, includes …) verbatim. This is what the
+/// Keybinds page uses so it never disturbs the other pages' managed content.
+pub fn apply_binds(niri_dir: &Path, binds: &[Bind]) -> Result<(), String> {
+    apply_managed(niri_dir, &["binds"], &render_binds_block(binds))
 }
 
 #[cfg(test)]
@@ -1950,6 +1987,30 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("settings.kdl")).unwrap();
         assert!(text.contains("Mod+Q"));
         assert!(text.contains("passes 2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_binds_preserves_other_managed_sections() {
+        let dir = test_dir("apply-binds");
+        std::fs::write(dir.join("config.kdl"), "include optional=true \"settings.kdl\"\n").unwrap();
+        // Existing settings.kdl carries a blur section and a hand note.
+        let before = "// Written by xiq (niri settings) — don't edit; config.kdl includes it.\n\nblur {\n    passes 3\n}\n// hand note\ncursor {\n    xcursor-size 32\n}\n";
+        std::fs::write(dir.join("settings.kdl"), before).unwrap();
+        let binds = vec![Bind { key: "Mod+Q".into(), props: vec![], actions: vec![BindAction { name: "close-window".into(), args: vec![] }] }];
+        apply_binds(&dir, &binds).expect("binds write should validate");
+        let text = std::fs::read_to_string(dir.join("settings.kdl")).unwrap();
+        assert!(text.contains("Mod+Q"), "new bind written");
+        assert!(text.contains("passes 3"), "blur section preserved");
+        assert!(text.contains("// hand note"), "comment preserved");
+        assert!(text.contains("xcursor-size 32"), "unmanaged node preserved");
+        let doc = Doc::parse(&text).unwrap();
+        assert_eq!(doc.nodes_named("binds").count(), 1);
+        assert_eq!(doc.nodes_named("blur").count(), 1);
+        // Writing the same binds again is a no-op.
+        let again = std::fs::read_to_string(dir.join("settings.kdl")).unwrap();
+        apply_binds(&dir, &binds).unwrap();
+        assert_eq!(again, std::fs::read_to_string(dir.join("settings.kdl")).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
