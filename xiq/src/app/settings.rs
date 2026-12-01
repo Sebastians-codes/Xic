@@ -23,11 +23,12 @@ mod bar;
 mod dock;
 mod lock;
 mod theme;
-mod niri;
 pub(super) mod monitors;
 pub(super) mod keybinds;
 pub(super) mod effects;
 pub(super) mod layout;
+pub(super) mod autostart;
+pub(super) mod input;
 
 /// The sidebar (monitors and their pages, then the shared pages) and the
 /// page beside it.
@@ -180,6 +181,26 @@ pub enum Act {
     LayPresetAdd,
     /// Remove preset width `a`.
     LayPresetRemove(u8),
+    // ---- Autostart page (kind bytes 50–59) ----
+    /// Select entry `k` in the list.
+    AsSelect(u8),
+    /// Add a new managed entry.
+    AsAdd,
+    /// Edit the selected managed entry.
+    AsEdit,
+    /// Remove the selected managed entry.
+    AsRemove,
+    /// Enable / disable the selected managed entry.
+    AsToggle,
+    /// Commit the command editor.
+    AsSave,
+    /// Cancel the command editor.
+    AsCancel,
+    /// Re-read the sources.
+    AsRefresh,
+    // ---- Input page (kind byte 60; `a` = control, `b` = value) ----
+    /// Input / cursor control `a` with value `b`.
+    Input(u8, u8),
 }
 
 impl Act {
@@ -242,6 +263,15 @@ impl Act {
             Act::LayDefault(i) => (81, i, 0),
             Act::LayPresetAdd => (82, 0, 0),
             Act::LayPresetRemove(i) => (83, i, 0),
+            Act::AsSelect(k) => (50, k, 0),
+            Act::AsAdd => (51, 0, 0),
+            Act::AsEdit => (52, 0, 0),
+            Act::AsRemove => (53, 0, 0),
+            Act::AsToggle => (54, 0, 0),
+            Act::AsSave => (55, 0, 0),
+            Act::AsCancel => (56, 0, 0),
+            Act::AsRefresh => (57, 0, 0),
+            Act::Input(a, b) => (60, a, b),
         }
     }
     fn from_code((k, a, b): (u8, u8, u8)) -> Option<Act> {
@@ -289,6 +319,15 @@ impl Act {
             47 => Act::KbField(a),
             48 => Act::KbRepeat,
             49 => Act::KbLocked,
+            50 => Act::AsSelect(a),
+            51 => Act::AsAdd,
+            52 => Act::AsEdit,
+            53 => Act::AsRemove,
+            54 => Act::AsToggle,
+            55 => Act::AsSave,
+            56 => Act::AsCancel,
+            57 => Act::AsRefresh,
+            60 => Act::Input(a, b),
             70 => Act::EffBlur,
             71 => Act::EffPasses(a),
             72 => Act::EffOffset(a),
@@ -349,6 +388,10 @@ pub struct View {
     pub effects: effects::State,
     /// The Layout page's display snapshot (T6).
     pub layout: layout::State,
+    /// The Autostart page's display snapshot (T5).
+    pub autostart: autostart::State,
+    /// The Input page's display snapshot (T5).
+    pub input: input::State,
 }
 
 /// The panel's motion: each switch's knob, each row's highlight, the panel
@@ -490,9 +533,6 @@ impl SettingsDrag {
 
 /// Pages with nothing to say yet (the niri placeholders, the existing
 /// pages' keyboard and drag).
-pub(super) fn no_press(_: &mut AppState, _: Act, _: usize, _: &str) -> bool {
-    false
-}
 pub(super) fn no_key(_: &mut AppState, _: crate::launcher::Key) -> bool {
     false
 }
@@ -513,8 +553,8 @@ const PAGE_MODS: [PageMod; 11] = [
     theme::PAGE,
     monitors::PAGE, // Monitors (T3)
     keybinds::PAGE, // Keybinds (T4)
-    niri::PAGE, // Autostart (T5)
-    niri::PAGE, // Input (T5)
+    autostart::PAGE, // Autostart (T5)
+    input::PAGE, // Input (T5)
     effects::PAGE, // Effects (T6)
     layout::PAGE, // Layout (T6)
 ];
@@ -536,7 +576,6 @@ pub(super) struct Ctx<'a> {
     pub x0: u32,
     pub x1: u32,
     pub y: i32,
-    pub page: u8,
     pub scroll: u32,
 }
 
@@ -672,6 +711,20 @@ impl Ctx<'_> {
         let r = self.hr(r);
         self.hits.push(Hit { area: r, track: r, target: t });
     }
+
+    /// A single-line text field: shows `text` (or a dim placeholder), tinted
+    /// while focused; the whole field is a press target (to focus it).
+    pub fn field(&mut self, x: u32, y: i32, w: u32, text: &str, placeholder: &str, focused: bool, act: Act) {
+        let Some(r) = self.vr(x, y, w, SEG_H) else { return };
+        let bg = if focused { N::sel_tint() } else { N::hover_tint() };
+        self.items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((SEG_H / 2) as f32), tag: None });
+        let empty = text.is_empty();
+        let shown = if empty { placeholder } else { text };
+        self.text(r, shown, if empty { N::dim() } else { N::fg() }, 12.0, 0.0, HAlign::Left);
+        let r = self.hr(r);
+        let t = act.target();
+        self.hits.push(Hit { area: r, track: r, target: t });
+    }
 }
 
 /// A laid-out panel: the display list, its pointer targets, where the
@@ -785,7 +838,7 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
     let pm = &PAGE_MODS[v.page as usize];
     let content_h = (pm.measure)(v, m);
     let scroll = scroll.min(content_h.saturating_sub(vp.h));
-    let mut c = Ctx { items: &mut items, hits: &mut hits, hover, anim, fonts, vp, x0, x1, y: vp.y as i32 - scroll as i32, page: v.page, scroll };
+    let mut c = Ctx { items: &mut items, hits: &mut hits, hover, anim, fonts, vp, x0, x1, y: vp.y as i32 - scroll as i32, scroll };
     (pm.layout)(&mut c, v, m);
     Drawn { items, hits, page_start, content_h, scroll }
 }
@@ -828,6 +881,8 @@ impl AppState {
             },
             effects: self.effects.clone(),
             layout: self.layout.clone(),
+            autostart: self.settings_autostart.clone(),
+            input: self.settings_input.clone(),
         }
     }
 
@@ -845,6 +900,10 @@ impl AppState {
     fn settings_page_opened(&mut self, p: u8) {
         if p == PAGE_MONITORS {
             monitors::refresh(self);
+        } else if p == PAGE_AUTOSTART {
+            autostart::refresh(self);
+        } else if p == PAGE_INPUT {
+            input::refresh(self);
         }
         if p == PAGE_KEYBINDS {
             self.keybinds.ensure_loaded();
@@ -1207,6 +1266,8 @@ mod tests {
             kb: Default::default(),
             effects: Default::default(),
             layout: Default::default(),
+            autostart: Default::default(),
+            input: Default::default(),
         }
     }
 
@@ -1227,18 +1288,23 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
+        // Autostart stays in 50–59 and Input in 60–69.
+        for a in [Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh] {
+            assert!((50..=59).contains(&a.code().0));
+        }
+        assert!((60..=69).contains(&Act::Input(5, 2).code().0));
     }
 
     #[test]
     fn the_niri_ranges_are_reserved_and_empty() {
-        // Monitors took kinds 30–38, Keybinds 40–49, Effects 70–79 and Layout
-        // 80–83; the rest stay empty until their pages add acts: Autostart
-        // 50–59, Input 60–69 (and 39, 84–89 spare).
+        // Monitors took kinds 30–38, Keybinds 40–49, Autostart 50–57, Input
+        // 60, Effects 70–79 and Layout 80–83; the rest stay empty (39, 58–59,
+        // 61–69, 84–89 spare).
         for k in 30..=89u8 {
-            if (30..=38).contains(&k) || (40..=49).contains(&k) || (70..=83).contains(&k) {
+            if (30..=38).contains(&k) || (40..=49).contains(&k) || (50..=57).contains(&k) || k == 60 || (70..=83).contains(&k) {
                 continue;
             }
             for a in 0..=3u8 {
@@ -1301,7 +1367,8 @@ mod tests {
         // Each remaining niri page is a placeholder naming the task that brings
         // it (Monitors landed with T3, Keybinds with T4; each checked in its own
         // module).
-        for (page, task) in [(PAGE_AUTOSTART, "T5"), (PAGE_INPUT, "T5")] {
+        // Every niri page has landed (T3–T6); none is a placeholder now.
+        for (page, task) in std::iter::empty::<(u8, &str)>() {
             let v = View { page, ..niri.clone() };
             let d = layout(&v, None, &f, &SetAnim::default(), 0);
             assert!(d.items.iter().any(|it| matches!(it, Item::Text { text, .. } if text.contains(&format!("Coming with {task}")))), "page {page}");
@@ -1315,7 +1382,7 @@ mod tests {
         let mut items = Vec::new();
         let mut hits = Vec::new();
         let vp = Rect::new(SIDE_W, 100, W - SIDE_W, 200);
-        let mut c = Ctx { items: &mut items, hits: &mut hits, hover: None, anim: &anim, fonts: &f, vp, x0: SIDE_W + PAD, x1: W - PAD, y: 60, page: PAGE_BAR, scroll: 40 };
+        let mut c = Ctx { items: &mut items, hits: &mut hits, hover: None, anim: &anim, fonts: &f, vp, x0: SIDE_W + PAD, x1: W - PAD, y: 60, scroll: 40 };
         c.label(c.y, "above", ""); // 60..100: fully above the viewport
         c.y += ROW_I;
         c.switch(c.x1 - 46, c.y, true, Act::Shadow.target()); // 100..140: in

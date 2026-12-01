@@ -243,6 +243,10 @@ pub struct AppState {
     effects: settings::effects::State,
     /// The Layout page's state (T6): gaps and column widths.
     layout: settings::layout::State,
+    /// The Autostart page's state (T5): entries across sources, command editor.
+    settings_autostart: settings::autostart::State,
+    /// The Input page's state (T5): drafted input / cursor sections.
+    settings_input: settings::input::State,
     /// Since when the pointer has been off every xiq surface while a menu
     /// is open (menus opened beside the pointer never get a leave).
     menu_away: Option<Instant>,

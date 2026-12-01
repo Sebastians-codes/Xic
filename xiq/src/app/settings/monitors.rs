@@ -574,6 +574,8 @@ mod tests {
             kb: Default::default(),
             effects: Default::default(),
             layout: Default::default(),
+            autostart: Default::default(),
+            input: Default::default(),
         }
     }
 
