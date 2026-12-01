@@ -112,8 +112,6 @@ pub enum Act {
     Frost(u8),
     /// Monitors page (kinds 30–39): drag monitor k on the canvas.
     MonDrag(u8),
-    /// Select monitor k (a click on the canvas).
-    MonSelect(u8),
     /// Resolution/refresh: 0 = auto, else mode index + 1.
     MonMode(u8),
     /// niri output scale: index into the page's choices.
@@ -159,7 +157,6 @@ impl Act {
             Act::Snap => (25, 0, 0),
             Act::Frost(k) => (22, k, 0),
             Act::MonDrag(k) => (30, k, 0),
-            Act::MonSelect(k) => (31, k, 0),
             Act::MonMode(c) => (32, c, 0),
             Act::MonScale(k) => (33, k, 0),
             Act::MonTransform(k) => (34, k, 0),
@@ -197,7 +194,6 @@ impl Act {
             25 => Act::Snap,
             22 => Act::Frost(a),
             30 => Act::MonDrag(a),
-            31 => Act::MonSelect(a),
             32 => Act::MonMode(a),
             33 => Act::MonScale(a),
             34 => Act::MonTransform(a),
@@ -1066,7 +1062,7 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::MonDrag(1), Act::MonSelect(0), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
     }

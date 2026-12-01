@@ -53,12 +53,15 @@ pub struct Draft {
 }
 
 /// The draft as niri currently reports it (the baseline Apply compares
-/// against and Cancel restores).
+/// against and Cancel restores). The scale carries the reported logical
+/// scale: OutputInfo has no auto/explicit flag, so defaulting to the
+/// reported value is the non-destructive choice (Apply preserves it via
+/// Set; choosing Auto explicitly is what clears it).
 pub fn draft_from(o: &OutputInfo) -> Draft {
     Draft {
         on: o.is_on(),
         mode: o.current_mode,
-        scale: 0.0,
+        scale: o.logical.map(|l| l.scale).unwrap_or(0.0),
         transform: o.logical.map(|l| l.transform).unwrap_or(Transform::Normal),
         x: o.logical.map(|l| l.x).unwrap_or(0),
         y: o.logical.map(|l| l.y).unwrap_or(0),
@@ -131,8 +134,10 @@ pub struct State {
     pub sel: usize,
     pub loaded: bool,
     pub err: Option<String>,
-    /// A canvas drag: output, starting position, accumulated travel.
-    drag: Option<(usize, i32, i32, f64, f64)>,
+    /// A canvas drag: output, starting position, accumulated travel, and
+    /// the draw scale fixed at Start (a moving rect must not rescale the
+    /// fit mid-drag, or the monitor runs away from the cursor).
+    drag: Option<(usize, i32, i32, f64, f64, f32)>,
 }
 
 impl State {
@@ -169,7 +174,7 @@ fn canvas_box() -> Rect {
 fn content_h(pv: &PageView) -> u32 {
     let mut h = CANVAS_H + GAP + ROW_H; // canvas + header
     if pv.loaded && !pv.outs.is_empty() {
-        let modes = pv.outs[pv.sel.min(pv.outs.len() - 1)].modes.len() as u32;
+        let modes = pv.outs[pv.sel.min(pv.outs.len() - 1)].modes.len().min(254) as u32;
         h += (modes + 1) * ROW_H + 5 * ROW_H; // mode list + scale/transform(2)/on/buttons
         if pv.err.is_some() {
             h += ROW_H;
@@ -383,6 +388,10 @@ fn apply(app: &mut AppState) {
         let o = &st.outs[i];
         let u = apply_update(o, &st.draft[i]);
         if let Err(e) = upsert_host_output(&host, &o.identity(), &u) {
+            // Roll back earlier outputs too: a partial Apply must not stick.
+            if let Some(p) = prev.clone() {
+                let _ = crate::services::niri_cfg::edit_host(&host, |_| Ok::<_, String>(p));
+            }
             app.settings_monitors.err = Some(format!("host.kdl: {e}"));
             app.dirty_settings();
             return;
@@ -427,7 +436,6 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
     let st = &mut app.settings_monitors;
     let oi = st.sel.min(st.outs.len().saturating_sub(1));
     match act {
-        Act::MonSelect(k) => st.sel = (k as usize).min(st.outs.len().saturating_sub(1)),
         Act::MonMode(code) => {
             if let Some(d) = st.draft.get_mut(oi) {
                 d.mode = if code == 0 { None } else { Some((code - 1) as usize) };
@@ -476,7 +484,8 @@ fn drag(app: &mut AppState, target: Target, phase: DragPhase) -> bool {
     match phase {
         DragPhase::Start { .. } => {
             if let Some(d) = st.draft.get(idx) {
-                st.drag = Some((idx, d.x, d.y, 0.0, 0.0));
+                let s = fit(&st.rects(), canvas_box(), CANVAS_PAD).scale;
+                st.drag = Some((idx, d.x, d.y, 0.0, 0.0, s));
                 st.sel = idx;
                 true
             } else {
@@ -484,12 +493,11 @@ fn drag(app: &mut AppState, target: Target, phase: DragPhase) -> bool {
             }
         }
         DragPhase::Move { dx, dy } => {
-            let Some((i, sx, sy, mut ax, mut ay)) = st.drag else { return false };
+            let Some((i, sx, sy, mut ax, mut ay, fs)) = st.drag else { return false };
             ax += dx;
             ay += dy;
+            let s = fs as f64;
             let rects = st.rects();
-            let f = fit(&rects, canvas_box(), CANVAS_PAD);
-            let s = f.scale as f64;
             let mut r = rects.get(i).copied().unwrap_or(MonRect { x: 0, y: 0, w: 1, h: 1 });
             r.x = (sx as f64 + ax / s).round() as i32;
             r.y = (sy as f64 + ay / s).round() as i32;
@@ -500,9 +508,10 @@ fn drag(app: &mut AppState, target: Target, phase: DragPhase) -> bool {
                 d.x = nx;
                 d.y = ny;
             }
-            st.drag = Some((i, sx, sy, ax, ay));
+            st.drag = Some((i, sx, sy, ax, ay, fs));
             let moved = prev.map(|p| (p.x, p.y) != (nx, ny)).unwrap_or(false);
-            if moved {
+            // (Live preview is integration; tests exercise the math only.)
+            if moved && !cfg!(test) {
                 if let (Some(o), Some(path)) = (st.outs.get(i), socket_path()) {
                     let _ = apply_output(&path, &o.name, &OutputAction::Position(PositionSetting::Specific(nx, ny)));
                 }
@@ -643,6 +652,43 @@ mod tests {
         for h in drags {
             assert!(h.area.y >= PAD + TITLE_H && h.area.bottom() <= PAD + TITLE_H + CANVAS_H);
         }
+    }
+
+    #[test]
+    fn apply_preserves_a_reported_explicit_scale_on_a_position_edit() {
+        let mut o = outs()[1].clone();
+        o.logical.as_mut().unwrap().scale = 1.5;
+        let base = draft_from(&o);
+        assert_eq!(base.scale, 1.5, "baseline carries the reported scale, not Auto");
+        let mut d = base;
+        d.x += 100; // position-only edit
+        let u = apply_update(&o, &d);
+        assert!(matches!(u.scale, Some(Change::Set(s)) if s == 1.5), "a position edit must not Clear a configured scale");
+        // The preview likewise sends no scale action for a position-only edit.
+        assert!(!preview_actions(&o, &base, &d).iter().any(|a| matches!(a, OutputAction::Scale(_))));
+        // Choosing Auto explicitly is what clears it.
+        d.scale = 0.0;
+        assert!(matches!(apply_update(&o, &d).scale, Some(Change::Clear)));
+    }
+
+    #[test]
+    fn drag_uses_a_scale_fixed_at_start() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let o = outs();
+        app.settings_monitors.outs = o.clone();
+        app.settings_monitors.draft = o.iter().map(draft_from).collect();
+        app.settings_monitors.loaded = true;
+        let t = Act::MonDrag(1).target();
+        assert!(drag(&mut app, t, DragPhase::Start { x: 0.0, y: 0.0 }));
+        let s0 = app.settings_monitors.drag.unwrap().5;
+        let mut xs = Vec::new();
+        for _ in 0..3 {
+            assert!(drag(&mut app, t, DragPhase::Move { dx: 100.0, dy: 0.0 }));
+            xs.push(app.settings_monitors.draft[1].x);
+            assert_eq!(app.settings_monitors.drag.unwrap().5, s0, "the draw scale stays fixed mid-drag");
+        }
+        let (d1, d2) = (xs[1] - xs[0], xs[2] - xs[1]);
+        assert!(d1 > 0 && (d1 - d2).abs() <= 1, "linear travel, no runaway: {d1} vs {d2}");
     }
 
     /// `XIQ_PREVIEW=/path.ppm cargo test monitors_preview -- --ignored`
