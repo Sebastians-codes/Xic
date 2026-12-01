@@ -11,6 +11,7 @@
 
 pub mod hyprland;
 pub mod niri;
+pub mod niri_outputs;
 
 use std::io;
 use std::os::fd::RawFd;
