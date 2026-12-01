@@ -14,7 +14,7 @@ use crate::services::compositor::niri_outputs::{
     apply_output, fetch_outputs, socket_path, OutputAction, OutputInfo, PositionSetting, ScaleSetting,
 };
 use crate::services::niri_cfg::{
-    upsert_host_output, validate, Change, ModeSetting, OutputUpdate, Transform,
+    validate, Change, ModeSetting, OutputUpdate, Transform,
 };
 
 pub mod canvas;
@@ -373,33 +373,40 @@ fn preview(app: &mut AppState, i: usize) {
     app.dirty_settings();
 }
 
-/// Persist every changed output to host.kdl, validate, refresh on success.
+/// Persist every changed output to host.kdl in ONE locked read-modify-write
+/// (the previous source is captured under the same flock, so a concurrent
+/// pin-script write can't be rolled back to a stale snapshot), validate,
+/// refresh on success.
 fn apply(app: &mut AppState) {
     let dir = niri_dir();
     let host = dir.join("host.kdl");
     let config = dir.join("config.kdl");
-    let prev = std::fs::read_to_string(&host).ok();
     let st = &app.settings_monitors;
-    let changed: Vec<usize> = (0..st.outs.len()).filter(|&i| st.draft.get(i).is_some_and(|d| *d != draft_from(&st.outs[i]))).collect();
-    if changed.is_empty() {
+    let updates: Vec<(String, OutputUpdate)> = (0..st.outs.len())
+        .filter(|&i| st.draft.get(i).is_some_and(|d| *d != draft_from(&st.outs[i])))
+        .map(|i| (st.outs[i].identity(), apply_update(&st.outs[i], &st.draft[i])))
+        .collect();
+    if updates.is_empty() {
         return;
     }
-    for &i in &changed {
-        let o = &st.outs[i];
-        let u = apply_update(o, &st.draft[i]);
-        if let Err(e) = upsert_host_output(&host, &o.identity(), &u) {
-            // Roll back earlier outputs too: a partial Apply must not stick.
-            if let Some(p) = prev.clone() {
-                let _ = crate::services::niri_cfg::edit_host(&host, |_| Ok::<_, String>(p));
-            }
-            app.settings_monitors.err = Some(format!("host.kdl: {e}"));
-            app.dirty_settings();
-            return;
+    let prev = std::cell::RefCell::new(None);
+    let result = crate::services::niri_cfg::edit_host(&host, |src| {
+        *prev.borrow_mut() = Some(src.to_string());
+        let mut text = src.to_string();
+        for (key, u) in &updates {
+            let doc = crate::services::niri_cfg::Doc::parse(&text).map_err(|e| e.to_string())?;
+            text = crate::services::niri_cfg::upsert_output(&doc, key, u);
         }
+        Ok::<_, String>(text)
+    });
+    if let Err(e) = result {
+        app.settings_monitors.err = Some(format!("host.kdl: {e}"));
+        app.dirty_settings();
+        return;
     }
     if let Err(e) = validate(&config) {
         // Restore the previous host.kdl (locked) and keep the draft to retry.
-        if let Some(p) = prev {
+        if let Some(p) = prev.into_inner() {
             let _ = crate::services::niri_cfg::edit_host(&host, |_| Ok::<_, String>(p));
         }
         app.settings_monitors.err = Some(format!("validate: {e}"));
@@ -422,13 +429,17 @@ fn cancel(app: &mut AppState) {
     }
     st.err = None;
     st.drag = None;
+    let mut err = None;
     if let Some(path) = socket_path() {
         for (name, list) in acts {
             for a in list {
-                let _ = apply_output(&path, &name, &a);
+                if let Err(e) = apply_output(&path, &name, &a) {
+                    err = Some(format!("revert {name}: {e}"));
+                }
             }
         }
     }
+    st.err = err;
     app.dirty_settings();
 }
 

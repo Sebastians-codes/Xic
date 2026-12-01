@@ -143,7 +143,7 @@ pub fn snap(r: MonRect, others: &[MonRect], tol: i32) -> (i32, i32) {
 mod tests {
     use super::*;
 
-    fn R(x: i32, y: i32, w: u32, h: u32) -> MonRect {
+    fn rect(x: i32, y: i32, w: u32, h: u32) -> MonRect {
         MonRect { x, y, w, h }
     }
 
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn fit_is_proportional_centred_and_inside_the_box() {
-        let mons = [R(0, 0, 2560, 1600), R(2560, 0, 1920, 1080)];
+        let mons = [rect(0, 0, 2560, 1600), rect(2560, 0, 1920, 1080)];
         let box_ = Rect::new(234, 72, 592, 200);
         let f = fit(&mons, box_, 12);
         assert_eq!(f.rects.len(), 2);
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn fit_handles_negative_origins_and_empty() {
-        let mons = [R(-1920, -200, 1920, 1080), R(0, 0, 2560, 1600)];
+        let mons = [rect(-1920, -200, 1920, 1080), rect(0, 0, 2560, 1600)];
         let f = fit(&mons, Rect::new(0, 0, 400, 200), 8);
         assert!(f.rects[0].x < f.rects[1].x, "left monitor stays left");
         assert!(fit(&[], Rect::new(0, 0, 100, 100), 8).rects.is_empty());
@@ -183,30 +183,30 @@ mod tests {
 
     #[test]
     fn snap_aligns_edges_and_centres_within_tolerance() {
-        let other = R(0, 0, 1920, 1080);
+        let other = rect(0, 0, 1920, 1080);
         // Left edge near the other's left: snaps flush.
-        assert_eq!(snap(R(6, 300, 1280, 800), &[other], 10), (0, 300));
+        assert_eq!(snap(rect(6, 300, 1280, 800), &[other], 10), (0, 300));
         // Right edge near the other's right: snaps right-right.
-        assert_eq!(snap(R(644, 300, 1280, 800), &[other], 10).0, 1920 - 1280);
+        assert_eq!(snap(rect(644, 300, 1280, 800), &[other], 10).0, 1920 - 1280);
         // Centre near the other's centre: snaps centre-centre.
-        let c = snap(R(322, 142, 1280, 800), &[other], 10);
+        let c = snap(rect(322, 142, 1280, 800), &[other], 10);
         assert_eq!(c, (other.cx() - 640, other.cy() - 400));
         // Beyond tolerance: unchanged.
-        assert_eq!(snap(R(60, 300, 1280, 800), &[other], 10), (60, 300));
+        assert_eq!(snap(rect(60, 300, 1280, 800), &[other], 10), (60, 300));
     }
 
     #[test]
     fn snap_keeps_an_existing_gap_consistent() {
         // Two monitors flush-gap 100 apart; a third dragged near the same
         // gap to the right of the second snaps to gap 100, not flush.
-        let a = R(0, 0, 1920, 1080);
-        let b = R(2020, 0, 1920, 1080);
+        let a = rect(0, 0, 1920, 1080);
+        let b = rect(2020, 0, 1920, 1080);
         assert!(gaps(&[a, b]).contains(&100));
-        let r = R(4045, 0, 1280, 800); // ~5 past b.right()+100
+        let r = rect(4045, 0, 1280, 800); // ~5 past b.right()+100
         let (x, _) = snap(r, &[a, b], 10);
         assert_eq!(x, b.right() + 100);
         // Flush (gap 0) is always a candidate too.
-        let r2 = R(3938, 0, 1280, 800); // ~2 short of b.right()
+        let r2 = rect(3938, 0, 1280, 800); // ~2 short of b.right()
         assert_eq!(snap(r2, &[a, b], 10).0, b.right());
     }
 }
