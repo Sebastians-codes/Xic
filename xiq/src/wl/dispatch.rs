@@ -75,11 +75,43 @@ impl AppState {
                 let idx = self.outs.len();
                 let output: WlOutput =
                     registry.bind(name, bindable_ver::<WlOutput>(version), qh, idx as u32);
-                self.outs.push(Out::new(output));
+                let mut out = Out::new(output);
+                out.global = name;
+                self.outs.push(out);
             }
             _ => {}
         }
         self.setup_surfaces(qh);
+    }
+
+    /// A monitor was unplugged: tear down every surface on it and leave the
+    /// slot in place (indices are surface ids and are held by hover, drag
+    /// and launcher state), marked gone so nothing is created there again.
+    pub fn on_output_removed(&mut self, name: u32) {
+        let Some(i) = self.outs.iter().position(|o| o.global == name && !o.gone) else { return };
+        let o = &mut self.outs[i];
+        o.gone = true;
+        let surfs = std::iter::once(&mut o.bar).chain(o.drops.iter_mut().map(|d| &mut d.surf));
+        for s in surfs {
+            // Destroy the role object before its wl_surface.
+            if let Some(layer) = s.layer.take() {
+                layer.destroy();
+            }
+            if let Some(surface) = s.surface.take() {
+                surface.destroy();
+            }
+            s.reset();
+        }
+        if o.output.version() >= 3 {
+            o.output.release();
+        }
+        if self.l_out == Some(i) {
+            self.l_out = None;
+        }
+        if self.active_out == i {
+            self.active_out = self.outs.iter().position(|o| !o.gone).unwrap_or(0);
+            self.redraw_all();
+        }
     }
 }
 
@@ -97,7 +129,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for AppState {
                 state.on_global(proxy, name, &interface, version, qh);
             }
             wl_registry::Event::GlobalRemove { name } => {
-                let _ = name; // teardown on layer Closed; full hot-unplug later
+                state.on_output_removed(name);
             }
             _ => {}
         }

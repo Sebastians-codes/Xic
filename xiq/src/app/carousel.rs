@@ -269,6 +269,7 @@ impl AppState {
         let m = if N::shadows() { 28 } else { 0 };
         let (w, h) = (bw + 2 * F + 2 * m, H + m);
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         {
             let o = &mut self.outs[i];

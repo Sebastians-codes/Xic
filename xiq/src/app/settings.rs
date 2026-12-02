@@ -1149,6 +1149,7 @@ impl AppState {
         let m = if N::shadows() { SHADOW_ROOM } else { 0 };
         let g = crate::bar::nowplaying::Geom { margin_left: 0, w: W + 2 * m, h: h + 2 * m, body_w: W };
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let (blur, frosted) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, shm, drop_hover_target, settings_anim, .. } = self;

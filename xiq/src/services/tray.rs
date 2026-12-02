@@ -167,6 +167,10 @@ enum Todo {
 fn split_reg(sender: &str, arg: &str) -> (String, String) {
     if arg.starts_with('/') {
         (sender.to_string(), arg.to_string())
+    } else if let Some((svc, path)) = arg.split_once('@') {
+        // "service@path", as GNOME's AppIndicator watcher lists items (path may be empty)
+        let path = if path.is_empty() { "/StatusNotifierItem".to_string() } else { path.to_string() };
+        (svc.to_string(), path)
     } else if let Some((svc, path)) = arg.split_once('/') {
         (svc.to_string(), format!("/{path}"))
     } else {
@@ -677,6 +681,8 @@ mod tests {
         assert_eq!(split_reg(":1.5", "/org/ayatana/NotificationItem/x"), (":1.5".into(), "/org/ayatana/NotificationItem/x".into()));
         assert_eq!(split_reg(":1.5", "org.kde.StatusNotifierItem-1-1"), ("org.kde.StatusNotifierItem-1-1".into(), "/StatusNotifierItem".into()));
         assert_eq!(split_reg("", ":1.9/org/blah"), (":1.9".into(), "/org/blah".into()));
+        assert_eq!(split_reg("", ":1.9@/org/blah"), (":1.9".into(), "/org/blah".into()));
+        assert_eq!(split_reg("", ":1.9@"), (":1.9".into(), "/StatusNotifierItem".into()));
     }
 
     #[test]

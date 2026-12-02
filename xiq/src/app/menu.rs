@@ -827,6 +827,7 @@ impl AppState {
         let (sw_, sh_) = (mw + dx + room as u32, mh + dy + room as u32);
         let pick = self.pick;
         let wall_opts = self.wall_accent_options(i);
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, shm, drop_hover_target, .. } = self;

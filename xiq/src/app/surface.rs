@@ -555,6 +555,11 @@ impl Surf {
 pub struct Out {
     pub name: String,
     pub output: WlOutput,
+    /// Registry name of the `wl_output` global, and whether it has been
+    /// unplugged. The slot stays (indices are surface ids); a gone output
+    /// gets no surfaces.
+    pub global: u32,
+    pub gone: bool,
     /// Current-mode width from `wl_output` — only a fallback if the
     /// compositor's first full-width Configure reports no width.
     pub geom_w: u32,
@@ -600,6 +605,8 @@ impl Out {
         Self {
             name: String::new(),
             output,
+            global: 0,
+            gone: false,
             geom_w: 0,
             geom_h: 0,
             screen_w: 0,

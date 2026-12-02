@@ -675,6 +675,7 @@ impl AppState {
             Edge::Right => (room, room, w + room, h + 2 * room),
         };
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let reserve = self.dock_reserve(i);
         {

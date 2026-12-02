@@ -414,6 +414,7 @@ impl AppState {
         // (Always at the screen edge under the bar; the surface widens over
         // a right dock so cards can climb onto it.)
         let (right, top) = (0, (top_y() - F) as i32);
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(Kind::Notifs);
         if d.surf.surface.is_none() {

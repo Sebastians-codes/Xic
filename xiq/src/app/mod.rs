@@ -170,7 +170,7 @@ pub struct AppState {
     l_ext: crate::ui::anim::Tween,
     l_body: crate::ui::anim::Tween,
     l_sel: crate::ui::anim::Tween,
-    l_out: Option<usize>,
+    pub(crate) l_out: Option<usize>,
     pub icons: Option<crate::launcher::icons::Icons>,
     pub keyboard: crate::wl::keyboard::Keyboard,
     /// A window to focus once the launcher has let go of the keyboard.
