@@ -1,0 +1,4 @@
+# Build output lives outside the fedup repo (fedup auto-pushes):
+# relative to this project dir (~/.config/fedup/xic), so ~/.cache/xic/target.
+[build]
+target-dir = "../../../.cache/xic/target"

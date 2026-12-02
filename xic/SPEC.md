@@ -1,0 +1,111 @@
+# xic behaviour spec
+
+What xic does, taken from the user's niri setup on 2026-12-01
+(`dotfiles/niri/config.kdl`, `hosts/*.kdl`, `autofull.py`, `ws-move.py`,
+`ws-pin.py`, `output-pin.py`). The goal: the same desktop, with everything
+the Python scripts do built in, and a better workspace model. This file is
+the M2 layout spec and the default `config.rs`.
+
+## Workspaces
+
+- **Fixed, declared workspaces.** No dynamic workspaces and no spare empty
+  one at the end. The config lists them (today: "1".."10").
+- **Any number on any monitor, including none.** Each workspace is assigned
+  to a monitor by identity (make/model/serial, never the connector name,
+  which renumbers). Today: 1–5 on the laptop panel, 6–10 on the ASUS.
+- **Empty workspaces still exist** (so `Mod+7` always works) but the bar
+  only shows them if xiq decides to.
+- **When a monitor is missing,** its workspaces live on a connected monitor
+  (the primary) and go home when it comes back, with their windows.
+- **Moving a workspace to another monitor** is a built-in action (replaces
+  `ws-move.py`). `Mod+<n>` focuses workspace n wherever it lives, moving
+  keyboard focus to that monitor.
+- Workspace switching is instant (no animation; the user turned niri's off).
+
+## The strip (per workspace)
+
+- Columns on a horizontal strip, windows stacked inside a column.
+- Gaps 4, default column width ½, presets ⅓ · ½ · ⅔ · full (`Mod+R` cycles),
+  `Mod+-` / `Mod+=` change width by 10%.
+- **Auto-full (replaces `autofull.py`):**
+  - A workspace with exactly one tiled window shows it full width.
+  - When a second window opens, windows that were full only because they were
+    alone go back to the default width **in the same layout step as the new
+    window appears**: no scroll-then-jump, so the old "prepare" hack is gone.
+  - Widths the user set themselves are left alone.
+  - **Pin full width (`Mod+F`):** a pinned window stays full when others open.
+    Un-pinning returns it to ½ with its left neighbour scrolled into view;
+    focus never moves.
+- **No wasted space (replaces `refit_after_close`):** if all columns of a
+  workspace fit on screen, the view shows them all, left-aligned, never with
+  blank space beside them while columns hide off-screen. Checked as a layout
+  invariant.
+- Focus follows the mouse, but **hovering never scrolls the strip** (niri's
+  `max-scroll-amount="0%"`).
+- View scrolling: a stiff spring (niri: damping 1.0, stiffness 2500), fast
+  and without overshoot.
+
+## Keybindings (Mod = Super)
+
+| Keys | Action |
+|---|---|
+| Mod+Return | terminal (ghostty) |
+| Mod+BackSpace | `xiq launcher toggle` |
+| Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
+| Mod+Space | next keyboard layout |
+| Mod+Q | close window |
+| Mod+V | toggle floating (floating is M9; until then a no-op) |
+| Mod+Ctrl+L | `xiq lock` |
+| Mod+Escape | `xiq launcher power` |
+| Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |
+| Mod+J/K, Mod+↓/↑ | focus window down/up in the column, crossing monitors at the edge |
+| Mod+Shift+H/L | move column left/right, crossing monitors at the edge |
+| Mod+Alt+H/L | consume into / expel from the neighbouring column |
+| Mod+Shift+J/K | move window down/up in its column |
+| Mod+Shift+, / . | move column left/right (no monitor crossing) |
+| Mod+R | cycle width preset |
+| Mod+- / Mod+= | width −10% / +10% |
+| Mod+F | pin full width (toggle) |
+| Mod+Shift+F | fullscreen |
+| Mod+1..9, Mod+0 | focus workspace 1..10 |
+| Mod+Shift+1..0 | move column to workspace 1..10 |
+| Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |
+| Print / Shift+Print | screenshot (region / screen) |
+| Volume, mute, brightness, media keys | `xiq volume/brightness/media …` (also work while locked) |
+| Mic mute | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` (also while locked) |
+
+## Input
+
+- Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
+  One precompiled keymap with **two groups** covers this; switching is a
+  group change, with no runtime xkb compiler. (Answers the keymap question.)
+- Mouse and touchpad: flat acceleration, speed 0. Touchpad: tap to click.
+- Cursor size 24, hidden while typing and after 3 s idle.
+
+## Outputs (this laptop)
+
+- AU Optronics panel (eDP): 2560×1600 @ 165.040 Hz pinned (the EDID's
+  preferred mode is 60 Hz), scale 1, at (1706, −1100).
+- ASUS VG278HV (HDMI): 1920×1080 @ 60, at (−214, −1100).
+- Scale 1 is deliberate: fractional 1.5 made XWayland pointer confinement
+  snap and gamescope flicker.
+
+## Look (effects: the user's daily setup, so M8 is required before switching)
+
+- Rounded corners 20 on every window, content clipped to them.
+- Opacity 0.95 focused / 0.90 unfocused, except ghostty, flow, Edge and
+  Brave (always opaque).
+- Blur behind every window and xiq's frosted surfaces: 3 passes, offset 4,
+  noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
+- Focus ring 1 px `#00000055`; no border, no shadow. xiq's theme picker sets
+  the outline/shadow colours (today through `xiq.kdl`).
+- No client-side decorations (`prefer-no-csd`).
+
+## Session
+
+- Environment for children: `XDG_CURRENT_DESKTOP=xic:GNOME` (keyring for
+  Electron apps), `QT_QPA_PLATFORMTHEME=kde`,
+  `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
+- Autostart: `xiq lock --boot` when tty1 autologin is set up (the lock is
+  the login screen), then `xiq` (the bar, which restarts itself).
+- No hotkey overlay.

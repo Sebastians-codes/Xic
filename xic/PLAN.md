@@ -1,0 +1,502 @@
+# xic plan
+
+## What xic is
+
+What it *does* for the user (workspaces, strip behaviour, binds, look) is
+specified in `SPEC.md`.
+
+
+A Wayland compositor for daily use and gaming:
+
+- **Scrolling tiling** (niri-style) is the core and the reason xic exists.
+  Floating windows come last.
+- **xiq is the shell** (bar, wallpaper, lock, idle, greeter, settings). xic
+  only provides the protocols xiq needs, plus its own xic ↔ xiq IPC.
+- **Pure Rust, minimal crates** (`libc`, `ash`, plus our own). See `CLAUDE.md`.
+- **One GPU, any vendor** (AMD, Intel, NVIDIA). No hybrid/Optimus setups, so
+  no cross-GPU buffer copies, ever.
+- **Vulkan** for rendering (no EGL, no GBM).
+- **Games run nested in gamescope** (`gamescope -f -- %command%`). xic gives
+  that client a fast path: direct scanout, explicit sync, pointer lock, tearing, VRR.
+- **X11** through `xwayland-satellite` running as an ordinary client. xic
+  contains no X11 code.
+- **Private, no license.** We read other compositors (niri, wlroots, sway)
+  to learn behaviour and never copy their code.
+
+## The machine it's built on (measured 2026-12-01)
+
+- eDP-2: 2560×1600 @ 165 Hz, VRR capable, scale 1. HDMI-A-1: 1920×1080 @ 60 Hz,
+  scale 1. Both are on the NVIDIA card (MUX in dGPU mode).
+- RTX 4070 Laptop, NVIDIA 620.73 (explicit sync OK), Vulkan 1.4. The AMD 780M
+  also shows up in Vulkan: **pick the device that owns the DRM node we drive**
+  (`VK_EXT_physical_device_drm`), never "the first one".
+- Linux 7.3 (atomic async page flips are available).
+- Session starts from a TTY (shell profile autostart); no display manager.
+- Portals: gtk, gnome, kde, hyprland are installed. Screen sharing will use
+  `xdg-desktop-portal-wlr` (to install) on top of xic's screen-capture protocol;
+  file pickers use the gtk portal. xic ships `xic-portals.conf`.
+
+Layout works in logical coordinates from day one (scale 1 today), so
+fractional scaling later is a renderer change, not a layout rewrite.
+
+## Design principles: how xic beats niri / Hyprland / mango
+
+The big costs in a desktop are clients redrawing, the compositor rebuilding
+frames on the CPU, and using the 3D engine for what display hardware can do.
+xic's answer, ranked by impact:
+
+1. **Per-window frame rates.** Focused window: full refresh (165 Hz).
+   Visible, unfocused: capped (config, e.g. 60; lower on battery).
+   Off-screen: no frame callbacks + `suspended`. Apps stop over-drawing,
+   which saves more than any compositor optimization.
+2. **Plane-first compositing** (like Android's HWC): assigning surfaces to
+   KMS planes is the main path; Vulkan composite is the fallback. The common
+   case (one full-width column + xiq bar + cursor) needs zero 3D work.
+3. **The cursor moving never builds a frame.** It's a cursor-plane update only.
+4. **A retained scene and reused command buffers.** Scrolling and animation
+   only change positions: update a small buffer and resubmit pre-recorded
+   commands. Microseconds of CPU per animated frame.
+5. **Zero-copy shm.** Import client shm memory directly as GPU-readable
+   memory (`VK_EXT_external_memory_host`), with a copy fallback when not
+   page-aligned. No texture duplicate for foot, xiq, etc.
+6. **Data-oriented internals.** Client ids are dense (reuse rule), so each
+   client's objects live in a `Vec` indexed by id, no hash maps; windows in
+   contiguous arrays; no trait objects or allocation on the hot path.
+7. **Page-flip driven, no timers.** The next frame is scheduled from the flip
+   event and measured render time (late composite). No change means no
+   commit, so the panel can self-refresh.
+
+**To measure, not assume (M7):** scrolling by hardware panning (render
+the strip into one wide framebuffer and move the plane's source rect).
+Buffer-width limits and ~16 MB per screen width of memory decide whether it
+beats principle 4.
+
+## Frame scheduling (state of the art, researched 2026-12-01)
+
+What KWin and Mutter learned the hard way, adopted from the start:
+- **Never block the loop on KMS.** Atomic commits are always
+  `NONBLOCK`; completion arrives as a page-flip event on the poll fd. (KWin's
+  blocking commits were measured stalling its main thread up to 90 ms.)
+- **Composite as late as possible from measured render time:** GPU
+  timestamp queries give the real render time; schedule the composite that
+  long (+ margin) before vblank, and re-anchor on each flip's actual timestamp.
+- **Triple buffering only on demand:** double-buffered normally; switch
+  to a third buffer only while frames are predicted to miss the deadline
+  (KWin 6.1's approach). Permanent triple buffering costs a frame of latency.
+- **Time frame callbacks for latency:** send a window's frame callback
+  so its new buffer lands just before our composite (Mutter's frame-callback
+  delaying), combined with the per-window rate caps above.
+- **Support `fifo-v1` + `commit-timing-v1`** (staging, already in
+  /usr/share/wayland-protocols): Vulkan FIFO presentation on Wayland and
+  timed presents for games and video. KWin merged commit-timing in 2026; Mesa/SDL use them.
+
+## GPU strategy
+
+The best compositor barely touches the 3D engine, leaving it for games. Use
+the display engine (KMS planes) first, and shaders only when needed:
+
+1. **Nothing changed → nothing drawn.**
+2. **Fullscreen client → direct scanout** on the primary plane: no composite.
+3. **Cursor → hardware cursor plane**, always (moves even if a frame is late).
+4. **A single window that fits an overlay plane** (video, a game in a window)
+   → overlay plane, when the hardware's constraints allow. Test with an
+   atomic TEST_ONLY commit, and fall back to compositing when it's refused.
+5. **Everything else → Vulkan composite of only the damaged regions.**
+
+xic's Vulkan queue runs at high priority (`VK_EXT_global_priority`) so the
+desktop stays smooth while a game saturates the GPU; the CPU never waits on
+the GPU (explicit sync fences, passed along).
+
+## CPU strategy
+
+- Single-threaded: one `poll()` loop, no locks, no thread wakeups.
+- Wake only for work: a client message, an input event, a page flip, or an
+  animation that is still moving. Never a timer that ticks "just in case".
+- Per input event: decode, hit-test, forward. Microseconds, zero allocations.
+- Per frame: rebuild only what changed, compute damage, record the draws.
+  Budget **≤ 0.5 ms CPU per composed frame** (at 165 Hz an animation then
+  costs ≤ 8% of one core, and only while it runs).
+- **Off-screen windows are throttled.** Columns scrolled out of view get no
+  frame callbacks and the xdg-shell `suspended` state, so the *apps* stop
+  drawing too. This saves CPU and GPU system-wide; it's part of frame
+  scheduling from M1, not an add-on.
+
+## Effects (later, but designed in now)
+
+Opacity, blur, rounded corners and animations are not needed early, but the
+scene is built for them from M3 so adding them later isn't a rewrite:
+
+- Every scene element carries position, scale, opacity, clip, corner radius
+  and a blur flag. With effects off they're neutral values and cost nothing.
+- Animations are springs on the passed-in clock. Frames are drawn only while
+  something moves; settled means the loop sleeps again.
+- Opacity is a shader multiply. Opaque regions from clients let us skip what's
+  hidden behind them.
+- Blur is reduced-resolution dual-Kawase, cached and only recomputed when what's
+  behind the window changes; only for windows that ask (`ext-background-effect`)
+  or are configured.
+- Any effect on a window takes it off direct scanout and overlay planes, so
+  fullscreen games never carry effect cost.
+
+## Robustness and security
+
+- **Privileged protocols are gated at bind time.** Screen capture,
+  layer-shell, session-lock, data-control and the xic IPC are only offered to
+  trusted clients, identified by the peer process (`SO_PEERCRED` → executable).
+  The registry filters globals per client from M1 on.
+- **Lock screen fails closed.** If the locker dies, the screen stays locked
+  and blank until a new locker takes over (session-lock spec). Tested.
+- **Slow clients can't grow our memory.** Each client's outgoing buffer is
+  capped; a client that hits the cap is disconnected.
+- **Crashes on real hardware recover the TTY.** A panic hook and
+  `scripts/tty-run.sh` restore the VT (text mode, keyboard) and drop DRM
+  master; Ctrl+Alt+Backspace is a hard-coded emergency exit. niri stays
+  installed as the fallback session.
+
+## Configuration
+
+All settings are Rust in `config.rs`: type-safe, no parser, change =
+recompile (like xiq). Because restarting xic on hardware closes every app,
+values are also adjustable live over the IPC (`xic set <key> <value>`, not
+persisted) for trying things out; the result is then written into `config.rs`.
+Per-machine settings (monitors, workspace pins) are per-host sections in
+`config.rs`, chosen by hostname at startup, so one binary serves every
+machine. xiq's settings panel does not manage xic.
+
+## Development loop
+
+**xic is developed nested, as a window inside niri.** niri stays the daily
+session until the switching criteria under Milestones hold. Everything except
+the hardware-only parts (KMS, planes, direct scanout, VRR, evdev, touchpad,
+VT) is built and tested nested, and those come last (M7). Even after the
+switch, nested stays the default development mode.
+
+Fast iteration is a requirement, not a nicety:
+
+- **Fast builds.** A workspace of small crates so most changes recompile one
+  crate: `wire` (codegen + codec + connection; generated code recompiles only
+  when a spec changes), `layout` (pure), and `xic` (the binary). Linked with
+  `lld`; our code at opt-level 1, dependencies at 3 (as in xiq).
+- **`xic --demo N`** fills the strip with N built-in coloured windows: no
+  client apps needed to work on the layout, scrolling and animations.
+- **`scripts/dev.sh`** watches the source, rebuilds, restarts nested xic
+  inside niri, and opens the standard set of test clients.
+- **The fast suite on every save** (< 5 s; `layout` alone in well under 1 s).
+- **Protocol tracing:** `XIC_DEBUG=protocol` prints every message in and out
+  (like `WAYLAND_DEBUG`), from M0. It's the main tool for "why does this app
+  misbehave".
+- **State dump:** `xic dump` prints the layout tree, focus and surfaces as
+  text, from M2.
+- **Real-client smoke list** per milestone (foot, alacritty, Firefox, a GTK
+  app, a Qt app, Discord, Steam, gamescope): `scripts/smoke.sh` launches
+  them nested and reports which ones mapped.
+- **Hardware runs** through `scripts/tty-run.sh`: switches to a free VT,
+  runs xic with a log file, and always gives the VT back.
+
+## Structure
+
+```
+xic/                     cargo workspace
+  CLAUDE.md              rules (read first)
+  PLAN.md                this file
+  Cargo.toml             workspace + the xic binary crate
+  protocols/             vendored spec XML + README.md
+  scripts/               check.sh dev.sh smoke.sh mem.sh tty-run.sh
+  wire/                  crate: the protocol on a socket (shareable with xiq)
+    build.rs               runs build/: protocol XML -> Rust
+    build/xml.rs           our minimal XML parser
+    build/codegen.rs       interfaces -> Rust (both directions)
+    src/codec.rs           Args (read) / Out (write), the message format
+    src/conn.rs            socket I/O, fd passing (SCM_RIGHTS), capped buffers
+    src/ids.rs             id allocation and reuse (client side)
+    src/trace.rs           XIC_DEBUG=protocol
+  layout/                crate: THE CORE, scrolling tiling (pure, std only)
+    src/strip.rs           columns on an endless horizontal strip
+    src/column.rs          windows stacked in a column, heights
+    src/workspace.rs       vertical workspaces per monitor
+    src/view.rs            the view offset: scroll to the focused column
+    src/actions.rs         focus/move/resize/consume/expel
+    src/anim.rs            springs, driven by a passed-in clock
+  src/                   the xic binary
+    main.rs              args, pick backend, run (thin)
+    log.rs  config.rs  event_loop.rs
+    server/              client.rs (objects, dispatch, errors), registry.rs (globals, gating)
+    handlers/            one file per protocol: what each request does
+    surface/             state.rs (pending/cached/current), tree.rs (subsurfaces)
+    input/               bindings.rs keymap.rs pointer.rs touchpad.rs evdev.rs
+    render/              scene.rs (pure), cpu.rs, vulkan/
+    backend/             headless.rs nested.rs drm/ session/ udev.rs
+    ipc/                 xic <-> xiq, `xic set`, `xic dump`
+  tests/
+    client/              a scripted test client on the generated code
+    *.rs                 one integration file per protocol / feature
+```
+
+Dependencies only point downward: `handlers` uses `surface`, `layout`, `wire`.
+`layout` and `surface` use nothing but std. Backends feed events in and
+display frames, and they know nothing about protocols.
+
+## Extensibility: features are compile-time modules
+
+No runtime plugins (unstable ABI, unsafe, can crash or slow the compositor)
+and no scripting (a runtime, allocation, against the dependency rules). A
+feature is a module that plugs into a small set of **fixed extension
+points**. All dispatch is static (enums and `match`, no trait objects on hot
+paths), so a feature that isn't active costs nothing.
+
+**Features are switched in `config.rs`, like every other setting** (e.g.
+`pub const SCREEN_CAPTURE: bool = true;`), not with cargo features. One
+mechanism: recompile. Registration checks the const, and a `false` feature is
+removed from the release binary by the optimizer. Disabled features still
+compile and are type-checked, and tests run with everything on, so no
+untested "feature off" combinations rot.
+
+The extension points, fixed from M1 on:
+
+1. **Globals table** (`server/registry.rs`): one entry per protocol:
+   interface, version, trust gate, bind fn. The generated `Iface` enum's
+   `match` routes requests to `handlers/<protocol>.rs`.
+2. **Surface roles** (`surface/`): one `Role` enum (toplevel, popup,
+   subsurface, layer, lock, cursor, …). Each role module implements the
+   commit/map/unmap hooks.
+3. **Actions** (`actions.rs`): one `Action` enum for every user command.
+   Keybinds, IPC, `xic set` and xiq all go through it, so a new command
+   is a new variant, available everywhere at once.
+4. **Internal events** (`events.rs`): a fixed, typed list (window
+   opened/closed, focus changed, output changed, workspace changed, …)
+   delivered by direct calls to the modules that care (IPC, idle, …).
+5. **Scene elements** (`render/scene.rs`): one element enum with effect
+   parameters, so the renderer and plane assignment handle new kinds generically.
+6. **Output pipeline stages:** plane assignment → composite passes (effects
+   are passes) → present. A new effect is a pass, not a renderer change.
+7. **Workspace contents:** a workspace holds the tiled strip *and* a
+   floating set from day one (floating empty until M9), so adding floating
+   never restructures workspaces.
+
+Adding a protocol therefore touches exactly: its XML in `protocols/`, one
+`handlers/` file, one globals-table line, and its integration test.
+
+## Development patterns (locked)
+
+Six patterns, decided 2026-12-01. **These and only these.** Changing the
+list is a superseding decision, not a drive-by.
+
+Architecture (must exist from M1; retrofitting means a rewrite):
+1. **Pure core returns effects** (sans-IO): `(state, input) → (state,
+   effects)`. Effects (send configure, focus, schedule frame…) are data the
+   shell executes. Every behaviour is testable and loggable.
+2. **Record & replay:** all inputs (client bytes, input events, clock, page
+   flips) enter through one loop. `XIC_RECORD=file` writes them;
+   `xic replay file` reruns the session deterministically headless. A bug's
+   recording becomes its regression test.
+3. **Typed handles and coordinates:** generational handles (a stale
+   reference to a closed window is caught, never aliased to a new one);
+   separate `Logical`/`Physical` coordinate types.
+4. **Invariant checker** after every event in tests and debug builds (focus
+   points at a live window, no empty columns, surface tree acyclic…).
+
+Test toolkit (the one way tests are written):
+5. **Scenario DSL** for integration tests:
+   `Scenario::new().client("a").map(800, 600).key(ALT, L).expect_focus("a")`.
+6. **Text snapshots + randomized actions:** `xic dump` text compared to
+   approved files (`XIC_BLESS=1` updates them); our own tiny PRNG drives
+   random action sequences with invariants checked each step, and a failure
+   prints its seed and a snapshot.
+
+Deliberately **not** used: macro-generated "single source" declarations
+(hide code; a plain enum + name table instead), scaffold scripts (a
+template in the docs instead), rendered-frame image snapshots (brittle;
+scene text snapshots instead). The debug overlay (frame CPU, planes,
+damage) is a feature on the M3 list, not a pattern.
+
+## How a request flows
+
+`event_loop` wakes → `wire` reads bytes and fds → `server/client` finds the
+object and parses it with the generated code → `handlers/*` update
+`surface`/`layout` state → `render/scene` is rebuilt from that state only when
+something changed → the backend shows the frame → frame callbacks and
+presentation feedback go back out through `wire`.
+
+## Milestones
+
+Every milestone has a **Done when** that a test or a real run proves. Mark a
+milestone done in this file only when that proof exists, and quote the proof.
+
+### M0: Foundations
+Workspace, `wire` crate (XML parser, codegen for every vendored protocol in
+both directions, codec, socket + fd passing, capped buffers, client id reuse,
+protocol tracing), logger, `scripts/check.sh`, and the measuring tools every
+later milestone is judged by: a counting allocator for tests, a loop-wakeup
+counter, `scripts/mem.sh` (private memory from smaps_rollup).
+**Done when:** codegen builds for all of `protocols/`; codec round-trip and
+fuzz tests pass; decoding and encoding a message allocates zero times; ids
+are reused in libwayland's order; a no-op incremental rebuild of `xic` is
+measured and noted here; check.sh is green.
+
+### M1: Headless server core
+display/registry/callback, compositor/surface/region, shm, subsurface,
+xdg_shell (toplevel; popups minimal), xdg-decoration (server side), seat and
+output skeleton, per-client global gating, headless backend, test client.
+**Done when:** integration tests show a client binding globals, mapping a
+toplevel after configure/ack, buffers released, frame callbacks firing only
+for visible surfaces, destroyed objects producing `delete_id`, an untrusted
+client not seeing a privileged global, a client that stops reading getting
+disconnected at the cap, and bad requests causing a protocol error and
+disconnect without disturbing other clients.
+
+### M2: Scrolling layout (the core)
+Test list written up front: `LAYOUT-TESTS.md` (from `SPEC.md`).
+Pure layout model: monitors → vertical workspaces → horizontal strip of
+columns → windows stacked in a column. Column width presets (⅓, ½, ⅔, full)
+plus manual resizing; focus and move left/right/up/down; consume/expel a
+window into/out of a column; move between workspaces; the view keeps the
+focused column visible (modes: snap to edge, center); spring animation of the
+view offset on a passed-in clock; off-screen columns marked for throttling.
+Windows opening and closing keep focus stable. `xic dump`.
+**Done when:** the layout tests cover every action, including empty strips,
+one column, closing the focused window, and workspaces emptying out, and the
+layout is driven by real toplevels in headless integration tests.
+
+### M3: Nested backend + CPU renderer
+xic runs as a window inside niri; foot runs inside xic; keyboard (host
+keymap forwarded), pointer, keybindings; effect-ready scene + CPU renderer;
+`xic --demo N`; `scripts/dev.sh` and `scripts/smoke.sh`; debug overlay
+(per-frame CPU, damage; planes from M7).
+**Done when:** you can use xic nested for a work session: open terminals,
+scroll the strip, move columns, close windows; off-screen foot windows
+measurably stop drawing.
+
+### M4: Vulkan renderer
+`ash`, device chosen by DRM node, high-priority queue, shm textures, then
+linux-dmabuf v4 with format/modifier feedback, explicit sync
+(linux-drm-syncobj), damage tracking.
+**Done when:** Firefox and alacritty run GPU-accelerated in nested xic;
+no wakeups at idle; per-frame CPU measured within budget.
+
+### M5: xiq on xic (nested)
+layer-shell, session-lock (fails closed), ext-idle-notify, idle-inhibit,
+output management, the xic ↔ xiq IPC (workspaces, windows, focus, live
+settings), and the xiq backend for xic.
+**Done when:** the full xiq desktop runs on nested xic: bar, wallpaper,
+lock, idle, settings; killing the locker leaves the screen locked.
+
+### M6: Apps and gaming protocols (nested)
+Clipboard + primary selection, xdg-activation, fractional-scale,
+viewporter, cursor-shape, presentation-time, pointer-constraints,
+relative-pointer, keyboard-shortcuts-inhibit, tearing-control, fifo-v1,
+commit-timing-v1, xwayland-satellite, screen capture via
+`ext-image-copy-capture-v1` (the standard successor to wlr-screencopy) +
+`xdg-desktop-portal-wlr`.
+**Done when:** in nested xic, gamescope runs a Steam game with pointer lock
+and explicit sync; Discord screen sharing works; Steam's own window works
+through satellite; the smoke list is all green.
+
+### M7: Real hardware
+DRM/KMS atomic modesetting and page flips, cursor plane, direct scanout,
+overlay planes, VRR, async (tearing) flips, late composite scheduling, our
+own D-Bus client for logind (TakeControl/TakeDevice, pause/resume), udev
+over netlink, evdev, touchpad, static keymap, VT switching, monitor hotplug,
+multiple monitors at their own refresh rates, TTY autostart,
+`scripts/tty-run.sh`, panic-safe VT restore.
+**Done when:** xic starts from a TTY on the laptop and runs a session with
+the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
+replugging a monitor, a forced panic returns a working TTY, and a game in
+gamescope runs with direct scanout and VRR active.
+
+### Switching from niri to xic
+niri stays the daily driver until all of this holds; then xic becomes the
+TTY autostart and niri stays installed as the fallback session:
+- M0–M8 done with their proofs (M8 too: rounded corners, opacity and blur
+  are part of the daily look, see SPEC.md).
+- A week of daily nested use (M5–M6) with no crash and no app you had to
+  open in niri instead.
+- Several full TTY sessions on hardware (M7) with no crash, including a
+  gaming session and a monitor unplug.
+
+### M8: Effects
+Window open/close/move animations, opacity, rounded corners, blur (cached,
+reduced resolution, `ext-background-effect`).
+**Done when:** with effects on, idle is still 0% CPU; an animation stays
+within the per-frame CPU budget; blur's cost is measured and is zero for
+frames where nothing behind the window changed.
+
+### M9: Later
+Floating windows, HDR, tablets, touch screens.
+
+## Status and next step
+
+**As of 2026-12-01:** planning done. Exists: `CLAUDE.md`, `PLAN.md`,
+`protocols/` (4 specs + README), `.cargo/config.toml`, an empty `src/`, and
+the `xic/target/` line in fedup's `.gitignore`. No code yet. Next: M0, in order:
+
+1. Workspace `Cargo.toml` (members `wire`, `layout`, root `xic`), dev
+   profile as in xiq (ours opt 1, deps opt 3). **Toolchain checked
+   2026-12-01** (throwaway workspace of this exact shape, Rust 1.99.1):
+   - lld is already rustc's default linker here (`-fuse-ld=lld`): no config needed.
+   - `ash = { version = "0.38", default-features = false }` (newest on
+     crates.io; Vulkan 1.3.281 headers, which cover every extension we plan).
+     Without its `loaded` feature ash pulls in nothing; we `dlopen`
+     `libvulkan.so.1` via `libc` and pass `vkGetInstanceProcAddr` to
+     `ash::Entry::from_static_fn`. Verified: reports Vulkan 1.4.363.
+     The full crate graph is exactly `ash` + `libc`.
+   - Baseline: clean build 8.4 s (ash at opt 3, once), no-op 0.02 s, edit in
+     `layout` or `main` 0.1 s, `cargo test -p layout` after an edit 0.13 s.
+2. `wire/build/xml.rs`: elements + attributes, skip `<?…?>`, comments,
+   CDATA, text; unescape `&lt; &gt; &amp; &quot; &apos;` in attributes.
+3. `wire/build/codegen.rs`: per interface a module with `NAME`, `VERSION`,
+   enum consts, `Request`/`Event` enums with `parse(opcode, &mut Args)`,
+   `is_destructor()`, writer fns per message (`req::*`, `ev::*`), and an
+   `Iface` enum over all interfaces. Escape Rust keywords (`move`, `type`…)
+   with a trailing `_`; prefix identifiers starting with a digit with `_`.
+4. `wire/src/codec.rs`, `conn.rs`, `ids.rs`, `trace.rs`, then the tests.
+
+**Wire format facts to get right** (from the spec; easy to get wrong):
+- Header: object id (u32), then `(size << 16) | opcode` (u32), native
+  endian; size includes the 8-byte header; messages max 4096 bytes.
+- int/uint/fixed/object/new_id are one u32 each; fixed is 24.8.
+- string: u32 length *including* the NUL, bytes, padded to 4; length 0 means
+  null (only legal when `allow-null`). array: u32 length, bytes, padded to 4.
+- `new_id` without an interface (only `wl_registry.bind`) is sent as
+  string interface + u32 version + u32 id.
+- fds travel out of band via SCM_RIGHTS, in message order. Receive with
+  `MSG_CMSG_CLOEXEC`; send with `MSG_NOSIGNAL`.
+- Client ids 1..0xfeffffff, server ids from 0xff000000. **A client must reuse
+  ids freed by `wl_display.delete_id` (LIFO) before taking a new one, and
+  never skip ahead**: libwayland servers reject gaps.
+- After a client destroys an object (destructor request), the server sends
+  `wl_display.delete_id`. Server-destroyed objects (`wl_callback` after
+  `done`) get a `delete_id` too.
+- New objects created by a request take the version of the object the
+  request was sent on; `bind` takes the version asked for (≤ the global's).
+- Protocol errors: `wl_display.error(object, code, message)`, flush, then
+  disconnect.
+
+**Nested backend facts** (M3): the host keymap fd from `wl_keyboard.keymap`
+can be forwarded to our clients as-is (they must map it `MAP_PRIVATE`); key
+codes are evdev codes on both sides, so keys pass straight through.
+Use `cursor-shape` on the host for the pointer in nested mode.
+
+## Reference reading (behaviour only, never copy)
+
+- **jay** (mahkoh): Rust compositor with its own Vulkan renderer. The
+  closest existing project to xic's approach; read how it handles dmabuf,
+  sync and shm upload (it moved shm upload to a thread, which our zero-copy
+  shm should make unnecessary: measure). GPL-3.0.
+- **KWin** frame scheduling (render-time prediction, conditional triple
+  buffering), **Mutter** frame-callback delaying, **niri** for scrolling
+  behaviour, **gamescope** for direct scanout and VRR handling.
+- Watch: KMS per-CRTC page-flip events and the "commit programmed" callback
+  (Display Next Hackfest 2026), the KMS color pipeline API (HDR, M9),
+  `xx-fractional-scale-v2` (wayland-protocols 1.49, experimental).
+
+## Open questions
+
+- xiq gets adapted to xic at M5 (niri-specific calls); xic's config stays
+  Rust + recompile, so xiq's niri settings pages get no xic equivalent: xic
+  settings live only in `config.rs` (per-host sections picked by hostname at
+  startup), and xiq's settings panel only manages xiq. Leaning: xiq stays a separate process with
+  a third backend (`xic`), over a private Wayland protocol for trusted clients.
+- Precise shape of the xic ↔ xiq IPC (our own Wayland protocol extension, or
+  a plain socket like xiq's ipc.rs). Decide at M5, with xiq's needs in hand.
+- ~~Keymap~~: answered by SPEC.md: one precompiled keymap with two groups
+  (us, se) and caps:escape; layout switching is a group change.

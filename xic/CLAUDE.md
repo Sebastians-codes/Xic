@@ -1,0 +1,145 @@
+# xic: rules for working in this repo
+
+xic is a Wayland compositor written from scratch in Rust: scrolling tiling,
+xiq as its shell, built light and with as little foreign code as possible.
+The plan, structure and milestones are in `PLAN.md`. Read it before starting work.
+These rules are not suggestions. Changing one is a decision: record it (xidian,
+project `fedup`) and update this file in the same change.
+
+## Dependencies
+
+- **Allowed crates: `libc`, `ash`, and crates we write ourselves** (workspace
+  members or path crates inside the fedup repo). Nothing else, including
+  dev-dependencies. Adding a crate needs a recorded decision first.
+- **No copied code.** xic is private and unlicensed. Read niri, wlroots, sway
+  etc. to learn *behaviour*; write our own code. Never paste from them.
+- No `-sys` crates, no C build steps, no `pkg-config`, nothing linked at build time.
+  The GPU driver is loaded at runtime: we `dlopen` `libvulkan.so.1` ourselves
+  (via `libc`) and hand it to `ash` with `default-features = false`, so ash
+  brings no dependencies of its own (`cargo tree` must show only ash + libc
+  + our crates).
+- Write it ourselves: XML parsing, the wire protocol, D-Bus, udev (netlink),
+  evdev, touchpad handling, keymaps, logging. If std has it, use std.
+- The protocol XML in `protocols/` is the spec we implement, not a dependency.
+  It's vendored as-is with its license headers intact. Add a protocol by copying
+  its XML from `/usr/share/wayland-protocols` and noting it in `protocols/README.md`.
+
+## Size and shape
+
+- **No `.rs` file over 500 lines**, tests included. When a file nears the limit,
+  split it by responsibility, not alphabetically. Tests that push a file over the
+  limit move to a sibling `tests.rs` (`#[cfg(test)] mod tests;`). Generated code
+  lives in `OUT_DIR` and doesn't count.
+- No function over ~60 lines. A long `match` that only routes to handlers is the
+  one exception.
+- One responsibility per file; the folder name says what it is. Every `mod.rs`
+  starts with a `//!` doc comment saying what the module owns and what it doesn't.
+- **Pure core, thin edge.** Layout, surface state, focus, keybinding resolution,
+  touchpad gestures, keymap parsing and animation are pure: state in, state out,
+  no syscalls, no clock (time is passed in). Syscalls, sockets, ioctls, mmap and
+  Vulkan live only in `wire/conn`, `backend/`, `render/vulkan/` and `input/evdev`.
+
+## Adding features
+
+Features plug into the fixed extension points in PLAN.md → Extensibility
+(globals table, surface roles, `Action`, internal events, scene elements,
+pipeline passes). A new protocol touches its XML, one `handlers/` file, one
+globals-table line, and its integration test, and nothing in the core. If a
+feature seems to need a core change, that's a design question: raise it
+before writing code. Static dispatch only: no trait objects, no runtime
+plugins, no scripting. Features are switched by `const` bools in
+`config.rs`; no cargo features.
+
+## Testing
+
+- **Everything is tested.** Every module with logic has unit tests. Every
+  protocol handler has an integration test that drives it with the test client
+  (`tests/`, headless backend, real sockets, no GPU, no screen).
+- **A bug fix starts with a failing test** that reproduces it, then the fix.
+  If it's hard to reproduce, capture it with `XIC_RECORD` and turn the
+  replay into the test.
+- Core logic returns effects as data instead of performing I/O; test
+  behaviour as input → effects. Use the scenario DSL, snapshots
+  (`XIC_BLESS=1` to approve) and the invariant checker. Don't hand-roll
+  setup. The six patterns in PLAN.md → Development patterns are locked:
+  don't introduce other patterns or reintroduce the rejected ones without a
+  superseding decision.
+- **A new feature lands with its tests in the same change.** No "tests later".
+- Each admission check or guard gets two named tests written before the code:
+  one input it must accept and one it must reject.
+- **Fast and bounded:** the whole default suite runs in under ~5 s. No `sleep`
+  in tests: time is a parameter (fake clock). Every blocking wait in a test has
+  a hard limit of ≤2 s, and when it hits that limit the test fails instead of
+  hanging. When something gets slow, measure it and isolate it; never raise a timeout.
+- Hardware-only tests (DRM, Vulkan, real input devices) sit behind the `hw`
+  feature (`cargo test --features hw`), never `#[ignore]`, so they stay
+  runnable by name. Each hardware path keeps a fake used by the default suite.
+- Malformed client input is tested: random and truncated bytes into the codec
+  must produce a protocol error, never a panic.
+
+## Safety and errors
+
+- `#![deny(unsafe_code)]` at the crate root. Only the edge modules listed above
+  `#[allow(unsafe_code)]`, and every `unsafe` block has a `// SAFETY:` comment.
+- **A client can never crash xic.** Bad client input means a protocol error to
+  that client and a disconnect. No `unwrap`/`expect`/indexing panics on
+  anything a client controls. `unwrap` is fine in tests and at startup only.
+- No `println!`. Log through `log.rs` (level from `XIC_LOG`).
+
+## Performance
+
+- **Idle means idle:** no timers, no polling, no redraws when nothing changes.
+  Headless tests check it by counting loop wakeups.
+- **No allocation on the hot path:** decoding/sending messages, input events
+  and building a frame reuse buffers allocated up front. Tests enforce it with
+  a counting `#[global_allocator]` (ours, in `tests/`): steady-state message
+  dispatch and frame building must allocate zero times.
+- **No copies we don't need:** dmabufs are imported, never copied; shm
+  contents go straight to the GPU texture with no CPU-side copy kept around.
+- **Redraw only damage**, and skip compositing entirely when one fullscreen
+  client can be scanned out directly.
+- **Measure our own memory, not RSS.** RSS includes the mapped GPU driver
+  (tens of MB, more on NVIDIA), which we don't control. The number we own is
+  private memory (`Private_*` in `/proc/<pid>/smaps_rollup`) plus GPU memory
+  we allocate. Targets: **< 20 MB private + buffers** with a few windows open,
+  0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report measured numbers,
+  never estimates.
+- Single-threaded. A second thread needs a recorded decision and a
+  measurement showing why.
+- Effects (opacity, blur, animation) must cost nothing when off, and nothing
+  on frames where they don't change anything.
+
+## Checks before every commit
+
+`scripts/check.sh` must pass: `cargo fmt --check`, `cargo clippy -- -D warnings`,
+the 500-line limit, the dependency allowlist, and `cargo test`. Quote its
+output when reporting work. Don't summarize it from memory.
+
+## Commits
+
+fedup auto-syncs the repo ("fedup sync" commits): those are backups and may
+hold unfinished work. Our own commits are the checked ones: one per finished
+step, with a message saying what it does, and `scripts/check.sh` passing
+first. Build output, recordings (`*.xicrec`) and profiling files are
+git-ignored (fedup's `.gitignore`); a recording that becomes a regression
+test is copied into `tests/` on purpose.
+
+## Build and dev loop
+
+Build output goes to `~/.cache/xic/target` through `.cargo/config.toml`,
+because fedup auto-pushes and the target dir must never land in the repo.
+
+Keep the loop fast (details in PLAN.md → Development loop):
+- Put code in the smallest crate it belongs to (`wire`, `layout`, `xic`) so a
+  change recompiles one crate. Pure layout work runs `cargo test -p layout`.
+- Try layout and animation changes with `xic --demo N` nested, not real apps.
+- Debug a misbehaving app with `XIC_DEBUG=protocol` before guessing.
+- Never test unfinished hardware code in your only session: hardware runs go
+  through `scripts/tty-run.sh`, which always restores the TTY.
+- If a build or test loop gets slower, measure where the time goes and fix it.
+  Don't accept slowness.
+
+## Notes
+
+Decisions, findings and issues go in xidian (project `fedup`, about `[[xic]]`).
+Facts about this code also go in this file or `PLAN.md`.

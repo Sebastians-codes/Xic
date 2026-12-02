@@ -1,0 +1,16 @@
+# Vendored protocol specs
+
+These XML files are the Wayland protocol specs xic implements. They aren't
+dependencies: `build.rs` reads them with our own parser and generates Rust.
+Copied unchanged from the system's `wayland` and `wayland-protocols`
+packages; their license headers must stay intact.
+
+| File | Interfaces (version in file) | Source | Used for |
+|---|---|---|---|
+| wayland.xml | wl_* core (compositor 7, seat 11, output 4, ...) | /usr/share/wayland | everything |
+| xdg-shell.xml | xdg_wm_base 7 | wayland-protocols stable | application windows |
+| xdg-decoration-unstable-v1.xml | zxdg_decoration_manager_v1 2 | wayland-protocols unstable | server-side decorations (no CSD) |
+| cursor-shape-v1.xml | wp_cursor_shape_manager_v1 2 | wayland-protocols staging | host cursor in nested mode; cursors for clients |
+
+xic advertises its own (often lower) version per global; that version, not
+the file's, is what clients get.
