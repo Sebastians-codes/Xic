@@ -1504,7 +1504,11 @@ mod tests {
     use super::*;
 
     const CONFIG: &str = include_str!("../../../dotfiles/niri/config.kdl");
-    const HOME: &str = include_str!("../../../dotfiles/niri/hosts/home.kdl");
+    /// The live host file: only round-tripped, never asserted on, so editing
+    /// monitors can't break tests.
+    const HOME_LIVE: &str = include_str!("../../../dotfiles/niri/hosts/home.kdl");
+    /// A frozen copy of a host file for the typed-value tests.
+    const HOME: &str = include_str!("fixtures/home.kdl");
     const CENTUNTU: &str = include_str!("../../../dotfiles/niri/hosts/centuntu.kdl");
 
     /// A unique temp dir under the build/scratch area (never /tmp, which is RAM
@@ -1520,7 +1524,7 @@ mod tests {
 
     #[test]
     fn round_trip_real_files_byte_identical() {
-        for (name, src) in [("config", CONFIG), ("home", HOME), ("centuntu", CENTUNTU)] {
+        for (name, src) in [("config", CONFIG), ("home", HOME_LIVE), ("home fixture", HOME), ("centuntu", CENTUNTU)] {
             let doc = Doc::parse(src).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(doc.serialize(), src, "{name} must round-trip byte-for-byte");
         }

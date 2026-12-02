@@ -79,11 +79,15 @@ impl CompState {
     }
 
     pub(crate) fn sort(&mut self) {
-        // Numbered workspaces list by number: after a monitor is unplugged the
-        // compositor appends its workspaces to the remaining output in
-        // whatever order they arrive (7 8 9 10 4 5 6 1 2 3). Others keep the
-        // compositor's index.
-        let key = |w: &Workspace| w.name.parse::<i64>().unwrap_or(w.idx);
+        // Numbered workspaces list first, by number: after a monitor is
+        // unplugged the compositor appends its workspaces to the remaining
+        // output in whatever order they arrive (7 8 9 10 4 5 6 1 2 3). The
+        // rest follow in the compositor's index order; mixing them into one
+        // key would let an unnamed idx 2 jump ahead of workspace "6".
+        let key = |w: &Workspace| match w.name.parse::<i64>() {
+            Ok(n) => (false, n),
+            Err(_) => (true, w.idx),
+        };
         self.workspaces
             .sort_by(|a, b| a.output.cmp(&b.output).then(key(a).cmp(&key(b))).then(a.idx.cmp(&b.idx)).then(a.id.cmp(&b.id)));
     }
@@ -205,5 +209,26 @@ mod tests {
         let s = CompState { workspaces: vec![ws(1, "A"), ws(2, "B"), ws(3, "A")], title: String::new(), ..Default::default() };
         let ids: Vec<_> = s.on_output("A").map(|w| w.id).collect();
         assert_eq!(ids, [1, 3]);
+    }
+
+    #[test]
+    fn sort_numbers_first_then_index() {
+        let ws = |id, idx, name: &str| Workspace {
+            id,
+            idx,
+            name: name.into(),
+            output: "A".into(),
+            active: false,
+            urgent: false,
+        };
+        // An unplugged monitor's workspaces arrive appended out of order, and
+        // an unnamed workspace has a lower idx than a numbered one.
+        let mut s = CompState {
+            workspaces: vec![ws(7, 1, "7"), ws(20, 2, ""), ws(4, 3, "4"), ws(30, 4, "web"), ws(1, 5, "1")],
+            ..Default::default()
+        };
+        s.sort();
+        let names: Vec<_> = s.workspaces.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["1", "4", "7", "", "web"]);
     }
 }

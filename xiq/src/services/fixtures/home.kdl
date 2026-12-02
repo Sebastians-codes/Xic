@@ -1,0 +1,27 @@
+// CachyOS laptop (home): built-in eDP-2 + ASUS on HDMI, matches hypr/hosts/default.lua.
+
+// scale 1 is deliberate: at 1.5 the fractional tile size (1707.33) is what made
+// XWayland pointer confinement snap and gamescope flicker. Keep mode pinned or
+// the EDID's preferred mode (2560x1600@60.029) takes over on the next reload.
+output "AU Optronics 0xC1A5 0x0000C1A5" {
+    mode "2560x1600@165.040"
+    position x=1706 y=-1100
+    scale 1
+}
+
+output "Ancor Communications Inc ASUS VG278HV F9LMTF146155" {
+    position x=-214 y=-1100
+}
+
+// Fixed workspaces 1-10 pinned to monitors, like Hyprland's persistent rules.
+// Pinned by monitor make/model/serial (survives connector renumbering).
+workspace "1" { open-on-output "AU Optronics 0xC1A5 0x0000C1A5"; }
+workspace "2" { open-on-output "AU Optronics 0xC1A5 0x0000C1A5"; }
+workspace "3" { open-on-output "AU Optronics 0xC1A5 0x0000C1A5"; }
+workspace "4" { open-on-output "AU Optronics 0xC1A5 0x0000C1A5"; }
+workspace "5" { open-on-output "AU Optronics 0xC1A5 0x0000C1A5"; }
+workspace "6" { open-on-output "Ancor Communications Inc ASUS VG278HV F9LMTF146155"; }
+workspace "7" { open-on-output "Ancor Communications Inc ASUS VG278HV F9LMTF146155"; }
+workspace "8" { open-on-output "Ancor Communications Inc ASUS VG278HV F9LMTF146155"; }
+workspace "9" { open-on-output "Ancor Communications Inc ASUS VG278HV F9LMTF146155"; }
+workspace "10" { open-on-output "Ancor Communications Inc ASUS VG278HV F9LMTF146155"; }
