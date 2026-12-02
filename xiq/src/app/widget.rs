@@ -371,8 +371,7 @@ impl AppState {
     pub(super) fn ws_views(&mut self, i: usize, zoom: f32) -> Vec<crate::widgets::ws::WsView> {
         let Some(name) = self.outs.get(i).map(|o| o.name.clone()) else { return Vec::new() };
         let px = crate::app::up(24, self.outs[i].ui_scale() * zoom.max(0.25));
-        let mut spaces: Vec<_> = self.model.comp.on_output_named(&name).cloned().collect();
-        spaces.sort_by_key(|w| w.idx);
+        let spaces: Vec<_> = self.model.comp.on_output_named(&name).cloned().collect();
         let windows = self.model.comp.windows.clone();
         let apps = self.dock_apps_now();
         spaces
@@ -1171,6 +1170,7 @@ impl AppState {
         };
         let display = self.display.clone();
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(wk);
         if d.surf.surface.is_none() {

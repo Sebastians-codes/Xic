@@ -11,7 +11,7 @@ impl AppState {
             return;
         };
         for i in 0..self.outs.len() {
-            if self.outs[i].bar.surface.is_some() {
+            if self.outs[i].gone || self.outs[i].bar.surface.is_some() {
                 continue;
             }
             let id = sid(i, Kind::Bar);
@@ -47,6 +47,7 @@ impl AppState {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else {
             return;
         };
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(kind);
         if d.surf.surface.is_none() {

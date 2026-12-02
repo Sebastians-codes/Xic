@@ -78,8 +78,13 @@ impl CompState {
     }
 
     pub(crate) fn sort(&mut self) {
+        // Numbered workspaces list by number: after a monitor is unplugged the
+        // compositor appends its workspaces to the remaining output in
+        // whatever order they arrive (7 8 9 10 4 5 6 1 2 3). Others keep the
+        // compositor's index.
+        let key = |w: &Workspace| w.name.parse::<i64>().unwrap_or(w.idx);
         self.workspaces
-            .sort_by(|a, b| a.output.cmp(&b.output).then(a.idx.cmp(&b.idx)).then(a.id.cmp(&b.id)));
+            .sort_by(|a, b| a.output.cmp(&b.output).then(key(a).cmp(&key(b))).then(a.idx.cmp(&b.idx)).then(a.id.cmp(&b.id)));
     }
 }
 

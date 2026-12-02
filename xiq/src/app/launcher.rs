@@ -222,6 +222,7 @@ impl AppState {
     /// anchored to the bottom edge, centered, bar-wide.
     fn place_launcher(&mut self, i: usize, g: view::Geom, qh: &QueueHandle<AppState>) {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
+        if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let o = &mut self.outs[i];
         let d = &mut o.drops[Kind::Launcher.drop_idx()];
