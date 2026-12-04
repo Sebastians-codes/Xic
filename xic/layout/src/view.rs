@@ -32,7 +32,7 @@ pub(crate) struct View {
     /// Where it is now.
     pub offset: Logical,
     pub motion: Option<Spring>,
-    /// The pointer focused a partly visible column: don't scroll to it.
+    /// The pointer gave the focus: don't move for it.
     pub held: bool,
     /// The focused window and its strip x, to keep it still on screen when
     /// columns left of it change.
@@ -79,15 +79,18 @@ impl Screen<'_> {
             return (0, false);
         };
         let most = (self.strip_width(ws) - self.work.size.w).max(0);
+        let fullscreen = ws.focused_column().is_some_and(|c| c.fullscreen);
+        if fullscreen && (!ws.view.held || ws.view.target == self.fullscreen_view(x)) {
+            return (self.fullscreen_view(x), false);
+        }
         if ws.view.held {
-            // Held only as long as part of the column shows, and not all of it.
+            // Held for as long as any of the column shows: it stays put.
             let view = ws.view.target.clamp(0, most);
-            let right = view + self.work.size.w;
-            if x < right && view < x + width && !(view <= x && x + width <= right) {
+            if x < view + self.work.size.w && view < x + width {
                 return (view, true);
             }
         }
-        if ws.focused_column().is_some_and(|c| c.fullscreen) {
+        if fullscreen {
             return (self.fullscreen_view(x), false);
         }
         let gaps = self.config.gaps;
@@ -131,6 +134,10 @@ impl Layout {
         let anchor = ws.view.anchor;
         let shift = anchor.and_then(|(w, x)| Some(column_x(&screen, ws, w)? - x));
         let shift = shift.unwrap_or(0);
+        // A view the pointer holds is let go on another screen.
+        if shown.is_some() && ws.view.shown.is_some_and(|before| Some(before) != shown) {
+            ws.view.held = false;
+        }
         ws.view.target += shift;
         let (target, held) = screen.target_view(ws);
         (ws.view.target, ws.view.held) = (target, held);

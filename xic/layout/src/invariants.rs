@@ -168,7 +168,7 @@ impl Layout {
 }
 
 /// The focused column is entirely in the resting view, or as much of it as
-/// fits. Only after the pointer focused it may it be partly out.
+/// fits. Only while the pointer holds the view may it be partly out.
 fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
     let Some((x, width)) = screen.spans(ws).nth(ws.focus) else {
         return true;

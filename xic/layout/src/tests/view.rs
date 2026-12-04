@@ -269,3 +269,48 @@ fn view_hidden_workspace_is_suspended() {
     desk.act(Action::DisconnectMonitor(name_a()));
     assert_eq!(visibility(&desk.effects, window), Some(false));
 }
+
+/// Five third-width columns, centred on the third: its neighbours show whole.
+#[test]
+fn view_hover_never_scrolls_when_centred() {
+    let mut desk = Desk::with(Config {
+        view_mode: ViewMode::Center,
+        default_width: 1.0 / 3.0,
+        ..config(5)
+    });
+    let [_, _, _, d, _] = desk.open_n();
+    desk.left();
+    desk.left();
+    let view = desk.view(1);
+    assert!(desk.rect(d).loc.x >= 0 && desk.rect(d).right() <= 2560);
+    desk.act(Action::PointerFocus(d));
+    assert_eq!(desk.focus(), Some(d));
+    assert_eq!(desk.view(1), view);
+    desk.tick(FRAME);
+    assert_eq!((desk.view(1), desk.offset(1)), (view, view));
+}
+
+/// A column starting right at the view's edge, inside the gap it would
+/// normally be given.
+#[test]
+fn view_hover_does_not_nudge_a_flush_column() {
+    let (mut desk, [_, b, _, _]) = four();
+    desk.right();
+    desk.right();
+    let strip = &mut desk.layout.workspaces[0].view;
+    (strip.target, strip.offset) = (ONE_ON + 4, ONE_ON + 4);
+    desk.act(Action::PointerFocus(b));
+    assert_eq!(desk.focus(), Some(b));
+    assert_eq!(desk.view(1), ONE_ON + 4);
+}
+
+#[test]
+fn view_hover_ends_when_the_screen_changes() {
+    let (mut desk, [_, b, _]) = partly_visible();
+    desk.act(Action::PointerFocus(b));
+    let mut narrower = monitor_a();
+    narrower.rect.size.w = 2000;
+    narrower.work.size.w = 2000;
+    desk.act(Action::ConnectMonitor(narrower));
+    assert_eq!(desk.rect(b).loc.x, 4);
+}
