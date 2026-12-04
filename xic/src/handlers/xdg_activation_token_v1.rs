@@ -3,7 +3,7 @@
 
 use wire::proto::xdg_activation_token_v1::{self, Request, error};
 
-use crate::server::{Cx, Data, Fault, Object};
+use crate::server::{Cx, Data, Fault, Object, REFUSED};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Result<(), Fault> {
     let &Data::Token(mut asked) = cx.resources.data(id) else {
@@ -23,10 +23,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         Request::SetSerial { serial, .. } => asked.serial = Some(serial),
         Request::Commit => {
             asked.used = true;
-            let token = cx.shared.tokens.text();
-            if asked.serial.is_some_and(|s| cx.may_select(s)) {
-                cx.shared.tokens.grant(token.clone(), cx.shared.now);
-            }
+            let may = asked.serial.is_some_and(|s| cx.may_select(s));
+            let token = may.then(|| cx.shared.tokens.grant(cx.shared.now));
+            let token = token.flatten().unwrap_or_else(|| REFUSED.to_owned());
             cx.send(id, |out| xdg_activation_token_v1::ev::done(out, id, &token))?;
         }
         Request::Destroy | Request::SetAppId { .. } | Request::SetSurface { .. } => {}

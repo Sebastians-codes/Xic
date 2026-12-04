@@ -33,7 +33,7 @@ use wire::conn::{Conn, Fill, Flush};
 use crate::surface::dmabuf::Offered;
 
 pub use crate::handles::{Handle, Slots};
-pub use activation::{TOKEN_LIFETIME, Tokens};
+pub use activation::{REFUSED, TOKEN_LIFETIME, Tokens};
 pub use client::Client;
 pub use context::Cx;
 pub use cursor::Cursor;

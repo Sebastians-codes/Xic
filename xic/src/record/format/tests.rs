@@ -53,7 +53,7 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Clock(Duration::from_nanos(123_456_789_012)),
         Record::Due,
         Record::Keymap(100),
-        Record::Seed(u64::MAX),
+        Record::Entropy([7; 16]),
         Record::HostSelection {
             board: 1,
             types: None,

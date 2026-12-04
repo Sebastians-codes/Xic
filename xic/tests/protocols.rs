@@ -127,6 +127,7 @@ struct Two {
 
 fn two() -> Two {
     let (mut server, mut c, s) = setup();
+    server.use_system_randomness().unwrap();
     c.keyboard(s);
     let activation = c.bound("xdg_activation_v1");
     let first = c.open_window(&mut server, s);
@@ -183,4 +184,58 @@ fn a_token_request_is_committed_once() {
     t.c.pump(&mut t.server);
     let code = xdg_activation_token_v1::error::ALREADY_USED;
     assert_eq!(t.c.error(), Some((request, code)));
+}
+
+/// What a client holding one token can compute: undoes the splitmix64
+/// finalizer to get a shared seed back, and derives the following token.
+mod attack {
+    const GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+    const FIRST: u64 = 0xBF58_476D_1CE4_E5B9;
+    const SECOND: u64 = 0x94D0_49BB_1331_11EB;
+
+    fn mix(mut z: u64) -> u64 {
+        z = z.wrapping_add(GAMMA);
+        z = (z ^ (z >> 30)).wrapping_mul(FIRST);
+        z = (z ^ (z >> 27)).wrapping_mul(SECOND);
+        z ^ (z >> 31)
+    }
+
+    fn inverse(a: u64) -> u64 {
+        (0..6).fold(a, |x, _| {
+            x.wrapping_mul(2_u64.wrapping_sub(a.wrapping_mul(x)))
+        })
+    }
+
+    fn unmix(mut z: u64) -> u64 {
+        z ^= (z >> 31) ^ (z >> 62);
+        z = z.wrapping_mul(inverse(SECOND));
+        z ^= (z >> 27) ^ (z >> 54);
+        z = z.wrapping_mul(inverse(FIRST));
+        z ^= (z >> 30) ^ (z >> 60);
+        z.wrapping_sub(GAMMA)
+    }
+
+    fn token(seed: u64, n: u64) -> String {
+        let high = mix(seed ^ n);
+        format!("xic-{high:016x}{:016x}", mix(high ^ seed.rotate_left(29)))
+    }
+
+    pub fn next_after(seen: &str) -> Option<String> {
+        let high = u64::from_str_radix(seen.get(4..20)?, 16).ok()?;
+        let n = (1..1000).find(|&n| token(unmix(high) ^ n, n) == seen)?;
+        Some(token(unmix(high) ^ n, n + 1))
+    }
+}
+
+#[test]
+fn a_client_cannot_work_out_the_next_token_from_one_it_was_given() {
+    let mut t = two();
+    t.c.ask_token(t.activation, t.s.seat, 0xdead_beef);
+    t.c.roundtrip(&mut t.server);
+    let given = t.c.token();
+    // The next goes to whoever the user is typing in.
+    t.c.seen.clear();
+    t.c.ask_token(t.activation, t.s.seat, t.c.serial);
+    t.c.roundtrip(&mut t.server);
+    assert_ne!(attack::next_after(&given), Some(t.c.token()));
 }

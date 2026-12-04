@@ -16,6 +16,7 @@ pub mod nested;
 pub mod peer;
 #[allow(unsafe_code)]
 pub mod poll;
+pub mod random;
 #[allow(unsafe_code)]
 pub mod shm;
 pub mod spawn;
@@ -74,12 +75,4 @@ pub enum Event {
     Frame,
     /// The window or the session is gone.
     Closed,
-}
-
-/// Eight random bytes from the system.
-pub fn random_seed() -> std::io::Result<u64> {
-    use std::io::Read;
-    let mut bytes = [0; 8];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(u64::from_ne_bytes(bytes))
 }

@@ -67,7 +67,7 @@ pub enum Record<'a> {
         board: u8,
         kind: String,
     },
-    Seed(u64),
+    Entropy([u8; 16]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,9 +149,9 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             out.push(*board);
             put_text(out, kind);
         }
-        Record::Seed(seed) => {
+        Record::Entropy(bytes) => {
             out.push(12);
-            put64(out, *seed);
+            out.extend_from_slice(bytes);
         }
         Record::Keymap(size) => {
             out.push(9);
@@ -330,7 +330,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
             board: body.u8().filter(|&b| b <= 1)?,
             kind: text(body)?,
         },
-        12 => Record::Seed(body.u64()?),
+        12 => Record::Entropy(body.take(16)?.try_into().ok()?),
         8 => Record::Shown {
             number: body.u64()?,
             surface: body.u32()?,

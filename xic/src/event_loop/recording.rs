@@ -41,7 +41,7 @@ impl EventLoop {
                 board: board as u8,
                 kind: kind.clone(),
             }),
-            Input::Seed(seed) => self.record(&Record::Seed(seed)),
+            Input::Entropy(bytes) => self.record(&Record::Entropy(bytes)),
             Input::Shown {
                 client,
                 surface,

@@ -24,6 +24,7 @@ use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{FromHost, Nested, Presented};
 use crate::backend::poll::PollSet;
+use crate::backend::random::Random;
 use crate::backend::spawn::Spawner;
 use crate::backend::{Event, cpu_time, peer};
 use crate::desktop::{self, Desktop};
@@ -63,8 +64,8 @@ pub enum Input {
     HostSelection(Board, Option<Vec<String>>),
     /// The host wants what our clients copied, written into the descriptor.
     HostWants(Board, String, OwnedFd),
-    /// Randomness for activation tokens.
-    Seed(u64),
+    /// Randomness for an activation token.
+    Entropy([u8; 16]),
     /// A replayed client sent this.
     Bytes(ClientId, Vec<u8>, Vec<OwnedFd>),
     /// A replayed client's connection ended.
@@ -84,6 +85,8 @@ pub struct EventLoop {
     /// Reused every turn.
     scene: Scene,
     heard: Vec<Event>,
+    /// Where tokens' randomness comes from; a replay brings its own.
+    random: Option<Random>,
     from_host: Vec<FromHost>,
     /// Reused for passing a client's cursor on.
     cursor_pixels: Vec<u32>,
@@ -142,6 +145,7 @@ impl EventLoop {
             desktop: Desktop::new(options),
             scene: Scene::default(),
             heard: Vec::new(),
+            random: None,
             from_host: Vec::new(),
             cursor_pixels: Vec::new(),
             wishes: Vec::new(),
@@ -294,7 +298,7 @@ impl EventLoop {
             Input::Keymap(keymap, size) => self.server.set_keymap(keymap, size),
             Input::HostSelection(board, types) => self.server.host_selection(board, types),
             Input::HostWants(board, kind, into) => self.server.host_wants(board, &kind, into),
-            Input::Seed(seed) => self.server.shared.tokens.seed(seed),
+            Input::Entropy(bytes) => self.server.shared.tokens.add_entropy(bytes),
             Input::Shown {
                 client,
                 surface,
@@ -306,6 +310,7 @@ impl EventLoop {
         if cfg!(debug_assertions) {
             self.server.check_invariants();
         }
+        self.restock();
         added
     }
 

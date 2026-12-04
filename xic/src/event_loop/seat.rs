@@ -3,7 +3,8 @@
 
 use layout::{Point, Rect, Size};
 
-use super::EventLoop;
+use super::{EventLoop, Input};
+use crate::backend::random::Random;
 use crate::config;
 use crate::log::Level;
 use crate::render::cpu::Canvas;
@@ -57,6 +58,34 @@ impl EventLoop {
         (size, drawn)
     }
 
+    /// Takes randomness for activation tokens from the system from now on.
+    /// Without it no token is granted, save those a replay brings.
+    pub fn use_system_randomness(&mut self) -> std::io::Result<()> {
+        self.random = Some(Random::system()?);
+        self.restock();
+        Ok(())
+    }
+
+    /// Each piece taken is an input, so that a recording holds it.
+    pub(super) fn restock(&mut self) {
+        while self.server.shared.tokens.wants_entropy() {
+            let Some(random) = &mut self.random else {
+                return;
+            };
+            match random.bytes() {
+                Ok(bytes) => {
+                    let input = Input::Entropy(bytes);
+                    self.record_input(&input);
+                    self.server.shared.tokens.add_entropy(bytes);
+                }
+                Err(error) => {
+                    crate::log!(Level::Warn, "no randomness for tokens: {error}");
+                    self.random = None;
+                }
+            }
+        }
+    }
+
     pub(super) fn start_programs(&mut self) {
         self.desktop.take_spawns(&mut self.spawns);
         let mut spawns = std::mem::take(&mut self.spawns);
@@ -68,12 +97,14 @@ impl EventLoop {
             };
             // The user asked for it: it may take the focus.
             let shared = &mut self.server.shared;
-            let token = shared.tokens.text();
-            shared.tokens.grant(token.clone(), shared.now);
+            let token = shared.tokens.grant(shared.now);
             let started = self.spawner.start(config::command(spawn), |command| {
                 listener.child_environment(command);
                 command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
-                command.env("XDG_ACTIVATION_TOKEN", token);
+                match token {
+                    Some(token) => command.env("XDG_ACTIVATION_TOKEN", token),
+                    None => command.env_remove("XDG_ACTIVATION_TOKEN"),
+                };
             });
             if let Err(error) = started {
                 crate::log!(Level::Warn, "{spawn:?} could not be started: {error}");
