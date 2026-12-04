@@ -326,6 +326,7 @@ impl Nested {
             self.send(|out| wl_surface::req::frame(out, surface, callback))?;
             self.waiting = true;
         }
+        self.ask_timing()?;
         self.send(|out| wl_surface::req::commit(out, surface))
     }
 }

@@ -16,6 +16,7 @@ mod invariants;
 mod objects;
 mod outputs;
 mod paint;
+mod presentation;
 pub mod registry;
 mod resources;
 mod screens;
@@ -45,6 +46,7 @@ pub use input::{Hit, REPEAT, Seat, Under};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
 pub use outputs::{Output, OutputInfo, Outputs};
 pub use paint::ClientPixels;
+pub use presentation::Shown;
 pub use registry::{Global, Trust};
 pub use resources::{Data, Hold, Request, Resources};
 pub use screens::OUTPUT_VERSION;
@@ -125,6 +127,10 @@ pub struct Shared {
     pub cursor_changed: bool,
     /// Counts the frames shown.
     pub frames: u64,
+    /// The pictures a display that says when it shows them was given, and
+    /// those it has answered for.
+    pub composed: u64,
+    pub answered: u64,
 }
 
 impl Shared {
@@ -188,6 +194,8 @@ impl Server {
                 cursor: Cursor::Default,
                 cursor_changed: false,
                 frames: 0,
+                composed: 0,
+                answered: 0,
             },
             line: Vec::new(),
         }
@@ -270,22 +278,6 @@ impl Server {
         match committed {
             Ok(()) => self.dispatch(id),
             Err(fault) => self.fail(id, fault),
-        }
-    }
-
-    /// A frame was shown: callbacks that waited for it fire.
-    pub fn frame(&mut self) {
-        self.shared.frames += 1;
-        for index in 0..self.clients.capacity() {
-            let Some(id) = self.clients.handle_at(index) else {
-                continue;
-            };
-            let Some(client) = self.clients.get_mut(id) else {
-                continue;
-            };
-            if let Err(fault) = client.with_cx(id, &mut self.shared, |cx| cx.fire_frames()) {
-                self.fail(id, fault);
-            }
         }
     }
 

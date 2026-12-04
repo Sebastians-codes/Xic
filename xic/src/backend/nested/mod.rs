@@ -10,9 +10,11 @@ pub mod dmabuf;
 mod events;
 mod gpu;
 mod objects;
+pub mod pace;
 pub mod probe;
 mod setup;
 mod swap;
+mod timing;
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -50,6 +52,8 @@ pub struct Nested {
     serials: u32,
     /// A frame callback is outstanding: wait for it before the next frame.
     waiting: bool,
+    /// A picture was sent that the host will say it showed, until taken.
+    composed: bool,
     clipboards: Clipboards,
     cursors: Cursors,
     /// The serial of the host's latest input, to take its selections with.
@@ -91,6 +95,7 @@ impl Nested {
             offer: None,
             serials: 0,
             waiting: false,
+            composed: false,
             keymap: None,
             clipboards: Clipboards::default(),
             cursors: Cursors::default(),

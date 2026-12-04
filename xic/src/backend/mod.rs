@@ -77,6 +77,21 @@ pub enum Event {
     },
     /// The last frame was shown and the next one is wanted.
     Frame,
+    /// A picture went to the display, which will say when it showed it.
+    Composed,
+    /// It showed the oldest picture it had not answered for.
+    Presented {
+        /// On `CLOCK_MONOTONIC`.
+        at: Duration,
+        /// Nanoseconds to the next refresh; 0 if that varies.
+        refresh: u32,
+        /// The display's count of refreshes.
+        sequence: u64,
+        /// As `wp_presentation_feedback.kind`.
+        flags: u32,
+    },
+    /// It never showed that picture.
+    Discarded,
     /// The window or the session is gone.
     Closed,
 }

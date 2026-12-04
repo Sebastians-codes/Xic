@@ -1,6 +1,7 @@
 //! What a client's objects stand for: its surfaces, regions, pools and
 //! buffers, found by object id.
 
+use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::time::Duration;
@@ -97,6 +98,9 @@ pub struct Hold {
 #[derive(Debug, Default)]
 pub struct Resources {
     pub hold: Option<Hold>,
+    /// Presentation feedbacks of pictures the display has not answered for,
+    /// each with the picture's number.
+    pub(super) awaiting: VecDeque<(u64, u32)>,
     /// Explicit synchronization.
     pub sync: Sync,
     /// Serials of the input this client was sent lately.

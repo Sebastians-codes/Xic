@@ -8,11 +8,8 @@ use wire::trace::{Direction, Message};
 
 use super::{ClientId, DISPLAY, Fault, Object, Objects, Resources, SERVER_ID, Shared, Trust};
 use crate::handlers::wl_surface::synced;
+use crate::log;
 use crate::surface::Effect;
-use crate::{handlers, log};
-
-/// A frame at the 60 Hz the nested window is shown with.
-const REFRESH_NANOSECONDS: u32 = 16_666_667;
 
 pub struct Cx<'a> {
     pub client: ClientId,
@@ -39,46 +36,6 @@ impl Cx<'_> {
     pub fn create(&mut self, id: u32, iface: Iface, version: u32) -> Result<(), Fault> {
         let object = Object { iface, version };
         self.objects.insert(id, object).map_err(Fault::new_id)
-    }
-
-    /// Fires the frame callbacks of everything visible.
-    pub fn fire_frames(&mut self) -> Result<(), Fault> {
-        let resources = &mut *self.resources;
-        resources
-            .surfaces
-            .take_frames(&mut resources.due, &mut resources.shown);
-        let mut due = std::mem::take(&mut resources.due);
-        let mut shown = std::mem::take(&mut resources.shown);
-        // Truncated on purpose: the protocol's milliseconds wrap.
-        let time = self.shared.now.as_millis() as u32;
-        let result = due
-            .drain(..)
-            .try_for_each(|callback| handlers::wl_callback::done(self, callback, time));
-        let result = result.and_then(|()| shown.drain(..).try_for_each(|f| self.presented(f)));
-        self.resources.due = due;
-        self.resources.shown = shown;
-        result
-    }
-
-    /// Tells a client its content has just been shown.
-    fn presented(&mut self, feedback: u32) -> Result<(), Fault> {
-        let now = self.shared.now;
-        let (seconds, nanoseconds) = (now.as_secs(), now.subsec_nanos());
-        let sequence = self.shared.frames;
-        self.send(feedback, |out| {
-            wp_presentation_feedback::ev::presented(
-                out,
-                feedback,
-                (seconds >> 32) as u32,
-                seconds as u32,
-                nanoseconds,
-                REFRESH_NANOSECONDS,
-                (sequence >> 32) as u32,
-                sequence as u32,
-                0,
-            )
-        })?;
-        self.destroy(feedback)
     }
 
     /// Does what the surface changes asked for: counts who keeps which

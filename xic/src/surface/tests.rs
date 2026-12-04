@@ -88,7 +88,7 @@ impl Client {
 
     fn due(&mut self) -> Vec<u32> {
         let mut due = Vec::new();
-        self.surfaces.take_frames(&mut due, &mut Vec::new());
+        self.surfaces.take_frames(&mut due, Some(&mut Vec::new()));
         self.surfaces.check_tree();
         due
     }

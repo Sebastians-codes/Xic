@@ -108,11 +108,15 @@ fn feedback_tells_which_content_was_presented_and_which_never_was() {
     c.commit(window.surface);
     c.pump(&mut server);
     assert!(c.seen.contains(&Seen::Discarded(replaced)));
-    assert!(!c.seen.contains(&Seen::Presented(shown)), "no frame yet");
+    let presented = |c: &TestClient| {
+        let of = |e: &Seen| matches!(e, Seen::Presented(feedback, ..) if *feedback == shown);
+        c.seen.iter().any(of)
+    };
+    assert!(!presented(&c), "no frame yet");
     server.frame();
     server.frame();
     c.roundtrip(&mut server);
-    assert!(c.seen.contains(&Seen::Presented(shown)), "{:?}", c.seen);
+    assert!(presented(&c), "{:?}", c.seen);
 }
 
 /// Two windows of one client, the second focused.

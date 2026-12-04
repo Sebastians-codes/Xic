@@ -10,7 +10,8 @@ use crate::server::{Order, OutputInfo, WindowRef, Wish};
 
 /// What the one monitor is called, and how often it refreshes (mHz).
 const CONNECTOR: &str = "nested";
-const REFRESH: i32 = 60_000;
+/// What the monitor is taken to refresh at until the display says.
+pub(super) const REFRESH: i32 = 60_000;
 
 #[derive(Default)]
 pub(super) struct Clients {
@@ -148,7 +149,7 @@ impl Desktop {
             model: self.monitor.model.clone(),
             position: (0, 0),
             size: (self.size.w, self.size.h),
-            refresh: REFRESH,
+            refresh: self.refresh,
         })
     }
 }

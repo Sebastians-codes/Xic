@@ -50,7 +50,17 @@ fn timing(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Op
         }
         Iface::WpPresentationFeedback => {
             match wp_presentation_feedback::Event::parse(opcode, args).unwrap() {
-                wp_presentation_feedback::Event::Presented { .. } => Some(Seen::Presented(object)),
+                wp_presentation_feedback::Event::Presented {
+                    tv_sec_hi,
+                    tv_sec_lo,
+                    tv_nsec,
+                    refresh,
+                    ..
+                } => {
+                    let seconds = u64::from(tv_sec_hi) << 32 | u64::from(tv_sec_lo);
+                    let at = std::time::Duration::new(seconds, tv_nsec);
+                    Some(Seen::Presented(object, at, refresh))
+                }
                 wp_presentation_feedback::Event::Discarded => Some(Seen::Discarded(object)),
                 wp_presentation_feedback::Event::SyncOutput { .. } => None,
             }

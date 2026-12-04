@@ -26,7 +26,10 @@ impl Host {
                 let wl_registry::Request::Bind { name, id: new } =
                     wl_registry::Request::parse(opcode, args)?;
                 let global = (name as usize).checked_sub(1);
-                let Some(&(iface, newest)) = global.and_then(|at| GLOBALS.get(at)) else {
+                let display = (name == PRESENTATION && self.display.refresh.is_some())
+                    .then_some((Iface::WpPresentation, 1));
+                let found = global.and_then(|at| GLOBALS.get(at)).copied();
+                let Some((iface, newest)) = found.or(display) else {
                     self.rules.violate(id, 0, format!("no global {name}"));
                     return Ok(());
                 };
@@ -44,6 +47,9 @@ impl Host {
                 }
                 if iface == Iface::WlSeat {
                     replies.push_back(Reply::Seat(new.id));
+                }
+                if iface == Iface::WpPresentation {
+                    replies.push_back(Reply::Clock(new.id));
                 }
             }
             Iface::WlCompositor => {
@@ -71,6 +77,7 @@ impl Host {
             Iface::XdgWmBase | Iface::XdgSurface | Iface::XdgToplevel => {
                 self.shell_request(iface, id, opcode, args)?;
             }
+            Iface::WpPresentation => self.presentation_request(opcode, args)?,
             Iface::WlShm | Iface::WlShmPool | Iface::WlBuffer => {
                 self.memory_request(iface, opcode, args)?;
             }
@@ -107,6 +114,7 @@ impl Host {
                 let damage = std::mem::take(&mut self.damage);
                 match self.attached.take() {
                     Some(buffer) => {
+                        self.committed();
                         self.seen.frames.push((buffer, damage));
                         replies.push_back(Reply::Shown);
                     }

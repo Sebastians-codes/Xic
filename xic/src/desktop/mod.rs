@@ -36,6 +36,8 @@ pub struct Desktop {
     /// The one monitor, as large as the backend says.
     monitor: MonitorId,
     size: Size,
+    /// Millihertz.
+    refresh: i32,
     options: Options,
     held: Held,
     /// Keys a bind took: their release is not for the clients either.
@@ -81,6 +83,7 @@ impl Desktop {
             layout: Layout::new(layout_config()),
             monitor: MonitorId::new("xic", "nested", "0"),
             size: Size::default(),
+            refresh: clients::REFRESH,
             options,
             held: Held::default(),
             swallowed: Vec::new(),
@@ -110,6 +113,27 @@ impl Desktop {
 
     pub fn size(&self) -> Size {
         self.size
+    }
+
+    /// The monitor's size and refresh rate: what clients are told of it.
+    pub fn mode(&self) -> (Size, i32) {
+        (self.size, self.refresh)
+    }
+
+    /// The display says a refresh takes this many nanoseconds; 0 if that
+    /// varies.
+    fn measured(&mut self, nanoseconds: u32) {
+        if nanoseconds == 0 {
+            return;
+        }
+        let nanoseconds = u64::from(nanoseconds);
+        // To the nearest: 6059138 ns is the panel's 165.040 Hz.
+        let millihertz = (1_000_000_000_000 + nanoseconds / 2) / nanoseconds;
+        let millihertz = i32::try_from(millihertz).unwrap_or(i32::MAX);
+        // Small differences between measurements are no new mode.
+        if millihertz.abs_diff(self.refresh).saturating_mul(200) > self.refresh.unsigned_abs() {
+            self.refresh = millihertz;
+        }
     }
 
     pub fn wants_to_quit(&self) -> bool {
@@ -214,6 +238,8 @@ impl Desktop {
             // The next frame of whatever moves.
             Event::Frame if self.animating() => self.apply(Action::Tick),
             Event::Frame => {}
+            Event::Presented { refresh, .. } => self.measured(refresh),
+            Event::Composed | Event::Discarded => {}
             Event::Closed => self.quit = true,
         }
     }

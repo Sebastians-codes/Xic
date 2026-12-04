@@ -36,6 +36,9 @@ const GLOBALS: [(Iface, u32); 7] = [
     (Iface::WlDataDeviceManager, 3),
 ];
 
+/// The registry name `wp_presentation` has after the others, when offered.
+const PRESENTATION: u32 = 8;
+
 #[derive(Clone, Copy)]
 pub struct Buffer {
     pub offset: i32,
@@ -70,6 +73,7 @@ pub struct Host {
     pub buffers: Vec<(u32, Buffer)>,
     pub seen: Seen,
     pub sharing: sharing::Sharing,
+    pub display: presentation::Display,
     pub size: (i32, i32),
     surface: u32,
     wm_base: u32,
@@ -116,6 +120,7 @@ impl Host {
             buffers: Vec::new(),
             seen: Seen::default(),
             sharing: Default::default(),
+            display: Default::default(),
             size,
             surface: 0,
             wm_base: 0,
@@ -191,9 +196,7 @@ impl Host {
     /// The next refresh: time passes and the waiting callbacks fire.
     pub fn frame(&mut self, server: &mut EventLoop) {
         server.advance(Duration::from_millis(16));
-        for callback in std::mem::take(&mut self.seen.callbacks) {
-            self.answer(Reply::Done(callback));
-        }
+        self.answer_callbacks();
     }
 
     /// Delivers what is queued and returns what xic's work allocated for it,
@@ -276,10 +279,13 @@ enum Reply {
     Done(u32),
     Deleted(u32),
     Seat(u32),
+    /// Which clock `wp_presentation` tells times on.
+    Clock(u32),
     Configure,
     Shown,
 }
 
+pub mod presentation;
 mod requests;
 mod sharing;
 pub mod strict;
@@ -288,7 +294,8 @@ impl Host {
     fn answer(&mut self, reply: Reply) {
         match reply {
             Reply::Globals(registry) => {
-                for (name, (iface, version)) in (1..).zip(GLOBALS) {
+                let display = self.display.refresh.map(|_| (Iface::WpPresentation, 1));
+                for (name, (iface, version)) in (1..).zip(GLOBALS.into_iter().chain(display)) {
                     self.send(|out| {
                         wl_registry::ev::global(out, registry, name, iface.name(), version)
                     });
@@ -302,6 +309,7 @@ impl Host {
             }
             Reply::Deleted(id) => self.send(|out| wl_display::ev::delete_id(out, 1, id)),
             Reply::Seat(seat) => self.send(|out| wl_seat::ev::capabilities(out, seat, 3)),
+            Reply::Clock(presentation) => self.bound_presentation(presentation),
             Reply::Configure => self.configure(self.size.0, self.size.1),
             Reply::Shown => {
                 if self.releases {

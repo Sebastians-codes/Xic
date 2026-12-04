@@ -1,15 +1,24 @@
-//! The CPU time this thread has used: what a frame costs us, whatever else
-//! the machine is doing.
+//! The system's clocks: the CPU time this thread has used, which is what a
+//! frame costs us whatever else the machine does, and the monotonic clock.
 
 use std::time::Duration;
 
 pub fn thread() -> Duration {
+    read(libc::CLOCK_THREAD_CPUTIME_ID)
+}
+
+/// `CLOCK_MONOTONIC`.
+pub fn monotonic() -> Duration {
+    read(libc::CLOCK_MONOTONIC)
+}
+
+fn read(clock: libc::clockid_t) -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: `time` is writable for the duration of the call.
-    let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
+    let result = unsafe { libc::clock_gettime(clock, &raw mut time) };
     // This clock exists on every Linux; zero would only blank a number.
     if result != 0 {
         return Duration::ZERO;
