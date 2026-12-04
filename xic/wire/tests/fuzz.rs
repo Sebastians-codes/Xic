@@ -1,0 +1,159 @@
+//! Random and damaged bytes into every generated parser and into a
+//! connection: an error or a message, never a panic.
+
+use std::collections::VecDeque;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+
+use wire::codec::{Args, Error};
+use wire::conn::{Conn, Fill};
+use wire::proto::*;
+use wire::trace::{Direction, Message};
+
+/// xorshift: our own PRNG, seeded so a failure reproduces.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % bound
+    }
+
+    /// A message body, mostly of small words so that lengths and ids are
+    /// often plausible, sometimes cut off mid-word.
+    fn body(&mut self) -> Vec<u8> {
+        let mut body = Vec::new();
+        for _ in 0..self.below(12) {
+            let word = match self.below(4) {
+                0 => 0,
+                1 => self.below(24) as u32,
+                2 => u32::MAX - self.below(8) as u32,
+                _ => self.below(u64::from(u32::MAX)) as u32,
+            };
+            body.extend_from_slice(&word.to_ne_bytes());
+        }
+        if self.below(4) == 0 {
+            body.truncate(body.len().saturating_sub(self.below(4) as usize));
+        }
+        body
+    }
+}
+
+type Parse = fn(u16, &[u8]) -> Result<(), Error>;
+
+macro_rules! parsers {
+    ($($module:ident),+ $(,)?) => {
+        [$( ($module::NAME, [
+            (|opcode, body| {
+                let mut fds = VecDeque::new();
+                $module::Request::parse(opcode, &mut Args::new(body, &mut fds)).map(|_| ())
+            }) as Parse,
+            (|opcode, body| {
+                let mut fds = VecDeque::new();
+                $module::Event::parse(opcode, &mut Args::new(body, &mut fds)).map(|_| ())
+            }) as Parse,
+        ]) ),+]
+    };
+}
+
+#[test]
+fn random_bodies_never_panic_any_parser_or_trace() {
+    let all = parsers!(
+        wl_display,
+        wl_registry,
+        wl_callback,
+        wl_compositor,
+        wl_shm_pool,
+        wl_shm,
+        wl_buffer,
+        wl_data_offer,
+        wl_data_source,
+        wl_data_device,
+        wl_data_device_manager,
+        wl_shell,
+        wl_shell_surface,
+        wl_surface,
+        wl_seat,
+        wl_pointer,
+        wl_keyboard,
+        wl_touch,
+        wl_output,
+        wl_region,
+        wl_subcompositor,
+        wl_subsurface,
+        wl_fixes,
+        wp_cursor_shape_manager_v1,
+        wp_cursor_shape_device_v1,
+        zxdg_decoration_manager_v1,
+        zxdg_toplevel_decoration_v1,
+        xdg_wm_base,
+        xdg_positioner,
+        xdg_surface,
+        xdg_toplevel,
+        xdg_popup,
+    );
+    assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let mut accepted = 0;
+    let mut rejected = 0;
+    for (name, parsers) in all {
+        let iface = Iface::from_name(name).unwrap();
+        let tables = [iface.requests(), iface.events()];
+        let directions = [Direction::Request, Direction::Event];
+        for side in 0..2 {
+            for opcode in 0..=tables[side].len() as u16 {
+                for _ in 0..40 {
+                    let body = random.body();
+                    match parsers[side](opcode, &body) {
+                        Ok(()) => accepted += 1,
+                        Err(_) => rejected += 1,
+                    }
+                    let line = Message {
+                        direction: directions[side],
+                        iface,
+                        object: 1,
+                        opcode,
+                        body: &body,
+                    };
+                    assert!(!line.to_string().is_empty());
+                }
+            }
+        }
+    }
+    assert!(accepted > 100 && rejected > 100, "{accepted} {rejected}");
+}
+
+#[test]
+fn random_streams_never_panic_a_connection() {
+    let mut random = Random(42);
+    for _ in 0..300 {
+        let (mut peer, socket) = UnixStream::pair().unwrap();
+        let mut conn = Conn::new(socket, 4096).unwrap();
+        let mut stream = Vec::new();
+        for _ in 0..random.below(20) {
+            let body = random.body();
+            let size = match random.below(8) {
+                0 => random.below(0x1_0000) as u32,
+                _ => 8 + body.len() as u32,
+            };
+            stream.extend_from_slice(&1_u32.to_ne_bytes());
+            stream.extend_from_slice(&(size << 16).to_ne_bytes());
+            stream.extend_from_slice(&body);
+        }
+        peer.write_all(&stream).unwrap();
+        drop(peer);
+        'read: while conn.fill().is_ok_and(|fill| fill != Fill::Closed) {
+            loop {
+                match conn.next_message() {
+                    Ok(Some(mut message)) => {
+                        let _ = wl_surface::Request::parse(message.opcode, &mut message.args);
+                    }
+                    Ok(None) => break,
+                    Err(_) => break 'read,
+                }
+            }
+        }
+    }
+}

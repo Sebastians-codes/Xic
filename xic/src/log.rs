@@ -1,10 +1,10 @@
 //! Logging to stderr, filtered by `XIC_LOG` (`off`, `error`, `warn`, `info`,
-//! `debug`). Owns the level and the line format; not protocol tracing, which
-//! `XIC_DEBUG=protocol` switches on in `wire`.
+//! `debug`), and the output of protocol tracing (`XIC_DEBUG=protocol`). Owns
+//! the levels and the line format; `wire::trace` formats the messages.
 
 use std::fmt;
 use std::io::Write;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -26,6 +26,7 @@ const NAMES: [(&str, Level); 5] = [
 const DEFAULT: Level = Level::Info;
 
 static MAX: AtomicU8 = AtomicU8::new(DEFAULT as u8);
+static PROTOCOL: AtomicBool = AtomicBool::new(false);
 
 impl Level {
     pub fn parse(text: &str) -> Option<Level> {
@@ -55,8 +56,11 @@ pub fn level_from(value: Option<&str>) -> Result<Level, Level> {
     }
 }
 
-/// Sets the filter from `XIC_LOG`. Call once at startup.
+/// Sets the filter from `XIC_LOG` and tracing from `XIC_DEBUG`. Call once at
+/// startup.
 pub fn init() {
+    let debug = std::env::var_os("XIC_DEBUG").map(|v| v.to_string_lossy().into_owned());
+    set_protocol_trace(wire::trace::requested(debug.as_deref()));
     let value = std::env::var_os("XIC_LOG").map(|v| v.to_string_lossy().into_owned());
     match level_from(value.as_deref()) {
         Ok(level) => set_max(level),
@@ -82,6 +86,22 @@ pub fn max() -> Level {
 
 pub fn enabled(level: Level) -> bool {
     level.passes(max())
+}
+
+pub fn set_protocol_trace(on: bool) {
+    PROTOCOL.store(on, Ordering::Relaxed);
+}
+
+pub fn protocol_trace() -> bool {
+    PROTOCOL.load(Ordering::Relaxed)
+}
+
+/// Writes one protocol message when tracing is on. Asking for the trace is
+/// enough: `XIC_LOG` does not filter it.
+pub fn protocol(message: &wire::trace::Message<'_>) {
+    if protocol_trace() {
+        emit(Level::Debug, "protocol", format_args!("{message}"));
+    }
 }
 
 pub fn write_line(
@@ -162,6 +182,14 @@ mod tests {
         assert_eq!(evaluated, 0);
         assert!(enabled(Level::Error));
         set_max(DEFAULT);
+    }
+
+    #[test]
+    fn protocol_trace_is_off_until_asked_for() {
+        assert!(!protocol_trace());
+        set_protocol_trace(true);
+        assert!(protocol_trace());
+        set_protocol_trace(false);
     }
 
     #[test]

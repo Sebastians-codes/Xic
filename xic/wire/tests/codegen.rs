@@ -39,6 +39,19 @@ fn escapes_keywords_and_leading_digits() {
 }
 
 #[test]
+fn keeps_names_apart_from_the_ones_the_generated_code_uses() {
+    let code = generate(&interface(
+        "<request name=\"a\"><arg name=\"body\" type=\"uint\"/></request>\
+         <enum name=\"req\"/><enum name=\"ev\"/>",
+    ))
+    .unwrap();
+    assert!(code.contains("body_: u32) ->"));
+    assert!(code.contains("body.uint(body_)?;"));
+    assert!(code.contains("pub mod req_ {"));
+    assert!(code.contains("pub mod ev_ {"));
+}
+
+#[test]
 fn accepts_a_well_formed_interface() {
     let code = generate(&interface("")).unwrap();
     assert!(code.contains("pub const VERSION: u32 = 2;"));
@@ -50,6 +63,8 @@ fn rejects_what_it_cannot_generate_faithfully() {
     for inner in [
         "<request/>",
         "<request name=\"a b\"/>",
+        "<request name=\"_\"/>",
+        "<request name=\"\"/>",
         "<request name=\"x(){}\"/>",
         "<request name=\"a\"><arg name=\"b\"/></request>",
         "<request name=\"a\"><arg name=\"b\" type=\"double\"/></request>",

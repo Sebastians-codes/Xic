@@ -41,7 +41,7 @@ fn module(out: &mut String, interface: &Interface) {
         interface.version
     );
     for e in &interface.enums {
-        let _ = writeln!(out, "pub mod {} {{", snake(&e.name));
+        let _ = writeln!(out, "pub mod {} {{", enum_module(&e.name));
         for (entry, value) in &e.entries {
             let _ = writeln!(out, "pub const {}: u32 = {value};", constant(entry));
         }
@@ -49,9 +49,19 @@ fn module(out: &mut String, interface: &Interface) {
     }
     emit::message_enum(out, Direction::Request, &interface.requests);
     emit::message_enum(out, Direction::Event, &interface.events);
+    emit::signatures(out, Direction::Request, &interface.requests);
+    emit::signatures(out, Direction::Event, &interface.events);
     emit::writers(out, Direction::Request, &interface.requests);
     emit::writers(out, Direction::Event, &interface.events);
     out.push_str("}\n");
+}
+
+/// An enum's module name, kept apart from the writer modules.
+fn enum_module(name: &str) -> String {
+    match name {
+        "req" | "ev" => format!("{name}_"),
+        other => snake(other),
+    }
 }
 
 fn iface_enum(out: &mut String, interfaces: &[Interface]) {
@@ -74,6 +84,20 @@ fn iface_enum(out: &mut String, interfaces: &[Interface]) {
             let _ = writeln!(
                 out,
                 "Self::{variant} => {}::{field},",
+                snake(&interface.name)
+            );
+        }
+        out.push_str("}\n}\n");
+    }
+    for (function, table) in [("requests", "REQUESTS"), ("events", "EVENTS")] {
+        let _ = writeln!(
+            out,
+            "pub fn {function}(self) -> &'static [crate::desc::Signature] {{\nmatch self {{"
+        );
+        for (interface, variant) in interfaces.iter().zip(&variants) {
+            let _ = writeln!(
+                out,
+                "Self::{variant} => {}::{table},",
                 snake(&interface.name)
             );
         }

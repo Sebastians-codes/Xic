@@ -67,7 +67,8 @@ fn required<'a>(element: &'a Element, attribute: &str) -> Result<&'a str, String
 fn name(element: &Element) -> Result<String, String> {
     let name = required(element, "name")?;
     let safe = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
-    if name.is_empty() || !name.bytes().all(safe) {
+    // A name of only `_` would leave no variant name.
+    if !name.bytes().all(safe) || !name.bytes().any(|b| b != b'_') {
         return Err(format!("bad name {name:?} on <{}>", element.name));
     }
     Ok(name.to_owned())

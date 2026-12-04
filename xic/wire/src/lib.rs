@@ -4,6 +4,10 @@
 #![deny(unsafe_code)]
 
 pub mod codec;
+pub mod conn;
+pub mod desc;
+pub mod ids;
+pub mod trace;
 
 /// One module per interface, and `Iface` over all of them.
 #[allow(clippy::too_many_arguments)]

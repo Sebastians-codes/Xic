@@ -1,5 +1,5 @@
 //! The per-direction part of an interface module: the `Request`/`Event` enum
-//! with its parser, and the writer functions in `req`/`ev`.
+//! with its parser, its signature table, and the writer functions in `req`/`ev`.
 
 use std::fmt::Write;
 
@@ -142,6 +142,44 @@ fn is_destructor(out: &mut String, messages: &[Message]) {
     out.push_str("}\n");
 }
 
+/// The kind of an argument as `desc::Kind` names it.
+fn described(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Int => "Int",
+        Kind::Uint => "Uint",
+        Kind::Fixed => "Fixed",
+        Kind::String { .. } => "String",
+        Kind::Object { .. } => "Object",
+        Kind::NewId => "NewId",
+        Kind::AnyNewId => "AnyNewId",
+        Kind::Array => "Array",
+        Kind::Fd => "Fd",
+    }
+}
+
+/// The `REQUESTS`/`EVENTS` table: names and argument kinds, by opcode.
+pub fn signatures(out: &mut String, direction: Direction, messages: &[Message]) {
+    let table = match direction {
+        Direction::Request => "REQUESTS",
+        Direction::Event => "EVENTS",
+    };
+    let _ = writeln!(out, "pub const {table}: &[crate::desc::Signature] = &[");
+    for message in messages {
+        let kinds: Vec<String> = message
+            .args
+            .iter()
+            .map(|a| format!("crate::desc::Kind::{}", described(a.kind)))
+            .collect();
+        let _ = writeln!(
+            out,
+            "crate::desc::Signature {{ name: \"{}\", args: &[{}] }},",
+            message.name,
+            kinds.join(", ")
+        );
+    }
+    out.push_str("];\n");
+}
+
 pub fn writers(out: &mut String, direction: Direction, messages: &[Message]) {
     let _ = writeln!(out, "pub mod {} {{", direction.writer_module());
     for (opcode, message) in messages.iter().enumerate() {
@@ -150,10 +188,10 @@ pub fn writers(out: &mut String, direction: Direction, messages: &[Message]) {
     out.push_str("}\n");
 }
 
-/// A writer parameter's name, kept apart from the two fixed parameters.
+/// A writer parameter's name, kept apart from the names the writer uses.
 fn parameter(arg: &Arg) -> String {
     match arg.name.as_str() {
-        "out" | "this" => format!("{}_", arg.name),
+        "out" | "this" | "body" => format!("{}_", arg.name),
         other => snake(other),
     }
 }
