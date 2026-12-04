@@ -2,6 +2,9 @@
 //! and the passed-in time. Pure: it turns input into layout actions and the
 //! layout into a scene. It draws nothing and talks to no one.
 
+mod pointer;
+mod repeat;
+
 use std::time::Duration;
 
 use layout::{
@@ -12,6 +15,7 @@ use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Command, Held};
 use crate::render::scene::{self, Paint, Scene};
+use repeat::Repeat;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -27,6 +31,9 @@ pub struct Desktop {
     size: Size,
     options: Options,
     held: Held,
+    repeat: Repeat,
+    /// The window the pointer is over.
+    hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
     numbers: Vec<(WindowId, u32)>,
     opened: u32,
@@ -58,6 +65,8 @@ impl Desktop {
             size: Size::default(),
             options,
             held: Held::default(),
+            repeat: Repeat::default(),
+            hovered: None,
             numbers: Vec::new(),
             opened: 0,
             effects: Vec::new(),
@@ -89,21 +98,49 @@ impl Desktop {
         self.layout.animating()
     }
 
+    /// Notes the time, for what happens before the next event.
+    pub fn set_time(&mut self, now: Duration) {
+        self.now = now;
+    }
+
+    /// When something is due without any event: only while a repeating key is
+    /// held.
+    pub fn deadline(&self) -> Option<Duration> {
+        self.repeat.due()
+    }
+
+    /// Does what is due by now.
+    pub fn timeout(&mut self) {
+        let Some(code) = self.repeat.fire(self.now) else {
+            return;
+        };
+        match bindings::press(code, self.held, self.options.alt_is_mod) {
+            Some(Command::Layout(action)) if self.repeat.is_of(&action) => self.apply(action),
+            // The modifiers changed under the key: it means something else.
+            _ => self.repeat.stop(),
+        }
+    }
+
     pub fn handle(&mut self, event: Event, now: Duration) {
         self.now = now;
         match event {
             Event::Resized(size) => self.resize(size),
             Event::Modifiers(mask) => self.held = Held::from_xkb(mask),
-            Event::FocusLost => self.held = Held::default(),
+            Event::FocusLost => {
+                self.held = Held::default();
+                self.repeat.stop();
+            }
+            Event::RepeatInfo { rate, delay } => self.repeat.configure(rate, delay),
             Event::Key {
                 code,
                 pressed: true,
-            } => match bindings::press(code, self.held, self.options.alt_is_mod) {
-                Some(Command::Layout(action)) => self.apply(action),
-                Some(Command::Quit) => self.quit = true,
-                None => {}
-            },
-            Event::Key { pressed: false, .. } => {}
+            } => self.press(code),
+            Event::Key {
+                code,
+                pressed: false,
+            } => self.repeat.release(code),
+            Event::Pointer { x, y } => self.point(x, y),
+            Event::PointerLeft => self.hovered = None,
             Event::Wheel { down } => {
                 if let Some(to) = bindings::wheel(down, self.held, self.options.alt_is_mod) {
                     self.apply(Action::WheelWorkspace(to));
@@ -113,6 +150,21 @@ impl Desktop {
             Event::Frame if self.animating() => self.apply(Action::Tick),
             Event::Frame => {}
             Event::Closed => self.quit = true,
+        }
+    }
+
+    fn press(&mut self, code: u32) {
+        // Whatever was repeating, a new key ends it.
+        self.repeat.stop();
+        match bindings::press(code, self.held, self.options.alt_is_mod) {
+            Some(Command::Layout(action)) => {
+                if bindings::repeats(&action) {
+                    self.repeat.start(code, action.clone(), self.now);
+                }
+                self.apply(action);
+            }
+            Some(Command::Quit) => self.quit = true,
+            None => {}
         }
     }
 

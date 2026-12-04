@@ -290,6 +290,32 @@ impl Host {
         });
     }
 
+    /// Presses or releases one key.
+    pub fn press(&mut self, code: u32, down: bool) {
+        let keyboard = self.keyboard;
+        self.send(|out| wl_keyboard::ev::key(out, keyboard, 3, 0, code, u32::from(down)));
+    }
+
+    pub fn repeat_info(&mut self, rate: i32, delay: i32) {
+        let keyboard = self.keyboard;
+        self.send(|out| wl_keyboard::ev::repeat_info(out, keyboard, rate, delay));
+    }
+
+    pub fn leave_keyboard(&mut self) {
+        let (keyboard, surface) = (self.keyboard, self.surface);
+        self.send(|out| wl_keyboard::ev::leave(out, keyboard, 4, surface));
+    }
+
+    pub fn motion(&mut self, x: i32, y: i32) {
+        let pointer = self.pointer;
+        self.send(|out| wl_pointer::ev::motion(out, pointer, 0, Fixed(x * 256), Fixed(y * 256)));
+    }
+
+    pub fn leave_pointer(&mut self) {
+        let (pointer, surface) = (self.pointer, self.surface);
+        self.send(|out| wl_pointer::ev::leave(out, pointer, 8, surface));
+    }
+
     pub fn keymap(&mut self) {
         let keyboard = self.keyboard;
         let fd: OwnedFd = File::open("/dev/null").unwrap().into();

@@ -131,6 +131,160 @@ fn a_scroll_is_animated_by_frames_until_it_settles() {
     assert!(!desktop.dirty());
 }
 
+fn at(ms: u64) -> Duration {
+    Duration::from_millis(ms)
+}
+
+/// A desktop at rest, its keys repeating 25 times a second after 600 ms.
+fn repeating(demo: u32) -> Desktop {
+    let mut desktop = desktop(demo);
+    desktop.handle(Event::Frame, at(1000));
+    let info = Event::RepeatInfo {
+        rate: 25,
+        delay: at(600),
+    };
+    desktop.handle(info, at(1000));
+    desktop.handle(Event::Modifiers(LOGO), at(1000));
+    desktop
+}
+
+fn down(desktop: &mut Desktop, code: u32, ms: u64) {
+    desktop.handle(
+        Event::Key {
+            code,
+            pressed: true,
+        },
+        at(ms),
+    );
+}
+
+/// The loop's part: the time arrives and what is due is done.
+fn reach(desktop: &mut Desktop, ms: u64) {
+    desktop.set_time(at(ms));
+    desktop.timeout();
+}
+
+/// Which column of the current workspace has focus.
+fn focused(desktop: &Desktop) -> usize {
+    let layout = desktop.layout();
+    let ws = layout.workspace(layout.current_workspace()).unwrap();
+    let focus = layout.focus().unwrap();
+    let holds = |c: &layout::Column| c.windows().contains(&focus);
+    ws.columns().iter().position(holds).unwrap()
+}
+
+#[test]
+fn a_held_focus_key_repeats_until_it_is_released() {
+    let mut desktop = repeating(6);
+    assert_eq!(desktop.deadline(), None);
+    down(&mut desktop, key::H, 1000);
+    assert_eq!((focused(&desktop), desktop.deadline()), (4, Some(at(1600))));
+    reach(&mut desktop, 1599);
+    assert_eq!(focused(&desktop), 4);
+    reach(&mut desktop, 1600);
+    reach(&mut desktop, 1640);
+    assert_eq!(focused(&desktop), 2);
+    let release = Event::Key {
+        code: key::H,
+        pressed: false,
+    };
+    desktop.handle(release, at(1650));
+    assert_eq!(desktop.deadline(), None);
+    reach(&mut desktop, 5000);
+    assert_eq!(focused(&desktop), 2);
+}
+
+#[test]
+fn losing_the_keyboard_releases_the_key_and_the_modifiers() {
+    let mut desktop = repeating(3);
+    down(&mut desktop, key::H, 1000);
+    desktop.handle(Event::FocusLost, at(1100));
+    assert_eq!(desktop.deadline(), None);
+    // No modifier sticks: the bare key does nothing now.
+    down(&mut desktop, key::H, 1200);
+    assert_eq!((focused(&desktop), desktop.deadline()), (1, None));
+}
+
+#[test]
+fn letting_go_of_mod_ends_the_repeat() {
+    let mut desktop = repeating(3);
+    down(&mut desktop, key::H, 1000);
+    desktop.handle(Event::Modifiers(0), at(1100));
+    reach(&mut desktop, 1600);
+    assert_eq!((focused(&desktop), desktop.deadline()), (1, None));
+}
+
+#[test]
+fn another_key_takes_the_repeat_over_and_unrepeatable_ones_end_it() {
+    let mut desktop = repeating(3);
+    down(&mut desktop, key::H, 1000);
+    down(&mut desktop, key::L, 1100);
+    assert_eq!(desktop.deadline(), Some(at(1700)));
+    down(&mut desktop, key::ENTER, 1200);
+    assert_eq!(desktop.deadline(), None);
+}
+
+/// A point inside the window in the given column.
+fn over(desktop: &Desktop, column: usize) -> Event {
+    let layout = desktop.layout();
+    let ws = layout.workspace(layout.current_workspace()).unwrap();
+    let window = ws.columns()[column].windows()[0];
+    let rect = layout.placement(window).unwrap().rect;
+    Event::Pointer {
+        x: rect.loc.x.max(0) + 1,
+        y: rect.loc.y + 1,
+    }
+}
+
+fn rects(desktop: &mut Desktop) -> Vec<layout::Rect> {
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    let fills = scene.elements.iter();
+    let fills = fills.filter(|e| e.content == crate::render::scene::Content::Fill);
+    fills.map(|e| e.rect).collect()
+}
+
+#[test]
+fn the_pointer_focuses_the_window_it_moves_into() {
+    let mut desktop = repeating(2);
+    assert_eq!(focused(&desktop), 1);
+    let event = over(&desktop, 0);
+    send(&mut desktop, event);
+    assert_eq!(focused(&desktop), 0);
+}
+
+#[test]
+fn the_pointer_never_scrolls_even_onto_a_window_partly_out_of_view() {
+    let mut desktop = repeating(3);
+    // Two thirds wide, so the one left of it only partly shows.
+    down(&mut desktop, key::R, 1000);
+    desktop.handle(Event::Frame, at(5000));
+    let before = rects(&mut desktop);
+    let event = over(&desktop, 1);
+    desktop.handle(event, at(5000));
+    assert_eq!(focused(&desktop), 1);
+    assert!(!desktop.animating());
+    assert_eq!(rects(&mut desktop), before);
+    assert!(before.iter().any(|r| r.loc.x < 0), "{before:?}");
+}
+
+#[test]
+fn a_pointer_over_nothing_or_resting_leaves_focus_alone() {
+    let mut desktop = repeating(2);
+    send(&mut desktop, Event::Pointer { x: 0, y: 0 });
+    assert_eq!(focused(&desktop), 1);
+    let first = over(&desktop, 0);
+    send(&mut desktop, first);
+    // The keyboard moves on; moving within the same window changes nothing.
+    down(&mut desktop, key::L, 2000);
+    send(&mut desktop, first);
+    assert_eq!(focused(&desktop), 1);
+    // Leaving and coming back is entering it again.
+    send(&mut desktop, Event::PointerLeft);
+    send(&mut desktop, first);
+    assert_eq!(focused(&desktop), 0);
+}
+
 #[test]
 fn the_wheel_with_mod_steps_workspaces() {
     let mut desktop = desktop(0);

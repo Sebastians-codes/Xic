@@ -1,8 +1,8 @@
 //! The one loop: it waits in `poll()` and turns what happened into inputs.
 //! Every input to the server and the desktop enters through
 //! `EventLoop::input`, so that recording and replay have a single place to
-//! hook. Single-threaded, and it sets no timers of its own: with nothing to do
-//! it sleeps.
+//! hook. Single-threaded, and with nothing to do it sleeps: it limits a wait
+//! only while a held key is due to repeat.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -29,6 +29,8 @@ pub enum Input {
     Writable(ClientId),
     /// The clock moved to this time.
     Clock(Duration),
+    /// The time something was waiting for has come.
+    Due,
     /// The nested backend's host has something for us.
     Host,
     /// A backend reports input or a change of its monitor.
@@ -134,7 +136,11 @@ impl EventLoop {
             Input::Connected(conn, trust) => added = Some(self.server.add(*conn, trust)),
             Input::Readable(id) => self.readable(id),
             Input::Writable(id) => self.server.flush(id),
-            Input::Clock(now) => self.server.shared.now = now,
+            Input::Clock(now) => {
+                self.server.shared.now = now;
+                self.desktop.set_time(now);
+            }
+            Input::Due => self.desktop.timeout(),
             Input::Host => self.hear_host(),
             Input::Backend(event) => self.desktop.handle(event, self.server.shared.now),
         }
@@ -158,6 +164,20 @@ impl EventLoop {
             self.input(Input::Backend(event));
         }
         self.heard = heard;
+    }
+
+    fn now(&self) -> Duration {
+        match &self.backend {
+            Backend::Headless(backend) => backend.now(),
+            Backend::Nested(nested) => nested.clock.now(),
+        }
+    }
+
+    /// How long a wait without a limit may take: `None`, for ever, unless
+    /// something is due, which only a held key makes so.
+    pub fn sleep_limit(&self) -> Option<Duration> {
+        let due = self.desktop.deadline()?;
+        Some(due.saturating_sub(self.now()))
     }
 
     /// Shows the desktop if it changed and the backend can take a frame.
@@ -211,14 +231,12 @@ impl EventLoop {
                 .watch(client.conn.as_fd(), client.conn.pending() > 0);
             self.watched.push(id);
         }
-        let ready = self.polled.wait(timeout)?;
-        if ready > 0 {
+        let limit = [timeout, self.sleep_limit()].into_iter().flatten().min();
+        let ready = self.polled.wait(limit)?;
+        let now = self.now();
+        let due = self.desktop.deadline().is_some_and(|due| due <= now);
+        if ready > 0 || due {
             self.wakeups.record();
-        }
-        if let Backend::Nested(nested) = &self.backend
-            && ready > 0
-        {
-            let now = nested.clock.now();
             self.input(Input::Clock(now));
         }
         if first == 1 && self.polled.readable(0) {
@@ -232,6 +250,10 @@ impl EventLoop {
             if self.polled.readable(first + index) {
                 self.input(Input::Readable(id));
             }
+        }
+        // After what arrived: a key released just now repeats no more.
+        if self.desktop.deadline().is_some_and(|due| due <= now) {
+            self.input(Input::Due);
         }
         self.server.flush_all();
         self.present()?;

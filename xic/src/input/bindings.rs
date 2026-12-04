@@ -95,6 +95,22 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     action.map(Command::Layout)
 }
 
+/// Whether holding the keys of an action does it again and again: focusing,
+/// moving and resizing, not opening, closing, toggling or changing workspace.
+pub fn repeats(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::FocusColumn(_)
+            | Action::FocusWindow(_)
+            | Action::MoveColumn { .. }
+            | Action::MoveWindow(_)
+            | Action::ConsumeOrExpel(_)
+            | Action::CyclePresetWidth
+            | Action::GrowWidth
+            | Action::ShrinkWidth
+    )
+}
+
 /// Which way `Mod` plus the wheel steps through workspaces.
 pub fn wheel(down: bool, held: Held, alt_is_mod: bool) -> Option<Vertical> {
     let chord = chord(held, alt_is_mod)?;

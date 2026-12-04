@@ -137,6 +137,27 @@ fn accepts_mod_wheel_and_rejects_the_bare_wheel() {
 }
 
 #[test]
+fn accepts_focus_move_and_width_for_repeating() {
+    for code in [key::H, key::J, key::R, key::MINUS, key::EQUAL] {
+        assert!(repeats(&layout(code, LOGO).unwrap()), "{code}");
+    }
+    for code in [key::L, key::K, key::COMMA] {
+        assert!(repeats(&layout(code, SHIFT).unwrap()), "{code}");
+    }
+    assert!(repeats(&layout(key::H, LOGO_ALT).unwrap()));
+}
+
+#[test]
+fn rejects_repeating_what_opens_closes_toggles_or_switches() {
+    for code in [key::ENTER, key::Q, key::F, key::DIGIT_1] {
+        assert!(!repeats(&layout(code, LOGO).unwrap()), "{code}");
+    }
+    for code in [key::F, key::DIGIT_1] {
+        assert!(!repeats(&layout(code, SHIFT).unwrap()), "{code}");
+    }
+}
+
+#[test]
 fn reads_the_standard_modifier_bits() {
     assert_eq!(Held::from_xkb(0x40), LOGO);
     assert_eq!(Held::from_xkb(0x41), SHIFT);

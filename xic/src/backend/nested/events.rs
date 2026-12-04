@@ -1,9 +1,10 @@
 //! What the host sends, turned into backend events and answers.
 
 use std::io;
+use std::time::Duration;
 
 use layout::Size;
-use wire::codec::{Args, Error};
+use wire::codec::{Args, Error, Fixed};
 use wire::proto::{
     wl_buffer, wl_callback, wl_display, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
     wl_surface, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1, xdg_surface, xdg_toplevel,
@@ -25,7 +26,7 @@ enum Heard {
     Proposed(i32, i32),
     Configure(u32),
     Seat(u32),
-    PointerEntered(u32),
+    PointerEntered(u32, Event),
     BufferFree(u32),
     FrameShown,
     Event(Event),
@@ -91,7 +92,10 @@ impl Nested {
                 Ok(())
             }
             Heard::Seat(capabilities) => self.take_input(from, capabilities),
-            Heard::PointerEntered(serial) => self.show_cursor(serial),
+            Heard::PointerEntered(serial, at) => {
+                events.push(at);
+                self.show_cursor(serial)
+            }
             Heard::BufferFree(serial) => {
                 self.buffers.release(serial);
                 Ok(())
@@ -218,14 +222,38 @@ fn keyboard(event: wl_keyboard::Event<'_>) -> Heard {
             ..
         } => Heard::Event(Event::Modifiers(mods_depressed | mods_latched)),
         Key::Leave { .. } => Heard::Event(Event::FocusLost),
+        Key::RepeatInfo { rate, delay } => Heard::Event(Event::RepeatInfo {
+            rate: u32::try_from(rate).unwrap_or(0),
+            delay: Duration::from_millis(u64::try_from(delay).unwrap_or(0)),
+        }),
         // The keymap's descriptor is dropped here: xic binds physical keys.
-        Key::Keymap { .. } | Key::Enter { .. } | Key::RepeatInfo { .. } => Heard::Nothing,
+        // Keys already down when we get the keyboard were not pressed for us.
+        Key::Keymap { .. } | Key::Enter { .. } => Heard::Nothing,
+    }
+}
+
+/// The whole logical pixel a surface coordinate lies in.
+fn position(x: Fixed, y: Fixed) -> Event {
+    Event::Pointer {
+        x: x.0 >> 8,
+        y: y.0 >> 8,
     }
 }
 
 fn pointer(event: wl_pointer::Event) -> Heard {
     match event {
-        wl_pointer::Event::Enter { serial, .. } => Heard::PointerEntered(serial),
+        wl_pointer::Event::Enter {
+            serial,
+            surface_x,
+            surface_y,
+            ..
+        } => Heard::PointerEntered(serial, position(surface_x, surface_y)),
+        wl_pointer::Event::Motion {
+            surface_x,
+            surface_y,
+            ..
+        } => Heard::Event(position(surface_x, surface_y)),
+        wl_pointer::Event::Leave { .. } => Heard::Event(Event::PointerLeft),
         wl_pointer::Event::Axis { axis, value, .. }
             if axis == wl_pointer::axis::VERTICAL_SCROLL && value.0 != 0 =>
         {

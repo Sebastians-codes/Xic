@@ -10,6 +10,8 @@ pub mod poll;
 #[allow(unsafe_code)]
 pub mod shm;
 
+use std::time::Duration;
+
 use layout::Size;
 
 /// What a backend reports.
@@ -21,6 +23,17 @@ pub enum Event {
     Modifiers(u32),
     /// Keys are no longer ours: nothing is held.
     FocusLost,
+    /// How held keys repeat: times per second (0: not at all) after a delay.
+    RepeatInfo {
+        rate: u32,
+        delay: Duration,
+    },
+    /// Where the pointer is on the monitor.
+    Pointer {
+        x: i32,
+        y: i32,
+    },
+    PointerLeft,
     /// An evdev key code.
     Key {
         code: u32,

@@ -135,6 +135,73 @@ fn scrolling_follows_the_host_frame_by_frame_and_then_stops() {
 }
 
 #[test]
+fn moving_the_pointer_over_a_window_focuses_it_without_scrolling() {
+    let (mut host, mut server) = demo(2);
+    host.enter_pointer();
+    host.motion(W - 20, 20);
+    host.pump(&mut server);
+    assert_eq!(host.pixel(W - 6, 20), config::FOCUS_RING);
+    host.motion(20, 20);
+    host.pump(&mut server);
+    assert_eq!(host.pixel(5, 20), config::FOCUS_RING);
+    assert_eq!(host.pixel(W - 6, 20), config::DEMO_COLOURS[1]);
+    assert_eq!(host.seen.frame_requests, 0);
+    host.leave_pointer();
+    host.pump(&mut server);
+}
+
+#[test]
+fn a_held_key_repeats_and_nothing_is_waited_for_after_the_release() {
+    let (mut host, mut server) = demo(6);
+    host.repeat_info(25, 600);
+    host.modifiers(LOGO);
+    host.pump(&mut server);
+    assert_eq!(server.sleep_limit(), None);
+    host.press(key::H, true);
+    host.pump(&mut server);
+    let first = server.desktop().layout().focus();
+    let wait = server.sleep_limit().expect("armed");
+    assert!(wait <= Duration::from_millis(600), "{wait:?}");
+    server.advance(wait);
+    host.pump(&mut server);
+    assert_ne!(server.desktop().layout().focus(), first);
+    assert!(server.sleep_limit().is_some());
+    host.press(key::H, false);
+    host.pump(&mut server);
+    assert_idle(&mut server);
+}
+
+#[test]
+fn leaving_the_keyboard_with_a_key_held_leaves_nothing_behind() {
+    let (mut host, mut server) = demo(3);
+    host.repeat_info(25, 600);
+    host.modifiers(LOGO);
+    host.press(key::H, true);
+    host.pump(&mut server);
+    assert!(server.sleep_limit().is_some());
+    host.leave_keyboard();
+    host.pump(&mut server);
+    assert_idle(&mut server);
+    // Mod is not stuck: a bare key does nothing.
+    let focus = server.desktop().layout().focus();
+    host.press(key::H, true);
+    host.press(key::H, false);
+    host.pump(&mut server);
+    assert_eq!(server.desktop().layout().focus(), focus);
+}
+
+/// Nothing is ready, nothing is due and nothing is being waited for.
+fn assert_idle(server: &mut EventLoop) {
+    assert_eq!(server.sleep_limit(), None);
+    let mark = server.wakeups().total();
+    for _ in 0..3 {
+        server.advance(Duration::from_secs(10));
+        assert_eq!(server.turn(Some(Duration::ZERO)).unwrap(), 0);
+    }
+    assert_eq!(server.wakeups().since(mark), 0);
+}
+
+#[test]
 fn settled_means_no_frames_no_requests_and_no_wakeups() {
     let (mut host, mut server) = demo(3);
     press(&mut host, &mut server, LOGO, key::R);
