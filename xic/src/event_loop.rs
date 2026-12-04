@@ -1,7 +1,8 @@
 //! The one loop: it waits in `poll()` and turns what happened into inputs.
-//! Every input to the server enters through `EventLoop::input`, so that
-//! recording and replay have a single place to hook. Single-threaded, and it
-//! sets no timers of its own: with nothing to do it sleeps.
+//! Every input to the server and the desktop enters through
+//! `EventLoop::input`, so that recording and replay have a single place to
+//! hook. Single-threaded, and it sets no timers of its own: with nothing to do
+//! it sleeps.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -11,8 +12,12 @@ use std::time::Duration;
 use wire::conn::{Conn, Fill};
 
 use crate::backend::headless::Headless;
-use crate::backend::peer;
+use crate::backend::nested::{Nested, Presented};
 use crate::backend::poll::PollSet;
+use crate::backend::{Event, peer};
+use crate::desktop::{self, Desktop};
+use crate::log::Level;
+use crate::render::scene::Scene;
 use crate::server::{ClientId, Server, Settings, Trust, registry};
 use crate::wakeups::Wakeups;
 
@@ -24,6 +29,16 @@ pub enum Input {
     Writable(ClientId),
     /// The clock moved to this time.
     Clock(Duration),
+    /// The nested backend's host has something for us.
+    Host,
+    /// A backend reports input or a change of its monitor.
+    Backend(Event),
+}
+
+/// Where the picture goes and time comes from.
+enum Backend {
+    Headless(Headless),
+    Nested(Box<Nested>),
 }
 
 /// Where `XIC_RECORD` will write inputs down. It records nothing yet.
@@ -39,7 +54,11 @@ impl Recorder {
 
 pub struct EventLoop {
     server: Server,
-    backend: Headless,
+    backend: Backend,
+    desktop: Desktop,
+    /// Reused every turn.
+    scene: Scene,
+    heard: Vec<Event>,
     settings: Settings,
     recorder: Recorder,
     wakeups: Wakeups,
@@ -50,9 +69,22 @@ pub struct EventLoop {
 
 impl EventLoop {
     pub fn headless(settings: Settings) -> Self {
+        let backend = Backend::Headless(Headless::default());
+        Self::new(settings, backend, desktop::Options::default())
+    }
+
+    /// Runs in a window of the compositor behind `nested`.
+    pub fn nested(settings: Settings, nested: Nested, options: desktop::Options) -> Self {
+        Self::new(settings, Backend::Nested(Box::new(nested)), options)
+    }
+
+    fn new(settings: Settings, backend: Backend, options: desktop::Options) -> Self {
         EventLoop {
             server: Server::new(settings.globals),
-            backend: Headless::default(),
+            backend,
+            desktop: Desktop::new(options),
+            scene: Scene::default(),
+            heard: Vec::new(),
             settings,
             recorder: Recorder,
             wakeups: Wakeups::default(),
@@ -63,6 +95,10 @@ impl EventLoop {
 
     pub fn server(&self) -> &Server {
         &self.server
+    }
+
+    pub fn desktop(&self) -> &Desktop {
+        &self.desktop
     }
 
     pub fn wakeups(&self) -> &Wakeups {
@@ -78,10 +114,12 @@ impl EventLoop {
         added.ok_or_else(|| io::Error::other("the client was not added"))
     }
 
-    /// Moves the headless clock.
+    /// Moves the headless clock; a real backend's time moves by itself.
     pub fn advance(&mut self, by: Duration) {
-        let now = self.backend.advance(by);
-        self.input(Input::Clock(now));
+        if let Backend::Headless(backend) = &mut self.backend {
+            let now = backend.advance(by);
+            self.input(Input::Clock(now));
+        }
     }
 
     /// The single entry point. Returns the id of a client it added.
@@ -93,11 +131,51 @@ impl EventLoop {
             Input::Readable(id) => self.readable(id),
             Input::Writable(id) => self.server.flush(id),
             Input::Clock(now) => self.server.shared.now = now,
+            Input::Host => self.hear_host(),
+            Input::Backend(event) => self.desktop.handle(event, self.server.shared.now),
         }
         if cfg!(debug_assertions) {
             self.server.check_invariants();
         }
         added
+    }
+
+    /// Reads the host and feeds what it said back in as inputs.
+    fn hear_host(&mut self) {
+        let Backend::Nested(nested) = &mut self.backend else {
+            return;
+        };
+        let mut heard = std::mem::take(&mut self.heard);
+        if let Err(error) = nested.read(&mut heard) {
+            crate::log!(Level::Error, "{error}");
+            heard.push(Event::Closed);
+        }
+        for event in heard.drain(..) {
+            self.input(Input::Backend(event));
+        }
+        self.heard = heard;
+    }
+
+    /// Shows the desktop if it changed and the backend can take a frame.
+    fn present(&mut self) -> io::Result<()> {
+        let Backend::Nested(nested) = &mut self.backend else {
+            return Ok(());
+        };
+        if self.desktop.dirty() && nested.ready() {
+            self.desktop.compose(&mut self.scene);
+            if nested.present(&self.scene, self.desktop.animating())? == Presented::Later {
+                self.desktop.redraw();
+            }
+        }
+        nested.flush()
+    }
+
+    /// Runs until the window is closed or the emergency exit is pressed.
+    pub fn run(&mut self) -> io::Result<()> {
+        while !self.desktop.wants_to_quit() {
+            self.turn(None)?;
+        }
+        Ok(())
     }
 
     fn readable(&mut self, id: ClientId) {
@@ -116,8 +194,14 @@ impl EventLoop {
     pub fn turn(&mut self, timeout: Option<Duration>) -> io::Result<usize> {
         // Anything queued outside a turn goes out before we sleep.
         self.server.flush_all();
+        self.present()?;
         self.polled.clear();
         self.watched.clear();
+        if let Backend::Nested(nested) = &self.backend {
+            self.polled.watch(nested.as_fd(), nested.pending());
+        }
+        // Where the clients' entries start.
+        let first = usize::from(matches!(self.backend, Backend::Nested(_)));
         for (id, client) in self.server.clients() {
             self.polled
                 .watch(client.conn.as_fd(), client.conn.pending() > 0);
@@ -127,16 +211,26 @@ impl EventLoop {
         if ready > 0 {
             self.wakeups.record();
         }
+        if let Backend::Nested(nested) = &self.backend
+            && ready > 0
+        {
+            let now = nested.now();
+            self.input(Input::Clock(now));
+        }
+        if first == 1 && self.polled.readable(0) {
+            self.input(Input::Host);
+        }
         for index in 0..self.watched.len() {
             let id = self.watched[index];
-            if self.polled.writable(index) {
+            if self.polled.writable(first + index) {
                 self.input(Input::Writable(id));
             }
-            if self.polled.readable(index) {
+            if self.polled.readable(first + index) {
                 self.input(Input::Readable(id));
             }
         }
         self.server.flush_all();
+        self.present()?;
         Ok(ready)
     }
 }

@@ -1,0 +1,171 @@
+//! The keybinds of SPEC.md on evdev key codes (physical keys) and the
+//! standard xkb modifier bits. Pure: a key and the held modifiers give a
+//! command or nothing.
+
+use layout::{Action, Horizontal, Vertical, WorkspaceId};
+
+pub mod key {
+    //! The evdev codes we bind.
+    pub const DIGIT_1: u32 = 2;
+    pub const DIGIT_0: u32 = 11;
+    pub const MINUS: u32 = 12;
+    pub const EQUAL: u32 = 13;
+    pub const BACKSPACE: u32 = 14;
+    pub const Q: u32 = 16;
+    pub const R: u32 = 19;
+    pub const ENTER: u32 = 28;
+    pub const F: u32 = 33;
+    pub const H: u32 = 35;
+    pub const J: u32 = 36;
+    pub const K: u32 = 37;
+    pub const L: u32 = 38;
+    pub const COMMA: u32 = 51;
+    pub const DOT: u32 = 52;
+    pub const UP: u32 = 103;
+    pub const LEFT: u32 = 105;
+    pub const RIGHT: u32 = 106;
+    pub const DOWN: u32 = 108;
+}
+
+/// The modifiers held, as the keyboard reports them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub logo: bool,
+}
+
+impl Held {
+    /// From the xkb real modifier mask: Shift, Control, Mod1 (Alt) and Mod4
+    /// (Super) have fixed places in it.
+    pub fn from_xkb(mask: u32) -> Self {
+        Held {
+            shift: mask & 0x01 != 0,
+            ctrl: mask & 0x04 != 0,
+            alt: mask & 0x08 != 0,
+            logo: mask & 0x40 != 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Layout(Action),
+    /// Leave xic (the emergency exit).
+    Quit,
+}
+
+/// The held modifiers as the binds see them.
+struct Chord {
+    shift: bool,
+    /// The second modifier of `Mod+Alt` binds.
+    alt: bool,
+}
+
+/// `None` unless Mod is held and nothing that no bind uses. With `alt_is_mod`,
+/// Alt without Super is Mod, and Ctrl then stands in for `Mod+Alt`'s Alt.
+fn chord(held: Held, alt_is_mod: bool) -> Option<Chord> {
+    let (alt, ctrl) = if held.logo {
+        (held.alt, held.ctrl)
+    } else if alt_is_mod && held.alt {
+        (held.ctrl, false)
+    } else {
+        return None;
+    };
+    (!ctrl).then_some(Chord {
+        shift: held.shift,
+        alt,
+    })
+}
+
+/// The command of a key press.
+pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
+    // Hard-coded, whatever Mod is.
+    if code == key::BACKSPACE && held.ctrl && held.alt {
+        return Some(Command::Quit);
+    }
+    let chord = chord(held, alt_is_mod)?;
+    let action = match (chord.shift, chord.alt) {
+        (false, false) => plain(code),
+        (true, false) => shifted(code),
+        (false, true) => with_alt(code),
+        (true, true) => None,
+    };
+    action.map(Command::Layout)
+}
+
+/// Which way `Mod` plus the wheel steps through workspaces.
+pub fn wheel(down: bool, held: Held, alt_is_mod: bool) -> Option<Vertical> {
+    let chord = chord(held, alt_is_mod)?;
+    let to = if down { Vertical::Down } else { Vertical::Up };
+    (!chord.shift && !chord.alt).then_some(to)
+}
+
+/// The workspace of a digit key: 1 to 9, then 0 as the tenth.
+fn workspace(code: u32) -> Option<WorkspaceId> {
+    (key::DIGIT_1..=key::DIGIT_0)
+        .contains(&code)
+        .then(|| WorkspaceId((code - key::DIGIT_1) as usize))
+}
+
+fn sideways(code: u32) -> Option<Horizontal> {
+    match code {
+        key::H | key::LEFT => Some(Horizontal::Left),
+        key::L | key::RIGHT => Some(Horizontal::Right),
+        _ => None,
+    }
+}
+
+fn upright(code: u32) -> Option<Vertical> {
+    match code {
+        key::K | key::UP => Some(Vertical::Up),
+        key::J | key::DOWN => Some(Vertical::Down),
+        _ => None,
+    }
+}
+
+fn plain(code: u32) -> Option<Action> {
+    if let Some(to) = sideways(code) {
+        return Some(Action::FocusColumn(to));
+    }
+    if let Some(to) = upright(code) {
+        return Some(Action::FocusWindow(to));
+    }
+    Some(match code {
+        key::R => Action::CyclePresetWidth,
+        key::MINUS => Action::ShrinkWidth,
+        key::EQUAL => Action::GrowWidth,
+        key::F => Action::TogglePinFull,
+        key::Q => Action::CloseFocused,
+        key::ENTER => Action::OpenWindow,
+        _ => Action::FocusWorkspace(workspace(code)?),
+    })
+}
+
+fn shifted(code: u32) -> Option<Action> {
+    if let Some(to) = sideways(code) {
+        return Some(Action::MoveColumn { to, cross: true });
+    }
+    if let Some(to) = upright(code) {
+        return Some(Action::MoveWindow(to));
+    }
+    let stay = |to| Action::MoveColumn { to, cross: false };
+    Some(match code {
+        key::COMMA => stay(Horizontal::Left),
+        key::DOT => stay(Horizontal::Right),
+        key::F => Action::ToggleFullscreen,
+        _ => Action::MoveColumnToWorkspace(workspace(code)?),
+    })
+}
+
+fn with_alt(code: u32) -> Option<Action> {
+    match code {
+        key::H => Some(Action::ConsumeOrExpel(Horizontal::Left)),
+        key::L => Some(Action::ConsumeOrExpel(Horizontal::Right)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

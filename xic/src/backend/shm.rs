@@ -1,0 +1,98 @@
+//! Memory shared with the host compositor: a `memfd` mapped into ours.
+
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::ptr::NonNull;
+
+pub struct Mapping {
+    fd: OwnedFd,
+    start: NonNull<u32>,
+    /// Length in pixels.
+    pixels: usize,
+}
+
+impl Mapping {
+    /// Zeroed memory for `pixels` 32-bit pixels.
+    pub fn new(pixels: usize) -> io::Result<Self> {
+        let bytes = pixels
+            .checked_mul(4)
+            .filter(|&b| b > 0 && i32::try_from(b).is_ok())
+            .ok_or_else(|| io::Error::other("impossible buffer size"))?;
+        // SAFETY: the name is a NUL-terminated literal.
+        let raw = unsafe { libc::memfd_create(c"xic-buffers".as_ptr(), libc::MFD_CLOEXEC) };
+        if raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a descriptor we just created and nothing else owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        // SAFETY: ftruncate only takes the descriptor and a length.
+        if unsafe { libc::ftruncate(fd.as_raw_fd(), bytes as libc::off_t) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a new shared mapping of a file of exactly `bytes` bytes; the
+        // kernel chooses the address.
+        let address = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                bytes,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd.as_raw_fd(),
+                0,
+            )
+        };
+        if address == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        }
+        let start = NonNull::new(address.cast()).ok_or_else(|| io::Error::other("mapped null"))?;
+        Ok(Mapping { fd, start, pixels })
+    }
+
+    /// A second descriptor of the memory, to hand to the other side.
+    pub fn share(&self) -> io::Result<OwnedFd> {
+        self.fd.try_clone()
+    }
+
+    /// Size in bytes.
+    pub fn bytes(&self) -> usize {
+        self.pixels * 4
+    }
+
+    pub fn pixels(&mut self) -> &mut [u32] {
+        // SAFETY: the mapping is `pixels` u32s long, page aligned and alive as
+        // long as `self`, which is borrowed mutably. The other process only
+        // reads buffers we are not writing.
+        unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), self.pixels) }
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: this is the mapping made in `new`, unmapped once.
+        unsafe { libc::munmap(self.start.as_ptr().cast(), self.bytes()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::FileExt;
+
+    use super::*;
+
+    #[test]
+    fn what_is_written_is_visible_through_the_descriptor() {
+        let mut mapping = Mapping::new(4).unwrap();
+        mapping.pixels()[2] = 0x0102_0304;
+        let file = std::fs::File::from(mapping.share().unwrap());
+        let mut bytes = [0; 4];
+        file.read_exact_at(&mut bytes, 8).unwrap();
+        assert_eq!(u32::from_ne_bytes(bytes), 0x0102_0304);
+        assert_eq!(mapping.bytes(), 16);
+    }
+
+    #[test]
+    fn rejects_empty_and_absurd_sizes() {
+        assert!(Mapping::new(0).is_err());
+        assert!(Mapping::new(usize::MAX / 2).is_err());
+    }
+}

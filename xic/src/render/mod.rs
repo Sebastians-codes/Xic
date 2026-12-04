@@ -1,0 +1,5 @@
+//! Turning layout state into a picture: `scene` describes it (pure), `cpu`
+//! draws it into memory. Neither knows about backends or protocols.
+
+pub mod cpu;
+pub mod scene;

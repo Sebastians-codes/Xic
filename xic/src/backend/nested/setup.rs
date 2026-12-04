@@ -1,0 +1,170 @@
+//! Getting a window: find the host's globals, bind them, make the toplevel.
+
+use std::io;
+
+use wire::codec::NewId;
+use wire::proto::{
+    Iface, wl_compositor, wl_display, wl_registry, wl_surface, xdg_surface, xdg_toplevel,
+    xdg_wm_base, zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+};
+
+use super::objects::Role;
+use super::{Nested, broken};
+
+/// The globals we use: interface, the newest version we speak, and whether we
+/// can run without it.
+const WANTED: [(Iface, u32, bool); 6] = [
+    (Iface::WlCompositor, 6, true),
+    (Iface::WlShm, 1, true),
+    (Iface::XdgWmBase, 3, true),
+    (Iface::WlSeat, 5, false),
+    (Iface::ZxdgDecorationManagerV1, 1, false),
+    (Iface::WpCursorShapeManagerV1, 1, false),
+];
+
+/// `damage_buffer` arrived in this version of `wl_compositor`.
+const OLDEST_COMPOSITOR: u32 = 4;
+
+#[derive(Default)]
+pub struct Setup {
+    pub registry: u32,
+    /// What was announced of `WANTED`: registry name and version.
+    found: [Option<(u32, u32)>; WANTED.len()],
+    pub shm: u32,
+    pub surface: u32,
+    pub cursor_manager: u32,
+    pub cursor_device: u32,
+    pub keyboard: u32,
+    pub pointer: u32,
+    /// The size of the last toplevel configure, until acknowledged.
+    pub proposed: (i32, i32),
+    /// The window has been configured: frames may be attached.
+    pub configured: bool,
+}
+
+impl Setup {
+    pub fn announce(&mut self, name: u32, interface: &str, version: u32) {
+        let wanted = WANTED.iter().position(|w| w.0.name() == interface);
+        if let Some(index) = wanted {
+            self.found[index].get_or_insert((name, version));
+        }
+    }
+
+    /// The name and version to bind each global with.
+    fn choose(&self) -> io::Result<[Option<(u32, u32)>; WANTED.len()]> {
+        let mut chosen = [None; WANTED.len()];
+        for (index, &(iface, newest, needed)) in WANTED.iter().enumerate() {
+            chosen[index] = self.found[index].map(|(name, v)| (name, v.min(newest)));
+            if needed && chosen[index].is_none() {
+                return Err(broken(&format!("the host has no {}", iface.name())));
+            }
+        }
+        if chosen[0].is_some_and(|(_, v)| v < OLDEST_COMPOSITOR) {
+            return Err(broken("the host's wl_compositor is too old"));
+        }
+        Ok(chosen)
+    }
+}
+
+impl Nested {
+    pub(super) fn start(&mut self) -> io::Result<()> {
+        let registry = self.objects.add(Role::Registry)?;
+        let announced = self.objects.add(Role::Announced)?;
+        self.setup.registry = registry;
+        self.send(|out| {
+            wl_display::req::get_registry(out, 1, registry)?;
+            wl_display::req::sync(out, 1, announced)
+        })?;
+        self.flush()
+    }
+
+    fn bind(&mut self, index: usize, role: Role, name: u32, version: u32) -> io::Result<u32> {
+        let id = self.objects.add(role)?;
+        let registry = self.setup.registry;
+        let new = NewId {
+            interface: WANTED[index].0.name(),
+            version,
+            id,
+        };
+        self.send(|out| wl_registry::req::bind(out, registry, name, new))?;
+        Ok(id)
+    }
+
+    /// All globals are known: bind them and make the window.
+    pub(super) fn open_window(&mut self) -> io::Result<()> {
+        const ROLES: [Role; WANTED.len()] = [
+            Role::Compositor,
+            Role::Shm,
+            Role::WmBase,
+            Role::Seat,
+            Role::DecorationManager,
+            Role::CursorManager,
+        ];
+        let chosen = self.setup.choose()?;
+        let mut ids = [0; WANTED.len()];
+        for (index, choice) in chosen.into_iter().enumerate() {
+            if let Some((name, version)) = choice {
+                ids[index] = self.bind(index, ROLES[index], name, version)?;
+            }
+        }
+        let [compositor, shm, wm_base, _, decorations, cursor] = ids;
+        self.setup.shm = shm;
+        self.setup.cursor_manager = cursor;
+        let surface = self.objects.add(Role::Surface)?;
+        let shell = self.objects.add(Role::XdgSurface)?;
+        let toplevel = self.objects.add(Role::Toplevel)?;
+        self.setup.surface = surface;
+        self.send(|out| {
+            wl_compositor::req::create_surface(out, compositor, surface)?;
+            xdg_wm_base::req::get_xdg_surface(out, wm_base, shell, surface)?;
+            xdg_surface::req::get_toplevel(out, shell, toplevel)?;
+            xdg_toplevel::req::set_title(out, toplevel, "xic")?;
+            xdg_toplevel::req::set_app_id(out, toplevel, "xic")
+        })?;
+        if decorations != 0 {
+            let decoration = self.objects.add(Role::Decoration)?;
+            let server_side = zxdg_toplevel_decoration_v1::mode::SERVER_SIDE;
+            self.send(|out| {
+                zxdg_decoration_manager_v1::req::get_toplevel_decoration(
+                    out,
+                    decorations,
+                    decoration,
+                    toplevel,
+                )?;
+                zxdg_toplevel_decoration_v1::req::set_mode(out, decoration, server_side)
+            })?;
+        }
+        // The first commit, without a buffer, asks for a configure.
+        self.send(|out| wl_surface::req::commit(out, surface))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offered(globals: &[(&str, u32)]) -> Setup {
+        let mut setup = Setup::default();
+        for (name, &(interface, version)) in (1..).zip(globals) {
+            setup.announce(name, interface, version);
+        }
+        setup
+    }
+
+    const NEEDED: [(&str, u32); 3] = [("wl_compositor", 6), ("wl_shm", 2), ("xdg_wm_base", 7)];
+
+    #[test]
+    fn accepts_a_host_with_what_is_needed_at_the_versions_we_speak() {
+        let chosen = offered(&NEEDED).choose().unwrap();
+        assert_eq!(chosen[..3], [Some((1, 6)), Some((2, 1)), Some((3, 3))]);
+        assert_eq!(chosen[3..], [None, None, None]);
+    }
+
+    #[test]
+    fn rejects_a_host_without_a_needed_global_or_too_old() {
+        assert!(offered(&NEEDED[..2]).choose().is_err());
+        let mut old = NEEDED;
+        old[0].1 = 3;
+        assert!(offered(&old).choose().is_err());
+    }
+}

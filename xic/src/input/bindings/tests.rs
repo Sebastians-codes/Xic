@@ -1,0 +1,146 @@
+use super::*;
+
+const LOGO: Held = Held {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    logo: true,
+};
+const SHIFT: Held = Held {
+    shift: true,
+    ..LOGO
+};
+const LOGO_ALT: Held = Held { alt: true, ..LOGO };
+const ALT: Held = Held {
+    logo: false,
+    alt: true,
+    ..LOGO
+};
+
+fn layout(code: u32, held: Held) -> Option<Action> {
+    match press(code, held, false)? {
+        Command::Layout(action) => Some(action),
+        Command::Quit => panic!("quit"),
+    }
+}
+
+#[test]
+fn accepts_focus_and_move_on_letters_and_arrows() {
+    use Horizontal::{Left, Right};
+    use Vertical::{Down, Up};
+    for (letter, arrow, to) in [(key::H, key::LEFT, Left), (key::L, key::RIGHT, Right)] {
+        for code in [letter, arrow] {
+            assert_eq!(layout(code, LOGO), Some(Action::FocusColumn(to)));
+            let moved = Action::MoveColumn { to, cross: true };
+            assert_eq!(layout(code, SHIFT), Some(moved));
+        }
+    }
+    for (letter, arrow, to) in [(key::J, key::DOWN, Down), (key::K, key::UP, Up)] {
+        for code in [letter, arrow] {
+            assert_eq!(layout(code, LOGO), Some(Action::FocusWindow(to)));
+            assert_eq!(layout(code, SHIFT), Some(Action::MoveWindow(to)));
+        }
+    }
+}
+
+#[test]
+fn accepts_the_other_layout_binds() {
+    use Action::*;
+    let plain = [
+        (key::R, CyclePresetWidth),
+        (key::MINUS, ShrinkWidth),
+        (key::EQUAL, GrowWidth),
+        (key::F, TogglePinFull),
+        (key::Q, CloseFocused),
+        (key::ENTER, OpenWindow),
+    ];
+    for (code, action) in plain {
+        assert_eq!(layout(code, LOGO), Some(action));
+    }
+    assert_eq!(layout(key::F, SHIFT), Some(ToggleFullscreen));
+    let stay = |to| MoveColumn { to, cross: false };
+    assert_eq!(layout(key::COMMA, SHIFT), Some(stay(Horizontal::Left)));
+    assert_eq!(layout(key::DOT, SHIFT), Some(stay(Horizontal::Right)));
+    let consume = ConsumeOrExpel(Horizontal::Left);
+    assert_eq!(layout(key::H, LOGO_ALT), Some(consume));
+    let expel = ConsumeOrExpel(Horizontal::Right);
+    assert_eq!(layout(key::L, LOGO_ALT), Some(expel));
+}
+
+#[test]
+fn accepts_digits_as_workspaces_one_to_ten() {
+    for (code, index) in [(key::DIGIT_1, 0), (key::DIGIT_1 + 6, 6), (key::DIGIT_0, 9)] {
+        let ws = WorkspaceId(index);
+        assert_eq!(layout(code, LOGO), Some(Action::FocusWorkspace(ws)));
+        let moved = Action::MoveColumnToWorkspace(ws);
+        assert_eq!(layout(code, SHIFT), Some(moved));
+    }
+}
+
+#[test]
+fn rejects_keys_without_mod_or_with_extra_modifiers() {
+    let none = Held::default();
+    let ctrl = Held { ctrl: true, ..LOGO };
+    let all = Held { alt: true, ..SHIFT };
+    for held in [none, ctrl, all, ALT] {
+        assert_eq!(press(key::H, held, false), None, "{held:?}");
+    }
+}
+
+#[test]
+fn rejects_unbound_keys() {
+    for code in [0, 1, 30, key::BACKSPACE, key::COMMA, 200] {
+        assert_eq!(press(code, LOGO, false), None, "{code}");
+    }
+    assert_eq!(press(key::R, SHIFT, false), None);
+    assert_eq!(press(key::J, LOGO_ALT, false), None);
+}
+
+#[test]
+fn accepts_alt_as_mod_when_asked_with_ctrl_for_the_second_modifier() {
+    let focus = Command::Layout(Action::FocusColumn(Horizontal::Left));
+    assert_eq!(press(key::H, ALT, true), Some(focus.clone()));
+    let consume = Command::Layout(Action::ConsumeOrExpel(Horizontal::Left));
+    let alt_ctrl = Held { ctrl: true, ..ALT };
+    assert_eq!(press(key::H, alt_ctrl, true), Some(consume.clone()));
+    // Super keeps working as before.
+    assert_eq!(press(key::H, LOGO, true), Some(focus));
+    assert_eq!(press(key::H, LOGO_ALT, true), Some(consume));
+}
+
+#[test]
+fn rejects_ctrl_alone_as_mod_even_with_alt_as_mod() {
+    let ctrl = Held {
+        ctrl: true,
+        ..Held::default()
+    };
+    assert_eq!(press(key::H, ctrl, true), None);
+}
+
+#[test]
+fn accepts_the_emergency_exit_and_rejects_half_of_it() {
+    let both = Held { ctrl: true, ..ALT };
+    for alt_is_mod in [false, true] {
+        let quit = press(key::BACKSPACE, both, alt_is_mod);
+        assert_eq!(quit, Some(Command::Quit));
+        assert_eq!(press(key::BACKSPACE, ALT, alt_is_mod), None);
+    }
+}
+
+#[test]
+fn accepts_mod_wheel_and_rejects_the_bare_wheel() {
+    assert_eq!(wheel(true, LOGO, false), Some(Vertical::Down));
+    assert_eq!(wheel(false, ALT, true), Some(Vertical::Up));
+    assert_eq!(wheel(true, Held::default(), true), None);
+    assert_eq!(wheel(true, ALT, false), None);
+    assert_eq!(wheel(true, SHIFT, false), None);
+}
+
+#[test]
+fn reads_the_standard_modifier_bits() {
+    assert_eq!(Held::from_xkb(0x40), LOGO);
+    assert_eq!(Held::from_xkb(0x41), SHIFT);
+    assert_eq!(Held::from_xkb(0x08), ALT);
+    // Caps lock and Num lock change nothing.
+    assert_eq!(Held::from_xkb(0x12), Held::default());
+}

@@ -2,7 +2,7 @@
 //! it events and use the shared state.
 
 use wire::codec::{Error, HEADER_LEN, Out};
-use wire::conn::Outgoing;
+use wire::conn::{Outgoing, SendError};
 use wire::proto::{Iface, wl_display};
 use wire::trace::{Direction, Message};
 
@@ -24,14 +24,7 @@ impl Cx<'_> {
         write: impl FnOnce(&mut Out) -> Result<(), Error>,
     ) -> Result<(), Fault> {
         let iface = self.objects.get(from).map(|o| o.iface);
-        self.outgoing.send(|out| {
-            let start = out.bytes.len();
-            write(out)?;
-            if let Some(iface) = iface.filter(|_| log::protocol_trace()) {
-                trace_events(iface, &out.bytes[start..]);
-            }
-            Ok(())
-        })?;
+        send_traced(self.outgoing, iface, write)?;
         Ok(())
     }
 
@@ -48,6 +41,23 @@ impl Cx<'_> {
         }
         self.send(DISPLAY, |out| wl_display::ev::delete_id(out, DISPLAY, id))
     }
+}
+
+/// The one way events are queued: what `write` appends, all from an object of
+/// `iface`, is traced if tracing is on.
+pub(super) fn send_traced(
+    outgoing: &mut Outgoing,
+    iface: Option<Iface>,
+    write: impl FnOnce(&mut Out) -> Result<(), Error>,
+) -> Result<(), SendError> {
+    outgoing.send(|out| {
+        let start = out.bytes.len();
+        write(out)?;
+        if let Some(iface) = iface.filter(|_| log::protocol_trace()) {
+            trace_events(iface, &out.bytes[start..]);
+        }
+        Ok(())
+    })
 }
 
 /// Traces each of the whole events in `bytes`.

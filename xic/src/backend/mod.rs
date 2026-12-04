@@ -2,6 +2,34 @@
 //! nothing about protocols. Also the other system calls of the loop.
 
 pub mod headless;
+pub mod nested;
 pub mod peer;
 #[allow(unsafe_code)]
 pub mod poll;
+#[allow(unsafe_code)]
+pub mod shm;
+
+use layout::Size;
+
+/// What a backend reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The monitor's size, when first known and when it changes.
+    Resized(Size),
+    /// The held modifiers, as an xkb mask.
+    Modifiers(u32),
+    /// Keys are no longer ours: nothing is held.
+    FocusLost,
+    /// An evdev key code.
+    Key {
+        code: u32,
+        pressed: bool,
+    },
+    Wheel {
+        down: bool,
+    },
+    /// The last frame was shown and the next one is wanted.
+    Frame,
+    /// The window or the session is gone.
+    Closed,
+}

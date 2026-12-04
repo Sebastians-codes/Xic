@@ -1,0 +1,6 @@
+scene 1000x600
+Fill 0,0 1000x600 #1d1f21
+Number(1) 0,0 1000x600 #373b41
+Fill 4,4 992x592 #cc6666
+Number(1) 4,4 992x592 #1d1f21
+Border(3) 4,4 992x592 #ffffff

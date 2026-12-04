@@ -2,9 +2,10 @@
 
 use wire::conn::{Conn, Message};
 use wire::desc::Signature;
-use wire::proto::wl_display;
+use wire::proto::{Iface, wl_display};
 use wire::trace;
 
+use super::context::send_traced;
 use super::{Cx, DISPLAY, Fault, Object, Objects, Shared, Trust};
 use crate::{handlers, log};
 
@@ -41,9 +42,10 @@ impl Client {
 
     pub(super) fn post_error(&mut self, object: u32, code: u32, message: &str) {
         // The client is being dropped; if this cannot be queued, it just is.
-        let _ = self
-            .conn
-            .send(|out| wl_display::ev::error(out, DISPLAY, object, code, message));
+        let (_, outgoing) = self.conn.split();
+        let _ = send_traced(outgoing, Some(Iface::WlDisplay), |out| {
+            wl_display::ev::error(out, DISPLAY, object, code, message)
+        });
     }
 }
 
@@ -75,8 +77,6 @@ fn admits(object: Object, request: &Signature) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use wire::proto::Iface;
-
     use super::*;
 
     fn surface(version: u32) -> Object {

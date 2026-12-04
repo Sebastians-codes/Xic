@@ -1,0 +1,171 @@
+//! The scene: what is on a monitor, back to front, in the monitor's own
+//! logical coordinates. Pure. Every element carries the effect parameters,
+//! neutral while effects are off, so that adding effects changes no caller.
+
+use std::fmt::Write;
+
+use layout::{Layout, MonitorId, Rect, Size, WindowId};
+
+use crate::config;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    Fill,
+    /// A frame of this width inside the rectangle.
+    Border(i32),
+    /// A number in blocks, centred in the rectangle.
+    Number(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Element {
+    pub content: Content,
+    pub rect: Rect,
+    /// `0xRRGGBB`.
+    pub colour: u32,
+    /// About the rectangle's centre; 1 is neutral.
+    pub scale: f32,
+    /// 1 is neutral.
+    pub opacity: f32,
+    /// Nothing is drawn outside it.
+    pub clip: Option<Rect>,
+    pub corner_radius: i32,
+    /// Blur what is behind.
+    pub blur: bool,
+}
+
+impl Element {
+    pub fn new(content: Content, rect: Rect, colour: u32) -> Self {
+        Element {
+            content,
+            rect,
+            colour,
+            scale: 1.0,
+            opacity: 1.0,
+            clip: None,
+            corner_radius: 0,
+            blur: false,
+        }
+    }
+
+    /// The rectangle after scaling.
+    pub fn scaled(&self) -> Rect {
+        if self.scale == 1.0 {
+            return self.rect;
+        }
+        let resize = |length: i32| (length as f32 * self.scale).round() as i32;
+        let (w, h) = (resize(self.rect.size.w), resize(self.rect.size.h));
+        let x = self.rect.loc.x + (self.rect.size.w - w) / 2;
+        let y = self.rect.loc.y + (self.rect.size.h - h) / 2;
+        Rect::new(x, y, w, h)
+    }
+
+    /// The area it can draw on.
+    pub fn bounds(&self) -> Rect {
+        match self.clip {
+            Some(clip) => intersection(self.scaled(), clip),
+            None => self.scaled(),
+        }
+    }
+}
+
+/// The common part of two rectangles; empty (zero size) when they miss.
+pub fn intersection(a: Rect, b: Rect) -> Rect {
+    let x = a.loc.x.max(b.loc.x);
+    let y = a.loc.y.max(b.loc.y);
+    let w = (a.right().min(b.right()) - x).max(0);
+    let h = (a.bottom().min(b.bottom()) - y).max(0);
+    Rect::new(x, y, w, h)
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Scene {
+    pub size: Size,
+    pub elements: Vec<Element>,
+}
+
+impl Scene {
+    /// Copies another scene, reusing the memory.
+    pub fn copy_from(&mut self, other: &Scene) {
+        self.size = other.size;
+        self.elements.clone_from(&other.elements);
+    }
+
+    /// One line per element, for snapshots.
+    pub fn dump(&self) -> String {
+        let mut text = format!("scene {}x{}\n", self.size.w, self.size.h);
+        for e in &self.elements {
+            let r = e.rect;
+            // Writing to a String cannot fail.
+            let _ = write!(
+                text,
+                "{:?} {},{} {}x{} #{:06x}",
+                e.content, r.loc.x, r.loc.y, r.size.w, r.size.h, e.colour
+            );
+            if (e.scale, e.opacity, e.corner_radius, e.blur) != (1.0, 1.0, 0, false) {
+                let _ = write!(
+                    text,
+                    " scale={} opacity={} radius={} blur={}",
+                    e.scale, e.opacity, e.corner_radius, e.blur
+                );
+            }
+            if let Some(c) = e.clip {
+                let _ = write!(
+                    text,
+                    " clip={},{} {}x{}",
+                    c.loc.x, c.loc.y, c.size.w, c.size.h
+                );
+            }
+            text.push('\n');
+        }
+        text
+    }
+}
+
+/// How a window is to be painted.
+#[derive(Clone, Copy, Debug)]
+pub struct Paint {
+    pub colour: u32,
+    pub number: u32,
+}
+
+/// Rebuilds `scene` with what `monitor` shows. Without that monitor it is
+/// left empty.
+pub fn build(
+    scene: &mut Scene,
+    layout: &Layout,
+    monitor: &MonitorId,
+    size: Size,
+    paint: impl Fn(WindowId) -> Paint,
+) {
+    scene.size = size;
+    scene.elements.clear();
+    let Some(shown) = layout.active_workspace(monitor) else {
+        return;
+    };
+    let whole = Rect::new(0, 0, size.w, size.h);
+    let elements = &mut scene.elements;
+    elements.push(Element::new(Content::Fill, whole, config::BACKGROUND));
+    let number = Content::Number(shown.0 as u32 + 1);
+    elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
+    let Some(workspace) = layout.workspace(shown) else {
+        return;
+    };
+    let windows = workspace.columns().iter().flat_map(|c| c.windows());
+    let mut ring = None;
+    for &window in windows {
+        let Some(placement) = layout.placement(window).filter(|p| p.on_screen) else {
+            continue;
+        };
+        let paint = paint(window);
+        let rect = placement.rect;
+        elements.push(Element::new(Content::Fill, rect, paint.colour));
+        let number = Content::Number(paint.number);
+        elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
+        if layout.focus() == Some(window) && !placement.fullscreen {
+            let border = Content::Border(config::FOCUS_RING_WIDTH);
+            ring = Some(Element::new(border, rect, config::FOCUS_RING));
+        }
+    }
+    elements.extend(ring);
+}

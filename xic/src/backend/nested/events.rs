@@ -1,0 +1,236 @@
+//! What the host sends, turned into backend events and answers.
+
+use std::io;
+
+use layout::Size;
+use wire::codec::{Args, Error};
+use wire::proto::{
+    wl_buffer, wl_callback, wl_display, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_surface, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1, xdg_surface, xdg_toplevel,
+    xdg_wm_base, zxdg_toplevel_decoration_v1,
+};
+
+use super::objects::Role;
+use super::{Nested, broken, read_error};
+use crate::backend::Event;
+use crate::config;
+
+/// One host event, parsed and owning nothing borrowed from the connection.
+enum Heard {
+    Nothing,
+    Error(u32),
+    Freed(u32),
+    Announced,
+    Ping(u32),
+    Proposed(i32, i32),
+    Configure(u32),
+    Seat(u32),
+    PointerEntered(u32),
+    BufferFree(u32),
+    FrameShown,
+    Event(Event),
+}
+
+fn malformed(_: Error) -> io::Error {
+    broken("malformed event")
+}
+
+impl Nested {
+    /// Handles the next buffered message; false when there is none.
+    pub(super) fn dispatch(&mut self, events: &mut Vec<Event>) -> io::Result<bool> {
+        let (incoming, _) = self.conn.split();
+        let Some(mut message) = incoming.next_message().map_err(read_error)? else {
+            return Ok(false);
+        };
+        let id = message.object;
+        let role = self
+            .objects
+            .role(id)
+            .ok_or_else(|| broken("event from no object"))?;
+        // Every message is parsed, so that its descriptors are claimed.
+        let heard = match role {
+            Role::Registry => {
+                match wl_registry::Event::parse(message.opcode, &mut message.args) {
+                    Ok(wl_registry::Event::Global {
+                        name,
+                        interface,
+                        version,
+                    }) => self.setup.announce(name, interface, version),
+                    Ok(wl_registry::Event::GlobalRemove { .. }) => {}
+                    Err(error) => return Err(malformed(error)),
+                }
+                Heard::Nothing
+            }
+            _ => hear(role, message.opcode, &mut message.args).map_err(malformed)?,
+        };
+        self.react(id, heard, events)?;
+        Ok(true)
+    }
+
+    fn react(&mut self, from: u32, heard: Heard, events: &mut Vec<Event>) -> io::Result<()> {
+        match heard {
+            Heard::Nothing => Ok(()),
+            Heard::Error(code) => Err(broken(&format!("protocol error {code} from the host"))),
+            Heard::Freed(id) => self.objects.release(id),
+            Heard::Announced => self.open_window(),
+            Heard::Ping(serial) => self.send(|out| xdg_wm_base::req::pong(out, from, serial)),
+            Heard::Proposed(w, h) => {
+                self.setup.proposed = (w, h);
+                Ok(())
+            }
+            Heard::Configure(serial) => {
+                self.send(|out| xdg_surface::req::ack_configure(out, from, serial))?;
+                self.setup.configured = true;
+                // A new size is answered by its frame; anything else (focus,
+                // states) needs a commit for the ack to take effect.
+                if self.shows(self.size()) {
+                    let surface = self.setup.surface;
+                    self.send(|out| wl_surface::req::commit(out, surface))?;
+                }
+                events.push(Event::Resized(self.size()));
+                Ok(())
+            }
+            Heard::Seat(capabilities) => self.take_input(from, capabilities),
+            Heard::PointerEntered(serial) => self.show_cursor(serial),
+            Heard::BufferFree(serial) => {
+                self.buffers.release(serial);
+                Ok(())
+            }
+            Heard::FrameShown => {
+                self.waiting = false;
+                events.push(Event::Frame);
+                Ok(())
+            }
+            Heard::Event(event) => {
+                events.push(event);
+                Ok(())
+            }
+        }
+    }
+
+    /// The size the window should have: the host's, or ours if it leaves it
+    /// open.
+    fn size(&self) -> Size {
+        let (w, h) = self.setup.proposed;
+        let (default_w, default_h) = config::NESTED_SIZE;
+        Size {
+            w: if w > 0 { w } else { default_w },
+            h: if h > 0 { h } else { default_h },
+        }
+    }
+
+    fn take_input(&mut self, seat: u32, capabilities: u32) -> io::Result<()> {
+        if capabilities & wl_seat::capability::KEYBOARD != 0 && self.setup.keyboard == 0 {
+            let keyboard = self.objects.add(Role::Keyboard)?;
+            self.setup.keyboard = keyboard;
+            self.send(|out| wl_seat::req::get_keyboard(out, seat, keyboard))?;
+        }
+        if capabilities & wl_seat::capability::POINTER != 0 && self.setup.pointer == 0 {
+            let pointer = self.objects.add(Role::Pointer)?;
+            self.setup.pointer = pointer;
+            self.send(|out| wl_seat::req::get_pointer(out, seat, pointer))?;
+        }
+        Ok(())
+    }
+
+    /// Asks the host for its normal pointer over our window.
+    fn show_cursor(&mut self, serial: u32) -> io::Result<()> {
+        let (manager, pointer) = (self.setup.cursor_manager, self.setup.pointer);
+        if manager == 0 {
+            return Ok(());
+        }
+        if self.setup.cursor_device == 0 {
+            let device = self.objects.add(Role::CursorDevice)?;
+            self.setup.cursor_device = device;
+            self.send(|out| {
+                wp_cursor_shape_manager_v1::req::get_pointer(out, manager, device, pointer)
+            })?;
+        }
+        let device = self.setup.cursor_device;
+        let shape = wp_cursor_shape_device_v1::shape::DEFAULT;
+        self.send(|out| wp_cursor_shape_device_v1::req::set_shape(out, device, serial, shape))
+    }
+}
+
+/// Parses an event of any object but the registry.
+fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error> {
+    Ok(match role {
+        Role::Display => match wl_display::Event::parse(opcode, args)? {
+            wl_display::Event::Error { code, .. } => Heard::Error(code),
+            wl_display::Event::DeleteId { id } => Heard::Freed(id),
+        },
+        Role::Announced => {
+            wl_callback::Event::parse(opcode, args)?;
+            Heard::Announced
+        }
+        Role::FrameCallback => {
+            wl_callback::Event::parse(opcode, args)?;
+            Heard::FrameShown
+        }
+        Role::WmBase => match xdg_wm_base::Event::parse(opcode, args)? {
+            xdg_wm_base::Event::Ping { serial } => Heard::Ping(serial),
+        },
+        Role::XdgSurface => match xdg_surface::Event::parse(opcode, args)? {
+            xdg_surface::Event::Configure { serial } => Heard::Configure(serial),
+        },
+        Role::Toplevel => match xdg_toplevel::Event::parse(opcode, args)? {
+            xdg_toplevel::Event::Configure { width, height, .. } => Heard::Proposed(width, height),
+            xdg_toplevel::Event::Close => Heard::Event(Event::Closed),
+            _ => Heard::Nothing,
+        },
+        Role::Seat => match wl_seat::Event::parse(opcode, args)? {
+            wl_seat::Event::Capabilities { capabilities } => Heard::Seat(capabilities),
+            wl_seat::Event::Name { .. } => Heard::Nothing,
+        },
+        Role::Keyboard => keyboard(wl_keyboard::Event::parse(opcode, args)?),
+        Role::Pointer => pointer(wl_pointer::Event::parse(opcode, args)?),
+        Role::Buffer(serial) => {
+            wl_buffer::Event::parse(opcode, args)?;
+            Heard::BufferFree(serial)
+        }
+        Role::Shm => ignored(wl_shm::Event::parse(opcode, args))?,
+        Role::Surface => ignored(wl_surface::Event::parse(opcode, args))?,
+        Role::Decoration => ignored(zxdg_toplevel_decoration_v1::Event::parse(opcode, args))?,
+        // These have no events at all.
+        Role::Registry
+        | Role::Compositor
+        | Role::Pool
+        | Role::DecorationManager
+        | Role::CursorManager
+        | Role::CursorDevice => return Err(Error::UnknownOpcode(opcode)),
+    })
+}
+
+fn ignored<T>(parsed: Result<T, Error>) -> Result<Heard, Error> {
+    parsed.map(|_| Heard::Nothing)
+}
+
+fn keyboard(event: wl_keyboard::Event<'_>) -> Heard {
+    use wl_keyboard::Event as Key;
+    match event {
+        Key::Key { key, state, .. } => Heard::Event(Event::Key {
+            code: key,
+            pressed: state == wl_keyboard::key_state::PRESSED,
+        }),
+        Key::Modifiers {
+            mods_depressed,
+            mods_latched,
+            ..
+        } => Heard::Event(Event::Modifiers(mods_depressed | mods_latched)),
+        Key::Leave { .. } => Heard::Event(Event::FocusLost),
+        // The keymap's descriptor is dropped here: xic binds physical keys.
+        Key::Keymap { .. } | Key::Enter { .. } | Key::RepeatInfo { .. } => Heard::Nothing,
+    }
+}
+
+fn pointer(event: wl_pointer::Event) -> Heard {
+    match event {
+        wl_pointer::Event::Enter { serial, .. } => Heard::PointerEntered(serial),
+        wl_pointer::Event::Axis { axis, value, .. }
+            if axis == wl_pointer::axis::VERTICAL_SCROLL && value.0 != 0 =>
+        {
+            Heard::Event(Event::Wheel { down: value.0 > 0 })
+        }
+        _ => Heard::Nothing,
+    }
+}

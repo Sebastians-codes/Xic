@@ -1,0 +1,154 @@
+//! The nested backend end to end, against a fake host: the window appears,
+//! frames show the layout, keys drive it, and nothing happens when nothing
+//! changes.
+
+mod host;
+
+use std::time::Duration;
+
+use host::Host;
+use xic::config;
+use xic::desktop::Options;
+use xic::event_loop::EventLoop;
+use xic::input::bindings::key;
+
+const W: i32 = 400;
+const H: i32 = 300;
+const LOGO: u32 = 0x40;
+
+fn demo(count: u32) -> (Host, EventLoop) {
+    let options = Options {
+        demo: count,
+        alt_is_mod: false,
+    };
+    let (mut host, mut server) = Host::start((W, H), options);
+    host.pump(&mut server);
+    (host, server)
+}
+
+fn press(host: &mut Host, server: &mut EventLoop, mask: u32, code: u32) {
+    host.modifiers(mask);
+    host.key(code);
+    host.modifiers(0);
+    host.pump(server);
+}
+
+#[test]
+fn a_window_titled_xic_appears_with_the_demo_windows_drawn() {
+    let (host, server) = demo(2);
+    assert_eq!(host.seen.title, "xic");
+    assert!(host.seen.server_side_decoration);
+    assert_eq!(host.seen.acked, [1]);
+    assert_eq!(host.seen.frames.len(), 1);
+    assert_eq!(host.seen.frames[0].1, [[0, 0, W, H]]);
+    assert_eq!(server.desktop().size(), layout::Size { w: W, h: H });
+    // Two half-width columns, the gap between them.
+    assert_eq!(host.pixel(20, 20), config::DEMO_COLOURS[0]);
+    assert_eq!(host.pixel(W - 20, 20), config::DEMO_COLOURS[1]);
+    assert_eq!(host.pixel(0, 0), config::BACKGROUND);
+}
+
+#[test]
+fn keys_drive_the_layout_and_only_changes_are_redrawn() {
+    let (mut host, mut server) = demo(2);
+    // The second window is focused and ringed; move focus to the first.
+    assert_eq!(host.pixel(W - 6, 20), config::FOCUS_RING);
+    press(&mut host, &mut server, LOGO, key::H);
+    assert_eq!(host.pixel(5, 20), config::FOCUS_RING);
+    assert_eq!(host.pixel(W - 6, 20), config::DEMO_COLOURS[1]);
+    let damage = &host.seen.frames.last().unwrap().1;
+    let drawn: i32 = damage.iter().map(|d| d[2] * d[3]).sum();
+    assert!(!damage.is_empty() && drawn < W * H * 2, "{damage:?}");
+    // The other buffer, drawn two frames late, is still right.
+    press(&mut host, &mut server, LOGO, key::L);
+    press(&mut host, &mut server, LOGO, key::H);
+    assert_eq!(host.pixel(5, 20), config::FOCUS_RING);
+    assert_eq!(host.pixel(W - 6, 20), config::DEMO_COLOURS[1]);
+}
+
+#[test]
+fn a_keymap_descriptor_is_taken_and_mod_wheel_steps_workspaces() {
+    let (mut host, mut server) = demo(1);
+    host.keymap();
+    host.enter_pointer();
+    host.modifiers(LOGO);
+    host.scroll(10);
+    host.pump(&mut server);
+    assert_eq!(server.desktop().layout().current_workspace().0, 1);
+    // Workspace 2 is empty: only the background is left.
+    assert_eq!(host.pixel(20, 20), config::BACKGROUND);
+    assert_eq!(host.seen.cursor_shape, Some(1));
+}
+
+#[test]
+fn a_new_size_gets_new_buffers_and_a_full_frame() {
+    let (mut host, mut server) = demo(1);
+    host.configure(640, 360);
+    host.pump(&mut server);
+    assert_eq!(host.seen.acked, [1, 2]);
+    assert_eq!(host.seen.frames.last().unwrap().1, [[0, 0, 640, 360]]);
+    assert_eq!(host.pixel(620, 340), config::DEMO_COLOURS[0]);
+}
+
+#[test]
+fn a_configure_of_the_same_size_is_acked_and_committed_without_a_frame() {
+    let (mut host, mut server) = demo(1);
+    host.configure(W, H);
+    host.pump(&mut server);
+    assert_eq!(host.seen.acked, [1, 2]);
+    assert_eq!((host.seen.frames.len(), host.seen.bare_commits), (1, 1));
+}
+
+#[test]
+fn with_both_buffers_held_the_frame_waits_for_a_release() {
+    let (mut host, mut server) = demo(1);
+    host.releases = false;
+    press(&mut host, &mut server, LOGO, key::ENTER);
+    press(&mut host, &mut server, LOGO, key::ENTER);
+    press(&mut host, &mut server, LOGO, key::ENTER);
+    // The first frame's buffer was released; two more could be committed.
+    assert_eq!(host.seen.frames.len(), 3);
+    let first = host.seen.frames[1].0;
+    host.release(first);
+    host.pump(&mut server);
+    assert_eq!(host.seen.frames.len(), 4);
+    assert_eq!(host.seen.frames[3].0, first);
+}
+
+#[test]
+fn settled_means_no_frames_no_requests_and_no_wakeups() {
+    let (mut host, mut server) = demo(3);
+    press(&mut host, &mut server, LOGO, key::R);
+    let frames = host.seen.frames.len();
+    let mark = server.wakeups().total();
+    for _ in 0..3 {
+        assert_eq!(server.turn(Some(Duration::ZERO)).unwrap(), 0);
+    }
+    assert_eq!(server.wakeups().since(mark), 0);
+    assert_eq!(host.seen.frames.len(), frames);
+    assert_eq!(host.seen.frame_requests, 0);
+    // A key that does nothing draws nothing.
+    press(&mut host, &mut server, 0, key::R);
+    assert_eq!(host.seen.frames.len(), frames);
+}
+
+#[test]
+fn pings_are_answered_and_closing_the_window_quits() {
+    let (mut host, mut server) = demo(0);
+    host.ping(42);
+    host.pump(&mut server);
+    assert_eq!(host.seen.pongs, [42]);
+    assert!(!server.desktop().wants_to_quit());
+    host.close();
+    host.pump(&mut server);
+    assert!(server.desktop().wants_to_quit());
+    server.run().unwrap();
+}
+
+#[test]
+fn a_host_that_goes_away_ends_the_loop() {
+    let (host, mut server) = demo(1);
+    drop(host);
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert!(server.desktop().wants_to_quit());
+}

@@ -1,0 +1,139 @@
+//! The nested backend: xic as a window of the host compositor. A plain
+//! Wayland client on `wire`, never blocking: it connects, reacts to what the
+//! host sends and shows scenes in shared memory.
+
+mod buffers;
+mod events;
+mod objects;
+mod setup;
+
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use wire::codec::{Error, Out};
+use wire::conn::{Conn, Fill, ReadError};
+
+use super::Event;
+use buffers::Buffers;
+pub use buffers::Presented;
+use objects::Objects;
+use setup::Setup;
+
+/// Unsent bytes to the host before we give it up.
+const CAP: usize = 256 * 1024;
+
+pub struct Nested {
+    conn: Conn,
+    objects: Objects,
+    setup: Setup,
+    buffers: Buffers,
+    /// A frame callback is outstanding: wait for it before the next frame.
+    waiting: bool,
+    started: Instant,
+}
+
+/// The socket of the compositor we run in.
+pub fn host_socket(display: Option<&str>, runtime: Option<&str>) -> io::Result<PathBuf> {
+    let display = display
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| io::Error::other("WAYLAND_DISPLAY is not set: no host compositor"))?;
+    let path = PathBuf::from(display);
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    match runtime.filter(|r| !r.is_empty()) {
+        Some(runtime) => Ok(PathBuf::from(runtime).join(path)),
+        None => Err(io::Error::other("XDG_RUNTIME_DIR is not set")),
+    }
+}
+
+pub(super) fn broken(what: &str) -> io::Error {
+    io::Error::other(format!("host connection: {what}"))
+}
+
+impl Nested {
+    /// Starts talking to the host over `socket`. The window appears as the
+    /// answers come in.
+    pub fn new(socket: UnixStream) -> io::Result<Self> {
+        let mut nested = Nested {
+            conn: Conn::new(socket, CAP)?,
+            objects: Objects::default(),
+            setup: Setup::default(),
+            buffers: Buffers::default(),
+            waiting: false,
+            started: Instant::now(),
+        };
+        nested.start()?;
+        Ok(nested)
+    }
+
+    /// Time since the backend started.
+    pub fn now(&self) -> std::time::Duration {
+        self.started.elapsed()
+    }
+
+    fn send(&mut self, write: impl FnOnce(&mut Out) -> Result<(), Error>) -> io::Result<()> {
+        self.conn.send(write).map_err(|e| broken(&format!("{e:?}")))
+    }
+
+    /// Reads once from the host and appends what happened to `events`.
+    pub fn read(&mut self, events: &mut Vec<Event>) -> io::Result<()> {
+        let fill = self.conn.fill().map_err(read_error)?;
+        while self.dispatch(events)? {}
+        if fill == Fill::Closed {
+            events.push(Event::Closed);
+        }
+        Ok(())
+    }
+
+    /// Writes what is queued. A host that is gone is noticed when reading.
+    pub fn flush(&mut self) -> io::Result<()> {
+        match self.conn.flush() {
+            Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn pending(&self) -> bool {
+        self.conn.pending() > 0
+    }
+}
+
+fn read_error(error: ReadError) -> io::Error {
+    broken(&format!("{error:?}"))
+}
+
+impl AsFd for Nested {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.conn.as_fd()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(display: Option<&str>, runtime: Option<&str>) -> Option<String> {
+        let found = host_socket(display, runtime).ok()?;
+        Some(found.display().to_string())
+    }
+
+    #[test]
+    fn accepts_a_name_in_the_runtime_dir_and_an_absolute_path() {
+        let named = path(Some("wayland-1"), Some("/run/user/7"));
+        assert_eq!(named.as_deref(), Some("/run/user/7/wayland-1"));
+        let absolute = path(Some("/tmp/w"), None);
+        assert_eq!(absolute.as_deref(), Some("/tmp/w"));
+    }
+
+    #[test]
+    fn rejects_a_missing_display_or_runtime_dir() {
+        assert_eq!(path(None, Some("/run")), None);
+        assert_eq!(path(Some(""), Some("/run")), None);
+        assert_eq!(path(Some("wayland-1"), None), None);
+        assert_eq!(path(Some("wayland-1"), Some("")), None);
+    }
+}

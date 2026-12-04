@@ -2,10 +2,14 @@
 //! them. `main.rs` is the thin binary around it.
 #![deny(unsafe_code)]
 
+pub mod args;
 pub mod backend;
 pub mod config;
+pub mod desktop;
 pub mod event_loop;
 pub mod handlers;
+pub mod input;
 pub mod log;
+pub mod render;
 pub mod server;
 pub mod wakeups;

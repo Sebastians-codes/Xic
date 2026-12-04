@@ -1,6 +1,27 @@
 //! All settings, as Rust: change and recompile. Features are switched by the
 //! `const` bools here.
 
+/// The declared workspaces, in `Mod+1..0` order.
+pub const WORKSPACES: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+
+/// The nested window's size when the host leaves it to us.
+pub const NESTED_SIZE: (i32, i32) = (1280, 800);
+
+/// `XIC_NESTED_MOD=alt` makes Alt work as Mod in the nested window, since the
+/// host compositor takes most Super combinations for itself.
+pub const NESTED_MOD_VARIABLE: &str = "XIC_NESTED_MOD";
+
+/// Colours, `0xRRGGBB`.
+pub const BACKGROUND: u32 = 0x1d_1f21;
+pub const WORKSPACE_NUMBER: u32 = 0x37_3b41;
+pub const WINDOW_NUMBER: u32 = 0x1d_1f21;
+pub const FOCUS_RING: u32 = 0xff_ffff;
+pub const FOCUS_RING_WIDTH: i32 = 3;
+/// The demo windows take these in turn.
+pub const DEMO_COLOURS: [u32; 8] = [
+    0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,
+];
+
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 

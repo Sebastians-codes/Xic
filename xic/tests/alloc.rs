@@ -3,6 +3,7 @@
 mod client;
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
+mod host;
 
 use std::time::Duration;
 
@@ -45,5 +46,31 @@ fn dispatching_requests_allocates_nothing() {
     let counted: usize = (0..200)
         .map(|_| round(&mut server, &mut client, fixes))
         .sum();
+    assert_eq!(counted, 0);
+}
+
+/// Moving focus back and forth redraws a frame each time.
+#[test]
+fn building_and_showing_a_frame_allocates_nothing() {
+    use xic::desktop::Options;
+    use xic::input::bindings::key;
+
+    let options = Options {
+        demo: 2,
+        alt_is_mod: false,
+    };
+    let (mut host, mut server) = host::Host::start((320, 200), options);
+    host.pump(&mut server);
+    host.counter = |run| allocations(run);
+    let mut round = |code| {
+        host.modifiers(0x40);
+        host.key(code);
+        host.pump_counted(&mut server)
+    };
+    for _ in 0..4 {
+        round(key::H);
+        round(key::L);
+    }
+    let counted: usize = (0..50).map(|_| round(key::H) + round(key::L)).sum();
     assert_eq!(counted, 0);
 }

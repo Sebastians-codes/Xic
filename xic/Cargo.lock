@@ -23,6 +23,7 @@ dependencies = [
 name = "xic"
 version = "0.1.0"
 dependencies = [
+ "layout",
  "libc",
  "wire",
 ]

@@ -1,0 +1,300 @@
+//! A fake host compositor on the generated code, for the nested backend. It
+//! runs in the same thread, answers what a window needs and remembers what it
+//! was shown.
+#![allow(dead_code)] // each test crate uses its own part
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::FileExt;
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+use wire::codec::{Error, Fixed, Out};
+use wire::conn::{Conn, Fill};
+use wire::proto::{
+    Iface, wl_buffer, wl_callback, wl_compositor, wl_display, wl_keyboard, wl_pointer, wl_registry,
+    wl_seat, wl_shm, wl_shm_pool, wl_surface, wp_cursor_shape_device_v1,
+    wp_cursor_shape_manager_v1, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_decoration_manager_v1,
+    zxdg_toplevel_decoration_v1,
+};
+use xic::backend::nested::Nested;
+use xic::desktop::Options;
+use xic::event_loop::EventLoop;
+use xic::server::Settings;
+
+const LIMIT: Duration = Duration::from_secs(2);
+
+const GLOBALS: [(Iface, u32); 6] = [
+    (Iface::WlCompositor, 6),
+    (Iface::WlShm, 1),
+    (Iface::XdgWmBase, 6),
+    (Iface::WlSeat, 9),
+    (Iface::ZxdgDecorationManagerV1, 1),
+    (Iface::WpCursorShapeManagerV1, 1),
+];
+
+#[derive(Clone, Copy)]
+pub struct Buffer {
+    pub offset: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Default)]
+pub struct Seen {
+    pub title: String,
+    pub bound: Vec<(&'static str, u32)>,
+    pub server_side_decoration: bool,
+    pub cursor_shape: Option<u32>,
+    pub acked: Vec<u32>,
+    pub pongs: Vec<u32>,
+    /// Committed frames: the buffer and its damage.
+    pub frames: Vec<(u32, Vec<[i32; 4]>)>,
+    pub frame_requests: usize,
+    /// Commits without a new buffer.
+    pub bare_commits: usize,
+}
+
+pub struct Host {
+    /// Taken out while its messages are handled.
+    conn: Option<Conn>,
+    objects: Vec<Option<Iface>>,
+    pool: Option<File>,
+    pub buffers: Vec<(u32, Buffer)>,
+    pub seen: Seen,
+    pub size: (i32, i32),
+    surface: u32,
+    wm_base: u32,
+    shell: u32,
+    toplevel: u32,
+    pub keyboard: u32,
+    pub pointer: u32,
+    attached: Option<u32>,
+    damage: Vec<[i32; 4]>,
+    configured: bool,
+    /// Release buffers as soon as they are shown.
+    pub releases: bool,
+    serial: u32,
+    pub gone: bool,
+    /// Runs something and returns how much it allocated; set by the test that
+    /// installs the counting allocator.
+    pub counter: fn(&mut dyn FnMut()) -> usize,
+}
+
+impl Host {
+    /// A fake host and a loop running xic nested in it.
+    pub fn start(size: (i32, i32), options: Options) -> (Host, EventLoop) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let nested = Nested::new(theirs).unwrap();
+        let server = EventLoop::nested(Settings::default(), nested, options);
+        let host = Host {
+            conn: Some(Conn::new(ours, 1 << 20).unwrap()),
+            objects: vec![None, Some(Iface::WlDisplay)],
+            pool: None,
+            buffers: Vec::new(),
+            seen: Seen::default(),
+            size,
+            surface: 0,
+            wm_base: 0,
+            shell: 0,
+            toplevel: 0,
+            keyboard: 0,
+            pointer: 0,
+            attached: None,
+            damage: Vec::new(),
+            configured: false,
+            releases: true,
+            serial: 0,
+            gone: false,
+            counter: |run| {
+                run();
+                0
+            },
+        };
+        (host, server)
+    }
+
+    pub fn send(&mut self, write: impl FnOnce(&mut Out) -> Result<(), Error>) {
+        self.link().send(write).unwrap();
+    }
+
+    /// Runs both sides until neither has anything to say.
+    pub fn pump(&mut self, server: &mut EventLoop) {
+        let start = Instant::now();
+        loop {
+            let _ = self.link().flush();
+            let mut busy = false;
+            while server.turn(Some(Duration::ZERO)).unwrap() > 0 {
+                busy = true;
+                if server.desktop().wants_to_quit() {
+                    return;
+                }
+                assert!(start.elapsed() < LIMIT, "xic never became idle");
+            }
+            busy |= self.read();
+            if !busy {
+                return;
+            }
+            assert!(start.elapsed() < LIMIT, "the exchange never ended");
+        }
+    }
+
+    /// Delivers what is queued and returns what xic's work allocated; the
+    /// host's own is not counted.
+    pub fn pump_counted(&mut self, server: &mut EventLoop) -> usize {
+        let frames = self.seen.frames.len();
+        self.link().flush().unwrap();
+        let counted =
+            (self.counter)(&mut || while server.turn(Some(Duration::ZERO)).unwrap() > 0 {});
+        self.pump(server);
+        assert!(self.seen.frames.len() > frames, "no frame");
+        counted
+    }
+
+    fn link(&mut self) -> &mut Conn {
+        self.conn.as_mut().expect("the connection is in use")
+    }
+
+    fn read(&mut self) -> bool {
+        match self.link().fill().unwrap() {
+            Fill::Read | Fill::Full => {}
+            Fill::WouldBlock => return false,
+            Fill::Closed => {
+                self.gone = true;
+                return false;
+            }
+        }
+        let mut conn = self.conn.take().expect("read once at a time");
+        let mut replies = VecDeque::new();
+        while let Some(mut message) = conn.next_message().unwrap() {
+            let id = message.object;
+            let iface = self.objects[id as usize].expect("request to no object");
+            let taken = self.take(iface, id, message.opcode, &mut message.args, &mut replies);
+            taken.unwrap();
+        }
+        self.conn = Some(conn);
+        for reply in replies {
+            self.answer(reply);
+        }
+        true
+    }
+
+    fn add(&mut self, id: u32, iface: Iface) {
+        let index = id as usize;
+        if index >= self.objects.len() {
+            self.objects.resize(index + 1, None);
+        }
+        assert!(self.objects[index].is_none(), "id {id} reused while live");
+        self.objects[index] = Some(iface);
+    }
+
+    fn destroyed(&mut self, id: u32, replies: &mut VecDeque<Reply>) {
+        self.objects[id as usize] = None;
+        replies.push_back(Reply::Deleted(id));
+    }
+}
+
+enum Reply {
+    Globals(u32),
+    Done(u32),
+    Deleted(u32),
+    Seat(u32),
+    Configure,
+    Shown,
+}
+
+mod requests;
+
+impl Host {
+    fn answer(&mut self, reply: Reply) {
+        match reply {
+            Reply::Globals(registry) => {
+                for (name, (iface, version)) in (1..).zip(GLOBALS) {
+                    self.send(|out| {
+                        wl_registry::ev::global(out, registry, name, iface.name(), version)
+                    });
+                }
+            }
+            Reply::Done(callback) => {
+                self.send(|out| wl_callback::ev::done(out, callback, 0));
+                self.objects[callback as usize] = None;
+                self.send(|out| wl_display::ev::delete_id(out, 1, callback));
+            }
+            Reply::Deleted(id) => self.send(|out| wl_display::ev::delete_id(out, 1, id)),
+            Reply::Seat(seat) => self.send(|out| wl_seat::ev::capabilities(out, seat, 3)),
+            Reply::Configure => self.configure(self.size.0, self.size.1),
+            Reply::Shown => {
+                if self.releases {
+                    let buffer = self.seen.frames.last().unwrap().0;
+                    self.release(buffer);
+                }
+            }
+        }
+    }
+
+    pub fn configure(&mut self, width: i32, height: i32) {
+        self.size = (width, height);
+        self.serial += 1;
+        let (toplevel, shell, serial) = (self.toplevel, self.shell, self.serial);
+        self.send(|out| {
+            xdg_toplevel::ev::configure(out, toplevel, width, height, &[])?;
+            xdg_surface::ev::configure(out, shell, serial)
+        });
+    }
+
+    pub fn release(&mut self, buffer: u32) {
+        self.send(|out| wl_buffer::ev::release(out, buffer));
+    }
+
+    pub fn close(&mut self) {
+        let toplevel = self.toplevel;
+        self.send(|out| xdg_toplevel::ev::close(out, toplevel));
+    }
+
+    pub fn ping(&mut self, serial: u32) {
+        let wm_base = self.wm_base;
+        self.send(|out| xdg_wm_base::ev::ping(out, wm_base, serial));
+    }
+
+    pub fn modifiers(&mut self, mask: u32) {
+        let keyboard = self.keyboard;
+        self.send(|out| wl_keyboard::ev::modifiers(out, keyboard, 1, mask, 0, 0, 0));
+    }
+
+    pub fn key(&mut self, code: u32) {
+        let keyboard = self.keyboard;
+        self.send(|out| {
+            wl_keyboard::ev::key(out, keyboard, 1, 0, code, 1)?;
+            wl_keyboard::ev::key(out, keyboard, 2, 0, code, 0)
+        });
+    }
+
+    pub fn keymap(&mut self) {
+        let keyboard = self.keyboard;
+        let fd: OwnedFd = File::open("/dev/null").unwrap().into();
+        self.send(|out| wl_keyboard::ev::keymap(out, keyboard, 1, fd, 0));
+    }
+
+    pub fn enter_pointer(&mut self) {
+        let (pointer, surface) = (self.pointer, self.surface);
+        self.send(|out| wl_pointer::ev::enter(out, pointer, 7, surface, Fixed(0), Fixed(0)));
+    }
+
+    pub fn scroll(&mut self, value: i32) {
+        let pointer = self.pointer;
+        self.send(|out| wl_pointer::ev::axis(out, pointer, 1, 0, Fixed(value * 256)));
+    }
+
+    /// The colour at a point of the last committed frame.
+    pub fn pixel(&self, x: i32, y: i32) -> u32 {
+        let id = self.seen.frames.last().expect("no frame").0;
+        let buffer = self.buffers.iter().rfind(|b| b.0 == id).unwrap().1;
+        assert!(x < buffer.width && y < buffer.height);
+        let at = buffer.offset + (y * buffer.width + x) * 4;
+        let mut bytes = [0; 4];
+        let pool = self.pool.as_ref().unwrap();
+        pool.read_exact_at(&mut bytes, at as u64).unwrap();
+        u32::from_ne_bytes(bytes)
+    }
+}

@@ -178,7 +178,10 @@ Fast iteration is a requirement, not a nicety:
   when a spec changes), `layout` (pure), and `xic` (the binary). Linked with
   `lld`; our code at opt-level 1, dependencies at 3 (as in xiq).
 - **`xic --demo N`** fills the strip with N built-in coloured windows: no
-  client apps needed to work on the layout, scrolling and animations.
+  client apps needed to work on the layout, scrolling and animations. Inside
+  niri, most Super binds never reach a window, so run
+  `XIC_NESTED_MOD=alt cargo run -- --demo 5`: Alt is then Mod as well, and
+  Ctrl stands in for the Alt of `Mod+Alt` binds. Ctrl+Alt+Backspace quits.
 - **`scripts/dev.sh`** watches the source, rebuilds, restarts nested xic
   inside niri, and opens the standard set of test clients.
 - **The fast suite on every save** (< 5 s; `layout` alone in well under 1 s).
@@ -234,14 +237,16 @@ xic/                     cargo workspace
   src/                   the xic binary
     main.rs              args, pick backend, run (thin)
     lib.rs               the modules, so integration tests can drive them
-    log.rs  config.rs  event_loop.rs  wakeups.rs
+    log.rs  config.rs  event_loop.rs  wakeups.rs  args.rs
+    desktop/             the layout driven by backend events; builds the scene (pure)
     server/              client.rs (dispatch), objects.rs, context.rs (what handlers may do),
                          error.rs, registry.rs (globals, gating), handles.rs, invariants.rs
     handlers/            one file per protocol: what each request does
     surface/             state.rs (pending/cached/current), tree.rs (subsurfaces)
-    input/               bindings.rs keymap.rs pointer.rs touchpad.rs evdev.rs
+    input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs pointer.rs
+                         touchpad.rs evdev.rs
     render/              scene.rs (pure), cpu.rs, vulkan/
-    backend/             headless.rs nested.rs drm/ session/ udev.rs poll.rs peer.rs
+    backend/             headless.rs nested/ shm.rs poll.rs peer.rs drm/ session/ udev.rs
     ipc/                 xic <-> xiq, `xic set`, `xic dump`
   tests/
     client/              a scripted test client on the generated code
