@@ -88,9 +88,14 @@ plugins, no scripting. Features are switched by `const` bools in
 
 ## Performance
 
-- **Speed comes first, memory second:** when they trade, frame time, latency
-  and smoothness win (keeping a buffer rather than allocating on the hot path,
-  for one).
+- **Priorities, in order; when they trade, the earlier wins:**
+  1. *Frame accuracy:* every app frame shown on time, at the rate it was made
+     for, with no drops, duplicates or uneven gaps, and apps told the truth
+     about the refresh rate and when their frames were shown. Pacing is
+     measured and guarded by tests.
+  2. *Speed:* CPU and GPU cost per frame, and latency.
+  3. *Memory:* xic's own only (keeping a buffer rather than allocating on the
+     hot path, for one).
 - **Idle means idle:** no timers, no polling, no redraws when nothing changes.
   Headless tests check it by counting loop wakeups.
 - **No allocation on the hot path:** decoding/sending messages, input events
