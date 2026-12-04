@@ -33,6 +33,8 @@ mod renderer;
 pub mod select;
 #[allow(unsafe_code)]
 mod textures;
+#[allow(unsafe_code)]
+pub mod validation;
 
 use std::fmt;
 

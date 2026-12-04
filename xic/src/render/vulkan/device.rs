@@ -5,10 +5,13 @@ use ash::vk;
 
 use super::loader::{LIBRARY, Loader};
 use super::select::{self, Gpu, PriorityExtension};
+use super::validation::{self, Messenger};
 use super::{Error, call};
 use crate::backend::drm_node::DrmNode;
 
 struct Instance {
+    /// Only where validation was asked for.
+    messenger: Option<Messenger>,
     raw: ash::Instance,
     // Dropped after `raw` is destroyed: the functions live in it.
     _loader: Loader,
@@ -16,6 +19,7 @@ struct Instance {
 
 impl Drop for Instance {
     fn drop(&mut self) {
+        self.messenger = None;
         // SAFETY: made by us; everything made from it is gone, because its
         // owners hold or are dropped before this.
         unsafe { self.raw.destroy_instance(None) };
@@ -28,13 +32,33 @@ impl Instance {
         let application = vk::ApplicationInfo::default()
             .application_name(c"xic")
             .api_version(select::NEEDED_API);
-        let info = vk::InstanceCreateInfo::default().application_info(&application);
+        let asked = validation::asked();
+        let extensions = [ash::ext::debug_utils::NAME.as_ptr()];
+        let layers = [validation::LAYER.as_ptr()];
+        // Heard while the instance is made and destroyed, too.
+        let mut reports = validation::wanted();
+        let mut info = vk::InstanceCreateInfo::default().application_info(&application);
+        if asked {
+            info = info
+                .enabled_extension_names(&extensions)
+                .push_next(&mut reports);
+            if validation::installed(&loader)? {
+                info = info.enabled_layer_names(&layers);
+            }
+        }
         // SAFETY: `info` and what it points at live across the call.
         let raw = unsafe { loader.entry.create_instance(&info, None) };
-        Ok(Instance {
-            raw: call("vkCreateInstance", raw)?,
+        let raw = call("vkCreateInstance", raw)?;
+        let mut instance = Instance {
+            messenger: None,
+            raw,
             _loader: loader,
-        })
+        };
+        if asked {
+            let messenger = Messenger::new(&instance._loader, &instance.raw)?;
+            instance.messenger = Some(messenger);
+        }
+        Ok(instance)
     }
 
     /// Every physical device and what matters about it.

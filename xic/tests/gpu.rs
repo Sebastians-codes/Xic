@@ -3,10 +3,13 @@
 //! GPU is the one `XIC_GPU` or the host compositor names.
 #![cfg(feature = "hw")]
 
+mod validated;
+
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
 
 use std::time::Duration;
+use validated::Validated;
 
 use counting::allocations;
 use layout::Size;
@@ -69,6 +72,7 @@ fn assert_same(renderer: &mut Renderer, scene: &Scene) {
 
 #[test]
 fn the_demo_scene_looks_as_the_cpu_renderer_draws_it() {
+    let _validated = Validated::ask();
     let (mut renderer, mut desktop) = (renderer(), desktop());
     println!("{}", renderer.description());
     let mut scene = Scene::default();
@@ -89,6 +93,7 @@ fn the_demo_scene_looks_as_the_cpu_renderer_draws_it() {
 
 #[test]
 fn a_new_size_is_drawn_right_too() {
+    let _validated = Validated::ask();
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
     desktop.compose(&mut scene, |_, _, _, _| {});
@@ -105,6 +110,7 @@ fn a_new_size_is_drawn_right_too() {
 /// allowed, so the renderer must give up.
 #[test]
 fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
+    let _validated = Validated::ask();
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
     desktop.compose(&mut scene, |_, _, _, _| {});
@@ -126,6 +132,7 @@ fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
 
 #[test]
 fn drawing_a_frame_allocates_nothing() {
+    let _validated = Validated::ask();
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
     desktop.compose(&mut scene, |_, _, _, _| {});

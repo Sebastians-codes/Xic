@@ -3,11 +3,14 @@
 //! while nothing new appears.
 #![cfg(feature = "hw")]
 
+mod validated;
+
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
 
 use counting::allocations;
 use layout::{Rect, Size};
+use validated::Validated;
 use xic::backend::gpu_choice;
 use xic::render::cpu::{self, Canvas, Image, Pixels};
 use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
@@ -198,6 +201,7 @@ const UNCHANGED: (u64, Rect) = (1, Rect::new(0, 0, 0, 0));
 
 #[test]
 fn client_pixels_look_as_the_cpu_renderer_draws_them() {
+    let _validated = Validated::ask();
     let (mut renderer, mut buffers) = (renderer(), Buffers::new());
     let first = scene(-40, [UNCHANGED, UNCHANGED]);
     assert_same(&mut renderer, &first, &mut buffers);
@@ -211,6 +215,7 @@ fn client_pixels_look_as_the_cpu_renderer_draws_them() {
 
 #[test]
 fn only_damaged_client_pixels_are_copied() {
+    let _validated = Validated::ask();
     let (mut renderer, mut buffers) = (renderer(), Buffers::new());
     assert_same(
         &mut renderer,
@@ -239,6 +244,7 @@ fn only_damaged_client_pixels_are_copied() {
 /// by a factor that is not whole.
 #[test]
 fn a_cropped_and_stretched_surface_looks_as_the_cpu_renderer_draws_it() {
+    let _validated = Validated::ask();
     let (mut renderer, mut buffers) = (renderer(), Buffers::new());
     let mut cropped = scene(0, [UNCHANGED, UNCHANGED]);
     let mut window = surface(0, Rect::new(7, 9, 311, 177), 1, 1, Rect::default());
@@ -253,6 +259,7 @@ fn a_cropped_and_stretched_surface_looks_as_the_cpu_renderer_draws_it() {
 /// surface may go missing, and the others are drawn on the GPU as before.
 #[test]
 fn an_impossibly_large_buffer_costs_only_its_own_surface() {
+    let _validated = Validated::ask();
     for size in [(20_000, 20_000), (70_000, 4), (16_000, 9_000)] {
         let (mut renderer, mut buffers) = (renderer(), Buffers::new());
         buffers.claimed = Some(size);
@@ -270,6 +277,7 @@ fn an_impossibly_large_buffer_costs_only_its_own_surface() {
 
 #[test]
 fn steady_frames_with_clients_allocate_nothing() {
+    let _validated = Validated::ask();
     let (mut renderer, mut buffers) = (renderer(), Buffers::new());
     let frame = |left, version| scene(left, [(version, Rect::new(0, 0, 8, 8)), UNCHANGED]);
     let scenes: Vec<Scene> = (0..60).map(|n| frame(n % 7, 1 + n as u64)).collect();

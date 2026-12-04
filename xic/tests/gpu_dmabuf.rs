@@ -2,11 +2,14 @@
 //! GPU (`cargo test --features hw`).
 #![cfg(feature = "hw")]
 
+mod validated;
+
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
 
 use counting::allocations;
 use layout::{Rect, Size};
+use validated::Validated;
 use xic::backend::gpu_choice;
 use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
 use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
@@ -155,6 +158,7 @@ fn reference(left: i32, shade: u32) -> Vec<u32> {
 
 #[test]
 fn an_imported_dmabuf_shows_what_its_owner_drew() {
+    let _validated = Validated::ask();
     let (mut ours, mut client) = (renderer(), Client::new(2));
     let mut got = Vec::new();
     for (round, left) in [(0, 30), (1, 100), (0, 7)] {
@@ -171,6 +175,7 @@ fn an_imported_dmabuf_shows_what_its_owner_drew() {
 
 #[test]
 fn frames_of_a_client_rotating_its_dmabufs_allocate_nothing() {
+    let _validated = Validated::ask();
     let (mut ours, mut client) = (renderer(), Client::new(3));
     let scenes: Vec<Scene> = (0..60).map(|n| window(n % 5, n as u64)).collect();
     for (n, scene) in scenes.iter().enumerate().take(12) {
