@@ -88,6 +88,9 @@ plugins, no scripting. Features are switched by `const` bools in
 
 ## Performance
 
+- **Speed comes first, memory second:** when they trade, frame time, latency
+  and smoothness win (keeping a buffer rather than allocating on the hot path,
+  for one).
 - **Idle means idle:** no timers, no polling, no redraws when nothing changes.
   Headless tests check it by counting loop wakeups.
 - **No allocation on the hot path:** decoding/sending messages, input events
@@ -98,12 +101,13 @@ plugins, no scripting. Features are switched by `const` bools in
   contents go straight to the GPU texture with no CPU-side copy kept around.
 - **Redraw only damage**, and skip compositing entirely when one fullscreen
   client can be scanned out directly.
-- **Measure our own memory, not RSS.** RSS includes the mapped GPU driver
-  (tens of MB, more on NVIDIA), which we don't control. The number we own is
-  private memory (`Private_*` in `/proc/<pid>/smaps_rollup`) plus GPU memory
-  we allocate. Targets: **< 20 MB private + buffers** with a few windows open,
-  0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report measured numbers,
-  never estimates.
+- **Measure our own memory, not RSS.** What counts is xic's own: its code and
+  heap (private memory with the CPU renderer) plus the GPU memory it
+  allocates (host-visible memory and buffers). The GPU driver's heap,
+  anonymous and device mappings and libraries are measured and reported, but
+  not budgeted. Targets: **< 20 MiB of our own plus buffers** with a few
+  windows open, 0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report
+  measured numbers, never estimates.
 - Single-threaded. A second thread needs a recorded decision and a
   measurement showing why.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
