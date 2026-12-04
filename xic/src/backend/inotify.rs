@@ -46,6 +46,10 @@ fn concerns(mut events: &[u8]) -> bool {
         Some(u32::from_ne_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
     };
     while let (Some(mask), Some(length)) = (word(events, 4), word(events, 12)) {
+        // Events were lost: anything may have changed.
+        if mask & libc::IN_Q_OVERFLOW != 0 {
+            return true;
+        }
         let end = HEAD + length as usize;
         let Some(name) = events.get(HEAD..end) else {
             break;
@@ -93,11 +97,21 @@ impl Watcher {
         for entry in std::fs::read_dir(directory)? {
             let entry = entry?;
             let name = entry.file_name();
-            if entry.file_type()?.is_dir() && relevant(&name.to_string_lossy(), true) {
-                self.add_tree(&entry.path())?;
+            // One that cannot be told apart is gone already.
+            let below = entry.file_type().is_ok_and(|t| t.is_dir());
+            if below && relevant(&name.to_string_lossy(), true) {
+                self.add_below(&entry.path())?;
             }
         }
         Ok(())
+    }
+
+    /// A directory found while walking may be gone before it is watched.
+    fn add_below(&mut self, directory: &Path) -> io::Result<()> {
+        match self.add_tree(directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
     }
 
     /// Reads once if something arrives in time: whether it concerns the build.

@@ -62,3 +62,27 @@ fn cut_off_events_are_ignored() {
     long[12..].copy_from_slice(&u32::MAX.to_ne_bytes());
     assert!(!concerns(&long));
 }
+
+/// Editors and tools make directories and remove them again at once.
+#[test]
+fn accepts_a_directory_that_vanished_while_walking() {
+    let root = directory("watch-vanished");
+    let mut watcher = Watcher::new().unwrap();
+    watcher.add_below(&root.join("gone")).unwrap();
+}
+
+#[test]
+fn rejects_a_tree_that_is_not_there() {
+    let root = directory("watch-missing");
+    let mut watcher = Watcher::new().unwrap();
+    assert!(watcher.add_tree(&root.join("gone")).is_err());
+}
+
+#[test]
+fn an_overflowed_queue_counts_as_a_change() {
+    // `wd` -1, the overflow bit, no name.
+    let mut event = [0; HEAD];
+    event[..4].copy_from_slice(&(-1_i32).to_ne_bytes());
+    event[4..8].copy_from_slice(&libc::IN_Q_OVERFLOW.to_ne_bytes());
+    assert!(concerns(&event));
+}
