@@ -1,0 +1,123 @@
+//! The whole layout state and the questions the shell asks it.
+
+use std::time::Duration;
+
+use crate::config::Config;
+use crate::handle::{Handle, Slots};
+use crate::monitor::{Monitor, MonitorId, MonitorKey};
+use crate::workspace::Workspace;
+
+pub type WindowId = Handle<Window>;
+
+/// An index into the configured workspaces, which never change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceId(pub usize);
+
+/// What was last told to the shell about a window, to report only changes.
+#[derive(Debug, Default)]
+pub struct Window {
+    pub(crate) reported: crate::effects::Reported,
+}
+
+pub struct Layout {
+    pub(crate) config: Config,
+    pub(crate) windows: Slots<Window>,
+    /// One per configured workspace, same order.
+    pub(crate) workspaces: Vec<Workspace>,
+    pub(crate) monitors: Vec<Monitor>,
+    /// Index of the monitor with keyboard focus.
+    pub(crate) focused: usize,
+    /// The focused workspace; still meaningful with no monitor connected.
+    pub(crate) current: WorkspaceId,
+    /// What each unplugged monitor was showing.
+    pub(crate) remembered: Vec<(MonitorId, WorkspaceId)>,
+    /// When the wheel last stepped, up and down.
+    pub(crate) wheel: [Option<Duration>; 2],
+    pub(crate) reported_focus: Option<(WindowId, Option<MonitorKey>)>,
+    pub(crate) next_key: u32,
+}
+
+impl Layout {
+    /// `config.workspaces` must not be empty.
+    pub fn new(mut config: Config) -> Self {
+        if config.workspaces.is_empty() {
+            config.workspaces.push(crate::config::WorkspaceDecl {
+                name: "1".into(),
+                monitor: None,
+            });
+        }
+        let workspaces = config
+            .workspaces
+            .iter()
+            .map(|d| Workspace::new(d.name.clone(), d.monitor.clone()))
+            .collect();
+        Layout {
+            config,
+            windows: Slots::default(),
+            workspaces,
+            monitors: Vec::new(),
+            focused: 0,
+            current: WorkspaceId(0),
+            remembered: Vec::new(),
+            wheel: [None; 2],
+            reported_focus: None,
+            next_key: 0,
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn workspaces(&self) -> &[Workspace] {
+        &self.workspaces
+    }
+
+    pub fn workspace(&self, id: WorkspaceId) -> Option<&Workspace> {
+        self.workspaces.get(id.0)
+    }
+
+    pub fn workspace_by_name(&self, name: &str) -> Option<WorkspaceId> {
+        let found = self.workspaces.iter().position(|w| w.name == name);
+        found.map(WorkspaceId)
+    }
+
+    /// The workspace that has keyboard focus and receives new windows.
+    pub fn current_workspace(&self) -> WorkspaceId {
+        self.current
+    }
+
+    /// The window with keyboard focus.
+    pub fn focus(&self) -> Option<WindowId> {
+        self.monitors.get(self.focused)?;
+        self.workspace(self.current)?.focused_window()
+    }
+
+    pub fn focused_monitor(&self) -> Option<&MonitorId> {
+        self.monitors.get(self.focused).map(|m| &m.info.id)
+    }
+
+    pub fn active_workspace(&self, monitor: &MonitorId) -> Option<WorkspaceId> {
+        self.monitors[self.monitor_index(monitor)?].active
+    }
+
+    /// The monitor a workspace lives on now.
+    pub fn workspace_monitor(&self, ws: WorkspaceId) -> Option<&MonitorId> {
+        Some(&self.monitors[self.host_index(ws)?].info.id)
+    }
+
+    pub fn monitor_key(&self, monitor: &MonitorId) -> Option<MonitorKey> {
+        Some(self.monitors[self.monitor_index(monitor)?].key)
+    }
+
+    pub fn contains(&self, window: WindowId) -> bool {
+        self.windows.get(window).is_some()
+    }
+
+    pub fn workspace_of(&self, window: WindowId) -> Option<WorkspaceId> {
+        let holds = |w: &Workspace| {
+            w.floating.contains(&window) || w.columns.iter().any(|c| c.windows.contains(&window))
+        };
+        self.workspaces.iter().position(holds).map(WorkspaceId)
+    }
+}

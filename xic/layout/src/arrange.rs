@@ -1,0 +1,83 @@
+//! Where every window is: strip positions and column heights turned into
+//! rectangles in global coordinates.
+
+use crate::column::Column;
+use crate::geom::{Logical, Rect};
+use crate::model::{Layout, WindowId, WorkspaceId};
+use crate::monitor::MonitorKey;
+use crate::view::Screen;
+use crate::workspace::Workspace;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub monitor: MonitorKey,
+    pub rect: Rect,
+    pub fullscreen: bool,
+    /// Its workspace is shown and the rectangle reaches into the monitor.
+    pub on_screen: bool,
+}
+
+/// Rows share the column's height; the first ones take the leftover pixels.
+fn rows(screen: &Screen, column: &Column, mut each: impl FnMut(WindowId, Logical, Logical)) {
+    if column.fullscreen {
+        let m = screen.monitor;
+        column
+            .windows
+            .iter()
+            .for_each(|&w| each(w, m.loc.y, m.size.h));
+        return;
+    }
+    let gaps = screen.config.gaps;
+    let count = column.windows.len() as Logical;
+    let free = (screen.work.size.h - gaps * (count + 1)).max(count);
+    let mut y = screen.work.loc.y + gaps;
+    for (i, &window) in column.windows.iter().enumerate() {
+        let height = free / count + Logical::from((i as Logical) < free % count);
+        each(window, y, height);
+        y += height + gaps;
+    }
+}
+
+/// Every tiled window of a workspace with its rectangle and fullscreen state.
+pub(crate) fn each_window(
+    screen: &Screen,
+    ws: &Workspace,
+    mut each: impl FnMut(WindowId, Rect, bool),
+) {
+    for ((x, width), column) in screen.spans(ws).zip(&ws.columns) {
+        let left = screen.work.loc.x + x - ws.view;
+        rows(screen, column, |window, y, height| {
+            each(window, Rect::new(left, y, width, height), column.fullscreen);
+        });
+    }
+}
+
+impl Layout {
+    /// `None` for unknown or floating windows, or with no monitor connected.
+    pub fn placement(&self, window: WindowId) -> Option<Placement> {
+        let ws = self.workspace_of(window)?;
+        let monitor = &self.monitors[self.host_index(ws)?];
+        let screen = self.screen_of(ws)?;
+        let mut found = None;
+        each_window(&screen, &self.workspaces[ws.0], |w, rect, fullscreen| {
+            if w == window {
+                found = Some(Placement {
+                    monitor: monitor.key,
+                    rect,
+                    fullscreen,
+                    on_screen: is_on_screen(monitor.active, ws, &rect, &screen),
+                });
+            }
+        });
+        found
+    }
+}
+
+pub(crate) fn is_on_screen(
+    active: Option<WorkspaceId>,
+    ws: WorkspaceId,
+    rect: &Rect,
+    screen: &Screen,
+) -> bool {
+    active == Some(ws) && rect.intersects(&screen.monitor)
+}

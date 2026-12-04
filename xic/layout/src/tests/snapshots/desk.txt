@@ -1,0 +1,21 @@
+monitor* eDP-2 "AU Optronics 0xC1A5 0x0000C1A5" 2560x1600+0+0 work 2560x1568+0+32 shows 1
+monitor HDMI-A-1 "Ancor Communications Inc ASUS VG278HV F9LMTF146155" 1920x1080+2560+0 work 1920x1048+2560+32 shows 7
+workspace* 1 on eDP-2 view 426
+  column auto
+    w0* 1274x1560-422+36
+  column* user 0.667
+    w1 1700x778+856+36
+    w2* 1700x778+856+818
+workspace 2 on eDP-2 view 0
+  column* auto pinned
+    w3* 2552x1560+4+36
+workspace 3 on eDP-2 view 0
+workspace 4 on eDP-2 view 0
+workspace 5 on eDP-2 view 0
+workspace 6 on HDMI-A-1 view 0
+workspace 7 on HDMI-A-1 view 4
+  column* auto fullscreen
+    w4* 1920x1080+2560+0
+workspace 8 on HDMI-A-1 view 0
+workspace 9 on HDMI-A-1 view 0
+workspace 10 on HDMI-A-1 view 0
