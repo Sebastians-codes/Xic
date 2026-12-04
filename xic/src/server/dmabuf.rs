@@ -2,8 +2,7 @@
 //! on and the format modifiers that GPU samples, with the table the feedback
 //! points into.
 
-use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::os::fd::OwnedFd;
 
 use crate::backend::drm_node::DrmNode;
@@ -25,13 +24,15 @@ impl Offer {
     pub fn new(node: DrmNode, mut formats: Vec<Offered>) -> io::Result<Self> {
         // Tranches name entries with 16 bits.
         formats.truncate(usize::from(u16::MAX));
-        let table = shm::anonymous((formats.len() * ENTRY) as u64)?;
-        let mut file = File::from(table.try_clone()?);
+        let mut entries = Vec::with_capacity(formats.len() * ENTRY);
         for format in &formats {
-            file.write_all(&format.fourcc.to_ne_bytes())?;
-            file.write_all(&[0; 4])?;
-            file.write_all(&format.modifier.to_ne_bytes())?;
+            entries.extend_from_slice(&format.fourcc.to_ne_bytes());
+            entries.extend_from_slice(&[0; 4]);
+            entries.extend_from_slice(&format.modifier.to_ne_bytes());
         }
+        // Every client is handed this one: sealed, so none can change it
+        // under the others.
+        let table = shm::sealed(&entries)?;
         Ok(Offer {
             device: node.device(),
             formats,
@@ -54,10 +55,29 @@ impl Offer {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::os::unix::fs::FileExt;
 
     use super::*;
     use crate::surface::dmabuf::{ARGB, XRGB};
+
+    /// Every client is handed the same memory: none may shrink it under the
+    /// others, who map it, or write in it.
+    #[test]
+    fn the_table_cannot_be_changed_by_whoever_is_handed_it() {
+        let node = DrmNode { major: 1, minor: 2 };
+        let formats = vec![Offered {
+            fourcc: XRGB,
+            modifier: 0,
+            planes: 1,
+        }];
+        let offer = Offer::new(node, formats).unwrap();
+        let file = File::from(offer.table().unwrap().0);
+        assert!(file.set_len(0).is_err(), "shrunk");
+        assert!(file.set_len(4096).is_err(), "grown");
+        assert!(file.write_at(&[1], 0).is_err(), "written");
+        assert_eq!(file.metadata().unwrap().len(), 16);
+    }
 
     #[test]
     fn the_table_holds_each_format_and_the_tranche_names_them_all() {

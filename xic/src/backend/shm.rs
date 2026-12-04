@@ -2,12 +2,30 @@
 
 use std::io::{self, Seek};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::ptr::NonNull;
 
 /// A new `memfd` of `bytes` zeros, not mapped.
 pub fn anonymous(bytes: u64) -> io::Result<OwnedFd> {
+    create(bytes, 0)
+}
+
+/// A `memfd` holding `contents` that nobody can shrink, grow or write any
+/// more: safe to hand the same one to several processes, which map it.
+pub fn sealed(contents: &[u8]) -> io::Result<OwnedFd> {
+    let fd = create(contents.len() as u64, libc::MFD_ALLOW_SEALING)?;
+    std::fs::File::from(fd.try_clone()?).write_all_at(contents, 0)?;
+    let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE | libc::F_SEAL_SEAL;
+    // SAFETY: fcntl takes only the descriptor and the seals.
+    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
+fn create(bytes: u64, flags: libc::c_uint) -> io::Result<OwnedFd> {
     // SAFETY: the name is a NUL-terminated literal.
-    let raw = unsafe { libc::memfd_create(c"xic".as_ptr(), libc::MFD_CLOEXEC) };
+    let raw = unsafe { libc::memfd_create(c"xic".as_ptr(), libc::MFD_CLOEXEC | flags) };
     if raw < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -24,7 +42,13 @@ pub fn anonymous(bytes: u64) -> io::Result<OwnedFd> {
 /// How long the file or dmabuf behind a descriptor is, if it says.
 pub fn length(fd: &OwnedFd) -> Option<u64> {
     let mut file = std::fs::File::from(fd.try_clone().ok()?);
-    file.seek(io::SeekFrom::End(0)).ok()
+    let found = file.metadata().ok()?;
+    match found.is_file() {
+        true => Some(found.len()),
+        // A dmabuf only tells by seeking, which moves the offset it shares
+        // with its owner; nothing reads a dmabuf by offset.
+        false => file.seek(io::SeekFrom::End(0)).ok(),
+    }
 }
 
 pub struct Mapping {
