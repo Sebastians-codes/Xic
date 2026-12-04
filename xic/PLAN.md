@@ -205,11 +205,13 @@ xic/                     cargo workspace
   wire/                  crate: the protocol on a socket (shareable with xiq)
     build.rs               runs build/: protocol XML -> Rust
     build/xml.rs           our minimal XML parser
-    build/codegen.rs       interfaces -> Rust (both directions)
+    build/model.rs         the checked protocol model
+    build/codegen.rs       interfaces -> Rust (both directions); emit.rs, idents.rs
     src/codec.rs           Args (read) / Out (write), the message format
-    src/conn.rs            socket I/O, fd passing (SCM_RIGHTS), capped buffers
-    src/ids.rs             id allocation and reuse (client side)
-    src/trace.rs           XIC_DEBUG=protocol
+    src/conn/              socket I/O, fd passing (SCM_RIGHTS), capped buffers
+    src/desc.rs            type of the generated message signature tables
+    src/ids.rs             id allocation and reuse
+    src/trace.rs           XIC_DEBUG=protocol line format
   layout/                crate: THE CORE, scrolling tiling (pure, std only)
     src/strip.rs           columns on an endless horizontal strip
     src/column.rs          windows stacked in a column, heights
@@ -219,7 +221,8 @@ xic/                     cargo workspace
     src/anim.rs            springs, driven by a passed-in clock
   src/                   the xic binary
     main.rs              args, pick backend, run (thin)
-    log.rs  config.rs  event_loop.rs
+    lib.rs               the modules, so integration tests can drive them
+    log.rs  config.rs  event_loop.rs  wakeups.rs
     server/              client.rs (objects, dispatch, errors), registry.rs (globals, gating)
     handlers/            one file per protocol: what each request does
     surface/             state.rs (pending/cached/current), tree.rs (subsurfaces)
@@ -333,6 +336,34 @@ fuzz tests pass; decoding and encoding a message allocates zero times; ids
 are reused in libwayland's order; a no-op incremental rebuild of `xic` is
 measured and noted here; check.sh is green.
 
+**Done (2026-12-04).** Proof, on the 16-thread laptop, Rust 1.99.1:
+
+```
+scripts/check.sh
+== format
+== clippy
+== no .rs file over 500 lines
+== dependencies: libc, ash and our own crates only
+libc v0.2.191
+wire v0.1.0
+xic v0.1.0
+== tests            72 passed, 0 failed
+== all checks passed
+```
+
+- Codegen builds for all of `protocols/`:
+  `every_interface_in_protocols_is_generated`.
+- Codec round-trip and fuzz: `wire/tests/roundtrip.rs`, `wire/tests/fuzz.rs`.
+- Zero allocations: `encoding_and_decoding_messages_allocates_nothing`
+  (1000 rounds of send, flush, receive and decode, with a descriptor).
+- Ids in libwayland's order:
+  `reuses_the_last_freed_id_first_before_taking_a_new_one`.
+- No-op `cargo build`: 13 ms. After touching `src/main.rs`: 52 ms.
+  `cargo test --workspace` when built: 0.28 s. `check.sh` when built: 0.46 s.
+
+Protocol tracing formats messages and has its `XIC_DEBUG` switch; the calls
+come with message dispatch in M1.
+
 ### M1: Headless server core
 display/registry/callback, compositor/surface/region, shm, subsurface,
 xdg_shell (toplevel; popups minimal), xdg-decoration (server side), seat and
@@ -425,30 +456,18 @@ Floating windows, HDR, tablets, touch screens.
 
 ## Status and next step
 
-**As of 2026-12-01:** planning done. Exists: `CLAUDE.md`, `PLAN.md`,
-`protocols/` (4 specs + README), `.cargo/config.toml`, an empty `src/`, and
-the `xic/target/` line in fedup's `.gitignore`. No code yet. Next: M0, in order:
+**As of 2026-12-04:** M0 is done (proof under Milestones). Next: M1, and the
+pure `layout` crate of M2.
 
-1. Workspace `Cargo.toml` (members `wire`, `layout`, root `xic`), dev
-   profile as in xiq (ours opt 1, deps opt 3). **Toolchain checked
-   2026-12-01** (throwaway workspace of this exact shape, Rust 1.99.1):
-   - lld is already rustc's default linker here (`-fuse-ld=lld`): no config needed.
-   - `ash = { version = "0.38", default-features = false }` (newest on
-     crates.io; Vulkan 1.3.281 headers, which cover every extension we plan).
-     Without its `loaded` feature ash pulls in nothing; we `dlopen`
-     `libvulkan.so.1` via `libc` and pass `vkGetInstanceProcAddr` to
-     `ash::Entry::from_static_fn`. Verified: reports Vulkan 1.4.363.
-     The full crate graph is exactly `ash` + `libc`.
-   - Baseline: clean build 8.4 s (ash at opt 3, once), no-op 0.02 s, edit in
-     `layout` or `main` 0.1 s, `cargo test -p layout` after an edit 0.13 s.
-2. `wire/build/xml.rs`: elements + attributes, skip `<?…?>`, comments,
-   CDATA, text; unescape `&lt; &gt; &amp; &quot; &apos;` in attributes.
-3. `wire/build/codegen.rs`: per interface a module with `NAME`, `VERSION`,
-   enum consts, `Request`/`Event` enums with `parse(opcode, &mut Args)`,
-   `is_destructor()`, writer fns per message (`req::*`, `ev::*`), and an
-   `Iface` enum over all interfaces. Escape Rust keywords (`move`, `type`…)
-   with a trailing `_`; prefix identifiers starting with a digit with `_`.
-4. `wire/src/codec.rs`, `conn.rs`, `ids.rs`, `trace.rs`, then the tests.
+**Toolchain facts** (checked 2026-12-01, Rust 1.99.1):
+- lld is already rustc's default linker here (`-fuse-ld=lld`): no config needed.
+- `ash = { version = "0.38", default-features = false }` (newest on
+  crates.io; Vulkan 1.3.281 headers, which cover every extension we plan).
+  Without its `loaded` feature ash pulls in nothing; we `dlopen`
+  `libvulkan.so.1` via `libc` and pass `vkGetInstanceProcAddr` to
+  `ash::Entry::from_static_fn`. Verified: reports Vulkan 1.4.363.
+- The build scripts' modules (`wire/build/`) are tested by integration tests
+  in `wire/tests/` that include them with `#[path]`.
 
 **Wire format facts to get right** (from the spec; easy to get wrong):
 - Header: object id (u32), then `(size << 16) | opcode` (u32), native
