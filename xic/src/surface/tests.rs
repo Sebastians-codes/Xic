@@ -33,6 +33,7 @@ impl Client {
             buffer,
             width: 4,
             height: 4,
+            release: None,
         }
     }
 
@@ -58,7 +59,7 @@ impl Client {
                 self.shm.hold(b);
                 None
             }
-            Effect::Drop(b) => self.shm.release(b),
+            Effect::Drop(b, _) => self.shm.release(b),
             Effect::Discard(_) | Effect::Unseen(_) => None,
         });
         released.collect()

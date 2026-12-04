@@ -21,7 +21,7 @@ use layout::{Point, Size};
 use wire::conn::{Conn, Fill};
 
 use crate::backend::drm_node::DrmNode;
-use crate::backend::fence::Fences;
+use crate::backend::fence::{Fake, Fences, Timelines};
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{FromHost, Nested, Presented};
@@ -181,10 +181,11 @@ impl EventLoop {
         self.server.offer_dmabuf(node, formats);
     }
 
-    /// Asks `fences` whether clients' buffers are ready, in the kernel's
-    /// place.
-    pub fn use_fences(&mut self, fences: Fences) {
-        self.server.shared.fences = fences;
+    /// Stands `fake` in for the kernel: for whether clients' buffers are
+    /// ready, and for their synchronization timelines.
+    pub fn use_fences(&mut self, fake: Fake) {
+        self.server.shared.fences = Fences::Fake(fake.clone());
+        self.server.shared.timelines = Some(Timelines::Fake(fake));
     }
 
     /// Shows or hides the debug overlay; it changes only what is drawn.

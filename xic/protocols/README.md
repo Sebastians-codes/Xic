@@ -11,6 +11,7 @@ packages; their license headers must stay intact.
 | xdg-shell.xml | xdg_wm_base 7 | wayland-protocols stable | application windows |
 | xdg-decoration-unstable-v1.xml | zxdg_decoration_manager_v1 2 | wayland-protocols unstable | server-side decorations (no CSD) |
 | linux-dmabuf-v1.xml | zwp_linux_dmabuf_v1 6 | wayland-protocols stable | the host's GPU (nested); client dmabufs (M4) |
+| linux-drm-syncobj-v1.xml | wp_linux_drm_syncobj_manager_v1 1 | wayland-protocols staging | clients' explicit synchronization |
 | cursor-shape-v1.xml | wp_cursor_shape_manager_v1 2 | wayland-protocols staging | host cursor in nested mode; cursors for clients |
 | primary-selection-unstable-v1.xml | zwp_primary_selection_device_manager_v1 1 | wayland-protocols unstable | middle-click paste, shared with the host |
 | xdg-activation-v1.xml | xdg_activation_v1 1 | wayland-protocols staging | a program asking for focus |

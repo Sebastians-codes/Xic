@@ -10,6 +10,9 @@ pub struct Attached {
     pub buffer: BufferId,
     pub width: i32,
     pub height: i32,
+    /// The release point of the commit that attached it, by the number the
+    /// client's synchronization keeps it under.
+    pub release: Option<u32>,
 }
 
 /// Changes asked for and not yet in effect.
@@ -161,7 +164,7 @@ impl Delta {
         if let Some(attach) = newer.attach.take() {
             out.extend(attach.map(|a| Effect::Hold(a.buffer)));
             let old = self.attach.replace(attach).flatten();
-            out.extend(old.map(|a| Effect::Drop(a.buffer)));
+            out.extend(old.map(Effect::dropping));
         }
         self.offset = add(self.offset, std::mem::take(&mut newer.offset));
         self.scale = newer.scale.take().or(self.scale);
@@ -195,7 +198,7 @@ impl Delta {
                 out.extend(attach.map(|a| Effect::Hold(a.buffer)));
             }
             let old = std::mem::replace(&mut to.buffer, attach);
-            out.extend(old.map(|a| Effect::Drop(a.buffer)));
+            out.extend(old.map(Effect::dropping));
         }
         to.offset = add(to.offset, std::mem::take(&mut self.offset));
         to.scale = self.scale.take().unwrap_or(to.scale);
@@ -243,14 +246,14 @@ impl Delta {
     /// Gives up a cached delta.
     pub(crate) fn drop_held(&mut self, out: &mut Vec<Effect>) {
         let held = self.attach.take().flatten();
-        out.extend(held.map(|a| Effect::Drop(a.buffer)));
+        out.extend(held.map(Effect::dropping));
         self.discard(out);
     }
 }
 
 impl Current {
     pub(crate) fn drop_all(&mut self, out: &mut Vec<Effect>) {
-        out.extend(self.buffer.take().map(|a| Effect::Drop(a.buffer)));
+        out.extend(self.buffer.take().map(Effect::dropping));
         out.extend(self.frames.drain(..).map(Effect::Discard));
         out.extend(self.feedback.drain(..).map(Effect::Unseen));
     }

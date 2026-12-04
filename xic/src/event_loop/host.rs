@@ -6,7 +6,9 @@ use wire::proto::wp_cursor_shape_device_v1::shape::DEFAULT as DEFAULT_SHAPE;
 
 use super::{Backend, EventLoop, Input};
 use crate::backend::Event;
+use crate::backend::fence::Timelines;
 use crate::backend::nested::{FromHost, HostCursor};
+use crate::backend::syncobj;
 use crate::log::Level;
 use crate::server::Cursor;
 
@@ -24,6 +26,10 @@ impl EventLoop {
         let keymap = nested.take_keymap();
         if let Some((node, formats)) = nested.take_offer() {
             self.server.offer_dmabuf(node, formats);
+            match syncobj::Device::open(node) {
+                Ok(device) => self.server.shared.timelines = Some(Timelines::Kernel(device)),
+                Err(error) => crate::log!(Level::Info, "no explicit sync for clients: {error}"),
+            }
         }
         let mut clipboard = std::mem::take(&mut self.from_host);
         nested.take_clipboard(&mut clipboard);

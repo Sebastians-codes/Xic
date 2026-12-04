@@ -8,6 +8,7 @@ pub mod dmabuf;
 pub mod region;
 pub mod shm;
 pub mod state;
+pub mod sync;
 mod tree;
 
 #[cfg(test)]
@@ -27,8 +28,9 @@ pub type BufferId = Handle<shm::Buffer>;
 pub enum Effect {
     /// A surface now keeps this buffer's content.
     Hold(BufferId),
-    /// It no longer does; with no keeper left the client gets it back.
-    Drop(BufferId),
+    /// It no longer does; with no keeper left the client gets it back. The
+    /// number is of the release point its commit set.
+    Drop(BufferId, Option<u32>),
     /// This frame callback will never fire.
     Discard(u32),
     /// The content this presentation feedback was for will never be shown.
@@ -36,6 +38,13 @@ pub enum Effect {
 }
 
 /// What a surface is used as. Once taken, a role stays.
+impl Effect {
+    /// The end of keeping what was attached.
+    fn dropping(attached: Attached) -> Self {
+        Effect::Drop(attached.buffer, attached.release)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Role {
     #[default]

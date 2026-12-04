@@ -503,8 +503,11 @@ for: their fence goes with the shared image's dmabuf (implicit fencing, for
 the host) and with the client dmabufs they sample, and a frame wanted while
 the last is still drawn waits on that fence in the event loop. A commit
 attaching a dmabuf still being written takes effect when its writers are
-done; until then the client is not read. Not yet:
-explicit sync (clients and host), so a GPU client may tear; a recording does not hold the dmabuf offer, so
+done; until then the client is not read. Where the GPU has timelines,
+clients get `wp_linux_drm_syncobj_v1`: their acquire points are waited for
+the same way, and a release point signals once the fences of its buffer
+have. alacritty and ghostty use it nested on NVIDIA. Not yet: explicit sync
+toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 
 Part 2 exists: the nested window is drawn by Vulkan by default, into two

@@ -22,6 +22,8 @@ pub mod random;
 #[allow(unsafe_code)]
 pub mod shm;
 pub mod spawn;
+#[allow(unsafe_code)]
+pub mod syncobj;
 
 use std::time::Duration;
 

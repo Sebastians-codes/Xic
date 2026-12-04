@@ -3,13 +3,33 @@
 //! `sync_file`, readable once the work is done.
 
 mod fake;
+mod timeline;
 
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
 pub use fake::Fake;
+pub use timeline::{Timeline, Timelines};
 
 use super::poll;
+
+/// `_IOWR('b', 2, struct dma_buf_export_sync_file)`.
+const EXPORT_SYNC_FILE: libc::Ioctl = 0xC008_6202;
+
+/// The fence of everything that uses a dmabuf now: a writer to it waits for
+/// all of it.
+pub fn of(dmabuf: BorrowedFd<'_>) -> io::Result<OwnedFd> {
+    let mut argument = SyncFile {
+        flags: SYNC_WRITE,
+        fd: -1,
+    };
+    // SAFETY: the request reads and writes only the structure.
+    match unsafe { libc::ioctl(dmabuf.as_raw_fd(), EXPORT_SYNC_FILE, &raw mut argument) } {
+        // SAFETY: a new descriptor that is ours.
+        0 => Ok(unsafe { OwnedFd::from_raw_fd(argument.fd) }),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
 
 /// Where the server asks whether a client's buffer is ready.
 #[derive(Debug, Default)]
@@ -49,7 +69,7 @@ pub enum Access {
 }
 
 #[repr(C)]
-struct ImportSyncFile {
+struct SyncFile {
     flags: u32,
     fd: i32,
 }
@@ -57,7 +77,7 @@ struct ImportSyncFile {
 /// Adds `fence` to a dmabuf: whoever synchronizes with the buffer implicitly,
 /// or asks it for its fences, waits for it. Fails on kernels before 6.0.
 pub fn attach(dmabuf: BorrowedFd<'_>, fence: BorrowedFd<'_>, access: Access) -> io::Result<()> {
-    let argument = ImportSyncFile {
+    let argument = SyncFile {
         flags: match access {
             Access::Read => SYNC_READ,
             Access::Write => SYNC_WRITE,
@@ -91,5 +111,6 @@ mod tests {
     fn rejects_a_descriptor_that_is_no_dmabuf() {
         let file = std::fs::File::open("/dev/null").unwrap();
         assert!(attach(file.as_fd(), file.as_fd(), Access::Read).is_err());
+        assert!(of(file.as_fd()).is_err());
     }
 }

@@ -101,6 +101,12 @@ pub const GLOBALS: &[Global] = &[
         4,
         handlers::zwp_linux_dmabuf_v1::bind,
     ),
+    // And only if that GPU has synchronization timelines.
+    core(
+        Iface::WpLinuxDrmSyncobjManagerV1,
+        1,
+        handlers::wp_linux_drm_syncobj_manager_v1::bind,
+    ),
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

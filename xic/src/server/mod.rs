@@ -20,6 +20,7 @@ pub mod registry;
 mod resources;
 mod screens;
 mod selection;
+mod sync;
 mod windows;
 mod wishes;
 
@@ -48,11 +49,12 @@ pub use registry::{Global, Trust};
 pub use resources::{Data, Hold, Request, Resources};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
+pub use sync::{Imported, MOST_TIMELINES, Synced};
 pub use windows::PING_TIMEOUT;
 pub use wishes::{Order, WindowRef, Wish};
 
 use crate::backend::drm_node::DrmNode;
-use crate::backend::fence::Fences;
+use crate::backend::fence::{Fences, Timelines};
 use crate::config;
 use crate::handlers;
 use crate::log::Level;
@@ -113,6 +115,8 @@ pub struct Shared {
     pub dmabuf: Option<Offer>,
     /// Whether clients' buffers are ready.
     pub fences: Fences,
+    /// Clients' synchronization timelines; `None` without a GPU for them.
+    pub timelines: Option<Timelines>,
     /// How many dmabufs have been made: their serials.
     pub imports: u64,
     pub tokens: Tokens,
@@ -126,7 +130,13 @@ pub struct Shared {
 impl Shared {
     /// Whether a global is there to be had.
     pub fn offers(&self, iface: wire::proto::Iface) -> bool {
-        iface != wire::proto::Iface::ZwpLinuxDmabufV1 || self.dmabuf.is_some()
+        use wire::proto::Iface;
+        match iface {
+            Iface::ZwpLinuxDmabufV1 => self.dmabuf.is_some(),
+            // Explicit synchronization covers dmabufs only.
+            Iface::WpLinuxDrmSyncobjManagerV1 => self.dmabuf.is_some() && self.timelines.is_some(),
+            _ => true,
+        }
     }
 
     pub fn next_serial(&mut self) -> u32 {
@@ -172,6 +182,7 @@ impl Server {
                 changed: false,
                 dmabuf: None,
                 fences: Fences::default(),
+                timelines: None,
                 imports: 0,
                 tokens: Tokens::default(),
                 cursor: Cursor::Default,

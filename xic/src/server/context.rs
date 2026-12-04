@@ -7,6 +7,7 @@ use wire::proto::{Iface, wl_buffer, wl_display, wp_presentation_feedback};
 use wire::trace::{Direction, Message};
 
 use super::{ClientId, DISPLAY, Fault, Object, Objects, Resources, SERVER_ID, Shared, Trust};
+use crate::handlers::wl_surface::synced;
 use crate::surface::Effect;
 use crate::{handlers, log};
 
@@ -99,10 +100,15 @@ impl Cx<'_> {
                 self.resources.shm.hold(buffer);
                 Ok(())
             }
-            Effect::Drop(buffer) => match self.resources.shm.release(buffer) {
-                Some(object) => self.send(object, |out| wl_buffer::ev::release(out, object)),
-                None => Ok(()),
-            },
+            Effect::Drop(buffer, point) => {
+                if let Some(number) = point {
+                    synced::release(self, buffer, number);
+                }
+                match self.resources.shm.release(buffer) {
+                    Some(object) => self.send(object, |out| wl_buffer::ev::release(out, object)),
+                    None => Ok(()),
+                }
+            }
             Effect::Discard(callback) => self.destroy(callback),
             Effect::Unseen(feedback) => {
                 self.send(feedback, |out| {

@@ -2,8 +2,10 @@
 //! buffers, found by object id.
 
 use std::os::fd::OwnedFd;
+use std::rc::Rc;
 use std::time::Duration;
 
+use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
@@ -47,6 +49,10 @@ pub enum Data {
     Offer(Board, Origin),
     /// A `zwp_linux_buffer_params_v1` and the planes it has.
     Params(Box<Params>),
+    /// A `wp_linux_drm_syncobj_timeline_v1`.
+    Timeline(Rc<Imported>),
+    /// A `wp_linux_drm_syncobj_surface_v1` of this surface.
+    Synced(SurfaceId),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
 }
@@ -91,6 +97,8 @@ pub struct Hold {
 #[derive(Debug, Default)]
 pub struct Resources {
     pub hold: Option<Hold>,
+    /// Explicit synchronization.
+    pub sync: Sync,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
     /// Indexed by object id, which is dense.

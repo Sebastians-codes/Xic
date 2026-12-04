@@ -26,6 +26,9 @@ pub mod wp_cursor_shape_device_v1;
 pub mod wp_cursor_shape_manager_v1;
 pub mod wp_fractional_scale_manager_v1;
 pub mod wp_fractional_scale_v1;
+pub mod wp_linux_drm_syncobj_manager_v1;
+pub mod wp_linux_drm_syncobj_surface_v1;
+pub mod wp_linux_drm_syncobj_timeline_v1;
 pub mod wp_presentation;
 pub mod wp_viewport;
 pub mod wp_viewporter;
@@ -114,6 +117,9 @@ pub fn request(
         Iface::ZwpLinuxDmabufV1 => route!(zwp_linux_dmabuf_v1),
         Iface::ZwpLinuxBufferParamsV1 => route!(zwp_linux_buffer_params_v1),
         Iface::ZwpLinuxDmabufFeedbackV1 => route!(zwp_linux_dmabuf_feedback_v1),
+        Iface::WpLinuxDrmSyncobjManagerV1 => route!(wp_linux_drm_syncobj_manager_v1),
+        Iface::WpLinuxDrmSyncobjTimelineV1 => route!(wp_linux_drm_syncobj_timeline_v1),
+        Iface::WpLinuxDrmSyncobjSurfaceV1 => route!(wp_linux_drm_syncobj_surface_v1),
         _ => Err(Fault::implementation(id, "interface not implemented")),
     }
 }

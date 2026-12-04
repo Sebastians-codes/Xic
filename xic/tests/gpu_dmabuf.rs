@@ -13,9 +13,10 @@ use std::time::Duration;
 use counting::allocations;
 use layout::{Rect, Size};
 use validated::Validated;
-use xic::backend::fence::{self, Access};
+use xic::backend::fence::{self, Access, Timelines};
 use xic::backend::gpu_choice;
 use xic::backend::poll::PollSet;
+use xic::backend::syncobj;
 use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
 use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
 use xic::render::vulkan::Renderer;
@@ -209,6 +210,7 @@ fn ready(fd: BorrowedFd<'_>, wait: Duration) -> bool {
 /// with the image's dmabuf, and the dmabuf reads as written once it signals.
 #[test]
 fn a_frames_fence_goes_with_the_shared_image() {
+    let _validated = Validated::ask();
     let mut ours = renderer();
     let modifiers = ours.modifiers();
     let export = ours.share(INSIDE, &modifiers).expect("an exportable image");
@@ -227,4 +229,45 @@ fn a_frames_fence_goes_with_the_shared_image() {
     ours.draw_image(0, &picture(1), &whole, &mut NoPixels)
         .unwrap();
     assert!(ours.take_fence().is_some() || ours.finish().unwrap().is_some());
+}
+
+/// The kernel's timelines, shared between two openings of the render node as
+/// between a client and us: a point is waited for without blocking, and a
+/// release point signals once a buffer's fences have.
+#[test]
+fn timeline_points_follow_signals_and_a_buffers_fences() {
+    let _validated = Validated::ask();
+    let mut ours = renderer();
+    let (node, _) = ours.client_formats().expect("dmabuf support");
+    let client = syncobj::Device::open(node).expect("a node with timelines");
+    let theirs = client.create().unwrap();
+    let shared = theirs.share().unwrap();
+    let device = syncobj::Device::open(node).unwrap();
+    let timelines = Timelines::Kernel(device);
+    let imported = timelines.import(&shared).unwrap();
+
+    let limit = Duration::from_secs(1);
+    let wait = imported.wait(1).unwrap().expect("nothing signalled yet");
+    assert!(!ready(wait.as_fd(), Duration::ZERO));
+    theirs.signal(1).unwrap();
+    assert!(ready(wait.as_fd(), limit), "the signal never arrived");
+    assert!(imported.wait(1).unwrap().is_none());
+
+    let modifiers = ours.modifiers();
+    let export = ours.share(INSIDE, &modifiers).expect("an exportable image");
+    let whole = [Rect::new(0, 0, INSIDE.w, INSIDE.h)];
+    ours.draw_image(0, &picture(0), &whole, &mut NoPixels)
+        .unwrap();
+    let frame = ours.take_fence().expect("a fence of the frame");
+    fence::attach(export.fd.as_fd(), frame.as_fd(), Access::Read).unwrap();
+    imported.release(2, Some(export.fd.as_fd())).unwrap();
+    let released = theirs.watch(2).unwrap();
+    assert!(
+        ready(released.as_fd(), limit),
+        "the release point never signalled"
+    );
+    assert!(theirs.reached(2).unwrap());
+    // Without a buffer's fences to follow it signals at once.
+    imported.release(3, None).unwrap();
+    assert!(theirs.reached(3).unwrap());
 }

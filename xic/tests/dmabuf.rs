@@ -2,99 +2,18 @@
 //! feedback, buffers from params, and every refusal.
 
 mod client;
+#[path = "client/sharing.rs"]
+mod sharing;
 
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use client::{Graphics, Scenario, Seen, TestClient, pool_file, settle};
+use client::{Scenario, Seen, pool_file, settle};
+use sharing::{NODE, Sharing, TILED, sharing};
 use wire::proto::zwp_linux_buffer_params_v1::error;
 use wire::proto::{Iface, wl_buffer, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
-use xic::backend::drm_node::DrmNode;
-use xic::backend::fence::{Fake, Fences};
-use xic::event_loop::EventLoop;
-use xic::server::Settings;
-use xic::surface::dmabuf::{ARGB, Offered, XRGB};
-
-const TILED: u64 = 0x0300_0000_0000_0010;
-const NODE: DrmNode = DrmNode {
-    major: 226,
-    minor: 129,
-};
-
-fn offered() -> Vec<Offered> {
-    let offered = |fourcc, modifier, planes| Offered {
-        fourcc,
-        modifier,
-        planes,
-    };
-    vec![offered(XRGB, 0, 1), offered(ARGB, TILED, 1)]
-}
-
-struct Sharing {
-    server: EventLoop,
-    client: TestClient,
-    graphics: Graphics,
-    dmabuf: u32,
-}
-
-fn sharing(version: u32) -> Sharing {
-    let mut server = EventLoop::headless(Settings::default());
-    server.offer_dmabuf(NODE, offered());
-    let mut client = TestClient::connect(&mut server);
-    client.get_registry();
-    client.roundtrip(&mut server);
-    let graphics = client.graphics();
-    let (name, _) = client.global("zwp_linux_dmabuf_v1").expect("offered");
-    let dmabuf = client.bind(name, "zwp_linux_dmabuf_v1", version);
-    client.roundtrip(&mut server);
-    Sharing {
-        server,
-        client,
-        graphics,
-        dmabuf,
-    }
-}
-
-impl Sharing {
-    fn params(&mut self) -> u32 {
-        let params = self.client.new_object(Iface::ZwpLinuxBufferParamsV1);
-        let dmabuf = self.dmabuf;
-        self.client
-            .send(|out| zwp_linux_dmabuf_v1::req::create_params(out, dmabuf, params));
-        params
-    }
-
-    fn add(&mut self, params: u32, index: u32, stride: u32, modifier: u64) {
-        self.plane(params, index, pool_file(1024), stride, modifier);
-    }
-
-    fn plane(&mut self, params: u32, index: u32, fd: OwnedFd, stride: u32, modifier: u64) {
-        let (high, low) = ((modifier >> 32) as u32, modifier as u32);
-        self.client.send(|out| {
-            zwp_linux_buffer_params_v1::req::add(out, params, fd, index, 0, stride, high, low)
-        });
-    }
-
-    fn immediately(&mut self, params: u32, size: (i32, i32), format: u32, flags: u32) -> u32 {
-        let buffer = self.client.new_object(Iface::WlBuffer);
-        self.client.send(|out| {
-            zwp_linux_buffer_params_v1::req::create_immed(
-                out, params, buffer, size.0, size.1, format, flags,
-            )
-        });
-        buffer
-    }
-
-    fn roundtrip(&mut self) {
-        self.client.roundtrip(&mut self.server);
-    }
-
-    fn refused_with(mut self, code: u32) {
-        self.client.pump(&mut self.server);
-        let error = self.client.error().map(|(_, code)| code);
-        assert_eq!(error, Some(code), "{:?}", self.client.seen);
-    }
-}
+use xic::backend::fence::Fake;
+use xic::surface::dmabuf::{ARGB, XRGB};
 
 #[test]
 fn without_a_renderer_for_them_there_are_no_dmabufs() {
@@ -195,7 +114,7 @@ fn answered(s: &Sharing, callback: u32) -> bool {
 #[test]
 fn a_commit_waits_until_its_buffer_is_written() {
     let (mut s, fences) = (sharing(4), Fake::default());
-    s.server.use_fences(Fences::Fake(fences.clone()));
+    s.server.use_fences(fences.clone());
     let (file, after) = commit_unfinished(&mut s, &fences);
     s.client.pump(&mut s.server);
     assert!(!answered(&s, after), "what follows the commit waits too");
@@ -212,7 +131,7 @@ fn a_commit_waits_until_its_buffer_is_written() {
 #[test]
 fn a_client_gone_while_its_commit_waits_is_let_go() {
     let (mut s, fences) = (sharing(4), Fake::default());
-    s.server.use_fences(Fences::Fake(fences.clone()));
+    s.server.use_fences(fences.clone());
     let _unfinished = commit_unfinished(&mut s, &fences);
     s.client.pump(&mut s.server);
     let Sharing {
