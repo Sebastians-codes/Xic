@@ -43,13 +43,29 @@ impl Global {
     }
 }
 
-pub const GLOBALS: &[Global] = &[Global {
-    iface: Iface::WlFixes,
-    version: 1,
-    privileged: false,
-    enabled: config::FIXES,
-    bind: handlers::wl_fixes::bind,
-}];
+const fn core(iface: Iface, version: u32, bind: Bind) -> Global {
+    Global {
+        iface,
+        version,
+        privileged: false,
+        enabled: true,
+        bind,
+    }
+}
+
+pub const GLOBALS: &[Global] = &[
+    Global {
+        iface: Iface::WlFixes,
+        version: 1,
+        privileged: false,
+        enabled: config::FIXES,
+        bind: handlers::wl_fixes::bind,
+    },
+    // Version 7 adds `get_release`, which is not served yet.
+    core(Iface::WlCompositor, 6, handlers::wl_compositor::bind),
+    core(Iface::WlShm, 2, handlers::wl_shm::bind),
+    core(Iface::WlSubcompositor, 1, handlers::wl_subcompositor::bind),
+];
 
 /// The globals a client may see, each with its registry name. A name is the
 /// table position plus one, the same for every client.

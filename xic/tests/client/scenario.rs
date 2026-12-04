@@ -106,6 +106,11 @@ impl Scenario {
         self.clients[self.current].1.new_object(iface)
     }
 
+    /// The current client.
+    pub fn current(&mut self) -> &mut TestClient {
+        &mut self.clients[self.current].1
+    }
+
     pub fn connected(&self) -> usize {
         self.server.server().clients().count()
     }

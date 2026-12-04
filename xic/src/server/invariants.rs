@@ -24,5 +24,6 @@ pub fn check(server: &Server) {
             let is_display = found.iface == Iface::WlDisplay;
             assert_eq!(is_display, object == DISPLAY, "client {id:?}: @{object}");
         }
+        client.resources.surfaces.check_tree();
     }
 }

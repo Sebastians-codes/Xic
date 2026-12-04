@@ -3,14 +3,16 @@
 
 use wire::codec::{Error, HEADER_LEN, Out};
 use wire::conn::{Outgoing, SendError};
-use wire::proto::{Iface, wl_display};
+use wire::proto::{Iface, wl_buffer, wl_display};
 use wire::trace::{Direction, Message};
 
-use super::{DISPLAY, Fault, Object, Objects, Shared, Trust};
+use super::{DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
 use crate::log;
+use crate::surface::Effect;
 
 pub struct Cx<'a> {
     pub objects: &'a mut Objects,
+    pub resources: &'a mut Resources,
     pub shared: &'a mut Shared,
     pub trust: Trust,
     pub(super) outgoing: &'a mut Outgoing,
@@ -34,11 +36,39 @@ impl Cx<'_> {
         self.objects.insert(id, object).map_err(Fault::new_id)
     }
 
+    /// Does what the surface changes asked for: counts who keeps which
+    /// buffer, releases the free ones and drops callbacks that cannot fire.
+    pub fn settle_surfaces(&mut self) -> Result<(), Fault> {
+        let mut effects = std::mem::take(&mut self.resources.effects);
+        let mut result = Ok(());
+        for effect in effects.drain(..) {
+            result = result.and_then(|()| self.surface_effect(effect));
+        }
+        // Given back for its capacity.
+        self.resources.effects = effects;
+        result
+    }
+
+    fn surface_effect(&mut self, effect: Effect) -> Result<(), Fault> {
+        match effect {
+            Effect::Hold(buffer) => {
+                self.resources.shm.hold(buffer);
+                Ok(())
+            }
+            Effect::Drop(buffer) => match self.resources.shm.release(buffer) {
+                Some(object) => self.send(object, |out| wl_buffer::ev::release(out, object)),
+                None => Ok(()),
+            },
+            Effect::Discard(callback) => self.destroy(callback),
+        }
+    }
+
     /// Removes an object and tells the client its id is free again.
     pub fn destroy(&mut self, id: u32) -> Result<(), Fault> {
         if self.objects.remove(id).is_none() {
             return Err(Fault::invalid_object(DISPLAY, "destroying no object"));
         }
+        self.resources.clear(id);
         self.send(DISPLAY, |out| wl_display::ev::delete_id(out, DISPLAY, id))
     }
 }

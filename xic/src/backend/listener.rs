@@ -1,0 +1,99 @@
+//! The socket clients connect to: `wayland-N` in the runtime directory, held
+//! by a lock file beside it as libwayland does.
+
+use std::fs::{self, File, TryLockError};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The names tried, `wayland-0` upwards.
+const NAMES: u32 = 32;
+
+#[derive(Debug)]
+pub struct Listener {
+    socket: UnixListener,
+    name: String,
+    path: PathBuf,
+    lock_path: PathBuf,
+    /// Locked as long as the socket is ours.
+    _lock: File,
+}
+
+/// Takes the lock file; `None` if another process holds it.
+fn lock(path: &Path) -> io::Result<Option<File>> {
+    let mut options = File::options();
+    let options = options.read(true).write(true).create(true).truncate(false);
+    let file = options.open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+impl Listener {
+    /// Listens on the first name nobody holds.
+    pub fn bind(directory: &Path) -> io::Result<Self> {
+        for number in 0..NAMES {
+            let name = format!("wayland-{number}");
+            let path = directory.join(&name);
+            let lock_path = directory.join(format!("{name}.lock"));
+            let Some(held) = lock(&lock_path)? else {
+                continue;
+            };
+            // With the lock ours, a socket here is a dead server's.
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            let socket = UnixListener::bind(&path)?;
+            socket.set_nonblocking(true)?;
+            return Ok(Listener {
+                socket,
+                name,
+                path,
+                lock_path,
+                _lock: held,
+            });
+        }
+        Err(io::Error::other("every wayland socket name is taken"))
+    }
+
+    /// What `WAYLAND_DISPLAY` should say.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn child_environment(&self, command: &mut Command) {
+        command.env("WAYLAND_DISPLAY", &self.name);
+    }
+
+    /// The next waiting client, if any.
+    pub fn accept(&self) -> io::Result<Option<UnixStream>> {
+        loop {
+            match self.socket.accept() {
+                Ok((stream, _)) => return Ok(Some(stream)),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                // That one gave up while waiting; the next may not have.
+                Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl AsFd for Listener {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.socket.as_fd()
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        // Nothing to do about a failure while going away.
+        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}

@@ -6,22 +6,23 @@
 mod client;
 mod context;
 mod error;
-mod handles;
 mod invariants;
 mod objects;
 pub mod registry;
+mod resources;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use wire::conn::{Conn, Fill, Flush};
 
+pub use crate::handles::{Handle, Slots};
 pub use client::Client;
 pub use context::Cx;
 pub use error::Fault;
-pub use handles::{Handle, Slots};
 pub use objects::{DISPLAY, NewIdError, Object, Objects};
 pub use registry::{Global, Trust};
+pub use resources::{Data, Resources};
 
 use crate::config;
 use crate::log::Level;
@@ -118,6 +119,33 @@ impl Server {
         };
         if let Err(fault) = client.dispatch(&mut self.shared) {
             self.fail(id, fault);
+        }
+    }
+
+    /// A frame was shown: callbacks that waited for it fire.
+    pub fn frame(&mut self) {
+        for index in 0..self.clients.capacity() {
+            let Some(id) = self.clients.handle_at(index) else {
+                continue;
+            };
+            let Some(client) = self.clients.get_mut(id) else {
+                continue;
+            };
+            if let Err(fault) = client.frame(&mut self.shared) {
+                self.fail(id, fault);
+            }
+        }
+    }
+
+    /// Whatever displays a client's surface says whether it is in sight.
+    pub fn set_shown(&mut self, id: ClientId, surface: u32, shown: bool) {
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        let resources = &mut client.resources;
+        let found = resources.surface(surface);
+        if let Some(surface) = found.and_then(|s| resources.surfaces.get_mut(s)) {
+            surface.shown = shown;
         }
     }
 

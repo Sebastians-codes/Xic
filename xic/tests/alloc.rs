@@ -7,9 +7,9 @@ mod host;
 
 use std::time::Duration;
 
-use client::{Seen, TestClient};
+use client::{Graphics, Seen, TestClient};
 use counting::allocations;
-use wire::proto::wl_fixes;
+use wire::proto::{wl_fixes, wl_surface};
 use xic::event_loop::EventLoop;
 use xic::server::Settings;
 
@@ -72,5 +72,45 @@ fn building_and_showing_a_frame_allocates_nothing() {
         round(key::L);
     }
     let counted: usize = (0..50).map(|_| round(key::H) + round(key::L)).sum();
+    assert_eq!(counted, 0);
+}
+
+/// Counts the server's work for one drawn frame: attach, damage, ask for a
+/// callback, commit, and the callback being fired.
+fn draw(server: &mut EventLoop, client: &mut TestClient, surface: u32, buffer: u32) -> usize {
+    client.seen.clear();
+    client.attach(surface, Some(buffer));
+    client.send(|out| wl_surface::req::damage_buffer(out, surface, 0, 0, 4, 4));
+    let callback = client.frame(surface);
+    client.commit(surface);
+    client.conn.flush().unwrap();
+    let counted = allocations(|| {
+        while server.turn(Some(Duration::ZERO)).unwrap() > 0 {}
+        server.frame();
+    });
+    client.pump(server);
+    assert!(
+        client.seen.contains(&Seen::Done(callback)),
+        "{:?}",
+        client.seen
+    );
+    counted
+}
+
+#[test]
+fn drawing_a_frame_allocates_nothing() {
+    let mut server = EventLoop::headless(Settings::default());
+    let mut client = TestClient::connect(&mut server);
+    client.get_registry();
+    client.roundtrip(&mut server);
+    let graphics: Graphics = client.graphics();
+    let (surface, first) = client.window(graphics);
+    let second = client.buffer(graphics);
+    client.show(&mut server, surface, true);
+    let mut round = |n: usize| draw(&mut server, &mut client, surface, [second, first][n % 2]);
+    (0..4).for_each(|n| {
+        round(n);
+    });
+    let counted: usize = (0..200).map(round).sum();
     assert_eq!(counted, 0);
 }

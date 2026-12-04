@@ -4,6 +4,7 @@
 #![allow(dead_code, unused_imports)] // each test crate uses its own part
 
 mod scenario;
+mod surface;
 
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
@@ -11,10 +12,12 @@ use std::time::{Duration, Instant};
 use wire::codec::{Error, NewId, Out};
 use wire::conn::{Conn, Fill};
 use wire::ids::Ids;
-use wire::proto::{Iface, wl_callback, wl_display, wl_fixes, wl_registry};
+use wire::proto::{Iface, wl_buffer, wl_callback, wl_display, wl_fixes, wl_registry, wl_shm};
 use xic::event_loop::EventLoop;
+use xic::server::ClientId;
 
 pub use scenario::Scenario;
+pub use surface::{Graphics, pool_file};
 
 /// The hard limit on every wait.
 pub const LIMIT: Duration = Duration::from_secs(2);
@@ -29,6 +32,10 @@ pub enum Seen {
     },
     Done(u32),
     Deleted(u32),
+    /// A pixel format `wl_shm` offers.
+    Format(u32),
+    /// The buffer object given back.
+    Released(u32),
     Error {
         object: u32,
         code: u32,
@@ -44,6 +51,8 @@ pub fn settle(server: &mut EventLoop) {
 }
 
 pub struct TestClient {
+    /// Who the server takes it for.
+    pub id: ClientId,
     pub conn: Conn,
     ids: Ids,
     /// The interface of each object, by id.
@@ -56,9 +65,15 @@ pub struct TestClient {
 impl TestClient {
     pub fn connect(server: &mut EventLoop) -> Self {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        server.connect(theirs).unwrap();
+        let id = server.connect(theirs).unwrap();
+        Self::over(ours, id)
+    }
+
+    /// The client's end of a socket the server knows as `id`.
+    pub fn over(socket: UnixStream, id: ClientId) -> Self {
         TestClient {
-            conn: Conn::new(ours, 1 << 20).unwrap(),
+            id,
+            conn: Conn::new(socket, 1 << 20).unwrap(),
             ids: Ids::client(),
             objects: vec![None, Some(Iface::WlDisplay)],
             seen: Vec::new(),
@@ -177,6 +192,13 @@ impl TestClient {
                 Iface::WlCallback => {
                     wl_callback::Event::parse(opcode, args).unwrap();
                     Seen::Done(message.object)
+                }
+                Iface::WlShm => match wl_shm::Event::parse(opcode, args).unwrap() {
+                    wl_shm::Event::Format { format } => Seen::Format(format),
+                },
+                Iface::WlBuffer => {
+                    wl_buffer::Event::parse(opcode, args).unwrap();
+                    Seen::Released(message.object)
                 }
                 other => panic!("event from {}", other.name()),
             };
