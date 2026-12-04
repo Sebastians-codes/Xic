@@ -164,6 +164,24 @@ fn imported_buffers_keep_their_textures_while_a_surface_rotates_them() {
 }
 
 #[test]
+fn one_dmabuf_on_two_surfaces_is_one_texture_shown_on_both() {
+    let mut cache = Cache::default();
+    let imported = Image {
+        import: Some(4),
+        ..IMAGE
+    };
+    let two = scene(&[(0, 1, Rect::default()), (1, 1, Rect::default())]);
+    let (uploads, _) = plan(&mut cache, &two, imported);
+    assert_eq!(uploads.len(), 1);
+    let slot = |n| cache.texture(key(n)).map(|t| t.slot);
+    assert_eq!((slot(0), slot(1)), (Some(0), Some(0)));
+    assert_eq!(cache.imported().count(), 1);
+    // A surface no longer showing it has no texture.
+    plan(&mut cache, &scene(&[(1, 1, Rect::default())]), imported);
+    assert_eq!(cache.texture(key(0)), None);
+}
+
+#[test]
 fn imports_are_not_counted_against_our_memory() {
     let mut cache = limited(40, 1, 1);
     let imported = Image {

@@ -74,6 +74,9 @@ pub struct Upload {
 pub struct Cache {
     pub limits: Limits,
     entries: Vec<Entry>,
+    /// The slot each surface of the frame planned shows: several may show one
+    /// imported buffer. Reused.
+    shows: Vec<(SurfaceKey, u32)>,
 }
 
 /// What changed of the buffer of a surface shown `size` large, between
@@ -107,6 +110,7 @@ impl Cache {
         Cache {
             limits,
             entries: Vec::new(),
+            shows: Vec::new(),
         }
     }
 
@@ -120,6 +124,7 @@ impl Cache {
         dropped: &mut Vec<u32>,
     ) {
         self.entries.iter_mut().for_each(|e| e.seen = false);
+        self.shows.clear();
         for element in &scene.elements {
             let Content::Surface(shown) = element.content else {
                 continue;
@@ -168,6 +173,7 @@ impl Cache {
             let entry = &mut self.entries[at];
             if entry.image == image {
                 (entry.key, entry.seen) = (shown.key, true);
+                self.shows.push((shown.key, entry.slot));
                 if image.import.is_some() || entry.refused {
                     return;
                 }
@@ -193,6 +199,7 @@ impl Cache {
             return;
         };
         upload(slot, whole, true);
+        self.shows.push((shown.key, slot));
         self.entries.push(Entry {
             key: shown.key,
             slot,
@@ -247,7 +254,8 @@ impl Cache {
     }
 
     pub fn texture(&self, key: SurfaceKey) -> Option<Texture> {
-        let current = |e: &&Entry| e.key == key && e.seen && !e.refused;
+        let slot = self.shows.iter().find(|s| s.0 == key)?.1;
+        let current = |e: &&Entry| e.slot == slot && e.seen && !e.refused;
         let entry = self.entries.iter().find(current)?;
         Some(Texture {
             slot: entry.slot,
@@ -258,6 +266,7 @@ impl Cache {
     /// Forgets everything, when the textures are gone.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.shows.clear();
     }
 }
 
