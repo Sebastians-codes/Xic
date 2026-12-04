@@ -1,0 +1,12 @@
+workspace* 1 on no monitor view 0
+  column* auto
+    w0*
+workspace 2 on no monitor view 0
+workspace 3 on no monitor view 0
+workspace 4 on no monitor view 0
+workspace 5 on no monitor view 0
+workspace 6 on no monitor view 0
+workspace 7 on no monitor view 0
+workspace 8 on no monitor view 0
+workspace 9 on no monitor view 0
+workspace 10 on no monitor view 0
