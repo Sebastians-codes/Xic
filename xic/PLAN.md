@@ -223,12 +223,13 @@ xic/                     cargo workspace
     main.rs              args, pick backend, run (thin)
     lib.rs               the modules, so integration tests can drive them
     log.rs  config.rs  event_loop.rs  wakeups.rs
-    server/              client.rs (objects, dispatch, errors), registry.rs (globals, gating)
+    server/              client.rs (dispatch), objects.rs, context.rs (what handlers may do),
+                         error.rs, registry.rs (globals, gating), handles.rs, invariants.rs
     handlers/            one file per protocol: what each request does
     surface/             state.rs (pending/cached/current), tree.rs (subsurfaces)
     input/               bindings.rs keymap.rs pointer.rs touchpad.rs evdev.rs
     render/              scene.rs (pure), cpu.rs, vulkan/
-    backend/             headless.rs nested.rs drm/ session/ udev.rs
+    backend/             headless.rs nested.rs drm/ session/ udev.rs poll.rs peer.rs
     ipc/                 xic <-> xiq, `xic set`, `xic dump`
   tests/
     client/              a scripted test client on the generated code

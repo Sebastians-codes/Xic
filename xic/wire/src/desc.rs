@@ -19,5 +19,7 @@ pub enum Kind {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Signature {
     pub name: &'static str,
+    /// The first interface version that has the message.
+    pub since: u32,
     pub args: &'static [Kind],
 }

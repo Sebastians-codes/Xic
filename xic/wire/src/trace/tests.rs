@@ -67,6 +67,24 @@ fn events_are_marked_and_show_fixed_array_and_fd() {
 }
 
 #[test]
+fn client_strings_cannot_break_out_of_the_line() {
+    let hostile = "wl_seat\n[error] forged\u{1b}[31m";
+    let mut out = Out::default();
+    let new = NewId {
+        interface: hostile,
+        version: 1,
+        id: 4,
+    };
+    wl_registry::req::bind(&mut out, 2, 7, new).unwrap();
+    let text = line(Direction::Request, Iface::WlRegistry, &out);
+    assert!(!text.chars().any(char::is_control), "{text:?}");
+    assert!(
+        text.contains("wl_seat\\n[error] forged\\u{1b}[31m"),
+        "{text}"
+    );
+}
+
+#[test]
 fn bad_bytes_still_give_a_line() {
     let message = |opcode, body| Message {
         direction: Direction::Request,

@@ -13,6 +13,8 @@ pub struct Interface {
 
 pub struct Message {
     pub name: String,
+    /// The first interface version that has it.
+    pub since: u32,
     pub destructor: bool,
     pub args: Vec<Arg>,
 }
@@ -99,7 +101,12 @@ fn interface(element: &Element) -> Result<Interface, String> {
 }
 
 fn message(element: &Element) -> Result<Message, String> {
+    let since = match element.attribute("since") {
+        Some(text) => number(text)?,
+        None => 1,
+    };
     Ok(Message {
+        since,
         name: name(element)?,
         destructor: element.attribute("type") == Some("destructor"),
         args: children(element, "arg")

@@ -1,0 +1,174 @@
+//! The protocol server: the clients, their objects and what every client
+//! shares. It decodes requests and hands them to `handlers`; it does not wait
+//! for sockets (`event_loop` does) and knows no protocol beyond `wl_display`
+//! errors and object lifetimes.
+
+mod client;
+mod context;
+mod error;
+mod handles;
+mod invariants;
+mod objects;
+pub mod registry;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use wire::conn::{Conn, Fill, Flush};
+
+pub use client::Client;
+pub use context::Cx;
+pub use error::Fault;
+pub use handles::{Handle, Slots};
+pub use objects::{DISPLAY, NewIdError, Object, Objects};
+pub use registry::{Global, Trust};
+
+use crate::config;
+use crate::log::Level;
+
+pub type ClientId = Handle<Client>;
+
+#[derive(Debug)]
+pub struct Settings {
+    pub globals: &'static [Global],
+    pub trusted: Vec<PathBuf>,
+    pub outgoing_cap: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            globals: registry::GLOBALS,
+            trusted: config::TRUSTED_EXECUTABLES
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
+            outgoing_cap: config::OUTGOING_CAP,
+        }
+    }
+}
+
+/// What requests of every client may read and change.
+#[derive(Debug)]
+pub struct Shared {
+    pub globals: &'static [Global],
+    serial: u32,
+    /// The time of the last clock input.
+    pub now: Duration,
+}
+
+impl Shared {
+    pub fn next_serial(&mut self) -> u32 {
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
+    }
+}
+
+#[derive(Debug)]
+pub struct Server {
+    clients: Slots<Client>,
+    pub shared: Shared,
+}
+
+impl Server {
+    pub fn new(globals: &'static [Global]) -> Self {
+        Server {
+            clients: Slots::default(),
+            shared: Shared {
+                globals,
+                serial: 0,
+                now: Duration::ZERO,
+            },
+        }
+    }
+
+    pub fn add(&mut self, conn: Conn, trust: Trust) -> ClientId {
+        self.clients.insert(Client::new(conn, trust))
+    }
+
+    pub fn clients(&self) -> impl Iterator<Item = (ClientId, &Client)> {
+        self.clients.iter()
+    }
+
+    pub fn client(&self, id: ClientId) -> Option<&Client> {
+        self.clients.get(id)
+    }
+
+    /// Reads once from a client's socket. A client that closed or cannot be
+    /// read is gone afterwards.
+    pub fn read(&mut self, id: ClientId) -> Option<Fill> {
+        match self.clients.get_mut(id)?.conn.fill() {
+            Ok(fill) => {
+                if fill == Fill::Closed {
+                    self.remove(id);
+                }
+                Some(fill)
+            }
+            Err(error) => {
+                self.fail(id, error.into());
+                None
+            }
+        }
+    }
+
+    /// Runs every complete request a client has sent.
+    pub fn dispatch(&mut self, id: ClientId) {
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        if let Err(fault) = client.dispatch(&mut self.shared) {
+            self.fail(id, fault);
+        }
+    }
+
+    pub fn flush(&mut self, id: ClientId) {
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        if let Err(error) = client.conn.flush() {
+            crate::log!(Level::Debug, "client lost while writing: {error}");
+            self.remove(id);
+        }
+    }
+
+    pub fn flush_all(&mut self) {
+        for index in 0..self.clients.capacity() {
+            if let Some(id) = self.clients.handle_at(index) {
+                self.flush(id);
+            }
+        }
+    }
+
+    pub fn remove(&mut self, id: ClientId) {
+        self.clients.remove(id);
+    }
+
+    /// Ends one client: tells it why if that is a protocol error, flushes
+    /// what the socket takes, and disconnects. Others are not touched.
+    fn fail(&mut self, id: ClientId, fault: Fault) {
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        match &fault {
+            Fault::Protocol {
+                object,
+                code,
+                message,
+            } => {
+                crate::log!(Level::Warn, "protocol error on @{object}: {message}");
+                client.post_error(*object, *code, message);
+                // Best effort: the client is dropped whatever happens.
+                if matches!(client.conn.flush(), Ok(Flush::Pending) | Err(_)) {
+                    crate::log!(Level::Debug, "the error could not be delivered");
+                }
+            }
+            Fault::Lost(why) => crate::log!(Level::Warn, "dropping a client: {why}"),
+        }
+        self.remove(id);
+    }
+
+    /// Panics if the server state is inconsistent.
+    pub fn check_invariants(&self) {
+        invariants::check(self);
+    }
+}

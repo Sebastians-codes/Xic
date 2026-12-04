@@ -1,0 +1,112 @@
+//! The Scenario DSL: a headless server and named clients, driven by a chain
+//! of steps. Steps apply to the client last named.
+
+use wire::proto::Iface;
+use xic::event_loop::EventLoop;
+use xic::server::Settings;
+
+use super::{Seen, TestClient};
+
+pub struct Scenario {
+    pub server: EventLoop,
+    clients: Vec<(&'static str, TestClient)>,
+    current: usize,
+}
+
+impl Default for Scenario {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Scenario {
+    pub fn new() -> Self {
+        Self::with(Settings::default())
+    }
+
+    pub fn with(settings: Settings) -> Self {
+        Scenario {
+            server: EventLoop::headless(settings),
+            clients: Vec::new(),
+            current: 0,
+        }
+    }
+
+    /// Turns to the named client, connecting it with a registry if new.
+    pub fn client(mut self, name: &'static str) -> Self {
+        match self.clients.iter().position(|(n, _)| *n == name) {
+            Some(found) => self.current = found,
+            None => {
+                let mut client = TestClient::connect(&mut self.server);
+                client.get_registry();
+                client.roundtrip(&mut self.server);
+                self.current = self.clients.len();
+                self.clients.push((name, client));
+            }
+        }
+        self
+    }
+
+    /// Does something with the current client and runs until quiet.
+    pub fn run(mut self, step: impl FnOnce(&mut TestClient)) -> Self {
+        let client = &mut self.clients[self.current].1;
+        step(client);
+        client.pump(&mut self.server);
+        self
+    }
+
+    /// Looks at the current client.
+    pub fn check(self, look: impl FnOnce(&TestClient)) -> Self {
+        look(&self.clients[self.current].1);
+        self
+    }
+
+    pub fn bind(self, interface: &'static str) -> Self {
+        self.run(|client| {
+            let (name, version) = client.global(interface).expect(interface);
+            client.bind(name, interface, version);
+        })
+    }
+
+    pub fn expect_global(self, interface: &str) -> Self {
+        self.check(|c| assert!(c.global(interface).is_some(), "no {interface}"))
+    }
+
+    pub fn expect_no_global(self, interface: &str) -> Self {
+        self.check(|c| assert!(c.global(interface).is_none(), "sees {interface}"))
+    }
+
+    /// The client still gets answers.
+    pub fn expect_alive(mut self) -> Self {
+        let client = &mut self.clients[self.current].1;
+        client.roundtrip(&mut self.server);
+        assert!(
+            !client.closed && client.error().is_none(),
+            "{:?}",
+            client.seen
+        );
+        self
+    }
+
+    /// The client was sent this protocol error and disconnected.
+    pub fn expect_error(self, code: u32) -> Self {
+        self.check(|client| {
+            let error = client.error().map(|(_, code)| code);
+            assert_eq!(error, Some(code), "{:?}", client.seen);
+            assert!(client.closed, "still connected after the error");
+        })
+    }
+
+    pub fn expect_deleted(self, id: u32) -> Self {
+        self.check(|c| assert!(c.seen.contains(&Seen::Deleted(id)), "{:?}", c.seen))
+    }
+
+    /// The id the client's next object of this kind gets.
+    pub fn next_id(&mut self, iface: Iface) -> u32 {
+        self.clients[self.current].1.new_object(iface)
+    }
+
+    pub fn connected(&self) -> usize {
+        self.server.server().clients().count()
+    }
+}

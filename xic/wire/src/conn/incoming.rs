@@ -45,6 +45,8 @@ pub struct Incoming {
     /// The unread bytes are `buffer[start..end]`.
     start: usize,
     end: usize,
+    /// How many of those the last read appended.
+    last: usize,
     fds: VecDeque<OwnedFd>,
 }
 
@@ -54,6 +56,7 @@ impl Incoming {
             buffer: vec![0; BUFFER_LEN].into_boxed_slice(),
             start: 0,
             end: 0,
+            last: 0,
             fds: VecDeque::with_capacity(2 * super::FDS_PER_SEND),
         }
     }
@@ -62,6 +65,7 @@ impl Incoming {
         self.buffer.copy_within(self.start..self.end, 0);
         self.end -= self.start;
         self.start = 0;
+        self.last = 0;
         if self.end == BUFFER_LEN {
             return Ok(Fill::Full);
         }
@@ -76,10 +80,15 @@ impl Incoming {
             return Err(ReadError::TooManyFds);
         }
         self.end += received.length;
+        self.last = received.length;
         Ok(match received.length {
             0 => Fill::Closed,
             _ => Fill::Read,
         })
+    }
+
+    pub(super) fn last_read(&self) -> &[u8] {
+        &self.buffer[self.end - self.last..self.end]
     }
 
     /// The next complete message, or `None` until more is read. After an

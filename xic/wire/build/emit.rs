@@ -172,8 +172,9 @@ pub fn signatures(out: &mut String, direction: Direction, messages: &[Message]) 
             .collect();
         let _ = writeln!(
             out,
-            "crate::desc::Signature {{ name: \"{}\", args: &[{}] }},",
+            "crate::desc::Signature {{ name: \"{}\", since: {}, args: &[{}] }},",
             message.name,
+            message.since,
             kinds.join(", ")
         );
     }

@@ -18,8 +18,11 @@ use crate::codec::{Error, Out};
 
 /// The most descriptors one `sendmsg` carries, as libwayland does it.
 pub const FDS_PER_SEND: usize = 28;
-/// The most descriptors waiting in either direction.
-pub const MAX_QUEUED_FDS: usize = 1024;
+/// The most descriptors waiting in either direction. Received ones are claimed
+/// as soon as their messages are dispatched, so a few sends' worth is plenty,
+/// and it stays well below the process's descriptor limit (usually 1024), so
+/// one peer cannot use that up.
+pub const MAX_QUEUED_FDS: usize = 128;
 
 #[derive(Debug)]
 pub struct Conn {
@@ -36,6 +39,21 @@ impl Conn {
             incoming: Incoming::new(),
             outgoing: Outgoing::new(socket, cap),
         })
+    }
+
+    /// The process id of the other end (`SO_PEERCRED`).
+    pub fn peer_pid(&self) -> io::Result<i32> {
+        sys::peer_pid(self.as_fd())
+    }
+
+    /// The bytes the last `fill` read, for recording them.
+    pub fn last_read(&self) -> &[u8] {
+        self.incoming.last_read()
+    }
+
+    /// Unsent bytes waiting.
+    pub fn pending(&self) -> usize {
+        self.outgoing.pending()
     }
 
     /// Reads what the socket has, once.

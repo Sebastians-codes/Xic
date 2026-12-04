@@ -125,6 +125,15 @@ fn parse_rejects_unknown_opcodes_and_wrong_lengths() {
 }
 
 #[test]
+fn signature_tables_carry_the_version_that_added_a_message() {
+    let since = |name| {
+        let found = wl_surface::REQUESTS.iter().find(|s| s.name == name);
+        found.unwrap().since
+    };
+    assert_eq!((since("attach"), since("damage_buffer")), (1, 4));
+}
+
+#[test]
 fn enum_entries_are_constants() {
     assert_eq!(wl_output::transform::_90, 1);
     assert_eq!(wl_display::error::INVALID_METHOD, 1);

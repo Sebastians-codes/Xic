@@ -1,0 +1,117 @@
+//! The globals table and who may see what in it. One line per protocol.
+
+use std::path::{Path, PathBuf};
+
+use wire::proto::Iface;
+
+use super::{Cx, Fault};
+use crate::{config, handlers};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trust {
+    Untrusted,
+    Trusted,
+}
+
+/// Trust follows the executable: only the listed ones, and only when it is
+/// known which program connected.
+pub fn trust_of(executable: Option<&Path>, trusted: &[PathBuf]) -> Trust {
+    match executable {
+        Some(path) if trusted.iter().any(|t| t == path) => Trust::Trusted,
+        _ => Trust::Untrusted,
+    }
+}
+
+/// Sets up a freshly bound object, which is already in the table: the place
+/// for a global's first events.
+pub type Bind = fn(&mut Cx<'_>, u32) -> Result<(), Fault>;
+
+#[derive(Debug)]
+pub struct Global {
+    pub iface: Iface,
+    /// The newest version we serve.
+    pub version: u32,
+    /// Offered to trusted clients only.
+    pub privileged: bool,
+    pub enabled: bool,
+    pub bind: Bind,
+}
+
+impl Global {
+    pub fn visible_to(&self, trust: Trust) -> bool {
+        self.enabled && (!self.privileged || trust == Trust::Trusted)
+    }
+}
+
+pub const GLOBALS: &[Global] = &[Global {
+    iface: Iface::WlFixes,
+    version: 1,
+    privileged: false,
+    enabled: config::FIXES,
+    bind: handlers::wl_fixes::bind,
+}];
+
+/// The globals a client may see, each with its registry name. A name is the
+/// table position plus one, the same for every client.
+pub fn visible(
+    globals: &'static [Global],
+    trust: Trust,
+) -> impl Iterator<Item = (u32, &'static Global)> {
+    let named = (1..).zip(globals);
+    named.filter(move |(_, global)| global.visible_to(trust))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn global(privileged: bool, enabled: bool) -> Global {
+        Global {
+            iface: Iface::WlFixes,
+            version: 1,
+            privileged,
+            enabled,
+            bind: handlers::wl_fixes::bind,
+        }
+    }
+
+    const TABLE: &[Global] = &[
+        global(true, true),
+        global(false, false),
+        global(false, true),
+    ];
+
+    fn names(trust: Trust) -> Vec<u32> {
+        visible(TABLE, trust).map(|(name, _)| name).collect()
+    }
+
+    #[test]
+    fn accepts_a_listed_executable() {
+        let trusted = [PathBuf::from("/usr/bin/xiq")];
+        let trust = trust_of(Some(Path::new("/usr/bin/xiq")), &trusted);
+        assert_eq!(trust, Trust::Trusted);
+    }
+
+    #[test]
+    fn rejects_unlisted_unknown_and_deleted_executables() {
+        let trusted = [PathBuf::from("/usr/bin/xiq")];
+        for path in ["/usr/bin/xiq2", "/tmp/xiq", "/usr/bin/xiq (deleted)"] {
+            let trust = trust_of(Some(Path::new(path)), &trusted);
+            assert_eq!(trust, Trust::Untrusted, "{path}");
+        }
+        assert_eq!(trust_of(None, &trusted), Trust::Untrusted);
+    }
+
+    #[test]
+    fn trusted_clients_see_privileged_globals_and_names_stay_put() {
+        assert_eq!(names(Trust::Trusted), [1, 3]);
+        assert_eq!(names(Trust::Untrusted), [3]);
+    }
+
+    #[test]
+    fn every_global_is_served_at_a_version_its_interface_has() {
+        for global in GLOBALS {
+            assert!((1..=global.iface.version()).contains(&global.version));
+        }
+    }
+}

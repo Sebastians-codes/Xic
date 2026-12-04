@@ -90,7 +90,9 @@ fn argument(
         Kind::NewId => write!(f, "new @{}", read!(new_id))?,
         Kind::AnyNewId => {
             let new = read!(any_new_id);
-            write!(f, "new {} v{} @{}", new.interface, new.version, new.id)?;
+            // The name comes from the peer: it must not leave the line.
+            let name = new.interface.escape_debug();
+            write!(f, "new {name} v{} @{}", new.version, new.id)?;
         }
         Kind::Array => write!(f, "array[{}]", read!(array).len())?,
         Kind::Fd => f.write_str("fd")?,

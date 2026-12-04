@@ -98,6 +98,19 @@ fn a_message_split_across_reads_is_delivered_once_complete() {
 }
 
 #[test]
+fn the_last_read_and_the_peer_are_visible() {
+    let (mut peer, mut conn) = raw();
+    for chunk in [&[1_u8, 2, 3][..], &[4]] {
+        peer.write_all(chunk).unwrap();
+        conn.fill().unwrap();
+        assert_eq!(conn.last_read(), chunk);
+    }
+    assert_eq!(conn.fill().unwrap(), Fill::WouldBlock);
+    assert!(conn.last_read().is_empty());
+    assert_eq!(conn.peer_pid().unwrap(), std::process::id() as i32);
+}
+
+#[test]
 fn reading_stops_when_full_and_resumes_after_messages_are_taken() {
     let (mut peer, mut conn) = raw();
     let mut out = Out::default();
