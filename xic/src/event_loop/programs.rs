@@ -1,5 +1,5 @@
-//! The privileged programs xic runs: each on a socket of its own, watched,
-//! and started again as `config` says.
+//! The privileged programs xic runs: each on a socket of its own and
+//! watched; the long-running ones are started again, others run once.
 
 use std::os::fd::AsFd;
 use std::time::Duration;
@@ -58,8 +58,20 @@ impl EventLoop {
         };
         program.restart.started(now);
         let of = program.of;
+        let (listener, x11) = (self.listener.as_ref(), self.xwayland.display());
         let started = trusted::start(of.argv, |command| {
-            command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+            // What it starts finds xic by name, and so isn't trusted: only
+            // its own socket is.
+            command
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .envs(config::ENVIRONMENT);
+            if let Some(listener) = listener {
+                listener.child_environment(command);
+            }
+            if let Some(display) = x11 {
+                command.env("DISPLAY", format!(":{display}"));
+            }
         });
         let connected = started.and_then(|(child, socket)| {
             self.connect_trusted(socket)?;
@@ -69,7 +81,9 @@ impl EventLoop {
             Ok(child) => self.programs.list[at].running = Some(child),
             Err(error) => {
                 crate::log!(Level::Warn, "{} could not be started: {error}", of.name);
-                self.programs.list[at].restart.ended(now);
+                if of.keep_running {
+                    self.programs.list[at].restart.ended(now);
+                }
             }
         }
     }
@@ -85,13 +99,13 @@ impl EventLoop {
         };
         let ended = child.reap();
         let well = ended.as_ref().is_ok_and(|s| s.success());
-        if well && !program.of.keep_running {
+        let (name, keep) = (program.of.name, program.of.keep_running);
+        if well && !keep {
             return;
         }
         let how = ended.map_or_else(|e| e.to_string(), |s| s.to_string());
-        let name = program.of.name;
         crate::log!(Level::Warn, "{name} ended: {how}");
-        if program.restart.ended(now).is_none() {
+        if keep && program.restart.ended(now).is_none() {
             crate::log!(Level::Error, "{name} is given up: it kept ending at once");
         }
     }

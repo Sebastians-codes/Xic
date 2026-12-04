@@ -88,3 +88,18 @@ fn without_a_demo_xic_starts_empty() {
     let layout = server.desktop().layout();
     assert!(layout.workspaces().iter().all(|w| w.columns().is_empty()));
 }
+
+#[test]
+fn the_lock_bind_starts_nothing_while_xic_cannot_lock() {
+    let mut server = screen();
+    listen(&mut server, "lk");
+    // Mod+Ctrl+L.
+    server.input(Input::Backend(Event::Modifiers(0x44)));
+    for pressed in [true, false] {
+        let code = key::L;
+        server.input(Input::Backend(Event::Key { code, pressed }));
+    }
+    assert!(server.spawned().is_empty(), "{:?}", server.spawned());
+    chord(&mut server, key::ENTER);
+    assert_eq!(server.spawned().len(), 1);
+}

@@ -100,13 +100,13 @@ pub const X_ROOT: &str = "/tmp";
 pub const FIXES: bool = true;
 
 /// A program xic starts on a socket of its own, which gives it the
-/// privileged globals; started again, less and less often, when it ends.
+/// privileged globals.
 #[derive(Debug)]
 pub struct Privileged {
     pub name: &'static str,
     pub argv: &'static [&'static str],
     pub enabled: bool,
-    /// Or only when it ended badly.
+    /// Long-running: started again, however it ends. Otherwise run once.
     pub keep_running: bool,
 }
 
@@ -131,14 +131,9 @@ pub const SESSION: [Privileged; 2] = [
     },
 ];
 
-/// Started by its bind. A locker that crashes is started again; one that
-/// unlocked is not.
-pub const LOCKER: Privileged = Privileged {
-    name: "the locker",
-    argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
-    enabled: true,
-    keep_running: false,
-};
+/// Whether xic can lock the screen (`ext-session-lock-v1`). Until it can, the
+/// lock bind only says so.
+pub const SESSION_LOCK: bool = false;
 
 /// The most unsent bytes a client may let pile up before it is disconnected.
 pub const OUTGOING_CAP: usize = 256 * 1024;

@@ -1,14 +1,30 @@
 //! Starting a program xic trusts: it gets one end of a socket made for it
-//! alone, named by `WAYLAND_SOCKET`. Nothing else is told of it, so no other
+//! alone, named by `WAYLAND_SOCKET`, which libwayland uses before
+//! `WAYLAND_DISPLAY` and then forgets. Nothing else is told of it, so no other
 //! program can have its privileges, whatever it claims to be.
 
 use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::child::Child;
+
+/// The socket on a descriptor above standard input, output and error: on one
+/// of those, setting up the child's would take its place.
+fn above_standard(socket: UnixStream) -> io::Result<OwnedFd> {
+    if socket.as_raw_fd() > 2 {
+        return Ok(socket.into());
+    }
+    // SAFETY: duplicates our own open descriptor.
+    let moved = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
+    match moved {
+        // SAFETY: a descriptor the kernel just gave us.
+        0.. => Ok(unsafe { OwnedFd::from_raw_fd(moved) }),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
 
 /// Lets `fd` through an `exec`.
 fn keep(fd: RawFd) -> io::Result<()> {
@@ -23,6 +39,7 @@ fn keep(fd: RawFd) -> io::Result<()> {
 /// end of its socket.
 pub fn start(argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<(Child, UnixStream)> {
     let (ours, theirs) = UnixStream::pair()?;
+    let theirs = above_standard(theirs)?;
     let [program, arguments @ ..] = argv else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
@@ -30,9 +47,7 @@ pub fn start(argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<(C
     command.args(arguments).stdin(Stdio::null());
     prepare(&mut command);
     let fd = theirs.as_raw_fd();
-    command
-        .env("WAYLAND_SOCKET", fd.to_string())
-        .env_remove("WAYLAND_DISPLAY");
+    command.env("WAYLAND_SOCKET", fd.to_string());
     // Both ends are closed on exec; only in this child, after the fork, is
     // its end let through, so that no other program started gets it.
     // SAFETY: between fork and exec only `fcntl` runs, which is safe there.

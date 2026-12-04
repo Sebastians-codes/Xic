@@ -77,8 +77,12 @@ fn as_a_privileged_program() {
     // SAFETY: changes one flag of our own descriptor.
     unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     let own = shows(socket);
-    // The same program, coming in by the public socket.
-    let public = std::env::var_os(PUBLIC).map(|path| shows(UnixStream::connect(path).unwrap()));
+    // What it starts finds xic by name, on the public socket.
+    let name = std::env::var("WAYLAND_DISPLAY").ok();
+    let public = name
+        .as_ref()
+        .zip(std::env::var_os(PUBLIC))
+        .map(|(name, dir)| shows(UnixStream::connect(PathBuf::from(dir).join(name)).unwrap()));
     // And what a program it starts finds open.
     let listing = Command::new("ls")
         .args(["-l", "/proc/self/fd"])
@@ -87,8 +91,7 @@ fn as_a_privileged_program() {
     let sockets = String::from_utf8_lossy(&listing.stdout)
         .matches("socket:")
         .count();
-    let display = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let report = format!("own {own} public {public:?} inherited {sockets} display {display}\n");
+    let report = format!("own {own} public {public:?} inherited {sockets} display {name:?}\n");
     let part = PathBuf::from(&out).with_extension("part");
     fs::File::create(&part)
         .unwrap()
@@ -131,12 +134,12 @@ fn a_program_xic_starts_sees_privileged_globals_and_nothing_else_does() {
         globals: GATED,
         ..Settings::default()
     });
-    let public = dir.join(server.listen(&dir).unwrap());
+    let name = server.listen(&dir).unwrap().to_owned();
     let exe = std::env::current_exe().unwrap();
     let argv = [
         "env".to_owned(),
         format!("{OUT}={}", out.display()),
-        format!("{PUBLIC}={}", public.display()),
+        format!("{PUBLIC}={}", dir.display()),
         exe.display().to_string(),
         "--exact".to_owned(),
         "as_a_privileged_program".to_owned(),
@@ -149,36 +152,46 @@ fn a_program_xic_starts_sees_privileged_globals_and_nothing_else_does() {
         .unwrap();
     assert!(!String::from_utf8_lossy(&listing.stdout).contains("socket:"));
     until(&mut server, "no report", |_| out.exists());
-    assert_eq!(
-        fs::read_to_string(&out).unwrap(),
-        "own true public Some(false) inherited 0 display false\n"
-    );
+    let report = format!("own true public Some(false) inherited 0 display Some({name:?})\n");
+    assert_eq!(fs::read_to_string(&out).unwrap(), report);
     until(&mut server, "it never ended", |s| {
         s.privileged_running().count() == 0
     });
-    assert_eq!(server.sleep_limit(), None, "it ended well: not again");
+    assert_eq!(server.sleep_limit(), None, "run once: not again");
+}
+
+/// Runs `command` until it has ended: how long until it is run again.
+fn ended(command: &str, keep_running: bool) -> (EventLoop, Option<Duration>) {
+    let mut server = screen();
+    server.run_privileged(program(&[command.to_owned()], keep_running));
+    until(&mut server, "its end went unnoticed", |s| {
+        s.privileged_running().count() == 0
+    });
+    let wait = server.sleep_limit();
+    (server, wait)
 }
 
 #[test]
-fn a_program_that_ends_badly_or_is_to_keep_running_is_started_again_after_a_wait() {
-    for (command, keep_running, again) in [
-        ("false", false, true),
-        ("true", true, true),
-        ("true", false, false),
-    ] {
+fn a_long_running_program_is_started_again_after_a_wait_however_it_ended() {
+    for command in ["true", "false"] {
+        let (mut server, wait) = ended(command, true);
+        assert_eq!(wait, Some(Duration::from_secs(1)), "{command}");
+        server.turn(Some(Duration::ZERO)).unwrap();
+        assert_eq!(server.privileged_running().count(), 0, "not yet");
+        server.advance(Duration::from_secs(1));
+        server.turn(Some(Duration::ZERO)).unwrap();
+        assert_eq!(server.privileged_running().count(), 1);
+    }
+}
+
+#[test]
+fn a_program_run_once_is_never_started_again_even_when_it_failed() {
+    for command in ["true", "false", "xic-no-such-program"] {
         let mut server = screen();
-        server.run_privileged(program(&[command.to_owned()], keep_running));
+        server.run_privileged(program(&[command.to_owned()], false));
         until(&mut server, "its end went unnoticed", |s| {
             s.privileged_running().count() == 0
         });
-        let wait = again.then_some(Duration::from_secs(1));
-        assert_eq!(server.sleep_limit(), wait, "{command} {keep_running}");
-        if again {
-            server.turn(Some(Duration::ZERO)).unwrap();
-            assert_eq!(server.privileged_running().count(), 0, "not yet");
-            server.advance(Duration::from_secs(1));
-            server.turn(Some(Duration::ZERO)).unwrap();
-            assert_eq!(server.privileged_running().count(), 1);
-        }
+        assert_eq!(server.sleep_limit(), None, "{command}");
     }
 }

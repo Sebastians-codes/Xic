@@ -149,7 +149,9 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   layer-shell, session-lock, data-control and the xic IPC are only offered to
   trusted clients: only the programs xic starts itself (`config.rs`), each on a
   socket made for it and named by `WAYLAND_SOCKET`. The public socket is never
-  trusted, and trust is fixed when a client connects.
+  trusted, and trust is fixed when a client connects. Such a program also gets
+  `WAYLAND_DISPLAY` naming the public socket, for what it launches. It must
+  connect before it forks: libwayland closes and forgets its socket only then.
   The registry filters globals per client from M1 on.
 - **Lock screen fails closed.** If the locker dies, the screen stays locked
   and blank until a new locker takes over (session-lock spec). Tested.
