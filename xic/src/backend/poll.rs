@@ -28,6 +28,15 @@ impl PollSet {
         self.entries.clear();
     }
 
+    /// How many descriptors are watched: the index the next one gets.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     /// Watches `fd` for input, and for room to write if `writable`.
     pub fn watch(&mut self, fd: BorrowedFd<'_>, writable: bool) {
         self.add(fd, libc::POLLIN, writable);

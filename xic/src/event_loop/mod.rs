@@ -1,16 +1,20 @@
 //! The one loop: it waits in `poll()` and turns what happened into inputs.
 //! Every input to the server and the desktop enters through
 //! `EventLoop::input`, so that recording and replay have a single place to
-//! hook. Single-threaded, and with nothing to do it sleeps: it limits a wait
-//! only while a held key is due to repeat.
+//! hook. What it waits for is a fixed table of sources (`sources`).
+//! Single-threaded, and with nothing to do it sleeps: it limits a wait only
+//! while a source is due.
 
 mod arrange;
 mod host;
 mod recording;
 mod seat;
-mod turn;
+mod sources;
+
+use sources::Source;
 
 use std::io;
+use std::ops::Range;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -18,7 +22,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use layout::{Point, Size};
-use wire::conn::{Conn, Fill};
+use wire::conn::Conn;
 
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{Fake, Fences, Timelines};
@@ -31,7 +35,6 @@ use crate::backend::spawn::Spawner;
 use crate::backend::{Event, cpu_time, peer};
 use crate::desktop::{self, Desktop};
 use crate::input::bindings::Spawn;
-use crate::log::Level;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
 use crate::server::{Board, ClientId, Order, Server, Settings, Trust, Wish, registry};
@@ -264,25 +267,6 @@ impl EventLoop {
         });
     }
 
-    /// Takes every client waiting at the socket.
-    fn accept(&mut self) {
-        loop {
-            match self.listener.as_ref().map(Listener::accept) {
-                Some(Ok(Some(socket))) => {
-                    if let Err(error) = self.connect(socket) {
-                        crate::log!(Level::Warn, "a client could not be taken: {error}");
-                    }
-                }
-                Some(Err(error)) => {
-                    crate::log!(Level::Warn, "cannot accept clients: {error}");
-                    self.refusing = Some(self.server.clients().count());
-                    return;
-                }
-                _ => return,
-            }
-        }
-    }
-
     /// Moves a manual clock; a real one moves by itself.
     pub fn advance(&mut self, by: Duration) {
         let now = match &mut self.backend {
@@ -355,17 +339,10 @@ impl EventLoop {
         }
     }
 
-    /// When something is due without any event: a repeating key, or a ping
-    /// waiting too long for its answer.
-    fn deadline(&self) -> Option<Duration> {
-        let due = [self.desktop.deadline(), self.server.ping_deadline()];
-        due.into_iter().flatten().min()
-    }
-
     /// How long a wait without a limit may take: `None`, for ever, unless
     /// something is due.
     pub fn sleep_limit(&self) -> Option<Duration> {
-        Some(self.deadline()?.saturating_sub(self.now()))
+        self.until_due(&sources::SOURCES)
     }
 
     /// Shows the desktop if it changed and the backend can take a frame.
@@ -438,17 +415,60 @@ impl EventLoop {
         self.note_departures();
     }
 
-    fn readable(&mut self, id: ClientId) {
-        if self.server.read(id) != Some(Fill::Read) {
-            return;
+    /// Waits for something a source waits for, at most `timeout` (`None`: as
+    /// long as it takes), gives each its turn and sends what that produced.
+    /// Returns how many sockets were ready.
+    pub fn turn(&mut self, timeout: Option<Duration>) -> io::Result<usize> {
+        self.turn_with(&sources::SOURCES, timeout)
+    }
+
+    fn turn_with<const N: usize>(
+        &mut self,
+        sources: &[Source; N],
+        timeout: Option<Duration>,
+    ) -> io::Result<usize> {
+        // Anything queued outside a turn goes out before we sleep.
+        self.server.flush_all();
+        self.present()?;
+        self.polled.clear();
+        // Which entries of the poll set are each source's.
+        let entries: [Range<usize>; N] = std::array::from_fn(|index| {
+            let first = self.polled.len();
+            (sources[index].watch)(self);
+            first..self.polled.len()
+        });
+        let limit = [timeout, self.until_due(sources)];
+        let ready = self.polled.wait(limit.into_iter().flatten().min())?;
+        let now = self.now();
+        let due = self.deadline(sources).is_some_and(|due| due <= now);
+        if ready > 0 || due {
+            self.wakeups.record();
+            self.input(Input::Clock(now));
         }
-        if let Some(recorder) = &mut self.recorder
-            && let Some(client) = self.server.client(id)
-            && let Err(error) = recorder.received(client.number, &client.conn)
-        {
-            crate::log!(Level::Error, "recording stopped: {error}");
-            self.recorder = None;
+        for (source, entries) in sources.iter().zip(entries) {
+            let polled = &self.polled;
+            let active = entries
+                .clone()
+                .any(|at| polled.readable(at) || polled.writable(at));
+            // Asked only now: what came before may have disarmed it.
+            if active || (source.due)(self).is_some_and(|due| due <= now) {
+                (source.ready)(self, entries);
+            }
         }
-        self.server.dispatch(id);
+        self.server.flush_all();
+        // A client lost while writing takes its windows along.
+        self.arrange();
+        self.note_departures();
+        self.present()?;
+        Ok(ready)
+    }
+
+    /// The earliest time a source wants a turn without any socket.
+    fn deadline(&self, sources: &[Source]) -> Option<Duration> {
+        sources.iter().filter_map(|s| (s.due)(self)).min()
+    }
+
+    fn until_due(&self, sources: &[Source]) -> Option<Duration> {
+        Some(self.deadline(sources)?.saturating_sub(self.now()))
     }
 }

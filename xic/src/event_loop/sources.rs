@@ -1,0 +1,194 @@
+//! What the loop waits for: one fixed table of sources (PLAN.md,
+//! Extensibility 8). A source says which sockets to watch and when it next
+//! needs a turn without one, and handles its own turn; the loop knows none of
+//! them by name. A new source is a new entry here and its functions, not an
+//! edit to `turn`. What a source finds goes in through `EventLoop::input`, so
+//! recording and replay see all of it.
+
+use std::ops::Range;
+use std::os::fd::AsFd;
+use std::time::Duration;
+
+use wire::conn::Fill;
+
+use super::{Backend, EventLoop, Input};
+use crate::backend::listener::Listener;
+use crate::log::Level;
+use crate::server::ClientId;
+
+pub(super) struct Source {
+    /// Adds the sockets it wants watched now to the poll set; none while it
+    /// is off.
+    pub watch: fn(&mut EventLoop),
+    /// When it needs a turn though no socket is ready; `None` while unarmed.
+    pub due: fn(&EventLoop) -> Option<Duration>,
+    /// Its turn: one of its entries in the poll set is ready, or it is due.
+    pub ready: fn(&mut EventLoop, Range<usize>),
+}
+
+/// In the order they are handled: the GPU ahead of the host, whose events may
+/// change what is watched; what arrived before what has come due, which it
+/// may have disarmed; and new clients last.
+pub(super) static SOURCES: [Source; 6] = [GPU, HOST, CLIENTS, HELD, TIMERS, LISTENER];
+
+/// The frame the nested backend waits for the GPU to finish, while it does.
+pub(super) const GPU: Source = Source {
+    watch: |event_loop| {
+        if let Backend::Nested(nested) = &event_loop.backend
+            && let Some(fence) = nested.gpu_wait()
+        {
+            event_loop.polled.watch(fence, false);
+        }
+    },
+    due: never,
+    ready: |event_loop, entries| {
+        if event_loop.polled.readable(entries.start)
+            && let Backend::Nested(nested) = &mut event_loop.backend
+        {
+            nested.gpu_signalled();
+        }
+    },
+};
+
+/// The compositor the nested backend runs in.
+pub(super) const HOST: Source = Source {
+    watch: |event_loop| {
+        if let Backend::Nested(nested) = &event_loop.backend {
+            event_loop.polled.watch(nested.as_fd(), nested.pending());
+        }
+    },
+    due: never,
+    ready: |event_loop, entries| {
+        // Room to write is used by presenting.
+        if event_loop.polled.readable(entries.start) {
+            event_loop.input(Input::Host);
+        }
+    },
+};
+
+/// Every client's socket. Needs `HELD` watched in the same turn.
+pub(super) const CLIENTS: Source = Source {
+    watch: |event_loop| {
+        event_loop.watched.clear();
+        for (id, client) in event_loop.server.clients() {
+            let (socket, writing) = (client.conn.as_fd(), client.conn.pending() > 0);
+            match client.held() {
+                // Its requests wait, so its socket is left unread.
+                Some(_) => event_loop.polled.watch_unread(socket, writing),
+                None => event_loop.polled.watch(socket, writing),
+            }
+            event_loop.watched.push(id);
+        }
+    },
+    due: never,
+    ready: |event_loop, entries| {
+        for (index, at) in entries.enumerate() {
+            let id = event_loop.watched[index];
+            if event_loop.polled.writable(at) {
+                event_loop.input(Input::Writable(id));
+            }
+            if event_loop.polled.readable(at) {
+                // An unread socket only ever tells of a hang-up.
+                event_loop.input(match event_loop.held.contains(&id) {
+                    true => Input::Gone(id),
+                    false => Input::Readable(id),
+                });
+            }
+        }
+    },
+};
+
+/// What the held commits of clients wait for.
+pub(super) const HELD: Source = Source {
+    watch: |event_loop| {
+        event_loop.held.clear();
+        for (id, client) in event_loop.server.clients() {
+            if let Some(wait) = client.held() {
+                event_loop.polled.watch(wait, false);
+                event_loop.held.push(id);
+            }
+        }
+    },
+    due: never,
+    ready: |event_loop, entries| {
+        for (index, at) in entries.enumerate() {
+            if event_loop.polled.readable(at) {
+                event_loop.input(Input::Ready(event_loop.held[index]));
+            }
+        }
+    },
+};
+
+/// What happens by time alone, armed only while something waits for it: a
+/// held key repeating, and a ping waiting too long for its answer.
+pub(super) const TIMERS: Source = Source {
+    watch: |_| {},
+    due: |event_loop| {
+        let due = [
+            event_loop.desktop.deadline(),
+            event_loop.server.ping_deadline(),
+        ];
+        due.into_iter().flatten().min()
+    },
+    ready: |event_loop, _| {
+        event_loop.input(Input::Due);
+    },
+};
+
+/// The socket new clients connect to.
+pub(super) const LISTENER: Source = Source {
+    watch: |event_loop| {
+        let clients = event_loop.server.clients().count();
+        // A client that left freed a descriptor.
+        event_loop.refusing = event_loop.refusing.filter(|&before| clients >= before);
+        let listener = event_loop.listener.as_ref();
+        if let Some(listener) = listener.filter(|_| event_loop.refusing.is_none()) {
+            event_loop.polled.watch(listener.as_fd(), false);
+        }
+    },
+    due: never,
+    ready: |event_loop, _| event_loop.accept(),
+};
+
+fn never(_: &EventLoop) -> Option<Duration> {
+    None
+}
+
+impl EventLoop {
+    /// Takes every client waiting at the socket.
+    fn accept(&mut self) {
+        loop {
+            match self.listener.as_ref().map(Listener::accept) {
+                Some(Ok(Some(socket))) => {
+                    if let Err(error) = self.connect(socket) {
+                        crate::log!(Level::Warn, "a client could not be taken: {error}");
+                    }
+                }
+                Some(Err(error)) => {
+                    crate::log!(Level::Warn, "cannot accept clients: {error}");
+                    self.refusing = Some(self.server.clients().count());
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// A client's socket had something: reads it, recording what came.
+    pub(super) fn readable(&mut self, id: ClientId) {
+        if self.server.read(id) != Some(Fill::Read) {
+            return;
+        }
+        if let Some(recorder) = &mut self.recorder
+            && let Some(client) = self.server.client(id)
+            && let Err(error) = recorder.received(client.number, &client.conn)
+        {
+            crate::log!(Level::Error, "recording stopped: {error}");
+            self.recorder = None;
+        }
+        self.server.dispatch(id);
+    }
+}
+
+#[cfg(test)]
+mod tests;
