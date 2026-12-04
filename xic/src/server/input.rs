@@ -100,7 +100,7 @@ impl Cx<'_> {
     }
 
     fn key(&mut self, code: u32, pressed: bool) -> Result<(), Fault> {
-        let serial = self.shared.next_serial();
+        let serial = self.input_serial();
         let time = self.shared.now.as_millis() as u32;
         let state = match pressed {
             true => wl_keyboard::key_state::PRESSED,
@@ -114,6 +114,20 @@ impl Cx<'_> {
                 })
             },
         )
+    }
+
+    /// A serial for an input event to this client, remembered as such.
+    pub fn input_serial(&mut self) -> u32 {
+        let serial = self.shared.next_serial();
+        self.resources.input.note(serial);
+        serial
+    }
+
+    /// Whether the client may take the selection: it has the keyboard and
+    /// names input it was sent.
+    pub fn may_select(&self, serial: u32) -> bool {
+        let focused = self.shared.focus.map(|f| f.client) == Some(self.client);
+        focused && self.resources.input.holds(serial)
     }
 
     pub fn send_modifiers(&mut self, object: u32) -> Result<(), Fault> {
@@ -240,7 +254,7 @@ impl Server {
             if pressed {
                 cx.ping_if_quiet()?;
             }
-            let serial = cx.shared.next_serial();
+            let serial = cx.input_serial();
             cx.each_pointer(|cx, object| {
                 cx.send(object, |out| {
                     wl_pointer::ev::button(out, object, serial, time, code, state)

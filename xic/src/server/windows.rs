@@ -76,7 +76,7 @@ impl Cx<'_> {
     }
 
     pub fn tell_keyboard(&mut self, object: u32, surface: u32, entered: bool) -> Result<(), Fault> {
-        let serial = self.shared.next_serial();
+        let serial = self.input_serial();
         if !entered {
             return self.send(object, |out| {
                 wl_keyboard::ev::leave(out, object, serial, surface)

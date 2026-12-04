@@ -137,6 +137,8 @@ pub struct TestClient {
     pub registry: u32,
     /// Descriptors that came with `Send`, in order.
     pub fds: Vec<std::os::fd::OwnedFd>,
+    /// The serial of the latest keyboard enter or key.
+    pub serial: u32,
 }
 
 impl TestClient {
@@ -157,6 +159,7 @@ impl TestClient {
             closed: false,
             registry: 0,
             fds: Vec::new(),
+            serial: 0,
         }
     }
 
@@ -246,6 +249,10 @@ impl TestClient {
                 SERVER_ID.. => Iface::WlDataOffer,
                 _ => self.objects[object as usize].unwrap(),
             };
+            let typed = matches!((iface, message.opcode), (Iface::WlKeyboard, 1 | 3));
+            if let Some(serial) = message.body.first_chunk().filter(|_| typed) {
+                self.serial = u32::from_ne_bytes(*serial);
+            }
             let seen = match iface {
                 Iface::WlDataSource => input::source(object, &mut message, &mut self.fds),
                 _ => events::parse(iface, object, message.opcode, &mut message.args),

@@ -38,8 +38,29 @@ pub enum Data {
     Output(u32),
 }
 
+/// The latest input serials, oldest overwritten.
+#[derive(Debug, Default)]
+pub struct Serials {
+    sent: [u32; 32],
+    next: usize,
+}
+
+impl Serials {
+    pub fn note(&mut self, serial: u32) {
+        self.sent[self.next % self.sent.len()] = serial;
+        self.next = (self.next + 1) % self.sent.len();
+    }
+
+    /// Whether this was one of them. Serials start at 1.
+    pub fn holds(&self, serial: u32) -> bool {
+        serial != 0 && self.sent.contains(&serial)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Resources {
+    /// Serials of the input this client was sent lately.
+    pub input: Serials,
     /// Indexed by object id, which is dense.
     data: Vec<Data>,
     /// The same for the ids of the server's naming, from [`SERVER_ID`].
