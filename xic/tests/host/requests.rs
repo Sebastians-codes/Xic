@@ -25,9 +25,18 @@ impl Host {
             Iface::WlRegistry => {
                 let wl_registry::Request::Bind { name, id: new } =
                     wl_registry::Request::parse(opcode, args)?;
-                let (iface, newest) = GLOBALS[name as usize - 1];
-                assert_eq!(new.interface, iface.name());
-                assert!((1..=newest.min(iface.version())).contains(&new.version));
+                let global = (name as usize).checked_sub(1);
+                let Some(&(iface, newest)) = global.and_then(|at| GLOBALS.get(at)) else {
+                    self.rules.violate(id, 0, format!("no global {name}"));
+                    return Ok(());
+                };
+                let offered = 1..=newest.min(iface.version());
+                if new.interface != iface.name() || !offered.contains(&new.version) {
+                    let why = format!("cannot bind {} {}", new.interface, new.version);
+                    self.rules.violate(id, 0, why);
+                    return Ok(());
+                }
+                self.rules.making = new.version;
                 self.add(new.id, iface);
                 self.seen.bound.push((iface.name(), new.version));
                 if iface == Iface::XdgWmBase {
@@ -63,7 +72,7 @@ impl Host {
                 self.shell_request(iface, id, opcode, args)?;
             }
             Iface::WlShm | Iface::WlShmPool | Iface::WlBuffer => {
-                self.memory_request(iface, id, opcode, args, replies)?;
+                self.memory_request(iface, opcode, args)?;
             }
             _ => self.input_request(iface, opcode, args)?,
         }
@@ -104,6 +113,8 @@ impl Host {
                     None => self.seen.bare_commits += 1,
                 }
             }
+            // A test of the rules alone sends whatever it likes.
+            _ if self.lenient => {}
             other => panic!("unexpected {other:?}"),
         }
         Ok(())
@@ -146,10 +157,8 @@ impl Host {
     fn memory_request(
         &mut self,
         iface: Iface,
-        id: u32,
         opcode: u16,
         args: &mut wire::codec::Args<'_, '_>,
-        replies: &mut VecDeque<Reply>,
     ) -> Result<(), Error> {
         match iface {
             Iface::WlShm => match wl_shm::Request::parse(opcode, args)? {
@@ -177,12 +186,11 @@ impl Host {
                     };
                     self.buffers.push((id, buffer));
                 }
-                wl_shm_pool::Request::Destroy => self.destroyed(id, replies),
+                wl_shm_pool::Request::Destroy => {}
                 other => panic!("unexpected {other:?}"),
             },
             _ => {
                 wl_buffer::Request::parse(opcode, args)?;
-                self.destroyed(id, replies);
             }
         }
         Ok(())

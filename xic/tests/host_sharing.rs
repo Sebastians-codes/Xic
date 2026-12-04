@@ -149,9 +149,10 @@ fn a_source_given_up_is_destroyed_once_though_the_host_cancels_it_too() {
     pump(&mut n);
     let ours = n.host.sharing.source;
     n.c.send(|out| wl_data_device::req::set_selection(out, device, None, serial));
-    pump(&mut n);
-    // Its cancel was already on the way.
+    n.c.pump(&mut n.server);
+    // Its cancel was on the way before the host read of the destroy.
     n.host.cancel(ours);
     pump(&mut n);
     assert_eq!(n.host.sharing.destroyed, [ours]);
+    assert!(!n.host.gone, "xic left");
 }

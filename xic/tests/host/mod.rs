@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use wire::codec::{Error, Fixed, Out};
-use wire::conn::{Conn, Fill};
+use wire::conn::{Conn, Fill, Message};
 use wire::proto::{
     Iface, wl_buffer, wl_callback, wl_compositor, wl_display, wl_keyboard, wl_pointer, wl_registry,
     wl_seat, wl_shm, wl_shm_pool, wl_surface, wp_cursor_shape_device_v1,
@@ -63,7 +63,9 @@ pub struct Seen {
 pub struct Host {
     /// Taken out while its messages are handled.
     conn: Option<Conn>,
-    objects: Vec<Option<Iface>>,
+    pub rules: strict::Rules,
+    /// Keep a broken rule for the test to look at, instead of failing.
+    pub lenient: bool,
     pool: Option<File>,
     pub buffers: Vec<(u32, Buffer)>,
     pub seen: Seen,
@@ -94,9 +96,22 @@ impl Host {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let nested = Nested::new(theirs, Clock::manual()).unwrap();
         let server = EventLoop::nested(Settings::default(), nested, options);
-        let host = Host {
+        (Host::over(ours, size), server)
+    }
+
+    /// A host with nobody nested in it, and the other end of its socket.
+    pub fn bare() -> (Host, UnixStream) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut host = Host::over(ours, (320, 200));
+        host.lenient = true;
+        (host, theirs)
+    }
+
+    fn over(ours: UnixStream, size: (i32, i32)) -> Host {
+        Host {
             conn: Some(Conn::new(ours, 1 << 20).unwrap()),
-            objects: vec![None, Some(Iface::WlDisplay)],
+            rules: Default::default(),
+            lenient: false,
             pool: None,
             buffers: Vec::new(),
             seen: Seen::default(),
@@ -119,12 +134,27 @@ impl Host {
                 0
             },
             allocated: 0,
-        };
-        (host, server)
+        }
     }
 
+    /// Nothing goes to a client that was disconnected.
     pub fn send(&mut self, write: impl FnOnce(&mut Out) -> Result<(), Error>) {
-        self.link().send(write).unwrap();
+        if let Some(conn) = &mut self.conn {
+            conn.send(write).unwrap();
+        }
+    }
+
+    /// Sends what is queued and takes what has arrived.
+    pub fn serve(&mut self) {
+        self.flush();
+        self.read();
+    }
+
+    fn flush(&mut self) {
+        if let Some(conn) = &mut self.conn {
+            let _ = conn.flush();
+            self.rules.flushed();
+        }
     }
 
     /// Runs both sides until neither has anything to say, showing a frame
@@ -132,7 +162,7 @@ impl Host {
     pub fn pump(&mut self, server: &mut EventLoop) {
         let start = Instant::now();
         loop {
-            let _ = self.link().flush();
+            self.flush();
             let mut busy = false;
             let counter = self.counter;
             self.allocated += counter(&mut || {
@@ -175,12 +205,11 @@ impl Host {
         self.allocated - before
     }
 
-    fn link(&mut self) -> &mut Conn {
-        self.conn.as_mut().expect("the connection is in use")
-    }
-
     fn read(&mut self) -> bool {
-        match self.link().fill().unwrap() {
+        let Some(conn) = &mut self.conn else {
+            return false;
+        };
+        match conn.fill().unwrap() {
             Fill::Read | Fill::Full => {}
             Fill::WouldBlock => return false,
             Fill::Closed => {
@@ -190,36 +219,55 @@ impl Host {
         }
         let mut conn = self.conn.take().expect("read once at a time");
         let mut replies = VecDeque::new();
-        while let Some(mut message) = conn.next_message().unwrap() {
-            let id = message.object;
-            let iface = match id {
-                sharing::OFFER.. => Iface::WlDataOffer,
-                _ => self.objects[id as usize].expect("request to no object"),
+        while self.rules.broke.is_none() {
+            let Some(mut message) = conn.next_message().unwrap() else {
+                break;
             };
-            let taken = self.take(iface, id, message.opcode, &mut message.args, &mut replies);
-            taken.unwrap();
+            self.handle(&mut message, &mut replies);
         }
         self.conn = Some(conn);
         for reply in replies {
             self.answer(reply);
         }
+        self.disconnect_if_broken();
         true
     }
 
-    fn add(&mut self, id: u32, iface: Iface) {
-        let index = id as usize;
-        // libwayland's rule: a freed id or the next unused one.
-        assert!(index <= self.objects.len(), "id {id} skips one");
-        if index >= self.objects.len() {
-            self.objects.resize(index + 1, None);
+    fn handle(&mut self, message: &mut Message<'_>, replies: &mut VecDeque<Reply>) {
+        let (id, opcode) = (message.object, message.opcode);
+        let Some((object, request)) = self.rules.admit(id, opcode, message.body) else {
+            return;
+        };
+        let taken = self.take(object.iface, id, opcode, &mut message.args, replies);
+        if let Err(error) = taken {
+            let why = format!("{}.{}: {error:?}", object.iface.name(), request.name);
+            self.rules
+                .violate(id, wl_display::error::INVALID_METHOD, why);
+        } else if matches!(request.name, "destroy" | "release") {
+            self.destroyed(id, replies);
         }
-        assert!(self.objects[index].is_none(), "id {id} reused while live");
-        self.objects[index] = Some(iface);
+    }
+
+    /// As libwayland does: says why, and hangs up.
+    fn disconnect_if_broken(&mut self) {
+        let Some(broke) = self.rules.broke.clone() else {
+            return;
+        };
+        assert!(self.lenient, "xic broke the host's rules: {broke:?}");
+        self.send(|out| wl_display::ev::error(out, 1, broke.object, broke.code, &broke.why));
+        self.flush();
+        self.conn = None;
+        self.gone = true;
+    }
+
+    fn add(&mut self, id: u32, iface: Iface) {
+        self.rules.create(id, iface);
     }
 
     fn destroyed(&mut self, id: u32, replies: &mut VecDeque<Reply>) {
-        self.objects[id as usize] = None;
-        replies.push_back(Reply::Deleted(id));
+        if self.rules.destroy(id) {
+            replies.push_back(Reply::Deleted(id));
+        }
     }
 }
 
@@ -234,6 +282,7 @@ enum Reply {
 
 mod requests;
 mod sharing;
+pub mod strict;
 
 impl Host {
     fn answer(&mut self, reply: Reply) {
@@ -247,8 +296,9 @@ impl Host {
             }
             Reply::Done(callback) => {
                 self.send(|out| wl_callback::ev::done(out, callback, 0));
-                self.objects[callback as usize] = None;
-                self.send(|out| wl_display::ev::delete_id(out, 1, callback));
+                if self.rules.destroy(callback) {
+                    self.send(|out| wl_display::ev::delete_id(out, 1, callback));
+                }
             }
             Reply::Deleted(id) => self.send(|out| wl_display::ev::delete_id(out, 1, id)),
             Reply::Seat(seat) => self.send(|out| wl_seat::ev::capabilities(out, seat, 3)),

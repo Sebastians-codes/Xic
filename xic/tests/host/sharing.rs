@@ -58,11 +58,7 @@ impl Host {
                 wl_data_source::Request::Offer { mime_type } => {
                     self.sharing.types.push(mime_type.to_owned());
                 }
-                // Its id stays taken: anything more sent to it is a mistake.
-                wl_data_source::Request::Destroy => {
-                    assert!(!self.sharing.destroyed.contains(&id), "destroyed twice");
-                    self.sharing.destroyed.push(id);
-                }
+                wl_data_source::Request::Destroy => self.sharing.destroyed.push(id),
                 _ => {}
             },
             Iface::WlDataDevice => {
@@ -98,6 +94,8 @@ impl Host {
     /// Something on the host copies something of this type.
     pub fn copy(&mut self, kind: &str) {
         let device = self.sharing.device;
+        let version = self.rules.get(device).expect("a data device").version;
+        self.rules.offer(OFFER, Iface::WlDataOffer, version);
         self.send(|out| {
             wl_data_device::ev::data_offer(out, device, OFFER)?;
             wl_data_offer::ev::offer(out, OFFER, kind)?;
