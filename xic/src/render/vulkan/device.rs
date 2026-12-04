@@ -87,7 +87,9 @@ impl Instance {
         } else {
             has(ash::ext::global_priority::NAME).then_some(PriorityExtension::Ext)
         };
+        let export = EXPORT.iter().all(|&extension| has(extension));
         Ok(Gpu {
+            export,
             name,
             api: main.api_version,
             family: family.map(|f| f as u32),
@@ -97,6 +99,14 @@ impl Instance {
         })
     }
 }
+
+/// What sharing drawn images as dmabufs takes.
+const EXPORT: [&std::ffi::CStr; 4] = [
+    ash::khr::external_memory_fd::NAME,
+    ash::ext::external_memory_dma_buf::NAME,
+    ash::ext::image_drm_format_modifier::NAME,
+    ash::ext::queue_family_foreign::NAME,
+];
 
 /// What the driver reports about this machine's GPUs.
 pub fn gpus() -> Result<Vec<Gpu>, Error> {
@@ -116,8 +126,9 @@ pub struct Device {
     pub time_bits: u32,
     /// The property bits of each memory type.
     memory: Vec<u32>,
+    pub physical: vk::PhysicalDevice,
     // Last: destroyed after the device.
-    _instance: Instance,
+    instance: Instance,
 }
 
 impl Device {
@@ -129,7 +140,7 @@ impl Device {
         let index = select::choose(&described, wanted).map_err(Error::NoDevice)?;
         let (physical, gpu) = found[index].clone();
         let family = gpu.family.unwrap_or(0);
-        let (raw, high_priority) = create(&instance.raw, physical, family, gpu.priority_extension)?;
+        let (raw, high_priority) = create(&instance.raw, physical, family, &gpu)?;
         // SAFETY: a live instance and its device; family 0 queue 0 was asked
         // for when the device was made.
         let (queue, limits, families, memory) = unsafe {
@@ -154,8 +165,13 @@ impl Device {
                 .get(family as usize)
                 .map_or(0, |f| f.timestamp_valid_bits),
             memory: types.iter().map(|t| t.property_flags.as_raw()).collect(),
-            _instance: instance,
+            physical,
+            instance,
         })
+    }
+
+    pub fn instance(&self) -> &ash::Instance {
+        &self.instance.raw
     }
 
     /// Memory for `needs`, with the wanted properties.
@@ -165,19 +181,37 @@ impl Device {
         wanted: vk::MemoryPropertyFlags,
         preferred: vk::MemoryPropertyFlags,
     ) -> Result<vk::DeviceMemory, Error> {
+        let index = self.memory_type(needs, wanted, preferred)?;
+        self.allocate_with(needs, index, vk::MemoryAllocateInfo::default())
+    }
+
+    /// The memory type for `needs` with the wanted properties.
+    pub fn memory_type(
+        &self,
+        needs: vk::MemoryRequirements,
+        wanted: vk::MemoryPropertyFlags,
+        preferred: vk::MemoryPropertyFlags,
+    ) -> Result<u32, Error> {
         let found = select::memory_type(
             &self.memory,
             needs.memory_type_bits,
             wanted.as_raw(),
             preferred.as_raw(),
         );
-        let index = found.ok_or(Error::Call(
+        found.ok_or(Error::Call(
             "choosing memory",
             vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
-        ))?;
-        let info = vk::MemoryAllocateInfo::default()
-            .allocation_size(needs.size)
-            .memory_type_index(index);
+        ))
+    }
+
+    /// Allocates for `needs` from type `index`, with whatever `info` chains.
+    pub fn allocate_with(
+        &self,
+        needs: vk::MemoryRequirements,
+        index: u32,
+        info: vk::MemoryAllocateInfo<'_>,
+    ) -> Result<vk::DeviceMemory, Error> {
+        let info = info.allocation_size(needs.size).memory_type_index(index);
         // SAFETY: a live device and a type it reported.
         call("vkAllocateMemory", unsafe {
             self.raw.allocate_memory(&info, None)
@@ -202,8 +236,9 @@ fn create(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     family: u32,
-    extension: Option<PriorityExtension>,
+    gpu: &Gpu,
 ) -> Result<(ash::Device, bool), Error> {
+    let extension = gpu.priority_extension;
     let mut refused = vk::Result::ERROR_INITIALIZATION_FAILED;
     for &attempt in select::priority_attempts(extension) {
         let mut high = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
@@ -220,12 +255,25 @@ fn create(
             queue = queue.push_next(&mut high);
         }
         let queues = [queue];
-        let names: &[_] = name.as_slice();
+        let mut names = [std::ptr::null(); EXPORT.len() + 1];
+        let exported = gpu.export.then_some(EXPORT).into_iter().flatten();
+        let mut count = 0;
+        for wanted in exported.map(|e| e.as_ptr()).chain(name) {
+            names[count] = wanted;
+            count += 1;
+        }
         let mut rendering = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
+        // One array of textures for the one recorded draw, filled while the
+        // commands exist.
+        let mut indexing = vk::PhysicalDeviceVulkan12Features::default()
+            .descriptor_binding_partially_bound(true)
+            .descriptor_binding_sampled_image_update_after_bind(true)
+            .shader_sampled_image_array_non_uniform_indexing(true);
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
-            .enabled_extension_names(names)
-            .push_next(&mut rendering);
+            .enabled_extension_names(&names[..count])
+            .push_next(&mut rendering)
+            .push_next(&mut indexing);
         // SAFETY: `info` and everything it points at live across the call.
         match unsafe { instance.create_device(physical, &info, None) } {
             Ok(device) => return Ok((device, attempt.is_some())),

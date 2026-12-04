@@ -1,12 +1,16 @@
 //! The nested backend: xic as a window of the host compositor. A plain
-//! Wayland client on `wire`, never blocking: it connects, reacts to what the
-//! host sends and shows scenes in shared memory.
+//! Wayland client on `wire`: it connects, reacts to what the host sends and
+//! shows scenes, drawn by Vulkan into dmabufs or by the CPU into shared
+//! memory. It never blocks on the host.
 
 mod buffers;
+pub mod dmabuf;
 mod events;
+mod gpu;
 mod objects;
 pub mod probe;
 mod setup;
+mod swap;
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -31,6 +35,9 @@ pub struct Nested {
     objects: Objects,
     setup: Setup,
     buffers: Buffers,
+    painter: gpu::Painter,
+    /// How many buffers have been made: their releases are told apart by it.
+    serials: u32,
     /// A frame callback is outstanding: wait for it before the next frame.
     waiting: bool,
     /// The host's keymap and its size, until taken.
@@ -66,12 +73,19 @@ impl Nested {
             objects: Objects::default(),
             setup: Setup::default(),
             buffers: Buffers::default(),
+            painter: gpu::Painter::default(),
+            serials: 0,
             waiting: false,
             keymap: None,
             clock,
         };
         nested.start()?;
         Ok(nested)
+    }
+
+    fn next_serial(&mut self) -> u32 {
+        self.serials += 1;
+        self.serials
     }
 
     fn send(&mut self, write: impl FnOnce(&mut Out) -> Result<(), Error>) -> io::Result<()> {

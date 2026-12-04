@@ -15,6 +15,25 @@ pub trait Pixels {
     /// Lays the buffer pixels of a surface over `into`: the row `from.1` from
     /// column `from.0`, every `scale`th pixel. Nothing for what is not there.
     fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]);
+
+    /// What a surface's buffer is, for a renderer that keeps textures.
+    fn image(&mut self, _key: SurfaceKey) -> Option<Image> {
+        None
+    }
+
+    /// Copies buffer pixels as they are, from `at`, into `into`; false when
+    /// there are none to be had.
+    fn read(&mut self, _key: SurfaceKey, _at: (i32, i32), _into: &mut [u32]) -> bool {
+        false
+    }
+}
+
+/// A client buffer's size in its own pixels, and whether its alpha counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub width: i32,
+    pub height: i32,
+    pub opaque: bool,
 }
 
 /// For a scene without clients.

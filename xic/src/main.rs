@@ -9,9 +9,11 @@ use std::process::ExitCode;
 
 use xic::args::{self, Command};
 use xic::backend::clock::Clock;
+use xic::backend::gpu_choice;
 use xic::backend::nested::{Nested, host_socket};
 use xic::event_loop::EventLoop;
 use xic::log::{self, Level};
+use xic::render::choice::{self, Preference};
 use xic::server::Settings;
 use xic::{config, desktop, record};
 
@@ -43,7 +45,14 @@ fn nested(demo: u32) -> io::Result<()> {
         variable("WAYLAND_DISPLAY").as_deref(),
         variable("XDG_RUNTIME_DIR").as_deref(),
     )?;
-    let host = Nested::new(UnixStream::connect(path)?, Clock::real())?;
+    let mut host = Nested::new(UnixStream::connect(path)?, Clock::real())?;
+    let wanted = choice::preference(variable(config::RENDERER_VARIABLE).as_deref())
+        .map_err(io::Error::other)?;
+    if wanted == Preference::Vulkan {
+        let named = variable(config::GPU_VARIABLE);
+        let named = gpu_choice::wanted(named.as_deref(), None, None)?;
+        host.use_vulkan(named);
+    }
     let options = desktop::Options {
         demo,
         alt_is_mod: variable(config::NESTED_MOD_VARIABLE).as_deref() == Some("alt"),

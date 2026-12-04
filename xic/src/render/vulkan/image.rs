@@ -1,0 +1,149 @@
+//! An image frames are drawn into, with the commands recorded for it: one of
+//! our own to read back from, or one shared with the host as a dmabuf.
+
+use ash::vk;
+use layout::Size;
+
+use super::device::Device;
+use super::export::{self, Export};
+use super::pipeline::FORMAT;
+use super::{Error, call};
+
+pub struct Image {
+    device: ash::Device,
+    pool: vk::CommandPool,
+    pub size: Size,
+    pub raw: vk::Image,
+    memory: vk::DeviceMemory,
+    pub view: vk::ImageView,
+    /// Draws into this image; recorded once.
+    pub draw: vk::CommandBuffer,
+    /// It belongs to the host between frames.
+    pub shared: bool,
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        // SAFETY: our own objects (null ones are ignored); nothing is in
+        // flight when the renderer drops an image.
+        unsafe {
+            if self.draw != vk::CommandBuffer::null() {
+                self.device.free_command_buffers(self.pool, &[self.draw]);
+            }
+            self.device.destroy_image_view(self.view, None);
+            self.device.destroy_image(self.raw, None);
+            self.device.free_memory(self.memory, None);
+        }
+    }
+}
+
+pub fn extent(size: Size) -> vk::Extent3D {
+    vk::Extent3D {
+        width: size.w.max(1) as u32,
+        height: size.h.max(1) as u32,
+        depth: 1,
+    }
+}
+
+pub fn colour_range() -> vk::ImageSubresourceRange {
+    vk::ImageSubresourceRange {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        base_mip_level: 0,
+        level_count: 1,
+        base_array_layer: 0,
+        layer_count: 1,
+    }
+}
+
+impl Image {
+    fn empty(device: &Device, pool: vk::CommandPool, size: Size, shared: bool) -> Self {
+        Image {
+            device: device.raw.clone(),
+            pool,
+            size,
+            raw: vk::Image::null(),
+            memory: vk::DeviceMemory::null(),
+            view: vk::ImageView::null(),
+            draw: vk::CommandBuffer::null(),
+            shared,
+        }
+    }
+
+    /// An image of our own, which pixels can be copied out of.
+    pub fn offscreen(device: &Device, pool: vk::CommandPool, size: Size) -> Result<Self, Error> {
+        let mut image = Self::empty(device, pool, size, false);
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(FORMAT)
+            .extent(extent(size))
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC);
+        // SAFETY: a live device; each object is kept in `image`, which
+        // destroys it.
+        unsafe {
+            image.raw = call("vkCreateImage", device.raw.create_image(&info, None))?;
+            let needs = device.raw.get_image_memory_requirements(image.raw);
+            image.memory = device.allocate(
+                needs,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                vk::MemoryPropertyFlags::empty(),
+            )?;
+        }
+        image.finish(device)?;
+        Ok(image)
+    }
+
+    /// An image in one of the `modifiers` the host takes, and its dmabuf.
+    pub fn shared(
+        device: &Device,
+        pool: vk::CommandPool,
+        size: Size,
+        modifiers: &[u64],
+    ) -> Result<(Self, Export), Error> {
+        let mut image = Self::empty(device, pool, size, true);
+        let made = export::create(device, size, modifiers)?;
+        (image.raw, image.memory) = (made.image, made.memory);
+        let described = export::describe(device, image.raw, image.memory)?;
+        image.finish(device)?;
+        Ok((image, described))
+    }
+
+    /// Binds the memory, makes the view and a command buffer.
+    fn finish(&mut self, device: &Device) -> Result<(), Error> {
+        let view = vk::ImageViewCreateInfo::default()
+            .image(self.raw)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(FORMAT)
+            .subresource_range(colour_range());
+        let buffers = vk::CommandBufferAllocateInfo::default()
+            .command_pool(self.pool)
+            .command_buffer_count(1);
+        // SAFETY: the image and memory made for it, bound once.
+        unsafe {
+            call(
+                "vkBindImageMemory",
+                device.raw.bind_image_memory(self.raw, self.memory, 0),
+            )?;
+            self.view = call(
+                "vkCreateImageView",
+                device.raw.create_image_view(&view, None),
+            )?;
+            let buffers = call(
+                "vkAllocateCommandBuffers",
+                device.raw.allocate_command_buffers(&buffers),
+            )?;
+            self.draw = buffers[0];
+        }
+        Ok(())
+    }
+
+    /// The layout the image rests in between frames.
+    pub fn rest(&self) -> vk::ImageLayout {
+        match self.shared {
+            true => vk::ImageLayout::GENERAL,
+            false => vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        }
+    }
+}

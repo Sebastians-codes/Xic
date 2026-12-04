@@ -1,20 +1,26 @@
-//! The command buffers, recorded once for a target and submitted again for
-//! every frame: one draws, one copies the picture out. With them the fence
-//! that says a submission is done and the two timestamps around the drawing.
+//! The command buffers and their submission: each image's draw, recorded once
+//! and submitted again for every frame; the copies into textures, recorded
+//! when there are any; and a copy that reads a picture back. With them the
+//! fence that says a submission is done and the two timestamps around the
+//! drawing.
 
 use ash::vk;
 
+use super::buffer::{Buffer, Frame};
 use super::device::Device;
+use super::image::{Image, colour_range, extent};
 use super::pipeline::Pipeline;
-use super::target::{Target, colour_range};
 use super::{Error, call, select};
 
 pub struct Commands {
     device: ash::Device,
     queue: vk::Queue,
-    pool: vk::CommandPool,
-    draw: vk::CommandBuffer,
-    copy: vk::CommandBuffer,
+    family: u32,
+    pub pool: vk::CommandPool,
+    /// Recorded for each frame that uploads.
+    pub upload: vk::CommandBuffer,
+    /// For what happens once: reading back and a new image's first layout.
+    once: vk::CommandBuffer,
     fence: vk::Fence,
     times: vk::QueryPool,
 }
@@ -37,9 +43,10 @@ impl Commands {
         let mut commands = Commands {
             device: device.raw.clone(),
             queue: device.queue,
+            family: device.family,
             pool: vk::CommandPool::null(),
-            draw: vk::CommandBuffer::null(),
-            copy: vk::CommandBuffer::null(),
+            upload: vk::CommandBuffer::null(),
+            once: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
             times: vk::QueryPool::null(),
         };
@@ -60,7 +67,7 @@ impl Commands {
                 "vkAllocateCommandBuffers",
                 raw.allocate_command_buffers(&buffers),
             )?;
-            (commands.draw, commands.copy) = (buffers[0], buffers[1]);
+            (commands.upload, commands.once) = (buffers[0], buffers[1]);
             let fence = vk::FenceCreateInfo::default();
             commands.fence = call("vkCreateFence", raw.create_fence(&fence, None))?;
             commands.times = call("vkCreateQueryPool", raw.create_query_pool(&times, None))?;
@@ -68,41 +75,65 @@ impl Commands {
         Ok(commands)
     }
 
-    /// Records both buffers for `target`. Nothing may be in flight.
-    pub fn record(&mut self, target: &Target, pipeline: &Pipeline) -> Result<(), Error> {
+    /// Records into `cmd` what `fill` adds.
+    ///
+    /// # Safety
+    /// `cmd` must not be in flight, and `fill` must record valid commands.
+    unsafe fn record(
+        &self,
+        cmd: vk::CommandBuffer,
+        fill: impl FnOnce(vk::CommandBuffer),
+    ) -> Result<(), Error> {
         let begin = vk::CommandBufferBeginInfo::default();
-        // SAFETY: our buffers, not in flight; the target and pipeline outlive
-        // every submission of the recording.
+        // SAFETY: the caller's.
         unsafe {
             call(
                 "vkBeginCommandBuffer",
-                self.device.begin_command_buffer(self.draw, &begin),
+                self.device.begin_command_buffer(cmd, &begin),
             )?;
-            self.record_draw(target, pipeline);
-            call(
-                "vkEndCommandBuffer",
-                self.device.end_command_buffer(self.draw),
-            )?;
-            call(
-                "vkBeginCommandBuffer",
-                self.device.begin_command_buffer(self.copy, &begin),
-            )?;
-            self.record_copy(target);
-            call(
-                "vkEndCommandBuffer",
-                self.device.end_command_buffer(self.copy),
-            )
+            fill(cmd);
+            call("vkEndCommandBuffer", self.device.end_command_buffer(cmd))
         }
     }
 
+    /// Records the draw of a new image, and submits its first layout, which
+    /// the caller waits for.
+    pub fn prepare(
+        &mut self,
+        image: &Image,
+        frame: &Frame,
+        pipeline: &Pipeline,
+        textures: vk::DescriptorSet,
+    ) -> Result<(), Error> {
+        // SAFETY: a new buffer and the idle `once`; the image, buffers,
+        // pipeline and set outlive every submission of the recordings.
+        unsafe {
+            self.record(image.draw, |cmd| {
+                self.draw(cmd, image, frame, pipeline, textures);
+            })?;
+            self.record(self.once, |cmd| {
+                self.turn(cmd, image, Turn::First);
+            })?;
+        }
+        self.submit(&[self.once])
+    }
+
     /// # Safety
-    /// `self.draw` must be recording.
-    unsafe fn record_draw(&self, target: &Target, pipeline: &Pipeline) {
-        let (device, cmd) = (&self.device, self.draw);
-        let size = [target.size.w.max(1) as f32, target.size.h.max(1) as f32];
+    /// `cmd` must be recording, and every handle belong to this device.
+    unsafe fn draw(
+        &self,
+        cmd: vk::CommandBuffer,
+        image: &Image,
+        frame: &Frame,
+        pipeline: &Pipeline,
+        textures: vk::DescriptorSet,
+    ) {
+        let device = &self.device;
+        let full = extent(image.size);
+        let size = [full.width as f32, full.height as f32];
         let area = vk::Rect2D::default().extent(vk::Extent2D {
-            width: target.size.w.max(1) as u32,
-            height: target.size.h.max(1) as u32,
+            width: full.width,
+            height: full.height,
         });
         let viewport = vk::Viewport {
             x: 0.0,
@@ -112,10 +143,11 @@ impl Commands {
             min_depth: 0.0,
             max_depth: 1.0,
         };
+        // What is not redrawn stays.
         let colour = [vk::RenderingAttachmentInfo::default()
-            .image_view(target.view)
+            .image_view(image.view)
             .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE)];
         let rendering = vk::RenderingInfo::default()
             .render_area(area)
@@ -124,101 +156,69 @@ impl Commands {
         let mut bytes = [0; 8];
         bytes[..4].copy_from_slice(&size[0].to_ne_bytes());
         bytes[4..].copy_from_slice(&size[1].to_ne_bytes());
-        // SAFETY: the caller's, and every handle belongs to this device.
+        // SAFETY: the caller's.
         unsafe {
             device.cmd_reset_query_pool(cmd, self.times, 0, 2);
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, self.times, 0);
-            self.turn(cmd, target.image, Turn::ToDraw);
+            self.turn(cmd, image, Turn::ToDraw);
             device.cmd_begin_rendering(cmd, &rendering);
-            device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline.raw);
+            let graphics = vk::PipelineBindPoint::GRAPHICS;
+            device.cmd_bind_pipeline(cmd, graphics, pipeline.raw);
+            device.cmd_bind_descriptor_sets(cmd, graphics, pipeline.layout, 0, &[textures], &[]);
             device.cmd_set_viewport(cmd, 0, &[viewport]);
             device.cmd_set_scissor(cmd, 0, &[area]);
-            device.cmd_bind_vertex_buffers(cmd, 0, &[target.rectangles.raw], &[0]);
+            device.cmd_bind_vertex_buffers(cmd, 0, &[frame.rectangles.raw], &[0]);
             let stage = vk::ShaderStageFlags::VERTEX;
             device.cmd_push_constants(cmd, pipeline.layout, stage, 0, &bytes);
-            device.cmd_draw_indirect(cmd, target.indirect.raw, 0, 1, 0);
+            device.cmd_draw_indirect(cmd, frame.indirect.raw, 0, 1, 0);
             device.cmd_end_rendering(cmd);
-            self.turn(cmd, target.image, Turn::ToRead);
+            self.turn(cmd, image, Turn::ToRest);
             let last = vk::PipelineStageFlags::BOTTOM_OF_PIPE;
             device.cmd_write_timestamp(cmd, last, self.times, 1);
         }
     }
 
-    /// # Safety
-    /// `self.copy` must be recording.
-    unsafe fn record_copy(&self, target: &Target) {
-        let region = vk::BufferImageCopy::default()
-            .image_subresource(vk::ImageSubresourceLayers {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: 0,
-                base_array_layer: 0,
-                layer_count: 1,
-            })
-            .image_extent(vk::Extent3D {
-                width: target.size.w.max(1) as u32,
-                height: target.size.h.max(1) as u32,
-                depth: 1,
-            });
-        let visible = vk::MemoryBarrier::default()
-            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-            .dst_access_mask(vk::AccessFlags::HOST_READ);
-        // SAFETY: the caller's; the image is left ready to be copied from by
-        // the draw submitted before.
-        unsafe {
-            self.device.cmd_copy_image_to_buffer(
-                self.copy,
-                target.image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                target.readback.raw,
-                &[region],
-            );
-            self.device.cmd_pipeline_barrier(
-                self.copy,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::HOST,
-                vk::DependencyFlags::empty(),
-                &[visible],
-                &[],
-                &[],
-            );
-        }
-    }
-
+    /// Moves an image between resting and being drawn. A shared one rests
+    /// with the host: it is released to it and acquired back.
+    ///
     /// # Safety
     /// `cmd` must be recording and `image` belong to this device.
-    unsafe fn turn(&self, cmd: vk::CommandBuffer, image: vk::Image, turn: Turn) {
+    unsafe fn turn(&self, cmd: vk::CommandBuffer, image: &Image, turn: Turn) {
         use vk::{AccessFlags as Access, ImageLayout as Layout, PipelineStageFlags as Stage};
-        let (from, to, before, after, wrote, reads) = match turn {
-            Turn::ToDraw => (
-                Layout::UNDEFINED,
-                Layout::COLOR_ATTACHMENT_OPTIMAL,
-                Stage::COLOR_ATTACHMENT_OUTPUT,
-                Stage::COLOR_ATTACHMENT_OUTPUT,
-                Access::empty(),
-                Access::COLOR_ATTACHMENT_WRITE,
-            ),
-            Turn::ToRead => (
-                Layout::COLOR_ATTACHMENT_OPTIMAL,
-                Layout::TRANSFER_SRC_OPTIMAL,
-                Stage::COLOR_ATTACHMENT_OUTPUT,
-                Stage::TRANSFER,
-                Access::COLOR_ATTACHMENT_WRITE,
-                Access::TRANSFER_READ,
-            ),
+        let drawing = Layout::COLOR_ATTACHMENT_OPTIMAL;
+        let (from, to) = match turn {
+            Turn::First => (Layout::UNDEFINED, image.rest()),
+            Turn::ToDraw => (image.rest(), drawing),
+            Turn::ToRest => (drawing, image.rest()),
+        };
+        let ours = self.family;
+        let host = vk::QUEUE_FAMILY_FOREIGN_EXT;
+        let (source, target) = match turn {
+            _ if !image.shared => (vk::QUEUE_FAMILY_IGNORED, vk::QUEUE_FAMILY_IGNORED),
+            Turn::ToDraw => (host, ours),
+            Turn::First | Turn::ToRest => (ours, host),
+        };
+        let written = Access::COLOR_ATTACHMENT_WRITE;
+        let (wrote, reads) = match turn {
+            Turn::First => (Access::empty(), Access::empty()),
+            Turn::ToDraw => (Access::empty(), Access::COLOR_ATTACHMENT_READ | written),
+            Turn::ToRest => (written, Access::TRANSFER_READ),
         };
         let barrier = vk::ImageMemoryBarrier::default()
             .old_layout(from)
             .new_layout(to)
             .src_access_mask(wrote)
             .dst_access_mask(reads)
-            .image(image)
+            .src_queue_family_index(source)
+            .dst_queue_family_index(target)
+            .image(image.raw)
             .subresource_range(colour_range());
         // SAFETY: the caller's.
         unsafe {
             self.device.cmd_pipeline_barrier(
                 cmd,
-                before,
-                after,
+                Stage::ALL_COMMANDS,
+                Stage::ALL_COMMANDS,
                 vk::DependencyFlags::empty(),
                 &[],
                 &[],
@@ -227,18 +227,54 @@ impl Commands {
         }
     }
 
-    pub fn submit_draw(&mut self) -> Result<(), Error> {
-        self.submit(self.draw)
+    /// Submits a frame: the uploads first, if any, then the image's draw.
+    pub fn submit_frame(&mut self, image: &Image, uploads: bool) -> Result<(), Error> {
+        let both = [self.upload, image.draw];
+        let from = usize::from(!uploads);
+        self.submit(&both[from..])
     }
 
-    pub fn submit_copy(&mut self) -> Result<(), Error> {
-        self.submit(self.copy)
+    /// Submits a copy of an image of our own into `into`.
+    pub fn submit_copy(&mut self, image: &Image, into: &Buffer) -> Result<(), Error> {
+        let region = vk::BufferImageCopy::default()
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_extent(extent(image.size));
+        let visible = vk::MemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::HOST_READ);
+        // SAFETY: the idle `once`; an image of our own rests ready to be
+        // copied from, and the buffer holds its pixels.
+        unsafe {
+            self.record(self.once, |cmd| {
+                self.device.cmd_copy_image_to_buffer(
+                    cmd,
+                    image.raw,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    into.raw,
+                    &[region],
+                );
+                self.device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::HOST,
+                    vk::DependencyFlags::empty(),
+                    &[visible],
+                    &[],
+                    &[],
+                );
+            })?;
+        }
+        self.submit(&[self.once])
     }
 
-    fn submit(&self, cmd: vk::CommandBuffer) -> Result<(), Error> {
-        let buffers = [cmd];
-        let submit = [vk::SubmitInfo::default().command_buffers(&buffers)];
-        // SAFETY: a recorded buffer of this queue's family, not in flight, and
+    fn submit(&self, buffers: &[vk::CommandBuffer]) -> Result<(), Error> {
+        let submit = [vk::SubmitInfo::default().command_buffers(buffers)];
+        // SAFETY: recorded buffers of this queue's family, not in flight, and
         // an unsignalled fence.
         call("vkQueueSubmit", unsafe {
             self.device.queue_submit(self.queue, &submit, self.fence)
@@ -283,6 +319,7 @@ impl Commands {
 
 #[derive(Clone, Copy)]
 enum Turn {
+    First,
     ToDraw,
-    ToRead,
+    ToRest,
 }

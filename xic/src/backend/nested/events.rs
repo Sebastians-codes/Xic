@@ -9,12 +9,14 @@ use wire::codec::{Args, Error, Fixed};
 use wire::proto::{
     wl_buffer, wl_callback, wl_display, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
     wl_surface, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1, xdg_surface, xdg_toplevel,
-    xdg_wm_base, zxdg_toplevel_decoration_v1,
+    xdg_wm_base, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
+    zxdg_toplevel_decoration_v1,
 };
 
 use super::objects::Role;
 use super::{Nested, broken, read_error};
 use crate::backend::Event;
+use crate::backend::drm_node::DrmNode;
 use crate::config;
 
 /// One host event, parsed and owning nothing borrowed from the connection.
@@ -31,6 +33,10 @@ enum Heard {
     BufferFree(u32),
     Keymap(OwnedFd, u32),
     FrameShown,
+    FormatTable(OwnedFd, u32),
+    Formats(Vec<u8>),
+    Device(Vec<u8>),
+    FeedbackDone,
     Event(Event),
     /// One host event that is two of ours.
     Pair(Event, Event),
@@ -101,7 +107,24 @@ impl Nested {
                 self.show_cursor(serial)
             }
             Heard::BufferFree(serial) => {
-                self.buffers.release(serial);
+                self.release(serial);
+                Ok(())
+            }
+            Heard::FormatTable(fd, size) => self.setup.feedback.table(fd, size),
+            Heard::Formats(indices) => {
+                self.setup.feedback.formats(&indices);
+                Ok(())
+            }
+            Heard::Device(bytes) => {
+                let bytes = bytes.try_into().map_err(|_| broken("odd device number"))?;
+                let node = DrmNode::from_device(u64::from_ne_bytes(bytes));
+                self.setup.feedback.device = Some(node);
+                Ok(())
+            }
+            Heard::FeedbackDone => {
+                self.start_vulkan();
+                // A frame was waiting for this.
+                events.push(Event::Frame);
                 Ok(())
             }
             Heard::FrameShown => {
@@ -200,6 +223,16 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         },
         Role::Keyboard => keyboard(wl_keyboard::Event::parse(opcode, args)?),
         Role::Pointer => pointer(wl_pointer::Event::parse(opcode, args)?),
+        // The sync behind the feedback: all of it has arrived.
+        Role::FeedbackAsked => {
+            wl_callback::Event::parse(opcode, args)?;
+            Heard::FeedbackDone
+        }
+        Role::Feedback => feedback(zwp_linux_dmabuf_feedback_v1::Event::parse(opcode, args)?),
+        // Formats announced on binding, ahead of the feedback.
+        Role::Dmabuf => ignored(zwp_linux_dmabuf_v1::Event::parse(opcode, args))?,
+        // Buffers are made at once; a refusal ends the connection.
+        Role::BufferParams => ignored(zwp_linux_buffer_params_v1::Event::parse(opcode, args))?,
         Role::Buffer(serial) => {
             wl_buffer::Event::parse(opcode, args)?;
             Heard::BufferFree(serial)
@@ -215,6 +248,18 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         | Role::CursorManager
         | Role::CursorDevice => return Err(Error::UnknownOpcode(opcode)),
     })
+}
+
+fn feedback(event: zwp_linux_dmabuf_feedback_v1::Event<'_>) -> Heard {
+    use zwp_linux_dmabuf_feedback_v1::Event as Said;
+    match event {
+        Said::FormatTable { fd, size } => Heard::FormatTable(fd, size),
+        Said::TrancheFormats { indices } => Heard::Formats(indices.to_vec()),
+        Said::MainDevice { device } => Heard::Device(device.to_vec()),
+        // `done` is followed by our sync; tranches need no telling apart.
+        Said::Done | Said::TrancheDone | Said::TrancheTargetDevice { .. } => Heard::Nothing,
+        Said::TrancheFlags { .. } => Heard::Nothing,
+    }
 }
 
 fn ignored<T>(parsed: Result<T, Error>) -> Result<Heard, Error> {

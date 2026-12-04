@@ -1,11 +1,17 @@
-//! A scene as the rectangles the GPU draws, back to front: clipping and scale
-//! applied, borders and numbers broken into their rectangles. Pure. Corner
-//! radius and blur are not drawn yet.
+//! A scene as the rectangles the GPU draws, back to front: only within the
+//! areas to redraw, with clipping and scale applied, borders and numbers
+//! broken into their rectangles and clients' surfaces pointing into their
+//! textures. Pure. Corner radius and blur are not drawn yet.
 
 use layout::Rect;
 
 use crate::render::cpu::{digits, sides};
-use crate::render::scene::{Content, Element, Scene, intersection};
+use crate::render::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
+
+/// `Instance::texture` for a rectangle of one colour.
+pub const NO_TEXTURE: u32 = u32::MAX;
+/// Set in `Instance::mode` when a texture's alpha does not count.
+pub const OPAQUE: u32 = 1 << 31;
 
 /// One rectangle, laid out as the vertex shader reads it.
 #[repr(C)]
@@ -15,6 +21,18 @@ pub struct Instance {
     pub rect: [i32; 4],
     /// Red, green, blue and alpha, one byte each, red first in memory.
     pub colour: [u8; 4],
+    /// The texel under the rectangle's first pixel.
+    pub source: [i32; 2],
+    pub texture: u32,
+    /// Texels per pixel, and `OPAQUE`.
+    pub mode: u32,
+}
+
+/// Where a surface's texture is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Texture {
+    pub slot: u32,
+    pub opaque: bool,
 }
 
 fn colour(element: &Element) -> [u8; 4] {
@@ -23,78 +41,77 @@ fn colour(element: &Element) -> [u8; 4] {
     [r, g, b, alpha]
 }
 
-/// Calls `emit` with every rectangle of the scene that shows something.
-pub fn each(scene: &Scene, mut emit: impl FnMut(Instance)) {
+fn flat(rect: Rect, colour: [u8; 4]) -> Option<Instance> {
+    (rect.size.w > 0 && rect.size.h > 0).then_some(Instance {
+        rect: [rect.loc.x, rect.loc.y, rect.size.w, rect.size.h],
+        colour,
+        source: [0, 0],
+        texture: NO_TEXTURE,
+        mode: 0,
+    })
+}
+
+/// Calls `emit` with the rectangles that redraw `areas` of the scene, which
+/// must not overlap. Where no element is, the areas are black.
+pub fn each(
+    scene: &Scene,
+    areas: &[Rect],
+    texture: impl Fn(SurfaceKey) -> Option<Texture>,
+    mut emit: impl FnMut(Instance),
+) {
     let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
-    for element in &scene.elements {
-        let area = intersection(element.bounds(), screen);
-        let colour = colour(element);
-        if colour[3] == 0 {
-            continue;
-        }
-        let mut show = |rect: Rect| {
-            let seen = intersection(rect, area);
-            if seen.size.w > 0 && seen.size.h > 0 {
-                let rect = [seen.loc.x, seen.loc.y, seen.size.w, seen.size.h];
-                emit(Instance { rect, colour });
+    for &area in areas {
+        let area = intersection(area, screen);
+        flat(area, [0, 0, 0, 255]).into_iter().for_each(&mut emit);
+        for element in &scene.elements {
+            let seen = intersection(element.bounds(), area);
+            if seen.size.w <= 0 || seen.size.h <= 0 {
+                continue;
             }
-        };
-        let rect = element.scaled();
-        match element.content {
-            Content::Fill => show(rect),
-            Content::Border(width) => sides(rect, width).into_iter().for_each(show),
-            Content::Number(value) => digits(rect, value, show),
-            // Clients' pixels are not uploaded yet: they come with M4's
-            // textures.
-            Content::Surface(_) => {}
+            if let Content::Surface(shown) = element.content {
+                let found = texture(shown.key);
+                found
+                    .and_then(|t| surface(element.rect, shown, seen, t))
+                    .into_iter()
+                    .for_each(&mut emit);
+                continue;
+            }
+            solid(element, seen, &mut emit);
         }
     }
+}
+
+fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
+    let colour = colour(element);
+    if colour[3] == 0 {
+        return;
+    }
+    let mut show = |rect: Rect| {
+        flat(intersection(rect, seen), colour)
+            .into_iter()
+            .for_each(&mut *emit);
+    };
+    let rect = element.scaled();
+    match element.content {
+        Content::Fill => show(rect),
+        Content::Border(width) => sides(rect, width).into_iter().for_each(show),
+        Content::Number(value) => digits(rect, value, show),
+        Content::Surface(_) => {}
+    }
+}
+
+/// The part `seen` of a surface at `rect`.
+fn surface(rect: Rect, shown: Shown, seen: Rect, texture: Texture) -> Option<Instance> {
+    let scale = shown.scale.clamp(1, 0x7fff);
+    let mut instance = flat(seen, [0; 4])?;
+    instance.source = [
+        (seen.loc.x - rect.loc.x).saturating_mul(scale),
+        (seen.loc.y - rect.loc.y).saturating_mul(scale),
+    ];
+    instance.texture = texture.slot;
+    instance.mode = scale as u32 | if texture.opaque { OPAQUE } else { 0 };
+    Some(instance)
 }
 
 #[cfg(test)]
-mod tests {
-    use layout::Size;
-
-    use super::*;
-
-    fn list(elements: Vec<Element>) -> Vec<Instance> {
-        let scene = Scene {
-            size: Size { w: 100, h: 60 },
-            elements,
-        };
-        let mut found = Vec::new();
-        each(&scene, |i| found.push(i));
-        found
-    }
-
-    fn fill(x: i32, y: i32, w: i32, h: i32) -> Element {
-        Element::new(Content::Fill, Rect::new(x, y, w, h), 0x11_2233)
-    }
-
-    #[test]
-    fn rectangles_are_cut_to_the_screen_and_their_clip() {
-        let mut clipped = fill(0, 0, 50, 50);
-        clipped.clip = Some(Rect::new(10, 20, 5, 5));
-        let found = list(vec![fill(-5, 50, 20, 20), clipped]);
-        let rects: Vec<_> = found.iter().map(|i| i.rect).collect();
-        assert_eq!(rects, [[0, 50, 15, 10], [10, 20, 5, 5]]);
-        assert_eq!(found[0].colour, [0x11, 0x22, 0x33, 0xff]);
-    }
-
-    #[test]
-    fn what_shows_nothing_is_left_out() {
-        let mut clear = fill(0, 0, 5, 5);
-        clear.opacity = 0.0;
-        assert!(list(vec![fill(200, 0, 5, 5), fill(0, 0, 0, 5), clear]).is_empty());
-    }
-
-    #[test]
-    fn borders_are_four_sides_and_numbers_their_blocks() {
-        let mut border = fill(0, 0, 10, 10);
-        border.content = Content::Border(1);
-        assert_eq!(list(vec![border]).len(), 4);
-        let number = Element::new(Content::Number(1), Rect::new(0, 0, 30, 15), 1);
-        // The digit 1 has eight blocks.
-        assert_eq!(list(vec![number]).len(), 8);
-    }
-}
+mod tests;

@@ -8,30 +8,48 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use layout::Size;
+use layout::{Rect, Size};
 use xic::backend::{cpu_time, gpu_choice};
 use xic::bench::{self, CpuPainter, Measured, Painter};
 use xic::log::{self, Level};
+use xic::render::cpu::{self, NoPixels};
 use xic::render::scene::Scene;
 use xic::render::vulkan::Renderer;
 
 const DEMO: u32 = 5;
 const ROUNDS: usize = 20;
 
-/// Draws with the GPU. A failure ends the run: a number would be a lie.
-struct VulkanPainter(Renderer);
+/// Draws with the GPU, what changed since the frame before, as the window
+/// does. A failure ends the run: a number would be a lie.
+struct VulkanPainter {
+    renderer: Renderer,
+    holds: Option<Scene>,
+    areas: Vec<Rect>,
+}
 
 impl Painter for VulkanPainter {
     fn paint(&mut self, scene: &Scene) -> u64 {
-        if let Err(error) = self.0.draw(scene) {
+        cpu::damage(self.holds.as_ref(), scene, &mut self.areas);
+        // The demo has no client windows.
+        let whole = self.holds.as_ref().is_none_or(|h| h.size != scene.size);
+        let drawn = match whole {
+            true => self.renderer.draw(scene, &mut NoPixels),
+            false => self
+                .renderer
+                .draw_image(0, scene, &self.areas, &mut NoPixels),
+        };
+        if let Err(error) = drawn {
             fail(&error.to_string());
         }
-        // Every frame is drawn whole.
-        scene.size.w as u64 * scene.size.h as u64
+        self.holds.get_or_insert_default().copy_from(scene);
+        let area = |r: &Rect| r.size.w as u64 * r.size.h as u64;
+        self.areas.iter().map(area).sum()
     }
 
     fn finish(&mut self) -> Option<Duration> {
-        self.0.finish().unwrap_or_else(|e| fail(&e.to_string()))
+        self.renderer
+            .finish()
+            .unwrap_or_else(|e| fail(&e.to_string()))
     }
 }
 
@@ -64,7 +82,11 @@ fn report(size: Size, vulkan: bool) -> io::Result<()> {
         let wanted = gpu_choice::from_environment()?;
         let renderer = Renderer::new(wanted).map_err(io::Error::other)?;
         writeln!(out, "Vulkan on {}", renderer.description())?;
-        let mut painter = VulkanPainter(renderer);
+        let mut painter = VulkanPainter {
+            renderer,
+            holds: None,
+            areas: Vec::new(),
+        };
         bench::run(size, DEMO, ROUNDS, &mut painter, cpu_time::thread)
     } else {
         writeln!(out, "CPU renderer")?;

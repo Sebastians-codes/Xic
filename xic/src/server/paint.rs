@@ -3,12 +3,12 @@
 
 use layout::{Point, Rect};
 
-use super::{Client, ClientId, Hit, Server, WindowRef};
+use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::config;
-use crate::render::cpu::Pixels;
+use crate::render::cpu::{Image, Pixels};
 use crate::render::scene::{Content, Element, Shown, SurfaceKey};
 use crate::shell::{Kind, XdgId};
-use crate::surface::shm::XRGB8888;
+use crate::surface::shm::{Layout, PoolId, XRGB8888};
 use crate::surface::{HISTORY, Surface, SurfaceId};
 
 /// A surface and where its top left corner is.
@@ -173,8 +173,14 @@ fn composite(under: u32, over: u32) -> u32 {
 }
 
 impl ClientPixels<'_> {
+    fn lose(&mut self, client: ClientId) {
+        if !self.lost.contains(&client) {
+            self.lost.push(client);
+        }
+    }
+
     /// `None` when the memory is gone.
-    fn read(
+    fn composed(
         &mut self,
         key: SurfaceKey,
         from: (i32, i32),
@@ -215,6 +221,33 @@ impl ClientPixels<'_> {
         Some(())
     }
 
+    /// The buffer a surface shows: its layout and pool.
+    fn attached(&mut self, key: SurfaceKey) -> Option<(Layout, PoolId, &mut Resources)> {
+        let client = self.server.clients.get_mut(key.client)?;
+        let resources = &mut client.resources;
+        let surface = resources.surfaces.get(key.surface);
+        let attached = surface.and_then(|s| s.current.buffer);
+        let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer));
+        let (layout, pool) = buffer.map(|b| (b.layout, b.pool))?;
+        Some((layout, pool, resources))
+    }
+
+    /// Raw pixels of a buffer row; `None` when the memory is gone.
+    fn copy(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> Option<bool> {
+        let Some((layout, pool, resources)) = self.attached(key) else {
+            return Some(false);
+        };
+        let (x, y) = at;
+        let width = into.len() as i32;
+        if x < 0 || y < 0 || y >= layout.height || x.saturating_add(width) > layout.width {
+            return Some(false);
+        }
+        let start = layout.offset as usize + y as usize * layout.stride as usize + x as usize * 4;
+        let mapping = &resources.shm.pool_mut(pool)?.mapping;
+        mapping.read_words(start, into).ok()?;
+        Some(true)
+    }
+
     /// Ends the clients whose memory turned out to be gone.
     pub fn finish(self) {
         let ClientPixels { server, lost } = self;
@@ -226,8 +259,27 @@ impl ClientPixels<'_> {
 
 impl Pixels for ClientPixels<'_> {
     fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]) {
-        if self.read(key, from, scale, into).is_none() && !self.lost.contains(&key.client) {
-            self.lost.push(key.client);
+        if self.composed(key, from, scale, into).is_none() {
+            self.lose(key.client);
+        }
+    }
+
+    fn image(&mut self, key: SurfaceKey) -> Option<Image> {
+        let (layout, ..) = self.attached(key)?;
+        Some(Image {
+            width: layout.width,
+            height: layout.height,
+            opaque: layout.format == XRGB8888,
+        })
+    }
+
+    fn read(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> bool {
+        match self.copy(key, at, into) {
+            Some(copied) => copied,
+            None => {
+                self.lose(key.client);
+                false
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
-//! The one pipeline: instanced rectangles, blended, drawn with dynamic
-//! rendering. Its shaders are compiled ahead (`scripts/shaders.sh`).
+//! The one pipeline: instanced rectangles, of a colour or a client's texture,
+//! blended premultiplied, drawn with dynamic rendering. Its shaders are compiled ahead (`scripts/shaders.sh`).
 
 use ash::vk;
 
@@ -36,11 +36,14 @@ impl Drop for Pipeline {
 }
 
 impl Pipeline {
-    pub fn new(device: &ash::Device) -> Result<Self, Error> {
+    pub fn new(device: &ash::Device, textures: vk::DescriptorSetLayout) -> Result<Self, Error> {
         let size = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX)
             .size(8)];
-        let info = vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&size);
+        let sets = [textures];
+        let info = vk::PipelineLayoutCreateInfo::default()
+            .push_constant_ranges(&size)
+            .set_layouts(&sets);
         // SAFETY: a live device; `info` lives across the call.
         let layout = unsafe { device.create_pipeline_layout(&info, None) };
         let mut pipeline = Pipeline {
@@ -100,6 +103,9 @@ fn build(
     let attributes = [
         attribute(0, vk::Format::R32G32B32A32_SINT, 0),
         attribute(1, vk::Format::R8G8B8A8_UNORM, 16),
+        attribute(2, vk::Format::R32G32_SINT, 20),
+        attribute(3, vk::Format::R32_UINT, 28),
+        attribute(4, vk::Format::R32_UINT, 32),
     ];
     let input = vk::PipelineVertexInputStateCreateInfo::default()
         .vertex_binding_descriptions(&bindings)
@@ -137,11 +143,11 @@ fn build(
     Ok(made[0])
 }
 
-/// Source over destination.
+/// Premultiplied source over destination.
 fn blending() -> vk::PipelineColorBlendAttachmentState {
     vk::PipelineColorBlendAttachmentState::default()
         .blend_enable(true)
-        .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+        .src_color_blend_factor(vk::BlendFactor::ONE)
         .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         .src_alpha_blend_factor(vk::BlendFactor::ONE)
         .dst_alpha_blend_factor(vk::BlendFactor::ZERO)

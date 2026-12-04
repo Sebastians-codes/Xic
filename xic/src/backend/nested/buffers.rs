@@ -3,10 +3,12 @@
 use std::io;
 
 use layout::{Rect, Size};
-use wire::proto::{wl_buffer, wl_shm, wl_shm_pool, wl_surface};
+use wire::proto::{wl_buffer, wl_shm, wl_shm_pool};
 
 use super::Nested;
+use super::gpu::Painter;
 use super::objects::Role;
+use super::swap::Next;
 use crate::backend::shm::Mapping;
 use crate::render::cpu::{self, Canvas, Pixels};
 use crate::render::scene::Scene;
@@ -30,7 +32,6 @@ pub struct Buffers {
     buffers: [Buffer; COUNT],
     /// What the window shows.
     shown: Scene,
-    made: u32,
     /// Reused for every frame: what changed on screen, and in one buffer.
     changed: Vec<Rect>,
     stale: Vec<Rect>,
@@ -62,12 +63,20 @@ pub enum Presented {
 impl Nested {
     /// Whether the window already shows a frame of this size.
     pub(super) fn shows(&self, size: Size) -> bool {
-        self.buffers.size == size && !self.buffers.shown.elements.is_empty()
+        match self.painter {
+            Painter::Cpu => self.buffers.size == size && !self.buffers.shown.elements.is_empty(),
+            _ => self.gpu_shows(size),
+        }
     }
 
     /// Whether a frame could be committed now.
     pub fn ready(&self) -> bool {
-        self.setup.configured && !self.waiting && self.buffers.free().is_some()
+        let free = match &self.painter {
+            Painter::Cpu => self.buffers.free().is_some(),
+            Painter::Awaiting(_) => false,
+            Painter::Gpu(window) => window.swap.next() != Next::Wait,
+        };
+        self.setup.configured && !self.waiting && free
     }
 
     /// Shows `scene`, drawing only what changed. With `again`, asks the host
@@ -80,6 +89,11 @@ impl Nested {
     ) -> io::Result<Presented> {
         if !self.setup.configured || self.waiting {
             return Ok(Presented::Later);
+        }
+        match self.painter {
+            Painter::Cpu => {}
+            Painter::Awaiting(_) => return Ok(Presented::Later),
+            Painter::Gpu(_) => return self.present_gpu(scene, again, pixels),
         }
         if self.buffers.size != scene.size {
             self.allocate(scene.size)?;
@@ -112,20 +126,8 @@ impl Nested {
             return Ok(Presented::Later);
         };
         self.draw(index, scene, pixels);
-        let surface = self.setup.surface;
         let buffer = self.buffers.buffers[index].id;
-        self.send(|out| {
-            wl_surface::req::attach(out, surface, Some(buffer), 0, 0)?;
-            changed.iter().try_for_each(|r| {
-                wl_surface::req::damage_buffer(out, surface, r.loc.x, r.loc.y, r.size.w, r.size.h)
-            })
-        })?;
-        if again {
-            let callback = self.objects.add(Role::FrameCallback)?;
-            self.send(|out| wl_surface::req::frame(out, surface, callback))?;
-            self.waiting = true;
-        }
-        self.send(|out| wl_surface::req::commit(out, surface))?;
+        self.attach(buffer, changed, again)?;
         self.buffers.buffers[index].busy = true;
         self.buffers.shown.copy_from(scene);
         Ok(Presented::Done)
@@ -169,8 +171,7 @@ impl Nested {
         let (shm, fd, bytes) = (self.setup.shm, mapping.share()?, mapping.bytes() as i32);
         self.send(|out| wl_shm::req::create_pool(out, shm, pool, fd, bytes))?;
         for index in 0..COUNT {
-            self.buffers.made += 1;
-            let serial = self.buffers.made;
+            let serial = self.next_serial();
             let id = self.objects.add(Role::Buffer(serial))?;
             let offset = (index * length * 4) as i32;
             let format = wl_shm::format::XRGB8888;

@@ -29,6 +29,11 @@ pub enum Role {
     CursorManager,
     CursorDevice,
     FrameCallback,
+    Dmabuf,
+    Feedback,
+    BufferParams,
+    /// The sync after asking for the dmabuf feedback.
+    FeedbackAsked,
 }
 
 pub struct Objects {

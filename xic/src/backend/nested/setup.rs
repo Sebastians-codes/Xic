@@ -5,22 +5,28 @@ use std::io;
 use wire::codec::NewId;
 use wire::proto::{
     Iface, wl_compositor, wl_display, wl_registry, wl_surface, xdg_surface, xdg_toplevel,
-    xdg_wm_base, zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+    xdg_wm_base, zwp_linux_dmabuf_v1, zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
 };
 
+use super::dmabuf::Feedback;
+use super::gpu::Painter;
 use super::objects::Role;
 use super::{Nested, broken};
 
 /// The globals we use: interface, the newest version we speak, and whether we
 /// can run without it.
-const WANTED: [(Iface, u32, bool); 6] = [
+const WANTED: [(Iface, u32, bool); 7] = [
     (Iface::WlCompositor, 6, true),
     (Iface::WlShm, 1, true),
     (Iface::XdgWmBase, 3, true),
     (Iface::WlSeat, 5, false),
     (Iface::ZxdgDecorationManagerV1, 1, false),
     (Iface::WpCursorShapeManagerV1, 1, false),
+    (Iface::ZwpLinuxDmabufV1, FEEDBACK_SINCE, false),
 ];
+
+/// The version of `zwp_linux_dmabuf_v1` that has feedback.
+const FEEDBACK_SINCE: u32 = 4;
 
 /// `damage_buffer` arrived in this version of `wl_compositor`.
 const OLDEST_COMPOSITOR: u32 = 4;
@@ -40,6 +46,9 @@ pub struct Setup {
     pub proposed: (i32, i32),
     /// The window has been configured: frames may be attached.
     pub configured: bool,
+    pub dmabuf: u32,
+    /// What the host says of the dmabufs it takes.
+    pub feedback: Feedback,
 }
 
 impl Setup {
@@ -90,6 +99,15 @@ impl Nested {
         Ok(id)
     }
 
+    fn ask_feedback(&mut self, dmabuf: u32) -> io::Result<()> {
+        let feedback = self.objects.add(Role::Feedback)?;
+        let asked = self.objects.add(Role::FeedbackAsked)?;
+        self.send(|out| {
+            zwp_linux_dmabuf_v1::req::get_default_feedback(out, dmabuf, feedback)?;
+            wl_display::req::sync(out, 1, asked)
+        })
+    }
+
     /// All globals are known: bind them and make the window.
     pub(super) fn open_window(&mut self) -> io::Result<()> {
         const ROLES: [Role; WANTED.len()] = [
@@ -99,15 +117,25 @@ impl Nested {
             Role::Seat,
             Role::DecorationManager,
             Role::CursorManager,
+            Role::Dmabuf,
         ];
         let chosen = self.setup.choose()?;
         let mut ids = [0; WANTED.len()];
+        let vulkan = matches!(self.painter, Painter::Awaiting(_));
         for (index, choice) in chosen.into_iter().enumerate() {
-            if let Some((name, version)) = choice {
+            let used = ROLES[index] != Role::Dmabuf
+                || vulkan && choice.is_some_and(|(_, v)| v >= FEEDBACK_SINCE);
+            if let Some((name, version)) = choice.filter(|_| used) {
                 ids[index] = self.bind(index, ROLES[index], name, version)?;
             }
         }
-        let [compositor, shm, wm_base, _, decorations, cursor] = ids;
+        let [compositor, shm, wm_base, _, decorations, cursor, dmabuf] = ids;
+        self.setup.dmabuf = dmabuf;
+        if dmabuf != 0 {
+            self.ask_feedback(dmabuf)?;
+        } else if vulkan {
+            self.without_vulkan("the host offers no dmabuf feedback");
+        }
         self.setup.shm = shm;
         self.setup.cursor_manager = cursor;
         let surface = self.objects.add(Role::Surface)?;
@@ -157,7 +185,7 @@ mod tests {
     fn accepts_a_host_with_what_is_needed_at_the_versions_we_speak() {
         let chosen = offered(&NEEDED).choose().unwrap();
         assert_eq!(chosen[..3], [Some((1, 6)), Some((2, 1)), Some((3, 3))]);
-        assert_eq!(chosen[3..], [None, None, None]);
+        assert_eq!(chosen[3..], [None, None, None, None]);
     }
 
     #[test]

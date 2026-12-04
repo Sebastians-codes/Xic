@@ -1,18 +1,26 @@
-//! The Vulkan renderer: draws a scene with the GPU. So far offscreen, with the
-//! scene's solid rectangles, and read back for comparison with the CPU
-//! renderer, which stays the default.
+//! The Vulkan renderer: draws a scene with the GPU, offscreen to be read back
+//! or into images shared with the host as dmabufs.
 //!
 //! The libvulkan loader is opened at run time (`loader`); which GPU and queue
-//! are used is decided by pure code (`select`) over what the driver reports;
-//! a scene becomes a list of rectangles (`instances`, pure) that one
-//! pre-recorded command buffer draws, so a frame costs writing that list and
-//! one submission. All `unsafe` of the renderer is in `loader`, `device`,
-//! `target` and `commands`.
+//! are used is decided by pure code (`select`) over what the driver reports.
+//! A scene becomes a list of rectangles covering the areas to redraw
+//! (`instances`, pure) that one recorded command buffer per image draws;
+//! clients' buffers are textures that only their damage is copied into
+//! (`cache`, pure, decides what). All `unsafe` of the renderer is in
+//! `loader`, `device`, `buffer`, `image`, `export`, `textures`, `pipeline`
+//! and `commands`.
 
+#[allow(unsafe_code)]
+mod buffer;
+pub mod cache;
 #[allow(unsafe_code)]
 mod commands;
 #[allow(unsafe_code)]
 mod device;
+#[allow(unsafe_code)]
+mod export;
+#[allow(unsafe_code)]
+mod image;
 pub mod instances;
 #[allow(unsafe_code)]
 pub mod loader;
@@ -21,13 +29,14 @@ mod pipeline;
 mod renderer;
 pub mod select;
 #[allow(unsafe_code)]
-mod target;
+mod textures;
 
 use std::fmt;
 
 use ash::vk;
 
 pub use device::gpus;
+pub use export::Export;
 pub use renderer::Renderer;
 
 #[derive(Debug)]

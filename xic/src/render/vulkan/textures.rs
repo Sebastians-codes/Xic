@@ -1,0 +1,295 @@
+//! Clients' buffers as textures: one array of them for the shader, and the
+//! copies that bring them up to date. No pixel is kept on the CPU side: rows
+//! go straight from the client's memory into the staging buffer.
+
+use ash::vk;
+use layout::Size;
+
+use super::buffer::Buffer;
+use super::cache::{SLOTS, Upload};
+use super::device::Device;
+use super::image::{colour_range, extent};
+use super::pipeline::FORMAT;
+use super::{Error, call};
+use crate::render::cpu::Pixels;
+
+#[derive(Default)]
+struct Texture {
+    image: vk::Image,
+    memory: vk::DeviceMemory,
+    view: vk::ImageView,
+}
+
+pub struct Textures {
+    device: ash::Device,
+    pub layout: vk::DescriptorSetLayout,
+    pool: vk::DescriptorPool,
+    pub set: vk::DescriptorSet,
+    sampler: vk::Sampler,
+    slots: Vec<Texture>,
+    staging: Option<Buffer>,
+}
+
+impl Drop for Textures {
+    fn drop(&mut self) {
+        for slot in 0..self.slots.len() as u32 {
+            self.discard(slot);
+        }
+        // SAFETY: our own objects (null ones are ignored); destroying the pool
+        // frees the set.
+        unsafe {
+            self.device.destroy_descriptor_pool(self.pool, None);
+            self.device.destroy_descriptor_set_layout(self.layout, None);
+            self.device.destroy_sampler(self.sampler, None);
+        }
+    }
+}
+
+impl Textures {
+    pub fn new(device: &Device) -> Result<Self, Error> {
+        let mut textures = Textures {
+            device: device.raw.clone(),
+            layout: vk::DescriptorSetLayout::null(),
+            pool: vk::DescriptorPool::null(),
+            set: vk::DescriptorSet::null(),
+            sampler: vk::Sampler::null(),
+            slots: (0..SLOTS).map(|_| Texture::default()).collect(),
+            staging: None,
+        };
+        textures.describe()?;
+        Ok(textures)
+    }
+
+    /// The array the shader reads: places may be empty, and may be filled
+    /// while recorded commands refer to the set.
+    fn describe(&mut self) -> Result<(), Error> {
+        let flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND
+            | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND];
+        let mut binding_flags =
+            vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
+        let bindings = [vk::DescriptorSetLayoutBinding::default()
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .descriptor_count(SLOTS)
+            .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
+        let layout = vk::DescriptorSetLayoutCreateInfo::default()
+            .bindings(&bindings)
+            .flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL)
+            .push_next(&mut binding_flags);
+        let sizes = [vk::DescriptorPoolSize {
+            ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+            descriptor_count: SLOTS,
+        }];
+        let pool = vk::DescriptorPoolCreateInfo::default()
+            .max_sets(1)
+            .pool_sizes(&sizes)
+            .flags(vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND);
+        let sampler = vk::SamplerCreateInfo::default();
+        // SAFETY: a live device; the infos live across the calls, and what is
+        // made is kept in `self`.
+        unsafe {
+            let device = &self.device;
+            self.sampler = call("vkCreateSampler", device.create_sampler(&sampler, None))?;
+            self.layout = call(
+                "vkCreateDescriptorSetLayout",
+                device.create_descriptor_set_layout(&layout, None),
+            )?;
+            self.pool = call(
+                "vkCreateDescriptorPool",
+                device.create_descriptor_pool(&pool, None),
+            )?;
+            let layouts = [self.layout];
+            let sets = vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(self.pool)
+                .set_layouts(&layouts);
+            self.set = call(
+                "vkAllocateDescriptorSets",
+                device.allocate_descriptor_sets(&sets),
+            )?[0];
+        }
+        Ok(())
+    }
+
+    /// Destroys the texture in a slot. Nothing may be drawing.
+    pub fn discard(&mut self, slot: u32) {
+        let Some(texture) = self.slots.get_mut(slot as usize) else {
+            return;
+        };
+        let old = std::mem::take(texture);
+        // SAFETY: our own objects (null ones are ignored), unused: the last
+        // frame has been waited for.
+        unsafe {
+            self.device.destroy_image_view(old.view, None);
+            self.device.destroy_image(old.image, None);
+            self.device.free_memory(old.memory, None);
+        }
+    }
+
+    fn make(&mut self, device: &Device, slot: u32, size: Size) -> Result<(), Error> {
+        self.discard(slot);
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(FORMAT)
+            .extent(extent(size))
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .usage(vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST);
+        let texture = &mut self.slots[slot as usize];
+        // SAFETY: a live device; each object is kept in the slot, which
+        // destroys it.
+        unsafe {
+            texture.image = call("vkCreateImage", self.device.create_image(&info, None))?;
+            let needs = self.device.get_image_memory_requirements(texture.image);
+            texture.memory = device.allocate(
+                needs,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                vk::MemoryPropertyFlags::empty(),
+            )?;
+            call(
+                "vkBindImageMemory",
+                self.device
+                    .bind_image_memory(texture.image, texture.memory, 0),
+            )?;
+            let view = vk::ImageViewCreateInfo::default()
+                .image(texture.image)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(FORMAT)
+                .subresource_range(colour_range());
+            texture.view = call(
+                "vkCreateImageView",
+                self.device.create_image_view(&view, None),
+            )?;
+            let images = [vk::DescriptorImageInfo {
+                sampler: self.sampler,
+                image_view: texture.view,
+                image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            }];
+            let write = [vk::WriteDescriptorSet::default()
+                .dst_set(self.set)
+                .dst_array_element(slot)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&images)];
+            self.device.update_descriptor_sets(&write, &[]);
+        }
+        Ok(())
+    }
+
+    /// Records into `cmd` the copies `uploads` ask for, reading the pixels
+    /// now. False if there is nothing to submit. Nothing may be in flight.
+    pub fn upload(
+        &mut self,
+        device: &Device,
+        cmd: vk::CommandBuffer,
+        uploads: &[Upload],
+        pixels: &mut impl Pixels,
+    ) -> Result<bool, Error> {
+        let words = uploads
+            .iter()
+            .map(|u| u.area.size.w as usize * u.area.size.h as usize)
+            .sum::<usize>();
+        if words == 0 {
+            return Ok(false);
+        }
+        if self.staging.as_ref().is_none_or(|b| b.words < words) {
+            self.staging = None;
+            let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+            self.staging = Some(Buffer::new(device, words.next_power_of_two(), usage)?);
+        }
+        let begin = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        // SAFETY: our command buffer, not in flight.
+        call("vkBeginCommandBuffer", unsafe {
+            self.device.begin_command_buffer(cmd, &begin)
+        })?;
+        let mut at = 0;
+        for upload in uploads {
+            if upload.create {
+                let size = Size {
+                    w: upload.image.width,
+                    h: upload.image.height,
+                };
+                self.make(device, upload.slot, size)?;
+            }
+            self.fill(at, upload, pixels);
+            self.copy(cmd, at, upload);
+            at += upload.area.size.w as usize * upload.area.size.h as usize;
+        }
+        // SAFETY: begun above.
+        call("vkEndCommandBuffer", unsafe {
+            self.device.end_command_buffer(cmd)
+        })?;
+        Ok(true)
+    }
+
+    /// Reads the rows of an upload into the staging buffer at word `at`.
+    fn fill(&mut self, at: usize, upload: &Upload, pixels: &mut impl Pixels) {
+        let Some(staging) = &mut self.staging else {
+            return;
+        };
+        let area = upload.area;
+        let width = area.size.w as usize;
+        let rows = staging.words()[at..].chunks_exact_mut(width);
+        for (y, row) in (area.loc.y..area.bottom()).zip(rows) {
+            // Memory a client took away shows as nothing.
+            if !pixels.read(upload.key, (area.loc.x, y), row) {
+                row.fill(0);
+            }
+        }
+    }
+
+    fn copy(&self, cmd: vk::CommandBuffer, at: usize, upload: &Upload) {
+        let (Some(staging), Some(texture)) = (&self.staging, self.slots.get(upload.slot as usize))
+        else {
+            return;
+        };
+        let area = upload.area;
+        let region = vk::BufferImageCopy::default()
+            .buffer_offset(at as u64 * 4)
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_offset(vk::Offset3D {
+                x: area.loc.x,
+                y: area.loc.y,
+                z: 0,
+            })
+            .image_extent(extent(area.size));
+        let before = match upload.create {
+            true => vk::ImageLayout::UNDEFINED,
+            false => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        };
+        let barrier = vk::ImageMemoryBarrier::default()
+            .image(texture.image)
+            .subresource_range(colour_range());
+        let to_copy = barrier
+            .old_layout(before)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE);
+        let to_read = barrier
+            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ);
+        // SAFETY: `cmd` is recording; the texture and buffer are ours and the
+        // area lies within the texture.
+        unsafe {
+            use vk::PipelineStageFlags as Stage;
+            let none = vk::DependencyFlags::empty();
+            let (reading, copying) = (Stage::FRAGMENT_SHADER, Stage::TRANSFER);
+            self.device
+                .cmd_pipeline_barrier(cmd, reading, copying, none, &[], &[], &[to_copy]);
+            self.device.cmd_copy_buffer_to_image(
+                cmd,
+                staging.raw,
+                texture.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+            );
+            self.device
+                .cmd_pipeline_barrier(cmd, copying, reading, none, &[], &[], &[to_read]);
+        }
+    }
+}

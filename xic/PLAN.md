@@ -491,6 +491,15 @@ and drag and drop, primary selection, buffer transforms, dmabuf (M4).
 linux-dmabuf v4 with format/modifier feedback, explicit sync
 (linux-drm-syncobj), damage tracking.
 
+Part 2 exists: the nested window is drawn by Vulkan by default, into two
+dmabuf images shared with the host (a third only while it holds both), only
+where something changed; clients' shm buffers are textures that their damage
+alone is copied into, straight from their memory. Where Vulkan or the host's
+dmabuf feedback is missing, or with `XIC_RENDERER=cpu`, the CPU renderer
+draws into shared memory. Not yet: `VK_EXT_external_memory_host` (every
+changed pixel is still copied once on the CPU), client dmabufs, explicit sync
+(xic waits for its own frame before committing it).
+
 Part 1 (offscreen) exists: loader, device choice, timestamps, and the demo
 scene drawn from one pre-recorded command buffer, the same pixels as the CPU
 renderer's (`cargo test --features hw`). At 2560x1600 with five demo windows

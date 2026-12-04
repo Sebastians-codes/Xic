@@ -49,7 +49,7 @@ fn reference(scene: &Scene) -> Vec<u32> {
 }
 
 fn assert_same(renderer: &mut Renderer, scene: &Scene) {
-    renderer.draw(scene).unwrap();
+    renderer.draw(scene, &mut NoPixels).unwrap();
     let mut got = Vec::new();
     renderer.read_back(&mut got).unwrap();
     let wanted = reference(scene);
@@ -108,16 +108,19 @@ fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
     desktop.compose(&mut scene, |_, _, _, _| {});
-    renderer.draw(&scene).unwrap();
+    renderer.draw(&scene, &mut NoPixels).unwrap();
     renderer.finish().unwrap();
     renderer.limit_wait(Duration::ZERO);
-    renderer.draw(&scene).unwrap();
+    renderer.draw(&scene, &mut NoPixels).unwrap();
     assert!(
         renderer.finish().is_err(),
         "the frame cannot be done already"
     );
     renderer.limit_wait(Duration::from_secs(2));
-    assert!(matches!(renderer.draw(&scene), Err(Error::Broken)));
+    assert!(matches!(
+        renderer.draw(&scene, &mut NoPixels),
+        Err(Error::Broken)
+    ));
     assert!(matches!(renderer.finish(), Err(Error::Broken)));
     assert!(matches!(
         renderer.read_back(&mut Vec::new()),
@@ -131,12 +134,12 @@ fn drawing_a_frame_allocates_nothing() {
     let mut scene = Scene::default();
     desktop.compose(&mut scene, |_, _, _, _| {});
     for _ in 0..3 {
-        renderer.draw(&scene).unwrap();
+        renderer.draw(&scene, &mut NoPixels).unwrap();
     }
     renderer.finish().unwrap();
     let counted = allocations(|| {
         for _ in 0..100 {
-            renderer.draw(&scene).unwrap();
+            renderer.draw(&scene, &mut NoPixels).unwrap();
             assert!(renderer.finish().unwrap().is_some());
         }
     });

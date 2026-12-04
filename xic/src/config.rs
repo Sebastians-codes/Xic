@@ -13,6 +13,10 @@ pub const NESTED_SIZE: (i32, i32) = (1280, 800);
 /// host compositor takes most Super combinations for itself.
 pub const NESTED_MOD_VARIABLE: &str = "XIC_NESTED_MOD";
 
+/// `XIC_RENDERER=cpu` draws the window with the CPU renderer; the default is
+/// Vulkan, where it can be used.
+pub const RENDERER_VARIABLE: &str = "XIC_RENDERER";
+
 /// `XIC_GPU=/dev/dri/renderD128` names the GPU the Vulkan renderer uses,
 /// instead of the one the host compositor names.
 pub const GPU_VARIABLE: &str = "XIC_GPU";
