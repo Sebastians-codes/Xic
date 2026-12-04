@@ -34,6 +34,7 @@ mod renderer;
 pub mod select;
 #[allow(unsafe_code)]
 mod signal;
+pub mod staging;
 #[allow(unsafe_code)]
 mod store;
 #[allow(unsafe_code)]

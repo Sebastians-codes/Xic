@@ -11,6 +11,7 @@ use super::device::Device;
 use super::image::{colour_range, extent};
 use super::import;
 use super::pipeline::FORMAT;
+use super::staging::Keep;
 use super::{Error, call};
 use crate::render::cpu::Pixels;
 use crate::surface::dmabuf::Dmabuf;
@@ -25,10 +26,6 @@ pub struct Recorded {
     /// There was no staging memory: the copies are to be tried again.
     pub retry: bool,
 }
-
-/// The most staging memory kept from frame to frame; more is given back once
-/// its frame is done.
-const KEPT: usize = (64 << 20) / 4;
 
 #[derive(Default)]
 struct Texture {
@@ -47,6 +44,10 @@ pub struct Textures {
     sampler: vk::Sampler,
     slots: Vec<Texture>,
     staging: Option<Buffer>,
+    /// The words the last frame needed of it, and how long it has been more
+    /// than needed.
+    used: usize,
+    keep: Keep,
     family: u32,
 }
 
@@ -76,6 +77,8 @@ impl Textures {
             sampler: vk::Sampler::null(),
             slots: (0..SLOTS).map(|_| Texture::default()).collect(),
             staging: None,
+            used: 0,
+            keep: Keep::default(),
             family,
         };
         textures.describe()?;
@@ -260,14 +263,11 @@ impl Textures {
         }
     }
 
-    /// Whether a large upload's staging memory is still held.
-    pub fn large(&self) -> bool {
-        self.staging.as_ref().is_some_and(|b| b.words > KEPT)
-    }
-
-    /// Gives back what a large upload took. Nothing may be in flight.
+    /// Gives back what large uploads took, once they have stopped. Nothing
+    /// may be in flight.
     pub fn trim(&mut self) {
-        if self.large() {
+        let held = self.staging.as_ref().map_or(0, |b| b.words);
+        if self.keep.give_back(held, std::mem::take(&mut self.used)) {
             self.staging = None;
         }
     }
@@ -276,12 +276,8 @@ impl Textures {
     fn staging(&mut self, device: &Device, words: usize) -> bool {
         if self.staging.as_ref().is_none_or(|b| b.words < words) {
             self.staging = None;
-            let size = match words <= KEPT {
-                true => words.next_power_of_two(),
-                false => words,
-            };
             let usage = vk::BufferUsageFlags::TRANSFER_SRC;
-            self.staging = Buffer::new(device, size, usage).ok();
+            self.staging = Buffer::new(device, Keep::size(words), usage).ok();
         }
         self.staging.is_some()
     }
@@ -304,6 +300,7 @@ impl Textures {
             .filter(|u| u.image.import.is_none())
             .map(|u| u.area.size.w as usize * u.area.size.h as usize)
             .sum::<usize>();
+        self.used = words;
         let retry = words > 0 && !self.staging(device, words);
         for upload in uploads.iter().filter(|u| u.image.import.is_some()) {
             let made = match pixels.dmabuf(upload.key) {

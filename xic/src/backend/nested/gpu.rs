@@ -286,12 +286,12 @@ impl Nested {
     }
 
     /// What to watch while the GPU is to be heard from: a frame waits to be
-    /// drawn, or a large buffer to be given back.
+    /// drawn.
     pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
         let Painter::Gpu(window) = &self.painter else {
             return None;
         };
-        let wanted = window.blocked || window.renderer.holds_much();
+        let wanted = window.blocked;
         window.fence.as_ref().filter(|_| wanted).map(AsFd::as_fd)
     }
 

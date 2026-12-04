@@ -314,12 +314,6 @@ impl Renderer {
         self.commands.take_fence()
     }
 
-    /// Whether finishing the last frame would give back a large staging
-    /// buffer.
-    pub fn holds_much(&self) -> bool {
-        self.textures.large()
-    }
-
     /// Waits for the frame being drawn, if any, and returns what drawing it
     /// took on the GPU.
     pub fn finish(&mut self) -> Result<Option<Duration>, Error> {
