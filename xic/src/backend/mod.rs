@@ -20,6 +20,8 @@ pub mod peer;
 pub mod poll;
 pub mod random;
 #[allow(unsafe_code)]
+pub mod satellite;
+#[allow(unsafe_code)]
 pub mod shm;
 pub mod spawn;
 #[allow(unsafe_code)]

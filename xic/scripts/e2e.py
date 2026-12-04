@@ -2,6 +2,7 @@
 """The driver of scripts/e2e.sh; run by it, inside a session bus of its own."""
 
 import os
+import re
 import shutil
 import signal
 import socket
@@ -19,6 +20,8 @@ KEYS = {"t": 20, "a": 30, "b": 48, "c": 46, " ": SPACE, "\n": ENTER}
 COLOURS = {"ghostty": (0x20, 0x60, 0x80), "foot": (0x80, 0x20, 0x60)}
 # Fewer pixels of a terminal's colour than this is no window.
 WINDOW = 60_000
+# Pixels of its red gear that show glxgears is drawn.
+GEAR = 3_000
 
 
 class Failed(Exception):
@@ -174,6 +177,19 @@ def count(shot, colour):
     return found
 
 
+def reddish(shot):
+    """Pixels of glxgears' red gear, lit from any side."""
+    width, height, stride, data = shot
+    found = 0
+    for y in range(0, height, 4):
+        row = data[y * stride : y * stride + width * 4]
+        for x in range(0, len(row), 16):
+            r, g, b = row[x], row[x + 1], row[x + 2]
+            if r > 70 and r > 3 * g and r > 3 * b:
+                found += 16
+    return found
+
+
 def save(shot, path):
     width, height, stride, data = shot
     with open(path, "wb") as out:
@@ -297,6 +313,59 @@ class Session:
         if self.renderer == "vulkan" and "drawing on" not in log:
             raise Failed("xic did not draw with Vulkan")
 
+    def x11(self):
+        """glxgears through xic's satellite, and through one connected to
+        KWin itself, for their frame rates."""
+        found = re.search(r"DISPLAY=(:\d+)", open(self.log).read())
+        if not found:
+            raise Failed("xic serves no X11")
+
+        def drawn():
+            shot = screenshot()
+            return self.alive() and reddish(shot) >= GEAR
+
+        through = self.gears(found[1], drawn)
+        self.done(f"glxgears maps through X11 ({through:.0f} FPS)")
+        runtime = os.environ["XDG_RUNTIME_DIR"]
+        display = next(
+            n for n in range(33) if not os.path.lexists(f"/tmp/.X{n}-lock")
+        )
+        env = dict(os.environ, WAYLAND_DISPLAY="kwin")
+        with open(f"{self.keep}/satellite-direct.log", "w") as log:
+            direct = subprocess.Popen(
+                ["xwayland-satellite", f":{display}"], env=env, stdout=log, stderr=log
+            )
+        try:
+            time.sleep(2)
+            rate = self.gears(f":{display}", None)
+        finally:
+            direct.terminate()
+            direct.wait(5)
+        self.done(f"glxgears straight on KWin for comparison ({rate:.0f} FPS)")
+
+    def gears(self, display, drawn):
+        """The frame rate of glxgears over about ten seconds."""
+        env = dict(os.environ, DISPLAY=display)
+        path = f"{self.keep}/glxgears-{self.renderer}.log"
+        with open(path, "w") as log:
+            gears = subprocess.Popen(
+                ["stdbuf", "-oL", "glxgears"], env=env, stdout=log, stderr=log
+            )
+        try:
+            if drawn:
+                until("glxgears on screen", drawn, 15)
+                save(screenshot(), f"{self.keep}/{self.renderer}-gears.ppm")
+            rates = until(
+                "glxgears to report its rate",
+                lambda: len(re.findall(r"= ([\d.]+) FPS", open(path).read())) >= 2
+                and re.findall(r"= ([\d.]+) FPS", open(path).read()),
+                20,
+            )
+        finally:
+            gears.terminate()
+            gears.wait(5)
+        return float(rates[-1])
+
     def end(self):
         self.xic.send_signal(signal.SIGTERM)
         try:
@@ -329,6 +398,8 @@ def main():
             try:
                 session = Session(xic, run, keep, renderer, keys)
                 session.check()
+                if renderer == "vulkan":
+                    session.x11()
             except (Failed, OSError, GLib.Error) as error:
                 failed = True
                 print(f"e2e: FAIL {renderer}: {error}", flush=True)

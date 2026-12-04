@@ -2,15 +2,17 @@
 # The real-session check: xic nested in a headless KWin of its own, driven by
 # real input, once with each renderer. It opens ghostty and foot with
 # Mod+Return, types into them, moves focus, closes one, and looks at KWin's
-# screenshots. Nothing appears on the current desktop. Takes under 3 minutes.
+# screenshots; with Vulkan it also runs glxgears through xwayland-satellite.
+# Nothing appears on the current desktop. Takes under 3 minutes.
 #   e2e.sh [vulkan] [cpu]    which renderers (default both)
-# Needs kwin_wayland, dbus-run-session, ghostty, foot and python with gi.
+# Needs kwin_wayland, dbus-run-session, ghostty, foot, xwayland-satellite,
+# glxgears and python with gi.
 # Logs and screenshots stay in $XIC_E2E_DIR (default ~/.cache/xic/e2e).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/lib.sh
 
-for tool in kwin_wayland dbus-run-session ghostty foot python3; do
+for tool in kwin_wayland dbus-run-session ghostty foot python3 xwayland-satellite glxgears; do
     command -v "$tool" >/dev/null || { echo "e2e: $tool is not installed" >&2; exit 2; }
 done
 python3 -I -c 'from gi.repository import Gio' 2>/dev/null ||

@@ -554,6 +554,12 @@ settings), and the xiq backend for xic.
 lock, idle, settings; killing the locker leaves the screen locked.
 
 ### M6: Apps and gaming protocols (nested)
+X11 programs run through `xwayland-satellite`, started beside xic on a free
+display and again when it ends (waits double from 1 s to 30 s; given up after
+8 quick ends); it needs no protocol of xic's beyond what other clients use.
+Programs xic starts get its `DISPLAY`. Nested in a headless KWin, glxgears ran
+at 59 FPS through xic against 60 straight on KWin.
+
 Part 1 exists: client cursors (shapes and surfaces, passed to the host),
 clipboard and primary selection shared with the host by passing descriptors,
 drag and drop between xic's clients, xdg-activation, viewporter,

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use wire::conn::Fill;
 
+use super::xwayland::XWAYLAND;
 use super::{Backend, EventLoop, Input};
 use crate::backend::listener::Listener;
 use crate::log::Level;
@@ -29,7 +30,7 @@ pub(super) struct Source {
 /// In the order they are handled: the GPU ahead of the host, whose events may
 /// change what is watched; what arrived before what has come due, which it
 /// may have disarmed; and new clients last.
-pub(super) static SOURCES: [Source; 6] = [GPU, HOST, CLIENTS, HELD, TIMERS, LISTENER];
+pub(super) static SOURCES: [Source; 7] = [GPU, HOST, CLIENTS, HELD, TIMERS, XWAYLAND, LISTENER];
 
 /// The frame the nested backend waits for the GPU to finish, while it does.
 pub(super) const GPU: Source = Source {

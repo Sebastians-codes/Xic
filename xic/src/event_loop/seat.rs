@@ -119,9 +119,13 @@ impl EventLoop {
             // The user asked for it: it may take the focus.
             let shared = &mut self.server.shared;
             let token = shared.tokens.grant(shared.now);
+            let x11 = self.xwayland.display();
             let started = self.spawner.start(config::command(spawn), |command| {
                 listener.child_environment(command);
                 command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+                if let Some(display) = x11 {
+                    command.env("DISPLAY", format!(":{display}"));
+                }
                 match token {
                     Some(token) => command.env("XDG_ACTIVATION_TOKEN", token),
                     None => command.env_remove("XDG_ACTIVATION_TOKEN"),

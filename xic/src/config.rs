@@ -89,6 +89,13 @@ pub const DEMO_COLOURS: [u32; 8] = [
     0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,
 ];
 
+/// X11 programs are served by running this beside xic, as an ordinary
+/// client of ours; xic holds no X11 code.
+pub const XWAYLAND: bool = true;
+pub const SATELLITE: &str = "xwayland-satellite";
+/// Where X keeps its lock files and sockets.
+pub const X_ROOT: &str = "/tmp";
+
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 

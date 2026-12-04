@@ -10,6 +10,7 @@ mod host;
 mod recording;
 mod seat;
 mod sources;
+mod xwayland;
 
 use sources::Source;
 
@@ -105,6 +106,7 @@ pub struct EventLoop {
     /// The monitor size the clients were last told.
     told_mode: (Size, i32),
     listener: Option<Listener>,
+    xwayland: xwayland::Xwayland,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
     refusing: Option<usize>,
@@ -161,6 +163,7 @@ impl EventLoop {
             orders: Vec::new(),
             told_mode: Default::default(),
             listener: None,
+            xwayland: Default::default(),
             refusing: None,
             settings,
             recorder: None,
