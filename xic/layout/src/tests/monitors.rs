@@ -72,14 +72,35 @@ fn twins_stay_two_monitors() {
     let mut desk = Desk::new();
     desk.act(Action::ConnectMonitor(twin()));
     assert_eq!(monitors(&desk), 3);
-    // The configured identity goes to one of them, by connector name.
-    assert_eq!(connector_of(&desk, 7), "DP-1");
     desk.act(Action::MoveWorkspaceToMonitor {
         workspace: ws(7),
-        monitor: name_b(),
+        monitor: twin().name(),
     });
+    assert_eq!(connector_of(&desk, 7), "DP-1");
+    assert_eq!(connector_of(&desk, 6), "HDMI-A-1");
+    desk.act(Action::DisconnectMonitor(twin().name()));
     assert_eq!(connector_of(&desk, 7), "HDMI-A-1");
-    assert_eq!(connector_of(&desk, 6), "DP-1");
+    desk.act(Action::ConnectMonitor(twin()));
+    assert_eq!(connector_of(&desk, 7), "DP-1");
+}
+
+#[test]
+fn twin_on_a_lower_connector_takes_nothing() {
+    let mut desk = Desk::new();
+    desk.go(7);
+    let window = desk.open();
+    desk.act(Action::ConnectMonitor(twin()));
+    for n in 6..=10 {
+        assert_eq!(connector_of(&desk, n), "HDMI-A-1", "{n}");
+    }
+    assert_eq!(desk.layout.focused_monitor(), Some(&id_b()));
+    assert_eq!(desk.focus(), Some(window));
+}
+
+#[test]
+fn twin_hosts_while_the_first_is_away_and_gives_back() {
+    let mut desk = Desk::new();
+    desk.act(Action::ConnectMonitor(twin()));
     desk.act(Action::DisconnectMonitor(name_b()));
     assert_eq!(connector_of(&desk, 7), "DP-1");
     desk.act(Action::ConnectMonitor(monitor_b()));
@@ -87,7 +108,7 @@ fn twins_stay_two_monitors() {
 }
 
 #[test]
-fn twins_assignment_ignores_plug_order() {
+fn twins_first_plugged_gets_the_workspaces() {
     let mut desk = Desk::unplugged(config(5));
     desk.act(Action::ConnectMonitor(twin()));
     desk.act(Action::ConnectMonitor(monitor_b()));

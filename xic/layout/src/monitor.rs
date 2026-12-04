@@ -85,10 +85,10 @@ impl Layout {
     }
 
     /// The monitor of that identity. Among several, the one on the `tie`
-    /// connector, else the first connector by name, whatever the plug order.
+    /// connector, else the one plugged in first.
     fn preferred(&self, id: &MonitorId, tie: Option<&str>) -> Option<usize> {
         let tied = tie.and_then(|connector| self.exact(id, connector));
-        tied.or_else(|| self.sharing(id).min_by_key(|m| m.1).map(|m| m.0))
+        tied.or_else(|| self.sharing(id).next().map(|m| m.0))
     }
 
     pub(crate) fn monitor_index(&self, id: &MonitorId) -> Option<usize> {
@@ -185,6 +185,20 @@ impl Layout {
         }
     }
 
+    /// Before a second monitor of an identity arrives, the workspaces of that
+    /// identity are tied to the one that has them, so the newcomer takes none.
+    fn tie_to_present(&mut self, id: &MonitorId) {
+        let Some(present) = self.monitor_index(id) else {
+            return;
+        };
+        let connector = &self.monitors[present].info.connector;
+        for ws in &mut self.workspaces {
+            if ws.home.as_ref() == Some(id) && ws.tie.is_none() {
+                ws.tie = Some(connector.clone());
+            }
+        }
+    }
+
     /// Plugs a monitor in, or updates the geometry of a connected one. When
     /// the focused workspace goes home to it, focus goes along.
     pub(crate) fn connect(&mut self, info: MonitorInfo) {
@@ -192,6 +206,7 @@ impl Layout {
             self.monitors[i].info = info;
             return;
         }
+        self.tie_to_present(&info.id);
         let key = MonitorKey(self.next_key);
         self.next_key = self.next_key.wrapping_add(1);
         self.monitors.push(Monitor {
