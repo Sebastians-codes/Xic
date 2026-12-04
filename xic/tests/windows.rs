@@ -77,12 +77,14 @@ fn the_monitor_is_an_output() {
     c.roundtrip(&mut server);
     assert!(c.seen.contains(&Seen::Mode {
         output,
+        refresh: 60_000,
         size: (2560, 1600)
     }));
     server.input(Input::Backend(Event::Resized(Size { w: 1920, h: 1080 })));
     c.roundtrip(&mut server);
     assert!(c.seen.contains(&Seen::Mode {
         output,
+        refresh: 60_000,
         size: (1920, 1080)
     }));
 }

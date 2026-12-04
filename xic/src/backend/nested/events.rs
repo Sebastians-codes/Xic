@@ -16,6 +16,7 @@ use wire::proto::{
 };
 
 use super::objects::Role;
+use super::timing;
 use super::{Nested, broken, read_error};
 use crate::backend::Event;
 use crate::backend::drm_node::DrmNode;
@@ -23,7 +24,7 @@ use crate::config;
 use crate::server::Board;
 
 /// One host event, parsed and owning nothing borrowed from the connection.
-enum Heard {
+pub(super) enum Heard {
     Nothing,
     Error(String),
     Freed(u32),
@@ -46,6 +47,8 @@ enum Heard {
     BufferFree(u32),
     Keymap(OwnedFd, u32),
     FrameShown,
+    /// The clock the host tells presentation times on.
+    Clock(u32),
     FormatTable(OwnedFd, u32),
     Formats(Vec<u8>),
     Device(Vec<u8>),
@@ -97,6 +100,10 @@ impl Nested {
             Heard::Error(what) => Err(broken(&format!("protocol error from the host: {what}"))),
             Heard::Freed(id) => self.objects.release(id),
             Heard::Announced => self.open_window(),
+            Heard::Clock(clock) => {
+                self.host_clock(clock);
+                Ok(())
+            }
             Heard::Ping(serial) => self.send(|out| xdg_wm_base::req::pong(out, from, serial)),
             Heard::Proposed(w, h) => {
                 self.setup.proposed = (w, h);
@@ -255,6 +262,8 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
             Heard::FeedbackDone
         }
         Role::Feedback => feedback(zwp_linux_dmabuf_feedback_v1::Event::parse(opcode, args)?),
+        Role::Presentation => timing::presentation(opcode, args)?,
+        Role::Timing => timing::timing(opcode, args)?,
         // Formats announced on binding, ahead of the feedback.
         Role::Dmabuf => ignored(zwp_linux_dmabuf_v1::Event::parse(opcode, args))?,
         // Buffers are made at once; a refusal ends the connection.

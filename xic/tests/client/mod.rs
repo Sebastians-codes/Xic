@@ -88,6 +88,7 @@ pub enum Seen {
     Mode {
         output: u32,
         size: (i32, i32),
+        refresh: i32,
     },
     Key {
         key: u32,
@@ -134,7 +135,8 @@ pub enum Seen {
     Performed(u32),
     Finished(u32),
     Clock(u32),
-    Presented(u32),
+    /// The feedback, and when and at which refresh it says it was shown.
+    Presented(u32, Duration, u32),
     Discarded(u32),
     Scale(u32),
     Token(String),

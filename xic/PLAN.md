@@ -506,7 +506,11 @@ attaching a dmabuf still being written takes effect when its writers are
 done; until then the client is not read. Where the GPU has timelines,
 clients get `wp_linux_drm_syncobj_v1`: their acquire points are waited for
 the same way, and a release point signals once the fences of its buffer
-have. alacritty and ghostty use it nested on NVIDIA. Not yet: explicit sync
+have. alacritty and ghostty use it nested on NVIDIA. Presentation feedback
+and `wl_output` carry the host's presentation times and refresh rate on
+`CLOCK_MONOTONIC`; `tests/pacing.rs` guards that clients at video rates are
+shown at the next refresh, evenly, and `xic-bench --pace FPS` measures it
+against any compositor. Not yet: explicit sync
 toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 

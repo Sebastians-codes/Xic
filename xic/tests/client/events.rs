@@ -137,7 +137,13 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
             wl_keyboard::Event::RepeatInfo { rate, delay } => Some(Seen::Repeat(rate, delay)),
         },
         Iface::WlOutput => match wl_output::Event::parse(opcode, args).unwrap() {
-            wl_output::Event::Mode { width, height, .. } => Some(Seen::Mode {
+            wl_output::Event::Mode {
+                width,
+                height,
+                refresh,
+                ..
+            } => Some(Seen::Mode {
+                refresh,
                 output: object,
                 size: (width, height),
             }),

@@ -1,3 +1,6 @@
+//! `xic-bench --pace FPS [SECONDS]`: how evenly the compositor at
+//! `WAYLAND_DISPLAY` shows a window drawing that often.
+//!
 //! `xic-bench [--vulkan] [WIDTH HEIGHT]`: the CPU time of composed frames on
 //! the demo scene, drawn by the CPU renderer or the Vulkan one (then with the
 //! GPU's time too). Measure an optimized build:
@@ -5,10 +8,12 @@
 #![deny(unsafe_code)]
 
 use std::io::{self, Write};
+use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use layout::{Rect, Size};
+use xic::backend::nested::{host_socket, pace};
 use xic::backend::{cpu_time, gpu_choice};
 use xic::bench::{self, CpuPainter, Measured, Painter};
 use xic::log::{self, Level};
@@ -99,9 +104,36 @@ fn report(size: Size, vulkan: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// The rate and length `--pace` asks for.
+fn pacing(args: &[String]) -> Option<(u32, Duration)> {
+    let number = |s: &String| s.parse::<u32>().ok().filter(|&n| (1..=1000).contains(&n));
+    let (rate, seconds) = match args {
+        [rate] => (number(rate)?, 10),
+        [rate, seconds] => (number(rate)?, number(seconds)?),
+        _ => return None,
+    };
+    Some((rate, Duration::from_secs(seconds.into())))
+}
+
+fn pace(rate: u32, length: Duration) -> io::Result<()> {
+    let variable = |name| std::env::var(name).ok();
+    let display = variable("WAYLAND_DISPLAY");
+    let runtime = variable("XDG_RUNTIME_DIR");
+    let socket = host_socket(display.as_deref(), runtime.as_deref())?;
+    let report = pace::play(UnixStream::connect(socket)?, rate, length)?;
+    writeln!(io::stdout().lock(), "{report}")
+}
+
 fn main() -> ExitCode {
     log::init();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--pace") {
+        let Some((rate, length)) = pacing(&args[1..]) else {
+            xic::log!(Level::Error, "usage: xic-bench --pace FPS [SECONDS]");
+            return ExitCode::from(2);
+        };
+        return ended(pace(rate, length));
+    }
     let vulkan = args.first().is_some_and(|a| a == "--vulkan");
     if vulkan {
         args.remove(0);
@@ -110,7 +142,11 @@ fn main() -> ExitCode {
         xic::log!(Level::Error, "usage: xic-bench [--vulkan] [WIDTH HEIGHT]");
         return ExitCode::from(2);
     };
-    match report(size, vulkan) {
+    ended(report(size, vulkan))
+}
+
+fn ended(result: io::Result<()>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             xic::log!(Level::Error, "{error}");

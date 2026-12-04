@@ -16,8 +16,8 @@ impl EventLoop {
             for order in self.orders.drain(..) {
                 self.server.obey(order);
             }
-            if self.desktop.size() != self.told_size {
-                self.told_size = self.desktop.size();
+            if self.desktop.mode() != self.told_mode {
+                self.told_mode = self.desktop.mode();
                 if let Some(output) = self.desktop.output() {
                     self.server.set_output(output);
                 }

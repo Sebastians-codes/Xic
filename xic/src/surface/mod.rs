@@ -150,10 +150,26 @@ impl Surfaces {
         root.is_some_and(|r| r.shown) && self.mapped(id)
     }
 
-    /// Collects the frame callbacks that are due now, and the presentation
-    /// feedbacks of what was shown: those of visible surfaces. Their damage
-    /// counts as drawn.
-    pub fn take_frames(&mut self, due: &mut Vec<u32>, shown: &mut Vec<u32>) {
+    /// The presentation feedbacks of what visible surfaces show now, which a
+    /// picture just made holds.
+    pub fn take_feedback(&mut self, mut each: impl FnMut(u32)) {
+        for index in 0..self.all.capacity() {
+            let Some(id) = self.all.handle_at(index) else {
+                continue;
+            };
+            if !self.visible(id) {
+                continue;
+            }
+            if let Some(surface) = self.all.get_mut(id) {
+                surface.current.feedback.drain(..).for_each(&mut each);
+            }
+        }
+    }
+
+    /// Collects the frame callbacks that are due now, and into `shown`, if
+    /// given, the presentation feedbacks of what was shown: those of visible
+    /// surfaces. Their damage counts as drawn.
+    pub fn take_frames(&mut self, due: &mut Vec<u32>, mut shown: Option<&mut Vec<u32>>) {
         for index in 0..self.all.capacity() {
             let Some(id) = self.all.handle_at(index) else {
                 continue;
@@ -163,7 +179,9 @@ impl Surfaces {
             }
             if let Some(surface) = self.all.get_mut(id) {
                 due.append(&mut surface.current.frames);
-                shown.append(&mut surface.current.feedback);
+                if let Some(shown) = shown.as_deref_mut() {
+                    shown.append(&mut surface.current.feedback);
+                }
                 surface.current.damage.clear();
                 surface.current.buffer_damage.clear();
             }

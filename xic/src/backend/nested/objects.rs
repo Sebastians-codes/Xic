@@ -36,6 +36,9 @@ pub enum Role {
     Offer(Board),
     Source(Board),
     FrameCallback,
+    Presentation,
+    /// The host's word on when one of our pictures was shown.
+    Timing,
     Dmabuf,
     Feedback,
     BufferParams,

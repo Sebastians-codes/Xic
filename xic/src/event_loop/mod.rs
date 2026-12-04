@@ -100,7 +100,7 @@ pub struct EventLoop {
     spawns: Vec<Spawn>,
     spawner: Spawner,
     /// The monitor size the clients were last told.
-    told_size: Size,
+    told_mode: (Size, i32),
     listener: Option<Listener>,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
@@ -156,7 +156,7 @@ impl EventLoop {
             cursor_pixels: Vec::new(),
             wishes: Vec::new(),
             orders: Vec::new(),
-            told_size: Size::default(),
+            told_mode: Default::default(),
             listener: None,
             refusing: None,
             settings,
@@ -228,6 +228,27 @@ impl EventLoop {
         self.input(Input::Frame);
     }
 
+    /// What a backend says of frames, for the clients.
+    fn tell_of_frames(&mut self, event: Event) {
+        match event {
+            Event::Frame => self.server.frame(),
+            Event::Composed => self.server.composed(),
+            Event::Presented {
+                at,
+                refresh,
+                sequence,
+                flags,
+            } => self.server.answered(Some(crate::server::Shown {
+                at,
+                refresh,
+                sequence,
+                flags,
+            })),
+            Event::Discarded => self.server.answered(None),
+            _ => {}
+        }
+    }
+
     /// Reads a client's buffer, as whatever displays it would.
     pub fn read_buffer(&mut self, client: ClientId, buffer: u32, into: &mut Vec<u8>) -> bool {
         let read = self.server.read_buffer(client, buffer, into);
@@ -296,9 +317,7 @@ impl EventLoop {
             }
             Input::Host => self.hear_host(),
             Input::Backend(event) => {
-                if event == Event::Frame {
-                    self.server.frame();
-                }
+                self.tell_of_frames(event);
                 if let Event::Pointer { x, y } = event {
                     let popup = self.popup_at(Point { x, y }).is_some();
                     self.desktop.set_on_popup(popup);
@@ -351,8 +370,19 @@ impl EventLoop {
 
     /// Shows the desktop if it changed and the backend can take a frame.
     fn present(&mut self) -> io::Result<()> {
+        if self.show()? {
+            self.input(Input::Backend(Event::Composed));
+        }
+        match &mut self.backend {
+            Backend::Nested(nested) => nested.flush(),
+            Backend::Headless(_) => Ok(()),
+        }
+    }
+
+    /// Returns whether the host was given a picture it will answer for.
+    fn show(&mut self) -> io::Result<bool> {
         let Backend::Nested(nested) = &mut self.backend else {
-            return Ok(());
+            return Ok(false);
         };
         let waiting = self.server.wants_frames();
         let new = self.desktop.dirty() || self.server.shared.changed;
@@ -380,7 +410,7 @@ impl EventLoop {
                 self.desktop.redraw();
             }
         }
-        nested.flush()
+        Ok(nested.take_composed())
     }
 
     /// Runs until there is a monitor, or the window is gone: clients that

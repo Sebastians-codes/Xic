@@ -227,6 +227,20 @@ fn put_event(out: &mut Vec<u8>, event: Event) {
         Event::Axis { horizontal, value } => {
             tagged(12, &[horizontal.into(), value.cast_unsigned()]);
         }
+        Event::Composed => tagged(13, &[]),
+        Event::Presented {
+            at,
+            refresh,
+            sequence,
+            flags,
+        } => {
+            tagged(
+                14,
+                &[refresh, flags, (sequence >> 32) as u32, sequence as u32],
+            );
+            put_time(out, at);
+        }
+        Event::Discarded => tagged(15, &[]),
     }
 }
 
@@ -410,7 +424,21 @@ fn event(body: &mut Bytes<'_>) -> Option<Event> {
             horizontal: body.flag()?,
             value: body.i32()?,
         },
+        13 => Event::Composed,
+        14 => presented(body)?,
+        15 => Event::Discarded,
         _ => return None,
+    })
+}
+
+fn presented(body: &mut Bytes<'_>) -> Option<Event> {
+    let (refresh, flags) = (body.u32()?, body.u32()?);
+    let sequence = u64::from(body.u32()?) << 32 | u64::from(body.u32()?);
+    Some(Event::Presented {
+        at: body.time()?,
+        refresh,
+        sequence,
+        flags,
     })
 }
 

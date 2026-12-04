@@ -1,11 +1,13 @@
 //! Where a backend's time comes from: the system's monotonic clock, or one
 //! that moves only when told, so tests are deterministic.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use super::cpu_time;
 
 #[derive(Debug)]
 pub enum Clock {
-    Real(Instant),
+    Real,
     Manual(Duration),
 }
 
@@ -17,17 +19,18 @@ impl Default for Clock {
 
 impl Clock {
     pub fn real() -> Self {
-        Clock::Real(Instant::now())
+        Clock::Real
     }
 
     pub fn manual() -> Self {
         Clock::Manual(Duration::ZERO)
     }
 
-    /// Time since the clock started.
+    /// A reading of `CLOCK_MONOTONIC`, which clients are told times as; a
+    /// manual clock starts at zero.
     pub fn now(&self) -> Duration {
         match self {
-            Clock::Real(started) => started.elapsed(),
+            Clock::Real => cpu_time::monotonic(),
             Clock::Manual(now) => *now,
         }
     }
@@ -55,7 +58,19 @@ mod tests {
     #[test]
     fn a_real_clock_ignores_pushing() {
         let mut clock = Clock::real();
+        let before = clock.now();
         clock.advance(Duration::from_secs(3600));
-        assert!(clock.now() < Duration::from_secs(60));
+        assert!(clock.now() - before < Duration::from_secs(60));
+    }
+
+    /// Clients are told times as readings of `CLOCK_MONOTONIC`.
+    #[test]
+    fn a_real_clock_reads_the_systems_monotonic_clock() {
+        let system = cpu_time::monotonic();
+        let ours = Clock::real().now();
+        assert!(
+            ours.abs_diff(system) < Duration::from_secs(1),
+            "{ours:?} {system:?}"
+        );
     }
 }
