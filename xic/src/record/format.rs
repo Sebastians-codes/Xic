@@ -41,13 +41,6 @@ pub enum Record<'a> {
         bytes: &'a [u8],
         fds: Vec<u64>,
     },
-    /// The file behind a client's descriptor has grown; `fd` counts the
-    /// descriptors it has sent, from 0.
-    Grown {
-        number: u64,
-        fd: u32,
-        size: u64,
-    },
     Gone {
         number: u64,
     },
@@ -136,12 +129,6 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             put64(out, *number);
             put32(out, *surface);
             put32(out, u32::from(*shown));
-        }
-        Record::Grown { number, fd, size } => {
-            out.push(9);
-            put64(out, *number);
-            put32(out, *fd);
-            put64(out, *size);
         }
     }
     let length = (out.len() - start - 4) as u32;
@@ -279,11 +266,6 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
             number: body.u64()?,
             surface: body.u32()?,
             shown: body.flag()?,
-        },
-        9 => Record::Grown {
-            number: body.u64()?,
-            fd: body.u32()?,
-            size: body.u64().filter(|&s| s <= MOST_FD_SIZE)?,
         },
         _ => return None,
     })

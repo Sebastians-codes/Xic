@@ -50,11 +50,6 @@ fn every_record() -> Vec<Record<'static>> {
             surface: 9,
             shown: true,
         },
-        Record::Grown {
-            number: 1,
-            fd: 1,
-            size: MOST_FD_SIZE,
-        },
         Record::Clock(Duration::from_nanos(123_456_789_012)),
         Record::Due,
     ];

@@ -4,7 +4,6 @@
 
 mod format;
 mod replay;
-mod watch;
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -17,7 +16,6 @@ pub use format::{Error, Header, Record, VERSION, parse};
 pub use replay::{Replayed, replay};
 
 use crate::desktop;
-use watch::Watched;
 
 /// Opens an empty file only its owner can read: a recording holds every key
 /// pressed and every byte clients sent. A device is written to as it is.
@@ -41,8 +39,6 @@ pub struct Recorder {
     file: File,
     /// Reused for every record.
     buffer: Vec<u8>,
-    /// The descriptors clients sent, to see their files grow.
-    watched: Watched,
 }
 
 impl Recorder {
@@ -50,7 +46,6 @@ impl Recorder {
         let mut recorder = Recorder {
             file: private(path)?,
             buffer: Vec::new(),
-            watched: Watched::default(),
         };
         format::header(&mut recorder.buffer, &Header { options });
         recorder.file.write_all(&recorder.buffer)?;
@@ -59,29 +54,24 @@ impl Recorder {
 
     /// Writes one record at once, so that a crash loses nothing before it.
     pub fn write(&mut self, record: &Record<'_>) -> io::Result<()> {
-        if let Record::Gone { number } = record {
-            self.watched.forget(*number);
-        }
         self.buffer.clear();
         format::record(&mut self.buffer, record);
         self.file.write_all(&self.buffer)
     }
 
     /// Records what the last read of a client's socket brought. Descriptors
-    /// are described by their size; their contents are not kept. A client
-    /// grows a file before it says so, so growth is looked for first.
+    /// are described by their size; their contents are not kept.
     pub fn received(&mut self, number: u64, conn: &Conn) -> io::Result<()> {
-        for grown in self.watched.grown(number)? {
-            self.write(&grown)?;
-        }
-        let mut fds = Vec::new();
-        for fd in conn.last_read_fds() {
-            fds.push(self.watched.add(number, fd)?);
-        }
-        self.write(&Record::Read {
+        let size = |fd: &std::os::fd::OwnedFd| -> io::Result<u64> {
+            let length = File::from(fd.try_clone()?).metadata()?.len();
+            Ok(length.min(format::MOST_FD_SIZE))
+        };
+        let fds = conn.last_read_fds().map(size);
+        let record = Record::Read {
             number,
             bytes: conn.last_read(),
-            fds,
-        })
+            fds: fds.collect::<io::Result<_>>()?,
+        };
+        self.write(&record)
     }
 }

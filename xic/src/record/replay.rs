@@ -2,13 +2,13 @@
 //! the same state and the same answers to clients.
 
 use std::fmt::Write;
-use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 
 use wire::conn::Conn;
 
+use super::format::MOST_FD_SIZE;
 use super::{Error, Record, parse};
 use crate::backend::shm;
 use crate::event_loop::{EventLoop, Input};
@@ -20,8 +20,6 @@ struct Peer {
     id: ClientId,
     socket: UnixStream,
     sent: usize,
-    /// The stand-ins for the descriptors it sent, in order.
-    files: Vec<File>,
     /// FNV-1a over everything sent.
     hash: u64,
 }
@@ -47,14 +45,12 @@ impl Peer {
     }
 }
 
-/// Empty memory of the recorded sizes, kept to grow later.
-fn stand_ins(peer: &mut Peer, sizes: Vec<u64>) -> io::Result<Vec<OwnedFd>> {
-    let make = |size| -> io::Result<OwnedFd> {
-        let fd = shm::anonymous(size)?;
-        peer.files.push(File::from(fd.try_clone()?));
-        Ok(fd)
-    };
-    sizes.into_iter().map(make).collect()
+/// Empty memory standing in for a client's descriptors. Whatever size it had
+/// when sent, it is made as large as a descriptor can be recorded as, because
+/// the client may have grown it later; being sparse, that costs nothing. The
+/// server keeps and closes it as it did the original.
+fn stand_ins(count: usize) -> io::Result<Vec<OwnedFd>> {
+    (0..count).map(|_| shm::anonymous(MOST_FD_SIZE)).collect()
 }
 
 /// The state a recording led to.
@@ -96,7 +92,6 @@ impl Replayed {
             id,
             socket,
             sent: 0,
-            files: Vec::new(),
             hash: 0xcbf2_9ce4_8422_2325,
         });
         Ok(())
@@ -114,14 +109,8 @@ impl Replayed {
                 return self.connect(number, trust, cap);
             }
             Record::Read { number, bytes, fds } => {
-                let peer = self.peer(number).ok_or_else(damaged)?;
-                let fds = stand_ins(peer, fds)?;
-                Input::Bytes(peer.id, bytes.to_vec(), fds)
-            }
-            Record::Grown { number, fd, size } => {
-                let peer = self.peer(number).ok_or_else(damaged)?;
-                let file = peer.files.get(fd as usize).ok_or_else(damaged)?;
-                return file.set_len(size);
+                let id = self.peer(number).ok_or_else(damaged)?.id;
+                Input::Bytes(id, bytes.to_vec(), stand_ins(fds.len())?)
             }
             Record::Gone { number } => Input::Gone(self.peer(number).ok_or_else(damaged)?.id),
             Record::Frame => Input::Frame,

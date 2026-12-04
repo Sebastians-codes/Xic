@@ -7,7 +7,7 @@ mod client;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use client::pool_file;
+use client::{Graphics, pool_file};
 use client::{Scenario, TestClient};
 use layout::Size;
 use wire::codec::Out;
@@ -208,7 +208,6 @@ fn a_drawing_client_replays_with_its_growing_pool_and_frames() {
     let file = std::fs::read(&path).unwrap();
     let (_, records) = record::parse(&file).unwrap();
     let has = |wanted: fn(&Record) -> bool| records.iter().any(wanted);
-    assert!(has(|r| matches!(r, Record::Grown { size: 256, .. })));
     assert!(has(|r| matches!(r, Record::Shown { shown: true, .. })));
     assert!(has(|r| matches!(r, Record::Frame)));
     let again = replayed(&file, None);
@@ -217,4 +216,88 @@ fn a_drawing_client_replays_with_its_growing_pool_and_frames() {
         live.contains("wl_surface@") && live.contains("wl_buffer@"),
         "{live}"
     );
+}
+
+/// A recording holds keystrokes and client bytes: nobody else may read it,
+/// whether the file is new or was there before.
+#[test]
+fn a_recording_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fresh = temporary("private-new");
+    let old = temporary("private-old");
+    let _ = std::fs::remove_file(&fresh);
+    std::fs::write(&old, "left over").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for path in [fresh, old] {
+        let mut server = EventLoop::headless(Settings::default());
+        server.record_to(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+    }
+}
+
+#[test]
+fn recording_into_a_device_still_works() {
+    let mut server = EventLoop::headless(Settings::default());
+    server.record_to(Path::new("/dev/null")).unwrap();
+    server.advance(Duration::from_millis(1));
+}
+
+/// A recorded client with its drawing globals bound.
+fn drawer(path: &Path) -> (EventLoop, TestClient, Graphics) {
+    let mut server = EventLoop::headless(Settings::default());
+    server.record_to(path).unwrap();
+    let mut client = TestClient::connect(&mut server);
+    client.get_registry();
+    client.roundtrip(&mut server);
+    let graphics = client.graphics();
+    client.roundtrip(&mut server);
+    (server, client, graphics)
+}
+
+#[test]
+fn the_oldest_of_many_pools_still_grows_in_a_replay() {
+    let path = temporary("many-pools");
+    let (mut server, mut client, g) = drawer(&path);
+    let fd = pool_file(64);
+    let file = std::fs::File::from(fd.try_clone().unwrap());
+    let first = client.pool(g, fd, 64);
+    for _ in 0..50 {
+        client.pool(g, pool_file(64), 64);
+    }
+    client.roundtrip(&mut server);
+    file.set_len(4096).unwrap();
+    client.send(|out| wl_shm_pool::req::resize(out, first, 4096));
+    client.buffer_in(first, [1024, 4, 4, 16], wl_shm::format::XRGB8888);
+    client.roundtrip(&mut server);
+    let live = server.dump();
+    let file = std::fs::read(&path).unwrap();
+    assert_eq!(replayed(&file, None).server.dump(), live);
+}
+
+fn open_descriptors() -> usize {
+    std::fs::read_dir("/proc/self/fd").unwrap().count()
+}
+
+/// A long session sends far more descriptors than a process may hold.
+#[test]
+fn a_replay_keeps_no_descriptor_of_a_pool_that_is_gone() {
+    const POOLS: usize = 1500;
+    let path = temporary("churn");
+    let (mut server, mut client, g) = drawer(&path);
+    for _ in 0..POOLS / 20 {
+        for _ in 0..20 {
+            let pool = client.pool(g, pool_file(64), 64);
+            client.send(|out| wl_shm_pool::req::destroy(out, pool));
+        }
+        client.roundtrip(&mut server);
+    }
+    let file = std::fs::read(&path).unwrap();
+    let before = open_descriptors();
+    let again = replayed(&file, None);
+    // Tests beside this one open some of their own.
+    let kept = open_descriptors().saturating_sub(before);
+    assert!(kept < POOLS / 3, "{kept} descriptors kept");
+    assert_eq!(again.server.dump(), server.dump());
 }
