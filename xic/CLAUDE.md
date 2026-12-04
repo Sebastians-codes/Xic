@@ -115,6 +115,10 @@ plugins, no scripting. Features are switched by `const` bools in
 the 500-line limit, the dependency allowlist, and `cargo test`. Quote its
 output when reporting work. Don't summarize it from memory.
 
+A task that touches `backend/nested`, `render` or `input` also runs
+`scripts/e2e.sh` before hand-off and quotes its output. It runs xic nested in
+a headless KWin with real terminals and is not part of `check.sh`.
+
 ## Commits
 
 fedup auto-syncs the repo ("fedup sync" commits): those are backups and may
