@@ -21,6 +21,8 @@ const SIZE: Size = Size { w: 640, h: 360 };
 /// translucent one, each pixel telling where it came from.
 struct Buffers {
     pixels: [(Image, Vec<u32>); 2],
+    /// A third client claims a buffer of this size, which holds nothing.
+    claimed: Option<(i32, i32)>,
 }
 
 fn name(n: u32) -> SurfaceKey {
@@ -52,6 +54,7 @@ impl Buffers {
         };
         Buffers {
             pixels: [make(600, 400, true), make(200, 150, false)],
+            claimed: None,
         }
     }
 
@@ -88,6 +91,13 @@ impl Pixels for Buffers {
     }
 
     fn image(&mut self, key: SurfaceKey) -> Option<Image> {
+        if let Some((width, height)) = self.claimed.filter(|_| key == name(2)) {
+            return Some(Image {
+                width,
+                height,
+                opaque: true,
+            });
+        }
         self.found(key).map(|f| f.0)
     }
 
@@ -219,6 +229,25 @@ fn only_damaged_client_pixels_are_copied() {
     let mut got = Vec::new();
     renderer.read_back(&mut got).unwrap();
     assert_ne!(got[20 * SIZE.w as usize] & 0x00ff_ffff, 0x00_00ff);
+}
+
+/// A sparse file lets a client claim any size for nothing: only its own
+/// surface may go missing, and the others are drawn on the GPU as before.
+#[test]
+fn an_impossibly_large_buffer_costs_only_its_own_surface() {
+    for size in [(20_000, 20_000), (70_000, 4), (16_000, 9_000)] {
+        let (mut renderer, mut buffers) = (renderer(), Buffers::new());
+        buffers.claimed = Some(size);
+        let mut crowded = scene(0, [UNCHANGED, UNCHANGED]);
+        let huge = surface(2, Rect::new(400, 200, 100, 100), 1, 1, Rect::default());
+        crowded.elements.push(huge);
+        assert_same(&mut renderer, &crowded, &mut buffers);
+        assert_same(
+            &mut renderer,
+            &scene(5, [UNCHANGED, UNCHANGED]),
+            &mut buffers,
+        );
+    }
 }
 
 #[test]

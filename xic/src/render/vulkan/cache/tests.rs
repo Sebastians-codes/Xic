@@ -74,6 +74,51 @@ fn too_far_behind_copies_everything() {
     assert_eq!(uploads[0].area, Rect::new(0, 0, 40, 20));
 }
 
+fn limited(side: i32, texture: u64, total: u64) -> Cache {
+    Cache {
+        limits: Limits {
+            side,
+            texture,
+            total,
+        },
+        ..Cache::default()
+    }
+}
+
+#[test]
+fn accepts_textures_up_to_the_limits() {
+    let mut cache = limited(40, 3200, 6400);
+    let two = scene(&[(0, 1, Rect::default()), (1, 1, Rect::default())]);
+    assert_eq!(plan(&mut cache, &two, IMAGE).0.len(), 2);
+}
+
+#[test]
+fn rejects_only_the_surface_over_a_limit() {
+    for mut cache in [limited(39, 3200, 9999), limited(40, 3199, 9999)] {
+        let (uploads, _) = plan(&mut cache, &scene(&[(0, 1, Rect::default())]), IMAGE);
+        assert!(uploads.is_empty());
+        assert_eq!(cache.texture(key(0)), None);
+    }
+    // Room for one of two.
+    let mut cache = limited(40, 3200, 6399);
+    let two = scene(&[(0, 1, Rect::default()), (1, 1, Rect::default())]);
+    assert_eq!(plan(&mut cache, &two, IMAGE).0.len(), 1);
+    assert!(cache.texture(key(0)).is_some() && cache.texture(key(1)).is_none());
+}
+
+#[test]
+fn a_refused_texture_is_left_alone_until_its_size_changes() {
+    let mut cache = Cache::default();
+    plan(&mut cache, &scene(&[(0, 1, Rect::default())]), IMAGE);
+    cache.refuse(0);
+    assert_eq!(cache.texture(key(0)), None);
+    let (uploads, _) = plan(&mut cache, &scene(&[(0, 2, Rect::default())]), IMAGE);
+    assert!(uploads.is_empty());
+    let smaller = Image { width: 20, ..IMAGE };
+    let (uploads, _) = plan(&mut cache, &scene(&[(0, 3, Rect::default())]), smaller);
+    assert!(uploads.len() == 1 && cache.texture(key(0)).is_some());
+}
+
 #[test]
 fn a_new_size_and_a_surface_gone_give_their_textures_back() {
     let mut cache = Cache::default();

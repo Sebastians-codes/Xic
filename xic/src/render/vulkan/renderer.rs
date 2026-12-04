@@ -11,7 +11,7 @@ use layout::{Rect, Size};
 
 use super::Error;
 use super::buffer::{Buffer, CAPACITY, Frame};
-use super::cache::{Cache, Upload};
+use super::cache::{Cache, Limits, Upload};
 use super::commands::Commands;
 use super::device::Device;
 use super::export::{self, Export};
@@ -39,6 +39,7 @@ pub struct Renderer {
     /// Reused for every frame.
     uploads: Vec<Upload>,
     dropped: Vec<u32>,
+    refused: Vec<u32>,
     /// A submitted frame has not been waited for.
     drawing: bool,
     /// A submission or its wait failed: the fence may still be in use, so
@@ -52,6 +53,8 @@ impl Renderer {
     /// On the GPU owning `wanted`, or the only one.
     pub fn new(wanted: Option<DrmNode>) -> Result<Self, Error> {
         let device = Device::open(wanted)?;
+        let mut limits = Limits::default();
+        limits.side = limits.side.min(device.largest_side);
         let textures = Textures::new(&device)?;
         let pipeline = Pipeline::new(&device.raw, textures.layout)?;
         Ok(Renderer {
@@ -62,9 +65,10 @@ impl Renderer {
             textures,
             commands: Commands::new(&device)?,
             device,
-            cache: Cache::default(),
+            cache: Cache::new(limits),
             uploads: Vec::new(),
             dropped: Vec::new(),
+            refused: Vec::new(),
             drawing: false,
             broken: false,
             limit: LIMIT,
@@ -162,10 +166,18 @@ impl Renderer {
             &mut self.dropped,
         );
         self.dropped.iter().for_each(|&s| self.textures.discard(s));
-        let uploaded =
-            self.textures
-                .upload(&self.device, self.commands.upload, &self.uploads, pixels);
+        self.refused.clear();
+        let uploaded = self.textures.upload(
+            &self.device,
+            self.commands.upload,
+            &self.uploads,
+            pixels,
+            &mut self.refused,
+        );
         let uploaded = uploaded.inspect_err(|_| self.cache.clear())?;
+        self.refused
+            .iter()
+            .for_each(|&slot| self.cache.refuse(slot));
         self.write(scene, areas)?;
         let submitted = self.commands.submit_frame(&self.images[index], uploaded);
         self.checked(submitted)?;
@@ -218,6 +230,7 @@ impl Renderer {
         self.drawing = false;
         let waited = self.commands.wait(self.limit);
         self.checked(waited)?;
+        self.textures.trim();
         let ns = self.commands.drawing_ns(&self.device)?;
         Ok(Some(Duration::from_nanos(ns)))
     }

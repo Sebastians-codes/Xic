@@ -13,6 +13,10 @@ use super::pipeline::FORMAT;
 use super::{Error, call};
 use crate::render::cpu::Pixels;
 
+/// The most staging memory kept from frame to frame; more is given back once
+/// its frame is done.
+const KEPT: usize = (64 << 20) / 4;
+
 #[derive(Default)]
 struct Texture {
     image: vk::Image,
@@ -174,14 +178,38 @@ impl Textures {
         Ok(())
     }
 
+    /// Gives back what a large upload took. Nothing may be in flight.
+    pub fn trim(&mut self) {
+        if self.staging.as_ref().is_some_and(|b| b.words > KEPT) {
+            self.staging = None;
+        }
+    }
+
+    /// Staging memory for `words`; false if there is none to be had.
+    fn staging(&mut self, device: &Device, words: usize) -> bool {
+        if self.staging.as_ref().is_none_or(|b| b.words < words) {
+            self.staging = None;
+            let size = match words <= KEPT {
+                true => words.next_power_of_two(),
+                false => words,
+            };
+            let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+            self.staging = Buffer::new(device, size, usage).ok();
+        }
+        self.staging.is_some()
+    }
+
     /// Records into `cmd` the copies `uploads` ask for, reading the pixels
-    /// now. False if there is nothing to submit. Nothing may be in flight.
+    /// now. False if there is nothing to submit. A texture that cannot be
+    /// made is named in `refused` and costs nobody else anything. Nothing may
+    /// be in flight.
     pub fn upload(
         &mut self,
         device: &Device,
         cmd: vk::CommandBuffer,
         uploads: &[Upload],
         pixels: &mut impl Pixels,
+        refused: &mut Vec<u32>,
     ) -> Result<bool, Error> {
         let words = uploads
             .iter()
@@ -190,10 +218,9 @@ impl Textures {
         if words == 0 {
             return Ok(false);
         }
-        if self.staging.as_ref().is_none_or(|b| b.words < words) {
-            self.staging = None;
-            let usage = vk::BufferUsageFlags::TRANSFER_SRC;
-            self.staging = Some(Buffer::new(device, words.next_power_of_two(), usage)?);
+        if !self.staging(device, words) {
+            refused.extend(uploads.iter().map(|u| u.slot));
+            return Ok(false);
         }
         let begin = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -208,7 +235,13 @@ impl Textures {
                     w: upload.image.width,
                     h: upload.image.height,
                 };
-                self.make(device, upload.slot, size)?;
+                if self.make(device, upload.slot, size).is_err() {
+                    self.discard(upload.slot);
+                    refused.push(upload.slot);
+                }
+            }
+            if refused.contains(&upload.slot) {
+                continue;
             }
             self.fill(at, upload, pixels);
             self.copy(cmd, at, upload);

@@ -12,6 +12,32 @@ use crate::surface::HISTORY;
 /// The most textures at once; the shader's array has this many places.
 pub const SLOTS: u32 = 256;
 
+/// What textures may cost. A client can claim a buffer of any size for
+/// nothing (a sparse file), so what does not fit is simply not drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The widest or highest texture.
+    pub side: i32,
+    /// Bytes of one texture, and of all of them.
+    pub texture: u64,
+    pub total: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            side: 16384,
+            // An 8K buffer is 127 MiB.
+            texture: 128 << 20,
+            total: 512 << 20,
+        }
+    }
+}
+
+fn bytes(image: Image) -> u64 {
+    u64::from(image.width.unsigned_abs()) * u64::from(image.height.unsigned_abs()) * 4
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     key: SurfaceKey,
@@ -20,6 +46,8 @@ struct Entry {
     version: u64,
     /// Seen in the frame being planned.
     seen: bool,
+    /// The texture could not be made: nothing until the buffer changes size.
+    refused: bool,
 }
 
 /// Pixels to copy from a surface's buffer into its texture.
@@ -36,6 +64,7 @@ pub struct Upload {
 
 #[derive(Debug, Default)]
 pub struct Cache {
+    pub limits: Limits,
     entries: Vec<Entry>,
 }
 
@@ -62,6 +91,13 @@ fn changes(shown: Shown, from: u64, image: Image, mut each: impl FnMut(Rect)) {
 }
 
 impl Cache {
+    pub fn new(limits: Limits) -> Self {
+        Cache {
+            limits,
+            entries: Vec::new(),
+        }
+    }
+
     /// Works out the textures for `scene`: appends the copies to make to
     /// `uploads` and the slots whose textures can go to `dropped`.
     pub fn plan(
@@ -110,7 +146,7 @@ impl Cache {
             let entry = &mut self.entries[at];
             if entry.image == image {
                 entry.seen = true;
-                if entry.version != shown.version {
+                if entry.version != shown.version && !entry.refused {
                     changes(shown, entry.version, image, |a| {
                         upload(entry.slot, a, false)
                     });
@@ -121,6 +157,9 @@ impl Cache {
             // Another size or kind of buffer: a new texture.
             dropped.push(entry.slot);
             self.entries.swap_remove(at);
+        }
+        if !self.fits(image) {
+            return;
         }
         let taken = |slot: &u32| self.entries.iter().any(|e| e.slot == *slot);
         let Some(slot) = (0..SLOTS).find(|s| !taken(s)) else {
@@ -133,11 +172,30 @@ impl Cache {
             image,
             version: shown.version,
             seen: true,
+            refused: false,
         });
     }
 
+    /// Whether one more texture of `image` is within the limits.
+    fn fits(&self, image: Image) -> bool {
+        let limits = self.limits;
+        let held = self.entries.iter().filter(|e| !e.refused);
+        let used: u64 = held.map(|e| bytes(e.image)).sum();
+        image.width <= limits.side
+            && image.height <= limits.side
+            && bytes(image) <= limits.texture
+            && used + bytes(image) <= limits.total
+    }
+
+    /// The texture of a slot could not be made.
+    pub fn refuse(&mut self, slot: u32) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.slot == slot) {
+            entry.refused = true;
+        }
+    }
+
     pub fn texture(&self, key: SurfaceKey) -> Option<Texture> {
-        let entry = self.entries.iter().find(|e| e.key == key)?;
+        let entry = self.entries.iter().find(|e| e.key == key && !e.refused)?;
         Some(Texture {
             slot: entry.slot,
             opaque: entry.image.opaque,

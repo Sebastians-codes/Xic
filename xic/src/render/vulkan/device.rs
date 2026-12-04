@@ -127,6 +127,8 @@ pub struct Device {
     /// The property bits of each memory type.
     memory: Vec<u32>,
     pub physical: vk::PhysicalDevice,
+    /// The widest or highest 2D image it makes.
+    pub largest_side: i32,
     // Last: destroyed after the device.
     instance: Instance,
 }
@@ -160,6 +162,7 @@ impl Device {
             family,
             gpu,
             high_priority,
+            largest_side: i32::try_from(limits.max_image_dimension2_d).unwrap_or(i32::MAX),
             tick: limits.timestamp_period,
             time_bits: families
                 .get(family as usize)
