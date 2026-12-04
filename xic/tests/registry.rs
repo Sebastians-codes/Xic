@@ -26,14 +26,9 @@ const GATED: &[Global] = &[
     },
 ];
 
-fn gated(trust_this_test: bool) -> Settings {
-    let trusted = match trust_this_test {
-        true => vec![std::env::current_exe().unwrap()],
-        false => Vec::new(),
-    };
+fn gated() -> Settings {
     Settings {
         globals: GATED,
-        trusted,
         ..Settings::default()
     }
 }
@@ -107,7 +102,7 @@ fn destroying_something_else_as_a_registry_is_an_error() {
 
 #[test]
 fn an_untrusted_client_does_not_see_a_privileged_global() {
-    Scenario::with(gated(false))
+    Scenario::with(gated())
         .client("a")
         .expect_global("wl_fixes")
         .expect_no_global("wl_compositor");
@@ -115,7 +110,7 @@ fn an_untrusted_client_does_not_see_a_privileged_global() {
 
 #[test]
 fn an_untrusted_client_cannot_bind_it_by_guessing_the_name() {
-    Scenario::with(gated(false))
+    Scenario::with(gated())
         .client("a")
         .run(|c| {
             c.bind(2, "wl_compositor", 1);
@@ -124,9 +119,9 @@ fn an_untrusted_client_cannot_bind_it_by_guessing_the_name() {
 }
 
 #[test]
-fn a_trusted_executable_sees_and_binds_it() {
-    Scenario::with(gated(true))
-        .client("a")
+fn a_client_on_a_socket_of_xics_making_sees_and_binds_it() {
+    Scenario::with(gated())
+        .trusted_client("a")
         .bind("wl_compositor")
         .expect_alive();
 }

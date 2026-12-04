@@ -45,11 +45,20 @@ impl Scenario {
     }
 
     /// Turns to the named client, connecting it with a registry if new.
-    pub fn client(mut self, name: &'static str) -> Self {
+    pub fn client(self, name: &'static str) -> Self {
+        self.turn_to(name, TestClient::connect)
+    }
+
+    /// The same for a client on a socket xic made for it.
+    pub fn trusted_client(self, name: &'static str) -> Self {
+        self.turn_to(name, TestClient::connect_trusted)
+    }
+
+    fn turn_to(mut self, name: &'static str, connect: fn(&mut EventLoop) -> TestClient) -> Self {
         match self.clients.iter().position(|(n, _)| *n == name) {
             Some(found) => self.current = found,
             None => {
-                let mut client = TestClient::connect(&mut self.server);
+                let mut client = connect(&mut self.server);
                 client.get_registry();
                 client.roundtrip(&mut self.server);
                 self.current = self.clients.len();

@@ -1,6 +1,8 @@
 //! The edge to the system: backends feed events in and show frames, and know
 //! nothing about protocols. Also the other system calls of the loop.
 
+#[allow(unsafe_code)]
+pub mod child;
 pub mod clock;
 #[allow(unsafe_code)]
 pub mod cpu_time;
@@ -15,17 +17,17 @@ pub mod listener;
 #[allow(unsafe_code)]
 pub mod mapping;
 pub mod nested;
-pub mod peer;
 #[allow(unsafe_code)]
 pub mod poll;
 pub mod random;
-#[allow(unsafe_code)]
 pub mod satellite;
 #[allow(unsafe_code)]
 pub mod shm;
 pub mod spawn;
 #[allow(unsafe_code)]
 pub mod syncobj;
+#[allow(unsafe_code)]
+pub mod trusted;
 
 use std::time::Duration;
 

@@ -1,25 +1,16 @@
 //! The globals table and who may see what in it. One line per protocol.
 
-use std::path::{Path, PathBuf};
-
 use wire::proto::Iface;
 
 use super::{Cx, Fault};
 use crate::{config, handlers};
 
+/// Fixed when a client connects: trusted are only those xic started itself
+/// and handed a socket of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trust {
     Untrusted,
     Trusted,
-}
-
-/// Trust follows the executable: only the listed ones, and only when it is
-/// known which program connected.
-pub fn trust_of(executable: Option<&Path>, trusted: &[PathBuf]) -> Trust {
-    match executable {
-        Some(path) if trusted.iter().any(|t| t == path) => Trust::Trusted,
-        _ => Trust::Untrusted,
-    }
 }
 
 /// Sets up a freshly bound object, which is already in the table: the place
@@ -162,23 +153,6 @@ mod tests {
 
     fn names(trust: Trust) -> Vec<u32> {
         visible(TABLE, trust).map(|(name, _)| name).collect()
-    }
-
-    #[test]
-    fn accepts_a_listed_executable() {
-        let trusted = [PathBuf::from("/usr/bin/xiq")];
-        let trust = trust_of(Some(Path::new("/usr/bin/xiq")), &trusted);
-        assert_eq!(trust, Trust::Trusted);
-    }
-
-    #[test]
-    fn rejects_unlisted_unknown_and_deleted_executables() {
-        let trusted = [PathBuf::from("/usr/bin/xiq")];
-        for path in ["/usr/bin/xiq2", "/tmp/xiq", "/usr/bin/xiq (deleted)"] {
-            let trust = trust_of(Some(Path::new(path)), &trusted);
-            assert_eq!(trust, Trust::Untrusted, "{path}");
-        }
-        assert_eq!(trust_of(None, &trusted), Trust::Untrusted);
     }
 
     #[test]

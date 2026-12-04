@@ -29,7 +29,6 @@ mod wishes;
 
 use std::fs::File;
 use std::os::fd::OwnedFd;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use wire::conn::{Conn, Fill, Flush};
@@ -70,7 +69,6 @@ pub type ClientId = Handle<Client>;
 #[derive(Debug)]
 pub struct Settings {
     pub globals: &'static [Global],
-    pub trusted: Vec<PathBuf>,
     pub outgoing_cap: usize,
 }
 
@@ -78,10 +76,6 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             globals: registry::GLOBALS,
-            trusted: config::TRUSTED_EXECUTABLES
-                .iter()
-                .map(PathBuf::from)
-                .collect(),
             outgoing_cap: config::OUTGOING_CAP,
         }
     }

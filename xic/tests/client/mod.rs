@@ -192,6 +192,12 @@ impl TestClient {
         Self::over(ours, id)
     }
 
+    pub fn connect_trusted(server: &mut EventLoop) -> Self {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let id = server.connect_trusted(theirs).unwrap();
+        Self::over(ours, id)
+    }
+
     /// The client's end of a socket the server knows as `id`.
     pub fn over(socket: UnixStream, id: ClientId) -> Self {
         TestClient {

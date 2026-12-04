@@ -99,9 +99,46 @@ pub const X_ROOT: &str = "/tmp";
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 
-/// Executables trusted with privileged globals, as `/proc/<pid>/exe` names
-/// them. Empty until xiq runs on xic.
-pub const TRUSTED_EXECUTABLES: &[&str] = &[];
+/// A program xic starts on a socket of its own, which gives it the
+/// privileged globals; started again, less and less often, when it ends.
+#[derive(Debug)]
+pub struct Privileged {
+    pub name: &'static str,
+    pub argv: &'static [&'static str],
+    pub enabled: bool,
+    /// Or only when it ended badly.
+    pub keep_running: bool,
+}
+
+/// xiq is started on xic once it has a backend for it (M5).
+const XIQ: bool = false;
+/// The screen-share portal, once xic serves screen capture.
+const SCREEN_SHARE: bool = false;
+
+/// Started with the session.
+pub const SESSION: [Privileged; 2] = [
+    Privileged {
+        name: "xiq",
+        argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\""],
+        enabled: XIQ,
+        keep_running: true,
+    },
+    Privileged {
+        name: "the screen-share portal",
+        argv: &["/usr/lib/xdg-desktop-portal-wlr"],
+        enabled: SCREEN_SHARE,
+        keep_running: true,
+    },
+];
+
+/// Started by its bind. A locker that crashes is started again; one that
+/// unlocked is not.
+pub const LOCKER: Privileged = Privileged {
+    name: "the locker",
+    argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
+    enabled: true,
+    keep_running: false,
+};
 
 /// The most unsent bytes a client may let pile up before it is disconnected.
 pub const OUTGOING_CAP: usize = 256 * 1024;

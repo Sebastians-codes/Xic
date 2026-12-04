@@ -6,45 +6,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::EventLoop;
+use super::restart::Restart;
 use super::sources::Source;
 use crate::backend::satellite::{self, Satellite};
 use crate::log::Level;
-
-/// The wait before the first new start, doubled for each end that follows
-/// soon, up to the most.
-const FIRST: Duration = Duration::from_secs(1);
-const MOST: Duration = Duration::from_secs(30);
-/// Running this long, it ended for a reason of its own: waits start over.
-const SETTLED: Duration = Duration::from_secs(60);
-/// So many ends at once in a row, and it is left alone.
-const GIVE_UP: u32 = 8;
-
-#[derive(Debug, Default)]
-struct Restart {
-    quick: u32,
-    started: Duration,
-    /// When to start again, while waiting to.
-    next: Option<Duration>,
-}
-
-impl Restart {
-    fn started(&mut self, now: Duration) {
-        (self.started, self.next) = (now, None);
-    }
-
-    /// It ended, or could not be started: when to try again, if ever.
-    fn ended(&mut self, now: Duration) -> Option<Duration> {
-        if now.saturating_sub(self.started) >= SETTLED {
-            self.quick = 0;
-        }
-        self.quick += 1;
-        let wait = FIRST
-            .saturating_mul(1 << (self.quick - 1).min(16))
-            .min(MOST);
-        self.next = (self.quick <= GIVE_UP).then(|| now + wait);
-        self.next
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Xwayland {
@@ -135,41 +100,3 @@ pub(super) const XWAYLAND: Source = Source {
         event_loop.satellite_turn(ended);
     },
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn secs(n: u64) -> Duration {
-        Duration::from_secs(n)
-    }
-
-    #[test]
-    fn accepts_new_starts_after_longer_and_longer_waits_up_to_the_most() {
-        let mut restart = Restart::default();
-        let mut now = Duration::ZERO;
-        let waits: Vec<u64> = (0..GIVE_UP)
-            .map(|_| {
-                restart.started(now);
-                let next = restart.ended(now).expect("another start");
-                let wait = (next - now).as_secs();
-                now = next;
-                wait
-            })
-            .collect();
-        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
-    }
-
-    #[test]
-    fn rejects_a_start_after_too_many_quick_ends_and_forgets_them_after_a_long_run() {
-        let mut restart = Restart::default();
-        for _ in 0..GIVE_UP {
-            restart.started(Duration::ZERO);
-            restart.ended(Duration::ZERO);
-        }
-        restart.started(Duration::ZERO);
-        assert_eq!(restart.ended(secs(59)), None);
-        restart.started(secs(100));
-        assert_eq!(restart.ended(secs(160)), Some(secs(161)));
-    }
-}

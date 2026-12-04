@@ -6,7 +6,9 @@ use layout::{Point, Rect, Size};
 use super::{EventLoop, Input};
 use crate::backend::Event;
 use crate::backend::random::Random;
+use crate::backend::spawn::Spawner;
 use crate::config;
+use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::render::cpu::Canvas;
 use crate::render::scene::Scene;
@@ -127,6 +129,11 @@ impl EventLoop {
         self.desktop.take_spawns(&mut self.spawns);
         let mut spawns = std::mem::take(&mut self.spawns);
         for spawn in spawns.drain(..) {
+            // The locker needs what only a program of ours gets.
+            if spawn == Spawn::Lock && matches!(self.spawner, Spawner::Run) {
+                self.run_privileged(&config::LOCKER);
+                continue;
+            }
             // Without a socket of our own they would open on the host.
             let Some(listener) = &self.listener else {
                 crate::log!(Level::Warn, "{spawn:?}: no socket for it to connect to");

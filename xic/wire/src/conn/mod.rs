@@ -41,11 +41,6 @@ impl Conn {
         })
     }
 
-    /// The process id of the other end (`SO_PEERCRED`).
-    pub fn peer_pid(&self) -> io::Result<i32> {
-        sys::peer_pid(self.as_fd())
-    }
-
     /// The bytes the last `fill` read, for recording them.
     pub fn last_read(&self) -> &[u8] {
         self.incoming.last_read()

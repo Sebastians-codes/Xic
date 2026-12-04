@@ -7,7 +7,9 @@
 
 mod arrange;
 mod host;
+mod programs;
 mod recording;
+mod restart;
 mod seat;
 mod sources;
 mod xwayland;
@@ -33,12 +35,12 @@ use crate::backend::nested::{FromHost, Nested, Presented};
 use crate::backend::poll::PollSet;
 use crate::backend::random::Random;
 use crate::backend::spawn::Spawner;
-use crate::backend::{Event, cpu_time, peer};
+use crate::backend::{Event, cpu_time};
 use crate::desktop::{self, Desktop};
 use crate::input::bindings::Spawn;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
-use crate::server::{Board, ClientId, Order, Server, Settings, Trust, Wish, registry};
+use crate::server::{Board, ClientId, Order, Server, Settings, Trust, Wish};
 use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 
@@ -107,6 +109,7 @@ pub struct EventLoop {
     told_mode: (Size, i32),
     listener: Option<Listener>,
     xwayland: xwayland::Xwayland,
+    programs: programs::Programs,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
     refusing: Option<usize>,
@@ -164,6 +167,7 @@ impl EventLoop {
             told_mode: Default::default(),
             listener: None,
             xwayland: Default::default(),
+            programs: Default::default(),
             refusing: None,
             settings,
             recorder: None,
@@ -208,11 +212,19 @@ impl EventLoop {
         &self.wakeups
     }
 
-    /// Takes a new client's socket.
+    /// Takes a new client's socket. It is not trusted, whoever is behind it.
     pub fn connect(&mut self, socket: UnixStream) -> io::Result<ClientId> {
+        self.connect_as(socket, Trust::Untrusted)
+    }
+
+    /// Takes the socket of a program xic started itself: no socket anyone
+    /// else could have opened may come in here.
+    pub fn connect_trusted(&mut self, socket: UnixStream) -> io::Result<ClientId> {
+        self.connect_as(socket, Trust::Trusted)
+    }
+
+    fn connect_as(&mut self, socket: UnixStream, trust: Trust) -> io::Result<ClientId> {
         let conn = Conn::new(socket, self.settings.outgoing_cap)?;
-        let executable = peer::executable(&conn);
-        let trust = registry::trust_of(executable.as_deref(), &self.settings.trusted);
         let added = self.input(Input::Connected(Box::new(conn), trust));
         added.ok_or_else(|| io::Error::other("the client was not added"))
     }

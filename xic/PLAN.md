@@ -147,7 +147,9 @@ scene is built for them from M3 so adding them later isn't a rewrite:
 
 - **Privileged protocols are gated at bind time.** Screen capture,
   layer-shell, session-lock, data-control and the xic IPC are only offered to
-  trusted clients, identified by the peer process (`SO_PEERCRED` → executable).
+  trusted clients: only the programs xic starts itself (`config.rs`), each on a
+  socket made for it and named by `WAYLAND_SOCKET`. The public socket is never
+  trusted, and trust is fixed when a client connects.
   The registry filters globals per client from M1 on.
 - **Lock screen fails closed.** If the locker dies, the screen stays locked
   and blank until a new locker takes over (session-lock spec). Tested.
@@ -330,8 +332,8 @@ The extension points, fixed from M1 on:
    never restructures workspaces.
 8. **Event sources** (`event_loop/sources.rs`): one fixed table of what the
    loop waits for (the GPU's frame, the nested host, the clients, what their
-   held commits wait for, timers armed only while needed, the listening
-   socket). An entry says which sockets to watch, when
+   held commits wait for, timers armed only while needed, the programs xic
+   runs, the listening socket). An entry says which sockets to watch, when
    it is due and what its turn does; a new source is a new entry, never an
    edit to `turn`. What it finds goes in through `EventLoop::input`, where
    recording and replay hook in.

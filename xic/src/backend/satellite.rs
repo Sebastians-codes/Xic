@@ -3,9 +3,11 @@
 //! loop when it has ended.
 
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
+
+use super::child::Child;
 
 /// The X displays tried, from `:0` up.
 const DISPLAYS: u32 = 33;
@@ -25,20 +27,7 @@ pub fn free_display(root: &Path) -> Option<u32> {
 
 pub struct Satellite {
     child: Child,
-    /// Readable once the child has ended.
-    ended: OwnedFd,
     pub display: u32,
-}
-
-fn pidfd(pid: u32) -> io::Result<OwnedFd> {
-    // SAFETY: a plain system call on our own child's pid, which cannot have
-    // been reused before we wait for it.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    match i32::try_from(fd) {
-        // SAFETY: a descriptor the kernel just gave us.
-        Ok(fd) if fd >= 0 => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
-        _ => Err(io::Error::last_os_error()),
-    }
 }
 
 impl Satellite {
@@ -55,25 +44,15 @@ impl Satellite {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         prepare(&mut command);
-        let mut child = command.spawn()?;
-        match pidfd(child.id()) {
-            Ok(ended) => Ok(Satellite {
-                child,
-                ended,
-                display,
-            }),
-            Err(error) => {
-                // Unwatched it would be left behind.
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(error)
-            }
-        }
+        Ok(Satellite {
+            child: Child::spawn(command)?,
+            display,
+        })
     }
 
-    /// How it ended, once `ended` says it has.
-    pub fn reap(mut self) -> String {
-        match self.child.wait() {
+    /// How it ended, once its descriptor says it has.
+    pub fn reap(self) -> String {
+        match self.child.reap() {
             Ok(status) => status.to_string(),
             Err(error) => error.to_string(),
         }
@@ -82,15 +61,7 @@ impl Satellite {
 
 impl AsFd for Satellite {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.ended.as_fd()
-    }
-}
-
-impl Drop for Satellite {
-    fn drop(&mut self) {
-        // Both fail harmlessly for a child already waited for.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.as_fd()
     }
 }
 
