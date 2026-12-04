@@ -4,6 +4,7 @@
 //! and submits the recorded commands; nothing is allocated unless something
 //! new appeared.
 
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use ash::vk;
@@ -254,6 +255,33 @@ impl Renderer {
     fn checked(&mut self, result: Result<(), Error>) -> Result<(), Error> {
         self.broken |= result.is_err();
         result
+    }
+
+    /// Whether a frame is still being drawn; one that is done is finished
+    /// with. Never waits for the GPU.
+    pub fn busy(&mut self) -> Result<bool, Error> {
+        self.usable()?;
+        if !self.drawing {
+            return Ok(false);
+        }
+        let done = self.commands.done();
+        if !done.inspect_err(|_| self.broken = true)? {
+            return Ok(true);
+        }
+        self.finish()?;
+        Ok(false)
+    }
+
+    /// The fence of the last frame drawn into a shared image, once; without
+    /// one the frame is to be waited for with [`Renderer::finish`].
+    pub fn take_fence(&mut self) -> Option<OwnedFd> {
+        self.commands.take_fence()
+    }
+
+    /// Whether finishing the last frame would give back a large staging
+    /// buffer.
+    pub fn holds_much(&self) -> bool {
+        self.textures.large()
     }
 
     /// Waits for the frame being drawn, if any, and returns what drawing it

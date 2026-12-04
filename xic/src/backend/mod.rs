@@ -5,6 +5,8 @@ pub mod clock;
 #[allow(unsafe_code)]
 pub mod cpu_time;
 pub mod drm_node;
+#[allow(unsafe_code)]
+pub mod fence;
 pub mod gpu_choice;
 pub mod headless;
 #[allow(unsafe_code)]

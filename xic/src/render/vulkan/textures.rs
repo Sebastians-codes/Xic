@@ -260,9 +260,14 @@ impl Textures {
         }
     }
 
+    /// Whether a large upload's staging memory is still held.
+    pub fn large(&self) -> bool {
+        self.staging.as_ref().is_some_and(|b| b.words > KEPT)
+    }
+
     /// Gives back what a large upload took. Nothing may be in flight.
     pub fn trim(&mut self) {
-        if self.staging.as_ref().is_some_and(|b| b.words > KEPT) {
+        if self.large() {
             self.staging = None;
         }
     }

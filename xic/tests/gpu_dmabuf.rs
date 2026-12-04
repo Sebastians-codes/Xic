@@ -7,10 +7,15 @@ mod validated;
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
 
+use std::os::fd::{AsFd, BorrowedFd};
+use std::time::Duration;
+
 use counting::allocations;
 use layout::{Rect, Size};
 use validated::Validated;
+use xic::backend::fence::{self, Access};
 use xic::backend::gpu_choice;
+use xic::backend::poll::PollSet;
 use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
 use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
 use xic::render::vulkan::Renderer;
@@ -191,4 +196,35 @@ fn frames_of_a_client_rotating_its_dmabufs_allocate_nothing() {
         }
     });
     assert_eq!(counted, 0);
+}
+
+/// Whether a dmabuf or fence descriptor reads as ready for what `events` ask.
+fn ready(fd: BorrowedFd<'_>, wait: Duration) -> bool {
+    let mut polled = PollSet::default();
+    polled.watch(fd, false);
+    polled.wait(Some(wait)).unwrap() == 1
+}
+
+/// What is handed to the host: the frame is not waited for, its fence goes
+/// with the image's dmabuf, and the dmabuf reads as written once it signals.
+#[test]
+fn a_frames_fence_goes_with_the_shared_image() {
+    let mut ours = renderer();
+    let modifiers = ours.modifiers();
+    let export = ours.share(INSIDE, &modifiers).expect("an exportable image");
+    let whole = [Rect::new(0, 0, INSIDE.w, INSIDE.h)];
+    ours.draw_image(0, &picture(0), &whole, &mut NoPixels)
+        .unwrap();
+    let frame = ours.take_fence().expect("a fence of the frame");
+    fence::attach(export.fd.as_fd(), frame.as_fd(), Access::Write).expect("the dmabuf takes it");
+    let limit = Duration::from_secs(1);
+    assert!(ready(frame.as_fd(), limit), "the frame never finished");
+    assert!(ready(export.fd.as_fd(), limit), "the dmabuf stays busy");
+    // The fence status may lag the file by a moment.
+    ours.finish().unwrap();
+    assert!(!ours.busy().unwrap());
+    // The next frame has a fence of its own.
+    ours.draw_image(0, &picture(1), &whole, &mut NoPixels)
+        .unwrap();
+    assert!(ours.take_fence().is_some() || ours.finish().unwrap().is_some());
 }

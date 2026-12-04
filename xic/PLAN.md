@@ -498,8 +498,11 @@ Part 3a exists: clients share dmabufs over `zwp_linux_dmabuf_v1` 4 (only
 while Vulkan draws), with default feedback naming the renderer's render node
 and the 8888 formats and modifiers it samples; params are checked by pure
 rules, and buffers are imported and sampled where they are. alacritty and
-ghostty use it nested on NVIDIA. Not yet: explicit sync (clients and host),
-so a GPU client may tear; a recording does not hold the dmabuf offer, so
+ghostty use it nested on NVIDIA. The nested window's frames are not waited
+for: their fence goes with the shared image's dmabuf (implicit fencing, for
+the host) and with the client dmabufs they sample, and a frame wanted while
+the last is still drawn waits on that fence in the event loop. Not yet:
+explicit sync (clients and host), so a GPU client may tear; a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 
 Part 2 exists: the nested window is drawn by Vulkan by default, into two

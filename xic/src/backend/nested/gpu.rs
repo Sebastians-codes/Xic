@@ -2,6 +2,7 @@
 //! shared with the host as dmabufs.
 
 use std::io;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use layout::{Rect, Size};
 use wire::proto::{wl_buffer, wl_surface, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
@@ -11,10 +12,11 @@ use super::objects::Role;
 use super::swap::{Next, Swap};
 use super::{Nested, Presented, broken};
 use crate::backend::drm_node::DrmNode;
+use crate::backend::fence::{self, Access};
 use crate::log::Level;
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
-use crate::render::vulkan::{Export, Renderer};
+use crate::render::vulkan::{self, Export, Renderer};
 use crate::surface::dmabuf::Offered;
 
 pub struct GpuWindow {
@@ -24,12 +26,40 @@ pub struct GpuWindow {
     pub swap: Swap,
     /// The host's buffers of the images, by their index.
     buffers: Vec<u32>,
+    /// The images' dmabufs, by their index.
+    images: Vec<OwnedFd>,
+    /// The fence of the last frame.
+    fence: Option<OwnedFd>,
+    /// That frame is new: what it sampled is not yet told of it.
+    fresh: bool,
+    /// A frame waits for the one before it to be drawn.
+    blocked: bool,
     size: Size,
     /// What the window shows.
     shown: Scene,
     /// Reused for every frame: what changed on screen, and in one image.
     changed: Vec<Rect>,
     stale: Vec<Rect>,
+}
+
+impl GpuWindow {
+    /// Makes whoever reads the image just drawn wait until it is: its fence
+    /// goes with the dmabuf. If that cannot be done, we wait here.
+    fn hand_over(&mut self, index: usize) -> Result<(), vulkan::Error> {
+        self.fence = self.renderer.take_fence();
+        let attached = self.fence.as_ref().is_some_and(|f| {
+            let image = self.images[index].as_fd();
+            let attached = fence::attach(image, f.as_fd(), Access::Write);
+            let failed = attached.as_ref().err();
+            failed.inspect(|e| crate::log!(Level::Debug, "waiting for a frame: {e}"));
+            attached.is_ok()
+        });
+        if !attached {
+            self.renderer.finish()?;
+        }
+        self.fresh = true;
+        Ok(())
+    }
 }
 
 /// How the window is drawn.
@@ -100,6 +130,10 @@ impl Nested {
             modifiers,
             swap: Swap::default(),
             buffers: Vec::new(),
+            images: Vec::new(),
+            fence: None,
+            fresh: false,
+            blocked: false,
             size: Size::default(),
             shown: Scene::default(),
             changed: Vec::new(),
@@ -137,6 +171,11 @@ impl Nested {
         again: bool,
         pixels: &mut impl Pixels,
     ) -> io::Result<Presented> {
+        // Rather than wait for the GPU, the frame is shown later.
+        window.blocked = window.renderer.busy().map_err(failed)?;
+        if window.blocked {
+            return Ok(Presented::Later);
+        }
         if window.size != scene.size {
             self.forget(window)?;
             window.size = scene.size;
@@ -161,8 +200,7 @@ impl Nested {
             .renderer
             .draw_image(index, scene, &window.stale, pixels)
             .map_err(failed)?;
-        // The host is given the image once it is drawn.
-        window.renderer.finish().map_err(failed)?;
+        window.hand_over(index).map_err(failed)?;
         let buffer = window.buffers[index];
         self.attach(buffer, &window.changed, again)?;
         window.swap.committed(index, scene);
@@ -177,8 +215,10 @@ impl Nested {
             .share(window.size, &window.modifiers)
             .map_err(failed)?;
         let serial = self.next_serial();
+        let image = export.fd.try_clone()?;
         let buffer = self.host_buffer(serial, window.size, export)?;
         window.buffers.push(buffer);
+        window.images.push(image);
         Ok(window.swap.add(serial))
     }
 
@@ -214,8 +254,40 @@ impl Nested {
             self.send(|out| wl_buffer::req::destroy(out, buffer))?;
         }
         window.swap.clear();
+        window.images.clear();
         window.shown.elements.clear();
         window.renderer.reset().map_err(failed)
+    }
+
+    /// The fence of a frame just committed, once: what that frame sampled is
+    /// still being read until it signals.
+    pub fn take_read_fence(&mut self) -> Option<BorrowedFd<'_>> {
+        let Painter::Gpu(window) = &mut self.painter else {
+            return None;
+        };
+        let fresh = std::mem::take(&mut window.fresh);
+        window.fence.as_ref().filter(|_| fresh).map(AsFd::as_fd)
+    }
+
+    /// What to watch while the GPU is to be heard from: a frame waits to be
+    /// drawn, or a large buffer to be given back.
+    pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+        let Painter::Gpu(window) = &self.painter else {
+            return None;
+        };
+        let wanted = window.blocked || window.renderer.holds_much();
+        window.fence.as_ref().filter(|_| wanted).map(AsFd::as_fd)
+    }
+
+    /// The watched fence signalled.
+    pub fn gpu_signalled(&mut self) {
+        let Painter::Gpu(window) = &mut self.painter else {
+            return;
+        };
+        match window.renderer.busy() {
+            Ok(busy) => window.blocked &= busy,
+            Err(error) => self.without_vulkan(&error.to_string()),
+        }
     }
 
     /// Whether the GPU's window already shows a frame of this size.

@@ -4,12 +4,15 @@
 //! fence that says a submission is done and the two timestamps around the
 //! drawing.
 
+use std::os::fd::OwnedFd;
+
 use ash::vk;
 
 use super::buffer::{Buffer, Frame};
 use super::device::Device;
 use super::image::{Image, colour_range, extent};
 use super::pipeline::Pipeline;
+use super::signal::Signal;
 use super::{Error, call, select};
 
 pub struct Commands {
@@ -25,6 +28,10 @@ pub struct Commands {
     once: vk::CommandBuffer,
     fence: vk::Fence,
     times: vk::QueryPool,
+    /// Signalled by frames drawn into shared images, if the GPU can say so.
+    signal: Option<Signal>,
+    /// The fence of the last such frame, until taken.
+    exported: Option<OwnedFd>,
     /// The next wait is to fail.
     spoilt: bool,
 }
@@ -35,6 +42,7 @@ impl Drop for Commands {
         // frees its buffers.
         unsafe {
             let _ = self.device.device_wait_idle();
+            self.signal = None;
             self.device.destroy_query_pool(self.times, None);
             self.device.destroy_fence(self.fence, None);
             self.device.destroy_command_pool(self.pool, None);
@@ -54,6 +62,8 @@ impl Commands {
             once: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
             times: vk::QueryPool::null(),
+            signal: Signal::new(device),
+            exported: None,
             spoilt: false,
         };
         let pool = vk::CommandPoolCreateInfo::default()
@@ -121,7 +131,7 @@ impl Commands {
                 self.turn(cmd, image, Turn::First);
             })?;
         }
-        self.submit(&[self.once])
+        self.submit(&[self.once], &[])
     }
 
     /// # Safety
@@ -238,7 +248,28 @@ impl Commands {
     pub fn submit_frame(&mut self, image: &Image, before: bool, after: bool) -> Result<(), Error> {
         let all = [self.upload, image.draw, self.after];
         let (from, to) = (usize::from(!before), 2 + usize::from(after));
-        self.submit(&all[from..to])
+        self.exported = None;
+        let signal = self.signal.as_ref().filter(|_| image.shared);
+        let Some(signal) = signal else {
+            return self.submit(&all[from..to], &[]);
+        };
+        self.submit(&all[from..to], &[signal.semaphore])?;
+        self.exported = signal.export()?;
+        Ok(())
+    }
+
+    /// The fence of the last frame drawn into a shared image; `None` if it
+    /// has none, and the frame is to be waited for.
+    pub fn take_fence(&mut self) -> Option<OwnedFd> {
+        self.exported.take()
+    }
+
+    /// Whether the last submission is done, without waiting.
+    pub fn done(&self) -> Result<bool, Error> {
+        // SAFETY: our fence.
+        call("vkGetFenceStatus", unsafe {
+            self.device.get_fence_status(self.fence)
+        })
     }
 
     /// Submits a copy of an image of our own into `into`.
@@ -276,11 +307,17 @@ impl Commands {
                 );
             })?;
         }
-        self.submit(&[self.once])
+        self.submit(&[self.once], &[])
     }
 
-    fn submit(&self, buffers: &[vk::CommandBuffer]) -> Result<(), Error> {
-        let submit = [vk::SubmitInfo::default().command_buffers(buffers)];
+    fn submit(
+        &self,
+        buffers: &[vk::CommandBuffer],
+        signals: &[vk::Semaphore],
+    ) -> Result<(), Error> {
+        let submit = [vk::SubmitInfo::default()
+            .command_buffers(buffers)
+            .signal_semaphores(signals)];
         // SAFETY: recorded buffers of this queue's family, not in flight, and
         // an unsignalled fence.
         call("vkQueueSubmit", unsafe {

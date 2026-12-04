@@ -125,8 +125,9 @@ impl Instance {
 }
 
 /// What sharing drawn images as dmabufs takes.
-const EXPORT: [&std::ffi::CStr; 4] = [
+const EXPORT: [&std::ffi::CStr; 5] = [
     ash::khr::external_memory_fd::NAME,
+    ash::khr::external_semaphore_fd::NAME,
     ash::ext::external_memory_dma_buf::NAME,
     ash::ext::image_drm_format_modifier::NAME,
     ash::ext::queue_family_foreign::NAME,

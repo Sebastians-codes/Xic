@@ -1,12 +1,16 @@
 //! What a client's window shows: its surfaces and popups as scene elements,
 //! the surface a point is on, and their pixels for drawing.
 
+use std::os::fd::{AsFd, BorrowedFd};
+
 use layout::{Point, Rect};
 
 use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
+use crate::backend::fence::{self, Access};
 use crate::config;
+use crate::log::Level;
 use crate::render::cpu::{Image, Pixels};
-use crate::render::scene::{Content, Element, Sampling, Shown, SurfaceKey};
+use crate::render::scene::{Content, Element, Sampling, Scene, Shown, SurfaceKey};
 use crate::shell::{Kind, XdgId};
 use crate::surface::dmabuf::Dmabuf;
 use crate::surface::shm::{Layout, Memory, PoolId, XRGB8888};
@@ -146,6 +150,32 @@ impl Server {
         found
     }
 
+    /// A frame of `scene` is being drawn and signals `fence` when done: the
+    /// dmabufs it shows carry that, so a client writing to one waits.
+    pub fn read_by(&self, scene: &Scene, fence: BorrowedFd<'_>) {
+        for element in &scene.elements {
+            let Content::Surface(shown) = element.content else {
+                continue;
+            };
+            let Some(plane) = self.dmabuf_of(shown.key).and_then(|d| d.planes.first()) else {
+                continue;
+            };
+            if let Err(error) = fence::attach(plane.fd.as_fd(), fence, Access::Read) {
+                crate::log!(Level::Debug, "a client's dmabuf takes no fence: {error}");
+            }
+        }
+    }
+
+    /// The dmabuf a surface shows.
+    fn dmabuf_of(&self, key: SurfaceKey) -> Option<&Dmabuf> {
+        let resources = &self.clients.get(key.client)?.resources;
+        let attached = resources.surfaces.get(key.surface)?.current.buffer?;
+        match &resources.shm.buffer(attached.buffer)?.memory {
+            Memory::Dmabuf(dmabuf) => Some(dmabuf),
+            Memory::Pool(_) => None,
+        }
+    }
+
     /// Clients' pixels, for drawing a scene.
     pub fn pixels(&mut self) -> ClientPixels<'_> {
         ClientPixels {
@@ -253,16 +283,6 @@ impl ClientPixels<'_> {
         }
     }
 
-    /// The dmabuf a surface shows.
-    fn shown_dmabuf(&self, key: SurfaceKey) -> Option<&Dmabuf> {
-        let resources = &self.server.clients.get(key.client)?.resources;
-        let attached = resources.surfaces.get(key.surface)?.current.buffer?;
-        match &resources.shm.buffer(attached.buffer)?.memory {
-            Memory::Dmabuf(dmabuf) => Some(dmabuf),
-            Memory::Pool(_) => None,
-        }
-    }
-
     /// Raw pixels of a buffer row; `None` when the memory is gone.
     fn copy(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> Option<bool> {
         let Some((layout, pool, resources)) = self.attached(key) else {
@@ -296,7 +316,7 @@ impl Pixels for ClientPixels<'_> {
     }
 
     fn image(&mut self, key: SurfaceKey) -> Option<Image> {
-        if let Some(dmabuf) = self.shown_dmabuf(key) {
+        if let Some(dmabuf) = self.server.dmabuf_of(key) {
             return Some(Image {
                 width: dmabuf.width,
                 height: dmabuf.height,
@@ -314,7 +334,7 @@ impl Pixels for ClientPixels<'_> {
     }
 
     fn dmabuf(&self, key: SurfaceKey) -> Option<&Dmabuf> {
-        self.shown_dmabuf(key)
+        self.server.dmabuf_of(key)
     }
 
     fn read(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> bool {

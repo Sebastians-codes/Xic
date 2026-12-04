@@ -9,7 +9,7 @@
 //! (`cache`, pure, decides what), their dmabufs are
 //! sampled where they are. All `unsafe` of the renderer is in
 //! `loader`, `device`, `buffer`, `image`, `export`, `import`, `textures`,
-//! `pipeline` and `commands`.
+//! `pipeline`, `signal` and `commands`.
 
 #[allow(unsafe_code)]
 mod buffer;
@@ -31,6 +31,8 @@ pub mod loader;
 mod pipeline;
 mod renderer;
 pub mod select;
+#[allow(unsafe_code)]
+mod signal;
 #[allow(unsafe_code)]
 mod textures;
 #[allow(unsafe_code)]
