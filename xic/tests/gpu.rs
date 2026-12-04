@@ -12,12 +12,12 @@ use std::time::Duration;
 use validated::Validated;
 
 use counting::allocations;
-use layout::Size;
+use layout::{Rect, Size};
 use xic::backend::{Event, gpu_choice};
 use xic::desktop::{Desktop, Options};
 use xic::input::bindings::key;
 use xic::render::cpu::{self, Canvas, NoPixels};
-use xic::render::scene::Scene;
+use xic::render::scene::{Content, Element, Scene};
 use xic::render::vulkan::{Error, Renderer};
 
 const SIZE: Size = Size { w: 2560, h: 1600 };
@@ -147,4 +147,34 @@ fn drawing_a_frame_allocates_nothing() {
         }
     });
     assert_eq!(counted, 0);
+}
+
+/// `count` fills of two pixels square, in rows.
+fn crowd(count: i32) -> Scene {
+    let at = |n: i32| Rect::new(n % 800 * 3, n / 800 * 3, 2, 2);
+    let colour = |n: i32| (n.wrapping_mul(2_654_435_761_u32 as i32) as u32) & 0x00ff_ffff;
+    Scene {
+        size: SIZE,
+        elements: (0..count)
+            .map(|n| Element::new(Content::Fill, at(n), colour(n)))
+            .collect(),
+    }
+}
+
+#[test]
+fn a_frame_with_more_rectangles_than_room_was_made_for_draws_them_all() {
+    let _validated = Validated::ask();
+    let mut renderer = renderer();
+    for count in [10, 5_000, 20, 40_000] {
+        assert_same(&mut renderer, &crowd(count));
+    }
+}
+
+#[test]
+fn a_frame_with_more_rectangles_than_the_most_is_refused() {
+    let _validated = Validated::ask();
+    let mut renderer = renderer();
+    let refused = renderer.draw(&crowd(70_000), &mut NoPixels);
+    assert!(matches!(refused, Err(Error::TooMuch)), "{refused:?}");
+    assert_same(&mut renderer, &crowd(10));
 }

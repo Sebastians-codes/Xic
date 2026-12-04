@@ -121,17 +121,33 @@ impl Commands {
         pipeline: &Pipeline,
         textures: vk::DescriptorSet,
     ) -> Result<(), Error> {
-        // SAFETY: a new buffer and the idle `once`; the image, buffers,
-        // pipeline and set outlive every submission of the recordings.
+        self.record_draw(image, frame, pipeline, textures)?;
+        // SAFETY: the idle `once`, and a new image.
         unsafe {
-            self.record(image.draw, |cmd| {
-                self.draw(cmd, image, frame, pipeline, textures);
-            })?;
             self.record(self.once, |cmd| {
                 self.turn(cmd, image, Turn::First);
             })?;
         }
         self.submit(&[self.once], &[])
+    }
+
+    /// Records an image's draw, again if what it draws from changed. No
+    /// submission of it may be pending.
+    pub fn record_draw(
+        &self,
+        image: &Image,
+        frame: &Frame,
+        pipeline: &Pipeline,
+        textures: vk::DescriptorSet,
+    ) -> Result<(), Error> {
+        // SAFETY: the image's own idle buffer (its pool lets it be recorded
+        // again); the image, buffers, pipeline and set outlive every
+        // submission of the recording.
+        unsafe {
+            self.record(image.draw, |cmd| {
+                self.draw(cmd, image, frame, pipeline, textures);
+            })
+        }
     }
 
     /// # Safety

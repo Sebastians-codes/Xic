@@ -222,8 +222,23 @@ impl Renderer {
         Ok(())
     }
 
-    /// Writes the rectangles of the frame.
+    /// Writes the rectangles of the frame, making room first if there are
+    /// more than ever before.
     fn write(&mut self, scene: &Scene, areas: &[Rect]) -> Result<(), Error> {
+        let mut count = self.put(scene, areas);
+        if count > CAPACITY {
+            return Err(Error::TooMuch);
+        }
+        if count > self.frame.room {
+            self.grow(count)?;
+            count = self.put(scene, areas);
+        }
+        self.frame.count(count as u32);
+        Ok(())
+    }
+
+    /// Writes the rectangles there is room for and counts all.
+    fn put(&mut self, scene: &Scene, areas: &[Rect]) -> usize {
         let (cache, frame) = (&self.cache, &mut self.frame);
         let mut count = 0;
         instances::each(
@@ -231,16 +246,26 @@ impl Renderer {
             areas,
             |key| cache.texture(key),
             |instance| {
-                if count < CAPACITY {
+                if count < frame.room {
                     frame.put(count, instance);
                 }
                 count += 1;
             },
         );
-        if count > CAPACITY {
-            return Err(Error::TooMuch);
+        count
+    }
+
+    /// Nothing is in flight: the last frame has been waited for.
+    fn grow(&mut self, count: usize) -> Result<(), Error> {
+        self.frame.grow(&self.device, count)?;
+        let set = self.textures.set;
+        for index in 0..self.images.len() {
+            let image = &self.images[index];
+            let recorded = self
+                .commands
+                .record_draw(image, &self.frame, &self.pipeline, set);
+            self.checked(recorded)?;
         }
-        frame.count(count as u32);
         Ok(())
     }
 

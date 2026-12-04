@@ -9,6 +9,9 @@ use super::{Error, call};
 
 /// The most rectangles in one frame.
 pub const CAPACITY: usize = 1 << 16;
+/// Room is made for this many at first, and for more when a frame has more:
+/// the memory is mapped, so it counts as ours.
+const FIRST: usize = 1 << 10;
 
 /// A buffer mapped for as long as it lives.
 pub struct Buffer {
@@ -87,6 +90,8 @@ impl Buffer {
 /// What every frame is drawn from.
 pub struct Frame {
     pub rectangles: Buffer,
+    /// How many rectangles there is room for.
+    pub room: usize,
     pub indirect: Buffer,
 }
 
@@ -96,16 +101,27 @@ const DRAW_WORDS: usize = size_of::<vk::DrawIndirectCommand>() / 4;
 impl Frame {
     pub fn new(device: &Device) -> Result<Self, Error> {
         Ok(Frame {
-            rectangles: Buffer::new(
-                device,
-                CAPACITY * INSTANCE_WORDS,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
-            )?,
+            rectangles: Self::rectangles(device, FIRST)?,
+            room: FIRST,
             indirect: Buffer::new(device, DRAW_WORDS, vk::BufferUsageFlags::INDIRECT_BUFFER)?,
         })
     }
 
-    /// Writes the rectangle at `index`, below `CAPACITY`.
+    fn rectangles(device: &Device, room: usize) -> Result<Buffer, Error> {
+        let usage = vk::BufferUsageFlags::VERTEX_BUFFER;
+        Buffer::new(device, room * INSTANCE_WORDS, usage)
+    }
+
+    /// Makes room for `count` rectangles, at most `CAPACITY`. The GPU must be
+    /// idle, and the draws recorded with the old buffer recorded again.
+    pub fn grow(&mut self, device: &Device, count: usize) -> Result<(), Error> {
+        let room = count.next_power_of_two().min(CAPACITY);
+        self.rectangles = Self::rectangles(device, room)?;
+        self.room = room;
+        Ok(())
+    }
+
+    /// Writes the rectangle at `index`, below `room`.
     pub fn put(&mut self, index: usize, instance: Instance) {
         let at = &mut self.rectangles.words()[index * INSTANCE_WORDS..][..INSTANCE_WORDS];
         let [x, y, w, h] = instance.rect.map(i32::cast_unsigned);
