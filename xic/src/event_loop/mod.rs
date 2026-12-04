@@ -4,7 +4,9 @@
 //! hook. Single-threaded, and with nothing to do it sleeps: it limits a wait
 //! only while a held key is due to repeat.
 
-use std::fmt::Write;
+mod arrange;
+mod recording;
+
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -12,6 +14,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use layout::Size;
 use wire::conn::{Conn, Fill};
 
 use crate::backend::headless::Headless;
@@ -21,9 +24,9 @@ use crate::backend::poll::PollSet;
 use crate::backend::{Event, peer};
 use crate::desktop::{self, Desktop};
 use crate::log::Level;
-use crate::record::{Record, Recorder};
+use crate::record::Recorder;
 use crate::render::scene::Scene;
-use crate::server::{ClientId, Server, Settings, Trust, registry};
+use crate::server::{ClientId, Order, Server, Settings, Trust, Wish, registry};
 use crate::wakeups::Wakeups;
 
 /// Everything that can happen to the server.
@@ -42,6 +45,8 @@ pub enum Input {
     Backend(Event),
     /// A frame was shown.
     Frame,
+    /// The backend has a keymap, of this size, for our clients.
+    Keymap(OwnedFd, u32),
     /// A client's surface came into sight or left it.
     Shown {
         client: ClientId,
@@ -67,6 +72,11 @@ pub struct EventLoop {
     /// Reused every turn.
     scene: Scene,
     heard: Vec<Event>,
+    /// Reused while passing wishes and orders between server and desktop.
+    wishes: Vec<Wish>,
+    orders: Vec<Order>,
+    /// The monitor size the clients were last told.
+    told_size: Size,
     listener: Option<Listener>,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
@@ -109,6 +119,9 @@ impl EventLoop {
             desktop: Desktop::new(options),
             scene: Scene::default(),
             heard: Vec::new(),
+            wishes: Vec::new(),
+            orders: Vec::new(),
+            told_size: Size::default(),
             listener: None,
             refusing: None,
             settings,
@@ -155,6 +168,13 @@ impl EventLoop {
 
     pub fn frame(&mut self) {
         self.input(Input::Frame);
+    }
+
+    /// Reads a client's buffer, as whatever displays it would.
+    pub fn read_buffer(&mut self, client: ClientId, buffer: u32, into: &mut Vec<u8>) -> bool {
+        let read = self.server.read_buffer(client, buffer, into);
+        self.arrange();
+        read
     }
 
     pub fn set_shown(&mut self, client: ClientId, surface: u32, shown: bool) {
@@ -213,98 +233,30 @@ impl EventLoop {
             }
             Input::Due => self.desktop.timeout(),
             Input::Host => self.hear_host(),
-            Input::Backend(event) => self.desktop.handle(event, self.server.shared.now),
+            Input::Backend(event) => {
+                if event == Event::Frame {
+                    self.server.frame();
+                }
+                self.desktop.handle(event, self.server.shared.now);
+            }
             Input::Frame => {
                 self.server.frame();
+                self.desktop.handle(Event::Frame, self.server.shared.now);
                 self.refusing = None;
             }
+            Input::Keymap(keymap, size) => self.server.set_keymap(keymap, size),
             Input::Shown {
                 client,
                 surface,
                 shown,
             } => self.server.set_shown(client, surface, shown),
         }
+        self.arrange();
         self.note_departures();
         if cfg!(debug_assertions) {
             self.server.check_invariants();
         }
         added
-    }
-
-    fn record(&mut self, record: &Record<'_>) {
-        let Some(recorder) = &mut self.recorder else {
-            return;
-        };
-        if let Err(error) = recorder.write(record) {
-            crate::log!(Level::Error, "recording stopped: {error}");
-            self.recorder = None;
-        }
-    }
-
-    /// Records the inputs that are complete as they arrive. Sockets are
-    /// recorded by what is read from them, and the host by the events it
-    /// turns into.
-    fn record_input(&mut self, input: &Input) {
-        if self.recorder.is_none() {
-            return;
-        }
-        match *input {
-            Input::Clock(now) => self.record(&Record::Clock(now)),
-            Input::Due => self.record(&Record::Due),
-            Input::Backend(event) => self.record(&Record::Event(event)),
-            Input::Frame => self.record(&Record::Frame),
-            Input::Shown {
-                client,
-                surface,
-                shown,
-            } => {
-                // For a client already gone it changes nothing.
-                if let Some(client) = self.server.client(client) {
-                    let number = client.number;
-                    self.record(&Record::Shown {
-                        number,
-                        surface,
-                        shown,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn add(&mut self, conn: Conn, trust: Trust) -> ClientId {
-        let id = self.server.add(conn, trust);
-        if let Some(client) = self.server.client(id) {
-            let number = client.number;
-            self.record(&Record::Connect { number, trust });
-        }
-        id
-    }
-
-    fn note_departures(&mut self) {
-        if self.recorder.is_none() {
-            self.server.departed().for_each(drop);
-            return;
-        }
-        let gone: Vec<u64> = self.server.departed().collect();
-        for number in gone {
-            self.record(&Record::Gone { number });
-        }
-    }
-
-    /// The state as text (`xic dump`): the layout, then every client's
-    /// objects.
-    pub fn dump(&self) -> String {
-        let mut text = self.desktop.layout().dump();
-        for (_, client) in self.server.clients() {
-            // Writing to a String cannot fail.
-            let _ = write!(text, "client {} {:?}:", client.number, client.trust);
-            for (id, object) in client.objects.iter() {
-                let _ = write!(text, " {}@{id}v{}", object.iface.name(), object.version);
-            }
-            text.push('\n');
-        }
-        text
     }
 
     /// Reads the host and feeds what it said back in as inputs.
@@ -316,6 +268,10 @@ impl EventLoop {
         if let Err(error) = nested.read(&mut heard) {
             crate::log!(Level::Error, "{error}");
             heard.push(Event::Closed);
+        }
+        let keymap = nested.take_keymap();
+        if let Some((keymap, size)) = keymap {
+            self.input(Input::Keymap(keymap, size));
         }
         for event in heard.drain(..) {
             self.input(Input::Backend(event));
@@ -342,9 +298,11 @@ impl EventLoop {
         let Backend::Nested(nested) = &mut self.backend else {
             return Ok(());
         };
-        if self.desktop.dirty() && nested.ready() {
+        let waiting = self.server.wants_frames();
+        if (self.desktop.dirty() || waiting) && nested.ready() {
             self.desktop.compose(&mut self.scene);
-            if nested.present(&self.scene, self.desktop.animating())? == Presented::Later {
+            let again = self.desktop.animating() || waiting;
+            if nested.present(&self.scene, again)? == Presented::Later {
                 self.desktop.redraw();
             }
         }
@@ -363,6 +321,7 @@ impl EventLoop {
     /// stand-in for a turn.
     pub fn settle_output(&mut self) {
         self.server.flush_all();
+        self.arrange();
         self.note_departures();
     }
 
@@ -444,6 +403,8 @@ impl EventLoop {
             self.accept();
         }
         self.server.flush_all();
+        // A client lost while writing takes its windows along.
+        self.arrange();
         self.note_departures();
         self.present()?;
         Ok(ready)

@@ -1,0 +1,33 @@
+//! The turn between the server and the desktop after every input.
+
+use super::EventLoop;
+
+impl EventLoop {
+    /// Passes what clients' windows asked on to the desktop, and its answers
+    /// back, until neither has more to say.
+    pub(super) fn arrange(&mut self) {
+        let now = self.server.shared.now;
+        loop {
+            std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
+            for wish in self.wishes.drain(..) {
+                self.desktop.wish(wish, now);
+            }
+            self.desktop.take_orders(&mut self.orders);
+            for order in self.orders.drain(..) {
+                self.server.obey(order);
+            }
+            if self.desktop.size() != self.told_size {
+                self.told_size = self.desktop.size();
+                if let Some(output) = self.desktop.output() {
+                    self.server.set_output(output);
+                }
+            }
+            self.server.shared.new_window_size = self.desktop.new_window_size();
+            self.server.tell();
+            // Telling a client can fail it, and its windows then leave.
+            if self.server.shared.wishes.is_empty() {
+                return;
+            }
+        }
+    }
+}

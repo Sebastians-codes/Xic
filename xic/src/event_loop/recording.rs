@@ -1,0 +1,89 @@
+//! What the loop writes down while recording, and its state as text.
+
+use std::fmt::Write;
+
+use wire::conn::Conn;
+
+use super::{EventLoop, Input};
+use crate::log::Level;
+use crate::record::Record;
+use crate::server::{ClientId, Trust};
+
+impl EventLoop {
+    pub(super) fn record(&mut self, record: &Record<'_>) {
+        let Some(recorder) = &mut self.recorder else {
+            return;
+        };
+        if let Err(error) = recorder.write(record) {
+            crate::log!(Level::Error, "recording stopped: {error}");
+            self.recorder = None;
+        }
+    }
+
+    /// Records the inputs that are complete as they arrive. Sockets are
+    /// recorded by what is read from them, and the host by the events it
+    /// turns into.
+    pub(super) fn record_input(&mut self, input: &Input) {
+        if self.recorder.is_none() {
+            return;
+        }
+        match *input {
+            Input::Clock(now) => self.record(&Record::Clock(now)),
+            Input::Due => self.record(&Record::Due),
+            Input::Backend(event) => self.record(&Record::Event(event)),
+            Input::Frame => self.record(&Record::Frame),
+            Input::Keymap(_, size) => self.record(&Record::Keymap(size)),
+            Input::Shown {
+                client,
+                surface,
+                shown,
+            } => {
+                // For a client already gone it changes nothing.
+                if let Some(client) = self.server.client(client) {
+                    let number = client.number;
+                    self.record(&Record::Shown {
+                        number,
+                        surface,
+                        shown,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn add(&mut self, conn: Conn, trust: Trust) -> ClientId {
+        let id = self.server.add(conn, trust);
+        if let Some(client) = self.server.client(id) {
+            let number = client.number;
+            self.record(&Record::Connect { number, trust });
+        }
+        id
+    }
+
+    pub(super) fn note_departures(&mut self) {
+        if self.recorder.is_none() {
+            self.server.departed().for_each(drop);
+            return;
+        }
+        let gone: Vec<u64> = self.server.departed().collect();
+        for number in gone {
+            self.record(&Record::Gone { number });
+        }
+    }
+
+    /// The state as text (`xic dump`): the layout, then every client's
+    /// objects.
+    pub fn dump(&self) -> String {
+        let mut text = self.desktop.layout().dump();
+        for (_, client) in self.server.clients() {
+            // Writing to a String cannot fail.
+            let _ = write!(text, "client {} {:?}:", client.number, client.trust);
+            for (id, object) in client.objects.iter() {
+                let _ = write!(text, " {}@{id}v{}", object.iface.name(), object.version);
+            }
+            text.push('\n');
+        }
+        text
+    }
+}

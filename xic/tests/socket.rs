@@ -17,7 +17,8 @@ fn runtime_dir() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     // Short: socket paths have about a hundred bytes.
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("rt{n}"));
+    let dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("rt{n}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

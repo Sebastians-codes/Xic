@@ -301,3 +301,15 @@ fn a_replay_keeps_no_descriptor_of_a_pool_that_is_gone() {
     assert!(kept < POOLS / 3, "{kept} descriptors kept");
     assert_eq!(again.server.dump(), server.dump());
 }
+
+#[test]
+fn a_keymap_from_the_backend_is_replayed() {
+    let path = temporary("keymap");
+    let (mut server, mut client, _) = drawer(&path);
+    server.input(Input::Keymap(pool_file(100), 100));
+    client.roundtrip(&mut server);
+    let file = std::fs::read(&path).unwrap();
+    let again = replayed(&file, None);
+    let keymap = again.server.server().shared.keymap.as_ref();
+    assert_eq!(keymap.map(|k| k.1), Some(100));
+}

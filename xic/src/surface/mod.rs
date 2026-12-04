@@ -37,6 +37,9 @@ pub enum Role {
     #[default]
     None,
     Subsurface,
+    /// An `xdg_toplevel`, or about to be one again.
+    Toplevel,
+    Popup,
     /// Taken by `wl_pointer.set_cursor` once there is a seat.
     Cursor,
 }

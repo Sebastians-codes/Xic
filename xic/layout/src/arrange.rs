@@ -1,8 +1,8 @@
 //! Where every window is: strip positions and column heights turned into
 //! rectangles in global coordinates.
 
-use crate::column::Column;
-use crate::geom::{Logical, Rect};
+use crate::column::{Column, FULL};
+use crate::geom::{Logical, Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
 use crate::strip::Screen;
@@ -53,6 +53,23 @@ pub(crate) fn each_window(
 }
 
 impl Layout {
+    /// The size a window opened now would get; `None` with no monitor.
+    pub fn new_window_size(&self) -> Option<Size> {
+        let screen = self.screen_of(self.current)?;
+        let alone = self.workspaces[self.current.0].columns.is_empty();
+        let share = if alone {
+            FULL
+        } else {
+            self.config.default_width
+        };
+        let width = screen.share_width(share);
+        let height = (screen.work.size.h - 2 * screen.config.gaps).max(1);
+        Some(Size {
+            w: width,
+            h: height,
+        })
+    }
+
     /// `None` for unknown or floating windows, or with no monitor connected.
     pub fn placement(&self, window: WindowId) -> Option<Placement> {
         let ws = self.workspace_of(window)?;

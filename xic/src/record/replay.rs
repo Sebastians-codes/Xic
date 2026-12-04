@@ -126,6 +126,10 @@ impl Replayed {
             Record::Clock(now) => Input::Clock(now),
             Record::Due => Input::Due,
             Record::Event(event) => Input::Backend(event),
+            Record::Keymap(size) => {
+                let keymap = shm::anonymous(u64::from(size))?;
+                Input::Keymap(keymap, size)
+            }
         };
         self.server.input(input);
         Ok(())

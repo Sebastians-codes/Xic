@@ -1,0 +1,203 @@
+//! One client's `xdg_shell` surfaces: what role each has taken, the
+//! configure/ack exchange and when it is mapped. Pure: handlers send what it
+//! says. It knows no wire protocol and nothing of the layout.
+
+pub mod positioner;
+mod serials;
+mod shape;
+
+#[cfg(test)]
+mod tests;
+
+use crate::handles::{Handle, Slots};
+use crate::surface::{Rect, SurfaceId};
+
+pub use positioner::Positioner;
+pub use serials::Serials;
+pub use shape::Shape;
+
+/// The most `xdg_surface`s one client may have: each may be a window.
+pub const MAX_SURFACES: usize = 128;
+
+pub type XdgId = Handle<XSurface>;
+
+#[derive(Debug, Default)]
+pub struct Toplevel {
+    pub object: u32,
+    pub title: String,
+    pub app_id: String,
+    /// `(0, 0)`: no limit.
+    pub min: (i32, i32),
+    pub max: (i32, i32),
+    /// The decoration object, if the client made one.
+    pub decoration: Option<u32>,
+    /// What it asked for itself.
+    pub wants_fullscreen: bool,
+    /// What it should be told.
+    pub shape: Shape,
+    /// What it was told last.
+    pub told: Option<Shape>,
+}
+
+impl Toplevel {
+    /// Limits that contradict each other.
+    pub fn limits_clash(&self) -> bool {
+        let clash = |min: i32, max: i32| min > 0 && max > 0 && min > max;
+        clash(self.min.0, self.max.0) || clash(self.min.1, self.max.1)
+    }
+}
+
+#[derive(Debug)]
+pub struct Popup {
+    pub object: u32,
+    pub parent: XdgId,
+    /// Relative to the parent's window geometry.
+    pub place: Rect,
+    /// It asked to be dismissed when focus goes elsewhere.
+    pub grabbed: bool,
+}
+
+#[derive(Debug, Default)]
+pub enum Kind {
+    #[default]
+    Bare,
+    Toplevel(Toplevel),
+    Popup(Popup),
+}
+
+#[derive(Debug)]
+pub struct XSurface {
+    pub surface: SurfaceId,
+    /// The `wl_surface`, `xdg_surface` and `xdg_wm_base` objects.
+    pub wl_surface: u32,
+    pub object: u32,
+    pub base: u32,
+    pub kind: Kind,
+    pub serials: Serials,
+    /// The first configure after (re)construction has gone out.
+    pub configured: bool,
+    pub mapped: bool,
+    pub geometry: Option<Rect>,
+}
+
+/// What a commit means for the shell.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Commit {
+    Nothing,
+    /// The initial commit: answer with a configure.
+    Configure,
+    Map,
+    Unmap,
+}
+
+/// A buffer was committed before the first configure was acknowledged.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct Unconfigured;
+
+#[derive(Debug, Default)]
+pub struct Shell {
+    all: Slots<XSurface>,
+    count: usize,
+}
+
+impl Shell {
+    /// `None` when the client already has [`MAX_SURFACES`].
+    pub fn create(
+        &mut self,
+        surface: SurfaceId,
+        wl_surface: u32,
+        object: u32,
+        base: u32,
+    ) -> Option<XdgId> {
+        if self.count >= MAX_SURFACES {
+            return None;
+        }
+        self.count += 1;
+        Some(self.all.insert(XSurface {
+            surface,
+            wl_surface,
+            object,
+            base,
+            kind: Kind::Bare,
+            serials: Serials::default(),
+            configured: false,
+            mapped: false,
+            geometry: None,
+        }))
+    }
+
+    pub fn remove(&mut self, id: XdgId) -> Option<XSurface> {
+        let removed = self.all.remove(id)?;
+        self.count -= 1;
+        Some(removed)
+    }
+
+    pub fn get(&self, id: XdgId) -> Option<&XSurface> {
+        self.all.get(id)
+    }
+
+    pub fn get_mut(&mut self, id: XdgId) -> Option<&mut XSurface> {
+        self.all.get_mut(id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (XdgId, &XSurface)> {
+        self.all.iter()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.all.capacity()
+    }
+
+    pub fn at(&self, index: usize) -> Option<XdgId> {
+        self.all.handle_at(index)
+    }
+
+    pub fn of_surface(&self, surface: SurfaceId) -> Option<XdgId> {
+        let found = self.iter().find(|(_, x)| x.surface == surface);
+        found.map(|(id, _)| id)
+    }
+
+    pub fn has_popup_on(&self, parent: XdgId) -> bool {
+        self.iter()
+            .any(|(_, x)| matches!(&x.kind, Kind::Popup(p) if p.parent == parent))
+    }
+
+    /// A commit of its surface, which will then have content or not.
+    pub fn commit(&mut self, id: XdgId, content: bool) -> Result<Commit, Unconfigured> {
+        let Some(x) = self.all.get_mut(id) else {
+            return Ok(Commit::Nothing);
+        };
+        let constructed = !matches!(x.kind, Kind::Bare);
+        if x.mapped {
+            if content {
+                return Ok(Commit::Nothing);
+            }
+            x.reset();
+            return Ok(Commit::Unmap);
+        }
+        match content {
+            true if constructed && x.serials.acknowledged() => {
+                x.mapped = true;
+                Ok(Commit::Map)
+            }
+            true => Err(Unconfigured),
+            false if constructed && !x.configured => {
+                x.configured = true;
+                Ok(Commit::Configure)
+            }
+            false => Ok(Commit::Nothing),
+        }
+    }
+}
+
+impl XSurface {
+    /// Back to before the initial commit.
+    pub fn reset(&mut self) {
+        self.mapped = false;
+        self.configured = false;
+        self.serials = Serials::default();
+        if let Kind::Toplevel(t) = &mut self.kind {
+            t.told = None;
+        }
+    }
+}

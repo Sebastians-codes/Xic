@@ -2,6 +2,7 @@
 //! and the passed-in time. Pure: it turns input into layout actions and the
 //! layout into a scene. It draws nothing and talks to no one.
 
+mod clients;
 mod pointer;
 mod repeat;
 
@@ -15,6 +16,8 @@ use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Command, Held};
 use crate::render::scene::{self, Paint, Scene};
+use clients::Clients;
+
 use repeat::Repeat;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -37,6 +40,7 @@ pub struct Desktop {
     /// Each window's number, which also picks its colour.
     numbers: Vec<(WindowId, u32)>,
     opened: u32,
+    clients: Clients,
     /// Reused for every action.
     effects: Vec<Effect>,
     /// The time of the event being handled.
@@ -69,6 +73,7 @@ impl Desktop {
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
+            clients: Clients::default(),
             effects: Vec::new(),
             now: Duration::ZERO,
             dirty: false,
@@ -196,16 +201,20 @@ impl Desktop {
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
         self.layout.apply(action, self.now, &mut effects);
-        for effect in &effects {
-            if let Effect::Opened(window) = *effect {
-                self.opened += 1;
-                self.numbers.push((window, self.opened));
+        let mut closing = None;
+        for &effect in &effects {
+            match effect {
+                Effect::Opened(window) => {
+                    self.opened += 1;
+                    self.numbers.push((window, self.opened));
+                }
+                Effect::RequestClose(window) if !self.clients.is_client(window) => {
+                    closing = Some(window);
+                }
+                _ => {}
             }
+            self.clients.hear(effect);
         }
-        let closing = effects.iter().find_map(|e| match e {
-            Effect::RequestClose(window) => Some(*window),
-            _ => None,
-        });
         self.effects = effects;
         self.dirty = true;
         // A demo window closes as soon as it is asked to.

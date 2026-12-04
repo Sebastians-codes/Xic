@@ -65,7 +65,20 @@ pub const GLOBALS: &[Global] = &[
     core(Iface::WlCompositor, 6, handlers::wl_compositor::bind),
     core(Iface::WlShm, 2, handlers::wl_shm::bind),
     core(Iface::WlSubcompositor, 1, handlers::wl_subcompositor::bind),
+    core(Iface::XdgWmBase, 6, handlers::xdg_wm_base::bind),
+    core(
+        Iface::ZxdgDecorationManagerV1,
+        1,
+        handlers::zxdg_decoration_manager_v1::bind,
+    ),
+    core(Iface::WlSeat, 7, handlers::wl_seat::bind),
 ];
+
+/// The highest registry name the fixed table uses; outputs are named after
+/// it.
+pub fn last_name(globals: &[Global]) -> u32 {
+    globals.len() as u32
+}
 
 /// The globals a client may see, each with its registry name. A name is the
 /// table position plus one, the same for every client.

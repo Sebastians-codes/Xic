@@ -99,6 +99,39 @@ impl Workspace {
         (self.focus < self.columns.len()).then(|| self.take(self.focus))
     }
 
+    /// A fullscreen window needs a column to itself; one leaving a stack takes
+    /// the stack's width and pin along, so leaving fullscreen restores them.
+    /// Focus stays on whatever had it.
+    pub(crate) fn set_fullscreen(&mut self, window: WindowId, on: bool) {
+        let found =
+            self.columns.iter().enumerate().find_map(|(c, column)| {
+                Some((c, column.windows.iter().position(|&w| w == window)?))
+            });
+        let Some((c, row)) = found else {
+            return;
+        };
+        if c == self.focus {
+            self.view.follow();
+        }
+        let column = &mut self.columns[c];
+        if !on || column.windows.len() == 1 {
+            column.fullscreen = on;
+            return;
+        }
+        let had_focus = c == self.focus && column.focus == row;
+        column.remove(row);
+        let own = Column {
+            width: column.width,
+            pinned: column.pinned,
+            fullscreen: true,
+            ..Column::new(window)
+        };
+        self.columns.insert(c + 1, own);
+        if had_focus || self.focus > c {
+            self.focus += 1;
+        }
+    }
+
     /// Removes a window wherever it is; false when it isn't here.
     pub(crate) fn remove_window(&mut self, window: WindowId) -> bool {
         if let Some(i) = self.floating.iter().position(|&w| w == window) {

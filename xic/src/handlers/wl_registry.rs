@@ -1,12 +1,16 @@
 //! `wl_registry`: `bind`.
 
 use wire::codec::NewId;
+use wire::proto::Iface;
 use wire::proto::wl_registry::Request;
 
-use crate::server::{Cx, Fault, Global, Object, registry};
+use crate::server::{Cx, Data, Fault, Global, OUTPUT_VERSION, Object, registry};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Result<(), Fault> {
     let Request::Bind { name, id: new } = request;
+    if cx.shared.outputs.get(name).is_some() {
+        return bind_output(cx, id, name, new);
+    }
     let global = find(cx, name).ok_or(Fault::invalid_object(id, "no such global"))?;
     if !admits(global, new) {
         return Err(Fault::invalid_object(
@@ -16,6 +20,19 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
     }
     cx.create(new.id, global.iface, new.version)?;
     (global.bind)(cx, new.id)
+}
+
+fn bind_output(cx: &mut Cx<'_>, id: u32, name: u32, new: NewId<'_>) -> Result<(), Fault> {
+    let iface = Iface::WlOutput;
+    if new.interface != iface.name() || !(1..=OUTPUT_VERSION).contains(&new.version) {
+        return Err(Fault::invalid_object(
+            id,
+            "wrong interface or version for the global",
+        ));
+    }
+    cx.create(new.id, iface, new.version)?;
+    cx.resources.set(new.id, Data::Output(name));
+    cx.describe_output(new.id, name)
 }
 
 /// A global this client can see; one it cannot see does not exist for it.
@@ -32,8 +49,6 @@ fn admits(global: &Global, new: NewId<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use wire::proto::Iface;
-
     use super::*;
     use crate::server::registry::GLOBALS;
 

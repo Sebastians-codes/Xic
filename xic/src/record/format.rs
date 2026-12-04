@@ -55,6 +55,8 @@ pub enum Record<'a> {
     Clock(Duration),
     Due,
     Event(Event),
+    /// The backend gave a keymap; of its descriptor, only the size counts.
+    Keymap(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +122,10 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             put_event(out, *event);
         }
         Record::Frame => out.push(7),
+        Record::Keymap(size) => {
+            out.push(9);
+            put32(out, *size);
+        }
         Record::Shown {
             number,
             surface,
@@ -262,6 +268,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         5 => Record::Due,
         6 => Record::Event(event(body)?),
         7 => Record::Frame,
+        9 => Record::Keymap(body.u32()?),
         8 => Record::Shown {
             number: body.u64()?,
             surface: body.u32()?,

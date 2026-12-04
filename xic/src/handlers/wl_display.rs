@@ -4,7 +4,7 @@ use wire::proto::wl_display::Request;
 use wire::proto::{Iface, wl_registry};
 
 use super::wl_callback;
-use crate::server::{Cx, Fault, Object, registry};
+use crate::server::{Cx, Fault, OUTPUT_VERSION, Object, registry};
 
 pub fn request(cx: &mut Cx<'_>, _id: u32, display: Object, request: Request) -> Result<(), Fault> {
     match request {
@@ -23,6 +23,12 @@ fn get_registry(cx: &mut Cx<'_>, id: u32, version: u32) -> Result<(), Fault> {
     for (name, global) in registry::visible(cx.shared.globals, cx.trust) {
         cx.send(id, |out| {
             wl_registry::ev::global(out, id, name, global.iface.name(), global.version)
+        })?;
+    }
+    let outputs: Vec<u32> = cx.shared.outputs.iter().map(|o| o.global).collect();
+    for name in outputs {
+        cx.send(id, |out| {
+            wl_registry::ev::global(out, id, name, Iface::WlOutput.name(), OUTPUT_VERSION)
         })?;
     }
     Ok(())

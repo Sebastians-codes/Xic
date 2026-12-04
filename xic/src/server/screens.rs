@@ -1,0 +1,140 @@
+//! Telling clients about monitors and keyboards.
+
+use std::os::fd::OwnedFd;
+
+use wire::proto::{Iface, wl_output, wl_registry};
+
+use super::outputs::Change;
+use super::{ClientId, Cx, Data, Fault, OutputInfo, Server, registry};
+
+/// The `wl_output` version served.
+pub const OUTPUT_VERSION: u32 = 4;
+
+impl Cx<'_> {
+    /// Everything about the monitor behind a bound `wl_output`.
+    pub fn describe_output(&mut self, object: u32, global: u32) -> Result<(), Fault> {
+        let Some(info) = self.shared.outputs.get(global).map(|o| o.info.clone()) else {
+            return Ok(());
+        };
+        let version = self.objects.get(object).map_or(1, |o| o.version);
+        self.send(object, |out| {
+            let (x, y) = info.position;
+            // Unknown physical size, subpixel layout and no rotation.
+            wl_output::ev::geometry(out, object, x, y, 0, 0, 0, &info.make, &info.model, 0)?;
+            let current = wl_output::mode::CURRENT | wl_output::mode::PREFERRED;
+            let (width, height) = info.size;
+            wl_output::ev::mode(out, object, current, width, height, info.refresh)?;
+            if version >= 2 {
+                wl_output::ev::scale(out, object, 1)?;
+            }
+            if version >= 4 {
+                wl_output::ev::name(out, object, &info.name)?;
+                wl_output::ev::description(out, object, &info.model)?;
+            }
+            if version >= 2 {
+                wl_output::ev::done(out, object)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Announces or withdraws an output on each of the client's registries.
+    fn announce_output(&mut self, global: u32, there: bool) -> Result<(), Fault> {
+        let mut next = 0;
+        while let Some(object) = self.registry_after(next) {
+            next = object;
+            self.send(object, |out| match there {
+                true => {
+                    let name = Iface::WlOutput.name();
+                    wl_registry::ev::global(out, object, global, name, OUTPUT_VERSION)
+                }
+                false => wl_registry::ev::global_remove(out, object, global),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn registry_after(&self, id: u32) -> Option<u32> {
+        let objects = self
+            .objects
+            .iter()
+            .filter(|(_, o)| o.iface == Iface::WlRegistry);
+        objects
+            .map(|(object, _)| object)
+            .find(|&object| object > id)
+    }
+
+    fn redescribe(&mut self, global: u32) -> Result<(), Fault> {
+        for object in 0..self.resources.objects() {
+            if matches!(self.resources.data(object), Data::Output(g) if *g == global) {
+                self.describe_output(object, global)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Server {
+    fn each_client(&mut self, act: impl Fn(&mut Cx<'_>) -> Result<(), Fault>) {
+        for index in 0..self.clients.capacity() {
+            if let Some(id) = self.clients.handle_at(index) {
+                self.on_client(id, &act);
+            }
+        }
+    }
+
+    /// A monitor appeared or changed.
+    pub fn set_output(&mut self, info: OutputInfo) {
+        let after = registry::last_name(self.shared.globals);
+        match self.shared.outputs.set(info, after) {
+            Change::None => {}
+            Change::Added(global) => self.each_client(|cx| cx.announce_output(global, true)),
+            Change::Updated(global) => self.each_client(|cx| cx.redescribe(global)),
+        }
+    }
+
+    pub fn remove_output(&mut self, name: &str) {
+        if let Some(global) = self.shared.outputs.remove(name) {
+            self.each_client(|cx| cx.announce_output(global, false));
+        }
+    }
+
+    /// The keymap new keyboards get, as a backend provides it.
+    pub fn set_keymap(&mut self, keymap: OwnedFd, size: u32) {
+        self.shared.keymap = Some((keymap.into(), size));
+    }
+
+    /// Reads a client's buffer as whatever displays it would. A client whose
+    /// memory has gone is told so and dropped.
+    pub fn read_buffer(&mut self, id: ClientId, buffer: u32, into: &mut Vec<u8>) -> bool {
+        let mut read = false;
+        self.on_client(id, |cx| {
+            cx.read_buffer(buffer, into)?;
+            read = true;
+            Ok(())
+        });
+        read
+    }
+}
+
+impl Cx<'_> {
+    fn read_buffer(&mut self, buffer: u32, into: &mut Vec<u8>) -> Result<(), Fault> {
+        let found = self.resources.buffer(buffer);
+        let layout = found.and_then(|b| self.resources.shm.buffer(b));
+        let Some((layout, pool)) = layout.map(|b| (b.layout, b.pool)) else {
+            return Err(Fault::invalid_object(buffer, "not a buffer"));
+        };
+        // Checked when the buffer was made, and pools never shrink here.
+        into.resize(layout.stride as usize * layout.height as usize, 0);
+        let pool = self.resources.shm.pool_mut(pool);
+        let read = pool.map(|p| p.mapping.read(layout.offset as usize, into));
+        match read {
+            Some(Ok(())) => Ok(()),
+            _ => Err(Fault::protocol(
+                buffer,
+                wire::proto::wl_shm::error::INVALID_FD,
+                "the pool's memory is gone",
+            )),
+        }
+    }
+}

@@ -1,9 +1,10 @@
 //! `wl_surface`: pending state and `commit`.
 
-use wire::proto::Iface;
 use wire::proto::wl_surface::{Request, error};
+use wire::proto::{Iface, xdg_surface, xdg_toplevel};
 
-use crate::server::{Cx, Fault, Object, Resources};
+use crate::server::{Cx, Fault, Object, Resources, WindowRef, Wish};
+use crate::shell::{Commit, Kind, Shape, XdgId};
 use crate::surface::region::add_damage;
 use crate::surface::{Attached, Delta, Rect, SurfaceId};
 
@@ -14,6 +15,13 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
         .ok_or(Fault::invalid_object(id, "not a surface"))?;
     match request {
         Request::Destroy => {
+            if cx.resources.shell.of_surface(surface).is_some() {
+                return Err(Fault::protocol(
+                    id,
+                    error::DEFUNCT_ROLE_OBJECT,
+                    "its xdg_surface is left",
+                ));
+            }
             let resources = &mut *cx.resources;
             resources.surfaces.destroy(surface, &mut resources.effects);
             cx.settle_surfaces()
@@ -157,10 +165,107 @@ fn drop_destroyed(resources: &mut Resources, surface: SurfaceId) {
 }
 
 fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
+    drop_destroyed(cx.resources, surface);
+    let role = shell_commit(cx, surface)?;
     let resources = &mut *cx.resources;
-    drop_destroyed(resources, surface);
     let committed = resources.surfaces.commit(surface, &mut resources.effects);
     committed
         .map_err(|_| Fault::protocol(id, error::INVALID_SIZE, "size not divisible by the scale"))?;
-    cx.settle_surfaces()
+    cx.settle_surfaces()?;
+    match role {
+        Some((xdg, happened)) => shell_follow(cx, xdg, happened),
+        None => Ok(()),
+    }
+}
+
+/// What the commit means for the surface's `xdg_surface`, refusing it before
+/// anything changes if it may not happen.
+fn shell_commit(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<(XdgId, Commit)>, Fault> {
+    let Some(xdg) = cx.resources.shell.of_surface(surface) else {
+        return Ok(None);
+    };
+    let found = cx.resources.surfaces.get(surface);
+    let content = found.is_some_and(|s| match s.pending.attach {
+        Some(attach) => attach.is_some(),
+        None => s.current.buffer.is_some(),
+    });
+    let Some(x) = cx.resources.shell.get(xdg) else {
+        return Ok(None);
+    };
+    let (object, clash) = match &x.kind {
+        Kind::Toplevel(t) => (t.object, t.limits_clash()),
+        _ => (x.object, false),
+    };
+    if clash {
+        let code = xdg_toplevel::error::INVALID_SIZE;
+        return Err(Fault::protocol(object, code, "minimum above maximum"));
+    }
+    let xdg_object = x.object;
+    let happened = cx.resources.shell.commit(xdg, content).map_err(|_| {
+        let code = xdg_surface::error::UNCONFIGURED_BUFFER;
+        Fault::protocol(xdg_object, code, "buffer before the first ack")
+    })?;
+    Ok(Some((xdg, happened)))
+}
+
+fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fault> {
+    let window = WindowRef {
+        client: cx.client,
+        xdg,
+    };
+    let Some(x) = cx.resources.shell.get(xdg) else {
+        return Ok(());
+    };
+    let popup_parent = match &x.kind {
+        Kind::Popup(p) => Some(p.parent),
+        _ => None,
+    };
+    match (happened, popup_parent) {
+        (Commit::Nothing, _) => Ok(()),
+        (Commit::Configure, Some(_)) => cx.tell_popup(xdg),
+        (Commit::Configure, None) => first_configure(cx, xdg),
+        (Commit::Map, Some(parent)) => {
+            show_popup(cx, xdg, parent);
+            Ok(())
+        }
+        (Commit::Map, None) => {
+            let fullscreen =
+                super::xdg_toplevel::toplevel(cx, xdg).is_some_and(|t| t.wants_fullscreen);
+            cx.shared.wishes.push(Wish::Mapped { window, fullscreen });
+            Ok(())
+        }
+        (Commit::Unmap, Some(_)) => super::xdg_toplevel::dismiss_popups(cx, xdg),
+        (Commit::Unmap, None) => {
+            // `commit` already reset the exchange; report the window gone.
+            super::xdg_toplevel::dismiss_popups(cx, xdg)?;
+            cx.shared.wishes.push(Wish::Unmapped(window));
+            Ok(())
+        }
+    }
+}
+
+/// The answer to a toplevel's initial commit: the size it will likely get.
+fn first_configure(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
+    let size = cx.shared.new_window_size;
+    if let Some(t) = super::xdg_toplevel::toplevel(cx, xdg) {
+        t.shape = Shape {
+            size,
+            ..Shape::default()
+        };
+        t.told = None;
+    }
+    cx.tell_toplevel(xdg)
+}
+
+/// A popup is in sight when its parent is.
+fn show_popup(cx: &mut Cx<'_>, popup: XdgId, parent: XdgId) {
+    let resources = &mut *cx.resources;
+    let of = |id| resources.shell.get(id).map(|x| x.surface);
+    let (Some(popup), Some(parent)) = (of(popup), of(parent)) else {
+        return;
+    };
+    let shown = resources.surfaces.get(parent).is_some_and(|s| s.shown);
+    if let Some(s) = resources.surfaces.get_mut(popup) {
+        s.shown = shown;
+    }
 }

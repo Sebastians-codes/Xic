@@ -52,6 +52,11 @@ pub enum Action {
     ShrinkWidth,
     TogglePinFull,
     ToggleFullscreen,
+    /// A window asked to cover its monitor, or to stop.
+    SetFullscreen {
+        window: WindowId,
+        on: bool,
+    },
     FocusWorkspace(WorkspaceId),
     MoveColumnToWorkspace(WorkspaceId),
     MoveWorkspaceToMonitor {
@@ -88,6 +93,7 @@ impl Layout {
             Action::ShrinkWidth => self.step_width(-self.config.width_step),
             Action::TogglePinFull => self.toggle_pin_full(),
             Action::ToggleFullscreen => self.toggle_fullscreen(),
+            Action::SetFullscreen { window, on } => self.set_fullscreen(window, on),
             Action::FocusWorkspace(ws) => self.focus_workspace(ws),
             Action::MoveColumnToWorkspace(ws) => self.move_column_to_workspace(ws),
             Action::MoveWorkspaceToMonitor { workspace, monitor } => {

@@ -7,13 +7,24 @@ pub mod wl_callback;
 pub mod wl_compositor;
 pub mod wl_display;
 pub mod wl_fixes;
+pub mod wl_keyboard;
+pub mod wl_output;
+pub mod wl_pointer;
 pub mod wl_region;
 pub mod wl_registry;
+pub mod wl_seat;
 pub mod wl_shm;
 pub mod wl_shm_pool;
 pub mod wl_subcompositor;
 pub mod wl_subsurface;
 pub mod wl_surface;
+pub mod xdg_popup;
+pub mod xdg_positioner;
+pub mod xdg_surface;
+pub mod xdg_toplevel;
+pub mod xdg_wm_base;
+pub mod zxdg_decoration_manager_v1;
+pub mod zxdg_toplevel_decoration_v1;
 
 use wire::conn::Message;
 use wire::proto::{self, Iface};
@@ -50,6 +61,17 @@ pub fn request(
         Iface::WlBuffer => route!(wl_buffer),
         Iface::WlSubcompositor => route!(wl_subcompositor),
         Iface::WlSubsurface => route!(wl_subsurface),
+        Iface::XdgWmBase => route!(xdg_wm_base),
+        Iface::XdgPositioner => route!(xdg_positioner),
+        Iface::XdgSurface => route!(xdg_surface),
+        Iface::XdgToplevel => route!(xdg_toplevel),
+        Iface::XdgPopup => route!(xdg_popup),
+        Iface::ZxdgDecorationManagerV1 => route!(zxdg_decoration_manager_v1),
+        Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
+        Iface::WlSeat => route!(wl_seat),
+        Iface::WlPointer => route!(wl_pointer),
+        Iface::WlKeyboard => route!(wl_keyboard),
+        Iface::WlOutput => route!(wl_output),
         _ => Err(Fault::implementation(id, "interface not implemented")),
     }
 }

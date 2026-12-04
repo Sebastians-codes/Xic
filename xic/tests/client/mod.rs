@@ -3,7 +3,9 @@
 //! satisfied fails as soon as both sides are quiet.
 #![allow(dead_code, unused_imports)] // each test crate uses its own part
 
+mod events;
 mod scenario;
+mod shell;
 mod surface;
 
 use std::os::unix::net::UnixStream;
@@ -12,11 +14,12 @@ use std::time::{Duration, Instant};
 use wire::codec::{Error, NewId, Out};
 use wire::conn::{Conn, Fill};
 use wire::ids::Ids;
-use wire::proto::{Iface, wl_buffer, wl_callback, wl_display, wl_fixes, wl_registry, wl_shm};
+use wire::proto::{Iface, wl_display, wl_fixes, wl_registry};
 use xic::event_loop::EventLoop;
 use xic::server::ClientId;
 
 pub use scenario::Scenario;
+pub use shell::{HEIGHT, Shell, Window, screen};
 pub use surface::{Graphics, pool_file};
 
 /// The hard limit on every wait.
@@ -36,6 +39,44 @@ pub enum Seen {
     Format(u32),
     /// The buffer object given back.
     Released(u32),
+    GlobalRemoved(u32),
+    Ping(u32),
+    /// An `xdg_surface.configure`.
+    Configured {
+        object: u32,
+        serial: u32,
+    },
+    /// An `xdg_toplevel.configure`.
+    Shape {
+        object: u32,
+        size: (i32, i32),
+        states: Vec<u32>,
+    },
+    CloseAsked(u32),
+    Placed {
+        object: u32,
+        at: [i32; 4],
+    },
+    PopupDone(u32),
+    Repositioned(u32),
+    Decoration(u32),
+    Capabilities(u32),
+    Keymap {
+        format: u32,
+        size: u32,
+    },
+    Entered {
+        keyboard: u32,
+        surface: u32,
+    },
+    Left {
+        keyboard: u32,
+        surface: u32,
+    },
+    Mode {
+        output: u32,
+        size: (i32, i32),
+    },
     Error {
         object: u32,
         code: u32,
@@ -163,46 +204,12 @@ impl TestClient {
         }
         while let Some(mut message) = self.conn.next_message().unwrap() {
             let iface = self.objects[message.object as usize].unwrap();
-            let (opcode, args) = (message.opcode, &mut message.args);
-            let seen = match iface {
-                Iface::WlDisplay => match wl_display::Event::parse(opcode, args).unwrap() {
-                    wl_display::Event::DeleteId { id } => {
-                        self.ids.release(id).unwrap();
-                        Seen::Deleted(id)
-                    }
-                    wl_display::Event::Error {
-                        object_id, code, ..
-                    } => Seen::Error {
-                        object: object_id,
-                        code,
-                    },
-                },
-                Iface::WlRegistry => match wl_registry::Event::parse(opcode, args).unwrap() {
-                    wl_registry::Event::Global {
-                        name,
-                        interface,
-                        version,
-                    } => Seen::Global {
-                        name,
-                        interface: interface.to_owned(),
-                        version,
-                    },
-                    wl_registry::Event::GlobalRemove { .. } => panic!("global_remove"),
-                },
-                Iface::WlCallback => {
-                    wl_callback::Event::parse(opcode, args).unwrap();
-                    Seen::Done(message.object)
-                }
-                Iface::WlShm => match wl_shm::Event::parse(opcode, args).unwrap() {
-                    wl_shm::Event::Format { format } => Seen::Format(format),
-                },
-                Iface::WlBuffer => {
-                    wl_buffer::Event::parse(opcode, args).unwrap();
-                    Seen::Released(message.object)
-                }
-                other => panic!("event from {}", other.name()),
-            };
-            self.seen.push(seen);
+            let object = message.object;
+            let seen = events::parse(iface, object, message.opcode, &mut message.args);
+            if let Some(Seen::Deleted(id)) = seen {
+                self.ids.release(id).unwrap();
+            }
+            self.seen.extend(seen);
         }
         true
     }

@@ -69,3 +69,52 @@ fn fullscreen_ends_on_resize() {
     desk.act(Action::CyclePresetWidth);
     assert_eq!(desk.width(b), TWO_THIRDS);
 }
+
+#[test]
+fn fullscreen_asked_by_a_window_keeps_focus_where_it_is() {
+    let mut desk = Desk::new();
+    let [a, b, c] = desk.open_n();
+    desk.left();
+    desk.act(Action::ConsumeOrExpel(Horizontal::Left));
+    desk.right();
+    desk.act(Action::SetFullscreen {
+        window: b,
+        on: true,
+    });
+    assert_eq!(desk.focus(), Some(c));
+    assert_eq!(desk.strip(1), [[a], [b], [c]]);
+    assert_eq!(desk.rect(b).size, monitor_a().rect.size);
+    desk.act(Action::SetFullscreen {
+        window: b,
+        on: false,
+    });
+    assert_eq!(desk.width(b), HALF);
+}
+
+#[test]
+fn fullscreen_asked_twice_or_of_a_gone_window_changes_nothing() {
+    let mut desk = Desk::new();
+    let [a, b] = desk.open_n();
+    desk.act(Action::SetFullscreen {
+        window: b,
+        on: false,
+    });
+    assert!(desk.effects.is_empty());
+    desk.act(Action::CloseWindow(a));
+    desk.act(Action::SetFullscreen {
+        window: a,
+        on: true,
+    });
+    assert!(desk.effects.is_empty());
+}
+
+#[test]
+fn new_window_size_is_what_the_next_window_gets() {
+    let mut desk = Desk::new();
+    for _ in 0..2 {
+        let promised = desk.layout.new_window_size().unwrap();
+        let window = desk.open();
+        assert_eq!(desk.rect(window).size, promised);
+    }
+    assert_eq!(Desk::unplugged(config(5)).layout.new_window_size(), None);
+}

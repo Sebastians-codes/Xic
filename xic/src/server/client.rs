@@ -6,7 +6,7 @@ use wire::proto::{Iface, wl_display};
 use wire::trace;
 
 use super::context::send_traced;
-use super::{Cx, DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
+use super::{ClientId, Cx, DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
 use crate::{handlers, log};
 
 #[derive(Debug)]
@@ -31,10 +31,11 @@ impl Client {
     }
 
     /// Runs every complete request, stopping at the first fault.
-    pub(super) fn dispatch(&mut self, shared: &mut Shared) -> Result<(), Fault> {
+    pub(super) fn dispatch(&mut self, id: ClientId, shared: &mut Shared) -> Result<(), Fault> {
         let (incoming, outgoing) = self.conn.split();
         while let Some(mut message) = incoming.next_message()? {
             let mut cx = Cx {
+                client: id,
                 objects: &mut self.objects,
                 resources: &mut self.resources,
                 shared: &mut *shared,
@@ -46,26 +47,22 @@ impl Client {
         Ok(())
     }
 
-    /// Fires the frame callbacks of everything visible.
-    pub(super) fn frame(&mut self, shared: &mut Shared) -> Result<(), Fault> {
-        let resources = &mut self.resources;
-        resources.surfaces.take_frames(&mut resources.due);
-        let mut due = std::mem::take(&mut self.resources.due);
+    /// Does something with this client outside the dispatch of a request.
+    pub(super) fn with_cx<R>(
+        &mut self,
+        id: ClientId,
+        shared: &mut Shared,
+        act: impl FnOnce(&mut Cx<'_>) -> R,
+    ) -> R {
         let (_, outgoing) = self.conn.split();
-        let mut cx = Cx {
+        act(&mut Cx {
+            client: id,
             objects: &mut self.objects,
             resources: &mut self.resources,
             shared,
             trust: self.trust,
             outgoing,
-        };
-        // Truncated on purpose: the protocol's milliseconds wrap.
-        let time = cx.shared.now.as_millis() as u32;
-        let result = due
-            .drain(..)
-            .try_for_each(|callback| handlers::wl_callback::done(&mut cx, callback, time));
-        self.resources.due = due;
-        result
+        })
     }
 
     pub(super) fn post_error(&mut self, object: u32, code: u32, message: &str) {

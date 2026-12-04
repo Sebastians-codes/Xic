@@ -240,19 +240,31 @@ xic/                     cargo workspace
                            handles, a tiny PRNG
     src/tests/             LAYOUT-TESTS.md, snapshots, the randomized run
   src/                   the xic binary
-    main.rs              args, pick backend, run (thin)
+    main.rs              args, backend, listening socket, run (thin)
     lib.rs               the modules, so integration tests can drive them
-    log.rs  config.rs  event_loop.rs  wakeups.rs  args.rs
-    desktop/             the layout driven by backend events; builds the scene (pure)
+    log.rs  config.rs  wakeups.rs  args.rs
+    event_loop/          the poll loop and its inputs; arrange.rs (server and
+                         desktop), recording.rs
+    handles.rs           generational handles
+    server/              client.rs (dispatch), objects.rs, resources.rs (what
+                         objects stand for), context.rs and configure.rs (what
+                         handlers may do), windows.rs and wishes.rs (orders in,
+                         wishes out), screens.rs and outputs.rs (wl_output,
+                         keymap), registry.rs (globals, gating), error.rs,
+                         invariants.rs
+    handlers/            one file per protocol interface: what each request does
+    surface/             (pure) state.rs and commit.rs (pending/cached/current),
+                         tree.rs (subsurfaces), region.rs, shm.rs (pools, buffers)
+    shell/               (pure) xdg surfaces: roles, configure/ack, positioner
+    desktop/             (pure) the layout driven by backend events and clients'
+                         windows (clients.rs); builds the scene
     record/              XIC_RECORD writer, the file format, replay
-    server/              client.rs (dispatch), objects.rs, context.rs (what handlers may do),
-                         error.rs, registry.rs (globals, gating), handles.rs, invariants.rs
-    handlers/            one file per protocol: what each request does
-    surface/             state.rs (pending/cached/current), tree.rs (subsurfaces)
-    input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs pointer.rs
-                         touchpad.rs evdev.rs
+    input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
+                         pointer.rs touchpad.rs evdev.rs
     render/              scene.rs (pure), cpu.rs, vulkan/
-    backend/             headless.rs nested/ shm.rs poll.rs peer.rs drm/ session/ udev.rs
+    backend/             headless.rs nested/ listener.rs (the socket) mapping/
+                         (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
+                         clock.rs drm/ session/ udev.rs
     ipc/                 xic <-> xiq, `xic set`, `xic dump`
   tests/
     client/              a scripted test client on the generated code
@@ -399,6 +411,22 @@ client not seeing a privileged global, a client that stops reading getting
 disconnected at the cap, and bad requests causing a protocol error and
 disconnect without disturbing other clients.
 
+**Done (2026-12-04).** Proof: `scripts/check.sh` green with 444 tests, among
+them:
+
+- binding globals and `delete_id`:
+  `destroyed_objects_get_delete_id_and_their_ids_are_reused`;
+- a toplevel maps only after configure/ack:
+  `a_toplevel_maps_only_after_configure_and_ack`;
+- buffers released: `a_replaced_buffer_is_released`;
+- frame callbacks only for visible surfaces:
+  `frame_callbacks_fire_only_for_visible_surfaces`;
+- privileged globals hidden: `an_untrusted_client_does_not_see_a_privileged_global`
+  and `an_untrusted_client_cannot_bind_it_by_guessing_the_name`;
+- a client that stops reading: `a_client_that_stops_reading_is_disconnected_at_the_cap`;
+- bad requests end only their sender: `xic/tests/errors.rs`, and the
+  accept/reject pairs in `surfaces.rs`, `shm.rs` and `shell.rs`.
+
 ### M2: Scrolling layout (the core)
 Test list written up front: `LAYOUT-TESTS.md` (from `SPEC.md`).
 Pure layout model: monitors → vertical workspaces → horizontal strip of
@@ -411,6 +439,14 @@ Windows opening and closing keep focus stable. `xic dump`.
 **Done when:** the layout tests cover every action, including empty strips,
 one column, closing the focused window, and workspaces emptying out, and the
 layout is driven by real toplevels in headless integration tests.
+
+**Done (2026-12-04).** Proof: the `layout` tests (every name in
+`LAYOUT-TESTS.md`, and `random_actions_keep_invariants`), and real toplevels
+driving it in `xic/tests/windows.rs`:
+`a_second_toplevel_shrinks_the_first_in_one_configure`,
+`an_off_screen_toplevel_is_suspended_and_gets_no_frames`,
+`keyboard_focus_follows_the_layout`,
+`windows_leave_the_layout_when_unmapped_destroyed_or_orphaned`.
 
 ### M3: Nested backend + CPU renderer
 xic runs as a window inside niri; foot runs inside xic; keyboard (host
@@ -480,8 +516,9 @@ Floating windows, HDR, tablets, touch screens.
 
 ## Status and next step
 
-**As of 2026-12-04:** M0 is done (proof under Milestones). Next: M1, and the
-pure `layout` crate of M2.
+**As of 2026-12-04:** M0, M1 and M2 are done (proofs under Milestones). Next:
+M3: clients' pixels on screen (read through `backend/mapping`, which survives a
+client shrinking its pool), forwarding keys and the pointer to them.
 
 **Toolchain facts** (checked 2026-12-01, Rust 1.99.1):
 - lld is already rustc's default linker here (`-fuse-ld=lld`): no config needed.

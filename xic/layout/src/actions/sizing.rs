@@ -1,8 +1,8 @@
 //! The focused column's width: presets, steps, the full-width pin and
 //! fullscreen.
 
-use crate::column::{Column, FULL, Width};
-use crate::model::Layout;
+use crate::column::{FULL, Width};
+use crate::model::{Layout, WindowId};
 
 /// Presets closer than this to the current width count as current.
 const SAME: f64 = 1e-3;
@@ -70,28 +70,17 @@ impl Layout {
         }
     }
 
-    /// A fullscreen window needs a column to itself; one leaving a stack takes
-    /// the stack's width and pin along, so toggling back restores them.
     pub(super) fn toggle_fullscreen(&mut self) {
-        let ws = self.strip_mut();
-        let Some(column) = ws.columns.get_mut(ws.focus) else {
-            return;
-        };
-        ws.view.follow();
-        if column.fullscreen || column.windows.len() == 1 {
-            column.fullscreen = !column.fullscreen;
-            return;
+        let focused = self.workspaces[self.current.0].focused_column();
+        let found = focused.and_then(|c| Some((c.focused()?, !c.fullscreen)));
+        if let Some((window, on)) = found {
+            self.set_fullscreen(window, on);
         }
-        let Some(window) = column.focused() else {
-            return;
-        };
-        column.remove(column.focus);
-        let own = Column {
-            width: column.width,
-            pinned: column.pinned,
-            fullscreen: true,
-            ..Column::new(window)
-        };
-        ws.insert_after_focus(own);
+    }
+
+    pub(super) fn set_fullscreen(&mut self, window: WindowId, on: bool) {
+        if let Some(ws) = self.workspace_of(window) {
+            self.workspaces[ws.0].set_fullscreen(window, on);
+        }
     }
 }

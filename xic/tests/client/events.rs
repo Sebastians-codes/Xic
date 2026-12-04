@@ -1,0 +1,127 @@
+//! What the server's events look like to a test.
+
+use wire::codec::Args;
+use wire::proto::{
+    Iface, wl_buffer, wl_callback, wl_display, wl_keyboard, wl_output, wl_registry, wl_seat,
+    wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1,
+};
+
+use super::Seen;
+
+fn words(bytes: &[u8]) -> Vec<u32> {
+    let words = bytes.as_chunks::<4>().0.iter();
+    words.map(|&w| u32::from_ne_bytes(w)).collect()
+}
+
+/// `None` for events no test looks at.
+pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    match iface {
+        Iface::WlDisplay => Some(match wl_display::Event::parse(opcode, args).unwrap() {
+            wl_display::Event::DeleteId { id } => Seen::Deleted(id),
+            wl_display::Event::Error {
+                object_id, code, ..
+            } => Seen::Error {
+                object: object_id,
+                code,
+            },
+        }),
+        Iface::WlRegistry => Some(match wl_registry::Event::parse(opcode, args).unwrap() {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } => Seen::Global {
+                name,
+                interface: interface.to_owned(),
+                version,
+            },
+            wl_registry::Event::GlobalRemove { name } => Seen::GlobalRemoved(name),
+        }),
+        Iface::WlCallback => {
+            wl_callback::Event::parse(opcode, args).unwrap();
+            Some(Seen::Done(object))
+        }
+        Iface::WlShm => match wl_shm::Event::parse(opcode, args).unwrap() {
+            wl_shm::Event::Format { format } => Some(Seen::Format(format)),
+        },
+        Iface::WlBuffer => {
+            wl_buffer::Event::parse(opcode, args).unwrap();
+            Some(Seen::Released(object))
+        }
+        _ => shell(iface, object, opcode, args),
+    }
+}
+
+fn shell(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    match iface {
+        Iface::XdgWmBase => match xdg_wm_base::Event::parse(opcode, args).unwrap() {
+            xdg_wm_base::Event::Ping { serial } => Some(Seen::Ping(serial)),
+        },
+        Iface::XdgSurface => match xdg_surface::Event::parse(opcode, args).unwrap() {
+            xdg_surface::Event::Configure { serial } => Some(Seen::Configured { object, serial }),
+        },
+        Iface::XdgToplevel => match xdg_toplevel::Event::parse(opcode, args).unwrap() {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => Some(Seen::Shape {
+                object,
+                size: (width, height),
+                states: words(states),
+            }),
+            xdg_toplevel::Event::Close => Some(Seen::CloseAsked(object)),
+            _ => None,
+        },
+        Iface::XdgPopup => match xdg_popup::Event::parse(opcode, args).unwrap() {
+            xdg_popup::Event::Configure {
+                x,
+                y,
+                width,
+                height,
+            } => Some(Seen::Placed {
+                object,
+                at: [x, y, width, height],
+            }),
+            xdg_popup::Event::PopupDone => Some(Seen::PopupDone(object)),
+            xdg_popup::Event::Repositioned { token } => Some(Seen::Repositioned(token)),
+        },
+        Iface::ZxdgToplevelDecorationV1 => {
+            match zxdg_toplevel_decoration_v1::Event::parse(opcode, args).unwrap() {
+                zxdg_toplevel_decoration_v1::Event::Configure { mode } => {
+                    Some(Seen::Decoration(mode))
+                }
+            }
+        }
+        _ => input(iface, object, opcode, args),
+    }
+}
+
+fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    match iface {
+        Iface::WlSeat => match wl_seat::Event::parse(opcode, args).unwrap() {
+            wl_seat::Event::Capabilities { capabilities } => Some(Seen::Capabilities(capabilities)),
+            wl_seat::Event::Name { .. } => None,
+        },
+        Iface::WlKeyboard => match wl_keyboard::Event::parse(opcode, args).unwrap() {
+            wl_keyboard::Event::Keymap { format, size, .. } => Some(Seen::Keymap { format, size }),
+            wl_keyboard::Event::Enter { surface, .. } => Some(Seen::Entered {
+                keyboard: object,
+                surface,
+            }),
+            wl_keyboard::Event::Leave { surface, .. } => Some(Seen::Left {
+                keyboard: object,
+                surface,
+            }),
+            _ => None,
+        },
+        Iface::WlOutput => match wl_output::Event::parse(opcode, args).unwrap() {
+            wl_output::Event::Mode { width, height, .. } => Some(Seen::Mode {
+                output: object,
+                size: (width, height),
+            }),
+            _ => None,
+        },
+        other => panic!("event from {}", other.name()),
+    }
+}

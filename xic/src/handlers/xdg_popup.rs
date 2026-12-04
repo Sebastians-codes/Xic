@@ -1,0 +1,82 @@
+//! `xdg_popup`, minimal: placed by its positioner, dismissed when asked.
+
+use wire::proto::xdg_popup::{Request, error};
+use wire::proto::{xdg_popup, xdg_wm_base};
+
+use crate::server::{Cx, Data, Fault, Object};
+use crate::shell::{Kind, Popup, XdgId};
+
+fn popup<'a>(cx: &'a mut Cx<'_>, xdg: XdgId) -> Option<&'a mut Popup> {
+    match &mut cx.resources.shell.get_mut(xdg)?.kind {
+        Kind::Popup(p) => Some(p),
+        _ => None,
+    }
+}
+
+pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<(), Fault> {
+    let &Data::Popup(xdg) = cx.resources.data(id) else {
+        return Err(Fault::invalid_object(id, "not a popup"));
+    };
+    match request {
+        Request::Destroy => destroy(cx, xdg),
+        Request::Grab { .. } => {
+            // A grab asks to be dismissed once the user turns elsewhere.
+            if cx.resources.shell.get(xdg).is_some_and(|x| x.mapped) {
+                return Err(Fault::protocol(id, error::INVALID_GRAB, "already mapped"));
+            }
+            if let Some(p) = popup(cx, xdg) {
+                p.grabbed = true;
+            }
+            Ok(())
+        }
+        Request::Reposition { positioner, token } => reposition(cx, id, xdg, positioner, token),
+    }
+}
+
+fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
+    let Some(base) = cx.resources.shell.get(xdg).map(|x| x.base) else {
+        return Ok(());
+    };
+    if cx.resources.shell.has_popup_on(xdg) {
+        return Err(Fault::protocol(
+            base,
+            xdg_wm_base::error::NOT_THE_TOPMOST_POPUP,
+            "popups open on it",
+        ));
+    }
+    if let Some(x) = cx.resources.shell.get_mut(xdg) {
+        x.reset();
+        x.kind = Kind::Bare;
+        if let Some(s) = cx.resources.surfaces.get_mut(x.surface) {
+            s.shown = false;
+        }
+    }
+    Ok(())
+}
+
+fn reposition(
+    cx: &mut Cx<'_>,
+    id: u32,
+    xdg: XdgId,
+    positioner: u32,
+    token: u32,
+) -> Result<(), Fault> {
+    let place = match cx.resources.data(positioner) {
+        Data::Positioner(p) => p.place(),
+        _ => None,
+    };
+    let base = cx.resources.shell.get(xdg).map_or(id, |x| x.base);
+    let place = place.ok_or(Fault::protocol(
+        base,
+        xdg_wm_base::error::INVALID_POSITIONER,
+        "incomplete positioner",
+    ))?;
+    if let Some(p) = popup(cx, xdg) {
+        p.place = place;
+    }
+    cx.send(id, |out| xdg_popup::ev::repositioned(out, id, token))?;
+    match cx.resources.shell.get(xdg).is_some_and(|x| x.configured) {
+        true => cx.tell_popup(xdg),
+        false => Ok(()),
+    }
+}

@@ -1,6 +1,7 @@
 //! What the host sends, turned into backend events and answers.
 
 use std::io;
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use layout::Size;
@@ -28,6 +29,7 @@ enum Heard {
     Seat(u32),
     PointerEntered(u32, Event),
     BufferFree(u32),
+    Keymap(OwnedFd, u32),
     FrameShown,
     Event(Event),
 }
@@ -107,6 +109,10 @@ impl Nested {
             }
             Heard::Event(event) => {
                 events.push(event);
+                Ok(())
+            }
+            Heard::Keymap(keymap, size) => {
+                self.keymap = Some((keymap, size));
                 Ok(())
             }
         }
@@ -226,9 +232,13 @@ fn keyboard(event: wl_keyboard::Event<'_>) -> Heard {
             rate: u32::try_from(rate).unwrap_or(0),
             delay: Duration::from_millis(u64::try_from(delay).unwrap_or(0)),
         }),
-        // The keymap's descriptor is dropped here: xic binds physical keys.
+        // xic binds physical keys; the keymap is for our clients.
+        Key::Keymap { format, fd, size } => match format {
+            wl_keyboard::keymap_format::XKB_V1 => Heard::Keymap(fd, size),
+            _ => Heard::Nothing,
+        },
         // Keys already down when we get the keyboard were not pressed for us.
-        Key::Keymap { .. } | Key::Enter { .. } => Heard::Nothing,
+        Key::Enter { .. } => Heard::Nothing,
     }
 }
 

@@ -4,13 +4,19 @@
 //! errors and object lifetimes.
 
 mod client;
+mod configure;
 mod context;
 mod error;
 mod invariants;
 mod objects;
+mod outputs;
 pub mod registry;
 mod resources;
+mod screens;
+mod windows;
+mod wishes;
 
+use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,8 +28,12 @@ pub use client::Client;
 pub use context::Cx;
 pub use error::Fault;
 pub use objects::{DISPLAY, NewIdError, Object, Objects};
+pub use outputs::{Output, OutputInfo, Outputs};
 pub use registry::{Global, Trust};
 pub use resources::{Data, Resources};
+pub use screens::OUTPUT_VERSION;
+pub use windows::PING_TIMEOUT;
+pub use wishes::{Order, WindowRef, Wish};
 
 use crate::config;
 use crate::log::Level;
@@ -57,6 +67,15 @@ pub struct Shared {
     serial: u32,
     /// The time of the last clock input.
     pub now: Duration,
+    /// What clients' windows have asked of whatever arranges them.
+    pub wishes: Vec<Wish>,
+    /// The size a window opened now would get; `(0, 0)` if unknown.
+    pub new_window_size: (i32, i32),
+    /// The window with keyboard focus.
+    pub focus: Option<WindowRef>,
+    pub outputs: Outputs,
+    /// The keymap keyboards are given, and its size.
+    pub keymap: Option<(File, u32)>,
 }
 
 impl Shared {
@@ -86,6 +105,11 @@ impl Server {
                 globals,
                 serial: 0,
                 now: Duration::ZERO,
+                wishes: Vec::new(),
+                new_window_size: (0, 0),
+                focus: None,
+                outputs: Outputs::default(),
+                keymap: None,
             },
         }
     }
@@ -138,7 +162,7 @@ impl Server {
         let Some(client) = self.clients.get_mut(id) else {
             return;
         };
-        if let Err(fault) = client.dispatch(&mut self.shared) {
+        if let Err(fault) = client.dispatch(id, &mut self.shared) {
             self.fail(id, fault);
         }
     }
@@ -152,7 +176,7 @@ impl Server {
             let Some(client) = self.clients.get_mut(id) else {
                 continue;
             };
-            if let Err(fault) = client.frame(&mut self.shared) {
+            if let Err(fault) = client.with_cx(id, &mut self.shared, |cx| cx.fire_frames()) {
                 self.fail(id, fault);
             }
         }
@@ -188,9 +212,20 @@ impl Server {
         }
     }
 
+    /// Forgets a client; its windows are gone with it.
     pub fn remove(&mut self, id: ClientId) {
-        if let Some(client) = self.clients.remove(id) {
-            self.departed.push(client.number);
+        let Some(client) = self.clients.remove(id) else {
+            return;
+        };
+        self.departed.push(client.number);
+        for (xdg, x) in client.resources.shell.iter() {
+            if x.mapped && matches!(x.kind, crate::shell::Kind::Toplevel(_)) {
+                let window = WindowRef { client: id, xdg };
+                self.shared.wishes.push(Wish::Unmapped(window));
+            }
+        }
+        if self.shared.focus.is_some_and(|f| f.client == id) {
+            self.shared.focus = None;
         }
     }
 

@@ -8,7 +8,7 @@ mod objects;
 mod setup;
 
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
@@ -32,6 +32,8 @@ pub struct Nested {
     buffers: Buffers,
     /// A frame callback is outstanding: wait for it before the next frame.
     waiting: bool,
+    /// The host's keymap and its size, until taken.
+    keymap: Option<(OwnedFd, u32)>,
     pub clock: Clock,
 }
 
@@ -64,6 +66,7 @@ impl Nested {
             setup: Setup::default(),
             buffers: Buffers::default(),
             waiting: false,
+            keymap: None,
             clock,
         };
         nested.start()?;
@@ -82,6 +85,10 @@ impl Nested {
             events.push(Event::Closed);
         }
         Ok(())
+    }
+
+    pub fn take_keymap(&mut self) -> Option<(OwnedFd, u32)> {
+        self.keymap.take()
     }
 
     /// Writes what is queued. A host that is gone is noticed when reading.

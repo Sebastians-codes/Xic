@@ -25,5 +25,11 @@ pub fn check(server: &Server) {
             assert_eq!(is_display, object == DISPLAY, "client {id:?}: @{object}");
         }
         client.resources.surfaces.check_tree();
+        for (xdg, x) in client.resources.shell.iter() {
+            let object = client.objects.get(x.object).map(|o| o.iface);
+            assert_eq!(object, Some(Iface::XdgSurface), "client {id:?}: {xdg:?}");
+            let surface = client.resources.surfaces.get(x.surface);
+            assert!(surface.is_some(), "client {id:?}: {xdg:?} has no surface");
+        }
     }
 }

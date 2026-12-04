@@ -14,5 +14,6 @@ pub mod log;
 pub mod record;
 pub mod render;
 pub mod server;
+pub mod shell;
 pub mod surface;
 pub mod wakeups;

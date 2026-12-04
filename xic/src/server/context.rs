@@ -6,11 +6,12 @@ use wire::conn::{Outgoing, SendError};
 use wire::proto::{Iface, wl_buffer, wl_display};
 use wire::trace::{Direction, Message};
 
-use super::{DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
-use crate::log;
+use super::{ClientId, DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
 use crate::surface::Effect;
+use crate::{handlers, log};
 
 pub struct Cx<'a> {
+    pub client: ClientId,
     pub objects: &'a mut Objects,
     pub resources: &'a mut Resources,
     pub shared: &'a mut Shared,
@@ -34,6 +35,20 @@ impl Cx<'_> {
     pub fn create(&mut self, id: u32, iface: Iface, version: u32) -> Result<(), Fault> {
         let object = Object { iface, version };
         self.objects.insert(id, object).map_err(Fault::new_id)
+    }
+
+    /// Fires the frame callbacks of everything visible.
+    pub fn fire_frames(&mut self) -> Result<(), Fault> {
+        let resources = &mut *self.resources;
+        resources.surfaces.take_frames(&mut resources.due);
+        let mut due = std::mem::take(&mut resources.due);
+        // Truncated on purpose: the protocol's milliseconds wrap.
+        let time = self.shared.now.as_millis() as u32;
+        let result = due
+            .drain(..)
+            .try_for_each(|callback| handlers::wl_callback::done(self, callback, time));
+        self.resources.due = due;
+        result
     }
 
     /// Does what the surface changes asked for: counts who keeps which

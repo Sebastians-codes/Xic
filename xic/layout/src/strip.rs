@@ -24,10 +24,14 @@ impl Screen<'_> {
         if column.fullscreen {
             return self.monitor.size.w;
         }
+        self.share_width(column.proportion(alone, self.config))
+    }
+
+    /// The width of a column taking this share of the work area.
+    pub fn share_width(&self, proportion: f64) -> Logical {
         let gaps = self.config.gaps;
         let span = f64::from((self.work.size.w - gaps).max(0));
-        let share = span * column.proportion(alone, self.config);
-        let width = (share + ROUNDING).floor() as Logical - gaps;
+        let width = (span * proportion + ROUNDING).floor() as Logical - gaps;
         width.clamp(1, (self.work.size.w - 2 * gaps).max(1))
     }
 

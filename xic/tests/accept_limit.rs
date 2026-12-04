@@ -27,7 +27,8 @@ fn limit(soft: libc::rlim_t) -> libc::rlim_t {
 
 #[test]
 fn out_of_descriptors_the_loop_does_not_spin() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rtlimit");
+    let dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("rtlimit-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let mut server = EventLoop::headless(Settings::default());
