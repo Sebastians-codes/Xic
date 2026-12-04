@@ -12,6 +12,7 @@ use super::format::MOST_FD_SIZE;
 use super::{Error, Record, parse};
 use crate::backend::shm;
 use crate::event_loop::{EventLoop, Input};
+use crate::server::Board;
 use crate::server::{ClientId, Settings, Trust};
 
 /// A replayed connection: our end of its socket, and what it was sent.
@@ -51,6 +52,13 @@ impl Peer {
 /// server keeps and closes it as it did the original.
 fn stand_ins(count: usize) -> io::Result<Vec<OwnedFd>> {
     (0..count).map(|_| shm::anonymous(MOST_FD_SIZE)).collect()
+}
+
+fn of(board: u8) -> Board {
+    match board {
+        0 => Board::Clipboard,
+        _ => Board::Primary,
+    }
 }
 
 /// The state a recording led to.
@@ -126,6 +134,11 @@ impl Replayed {
             Record::Clock(now) => Input::Clock(now),
             Record::Due => Input::Due,
             Record::Event(event) => Input::Backend(event),
+            Record::HostSelection { board, types } => Input::HostSelection(of(board), types),
+            Record::HostWants { board, kind } => {
+                Input::HostWants(of(board), kind, shm::anonymous(0)?)
+            }
+            Record::Seed(seed) => Input::Seed(seed),
             Record::Keymap(size) => {
                 let keymap = shm::anonymous(u64::from(size))?;
                 Input::Keymap(keymap, size)

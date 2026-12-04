@@ -42,10 +42,23 @@ impl Host {
                 let wl_compositor::Request::CreateSurface { id } = request else {
                     panic!("regions are not used");
                 };
-                self.surface = id;
+                // A later one is the cursor's.
+                if self.surface == 0 {
+                    self.surface = id;
+                }
                 self.add(id, Iface::WlSurface);
             }
-            Iface::WlSurface => self.surface_request(opcode, args, replies)?,
+            Iface::WlSurface if id == self.surface => {
+                self.surface_request(opcode, args, replies)?;
+            }
+            Iface::WlSurface => {
+                wl_surface::Request::parse(opcode, args)?;
+            }
+            Iface::WlDataDeviceManager
+            | Iface::WlDataSource
+            | Iface::WlDataDevice
+            | Iface::WlDataOffer
+            | Iface::WlPointer => self.sharing_request(iface, id, opcode, args)?,
             Iface::XdgWmBase | Iface::XdgSurface | Iface::XdgToplevel => {
                 self.shell_request(iface, id, opcode, args)?;
             }

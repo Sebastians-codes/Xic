@@ -131,3 +131,56 @@ fn the_focused_client_needs_a_serial_it_was_sent() {
     assert!(c.seen.contains(&Seen::Cancelled(source)));
     assert_eq!(selected(&c), None);
 }
+
+/// Sets the primary selection with this serial.
+fn select(c: &mut TestClient, device: u32, source: u32, serial: u32) {
+    use wire::proto::zwp_primary_selection_device_v1::req;
+    c.send(|out| req::set_selection(out, device, Some(source), serial));
+}
+
+fn primary(c: &TestClient) -> Option<u32> {
+    c.seen.iter().rev().find_map(|e| match e {
+        Seen::Primary(offer) => Some(*offer),
+        _ => None,
+    })?
+}
+
+#[test]
+fn the_focused_client_sets_the_primary_selection_and_others_are_offered_it() {
+    let mut server = screen();
+    let (mut a, shell, _) = connect(&mut server);
+    let [manager, device] = a.primary(shell);
+    a.open_window(&mut server, shell);
+    let source = a.primary_source(manager, "text/plain");
+    let serial = a.serial;
+    select(&mut a, device, source, serial);
+    a.roundtrip(&mut server);
+    assert!(!a.seen.contains(&Seen::Cancelled(source)));
+    let (mut b, shell_b, _) = connect(&mut server);
+    b.primary(shell_b);
+    b.open_window(&mut server, shell_b);
+    b.roundtrip(&mut server);
+    let offer = primary(&b).expect("a selection");
+    let kind = "text/plain".to_owned();
+    assert!(b.seen.contains(&Seen::Offered { offer, kind }));
+}
+
+#[test]
+fn the_primary_selection_is_refused_without_focus_or_a_serial() {
+    let mut server = screen();
+    let (mut thief, shell, _) = connect(&mut server);
+    let [manager, device] = thief.primary(shell);
+    thief.open_window(&mut server, shell);
+    thief.roundtrip(&mut server);
+    let guessed = thief.primary_source(manager, "a");
+    select(&mut thief, device, guessed, 0xdead_beef);
+    thief.roundtrip(&mut server);
+    assert!(thief.seen.contains(&Seen::Cancelled(guessed)));
+    let (mut other, other_shell, _) = connect(&mut server);
+    other.open_window(&mut server, other_shell);
+    let unfocused = thief.primary_source(manager, "a");
+    let serial = thief.serial;
+    select(&mut thief, device, unfocused, serial);
+    thief.roundtrip(&mut server);
+    assert!(thief.seen.contains(&Seen::Cancelled(unfocused)));
+}

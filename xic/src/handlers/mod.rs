@@ -22,6 +22,15 @@ pub mod wl_shm_pool;
 pub mod wl_subcompositor;
 pub mod wl_subsurface;
 pub mod wl_surface;
+pub mod wp_cursor_shape_device_v1;
+pub mod wp_cursor_shape_manager_v1;
+pub mod wp_fractional_scale_manager_v1;
+pub mod wp_fractional_scale_v1;
+pub mod wp_presentation;
+pub mod wp_viewport;
+pub mod wp_viewporter;
+pub mod xdg_activation_token_v1;
+pub mod xdg_activation_v1;
 pub mod xdg_popup;
 pub mod xdg_positioner;
 pub mod xdg_surface;
@@ -30,6 +39,10 @@ pub mod xdg_wm_base;
 pub mod zwp_linux_buffer_params_v1;
 pub mod zwp_linux_dmabuf_feedback_v1;
 pub mod zwp_linux_dmabuf_v1;
+pub mod zwp_primary_selection_device_manager_v1;
+pub mod zwp_primary_selection_device_v1;
+pub mod zwp_primary_selection_offer_v1;
+pub mod zwp_primary_selection_source_v1;
 pub mod zxdg_decoration_manager_v1;
 pub mod zxdg_toplevel_decoration_v1;
 
@@ -76,6 +89,21 @@ pub fn request(
         Iface::ZxdgDecorationManagerV1 => route!(zxdg_decoration_manager_v1),
         Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
         Iface::WlSeat => route!(wl_seat),
+        Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
+        Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
+        Iface::ZwpPrimarySelectionDeviceManagerV1 => {
+            route!(zwp_primary_selection_device_manager_v1)
+        }
+        Iface::ZwpPrimarySelectionDeviceV1 => route!(zwp_primary_selection_device_v1),
+        Iface::ZwpPrimarySelectionSourceV1 => route!(zwp_primary_selection_source_v1),
+        Iface::ZwpPrimarySelectionOfferV1 => route!(zwp_primary_selection_offer_v1),
+        Iface::XdgActivationV1 => route!(xdg_activation_v1),
+        Iface::XdgActivationTokenV1 => route!(xdg_activation_token_v1),
+        Iface::WpViewporter => route!(wp_viewporter),
+        Iface::WpViewport => route!(wp_viewport),
+        Iface::WpFractionalScaleManagerV1 => route!(wp_fractional_scale_manager_v1),
+        Iface::WpFractionalScaleV1 => route!(wp_fractional_scale_v1),
+        Iface::WpPresentation => route!(wp_presentation),
         Iface::WlDataDeviceManager => route!(wl_data_device_manager),
         Iface::WlDataDevice => route!(wl_data_device),
         Iface::WlDataSource => route!(wl_data_source),

@@ -1,43 +1,53 @@
-//! `wl_data_device`: setting the selection. A drag is refused at once.
+//! `wl_data_device`: setting the selection and starting a drag.
 
 use wire::proto::wl_data_device::{Request, error};
-use wire::proto::wl_data_source;
 
-use crate::server::{Clipboard, Cx, Data, Fault, Object, Selection};
+use crate::server::{Board, Cx, Data, Fault, Object};
+use crate::surface::Role;
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<(), Fault> {
     match request {
         Request::SetSelection { source, serial } => {
-            let source = source.map(|s| match cx.resources.data(s) {
-                Data::Source(_) => Ok(Selection {
-                    client: cx.client,
-                    source: s,
-                }),
-                _ => Err(Fault::protocol(id, error::ROLE, "not a data source")),
-            });
-            let source = source.transpose()?;
-            // Only whoever the user is typing in may take the clipboard; a
-            // refused source is told it holds nothing.
-            if !cx.may_select(serial) {
-                return match source {
-                    Some(refused) => {
-                        let source = refused.source;
-                        cx.send(source, |out| wl_data_source::ev::cancelled(out, source))
-                    }
-                    None => Ok(()),
-                };
+            if !source.is_none_or(|s| is_source(cx, s)) {
+                return Err(Fault::protocol(id, error::ROLE, "not a data source"));
             }
-            let replaced = std::mem::replace(&mut cx.shared.selection, source);
-            let replaced = replaced.filter(|&old| Some(old) != source);
-            cx.shared.clipboard.push(Clipboard::Changed { replaced });
+            cx.select(Board::Clipboard, source, serial)
+        }
+        Request::StartDrag {
+            source,
+            icon,
+            serial,
+            ..
+        } => {
+            if !source.is_none_or(|s| is_source(cx, s)) {
+                return Err(Fault::protocol(id, error::ROLE, "not a data source"));
+            }
+            if let Some(icon) = icon {
+                take_icon(cx, id, icon)?;
+            }
+            match (cx.may_drag(serial), source) {
+                (true, source) => cx.start_drag(source),
+                // Refused: the source learns that nothing came of it.
+                (false, Some(source)) => cx.cancel(Board::Clipboard, source),
+                (false, None) => Ok(()),
+            }
+        }
+        Request::Release => Ok(()),
+    }
+}
+
+fn is_source(cx: &Cx<'_>, object: u32) -> bool {
+    matches!(cx.resources.data(object), Data::Source(Board::Clipboard, _))
+}
+
+/// The icon gets its role, though it is not drawn.
+fn take_icon(cx: &mut Cx<'_>, id: u32, object: u32) -> Result<(), Fault> {
+    let found = cx.resources.surface(object);
+    match found.and_then(|s| cx.resources.surfaces.get_mut(s)) {
+        Some(s) if matches!(s.role, Role::None | Role::DragIcon) => {
+            s.role = Role::DragIcon;
             Ok(())
         }
-        Request::StartDrag { source, .. } => match source {
-            Some(source) if matches!(cx.resources.data(source), Data::Source(_)) => {
-                cx.send(source, |out| wl_data_source::ev::cancelled(out, source))
-            }
-            _ => Ok(()),
-        },
-        Request::Release => Ok(()),
+        _ => Err(Fault::protocol(id, error::ROLE, "the surface has a role")),
     }
 }

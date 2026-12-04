@@ -73,13 +73,14 @@ fn borders_are_four_sides_and_numbers_their_blocks() {
 fn a_surface_samples_from_where_its_visible_part_begins() {
     let shown = Shown {
         key: key(1),
-        scale: 2,
+        source: [0, 0, 40 * 256, 20 * 256],
         version: 1,
         recent: [Rect::default(); HISTORY],
     };
     let element = Element::new(Content::Surface(shown), Rect::new(-3, 4, 20, 10), 0);
     let found = drawn(vec![element]);
     assert_eq!(found[0].rect, [0, 4, 17, 10]);
-    assert_eq!(found[0].source, [6, 0]);
-    assert_eq!((found[0].texture, found[0].mode), (7, 2 | OPAQUE));
+    assert_eq!(found[0].source, [6 << 16, 0]);
+    assert_eq!(found[0].step, [2 << 16, 2 << 16]);
+    assert_eq!((found[0].texture, found[0].mode), (7, OPAQUE));
 }

@@ -25,7 +25,7 @@ fn scene(shown: &[(u32, u64, Rect)]) -> Scene {
         recent[0] = damage;
         let shown = Shown {
             key: key(n),
-            scale: 2,
+            source: [0, 0, 40 * 256, 20 * 256],
             version,
             recent,
         };

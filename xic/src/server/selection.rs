@@ -1,138 +1,332 @@
-//! The selection (copy and paste) between xic's own clients. The host's
-//! clipboard and drag and drop come later.
+//! The two selections, the clipboard and the primary (middle click) one:
+//! between xic's clients, and shared with the host. Contents are never kept;
+//! the one who asks hands a descriptor to the one who has them.
 
 use std::os::fd::OwnedFd;
 
+use wire::proto::zwp_primary_selection_device_v1 as primary_device;
+use wire::proto::zwp_primary_selection_offer_v1 as primary_offer;
+use wire::proto::zwp_primary_selection_source_v1 as primary_source;
 use wire::proto::{Iface, wl_data_device, wl_data_offer, wl_data_source};
 
 use super::{ClientId, Cx, Data, Fault, Object, Server};
 
 /// The most types one source may offer.
 pub const MOST_TYPES: usize = 64;
+/// The most orders kept for a host that isn't there to take them.
+const MOST_ORDERS: usize = 64;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Board {
+    Clipboard,
+    Primary,
+}
+
+impl Board {
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// A client's source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Selection {
     pub client: ClientId,
-    /// Its `wl_data_source`.
+    /// Its `wl_data_source` or primary source.
     pub source: u32,
 }
 
-/// Something a client asked of the selection that involves another.
+/// Who has what was copied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owner {
+    Client(Selection),
+    /// Something on the host, offering these types.
+    Host(Vec<String>),
+}
+
+/// Where an offer's contents come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Client(Selection),
+    Host,
+    /// A drag over, or dropped on, the one offered.
+    Drag(Selection),
+    /// A drag that has moved on.
+    Gone,
+}
+
+/// Something asked of a selection that involves someone else.
 #[derive(Debug)]
 pub enum Clipboard {
-    /// A new selection, or none: tell whoever should know.
-    Changed { replaced: Option<Selection> },
-    /// Write the selection's contents of this type into the descriptor.
+    /// A new owner, or none: tell whoever should know.
+    Changed {
+        board: Board,
+        replaced: Option<Selection>,
+    },
+    /// Write the contents of this type into the descriptor.
     Paste {
-        from: Selection,
+        board: Board,
+        from: Origin,
         kind: String,
         into: OwnedFd,
     },
 }
 
-impl Cx<'_> {
-    /// Tells this client's data devices what the selection is.
-    pub fn offer_selection(&mut self) -> Result<(), Fault> {
-        if self.shared.focus.map(|f| f.client) != Some(self.client) {
-            return Ok(());
+/// What the host is to be told or asked.
+#[derive(Debug)]
+pub enum HostOrder {
+    /// A client of ours owns this selection now, or nobody does.
+    Own {
+        board: Board,
+        types: Option<Vec<String>>,
+    },
+    /// Have the host's owner write into the descriptor.
+    Receive {
+        board: Board,
+        kind: String,
+        into: OwnedFd,
+    },
+}
+
+#[derive(Debug, Default)]
+pub struct Boards {
+    owners: [Option<Owner>; 2],
+    /// What was asked, until served.
+    pub asked: Vec<Clipboard>,
+    pub to_host: Vec<HostOrder>,
+}
+
+impl Boards {
+    pub fn owner(&self, board: Board) -> Option<&Owner> {
+        self.owners[board.index()].as_ref()
+    }
+
+    fn set(&mut self, board: Board, owner: Option<Owner>) -> Option<Selection> {
+        let before = std::mem::replace(&mut self.owners[board.index()], owner);
+        let replaced = match before {
+            Some(Owner::Client(s)) => Some(s),
+            _ => None,
+        };
+        replaced.filter(|&old| self.owner(board) != Some(&Owner::Client(old)))
+    }
+
+    fn tell_host(&mut self, order: HostOrder) {
+        if self.to_host.len() < MOST_ORDERS {
+            self.to_host.push(order);
         }
-        self.shared
-            .clipboard
-            .push(Clipboard::Changed { replaced: None });
+    }
+
+    /// A client takes the selection, or gives it up.
+    pub fn take(&mut self, board: Board, source: Option<Selection>, types: Option<Vec<String>>) {
+        let replaced = self.set(board, source.map(Owner::Client));
+        self.asked.push(Clipboard::Changed { board, replaced });
+        self.tell_host(HostOrder::Own { board, types });
+    }
+
+    /// Whether this source is the one that owns the selection.
+    pub fn owns(&self, board: Board, client: ClientId, source: u32) -> bool {
+        self.owner(board) == Some(&Owner::Client(Selection { client, source }))
+    }
+}
+
+/// The events of one selection's device and offer.
+fn send_offer(
+    cx: &mut Cx<'_>,
+    board: Board,
+    device: u32,
+    offered: Option<(Origin, &[String])>,
+) -> Result<(), Fault> {
+    let version = cx.objects.get(device).map_or(1, |o| o.version);
+    let iface = match board {
+        Board::Clipboard => Iface::WlDataOffer,
+        Board::Primary => Iface::ZwpPrimarySelectionOfferV1,
+    };
+    // A client sitting on too many old offers is offered nothing more.
+    let offer = offered.and_then(|(from, types)| {
+        Some((cx.objects.create(Object { iface, version })?, from, types))
+    });
+    if let Some((id, from, types)) = offer {
+        cx.resources.set(id, Data::Offer(board, from));
+        cx.send(device, |out| match board {
+            Board::Clipboard => wl_data_device::ev::data_offer(out, device, id),
+            Board::Primary => primary_device::ev::data_offer(out, device, id),
+        })?;
+        for kind in types {
+            cx.send(id, |out| match board {
+                Board::Clipboard => wl_data_offer::ev::offer(out, id, kind),
+                Board::Primary => primary_offer::ev::offer(out, id, kind),
+            })?;
+        }
+    }
+    let id = offer.map(|o| o.0);
+    cx.send(device, |out| match board {
+        Board::Clipboard => wl_data_device::ev::selection(out, device, id),
+        Board::Primary => primary_device::ev::selection(out, device, id),
+    })
+}
+
+impl Cx<'_> {
+    /// Tells this client, if it has the keyboard, what the selections are.
+    pub fn offer_selections(&mut self) -> Result<(), Fault> {
+        if self.shared.focus.map(|f| f.client) == Some(self.client) {
+            for board in [Board::Clipboard, Board::Primary] {
+                let asked = &mut self.shared.boards.asked;
+                asked.push(Clipboard::Changed {
+                    board,
+                    replaced: None,
+                });
+            }
+        }
         Ok(())
     }
 
-    fn offer(
-        &mut self,
-        device: u32,
-        selection: Option<(Selection, &[String])>,
-    ) -> Result<(), Fault> {
-        let version = self.objects.get(device).map_or(1, |o| o.version);
-        let offer = selection.and_then(|(from, types)| {
-            let object = Object {
-                iface: Iface::WlDataOffer,
-                version,
+    /// Takes the selection for one of this client's sources, if it may: it
+    /// has the keyboard and names input it was sent. A refused source is told
+    /// it holds nothing.
+    pub fn select(&mut self, board: Board, source: Option<u32>, serial: u32) -> Result<(), Fault> {
+        if !self.may_select(serial) {
+            return match source {
+                Some(source) => self.cancel(board, source),
+                None => Ok(()),
             };
-            Some((self.objects.create(object)?, from, types))
-        });
-        if let Some((id, from, types)) = offer {
-            self.resources.set(id, Data::Offer(from));
-            self.send(device, |out| {
-                wl_data_device::ev::data_offer(out, device, id)
-            })?;
-            for kind in types {
-                self.send(id, |out| wl_data_offer::ev::offer(out, id, kind))?;
-            }
         }
-        let id = offer.map(|o| o.0);
-        self.send(device, |out| wl_data_device::ev::selection(out, device, id))
+        let types = source.and_then(|s| match self.resources.data(s) {
+            Data::Source(of, types) if *of == board => Some(types.clone()),
+            _ => None,
+        });
+        let selection = source.map(|source| Selection {
+            client: self.client,
+            source,
+        });
+        self.shared.boards.take(board, selection, types);
+        Ok(())
+    }
+
+    pub fn cancel(&mut self, board: Board, source: u32) -> Result<(), Fault> {
+        self.send(source, |out| match board {
+            Board::Clipboard => wl_data_source::ev::cancelled(out, source),
+            Board::Primary => primary_source::ev::cancelled(out, source),
+        })
+    }
+
+    fn write_into(
+        &mut self,
+        board: Board,
+        source: u32,
+        kind: &str,
+        into: OwnedFd,
+    ) -> Result<(), Fault> {
+        self.send(source, |out| match board {
+            Board::Clipboard => wl_data_source::ev::send(out, source, kind, into),
+            Board::Primary => primary_source::ev::send(out, source, kind, into),
+        })
     }
 }
 
 impl Server {
-    /// The types of the selection, if its source still exists.
-    fn types(&self, selection: Selection) -> Option<Vec<String>> {
-        let client = self.client(selection.client)?;
-        match client.resources.data(selection.source) {
-            Data::Source(types) => Some(types.clone()),
-            _ => None,
+    /// The types the selection offers, if its owner still has it.
+    fn offered(&self, board: Board) -> Option<(Origin, Vec<String>)> {
+        match self.shared.boards.owner(board)? {
+            Owner::Host(types) => Some((Origin::Host, types.clone())),
+            Owner::Client(s) => match self.client(s.client)?.resources.data(s.source) {
+                Data::Source(_, types) => Some((Origin::Client(*s), types.clone())),
+                _ => None,
+            },
         }
     }
 
-    /// Forgets a selection whose source, or whole client, is gone.
+    /// Forgets the selections whose source, or whole client, is gone.
     pub(super) fn selection_gone(&mut self, client: ClientId, source: Option<u32>) {
-        let gone = self
-            .shared
-            .selection
-            .is_some_and(|s| s.client == client && source.is_none_or(|source| source == s.source));
-        if gone {
-            self.shared.selection = None;
-            self.shared
-                .clipboard
-                .push(Clipboard::Changed { replaced: None });
-        }
-    }
-
-    /// Carries out what clients asked of the selection.
-    pub fn serve_clipboard(&mut self) {
-        while let Some(asked) = self.shared.clipboard.pop() {
-            match asked {
-                Clipboard::Changed { replaced } => self.announce_selection(replaced),
-                Clipboard::Paste { from, kind, into } => {
-                    if self.shared.selection != Some(from) {
-                        continue;
-                    }
-                    self.on_client(from.client, |cx| {
-                        let source = from.source;
-                        cx.send(source, |out| {
-                            wl_data_source::ev::send(out, source, &kind, into)
-                        })
-                    });
-                }
+        for board in [Board::Clipboard, Board::Primary] {
+            let gone = matches!(self.shared.boards.owner(board), Some(Owner::Client(s))
+                if s.client == client && source.is_none_or(|source| source == s.source));
+            if gone {
+                self.shared.boards.take(board, None, None);
             }
         }
     }
 
-    fn announce_selection(&mut self, replaced: Option<Selection>) {
+    /// The host's selection changed to something of these types, or nothing.
+    pub fn host_selection(&mut self, board: Board, types: Option<Vec<String>>) {
+        let ours = matches!(self.shared.boards.owner(board), Some(Owner::Client(_)));
+        // Nothing on the host doesn't take away what a client of ours has.
+        if types.is_none() && ours {
+            return;
+        }
+        let types = types.map(|mut t| {
+            t.truncate(MOST_TYPES);
+            Owner::Host(t)
+        });
+        let replaced = self.shared.boards.set(board, types);
+        let asked = Clipboard::Changed { board, replaced };
+        self.shared.boards.asked.push(asked);
+    }
+
+    /// The host wants what a client of ours copied.
+    pub fn host_wants(&mut self, board: Board, kind: &str, into: OwnedFd) {
+        if let Some(&Owner::Client(s)) = self.shared.boards.owner(board) {
+            self.on_client(s.client, |cx| cx.write_into(board, s.source, kind, into));
+        }
+    }
+
+    /// Carries out what was asked of the selections.
+    pub fn serve_clipboard(&mut self) {
+        while let Some((client, source)) = self.shared.gone_sources.pop() {
+            self.drag_gone(client, Some(source));
+        }
+        self.serve_drag();
+        while let Some(asked) = self.shared.boards.asked.pop() {
+            match asked {
+                Clipboard::Changed { board, replaced } => self.announce(board, replaced),
+                Clipboard::Paste {
+                    board,
+                    from,
+                    kind,
+                    into,
+                } => self.paste(board, from, kind, into),
+            }
+        }
+    }
+
+    /// A stale offer, whose owner has changed since, gets nothing.
+    fn paste(&mut self, board: Board, from: Origin, kind: String, into: OwnedFd) {
+        match (from, self.shared.boards.owner(board)) {
+            (Origin::Host, Some(Owner::Host(_))) => {
+                let order = HostOrder::Receive { board, kind, into };
+                self.shared.boards.tell_host(order);
+            }
+            (Origin::Client(s), Some(&Owner::Client(now))) if s == now => {
+                self.on_client(s.client, |cx| cx.write_into(board, s.source, &kind, into));
+            }
+            (Origin::Drag(s), _) => {
+                self.on_client(s.client, |cx| match cx.resources.data(s.source) {
+                    Data::Source(..) => cx.write_into(board, s.source, &kind, into),
+                    _ => Ok(()),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn announce(&mut self, board: Board, replaced: Option<Selection>) {
         if let Some(old) = replaced {
             self.on_client(old.client, |cx| match cx.resources.data(old.source) {
-                Data::Source(_) => {
-                    let source = old.source;
-                    cx.send(source, |out| wl_data_source::ev::cancelled(out, source))
-                }
+                Data::Source(of, _) if *of == board => cx.cancel(board, old.source),
                 _ => Ok(()),
             });
         }
         let Some(focus) = self.shared.focus else {
             return;
         };
-        let selection = self.shared.selection;
-        let found = selection.and_then(|s| Some((s, self.types(s)?)));
+        let found = self.offered(board);
         self.on_client(focus.client, |cx| {
-            let offered = found.as_ref().map(|(s, types)| (*s, types.as_slice()));
+            let offered = found.as_ref().map(|(from, t)| (*from, t.as_slice()));
             cx.each(
-                |d| matches!(d, Data::DataDevice),
-                |cx, device, _| cx.offer(device, offered),
+                |d| matches!(d, Data::Device(_)),
+                |cx, device, _| match cx.resources.data(device) {
+                    Data::Device(of) if *of == board => send_offer(cx, board, device, offered),
+                    _ => Ok(()),
+                },
             )
         });
     }

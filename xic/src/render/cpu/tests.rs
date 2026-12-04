@@ -1,5 +1,6 @@
 use super::*;
 use crate::handles::Handle;
+use crate::render::scene::SurfaceKey;
 use crate::render::scene::intersection;
 
 const W: i32 = 8;
@@ -159,21 +160,21 @@ fn many_damaged_areas_are_joined() {
     assert_eq!(all, Rect::new(0, 0, 8, 5));
 }
 
-/// Two surfaces' worth of pixels: each reads as its column, row and scale.
+/// Pixels that read as their column in the surface shown, and their row.
 struct Numbered;
 
 impl Pixels for Numbered {
-    fn row(&mut self, _: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]) {
+    fn row(&mut self, _: &Shown, _: (i32, i32), from: (i32, i32), into: &mut [u32]) {
         for (i, pixel) in into.iter_mut().enumerate() {
-            *pixel = ((from.0 + i as i32 * scale) * 100 + from.1) as u32;
+            *pixel = ((from.0 + i as i32) * 100 + from.1) as u32;
         }
     }
 }
 
-fn surface(rect: Rect, scale: i32, version: u64) -> Element {
+fn surface(rect: Rect, crop: i32, version: u64) -> Element {
     let shown = Shown {
         key: key(),
-        scale,
+        source: [0, 0, crop * 256, crop * 256],
         version,
         recent: [
             Rect::new(0, 0, 1, 1),
@@ -193,16 +194,16 @@ fn key() -> SurfaceKey {
 
 #[test]
 fn a_surface_is_fetched_from_where_it_lies() {
-    let scene = scene(vec![surface(Rect::new(2, 1, 4, 3), 2, 1)]);
+    let scene = scene(vec![surface(Rect::new(2, 1, 4, 3), 4, 1)]);
     let mut pixels = vec![0; (W * H) as usize];
     let mut canvas = Canvas {
         pixels: &mut pixels,
         size: scene.size,
     };
     canvas.draw(&scene, &[Rect::new(3, 2, 2, 1)], &mut Numbered);
-    // Canvas (3, 2) is surface (1, 1): buffer (2, 2) at scale 2.
+    // Canvas (3, 2) is surface (1, 1).
     let row = &pixels[(2 * W + 3) as usize..][..2];
-    assert_eq!(row, [202, 402]);
+    assert_eq!(row, [101, 201]);
 }
 
 #[test]

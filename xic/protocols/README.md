@@ -12,6 +12,11 @@ packages; their license headers must stay intact.
 | xdg-decoration-unstable-v1.xml | zxdg_decoration_manager_v1 2 | wayland-protocols unstable | server-side decorations (no CSD) |
 | linux-dmabuf-v1.xml | zwp_linux_dmabuf_v1 6 | wayland-protocols stable | the host's GPU (nested); client dmabufs (M4) |
 | cursor-shape-v1.xml | wp_cursor_shape_manager_v1 2 | wayland-protocols staging | host cursor in nested mode; cursors for clients |
+| primary-selection-unstable-v1.xml | zwp_primary_selection_device_manager_v1 1 | wayland-protocols unstable | middle-click paste, shared with the host |
+| xdg-activation-v1.xml | xdg_activation_v1 1 | wayland-protocols staging | a program asking for focus |
+| viewporter.xml | wp_viewporter 1 | wayland-protocols stable | cropping and scaling surfaces |
+| fractional-scale-v1.xml | wp_fractional_scale_manager_v1 1 | wayland-protocols staging | telling clients the scale (1 today) |
+| presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |
 
 xic advertises its own (often lower) version per global; that version, not
 the file's, is what clients get.

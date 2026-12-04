@@ -41,19 +41,36 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
             }),
             _ => None,
         },
-        Iface::WlDataDevice => match wl_data_device::Event::parse(opcode, args).unwrap() {
-            wl_data_device::Event::Selection { id } => Some(Seen::Selection(id)),
-            _ => None,
-        },
+        Iface::WlDataDevice => data_device(opcode, args),
         Iface::WlDataOffer => match wl_data_offer::Event::parse(opcode, args).unwrap() {
             wl_data_offer::Event::Offer { mime_type } => Some(Seen::Offered {
                 offer: object,
                 kind: mime_type.to_owned(),
             }),
-            _ => None,
+            wl_data_offer::Event::SourceActions { source_actions } => {
+                Some(Seen::SourceActions(source_actions))
+            }
+            wl_data_offer::Event::Action { dnd_action } => Some(Seen::Action(object, dnd_action)),
         },
-        other => panic!("event from {}", other.name()),
+        other => super::extra::parse(other, object, opcode, args),
     }
+}
+
+fn data_device(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    Some(match wl_data_device::Event::parse(opcode, args).unwrap() {
+        wl_data_device::Event::DataOffer { id } => Seen::Introduced(id, Iface::WlDataOffer),
+        wl_data_device::Event::Selection { id } => Seen::Selection(id),
+        wl_data_device::Event::Enter {
+            surface, x, y, id, ..
+        } => Seen::DragEnter {
+            surface,
+            at: (whole(x), whole(y)),
+            offer: id,
+        },
+        wl_data_device::Event::Motion { x, y, .. } => Seen::DragMotion(whole(x), whole(y)),
+        wl_data_device::Event::Leave => Seen::DragLeave,
+        wl_data_device::Event::Drop => Seen::Dropped,
+    })
 }
 
 pub fn source(object: u32, message: &mut Message<'_>, fds: &mut Vec<OwnedFd>) -> Option<Seen> {
@@ -66,7 +83,12 @@ pub fn source(object: u32, message: &mut Message<'_>, fds: &mut Vec<OwnedFd>) ->
             })
         }
         wl_data_source::Event::Cancelled => Some(Seen::Cancelled(object)),
-        _ => None,
+        wl_data_source::Event::Target { mime_type } => {
+            Some(Seen::Target(mime_type.map(str::to_owned)))
+        }
+        wl_data_source::Event::Action { dnd_action } => Some(Seen::Action(object, dnd_action)),
+        wl_data_source::Event::DndDropPerformed => Some(Seen::Performed(object)),
+        wl_data_source::Event::DndFinished => Some(Seen::Finished(object)),
     }
 }
 

@@ -76,22 +76,26 @@ pub struct Cache {
     entries: Vec<Entry>,
 }
 
-/// What changed of a buffer between `from` and what is shown now.
-fn changes(shown: Shown, from: u64, image: Image, mut each: impl FnMut(Rect)) {
+/// What changed of the buffer of a surface shown `size` large, between
+/// version `from` and what is shown now.
+fn changes(shown: Shown, size: (i32, i32), from: u64, image: Image, mut each: impl FnMut(Rect)) {
     let whole = Rect::new(0, 0, image.width, image.height);
     let behind = shown.version.checked_sub(from);
     let Some(behind) = behind.filter(|&b| b <= HISTORY as u64) else {
         return each(whole);
     };
-    let scale = shown.scale.max(1);
+    let sampling = shown.sampling(size);
     for r in shown.recent.into_iter().take(behind as usize) {
-        let scaled = Rect::new(
-            r.loc.x.saturating_mul(scale),
-            r.loc.y.saturating_mul(scale),
-            r.size.w.saturating_mul(scale),
-            r.size.h.saturating_mul(scale),
-        );
-        let area = intersection(scaled, whole);
+        // From the texel under its first pixel to the one past its last.
+        let span = |axis: usize, from: i32, to: i32| {
+            let start = sampling.position(axis, from) >> 16;
+            let end = sampling.position(axis, to).div_ceil(1 << 16);
+            let narrow = |v: u64| i32::try_from(v).unwrap_or(i32::MAX);
+            (narrow(start), narrow(end.saturating_sub(start)))
+        };
+        let (x, w) = span(0, r.loc.x, r.right());
+        let (y, h) = span(1, r.loc.y, r.bottom());
+        let area = intersection(Rect::new(x, y, w, h), whole);
         if area.size.w > 0 && area.size.h > 0 {
             each(area);
         }
@@ -123,7 +127,8 @@ impl Cache {
             let Some(found) = image(shown.key).filter(|i| i.width > 0 && i.height > 0) else {
                 continue;
             };
-            self.surface(shown, found, uploads, dropped);
+            let size = (element.rect.size.w, element.rect.size.h);
+            self.surface(shown, size, found, uploads, dropped);
         }
         self.entries.retain_mut(|entry| {
             entry.unseen = if entry.seen { 0 } else { entry.unseen + 1 };
@@ -138,6 +143,7 @@ impl Cache {
     fn surface(
         &mut self,
         shown: Shown,
+        size: (i32, i32),
         image: Image,
         uploads: &mut Vec<Upload>,
         dropped: &mut Vec<u32>,
@@ -168,7 +174,7 @@ impl Cache {
                 if entry.stale {
                     upload(entry.slot, whole, false);
                 } else if entry.version != shown.version {
-                    changes(shown, entry.version, image, |a| {
+                    changes(shown, size, entry.version, image, |a| {
                         upload(entry.slot, a, false)
                     });
                 }

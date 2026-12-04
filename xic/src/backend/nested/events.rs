@@ -7,10 +7,12 @@ use std::time::Duration;
 use layout::Size;
 use wire::codec::{Args, Error, Fixed};
 use wire::proto::{
-    wl_buffer, wl_callback, wl_display, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
-    wl_surface, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1, xdg_surface, xdg_toplevel,
-    xdg_wm_base, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
-    zxdg_toplevel_decoration_v1,
+    wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard,
+    wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, xdg_surface, xdg_toplevel, xdg_wm_base,
+    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
+    zwp_primary_selection_device_v1 as primary_device,
+    zwp_primary_selection_offer_v1 as primary_offer,
+    zwp_primary_selection_source_v1 as primary_source, zxdg_toplevel_decoration_v1,
 };
 
 use super::objects::Role;
@@ -18,11 +20,12 @@ use super::{Nested, broken, read_error};
 use crate::backend::Event;
 use crate::backend::drm_node::DrmNode;
 use crate::config;
+use crate::server::Board;
 
 /// One host event, parsed and owning nothing borrowed from the connection.
 enum Heard {
     Nothing,
-    Error(u32),
+    Error(String),
     Freed(u32),
     Announced,
     Ping(u32),
@@ -30,6 +33,16 @@ enum Heard {
     Configure(u32),
     Seat(u32),
     PointerEntered(u32, Event),
+    PointerLeft,
+    /// Input that means nothing else to us.
+    Serial(u32),
+    /// Input with this serial, and what it means to us.
+    Input(u32, Event),
+    Offered(Board, u32),
+    OfferType(String),
+    Selected(Board, Option<u32>),
+    Wants(Board, String, OwnedFd),
+    Cancelled(Board),
     BufferFree(u32),
     Keymap(OwnedFd, u32),
     FrameShown,
@@ -81,7 +94,7 @@ impl Nested {
     fn react(&mut self, from: u32, heard: Heard, events: &mut Vec<Event>) -> io::Result<()> {
         match heard {
             Heard::Nothing => Ok(()),
-            Heard::Error(code) => Err(broken(&format!("protocol error {code} from the host"))),
+            Heard::Error(what) => Err(broken(&format!("protocol error from the host: {what}"))),
             Heard::Freed(id) => self.objects.release(id),
             Heard::Announced => self.open_window(),
             Heard::Ping(serial) => self.send(|out| xdg_wm_base::req::pong(out, from, serial)),
@@ -104,8 +117,35 @@ impl Nested {
             Heard::Seat(capabilities) => self.take_input(from, capabilities),
             Heard::PointerEntered(serial, at) => {
                 events.push(at);
-                self.show_cursor(serial)
+                self.input_serial = serial;
+                self.cursors.entered = Some(serial);
+                self.apply_cursor()
             }
+            Heard::PointerLeft => {
+                self.cursors.entered = None;
+                events.push(Event::PointerLeft);
+                Ok(())
+            }
+            Heard::Serial(serial) => {
+                self.input_serial = serial;
+                Ok(())
+            }
+            Heard::Input(serial, event) => {
+                self.input_serial = serial;
+                events.push(event);
+                Ok(())
+            }
+            Heard::Offered(board, offer) => self.offered(board, offer),
+            Heard::OfferType(kind) => {
+                self.offer_type(from, kind);
+                Ok(())
+            }
+            Heard::Selected(board, offer) => self.selected(board, offer),
+            Heard::Wants(board, kind, into) => {
+                self.wanted(board, from, kind, into);
+                Ok(())
+            }
+            Heard::Cancelled(board) => self.cancelled(board, from),
             Heard::BufferFree(serial) => {
                 self.release(serial);
                 Ok(())
@@ -171,31 +211,17 @@ impl Nested {
         }
         Ok(())
     }
-
-    /// Asks the host for its normal pointer over our window.
-    fn show_cursor(&mut self, serial: u32) -> io::Result<()> {
-        let (manager, pointer) = (self.setup.cursor_manager, self.setup.pointer);
-        if manager == 0 {
-            return Ok(());
-        }
-        if self.setup.cursor_device == 0 {
-            let device = self.objects.add(Role::CursorDevice)?;
-            self.setup.cursor_device = device;
-            self.send(|out| {
-                wp_cursor_shape_manager_v1::req::get_pointer(out, manager, device, pointer)
-            })?;
-        }
-        let device = self.setup.cursor_device;
-        let shape = wp_cursor_shape_device_v1::shape::DEFAULT;
-        self.send(|out| wp_cursor_shape_device_v1::req::set_shape(out, device, serial, shape))
-    }
 }
 
 /// Parses an event of any object but the registry.
 fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error> {
     Ok(match role {
         Role::Display => match wl_display::Event::parse(opcode, args)? {
-            wl_display::Event::Error { code, .. } => Heard::Error(code),
+            wl_display::Event::Error {
+                object_id,
+                code,
+                message,
+            } => Heard::Error(format!("{code} on @{object_id}: {message}")),
             wl_display::Event::DeleteId { id } => Heard::Freed(id),
         },
         Role::Announced => {
@@ -233,6 +259,34 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         Role::Dmabuf => ignored(zwp_linux_dmabuf_v1::Event::parse(opcode, args))?,
         // Buffers are made at once; a refusal ends the connection.
         Role::BufferParams => ignored(zwp_linux_buffer_params_v1::Event::parse(opcode, args))?,
+        Role::CursorBuffer => {
+            wl_buffer::Event::parse(opcode, args)?;
+            Heard::Nothing
+        }
+        Role::Device(Board::Clipboard) => data_device(wl_data_device::Event::parse(opcode, args)?),
+        Role::Device(Board::Primary) => {
+            primary_selection(primary_device::Event::parse(opcode, args)?)
+        }
+        Role::Offer(Board::Clipboard) => match wl_data_offer::Event::parse(opcode, args)? {
+            wl_data_offer::Event::Offer { mime_type } => Heard::OfferType(mime_type.to_owned()),
+            _ => Heard::Nothing,
+        },
+        Role::Offer(Board::Primary) => match primary_offer::Event::parse(opcode, args)? {
+            primary_offer::Event::Offer { mime_type } => Heard::OfferType(mime_type.to_owned()),
+        },
+        Role::Source(Board::Clipboard) => match wl_data_source::Event::parse(opcode, args)? {
+            wl_data_source::Event::Send { mime_type, fd } => {
+                Heard::Wants(Board::Clipboard, mime_type.to_owned(), fd)
+            }
+            wl_data_source::Event::Cancelled => Heard::Cancelled(Board::Clipboard),
+            _ => Heard::Nothing,
+        },
+        Role::Source(Board::Primary) => match primary_source::Event::parse(opcode, args)? {
+            primary_source::Event::Send { mime_type, fd } => {
+                Heard::Wants(Board::Primary, mime_type.to_owned(), fd)
+            }
+            primary_source::Event::Cancelled => Heard::Cancelled(Board::Primary),
+        },
         Role::Buffer(serial) => {
             wl_buffer::Event::parse(opcode, args)?;
             Heard::BufferFree(serial)
@@ -246,7 +300,8 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         | Role::Pool
         | Role::DecorationManager
         | Role::CursorManager
-        | Role::CursorDevice => return Err(Error::UnknownOpcode(opcode)),
+        | Role::CursorDevice
+        | Role::DataManager(_) => return Err(Error::UnknownOpcode(opcode)),
     })
 }
 
@@ -262,6 +317,22 @@ fn feedback(event: zwp_linux_dmabuf_feedback_v1::Event<'_>) -> Heard {
     }
 }
 
+fn data_device(event: wl_data_device::Event) -> Heard {
+    match event {
+        wl_data_device::Event::DataOffer { id } => Heard::Offered(Board::Clipboard, id),
+        wl_data_device::Event::Selection { id } => Heard::Selected(Board::Clipboard, id),
+        // Dragging from the host onto xic is not served yet.
+        _ => Heard::Nothing,
+    }
+}
+
+fn primary_selection(event: primary_device::Event) -> Heard {
+    match event {
+        primary_device::Event::DataOffer { offer } => Heard::Offered(Board::Primary, offer),
+        primary_device::Event::Selection { id } => Heard::Selected(Board::Primary, id),
+    }
+}
+
 fn ignored<T>(parsed: Result<T, Error>) -> Result<Heard, Error> {
     parsed.map(|_| Heard::Nothing)
 }
@@ -269,10 +340,15 @@ fn ignored<T>(parsed: Result<T, Error>) -> Result<Heard, Error> {
 fn keyboard(event: wl_keyboard::Event<'_>) -> Heard {
     use wl_keyboard::Event as Key;
     match event {
-        Key::Key { key, state, .. } => Heard::Event(Event::Key {
-            code: key,
-            pressed: state == wl_keyboard::key_state::PRESSED,
-        }),
+        Key::Key {
+            serial, key, state, ..
+        } => Heard::Input(
+            serial,
+            Event::Key {
+                code: key,
+                pressed: state == wl_keyboard::key_state::PRESSED,
+            },
+        ),
         Key::Modifiers {
             mods_depressed,
             mods_latched,
@@ -299,7 +375,8 @@ fn keyboard(event: wl_keyboard::Event<'_>) -> Heard {
             _ => Heard::Nothing,
         },
         // Keys already down when we get the keyboard were not pressed for us.
-        Key::Enter { .. } => Heard::Nothing,
+        // The serial still counts: a selection can be set with it.
+        Key::Enter { serial, .. } => Heard::Serial(serial),
     }
 }
 
@@ -324,11 +401,19 @@ fn pointer(event: wl_pointer::Event) -> Heard {
             surface_y,
             ..
         } => Heard::Event(position(surface_x, surface_y)),
-        wl_pointer::Event::Leave { .. } => Heard::Event(Event::PointerLeft),
-        wl_pointer::Event::Button { button, state, .. } => Heard::Event(Event::Button {
-            code: button,
-            pressed: state == wl_pointer::button_state::PRESSED,
-        }),
+        wl_pointer::Event::Leave { .. } => Heard::PointerLeft,
+        wl_pointer::Event::Button {
+            serial,
+            button,
+            state,
+            ..
+        } => Heard::Input(
+            serial,
+            Event::Button {
+                code: button,
+                pressed: state == wl_pointer::button_state::PRESSED,
+            },
+        ),
         wl_pointer::Event::Axis { axis, value, .. } => {
             let scroll = Event::Axis {
                 horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,

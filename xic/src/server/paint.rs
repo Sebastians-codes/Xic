@@ -6,7 +6,7 @@ use layout::{Point, Rect};
 use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::config;
 use crate::render::cpu::{Image, Pixels};
-use crate::render::scene::{Content, Element, Shown, SurfaceKey};
+use crate::render::scene::{Content, Element, Sampling, Shown, SurfaceKey};
 use crate::shell::{Kind, XdgId};
 use crate::surface::dmabuf::Dmabuf;
 use crate::surface::shm::{Layout, Memory, PoolId, XRGB8888};
@@ -19,8 +19,7 @@ type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
 fn extent(client: &Client, surface: &Surface) -> Option<(i32, i32)> {
     let attached = surface.current.buffer?;
     client.resources.shm.buffer(attached.buffer)?;
-    let scale = surface.current.scale.max(1);
-    Some((attached.width / scale, attached.height / scale))
+    surface.current.size()
 }
 
 /// A surface and its subsurfaces, bottom first. The tree is shallow.
@@ -92,7 +91,7 @@ fn shown(client: ClientId, id: SurfaceId, surface: &Surface) -> Shown {
             client,
             surface: id,
         },
-        scale: surface.current.scale.max(1),
+        source: surface.current.crop().unwrap_or_default(),
         version: surface.current.version,
         recent: std::array::from_fn::<_, HISTORY, _>(|i| {
             let r = recent[i];
@@ -173,6 +172,12 @@ fn composite(under: u32, over: u32) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
+/// The buffer pixel shown at `at` along one axis, within `pixels`.
+fn sample(sampling: &Sampling, axis: usize, at: i32, pixels: i32) -> i32 {
+    let pixel = sampling.position(axis, at) >> 16;
+    pixel.min(pixels.max(1) as u64 - 1) as i32
+}
+
 impl ClientPixels<'_> {
     fn lose(&mut self, client: ClientId) {
         if !self.lost.contains(&client) {
@@ -183,17 +188,17 @@ impl ClientPixels<'_> {
     /// `None` when the memory is gone.
     fn composed(
         &mut self,
-        key: SurfaceKey,
+        shown: &Shown,
+        size: (i32, i32),
         from: (i32, i32),
-        scale: i32,
         into: &mut [u32],
     ) -> Option<()> {
         let Server { clients, line, .. } = &mut *self.server;
-        let Some(client) = clients.get_mut(key.client) else {
+        let Some(client) = clients.get_mut(shown.key.client) else {
             return Some(());
         };
         let resources = &mut client.resources;
-        let surface = resources.surfaces.get(key.surface);
+        let surface = resources.surfaces.get(shown.key.surface);
         let attached = surface.and_then(|s| s.current.buffer);
         let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer));
         let found = buffer.and_then(|b| match b.memory {
@@ -204,24 +209,32 @@ impl ClientPixels<'_> {
         let Some((layout, pool)) = found else {
             return Some(());
         };
-        let (x, y) = (from.0.max(0), from.1.max(0));
-        if y >= layout.height || x >= layout.width {
+        let sampling = shown.sampling(size);
+        let wanted = into.len().min((size.0 - from.0).max(0) as usize);
+        if wanted == 0 {
             return Some(());
         }
-        let step = scale.max(1) as usize;
-        let wanted = into.len().min((layout.width - x) as usize / step);
-        let start = layout.offset as usize + y as usize * layout.stride as usize + x as usize * 4;
+        let column = |i: usize| sample(&sampling, 0, from.0 + i as i32, layout.width);
+        let (first, last) = (column(0), column(wanted - 1));
+        let y = sample(&sampling, 1, from.1, layout.height);
+        let row = layout.offset as usize + y as usize * layout.stride as usize;
+        let start = row + first as usize * 4;
+        let span = (last - first) as usize + 1;
         let mapping = &resources.shm.pool_mut(pool)?.mapping;
         let opaque = layout.format == XRGB8888;
-        if opaque && step == 1 {
-            return mapping.read_words(start, &mut into[..wanted]).ok();
+        // One buffer pixel for each of ours: straight into the picture.
+        if opaque && sampling.step[0] == 1 << 16 {
+            return mapping
+                .read_words(start, &mut into[..span.min(wanted)])
+                .ok();
         }
-        line.resize(wanted * step, 0);
+        line.resize(span, 0);
         mapping.read_words(start, line).ok()?;
-        for (pixel, source) in into.iter_mut().zip(line.iter().step_by(step)) {
+        for (i, pixel) in into.iter_mut().take(wanted).enumerate() {
+            let source = line[(column(i) - first) as usize];
             *pixel = match opaque {
-                true => *source,
-                false => composite(*pixel, *source),
+                true => source,
+                false => composite(*pixel, source),
             };
         }
         Some(())
@@ -276,9 +289,9 @@ impl ClientPixels<'_> {
 }
 
 impl Pixels for ClientPixels<'_> {
-    fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]) {
-        if self.composed(key, from, scale, into).is_none() {
-            self.lose(key.client);
+    fn row(&mut self, shown: &Shown, size: (i32, i32), from: (i32, i32), into: &mut [u32]) {
+        if self.composed(shown, size, from, into).is_none() {
+            self.lose(shown.key.client);
         }
     }
 

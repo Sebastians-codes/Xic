@@ -21,6 +21,8 @@ pub struct Seat {
     /// The surface under the pointer.
     pub pointer: Option<Under>,
     pub buttons: Vec<u32>,
+    /// The latest button press a client was sent, and its serial.
+    pub press: Option<(ClientId, u32)>,
 }
 
 impl Default for Seat {
@@ -31,6 +33,7 @@ impl Default for Seat {
             repeat: REPEAT,
             pointer: None,
             buttons: Vec::with_capacity(MOST_HELD),
+            press: None,
         }
     }
 }
@@ -139,12 +142,12 @@ impl Cx<'_> {
     }
 
     /// `leave` or `enter` for the surface the pointer moved off or onto.
-    fn pointer_crossed(&mut self, under: Under, entered: bool) -> Result<(), Fault> {
+    pub(super) fn pointer_crossed(&mut self, under: Under, entered: bool) -> Result<(), Fault> {
         let surface = under.hit.surface;
         if self.resources.surface(surface).is_none() {
             return Ok(());
         }
-        let serial = self.shared.next_serial();
+        let serial = self.input_serial();
         let (x, y) = under.at;
         self.each_pointer(|cx, object| {
             cx.send(object, |out| match entered {
@@ -205,6 +208,9 @@ impl Server {
     /// The pointer is at `point` of the monitor, over `hit`. While a button
     /// is held it stays with the surface it was pressed on.
     pub fn pointer_to(&mut self, point: Option<(i32, i32)>, hit: Option<Hit>) {
+        if self.dragging() {
+            return self.drag_to(point, hit);
+        }
         let before = self.shared.seat.pointer;
         let grabbed = !self.shared.seat.buttons.is_empty();
         let hit = match before {
@@ -218,6 +224,7 @@ impl Server {
         self.shared.seat.pointer = now;
         let name = |u: Under| (u.hit.client, u.hit.surface);
         if before.map(name) != now.map(name) {
+            self.reset_cursor();
             if let Some(old) = before {
                 self.on_client(old.hit.client, |cx| cx.pointer_crossed(old, false));
             }
@@ -239,6 +246,12 @@ impl Server {
 
     pub(super) fn button(&mut self, code: u32, pressed: bool) {
         hold(&mut self.shared.seat.buttons, code, pressed);
+        if self.dragging() {
+            if self.shared.seat.buttons.is_empty() {
+                self.drag_release();
+            }
+            return;
+        }
         let Some(under) = self.shared.seat.pointer else {
             return;
         };
@@ -255,6 +268,9 @@ impl Server {
                 cx.ping_if_quiet()?;
             }
             let serial = cx.input_serial();
+            if pressed {
+                cx.shared.seat.press = Some((cx.client, serial));
+            }
             cx.each_pointer(|cx, object| {
                 cx.send(object, |out| {
                     wl_pointer::ev::button(out, object, serial, time, code, state)

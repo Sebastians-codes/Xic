@@ -5,6 +5,7 @@
 //! only while a held key is due to repeat.
 
 mod arrange;
+mod host;
 mod recording;
 mod seat;
 
@@ -21,7 +22,7 @@ use wire::conn::{Conn, Fill};
 use crate::backend::drm_node::DrmNode;
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
-use crate::backend::nested::{Nested, Presented};
+use crate::backend::nested::{FromHost, Nested, Presented};
 use crate::backend::poll::PollSet;
 use crate::backend::spawn::Spawner;
 use crate::backend::{Event, cpu_time, peer};
@@ -30,7 +31,7 @@ use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
-use crate::server::{ClientId, Order, Server, Settings, Trust, Wish, registry};
+use crate::server::{Board, ClientId, Order, Server, Settings, Trust, Wish, registry};
 use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 
@@ -58,6 +59,12 @@ pub enum Input {
         surface: u32,
         shown: bool,
     },
+    /// The host's selection is now something of these types, or nothing.
+    HostSelection(Board, Option<Vec<String>>),
+    /// The host wants what our clients copied, written into the descriptor.
+    HostWants(Board, String, OwnedFd),
+    /// Randomness for activation tokens.
+    Seed(u64),
     /// A replayed client sent this.
     Bytes(ClientId, Vec<u8>, Vec<OwnedFd>),
     /// A replayed client's connection ended.
@@ -77,6 +84,9 @@ pub struct EventLoop {
     /// Reused every turn.
     scene: Scene,
     heard: Vec<Event>,
+    from_host: Vec<FromHost>,
+    /// Reused for passing a client's cursor on.
+    cursor_pixels: Vec<u32>,
     /// Reused while passing wishes and orders between server and desktop.
     wishes: Vec<Wish>,
     orders: Vec<Order>,
@@ -132,6 +142,8 @@ impl EventLoop {
             desktop: Desktop::new(options),
             scene: Scene::default(),
             heard: Vec::new(),
+            from_host: Vec::new(),
+            cursor_pixels: Vec::new(),
             wishes: Vec::new(),
             orders: Vec::new(),
             told_size: Size::default(),
@@ -280,6 +292,9 @@ impl EventLoop {
                 self.refusing = None;
             }
             Input::Keymap(keymap, size) => self.server.set_keymap(keymap, size),
+            Input::HostSelection(board, types) => self.server.host_selection(board, types),
+            Input::HostWants(board, kind, into) => self.server.host_wants(board, &kind, into),
+            Input::Seed(seed) => self.server.shared.tokens.seed(seed),
             Input::Shown {
                 client,
                 surface,
@@ -292,29 +307,6 @@ impl EventLoop {
             self.server.check_invariants();
         }
         added
-    }
-
-    /// Reads the host and feeds what it said back in as inputs.
-    fn hear_host(&mut self) {
-        let Backend::Nested(nested) = &mut self.backend else {
-            return;
-        };
-        let mut heard = std::mem::take(&mut self.heard);
-        if let Err(error) = nested.read(&mut heard) {
-            crate::log!(Level::Error, "{error}");
-            heard.push(Event::Closed);
-        }
-        let keymap = nested.take_keymap();
-        if let Some((node, formats)) = nested.take_offer() {
-            self.server.offer_dmabuf(node, formats);
-        }
-        if let Some((keymap, size)) = keymap {
-            self.input(Input::Keymap(keymap, size));
-        }
-        for event in heard.drain(..) {
-            self.input(Input::Backend(event));
-        }
-        self.heard = heard;
     }
 
     fn now(&self) -> Duration {

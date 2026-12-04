@@ -341,3 +341,37 @@ fn popups_never_form_a_loop() {
         c.send(|out| xdg_surface::req::get_popup(out, window.xdg, again, Some(child), p));
     });
 }
+
+/// A 100x100 popup hanging right of a point near the screen's right edge of a
+/// lone window, with these constraint adjustments: where it is placed.
+fn at_the_edge(adjust: u32) -> [i32; 4] {
+    let (mut server, mut c, s) = setup();
+    let window = c.open_window(&mut server, s);
+    let p = positioner(&mut c, s, 100);
+    c.send(|out| xdg_positioner::req::set_anchor_rect(out, p, 2540, 10, 0, 0));
+    // Gravity bottom right.
+    c.send(|out| xdg_positioner::req::set_gravity(out, p, 8));
+    c.send(|out| xdg_positioner::req::set_constraint_adjustment(out, p, adjust));
+    let [surface, _, object] = popup(&mut c, s, window.xdg, p);
+    c.commit(surface);
+    c.roundtrip(&mut server);
+    let placed = c.seen.iter().find_map(|e| match e {
+        Seen::Placed { object: o, at } if *o == object => Some(*at),
+        _ => None,
+    });
+    placed.expect("placed")
+}
+
+#[test]
+fn a_popup_past_the_edge_is_adjusted_as_the_positioner_allows() {
+    // The window starts at (4, 4) of the 2560 wide screen.
+    assert_eq!(at_the_edge(0), [2540, 10, 100, 100], "nothing allowed");
+    // flip_x
+    assert_eq!(at_the_edge(4), [2440, 10, 100, 100]);
+    // slide_x
+    assert_eq!(at_the_edge(1), [2456, 10, 100, 100]);
+    // resize_x
+    assert_eq!(at_the_edge(16), [2540, 10, 16, 100]);
+    // Flip first, when it helps.
+    assert_eq!(at_the_edge(1 | 4 | 16), [2440, 10, 100, 100]);
+}

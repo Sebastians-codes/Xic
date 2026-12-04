@@ -15,6 +15,7 @@ mod tests;
 
 use crate::handles::{Handle, Slots};
 
+pub use commit::CommitError;
 pub use region::{Rect, Region};
 pub use state::{Attached, Current, Delta, EVERYTHING, HISTORY};
 pub use tree::{Link, MAX_DEPTH, MAX_SUBSURFACES, TreeError};
@@ -30,6 +31,8 @@ pub enum Effect {
     Drop(BufferId),
     /// This frame callback will never fire.
     Discard(u32),
+    /// The content this presentation feedback was for will never be shown.
+    Unseen(u32),
 }
 
 /// What a surface is used as. Once taken, a role stays.
@@ -43,6 +46,8 @@ pub enum Role {
     Popup,
     /// Taken by `wl_pointer.set_cursor` once there is a seat.
     Cursor,
+    /// Given to `wl_data_device.start_drag`.
+    DragIcon,
 }
 
 #[derive(Debug, Default)]
@@ -52,6 +57,9 @@ pub struct Surface {
     pub role: Role,
     /// A `wl_subsurface` object for it exists.
     pub sub_object: bool,
+    /// A `wp_viewport` and a `wp_fractional_scale_v1` exist for it.
+    pub viewport: bool,
+    pub fraction: bool,
     /// Its place under a parent surface.
     pub link: Option<Link>,
     /// Itself and its children, bottom first.
@@ -133,9 +141,10 @@ impl Surfaces {
         root.is_some_and(|r| r.shown) && self.mapped(id)
     }
 
-    /// Collects the frame callbacks that are due now: those of visible
-    /// surfaces. Their damage counts as drawn.
-    pub fn take_frames(&mut self, due: &mut Vec<u32>) {
+    /// Collects the frame callbacks that are due now, and the presentation
+    /// feedbacks of what was shown: those of visible surfaces. Their damage
+    /// counts as drawn.
+    pub fn take_frames(&mut self, due: &mut Vec<u32>, shown: &mut Vec<u32>) {
         for index in 0..self.all.capacity() {
             let Some(id) = self.all.handle_at(index) else {
                 continue;
@@ -145,6 +154,7 @@ impl Surfaces {
             }
             if let Some(surface) = self.all.get_mut(id) {
                 due.append(&mut surface.current.frames);
+                shown.append(&mut surface.current.feedback);
                 surface.current.damage.clear();
                 surface.current.buffer_damage.clear();
             }

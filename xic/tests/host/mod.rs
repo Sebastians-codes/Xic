@@ -26,13 +26,14 @@ use xic::server::Settings;
 
 const LIMIT: Duration = Duration::from_secs(2);
 
-const GLOBALS: [(Iface, u32); 6] = [
+const GLOBALS: [(Iface, u32); 7] = [
     (Iface::WlCompositor, 6),
     (Iface::WlShm, 1),
     (Iface::XdgWmBase, 6),
     (Iface::WlSeat, 9),
     (Iface::ZxdgDecorationManagerV1, 1),
     (Iface::WpCursorShapeManagerV1, 1),
+    (Iface::WlDataDeviceManager, 3),
 ];
 
 #[derive(Clone, Copy)]
@@ -66,6 +67,7 @@ pub struct Host {
     pool: Option<File>,
     pub buffers: Vec<(u32, Buffer)>,
     pub seen: Seen,
+    pub sharing: sharing::Sharing,
     pub size: (i32, i32),
     surface: u32,
     wm_base: u32,
@@ -98,6 +100,7 @@ impl Host {
             pool: None,
             buffers: Vec::new(),
             seen: Seen::default(),
+            sharing: Default::default(),
             size,
             surface: 0,
             wm_base: 0,
@@ -189,7 +192,10 @@ impl Host {
         let mut replies = VecDeque::new();
         while let Some(mut message) = conn.next_message().unwrap() {
             let id = message.object;
-            let iface = self.objects[id as usize].expect("request to no object");
+            let iface = match id {
+                sharing::OFFER.. => Iface::WlDataOffer,
+                _ => self.objects[id as usize].expect("request to no object"),
+            };
             let taken = self.take(iface, id, message.opcode, &mut message.args, &mut replies);
             taken.unwrap();
         }
@@ -227,6 +233,7 @@ enum Reply {
 }
 
 mod requests;
+mod sharing;
 
 impl Host {
     fn answer(&mut self, reply: Reply) {

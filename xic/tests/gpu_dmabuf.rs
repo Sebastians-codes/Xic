@@ -95,7 +95,7 @@ fn name() -> SurfaceKey {
 }
 
 impl Pixels for Client {
-    fn row(&mut self, _: SurfaceKey, _: (i32, i32), _: i32, _: &mut [u32]) {}
+    fn row(&mut self, _: &Shown, _: (i32, i32), _: (i32, i32), _: &mut [u32]) {}
 
     fn image(&mut self, _: SurfaceKey) -> Option<Image> {
         let shown = &self.buffers[self.shown];
@@ -116,7 +116,7 @@ impl Pixels for Client {
 fn window(left: i32, version: u64) -> Scene {
     let shown = Shown {
         key: name(),
-        scale: 1,
+        source: [0, 0, INSIDE.w * 256, INSIDE.h * 256],
         version,
         recent: [Rect::default(); HISTORY],
     };

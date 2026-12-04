@@ -48,9 +48,14 @@ fn set(p: &mut Positioner, request: Request) -> bool {
             p.offset = (x, y);
             true
         }
-        // Constraints are not applied, so what would feed them is not kept.
+        Request::SetConstraintAdjustment {
+            constraint_adjustment,
+        } => {
+            p.adjust = constraint_adjustment;
+            true
+        }
+        // Popups are not moved after their parent, so these feed nothing.
         Request::Destroy
-        | Request::SetConstraintAdjustment { .. }
         | Request::SetReactive
         | Request::SetParentSize { .. }
         | Request::SetParentConfigure { .. } => true,

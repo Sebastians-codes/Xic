@@ -82,3 +82,20 @@ fn focus_up_down_crosses_monitor_at_edge() {
     desk.act(Action::FocusWindow(Vertical::Down));
     assert_eq!(desk.focus(), Some(a));
 }
+
+#[test]
+fn activate_brings_a_window_into_view_wherever_it_is() {
+    let mut desk = Desk::new();
+    desk.go(7);
+    let far = desk.open();
+    desk.open_n::<3>();
+    desk.go(1);
+    let here = desk.open();
+    desk.act(Action::Activate(far));
+    assert_eq!(desk.focus(), Some(far));
+    assert_eq!(desk.active(&id_b()), Some(ws(7)));
+    assert_eq!(desk.rect(far).loc.x, 2560 + 4);
+    desk.act(Action::CloseWindow(here));
+    desk.act(Action::Activate(here));
+    assert_eq!(desk.focus(), Some(far), "gone windows can't be activated");
+}

@@ -67,16 +67,18 @@ impl Buffers {
 }
 
 impl Pixels for Buffers {
-    fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]) {
-        let Some((image, pixels)) = self.found(key) else {
+    fn row(&mut self, shown: &Shown, size: (i32, i32), from: (i32, i32), into: &mut [u32]) {
+        let Some((image, pixels)) = self.found(shown.key) else {
             return;
         };
+        let sampling = shown.sampling(size);
+        let y = (sampling.position(1, from.1) >> 16) as i32;
         for (i, under) in into.iter_mut().enumerate() {
-            let x = from.0 + i as i32 * scale;
-            if x >= image.width || from.1 >= image.height {
+            let x = (sampling.position(0, from.0 + i as i32) >> 16) as i32;
+            if x >= image.width || y >= image.height {
                 return;
             }
-            let over = pixels[(from.1 * image.width + x) as usize];
+            let over = pixels[(y * image.width + x) as usize];
             *under = match image.opaque {
                 true => over & 0x00ff_ffff,
                 false => {
@@ -118,7 +120,7 @@ fn surface(n: u32, rect: Rect, scale: i32, version: u64, damage: Rect) -> Elemen
     recent[0] = damage;
     let shown = Shown {
         key: name(n),
-        scale,
+        source: [0, 0, rect.size.w * scale * 256, rect.size.h * scale * 256],
         version,
         recent,
     };
@@ -231,6 +233,20 @@ fn only_damaged_client_pixels_are_copied() {
     let mut got = Vec::new();
     renderer.read_back(&mut got).unwrap();
     assert_ne!(got[20 * SIZE.w as usize] & 0x00ff_ffff, 0x00_00ff);
+}
+
+/// A viewport: a part of a buffer from a fraction of a pixel on, stretched
+/// by a factor that is not whole.
+#[test]
+fn a_cropped_and_stretched_surface_looks_as_the_cpu_renderer_draws_it() {
+    let (mut renderer, mut buffers) = (renderer(), Buffers::new());
+    let mut cropped = scene(0, [UNCHANGED, UNCHANGED]);
+    let mut window = surface(0, Rect::new(7, 9, 311, 177), 1, 1, Rect::default());
+    if let Content::Surface(shown) = &mut window.content {
+        shown.source = [10 * 256 + 128, 20 * 256, 200 * 256 + 64, 300 * 256];
+    }
+    cropped.elements[1] = window;
+    assert_same(&mut renderer, &cropped, &mut buffers);
 }
 
 /// A sparse file lets a client claim any size for nothing: only its own

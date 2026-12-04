@@ -1,0 +1,119 @@
+//! What the pointer looks like: the surface under it decides, as a shape or
+//! as a surface of its own.
+
+use super::{ClientId, Cx, Server};
+use crate::surface::SurfaceId;
+use crate::surface::shm::{Memory, XRGB8888};
+
+/// The widest or highest cursor surface passed on.
+const MOST: i32 = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cursor {
+    #[default]
+    Default,
+    Hidden,
+    /// A `wp_cursor_shape_device_v1.shape`.
+    Shape(u32),
+    Surface {
+        client: ClientId,
+        surface: SurfaceId,
+        hotspot: (i32, i32),
+    },
+}
+
+impl Cx<'_> {
+    /// Whether this client may say what the pointer looks like: it is over
+    /// one of its surfaces, and it names input it was sent.
+    pub fn may_point(&self, serial: u32) -> bool {
+        let over = self.shared.seat.pointer.map(|u| u.hit.client) == Some(self.client);
+        over && self.resources.input.holds(serial)
+    }
+
+    pub fn set_cursor(&mut self, cursor: Cursor) {
+        self.cursor_in_sight(self.shared.cursor, false);
+        self.cursor_in_sight(cursor, true);
+        self.shared.cursor = cursor;
+        self.shared.cursor_changed = true;
+    }
+
+    /// A cursor surface of ours is in sight while it is the cursor, so it
+    /// gets its frame callbacks.
+    fn cursor_in_sight(&mut self, cursor: Cursor, shown: bool) {
+        match cursor {
+            Cursor::Surface {
+                client, surface, ..
+            } if client == self.client => {
+                if let Some(s) = self.resources.surfaces.get_mut(surface) {
+                    s.shown = shown;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A commit to the surface that is the cursor changes it.
+    pub fn cursor_committed(&mut self, committed: SurfaceId) {
+        if matches!(self.shared.cursor, Cursor::Surface { client, surface, .. }
+            if client == self.client && surface == committed)
+        {
+            self.shared.cursor_changed = true;
+        }
+    }
+
+    /// The cursor surface's pixels as premultiplied ARGB, and its size.
+    fn cursor_pixels(&mut self, surface: SurfaceId, into: &mut Vec<u32>) -> Option<(i32, i32)> {
+        let current = &self.resources.surfaces.get(surface)?.current;
+        let buffer = self.resources.shm.buffer(current.buffer?.buffer)?;
+        // A cursor shared as a dmabuf can't be read: the usual one shows.
+        let Memory::Pool(pool) = buffer.memory else {
+            return None;
+        };
+        let layout = buffer.layout;
+        let (width, height) = (layout.width.min(MOST), layout.height.min(MOST));
+        into.clear();
+        into.resize((width * height) as usize, 0);
+        let mapping = &self.resources.shm.pool_mut(pool)?.mapping;
+        for (y, row) in into.chunks_mut(width as usize).enumerate() {
+            let at = layout.offset as usize + y * layout.stride as usize;
+            mapping.read_words(at, row).ok()?;
+        }
+        if layout.format == XRGB8888 {
+            into.iter_mut().for_each(|p| *p |= 0xff00_0000);
+        }
+        Some((width, height))
+    }
+}
+
+impl Server {
+    /// Reads the current cursor surface; `None` if there's nothing to show.
+    pub fn cursor_image(&mut self, into: &mut Vec<u32>) -> Option<(i32, i32)> {
+        let Cursor::Surface {
+            client, surface, ..
+        } = self.shared.cursor
+        else {
+            return None;
+        };
+        let mut size = None;
+        self.on_client(client, |cx| {
+            size = cx.cursor_pixels(surface, into);
+            Ok(())
+        });
+        size
+    }
+
+    /// The pointer moved to another client's surface or none: until that one
+    /// says otherwise, it looks as usual.
+    pub(super) fn reset_cursor(&mut self) {
+        if let Cursor::Surface { client, .. } = self.shared.cursor {
+            self.on_client(client, |cx| {
+                cx.set_cursor(Cursor::Default);
+                Ok(())
+            });
+        }
+        if self.shared.cursor != Cursor::Default {
+            self.shared.cursor = Cursor::Default;
+            self.shared.cursor_changed = true;
+        }
+    }
+}

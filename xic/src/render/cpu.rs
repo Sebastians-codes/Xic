@@ -13,9 +13,9 @@ const MOST_RECTS: usize = 16;
 
 /// Where the renderer gets clients' pixels from.
 pub trait Pixels {
-    /// Lays the buffer pixels of a surface over `into`: the row `from.1` from
-    /// column `from.0`, every `scale`th pixel. Nothing for what is not there.
-    fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]);
+    /// Lays the pixels of a surface shown `size` large over `into`: its row
+    /// `from.1`, from column `from.0`. Nothing for what is not there.
+    fn row(&mut self, shown: &Shown, size: (i32, i32), from: (i32, i32), into: &mut [u32]);
 
     /// What a surface's buffer is, for a renderer that keeps textures.
     fn image(&mut self, _key: SurfaceKey) -> Option<Image> {
@@ -48,7 +48,7 @@ pub struct Image {
 pub struct NoPixels;
 
 impl Pixels for NoPixels {
-    fn row(&mut self, _: SurfaceKey, _: (i32, i32), _: i32, _: &mut [u32]) {}
+    fn row(&mut self, _: &Shown, _: (i32, i32), _: (i32, i32), _: &mut [u32]) {}
 }
 
 /// Pixels of a whole monitor, row after row.
@@ -97,7 +97,7 @@ fn redrawn_content(before: &Element, after: &Element) -> Option<impl Iterator<It
         ..*before
     } == *after;
     let behind = new.version.checked_sub(old.version)?;
-    if !same || old.key != new.key || old.scale != new.scale || behind > HISTORY as u64 {
+    if !same || old.key != new.key || old.source != new.source || behind > HISTORY as u64 {
         return None;
     }
     let at = after.rect.loc;
@@ -189,14 +189,14 @@ impl Canvas<'_> {
         }
         let stride = self.size.w as usize;
         let (x, w) = (area.loc.x as usize, area.size.w as usize);
-        let scale = shown.scale.max(1);
+        let size = (rect.size.w, rect.size.h);
         for y in area.loc.y..area.bottom() {
             let start = y as usize * stride + x;
             let Some(row) = self.pixels.get_mut(start..start + w) else {
                 return;
             };
-            let from = ((area.loc.x - rect.loc.x) * scale, (y - rect.loc.y) * scale);
-            pixels.row(shown.key, from, scale, row);
+            let from = (area.loc.x - rect.loc.x, y - rect.loc.y);
+            pixels.row(&shown, size, from, row);
         }
     }
 

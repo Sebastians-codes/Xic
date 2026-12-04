@@ -483,8 +483,7 @@ measurably stop drawing.
   `input.rs`, `draw.rs`; a client's frame is shown without allocating
   (`showing_a_clients_frame_allocates_nothing`).
 
-Not yet: client cursor images (the host's arrow stays), the host's clipboard
-and drag and drop, primary selection, buffer transforms, dmabuf (M4).
+Not yet: buffer transforms, dmabuf (M4).
 
 ### M4: Vulkan renderer
 `ash`, device chosen by DRM node, high-priority queue, shm textures, then
@@ -526,6 +525,12 @@ settings), and the xiq backend for xic.
 lock, idle, settings; killing the locker leaves the screen locked.
 
 ### M6: Apps and gaming protocols (nested)
+Part 1 exists: client cursors (shapes and surfaces, passed to the host),
+clipboard and primary selection shared with the host by passing descriptors,
+drag and drop between xic's clients, xdg-activation, viewporter,
+fractional-scale (always 1), presentation-time and popup constraints. Not
+yet in these: drag and drop with the host, drag icons.
+
 Clipboard + primary selection, xdg-activation, fractional-scale,
 viewporter, cursor-shape, presentation-time, pointer-constraints,
 relative-pointer, keyboard-shortcuts-inhibit, tearing-control, fifo-v1,

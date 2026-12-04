@@ -61,8 +61,10 @@ fn reposition(
     positioner: u32,
     token: u32,
 ) -> Result<(), Fault> {
+    let parent = popup(cx, xdg).map(|p| p.parent);
+    let bounds = parent.and_then(|p| cx.screen_around(p));
     let place = match cx.resources.data(positioner) {
-        Data::Positioner(p) => p.place(),
+        Data::Positioner(p) => p.place(bounds),
         _ => None,
     };
     let base = cx.resources.shell.get(xdg).map_or(id, |x| x.base);

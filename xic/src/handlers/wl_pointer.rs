@@ -1,26 +1,42 @@
-//! `wl_pointer`: the cursor surface is accepted, and takes that role.
+//! `wl_pointer`: the cursor surface.
 
 use wire::proto::wl_pointer::{Request, error};
 
-use crate::server::{Cx, Fault, Object};
+use crate::server::{Cursor, Cx, Fault, Object};
 use crate::surface::Role;
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<(), Fault> {
-    match request {
-        Request::SetCursor { surface: None, .. } | Request::Release => Ok(()),
-        Request::SetCursor {
-            surface: Some(object),
-            ..
-        } => {
+    let Request::SetCursor {
+        serial,
+        surface,
+        hotspot_x,
+        hotspot_y,
+    } = request
+    else {
+        return Ok(());
+    };
+    let surface = match surface {
+        Some(object) => {
             let found = cx.resources.surface(object);
-            let surface = found.and_then(|s| cx.resources.surfaces.get_mut(s));
-            match surface {
-                Some(s) if matches!(s.role, Role::None | Role::Cursor) => {
+            let taken = found.and_then(|s| Some((s, cx.resources.surfaces.get_mut(s)?)));
+            match taken {
+                Some((surface, s)) if matches!(s.role, Role::None | Role::Cursor) => {
                     s.role = Role::Cursor;
-                    Ok(())
+                    Some(surface)
                 }
-                _ => Err(Fault::protocol(id, error::ROLE, "the surface has a role")),
+                _ => return Err(Fault::protocol(id, error::ROLE, "the surface has a role")),
             }
         }
+        None => None,
+    };
+    // Only the client under the pointer decides what it looks like.
+    if cx.may_point(serial) {
+        let client = cx.client;
+        cx.set_cursor(surface.map_or(Cursor::Hidden, |surface| Cursor::Surface {
+            client,
+            surface,
+            hotspot: (hotspot_x, hotspot_y),
+        }));
     }
+    Ok(())
 }

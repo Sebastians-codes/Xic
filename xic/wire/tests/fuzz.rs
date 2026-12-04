@@ -96,6 +96,18 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         xdg_surface,
         xdg_toplevel,
         xdg_popup,
+        wp_fractional_scale_manager_v1,
+        wp_fractional_scale_v1,
+        wp_presentation,
+        wp_presentation_feedback,
+        zwp_primary_selection_device_manager_v1,
+        zwp_primary_selection_device_v1,
+        zwp_primary_selection_offer_v1,
+        zwp_primary_selection_source_v1,
+        wp_viewporter,
+        wp_viewport,
+        xdg_activation_v1,
+        xdg_activation_token_v1,
     );
     assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
     let mut random = Random(0x9e37_79b9_7f4a_7c15);

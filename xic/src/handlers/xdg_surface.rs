@@ -144,8 +144,9 @@ fn get_popup(
             xdg_wm_base::error::INVALID_POPUP_PARENT,
             "no usable parent",
         ))?;
+    let bounds = cx.screen_around(parent);
     let place = match cx.resources.data(positioner) {
-        Data::Positioner(p) => p.place(),
+        Data::Positioner(p) => p.place(bounds),
         _ => None,
     };
     let place = place.ok_or(refused(

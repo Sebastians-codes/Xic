@@ -65,6 +65,8 @@ pub enum Action {
     },
     /// The next or previous workspace on this monitor, rate limited.
     WheelWorkspace(Vertical),
+    /// Bring a window to the user: its workspace, its monitor, and focus.
+    Activate(WindowId),
     /// The pointer moved onto a window: focus it without scrolling.
     PointerFocus(WindowId),
     /// A frame is due: move whatever is animating.
@@ -101,6 +103,7 @@ impl Layout {
             }
             Action::WheelWorkspace(to) => self.wheel_workspace(to, now),
             Action::PointerFocus(window) => self.pointer_focus(window),
+            Action::Activate(window) => self.activate(window),
             Action::Tick => {}
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),

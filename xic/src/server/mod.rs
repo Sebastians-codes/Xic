@@ -3,10 +3,13 @@
 //! for sockets (`event_loop` does) and knows no protocol beyond `wl_display`
 //! errors and object lifetimes.
 
+mod activation;
 mod client;
 mod configure;
 mod context;
+mod cursor;
 mod dmabuf;
+mod drag;
 mod error;
 mod input;
 mod invariants;
@@ -30,18 +33,21 @@ use wire::conn::{Conn, Fill, Flush};
 use crate::surface::dmabuf::Offered;
 
 pub use crate::handles::{Handle, Slots};
+pub use activation::{TOKEN_LIFETIME, Tokens};
 pub use client::Client;
 pub use context::Cx;
+pub use cursor::Cursor;
 pub use dmabuf::Offer;
+pub use drag::{Actions, Dnd, Reply};
 pub use error::Fault;
 pub use input::{Hit, REPEAT, Seat, Under};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
 pub use outputs::{Output, OutputInfo, Outputs};
 pub use paint::ClientPixels;
 pub use registry::{Global, Trust};
-pub use resources::{Data, Resources};
+pub use resources::{Data, Request, Resources};
 pub use screens::OUTPUT_VERSION;
-pub use selection::{Clipboard, MOST_TYPES, Selection};
+pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
 pub use windows::PING_TIMEOUT;
 pub use wishes::{Order, WindowRef, Wish};
 
@@ -80,6 +86,8 @@ pub struct Shared {
     pub now: Duration,
     /// What clients' windows have asked of whatever arranges them.
     pub wishes: Vec<Wish>,
+    /// The monitor's size; `(0, 0)` until there is one.
+    pub screen: (i32, i32),
     /// The size a window opened now would get; `(0, 0)` if unknown.
     pub new_window_size: (i32, i32),
     /// The window with keyboard focus.
@@ -88,16 +96,27 @@ pub struct Shared {
     /// The keymap keyboards are given, and its size.
     pub keymap: Option<(File, u32)>,
     pub seat: Seat,
-    /// What was copied last, and by whom.
-    pub selection: Option<Selection>,
-    /// What clients asked of the selection, until served.
-    pub clipboard: Vec<Clipboard>,
+    /// The drag going on, and the drop being fetched.
+    pub dnd: Dnd,
+    pub dnd_actions: Actions,
+    /// What drag targets said, until their sources are told.
+    pub dnd_replies: Vec<(ClientId, u32, Reply)>,
+    /// Data sources destroyed since the last look.
+    pub gone_sources: Vec<(ClientId, u32)>,
+    /// Who has the selections.
+    pub boards: Boards,
     /// Some surface may show something new since the last picture.
     pub changed: bool,
     /// What clients may share as dmabufs; `None` without a renderer for it.
     pub dmabuf: Option<Offer>,
     /// How many dmabufs have been made: their serials.
     pub imports: u64,
+    pub tokens: Tokens,
+    /// What the pointer should look like, and whether that changed.
+    pub cursor: Cursor,
+    pub cursor_changed: bool,
+    /// Counts the frames shown.
+    pub frames: u64,
 }
 
 impl Shared {
@@ -135,16 +154,24 @@ impl Server {
                 serial: 0,
                 now: Duration::ZERO,
                 wishes: Vec::new(),
+                screen: (0, 0),
                 new_window_size: (0, 0),
                 focus: None,
                 outputs: Outputs::default(),
                 keymap: None,
                 seat: Seat::default(),
-                selection: None,
-                clipboard: Vec::new(),
+                boards: Boards::default(),
+                dnd: Dnd::default(),
+                dnd_actions: Actions::default(),
+                dnd_replies: Vec::new(),
+                gone_sources: Vec::new(),
                 changed: false,
                 dmabuf: None,
                 imports: 0,
+                tokens: Tokens::default(),
+                cursor: Cursor::Default,
+                cursor_changed: false,
+                frames: 0,
             },
             line: Vec::new(),
         }
@@ -214,6 +241,7 @@ impl Server {
 
     /// A frame was shown: callbacks that waited for it fire.
     pub fn frame(&mut self) {
+        self.shared.frames += 1;
         for index in 0..self.clients.capacity() {
             let Some(id) = self.clients.handle_at(index) else {
                 continue;
@@ -276,7 +304,11 @@ impl Server {
             self.shared.seat.pointer = None;
         }
         self.shared.changed = true;
+        if matches!(self.shared.cursor, Cursor::Surface { client, .. } if client == id) {
+            self.reset_cursor();
+        }
         self.selection_gone(id, None);
+        self.drag_gone(id, None);
     }
 
     /// The numbers of the clients removed since the last call.

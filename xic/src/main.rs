@@ -11,7 +11,8 @@ use xic::args::{self, Command};
 use xic::backend::clock::Clock;
 use xic::backend::gpu_choice;
 use xic::backend::nested::{Nested, host_socket};
-use xic::event_loop::EventLoop;
+use xic::backend::random_seed;
+use xic::event_loop::{EventLoop, Input};
 use xic::log::{self, Level};
 use xic::render::choice::{self, Preference};
 use xic::server::Settings;
@@ -61,6 +62,7 @@ fn nested(demo: u32) -> io::Result<()> {
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
+    server.input(Input::Seed(random_seed()?));
     server.wait_for_monitor()?;
     if let Some(runtime) = variable("XDG_RUNTIME_DIR") {
         let name = server.listen(Path::new(&runtime))?;

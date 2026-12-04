@@ -109,9 +109,11 @@ impl Frame {
     pub fn put(&mut self, index: usize, instance: Instance) {
         let at = &mut self.rectangles.words()[index * INSTANCE_WORDS..][..INSTANCE_WORDS];
         let [x, y, w, h] = instance.rect.map(i32::cast_unsigned);
-        let [sx, sy] = instance.source.map(i32::cast_unsigned);
+        let [sx, sy] = instance.source;
+        let [dx, dy] = instance.step;
         let colour = u32::from_le_bytes(instance.colour);
-        at.copy_from_slice(&[x, y, w, h, colour, sx, sy, instance.texture, instance.mode]);
+        let (texture, mode) = (instance.texture, instance.mode);
+        at.copy_from_slice(&[x, y, w, h, colour, sx, sy, dx, dy, texture, mode]);
     }
 
     /// Sets how many rectangles the recorded draw takes.

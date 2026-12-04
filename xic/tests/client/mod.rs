@@ -4,6 +4,7 @@
 #![allow(dead_code, unused_imports)] // each test crate uses its own part
 
 mod events;
+mod extra;
 mod input;
 mod scenario;
 mod shell;
@@ -115,6 +116,28 @@ pub enum Seen {
         kind: String,
     },
     Selection(Option<u32>),
+    Primary(Option<u32>),
+    /// The server named a new offer.
+    Introduced(u32, Iface),
+    DragEnter {
+        surface: u32,
+        at: (i32, i32),
+        offer: Option<u32>,
+    },
+    DragMotion(i32, i32),
+    DragLeave,
+    Dropped,
+    SourceActions(u32),
+    /// The agreed drag action, told to an offer or a source.
+    Action(u32, u32),
+    Target(Option<String>),
+    Performed(u32),
+    Finished(u32),
+    Clock(u32),
+    Presented(u32),
+    Discarded(u32),
+    Scale(u32),
+    Token(String),
     Cancelled(u32),
     /// Asked to write what was copied into the next descriptor.
     Send {
@@ -149,6 +172,10 @@ pub struct TestClient {
     pub fds: Vec<std::os::fd::OwnedFd>,
     /// The serial of the latest keyboard enter or key.
     pub serial: u32,
+    /// The same for the pointer's enter or button.
+    pub pointer_serial: u32,
+    /// The objects the server named.
+    offers: Vec<(u32, Iface)>,
 }
 
 impl TestClient {
@@ -170,6 +197,8 @@ impl TestClient {
             registry: 0,
             fds: Vec::new(),
             serial: 0,
+            pointer_serial: 0,
+            offers: Vec::new(),
         }
     }
 
@@ -254,15 +283,18 @@ impl TestClient {
         }
         while let Some(mut message) = self.conn.next_message().unwrap() {
             let object = message.object;
-            // The server names only offers of the selection itself.
             let iface = match object {
                 SERVER_ID.. if self.seen.contains(&Seen::Made(object)) => Iface::WlBuffer,
-                SERVER_ID.. => Iface::WlDataOffer,
+                SERVER_ID.. => self.offers.iter().rev().find(|o| o.0 == object).unwrap().1,
                 _ => self.objects[object as usize].unwrap(),
             };
             let typed = matches!((iface, message.opcode), (Iface::WlKeyboard, 1 | 3));
             if let Some(serial) = message.body.first_chunk().filter(|_| typed) {
                 self.serial = u32::from_ne_bytes(*serial);
+            }
+            let pointed = matches!((iface, message.opcode), (Iface::WlPointer, 0 | 3));
+            if let Some(serial) = message.body.first_chunk().filter(|_| pointed) {
+                self.pointer_serial = u32::from_ne_bytes(*serial);
             }
             let seen = match iface {
                 Iface::WlDataSource => input::source(object, &mut message, &mut self.fds),
@@ -270,6 +302,9 @@ impl TestClient {
             };
             if let Some(Seen::Deleted(id)) = seen {
                 self.ids.release(id).unwrap();
+            }
+            if let Some(Seen::Introduced(id, iface)) = seen {
+                self.offers.push((id, iface));
             }
             self.seen.extend(seen);
         }

@@ -29,6 +29,13 @@ pub struct Delta {
     pub buffer_damage: Vec<Rect>,
     /// Ids of the `wl_callback`s asked for.
     pub frames: Vec<u32>,
+    /// A viewport's crop, `[x, y, width, height]` in 24.8 surface
+    /// coordinates; `Some(None)` removes it.
+    pub source: Option<Option<[i32; 4]>>,
+    /// The size a viewport scales to.
+    pub destination: Option<Option<(i32, i32)>>,
+    /// Ids of the presentation feedbacks asked for this content.
+    pub feedback: Vec<u32>,
 }
 
 /// The state in effect.
@@ -50,6 +57,10 @@ pub struct Current {
     pub version: u64,
     /// What the latest changes damaged, newest first, in surface coordinates.
     pub recent: [Rect; HISTORY],
+    pub source: Option<[i32; 4]>,
+    pub destination: Option<(i32, i32)>,
+    /// Waiting to be told when this content was shown.
+    pub feedback: Vec<u32>,
 }
 
 /// How many changes back damage is remembered: more than the frames a
@@ -63,7 +74,35 @@ pub const EVERYTHING: Rect = Rect {
     height: i32::MAX,
 };
 
+/// A whole pixel in 24.8 fixed point.
+const ONE: i32 = 256;
+
 impl Current {
+    /// The surface's size: the viewport's if it says, else the buffer's.
+    pub fn size(&self) -> Option<(i32, i32)> {
+        let buffer = self.buffer?;
+        let scale = self.scale.max(1);
+        let cropped = self.source.map(|s| (s[2] / ONE, s[3] / ONE));
+        let plain = (buffer.width / scale, buffer.height / scale);
+        Some(self.destination.or(cropped).unwrap_or(plain))
+    }
+
+    /// The part of the buffer shown, `[x, y, width, height]` in 24.8 buffer
+    /// coordinates.
+    pub fn crop(&self) -> Option<[i32; 4]> {
+        let buffer = self.buffer?;
+        let scale = self.scale.max(1);
+        Some(match self.source {
+            Some(s) => s.map(|v| v.saturating_mul(scale)),
+            None => [
+                0,
+                0,
+                buffer.width.saturating_mul(ONE),
+                buffer.height.saturating_mul(ONE),
+            ],
+        })
+    }
+
     fn changed(&mut self, damage: Rect) {
         self.version += 1;
         self.recent.rotate_right(1);
@@ -85,6 +124,9 @@ impl Default for Current {
             frames: Vec::new(),
             version: 0,
             recent: [EVERYTHING; HISTORY],
+            source: None,
+            destination: None,
+            feedback: Vec::new(),
         }
     }
 }
@@ -132,6 +174,13 @@ impl Delta {
             self.input.clone_from(&newer.input);
             self.input_set = true;
         }
+        // Content that never took effect is never shown.
+        if newer.changes() {
+            out.extend(self.feedback.drain(..).map(Effect::Unseen));
+        }
+        self.feedback.append(&mut newer.feedback);
+        self.source = newer.source.take().or(self.source);
+        self.destination = newer.destination.take().or(self.destination);
         append_damage(&mut self.damage, &mut newer.damage);
         append_damage(&mut self.buffer_damage, &mut newer.buffer_damage);
         self.frames.append(&mut newer.frames);
@@ -140,8 +189,7 @@ impl Delta {
     /// Moves this delta into effect. `held`: its buffer is already counted
     /// as kept, as a cached delta's is.
     pub(crate) fn apply(&mut self, held: bool, to: &mut Current, out: &mut Vec<Effect>) {
-        let changes =
-            self.attach.is_some() || !self.damage.is_empty() || !self.buffer_damage.is_empty();
+        let changes = self.changes();
         if let Some(attach) = self.attach.take() {
             if !held {
                 out.extend(attach.map(|a| Effect::Hold(a.buffer)));
@@ -158,17 +206,38 @@ impl Delta {
         if std::mem::take(&mut self.input_set) {
             to.input.clone_from(&self.input);
         }
+        let resized = self.source.is_some() || self.destination.is_some();
+        to.source = self.source.take().unwrap_or(to.source);
+        to.destination = self.destination.take().unwrap_or(to.destination);
         if changes {
-            to.changed(covering(&self.damage, &self.buffer_damage, to.scale));
+            // Under a viewport, buffer damage doesn't say where it shows.
+            let viewed = to.source.is_some() || to.destination.is_some();
+            let damage = match resized || (viewed && !self.buffer_damage.is_empty()) {
+                true => EVERYTHING,
+                false => covering(&self.damage, &self.buffer_damage, to.scale),
+            };
+            to.changed(damage);
+            out.extend(to.feedback.drain(..).map(Effect::Unseen));
         }
+        to.feedback.append(&mut self.feedback);
         append_damage(&mut to.damage, &mut self.damage);
         append_damage(&mut to.buffer_damage, &mut self.buffer_damage);
         to.frames.append(&mut self.frames);
     }
 
+    /// Whether applying it changes what the surface shows.
+    fn changes(&self) -> bool {
+        self.attach.is_some()
+            || self.source.is_some()
+            || self.destination.is_some()
+            || !self.damage.is_empty()
+            || !self.buffer_damage.is_empty()
+    }
+
     /// Gives up a delta that was never committed.
     pub(crate) fn discard(&mut self, out: &mut Vec<Effect>) {
         out.extend(self.frames.drain(..).map(Effect::Discard));
+        out.extend(self.feedback.drain(..).map(Effect::Unseen));
     }
 
     /// Gives up a cached delta.
@@ -183,5 +252,6 @@ impl Current {
     pub(crate) fn drop_all(&mut self, out: &mut Vec<Effect>) {
         out.extend(self.buffer.take().map(|a| Effect::Drop(a.buffer)));
         out.extend(self.frames.drain(..).map(Effect::Discard));
+        out.extend(self.feedback.drain(..).map(Effect::Unseen));
     }
 }

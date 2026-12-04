@@ -12,16 +12,19 @@ use super::dmabuf::Feedback;
 use super::gpu::Painter;
 use super::objects::Role;
 use super::{Nested, broken};
+use crate::server::Board;
 
 /// The globals we use: interface, the newest version we speak, and whether we
 /// can run without it.
-const WANTED: [(Iface, u32, bool); 7] = [
+const WANTED: [(Iface, u32, bool); 9] = [
     (Iface::WlCompositor, 6, true),
     (Iface::WlShm, 1, true),
     (Iface::XdgWmBase, 3, true),
     (Iface::WlSeat, 5, false),
     (Iface::ZxdgDecorationManagerV1, 1, false),
     (Iface::WpCursorShapeManagerV1, 1, false),
+    (Iface::WlDataDeviceManager, 3, false),
+    (Iface::ZwpPrimarySelectionDeviceManagerV1, 1, false),
     (Iface::ZwpLinuxDmabufV1, FEEDBACK_SINCE, false),
 ];
 
@@ -37,6 +40,7 @@ pub struct Setup {
     /// What was announced of `WANTED`: registry name and version.
     found: [Option<(u32, u32)>; WANTED.len()],
     pub shm: u32,
+    pub compositor: u32,
     pub surface: u32,
     pub cursor_manager: u32,
     pub cursor_device: u32,
@@ -117,6 +121,8 @@ impl Nested {
             Role::Seat,
             Role::DecorationManager,
             Role::CursorManager,
+            Role::DataManager(Board::Clipboard),
+            Role::DataManager(Board::Primary),
             Role::Dmabuf,
         ];
         let chosen = self.setup.choose()?;
@@ -129,7 +135,20 @@ impl Nested {
                 ids[index] = self.bind(index, ROLES[index], name, version)?;
             }
         }
-        let [compositor, shm, wm_base, _, decorations, cursor, dmabuf] = ids;
+        let [
+            compositor,
+            shm,
+            wm_base,
+            seat,
+            decorations,
+            cursor,
+            data,
+            primary,
+            dmabuf,
+        ] = ids;
+        self.setup.compositor = compositor;
+        self.clipboards.managers = [data, primary];
+        self.start_clipboards(seat)?;
         self.setup.dmabuf = dmabuf;
         if dmabuf != 0 {
             self.ask_feedback(dmabuf)?;
@@ -185,7 +204,7 @@ mod tests {
     fn accepts_a_host_with_what_is_needed_at_the_versions_we_speak() {
         let chosen = offered(&NEEDED).choose().unwrap();
         assert_eq!(chosen[..3], [Some((1, 6)), Some((2, 1)), Some((3, 3))]);
-        assert_eq!(chosen[3..], [None, None, None, None]);
+        assert_eq!(chosen[3..], [None; 6]);
     }
 
     #[test]

@@ -53,6 +53,19 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Clock(Duration::from_nanos(123_456_789_012)),
         Record::Due,
         Record::Keymap(100),
+        Record::Seed(u64::MAX),
+        Record::HostSelection {
+            board: 1,
+            types: None,
+        },
+        Record::HostSelection {
+            board: 0,
+            types: Some(vec!["text/plain".into(), String::new()]),
+        },
+        Record::HostWants {
+            board: 0,
+            kind: "text/plain".into(),
+        },
     ];
     records.extend(events.map(Record::Event));
     records

@@ -66,9 +66,14 @@ impl EventLoop {
                 crate::log!(Level::Warn, "{spawn:?}: no socket for it to connect to");
                 continue;
             };
+            // The user asked for it: it may take the focus.
+            let shared = &mut self.server.shared;
+            let token = shared.tokens.text();
+            shared.tokens.grant(token.clone(), shared.now);
             let started = self.spawner.start(config::command(spawn), |command| {
                 listener.child_environment(command);
                 command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+                command.env("XDG_ACTIVATION_TOKEN", token);
             });
             if let Err(error) = started {
                 crate::log!(Level::Warn, "{spawn:?} could not be started: {error}");

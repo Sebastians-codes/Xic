@@ -32,12 +32,44 @@ pub struct SurfaceKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub key: SurfaceKey,
-    /// Buffer pixels per logical one.
-    pub scale: i32,
+    /// The part of the buffer shown over the element, `[x, y, width, height]`
+    /// in 24.8 buffer coordinates.
+    pub source: [i32; 4],
     /// Counts the changes of its content.
     pub version: u64,
     /// What the latest changes damaged, newest first, within the surface.
     pub recent: [Rect; HISTORY],
+}
+
+/// Where in its buffer a surface's pixels come from, per axis, in 16.16
+/// buffer coordinates: both renderers sample by exactly this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sampling {
+    /// Under the surface's first pixel.
+    pub origin: [u32; 2],
+    /// From one pixel to the next.
+    pub step: [u32; 2],
+}
+
+impl Sampling {
+    /// The position under pixel `at` of one axis.
+    pub fn position(&self, axis: usize, at: i32) -> u64 {
+        let at = u64::from(at.max(0).cast_unsigned());
+        u64::from(self.origin[axis]) + at * u64::from(self.step[axis])
+    }
+}
+
+impl Shown {
+    /// For a surface shown `size` large.
+    pub fn sampling(&self, size: (i32, i32)) -> Sampling {
+        let [x, y, w, h] = self.source.map(|v| u64::from(v.max(0).cast_unsigned()));
+        let narrow = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+        let step = |crop: u64, length: i32| narrow((crop << 8) / u64::from(length.max(1) as u32));
+        Sampling {
+            origin: [narrow(x << 8), narrow(y << 8)],
+            step: [step(w, size.0), step(h, size.1)],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

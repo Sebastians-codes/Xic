@@ -4,6 +4,8 @@
 //! memory. It never blocks on the host.
 
 mod buffers;
+mod clipboard;
+mod cursor;
 pub mod dmabuf;
 mod events;
 mod gpu;
@@ -26,6 +28,10 @@ use super::drm_node::DrmNode;
 use crate::surface::dmabuf::Offered;
 use buffers::Buffers;
 pub use buffers::Presented;
+use clipboard::Clipboards;
+pub use clipboard::FromHost;
+use cursor::Cursors;
+pub use cursor::HostCursor;
 use objects::Objects;
 use setup::Setup;
 
@@ -44,6 +50,10 @@ pub struct Nested {
     serials: u32,
     /// A frame callback is outstanding: wait for it before the next frame.
     waiting: bool,
+    clipboards: Clipboards,
+    cursors: Cursors,
+    /// The serial of the host's latest input, to take its selections with.
+    input_serial: u32,
     /// The host's keymap and its size, until taken.
     keymap: Option<(OwnedFd, u32)>,
     pub clock: Clock,
@@ -82,6 +92,9 @@ impl Nested {
             serials: 0,
             waiting: false,
             keymap: None,
+            clipboards: Clipboards::default(),
+            cursors: Cursors::default(),
+            input_serial: 0,
             clock,
         };
         nested.start()?;

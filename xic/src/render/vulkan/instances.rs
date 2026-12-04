@@ -21,10 +21,12 @@ pub struct Instance {
     pub rect: [i32; 4],
     /// Red, green, blue and alpha, one byte each, red first in memory.
     pub colour: [u8; 4],
-    /// The texel under the rectangle's first pixel.
-    pub source: [i32; 2],
+    /// The texture position under the rectangle's first pixel, and from one
+    /// pixel to the next, in 16.16.
+    pub source: [u32; 2],
+    pub step: [u32; 2],
     pub texture: u32,
-    /// Texels per pixel, and `OPAQUE`.
+    /// `OPAQUE` or nothing.
     pub mode: u32,
 }
 
@@ -46,6 +48,7 @@ fn flat(rect: Rect, colour: [u8; 4]) -> Option<Instance> {
         rect: [rect.loc.x, rect.loc.y, rect.size.w, rect.size.h],
         colour,
         source: [0, 0],
+        step: [0, 0],
         texture: NO_TEXTURE,
         mode: 0,
     })
@@ -102,14 +105,16 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
 
 /// The part `seen` of a surface at `rect`.
 fn surface(rect: Rect, shown: Shown, seen: Rect, texture: Texture) -> Option<Instance> {
-    let scale = shown.scale.clamp(1, 0x7fff);
+    let sampling = shown.sampling((rect.size.w, rect.size.h));
+    let within = [seen.loc.x - rect.loc.x, seen.loc.y - rect.loc.y];
     let mut instance = flat(seen, [0; 4])?;
-    instance.source = [
-        (seen.loc.x - rect.loc.x).saturating_mul(scale),
-        (seen.loc.y - rect.loc.y).saturating_mul(scale),
-    ];
+    instance.source = [0, 1].map(|axis| {
+        let position = sampling.position(axis, within[axis]);
+        u32::try_from(position).unwrap_or(u32::MAX)
+    });
+    instance.step = sampling.step;
     instance.texture = texture.slot;
-    instance.mode = scale as u32 | if texture.opaque { OPAQUE } else { 0 };
+    instance.mode = if texture.opaque { OPAQUE } else { 0 };
     Some(instance)
 }
 

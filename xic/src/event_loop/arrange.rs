@@ -23,6 +23,11 @@ impl EventLoop {
                 }
             }
             self.server.shared.new_window_size = self.desktop.new_window_size();
+            let size = self.desktop.size();
+            self.server.shared.screen = (size.w, size.h);
+            for (window, rect) in self.desktop.client_windows() {
+                self.server.set_window_at(window, (rect.loc.x, rect.loc.y));
+            }
             self.server.serve_clipboard();
             self.follow_pointer();
             self.server.tell();
@@ -32,5 +37,6 @@ impl EventLoop {
             }
         }
         self.start_programs();
+        self.tell_host();
     }
 }

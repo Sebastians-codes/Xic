@@ -33,6 +33,15 @@ impl EventLoop {
             Input::Backend(event) => self.record(&Record::Event(event)),
             Input::Frame => self.record(&Record::Frame),
             Input::Keymap(_, size) => self.record(&Record::Keymap(size)),
+            Input::HostSelection(board, ref types) => self.record(&Record::HostSelection {
+                board: board as u8,
+                types: types.clone(),
+            }),
+            Input::HostWants(board, ref kind, _) => self.record(&Record::HostWants {
+                board: board as u8,
+                kind: kind.clone(),
+            }),
+            Input::Seed(seed) => self.record(&Record::Seed(seed)),
             Input::Shown {
                 client,
                 surface,

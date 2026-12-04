@@ -93,6 +93,11 @@ impl Desktop {
                 self.numbers.retain(|&(w, _)| w != window);
                 self.apply(Action::CloseWindow(window));
             }
+            Wish::Activate(client) => {
+                if let Some(window) = self.clients.window(client) {
+                    self.apply(Action::Activate(window));
+                }
+            }
             Wish::Fullscreen { window, on } => {
                 if let Some(window) = self.clients.window(window) {
                     self.apply(Action::SetFullscreen { window, on });

@@ -59,7 +59,7 @@ impl Client {
                 None
             }
             Effect::Drop(b) => self.shm.release(b),
-            Effect::Discard(_) => None,
+            Effect::Discard(_) | Effect::Unseen(_) => None,
         });
         released.collect()
     }
@@ -87,7 +87,7 @@ impl Client {
 
     fn due(&mut self) -> Vec<u32> {
         let mut due = Vec::new();
-        self.surfaces.take_frames(&mut due);
+        self.surfaces.take_frames(&mut due, &mut Vec::new());
         self.surfaces.check_tree();
         due
     }
@@ -296,6 +296,20 @@ fn each_change_of_content_counts_and_says_what_it_damaged() {
 }
 
 #[test]
+fn buffer_damage_under_a_viewport_damages_the_whole_surface() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    c.surfaces.get_mut(id).unwrap().pending.destination = Some(Some((400, 400)));
+    c.commit(id);
+    // Where these buffer pixels show depends on the crop and the stretch.
+    let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+    pending.buffer_damage.push(Rect::new(2, 2, 1, 1));
+    c.commit(id);
+    let current = &c.surfaces.get(id).unwrap().current;
+    assert_eq!(current.recent[0], EVERYTHING);
+}
+
+#[test]
 fn accepts_the_most_subsurfaces_and_rejects_more() {
     let mut c = Client::new();
     let parent = c.surfaces.create();
@@ -347,4 +361,28 @@ fn accepts_a_size_the_scale_divides_and_rejects_others() {
     assert_eq!(c.surfaces.commit(id, &mut c.out), Ok(()));
     c.surfaces.get_mut(id).unwrap().pending.scale = Some(3);
     assert!(c.surfaces.commit(id, &mut c.out).is_err());
+}
+
+#[test]
+fn a_viewport_crop_must_be_whole_or_scaled_and_inside_the_buffer() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    let mut crop = |source: [i32; 4], destination| {
+        let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+        pending.source = Some(Some(source));
+        pending.destination = Some(destination);
+        c.surfaces.commit(id, &mut c.out)
+    };
+    // The buffer is 4x4.
+    assert_eq!(crop([256, 256, 768, 768], None), Ok(()));
+    assert_eq!(crop([0, 0, 384, 512], Some((9, 9))), Ok(()));
+    assert_eq!(
+        crop([0, 0, 384, 512], None),
+        Err(CommitError::FractionalCrop)
+    );
+    assert_eq!(
+        crop([512, 0, 768, 256], None),
+        Err(CommitError::CropOutside)
+    );
+    assert_eq!(c.surfaces.get(id).unwrap().current.size(), Some((9, 9)));
 }

@@ -50,6 +50,25 @@ pub(super) fn step(at: usize, len: usize, forward: bool) -> Option<usize> {
 }
 
 impl Layout {
+    pub(super) fn activate(&mut self, window: WindowId) {
+        let Some(ws) = self.workspace_of(window) else {
+            return;
+        };
+        let strip = &mut self.workspaces[ws.0];
+        let found =
+            strip.columns.iter().enumerate().find_map(|(c, column)| {
+                Some((c, column.windows.iter().position(|&w| w == window)?))
+            });
+        // A floating window has no place on the strip yet.
+        let Some((column, row)) = found else {
+            return;
+        };
+        strip.focus = column;
+        strip.columns[column].focus = row;
+        strip.view.follow();
+        self.focus_workspace(ws);
+    }
+
     /// Focuses the window under the pointer without scrolling to it. Ignored
     /// unless the window is on a shown workspace and reaches into the view.
     pub(super) fn pointer_focus(&mut self, window: WindowId) {

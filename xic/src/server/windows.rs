@@ -124,7 +124,46 @@ impl Cx<'_> {
     }
 }
 
+impl Cx<'_> {
+    /// Where a window geometry starts on the monitor: a toplevel's where it
+    /// was arranged, a popup's from its parent. Chains are short.
+    fn corner(&self, mut id: XdgId) -> Option<(i32, i32)> {
+        let (mut x, mut y) = (0_i32, 0_i32);
+        for _ in 0..=crate::shell::MAX_SURFACES {
+            match &self.resources.shell.get(id)?.kind {
+                Kind::Toplevel(t) => {
+                    let at = t.at?;
+                    return Some((x.saturating_add(at.0), y.saturating_add(at.1)));
+                }
+                Kind::Popup(p) => {
+                    (x, y) = (x.saturating_add(p.place.x), y.saturating_add(p.place.y));
+                    id = p.parent;
+                }
+                Kind::Bare => return None,
+            }
+        }
+        None
+    }
+
+    /// The monitor in the coordinates of a parent's window geometry, which
+    /// its popups are placed in.
+    pub fn screen_around(&self, parent: XdgId) -> Option<crate::surface::Rect> {
+        let (x, y) = self.corner(parent)?;
+        let (width, height) = self.shared.screen;
+        (width > 0).then(|| crate::surface::Rect::new(-x, -y, width, height))
+    }
+}
+
 impl Server {
+    /// Where a window has been arranged.
+    pub fn set_window_at(&mut self, window: WindowRef, at: (i32, i32)) {
+        let client = self.clients.get_mut(window.client);
+        let x = client.and_then(|c| c.resources.shell.get_mut(window.xdg));
+        if let Some(Kind::Toplevel(t)) = x.map(|x| &mut x.kind) {
+            t.at = Some(at);
+        }
+    }
+
     /// Runs `act` on a client, which a fault ends. Nothing for a gone one.
     pub(super) fn on_client(
         &mut self,
@@ -170,7 +209,7 @@ impl Server {
                     Some((object, _)) => cx.keyboard_focus(object, true),
                     None => Ok(()),
                 }?;
-                cx.offer_selection()
+                cx.offer_selections()
             });
         }
     }
@@ -265,9 +304,10 @@ impl Server {
     pub fn wants_frames(&self) -> bool {
         self.clients().any(|(_, c)| {
             let surfaces = &c.resources.surfaces;
-            surfaces
-                .iter()
-                .any(|(id, s)| !s.current.frames.is_empty() && surfaces.visible(id))
+            surfaces.iter().any(|(id, s)| {
+                let waiting = !s.current.frames.is_empty() || !s.current.feedback.is_empty();
+                waiting && surfaces.visible(id)
+            })
         })
     }
 }

@@ -9,7 +9,7 @@ use layout::Size;
 
 use crate::backend::Event;
 use crate::desktop;
-use crate::server::Trust;
+use crate::server::{MOST_TYPES, Trust};
 
 const MAGIC: &[u8; 6] = b"XICREC";
 /// Raised whenever the meaning of the bytes changes.
@@ -57,6 +57,17 @@ pub enum Record<'a> {
     Event(Event),
     /// The backend gave a keymap; of its descriptor, only the size counts.
     Keymap(u32),
+    /// The host's selection of a board (0 the clipboard, 1 the primary).
+    HostSelection {
+        board: u8,
+        types: Option<Vec<String>>,
+    },
+    /// The host wanted what our clients copied.
+    HostWants {
+        board: u8,
+        kind: String,
+    },
+    Seed(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +133,26 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             put_event(out, *event);
         }
         Record::Frame => out.push(7),
+        Record::HostSelection { board, types } => {
+            out.push(10);
+            out.push(*board);
+            match types {
+                None => put32(out, u32::MAX),
+                Some(types) => {
+                    put32(out, types.len() as u32);
+                    types.iter().for_each(|t| put_text(out, t));
+                }
+            }
+        }
+        Record::HostWants { board, kind } => {
+            out.push(11);
+            out.push(*board);
+            put_text(out, kind);
+        }
+        Record::Seed(seed) => {
+            out.push(12);
+            put64(out, *seed);
+        }
         Record::Keymap(size) => {
             out.push(9);
             put32(out, *size);
@@ -147,6 +178,11 @@ fn put32(out: &mut Vec<u8>, value: u32) {
 
 fn put64(out: &mut Vec<u8>, value: u64) {
     out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    put32(out, text.len() as u32);
+    out.extend_from_slice(text.as_bytes());
 }
 
 /// Nanoseconds; some five centuries fit.
@@ -279,6 +315,22 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         6 => Record::Event(event(body)?),
         7 => Record::Frame,
         9 => Record::Keymap(body.u32()?),
+        10 => {
+            let board = body.u8().filter(|&b| b <= 1)?;
+            let types = match body.u32()? {
+                u32::MAX => None,
+                count if count as usize <= MOST_TYPES => {
+                    Some((0..count).map(|_| text(body)).collect::<Option<_>>()?)
+                }
+                _ => return None,
+            };
+            Record::HostSelection { board, types }
+        }
+        11 => Record::HostWants {
+            board: body.u8().filter(|&b| b <= 1)?,
+            kind: text(body)?,
+        },
+        12 => Record::Seed(body.u64()?),
         8 => Record::Shown {
             number: body.u64()?,
             surface: body.u32()?,
@@ -286,6 +338,13 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         },
         _ => return None,
     })
+}
+
+/// A string as the wire could carry it.
+fn text(body: &mut Bytes<'_>) -> Option<String> {
+    let length = body.u32()? as usize;
+    let bytes = body.take(length).filter(|b| b.len() <= MOST_BYTES)?;
+    String::from_utf8(bytes.to_vec()).ok()
 }
 
 fn read<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {

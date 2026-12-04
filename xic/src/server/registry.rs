@@ -77,6 +77,24 @@ pub const GLOBALS: &[Global] = &[
         3,
         handlers::wl_data_device_manager::bind,
     ),
+    core(Iface::WpViewporter, 1, handlers::wp_viewporter::bind),
+    core(
+        Iface::WpFractionalScaleManagerV1,
+        1,
+        handlers::wp_fractional_scale_manager_v1::bind,
+    ),
+    core(Iface::WpPresentation, 1, handlers::wp_presentation::bind),
+    core(Iface::XdgActivationV1, 1, handlers::xdg_activation_v1::bind),
+    core(
+        Iface::WpCursorShapeManagerV1,
+        1,
+        handlers::wp_cursor_shape_manager_v1::bind,
+    ),
+    core(
+        Iface::ZwpPrimarySelectionDeviceManagerV1,
+        1,
+        handlers::zwp_primary_selection_device_manager_v1::bind,
+    ),
     // Offered only while the renderer can sample dmabufs.
     core(
         Iface::ZwpLinuxDmabufV1,

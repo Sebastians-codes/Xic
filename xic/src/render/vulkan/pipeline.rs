@@ -103,9 +103,10 @@ fn build(
     let attributes = [
         attribute(0, vk::Format::R32G32B32A32_SINT, 0),
         attribute(1, vk::Format::R8G8B8A8_UNORM, 16),
-        attribute(2, vk::Format::R32G32_SINT, 20),
-        attribute(3, vk::Format::R32_UINT, 28),
-        attribute(4, vk::Format::R32_UINT, 32),
+        attribute(2, vk::Format::R32G32_UINT, 20),
+        attribute(3, vk::Format::R32_UINT, 36),
+        attribute(4, vk::Format::R32_UINT, 40),
+        attribute(5, vk::Format::R32G32_UINT, 28),
     ];
     let input = vk::PipelineVertexInputStateCreateInfo::default()
         .vertex_binding_descriptions(&bindings)

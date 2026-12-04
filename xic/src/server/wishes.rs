@@ -14,9 +14,17 @@ pub struct WindowRef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wish {
-    Mapped { window: WindowRef, fullscreen: bool },
+    Mapped {
+        window: WindowRef,
+        fullscreen: bool,
+    },
     Unmapped(WindowRef),
-    Fullscreen { window: WindowRef, on: bool },
+    /// A valid activation: bring the window to the user.
+    Activate(WindowRef),
+    Fullscreen {
+        window: WindowRef,
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

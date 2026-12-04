@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
-use super::{SERVER_ID, Selection};
+use super::{Board, Origin, SERVER_ID};
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
@@ -29,12 +29,21 @@ pub enum Data {
     /// A toplevel's decoration object.
     Decoration(XdgId),
     Keyboard,
+    /// An activation token being asked for.
+    Token(Request),
+    /// The `wp_viewport` of a surface.
+    Viewport(SurfaceId),
+    /// The `wp_fractional_scale_v1` of a surface.
+    Fraction(SurfaceId),
     Pointer,
-    DataDevice,
-    /// A `wl_data_source` and the types it offers.
-    Source(Vec<String>),
-    /// An offer of the selection this client's source made.
-    Offer(Selection),
+    /// A pointer's `wp_cursor_shape_device_v1`.
+    CursorShape,
+    /// A data or primary selection device.
+    Device(Board),
+    /// A data or primary source and the types it offers.
+    Source(Board, Vec<String>),
+    /// An offer made to this client.
+    Offer(Board, Origin),
     /// A `zwp_linux_buffer_params_v1` and the planes it has.
     Params(Box<Params>),
     /// A bound `wl_output`, by its registry name.
@@ -60,6 +69,13 @@ impl Serials {
     }
 }
 
+/// What an activation token request has said so far.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Request {
+    pub serial: Option<u32>,
+    pub used: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Resources {
     /// Serials of the input this client was sent lately.
@@ -79,6 +95,8 @@ pub struct Resources {
     pub effects: Vec<Effect>,
     /// Reused: the frame callbacks being fired.
     pub(super) due: Vec<u32>,
+    /// The same for presentation feedbacks.
+    pub(super) shown: Vec<u32>,
 }
 
 impl Resources {

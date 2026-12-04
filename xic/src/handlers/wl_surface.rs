@@ -1,12 +1,12 @@
 //! `wl_surface`: pending state and `commit`.
 
 use wire::proto::wl_surface::{Request, error};
-use wire::proto::{Iface, xdg_surface, xdg_toplevel};
+use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel};
 
-use crate::server::{Cx, Fault, Object, Resources, WindowRef, Wish};
+use crate::server::{Cx, Data, Fault, Object, Resources, WindowRef, Wish};
 use crate::shell::{Commit, Kind, Shape, XdgId};
 use crate::surface::region::add_damage;
-use crate::surface::{Attached, Delta, Rect, SurfaceId};
+use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Result<(), Fault> {
     let surface = cx
@@ -170,13 +170,35 @@ fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
     let role = shell_commit(cx, surface)?;
     let resources = &mut *cx.resources;
     let committed = resources.surfaces.commit(surface, &mut resources.effects);
-    committed
-        .map_err(|_| Fault::protocol(id, error::INVALID_SIZE, "size not divisible by the scale"))?;
+    committed.map_err(|why| refused(cx, id, surface, why))?;
     cx.settle_surfaces()?;
     cx.shared.changed = true;
+    cx.cursor_committed(surface);
     match role {
         Some((xdg, happened)) => shell_follow(cx, xdg, happened),
         None => Ok(()),
+    }
+}
+
+/// The protocol error of a refused commit, on the object it is about.
+fn refused(cx: &Cx<'_>, id: u32, surface: SurfaceId, why: CommitError) -> Fault {
+    let viewport = (0..cx.resources.objects())
+        .find(|&o| matches!(cx.resources.data(o), Data::Viewport(s) if *s == surface));
+    let viewport = viewport.unwrap_or(id);
+    match why {
+        CommitError::InvalidSize => {
+            Fault::protocol(id, error::INVALID_SIZE, "size not divisible by the scale")
+        }
+        CommitError::FractionalCrop => Fault::protocol(
+            viewport,
+            wp_viewport::error::BAD_SIZE,
+            "a fractional crop needs a size",
+        ),
+        CommitError::CropOutside => Fault::protocol(
+            viewport,
+            wp_viewport::error::OUT_OF_BUFFER,
+            "crop outside the buffer",
+        ),
     }
 }
 
