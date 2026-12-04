@@ -1,0 +1,166 @@
+//! Runs a recording again, headless: the same inputs in the same order give
+//! the same state and the same answers to clients.
+
+use std::fmt::Write;
+use std::fs::File;
+use std::io::{self, Read};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+
+use wire::conn::Conn;
+
+use super::{Error, Record, parse};
+use crate::backend::shm;
+use crate::event_loop::{EventLoop, Input};
+use crate::server::{ClientId, Settings, Trust};
+
+/// A replayed connection: our end of its socket, and what it was sent.
+struct Peer {
+    number: u64,
+    id: ClientId,
+    socket: UnixStream,
+    sent: usize,
+    /// The stand-ins for the descriptors it sent, in order.
+    files: Vec<File>,
+    /// FNV-1a over everything sent.
+    hash: u64,
+}
+
+impl Peer {
+    /// Reads what the server has sent, so that it never has to wait.
+    fn drain(&mut self) -> io::Result<()> {
+        let mut buffer = [0; 4096];
+        loop {
+            match self.socket.read(&mut buffer) {
+                Ok(0) => return Ok(()),
+                Ok(length) => {
+                    self.sent += length;
+                    self.hash = buffer[..length].iter().fold(self.hash, |hash, &byte| {
+                        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Ok(()),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+/// Empty memory of the recorded sizes, kept to grow later.
+fn stand_ins(peer: &mut Peer, sizes: Vec<u64>) -> io::Result<Vec<OwnedFd>> {
+    let make = |size| -> io::Result<OwnedFd> {
+        let fd = shm::anonymous(size)?;
+        peer.files.push(File::from(fd.try_clone()?));
+        Ok(fd)
+    };
+    sizes.into_iter().map(make).collect()
+}
+
+/// The state a recording led to.
+pub struct Replayed {
+    pub server: EventLoop,
+    /// How many records were run.
+    pub steps: usize,
+    peers: Vec<Peer>,
+}
+
+impl Replayed {
+    /// `xic dump` of the end state, and what every client was sent.
+    pub fn dump(&self) -> String {
+        let mut text = format!("after {} records\n", self.steps);
+        text += &self.server.dump();
+        for peer in &self.peers {
+            // Writing to a String cannot fail.
+            let _ = writeln!(
+                text,
+                "client {} was sent {} bytes, hash {:016x}",
+                peer.number, peer.sent, peer.hash
+            );
+        }
+        text
+    }
+
+    fn peer(&mut self, number: u64) -> Option<&mut Peer> {
+        self.peers.iter_mut().find(|p| p.number == number)
+    }
+
+    fn connect(&mut self, number: u64, trust: Trust, cap: usize) -> io::Result<()> {
+        let (socket, theirs) = UnixStream::pair()?;
+        socket.set_nonblocking(true)?;
+        let conn = Conn::new(theirs, cap)?;
+        let added = self.server.input(Input::Connected(Box::new(conn), trust));
+        let id = added.ok_or_else(|| io::Error::other("the client was not added"))?;
+        self.peers.push(Peer {
+            number,
+            id,
+            socket,
+            sent: 0,
+            files: Vec::new(),
+            hash: 0xcbf2_9ce4_8422_2325,
+        });
+        Ok(())
+    }
+
+    fn step(&mut self, record: Record<'_>, at: usize, cap: usize) -> io::Result<()> {
+        let damaged = || io::Error::other(Error::Corrupt(at));
+        let input = match record {
+            Record::Connect { number, trust } => {
+                // Numbers count up, which is also what names them.
+                let next = self.peers.last().map_or(1, |p| p.number.saturating_add(1));
+                if number != next {
+                    return Err(damaged());
+                }
+                return self.connect(number, trust, cap);
+            }
+            Record::Read { number, bytes, fds } => {
+                let peer = self.peer(number).ok_or_else(damaged)?;
+                let fds = stand_ins(peer, fds)?;
+                Input::Bytes(peer.id, bytes.to_vec(), fds)
+            }
+            Record::Grown { number, fd, size } => {
+                let peer = self.peer(number).ok_or_else(damaged)?;
+                let file = peer.files.get(fd as usize).ok_or_else(damaged)?;
+                return file.set_len(size);
+            }
+            Record::Gone { number } => Input::Gone(self.peer(number).ok_or_else(damaged)?.id),
+            Record::Frame => Input::Frame,
+            Record::Shown {
+                number,
+                surface,
+                shown,
+            } => Input::Shown {
+                client: self.peer(number).ok_or_else(damaged)?.id,
+                surface,
+                shown,
+            },
+            Record::Clock(now) => Input::Clock(now),
+            Record::Due => Input::Due,
+            Record::Event(event) => Input::Backend(event),
+        };
+        self.server.input(input);
+        Ok(())
+    }
+}
+
+/// Replays a recording, or only its first `until` records. `settings` must
+/// offer the globals the recorded session offered.
+pub fn replay(file: &[u8], mut settings: Settings, until: Option<usize>) -> io::Result<Replayed> {
+    let (header, records) = parse(file).map_err(io::Error::other)?;
+    // Our ends are drained after every step; nobody can fall behind.
+    settings.outgoing_cap = settings.outgoing_cap.max(1 << 24);
+    let cap = settings.outgoing_cap;
+    let mut replayed = Replayed {
+        server: EventLoop::headless_with(settings, header.options),
+        steps: 0,
+        peers: Vec::new(),
+    };
+    let wanted = until.unwrap_or(usize::MAX);
+    for (at, record) in (1..).zip(records.into_iter().take(wanted)) {
+        replayed.step(record, at, cap)?;
+        replayed.server.settle_output();
+        replayed.peers.iter_mut().try_for_each(Peer::drain)?;
+        replayed.steps = at;
+    }
+    Ok(replayed)
+}

@@ -4,6 +4,23 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 
+/// A new `memfd` of `bytes` zeros, not mapped.
+pub fn anonymous(bytes: u64) -> io::Result<OwnedFd> {
+    // SAFETY: the name is a NUL-terminated literal.
+    let raw = unsafe { libc::memfd_create(c"xic".as_ptr(), libc::MFD_CLOEXEC) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is a descriptor we just created and nothing else owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let length = libc::off_t::try_from(bytes).map_err(io::Error::other)?;
+    // SAFETY: ftruncate only takes the descriptor and a length.
+    if unsafe { libc::ftruncate(fd.as_raw_fd(), length) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
 pub struct Mapping {
     fd: OwnedFd,
     start: NonNull<u32>,
@@ -18,17 +35,7 @@ impl Mapping {
             .checked_mul(4)
             .filter(|&b| b > 0 && i32::try_from(b).is_ok())
             .ok_or_else(|| io::Error::other("impossible buffer size"))?;
-        // SAFETY: the name is a NUL-terminated literal.
-        let raw = unsafe { libc::memfd_create(c"xic-buffers".as_ptr(), libc::MFD_CLOEXEC) };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a descriptor we just created and nothing else owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        // SAFETY: ftruncate only takes the descriptor and a length.
-        if unsafe { libc::ftruncate(fd.as_raw_fd(), bytes as libc::off_t) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let fd = anonymous(bytes as u64)?;
         // SAFETY: a new shared mapping of a file of exactly `bytes` bytes; the
         // kernel chooses the address.
         let address = unsafe {

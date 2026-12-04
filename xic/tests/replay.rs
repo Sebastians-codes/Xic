@@ -1,0 +1,232 @@
+//! Record and replay: a scripted session written down, run again and compared.
+//! `tests/recordings/` holds a recording kept as a regression test;
+//! `XIC_BLESS=1` makes it anew.
+
+mod client;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use client::pool_file;
+use client::{Scenario, TestClient};
+use layout::Size;
+use wire::codec::Out;
+use wire::proto::{wl_display, wl_shm, wl_shm_pool};
+use xic::backend::Event;
+use xic::event_loop::{EventLoop, Input};
+use xic::input::bindings::key;
+use xic::record::{self, Record};
+use xic::server::Settings;
+
+const LOGO: u32 = 0x40;
+const RECORDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recordings");
+
+fn temporary(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.xicrec"))
+}
+
+fn event(server: &mut EventLoop, event: Event) {
+    server.input(Input::Backend(event));
+}
+
+fn chord(server: &mut EventLoop, code: u32) {
+    event(server, Event::Modifiers(LOGO));
+    for pressed in [true, false] {
+        event(server, Event::Key { code, pressed });
+    }
+}
+
+/// Windows opened and moved about while a scroll runs, and two clients: one
+/// well behaved and one that sends a descriptor and is thrown out.
+fn session(path: &Path) -> String {
+    let mut scenario = Scenario::new();
+    scenario.server.record_to(path).unwrap();
+    event(
+        &mut scenario.server,
+        Event::Resized(Size { w: 1000, h: 600 }),
+    );
+    for _ in 0..4 {
+        chord(&mut scenario.server, key::ENTER);
+    }
+    for code in [key::H, key::H, key::R] {
+        chord(&mut scenario.server, code);
+        for _ in 0..3 {
+            scenario.server.advance(Duration::from_millis(16));
+            event(&mut scenario.server, Event::Frame);
+        }
+    }
+    let mut scenario = scenario
+        .client("good")
+        .bind("wl_fixes")
+        .client("bad")
+        .run(|c| {
+            c.send(|out: &mut Out| {
+                out.fds
+                    .push_back(std::fs::File::open("/dev/null").unwrap().into());
+                out.message(99, 0, |_| Ok(()))
+            });
+        })
+        .expect_error(wl_display::error::INVALID_OBJECT)
+        .client("good")
+        .expect_alive();
+    // Still scrolling when the recording ends.
+    chord(&mut scenario.server, key::H);
+    scenario = scenario.expect_alive();
+    scenario.server.dump()
+}
+
+fn replayed(file: &[u8], until: Option<usize>) -> record::Replayed {
+    record::replay(file, Settings::default(), until).unwrap()
+}
+
+#[test]
+fn a_recorded_session_replays_to_the_same_state() {
+    let path = temporary("session");
+    let live = session(&path);
+    let file = std::fs::read(&path).unwrap();
+    let again = replayed(&file, None);
+    assert_eq!(again.server.dump(), live);
+    assert!(live.contains("moving from"), "{live}");
+    assert!(live.contains("wl_fixes@"), "{live}");
+}
+
+#[test]
+fn two_replays_give_the_same_dump_answers_included() {
+    let path = temporary("twice");
+    session(&path);
+    let file = std::fs::read(&path).unwrap();
+    let (first, second) = (replayed(&file, None), replayed(&file, None));
+    assert_eq!(first.dump(), second.dump());
+    assert!(first.dump().contains("client 2 was sent"));
+}
+
+#[test]
+fn the_recording_holds_connections_reads_descriptors_and_departures() {
+    let path = temporary("holds");
+    session(&path);
+    let file = std::fs::read(&path).unwrap();
+    let (_, records) = record::parse(&file).unwrap();
+    let has = |wanted: fn(&Record) -> bool| records.iter().any(wanted);
+    assert!(has(|r| matches!(r, Record::Connect { number: 2, .. })));
+    assert!(has(
+        |r| matches!(r, Record::Read { fds, .. } if fds == &[0])
+    ));
+    assert!(has(|r| matches!(r, Record::Gone { number: 2 })));
+    assert!(has(|r| matches!(r, Record::Clock(_))));
+    assert!(has(|r| matches!(r, Record::Event(Event::Frame))));
+}
+
+#[test]
+fn a_replay_can_stop_at_any_step() {
+    let path = temporary("steps");
+    session(&path);
+    let file = std::fs::read(&path).unwrap();
+    let total = replayed(&file, None).steps;
+    for until in 0..=total {
+        assert_eq!(replayed(&file, Some(until)).steps, until);
+    }
+    assert!(replayed(&file, Some(1)).dump().contains("monitor"));
+}
+
+#[test]
+fn cut_and_damaged_recordings_are_errors_never_panics() {
+    let path = temporary("damaged");
+    session(&path);
+    let file = std::fs::read(&path).unwrap();
+    let run = |bytes: &[u8]| record::replay(bytes, Settings::default(), None).map(|_| ());
+    assert!(run(&file[..file.len() - 1]).is_err());
+    assert!(run(b"not a recording").is_err());
+    let mut seed = 0x5851_f42d_4c95_7f2d_u64;
+    let mut below = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    for _ in 0..300 {
+        let mut bad = file.clone();
+        for _ in 0..1 + below(6) {
+            let at = 15 + below(bad.len() - 15);
+            bad[at] ^= 1 << below(8);
+        }
+        let _ = run(&bad);
+    }
+}
+
+/// The kept recording still leads where it led when it was approved.
+#[test]
+fn the_kept_recording_still_replays_to_its_dump() {
+    let file = format!("{RECORDINGS}/session.xicrec");
+    let dump = format!("{RECORDINGS}/session.txt");
+    if std::env::var_os("XIC_BLESS").is_some() {
+        session(Path::new(&file));
+        let kept = std::fs::read(&file).unwrap();
+        std::fs::write(&dump, replayed(&kept, None).dump()).unwrap();
+    }
+    let got = replayed(&std::fs::read(&file).unwrap(), None).dump();
+    assert_eq!(
+        got,
+        std::fs::read_to_string(&dump).unwrap(),
+        "XIC_BLESS=1 approves"
+    );
+}
+
+/// A client drawing: a pool that grows after it was sent, a surface that is
+/// shown, hidden and given frames.
+fn drawing(path: &Path) -> String {
+    let mut server = EventLoop::headless(Settings::default());
+    server.record_to(path).unwrap();
+    let mut client = TestClient::connect(&mut server);
+    client.get_registry();
+    client.roundtrip(&mut server);
+    let g = client.graphics();
+    let fd = pool_file(64);
+    let file = std::fs::File::from(fd.try_clone().unwrap());
+    let pool = client.pool(g, fd, 64);
+    client.roundtrip(&mut server);
+    file.set_len(256).unwrap();
+    client.send(|out| wl_shm_pool::req::resize(out, pool, 256));
+    let buffer = client.buffer_in(pool, [128, 4, 4, 16], wl_shm::format::XRGB8888);
+    let surface = client.surface(g);
+    client.attach(surface, Some(buffer));
+    client.frame(surface);
+    client.commit(surface);
+    client.pump(&mut server);
+    let id = server.server().clients().next().unwrap().0;
+    server.set_shown(id, surface, true);
+    server.advance(Duration::from_millis(16));
+    server.frame();
+    client.roundtrip(&mut server);
+    assert!(client.error().is_none(), "{:?}", client.seen);
+    server.dump()
+}
+
+#[test]
+fn a_drawing_client_replays_with_its_growing_pool_and_frames() {
+    let path = temporary("drawing");
+    let live = drawing(&path);
+    let file = std::fs::read(&path).unwrap();
+    let (_, records) = record::parse(&file).unwrap();
+    let has = |wanted: fn(&Record) -> bool| records.iter().any(wanted);
+    assert!(has(|r| matches!(r, Record::Grown { size: 256, .. })));
+    assert!(has(|r| matches!(r, Record::Shown { shown: true, .. })));
+    assert!(has(|r| matches!(r, Record::Frame)));
+    let again = replayed(&file, None);
+    assert_eq!(again.server.dump(), live);
+    assert!(
+        live.contains("wl_surface@") && live.contains("wl_buffer@"),
+        "{live}"
+    );
+}
+
+/// `xic replay --dump` prints what the library computes.
+#[test]
+fn the_binary_replays_and_dumps() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_xic"))
+        .args(["replay", &format!("{RECORDINGS}/session.xicrec"), "--dump"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let wanted = std::fs::read_to_string(format!("{RECORDINGS}/session.txt")).unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), wanted);
+}

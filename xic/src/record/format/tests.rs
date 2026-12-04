@@ -1,0 +1,144 @@
+use super::*;
+
+const OPTIONS: desktop::Options = desktop::Options {
+    demo: 3,
+    alt_is_mod: true,
+};
+
+fn every_record() -> Vec<Record<'static>> {
+    let events = [
+        Event::Resized(Size { w: 800, h: 600 }),
+        Event::Modifiers(u32::MAX),
+        Event::FocusLost,
+        Event::Key {
+            code: 35,
+            pressed: true,
+        },
+        Event::Wheel { down: false },
+        Event::Frame,
+        Event::Closed,
+        Event::Pointer { x: -4, y: i32::MAX },
+        Event::PointerLeft,
+        Event::RepeatInfo {
+            rate: 25,
+            delay: Duration::from_millis(600),
+        },
+    ];
+    let mut records = vec![
+        Record::Connect {
+            number: 1,
+            trust: Trust::Trusted,
+        },
+        Record::Connect {
+            number: u64::MAX,
+            trust: Trust::Untrusted,
+        },
+        Record::Read {
+            number: 1,
+            bytes: &[1, 2, 3, 4, 5],
+            fds: vec![0, 4096],
+        },
+        Record::Read {
+            number: 1,
+            bytes: &[],
+            fds: vec![],
+        },
+        Record::Gone { number: 7 },
+        Record::Frame,
+        Record::Shown {
+            number: 1,
+            surface: 9,
+            shown: true,
+        },
+        Record::Grown {
+            number: 1,
+            fd: 1,
+            size: MOST_FD_SIZE,
+        },
+        Record::Clock(Duration::from_nanos(123_456_789_012)),
+        Record::Due,
+    ];
+    records.extend(events.map(Record::Event));
+    records
+}
+
+fn file(records: &[Record<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    header(&mut out, &Header { options: OPTIONS });
+    records.iter().for_each(|r| record(&mut out, r));
+    out
+}
+
+#[test]
+fn every_record_reads_back_as_written() {
+    let bytes = file(&every_record());
+    let (header, records) = parse(&bytes).unwrap();
+    let options = header.options;
+    assert_eq!((options.demo, options.alt_is_mod), (3, true));
+    assert_eq!(records, every_record());
+}
+
+#[test]
+fn accepts_this_version_and_rejects_others() {
+    let good = file(&[]);
+    assert!(parse(&good).is_ok());
+    for other in [0, VERSION + 1, u32::MAX] {
+        let mut bad = good.clone();
+        bad[6..10].copy_from_slice(&other.to_le_bytes());
+        assert_eq!(parse(&bad).err(), Some(Error::Version(other)));
+    }
+}
+
+#[test]
+fn accepts_the_magic_and_rejects_anything_else() {
+    assert!(parse(&file(&[])).is_ok());
+    for bad in [&b""[..], b"XICRE", b"xicrec\x01\0\0\0", b"{\"a\":1}"] {
+        assert_eq!(parse(bad).err(), Some(Error::NotARecording));
+    }
+}
+
+#[test]
+fn rejects_impossible_header_values() {
+    let mut demo = file(&[]);
+    demo[10..14].copy_from_slice(&1000_u32.to_le_bytes());
+    let mut flag = file(&[]);
+    flag[14] = 2;
+    for bad in [demo, flag] {
+        assert_eq!(parse(&bad).err(), Some(Error::Corrupt(0)));
+    }
+}
+
+#[test]
+fn accepts_sizes_a_monitor_can_have_and_rejects_others() {
+    let sized = |w, h| file(&[Record::Event(Event::Resized(Size { w, h }))]);
+    assert!(parse(&sized(1, MOST_PIXELS)).is_ok());
+    for (w, h) in [(0, 5), (-1, 5), (5, MOST_PIXELS + 1)] {
+        assert_eq!(parse(&sized(w, h)).err(), Some(Error::Corrupt(1)));
+    }
+}
+
+#[test]
+fn a_file_cut_anywhere_is_an_error_or_ends_at_a_record() {
+    let whole = file(&every_record());
+    let mut complete = 0;
+    for end in 0..whole.len() {
+        match parse(&whole[..end]) {
+            Ok(_) => complete += 1,
+            Err(Error::Truncated(_) | Error::NotARecording) => {}
+            Err(other) => panic!("{other} at {end}"),
+        }
+    }
+    assert_eq!(complete, every_record().len());
+}
+
+#[test]
+fn damaged_files_never_panic() {
+    let whole = file(&every_record());
+    for at in 0..whole.len() {
+        for value in [0, 1, 0x7f, 0xff] {
+            let mut bad = whole.clone();
+            bad[at] = value;
+            let _ = parse(&bad);
+        }
+    }
+}

@@ -185,6 +185,11 @@ Fast iteration is a requirement, not a nicety:
 - **`scripts/dev.sh`** watches the source, rebuilds, restarts nested xic
   inside niri, and opens the standard set of test clients.
 - **The fast suite on every save** (< 5 s; `layout` alone in well under 1 s).
+- **Record & replay:** `XIC_RECORD=a.xicrec cargo run -- --demo 5`, then
+  `cargo run -- replay a.xicrec --dump [--until N]`. A recording kept as a
+  regression test lives in `tests/recordings/` (git-ignored by name: add it
+  with `git add -f`); `XIC_BLESS=1` approves a changed dump. A new `Input`
+  variant needs its record in `src/record/format.rs`.
 - **Protocol tracing:** `XIC_DEBUG=protocol` prints every message in and out
   (like `WAYLAND_DEBUG`), from M0. It's the main tool for "why does this app
   misbehave".
@@ -239,6 +244,7 @@ xic/                     cargo workspace
     lib.rs               the modules, so integration tests can drive them
     log.rs  config.rs  event_loop.rs  wakeups.rs  args.rs
     desktop/             the layout driven by backend events; builds the scene (pure)
+    record/              XIC_RECORD writer, the file format, replay
     server/              client.rs (dispatch), objects.rs, context.rs (what handlers may do),
                          error.rs, registry.rs (globals, gating), handles.rs, invariants.rs
     handlers/            one file per protocol: what each request does

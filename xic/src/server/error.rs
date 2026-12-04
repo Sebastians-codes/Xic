@@ -54,6 +54,7 @@ impl From<ReadError> for Fault {
             ReadError::BadSize(_) => Self::invalid_method(DISPLAY, "impossible message size"),
             ReadError::TooManyFds => Self::invalid_method(DISPLAY, "too many file descriptors"),
             ReadError::Io(_) => Fault::Lost("reading failed"),
+            ReadError::NoRoom => Fault::Lost("more input than fits"),
         }
     }
 }

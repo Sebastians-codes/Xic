@@ -76,6 +76,10 @@ impl Desktop {
         }
     }
 
+    pub fn options(&self) -> Options {
+        self.options
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }

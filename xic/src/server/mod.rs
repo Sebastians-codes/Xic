@@ -11,6 +11,7 @@ mod objects;
 pub mod registry;
 mod resources;
 
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -68,6 +69,10 @@ impl Shared {
 #[derive(Debug)]
 pub struct Server {
     clients: Slots<Client>,
+    /// How many clients have ever connected.
+    connected: u64,
+    /// The numbers of those removed since they were last taken.
+    departed: Vec<u64>,
     pub shared: Shared,
 }
 
@@ -75,6 +80,8 @@ impl Server {
     pub fn new(globals: &'static [Global]) -> Self {
         Server {
             clients: Slots::default(),
+            connected: 0,
+            departed: Vec::new(),
             shared: Shared {
                 globals,
                 serial: 0,
@@ -84,7 +91,9 @@ impl Server {
     }
 
     pub fn add(&mut self, conn: Conn, trust: Trust) -> ClientId {
-        self.clients.insert(Client::new(conn, trust))
+        self.connected += 1;
+        self.clients
+            .insert(Client::new(self.connected, conn, trust))
     }
 
     pub fn clients(&self) -> impl Iterator<Item = (ClientId, &Client)> {
@@ -109,6 +118,18 @@ impl Server {
                 self.fail(id, error.into());
                 None
             }
+        }
+    }
+
+    /// Hands a client bytes and descriptors as if its socket had delivered
+    /// them, and runs its requests: for replaying.
+    pub fn feed(&mut self, id: ClientId, bytes: &[u8], fds: Vec<OwnedFd>) {
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        match client.conn.inject(bytes, fds) {
+            Ok(()) => self.dispatch(id),
+            Err(error) => self.fail(id, error.into()),
         }
     }
 
@@ -168,7 +189,14 @@ impl Server {
     }
 
     pub fn remove(&mut self, id: ClientId) {
-        self.clients.remove(id);
+        if let Some(client) = self.clients.remove(id) {
+            self.departed.push(client.number);
+        }
+    }
+
+    /// The numbers of the clients removed since the last call.
+    pub fn departed(&mut self) -> std::vec::Drain<'_, u64> {
+        self.departed.drain(..)
     }
 
     /// Ends one client: tells it why if that is a protocol error, flushes

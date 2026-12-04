@@ -11,6 +11,7 @@ pub mod handlers;
 pub mod handles;
 pub mod input;
 pub mod log;
+pub mod record;
 pub mod render;
 pub mod server;
 pub mod surface;

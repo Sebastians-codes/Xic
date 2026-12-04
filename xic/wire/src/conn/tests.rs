@@ -111,6 +111,40 @@ fn the_last_read_and_the_peer_are_visible() {
 }
 
 #[test]
+fn injected_bytes_and_descriptors_read_like_received_ones() {
+    let (_peer, mut conn) = raw();
+    let mut out = Out::default();
+    wl_shm::req::create_pool(&mut out, 3, 9, null_fd(), 64).unwrap();
+    let (first, rest) = out.bytes.split_at(5);
+    conn.inject(first, out.fds.drain(..)).unwrap();
+    assert_eq!((conn.last_read(), conn.last_read_fds().count()), (first, 1));
+    assert!(conn.next_message().unwrap().is_none());
+    conn.inject(rest, []).unwrap();
+    assert_eq!(conn.last_read_fds().count(), 0);
+    assert_eq!(take_pool(&mut conn).unwrap().0, 9);
+}
+
+#[test]
+fn rejects_injecting_more_than_fits_or_too_many_descriptors() {
+    let (_peer, mut conn) = raw();
+    let big = vec![0; 3 * 4096];
+    assert!(matches!(conn.inject(&big, []), Err(ReadError::NoRoom)));
+    let many = (0..=MAX_QUEUED_FDS).map(|_| null_fd());
+    assert!(matches!(conn.inject(&[], many), Err(ReadError::TooManyFds)));
+}
+
+#[test]
+fn the_last_read_names_its_descriptors() {
+    let (mut client, mut server) = pair(4096);
+    pool(&mut client, 4, null_fd());
+    client.flush().unwrap();
+    server.fill().unwrap();
+    assert_eq!(server.last_read_fds().count(), 1);
+    assert_eq!(server.fill().unwrap(), Fill::WouldBlock);
+    assert_eq!(server.last_read_fds().count(), 0);
+}
+
+#[test]
 fn reading_stops_when_full_and_resumes_after_messages_are_taken() {
     let (mut peer, mut conn) = raw();
     let mut out = Out::default();

@@ -11,6 +11,8 @@ use crate::{handlers, log};
 
 #[derive(Debug)]
 pub struct Client {
+    /// Which connection this was, counted from 1: what a recording calls it.
+    pub number: u64,
     pub conn: Conn,
     pub objects: Objects,
     pub resources: Resources,
@@ -18,8 +20,9 @@ pub struct Client {
 }
 
 impl Client {
-    pub(super) fn new(conn: Conn, trust: Trust) -> Self {
+    pub(super) fn new(number: u64, conn: Conn, trust: Trust) -> Self {
         Client {
+            number,
             conn,
             objects: Objects::default(),
             resources: Resources::default(),

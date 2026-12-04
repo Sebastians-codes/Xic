@@ -11,6 +11,9 @@ pub const NESTED_SIZE: (i32, i32) = (1280, 800);
 /// host compositor takes most Super combinations for itself.
 pub const NESTED_MOD_VARIABLE: &str = "XIC_NESTED_MOD";
 
+/// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
+pub const RECORD_VARIABLE: &str = "XIC_RECORD";
+
 /// Colours, `0xRRGGBB`.
 pub const BACKGROUND: u32 = 0x1d_1f21;
 pub const WORKSPACE_NUMBER: u32 = 0x37_3b41;

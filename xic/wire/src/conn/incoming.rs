@@ -18,6 +18,8 @@ pub enum ReadError {
     BadSize(usize),
     /// More descriptors than we hold for one peer.
     TooManyFds,
+    /// Injected bytes that do not fit beside the unread ones.
+    NoRoom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,8 @@ pub struct Incoming {
     /// How many of those the last read appended.
     last: usize,
     fds: VecDeque<OwnedFd>,
+    /// How many descriptors the last read appended.
+    last_fds: usize,
 }
 
 impl Incoming {
@@ -57,18 +61,25 @@ impl Incoming {
             start: 0,
             end: 0,
             last: 0,
+            last_fds: 0,
             fds: VecDeque::with_capacity(2 * super::FDS_PER_SEND),
         }
     }
 
-    pub(super) fn fill(&mut self, socket: &UnixStream) -> Result<Fill, ReadError> {
+    /// Moves the unread bytes to the front, ready for more.
+    fn compact(&mut self) {
         self.buffer.copy_within(self.start..self.end, 0);
         self.end -= self.start;
         self.start = 0;
-        self.last = 0;
+        (self.last, self.last_fds) = (0, 0);
+    }
+
+    pub(super) fn fill(&mut self, socket: &UnixStream) -> Result<Fill, ReadError> {
+        self.compact();
         if self.end == BUFFER_LEN {
             return Ok(Fill::Full);
         }
+        let queued = self.fds.len();
         let free = &mut self.buffer[self.end..];
         let received = match sys::receive(socket.as_fd(), free, &mut self.fds) {
             Ok(received) => received,
@@ -81,10 +92,35 @@ impl Incoming {
         }
         self.end += received.length;
         self.last = received.length;
+        self.last_fds = self.fds.len() - queued;
         Ok(match received.length {
             0 => Fill::Closed,
             _ => Fill::Read,
         })
+    }
+
+    pub(super) fn inject(
+        &mut self,
+        bytes: &[u8],
+        fds: impl IntoIterator<Item = OwnedFd>,
+    ) -> Result<(), ReadError> {
+        self.compact();
+        let free = self.buffer.get_mut(self.end..self.end + bytes.len());
+        let free = free.ok_or(ReadError::NoRoom)?;
+        free.copy_from_slice(bytes);
+        let queued = self.fds.len();
+        self.fds.extend(fds);
+        if self.fds.len() > MAX_QUEUED_FDS {
+            return Err(ReadError::TooManyFds);
+        }
+        (self.end, self.last) = (self.end + bytes.len(), bytes.len());
+        self.last_fds = self.fds.len() - queued;
+        Ok(())
+    }
+
+    pub(super) fn last_fds(&self) -> impl Iterator<Item = &OwnedFd> {
+        self.fds
+            .range(self.fds.len().saturating_sub(self.last_fds)..)
     }
 
     pub(super) fn last_read(&self) -> &[u8] {

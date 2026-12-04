@@ -1,0 +1,23 @@
+after 58 records
+monitor* nested "xic nested 0" 1000x600+0+0 work 1000x600+0+0 shows 1
+workspace* 1 on nested view 0 moving from 516
+  column* auto
+    w0* 494x592-512+4
+  column user 0.667
+    w1* 660x592-14+4
+  column auto
+    w2* 494x592+650+4
+  column auto
+    w3* 494x592+1148+4
+workspace 2 on nested view 0
+workspace 3 on nested view 0
+workspace 4 on nested view 0
+workspace 5 on nested view 0
+workspace 6 on nested view 0
+workspace 7 on nested view 0
+workspace 8 on nested view 0
+workspace 9 on nested view 0
+workspace 10 on nested view 0
+client 1 Untrusted: wl_display@1v1 wl_registry@2v1 wl_fixes@3v1
+client 1 was sent 208 bytes, hash 25b1883d1a7fca23
+client 2 was sent 204 bytes, hash 6838ca5a19e2b41a

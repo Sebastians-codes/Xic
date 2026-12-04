@@ -8,7 +8,7 @@ mod outgoing;
 mod sys;
 
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 
 pub use incoming::{Fill, Incoming, Message, ReadError};
@@ -49,6 +49,22 @@ impl Conn {
     /// The bytes the last `fill` read, for recording them.
     pub fn last_read(&self) -> &[u8] {
         self.incoming.last_read()
+    }
+
+    /// The descriptors the last `fill` received, until their messages are
+    /// parsed.
+    pub fn last_read_fds(&self) -> impl Iterator<Item = &OwnedFd> {
+        self.incoming.last_fds()
+    }
+
+    /// Puts bytes and descriptors in as if `fill` had read them, for
+    /// replaying a recording.
+    pub fn inject(
+        &mut self,
+        bytes: &[u8],
+        fds: impl IntoIterator<Item = OwnedFd>,
+    ) -> Result<(), ReadError> {
+        self.incoming.inject(bytes, fds)
     }
 
     /// Unsent bytes waiting.
