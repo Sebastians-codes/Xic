@@ -1,0 +1,189 @@
+//! A dmabuf from another allocation, sampled where it is, on this machine's
+//! GPU (`cargo test --features hw`).
+#![cfg(feature = "hw")]
+
+#[path = "../wire/tests/counting/mod.rs"]
+mod counting;
+
+use counting::allocations;
+use layout::{Rect, Size};
+use xic::backend::gpu_choice;
+use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
+use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
+use xic::render::vulkan::Renderer;
+use xic::server::Handle;
+use xic::surface::HISTORY;
+use xic::surface::dmabuf::{Dmabuf, Plane, XRGB};
+
+const SIZE: Size = Size { w: 640, h: 360 };
+const INSIDE: Size = Size { w: 256, h: 192 };
+
+fn renderer() -> Renderer {
+    let wanted = gpu_choice::from_environment().expect("asking which GPU");
+    Renderer::new(wanted).expect("a GPU to render with")
+}
+
+/// What the client draws into its buffer: a few rectangles.
+fn picture(shade: u32) -> Scene {
+    let fill = |x, y, w, h, colour| Element::new(Content::Fill, Rect::new(x, y, w, h), colour);
+    Scene {
+        size: INSIDE,
+        elements: vec![
+            fill(0, 0, INSIDE.w, INSIDE.h, 0x10_2030 + shade),
+            fill(10, 20, 100, 50, 0xff_8000),
+            fill(200, 150, 80, 80, 0x00_ff40),
+        ],
+    }
+}
+
+/// A client's dmabuf, drawn by a renderer of its own.
+struct Client {
+    _gpu: Renderer,
+    buffers: Vec<Dmabuf>,
+    shown: usize,
+}
+
+impl Client {
+    fn new(count: usize) -> Self {
+        let mut gpu = renderer();
+        let (_, formats) = renderer().client_formats().expect("dmabuf support");
+        let theirs: Vec<u64> = formats
+            .iter()
+            .filter(|f| f.fourcc == XRGB && f.planes == 1)
+            .map(|f| f.modifier)
+            .collect();
+        let both: Vec<u64> = gpu
+            .modifiers()
+            .into_iter()
+            .filter(|m| theirs.contains(m))
+            .collect();
+        let buffers = (0..count)
+            .map(|n| {
+                let export = gpu.share(INSIDE, &both).expect("an exportable image");
+                let drawn = picture(n as u32 * 0x40);
+                let whole = [Rect::new(0, 0, INSIDE.w, INSIDE.h)];
+                gpu.draw_image(n, &drawn, &whole, &mut NoPixels).unwrap();
+                gpu.finish().unwrap();
+                let planes = export.planes.iter().map(|&(offset, stride)| Plane {
+                    fd: export.fd.try_clone().unwrap(),
+                    offset,
+                    stride,
+                });
+                Dmabuf {
+                    serial: 1 + n as u64,
+                    width: INSIDE.w,
+                    height: INSIDE.h,
+                    fourcc: XRGB,
+                    modifier: export.modifier,
+                    planes: planes.collect(),
+                }
+            })
+            .collect();
+        Client {
+            _gpu: gpu,
+            buffers,
+            shown: 0,
+        }
+    }
+}
+
+fn name() -> SurfaceKey {
+    SurfaceKey {
+        client: Handle::made(1),
+        surface: Handle::made(1),
+    }
+}
+
+impl Pixels for Client {
+    fn row(&mut self, _: SurfaceKey, _: (i32, i32), _: i32, _: &mut [u32]) {}
+
+    fn image(&mut self, _: SurfaceKey) -> Option<Image> {
+        let shown = &self.buffers[self.shown];
+        Some(Image {
+            width: shown.width,
+            height: shown.height,
+            opaque: true,
+            import: Some(shown.serial),
+        })
+    }
+
+    fn dmabuf(&self, _: SurfaceKey) -> Option<&Dmabuf> {
+        Some(&self.buffers[self.shown])
+    }
+}
+
+/// A window showing the client's buffer, moved to `left`.
+fn window(left: i32, version: u64) -> Scene {
+    let shown = Shown {
+        key: name(),
+        scale: 1,
+        version,
+        recent: [Rect::default(); HISTORY],
+    };
+    let place = Rect::new(left, 40, INSIDE.w, INSIDE.h);
+    Scene {
+        size: SIZE,
+        elements: vec![
+            Element::new(Content::Fill, Rect::new(0, 0, SIZE.w, SIZE.h), 0x20_2020),
+            Element::new(Content::Surface(shown), place, 0),
+        ],
+    }
+}
+
+/// The CPU's picture of the window, with the buffer's content drawn as it is.
+fn reference(left: i32, shade: u32) -> Vec<u32> {
+    let mut scene = window(left, 1);
+    scene.elements.truncate(1);
+    for mut element in picture(shade).elements {
+        let mut rect = element.rect;
+        rect.loc.x += left;
+        rect.loc.y += 40;
+        element.clip = Some(Rect::new(left, 40, INSIDE.w, INSIDE.h));
+        element.rect = rect;
+        scene.elements.push(element);
+    }
+    let mut pixels = vec![0; (SIZE.w * SIZE.h) as usize];
+    let mut areas = Vec::new();
+    cpu::damage(None, &scene, &mut areas);
+    Canvas {
+        pixels: &mut pixels,
+        size: SIZE,
+    }
+    .draw(&scene, &areas, &mut NoPixels);
+    pixels
+}
+
+#[test]
+fn an_imported_dmabuf_shows_what_its_owner_drew() {
+    let (mut ours, mut client) = (renderer(), Client::new(2));
+    let mut got = Vec::new();
+    for (round, left) in [(0, 30), (1, 100), (0, 7)] {
+        client.shown = round;
+        ours.draw(&window(left, round as u64), &mut client).unwrap();
+        ours.read_back(&mut got).unwrap();
+        let wanted = reference(left, round as u32 * 0x40);
+        let differ = (0..got.len())
+            .filter(|&i| got[i] & 0x00ff_ffff != wanted[i])
+            .count();
+        assert_eq!(differ, 0, "round {round} at {left}");
+    }
+}
+
+#[test]
+fn frames_of_a_client_rotating_its_dmabufs_allocate_nothing() {
+    let (mut ours, mut client) = (renderer(), Client::new(3));
+    let scenes: Vec<Scene> = (0..60).map(|n| window(n % 5, n as u64)).collect();
+    for (n, scene) in scenes.iter().enumerate().take(12) {
+        client.shown = n % 3;
+        ours.draw(scene, &mut client).unwrap();
+    }
+    ours.finish().unwrap();
+    let counted = allocations(|| {
+        for (n, scene) in scenes.iter().enumerate().skip(12) {
+            client.shown = n % 3;
+            ours.draw(scene, &mut client).unwrap();
+            ours.finish().unwrap();
+        }
+    });
+    assert_eq!(counted, 0);
+}

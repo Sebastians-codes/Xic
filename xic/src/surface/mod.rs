@@ -4,6 +4,7 @@
 //! It knows no wire protocol and draws nothing.
 
 mod commit;
+pub mod dmabuf;
 pub mod region;
 pub mod shm;
 pub mod state;

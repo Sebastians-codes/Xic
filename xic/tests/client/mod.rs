@@ -38,6 +38,16 @@ pub enum Seen {
     Deleted(u32),
     /// A pixel format `wl_shm` offers.
     Format(u32),
+    /// A format and modifier told on binding dmabufs.
+    Modifier(u32, u64),
+    /// Dmabuf feedback: the table, a device, the entries of a tranche.
+    Table(Vec<(u32, u64)>),
+    MainDevice(u64),
+    Tranche(Vec<u16>),
+    FeedbackDone,
+    /// A buffer the server made from params.
+    Made(u32),
+    Refused,
     /// The buffer object given back.
     Released(u32),
     GlobalRemoved(u32),
@@ -246,6 +256,7 @@ impl TestClient {
             let object = message.object;
             // The server names only offers of the selection itself.
             let iface = match object {
+                SERVER_ID.. if self.seen.contains(&Seen::Made(object)) => Iface::WlBuffer,
                 SERVER_ID.. => Iface::WlDataOffer,
                 _ => self.objects[object as usize].unwrap(),
             };

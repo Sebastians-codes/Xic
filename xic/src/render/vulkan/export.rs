@@ -27,24 +27,26 @@ pub struct Made {
 
 /// The modifiers the GPU can draw `FORMAT` in, with their plane counts.
 pub fn modifiers(device: &Device) -> Vec<(u64, u32)> {
+    of(device, FORMAT, vk::FormatFeatureFlags::COLOR_ATTACHMENT)
+}
+
+/// The modifiers the GPU can use `format` in as `wanted` says.
+pub fn of(device: &Device, format: vk::Format, wanted: vk::FormatFeatureFlags) -> Vec<(u64, u32)> {
     let (instance, physical) = (device.instance(), device.physical);
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
     // SAFETY: a live device; with a null array only the count is written.
-    unsafe { instance.get_physical_device_format_properties2(physical, FORMAT, &mut properties) };
+    unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
     let count = list.drm_format_modifier_count as usize;
     let mut found = vec![vk::DrmFormatModifierPropertiesEXT::default(); count];
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default()
         .drm_format_modifier_properties(&mut found);
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
     // SAFETY: the array holds `count` entries.
-    unsafe { instance.get_physical_device_format_properties2(physical, FORMAT, &mut properties) };
+    unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
     found
         .iter()
-        .filter(|m| {
-            m.drm_format_modifier_tiling_features
-                .contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT)
-        })
+        .filter(|m| m.drm_format_modifier_tiling_features.contains(wanted))
         .map(|m| (m.drm_format_modifier, m.drm_format_modifier_plane_count))
         .collect()
 }

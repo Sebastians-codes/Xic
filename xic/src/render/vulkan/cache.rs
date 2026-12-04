@@ -48,7 +48,15 @@ struct Entry {
     seen: bool,
     /// The texture could not be made: nothing until the buffer changes size.
     refused: bool,
+    /// Its content could not be copied: all of it is copied next time.
+    stale: bool,
+    /// Frames since an imported buffer was last shown.
+    unseen: u32,
 }
+
+/// How many frames an imported buffer's texture is kept while its surface
+/// shows another: clients draw into a few in turn.
+const KEPT_UNSEEN: u32 = 16;
 
 /// Pixels to copy from a surface's buffer into its texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,11 +125,13 @@ impl Cache {
             };
             self.surface(shown, found, uploads, dropped);
         }
-        self.entries.retain(|entry| {
-            if !entry.seen {
+        self.entries.retain_mut(|entry| {
+            entry.unseen = if entry.seen { 0 } else { entry.unseen + 1 };
+            let kept = entry.seen || entry.image.import.is_some() && entry.unseen <= KEPT_UNSEEN;
+            if !kept {
                 dropped.push(entry.slot);
             }
-            entry.seen
+            kept
         });
     }
 
@@ -142,16 +152,27 @@ impl Cache {
             });
         };
         let whole = Rect::new(0, 0, image.width, image.height);
-        if let Some(at) = self.entries.iter().position(|e| e.key == shown.key) {
+        // An imported buffer has a texture of its own; a copied one belongs
+        // to its surface.
+        let same = |e: &Entry| match image.import {
+            Some(_) => e.image.import == image.import,
+            None => e.image.import.is_none() && e.key == shown.key,
+        };
+        if let Some(at) = self.entries.iter().position(same) {
             let entry = &mut self.entries[at];
             if entry.image == image {
-                entry.seen = true;
-                if entry.version != shown.version && !entry.refused {
+                (entry.key, entry.seen) = (shown.key, true);
+                if image.import.is_some() || entry.refused {
+                    return;
+                }
+                if entry.stale {
+                    upload(entry.slot, whole, false);
+                } else if entry.version != shown.version {
                     changes(shown, entry.version, image, |a| {
                         upload(entry.slot, a, false)
                     });
-                    entry.version = shown.version;
                 }
+                (entry.version, entry.stale) = (shown.version, false);
                 return;
             }
             // Another size or kind of buffer: a new texture.
@@ -173,18 +194,43 @@ impl Cache {
             version: shown.version,
             seen: true,
             refused: false,
+            stale: false,
+            unseen: 0,
         });
     }
 
     /// Whether one more texture of `image` is within the limits.
     fn fits(&self, image: Image) -> bool {
         let limits = self.limits;
-        let held = self.entries.iter().filter(|e| !e.refused);
+        // Imported buffers take none of our memory.
+        let held = self
+            .entries
+            .iter()
+            .filter(|e| !e.refused && e.image.import.is_none());
         let used: u64 = held.map(|e| bytes(e.image)).sum();
         image.width <= limits.side
             && image.height <= limits.side
-            && bytes(image) <= limits.texture
-            && used + bytes(image) <= limits.total
+            && (image.import.is_some()
+                || bytes(image) <= limits.texture && used + bytes(image) <= limits.total)
+    }
+
+    /// An upload could not be made this time: it is tried again, without
+    /// giving up on the surface.
+    pub fn retry(&mut self, upload: &Upload) {
+        let found = self.entries.iter().position(|e| e.slot == upload.slot);
+        let Some(at) = found else {
+            return;
+        };
+        match upload.create {
+            true => drop(self.entries.swap_remove(at)),
+            false => self.entries[at].stale = true,
+        }
+    }
+
+    /// The slots of the imported buffers in the frame planned.
+    pub fn imported(&self) -> impl Iterator<Item = u32> {
+        let shown = self.entries.iter().filter(|e| e.seen && !e.refused);
+        shown.filter(|e| e.image.import.is_some()).map(|e| e.slot)
     }
 
     /// The texture of a slot could not be made.
@@ -195,7 +241,8 @@ impl Cache {
     }
 
     pub fn texture(&self, key: SurfaceKey) -> Option<Texture> {
-        let entry = self.entries.iter().find(|e| e.key == key && !e.refused)?;
+        let current = |e: &&Entry| e.key == key && e.seen && !e.refused;
+        let entry = self.entries.iter().find(current)?;
         Some(Texture {
             slot: entry.slot,
             opaque: entry.image.opaque,

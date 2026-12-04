@@ -6,6 +6,7 @@ use wire::proto::{Iface, wl_output, wl_registry};
 
 use super::outputs::Change;
 use super::{ClientId, Cx, Data, Fault, OutputInfo, Server, registry};
+use crate::surface::shm::Memory;
 
 /// The `wl_output` version served.
 pub const OUTPUT_VERSION: u32 = 4;
@@ -138,8 +139,12 @@ impl Cx<'_> {
     fn read_buffer(&mut self, buffer: u32, into: &mut Vec<u8>) -> Result<(), Fault> {
         let found = self.resources.buffer(buffer);
         let layout = found.and_then(|b| self.resources.shm.buffer(b));
-        let Some((layout, pool)) = layout.map(|b| (b.layout, b.pool)) else {
-            return Err(Fault::invalid_object(buffer, "not a buffer"));
+        let found = layout.and_then(|b| match b.memory {
+            Memory::Pool(pool) => Some((b.layout, pool)),
+            Memory::Dmabuf(_) => None,
+        });
+        let Some((layout, pool)) = found else {
+            return Err(Fault::invalid_object(buffer, "not a shared memory buffer"));
         };
         // Checked when the buffer was made, and pools never shrink here.
         into.resize(layout.stride as usize * layout.height as usize, 0);

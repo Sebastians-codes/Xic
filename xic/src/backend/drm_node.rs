@@ -20,6 +20,14 @@ impl DrmNode {
         }
     }
 
+    /// Joins the numbers into a Linux `dev_t`.
+    pub fn device(self) -> u64 {
+        (self.major & 0xfff) << 8
+            | (self.major & 0xffff_f000) << 32
+            | (self.minor & 0xff)
+            | (self.minor & 0xffff_ff00) << 12
+    }
+
     /// The node a device file stands for.
     pub fn of(path: &Path) -> io::Result<Self> {
         let metadata = std::fs::metadata(path)?;
@@ -60,6 +68,13 @@ mod tests {
                 minor: 0x101
             }
         );
+    }
+
+    #[test]
+    fn numbers_join_back_into_the_device() {
+        for device in [0, 0xe281, 0x0000_1000_0010_0001, u64::from(u32::MAX)] {
+            assert_eq!(DrmNode::from_device(device).device(), device);
+        }
     }
 
     #[test]

@@ -1,9 +1,12 @@
 //! What the server's events look like to a test.
 
+use std::os::unix::fs::FileExt;
+
 use wire::codec::Args;
 use wire::proto::{
     Iface, wl_buffer, wl_callback, wl_display, wl_keyboard, wl_output, wl_registry, wl_seat,
-    wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1,
+    wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zwp_linux_buffer_params_v1,
+    zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1, zxdg_toplevel_decoration_v1,
 };
 
 use super::Seen;
@@ -16,6 +19,8 @@ fn words(bytes: &[u8]) -> Vec<u32> {
 /// `None` for events no test looks at.
 pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
     match iface {
+        Iface::ZwpLinuxDmabufV1 | Iface::ZwpLinuxBufferParamsV1 => dmabuf(iface, opcode, args),
+        Iface::ZwpLinuxDmabufFeedbackV1 => feedback(opcode, args),
         Iface::WlDisplay => Some(match wl_display::Event::parse(opcode, args).unwrap() {
             wl_display::Event::DeleteId { id } => Seen::Deleted(id),
             wl_display::Event::Error {
@@ -140,4 +145,56 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
         },
         _ => super::input::parse(iface, object, opcode, args),
     }
+}
+
+fn dmabuf(iface: Iface, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    use zwp_linux_buffer_params_v1::Event as Params;
+    use zwp_linux_dmabuf_v1::Event as Global;
+    if iface == Iface::ZwpLinuxBufferParamsV1 {
+        return Some(match Params::parse(opcode, args).unwrap() {
+            Params::Created { buffer } => Seen::Made(buffer),
+            Params::Failed => Seen::Refused,
+        });
+    }
+    match Global::parse(opcode, args).unwrap() {
+        Global::Modifier {
+            format,
+            modifier_hi,
+            modifier_lo,
+        } => {
+            let modifier = u64::from(modifier_hi) << 32 | u64::from(modifier_lo);
+            Some(Seen::Modifier(format, modifier))
+        }
+        Global::Format { .. } => None,
+    }
+}
+
+fn feedback(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    use zwp_linux_dmabuf_feedback_v1::Event;
+    Some(match Event::parse(opcode, args).unwrap() {
+        Event::FormatTable { fd, size } => {
+            let mut bytes = vec![0; size as usize];
+            std::fs::File::from(fd)
+                .read_exact_at(&mut bytes, 0)
+                .unwrap();
+            let entries = bytes.as_chunks::<16>().0.iter();
+            Seen::Table(
+                entries
+                    .map(|e| {
+                        let format = u32::from_ne_bytes(e[..4].try_into().unwrap());
+                        (format, u64::from_ne_bytes(e[8..].try_into().unwrap()))
+                    })
+                    .collect(),
+            )
+        }
+        Event::MainDevice { device } => {
+            Seen::MainDevice(u64::from_ne_bytes(device.try_into().unwrap()))
+        }
+        Event::TrancheFormats { indices } => {
+            let indices = indices.as_chunks::<2>().0.iter();
+            Seen::Tranche(indices.map(|&i| u16::from_ne_bytes(i)).collect())
+        }
+        Event::Done => Seen::FeedbackDone,
+        _ => return None,
+    })
 }

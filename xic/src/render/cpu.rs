@@ -6,6 +6,7 @@ use layout::{Rect, Size};
 
 use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
 use crate::surface::HISTORY;
+use crate::surface::dmabuf::Dmabuf;
 
 /// More damaged rectangles than this are joined into one.
 const MOST_RECTS: usize = 16;
@@ -26,6 +27,11 @@ pub trait Pixels {
     fn read(&mut self, _key: SurfaceKey, _at: (i32, i32), _into: &mut [u32]) -> bool {
         false
     }
+
+    /// The dmabuf a surface shows, for a renderer that imports it.
+    fn dmabuf(&self, _key: SurfaceKey) -> Option<&Dmabuf> {
+        None
+    }
 }
 
 /// A client buffer's size in its own pixels, and whether its alpha counts.
@@ -34,6 +40,8 @@ pub struct Image {
     pub width: i32,
     pub height: i32,
     pub opaque: bool,
+    /// A dmabuf, by its serial: sampled where it is, nothing copied.
+    pub import: Option<u64>,
 }
 
 /// For a scene without clients.

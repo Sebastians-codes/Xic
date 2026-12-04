@@ -22,6 +22,8 @@ use wire::conn::{Conn, Fill, ReadError};
 
 use super::Event;
 use super::clock::Clock;
+use super::drm_node::DrmNode;
+use crate::surface::dmabuf::Offered;
 use buffers::Buffers;
 pub use buffers::Presented;
 use objects::Objects;
@@ -36,6 +38,8 @@ pub struct Nested {
     setup: Setup,
     buffers: Buffers,
     painter: gpu::Painter,
+    /// What clients may share as dmabufs, until taken.
+    offer: Option<(DrmNode, Vec<Offered>)>,
     /// How many buffers have been made: their releases are told apart by it.
     serials: u32,
     /// A frame callback is outstanding: wait for it before the next frame.
@@ -74,6 +78,7 @@ impl Nested {
             setup: Setup::default(),
             buffers: Buffers::default(),
             painter: gpu::Painter::default(),
+            offer: None,
             serials: 0,
             waiting: false,
             keymap: None,

@@ -7,6 +7,7 @@ use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
 use super::{SERVER_ID, Selection};
+use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
 
@@ -34,6 +35,8 @@ pub enum Data {
     Source(Vec<String>),
     /// An offer of the selection this client's source made.
     Offer(Selection),
+    /// A `zwp_linux_buffer_params_v1` and the planes it has.
+    Params(Box<Params>),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
 }

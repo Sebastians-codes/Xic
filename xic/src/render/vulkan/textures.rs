@@ -1,5 +1,5 @@
-//! Clients' buffers as textures: one array of them for the shader, and the
-//! copies that bring them up to date. No pixel is kept on the CPU side: rows
+//! Clients' buffers as textures: one array of them for the shader, the copies
+//! that bring shared memory up to date, and dmabufs sampled where they are. No pixel is kept on the CPU side: rows
 //! go straight from the client's memory into the staging buffer.
 
 use ash::vk;
@@ -9,9 +9,22 @@ use super::buffer::Buffer;
 use super::cache::{SLOTS, Upload};
 use super::device::Device;
 use super::image::{colour_range, extent};
+use super::import;
 use super::pipeline::FORMAT;
 use super::{Error, call};
 use crate::render::cpu::Pixels;
+use crate::surface::dmabuf::Dmabuf;
+
+/// What an upload pass recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// There are commands to submit before the draw.
+    pub before: bool,
+    /// And after it, giving clients' dmabufs back.
+    pub after: bool,
+    /// There was no staging memory: the copies are to be tried again.
+    pub retry: bool,
+}
 
 /// The most staging memory kept from frame to frame; more is given back once
 /// its frame is done.
@@ -19,6 +32,8 @@ const KEPT: usize = (64 << 20) / 4;
 
 #[derive(Default)]
 struct Texture {
+    /// A client's dmabuf, which it holds between our frames.
+    imported: bool,
     image: vk::Image,
     memory: vk::DeviceMemory,
     view: vk::ImageView,
@@ -32,6 +47,7 @@ pub struct Textures {
     sampler: vk::Sampler,
     slots: Vec<Texture>,
     staging: Option<Buffer>,
+    family: u32,
 }
 
 impl Drop for Textures {
@@ -51,6 +67,7 @@ impl Drop for Textures {
 
 impl Textures {
     pub fn new(device: &Device) -> Result<Self, Error> {
+        let family = device.family;
         let mut textures = Textures {
             device: device.raw.clone(),
             layout: vk::DescriptorSetLayout::null(),
@@ -59,6 +76,7 @@ impl Textures {
             sampler: vk::Sampler::null(),
             slots: (0..SLOTS).map(|_| Texture::default()).collect(),
             staging: None,
+            family,
         };
         textures.describe()?;
         Ok(textures)
@@ -154,28 +172,92 @@ impl Textures {
                 self.device
                     .bind_image_memory(texture.image, texture.memory, 0),
             )?;
-            let view = vk::ImageViewCreateInfo::default()
-                .image(texture.image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(FORMAT)
-                .subresource_range(colour_range());
+        }
+        self.show(slot, FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+    }
+
+    /// Takes a client's dmabuf into a slot.
+    fn import(&mut self, device: &Device, slot: u32, dmabuf: &Dmabuf) -> Result<(), Error> {
+        self.discard(slot);
+        let made = import::create(device, dmabuf)?;
+        let texture = &mut self.slots[slot as usize];
+        (texture.image, texture.memory, texture.imported) = (made.image, made.memory, true);
+        let format = import::format(dmabuf.fourcc).ok_or(Error::NoFrame)?;
+        self.show(slot, format, vk::ImageLayout::GENERAL)
+    }
+
+    /// Views a slot's image and puts it in the shader's array.
+    fn show(
+        &mut self,
+        slot: u32,
+        format: vk::Format,
+        layout: vk::ImageLayout,
+    ) -> Result<(), Error> {
+        let texture = &mut self.slots[slot as usize];
+        let view = vk::ImageViewCreateInfo::default()
+            .image(texture.image)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(format)
+            .subresource_range(colour_range());
+        // SAFETY: the slot's bound image; the view is kept in the slot.
+        unsafe {
             texture.view = call(
                 "vkCreateImageView",
                 self.device.create_image_view(&view, None),
             )?;
-            let images = [vk::DescriptorImageInfo {
-                sampler: self.sampler,
-                image_view: texture.view,
-                image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            }];
-            let write = [vk::WriteDescriptorSet::default()
-                .dst_set(self.set)
-                .dst_array_element(slot)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(&images)];
-            self.device.update_descriptor_sets(&write, &[]);
         }
+        let images = [vk::DescriptorImageInfo {
+            sampler: self.sampler,
+            image_view: texture.view,
+            image_layout: layout,
+        }];
+        let write = [vk::WriteDescriptorSet::default()
+            .dst_set(self.set)
+            .dst_array_element(slot)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&images)];
+        // SAFETY: a set made for updating while commands refer to it, and a
+        // view that lives until the slot is discarded.
+        unsafe { self.device.update_descriptor_sets(&write, &[]) };
         Ok(())
+    }
+
+    /// Takes a client's dmabuf from it before we sample it, or gives it back.
+    fn hand(&self, cmd: vk::CommandBuffer, slot: u32, take: bool) {
+        let Some(texture) = self.slots.get(slot as usize).filter(|t| t.imported) else {
+            return;
+        };
+        let (client, ours) = (vk::QUEUE_FAMILY_FOREIGN_EXT, self.family);
+        let (from, to) = match take {
+            true => (client, ours),
+            false => (ours, client),
+        };
+        let read = vk::AccessFlags::SHADER_READ;
+        let (wrote, reads) = match take {
+            true => (vk::AccessFlags::empty(), read),
+            false => (read, vk::AccessFlags::empty()),
+        };
+        let barrier = vk::ImageMemoryBarrier::default()
+            .image(texture.image)
+            .subresource_range(colour_range())
+            .old_layout(vk::ImageLayout::GENERAL)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_queue_family_index(from)
+            .dst_queue_family_index(to)
+            .src_access_mask(wrote)
+            .dst_access_mask(reads);
+        // SAFETY: `cmd` is recording and the image is the slot's.
+        unsafe {
+            self.device.cmd_pipeline_barrier(
+                cmd,
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[barrier],
+            );
+        }
     }
 
     /// Gives back what a large upload took. Nothing may be in flight.
@@ -199,37 +281,88 @@ impl Textures {
         self.staging.is_some()
     }
 
-    /// Records into `cmd` the copies `uploads` ask for, reading the pixels
-    /// now. False if there is nothing to submit. A texture that cannot be
-    /// made is named in `refused` and costs nobody else anything. Nothing may
-    /// be in flight.
-    pub fn upload(
+    /// Records what a frame's textures need: into `before` the copies that
+    /// `uploads` ask for, reading the pixels now, and taking the dmabufs in
+    /// `imported` from their clients; into `after` giving those back. A
+    /// texture that cannot be made is named in `refused` and costs nobody
+    /// else anything. Nothing may be in flight.
+    pub fn record(
+        &mut self,
+        device: &Device,
+        [before, after]: [vk::CommandBuffer; 2],
+        (uploads, imported): (&[Upload], &[u32]),
+        pixels: &mut impl Pixels,
+        refused: &mut Vec<u32>,
+    ) -> Result<Recorded, Error> {
+        let words = uploads
+            .iter()
+            .filter(|u| u.image.import.is_none())
+            .map(|u| u.area.size.w as usize * u.area.size.h as usize)
+            .sum::<usize>();
+        let retry = words > 0 && !self.staging(device, words);
+        for upload in uploads.iter().filter(|u| u.image.import.is_some()) {
+            let made = match pixels.dmabuf(upload.key) {
+                Some(dmabuf) => self.import(device, upload.slot, dmabuf),
+                None => Err(Error::NoFrame),
+            };
+            if made.is_err() {
+                self.discard(upload.slot);
+                refused.push(upload.slot);
+            }
+        }
+        let copies = words > 0 && !retry;
+        let recorded = Recorded {
+            before: copies || !imported.is_empty(),
+            after: !imported.is_empty(),
+            retry,
+        };
+        if recorded.before {
+            self.begin(before)?;
+            imported
+                .iter()
+                .for_each(|&slot| self.hand(before, slot, true));
+            if copies {
+                self.copies(device, before, uploads, pixels, refused)?;
+            }
+            self.end(before)?;
+        }
+        if recorded.after {
+            self.begin(after)?;
+            imported
+                .iter()
+                .for_each(|&slot| self.hand(after, slot, false));
+            self.end(after)?;
+        }
+        Ok(recorded)
+    }
+
+    fn begin(&self, cmd: vk::CommandBuffer) -> Result<(), Error> {
+        let begin = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        // SAFETY: our command buffer, not in flight.
+        call("vkBeginCommandBuffer", unsafe {
+            self.device.begin_command_buffer(cmd, &begin)
+        })
+    }
+
+    fn end(&self, cmd: vk::CommandBuffer) -> Result<(), Error> {
+        // SAFETY: a buffer begun by `begin`.
+        call("vkEndCommandBuffer", unsafe {
+            self.device.end_command_buffer(cmd)
+        })
+    }
+
+    /// Records into `cmd` the copies from clients' memory.
+    fn copies(
         &mut self,
         device: &Device,
         cmd: vk::CommandBuffer,
         uploads: &[Upload],
         pixels: &mut impl Pixels,
         refused: &mut Vec<u32>,
-    ) -> Result<bool, Error> {
-        let words = uploads
-            .iter()
-            .map(|u| u.area.size.w as usize * u.area.size.h as usize)
-            .sum::<usize>();
-        if words == 0 {
-            return Ok(false);
-        }
-        if !self.staging(device, words) {
-            refused.extend(uploads.iter().map(|u| u.slot));
-            return Ok(false);
-        }
-        let begin = vk::CommandBufferBeginInfo::default()
-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        // SAFETY: our command buffer, not in flight.
-        call("vkBeginCommandBuffer", unsafe {
-            self.device.begin_command_buffer(cmd, &begin)
-        })?;
+    ) -> Result<(), Error> {
         let mut at = 0;
-        for upload in uploads {
+        for upload in uploads.iter().filter(|u| u.image.import.is_none()) {
             if upload.create {
                 let size = Size {
                     w: upload.image.width,
@@ -247,11 +380,7 @@ impl Textures {
             self.copy(cmd, at, upload);
             at += upload.area.size.w as usize * upload.area.size.h as usize;
         }
-        // SAFETY: begun above.
-        call("vkEndCommandBuffer", unsafe {
-            self.device.end_command_buffer(cmd)
-        })?;
-        Ok(true)
+        Ok(())
     }
 
     /// Reads the rows of an upload into the staging buffer at word `at`.

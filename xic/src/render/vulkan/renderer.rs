@@ -16,12 +16,14 @@ use super::commands::Commands;
 use super::device::Device;
 use super::export::{self, Export};
 use super::image::Image;
+use super::import;
 use super::instances;
 use super::pipeline::Pipeline;
 use super::textures::Textures;
 use crate::backend::drm_node::DrmNode;
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
+use crate::surface::dmabuf::Offered;
 
 /// A frame that takes longer than this is a broken GPU.
 const LIMIT: u64 = Duration::from_secs(2).as_nanos() as u64;
@@ -40,6 +42,8 @@ pub struct Renderer {
     uploads: Vec<Upload>,
     dropped: Vec<u32>,
     refused: Vec<u32>,
+    /// The slots of the dmabufs in the frame.
+    imported: Vec<u32>,
     /// A submitted frame has not been waited for.
     drawing: bool,
     /// A submission or its wait failed: the fence may still be in use, so
@@ -67,6 +71,7 @@ impl Renderer {
             uploads: Vec::new(),
             dropped: Vec::new(),
             refused: Vec::new(),
+            imported: Vec::new(),
             drawing: false,
             broken: false,
         })
@@ -74,6 +79,7 @@ impl Renderer {
 
     /// Makes the next wait fail as if the GPU had not finished, so a test can
     /// run into it: a real time limit would race the GPU.
+    #[cfg(feature = "hw")]
     pub fn spoil_next_wait(&mut self) {
         self.commands.spoil_next_wait();
     }
@@ -99,6 +105,17 @@ impl Renderer {
                 .collect(),
             false => Vec::new(),
         }
+    }
+
+    /// The formats clients may share with it as dmabufs, and the DRM node
+    /// they should allocate on; none if the GPU cannot import them.
+    pub fn client_formats(&self) -> Option<(DrmNode, Vec<Offered>)> {
+        let node = self.device.gpu.render.or(self.device.gpu.primary)?;
+        let formats = match self.device.gpu.export {
+            true => import::sampled(&self.device),
+            false => Vec::new(),
+        };
+        (!formats.is_empty()).then_some((node, formats))
     }
 
     /// Forgets all images, to make new ones of another size or kind.
@@ -165,19 +182,32 @@ impl Renderer {
         );
         self.dropped.iter().for_each(|&s| self.textures.discard(s));
         self.refused.clear();
-        let uploaded = self.textures.upload(
+        self.imported.clear();
+        self.imported.extend(self.cache.imported());
+        let recorded = self.textures.record(
             &self.device,
-            self.commands.upload,
-            &self.uploads,
+            [self.commands.upload, self.commands.after],
+            (&self.uploads, &self.imported),
             pixels,
             &mut self.refused,
         );
-        let uploaded = uploaded.inspect_err(|_| self.cache.clear())?;
+        let recorded = recorded.inspect_err(|_| self.cache.clear())?;
+        if recorded.retry {
+            let copies = self.uploads.iter().filter(|u| u.image.import.is_none());
+            copies.for_each(|upload| self.cache.retry(upload));
+        }
         self.refused
             .iter()
             .for_each(|&slot| self.cache.refuse(slot));
+        // A dmabuf that was refused just now was not taken from its client.
+        if self.refused.iter().any(|slot| self.imported.contains(slot)) {
+            return Err(Error::NoFrame);
+        }
         self.write(scene, areas)?;
-        let submitted = self.commands.submit_frame(&self.images[index], uploaded);
+        let image = &self.images[index];
+        let submitted = self
+            .commands
+            .submit_frame(image, recorded.before, recorded.after);
         self.checked(submitted)?;
         self.drawing = true;
         Ok(())

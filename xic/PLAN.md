@@ -491,6 +491,14 @@ and drag and drop, primary selection, buffer transforms, dmabuf (M4).
 linux-dmabuf v4 with format/modifier feedback, explicit sync
 (linux-drm-syncobj), damage tracking.
 
+Part 3a exists: clients share dmabufs over `zwp_linux_dmabuf_v1` 4 (only
+while Vulkan draws), with default feedback naming the renderer's render node
+and the 8888 formats and modifiers it samples; params are checked by pure
+rules, and buffers are imported and sampled where they are. alacritty and
+ghostty use it nested on NVIDIA. Not yet: explicit sync (clients and host),
+so a GPU client may tear; a recording does not hold the dmabuf offer, so
+replays of such sessions diverge.
+
 Part 2 exists: the nested window is drawn by Vulkan by default, into two
 dmabuf images shared with the host (a third only while it holds both), only
 where something changed; clients' shm buffers are textures that their damage

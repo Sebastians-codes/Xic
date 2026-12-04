@@ -77,6 +77,12 @@ pub const GLOBALS: &[Global] = &[
         3,
         handlers::wl_data_device_manager::bind,
     ),
+    // Offered only while the renderer can sample dmabufs.
+    core(
+        Iface::ZwpLinuxDmabufV1,
+        4,
+        handlers::zwp_linux_dmabuf_v1::bind,
+    ),
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

@@ -20,7 +20,11 @@ pub fn request(cx: &mut Cx<'_>, _id: u32, display: Object, request: Request) -> 
 
 fn get_registry(cx: &mut Cx<'_>, id: u32, version: u32) -> Result<(), Fault> {
     cx.create(id, Iface::WlRegistry, version)?;
-    for (name, global) in registry::visible(cx.shared.globals, cx.trust) {
+    let globals = cx.shared.globals;
+    for (name, global) in registry::visible(globals, cx.trust) {
+        if !cx.shared.offers(global.iface) {
+            continue;
+        }
         cx.send(id, |out| {
             wl_registry::ev::global(out, id, name, global.iface.name(), global.version)
         })?;

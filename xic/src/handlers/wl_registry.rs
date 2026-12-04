@@ -38,6 +38,7 @@ fn bind_output(cx: &mut Cx<'_>, id: u32, name: u32, new: NewId<'_>) -> Result<()
 /// A global this client can see; one it cannot see does not exist for it.
 fn find(cx: &Cx<'_>, name: u32) -> Option<&'static Global> {
     registry::visible(cx.shared.globals, cx.trust)
+        .filter(|(_, g)| cx.shared.offers(g.iface))
         .find(|&(found, _)| found == name)
         .map(|(_, global)| global)
 }

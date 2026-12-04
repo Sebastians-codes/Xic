@@ -17,8 +17,10 @@ pub struct Commands {
     queue: vk::Queue,
     family: u32,
     pub pool: vk::CommandPool,
-    /// Recorded for each frame that uploads.
+    /// Recorded for each frame that needs them: what comes before the draw
+    /// and after it.
     pub upload: vk::CommandBuffer,
+    pub after: vk::CommandBuffer,
     /// For what happens once: reading back and a new image's first layout.
     once: vk::CommandBuffer,
     fence: vk::Fence,
@@ -48,6 +50,7 @@ impl Commands {
             family: device.family,
             pool: vk::CommandPool::null(),
             upload: vk::CommandBuffer::null(),
+            after: vk::CommandBuffer::null(),
             once: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
             times: vk::QueryPool::null(),
@@ -65,12 +68,12 @@ impl Commands {
             commands.pool = call("vkCreateCommandPool", raw.create_command_pool(&pool, None))?;
             let buffers = vk::CommandBufferAllocateInfo::default()
                 .command_pool(commands.pool)
-                .command_buffer_count(2);
+                .command_buffer_count(3);
             let buffers = call(
                 "vkAllocateCommandBuffers",
                 raw.allocate_command_buffers(&buffers),
             )?;
-            (commands.upload, commands.once) = (buffers[0], buffers[1]);
+            (commands.upload, commands.once, commands.after) = (buffers[0], buffers[1], buffers[2]);
             let fence = vk::FenceCreateInfo::default();
             commands.fence = call("vkCreateFence", raw.create_fence(&fence, None))?;
             commands.times = call("vkCreateQueryPool", raw.create_query_pool(&times, None))?;
@@ -230,11 +233,12 @@ impl Commands {
         }
     }
 
-    /// Submits a frame: the uploads first, if any, then the image's draw.
-    pub fn submit_frame(&mut self, image: &Image, uploads: bool) -> Result<(), Error> {
-        let both = [self.upload, image.draw];
-        let from = usize::from(!uploads);
-        self.submit(&both[from..])
+    /// Submits a frame: the image's draw, with what was recorded before and
+    /// after it.
+    pub fn submit_frame(&mut self, image: &Image, before: bool, after: bool) -> Result<(), Error> {
+        let all = [self.upload, image.draw, self.after];
+        let (from, to) = (usize::from(!before), 2 + usize::from(after));
+        self.submit(&all[from..to])
     }
 
     /// Submits a copy of an image of our own into `into`.
@@ -284,6 +288,7 @@ impl Commands {
         })
     }
 
+    #[cfg(feature = "hw")]
     pub fn spoil_next_wait(&mut self) {
         self.spoilt = true;
     }

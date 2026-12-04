@@ -16,6 +16,7 @@ const IMAGE: Image = Image {
     width: 40,
     height: 20,
     opaque: true,
+    import: None,
 };
 
 fn scene(shown: &[(u32, u64, Rect)]) -> Scene {
@@ -117,6 +118,60 @@ fn a_refused_texture_is_left_alone_until_its_size_changes() {
     let smaller = Image { width: 20, ..IMAGE };
     let (uploads, _) = plan(&mut cache, &scene(&[(0, 3, Rect::default())]), smaller);
     assert!(uploads.len() == 1 && cache.texture(key(0)).is_some());
+}
+
+#[test]
+fn an_upload_that_could_not_be_made_is_tried_again() {
+    let mut cache = Cache::default();
+    let first = scene(&[(0, 1, Rect::default())]);
+    let (uploads, _) = plan(&mut cache, &first, IMAGE);
+    // The new texture was never made: it is made next time.
+    cache.retry(&uploads[0]);
+    let (uploads, _) = plan(&mut cache, &first, IMAGE);
+    assert!(uploads.len() == 1 && uploads[0].create);
+    // A change that was not copied is copied whole next time.
+    let (uploads, _) = plan(&mut cache, &scene(&[(0, 2, Rect::new(0, 0, 1, 1))]), IMAGE);
+    cache.retry(&uploads[0]);
+    let (uploads, _) = plan(&mut cache, &scene(&[(0, 2, Rect::default())]), IMAGE);
+    assert_eq!(uploads[0].area, Rect::new(0, 0, 40, 20));
+    assert!(!uploads[0].create && cache.texture(key(0)).is_some());
+}
+
+#[test]
+fn imported_buffers_keep_their_textures_while_a_surface_rotates_them() {
+    let mut cache = Cache::default();
+    let buffer = |serial| Image {
+        import: Some(serial),
+        ..IMAGE
+    };
+    let shown = scene(&[(0, 1, Rect::default())]);
+    let (uploads, _) = plan(&mut cache, &shown, buffer(1));
+    let first = (uploads[0].slot, cache.texture(key(0)).map(|t| t.slot));
+    assert_eq!(first, (0, Some(0)));
+    let (uploads, dropped) = plan(&mut cache, &shown, buffer(2));
+    assert!(uploads.len() == 1 && dropped.is_empty());
+    assert_eq!(cache.texture(key(0)).map(|t| t.slot), Some(1));
+    // Back to the first: nothing to do, and its content is the client's.
+    let (uploads, dropped) = plan(&mut cache, &scene(&[(0, 5, Rect::default())]), buffer(1));
+    assert!(uploads.is_empty() && dropped.is_empty());
+    assert_eq!(cache.imported().collect::<Vec<_>>(), [0]);
+    // One not shown for long is let go.
+    let mut gone = Vec::new();
+    for _ in 0..=KEPT_UNSEEN {
+        gone.extend(plan(&mut cache, &shown, buffer(1)).1);
+    }
+    assert_eq!(gone, [1]);
+}
+
+#[test]
+fn imports_are_not_counted_against_our_memory() {
+    let mut cache = limited(40, 1, 1);
+    let imported = Image {
+        import: Some(9),
+        ..IMAGE
+    };
+    let found = plan(&mut cache, &scene(&[(0, 1, Rect::default())]), imported);
+    assert_eq!(found.0.len(), 1);
 }
 
 #[test]

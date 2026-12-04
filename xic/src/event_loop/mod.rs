@@ -18,6 +18,7 @@ use std::time::Duration;
 use layout::{Point, Size};
 use wire::conn::{Conn, Fill};
 
+use crate::backend::drm_node::DrmNode;
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{Nested, Presented};
@@ -30,6 +31,7 @@ use crate::log::Level;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
 use crate::server::{ClientId, Order, Server, Settings, Trust, Wish, registry};
+use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 
 /// Everything that can happen to the server.
@@ -149,6 +151,11 @@ impl EventLoop {
 
     pub fn desktop(&self) -> &Desktop {
         &self.desktop
+    }
+
+    /// Offers clients dmabufs, as a renderer that samples them does.
+    pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
+        self.server.offer_dmabuf(node, formats);
     }
 
     /// Shows or hides the debug overlay; it changes only what is drawn.
@@ -298,6 +305,9 @@ impl EventLoop {
             heard.push(Event::Closed);
         }
         let keymap = nested.take_keymap();
+        if let Some((node, formats)) = nested.take_offer() {
+            self.server.offer_dmabuf(node, formats);
+        }
         if let Some((keymap, size)) = keymap {
             self.input(Input::Keymap(keymap, size));
         }

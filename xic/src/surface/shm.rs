@@ -4,6 +4,7 @@
 use crate::handles::Slots;
 
 use super::BufferId;
+use super::dmabuf::Dmabuf;
 
 /// The most pools one client may keep alive: each holds a mapping and a
 /// descriptor.
@@ -61,10 +62,18 @@ pub struct Pool<M> {
     buffers: usize,
 }
 
+/// Where a buffer's pixels are.
+#[derive(Debug)]
+pub enum Memory {
+    Pool(PoolId),
+    /// Shared with the GPU; the CPU cannot read it.
+    Dmabuf(Box<Dmabuf>),
+}
+
 #[derive(Debug)]
 pub struct Buffer {
     pub layout: Layout,
-    pub pool: PoolId,
+    pub memory: Memory,
     /// Its `wl_buffer` object, while that exists.
     pub object: Option<u32>,
     /// Surfaces keeping its content.
@@ -143,10 +152,27 @@ impl<M> Shm<M> {
         found.buffers += 1;
         Ok(self.buffers.insert(Buffer {
             layout,
-            pool,
+            memory: Memory::Pool(pool),
             object: Some(object),
             uses: 0,
         }))
+    }
+
+    /// A buffer made from a dmabuf, which no pool holds.
+    pub fn add_dmabuf(&mut self, dmabuf: Dmabuf, object: u32) -> BufferId {
+        let layout = Layout {
+            offset: 0,
+            width: dmabuf.width,
+            height: dmabuf.height,
+            stride: dmabuf.planes.first().map_or(0, |p| p.stride.cast_signed()),
+            format: if dmabuf.opaque() { XRGB8888 } else { ARGB8888 },
+        };
+        self.buffers.insert(Buffer {
+            layout,
+            memory: Memory::Dmabuf(Box::new(dmabuf)),
+            object: Some(object),
+            uses: 0,
+        })
     }
 
     pub fn buffer(&self, id: BufferId) -> Option<&Buffer> {
@@ -181,11 +207,12 @@ impl<M> Shm<M> {
         let dead = self.buffers.get(id);
         if dead.is_some_and(|b| b.object.is_none() && b.uses == 0)
             && let Some(buffer) = self.buffers.remove(id)
+            && let Memory::Pool(pool) = buffer.memory
         {
-            if let Some(pool) = self.pool_mut(buffer.pool) {
-                pool.buffers -= 1;
+            if let Some(found) = self.pool_mut(pool) {
+                found.buffers -= 1;
             }
-            self.sweep(buffer.pool);
+            self.sweep(pool);
         }
     }
 }

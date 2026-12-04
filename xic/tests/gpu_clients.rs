@@ -49,6 +49,7 @@ impl Buffers {
                 width,
                 height,
                 opaque,
+                import: None,
             };
             (image, (0..width * height).map(pixel).collect())
         };
@@ -96,6 +97,7 @@ impl Pixels for Buffers {
                 width,
                 height,
                 opaque: true,
+                import: None,
             });
         }
         self.found(key).map(|f| f.0)

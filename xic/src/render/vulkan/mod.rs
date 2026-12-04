@@ -6,9 +6,10 @@
 //! A scene becomes a list of rectangles covering the areas to redraw
 //! (`instances`, pure) that one recorded command buffer per image draws;
 //! clients' buffers are textures that only their damage is copied into
-//! (`cache`, pure, decides what). All `unsafe` of the renderer is in
-//! `loader`, `device`, `buffer`, `image`, `export`, `textures`, `pipeline`
-//! and `commands`.
+//! (`cache`, pure, decides what), their dmabufs are
+//! sampled where they are. All `unsafe` of the renderer is in
+//! `loader`, `device`, `buffer`, `image`, `export`, `import`, `textures`,
+//! `pipeline` and `commands`.
 
 #[allow(unsafe_code)]
 mod buffer;
@@ -21,6 +22,8 @@ mod device;
 mod export;
 #[allow(unsafe_code)]
 mod image;
+#[allow(unsafe_code)]
+mod import;
 pub mod instances;
 #[allow(unsafe_code)]
 pub mod loader;

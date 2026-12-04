@@ -6,6 +6,7 @@
 mod client;
 mod configure;
 mod context;
+mod dmabuf;
 mod error;
 mod input;
 mod invariants;
@@ -26,9 +27,12 @@ use std::time::Duration;
 
 use wire::conn::{Conn, Fill, Flush};
 
+use crate::surface::dmabuf::Offered;
+
 pub use crate::handles::{Handle, Slots};
 pub use client::Client;
 pub use context::Cx;
+pub use dmabuf::Offer;
 pub use error::Fault;
 pub use input::{Hit, REPEAT, Seat, Under};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
@@ -41,6 +45,7 @@ pub use selection::{Clipboard, MOST_TYPES, Selection};
 pub use windows::PING_TIMEOUT;
 pub use wishes::{Order, WindowRef, Wish};
 
+use crate::backend::drm_node::DrmNode;
 use crate::config;
 use crate::log::Level;
 
@@ -89,9 +94,18 @@ pub struct Shared {
     pub clipboard: Vec<Clipboard>,
     /// Some surface may show something new since the last picture.
     pub changed: bool,
+    /// What clients may share as dmabufs; `None` without a renderer for it.
+    pub dmabuf: Option<Offer>,
+    /// How many dmabufs have been made: their serials.
+    pub imports: u64,
 }
 
 impl Shared {
+    /// Whether a global is there to be had.
+    pub fn offers(&self, iface: wire::proto::Iface) -> bool {
+        iface != wire::proto::Iface::ZwpLinuxDmabufV1 || self.dmabuf.is_some()
+    }
+
     pub fn next_serial(&mut self) -> u32 {
         self.serial = self.serial.wrapping_add(1);
         self.serial
@@ -129,8 +143,19 @@ impl Server {
                 selection: None,
                 clipboard: Vec::new(),
                 changed: false,
+                dmabuf: None,
+                imports: 0,
             },
             line: Vec::new(),
+        }
+    }
+
+    /// From now on clients may share dmabufs of these formats, allocated on
+    /// this node: for clients that ask for the globals after this.
+    pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
+        match Offer::new(node, formats) {
+            Ok(offer) => self.shared.dmabuf = Some(offer),
+            Err(error) => crate::log!(Level::Warn, "no dmabufs for clients: {error}"),
         }
     }
 

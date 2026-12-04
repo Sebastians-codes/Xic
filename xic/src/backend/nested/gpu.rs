@@ -15,6 +15,7 @@ use crate::log::Level;
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
 use crate::render::vulkan::{Export, Renderer};
+use crate::surface::dmabuf::Offered;
 
 pub struct GpuWindow {
     renderer: Renderer,
@@ -54,6 +55,11 @@ impl Nested {
         self.painter = Painter::Awaiting(named);
     }
 
+    /// The dmabuf formats and node clients may share, once, when known.
+    pub fn take_offer(&mut self) -> Option<(DrmNode, Vec<Offered>)> {
+        self.offer.take()
+    }
+
     /// Whether the window is drawn by the GPU.
     pub fn on_gpu(&self) -> bool {
         matches!(self.painter, Painter::Gpu(_))
@@ -88,6 +94,7 @@ impl Nested {
             return self.without_vulkan("the host and the GPU share no dmabuf layout");
         }
         crate::log!(Level::Info, "drawing on {}", renderer.description());
+        self.offer = renderer.client_formats();
         self.painter = Painter::Gpu(Box::new(GpuWindow {
             renderer,
             modifiers,

@@ -1,6 +1,6 @@
 //! Memory shared with the host compositor: a `memfd` mapped into ours.
 
-use std::io;
+use std::io::{self, Seek};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 
@@ -19,6 +19,12 @@ pub fn anonymous(bytes: u64) -> io::Result<OwnedFd> {
         return Err(io::Error::last_os_error());
     }
     Ok(fd)
+}
+
+/// How long the file or dmabuf behind a descriptor is, if it says.
+pub fn length(fd: &OwnedFd) -> Option<u64> {
+    let mut file = std::fs::File::from(fd.try_clone().ok()?);
+    file.seek(io::SeekFrom::End(0)).ok()
 }
 
 pub struct Mapping {

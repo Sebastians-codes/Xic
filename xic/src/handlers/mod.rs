@@ -27,6 +27,9 @@ pub mod xdg_positioner;
 pub mod xdg_surface;
 pub mod xdg_toplevel;
 pub mod xdg_wm_base;
+pub mod zwp_linux_buffer_params_v1;
+pub mod zwp_linux_dmabuf_feedback_v1;
+pub mod zwp_linux_dmabuf_v1;
 pub mod zxdg_decoration_manager_v1;
 pub mod zxdg_toplevel_decoration_v1;
 
@@ -80,6 +83,9 @@ pub fn request(
         Iface::WlPointer => route!(wl_pointer),
         Iface::WlKeyboard => route!(wl_keyboard),
         Iface::WlOutput => route!(wl_output),
+        Iface::ZwpLinuxDmabufV1 => route!(zwp_linux_dmabuf_v1),
+        Iface::ZwpLinuxBufferParamsV1 => route!(zwp_linux_buffer_params_v1),
+        Iface::ZwpLinuxDmabufFeedbackV1 => route!(zwp_linux_dmabuf_feedback_v1),
         _ => Err(Fault::implementation(id, "interface not implemented")),
     }
 }

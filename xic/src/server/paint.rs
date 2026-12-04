@@ -8,7 +8,8 @@ use crate::config;
 use crate::render::cpu::{Image, Pixels};
 use crate::render::scene::{Content, Element, Shown, SurfaceKey};
 use crate::shell::{Kind, XdgId};
-use crate::surface::shm::{Layout, PoolId, XRGB8888};
+use crate::surface::dmabuf::Dmabuf;
+use crate::surface::shm::{Layout, Memory, PoolId, XRGB8888};
 use crate::surface::{HISTORY, Surface, SurfaceId};
 
 /// A surface and where its top left corner is.
@@ -195,7 +196,12 @@ impl ClientPixels<'_> {
         let surface = resources.surfaces.get(key.surface);
         let attached = surface.and_then(|s| s.current.buffer);
         let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer));
-        let Some((layout, pool)) = buffer.map(|b| (b.layout, b.pool)) else {
+        let found = buffer.and_then(|b| match b.memory {
+            Memory::Pool(pool) => Some((b.layout, pool)),
+            // The CPU cannot read these.
+            Memory::Dmabuf(_) => None,
+        });
+        let Some((layout, pool)) = found else {
             return Some(());
         };
         let (x, y) = (from.0.max(0), from.1.max(0));
@@ -221,15 +227,27 @@ impl ClientPixels<'_> {
         Some(())
     }
 
-    /// The buffer a surface shows: its layout and pool.
+    /// The shared-memory buffer a surface shows: its layout and pool.
     fn attached(&mut self, key: SurfaceKey) -> Option<(Layout, PoolId, &mut Resources)> {
         let client = self.server.clients.get_mut(key.client)?;
         let resources = &mut client.resources;
         let surface = resources.surfaces.get(key.surface);
         let attached = surface.and_then(|s| s.current.buffer);
-        let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer));
-        let (layout, pool) = buffer.map(|b| (b.layout, b.pool))?;
-        Some((layout, pool, resources))
+        let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer))?;
+        match buffer.memory {
+            Memory::Pool(pool) => Some((buffer.layout, pool, resources)),
+            Memory::Dmabuf(_) => None,
+        }
+    }
+
+    /// The dmabuf a surface shows.
+    fn shown_dmabuf(&self, key: SurfaceKey) -> Option<&Dmabuf> {
+        let resources = &self.server.clients.get(key.client)?.resources;
+        let attached = resources.surfaces.get(key.surface)?.current.buffer?;
+        match &resources.shm.buffer(attached.buffer)?.memory {
+            Memory::Dmabuf(dmabuf) => Some(dmabuf),
+            Memory::Pool(_) => None,
+        }
     }
 
     /// Raw pixels of a buffer row; `None` when the memory is gone.
@@ -265,12 +283,25 @@ impl Pixels for ClientPixels<'_> {
     }
 
     fn image(&mut self, key: SurfaceKey) -> Option<Image> {
+        if let Some(dmabuf) = self.shown_dmabuf(key) {
+            return Some(Image {
+                width: dmabuf.width,
+                height: dmabuf.height,
+                opaque: dmabuf.opaque(),
+                import: Some(dmabuf.serial),
+            });
+        }
         let (layout, ..) = self.attached(key)?;
         Some(Image {
             width: layout.width,
             height: layout.height,
             opaque: layout.format == XRGB8888,
+            import: None,
         })
+    }
+
+    fn dmabuf(&self, key: SurfaceKey) -> Option<&Dmabuf> {
+        self.shown_dmabuf(key)
     }
 
     fn read(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> bool {
