@@ -110,13 +110,9 @@ fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
     desktop.compose(&mut scene, |_, _, _, _| {});
     renderer.draw(&scene, &mut NoPixels).unwrap();
     renderer.finish().unwrap();
-    renderer.limit_wait(Duration::ZERO);
+    renderer.spoil_next_wait();
     renderer.draw(&scene, &mut NoPixels).unwrap();
-    assert!(
-        renderer.finish().is_err(),
-        "the frame cannot be done already"
-    );
-    renderer.limit_wait(Duration::from_secs(2));
+    assert!(renderer.finish().is_err());
     assert!(matches!(
         renderer.draw(&scene, &mut NoPixels),
         Err(Error::Broken)

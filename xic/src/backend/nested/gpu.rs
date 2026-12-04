@@ -170,15 +170,17 @@ impl Nested {
             .share(window.size, &window.modifiers)
             .map_err(failed)?;
         let serial = self.next_serial();
-        let buffer = self.objects.add(Role::Buffer(serial))?;
-        self.import(buffer, window.size, export)?;
+        let buffer = self.host_buffer(serial, window.size, export)?;
         window.buffers.push(buffer);
         Ok(window.swap.add(serial))
     }
 
-    /// Makes the host's `buffer` of an exported image.
-    fn import(&mut self, buffer: u32, size: Size, export: Export) -> io::Result<()> {
+    /// Makes the host's buffer of an exported image, known to us as `serial`.
+    fn host_buffer(&mut self, serial: u32, size: Size, export: Export) -> io::Result<u32> {
+        // In the order the requests name them: the host refuses a new id that
+        // skips one.
         let params = self.objects.add(Role::BufferParams)?;
+        let buffer = self.objects.add(Role::Buffer(serial))?;
         let dmabuf = self.setup.dmabuf;
         self.send(|out| zwp_linux_dmabuf_v1::req::create_params(out, dmabuf, params))?;
         let (high, low) = ((export.modifier >> 32) as u32, export.modifier as u32);
@@ -195,7 +197,8 @@ impl Nested {
                 out, params, buffer, size.w, size.h, XRGB8888, 0,
             )?;
             zwp_linux_buffer_params_v1::req::destroy(out, params)
-        })
+        })?;
+        Ok(buffer)
     }
 
     /// Drops the images and the host's buffers of them.
@@ -231,3 +234,6 @@ impl Nested {
         self.send(|out| wl_surface::req::commit(out, surface))
     }
 }
+
+#[cfg(test)]
+mod tests;

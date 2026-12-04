@@ -45,8 +45,6 @@ pub struct Renderer {
     /// A submission or its wait failed: the fence may still be in use, so
     /// nothing more may be submitted.
     broken: bool,
-    /// In nanoseconds.
-    limit: u64,
 }
 
 impl Renderer {
@@ -71,13 +69,13 @@ impl Renderer {
             refused: Vec::new(),
             drawing: false,
             broken: false,
-            limit: LIMIT,
         })
     }
 
-    /// Shortens how long a frame may take, so a test can run into it.
-    pub fn limit_wait(&mut self, limit: Duration) {
-        self.limit = u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX);
+    /// Makes the next wait fail as if the GPU had not finished, so a test can
+    /// run into it: a real time limit would race the GPU.
+    pub fn spoil_next_wait(&mut self) {
+        self.commands.spoil_next_wait();
     }
 
     /// The GPU's name and queue priority, for logs.
@@ -126,7 +124,7 @@ impl Renderer {
                 .prepare(&image, &self.frame, &self.pipeline, self.textures.set);
         self.images.push(image);
         self.checked(prepared)?;
-        let waited = self.commands.wait(self.limit);
+        let waited = self.commands.wait(LIMIT);
         self.checked(waited)
     }
 
@@ -228,7 +226,7 @@ impl Renderer {
             return Ok(None);
         }
         self.drawing = false;
-        let waited = self.commands.wait(self.limit);
+        let waited = self.commands.wait(LIMIT);
         self.checked(waited)?;
         self.textures.trim();
         let ns = self.commands.drawing_ns(&self.device)?;
@@ -253,7 +251,7 @@ impl Renderer {
         let submitted = self.commands.submit_copy(image, buffer);
         self.broken |= submitted.is_err();
         submitted?;
-        let waited = self.commands.wait(self.limit);
+        let waited = self.commands.wait(LIMIT);
         self.broken |= waited.is_err();
         waited?;
         pixels.clear();

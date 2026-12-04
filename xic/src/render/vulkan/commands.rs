@@ -23,6 +23,8 @@ pub struct Commands {
     once: vk::CommandBuffer,
     fence: vk::Fence,
     times: vk::QueryPool,
+    /// The next wait is to fail.
+    spoilt: bool,
 }
 
 impl Drop for Commands {
@@ -49,6 +51,7 @@ impl Commands {
             once: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
             times: vk::QueryPool::null(),
+            spoilt: false,
         };
         let pool = vk::CommandPoolCreateInfo::default()
             .queue_family_index(device.family)
@@ -281,8 +284,16 @@ impl Commands {
         })
     }
 
+    pub fn spoil_next_wait(&mut self) {
+        self.spoilt = true;
+    }
+
     /// Waits for the last submission, at most `limit` nanoseconds.
     pub fn wait(&mut self, limit: u64) -> Result<(), Error> {
+        if std::mem::take(&mut self.spoilt) {
+            // The fence stays in use, as after a real timeout.
+            return Err(Error::Call("vkWaitForFences", vk::Result::TIMEOUT));
+        }
         let fences = [self.fence];
         // SAFETY: our fence, submitted with the work waited for.
         unsafe {

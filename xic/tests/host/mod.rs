@@ -202,6 +202,8 @@ impl Host {
 
     fn add(&mut self, id: u32, iface: Iface) {
         let index = id as usize;
+        // libwayland's rule: a freed id or the next unused one.
+        assert!(index <= self.objects.len(), "id {id} skips one");
         if index >= self.objects.len() {
             self.objects.resize(index + 1, None);
         }
