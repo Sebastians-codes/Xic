@@ -1,6 +1,6 @@
 //! What a composed frame costs in CPU: the desktop is driven with keys and
 //! frames as the nested window would be, and each frame is composed and drawn
-//! into one of two buffers. Sending it to the host is not counted. Run by the
+//! by a `Painter`. Sending it to the host is not counted. Run by the
 //! `xic-bench` tool, not by the test suite.
 
 use std::fmt;
@@ -60,29 +60,58 @@ impl fmt::Display for Stats {
     }
 }
 
-/// The two frame buffers and what each holds.
-struct Screen {
-    desktop: Desktop,
+/// Whatever draws the frames being measured.
+pub trait Painter {
+    /// The CPU work of one frame; how many pixels it redraws.
+    fn paint(&mut self, scene: &Scene) -> u64;
+
+    /// Waits for the frame to be done, outside the CPU measurement, and says
+    /// what it took elsewhere, if the painter knows.
+    fn finish(&mut self) -> Option<Duration> {
+        None
+    }
+}
+
+/// The CPU renderer into two buffers, each redrawn from what it holds.
+#[derive(Default)]
+pub struct CpuPainter {
     buffers: [(Vec<u32>, Option<Scene>); 2],
-    scene: Scene,
     areas: Vec<Rect>,
     next: usize,
+}
+
+impl Painter for CpuPainter {
+    fn paint(&mut self, scene: &Scene) -> u64 {
+        let (pixels, holds) = &mut self.buffers[self.next];
+        let size = scene.size;
+        pixels.resize(size.w.max(0) as usize * size.h.max(0) as usize, 0);
+        cpu::damage(holds.as_ref(), scene, &mut self.areas);
+        Canvas { pixels, size }.draw(scene, &self.areas);
+        holds.get_or_insert_default().copy_from(scene);
+        self.next = 1 - self.next;
+        let area = |r: &Rect| r.size.w as u64 * r.size.h as u64;
+        self.areas.iter().map(area).sum()
+    }
+}
+
+/// The desktop being driven and who draws it.
+struct Screen<'p, P: Painter> {
+    desktop: Desktop,
+    painter: &'p mut P,
+    scene: Scene,
     now: Duration,
 }
 
-impl Screen {
-    fn new(size: Size, demo: u32) -> Self {
+impl<'p, P: Painter> Screen<'p, P> {
+    fn new(size: Size, demo: u32, painter: &'p mut P) -> Self {
         let options = Options {
             demo,
             alt_is_mod: false,
         };
-        let pixels = size.w.max(0) as usize * size.h.max(0) as usize;
         let mut screen = Screen {
             desktop: Desktop::new(options),
-            buffers: [(vec![0; pixels], None), (vec![0; pixels], None)],
+            painter,
             scene: Scene::default(),
-            areas: Vec::new(),
-            next: 0,
             now: Duration::ZERO,
         };
         screen.send(Event::Resized(size));
@@ -101,27 +130,15 @@ impl Screen {
         }
     }
 
-    /// Composes and draws one frame, as `present` does; how many pixels it
-    /// had to redraw.
-    fn draw(&mut self) -> u64 {
-        self.desktop.compose(&mut self.scene);
-        let (pixels, holds) = &mut self.buffers[self.next];
-        cpu::damage(holds.as_ref(), &self.scene, &mut self.areas);
-        let size = self.scene.size;
-        Canvas { pixels, size }.draw(&self.scene, &self.areas);
-        holds.get_or_insert_default().copy_from(&self.scene);
-        self.next = 1 - self.next;
-        let area = |r: &Rect| r.size.w as u64 * r.size.h as u64;
-        self.areas.iter().map(area).sum()
-    }
-
     /// The frame an input leads to, and those of the motion it starts.
     fn frames(&mut self, clock: &mut impl FnMut() -> Duration, samples: &mut Samples) {
         loop {
             let before = clock();
-            let redrawn = self.draw();
+            self.desktop.compose(&mut self.scene);
+            let redrawn = self.painter.paint(&self.scene);
             samples.times.push(clock().saturating_sub(before));
             samples.pixels += redrawn;
+            samples.elsewhere.extend(self.painter.finish());
             if !self.desktop.animating() {
                 return;
             }
@@ -134,6 +151,8 @@ impl Screen {
 #[derive(Default)]
 struct Samples {
     times: Vec<Duration>,
+    /// What the painter measured itself (the GPU's time).
+    elsewhere: Vec<Duration>,
     pixels: u64,
 }
 
@@ -141,7 +160,10 @@ struct Samples {
 #[derive(Clone, Copy, Debug)]
 pub struct Measured {
     pub name: &'static str,
+    /// CPU time per frame.
     pub stats: Stats,
+    /// Time per frame the painter reports, the GPU's.
+    pub gpu: Option<Stats>,
     /// Redrawn per frame, on average.
     pub pixels: u64,
 }
@@ -149,7 +171,16 @@ pub struct Measured {
 impl fmt::Display for Measured {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let share = self.pixels as f64 / 1e6;
-        write!(f, "{}: {share:.2} Mpx redrawn, {}", self.name, self.stats)
+        write!(
+            f,
+            "{}: {share:.2} Mpx redrawn, CPU {}",
+            self.name, self.stats
+        )?;
+        if let Some(gpu) = self.gpu {
+            let us = |d: Duration| d.as_micros();
+            write!(f, "; GPU mean {} µs, p95 {} µs", us(gpu.mean), us(gpu.p95))?;
+        }
+        Ok(())
     }
 }
 
@@ -178,19 +209,20 @@ const SCENARIOS: [(&str, &[u32]); 3] = [
 ];
 
 /// Runs every scenario `rounds` times on a monitor of `size` with `demo`
-/// windows. `clock` is the CPU time used so far.
-pub fn run(
+/// windows, drawn by `painter`. `clock` is the CPU time used so far.
+pub fn run<P: Painter>(
     size: Size,
     demo: u32,
     rounds: usize,
+    painter: &mut P,
     mut clock: impl FnMut() -> Duration,
 ) -> Vec<Measured> {
     let measure = |(name, keys): (&'static str, &[u32])| {
-        let mut screen = Screen::new(size, demo);
+        let mut screen = Screen::new(size, demo, painter);
         let mut samples = Samples::default();
         // Bring the windows to rest and both buffers up to date, unmeasured.
         screen.frames(&mut clock, &mut samples);
-        screen.draw();
+        screen.frames(&mut clock, &mut samples);
         samples = Samples::default();
         for _ in 0..rounds {
             for &code in keys {
@@ -203,6 +235,7 @@ pub fn run(
         Some(Measured {
             name,
             stats,
+            gpu: self::stats(&mut samples.elsewhere),
             pixels,
         })
     };
@@ -249,7 +282,8 @@ mod tests {
             now += us(100);
             now
         };
-        let found = run(Size { w: 320, h: 200 }, 5, 4, clock);
+        let mut painter = CpuPainter::default();
+        let found = run(Size { w: 320, h: 200 }, 5, 4, &mut painter, clock);
         assert_eq!(found.len(), SCENARIOS.len());
         for measured in &found {
             let stats = measured.stats;

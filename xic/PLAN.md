@@ -30,6 +30,11 @@ A Wayland compositor for daily use and gaming:
 - RTX 4070 Laptop, NVIDIA 620.73 (explicit sync OK), Vulkan 1.4. The AMD 780M
   also shows up in Vulkan: **pick the device that owns the DRM node we drive**
   (`VK_EXT_physical_device_drm`), never "the first one".
+- niri names the NVIDIA card's render node (226:129) as its main device over
+  `zwp_linux_dmabuf_v1` feedback; the AMD is 226:128. Both drivers offer
+  `VK_KHR_global_priority`, and both refuse HIGH to an unprivileged process,
+  so the queue runs at default priority until xic has the privilege (M7).
+  `cargo run --bin xic-gpu` shows all this.
 - Linux 7.3 (atomic async page flips are available).
 - Session starts from a TTY (shell profile autostart); no display manager.
 - Portals: gtk, gnome, kde, hyprland are installed. Screen sharing will use
@@ -266,7 +271,8 @@ xic/                     cargo workspace
     record/              XIC_RECORD writer, the file format, replay
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
-    render/              scene.rs (pure), cpu.rs, vulkan/
+    render/              scene.rs (pure), cpu.rs, overlay.rs,
+                         vulkan/ (loader, select, instances: pure; the rest is the unsafe edge)
     backend/             headless.rs nested/ listener.rs (the socket) mapping/
                          (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
                          clock.rs drm/ session/ udev.rs
@@ -466,6 +472,14 @@ measurably stop drawing.
 `ash`, device chosen by DRM node, high-priority queue, shm textures, then
 linux-dmabuf v4 with format/modifier feedback, explicit sync
 (linux-drm-syncobj), damage tracking.
+
+Part 1 (offscreen) exists: loader, device choice, timestamps, and the demo
+scene drawn from one pre-recorded command buffer, the same pixels as the CPU
+renderer's (`cargo test --features hw`). At 2560x1600 with five demo windows
+(release, `xic-bench --vulkan`) a frame costs 3-5 µs CPU and about 90 µs GPU
+on the RTX 4070, 14-26 µs and about 220 µs on the 780M. Shaders are compiled
+ahead with `scripts/shaders.sh` (glslc) and the SPIR-V committed, so the
+build needs no shader compiler. Not yet: presenting, damage, textures.
 **Done when:** Firefox and alacritty run GPU-accelerated in nested xic;
 no wakeups at idle; per-frame CPU measured within budget.
 

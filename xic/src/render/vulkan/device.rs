@@ -1,0 +1,239 @@
+//! The instance, the chosen physical device and a device with one graphics
+//! queue, at high priority where the driver lets us.
+
+use ash::vk;
+
+use super::loader::{LIBRARY, Loader};
+use super::select::{self, Gpu, PriorityExtension};
+use super::{Error, call};
+use crate::backend::drm_node::DrmNode;
+
+struct Instance {
+    raw: ash::Instance,
+    // Dropped after `raw` is destroyed: the functions live in it.
+    _loader: Loader,
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // SAFETY: made by us; everything made from it is gone, because its
+        // owners hold or are dropped before this.
+        unsafe { self.raw.destroy_instance(None) };
+    }
+}
+
+impl Instance {
+    fn new() -> Result<Self, Error> {
+        let loader = Loader::open(LIBRARY)?;
+        let application = vk::ApplicationInfo::default()
+            .application_name(c"xic")
+            .api_version(select::NEEDED_API);
+        let info = vk::InstanceCreateInfo::default().application_info(&application);
+        // SAFETY: `info` and what it points at live across the call.
+        let raw = unsafe { loader.entry.create_instance(&info, None) };
+        Ok(Instance {
+            raw: call("vkCreateInstance", raw)?,
+            _loader: loader,
+        })
+    }
+
+    /// Every physical device and what matters about it.
+    fn gpus(&self) -> Result<Vec<(vk::PhysicalDevice, Gpu)>, Error> {
+        // SAFETY: a live instance.
+        let devices = unsafe { self.raw.enumerate_physical_devices() };
+        let devices = call("vkEnumeratePhysicalDevices", devices)?;
+        devices
+            .into_iter()
+            .map(|device| Ok((device, self.describe(device)?)))
+            .collect()
+    }
+
+    fn describe(&self, device: vk::PhysicalDevice) -> Result<Gpu, Error> {
+        // SAFETY: `device` belongs to this instance, here and below.
+        let extensions = unsafe { self.raw.enumerate_device_extension_properties(device) };
+        let extensions = call("vkEnumerateDeviceExtensionProperties", extensions)?;
+        let has = |wanted: &std::ffi::CStr| {
+            extensions
+                .iter()
+                .any(|e| e.extension_name_as_c_str() == Ok(wanted))
+        };
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default();
+        let nodes = has(ash::ext::physical_device_drm::NAME);
+        if nodes {
+            properties = properties.push_next(&mut drm);
+        }
+        // SAFETY: the chain holds only structures this device knows.
+        unsafe {
+            self.raw
+                .get_physical_device_properties2(device, &mut properties)
+        };
+        let main = properties.properties;
+        let name = main.device_name_as_c_str().unwrap_or(c"unnamed");
+        let name = name.to_string_lossy().into_owned();
+        let node = |has: vk::Bool32, major: i64, minor: i64| {
+            (nodes && has != 0).then_some(DrmNode {
+                major: major.cast_unsigned(),
+                minor: minor.cast_unsigned(),
+            })
+        };
+        // SAFETY: as above.
+        let families = unsafe { self.raw.get_physical_device_queue_family_properties(device) };
+        let family = families.iter().position(|f| {
+            f.queue_flags.contains(vk::QueueFlags::GRAPHICS) && f.timestamp_valid_bits > 0
+        });
+        let priority_extension = if has(ash::khr::global_priority::NAME) {
+            Some(PriorityExtension::Khr)
+        } else {
+            has(ash::ext::global_priority::NAME).then_some(PriorityExtension::Ext)
+        };
+        Ok(Gpu {
+            name,
+            api: main.api_version,
+            family: family.map(|f| f as u32),
+            priority_extension,
+            primary: node(drm.has_primary, drm.primary_major, drm.primary_minor),
+            render: node(drm.has_render, drm.render_major, drm.render_minor),
+        })
+    }
+}
+
+/// What the driver reports about this machine's GPUs.
+pub fn gpus() -> Result<Vec<Gpu>, Error> {
+    let instance = Instance::new()?;
+    Ok(instance.gpus()?.into_iter().map(|(_, gpu)| gpu).collect())
+}
+
+pub struct Device {
+    pub raw: ash::Device,
+    pub queue: vk::Queue,
+    pub family: u32,
+    pub gpu: Gpu,
+    /// The queue runs at high global priority.
+    pub high_priority: bool,
+    /// Nanoseconds per timestamp tick, and the bits the counter keeps.
+    pub tick: f32,
+    pub time_bits: u32,
+    /// The property bits of each memory type.
+    memory: Vec<u32>,
+    // Last: destroyed after the device.
+    _instance: Instance,
+}
+
+impl Device {
+    /// The device owning `wanted`, or the only usable one.
+    pub fn open(wanted: Option<DrmNode>) -> Result<Self, Error> {
+        let instance = Instance::new()?;
+        let found = instance.gpus()?;
+        let described: Vec<Gpu> = found.iter().map(|(_, gpu)| gpu.clone()).collect();
+        let index = select::choose(&described, wanted).map_err(Error::NoDevice)?;
+        let (physical, gpu) = found[index].clone();
+        let family = gpu.family.unwrap_or(0);
+        let (raw, high_priority) = create(&instance.raw, physical, family, gpu.priority_extension)?;
+        // SAFETY: a live instance and its device; family 0 queue 0 was asked
+        // for when the device was made.
+        let (queue, limits, families, memory) = unsafe {
+            (
+                raw.get_device_queue(family, 0),
+                instance.raw.get_physical_device_properties(physical).limits,
+                instance
+                    .raw
+                    .get_physical_device_queue_family_properties(physical),
+                instance.raw.get_physical_device_memory_properties(physical),
+            )
+        };
+        let types = &memory.memory_types[..memory.memory_type_count as usize];
+        Ok(Device {
+            raw,
+            queue,
+            family,
+            gpu,
+            high_priority,
+            tick: limits.timestamp_period,
+            time_bits: families
+                .get(family as usize)
+                .map_or(0, |f| f.timestamp_valid_bits),
+            memory: types.iter().map(|t| t.property_flags.as_raw()).collect(),
+            _instance: instance,
+        })
+    }
+
+    /// Memory for `needs`, with the wanted properties.
+    pub fn allocate(
+        &self,
+        needs: vk::MemoryRequirements,
+        wanted: vk::MemoryPropertyFlags,
+        preferred: vk::MemoryPropertyFlags,
+    ) -> Result<vk::DeviceMemory, Error> {
+        let found = select::memory_type(
+            &self.memory,
+            needs.memory_type_bits,
+            wanted.as_raw(),
+            preferred.as_raw(),
+        );
+        let index = found.ok_or(Error::Call(
+            "choosing memory",
+            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+        ))?;
+        let info = vk::MemoryAllocateInfo::default()
+            .allocation_size(needs.size)
+            .memory_type_index(index);
+        // SAFETY: a live device and a type it reported.
+        call("vkAllocateMemory", unsafe {
+            self.raw.allocate_memory(&info, None)
+        })
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        // SAFETY: everything made from the device is dropped before it; wait
+        // so that nothing of it is still running.
+        unsafe {
+            // Nothing useful to do if waiting fails: the device is going.
+            let _ = self.raw.device_wait_idle();
+            self.raw.destroy_device(None);
+        }
+    }
+}
+
+/// Makes the device, asking for high priority first and for less if refused.
+fn create(
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+    family: u32,
+    extension: Option<PriorityExtension>,
+) -> Result<(ash::Device, bool), Error> {
+    let mut refused = vk::Result::ERROR_INITIALIZATION_FAILED;
+    for &attempt in select::priority_attempts(extension) {
+        let mut high = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
+            .global_priority(vk::QueueGlobalPriorityKHR::HIGH);
+        let priorities = [1.0];
+        let mut queue = vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(family)
+            .queue_priorities(&priorities);
+        let name = attempt.map(|extension| match extension {
+            PriorityExtension::Khr => ash::khr::global_priority::NAME.as_ptr(),
+            PriorityExtension::Ext => ash::ext::global_priority::NAME.as_ptr(),
+        });
+        if attempt.is_some() {
+            queue = queue.push_next(&mut high);
+        }
+        let queues = [queue];
+        let names: &[_] = name.as_slice();
+        let mut rendering = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
+        let info = vk::DeviceCreateInfo::default()
+            .queue_create_infos(&queues)
+            .enabled_extension_names(names)
+            .push_next(&mut rendering);
+        // SAFETY: `info` and everything it points at live across the call.
+        match unsafe { instance.create_device(physical, &info, None) } {
+            Ok(device) => return Ok((device, attempt.is_some())),
+            Err(result) if attempt.is_some() && select::refused_priority(result) => {
+                refused = result;
+            }
+            Err(result) => return Err(Error::Call("vkCreateDevice", result)),
+        }
+    }
+    Err(Error::Call("vkCreateDevice", refused))
+}

@@ -61,6 +61,9 @@ macro_rules! parsers {
 #[test]
 fn random_bodies_never_panic_any_parser_or_trace() {
     let all = parsers!(
+        zwp_linux_dmabuf_v1,
+        zwp_linux_buffer_params_v1,
+        zwp_linux_dmabuf_feedback_v1,
         wl_display,
         wl_registry,
         wl_callback,

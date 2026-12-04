@@ -11,6 +11,10 @@ pub const NESTED_SIZE: (i32, i32) = (1280, 800);
 /// host compositor takes most Super combinations for itself.
 pub const NESTED_MOD_VARIABLE: &str = "XIC_NESTED_MOD";
 
+/// `XIC_GPU=/dev/dri/renderD128` names the GPU the Vulkan renderer uses,
+/// instead of the one the host compositor names.
+pub const GPU_VARIABLE: &str = "XIC_GPU";
+
 /// Any value switches the debug overlay on from the start (`Mod+Shift+O`
 /// toggles it).
 pub const OVERLAY_VARIABLE: &str = "XIC_OVERLAY";

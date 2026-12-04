@@ -5,6 +5,7 @@
 mod buffers;
 mod events;
 mod objects;
+pub mod probe;
 mod setup;
 
 use std::io;

@@ -1,0 +1,120 @@
+//! The Vulkan renderer on this machine's GPU (`cargo test --features hw`):
+//! the same picture as the CPU renderer, and no allocation per frame. The
+//! GPU is the one `XIC_GPU` or the host compositor names.
+#![cfg(feature = "hw")]
+
+#[path = "../wire/tests/counting/mod.rs"]
+mod counting;
+
+use std::time::Duration;
+
+use counting::allocations;
+use layout::Size;
+use xic::backend::{Event, gpu_choice};
+use xic::desktop::{Desktop, Options};
+use xic::input::bindings::key;
+use xic::render::cpu::{self, Canvas};
+use xic::render::scene::Scene;
+use xic::render::vulkan::Renderer;
+
+const SIZE: Size = Size { w: 2560, h: 1600 };
+
+fn renderer() -> Renderer {
+    let wanted = gpu_choice::from_environment().expect("asking which GPU");
+    Renderer::new(wanted).expect("a GPU to render with")
+}
+
+fn desktop() -> Desktop {
+    let options = Options {
+        demo: 5,
+        alt_is_mod: false,
+    };
+    let mut desktop = Desktop::new(options);
+    desktop.handle(Event::Resized(SIZE), Duration::ZERO);
+    desktop.handle(Event::Frame, Duration::from_secs(5));
+    desktop
+}
+
+/// The CPU renderer's whole picture of a scene.
+fn reference(scene: &Scene) -> Vec<u32> {
+    let mut pixels = vec![0; (scene.size.w * scene.size.h) as usize];
+    let mut areas = Vec::new();
+    cpu::damage(None, scene, &mut areas);
+    Canvas {
+        pixels: &mut pixels,
+        size: scene.size,
+    }
+    .draw(scene, &areas);
+    pixels
+}
+
+fn assert_same(renderer: &mut Renderer, scene: &Scene) {
+    renderer.draw(scene).unwrap();
+    let mut got = Vec::new();
+    renderer.read_back(&mut got).unwrap();
+    let wanted = reference(scene);
+    assert_eq!(got.len(), wanted.len());
+    let differ: Vec<usize> = (0..got.len())
+        .filter(|&i| got[i] & 0x00ff_ffff != wanted[i])
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "{} pixels differ, first at {:?}",
+        differ.len(),
+        differ
+            .first()
+            .map(|&i| (i as i32 % scene.size.w, i as i32 / scene.size.w))
+    );
+}
+
+#[test]
+fn the_demo_scene_looks_as_the_cpu_renderer_draws_it() {
+    let (mut renderer, mut desktop) = (renderer(), desktop());
+    println!("{}", renderer.description());
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    assert_same(&mut renderer, &scene);
+    // With the overlay, a stacked column and a scrolled strip.
+    desktop.show_overlay(true);
+    desktop.handle(Event::Modifiers(0x48), Duration::from_secs(5));
+    let consume = Event::Key {
+        code: key::H,
+        pressed: true,
+    };
+    desktop.handle(consume, Duration::from_secs(5));
+    desktop.handle(Event::Frame, Duration::from_millis(5050));
+    desktop.compose(&mut scene);
+    assert_same(&mut renderer, &scene);
+}
+
+#[test]
+fn a_new_size_is_drawn_right_too() {
+    let (mut renderer, mut desktop) = (renderer(), desktop());
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    assert_same(&mut renderer, &scene);
+    desktop.handle(
+        Event::Resized(Size { w: 641, h: 479 }),
+        Duration::from_secs(6),
+    );
+    desktop.compose(&mut scene);
+    assert_same(&mut renderer, &scene);
+}
+
+#[test]
+fn drawing_a_frame_allocates_nothing() {
+    let (mut renderer, mut desktop) = (renderer(), desktop());
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    for _ in 0..3 {
+        renderer.draw(&scene).unwrap();
+    }
+    renderer.finish().unwrap();
+    let counted = allocations(|| {
+        for _ in 0..100 {
+            renderer.draw(&scene).unwrap();
+            assert!(renderer.finish().unwrap().is_some());
+        }
+    });
+    assert_eq!(counted, 0);
+}

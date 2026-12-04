@@ -10,6 +10,7 @@ packages; their license headers must stay intact.
 | wayland.xml | wl_* core (compositor 7, seat 11, output 4, ...) | /usr/share/wayland | everything |
 | xdg-shell.xml | xdg_wm_base 7 | wayland-protocols stable | application windows |
 | xdg-decoration-unstable-v1.xml | zxdg_decoration_manager_v1 2 | wayland-protocols unstable | server-side decorations (no CSD) |
+| linux-dmabuf-v1.xml | zwp_linux_dmabuf_v1 6 | wayland-protocols stable | the host's GPU (nested); client dmabufs (M4) |
 | cursor-shape-v1.xml | wp_cursor_shape_manager_v1 2 | wayland-protocols staging | host cursor in nested mode; cursors for clients |
 
 xic advertises its own (often lower) version per global; that version, not

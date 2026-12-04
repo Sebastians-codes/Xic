@@ -14,7 +14,13 @@ publish.workspace = true
 # xic-watch and xic-bench are tools beside it.
 default-run = "xic"
 
+[features]
+# Tests that need the real GPU and driver: `cargo test --features hw`.
+hw = []
+
 [dependencies]
+# No default features: no linking, no loader crate; we dlopen the driver.
+ash = { version = "0.38", default-features = false }
 layout = { path = "layout" }
 libc = "0.2"
 wire = { path = "wire" }

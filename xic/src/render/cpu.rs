@@ -154,7 +154,7 @@ fn blend(under: u32, over: u32, alpha: u32) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-fn sides(rect: Rect, width: i32) -> [Rect; 4] {
+pub(super) fn sides(rect: Rect, width: i32) -> [Rect; 4] {
     let (x, y, w, h) = (rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
     let width = width.min(w).min(h);
     [
@@ -180,7 +180,7 @@ const DIGITS: [u16; 10] = [
 ];
 
 /// The blocks of `value`, centred in `rect` and a third of its height.
-fn digits(rect: Rect, value: u32, mut block: impl FnMut(Rect)) {
+pub(super) fn digits(rect: Rect, value: u32, mut block: impl FnMut(Rect)) {
     let count = value.checked_ilog10().unwrap_or(0) as i32 + 1;
     // A digit is 3 blocks wide, with one between digits.
     let wide = 4 * count - 1;
