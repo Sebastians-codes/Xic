@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
+
+use super::{SERVER_ID, Selection};
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
 
@@ -26,6 +28,12 @@ pub enum Data {
     /// A toplevel's decoration object.
     Decoration(XdgId),
     Keyboard,
+    Pointer,
+    DataDevice,
+    /// A `wl_data_source` and the types it offers.
+    Source(Vec<String>),
+    /// An offer of the selection this client's source made.
+    Offer(Selection),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
 }
@@ -34,11 +42,15 @@ pub enum Data {
 pub struct Resources {
     /// Indexed by object id, which is dense.
     data: Vec<Data>,
+    /// The same for the ids of the server's naming, from [`SERVER_ID`].
+    own: Vec<Data>,
     pub surfaces: Surfaces,
     pub shm: Shm<Mapping>,
     pub shell: Shell,
     /// An unanswered ping: its serial and when it went.
     pub ping: Option<(u32, Duration)>,
+    /// That ping has waited too long.
+    pub hung: bool,
     /// Reused: what surface changes ask to be done.
     pub effects: Vec<Effect>,
     /// Reused: the frame callbacks being fired.
@@ -46,26 +58,39 @@ pub struct Resources {
 }
 
 impl Resources {
-    pub fn set(&mut self, id: u32, data: Data) {
-        let index = id as usize;
-        if index >= self.data.len() {
-            self.data.resize_with(index + 1, Data::default);
+    fn table(&mut self, id: u32) -> (&mut Vec<Data>, usize) {
+        match id.checked_sub(SERVER_ID) {
+            Some(own) => (&mut self.own, own as usize),
+            None => (&mut self.data, id as usize),
         }
-        self.data[index] = data;
+    }
+
+    /// `id` names an object that exists.
+    pub fn set(&mut self, id: u32, data: Data) {
+        let (table, index) = self.table(id);
+        if index >= table.len() {
+            table.resize_with(index + 1, Data::default);
+        }
+        table[index] = data;
     }
 
     pub fn clear(&mut self, id: u32) {
-        if let Some(data) = self.data.get_mut(id as usize) {
+        if let Some(data) = self.data_mut(id) {
             *data = Data::None;
         }
     }
 
     pub fn data(&self, id: u32) -> &Data {
-        self.data.get(id as usize).unwrap_or(&Data::None)
+        let found = match id.checked_sub(SERVER_ID) {
+            Some(own) => self.own.get(own as usize),
+            None => self.data.get(id as usize),
+        };
+        found.unwrap_or(&Data::None)
     }
 
     pub fn data_mut(&mut self, id: u32) -> Option<&mut Data> {
-        self.data.get_mut(id as usize)
+        let (table, index) = self.table(id);
+        table.get_mut(index)
     }
 
     /// One past the highest object id that may stand for something.

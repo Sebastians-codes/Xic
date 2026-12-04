@@ -75,7 +75,18 @@ impl Cx<'_> {
 }
 
 impl Server {
-    fn each_client(&mut self, act: impl Fn(&mut Cx<'_>) -> Result<(), Fault>) {
+    /// A client shrank the memory it was showing: it goes.
+    pub(super) fn memory_gone(&mut self, id: ClientId) {
+        self.on_client(id, |_| {
+            Err(Fault::protocol(
+                super::DISPLAY,
+                wire::proto::wl_display::error::NO_MEMORY,
+                "the pool's memory is gone",
+            ))
+        });
+    }
+
+    pub(super) fn each_client(&mut self, act: impl Fn(&mut Cx<'_>) -> Result<(), Fault>) {
         for index in 0..self.clients.capacity() {
             if let Some(id) = self.clients.handle_at(index) {
                 self.on_client(id, &act);
@@ -102,6 +113,12 @@ impl Server {
     /// The keymap new keyboards get, as a backend provides it.
     pub fn set_keymap(&mut self, keymap: OwnedFd, size: u32) {
         self.shared.keymap = Some((keymap.into(), size));
+        self.each_client(|cx| {
+            cx.each(
+                |d| matches!(d, Data::Keyboard),
+                |cx, object, _| crate::handlers::wl_seat::keymap(cx, object),
+            )
+        });
     }
 
     /// Reads a client's buffer as whatever displays it would. A client whose

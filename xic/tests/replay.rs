@@ -22,7 +22,8 @@ const LOGO: u32 = 0x40;
 const RECORDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recordings");
 
 fn temporary(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.xicrec"))
+    let name = format!("{name}-{}.xicrec", std::process::id());
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
 }
 
 fn event(server: &mut EventLoop, event: Event) {
@@ -39,7 +40,7 @@ fn chord(server: &mut EventLoop, code: u32) {
 /// Windows opened and moved about while a scroll runs, and two clients: one
 /// well behaved and one that sends a descriptor and is thrown out.
 fn session(path: &Path) -> String {
-    let mut scenario = Scenario::new();
+    let mut scenario = Scenario::demo();
     scenario.server.record_to(path).unwrap();
     event(
         &mut scenario.server,

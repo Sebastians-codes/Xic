@@ -15,7 +15,7 @@ mod tests;
 use crate::handles::{Handle, Slots};
 
 pub use region::{Rect, Region};
-pub use state::{Attached, Current, Delta};
+pub use state::{Attached, Current, Delta, EVERYTHING, HISTORY};
 pub use tree::{Link, MAX_DEPTH, MAX_SUBSURFACES, TreeError};
 
 pub type SurfaceId = Handle<Surface>;
@@ -46,6 +46,8 @@ pub enum Role {
 
 #[derive(Debug, Default)]
 pub struct Surface {
+    /// Its `wl_surface` object.
+    pub object: u32,
     pub role: Role,
     /// A `wl_subsurface` object for it exists.
     pub sub_object: bool,

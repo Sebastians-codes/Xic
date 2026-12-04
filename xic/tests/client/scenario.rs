@@ -2,6 +2,7 @@
 //! of steps. Steps apply to the client last named.
 
 use wire::proto::Iface;
+use xic::desktop::Options;
 use xic::event_loop::EventLoop;
 use xic::server::Settings;
 
@@ -22,6 +23,17 @@ impl Default for Scenario {
 impl Scenario {
     pub fn new() -> Self {
         Self::with(Settings::default())
+    }
+
+    /// With one demo window, so that `Mod+Return` opens more of them.
+    pub fn demo() -> Self {
+        let options = Options {
+            demo: 1,
+            alt_is_mod: false,
+        };
+        let mut scenario = Self::new();
+        scenario.server = EventLoop::headless_with(Settings::default(), options);
+        scenario
     }
 
     pub fn with(settings: Settings) -> Self {

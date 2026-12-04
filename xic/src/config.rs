@@ -1,6 +1,8 @@
 //! All settings, as Rust: change and recompile. Features are switched by the
 //! `const` bools here.
 
+use crate::input::bindings::Spawn;
+
 /// The declared workspaces, in `Mod+1..0` order.
 pub const WORKSPACES: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 
@@ -28,12 +30,56 @@ pub const OVERLAY_TEXT: u32 = 0x00_ff66;
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 
+/// What the program binds of SPEC.md run.
+pub fn command(spawn: Spawn) -> &'static [&'static str] {
+    match spawn {
+        // ghostty draws with OpenGL, which on xic means in software until
+        // dmabuf (M4): when it gives up at once, foot takes its place. It
+        // must not hand the window to an instance running on the host.
+        Spawn::Terminal => &[
+            "sh",
+            "-c",
+            "start=$(date +%s); ghostty --gtk-single-instance=false && exit; \
+             [ $(($(date +%s) - start)) -lt 5 ] && exec foot",
+        ],
+        Spawn::Launcher => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" launcher toggle"],
+        Spawn::PowerMenu => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" launcher power"],
+        Spawn::Lock => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
+        Spawn::Wallpaper => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" wallpaper next"],
+        Spawn::WallpaperPicker => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" wallpaper picker"],
+        Spawn::VolumeUp => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" volume up"],
+        Spawn::VolumeDown => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" volume down"],
+        Spawn::Mute => &[
+            "sh",
+            "-c",
+            "exec \"$HOME/.local/bin/xiq\" volume toggle-mute",
+        ],
+        Spawn::MicMute => &["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"],
+        Spawn::BrightnessUp => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" brightness up"],
+        Spawn::BrightnessDown => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" brightness down"],
+        Spawn::PlayPause => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" media play-pause"],
+        Spawn::NextSong => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" media next"],
+        Spawn::PreviousSong => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" media previous"],
+    }
+}
+
+/// The environment of the programs we start (SPEC.md, Session).
+pub const ENVIRONMENT: [(&str, &str); 3] = [
+    ("XDG_CURRENT_DESKTOP", "xic:GNOME"),
+    ("QT_QPA_PLATFORMTHEME", "kde"),
+    ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
+];
+
 /// Colours, `0xRRGGBB`.
 pub const BACKGROUND: u32 = 0x1d_1f21;
+/// Behind a client's window, where it draws nothing.
+pub const WINDOW_BACKGROUND: u32 = 0x00_0000;
 pub const WORKSPACE_NUMBER: u32 = 0x37_3b41;
 pub const WINDOW_NUMBER: u32 = 0x1d_1f21;
 pub const FOCUS_RING: u32 = 0xff_ffff;
 pub const FOCUS_RING_WIDTH: i32 = 3;
+/// Around a client's window, in the gap.
+pub const CLIENT_RING_WIDTH: i32 = 2;
 /// The demo windows take these in turn.
 pub const DEMO_COLOURS: [u32; 8] = [
     0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,

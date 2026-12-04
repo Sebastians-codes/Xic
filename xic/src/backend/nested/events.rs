@@ -32,6 +32,8 @@ enum Heard {
     Keymap(OwnedFd, u32),
     FrameShown,
     Event(Event),
+    /// One host event that is two of ours.
+    Pair(Event, Event),
 }
 
 fn malformed(_: Error) -> io::Error {
@@ -109,6 +111,10 @@ impl Nested {
             }
             Heard::Event(event) => {
                 events.push(event);
+                Ok(())
+            }
+            Heard::Pair(first, second) => {
+                events.extend([first, second]);
                 Ok(())
             }
             Heard::Keymap(keymap, size) => {
@@ -225,8 +231,18 @@ fn keyboard(event: wl_keyboard::Event<'_>) -> Heard {
         Key::Modifiers {
             mods_depressed,
             mods_latched,
+            mods_locked,
+            group,
             ..
-        } => Heard::Event(Event::Modifiers(mods_depressed | mods_latched)),
+        } => Heard::Pair(
+            Event::Modifiers(mods_depressed | mods_latched),
+            Event::ModifierState {
+                depressed: mods_depressed,
+                latched: mods_latched,
+                locked: mods_locked,
+                group,
+            },
+        ),
         Key::Leave { .. } => Heard::Event(Event::FocusLost),
         Key::RepeatInfo { rate, delay } => Heard::Event(Event::RepeatInfo {
             rate: u32::try_from(rate).unwrap_or(0),
@@ -264,10 +280,20 @@ fn pointer(event: wl_pointer::Event) -> Heard {
             ..
         } => Heard::Event(position(surface_x, surface_y)),
         wl_pointer::Event::Leave { .. } => Heard::Event(Event::PointerLeft),
-        wl_pointer::Event::Axis { axis, value, .. }
-            if axis == wl_pointer::axis::VERTICAL_SCROLL && value.0 != 0 =>
-        {
-            Heard::Event(Event::Wheel { down: value.0 > 0 })
+        wl_pointer::Event::Button { button, state, .. } => Heard::Event(Event::Button {
+            code: button,
+            pressed: state == wl_pointer::button_state::PRESSED,
+        }),
+        wl_pointer::Event::Axis { axis, value, .. } => {
+            let scroll = Event::Axis {
+                horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,
+                value: value.0,
+            };
+            match axis == wl_pointer::axis::VERTICAL_SCROLL && value.0 != 0 {
+                // First the step for the binds, then the scroll itself.
+                true => Heard::Pair(Event::Wheel { down: value.0 > 0 }, scroll),
+                false => Heard::Event(scroll),
+            }
         }
         _ => Heard::Nothing,
     }

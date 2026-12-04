@@ -1,4 +1,6 @@
 use super::*;
+use crate::handles::Handle;
+use crate::render::scene::intersection;
 
 const W: i32 = 8;
 const H: i32 = 6;
@@ -20,7 +22,7 @@ fn drawn(scene: &Scene, areas: &[Rect]) -> Vec<u32> {
         pixels: &mut pixels,
         size: scene.size,
     };
-    canvas.draw(scene, areas);
+    canvas.draw(scene, areas, &mut NoPixels);
     pixels
 }
 
@@ -143,7 +145,7 @@ fn damage_covers_where_a_moved_element_was_and_is() {
         pixels: &mut pixels,
         size: new.size,
     };
-    canvas.draw(&new, &out);
+    canvas.draw(&new, &out, &mut NoPixels);
     assert_eq!(pixels, drawn(&new, &[whole()]));
 }
 
@@ -155,4 +157,88 @@ fn many_damaged_areas_are_joined() {
     assert!(out.len() <= MOST_RECTS);
     let all = out.iter().fold(out[0], |a, &b| join(a, b));
     assert_eq!(all, Rect::new(0, 0, 8, 5));
+}
+
+/// Two surfaces' worth of pixels: each reads as its column, row and scale.
+struct Numbered;
+
+impl Pixels for Numbered {
+    fn row(&mut self, _: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]) {
+        for (i, pixel) in into.iter_mut().enumerate() {
+            *pixel = ((from.0 + i as i32 * scale) * 100 + from.1) as u32;
+        }
+    }
+}
+
+fn surface(rect: Rect, scale: i32, version: u64) -> Element {
+    let shown = Shown {
+        key: key(),
+        scale,
+        version,
+        recent: [
+            Rect::new(0, 0, 1, 1),
+            Rect::new(1, 1, 1, 1),
+            Rect::new(0, 0, 99, 99),
+        ],
+    };
+    Element::new(Content::Surface(shown), rect, 0)
+}
+
+fn key() -> SurfaceKey {
+    SurfaceKey {
+        client: Handle::dangling(),
+        surface: Handle::dangling(),
+    }
+}
+
+#[test]
+fn a_surface_is_fetched_from_where_it_lies() {
+    let scene = scene(vec![surface(Rect::new(2, 1, 4, 3), 2, 1)]);
+    let mut pixels = vec![0; (W * H) as usize];
+    let mut canvas = Canvas {
+        pixels: &mut pixels,
+        size: scene.size,
+    };
+    canvas.draw(&scene, &[Rect::new(3, 2, 2, 1)], &mut Numbered);
+    // Canvas (3, 2) is surface (1, 1): buffer (2, 2) at scale 2.
+    let row = &pixels[(2 * W + 3) as usize..][..2];
+    assert_eq!(row, [202, 402]);
+}
+
+#[test]
+fn only_what_a_surface_says_changed_is_redrawn() {
+    let at = Rect::new(1, 1, 6, 4);
+    let old = scene(vec![surface(at, 1, 4)]);
+    let mut areas = Vec::new();
+    damage(Some(&old), &scene(vec![surface(at, 1, 5)]), &mut areas);
+    assert_eq!(areas, [Rect::new(1, 1, 1, 1)]);
+    damage(Some(&old), &scene(vec![surface(at, 1, 6)]), &mut areas);
+    assert_eq!(areas, [Rect::new(1, 1, 1, 1), Rect::new(2, 2, 1, 1)]);
+}
+
+#[test]
+fn everything_is_redrawn_when_too_much_happened() {
+    let at = Rect::new(1, 1, 6, 4);
+    let old = scene(vec![surface(at, 1, 4)]);
+    let moved = Rect::new(2, 1, 6, 4);
+    let mut areas = Vec::new();
+    for new in [surface(at, 1, 9), surface(at, 1, 3), surface(moved, 1, 5)] {
+        damage(Some(&old), &scene(vec![new]), &mut areas);
+        let covered: i32 = areas.iter().map(|a| a.size.w * a.size.h).sum();
+        assert!(covered >= 24, "{areas:?}");
+    }
+}
+
+#[test]
+fn no_pixel_is_damaged_twice() {
+    let old = scene(vec![fill(0, 0, 4, 4, 1), fill(2, 2, 4, 4, 1)]);
+    let new = scene(vec![fill(1, 0, 4, 4, 1), fill(3, 2, 4, 4, 1)]);
+    let mut areas = Vec::new();
+    damage(Some(&old), &new, &mut areas);
+    for (i, a) in areas.iter().enumerate() {
+        for b in &areas[i + 1..] {
+            let common = intersection(*a, *b).size;
+            assert!(common.w == 0 || common.h == 0, "{areas:?}");
+        }
+    }
 }

@@ -1,0 +1,79 @@
+//! What needs both the server and the desktop besides arranging windows:
+//! which surface is under the pointer, and starting programs.
+
+use layout::{Point, Rect, Size};
+
+use super::EventLoop;
+use crate::config;
+use crate::log::Level;
+use crate::render::cpu::Canvas;
+use crate::render::scene::Scene;
+use crate::server::Hit;
+
+impl EventLoop {
+    /// The popup under a point: they lie over every window.
+    pub(super) fn popup_at(&self, point: Point) -> Option<Hit> {
+        let windows = self.desktop.client_windows();
+        let hits = windows.filter_map(|(w, rect)| self.server.hit(w, rect, true, point));
+        hits.last()
+    }
+
+    fn surface_at(&self, point: Point) -> Option<Hit> {
+        self.popup_at(point).or_else(|| {
+            let mut windows = self.desktop.client_windows().filter(|(_, r)| {
+                (r.loc.x..r.right()).contains(&point.x) && (r.loc.y..r.bottom()).contains(&point.y)
+            });
+            windows.find_map(|(w, rect)| self.server.hit(w, rect, false, point))
+        })
+    }
+
+    /// Tells the server what is under the pointer now: it moves, and so do
+    /// the surfaces beneath it.
+    pub(super) fn follow_pointer(&mut self) {
+        let point = self.desktop.pointer();
+        let hit = point.and_then(|p| self.surface_at(p));
+        self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
+    }
+
+    /// What the monitor would show now, drawn whole: the picture without a
+    /// backend to show it.
+    pub fn picture(&mut self) -> (Size, Vec<u32>) {
+        let size = self.desktop.size();
+        let mut scene = Scene::default();
+        let server = &self.server;
+        self.desktop
+            .compose(&mut scene, |window, rect, popups, out| {
+                server.compose(window, rect, popups, out);
+            });
+        let mut drawn = vec![0; (size.w * size.h) as usize];
+        let mut pixels = self.server.pixels();
+        let mut canvas = Canvas {
+            pixels: &mut drawn,
+            size,
+        };
+        canvas.draw(&scene, &[Rect::new(0, 0, size.w, size.h)], &mut pixels);
+        pixels.finish();
+        self.arrange();
+        (size, drawn)
+    }
+
+    pub(super) fn start_programs(&mut self) {
+        self.desktop.take_spawns(&mut self.spawns);
+        let mut spawns = std::mem::take(&mut self.spawns);
+        for spawn in spawns.drain(..) {
+            // Without a socket of our own they would open on the host.
+            let Some(listener) = &self.listener else {
+                crate::log!(Level::Warn, "{spawn:?}: no socket for it to connect to");
+                continue;
+            };
+            let started = self.spawner.start(config::command(spawn), |command| {
+                listener.child_environment(command);
+                command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+            });
+            if let Err(error) = started {
+                crate::log!(Level::Warn, "{spawn:?} could not be started: {error}");
+            }
+        }
+        self.spawns = spawns;
+    }
+}

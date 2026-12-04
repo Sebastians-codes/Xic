@@ -1,0 +1,86 @@
+//! Keys and scrolling: what a bind takes, and what goes on to the clients.
+
+use std::time::Duration;
+
+use layout::Action;
+
+use super::Desktop;
+use crate::input::bindings::{self, Command, Spawn};
+use crate::server::Order;
+
+/// More keys than anyone holds; further binds are not remembered.
+const MOST_SWALLOWED: usize = 32;
+
+impl Desktop {
+    pub(super) fn press(&mut self, code: u32) {
+        // Whatever was repeating, a new key ends it.
+        self.repeat.stop();
+        let Some(command) = bindings::press(code, self.held, self.options.alt_is_mod) else {
+            self.order(Order::Key {
+                code,
+                pressed: true,
+            });
+            return;
+        };
+        if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
+            self.swallowed.push(code);
+        }
+        match command {
+            Command::Layout(action) => {
+                if bindings::repeats(&action) {
+                    self.repeat.start(code, action.clone(), self.now);
+                }
+                self.apply(action);
+            }
+            // The demo's windows are what a terminal would be.
+            Command::Spawn(Spawn::Terminal) if self.options.demo > 0 => {
+                self.apply(Action::OpenWindow);
+            }
+            Command::Spawn(spawn) => self.spawns.push(spawn),
+            Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
+            Command::Quit => self.quit = true,
+        }
+    }
+
+    pub(super) fn release(&mut self, code: u32) {
+        self.repeat.release(code);
+        match self.swallowed.iter().position(|&c| c == code) {
+            Some(at) => {
+                self.swallowed.swap_remove(at);
+            }
+            None => self.order(Order::Key {
+                code,
+                pressed: false,
+            }),
+        }
+    }
+
+    pub(super) fn lose_keyboard(&mut self) {
+        self.held = Default::default();
+        self.repeat.stop();
+        self.swallowed.clear();
+        self.order(Order::ReleaseKeys);
+    }
+
+    pub(super) fn repeat_like_the_host(&mut self, rate: u32, delay: Duration) {
+        self.repeat.configure(rate, delay);
+        self.order(Order::RepeatInfo {
+            rate: i32::try_from(rate).unwrap_or(0),
+            delay: i32::try_from(delay.as_millis()).unwrap_or(i32::MAX),
+        });
+    }
+
+    /// A scroll the binds don't use goes to the surface under the pointer.
+    pub(super) fn scroll(&mut self, horizontal: bool, value: i32) {
+        let bound =
+            !horizontal && bindings::wheel(true, self.held, self.options.alt_is_mod).is_some();
+        if !bound {
+            self.order(Order::Axis { horizontal, value });
+        }
+    }
+
+    /// The programs asked for since the last call, moved to `into`.
+    pub fn take_spawns(&mut self, into: &mut Vec<Spawn>) {
+        into.append(&mut self.spawns);
+    }
+}

@@ -37,6 +37,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
         Request::Pong { serial } => {
             if cx.resources.ping.is_some_and(|p| p.0 == serial) {
                 cx.resources.ping = None;
+                cx.resources.hung = false;
             }
             Ok(())
         }

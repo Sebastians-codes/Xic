@@ -52,6 +52,7 @@ fn nested(demo: u32) -> io::Result<()> {
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
+    server.wait_for_monitor()?;
     if let Some(runtime) = variable("XDG_RUNTIME_DIR") {
         let name = server.listen(Path::new(&runtime))?;
         xic::log!(

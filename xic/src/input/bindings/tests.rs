@@ -52,7 +52,6 @@ fn accepts_the_other_layout_binds() {
         (key::EQUAL, GrowWidth),
         (key::F, TogglePinFull),
         (key::Q, CloseFocused),
-        (key::ENTER, OpenWindow),
     ];
     for (code, action) in plain {
         assert_eq!(layout(code, LOGO), Some(action));
@@ -89,7 +88,7 @@ fn rejects_keys_without_mod_or_with_extra_modifiers() {
 
 #[test]
 fn rejects_unbound_keys() {
-    for code in [0, 1, 30, key::BACKSPACE, key::COMMA, 200] {
+    for code in [0, 30, key::COMMA, 200] {
         assert_eq!(press(code, LOGO, false), None, "{code}");
     }
     assert_eq!(press(key::R, SHIFT, false), None);
@@ -123,7 +122,9 @@ fn accepts_the_emergency_exit_and_rejects_half_of_it() {
     for alt_is_mod in [false, true] {
         let quit = press(key::BACKSPACE, both, alt_is_mod);
         assert_eq!(quit, Some(Command::Quit));
-        assert_eq!(press(key::BACKSPACE, ALT, alt_is_mod), None);
+        // Half of it is at most the launcher's bind, never the exit.
+        let half = press(key::BACKSPACE, ALT, alt_is_mod);
+        assert_eq!(half, alt_is_mod.then_some(Command::Spawn(Spawn::Launcher)));
     }
 }
 
@@ -149,7 +150,7 @@ fn accepts_focus_move_and_width_for_repeating() {
 
 #[test]
 fn rejects_repeating_what_opens_closes_toggles_or_switches() {
-    for code in [key::ENTER, key::Q, key::F, key::DIGIT_1] {
+    for code in [key::Q, key::F, key::DIGIT_1] {
         assert!(!repeats(&layout(code, LOGO).unwrap()), "{code}");
     }
     for code in [key::F, key::DIGIT_1] {
@@ -174,4 +175,36 @@ fn reads_the_standard_modifier_bits() {
     assert_eq!(Held::from_xkb(0x08), ALT);
     // Caps lock and Num lock change nothing.
     assert_eq!(Held::from_xkb(0x12), Held::default());
+}
+
+#[test]
+fn accepts_the_program_binds() {
+    let spawn = |code, held| match press(code, held, false) {
+        Some(Command::Spawn(spawn)) => Some(spawn),
+        _ => None,
+    };
+    assert_eq!(spawn(key::ENTER, LOGO), Some(Spawn::Terminal));
+    assert_eq!(spawn(key::BACKSPACE, LOGO), Some(Spawn::Launcher));
+    assert_eq!(spawn(key::ESC, LOGO), Some(Spawn::PowerMenu));
+    assert_eq!(spawn(key::W, LOGO), Some(Spawn::Wallpaper));
+    assert_eq!(spawn(key::W, SHIFT), Some(Spawn::WallpaperPicker));
+    let lock = Held { ctrl: true, ..LOGO };
+    assert_eq!(spawn(key::L, lock), Some(Spawn::Lock));
+    // Hardware keys need nothing held.
+    assert_eq!(spawn(key::MUTE, Held::default()), Some(Spawn::Mute));
+    assert_eq!(spawn(key::VOLUME_UP, SHIFT), Some(Spawn::VolumeUp));
+}
+
+#[test]
+fn rejects_program_keys_without_mod_or_with_extra_modifiers() {
+    let none = Held::default();
+    for code in [key::ENTER, key::W, key::ESC, key::BACKSPACE] {
+        assert_eq!(press(code, none, false), None, "{code}");
+    }
+    assert_eq!(press(key::ENTER, SHIFT, false), None);
+    assert_eq!(press(key::ENTER, LOGO_ALT, false), None);
+    // With Alt as Mod, Ctrl+Alt+L keeps meaning expel.
+    let ctrl_alt = Held { ctrl: true, ..ALT };
+    let expel = Command::Layout(Action::ConsumeOrExpel(Horizontal::Right));
+    assert_eq!(press(key::L, ctrl_alt, true), Some(expel));
 }

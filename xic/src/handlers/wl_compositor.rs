@@ -15,6 +15,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
         Request::CreateSurface { id: new } => {
             cx.create(new, Iface::WlSurface, object.version)?;
             let surface = cx.resources.surfaces.create();
+            if let Some(s) = cx.resources.surfaces.get_mut(surface) {
+                s.object = new;
+            }
             cx.resources.set(new, Data::Surface(surface));
         }
         Request::CreateRegion { id: new } => {

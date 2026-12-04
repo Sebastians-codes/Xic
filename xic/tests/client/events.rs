@@ -113,7 +113,23 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
                 keyboard: object,
                 surface,
             }),
-            _ => None,
+            wl_keyboard::Event::Key { key, state, .. } => Some(Seen::Key {
+                key,
+                pressed: state == wl_keyboard::key_state::PRESSED,
+            }),
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => Some(Seen::Modifiers([
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+            ])),
+            wl_keyboard::Event::RepeatInfo { rate, delay } => Some(Seen::Repeat(rate, delay)),
         },
         Iface::WlOutput => match wl_output::Event::parse(opcode, args).unwrap() {
             wl_output::Event::Mode { width, height, .. } => Some(Seen::Mode {
@@ -122,6 +138,6 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
             }),
             _ => None,
         },
-        other => panic!("event from {}", other.name()),
+        _ => super::input::parse(iface, object, opcode, args),
     }
 }

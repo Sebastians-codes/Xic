@@ -3,20 +3,23 @@
 //! layout into a scene. It draws nothing and talks to no one.
 
 mod clients;
+mod keys;
 mod pointer;
 mod repeat;
 
 use std::time::Duration;
 
 use layout::{
-    Action, Config, Effect, Layout, MonitorId, MonitorInfo, Rect, Size, WindowId, WorkspaceDecl,
+    Action, Config, Effect, Layout, MonitorId, MonitorInfo, Point, Rect, Size, WindowId,
+    WorkspaceDecl,
 };
 
 use crate::backend::Event;
 use crate::config;
-use crate::input::bindings::{self, Command, Held};
+use crate::input::bindings::{self, Command, Held, Spawn};
 use crate::render::overlay::Overlay;
-use crate::render::scene::{self, Paint, Scene};
+use crate::render::scene::{self, Element, Paint, Scene};
+use crate::server::{Order, WindowRef};
 use clients::Clients;
 
 use repeat::Repeat;
@@ -35,6 +38,14 @@ pub struct Desktop {
     size: Size,
     options: Options,
     held: Held,
+    /// Keys a bind took: their release is not for the clients either.
+    swallowed: Vec<u32>,
+    /// Programs the binds asked to be started.
+    spawns: Vec<Spawn>,
+    /// Where the pointer is, while it is on the monitor.
+    pointer: Option<Point>,
+    /// The pointer is on a popup: focus stays with the popup's window.
+    on_popup: bool,
     repeat: Repeat,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
@@ -72,6 +83,10 @@ impl Desktop {
             size: Size::default(),
             options,
             held: Held::default(),
+            swallowed: Vec::new(),
+            spawns: Vec::new(),
+            pointer: None,
+            on_popup: false,
             repeat: Repeat::default(),
             hovered: None,
             numbers: Vec::new(),
@@ -158,11 +173,19 @@ impl Desktop {
         match event {
             Event::Resized(size) => self.resize(size),
             Event::Modifiers(mask) => self.held = Held::from_xkb(mask),
-            Event::FocusLost => {
-                self.held = Held::default();
-                self.repeat.stop();
-            }
-            Event::RepeatInfo { rate, delay } => self.repeat.configure(rate, delay),
+            Event::ModifierState {
+                depressed,
+                latched,
+                locked,
+                group,
+            } => self.order(Order::Modifiers {
+                depressed,
+                latched,
+                locked,
+                group,
+            }),
+            Event::FocusLost => self.lose_keyboard(),
+            Event::RepeatInfo { rate, delay } => self.repeat_like_the_host(rate, delay),
             Event::Key {
                 code,
                 pressed: true,
@@ -170,34 +193,28 @@ impl Desktop {
             Event::Key {
                 code,
                 pressed: false,
-            } => self.repeat.release(code),
-            Event::Pointer { x, y } => self.point(x, y),
-            Event::PointerLeft => self.hovered = None,
+            } => self.release(code),
+            Event::Pointer { x, y } => {
+                self.pointer = Some(Point { x, y });
+                if !self.on_popup {
+                    self.point(x, y);
+                }
+            }
+            Event::PointerLeft => {
+                self.pointer = None;
+                self.hovered = None;
+            }
+            Event::Button { code, pressed } => self.order(Order::Button { code, pressed }),
             Event::Wheel { down } => {
                 if let Some(to) = bindings::wheel(down, self.held, self.options.alt_is_mod) {
                     self.apply(Action::WheelWorkspace(to));
                 }
             }
+            Event::Axis { horizontal, value } => self.scroll(horizontal, value),
             // The next frame of whatever moves.
             Event::Frame if self.animating() => self.apply(Action::Tick),
             Event::Frame => {}
             Event::Closed => self.quit = true,
-        }
-    }
-
-    fn press(&mut self, code: u32) {
-        // Whatever was repeating, a new key ends it.
-        self.repeat.stop();
-        match bindings::press(code, self.held, self.options.alt_is_mod) {
-            Some(Command::Layout(action)) => {
-                if bindings::repeats(&action) {
-                    self.repeat.start(code, action.clone(), self.now);
-                }
-                self.apply(action);
-            }
-            Some(Command::ToggleOverlay) => self.show_overlay(!self.overlay_shown()),
-            Some(Command::Quit) => self.quit = true,
-            None => {}
         }
     }
 
@@ -249,17 +266,37 @@ impl Desktop {
     }
 
     /// Writes the current picture into `scene` and counts it as seen.
-    pub fn compose(&mut self, scene: &mut Scene) {
-        let numbers = &self.numbers;
-        scene::build(scene, &self.layout, &self.monitor, self.size, |window| {
-            let found = numbers.iter().find(|&&(w, _)| w == window);
-            let number = found.map_or(0, |&(_, n)| n);
-            let index = number.saturating_sub(1) as usize % config::DEMO_COLOURS.len();
-            Paint {
-                colour: config::DEMO_COLOURS[index],
-                number,
+    /// `contents` appends what a client's window, or the popups on it, show.
+    pub fn compose(
+        &mut self,
+        scene: &mut Scene,
+        mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
+    ) {
+        let (numbers, clients) = (&self.numbers, &self.clients);
+        let paint = |window| match clients.of(window) {
+            Some(_) => Paint::Client,
+            None => {
+                let found = numbers.iter().find(|&&(w, _)| w == window);
+                let number = found.map_or(0, |&(_, n)| n);
+                let index = number.saturating_sub(1) as usize % config::DEMO_COLOURS.len();
+                Paint::Demo {
+                    colour: config::DEMO_COLOURS[index],
+                    number,
+                }
             }
-        });
+        };
+        scene::build(
+            scene,
+            &self.layout,
+            &self.monitor,
+            self.size,
+            paint,
+            |window, rect, popups, out| {
+                if let Some(client) = clients.of(window) {
+                    contents(client, rect, popups, out);
+                }
+            },
+        );
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);
         }

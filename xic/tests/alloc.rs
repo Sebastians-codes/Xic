@@ -114,3 +114,41 @@ fn drawing_a_frame_allocates_nothing() {
     let counted: usize = (0..200).map(round).sum();
     assert_eq!(counted, 0);
 }
+
+/// A real client drawing into the nested window: its commit, the scene, and
+/// the copy of its pixels.
+#[test]
+fn showing_a_clients_frame_allocates_nothing() {
+    use xic::desktop::Options;
+
+    let options = Options {
+        demo: 0,
+        alt_is_mod: false,
+    };
+    let (mut host, mut server) = host::Host::start((320, 200), options);
+    host.pump(&mut server);
+    let mut client = TestClient::connect(&mut server);
+    client.get_registry();
+    client.roundtrip(&mut server);
+    let s = client.shell();
+    let window = client.open_window(&mut server, s);
+    let buffers = [client.buffer(s.graphics), client.buffer(s.graphics)];
+    host.pump(&mut server);
+    host.counter = |run| allocations(run);
+    let mut round = |n: usize| {
+        client.seen.clear();
+        client.attach(window.surface, Some(buffers[n % 2]));
+        client.send(|out| wl_surface::req::damage_buffer(out, window.surface, 0, 0, 4, 4));
+        client.frame(window.surface);
+        client.commit(window.surface);
+        client.conn.flush().unwrap();
+        let counted = host.pump_counted(&mut server);
+        client.pump(&mut server);
+        counted
+    };
+    (0..6).for_each(|n| {
+        round(n);
+    });
+    let counted: usize = (0..100).map(round).sum();
+    assert_eq!(counted, 0);
+}

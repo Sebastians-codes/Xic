@@ -42,7 +42,7 @@ fn matches(desktop: &mut Desktop, name: &str) {
     }
     assert!(!desktop.animating());
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     let got = scene.dump();
     let path = format!("{}/tests/snapshots/{name}.txt", env!("CARGO_MANIFEST_DIR"));
     if std::env::var_os("XIC_BLESS").is_some() {
@@ -80,7 +80,7 @@ fn the_overlay_adds_the_damage_and_the_frame_cost_on_top() {
     let mut desktop = desktop(2);
     let plain = {
         let mut scene = Scene::default();
-        desktop.compose(&mut scene);
+        desktop.compose(&mut scene, |_, _, _, _| {});
         scene.dump()
     };
     chord(&mut desktop, LOGO | SHIFT, key::O);
@@ -95,7 +95,7 @@ fn the_overlay_adds_the_damage_and_the_frame_cost_on_top() {
     chord(&mut desktop, LOGO | SHIFT, key::O);
     chord(&mut desktop, LOGO, key::L);
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     assert_eq!(scene.dump(), plain, "off, it leaves nothing behind");
 }
 
@@ -104,7 +104,7 @@ fn a_frame_cost_asks_for_no_frame() {
     let mut desktop = desktop(1);
     desktop.show_overlay(true);
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     desktop.frame_cost(Duration::from_micros(9));
     assert!(!desktop.dirty() && !desktop.animating());
 }

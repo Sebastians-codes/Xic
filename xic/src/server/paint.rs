@@ -1,0 +1,233 @@
+//! What a client's window shows: its surfaces and popups as scene elements,
+//! the surface a point is on, and their pixels for drawing.
+
+use layout::{Point, Rect};
+
+use super::{Client, ClientId, Hit, Server, WindowRef};
+use crate::config;
+use crate::render::cpu::Pixels;
+use crate::render::scene::{Content, Element, Shown, SurfaceKey};
+use crate::shell::{Kind, XdgId};
+use crate::surface::shm::XRGB8888;
+use crate::surface::{HISTORY, Surface, SurfaceId};
+
+/// A surface and where its top left corner is.
+type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
+
+/// Its size on the monitor; `None` without content.
+fn extent(client: &Client, surface: &Surface) -> Option<(i32, i32)> {
+    let attached = surface.current.buffer?;
+    client.resources.shm.buffer(attached.buffer)?;
+    let scale = surface.current.scale.max(1);
+    Some((attached.width / scale, attached.height / scale))
+}
+
+/// A surface and its subsurfaces, bottom first. The tree is shallow.
+fn tree(client: &Client, id: SurfaceId, origin: (i32, i32), visit: &mut Visit<'_>) {
+    let Some(surface) = client.resources.surfaces.get(id) else {
+        return;
+    };
+    if surface.current.buffer.is_none() {
+        return;
+    }
+    for &layer in &surface.stack {
+        if layer == id {
+            visit(id, surface, origin);
+            continue;
+        }
+        let child = client.resources.surfaces.get(layer);
+        if let Some(link) = child.and_then(|c| c.link) {
+            let at = (
+                origin.0.saturating_add(link.position.0),
+                origin.1.saturating_add(link.position.1),
+            );
+            tree(client, layer, at, visit);
+        }
+    }
+}
+
+/// The tree of an `xdg_surface` whose window geometry starts at `corner`.
+fn window(client: &Client, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
+    let Some(x) = client.resources.shell.get(xdg).filter(|x| x.mapped) else {
+        return;
+    };
+    let inset = x.geometry.map_or((0, 0), |g| (g.x, g.y));
+    let origin = (
+        corner.0.saturating_sub(inset.0),
+        corner.1.saturating_sub(inset.1),
+    );
+    tree(client, x.surface, origin, visit);
+}
+
+/// The popups on an `xdg_surface`, and theirs, each above what opened it.
+fn popups(client: &Client, parent: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
+    for (id, x) in client.resources.shell.iter() {
+        let Kind::Popup(popup) = &x.kind else {
+            continue;
+        };
+        if popup.parent == parent && x.mapped {
+            let at = (
+                corner.0.saturating_add(popup.place.x),
+                corner.1.saturating_add(popup.place.y),
+            );
+            window(client, id, at, visit);
+            popups(client, id, at, visit);
+        }
+    }
+}
+
+fn layers(client: &Client, at: WindowRef, rect: Rect, popup: bool, visit: &mut Visit<'_>) {
+    let corner = (rect.loc.x, rect.loc.y);
+    match popup {
+        true => popups(client, at.xdg, corner, visit),
+        false => window(client, at.xdg, corner, visit),
+    }
+}
+
+fn shown(client: ClientId, id: SurfaceId, surface: &Surface) -> Shown {
+    let recent = surface.current.recent;
+    Shown {
+        key: SurfaceKey {
+            client,
+            surface: id,
+        },
+        scale: surface.current.scale.max(1),
+        version: surface.current.version,
+        recent: std::array::from_fn::<_, HISTORY, _>(|i| {
+            let r = recent[i];
+            Rect::new(r.x, r.y, r.width, r.height)
+        }),
+    }
+}
+
+impl Server {
+    /// Appends what a window placed at `rect` shows, or the popups on it.
+    pub fn compose(&self, at: WindowRef, rect: Rect, popup: bool, out: &mut Vec<Element>) {
+        let Some(client) = self.client(at.client) else {
+            return;
+        };
+        if !popup {
+            // Behind what the client leaves uncovered or lets through.
+            out.push(Element::new(Content::Fill, rect, config::WINDOW_BACKGROUND));
+        }
+        layers(client, at, rect, popup, &mut |id, surface, origin| {
+            let Some((w, h)) = extent(client, surface) else {
+                return;
+            };
+            let shown = shown(at.client, id, surface);
+            let place = Rect::new(origin.0, origin.1, w, h);
+            let mut element = Element::new(Content::Surface(shown), place, 0);
+            element.clip = (!popup).then_some(rect);
+            out.push(element);
+        });
+    }
+
+    /// The topmost surface of a window, or of its popups, that takes input
+    /// at `point`.
+    pub fn hit(&self, at: WindowRef, rect: Rect, popup: bool, point: Point) -> Option<Hit> {
+        let client = self.client(at.client)?;
+        let mut found = None;
+        layers(client, at, rect, popup, &mut |_, surface, origin| {
+            let (x, y) = (
+                point.x.saturating_sub(origin.0),
+                point.y.saturating_sub(origin.1),
+            );
+            let inside = extent(client, surface)
+                .is_some_and(|(w, h)| (0..w).contains(&x) && (0..h).contains(&y));
+            if inside && surface.current.input.contains(x, y) {
+                found = Some(Hit {
+                    client: at.client,
+                    surface: surface.object,
+                    origin,
+                    popup,
+                });
+            }
+        });
+        found
+    }
+
+    /// Clients' pixels, for drawing a scene.
+    pub fn pixels(&mut self) -> ClientPixels<'_> {
+        ClientPixels {
+            lost: Vec::new(),
+            server: self,
+        }
+    }
+}
+
+/// Reads rows straight from clients' pools.
+pub struct ClientPixels<'a> {
+    server: &'a mut Server,
+    /// Clients whose memory was gone while reading.
+    lost: Vec<ClientId>,
+}
+
+/// Premultiplied `over` on `under`.
+fn composite(under: u32, over: u32) -> u32 {
+    let rest = 255 - (over >> 24);
+    let channel = |shift: u32| {
+        let (u, o) = ((under >> shift) & 0xff, (over >> shift) & 0xff);
+        (o + (u * rest + 127) / 255).min(255) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+impl ClientPixels<'_> {
+    /// `None` when the memory is gone.
+    fn read(
+        &mut self,
+        key: SurfaceKey,
+        from: (i32, i32),
+        scale: i32,
+        into: &mut [u32],
+    ) -> Option<()> {
+        let Server { clients, line, .. } = &mut *self.server;
+        let Some(client) = clients.get_mut(key.client) else {
+            return Some(());
+        };
+        let resources = &mut client.resources;
+        let surface = resources.surfaces.get(key.surface);
+        let attached = surface.and_then(|s| s.current.buffer);
+        let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer));
+        let Some((layout, pool)) = buffer.map(|b| (b.layout, b.pool)) else {
+            return Some(());
+        };
+        let (x, y) = (from.0.max(0), from.1.max(0));
+        if y >= layout.height || x >= layout.width {
+            return Some(());
+        }
+        let step = scale.max(1) as usize;
+        let wanted = into.len().min((layout.width - x) as usize / step);
+        let start = layout.offset as usize + y as usize * layout.stride as usize + x as usize * 4;
+        let mapping = &resources.shm.pool_mut(pool)?.mapping;
+        let opaque = layout.format == XRGB8888;
+        if opaque && step == 1 {
+            return mapping.read_words(start, &mut into[..wanted]).ok();
+        }
+        line.resize(wanted * step, 0);
+        mapping.read_words(start, line).ok()?;
+        for (pixel, source) in into.iter_mut().zip(line.iter().step_by(step)) {
+            *pixel = match opaque {
+                true => *source,
+                false => composite(*pixel, *source),
+            };
+        }
+        Some(())
+    }
+
+    /// Ends the clients whose memory turned out to be gone.
+    pub fn finish(self) {
+        let ClientPixels { server, lost } = self;
+        for id in lost {
+            server.memory_gone(id);
+        }
+    }
+}
+
+impl Pixels for ClientPixels<'_> {
+    fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]) {
+        if self.read(key, from, scale, into).is_none() && !self.lost.contains(&key.client) {
+            self.lost.push(key.client);
+        }
+    }
+}

@@ -65,7 +65,7 @@ fn mod_return_opens_and_mod_q_closes_a_demo_window() {
 fn keys_without_mod_and_releases_change_nothing() {
     let mut desktop = desktop(2);
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     chord(&mut desktop, 0, key::ENTER);
     send(&mut desktop, Event::Modifiers(LOGO));
     send(
@@ -102,7 +102,7 @@ fn a_scroll_is_animated_by_frames_until_it_settles() {
     desktop.handle(Event::Frame, start);
     assert!(!desktop.animating());
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     desktop.handle(Event::Modifiers(LOGO), start);
     for _ in 0..4 {
         let press = Event::Key {
@@ -112,7 +112,7 @@ fn a_scroll_is_animated_by_frames_until_it_settles() {
         desktop.handle(press, start);
     }
     assert!(desktop.animating());
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     let mut moved = 0;
     for ms in (16..2000).step_by(16) {
         if !desktop.animating() {
@@ -121,7 +121,7 @@ fn a_scroll_is_animated_by_frames_until_it_settles() {
         desktop.handle(Event::Frame, start + Duration::from_millis(ms));
         assert!(desktop.dirty());
         let mut next = Scene::default();
-        desktop.compose(&mut next);
+        desktop.compose(&mut next, |_, _, _, _| {});
         moved += usize::from(next != scene);
         scene = next;
     }
@@ -238,7 +238,7 @@ fn over(desktop: &Desktop, column: usize) -> Event {
 
 fn rects(desktop: &mut Desktop) -> Vec<layout::Rect> {
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     let fills = scene.elements.iter();
     let fills = fills.filter(|e| e.content == crate::render::scene::Content::Fill);
     fills.map(|e| e.rect).collect()

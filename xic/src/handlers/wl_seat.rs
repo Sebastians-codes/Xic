@@ -9,9 +9,6 @@ use wire::proto::{Iface, wl_keyboard};
 
 use crate::server::{Cx, Data, Fault, Object};
 
-/// Repeats per second and the delay before them, in milliseconds.
-const REPEAT: (i32, i32) = (25, 600);
-
 pub fn bind(cx: &mut Cx<'_>, id: u32) -> Result<(), Fault> {
     let version = cx.objects.get(id).map_or(1, |o| o.version);
     cx.send(id, |out| {
@@ -25,7 +22,11 @@ pub fn bind(cx: &mut Cx<'_>, id: u32) -> Result<(), Fault> {
 
 pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Result<(), Fault> {
     match request {
-        Request::GetPointer { id: new } => cx.create(new, Iface::WlPointer, object.version),
+        Request::GetPointer { id: new } => {
+            cx.create(new, Iface::WlPointer, object.version)?;
+            cx.resources.set(new, Data::Pointer);
+            Ok(())
+        }
         Request::GetKeyboard { id: new } => {
             cx.create(new, Iface::WlKeyboard, object.version)?;
             cx.resources.set(new, Data::Keyboard);
@@ -44,9 +45,8 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
 fn keyboard(cx: &mut Cx<'_>, id: u32, version: u32) -> Result<(), Fault> {
     keymap(cx, id)?;
     if version >= 4 {
-        cx.send(id, |out| {
-            wl_keyboard::ev::repeat_info(out, id, REPEAT.0, REPEAT.1)
-        })?;
+        let (rate, delay) = cx.shared.seat.repeat;
+        cx.send(id, |out| wl_keyboard::ev::repeat_info(out, id, rate, delay))?;
     }
     let focus = cx.shared.focus.filter(|f| f.client == cx.client);
     let surface = focus.and_then(|f| cx.resources.shell.get(f.xdg));
@@ -56,7 +56,7 @@ fn keyboard(cx: &mut Cx<'_>, id: u32, version: u32) -> Result<(), Fault> {
     }
 }
 
-fn keymap(cx: &mut Cx<'_>, id: u32) -> Result<(), Fault> {
+pub(crate) fn keymap(cx: &mut Cx<'_>, id: u32) -> Result<(), Fault> {
     let given = match &cx.shared.keymap {
         Some((file, size)) => file
             .try_clone()

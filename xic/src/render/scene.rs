@@ -7,6 +7,8 @@ use std::fmt::Write;
 use layout::{Layout, MonitorId, Rect, Size, WindowId};
 
 use crate::config;
+use crate::server::ClientId;
+use crate::surface::{HISTORY, SurfaceId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content {
@@ -15,6 +17,27 @@ pub enum Content {
     Border(i32),
     /// A number in blocks, centred in the rectangle.
     Number(u32),
+    /// A client's surface, whose pixels are fetched while drawing.
+    Surface(Shown),
+}
+
+/// Names a client's surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceKey {
+    pub client: ClientId,
+    pub surface: SurfaceId,
+}
+
+/// A surface as it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub key: SurfaceKey,
+    /// Buffer pixels per logical one.
+    pub scale: i32,
+    /// Counts the changes of its content.
+    pub version: u64,
+    /// What the latest changes damaged, newest first, within the surface.
+    pub recent: [Rect; HISTORY],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,9 +147,28 @@ impl Scene {
 
 /// How a window is to be painted.
 #[derive(Clone, Copy, Debug)]
-pub struct Paint {
-    pub colour: u32,
-    pub number: u32,
+pub enum Paint {
+    /// A demo window.
+    Demo { colour: u32, number: u32 },
+    /// A client's: what it shows is asked for.
+    Client,
+}
+
+/// A ring inside a demo window; around a client's, where it covers nothing
+/// of what the client drew.
+fn focus_ring(rect: Rect, around: bool) -> Element {
+    let width = match around {
+        true => config::CLIENT_RING_WIDTH,
+        false => config::FOCUS_RING_WIDTH,
+    };
+    let out = if around { width } else { 0 };
+    let ring = Rect::new(
+        rect.loc.x - out,
+        rect.loc.y - out,
+        rect.size.w + 2 * out,
+        rect.size.h + 2 * out,
+    );
+    Element::new(Content::Border(width), ring, config::FOCUS_RING)
 }
 
 /// Rebuilds `scene` with what `monitor` shows. Without that monitor it is
@@ -137,6 +179,7 @@ pub fn build(
     monitor: &MonitorId,
     size: Size,
     paint: impl Fn(WindowId) -> Paint,
+    mut contents: impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
     scene.size = size;
     scene.elements.clear();
@@ -164,14 +207,24 @@ pub fn build(
         if seen.w == 0 || seen.h == 0 {
             continue;
         }
-        let paint = paint(window);
-        elements.push(Element::new(Content::Fill, rect, paint.colour));
-        let number = Content::Number(paint.number);
-        elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
+        let painted = paint(window);
+        match painted {
+            Paint::Demo { colour, number } => {
+                elements.push(Element::new(Content::Fill, rect, colour));
+                let number = Content::Number(number);
+                elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
+            }
+            Paint::Client => contents(window, rect, false, elements),
+        }
         if layout.focus() == Some(window) && !placement.fullscreen {
-            let border = Content::Border(config::FOCUS_RING_WIDTH);
-            ring = Some(Element::new(border, rect, config::FOCUS_RING));
+            ring = Some(focus_ring(rect, matches!(painted, Paint::Client)));
         }
     }
     elements.extend(ring);
+    // Popups lie over every window.
+    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+        if let Some(placement) = layout.placement(window) {
+            contents(window, placement.rect, true, elements);
+        }
+    }
 }

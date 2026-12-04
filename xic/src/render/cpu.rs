@@ -4,10 +4,25 @@
 
 use layout::{Rect, Size};
 
-use super::scene::{Content, Element, Scene, intersection};
+use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
+use crate::surface::HISTORY;
 
 /// More damaged rectangles than this are joined into one.
 const MOST_RECTS: usize = 16;
+
+/// Where the renderer gets clients' pixels from.
+pub trait Pixels {
+    /// Lays the buffer pixels of a surface over `into`: the row `from.1` from
+    /// column `from.0`, every `scale`th pixel. Nothing for what is not there.
+    fn row(&mut self, key: SurfaceKey, from: (i32, i32), scale: i32, into: &mut [u32]);
+}
+
+/// For a scene without clients.
+pub struct NoPixels;
+
+impl Pixels for NoPixels {
+    fn row(&mut self, _: SurfaceKey, _: (i32, i32), _: i32, _: &mut [u32]) {}
+}
 
 /// Pixels of a whole monitor, row after row.
 pub struct Canvas<'a> {
@@ -31,18 +46,43 @@ pub fn damage(old: Option<&Scene>, new: &Scene, out: &mut Vec<Rect>) {
         if before == after {
             continue;
         }
+        if let (Some(before), Some(after)) = (before, after)
+            && let Some(drawn) = redrawn_content(before, after)
+        {
+            let changed = drawn.map(|r| intersection(r, after.bounds()));
+            changed.for_each(|r| add(out, intersection(r, whole)));
+            continue;
+        }
         for element in [before, after].into_iter().flatten() {
             add(out, intersection(element.bounds(), whole));
         }
     }
 }
 
-fn empty(rect: Rect) -> bool {
-    rect.size.w <= 0 || rect.size.h <= 0
+/// When a surface only changed its content, the areas that did; `None` if
+/// more differs or too many changes lie between.
+fn redrawn_content(before: &Element, after: &Element) -> Option<impl Iterator<Item = Rect>> {
+    let (Content::Surface(old), Content::Surface(new)) = (before.content, after.content) else {
+        return None;
+    };
+    let same = Element {
+        content: after.content,
+        ..*before
+    } == *after;
+    let behind = new.version.checked_sub(old.version)?;
+    if !same || old.key != new.key || old.scale != new.scale || behind > HISTORY as u64 {
+        return None;
+    }
+    let at = after.rect.loc;
+    let changes = new.recent.into_iter().take(behind as usize);
+    Some(changes.map(move |r| {
+        let (x, y) = (at.x.saturating_add(r.loc.x), at.y.saturating_add(r.loc.y));
+        Rect::new(x, y, r.size.w, r.size.h)
+    }))
 }
 
-fn covers(outer: Rect, inner: Rect) -> bool {
-    intersection(outer, inner) == inner
+fn empty(rect: Rect) -> bool {
+    rect.size.w <= 0 || rect.size.h <= 0
 }
 
 fn join(a: Rect, b: Rect) -> Rect {
@@ -56,11 +96,17 @@ fn join(a: Rect, b: Rect) -> Rect {
     )
 }
 
-fn add(out: &mut Vec<Rect>, rect: Rect) {
-    if empty(rect) || out.iter().any(|&have| covers(have, rect)) {
+/// Adds damage so that no two rectangles overlap: nothing is drawn twice.
+fn add(out: &mut Vec<Rect>, mut rect: Rect) {
+    if empty(rect) {
         return;
     }
-    out.retain(|&have| !covers(rect, have));
+    while let Some(at) = out
+        .iter()
+        .position(|&have| !empty(intersection(have, rect)))
+    {
+        rect = join(rect, out.swap_remove(at));
+    }
     if out.len() == MOST_RECTS {
         let all = out.iter().fold(rect, |all, &have| join(all, have));
         out.clear();
@@ -72,14 +118,18 @@ fn add(out: &mut Vec<Rect>, rect: Rect) {
 
 impl Canvas<'_> {
     /// Redraws the given areas of the scene.
-    pub fn draw(&mut self, scene: &Scene, areas: &[Rect]) {
+    pub fn draw(&mut self, scene: &Scene, areas: &[Rect], pixels: &mut impl Pixels) {
         let whole = Rect::new(0, 0, self.size.w, self.size.h);
         for &area in areas {
             let area = intersection(area, whole);
             // Where no element is, there is black.
             self.fill(area, 0, 1.0);
             for element in &scene.elements {
-                self.element(element, intersection(element.bounds(), area));
+                let seen = intersection(element.bounds(), area);
+                match element.content {
+                    Content::Surface(shown) => self.surface(element.rect, shown, seen, pixels),
+                    _ => self.element(element, seen),
+                }
             }
         }
     }
@@ -99,6 +149,27 @@ impl Canvas<'_> {
             Content::Number(value) => digits(rect, value, |block| {
                 self.fill(intersection(block, area), element.colour, element.opacity);
             }),
+            // Drawn by `surface`, which fetches its pixels.
+            Content::Surface(_) => {}
+        }
+    }
+
+    /// The part `area` of a surface at `rect`, straight from the client's
+    /// memory into the canvas.
+    fn surface(&mut self, rect: Rect, shown: Shown, area: Rect, pixels: &mut impl Pixels) {
+        if empty(area) {
+            return;
+        }
+        let stride = self.size.w as usize;
+        let (x, w) = (area.loc.x as usize, area.size.w as usize);
+        let scale = shown.scale.max(1);
+        for y in area.loc.y..area.bottom() {
+            let start = y as usize * stride + x;
+            let Some(row) = self.pixels.get_mut(start..start + w) else {
+                return;
+            };
+            let from = ((area.loc.x - rect.loc.x) * scale, (y - rect.loc.y) * scale);
+            pixels.row(shown.key, from, scale, row);
         }
     }
 

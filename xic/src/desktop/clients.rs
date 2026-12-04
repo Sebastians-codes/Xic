@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use layout::{Action, Effect, WindowId};
+use layout::{Action, Effect, Point, Rect, WindowId};
 
 use super::Desktop;
 use crate::server::{Order, OutputInfo, WindowRef, Wish};
@@ -22,7 +22,7 @@ pub(super) struct Clients {
 }
 
 impl Clients {
-    fn of(&self, window: WindowId) -> Option<WindowRef> {
+    pub fn of(&self, window: WindowId) -> Option<WindowRef> {
         let found = self.windows.iter().find(|w| w.0 == window);
         found.map(|w| w.1)
     }
@@ -99,6 +99,29 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    pub(super) fn order(&mut self, order: Order) {
+        self.clients.orders.push(order);
+    }
+
+    /// Where the pointer is, while it is on the monitor.
+    pub fn pointer(&self) -> Option<Point> {
+        self.pointer
+    }
+
+    /// Says whether the pointer is about to move onto a popup, which then
+    /// keeps the focus where it is.
+    pub fn set_on_popup(&mut self, on_popup: bool) {
+        self.on_popup = on_popup;
+    }
+
+    /// The clients' windows that are in sight, and where.
+    pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect)> {
+        self.clients.windows.iter().filter_map(|&(window, client)| {
+            let placement = self.layout.placement(window)?;
+            placement.on_screen.then_some((client, placement.rect))
+        })
     }
 
     /// Moves the orders gathered since the last call to the end of `into`.

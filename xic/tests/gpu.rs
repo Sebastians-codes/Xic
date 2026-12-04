@@ -13,7 +13,7 @@ use layout::Size;
 use xic::backend::{Event, gpu_choice};
 use xic::desktop::{Desktop, Options};
 use xic::input::bindings::key;
-use xic::render::cpu::{self, Canvas};
+use xic::render::cpu::{self, Canvas, NoPixels};
 use xic::render::scene::Scene;
 use xic::render::vulkan::{Error, Renderer};
 
@@ -44,7 +44,7 @@ fn reference(scene: &Scene) -> Vec<u32> {
         pixels: &mut pixels,
         size: scene.size,
     }
-    .draw(scene, &areas);
+    .draw(scene, &areas, &mut NoPixels);
     pixels
 }
 
@@ -72,7 +72,7 @@ fn the_demo_scene_looks_as_the_cpu_renderer_draws_it() {
     let (mut renderer, mut desktop) = (renderer(), desktop());
     println!("{}", renderer.description());
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     assert_same(&mut renderer, &scene);
     // With the overlay, a stacked column and a scrolled strip.
     desktop.show_overlay(true);
@@ -83,7 +83,7 @@ fn the_demo_scene_looks_as_the_cpu_renderer_draws_it() {
     };
     desktop.handle(consume, Duration::from_secs(5));
     desktop.handle(Event::Frame, Duration::from_millis(5050));
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     assert_same(&mut renderer, &scene);
 }
 
@@ -91,13 +91,13 @@ fn the_demo_scene_looks_as_the_cpu_renderer_draws_it() {
 fn a_new_size_is_drawn_right_too() {
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     assert_same(&mut renderer, &scene);
     desktop.handle(
         Event::Resized(Size { w: 641, h: 479 }),
         Duration::from_secs(6),
     );
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     assert_same(&mut renderer, &scene);
 }
 
@@ -107,7 +107,7 @@ fn a_new_size_is_drawn_right_too() {
 fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     renderer.draw(&scene).unwrap();
     renderer.finish().unwrap();
     renderer.limit_wait(Duration::ZERO);
@@ -129,7 +129,7 @@ fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
 fn drawing_a_frame_allocates_nothing() {
     let (mut renderer, mut desktop) = (renderer(), desktop());
     let mut scene = Scene::default();
-    desktop.compose(&mut scene);
+    desktop.compose(&mut scene, |_, _, _, _| {});
     for _ in 0..3 {
         renderer.draw(&scene).unwrap();
     }

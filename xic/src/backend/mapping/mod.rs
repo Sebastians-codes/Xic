@@ -114,6 +114,14 @@ impl Mapping {
         }
     }
 
+    /// [`Mapping::read`] into words: pixels, in the machine's byte order.
+    pub fn read_words(&self, offset: usize, to: &mut [u32]) -> Result<(), Truncated> {
+        let length = size_of_val(to);
+        // SAFETY: any bytes make valid words, and `length` is the words' size.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(to.as_mut_ptr().cast::<u8>(), length) };
+        self.read(offset, bytes)
+    }
+
     /// Maps `length` bytes instead, possibly elsewhere.
     pub fn resize(&mut self, length: usize) -> io::Result<()> {
         holds(&self.file, length)?;
@@ -146,6 +154,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str, length: u64) -> OwnedFd {
+        let name = format!("{name}-{}", std::process::id());
         let path = std::env::current_exe().unwrap().with_extension(name);
         let mut options = OpenOptions::new();
         let file = options.read(true).write(true).create(true).truncate(true);

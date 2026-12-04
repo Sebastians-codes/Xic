@@ -254,26 +254,28 @@ xic/                     cargo workspace
     lib.rs               the modules, so integration tests can drive them
     log.rs  config.rs  wakeups.rs  args.rs
     event_loop/          the poll loop and its inputs; arrange.rs (server and
-                         desktop), recording.rs
+                         desktop), seat.rs (pointer, spawning), recording.rs
     handles.rs           generational handles
     server/              client.rs (dispatch), objects.rs, resources.rs (what
                          objects stand for), context.rs and configure.rs (what
                          handlers may do), windows.rs and wishes.rs (orders in,
                          wishes out), screens.rs and outputs.rs (wl_output,
-                         keymap), registry.rs (globals, gating), error.rs,
-                         invariants.rs
+                         keymap), input.rs (keys, pointer), paint.rs (clients'
+                         surfaces and pixels), selection.rs, registry.rs
+                         (globals, gating), error.rs, invariants.rs
     handlers/            one file per protocol interface: what each request does
     surface/             (pure) state.rs and commit.rs (pending/cached/current),
                          tree.rs (subsurfaces), region.rs, shm.rs (pools, buffers)
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
-                         windows (clients.rs); builds the scene
+                         windows (clients.rs), keys.rs (binds or clients);
+                         builds the scene
     record/              XIC_RECORD writer, the file format, replay
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
     render/              scene.rs (pure), cpu.rs, overlay.rs,
                          vulkan/ (loader, select, instances: pure; the rest is the unsafe edge)
-    backend/             headless.rs nested/ listener.rs (the socket) mapping/
+    backend/             headless.rs nested/ listener.rs (the socket) spawn.rs mapping/
                          (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
                          clock.rs drm/ session/ udev.rs
     ipc/                 xic <-> xiq, `xic set`, `xic dump`
@@ -468,6 +470,22 @@ keymap forwarded), pointer, keybindings; effect-ready scene + CPU renderer;
 scroll the strip, move columns, close windows; off-screen foot windows
 measurably stop drawing.
 
+**Done (2026-12-04),** short of the user's own work session. Proof:
+
+- xic nested in a headless KWin (`kwin_wayland --virtual`), foot printing
+  every 10 ms: 180 commits in 3 s on screen, **0 in 3 s** once two more
+  windows had scrolled it off (its configure then says suspended). xic held
+  about 1 MB private memory.
+- xic nested in a scripted host, real programs: `Mod+Return` opened ghostty
+  (software OpenGL over shm), typing into it ran the command through the
+  forwarded keymap, `Mod+Q` closed it.
+- Scrolling, moving and closing real toplevels: `xic/tests/windows.rs`,
+  `input.rs`, `draw.rs`; a client's frame is shown without allocating
+  (`showing_a_clients_frame_allocates_nothing`).
+
+Not yet: client cursor images (the host's arrow stays), the host's clipboard
+and drag and drop, primary selection, buffer transforms, dmabuf (M4).
+
 ### M4: Vulkan renderer
 `ash`, device chosen by DRM node, high-priority queue, shm textures, then
 linux-dmabuf v4 with format/modifier feedback, explicit sync
@@ -535,9 +553,9 @@ Floating windows, HDR, tablets, touch screens.
 
 ## Status and next step
 
-**As of 2026-12-04:** M0, M1 and M2 are done (proofs under Milestones). Next:
-M3: clients' pixels on screen (read through `backend/mapping`, which survives a
-client shrinking its pool), forwarding keys and the pointer to them.
+**As of 2026-12-04:** M0 to M3 are done (proofs under Milestones; M3 awaits the
+user's own session). Next: M4 on top of the Vulkan bring-up, with client
+buffers as textures.
 
 **Toolchain facts** (checked 2026-12-01, Rust 1.99.1):
 - lld is already rustc's default linker here (`-fuse-ld=lld`): no config needed.

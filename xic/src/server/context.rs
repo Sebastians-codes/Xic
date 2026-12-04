@@ -6,7 +6,7 @@ use wire::conn::{Outgoing, SendError};
 use wire::proto::{Iface, wl_buffer, wl_display};
 use wire::trace::{Direction, Message};
 
-use super::{ClientId, DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
+use super::{ClientId, DISPLAY, Fault, Object, Objects, Resources, SERVER_ID, Shared, Trust};
 use crate::surface::Effect;
 use crate::{handlers, log};
 
@@ -84,6 +84,10 @@ impl Cx<'_> {
             return Err(Fault::invalid_object(DISPLAY, "destroying no object"));
         }
         self.resources.clear(id);
+        // Ids of our own naming are ours to reuse; nobody is told.
+        if id >= SERVER_ID {
+            return Ok(());
+        }
         self.send(DISPLAY, |out| wl_display::ev::delete_id(out, DISPLAY, id))
     }
 }

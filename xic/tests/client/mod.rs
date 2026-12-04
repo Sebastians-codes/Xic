@@ -4,6 +4,7 @@
 #![allow(dead_code, unused_imports)] // each test crate uses its own part
 
 mod events;
+mod input;
 mod scenario;
 mod shell;
 mod surface;
@@ -16,7 +17,7 @@ use wire::conn::{Conn, Fill};
 use wire::ids::Ids;
 use wire::proto::{Iface, wl_display, wl_fixes, wl_registry};
 use xic::event_loop::EventLoop;
-use xic::server::ClientId;
+use xic::server::{ClientId, SERVER_ID};
 
 pub use scenario::Scenario;
 pub use shell::{HEIGHT, Shell, Window, screen};
@@ -77,6 +78,39 @@ pub enum Seen {
         output: u32,
         size: (i32, i32),
     },
+    Key {
+        key: u32,
+        pressed: bool,
+    },
+    Modifiers([u32; 4]),
+    Repeat(i32, i32),
+    /// The pointer came onto a surface, at a point of it.
+    Pointed {
+        surface: u32,
+        at: (i32, i32),
+    },
+    Unpointed(u32),
+    Motion(i32, i32),
+    Button {
+        code: u32,
+        pressed: bool,
+    },
+    Axis {
+        horizontal: bool,
+        value: i32,
+    },
+    /// A type the selection's offer has.
+    Offered {
+        offer: u32,
+        kind: String,
+    },
+    Selection(Option<u32>),
+    Cancelled(u32),
+    /// Asked to write what was copied into the next descriptor.
+    Send {
+        source: u32,
+        kind: String,
+    },
     Error {
         object: u32,
         code: u32,
@@ -101,6 +135,8 @@ pub struct TestClient {
     pub seen: Vec<Seen>,
     pub closed: bool,
     pub registry: u32,
+    /// Descriptors that came with `Send`, in order.
+    pub fds: Vec<std::os::fd::OwnedFd>,
 }
 
 impl TestClient {
@@ -120,6 +156,7 @@ impl TestClient {
             seen: Vec::new(),
             closed: false,
             registry: 0,
+            fds: Vec::new(),
         }
     }
 
@@ -203,9 +240,16 @@ impl TestClient {
             Fill::Closed => self.closed = true,
         }
         while let Some(mut message) = self.conn.next_message().unwrap() {
-            let iface = self.objects[message.object as usize].unwrap();
             let object = message.object;
-            let seen = events::parse(iface, object, message.opcode, &mut message.args);
+            // The server names only offers of the selection itself.
+            let iface = match object {
+                SERVER_ID.. => Iface::WlDataOffer,
+                _ => self.objects[object as usize].unwrap(),
+            };
+            let seen = match iface {
+                Iface::WlDataSource => input::source(object, &mut message, &mut self.fds),
+                _ => events::parse(iface, object, message.opcode, &mut message.args),
+            };
             if let Some(Seen::Deleted(id)) = seen {
                 self.ids.release(id).unwrap();
             }

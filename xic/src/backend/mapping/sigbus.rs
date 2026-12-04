@@ -34,10 +34,20 @@ extern "C" fn on_bus_error(_: libc::c_int, info: *mut libc::siginfo_t, _: *mut l
             return;
         }
     }
-    // Not ours: let it end the process as it would have.
-    // SAFETY: restoring the default action is async-signal-safe.
-    unsafe { libc::signal(libc::SIGBUS, libc::SIG_DFL) };
+    // Not ours: whoever handled it before does so when the access repeats
+    // (std's report of a stack overflow), or the process ends.
+    // SAFETY: sigaction and signal are async-signal-safe, and the old action
+    // was filled in by the kernel.
+    unsafe {
+        match PREVIOUS.get() {
+            Some(previous) => libc::sigaction(libc::SIGBUS, previous, std::ptr::null_mut()),
+            None => libc::signal(libc::SIGBUS, libc::SIG_DFL) as libc::c_int,
+        };
+    }
 }
+
+/// What handled `SIGBUS` before us.
+static PREVIOUS: OnceLock<libc::sigaction> = OnceLock::new();
 
 fn install() -> io::Result<()> {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
@@ -48,9 +58,12 @@ fn install() -> io::Result<()> {
             on_bus_error;
         action.sa_sigaction = handler as usize;
         action.sa_flags = libc::SA_SIGINFO;
-        // SAFETY: `action` is complete and outlives the call; the handler only
+        // SAFETY: sigaction is plain data; all zero is a valid empty value.
+        let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: both are complete and outlive the call; the handler only
         // does async-signal-safe work.
-        unsafe { libc::sigaction(libc::SIGBUS, &action, std::ptr::null_mut()) == 0 }
+        let set = unsafe { libc::sigaction(libc::SIGBUS, &action, &mut previous) == 0 };
+        set && PREVIOUS.set(previous).is_ok()
     });
     match installed {
         true => Ok(()),
@@ -70,4 +83,18 @@ pub fn guarded(start: usize, length: usize, read: impl FnOnce()) -> io::Result<b
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     GUARDED.set((0, 0));
     Ok(!FAULTED.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handler_before_ours_is_kept() {
+        install().unwrap();
+        let previous = PREVIOUS.get().expect("kept");
+        // std installs its own for the main thread's guard page.
+        assert_ne!(previous.sa_sigaction, libc::SIG_ERR);
+        assert_ne!(previous.sa_sigaction, on_bus_error as *const () as usize);
+    }
 }

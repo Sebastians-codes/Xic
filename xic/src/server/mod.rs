@@ -7,12 +7,15 @@ mod client;
 mod configure;
 mod context;
 mod error;
+mod input;
 mod invariants;
 mod objects;
 mod outputs;
+mod paint;
 pub mod registry;
 mod resources;
 mod screens;
+mod selection;
 mod windows;
 mod wishes;
 
@@ -27,11 +30,14 @@ pub use crate::handles::{Handle, Slots};
 pub use client::Client;
 pub use context::Cx;
 pub use error::Fault;
-pub use objects::{DISPLAY, NewIdError, Object, Objects};
+pub use input::{Hit, REPEAT, Seat, Under};
+pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
 pub use outputs::{Output, OutputInfo, Outputs};
+pub use paint::ClientPixels;
 pub use registry::{Global, Trust};
 pub use resources::{Data, Resources};
 pub use screens::OUTPUT_VERSION;
+pub use selection::{Clipboard, MOST_TYPES, Selection};
 pub use windows::PING_TIMEOUT;
 pub use wishes::{Order, WindowRef, Wish};
 
@@ -76,6 +82,13 @@ pub struct Shared {
     pub outputs: Outputs,
     /// The keymap keyboards are given, and its size.
     pub keymap: Option<(File, u32)>,
+    pub seat: Seat,
+    /// What was copied last, and by whom.
+    pub selection: Option<Selection>,
+    /// What clients asked of the selection, until served.
+    pub clipboard: Vec<Clipboard>,
+    /// Some surface may show something new since the last picture.
+    pub changed: bool,
 }
 
 impl Shared {
@@ -87,6 +100,8 @@ impl Shared {
 
 #[derive(Debug)]
 pub struct Server {
+    /// Reused while drawing: pixels of one row.
+    line: Vec<u32>,
     clients: Slots<Client>,
     /// How many clients have ever connected.
     connected: u64,
@@ -110,7 +125,12 @@ impl Server {
                 focus: None,
                 outputs: Outputs::default(),
                 keymap: None,
+                seat: Seat::default(),
+                selection: None,
+                clipboard: Vec::new(),
+                changed: false,
             },
+            line: Vec::new(),
         }
     }
 
@@ -227,6 +247,11 @@ impl Server {
         if self.shared.focus.is_some_and(|f| f.client == id) {
             self.shared.focus = None;
         }
+        if self.shared.seat.pointer.is_some_and(|u| u.hit.client == id) {
+            self.shared.seat.pointer = None;
+        }
+        self.shared.changed = true;
+        self.selection_gone(id, None);
     }
 
     /// The numbers of the clients removed since the last call.

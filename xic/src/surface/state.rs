@@ -46,6 +46,29 @@ pub struct Current {
     pub buffer_damage: Vec<Rect>,
     /// Waiting for the surface to be shown.
     pub frames: Vec<u32>,
+    /// Counts the changes of what the surface shows.
+    pub version: u64,
+    /// What the latest changes damaged, newest first, in surface coordinates.
+    pub recent: [Rect; HISTORY],
+}
+
+/// How many changes back damage is remembered: more than the frames a
+/// renderer's buffer can lag behind.
+pub const HISTORY: usize = 3;
+/// The damage of a change that did not say.
+pub const EVERYTHING: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: i32::MAX,
+    height: i32::MAX,
+};
+
+impl Current {
+    fn changed(&mut self, damage: Rect) {
+        self.version += 1;
+        self.recent.rotate_right(1);
+        self.recent[0] = damage;
+    }
 }
 
 impl Default for Current {
@@ -60,8 +83,25 @@ impl Default for Current {
             damage: Vec::new(),
             buffer_damage: Vec::new(),
             frames: Vec::new(),
+            version: 0,
+            recent: [EVERYTHING; HISTORY],
         }
     }
+}
+
+/// One rectangle covering a change's damage, buffer damage brought to surface
+/// coordinates; everything if it said nothing.
+fn covering(damage: &[Rect], buffer: &[Rect], scale: i32) -> Rect {
+    let down = |r: &Rect| {
+        let scale = scale.max(1);
+        let end = |from: i32, length: i32| from.saturating_add(length).saturating_add(scale - 1);
+        let (x, y) = (r.x.div_euclid(scale), r.y.div_euclid(scale));
+        let right = end(r.x, r.width).div_euclid(scale);
+        let bottom = end(r.y, r.height).div_euclid(scale);
+        Rect::new(x, y, right.saturating_sub(x), bottom.saturating_sub(y))
+    };
+    let all = damage.iter().copied().chain(buffer.iter().map(down));
+    all.reduce(|a, b| a.union(&b)).unwrap_or(EVERYTHING)
 }
 
 fn append_damage(into: &mut Vec<Rect>, from: &mut Vec<Rect>) {
@@ -100,6 +140,8 @@ impl Delta {
     /// Moves this delta into effect. `held`: its buffer is already counted
     /// as kept, as a cached delta's is.
     pub(crate) fn apply(&mut self, held: bool, to: &mut Current, out: &mut Vec<Effect>) {
+        let changes =
+            self.attach.is_some() || !self.damage.is_empty() || !self.buffer_damage.is_empty();
         if let Some(attach) = self.attach.take() {
             if !held {
                 out.extend(attach.map(|a| Effect::Hold(a.buffer)));
@@ -115,6 +157,9 @@ impl Delta {
         }
         if std::mem::take(&mut self.input_set) {
             to.input.clone_from(&self.input);
+        }
+        if changes {
+            to.changed(covering(&self.damage, &self.buffer_damage, to.scale));
         }
         append_damage(&mut to.damage, &mut self.damage);
         append_damage(&mut to.buffer_damage, &mut self.buffer_damage);

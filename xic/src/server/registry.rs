@@ -72,6 +72,11 @@ pub const GLOBALS: &[Global] = &[
         handlers::zxdg_decoration_manager_v1::bind,
     ),
     core(Iface::WlSeat, 7, handlers::wl_seat::bind),
+    core(
+        Iface::WlDataDeviceManager,
+        3,
+        handlers::wl_data_device_manager::bind,
+    ),
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

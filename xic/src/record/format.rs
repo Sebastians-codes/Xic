@@ -173,6 +173,16 @@ fn put_event(out: &mut Vec<u8>, event: Event) {
             tagged(9, &[rate]);
             put_time(out, delay);
         }
+        Event::ModifierState {
+            depressed,
+            latched,
+            locked,
+            group,
+        } => tagged(10, &[depressed, latched, locked, group]),
+        Event::Button { code, pressed } => tagged(11, &[code, pressed.into()]),
+        Event::Axis { horizontal, value } => {
+            tagged(12, &[horizontal.into(), value.cast_unsigned()]);
+        }
     }
 }
 
@@ -315,6 +325,20 @@ fn event(body: &mut Bytes<'_>) -> Option<Event> {
         9 => Event::RepeatInfo {
             rate: body.u32()?,
             delay: body.time()?,
+        },
+        10 => Event::ModifierState {
+            depressed: body.u32()?,
+            latched: body.u32()?,
+            locked: body.u32()?,
+            group: body.u32()?,
+        },
+        11 => Event::Button {
+            code: body.u32()?,
+            pressed: body.flag()?,
+        },
+        12 => Event::Axis {
+            horizontal: body.flag()?,
+            value: body.i32()?,
         },
         _ => return None,
     })

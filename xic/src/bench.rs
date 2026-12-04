@@ -11,7 +11,7 @@ use layout::{Rect, Size};
 use crate::backend::Event;
 use crate::desktop::{Desktop, Options};
 use crate::input::bindings::key;
-use crate::render::cpu::{self, Canvas};
+use crate::render::cpu::{self, Canvas, NoPixels};
 use crate::render::scene::Scene;
 
 /// The most CPU time a composed frame may take (PLAN.md).
@@ -86,7 +86,7 @@ impl Painter for CpuPainter {
         let size = scene.size;
         pixels.resize(size.w.max(0) as usize * size.h.max(0) as usize, 0);
         cpu::damage(holds.as_ref(), scene, &mut self.areas);
-        Canvas { pixels, size }.draw(scene, &self.areas);
+        Canvas { pixels, size }.draw(scene, &self.areas, &mut NoPixels);
         holds.get_or_insert_default().copy_from(scene);
         self.next = 1 - self.next;
         let area = |r: &Rect| r.size.w as u64 * r.size.h as u64;
@@ -134,7 +134,7 @@ impl<'p, P: Painter> Screen<'p, P> {
     fn frames(&mut self, clock: &mut impl FnMut() -> Duration, samples: &mut Samples) {
         loop {
             let before = clock();
-            self.desktop.compose(&mut self.scene);
+            self.desktop.compose(&mut self.scene, |_, _, _, _| {});
             let redrawn = self.painter.paint(&self.scene);
             samples.times.push(clock().saturating_sub(before));
             samples.pixels += redrawn;

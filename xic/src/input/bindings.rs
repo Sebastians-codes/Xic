@@ -26,6 +26,17 @@ pub mod key {
     pub const LEFT: u32 = 105;
     pub const RIGHT: u32 = 106;
     pub const DOWN: u32 = 108;
+    pub const ESC: u32 = 1;
+    pub const W: u32 = 17;
+    pub const MUTE: u32 = 113;
+    pub const VOLUME_DOWN: u32 = 114;
+    pub const VOLUME_UP: u32 = 115;
+    pub const NEXT_SONG: u32 = 163;
+    pub const PLAY_PAUSE: u32 = 164;
+    pub const PREVIOUS_SONG: u32 = 165;
+    pub const BRIGHTNESS_DOWN: u32 = 224;
+    pub const BRIGHTNESS_UP: u32 = 225;
+    pub const MIC_MUTE: u32 = 248;
 }
 
 /// The modifiers held, as the keyboard reports them.
@@ -55,8 +66,58 @@ pub enum Command {
     Layout(Action),
     /// Show or hide the debug overlay.
     ToggleOverlay,
+    /// Start a program.
+    Spawn(Spawn),
     /// Leave xic (the emergency exit).
     Quit,
+}
+
+/// The programs SPEC.md binds keys to; `config` says what each one runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spawn {
+    Terminal,
+    Launcher,
+    PowerMenu,
+    Lock,
+    Wallpaper,
+    WallpaperPicker,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    MicMute,
+    BrightnessUp,
+    BrightnessDown,
+    PlayPause,
+    NextSong,
+    PreviousSong,
+}
+
+/// Keys of their own, bound whatever is held.
+fn hardware(code: u32) -> Option<Spawn> {
+    Some(match code {
+        key::VOLUME_UP => Spawn::VolumeUp,
+        key::VOLUME_DOWN => Spawn::VolumeDown,
+        key::MUTE => Spawn::Mute,
+        key::MIC_MUTE => Spawn::MicMute,
+        key::BRIGHTNESS_UP => Spawn::BrightnessUp,
+        key::BRIGHTNESS_DOWN => Spawn::BrightnessDown,
+        key::PLAY_PAUSE => Spawn::PlayPause,
+        key::NEXT_SONG => Spawn::NextSong,
+        key::PREVIOUS_SONG => Spawn::PreviousSong,
+        _ => return None,
+    })
+}
+
+/// The `Mod` binds that start programs.
+fn launched(code: u32, shift: bool) -> Option<Spawn> {
+    Some(match (code, shift) {
+        (key::ENTER, false) => Spawn::Terminal,
+        (key::BACKSPACE, false) => Spawn::Launcher,
+        (key::ESC, false) => Spawn::PowerMenu,
+        (key::W, false) => Spawn::Wallpaper,
+        (key::W, true) => Spawn::WallpaperPicker,
+        _ => return None,
+    })
 }
 
 /// The held modifiers as the binds see them.
@@ -88,9 +149,20 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if code == key::BACKSPACE && held.ctrl && held.alt {
         return Some(Command::Quit);
     }
+    if let Some(spawn) = hardware(code) {
+        return Some(Command::Spawn(spawn));
+    }
+    // `Mod+Ctrl+L`: only with Super, since with `alt_is_mod` it means
+    // something else.
+    if code == key::L && held.logo && held.ctrl && !held.alt && !held.shift {
+        return Some(Command::Spawn(Spawn::Lock));
+    }
     let chord = chord(held, alt_is_mod)?;
     if code == key::O && chord.shift && !chord.alt {
         return Some(Command::ToggleOverlay);
+    }
+    if let Some(spawn) = launched(code, chord.shift).filter(|_| !chord.alt) {
+        return Some(Command::Spawn(spawn));
     }
     let action = match (chord.shift, chord.alt) {
         (false, false) => plain(code),
@@ -160,7 +232,6 @@ fn plain(code: u32) -> Option<Action> {
         key::EQUAL => Action::GrowWidth,
         key::F => Action::TogglePinFull,
         key::Q => Action::CloseFocused,
-        key::ENTER => Action::OpenWindow,
         _ => Action::FocusWorkspace(workspace(code)?),
     })
 }

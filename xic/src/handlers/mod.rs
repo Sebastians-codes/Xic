@@ -5,6 +5,10 @@
 pub mod wl_buffer;
 pub mod wl_callback;
 pub mod wl_compositor;
+pub mod wl_data_device;
+pub mod wl_data_device_manager;
+pub mod wl_data_offer;
+pub mod wl_data_source;
 pub mod wl_display;
 pub mod wl_fixes;
 pub mod wl_keyboard;
@@ -69,6 +73,10 @@ pub fn request(
         Iface::ZxdgDecorationManagerV1 => route!(zxdg_decoration_manager_v1),
         Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
         Iface::WlSeat => route!(wl_seat),
+        Iface::WlDataDeviceManager => route!(wl_data_device_manager),
+        Iface::WlDataDevice => route!(wl_data_device),
+        Iface::WlDataSource => route!(wl_data_source),
+        Iface::WlDataOffer => route!(wl_data_offer),
         Iface::WlPointer => route!(wl_pointer),
         Iface::WlKeyboard => route!(wl_keyboard),
         Iface::WlOutput => route!(wl_output),

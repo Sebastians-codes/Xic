@@ -18,6 +18,7 @@ pub mod peer;
 pub mod poll;
 #[allow(unsafe_code)]
 pub mod shm;
+pub mod spawn;
 
 use std::time::Duration;
 
@@ -50,6 +51,24 @@ pub enum Event {
     },
     Wheel {
         down: bool,
+    },
+    /// All of the keyboard's modifier state, for clients; comes with
+    /// `Modifiers`.
+    ModifierState {
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        group: u32,
+    },
+    /// A pointer button, by its evdev code.
+    Button {
+        code: u32,
+        pressed: bool,
+    },
+    /// Scrolling, in 24.8 fixed point surface units.
+    Axis {
+        horizontal: bool,
+        value: i32,
     },
     /// The last frame was shown and the next one is wanted.
     Frame,

@@ -33,4 +33,33 @@ pub enum Order {
         visible: bool,
     },
     Close(WindowRef),
+    /// A key for the focused client.
+    Key {
+        code: u32,
+        pressed: bool,
+    },
+    /// The keyboard went elsewhere: let go of every key.
+    ReleaseKeys,
+    Modifiers {
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        group: u32,
+    },
+    /// How held keys are to repeat: per second, after a delay in
+    /// milliseconds.
+    RepeatInfo {
+        rate: i32,
+        delay: i32,
+    },
+    /// A button of the pointer, for the surface under it.
+    Button {
+        code: u32,
+        pressed: bool,
+    },
+    /// Scrolling, in 24.8 fixed point.
+    Axis {
+        horizontal: bool,
+        value: i32,
+    },
 }

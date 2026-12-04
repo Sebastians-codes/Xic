@@ -44,6 +44,9 @@ pub fn each(scene: &Scene, mut emit: impl FnMut(Instance)) {
             Content::Fill => show(rect),
             Content::Border(width) => sides(rect, width).into_iter().for_each(show),
             Content::Number(value) => digits(rect, value, show),
+            // Clients' pixels are not uploaded yet: they come with M4's
+            // textures.
+            Content::Surface(_) => {}
         }
     }
 }

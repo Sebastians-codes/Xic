@@ -24,6 +24,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             }
             let resources = &mut *cx.resources;
             resources.surfaces.destroy(surface, &mut resources.effects);
+            cx.shared.changed = true;
             cx.settle_surfaces()
         }
         Request::Attach { buffer, x, y } => attach(cx, id, object, surface, buffer, (x, y)),
@@ -172,6 +173,7 @@ fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
     committed
         .map_err(|_| Fault::protocol(id, error::INVALID_SIZE, "size not divisible by the scale"))?;
     cx.settle_surfaces()?;
+    cx.shared.changed = true;
     match role {
         Some((xdg, happened)) => shell_follow(cx, xdg, happened),
         None => Ok(()),

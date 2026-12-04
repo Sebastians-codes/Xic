@@ -274,6 +274,28 @@ fn accepts_the_deepest_tree_and_rejects_deeper() {
 }
 
 #[test]
+fn each_change_of_content_counts_and_says_what_it_damaged() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    let first = c.surfaces.get(id).unwrap().current.version;
+    c.commit(id);
+    assert_eq!(
+        c.surfaces.get(id).unwrap().current.version,
+        first,
+        "nothing changed"
+    );
+    let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+    pending.damage.push(Rect::new(0, 0, 2, 2));
+    pending.buffer_damage.push(Rect::new(10, 10, 3, 3));
+    pending.scale = Some(2);
+    c.commit(id);
+    let current = &c.surfaces.get(id).unwrap().current;
+    assert_eq!(current.version, first + 1);
+    assert_eq!(current.recent[0], Rect::new(0, 0, 7, 7));
+    assert_eq!(current.recent[1], EVERYTHING, "attached without saying");
+}
+
+#[test]
 fn accepts_the_most_subsurfaces_and_rejects_more() {
     let mut c = Client::new();
     let parent = c.surfaces.create();

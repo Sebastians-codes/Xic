@@ -6,6 +6,7 @@ use std::time::Duration;
 use wire::proto::{wl_keyboard, xdg_toplevel, xdg_wm_base};
 
 use super::{ClientId, Cx, Data, Fault, Order, Server, WindowRef};
+use crate::log::Level;
 use crate::shell::{Kind, XdgId};
 use crate::surface::SurfaceId;
 
@@ -49,21 +50,18 @@ impl Cx<'_> {
             return Ok(());
         };
         let toplevel = t.object;
-        match self.resources.ping {
-            Some((_, sent)) if self.shared.now.saturating_sub(sent) >= PING_TIMEOUT => {
-                return Err(Fault::protocol(
-                    base,
-                    xdg_wm_base::error::UNRESPONSIVE,
-                    "no answer to ping",
-                ));
-            }
-            Some(_) => {}
-            None => {
-                let serial = self.shared.next_serial();
-                self.resources.ping = Some((serial, self.shared.now));
-                self.send(base, |out| xdg_wm_base::ev::ping(out, base, serial))?;
-            }
+        let hung = self
+            .resources
+            .ping
+            .is_some_and(|(_, sent)| self.shared.now.saturating_sub(sent) >= PING_TIMEOUT);
+        if hung {
+            return Err(Fault::protocol(
+                base,
+                xdg_wm_base::error::UNRESPONSIVE,
+                "no answer to ping",
+            ));
         }
+        self.ping_if_quiet()?;
         self.send(toplevel, |out| xdg_toplevel::ev::close(out, toplevel))
     }
 
@@ -84,14 +82,35 @@ impl Cx<'_> {
                 wl_keyboard::ev::leave(out, object, serial, surface)
             });
         }
+        // The keys already held, so that their releases make sense.
+        let mut keys = [0; 128];
+        let mut used = 0;
+        for (code, word) in self.shared.seat.keys.iter().zip(keys.chunks_mut(4)) {
+            word.copy_from_slice(&code.to_ne_bytes());
+            used += 4;
+        }
         self.send(object, |out| {
-            wl_keyboard::ev::enter(out, object, serial, surface, &[])?;
-            wl_keyboard::ev::modifiers(out, object, serial, 0, 0, 0, 0)
-        })
+            wl_keyboard::ev::enter(out, object, serial, surface, &keys[..used])
+        })?;
+        self.send_modifiers(object)
+    }
+
+    /// Asks the client whether it is still there, unless already waiting.
+    pub fn ping_if_quiet(&mut self) -> Result<(), Fault> {
+        if self.resources.ping.is_some() {
+            return Ok(());
+        }
+        let base = self.resources.shell.iter().next().map(|(_, x)| x.base);
+        let Some(base) = base else {
+            return Ok(());
+        };
+        let serial = self.shared.next_serial();
+        self.resources.ping = Some((serial, self.shared.now));
+        self.send(base, |out| xdg_wm_base::ev::ping(out, base, serial))
     }
 
     /// Dismisses the popups that asked to go when focus leaves.
-    fn drop_grabs(&mut self) -> Result<(), Fault> {
+    pub(super) fn drop_grabs(&mut self) -> Result<(), Fault> {
         for index in 0..self.resources.shell.capacity() {
             let grabbed = self.resources.shell.at(index).filter(|&c| {
                 let x = self.resources.shell.get(c);
@@ -146,10 +165,12 @@ impl Server {
             let surface = self.surface_of(new);
             self.on_client(new.client, |cx| {
                 cx.toplevel_shape(new.xdg, |s| s.activated = true);
+                cx.ping_if_quiet()?;
                 match surface {
                     Some((object, _)) => cx.keyboard_focus(object, true),
                     None => Ok(()),
-                }
+                }?;
+                cx.offer_selection()
             });
         }
     }
@@ -175,6 +196,17 @@ impl Server {
             }),
             Order::Focus(window) => self.focus(window),
             Order::Close(window) => self.on_client(window.client, |cx| cx.close(window.xdg)),
+            Order::Key { code, pressed } => self.key(code, pressed),
+            Order::ReleaseKeys => self.release_keys(),
+            Order::Modifiers {
+                depressed,
+                latched,
+                locked,
+                group,
+            } => self.modifiers([depressed, latched, locked, group]),
+            Order::RepeatInfo { rate, delay } => self.repeat_info(rate, delay),
+            Order::Button { code, pressed } => self.button(code, pressed),
+            Order::Axis { horizontal, value } => self.axis(horizontal, value),
         }
     }
 
@@ -194,6 +226,39 @@ impl Server {
                 Ok(())
             });
         }
+    }
+
+    /// When the next unanswered ping will have waited too long; `None` with
+    /// nothing outstanding, so an idle server asks for no wake.
+    pub fn ping_deadline(&self) -> Option<Duration> {
+        let waiting = self.clients().filter(|(_, c)| !c.resources.hung);
+        let due = waiting.filter_map(|(_, c)| Some(c.resources.ping?.1 + PING_TIMEOUT));
+        due.min()
+    }
+
+    /// Marks the clients that have not answered in time as hung. Asked to
+    /// close a window of theirs, they are dropped.
+    pub fn check_pings(&mut self) {
+        let now = self.shared.now;
+        for index in 0..self.clients.capacity() {
+            let found = self.clients.handle_at(index);
+            let Some(client) = found.and_then(|id| self.clients.get_mut(id)) else {
+                continue;
+            };
+            let late = client
+                .resources
+                .ping
+                .is_some_and(|(_, sent)| now >= sent + PING_TIMEOUT);
+            if late && !client.resources.hung {
+                client.resources.hung = true;
+                crate::log!(Level::Warn, "a client has stopped answering");
+            }
+        }
+    }
+
+    /// Whether the client has stopped answering pings.
+    pub fn hung(&self, id: ClientId) -> bool {
+        self.client(id).is_some_and(|c| c.resources.hung)
     }
 
     /// Whether some visible surface waits to draw its next frame.

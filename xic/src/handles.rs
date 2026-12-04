@@ -53,6 +53,14 @@ impl<T> Default for Slots<T> {
     }
 }
 
+#[cfg(test)]
+impl<T> Handle<T> {
+    /// A handle to nothing, for tests that only compare names.
+    pub fn dangling() -> Self {
+        Slots::handle(0, u32::MAX)
+    }
+}
+
 impl<T> Slots<T> {
     fn handle(index: u32, generation: u32) -> Handle<T> {
         Handle {

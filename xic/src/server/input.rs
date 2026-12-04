@@ -1,0 +1,281 @@
+//! Keys and the pointer, from the backend to the client that has them.
+
+use wire::codec::Fixed;
+use wire::proto::{wl_keyboard, wl_pointer};
+
+use super::{ClientId, Cx, Data, Fault, Server};
+
+/// More keys or buttons than anyone holds; further ones are not remembered.
+const MOST_HELD: usize = 32;
+/// Repeats per second and the delay before them in milliseconds, until the
+/// backend says otherwise.
+pub const REPEAT: (i32, i32) = (25, 600);
+
+/// What the seat holds, for whoever gets focus next.
+#[derive(Debug)]
+pub struct Seat {
+    /// Keys held, by evdev code.
+    pub keys: Vec<u32>,
+    pub modifiers: [u32; 4],
+    pub repeat: (i32, i32),
+    /// The surface under the pointer.
+    pub pointer: Option<Under>,
+    pub buttons: Vec<u32>,
+}
+
+impl Default for Seat {
+    fn default() -> Self {
+        Seat {
+            keys: Vec::with_capacity(MOST_HELD),
+            modifiers: [0; 4],
+            repeat: REPEAT,
+            pointer: None,
+            buttons: Vec::with_capacity(MOST_HELD),
+        }
+    }
+}
+
+/// A surface a point is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    pub client: ClientId,
+    /// Its `wl_surface`.
+    pub surface: u32,
+    /// Where its top left corner is on the monitor.
+    pub origin: (i32, i32),
+    pub popup: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Under {
+    pub hit: Hit,
+    /// The pointer in the surface.
+    pub at: (i32, i32),
+}
+
+fn fixed(whole: i32) -> Fixed {
+    Fixed(whole.saturating_mul(256))
+}
+
+fn hold(held: &mut Vec<u32>, code: u32, pressed: bool) {
+    match held.iter().position(|&c| c == code) {
+        Some(at) if !pressed => {
+            held.remove(at);
+        }
+        None if pressed && held.len() < MOST_HELD => held.push(code),
+        _ => {}
+    }
+}
+
+impl Cx<'_> {
+    /// Runs `send` for every object of the client that stands for `kind`.
+    pub fn each(
+        &mut self,
+        kind: fn(&Data) -> bool,
+        mut send: impl FnMut(&mut Self, u32, u32) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
+        for object in 0..self.resources.objects() {
+            if kind(self.resources.data(object)) {
+                let version = self.objects.get(object).map_or(1, |o| o.version);
+                send(self, object, version)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn each_pointer(
+        &mut self,
+        mut send: impl FnMut(&mut Self, u32) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
+        self.each(
+            |d| matches!(d, Data::Pointer),
+            |cx, object, version| {
+                send(cx, object)?;
+                match version {
+                    ..5 => Ok(()),
+                    _ => cx.send(object, |out| wl_pointer::ev::frame(out, object)),
+                }
+            },
+        )
+    }
+
+    fn key(&mut self, code: u32, pressed: bool) -> Result<(), Fault> {
+        let serial = self.shared.next_serial();
+        let time = self.shared.now.as_millis() as u32;
+        let state = match pressed {
+            true => wl_keyboard::key_state::PRESSED,
+            false => wl_keyboard::key_state::RELEASED,
+        };
+        self.each(
+            |d| matches!(d, Data::Keyboard),
+            |cx, object, _| {
+                cx.send(object, |out| {
+                    wl_keyboard::ev::key(out, object, serial, time, code, state)
+                })
+            },
+        )
+    }
+
+    pub fn send_modifiers(&mut self, object: u32) -> Result<(), Fault> {
+        let serial = self.shared.next_serial();
+        let [depressed, latched, locked, group] = self.shared.seat.modifiers;
+        self.send(object, |out| {
+            wl_keyboard::ev::modifiers(out, object, serial, depressed, latched, locked, group)
+        })
+    }
+
+    /// `leave` or `enter` for the surface the pointer moved off or onto.
+    fn pointer_crossed(&mut self, under: Under, entered: bool) -> Result<(), Fault> {
+        let surface = under.hit.surface;
+        if self.resources.surface(surface).is_none() {
+            return Ok(());
+        }
+        let serial = self.shared.next_serial();
+        let (x, y) = under.at;
+        self.each_pointer(|cx, object| {
+            cx.send(object, |out| match entered {
+                true => wl_pointer::ev::enter(out, object, serial, surface, fixed(x), fixed(y)),
+                false => wl_pointer::ev::leave(out, object, serial, surface),
+            })
+        })
+    }
+}
+
+impl Server {
+    /// The client with keyboard focus.
+    fn typing(&self) -> Option<ClientId> {
+        self.shared.focus.map(|f| f.client)
+    }
+
+    pub(super) fn key(&mut self, code: u32, pressed: bool) {
+        hold(&mut self.shared.seat.keys, code, pressed);
+        if let Some(client) = self.typing() {
+            self.on_client(client, |cx| cx.key(code, pressed));
+        }
+    }
+
+    pub(super) fn release_keys(&mut self) {
+        while let Some(&code) = self.shared.seat.keys.last() {
+            self.key(code, false);
+        }
+        self.modifiers([0; 4]);
+    }
+
+    pub(super) fn modifiers(&mut self, state: [u32; 4]) {
+        self.shared.seat.modifiers = state;
+        if let Some(client) = self.typing() {
+            self.on_client(client, |cx| {
+                cx.each(
+                    |d| matches!(d, Data::Keyboard),
+                    |cx, object, _| cx.send_modifiers(object),
+                )
+            });
+        }
+    }
+
+    pub(super) fn repeat_info(&mut self, rate: i32, delay: i32) {
+        self.shared.seat.repeat = (rate, delay);
+        self.each_client(|cx| {
+            cx.each(
+                |d| matches!(d, Data::Keyboard),
+                |cx, object, version| match version {
+                    ..4 => Ok(()),
+                    _ => cx.send(object, |out| {
+                        wl_keyboard::ev::repeat_info(out, object, rate, delay)
+                    }),
+                },
+            )
+        });
+    }
+
+    /// The pointer is at `point` of the monitor, over `hit`. While a button
+    /// is held it stays with the surface it was pressed on.
+    pub fn pointer_to(&mut self, point: Option<(i32, i32)>, hit: Option<Hit>) {
+        let before = self.shared.seat.pointer;
+        let grabbed = !self.shared.seat.buttons.is_empty();
+        let hit = match before {
+            Some(under) if grabbed && point.is_some() => Some(under.hit),
+            _ => hit,
+        };
+        let now = hit.zip(point).map(|(hit, (x, y))| Under {
+            hit,
+            at: (x - hit.origin.0, y - hit.origin.1),
+        });
+        self.shared.seat.pointer = now;
+        let name = |u: Under| (u.hit.client, u.hit.surface);
+        if before.map(name) != now.map(name) {
+            if let Some(old) = before {
+                self.on_client(old.hit.client, |cx| cx.pointer_crossed(old, false));
+            }
+            if let Some(new) = now {
+                self.on_client(new.hit.client, |cx| cx.pointer_crossed(new, true));
+            }
+        } else if let Some(new) = now.filter(|n| before.map(|b| b.at) != Some(n.at)) {
+            let time = self.shared.now.as_millis() as u32;
+            let (x, y) = new.at;
+            self.on_client(new.hit.client, |cx| {
+                cx.each_pointer(|cx, object| {
+                    cx.send(object, |out| {
+                        wl_pointer::ev::motion(out, object, time, fixed(x), fixed(y))
+                    })
+                })
+            });
+        }
+    }
+
+    pub(super) fn button(&mut self, code: u32, pressed: bool) {
+        hold(&mut self.shared.seat.buttons, code, pressed);
+        let Some(under) = self.shared.seat.pointer else {
+            return;
+        };
+        if pressed {
+            self.press_outside_popups(under.hit);
+        }
+        let time = self.shared.now.as_millis() as u32;
+        let state = match pressed {
+            true => wl_pointer::button_state::PRESSED,
+            false => wl_pointer::button_state::RELEASED,
+        };
+        self.on_client(under.hit.client, |cx| {
+            if pressed {
+                cx.ping_if_quiet()?;
+            }
+            let serial = cx.shared.next_serial();
+            cx.each_pointer(|cx, object| {
+                cx.send(object, |out| {
+                    wl_pointer::ev::button(out, object, serial, time, code, state)
+                })
+            })
+        });
+    }
+
+    /// A click elsewhere ends the grabs of menus.
+    fn press_outside_popups(&mut self, hit: Hit) {
+        for index in 0..self.clients.capacity() {
+            let Some(id) = self.clients.handle_at(index) else {
+                continue;
+            };
+            if id != hit.client || !hit.popup {
+                self.on_client(id, |cx| cx.drop_grabs());
+            }
+        }
+    }
+
+    pub(super) fn axis(&mut self, horizontal: bool, value: i32) {
+        let Some(under) = self.shared.seat.pointer else {
+            return;
+        };
+        let time = self.shared.now.as_millis() as u32;
+        let axis = match horizontal {
+            true => wl_pointer::axis::HORIZONTAL_SCROLL,
+            false => wl_pointer::axis::VERTICAL_SCROLL,
+        };
+        self.on_client(under.hit.client, |cx| {
+            cx.each_pointer(|cx, object| {
+                cx.send(object, |out| {
+                    wl_pointer::ev::axis(out, object, time, axis, Fixed(value))
+                })
+            })
+        });
+    }
+}

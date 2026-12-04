@@ -8,7 +8,7 @@ use wire::proto::{wl_buffer, wl_shm, wl_shm_pool, wl_surface};
 use super::Nested;
 use super::objects::Role;
 use crate::backend::shm::Mapping;
-use crate::render::cpu::{self, Canvas};
+use crate::render::cpu::{self, Canvas, Pixels};
 use crate::render::scene::Scene;
 
 const COUNT: usize = 2;
@@ -72,7 +72,12 @@ impl Nested {
 
     /// Shows `scene`, drawing only what changed. With `again`, asks the host
     /// to say when the next frame is due.
-    pub fn present(&mut self, scene: &Scene, again: bool) -> io::Result<Presented> {
+    pub fn present(
+        &mut self,
+        scene: &Scene,
+        again: bool,
+        pixels: &mut impl Pixels,
+    ) -> io::Result<Presented> {
         if !self.setup.configured || self.waiting {
             return Ok(Presented::Later);
         }
@@ -90,17 +95,23 @@ impl Nested {
             if changed.is_empty() {
                 changed.push(Rect::new(0, 0, 1, 1));
             }
-            self.commit(scene, &changed, again)
+            self.commit(scene, &changed, again, pixels)
         };
         self.buffers.changed = changed;
         result
     }
 
-    fn commit(&mut self, scene: &Scene, changed: &[Rect], again: bool) -> io::Result<Presented> {
+    fn commit(
+        &mut self,
+        scene: &Scene,
+        changed: &[Rect],
+        again: bool,
+        pixels: &mut impl Pixels,
+    ) -> io::Result<Presented> {
         let Some(index) = self.buffers.free() else {
             return Ok(Presented::Later);
         };
-        self.draw(index, scene);
+        self.draw(index, scene, pixels);
         let surface = self.setup.surface;
         let buffer = self.buffers.buffers[index].id;
         self.send(|out| {
@@ -122,7 +133,7 @@ impl Nested {
 
     /// Brings a free buffer up to date, redrawing what differs from its own
     /// old content.
-    fn draw(&mut self, index: usize, scene: &Scene) {
+    fn draw(&mut self, index: usize, scene: &Scene, clients: &mut impl Pixels) {
         let Buffers {
             memory,
             size,
@@ -141,7 +152,7 @@ impl Nested {
             pixels,
             size: *size,
         }
-        .draw(scene, stale);
+        .draw(scene, stale, clients);
         buffer.holds.get_or_insert_default().copy_from(scene);
     }
 

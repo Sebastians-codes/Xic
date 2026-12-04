@@ -6,6 +6,7 @@
 
 mod arrange;
 mod recording;
+mod seat;
 
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -14,15 +15,17 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use layout::Size;
+use layout::{Point, Size};
 use wire::conn::{Conn, Fill};
 
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{Nested, Presented};
 use crate::backend::poll::PollSet;
+use crate::backend::spawn::Spawner;
 use crate::backend::{Event, cpu_time, peer};
 use crate::desktop::{self, Desktop};
+use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
@@ -75,6 +78,8 @@ pub struct EventLoop {
     /// Reused while passing wishes and orders between server and desktop.
     wishes: Vec<Wish>,
     orders: Vec<Order>,
+    spawns: Vec<Spawn>,
+    spawner: Spawner,
     /// The monitor size the clients were last told.
     told_size: Size,
     listener: Option<Listener>,
@@ -113,7 +118,13 @@ impl EventLoop {
     }
 
     fn new(settings: Settings, backend: Backend, options: desktop::Options) -> Self {
+        let spawner = match backend {
+            Backend::Headless(_) => Spawner::Keep(Vec::new()),
+            Backend::Nested(_) => Spawner::Run,
+        };
         EventLoop {
+            spawns: Vec::new(),
+            spawner,
             server: Server::new(settings.globals),
             backend,
             desktop: Desktop::new(options),
@@ -143,6 +154,11 @@ impl EventLoop {
     /// Shows or hides the debug overlay; it changes only what is drawn.
     pub fn show_overlay(&mut self, show: bool) {
         self.desktop.show_overlay(show);
+    }
+
+    /// What programs were started with, where they are only kept.
+    pub fn spawned(&self) -> &[Command] {
+        self.spawner.kept()
     }
 
     pub fn wakeups(&self) -> &Wakeups {
@@ -236,11 +252,18 @@ impl EventLoop {
                 self.desktop.set_time(now);
                 self.refusing = None;
             }
-            Input::Due => self.desktop.timeout(),
+            Input::Due => {
+                self.desktop.timeout();
+                self.server.check_pings();
+            }
             Input::Host => self.hear_host(),
             Input::Backend(event) => {
                 if event == Event::Frame {
                     self.server.frame();
+                }
+                if let Event::Pointer { x, y } = event {
+                    let popup = self.popup_at(Point { x, y }).is_some();
+                    self.desktop.set_on_popup(popup);
                 }
                 self.desktop.handle(event, self.server.shared.now);
             }
@@ -291,11 +314,17 @@ impl EventLoop {
         }
     }
 
+    /// When something is due without any event: a repeating key, or a ping
+    /// waiting too long for its answer.
+    fn deadline(&self) -> Option<Duration> {
+        let due = [self.desktop.deadline(), self.server.ping_deadline()];
+        due.into_iter().flatten().min()
+    }
+
     /// How long a wait without a limit may take: `None`, for ever, unless
-    /// something is due, which only a held key makes so.
+    /// something is due.
     pub fn sleep_limit(&self) -> Option<Duration> {
-        let due = self.desktop.deadline()?;
-        Some(due.saturating_sub(self.now()))
+        Some(self.deadline()?.saturating_sub(self.now()))
     }
 
     /// Shows the desktop if it changed and the backend can take a frame.
@@ -304,12 +333,20 @@ impl EventLoop {
             return Ok(());
         };
         let waiting = self.server.wants_frames();
-        if (self.desktop.dirty() || waiting) && nested.ready() {
+        let new = self.desktop.dirty() || self.server.shared.changed;
+        if (new || waiting) && nested.ready() {
             // The clock is only read for the overlay.
             let started = self.desktop.overlay_shown().then(cpu_time::thread);
-            self.desktop.compose(&mut self.scene);
+            let server = &self.server;
+            self.desktop
+                .compose(&mut self.scene, |window, rect, popups, out| {
+                    server.compose(window, rect, popups, out);
+                });
             let again = self.desktop.animating() || waiting;
-            let presented = nested.present(&self.scene, again)?;
+            let mut pixels = self.server.pixels();
+            let presented = nested.present(&self.scene, again, &mut pixels)?;
+            pixels.finish();
+            self.server.shared.changed = false;
             if let Some(started) = started {
                 let cost = cpu_time::thread().saturating_sub(started);
                 self.desktop.frame_cost(cost);
@@ -319,6 +356,15 @@ impl EventLoop {
             }
         }
         nested.flush()
+    }
+
+    /// Runs until there is a monitor, or the window is gone: clients that
+    /// find none give up, so they are let in only after this.
+    pub fn wait_for_monitor(&mut self) -> io::Result<()> {
+        while self.desktop.output().is_none() && !self.desktop.wants_to_quit() {
+            self.turn(None)?;
+        }
+        Ok(())
     }
 
     /// Runs until the window is closed or the emergency exit is pressed.
@@ -390,7 +436,7 @@ impl EventLoop {
         let limit = [timeout, self.sleep_limit()].into_iter().flatten().min();
         let ready = self.polled.wait(limit)?;
         let now = self.now();
-        let due = self.desktop.deadline().is_some_and(|due| due <= now);
+        let due = self.deadline().is_some_and(|due| due <= now);
         if ready > 0 || due {
             self.wakeups.record();
             self.input(Input::Clock(now));
@@ -408,7 +454,7 @@ impl EventLoop {
             }
         }
         // After what arrived: a key released just now repeats no more.
-        if self.desktop.deadline().is_some_and(|due| due <= now) {
+        if self.deadline().is_some_and(|due| due <= now) {
             self.input(Input::Due);
         }
         if listening && self.polled.readable(0) {

@@ -23,11 +23,14 @@ impl EventLoop {
                 }
             }
             self.server.shared.new_window_size = self.desktop.new_window_size();
+            self.server.serve_clipboard();
+            self.follow_pointer();
             self.server.tell();
             // Telling a client can fail it, and its windows then leave.
             if self.server.shared.wishes.is_empty() {
-                return;
+                break;
             }
         }
+        self.start_programs();
     }
 }
