@@ -1,5 +1,5 @@
 //! X11 through a satellite beside xic: it is run, programs are told its
-//! display, and it is run again when it ends. A shell command stands in for
+//! display, and it is run again when it ends. System programs stand in for
 //! it; its own file, since it starts processes.
 
 mod client;
@@ -48,18 +48,11 @@ fn terminal_environment(server: &mut EventLoop) -> Option<String> {
 fn programs_are_told_the_free_display_the_satellite_serves() {
     let (mut server, dir) = listening("x-serve");
     assert_eq!(terminal_environment(&mut server), None, "nothing serves X");
-    // Runs until killed; `:1` is its argument.
-    let script = dir.join("satellite");
-    fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    make_runnable(&script);
-    server.serve_x11(script.to_str().unwrap(), dir.clone());
+    // Runs until killed, printing its argument. No script of our own: one
+    // just written may not be runnable while another test's child holds it.
+    server.serve_x11("yes", dir);
     assert_eq!(server.x_display(), Some(1));
     assert_eq!(terminal_environment(&mut server), Some(":1".into()));
-}
-
-fn make_runnable(path: &PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
