@@ -26,6 +26,11 @@ pub struct Renderer {
     device: Device,
     /// A submitted frame has not been waited for.
     drawing: bool,
+    /// A submission or its wait failed: the fence may still be in use, so
+    /// nothing more may be submitted.
+    broken: bool,
+    /// In nanoseconds.
+    limit: u64,
 }
 
 impl Renderer {
@@ -39,7 +44,14 @@ impl Renderer {
             pipeline,
             device,
             drawing: false,
+            broken: false,
+            limit: LIMIT,
         })
+    }
+
+    /// Shortens how long a frame may take, so a test can run into it.
+    pub fn limit_wait(&mut self, limit: Duration) {
+        self.limit = u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX);
     }
 
     /// The GPU's name and queue priority, for logs.
@@ -68,9 +80,23 @@ impl Renderer {
             return Err(Error::TooMuch);
         }
         target.count(count as u32);
-        self.commands.submit_draw()?;
+        let submitted = self.commands.submit_draw();
+        self.checked(submitted)?;
         self.drawing = true;
         Ok(())
+    }
+
+    fn usable(&self) -> Result<(), Error> {
+        match self.broken {
+            true => Err(Error::Broken),
+            false => Ok(()),
+        }
+    }
+
+    /// Gives the renderer up when submitting or waiting failed.
+    fn checked(&mut self, result: Result<(), Error>) -> Result<(), Error> {
+        self.broken |= result.is_err();
+        result
     }
 
     /// The target for `size`, with the commands recorded for it.
@@ -87,11 +113,13 @@ impl Renderer {
     /// Waits for the frame being drawn, if any, and returns what drawing it
     /// took on the GPU.
     pub fn finish(&mut self) -> Result<Option<Duration>, Error> {
+        self.usable()?;
         if !self.drawing {
             return Ok(None);
         }
         self.drawing = false;
-        self.commands.wait(LIMIT)?;
+        let waited = self.commands.wait(self.limit);
+        self.checked(waited)?;
         let ns = self.commands.drawing_ns(&self.device)?;
         Ok(Some(Duration::from_nanos(ns)))
     }
@@ -102,8 +130,10 @@ impl Renderer {
         if self.target.is_none() {
             return Err(Error::NoFrame);
         }
-        self.commands.submit_copy()?;
-        self.commands.wait(LIMIT)?;
+        let submitted = self.commands.submit_copy();
+        self.checked(submitted)?;
+        let waited = self.commands.wait(self.limit);
+        self.checked(waited)?;
         if let Some(target) = &self.target {
             target.copy_pixels(pixels);
         }

@@ -15,7 +15,7 @@ use xic::desktop::{Desktop, Options};
 use xic::input::bindings::key;
 use xic::render::cpu::{self, Canvas};
 use xic::render::scene::Scene;
-use xic::render::vulkan::Renderer;
+use xic::render::vulkan::{Error, Renderer};
 
 const SIZE: Size = Size { w: 2560, h: 1600 };
 
@@ -99,6 +99,30 @@ fn a_new_size_is_drawn_right_too() {
     );
     desktop.compose(&mut scene);
     assert_same(&mut renderer, &scene);
+}
+
+/// A fence whose wait failed is still in use: submitting with it again is not
+/// allowed, so the renderer must give up.
+#[test]
+fn after_a_wait_that_timed_out_nothing_more_is_submitted() {
+    let (mut renderer, mut desktop) = (renderer(), desktop());
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    renderer.draw(&scene).unwrap();
+    renderer.finish().unwrap();
+    renderer.limit_wait(Duration::ZERO);
+    renderer.draw(&scene).unwrap();
+    assert!(
+        renderer.finish().is_err(),
+        "the frame cannot be done already"
+    );
+    renderer.limit_wait(Duration::from_secs(2));
+    assert!(matches!(renderer.draw(&scene), Err(Error::Broken)));
+    assert!(matches!(renderer.finish(), Err(Error::Broken)));
+    assert!(matches!(
+        renderer.read_back(&mut Vec::new()),
+        Err(Error::Broken)
+    ));
 }
 
 #[test]

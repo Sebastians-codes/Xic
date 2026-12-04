@@ -41,6 +41,8 @@ pub enum Error {
     TooMuch,
     /// Nothing has been sized or drawn yet.
     NoFrame,
+    /// A submission could not be waited for: the renderer is done for.
+    Broken,
 }
 
 impl fmt::Display for Error {
@@ -51,6 +53,9 @@ impl fmt::Display for Error {
             Error::Call(call, result) => write!(f, "{call} failed: {result}"),
             Error::TooMuch => f.write_str("the scene has too many rectangles"),
             Error::NoFrame => f.write_str("no frame has been drawn"),
+            Error::Broken => {
+                f.write_str("the GPU did not finish in time: the renderer is unusable")
+            }
         }
     }
 }
