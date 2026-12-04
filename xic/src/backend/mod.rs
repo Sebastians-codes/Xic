@@ -2,7 +2,11 @@
 //! nothing about protocols. Also the other system calls of the loop.
 
 pub mod clock;
+#[allow(unsafe_code)]
+pub mod cpu_time;
 pub mod headless;
+#[allow(unsafe_code)]
+pub mod inotify;
 pub mod listener;
 #[allow(unsafe_code)]
 pub mod mapping;

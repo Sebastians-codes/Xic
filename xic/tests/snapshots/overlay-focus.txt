@@ -1,0 +1,12 @@
+scene 1000x600
+Fill 0,0 1000x600 #1d1f21
+Number(1) 0,0 1000x600 #373b41
+Fill 4,4 494x592 #cc6666
+Number(1) 4,4 494x592 #1d1f21
+Fill 502,4 494x592 #b5bd68
+Number(2) 502,4 494x592 #1d1f21
+Border(3) 4,4 494x592 #ffffff
+Border(2) 502,4 494x592 #ff00ff
+Border(2) 4,4 494x592 #ff00ff
+Fill 8,8 200x60 #000000
+Number(321) 8,8 200x60 #00ff66

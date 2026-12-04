@@ -76,6 +76,40 @@ fn a_stacked_column_after_consuming() {
 }
 
 #[test]
+fn the_overlay_adds_the_damage_and_the_frame_cost_on_top() {
+    let mut desktop = desktop(2);
+    let plain = {
+        let mut scene = Scene::default();
+        desktop.compose(&mut scene);
+        scene.dump()
+    };
+    chord(&mut desktop, LOGO | SHIFT, key::O);
+    assert!(desktop.overlay_shown() && desktop.dirty());
+    desktop.frame_cost(Duration::from_micros(321));
+    assert!(desktop.dirty());
+    // The first frame with it counts everything as redrawn.
+    matches(&mut desktop, "overlay-first");
+    // Moving focus redraws only the two windows and the ring.
+    chord(&mut desktop, LOGO, key::H);
+    matches(&mut desktop, "overlay-focus");
+    chord(&mut desktop, LOGO | SHIFT, key::O);
+    chord(&mut desktop, LOGO, key::L);
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    assert_eq!(scene.dump(), plain, "off, it leaves nothing behind");
+}
+
+#[test]
+fn a_frame_cost_asks_for_no_frame() {
+    let mut desktop = desktop(1);
+    desktop.show_overlay(true);
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    desktop.frame_cost(Duration::from_micros(9));
+    assert!(!desktop.dirty() && !desktop.animating());
+}
+
+#[test]
 fn fullscreen_has_no_ring() {
     let mut desktop = desktop(2);
     chord(&mut desktop, LOGO | SHIFT, key::F);

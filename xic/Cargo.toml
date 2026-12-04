@@ -11,6 +11,8 @@ name = "xic"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
+# xic-watch and xic-bench are tools beside it.
+default-run = "xic"
 
 [dependencies]
 layout = { path = "layout" }

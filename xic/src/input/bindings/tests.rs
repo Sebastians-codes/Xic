@@ -20,7 +20,7 @@ const ALT: Held = Held {
 fn layout(code: u32, held: Held) -> Option<Action> {
     match press(code, held, false)? {
         Command::Layout(action) => Some(action),
-        Command::Quit => panic!("quit"),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -154,6 +154,16 @@ fn rejects_repeating_what_opens_closes_toggles_or_switches() {
     }
     for code in [key::F, key::DIGIT_1] {
         assert!(!repeats(&layout(code, SHIFT).unwrap()), "{code}");
+    }
+}
+
+#[test]
+fn accepts_mod_shift_o_for_the_overlay_and_rejects_o_otherwise() {
+    assert_eq!(press(key::O, SHIFT, false), Some(Command::ToggleOverlay));
+    let alt_shift = Held { shift: true, ..ALT };
+    assert_eq!(press(key::O, alt_shift, true), Some(Command::ToggleOverlay));
+    for held in [LOGO, LOGO_ALT, Held::default()] {
+        assert_eq!(press(key::O, held, false), None, "{held:?}");
     }
 }
 

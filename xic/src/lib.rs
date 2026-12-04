@@ -4,6 +4,7 @@
 
 pub mod args;
 pub mod backend;
+pub mod bench;
 pub mod config;
 pub mod desktop;
 pub mod event_loop;

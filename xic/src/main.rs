@@ -59,6 +59,7 @@ fn nested(demo: u32) -> io::Result<()> {
             "clients can connect with WAYLAND_DISPLAY={name}"
         );
     }
+    server.show_overlay(std::env::var_os(config::OVERLAY_VARIABLE).is_some_and(|v| !v.is_empty()));
     server.run()
 }
 

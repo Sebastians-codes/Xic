@@ -2,4 +2,5 @@
 //! draws it into memory. Neither knows about backends or protocols.
 
 pub mod cpu;
+pub mod overlay;
 pub mod scene;

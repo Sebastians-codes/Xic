@@ -182,8 +182,13 @@ Fast iteration is a requirement, not a nicety:
   niri, most Super binds never reach a window, so run
   `XIC_NESTED_MOD=alt cargo run -- --demo 5`: Alt is then Mod as well, and
   Ctrl stands in for the Alt of `Mod+Alt` binds. Ctrl+Alt+Backspace quits.
-- **`scripts/dev.sh`** watches the source, rebuilds, restarts nested xic
-  inside niri, and opens the standard set of test clients.
+- **`scripts/dev.sh`** watches the source (inotify, through our `xic-watch`
+  tool: no polling), rebuilds, restarts nested xic inside niri, and opens the
+  standard set of test clients.
+- **Debug overlay:** `Mod+Shift+O`, or `XIC_OVERLAY=1`: outlines around what
+  a frame redrew and the last frame's CPU time in µs.
+- **Frame cost:** `cargo run --release --bin xic-bench [W H]` composes and
+  draws the demo scene and reports CPU time per frame against the budget.
 - **The fast suite on every save** (< 5 s; `layout` alone in well under 1 s).
 - **Record & replay:** `XIC_RECORD=a.xicrec cargo run -- --demo 5`, then
   `cargo run -- replay a.xicrec --dump [--until N]`. A recording kept as a

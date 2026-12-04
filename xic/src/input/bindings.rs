@@ -13,6 +13,7 @@ pub mod key {
     pub const BACKSPACE: u32 = 14;
     pub const Q: u32 = 16;
     pub const R: u32 = 19;
+    pub const O: u32 = 24;
     pub const ENTER: u32 = 28;
     pub const F: u32 = 33;
     pub const H: u32 = 35;
@@ -52,6 +53,8 @@ impl Held {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Layout(Action),
+    /// Show or hide the debug overlay.
+    ToggleOverlay,
     /// Leave xic (the emergency exit).
     Quit,
 }
@@ -86,6 +89,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
         return Some(Command::Quit);
     }
     let chord = chord(held, alt_is_mod)?;
+    if code == key::O && chord.shift && !chord.alt {
+        return Some(Command::ToggleOverlay);
+    }
     let action = match (chord.shift, chord.alt) {
         (false, false) => plain(code),
         (true, false) => shifted(code),

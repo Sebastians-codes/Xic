@@ -11,6 +11,16 @@ pub const NESTED_SIZE: (i32, i32) = (1280, 800);
 /// host compositor takes most Super combinations for itself.
 pub const NESTED_MOD_VARIABLE: &str = "XIC_NESTED_MOD";
 
+/// Any value switches the debug overlay on from the start (`Mod+Shift+O`
+/// toggles it).
+pub const OVERLAY_VARIABLE: &str = "XIC_OVERLAY";
+/// The overlay: outlines around what was redrawn, and a panel with the
+/// frame's CPU time in microseconds.
+pub const OVERLAY_DAMAGE: u32 = 0xff_00ff;
+pub const OVERLAY_OUTLINE: i32 = 2;
+pub const OVERLAY_PANEL: u32 = 0x00_0000;
+pub const OVERLAY_TEXT: u32 = 0x00_ff66;
+
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 

@@ -15,6 +15,7 @@ use layout::{
 use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Command, Held};
+use crate::render::overlay::Overlay;
 use crate::render::scene::{self, Paint, Scene};
 use clients::Clients;
 
@@ -48,6 +49,8 @@ pub struct Desktop {
     /// The picture may have changed since it was last taken.
     dirty: bool,
     quit: bool,
+    /// `None` while the debug overlay is off, which then costs nothing.
+    overlay: Option<Overlay>,
 }
 
 fn layout_config() -> Config {
@@ -78,6 +81,7 @@ impl Desktop {
             now: Duration::ZERO,
             dirty: false,
             quit: false,
+            overlay: None,
         }
     }
 
@@ -105,6 +109,25 @@ impl Desktop {
     /// Whether something is moving, so that frames are needed without input.
     pub fn animating(&self) -> bool {
         self.layout.animating()
+    }
+
+    pub fn overlay_shown(&self) -> bool {
+        self.overlay.is_some()
+    }
+
+    pub fn show_overlay(&mut self, show: bool) {
+        if show != self.overlay_shown() {
+            self.overlay = show.then(Overlay::default);
+            self.dirty = true;
+        }
+    }
+
+    /// What the last frame cost, for the overlay to show on the next one. It
+    /// asks for no frame of its own.
+    pub fn frame_cost(&mut self, cost: Duration) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.cost = cost;
+        }
     }
 
     /// Notes the time, for what happens before the next event.
@@ -172,6 +195,7 @@ impl Desktop {
                 }
                 self.apply(action);
             }
+            Some(Command::ToggleOverlay) => self.show_overlay(!self.overlay_shown()),
             Some(Command::Quit) => self.quit = true,
             None => {}
         }
@@ -236,6 +260,9 @@ impl Desktop {
                 number,
             }
         });
+        if let Some(overlay) = &mut self.overlay {
+            overlay.decorate(scene);
+        }
         self.dirty = false;
     }
 

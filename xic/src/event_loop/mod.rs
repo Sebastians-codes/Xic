@@ -21,7 +21,7 @@ use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{Nested, Presented};
 use crate::backend::poll::PollSet;
-use crate::backend::{Event, peer};
+use crate::backend::{Event, cpu_time, peer};
 use crate::desktop::{self, Desktop};
 use crate::log::Level;
 use crate::record::Recorder;
@@ -138,6 +138,11 @@ impl EventLoop {
 
     pub fn desktop(&self) -> &Desktop {
         &self.desktop
+    }
+
+    /// Shows or hides the debug overlay; it changes only what is drawn.
+    pub fn show_overlay(&mut self, show: bool) {
+        self.desktop.show_overlay(show);
     }
 
     pub fn wakeups(&self) -> &Wakeups {
@@ -300,9 +305,16 @@ impl EventLoop {
         };
         let waiting = self.server.wants_frames();
         if (self.desktop.dirty() || waiting) && nested.ready() {
+            // The clock is only read for the overlay.
+            let started = self.desktop.overlay_shown().then(cpu_time::thread);
             self.desktop.compose(&mut self.scene);
             let again = self.desktop.animating() || waiting;
-            if nested.present(&self.scene, again)? == Presented::Later {
+            let presented = nested.present(&self.scene, again)?;
+            if let Some(started) = started {
+                let cost = cpu_time::thread().saturating_sub(started);
+                self.desktop.frame_cost(cost);
+            }
+            if presented == Presented::Later {
                 self.desktop.redraw();
             }
         }

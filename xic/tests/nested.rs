@@ -202,6 +202,18 @@ fn assert_idle(server: &mut EventLoop) {
 }
 
 #[test]
+fn the_overlay_is_drawn_when_toggled_and_idle_stays_idle() {
+    let (mut host, mut server) = demo(2);
+    press(&mut host, &mut server, LOGO | 0x01, key::O);
+    assert_eq!(host.pixel(9, 9), config::OVERLAY_PANEL);
+    assert_eq!(host.pixel(0, 0), config::OVERLAY_DAMAGE);
+    assert_idle(&mut server);
+    press(&mut host, &mut server, LOGO | 0x01, key::O);
+    assert_eq!(host.pixel(9, 9), config::DEMO_COLOURS[0]);
+    assert_eq!(host.pixel(0, 0), config::BACKGROUND);
+}
+
+#[test]
 fn settled_means_no_frames_no_requests_and_no_wakeups() {
     let (mut host, mut server) = demo(3);
     press(&mut host, &mut server, LOGO, key::R);

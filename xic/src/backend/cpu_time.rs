@@ -1,0 +1,36 @@
+//! The CPU time this thread has used: what a frame costs us, whatever else
+//! the machine is doing.
+
+use std::time::Duration;
+
+pub fn thread() -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is writable for the duration of the call.
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
+    // This clock exists on every Linux; zero would only blank a number.
+    if result != 0 {
+        return Duration::ZERO;
+    }
+    let seconds = u64::try_from(time.tv_sec).unwrap_or(0);
+    let nanos = u32::try_from(time.tv_nsec).unwrap_or(0);
+    Duration::new(seconds, nanos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_costs_time_and_it_never_runs_backwards() {
+        let before = thread();
+        let mut sum = 0_u64;
+        // Until the clock moves: it counts our own work only.
+        while thread() == before {
+            sum = (0..1000).fold(sum, |s, i| std::hint::black_box(s.wrapping_add(i)));
+        }
+        assert!(thread() > before, "{sum}");
+    }
+}
