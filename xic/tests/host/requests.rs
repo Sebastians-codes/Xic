@@ -74,6 +74,12 @@ impl Host {
             | Iface::WlDataDevice
             | Iface::WlDataOffer
             | Iface::WlPointer => self.sharing_request(iface, id, opcode, args)?,
+            Iface::ZwpPointerConstraintsV1
+            | Iface::ZwpLockedPointerV1
+            | Iface::ZwpConfinedPointerV1
+            | Iface::ZwpRelativePointerManagerV1
+            | Iface::ZwpKeyboardShortcutsInhibitManagerV1
+            | Iface::ZwpKeyboardShortcutsInhibitorV1 => self.holds_request(iface, opcode, args)?,
             Iface::XdgWmBase | Iface::XdgSurface | Iface::XdgToplevel => {
                 self.shell_request(iface, id, opcode, args)?;
             }

@@ -6,6 +6,7 @@
 mod activation;
 mod client;
 mod configure;
+mod constraints;
 mod context;
 mod cursor;
 mod dmabuf;
@@ -37,6 +38,7 @@ use crate::surface::dmabuf::Offered;
 pub use crate::handles::{Handle, Slots};
 pub use activation::{REFUSED, TOKEN_LIFETIME, Tokens};
 pub use client::Client;
+pub use constraints::{Constraint, Grip, Held, Inhibitor, Motion};
 pub use context::Cx;
 pub use cursor::Cursor;
 pub use dmabuf::Offer;
@@ -125,6 +127,12 @@ pub struct Shared {
     /// What the pointer should look like, and whether that changed.
     pub cursor: Cursor,
     pub cursor_changed: bool,
+    /// The pointer constraint in force.
+    pub held: Option<Held>,
+    /// Where the pointer is to be moved to: what an unlocked client hinted.
+    pub warp: Option<(i32, i32)>,
+    /// The focused surface has asked for the keys binds would take.
+    pub inhibited: bool,
     /// Counts the frames shown.
     pub frames: u64,
     /// The pictures a display that says when it shows them was given, and
@@ -193,6 +201,9 @@ impl Server {
                 tokens: Tokens::default(),
                 cursor: Cursor::Default,
                 cursor_changed: false,
+                held: None,
+                warp: None,
+                inhibited: false,
                 frames: 0,
                 composed: 0,
                 answered: 0,
@@ -330,6 +341,9 @@ impl Server {
             self.shared.seat.pointer = None;
         }
         self.shared.changed = true;
+        if self.shared.held.is_some_and(|h| h.client == id) {
+            self.shared.held = None;
+        }
         if matches!(self.shared.cursor, Cursor::Surface { client, .. } if client == id) {
             self.reset_cursor();
         }

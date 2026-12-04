@@ -27,6 +27,7 @@ pub mod syncobj;
 
 use std::time::Duration;
 
+use crate::server::Motion;
 use layout::Size;
 
 /// What a backend reports.
@@ -70,6 +71,8 @@ pub enum Event {
         code: u32,
         pressed: bool,
     },
+    /// How far the pointer moved, wherever that leaves it.
+    Relative(Motion),
     /// Scrolling, in 24.8 fixed point surface units.
     Axis {
         horizontal: bool,

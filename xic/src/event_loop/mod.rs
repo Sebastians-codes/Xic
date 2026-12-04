@@ -300,7 +300,10 @@ impl EventLoop {
                 self.server.check_pings();
             }
             Input::Host => self.hear_host(),
+            Input::Backend(Event::Relative(motion)) => self.server.relative_motion(motion),
             Input::Backend(event) => {
+                // A locked pointer doesn't move: nothing else to do.
+                let event = self.restrained(event)?;
                 self.tell_of_frames(event);
                 if let Event::Pointer { x, y } = event {
                     let popup = self.popup_at(Point { x, y }).is_some();

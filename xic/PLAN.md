@@ -560,6 +560,10 @@ drag and drop between xic's clients, xdg-activation, viewporter,
 fractional-scale (always 1), presentation-time and popup constraints. Not
 yet in these: drag and drop with the host, drag icons.
 
+Part 2a exists: pointer lock and confinement, relative pointer motion and
+shortcut inhibiting for clients, each asked of the host too when nested; the
+emergency exit is never inhibited.
+
 Clipboard + primary selection, xdg-activation, fractional-scale,
 viewporter, cursor-shape, presentation-time, pointer-constraints,
 relative-pointer, keyboard-shortcuts-inhibit, tearing-control, fifo-v1,

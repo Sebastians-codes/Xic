@@ -107,6 +107,21 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::wp_linux_drm_syncobj_manager_v1::bind,
     ),
+    core(
+        Iface::ZwpPointerConstraintsV1,
+        1,
+        handlers::zwp_pointer_constraints_v1::bind,
+    ),
+    core(
+        Iface::ZwpRelativePointerManagerV1,
+        1,
+        handlers::zwp_relative_pointer_manager_v1::bind,
+    ),
+    core(
+        Iface::ZwpKeyboardShortcutsInhibitManagerV1,
+        1,
+        handlers::zwp_keyboard_shortcuts_inhibit_manager_v1::bind,
+    ),
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

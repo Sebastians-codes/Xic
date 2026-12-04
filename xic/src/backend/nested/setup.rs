@@ -16,7 +16,7 @@ use crate::server::Board;
 
 /// The globals we use: interface, the newest version we speak, and whether we
 /// can run without it.
-const WANTED: [(Iface, u32, bool); 10] = [
+const WANTED: [(Iface, u32, bool); 13] = [
     (Iface::WlCompositor, 6, true),
     (Iface::WlShm, 1, true),
     (Iface::XdgWmBase, 3, true),
@@ -27,6 +27,9 @@ const WANTED: [(Iface, u32, bool); 10] = [
     (Iface::ZwpPrimarySelectionDeviceManagerV1, 1, false),
     (Iface::ZwpLinuxDmabufV1, FEEDBACK_SINCE, false),
     (Iface::WpPresentation, 1, false),
+    (Iface::ZwpPointerConstraintsV1, 1, false),
+    (Iface::ZwpRelativePointerManagerV1, 1, false),
+    (Iface::ZwpKeyboardShortcutsInhibitManagerV1, 1, false),
 ];
 
 /// The version of `zwp_linux_dmabuf_v1` that has feedback.
@@ -128,6 +131,9 @@ impl Nested {
             Role::DataManager(Board::Primary),
             Role::Dmabuf,
             Role::Presentation,
+            Role::Constraints,
+            Role::RelativeManager,
+            Role::Inhibits,
         ];
         let chosen = self.setup.choose()?;
         let mut ids = [0; WANTED.len()];
@@ -150,8 +156,13 @@ impl Nested {
             primary,
             dmabuf,
             presentation,
+            constraints,
+            relatives,
+            inhibits,
         ] = ids;
         self.setup.presentation = presentation;
+        self.holds.managers = [constraints, relatives, inhibits];
+        self.holds.seat = seat;
         self.setup.compositor = compositor;
         self.clipboards.managers = [data, primary];
         self.start_clipboards(seat)?;
@@ -210,7 +221,7 @@ mod tests {
     fn accepts_a_host_with_what_is_needed_at_the_versions_we_speak() {
         let chosen = offered(&NEEDED).choose().unwrap();
         assert_eq!(chosen[..3], [Some((1, 6)), Some((2, 1)), Some((3, 3))]);
-        assert_eq!(chosen[3..], [None; 7]);
+        assert_eq!(chosen[3..], [None; 10]);
     }
 
     #[test]

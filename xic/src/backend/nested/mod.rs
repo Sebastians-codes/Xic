@@ -9,6 +9,7 @@ mod cursor;
 pub mod dmabuf;
 mod events;
 mod gpu;
+mod holds;
 mod objects;
 pub mod pace;
 pub mod probe;
@@ -56,6 +57,7 @@ pub struct Nested {
     composed: bool,
     clipboards: Clipboards,
     cursors: Cursors,
+    holds: holds::Holds,
     /// The serial of the host's latest input, to take its selections with.
     input_serial: u32,
     /// The host's keymap and its size, until taken.
@@ -99,6 +101,7 @@ impl Nested {
             keymap: None,
             clipboards: Clipboards::default(),
             cursors: Cursors::default(),
+            holds: holds::Holds::default(),
             input_serial: 0,
             clock,
         };

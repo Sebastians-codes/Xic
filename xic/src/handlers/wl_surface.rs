@@ -189,6 +189,7 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
     cx.settle_surfaces()?;
     cx.shared.changed = true;
     cx.cursor_committed(surface);
+    cx.constraints_committed(surface);
     match role {
         Some((xdg, happened)) => shell_follow(cx, xdg, happened),
         None => Ok(()),

@@ -15,7 +15,9 @@ impl Desktop {
     pub(super) fn press(&mut self, code: u32) {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
-        let Some(command) = bindings::press(code, self.held, self.options.alt_is_mod) else {
+        let command = bindings::press(code, self.held, self.options.alt_is_mod);
+        let command = command.filter(|c| !self.inhibited || matches!(c, Command::Quit));
+        let Some(command) = command else {
             self.order(Order::Key {
                 code,
                 pressed: true,
@@ -72,8 +74,9 @@ impl Desktop {
 
     /// A scroll the binds don't use goes to the surface under the pointer.
     pub(super) fn scroll(&mut self, horizontal: bool, value: i32) {
-        let bound =
-            !horizontal && bindings::wheel(true, self.held, self.options.alt_is_mod).is_some();
+        let bound = !self.inhibited
+            && !horizontal
+            && bindings::wheel(true, self.held, self.options.alt_is_mod).is_some();
         if !bound {
             self.order(Order::Axis { horizontal, value });
         }

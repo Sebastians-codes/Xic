@@ -39,6 +39,13 @@ pub enum Role {
     Presentation,
     /// The host's word on when one of our pictures was shown.
     Timing,
+    Constraints,
+    RelativeManager,
+    RelativePointer,
+    Inhibits,
+    Inhibitor,
+    Locked,
+    Confined,
     Dmabuf,
     Feedback,
     BufferParams,

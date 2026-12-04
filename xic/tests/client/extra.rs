@@ -37,6 +37,12 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
                 primary_source::Event::Send { .. } => None,
             }
         }
+        Iface::ZwpLockedPointerV1
+        | Iface::ZwpConfinedPointerV1
+        | Iface::ZwpRelativePointerV1
+        | Iface::ZwpKeyboardShortcutsInhibitorV1 => {
+            super::holds::parse(iface, object, opcode, args)
+        }
         _ => timing(iface, object, opcode, args),
     }
 }

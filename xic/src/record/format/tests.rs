@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::Motion;
 
 const OPTIONS: desktop::Options = desktop::Options {
     demo: 3,
@@ -45,6 +46,11 @@ fn every_record() -> Vec<Record<'static>> {
         },
         Record::Gone { number: 7 },
         Record::Frame,
+        Record::Event(Event::Relative(Motion {
+            time: u64::MAX - 1,
+            by: [-256, 5],
+            raw: [i32::MIN, 0],
+        })),
         Record::Shown {
             number: 1,
             surface: 9,

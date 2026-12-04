@@ -39,13 +39,20 @@ pub mod xdg_positioner;
 pub mod xdg_surface;
 pub mod xdg_toplevel;
 pub mod xdg_wm_base;
+pub mod zwp_confined_pointer_v1;
+pub mod zwp_keyboard_shortcuts_inhibit_manager_v1;
+pub mod zwp_keyboard_shortcuts_inhibitor_v1;
 pub mod zwp_linux_buffer_params_v1;
 pub mod zwp_linux_dmabuf_feedback_v1;
 pub mod zwp_linux_dmabuf_v1;
+pub mod zwp_locked_pointer_v1;
+pub mod zwp_pointer_constraints_v1;
 pub mod zwp_primary_selection_device_manager_v1;
 pub mod zwp_primary_selection_device_v1;
 pub mod zwp_primary_selection_offer_v1;
 pub mod zwp_primary_selection_source_v1;
+pub mod zwp_relative_pointer_manager_v1;
+pub mod zwp_relative_pointer_v1;
 pub mod zxdg_decoration_manager_v1;
 pub mod zxdg_toplevel_decoration_v1;
 
@@ -92,6 +99,15 @@ pub fn request(
         Iface::ZxdgDecorationManagerV1 => route!(zxdg_decoration_manager_v1),
         Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
         Iface::WlSeat => route!(wl_seat),
+        Iface::ZwpPointerConstraintsV1 => route!(zwp_pointer_constraints_v1),
+        Iface::ZwpLockedPointerV1 => route!(zwp_locked_pointer_v1),
+        Iface::ZwpConfinedPointerV1 => route!(zwp_confined_pointer_v1),
+        Iface::ZwpRelativePointerManagerV1 => route!(zwp_relative_pointer_manager_v1),
+        Iface::ZwpRelativePointerV1 => route!(zwp_relative_pointer_v1),
+        Iface::ZwpKeyboardShortcutsInhibitManagerV1 => {
+            route!(zwp_keyboard_shortcuts_inhibit_manager_v1)
+        }
+        Iface::ZwpKeyboardShortcutsInhibitorV1 => route!(zwp_keyboard_shortcuts_inhibitor_v1),
         Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
         Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
         Iface::ZwpPrimarySelectionDeviceManagerV1 => {

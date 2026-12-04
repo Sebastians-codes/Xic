@@ -9,10 +9,12 @@ use wire::codec::{Args, Error, Fixed};
 use wire::proto::{
     wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard,
     wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, xdg_surface, xdg_toplevel, xdg_wm_base,
-    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
+    zwp_confined_pointer_v1, zwp_keyboard_shortcuts_inhibitor_v1, zwp_linux_buffer_params_v1,
+    zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1, zwp_locked_pointer_v1,
     zwp_primary_selection_device_v1 as primary_device,
     zwp_primary_selection_offer_v1 as primary_offer,
-    zwp_primary_selection_source_v1 as primary_source, zxdg_toplevel_decoration_v1,
+    zwp_primary_selection_source_v1 as primary_source, zwp_relative_pointer_v1,
+    zxdg_toplevel_decoration_v1,
 };
 
 use super::objects::Role;
@@ -21,7 +23,7 @@ use super::{Nested, broken, read_error};
 use crate::backend::Event;
 use crate::backend::drm_node::DrmNode;
 use crate::config;
-use crate::server::Board;
+use crate::server::{Board, Motion};
 
 /// One host event, parsed and owning nothing borrowed from the connection.
 pub(super) enum Heard {
@@ -215,6 +217,7 @@ impl Nested {
             let pointer = self.objects.add(Role::Pointer)?;
             self.setup.pointer = pointer;
             self.send(|out| wl_seat::req::get_pointer(out, seat, pointer))?;
+            self.hear_motion(pointer)?;
         }
         Ok(())
     }
@@ -256,6 +259,13 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         },
         Role::Keyboard => keyboard(wl_keyboard::Event::parse(opcode, args)?),
         Role::Pointer => pointer(wl_pointer::Event::parse(opcode, args)?),
+        Role::RelativePointer => relative(zwp_relative_pointer_v1::Event::parse(opcode, args)?),
+        // That a hold is in force changes nothing for us.
+        Role::Locked => ignored(zwp_locked_pointer_v1::Event::parse(opcode, args))?,
+        Role::Confined => ignored(zwp_confined_pointer_v1::Event::parse(opcode, args))?,
+        Role::Inhibitor => ignored(zwp_keyboard_shortcuts_inhibitor_v1::Event::parse(
+            opcode, args,
+        ))?,
         // The sync behind the feedback: all of it has arrived.
         Role::FeedbackAsked => {
             wl_callback::Event::parse(opcode, args)?;
@@ -310,7 +320,10 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         | Role::DecorationManager
         | Role::CursorManager
         | Role::CursorDevice
-        | Role::DataManager(_) => return Err(Error::UnknownOpcode(opcode)),
+        | Role::DataManager(_)
+        | Role::Constraints
+        | Role::RelativeManager
+        | Role::Inhibits => return Err(Error::UnknownOpcode(opcode)),
     })
 }
 
@@ -324,6 +337,22 @@ fn feedback(event: zwp_linux_dmabuf_feedback_v1::Event<'_>) -> Heard {
         Said::Done | Said::TrancheDone | Said::TrancheTargetDevice { .. } => Heard::Nothing,
         Said::TrancheFlags { .. } => Heard::Nothing,
     }
+}
+
+fn relative(event: zwp_relative_pointer_v1::Event) -> Heard {
+    let zwp_relative_pointer_v1::Event::RelativeMotion {
+        utime_hi,
+        utime_lo,
+        dx,
+        dy,
+        dx_unaccel,
+        dy_unaccel,
+    } = event;
+    Heard::Event(Event::Relative(Motion {
+        time: u64::from(utime_hi) << 32 | u64::from(utime_lo),
+        by: [dx.0, dy.0],
+        raw: [dx_unaccel.0, dy_unaccel.0],
+    }))
 }
 
 fn data_device(event: wl_data_device::Event) -> Heard {

@@ -111,6 +111,13 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         wp_viewport,
         xdg_activation_v1,
         xdg_activation_token_v1,
+        zwp_pointer_constraints_v1,
+        zwp_locked_pointer_v1,
+        zwp_confined_pointer_v1,
+        zwp_relative_pointer_manager_v1,
+        zwp_relative_pointer_v1,
+        zwp_keyboard_shortcuts_inhibit_manager_v1,
+        zwp_keyboard_shortcuts_inhibitor_v1,
     );
     assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
     let mut random = Random(0x9e37_79b9_7f4a_7c15);

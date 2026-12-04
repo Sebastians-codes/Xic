@@ -29,7 +29,7 @@ impl EventLoop {
                 self.server.set_window_at(window, (rect.loc.x, rect.loc.y));
             }
             self.server.serve_clipboard();
-            self.follow_pointer();
+            self.settle_pointer();
             self.server.tell();
             // Telling a client can fail it, and its windows then leave.
             if self.server.shared.wishes.is_empty() {

@@ -5,6 +5,7 @@
 
 mod events;
 mod extra;
+mod holds;
 mod input;
 mod scenario;
 mod shell;
@@ -39,6 +40,10 @@ pub enum Seen {
     Deleted(u32),
     /// A pixel format `wl_shm` offers.
     Format(u32),
+    /// A constraint or inhibitor said it is in force, or no longer.
+    Hold(u32, bool),
+    /// Relative motion: x, y and x as the device said.
+    Relative([i32; 3]),
     /// A format and modifier told on binding dmabufs.
     Modifier(u32, u64),
     /// Dmabuf feedback: the table, a device, the entries of a tranche.

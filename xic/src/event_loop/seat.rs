@@ -4,6 +4,7 @@
 use layout::{Point, Rect, Size};
 
 use super::{EventLoop, Input};
+use crate::backend::Event;
 use crate::backend::random::Random;
 use crate::config;
 use crate::log::Level;
@@ -34,6 +35,27 @@ impl EventLoop {
         let point = self.desktop.pointer();
         let hit = point.and_then(|p| self.surface_at(p));
         self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
+    }
+
+    /// A pointer motion as a constraint allows it; `None` while locked.
+    pub(super) fn restrained(&mut self, event: Event) -> Option<Event> {
+        let Event::Pointer { x, y } = event else {
+            return Some(event);
+        };
+        let (x, y) = self.server.restrain((x, y))?;
+        Some(Event::Pointer { x, y })
+    }
+
+    /// Puts the pointer where a client that unlocked it asked, then on its
+    /// surface, and says which constraint and which inhibitor are in force.
+    pub(super) fn settle_pointer(&mut self) {
+        if let Some((x, y)) = self.server.shared.warp.take() {
+            self.desktop.warp(Point { x, y });
+        }
+        self.follow_pointer();
+        self.server.update_constraint();
+        self.server.update_inhibitors();
+        self.desktop.set_inhibited(self.server.shared.inhibited);
     }
 
     /// What the monitor would show now, drawn whole: the picture without a

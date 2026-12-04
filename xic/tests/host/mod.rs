@@ -26,7 +26,7 @@ use xic::server::Settings;
 
 const LIMIT: Duration = Duration::from_secs(2);
 
-const GLOBALS: [(Iface, u32); 7] = [
+const GLOBALS: [(Iface, u32); 10] = [
     (Iface::WlCompositor, 6),
     (Iface::WlShm, 1),
     (Iface::XdgWmBase, 6),
@@ -34,10 +34,13 @@ const GLOBALS: [(Iface, u32); 7] = [
     (Iface::ZxdgDecorationManagerV1, 1),
     (Iface::WpCursorShapeManagerV1, 1),
     (Iface::WlDataDeviceManager, 3),
+    (Iface::ZwpPointerConstraintsV1, 1),
+    (Iface::ZwpRelativePointerManagerV1, 1),
+    (Iface::ZwpKeyboardShortcutsInhibitManagerV1, 1),
 ];
 
 /// The registry name `wp_presentation` has after the others, when offered.
-const PRESENTATION: u32 = 8;
+const PRESENTATION: u32 = GLOBALS.len() as u32 + 1;
 
 #[derive(Clone, Copy)]
 pub struct Buffer {
@@ -74,6 +77,7 @@ pub struct Host {
     pub seen: Seen,
     pub sharing: sharing::Sharing,
     pub display: presentation::Display,
+    pub holds: holds::Holds,
     pub size: (i32, i32),
     surface: u32,
     wm_base: u32,
@@ -121,6 +125,7 @@ impl Host {
             seen: Seen::default(),
             sharing: Default::default(),
             display: Default::default(),
+            holds: Default::default(),
             size,
             surface: 0,
             wm_base: 0,
@@ -285,6 +290,7 @@ enum Reply {
     Shown,
 }
 
+mod holds;
 pub mod presentation;
 mod requests;
 mod sharing;

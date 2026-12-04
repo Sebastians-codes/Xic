@@ -10,7 +10,7 @@ use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
-use super::{Board, Origin, SERVER_ID};
+use super::{Board, Constraint, Inhibitor, Origin, SERVER_ID};
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
@@ -42,6 +42,11 @@ pub enum Data {
     Pointer,
     /// A pointer's `wp_cursor_shape_device_v1`.
     CursorShape,
+    /// A `zwp_locked_pointer_v1` or `zwp_confined_pointer_v1`.
+    Constraint,
+    RelativePointer,
+    /// A `zwp_keyboard_shortcuts_inhibitor_v1`.
+    Inhibitor,
     /// A data or primary selection device.
     Device(Board),
     /// A data or primary source and the types it offers.
@@ -112,6 +117,8 @@ pub struct Resources {
     pub surfaces: Surfaces,
     pub shm: Shm<Mapping>,
     pub shell: Shell,
+    pub constraints: Vec<Constraint>,
+    pub inhibitors: Vec<Inhibitor>,
     /// An unanswered ping: its serial and when it went.
     pub ping: Option<(u32, Duration)>,
     /// That ping has waited too long.

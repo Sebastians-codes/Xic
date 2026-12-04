@@ -9,7 +9,7 @@ use layout::Size;
 
 use crate::backend::Event;
 use crate::desktop;
-use crate::server::{MOST_TYPES, Trust};
+use crate::server::{MOST_TYPES, Motion, Trust};
 
 const MAGIC: &[u8; 6] = b"XICREC";
 /// Raised whenever the meaning of the bytes changes.
@@ -241,6 +241,12 @@ fn put_event(out: &mut Vec<u8>, event: Event) {
             put_time(out, at);
         }
         Event::Discarded => tagged(15, &[]),
+        Event::Relative(m) => {
+            let [x, y] = m.by.map(i32::cast_unsigned);
+            let [rx, ry] = m.raw.map(i32::cast_unsigned);
+            let (high, low) = ((m.time >> 32) as u32, m.time as u32);
+            tagged(16, &[high, low, x, y, rx, ry]);
+        }
     }
 }
 
@@ -427,6 +433,11 @@ fn event(body: &mut Bytes<'_>) -> Option<Event> {
         13 => Event::Composed,
         14 => presented(body)?,
         15 => Event::Discarded,
+        16 => Event::Relative(Motion {
+            time: u64::from(body.u32()?) << 32 | u64::from(body.u32()?),
+            by: [body.i32()?, body.i32()?],
+            raw: [body.i32()?, body.i32()?],
+        }),
         _ => return None,
     })
 }

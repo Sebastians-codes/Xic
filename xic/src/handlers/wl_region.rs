@@ -4,7 +4,7 @@ use wire::proto::wl_display::error;
 use wire::proto::wl_region::Request;
 
 use crate::server::{Cx, DISPLAY, Data, Fault, Object};
-use crate::surface::Rect;
+use crate::surface::{Rect, Region};
 
 fn change(cx: &mut Cx<'_>, id: u32, add: bool, rect: Rect) -> Result<(), Fault> {
     let Some(Data::Region(region)) = cx.resources.data_mut(id) else {
@@ -35,5 +35,26 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
             width,
             height,
         } => change(cx, id, false, Rect::new(x, y, width, height)),
+    }
+}
+
+/// A copy of the region object named, or `None` for none: the whole surface.
+pub(super) fn copy(cx: &Cx<'_>, region: Option<u32>) -> Option<Region> {
+    match region.map(|r| cx.resources.data(r)) {
+        Some(Data::Region(region)) => Some(region.clone()),
+        _ => None,
+    }
+}
+
+/// A new region for a pointer constraint, from its next commit.
+pub(super) fn pend(cx: &mut Cx<'_>, constraint: u32, region: Option<u32>) {
+    let region = copy(cx, region);
+    let found = cx
+        .resources
+        .constraints
+        .iter_mut()
+        .find(|c| c.object == constraint);
+    if let Some(c) = found {
+        c.next = Some(region);
     }
 }
