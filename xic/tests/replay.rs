@@ -230,3 +230,29 @@ fn the_binary_replays_and_dumps() {
     let wanted = std::fs::read_to_string(format!("{RECORDINGS}/session.txt")).unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), wanted);
 }
+
+/// A recording holds keystrokes and client bytes: nobody else may read it,
+/// whether the file is new or was there before.
+#[test]
+fn a_recording_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fresh = temporary("private-new");
+    let old = temporary("private-old");
+    let _ = std::fs::remove_file(&fresh);
+    std::fs::write(&old, "left over").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for path in [fresh, old] {
+        let mut server = EventLoop::headless(Settings::default());
+        server.record_to(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+    }
+}
+
+#[test]
+fn recording_into_a_device_still_works() {
+    let mut server = EventLoop::headless(Settings::default());
+    server.record_to(Path::new("/dev/null")).unwrap();
+    server.advance(Duration::from_millis(1));
+}

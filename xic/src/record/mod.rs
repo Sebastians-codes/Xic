@@ -8,6 +8,7 @@ mod watch;
 
 use std::fs::File;
 use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use wire::conn::Conn;
@@ -17,6 +18,23 @@ pub use replay::{Replayed, replay};
 
 use crate::desktop;
 use watch::Watched;
+
+/// Opens an empty file only its owner can read: a recording holds every key
+/// pressed and every byte clients sent. A device is written to as it is.
+fn private(path: &Path) -> io::Result<File> {
+    let mut how = File::options();
+    let file = how
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    // The mode above is for a new file only.
+    if file.metadata()?.is_file() {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
 
 #[derive(Debug)]
 pub struct Recorder {
@@ -30,7 +48,7 @@ pub struct Recorder {
 impl Recorder {
     pub fn create(path: &Path, options: desktop::Options) -> io::Result<Self> {
         let mut recorder = Recorder {
-            file: File::create(path)?,
+            file: private(path)?,
             buffer: Vec::new(),
             watched: Watched::default(),
         };
