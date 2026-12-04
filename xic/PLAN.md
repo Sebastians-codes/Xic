@@ -208,6 +208,10 @@ Fast iteration is a requirement, not a nicety:
 - **Real-client smoke list** per milestone (foot, alacritty, Firefox, a GTK
   app, a Qt app, Discord, Steam, gamescope): `scripts/smoke.sh` launches
   them nested and reports which ones mapped.
+- **Real-session check:** `scripts/e2e.sh` runs xic nested in a headless
+  KWin, with each renderer: real input opens ghostty and foot through the
+  binds, types, moves focus, closes one, and KWin's screenshots are checked.
+  Not part of `check.sh`.
 - **Hardware runs** through `scripts/tty-run.sh`: switches to a free VT,
   runs xic with a log file, and always gives the VT back.
 
@@ -219,7 +223,7 @@ xic/                     cargo workspace
   PLAN.md                this file
   Cargo.toml             workspace + the xic binary crate
   protocols/             vendored spec XML + README.md
-  scripts/               check.sh dev.sh smoke.sh mem.sh tty-run.sh
+  scripts/               check.sh dev.sh smoke.sh e2e.sh mem.sh tty-run.sh
   wire/                  crate: the protocol on a socket (shareable with xiq)
     build.rs               runs build/: protocol XML -> Rust
     build/xml.rs           our minimal XML parser
