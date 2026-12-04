@@ -4,6 +4,20 @@ use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::time::Duration;
 
+/// Whether reading `fd` would not wait. Allocates nothing.
+pub fn ready(fd: BorrowedFd<'_>) -> io::Result<bool> {
+    let mut entry = libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one writable pollfd for the duration of the call.
+    match unsafe { libc::poll(&raw mut entry, 1, 0) } {
+        -1 => Err(io::Error::last_os_error()),
+        found => Ok(found > 0),
+    }
+}
+
 #[derive(Default)]
 pub struct PollSet {
     entries: Vec<libc::pollfd>,
@@ -16,7 +30,16 @@ impl PollSet {
 
     /// Watches `fd` for input, and for room to write if `writable`.
     pub fn watch(&mut self, fd: BorrowedFd<'_>, writable: bool) {
-        let mut events = libc::POLLIN;
+        self.add(fd, libc::POLLIN, writable);
+    }
+
+    /// Watches `fd` only for room to write if `writable`; a hang-up is told
+    /// all the same.
+    pub fn watch_unread(&mut self, fd: BorrowedFd<'_>, writable: bool) {
+        self.add(fd, 0, writable);
+    }
+
+    fn add(&mut self, fd: BorrowedFd<'_>, mut events: libc::c_short, writable: bool) {
         if writable {
             events |= libc::POLLOUT;
         }

@@ -501,7 +501,9 @@ rules, and buffers are imported and sampled where they are. alacritty and
 ghostty use it nested on NVIDIA. The nested window's frames are not waited
 for: their fence goes with the shared image's dmabuf (implicit fencing, for
 the host) and with the client dmabufs they sample, and a frame wanted while
-the last is still drawn waits on that fence in the event loop. Not yet:
+the last is still drawn waits on that fence in the event loop. A commit
+attaching a dmabuf still being written takes effect when its writers are
+done; until then the client is not read. Not yet:
 explicit sync (clients and host), so a GPU client may tear; a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 

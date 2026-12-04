@@ -55,6 +55,10 @@ pub enum Record<'a> {
     Clock(Duration),
     Due,
     Event(Event),
+    /// What a held commit waited for happened.
+    Ready {
+        number: u64,
+    },
     /// The backend gave a keymap; of its descriptor, only the size counts.
     Keymap(u32),
     /// The host's selection of a board (0 the clipboard, 1 the primary).
@@ -128,6 +132,10 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             put_time(out, *now);
         }
         Record::Due => out.push(5),
+        Record::Ready { number } => {
+            out.push(13);
+            put64(out, *number);
+        }
         Record::Event(event) => {
             out.push(6);
             put_event(out, *event);
@@ -314,6 +322,9 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         5 => Record::Due,
         6 => Record::Event(event(body)?),
         7 => Record::Frame,
+        13 => Record::Ready {
+            number: body.u64()?,
+        },
         9 => Record::Keymap(body.u32()?),
         10 => {
             let board = body.u8().filter(|&b| b <= 1)?;

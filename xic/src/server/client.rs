@@ -1,5 +1,7 @@
 //! One client: its connection, its objects, and the dispatch of its requests.
 
+use std::os::fd::{AsFd, BorrowedFd};
+
 use wire::conn::{Conn, Message};
 use wire::desc::Signature;
 use wire::proto::{Iface, wl_display};
@@ -30,10 +32,19 @@ impl Client {
         }
     }
 
-    /// Runs every complete request, stopping at the first fault.
+    /// What a held commit waits for: until it turns readable, the client is
+    /// not read.
+    pub fn held(&self) -> Option<BorrowedFd<'_>> {
+        self.resources.hold.as_ref().map(|h| h.wait.as_fd())
+    }
+
+    /// Runs every complete request, stopping at the first fault or a commit
+    /// that has to wait.
     pub(super) fn dispatch(&mut self, id: ClientId, shared: &mut Shared) -> Result<(), Fault> {
         let (incoming, outgoing) = self.conn.split();
-        while let Some(mut message) = incoming.next_message()? {
+        while self.resources.hold.is_none()
+            && let Some(mut message) = incoming.next_message()?
+        {
             let mut cx = Cx {
                 client: id,
                 objects: &mut self.objects,

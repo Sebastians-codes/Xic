@@ -32,6 +32,12 @@ impl EventLoop {
             Input::Due => self.record(&Record::Due),
             Input::Backend(event) => self.record(&Record::Event(event)),
             Input::Frame => self.record(&Record::Frame),
+            Input::Ready(client) => {
+                if let Some(client) = self.server.client(client) {
+                    let number = client.number;
+                    self.record(&Record::Ready { number });
+                }
+            }
             Input::Keymap(_, size) => self.record(&Record::Keymap(size)),
             Input::HostSelection(board, ref types) => self.record(&Record::HostSelection {
                 board: board as u8,

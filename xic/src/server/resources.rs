@@ -1,6 +1,7 @@
 //! What a client's objects stand for: its surfaces, regions, pools and
 //! buffers, found by object id.
 
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use crate::backend::mapping::Mapping;
@@ -76,8 +77,20 @@ pub struct Request {
     pub used: bool,
 }
 
+/// A commit that waits for its buffer to be written. The client's requests
+/// after it wait too.
+#[derive(Debug)]
+pub struct Hold {
+    /// The `wl_surface` that committed.
+    pub object: u32,
+    pub surface: SurfaceId,
+    /// Readable once the buffer is ready.
+    pub wait: OwnedFd,
+}
+
 #[derive(Debug, Default)]
 pub struct Resources {
+    pub hold: Option<Hold>,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
     /// Indexed by object id, which is dense.

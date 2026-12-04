@@ -8,14 +8,15 @@ use std::time::Duration;
 use super::{Backend, EventLoop, Input};
 impl EventLoop {
     /// Fills the poll set: the listening socket, if watched, the nested
-    /// backend's host, if any, then the clients. Returns whether the
-    /// listening socket is in it.
+    /// backend's host and GPU, if any, the clients, then what held commits
+    /// wait for. Returns whether the listening socket is in it.
     fn watch_sockets(&mut self) -> bool {
         let clients = self.server.clients().count();
         // A client that left freed a descriptor.
         self.refusing = self.refusing.filter(|&before| clients >= before);
         self.polled.clear();
         self.watched.clear();
+        self.held.clear();
         let listener = self.listener.as_ref().filter(|_| self.refusing.is_none());
         if let Some(listener) = listener {
             self.polled.watch(listener.as_fd(), false);
@@ -27,9 +28,19 @@ impl EventLoop {
             }
         }
         for (id, client) in self.server.clients() {
-            self.polled
-                .watch(client.conn.as_fd(), client.conn.pending() > 0);
+            let (socket, writing) = (client.conn.as_fd(), client.conn.pending() > 0);
+            match client.held() {
+                // Its requests wait, so its socket is left unread.
+                Some(_) => self.polled.watch_unread(socket, writing),
+                None => self.polled.watch(socket, writing),
+            }
             self.watched.push(id);
+        }
+        for (id, client) in self.server.clients() {
+            if let Some(wait) = client.held() {
+                self.polled.watch(wait, false);
+                self.held.push(id);
+            }
         }
         listener.is_some()
     }
@@ -74,7 +85,19 @@ impl EventLoop {
                 self.input(Input::Writable(id));
             }
             if self.polled.readable(first + index) {
-                self.input(Input::Readable(id));
+                // An unread socket only ever tells of a hang-up.
+                let held = self.held.contains(&id);
+                self.input(if held {
+                    Input::Gone(id)
+                } else {
+                    Input::Readable(id)
+                });
+            }
+        }
+        let waits = first + self.watched.len();
+        for index in 0..self.held.len() {
+            if self.polled.readable(waits + index) {
+                self.input(Input::Ready(self.held[index]));
             }
         }
         // After what arrived: a key released just now repeats no more.

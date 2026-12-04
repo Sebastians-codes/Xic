@@ -3,10 +3,14 @@
 
 mod client;
 
-use client::{Graphics, Scenario, Seen, TestClient, pool_file};
+use std::os::fd::OwnedFd;
+use std::time::Duration;
+
+use client::{Graphics, Scenario, Seen, TestClient, pool_file, settle};
 use wire::proto::zwp_linux_buffer_params_v1::error;
 use wire::proto::{Iface, wl_buffer, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
 use xic::backend::drm_node::DrmNode;
+use xic::backend::fence::{Fake, Fences};
 use xic::event_loop::EventLoop;
 use xic::server::Settings;
 use xic::surface::dmabuf::{ARGB, Offered, XRGB};
@@ -61,8 +65,11 @@ impl Sharing {
     }
 
     fn add(&mut self, params: u32, index: u32, stride: u32, modifier: u64) {
+        self.plane(params, index, pool_file(1024), stride, modifier);
+    }
+
+    fn plane(&mut self, params: u32, index: u32, fd: OwnedFd, stride: u32, modifier: u64) {
         let (high, low) = ((modifier >> 32) as u32, modifier as u32);
-        let fd = pool_file(1024);
         self.client.send(|out| {
             zwp_linux_buffer_params_v1::req::add(out, params, fd, index, 0, stride, high, low)
         });
@@ -164,6 +171,56 @@ fn a_buffer_asked_for_gets_the_servers_name() {
     s.client.commit(surface);
     s.client.send(|out| wl_buffer::req::destroy(out, buffer));
     s.roundtrip();
+}
+
+/// A buffer whose writer is not done, attached and committed with a sync
+/// behind it.
+fn commit_unfinished(s: &mut Sharing, fences: &Fake) -> (OwnedFd, u32) {
+    let file = pool_file(1024);
+    fences.start(&file).unwrap();
+    let params = s.params();
+    s.plane(params, 0, file.try_clone().unwrap(), 64, 0);
+    let buffer = s.immediately(params, (16, 16), XRGB, 0);
+    let surface = s.client.surface(s.graphics);
+    s.client.attach(surface, Some(buffer));
+    s.client.commit(surface);
+    let after = s.client.sync();
+    (file, after)
+}
+
+fn answered(s: &Sharing, callback: u32) -> bool {
+    s.client.seen.contains(&Seen::Done(callback))
+}
+
+#[test]
+fn a_commit_waits_until_its_buffer_is_written() {
+    let (mut s, fences) = (sharing(4), Fake::default());
+    s.server.use_fences(Fences::Fake(fences.clone()));
+    let (file, after) = commit_unfinished(&mut s, &fences);
+    s.client.pump(&mut s.server);
+    assert!(!answered(&s, after), "what follows the commit waits too");
+    assert_eq!(
+        s.server.turn(Some(Duration::ZERO)).unwrap(),
+        0,
+        "no spinning"
+    );
+    fences.finish(&file).unwrap();
+    s.client.pump(&mut s.server);
+    assert!(answered(&s, after), "{:?}", s.client.seen);
+}
+
+#[test]
+fn a_client_gone_while_its_commit_waits_is_let_go() {
+    let (mut s, fences) = (sharing(4), Fake::default());
+    s.server.use_fences(Fences::Fake(fences.clone()));
+    let _unfinished = commit_unfinished(&mut s, &fences);
+    s.client.pump(&mut s.server);
+    let Sharing {
+        mut server, client, ..
+    } = s;
+    drop(client);
+    settle(&mut server);
+    assert_eq!(server.server().clients().count(), 0);
 }
 
 #[test]

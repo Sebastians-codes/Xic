@@ -45,14 +45,16 @@ pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERV
 pub use outputs::{Output, OutputInfo, Outputs};
 pub use paint::ClientPixels;
 pub use registry::{Global, Trust};
-pub use resources::{Data, Request, Resources};
+pub use resources::{Data, Hold, Request, Resources};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
 pub use windows::PING_TIMEOUT;
 pub use wishes::{Order, WindowRef, Wish};
 
 use crate::backend::drm_node::DrmNode;
+use crate::backend::fence::Fences;
 use crate::config;
+use crate::handlers;
 use crate::log::Level;
 
 pub type ClientId = Handle<Client>;
@@ -109,6 +111,8 @@ pub struct Shared {
     pub changed: bool,
     /// What clients may share as dmabufs; `None` without a renderer for it.
     pub dmabuf: Option<Offer>,
+    /// Whether clients' buffers are ready.
+    pub fences: Fences,
     /// How many dmabufs have been made: their serials.
     pub imports: u64,
     pub tokens: Tokens,
@@ -167,6 +171,7 @@ impl Server {
                 gone_sources: Vec::new(),
                 changed: false,
                 dmabuf: None,
+                fences: Fences::default(),
                 imports: 0,
                 tokens: Tokens::default(),
                 cursor: Cursor::Default,
@@ -236,6 +241,24 @@ impl Server {
         };
         if let Err(fault) = client.dispatch(id, &mut self.shared) {
             self.fail(id, fault);
+        }
+    }
+
+    /// What a client's held commit waited for has happened: it takes effect,
+    /// unless it has to wait again, and what the client sent after it runs.
+    pub fn resume(&mut self, id: ClientId) {
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        let Some(hold) = client.resources.hold.take() else {
+            return;
+        };
+        let committed = client.with_cx(id, &mut self.shared, |cx| {
+            handlers::wl_surface::commit(cx, hold.object, hold.surface)
+        });
+        match committed {
+            Ok(()) => self.dispatch(id),
+            Err(fault) => self.fail(id, fault),
         }
     }
 

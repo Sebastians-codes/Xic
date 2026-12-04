@@ -2,8 +2,37 @@
 //! whoever else uses it without anyone waiting on the CPU. A fence is a
 //! `sync_file`, readable once the work is done.
 
+mod fake;
+
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+
+pub use fake::Fake;
+
+use super::poll;
+
+/// Where the server asks whether a client's buffer is ready.
+#[derive(Debug, Default)]
+pub enum Fences {
+    #[default]
+    Kernel,
+    Fake(Fake),
+}
+
+impl Fences {
+    /// Whether whoever writes to a dmabuf is still at it: `None` if not, or
+    /// what turns readable when it is done.
+    pub fn written(&self, dmabuf: &OwnedFd) -> io::Result<Option<OwnedFd>> {
+        match self {
+            // A dmabuf reads as ready once its writers are done.
+            Fences::Kernel => match poll::ready(dmabuf.as_fd())? {
+                true => Ok(None),
+                false => dmabuf.try_clone().map(Some),
+            },
+            Fences::Fake(fake) => fake.written(dmabuf),
+        }
+    }
+}
 
 /// `_IOW('b', 3, struct dma_buf_import_sync_file)`.
 const IMPORT_SYNC_FILE: libc::Ioctl = 0x4008_6203;
@@ -49,6 +78,14 @@ mod tests {
     use std::os::fd::AsFd;
 
     use super::*;
+
+    #[test]
+    fn accepts_a_buffer_nobody_writes_and_holds_back_one_being_written() {
+        let file: OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
+        assert!(Fences::Kernel.written(&file).unwrap().is_none());
+        let (reading, _writer) = std::io::pipe().unwrap();
+        assert!(Fences::Kernel.written(&reading.into()).unwrap().is_some());
+    }
 
     #[test]
     fn rejects_a_descriptor_that_is_no_dmabuf() {

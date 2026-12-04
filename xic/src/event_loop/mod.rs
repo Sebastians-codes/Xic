@@ -21,6 +21,7 @@ use layout::{Point, Size};
 use wire::conn::{Conn, Fill};
 
 use crate::backend::drm_node::DrmNode;
+use crate::backend::fence::Fences;
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{FromHost, Nested, Presented};
@@ -55,6 +56,8 @@ pub enum Input {
     Frame,
     /// The backend has a keymap, of this size, for our clients.
     Keymap(OwnedFd, u32),
+    /// What a client's held commit waits for has happened.
+    Ready(ClientId),
     /// A client's surface came into sight or left it.
     Shown {
         client: ClientId,
@@ -109,6 +112,8 @@ pub struct EventLoop {
     /// Reused every turn: the sockets watched, and whose each one is.
     polled: PollSet,
     watched: Vec<ClientId>,
+    /// And those whose commits wait, in the order they are watched.
+    held: Vec<ClientId>,
 }
 
 impl EventLoop {
@@ -159,6 +164,7 @@ impl EventLoop {
             wakeups: Wakeups::default(),
             polled: PollSet::default(),
             watched: Vec::new(),
+            held: Vec::new(),
         }
     }
 
@@ -173,6 +179,12 @@ impl EventLoop {
     /// Offers clients dmabufs, as a renderer that samples them does.
     pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
         self.server.offer_dmabuf(node, formats);
+    }
+
+    /// Asks `fences` whether clients' buffers are ready, in the kernel's
+    /// place.
+    pub fn use_fences(&mut self, fences: Fences) {
+        self.server.shared.fences = fences;
     }
 
     /// Shows or hides the debug overlay; it changes only what is drawn.
@@ -271,6 +283,7 @@ impl EventLoop {
             Input::Gone(id) => self.server.remove(id),
             Input::Readable(id) => self.readable(id),
             Input::Writable(id) => self.server.flush(id),
+            Input::Ready(id) => self.server.resume(id),
             Input::Clock(now) => {
                 self.server.shared.now = now;
                 self.desktop.set_time(now);

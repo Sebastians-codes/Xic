@@ -1,11 +1,15 @@
 //! `wl_surface`: pending state and `commit`.
 
+use std::os::fd::OwnedFd;
+
 use wire::proto::wl_surface::{Request, error};
 use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel};
 
-use crate::server::{Cx, Data, Fault, Object, Resources, WindowRef, Wish};
+use crate::log::Level;
+use crate::server::{Cx, Data, Fault, Hold, Object, Resources, WindowRef, Wish};
 use crate::shell::{Commit, Kind, Shape, XdgId};
 use crate::surface::region::add_damage;
+use crate::surface::shm::Memory;
 use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Result<(), Fault> {
@@ -165,8 +169,34 @@ fn drop_destroyed(resources: &mut Resources, surface: SurfaceId) {
     }
 }
 
-fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
+/// What a commit has to wait for: the buffer it attaches, if that is a
+/// dmabuf still being written.
+fn unfinished(cx: &Cx<'_>, surface: SurfaceId) -> Option<OwnedFd> {
+    let resources = &cx.resources;
+    let attached = resources.surfaces.get(surface)?.pending.attach??;
+    let Memory::Dmabuf(dmabuf) = &resources.shm.buffer(attached.buffer)?.memory else {
+        return None;
+    };
+    let plane = &dmabuf.planes.first()?.fd;
+    let waited = cx.shared.fences.written(plane);
+    // If the buffer cannot be asked, it is shown as it is.
+    let failed = waited.as_ref().err();
+    failed.inspect(|e| crate::log!(Level::Debug, "a dmabuf's writers are unknown: {e}"));
+    waited.ok().flatten()
+}
+
+/// Applies the surface's pending state, now or, while its buffer is still
+/// being written, later: see [`crate::server::Server::resume`].
+pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
     drop_destroyed(cx.resources, surface);
+    if let Some(wait) = unfinished(cx, surface) {
+        cx.resources.hold = Some(Hold {
+            object: id,
+            surface,
+            wait,
+        });
+        return Ok(());
+    }
     let role = shell_commit(cx, surface)?;
     let resources = &mut *cx.resources;
     let committed = resources.surfaces.commit(surface, &mut resources.effects);
