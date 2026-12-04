@@ -210,14 +210,13 @@ fn rejects_program_keys_without_mod_or_with_extra_modifiers() {
 }
 
 #[test]
-fn accepts_mod_shift_escape_as_the_way_out_and_rejects_it_without_shift() {
-    let held = |mask| Held::from_xkb(mask);
-    assert_eq!(
-        press(key::ESC, held(0x41), false),
-        Some(Command::ReleaseHolds)
-    );
-    assert_ne!(
-        press(key::ESC, held(0x40), false),
-        Some(Command::ReleaseHolds)
-    );
+fn accepts_mod_binds_as_such_and_rejects_media_keys_and_the_exit() {
+    let bound = |code, mask| {
+        let command = press(code, Held::from_xkb(mask), false).expect("a bind");
+        modded(code, &command)
+    };
+    assert!(bound(key::H, 0x40));
+    assert!(bound(key::ENTER, 0x40));
+    assert!(!bound(key::VOLUME_UP, 0));
+    assert!(!bound(key::BACKSPACE, 0x0c));
 }

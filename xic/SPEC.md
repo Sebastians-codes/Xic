@@ -57,7 +57,6 @@ the M2 layout spec and the default `config.rs`.
 | Mod+V | toggle floating (floating is M9; until then a no-op) |
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
-| Mod+Shift+Escape | take the pointer and the shortcuts back from a client holding them |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |
 | Mod+J/K, Mod+↓/↑ | focus window down/up in the column, crossing monitors at the edge |
 | Mod+Shift+H/L | move column left/right, crossing monitors at the edge |
@@ -77,6 +76,8 @@ the M2 layout spec and the default `config.rs`.
 
 ## Input
 
+- No client keeps a `Mod` combination or a media key from xic, whatever it
+  inhibits, and running a `Mod` bind frees a locked or confined pointer.
 - Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
   One precompiled keymap with **two groups** covers this; switching is a
   group change, with no runtime xkb compiler. (Answers the keymap question.)

@@ -15,10 +15,9 @@ impl Desktop {
     pub(super) fn press(&mut self, code: u32) {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
-        let command = bindings::press(code, self.held, self.options.alt_is_mod);
-        let own = |c: &Command| matches!(c, Command::Quit | Command::ReleaseHolds);
-        let command = command.filter(|c| !self.inhibited || own(c));
-        let Some(command) = command else {
+        // No client can keep a bind from us: an inhibitor covers only what
+        // needs no Mod, and every bind we have needs it or is a key of its own.
+        let Some(command) = bindings::press(code, self.held, self.options.alt_is_mod) else {
             self.order(Order::Key {
                 code,
                 pressed: true,
@@ -27,6 +26,10 @@ impl Desktop {
         };
         if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
             self.swallowed.push(code);
+        }
+        // Reaching for Mod takes the pointer back from whoever holds it.
+        if bindings::modded(code, &command) {
+            self.order(Order::ReleaseHolds);
         }
         match command {
             Command::Layout(action) => {
@@ -42,7 +45,6 @@ impl Desktop {
             Command::Spawn(spawn) => self.spawns.push(spawn),
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::Quit => self.quit = true,
-            Command::ReleaseHolds => self.order(Order::ReleaseHolds),
         }
     }
 
@@ -76,9 +78,8 @@ impl Desktop {
 
     /// A scroll the binds don't use goes to the surface under the pointer.
     pub(super) fn scroll(&mut self, horizontal: bool, value: i32) {
-        let bound = !self.inhibited
-            && !horizontal
-            && bindings::wheel(true, self.held, self.options.alt_is_mod).is_some();
+        let bound =
+            !horizontal && bindings::wheel(true, self.held, self.options.alt_is_mod).is_some();
         if !bound {
             self.order(Order::Axis { horizontal, value });
         }

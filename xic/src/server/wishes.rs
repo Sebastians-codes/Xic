@@ -48,7 +48,7 @@ pub enum Order {
     },
     /// The keyboard went elsewhere: let go of every key.
     ReleaseKeys,
-    /// The user takes the pointer and the shortcuts back.
+    /// The user reached for Mod: whoever holds the pointer lets go.
     ReleaseHolds,
     Modifiers {
         depressed: u32,

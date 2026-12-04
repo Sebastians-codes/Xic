@@ -133,8 +133,6 @@ pub struct Shared {
     pub dismissed: Option<(Held, (ClientId, u32))>,
     /// Where the pointer is to be moved to: what an unlocked client hinted.
     pub warp: Option<(i32, i32)>,
-    /// The focused surface has asked for the keys binds would take.
-    pub inhibited: bool,
     /// Counts the frames shown.
     pub frames: u64,
     /// The pictures a display that says when it shows them was given, and
@@ -206,7 +204,6 @@ impl Server {
                 held: None,
                 dismissed: None,
                 warp: None,
-                inhibited: false,
                 frames: 0,
                 composed: 0,
                 answered: 0,

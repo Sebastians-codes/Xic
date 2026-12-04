@@ -42,8 +42,6 @@ pub enum Role {
     Constraints,
     RelativeManager,
     RelativePointer,
-    Inhibits,
-    Inhibitor,
     Locked,
     Confined,
     Dmabuf,

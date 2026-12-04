@@ -178,92 +178,81 @@ fn keys(one: &One) -> usize {
     keys.count()
 }
 
+const A: u32 = 30;
+
 #[test]
-fn an_inhibitor_on_the_focused_surface_gets_the_binds_keys_but_never_the_exit() {
+fn an_inhibiting_client_gets_plain_keys_but_never_mod_or_media_ones_or_the_exit() {
     let (mut server, mut a) = setup();
-    modified(&mut server, &mut a, LOGO, key::H);
-    assert_eq!(keys(&a), 0, "a bind");
     let [_, inhibitor] = a.c.inhibit(a.s, a.surface);
     a.c.roundtrip(&mut server);
     assert_eq!(holds(&a, inhibitor), [true]);
-    modified(&mut server, &mut a, LOGO, key::H);
+    modified(&mut server, &mut a, 0, A);
     assert_eq!(keys(&a), 2);
+    for (mask, code) in [(LOGO, key::H), (LOGO, key::ESC), (0, key::VOLUME_UP)] {
+        modified(&mut server, &mut a, mask, code);
+        assert_eq!(keys(&a), 2, "{mask:x} {code}");
+    }
     modified(&mut server, &mut a, CTRL_ALT, key::BACKSPACE);
     assert!(server.desktop().wants_to_quit());
 }
 
 #[test]
-fn an_inhibitor_on_an_unfocused_surface_does_nothing_and_a_second_is_an_error() {
+fn an_inhibitor_on_an_unfocused_surface_stays_inactive_and_a_second_is_an_error() {
     let (mut server, mut a) = setup();
     let other = a.c.surface(a.s.graphics);
     let [_, idle] = a.c.inhibit(a.s, other);
     a.c.roundtrip(&mut server);
-    modified(&mut server, &mut a, LOGO, key::H);
-    assert_eq!((holds(&a, idle), keys(&a)), (vec![], 0));
+    assert_eq!(holds(&a, idle), []);
     let [manager, _] = a.c.inhibit(a.s, other);
     a.c.pump(&mut server);
     let code = inhibits::error::ALREADY_INHIBITED;
     assert_eq!(a.c.error(), Some((manager, code)));
 }
 
-/// Locks and inhibits at once: a client holding all it can.
-fn trapped() -> (EventLoop, One, u32, u32) {
+#[test]
+fn a_mod_bind_frees_a_locked_or_confined_pointer_even_while_inhibited() {
+    for lock in [true, false] {
+        let (mut server, mut a) = setup();
+        let [_, held] = a.c.constrain(lock, a.surface, a.pointer, false);
+        a.c.inhibit(a.s, a.surface);
+        a.c.roundtrip(&mut server);
+        assert_eq!(holds(&a, held), [true]);
+        // Mod+F keeps the keyboard where it is: the bind alone frees it.
+        modified(&mut server, &mut a, LOGO, key::F);
+        assert_eq!(holds(&a, held), [true, false], "lock: {lock}");
+        // It is not taken back while the pointer stays.
+        point(&mut server, &mut a, AT + 30, AT + 30);
+        assert_eq!(motions(&a).last(), Some(&(30, 30)));
+        assert_eq!(holds(&a, held), [true, false]);
+        send(&mut server, &mut a, Event::PointerLeft);
+        point(&mut server, &mut a, AT + 10, AT + 10);
+        assert_eq!(holds(&a, held), [true, false, true]);
+    }
+}
+
+#[test]
+fn plain_and_media_keys_leave_a_lock_in_place() {
     let (mut server, mut a) = setup();
     let [_, lock] = a.c.constrain(true, a.surface, a.pointer, false);
-    let [_, inhibitor] = a.c.inhibit(a.s, a.surface);
     a.c.roundtrip(&mut server);
-    assert_eq!(
-        (holds(&a, lock), holds(&a, inhibitor)),
-        (vec![true], vec![true])
-    );
-    (server, a, lock, inhibitor)
-}
-
-const LOGO_SHIFT: u32 = 0x41;
-
-#[test]
-fn the_escape_bind_frees_the_pointer_and_the_shortcuts_whatever_holds_them() {
-    let (mut server, mut a, lock, inhibitor) = trapped();
-    modified(&mut server, &mut a, LOGO_SHIFT, key::ESC);
-    assert_eq!(holds(&a, lock), [true, false]);
-    assert_eq!(holds(&a, inhibitor), [true, false]);
-    // The pointer moves again, and is not taken back while it stays.
-    point(&mut server, &mut a, AT + 30, AT + 30);
-    assert_eq!(motions(&a).last(), Some(&(30, 30)));
-    assert_eq!(holds(&a, lock), [true, false]);
-    let before = keys(&a);
-    modified(&mut server, &mut a, LOGO, key::H);
-    assert_eq!(keys(&a), before, "the bind is xic's again");
-    // Leaving and coming back lets the client lock again.
-    send(&mut server, &mut a, Event::PointerLeft);
-    point(&mut server, &mut a, AT + 10, AT + 10);
-    assert_eq!(holds(&a, lock), [true, false, true]);
+    modified(&mut server, &mut a, 0, A);
+    modified(&mut server, &mut a, 0, key::VOLUME_UP);
+    assert_eq!(holds(&a, lock), [true]);
 }
 
 #[test]
-fn every_other_bind_stays_with_a_client_that_inhibits() {
-    let (mut server, mut a, lock, inhibitor) = trapped();
-    for (mask, code) in [(LOGO, key::H), (LOGO, key::ESC), (LOGO_SHIFT, key::H)] {
-        let before = keys(&a);
-        modified(&mut server, &mut a, mask, code);
-        assert_eq!(keys(&a), before + 2, "{mask:x} {code}");
-    }
-    assert_eq!(
-        (holds(&a, lock), holds(&a, inhibitor)),
-        (vec![true], vec![true])
-    );
-}
-
-#[test]
-fn a_lock_ends_when_the_keyboard_leaves_its_client() {
+fn mod_l_moves_the_focus_on_and_frees_the_pointer() {
     let (mut server, mut a) = setup();
-    let mut b = open(&mut server);
-    // b's window is the newer and has the keyboard; the pointer goes to it.
-    point(&mut server, &mut b, 1290, AT + 10);
-    let [_, lock] = b.c.constrain(true, b.surface, b.pointer, false);
-    b.c.roundtrip(&mut server);
-    assert_eq!(holds(&b, lock), [true]);
-    modified(&mut server, &mut a, LOGO, key::H);
-    b.c.roundtrip(&mut server);
-    assert_eq!(holds(&b, lock), [true, false]);
+    let b = open(&mut server);
+    // The older window is the left one: coming back onto it focuses it.
+    point(&mut server, &mut a, 1290, AT + 10);
+    point(&mut server, &mut a, AT + 10, AT + 10);
+    let [_, lock] = a.c.constrain(true, a.surface, a.pointer, false);
+    a.c.roundtrip(&mut server);
+    assert_eq!(holds(&a, lock), [true]);
+    let focused = server.desktop().layout().focus();
+    modified(&mut server, &mut a, LOGO, key::L);
+    assert_eq!(holds(&a, lock), [true, false]);
+    assert_ne!(server.desktop().layout().focus(), focused);
+    drop(b);
 }

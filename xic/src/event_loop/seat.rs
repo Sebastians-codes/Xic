@@ -47,7 +47,7 @@ impl EventLoop {
     }
 
     /// Puts the pointer where a client that unlocked it asked, then on its
-    /// surface, and says which constraint and which inhibitor are in force.
+    /// surface, and says which constraint and which inhibitors are in force.
     pub(super) fn settle_pointer(&mut self) {
         if let Some((x, y)) = self.server.shared.warp.take() {
             self.desktop.warp(Point { x, y });
@@ -55,7 +55,6 @@ impl EventLoop {
         self.follow_pointer();
         self.server.update_constraint();
         self.server.update_inhibitors();
-        self.desktop.set_inhibited(self.server.shared.inhibited);
     }
 
     /// What the monitor would show now, drawn whole: the picture without a

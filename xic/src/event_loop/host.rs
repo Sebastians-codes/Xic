@@ -77,7 +77,6 @@ impl EventLoop {
         // Letting go of a lock leaves the host's pointer where ours is.
         let at = self.desktop.pointer().map(|p| (p.x, p.y));
         told = told.and_then(|()| nested.hold_pointer(held, at));
-        told = told.and_then(|()| nested.hold_keys(self.server.shared.inhibited));
         if let Err(error) = told {
             crate::log!(Level::Warn, "the host could not be told: {error}");
         }

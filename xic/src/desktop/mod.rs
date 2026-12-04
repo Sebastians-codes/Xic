@@ -62,8 +62,6 @@ pub struct Desktop {
     /// The picture may have changed since it was last taken.
     dirty: bool,
     quit: bool,
-    /// The focused client has asked for the keys binds would take.
-    inhibited: bool,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
 }
@@ -101,7 +99,6 @@ impl Desktop {
             now: Duration::ZERO,
             dirty: false,
             quit: false,
-            inhibited: false,
             overlay: None,
         }
     }
@@ -151,14 +148,6 @@ impl Desktop {
     /// Whether something is moving, so that frames are needed without input.
     pub fn animating(&self) -> bool {
         self.layout.animating()
-    }
-
-    /// While inhibited, only the emergency exit is still ours.
-    pub fn set_inhibited(&mut self, inhibited: bool) {
-        if inhibited && !self.inhibited {
-            self.repeat.stop();
-        }
-        self.inhibited = inhibited;
     }
 
     /// Puts the pointer somewhere, as an unlocked client asked.
@@ -249,6 +238,7 @@ impl Desktop {
             Event::Relative(_) => {}
             Event::Wheel { down } => {
                 if let Some(to) = bindings::wheel(down, self.held, self.options.alt_is_mod) {
+                    self.order(Order::ReleaseHolds);
                     self.apply(Action::WheelWorkspace(to));
                 }
             }

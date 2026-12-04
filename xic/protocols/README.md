@@ -20,7 +20,7 @@ packages; their license headers must stay intact.
 | presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |
 | pointer-constraints-unstable-v1.xml | zwp_pointer_constraints_v1 1 | wayland-protocols unstable | pointer lock and confinement, asked of the host too |
 | relative-pointer-unstable-v1.xml | zwp_relative_pointer_manager_v1 1 | wayland-protocols unstable | motion without a position, for games |
-| keyboard-shortcuts-inhibit-unstable-v1.xml | zwp_keyboard_shortcuts_inhibit_manager_v1 1 | wayland-protocols unstable | binds going to the client, and to a nested one |
+| keyboard-shortcuts-inhibit-unstable-v1.xml | zwp_keyboard_shortcuts_inhibit_manager_v1 1 | wayland-protocols unstable | a client saying it takes shortcuts; xic keeps its Mod binds |
 
 xic advertises its own (often lower) version per global; that version, not
 the file's, is what clients get.

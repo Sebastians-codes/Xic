@@ -1,7 +1,9 @@
 //! What a client may ask of the pointer and the keyboard while the user is on
 //! it: to lock or confine the pointer, to hear its motion without a
-//! position, and to get the keys xic's binds would take. Each holds only
-//! while the surface has the pointer, or for shortcuts the keyboard.
+//! position, and to inhibit shortcuts. A constraint holds only while the
+//! surface has the pointer and the keyboard, and a Mod bind ends it. An
+//! inhibitor is told when it is in force, but no bind of xic's yields to it:
+//! each needs Mod or is a key of its own.
 
 use wire::codec::Fixed;
 use wire::proto::{
@@ -65,9 +67,6 @@ pub struct Inhibitor {
     pub object: u32,
     pub surface: SurfaceId,
     pub active: bool,
-    /// The user took the shortcuts back; until the surface loses the
-    /// keyboard.
-    pub dismissed: bool,
 }
 
 /// The one constraint in force.
@@ -190,14 +189,10 @@ impl Cx<'_> {
         )
     }
 
-    fn inhibit(&mut self, focused: Option<SurfaceId>) -> Result<bool, Fault> {
-        let mut any = false;
+    fn inhibit(&mut self, focused: Option<SurfaceId>) -> Result<(), Fault> {
         for at in 0..self.resources.inhibitors.len() {
             let i = &mut self.resources.inhibitors[at];
-            let here = Some(i.surface) == focused;
-            i.dismissed &= here;
-            let on = here && !i.dismissed;
-            any |= on;
+            let on = Some(i.surface) == focused;
             if std::mem::replace(&mut i.active, on) != on {
                 let object = i.object;
                 self.send(object, |out| match on {
@@ -206,7 +201,7 @@ impl Cx<'_> {
                 })?;
             }
         }
-        Ok(any)
+        Ok(())
     }
 }
 
@@ -215,11 +210,14 @@ impl Server {
     /// puts one into force where it now is.
     pub fn update_constraint(&mut self) {
         let under = self.shared.seat.pointer.filter(|_| !self.dragging());
-        // A dismissed constraint may act again once the pointer has left.
-        let over = under.map(|u| (u.hit.client, u.hit.surface));
-        self.shared.dismissed = self.shared.dismissed.filter(|d| over == Some(d.1));
         // Nor does one act on, or keep, a client without the keyboard.
         let typing = self.shared.focus.map(|f| f.client);
+        // A dismissed one may act again once pointer or keyboard has left.
+        let over = under.map(|u| (u.hit.client, u.hit.surface));
+        self.shared.dismissed = self
+            .shared
+            .dismissed
+            .filter(|d| over == Some(d.1) && typing == Some(d.0.client));
         let under = under.filter(|u| typing == Some(u.hit.client));
         if let Some(held) = self.shared.held {
             let mut stays = false;
@@ -268,21 +266,12 @@ impl Server {
         Some((origin.0.saturating_add(x), origin.1.saturating_add(y)))
     }
 
-    /// The user takes the pointer and the shortcuts back, whoever holds
-    /// them.
+    /// The user reached for Mod: the pointer is theirs again.
     pub fn release_holds(&mut self) {
         if let (Some(held), Some(under)) = (self.shared.held.take(), self.shared.seat.pointer) {
             self.shared.dismissed = Some((held, (under.hit.client, under.hit.surface)));
             self.on_client(held.client, |cx| cx.release(held));
         }
-        if let Some(focus) = self.shared.focus {
-            self.on_client(focus.client, |cx| {
-                let active = cx.resources.inhibitors.iter_mut().filter(|i| i.active);
-                active.for_each(|i| i.dismissed = true);
-                Ok(())
-            });
-        }
-        self.update_inhibitors();
     }
 
     /// Motion for the client under the pointer.
@@ -296,7 +285,6 @@ impl Server {
     /// window with the keyboard.
     pub fn update_inhibitors(&mut self) {
         let focus = self.shared.focus;
-        let mut inhibited = false;
         for index in 0..self.clients.capacity() {
             let Some(id) = self.clients.handle_at(index) else {
                 continue;
@@ -311,10 +299,8 @@ impl Server {
                 let focused = focused
                     .filter(|x| matches!(x.kind, Kind::Toplevel(_)))
                     .map(|x| x.surface);
-                inhibited |= cx.inhibit(focused)?;
-                Ok(())
+                cx.inhibit(focused)
             });
         }
-        self.shared.inhibited = inhibited;
     }
 }

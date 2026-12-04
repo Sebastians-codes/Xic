@@ -561,8 +561,9 @@ fractional-scale (always 1), presentation-time and popup constraints. Not
 yet in these: drag and drop with the host, drag icons.
 
 Part 2a exists: pointer lock and confinement, relative pointer motion and
-shortcut inhibiting for clients, each asked of the host too when nested; the
-emergency exit is never inhibited.
+shortcut inhibiting for clients; constraints and relative motion are asked of
+the host too when nested. No client keeps a Mod bind from xic, and one frees
+a held pointer.
 
 Clipboard + primary selection, xdg-activation, fractional-scale,
 viewporter, cursor-shape, presentation-time, pointer-constraints,

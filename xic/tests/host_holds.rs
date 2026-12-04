@@ -87,13 +87,10 @@ fn the_hosts_relative_motion_reaches_the_client() {
 }
 
 #[test]
-fn a_clients_inhibitor_inhibits_the_hosts_shortcuts_while_it_lives() {
+fn a_clients_inhibitor_never_inhibits_the_hosts_shortcuts() {
     let mut n = nested();
-    let [_, inhibitor] = n.c.inhibit(n.shell, n.surface);
+    n.c.inhibit(n.shell, n.surface);
     pump(&mut n);
-    assert!(n.host.holds.keys.is_some());
-    use wire::proto::zwp_keyboard_shortcuts_inhibitor_v1::req;
-    n.c.send(|out| req::destroy(out, inhibitor));
-    pump(&mut n);
+    assert!(n.c.seen.iter().any(|e| matches!(e, Seen::Hold(_, true))));
     assert_eq!(n.host.holds.keys, None);
 }

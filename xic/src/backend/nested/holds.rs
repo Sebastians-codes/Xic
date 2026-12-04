@@ -1,15 +1,14 @@
-//! What xic asks of the host while a client of ours holds the pointer or the
-//! shortcuts: the same, for our window, so that the host's pointer cannot
-//! leave it and its shortcuts reach us. The host's motion without a position
-//! is passed on whatever is held.
+//! What xic asks of the host while a client of ours holds the pointer: the
+//! same, for our window, so that the host's pointer cannot leave it. The
+//! host's motion without a position is passed on whatever is held. Its
+//! shortcuts are never inhibited: nobody takes a Mod combination from the
+//! user, and the host's protocol can't inhibit less.
 
 use std::io;
 
 use wire::codec::Fixed;
 use wire::proto::{
-    wl_surface, zwp_confined_pointer_v1 as confined,
-    zwp_keyboard_shortcuts_inhibit_manager_v1 as inhibits,
-    zwp_keyboard_shortcuts_inhibitor_v1 as inhibitor, zwp_locked_pointer_v1 as locked,
+    wl_surface, zwp_confined_pointer_v1 as confined, zwp_locked_pointer_v1 as locked,
     zwp_pointer_constraints_v1 as constraints, zwp_relative_pointer_manager_v1 as relatives,
 };
 
@@ -19,12 +18,10 @@ use crate::server::Grip;
 
 #[derive(Default)]
 pub struct Holds {
-    /// The host's constraints, relative pointer and inhibit managers; 0 for
-    /// one it does not have.
-    pub managers: [u32; 3],
-    pub seat: u32,
+    /// The host's constraints and relative pointer managers; 0 for one it
+    /// does not have.
+    pub managers: [u32; 2],
     pointer: Option<(Grip, u32)>,
-    keys: Option<u32>,
 }
 
 impl Nested {
@@ -86,23 +83,5 @@ impl Nested {
             }
             Grip::Confine => confined::req::destroy(out, id),
         })
-    }
-
-    /// Asks the host to leave its shortcuts to us, or to have them again.
-    pub fn hold_keys(&mut self, wanted: bool) -> io::Result<()> {
-        if self.holds.keys.is_some() == wanted {
-            return Ok(());
-        }
-        if let Some(id) = self.holds.keys.take() {
-            return self.send(|out| inhibitor::req::destroy(out, id));
-        }
-        let (manager, seat) = (self.holds.managers[2], self.holds.seat);
-        if manager == 0 || seat == 0 {
-            return Ok(());
-        }
-        let (id, surface) = (self.objects.add(Role::Inhibitor)?, self.setup.surface);
-        self.send(|out| inhibits::req::inhibit_shortcuts(out, manager, id, surface, seat))?;
-        self.holds.keys = Some(id);
-        Ok(())
     }
 }

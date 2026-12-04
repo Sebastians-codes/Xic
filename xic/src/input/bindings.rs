@@ -70,8 +70,6 @@ pub enum Command {
     Spawn(Spawn),
     /// Leave xic (the emergency exit).
     Quit,
-    /// Take the pointer and the shortcuts back from whoever holds them.
-    ReleaseHolds,
 }
 
 /// The programs SPEC.md binds keys to; `config` says what each one runs.
@@ -160,10 +158,6 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
         return Some(Command::Spawn(Spawn::Lock));
     }
     let chord = chord(held, alt_is_mod)?;
-    // No client's inhibitor takes this one.
-    if code == key::ESC && chord.shift && !chord.alt {
-        return Some(Command::ReleaseHolds);
-    }
     if code == key::O && chord.shift && !chord.alt {
         return Some(Command::ToggleOverlay);
     }
@@ -177,6 +171,12 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
         (true, true) => None,
     };
     action.map(Command::Layout)
+}
+
+/// Whether the command of this key is a `Mod` bind: not a key of its own, as
+/// the media keys are, and not the emergency exit.
+pub fn modded(code: u32, command: &Command) -> bool {
+    hardware(code).is_none() && *command != Command::Quit
 }
 
 /// Whether holding the keys of an action does it again and again: focusing,
