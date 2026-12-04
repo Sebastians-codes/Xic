@@ -101,11 +101,12 @@ fn a_configure_of_the_same_size_is_acked_and_committed_without_a_frame() {
 
 #[test]
 fn with_both_buffers_held_the_frame_waits_for_a_release() {
-    let (mut host, mut server) = demo(1);
+    let (mut host, mut server) = demo(2);
     host.releases = false;
-    press(&mut host, &mut server, LOGO, key::ENTER);
-    press(&mut host, &mut server, LOGO, key::ENTER);
-    press(&mut host, &mut server, LOGO, key::ENTER);
+    // Focus moves between two windows in view: one frame each, no scroll.
+    press(&mut host, &mut server, LOGO, key::H);
+    press(&mut host, &mut server, LOGO, key::L);
+    press(&mut host, &mut server, LOGO, key::H);
     // The first frame's buffer was released; two more could be committed.
     assert_eq!(host.seen.frames.len(), 3);
     let first = host.seen.frames[1].0;
@@ -116,17 +117,37 @@ fn with_both_buffers_held_the_frame_waits_for_a_release() {
 }
 
 #[test]
+fn scrolling_follows_the_host_frame_by_frame_and_then_stops() {
+    let (mut host, mut server) = demo(4);
+    let (frames, requests) = (host.seen.frames.len(), host.seen.frame_requests);
+    // Two columns to the left: the strip has to scroll.
+    host.modifiers(LOGO);
+    host.key(key::H);
+    host.key(key::H);
+    host.modifiers(0);
+    host.pump(&mut server);
+    let asked = host.seen.frame_requests - requests;
+    // A stiff spring: a third of a second at most.
+    assert!((3..=22).contains(&asked), "{asked}");
+    assert_eq!(host.seen.frames.len() - frames, asked + 1);
+    assert!(!server.desktop().animating() && host.seen.callbacks.is_empty());
+    assert_eq!(host.pixel(20, 20), config::DEMO_COLOURS[1]);
+}
+
+#[test]
 fn settled_means_no_frames_no_requests_and_no_wakeups() {
     let (mut host, mut server) = demo(3);
     press(&mut host, &mut server, LOGO, key::R);
+    assert!(host.seen.callbacks.is_empty() && !server.desktop().animating());
     let frames = host.seen.frames.len();
+    let requests = host.seen.frame_requests;
     let mark = server.wakeups().total();
     for _ in 0..3 {
         assert_eq!(server.turn(Some(Duration::ZERO)).unwrap(), 0);
     }
     assert_eq!(server.wakeups().since(mark), 0);
     assert_eq!(host.seen.frames.len(), frames);
-    assert_eq!(host.seen.frame_requests, 0);
+    assert_eq!(host.seen.frame_requests, requests);
     // A key that does nothing draws nothing.
     press(&mut host, &mut server, 0, key::R);
     assert_eq!(host.seen.frames.len(), frames);

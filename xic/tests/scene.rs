@@ -36,6 +36,11 @@ fn chord(desktop: &mut Desktop, mask: u32, code: u32) {
 }
 
 fn matches(desktop: &mut Desktop, name: &str) {
+    // Where the view comes to rest.
+    for ms in (0..2000).step_by(16) {
+        desktop.handle(Event::Frame, Duration::from_millis(ms));
+    }
+    assert!(!desktop.animating());
     let mut scene = Scene::default();
     desktop.compose(&mut scene);
     let got = scene.dump();

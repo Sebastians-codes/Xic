@@ -85,6 +85,11 @@ impl Nested {
         let result = if changed.is_empty() && !again {
             Ok(Presented::Done)
         } else {
+            // A host may not repaint, nor call back, for a commit that
+            // damages nothing.
+            if changed.is_empty() {
+                changed.push(Rect::new(0, 0, 1, 1));
+            }
             self.commit(scene, &changed, again)
         };
         self.buffers.changed = changed;

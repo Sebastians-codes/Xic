@@ -154,11 +154,17 @@ pub fn build(
     let windows = workspace.columns().iter().flat_map(|c| c.windows());
     let mut ring = None;
     for &window in windows {
-        let Some(placement) = layout.placement(window).filter(|p| p.on_screen) else {
+        // Whatever reaches into the monitor now, also what a scroll only
+        // passes over.
+        let Some(placement) = layout.placement(window) else {
             continue;
         };
-        let paint = paint(window);
         let rect = placement.rect;
+        let seen = intersection(rect, whole).size;
+        if seen.w == 0 || seen.h == 0 {
+            continue;
+        }
+        let paint = paint(window);
         elements.push(Element::new(Content::Fill, rect, paint.colour));
         let number = Content::Number(paint.number);
         elements.push(Element::new(number, rect, config::WINDOW_NUMBER));

@@ -11,12 +11,12 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use wire::codec::{Error, Out};
 use wire::conn::{Conn, Fill, ReadError};
 
 use super::Event;
+use super::clock::Clock;
 use buffers::Buffers;
 pub use buffers::Presented;
 use objects::Objects;
@@ -32,7 +32,7 @@ pub struct Nested {
     buffers: Buffers,
     /// A frame callback is outstanding: wait for it before the next frame.
     waiting: bool,
-    started: Instant,
+    pub clock: Clock,
 }
 
 /// The socket of the compositor we run in.
@@ -57,22 +57,17 @@ pub(super) fn broken(what: &str) -> io::Error {
 impl Nested {
     /// Starts talking to the host over `socket`. The window appears as the
     /// answers come in.
-    pub fn new(socket: UnixStream) -> io::Result<Self> {
+    pub fn new(socket: UnixStream, clock: Clock) -> io::Result<Self> {
         let mut nested = Nested {
             conn: Conn::new(socket, CAP)?,
             objects: Objects::default(),
             setup: Setup::default(),
             buffers: Buffers::default(),
             waiting: false,
-            started: Instant::now(),
+            clock,
         };
         nested.start()?;
         Ok(nested)
-    }
-
-    /// Time since the backend started.
-    pub fn now(&self) -> std::time::Duration {
-        self.started.elapsed()
     }
 
     fn send(&mut self, write: impl FnOnce(&mut Out) -> Result<(), Error>) -> io::Result<()> {

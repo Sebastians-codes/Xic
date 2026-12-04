@@ -74,6 +74,7 @@ impl Host {
             wl_surface::Request::Frame { callback } => {
                 self.add(callback, Iface::WlCallback);
                 self.seen.frame_requests += 1;
+                self.seen.callbacks.push(callback);
             }
             wl_surface::Request::Commit if !self.configured => {
                 self.configured = true;

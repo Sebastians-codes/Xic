@@ -49,14 +49,14 @@ fn dispatching_requests_allocates_nothing() {
     assert_eq!(counted, 0);
 }
 
-/// Moving focus back and forth redraws a frame each time.
+/// Moving focus across the strip redraws, and scrolls it frame by frame.
 #[test]
 fn building_and_showing_a_frame_allocates_nothing() {
     use xic::desktop::Options;
     use xic::input::bindings::key;
 
     let options = Options {
-        demo: 2,
+        demo: 3,
         alt_is_mod: false,
     };
     let (mut host, mut server) = host::Host::start((320, 200), options);

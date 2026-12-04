@@ -18,6 +18,7 @@ use wire::proto::{
     wp_cursor_shape_manager_v1, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_decoration_manager_v1,
     zxdg_toplevel_decoration_v1,
 };
+use xic::backend::clock::Clock;
 use xic::backend::nested::Nested;
 use xic::desktop::Options;
 use xic::event_loop::EventLoop;
@@ -52,6 +53,8 @@ pub struct Seen {
     /// Committed frames: the buffer and its damage.
     pub frames: Vec<(u32, Vec<[i32; 4]>)>,
     pub frame_requests: usize,
+    /// Frame callbacks not yet answered.
+    pub callbacks: Vec<u32>,
     /// Commits without a new buffer.
     pub bare_commits: usize,
 }
@@ -80,13 +83,14 @@ pub struct Host {
     /// Runs something and returns how much it allocated; set by the test that
     /// installs the counting allocator.
     pub counter: fn(&mut dyn FnMut()) -> usize,
+    allocated: usize,
 }
 
 impl Host {
     /// A fake host and a loop running xic nested in it.
     pub fn start(size: (i32, i32), options: Options) -> (Host, EventLoop) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let nested = Nested::new(theirs).unwrap();
+        let nested = Nested::new(theirs, Clock::manual()).unwrap();
         let server = EventLoop::nested(Settings::default(), nested, options);
         let host = Host {
             conn: Some(Conn::new(ours, 1 << 20).unwrap()),
@@ -111,6 +115,7 @@ impl Host {
                 run();
                 0
             },
+            allocated: 0,
         };
         (host, server)
     }
@@ -119,37 +124,52 @@ impl Host {
         self.link().send(write).unwrap();
     }
 
-    /// Runs both sides until neither has anything to say.
+    /// Runs both sides until neither has anything to say, showing a frame
+    /// every 16 ms of the fake clock for as long as xic asks for them.
     pub fn pump(&mut self, server: &mut EventLoop) {
         let start = Instant::now();
         loop {
             let _ = self.link().flush();
             let mut busy = false;
-            while server.turn(Some(Duration::ZERO)).unwrap() > 0 {
-                busy = true;
-                if server.desktop().wants_to_quit() {
-                    return;
+            let counter = self.counter;
+            self.allocated += counter(&mut || {
+                while server.turn(Some(Duration::ZERO)).unwrap() > 0 {
+                    busy = true;
+                    if server.desktop().wants_to_quit() {
+                        return;
+                    }
+                    assert!(start.elapsed() < LIMIT, "xic never became idle");
                 }
-                assert!(start.elapsed() < LIMIT, "xic never became idle");
+            });
+            if server.desktop().wants_to_quit() {
+                return;
             }
             busy |= self.read();
             if !busy {
-                return;
+                if self.seen.callbacks.is_empty() {
+                    return;
+                }
+                self.frame(server);
             }
             assert!(start.elapsed() < LIMIT, "the exchange never ended");
         }
     }
 
-    /// Delivers what is queued and returns what xic's work allocated; the
-    /// host's own is not counted.
+    /// The next refresh: time passes and the waiting callbacks fire.
+    pub fn frame(&mut self, server: &mut EventLoop) {
+        server.advance(Duration::from_millis(16));
+        for callback in std::mem::take(&mut self.seen.callbacks) {
+            self.answer(Reply::Done(callback));
+        }
+    }
+
+    /// Delivers what is queued and returns what xic's work allocated for it,
+    /// every frame it led to included.
     pub fn pump_counted(&mut self, server: &mut EventLoop) -> usize {
-        let frames = self.seen.frames.len();
-        self.link().flush().unwrap();
-        let counted =
-            (self.counter)(&mut || while server.turn(Some(Duration::ZERO)).unwrap() > 0 {});
+        let (frames, before) = (self.seen.frames.len(), self.allocated);
         self.pump(server);
         assert!(self.seen.frames.len() > frames, "no frame");
-        counted
+        self.allocated - before
     }
 
     fn link(&mut self) -> &mut Conn {

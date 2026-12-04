@@ -3,21 +3,23 @@
 
 use std::time::Duration;
 
+use super::clock::Clock;
+
 #[derive(Debug, Default)]
 pub struct Headless {
-    now: Duration,
+    clock: Clock,
 }
 
 impl Headless {
     /// Time since the backend started.
     pub fn now(&self) -> Duration {
-        self.now
+        self.clock.now()
     }
 
     /// Moves the clock and returns the new time.
     pub fn advance(&mut self, by: Duration) -> Duration {
-        self.now = self.now.saturating_add(by);
-        self.now
+        self.clock.advance(by);
+        self.clock.now()
     }
 }
 

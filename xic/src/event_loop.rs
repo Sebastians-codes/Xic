@@ -114,12 +114,16 @@ impl EventLoop {
         added.ok_or_else(|| io::Error::other("the client was not added"))
     }
 
-    /// Moves the headless clock; a real backend's time moves by itself.
+    /// Moves a manual clock; a real one moves by itself.
     pub fn advance(&mut self, by: Duration) {
-        if let Backend::Headless(backend) = &mut self.backend {
-            let now = backend.advance(by);
-            self.input(Input::Clock(now));
-        }
+        let now = match &mut self.backend {
+            Backend::Headless(backend) => backend.advance(by),
+            Backend::Nested(nested) => {
+                nested.clock.advance(by);
+                nested.clock.now()
+            }
+        };
+        self.input(Input::Clock(now));
     }
 
     /// The single entry point. Returns the id of a client it added.
@@ -214,7 +218,7 @@ impl EventLoop {
         if let Backend::Nested(nested) = &self.backend
             && ready > 0
         {
-            let now = nested.now();
+            let now = nested.clock.now();
             self.input(Input::Clock(now));
         }
         if first == 1 && self.polled.readable(0) {

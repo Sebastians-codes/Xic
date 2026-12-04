@@ -32,6 +32,8 @@ pub struct Desktop {
     opened: u32,
     /// Reused for every action.
     effects: Vec<Effect>,
+    /// The time of the event being handled.
+    now: Duration,
     /// The picture may have changed since it was last taken.
     dirty: bool,
     quit: bool,
@@ -59,6 +61,7 @@ impl Desktop {
             numbers: Vec::new(),
             opened: 0,
             effects: Vec::new(),
+            now: Duration::ZERO,
             dirty: false,
             quit: false,
         }
@@ -82,12 +85,12 @@ impl Desktop {
     }
 
     /// Whether something is moving, so that frames are needed without input.
-    /// Nothing moves until the layout animates its view.
     pub fn animating(&self) -> bool {
-        false
+        self.layout.animating()
     }
 
     pub fn handle(&mut self, event: Event, now: Duration) {
+        self.now = now;
         match event {
             Event::Resized(size) => self.resize(size),
             Event::Modifiers(mask) => self.held = Held::from_xkb(mask),
@@ -103,11 +106,12 @@ impl Desktop {
             Event::Key { pressed: false, .. } => {}
             Event::Wheel { down } => {
                 if let Some(to) = bindings::wheel(down, self.held, self.options.alt_is_mod) {
-                    self.apply(Action::WheelWorkspace { to, now });
+                    self.apply(Action::WheelWorkspace(to));
                 }
             }
             // The next frame of whatever moves.
-            Event::Frame => self.dirty |= self.animating(),
+            Event::Frame if self.animating() => self.apply(Action::Tick),
+            Event::Frame => {}
             Event::Closed => self.quit = true,
         }
     }
@@ -132,10 +136,10 @@ impl Desktop {
         }
     }
 
-    pub fn apply(&mut self, action: Action) {
+    fn apply(&mut self, action: Action) {
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
-        self.layout.apply(action, &mut effects);
+        self.layout.apply(action, self.now, &mut effects);
         for effect in &effects {
             if let Effect::Opened(window) = *effect {
                 self.opened += 1;

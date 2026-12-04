@@ -95,6 +95,43 @@ fn losing_focus_forgets_the_modifiers() {
 }
 
 #[test]
+fn a_scroll_is_animated_by_frames_until_it_settles() {
+    let mut desktop = desktop(5);
+    // Let the strip come to rest at its right end first.
+    let start = Duration::from_secs(1);
+    desktop.handle(Event::Frame, start);
+    assert!(!desktop.animating());
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene);
+    desktop.handle(Event::Modifiers(LOGO), start);
+    for _ in 0..4 {
+        let press = Event::Key {
+            code: key::H,
+            pressed: true,
+        };
+        desktop.handle(press, start);
+    }
+    assert!(desktop.animating());
+    desktop.compose(&mut scene);
+    let mut moved = 0;
+    for ms in (16..2000).step_by(16) {
+        if !desktop.animating() {
+            break;
+        }
+        desktop.handle(Event::Frame, start + Duration::from_millis(ms));
+        assert!(desktop.dirty());
+        let mut next = Scene::default();
+        desktop.compose(&mut next);
+        moved += usize::from(next != scene);
+        scene = next;
+    }
+    assert!(!desktop.animating() && moved > 3, "{moved}");
+    // A frame after that changes nothing.
+    desktop.handle(Event::Frame, start + Duration::from_secs(3));
+    assert!(!desktop.dirty());
+}
+
+#[test]
 fn the_wheel_with_mod_steps_workspaces() {
     let mut desktop = desktop(0);
     send(&mut desktop, Event::Wheel { down: true });

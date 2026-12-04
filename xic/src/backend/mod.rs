@@ -1,6 +1,7 @@
 //! The edge to the system: backends feed events in and show frames, and know
 //! nothing about protocols. Also the other system calls of the loop.
 
+pub mod clock;
 pub mod headless;
 pub mod nested;
 pub mod peer;
