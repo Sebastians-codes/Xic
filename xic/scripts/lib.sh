@@ -21,6 +21,9 @@ start_xic() {
     shift 3
     local host
     host=$(host_display)
+    # A killed xic leaves its socket behind, and xic_socket must not find that
+    # one before the new xic has made its own.
+    rm -f "$runtime"/wayland-*
     if [[ $log == - ]]; then
         XDG_RUNTIME_DIR=$runtime WAYLAND_DISPLAY=$host "$binary" "$@" &
     else
