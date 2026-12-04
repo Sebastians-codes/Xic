@@ -51,6 +51,14 @@ pub struct Renderer {
     broken: bool,
 }
 
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // A renderer given up on may still have work running, and nothing of
+        // it may be freed under that. The fields drop after this.
+        self.device.wait_idle();
+    }
+}
+
 impl Renderer {
     /// On the GPU owning `wanted`, or the only one.
     pub fn new(wanted: Option<DrmNode>) -> Result<Self, Error> {

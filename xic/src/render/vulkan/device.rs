@@ -246,15 +246,24 @@ impl Device {
     }
 }
 
+impl Device {
+    /// Waits until the GPU runs nothing of ours, however long its driver
+    /// takes to say so.
+    pub fn wait_idle(&self) {
+        // SAFETY: a live device, used from this thread only. Nothing useful
+        // to do if it fails: the device is lost, and runs nothing.
+        unsafe {
+            let _ = self.raw.device_wait_idle();
+        }
+    }
+}
+
 impl Drop for Device {
     fn drop(&mut self) {
-        // SAFETY: everything made from the device is dropped before it; wait
-        // so that nothing of it is still running.
-        unsafe {
-            // Nothing useful to do if waiting fails: the device is going.
-            let _ = self.raw.device_wait_idle();
-            self.raw.destroy_device(None);
-        }
+        // Nothing of it may still be running.
+        self.wait_idle();
+        // SAFETY: everything made from the device is dropped before it.
+        unsafe { self.raw.destroy_device(None) };
     }
 }
 
