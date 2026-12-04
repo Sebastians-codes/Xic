@@ -84,7 +84,22 @@ fn inv_workspaces_fixed() {
 #[test]
 fn inv_focused_column_visible() {
     rejects("inv_focused_column_visible", |l| {
-        l.workspaces[0].view = 5000;
+        l.workspaces[0].view.target = 5000;
+        l.workspaces[0].view.offset = 5000;
+    });
+}
+
+#[test]
+fn inv_focused_column_visible_at_rest() {
+    // Nothing moving, yet the view isn't where it should rest.
+    rejects("inv_focused_column_visible", |l| {
+        l.workspaces[0].view.offset += 7;
+    });
+    // Held by the pointer, but nothing of the column shows.
+    rejects("inv_focused_column_visible", |l| {
+        l.workspaces[0].view.held = true;
+        l.workspaces[0].view.target = 9000;
+        l.workspaces[0].view.offset = 9000;
     });
 }
 
@@ -92,7 +107,8 @@ fn inv_focused_column_visible() {
 fn inv_no_blank_when_fits() {
     // The strip fits and the focused column stays visible, but it's shifted.
     rejects("inv_no_blank_when_fits", |l| {
-        l.workspaces[6].view = -1;
+        l.workspaces[6].view.target = -1;
+        l.workspaces[6].view.offset = -1;
         l.workspaces[6].columns[0].width = Width::User(0.5);
     });
 }

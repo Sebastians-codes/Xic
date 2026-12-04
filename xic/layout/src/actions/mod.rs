@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::effects::Effect;
 use crate::model::{Layout, WindowId, WorkspaceId};
-use crate::monitor::{MonitorId, MonitorInfo};
+use crate::monitor::{MonitorInfo, MonitorName};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Horizontal {
@@ -56,23 +56,24 @@ pub enum Action {
     MoveColumnToWorkspace(WorkspaceId),
     MoveWorkspaceToMonitor {
         workspace: WorkspaceId,
-        monitor: MonitorId,
+        monitor: MonitorName,
     },
     /// The next or previous workspace on this monitor, rate limited.
-    WheelWorkspace {
-        to: Vertical,
-        now: Duration,
-    },
+    WheelWorkspace(Vertical),
+    /// The pointer moved onto a window: focus it without scrolling.
+    PointerFocus(WindowId),
+    /// A frame is due: move whatever is animating.
+    Tick,
     /// A monitor appeared, or its geometry changed.
     ConnectMonitor(MonitorInfo),
-    DisconnectMonitor(MonitorId),
+    DisconnectMonitor(MonitorName),
 }
 
 impl Layout {
     /// Changes the layout and appends what the shell must now do to `out`.
     /// An action that doesn't apply (a stale handle, a strip's end) does
     /// nothing.
-    pub fn apply(&mut self, action: Action, out: &mut Vec<Effect>) {
+    pub fn apply(&mut self, action: Action, now: Duration, out: &mut Vec<Effect>) {
         match action {
             Action::OpenWindow => self.open_window(out),
             Action::CloseWindow(window) => self.close_window(window, out),
@@ -92,22 +93,15 @@ impl Layout {
             Action::MoveWorkspaceToMonitor { workspace, monitor } => {
                 self.move_workspace(workspace, &monitor);
             }
-            Action::WheelWorkspace { to, now } => self.wheel_workspace(to, now),
+            Action::WheelWorkspace(to) => self.wheel_workspace(to, now),
+            Action::PointerFocus(window) => self.pointer_focus(window),
+            Action::Tick => {}
             Action::ConnectMonitor(info) => self.connect(info),
-            Action::DisconnectMonitor(id) => self.disconnect(&id),
+            Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
         }
         self.settle_monitors();
-        self.fit_views();
+        self.update_views(now);
         self.report(out);
-    }
-
-    fn fit_views(&mut self) {
-        for i in 0..self.workspaces.len() {
-            let screen = self.screen_of(WorkspaceId(i));
-            if let Some(view) = screen.map(|s| s.target_view(&self.workspaces[i])) {
-                self.workspaces[i].view = view;
-            }
-        }
     }
 
     /// The strip that actions on "the focused column" work on.

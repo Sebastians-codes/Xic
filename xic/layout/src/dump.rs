@@ -68,14 +68,21 @@ impl Layout {
         let host = self
             .host_index(id)
             .map(|i| &self.monitors[i].info.connector);
-        writeln!(
+        write!(
             out,
             "workspace{} {} on {} view {}",
             mark(id == self.current),
             ws.name,
             host.map_or("no monitor", String::as_str),
-            ws.view,
+            ws.view.target,
         )?;
+        if ws.view.motion.is_some() {
+            write!(out, " moving from {}", ws.view.offset)?;
+        }
+        if ws.view.held {
+            write!(out, " held")?;
+        }
+        writeln!(out)?;
         let mut rects = Vec::new();
         if let Some(screen) = self.screen_of(id) {
             each_window(&screen, ws, |window, rect, _| rects.push((window, rect)));

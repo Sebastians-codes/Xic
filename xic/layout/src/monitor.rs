@@ -4,7 +4,7 @@
 
 use crate::geom::Rect;
 use crate::model::{Layout, WorkspaceId};
-use crate::view::Screen;
+use crate::strip::Screen;
 
 /// A monitor's identity. Never the connector name, which renumbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +30,15 @@ impl std::fmt::Display for MonitorId {
     }
 }
 
+/// Names a connected monitor: the identity, and the connector to tell apart
+/// monitors that share it. For any other monitor the connector is not looked
+/// at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorName {
+    pub id: MonitorId,
+    pub connector: String,
+}
+
 /// What the backend reports about a monitor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorInfo {
@@ -38,6 +47,15 @@ pub struct MonitorInfo {
     pub rect: Rect,
     /// `rect` minus what bars reserve.
     pub work: Rect,
+}
+
+impl MonitorInfo {
+    pub fn name(&self) -> MonitorName {
+        MonitorName {
+            id: self.id.clone(),
+            connector: self.connector.clone(),
+        }
+    }
 }
 
 /// Names one connection of a monitor in effects; new on every plug.
@@ -50,11 +68,40 @@ pub(crate) struct Monitor {
     pub info: MonitorInfo,
     /// The workspace it shows; `None` only while it hosts none.
     pub active: Option<WorkspaceId>,
+    /// The last workspace belonging to it that it showed.
+    pub own: Option<WorkspaceId>,
 }
 
 impl Layout {
+    fn sharing<'a>(&'a self, id: &'a MonitorId) -> impl Iterator<Item = (usize, &'a str)> {
+        let monitors = self.monitors.iter().enumerate();
+        monitors
+            .filter(move |(_, m)| &m.info.id == id)
+            .map(|(i, m)| (i, m.info.connector.as_str()))
+    }
+
+    fn exact(&self, id: &MonitorId, connector: &str) -> Option<usize> {
+        self.sharing(id).find(|m| m.1 == connector).map(|m| m.0)
+    }
+
+    /// The monitor of that identity. Among several, the one on the `tie`
+    /// connector, else the first connector by name, whatever the plug order.
+    fn preferred(&self, id: &MonitorId, tie: Option<&str>) -> Option<usize> {
+        let tied = tie.and_then(|connector| self.exact(id, connector));
+        tied.or_else(|| self.sharing(id).min_by_key(|m| m.1).map(|m| m.0))
+    }
+
     pub(crate) fn monitor_index(&self, id: &MonitorId) -> Option<usize> {
-        self.monitors.iter().position(|m| &m.info.id == id)
+        self.preferred(id, None)
+    }
+
+    /// The one monitor a name means; `None` if that's ambiguous or missing.
+    pub(crate) fn monitor_named(&self, name: &MonitorName) -> Option<usize> {
+        let mut same = self.sharing(&name.id);
+        match (same.next(), same.next()) {
+            (Some(only), None) => Some(only.0),
+            _ => self.exact(&name.id, &name.connector),
+        }
     }
 
     fn primary_index(&self) -> Option<usize> {
@@ -67,8 +114,9 @@ impl Layout {
     /// The monitor a workspace lives on now: its home, or the primary while
     /// that is missing. `None` only with no monitor connected.
     pub(crate) fn host_index(&self, ws: WorkspaceId) -> Option<usize> {
-        let home = self.workspaces.get(ws.0)?.home.as_ref();
-        home.and_then(|id| self.monitor_index(id))
+        let strip = self.workspaces.get(ws.0)?;
+        let home = strip.home.as_ref();
+        home.and_then(|id| self.preferred(id, strip.tie.as_deref()))
             .or_else(|| self.primary_index())
     }
 
@@ -85,19 +133,30 @@ impl Layout {
         Some(self.screen(self.host_index(ws)?))
     }
 
-    /// The workspace a monitor should show when its current one left it.
+    /// Whether a workspace belongs to this monitor rather than being a guest.
+    fn is_own(&self, monitor: usize, ws: WorkspaceId) -> bool {
+        let home = self.workspaces[ws.0].home.as_ref();
+        home.is_none_or(|id| id == &self.monitors[monitor].info.id)
+    }
+
+    /// The workspace a monitor should show when its current one left it: the
+    /// last of its own that it showed, now or before it was unplugged.
     fn fallback_active(&self, monitor: usize) -> Option<WorkspaceId> {
-        let id = &self.monitors[monitor].info.id;
+        let m = &self.monitors[monitor];
         let hosted = || {
             (0..self.workspaces.len())
                 .map(WorkspaceId)
                 .filter(move |&ws| self.host_index(ws) == Some(monitor))
         };
-        let remembered = self.remembered.iter().find(|(m, _)| m == id);
-        remembered
-            .map(|&(_, ws)| ws)
-            .filter(|&ws| hosted().any(|h| h == ws))
-            .or_else(|| hosted().find(|ws| self.workspaces[ws.0].home.as_ref() == Some(id)))
+        let name = m.info.name();
+        let exact = self.remembered.iter().find(|r| r.0 == name);
+        let alike = || self.remembered.iter().find(|r| r.0.id == name.id);
+        let remembered = exact.or_else(alike).map(|r| r.1);
+        [m.own, remembered]
+            .into_iter()
+            .flatten()
+            .find(|&ws| hosted().any(|h| h == ws))
+            .or_else(|| hosted().find(|&ws| self.is_own(monitor, ws)))
             .or_else(|| hosted().next())
     }
 
@@ -108,6 +167,9 @@ impl Layout {
             let active = self.monitors[i].active;
             if active.is_none_or(|ws| self.host_index(ws) != Some(i)) {
                 self.monitors[i].active = self.fallback_active(i);
+            }
+            if let Some(ws) = self.monitors[i].active.filter(|&ws| self.is_own(i, ws)) {
+                self.monitors[i].own = Some(ws);
             }
         }
         let shows = |m: Option<&Monitor>| m.is_some_and(|m| m.active.is_some());
@@ -123,39 +185,38 @@ impl Layout {
         }
     }
 
-    /// Plugs a monitor in, or updates the geometry of a connected one.
+    /// Plugs a monitor in, or updates the geometry of a connected one. When
+    /// the focused workspace goes home to it, focus goes along.
     pub(crate) fn connect(&mut self, info: MonitorInfo) {
-        if let Some(i) = self.monitor_index(&info.id) {
+        if let Some(i) = self.exact(&info.id, &info.connector) {
             self.monitors[i].info = info;
             return;
         }
-        let first = self.monitors.is_empty();
         let key = MonitorKey(self.next_key);
         self.next_key = self.next_key.wrapping_add(1);
         self.monitors.push(Monitor {
             key,
             info,
             active: None,
+            own: None,
         });
-        if first {
-            // Keep showing what was current while no monitor was connected.
-            self.focused = 0;
-            let current = self.current;
-            if self.host_index(current) == Some(0) {
-                self.monitors[0].active = Some(current);
-            }
+        let new = self.monitors.len() - 1;
+        if self.host_index(self.current) == Some(new) {
+            self.monitors[new].active = Some(self.current);
+            self.focused = new;
         }
     }
 
-    pub(crate) fn disconnect(&mut self, id: &MonitorId) {
-        let Some(i) = self.monitor_index(id) else {
+    pub(crate) fn disconnect(&mut self, name: &MonitorName) {
+        let Some(i) = self.monitor_named(name) else {
             return;
         };
         let focused = self.monitors.get(self.focused).map(|m| m.key);
         let gone = self.monitors.remove(i);
-        if let Some(ws) = gone.active {
-            self.remembered.retain(|(m, _)| m != id);
-            self.remembered.push((gone.info.id, ws));
+        if let Some(ws) = gone.own.or(gone.active) {
+            let name = gone.info.name();
+            self.remembered.retain(|r| r.0 != name);
+            self.remembered.push((name, ws));
         }
         // An index past the end makes `settle_monitors` choose the primary.
         self.focused = self

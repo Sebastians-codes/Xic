@@ -1,0 +1,174 @@
+//! Random action sequences with every invariant checked after each step.
+
+use std::time::SystemTime;
+
+use super::*;
+use crate::rng::Rng;
+
+const STEPS: usize = 10_000;
+/// Opening beyond this many windows closes one instead.
+const WINDOWS: usize = 12;
+
+struct Run {
+    rng: Rng,
+    layout: Layout,
+    windows: Vec<WindowId>,
+    now: Duration,
+    effects: Vec<Effect>,
+}
+
+impl Run {
+    fn new(seed: u64) -> Self {
+        let mut rng = Rng::new(seed);
+        let view_mode = match rng.below(4) {
+            0 => ViewMode::Center,
+            _ => ViewMode::SnapToEdge,
+        };
+        let config = Config {
+            view_mode,
+            ..config(rng.below(11))
+        };
+        let mut run = Run {
+            rng,
+            layout: Layout::new(config),
+            windows: Vec::new(),
+            now: Duration::ZERO,
+            effects: Vec::new(),
+        };
+        run.apply(Action::ConnectMonitor(monitor_a()));
+        run.apply(Action::ConnectMonitor(monitor_b()));
+        run
+    }
+
+    fn apply(&mut self, action: Action) {
+        self.effects.clear();
+        self.layout.apply(action, self.now, &mut self.effects);
+        for effect in &self.effects {
+            if let Effect::Opened(window) = effect {
+                self.windows.push(*window);
+            }
+        }
+    }
+
+    fn window(&mut self) -> Option<WindowId> {
+        let at = self.rng.below(self.windows.len());
+        self.windows.get(at).copied()
+    }
+
+    fn side(&mut self) -> Horizontal {
+        [Horizontal::Left, Horizontal::Right][self.rng.below(2)]
+    }
+
+    fn vertical(&mut self) -> Vertical {
+        [Vertical::Up, Vertical::Down][self.rng.below(2)]
+    }
+
+    fn open_or_close(&mut self) -> Action {
+        let full = self.windows.len() >= WINDOWS;
+        if !full && self.rng.below(2) == 0 {
+            return Action::OpenWindow;
+        }
+        let at = self.rng.below(self.windows.len());
+        match self.windows.is_empty() {
+            true => Action::OpenWindow,
+            false => Action::CloseWindow(self.windows.swap_remove(at)),
+        }
+    }
+
+    fn monitor_change(&mut self) -> Action {
+        // Now and then a twin of B shows up, told apart by its connector.
+        let mut info = [monitor_a(), monitor_b(), monitor_b()][self.rng.below(3)].clone();
+        if info.id == id_b() && self.rng.below(4) == 0 {
+            info.connector = "DP-1".into();
+            info.rect.loc.x = -1920;
+            info.work.loc.x = -1920;
+        }
+        match self.rng.below(3) {
+            0 => Action::DisconnectMonitor(info.name()),
+            _ => Action::ConnectMonitor(info),
+        }
+    }
+
+    fn arrange(&mut self) -> Action {
+        match self.rng.below(9) {
+            0 => Action::MoveColumn {
+                to: self.side(),
+                cross: self.rng.below(2) == 0,
+            },
+            1 => Action::MoveWindow(self.vertical()),
+            2 | 3 => Action::ConsumeOrExpel(self.side()),
+            4 => Action::CyclePresetWidth,
+            5 => Action::GrowWidth,
+            6 => Action::ShrinkWidth,
+            7 => Action::TogglePinFull,
+            _ => Action::ToggleFullscreen,
+        }
+    }
+
+    fn workspace(&mut self) -> Action {
+        let workspace = ws(1 + self.rng.below(10));
+        match self.rng.below(4) {
+            0 => Action::FocusWorkspace(workspace),
+            1 => Action::MoveColumnToWorkspace(workspace),
+            2 => Action::WheelWorkspace(self.vertical()),
+            _ => Action::MoveWorkspaceToMonitor {
+                workspace,
+                monitor: [name_a(), name_b()][self.rng.below(2)].clone(),
+            },
+        }
+    }
+
+    fn next_action(&mut self) -> Action {
+        match self.rng.below(20) {
+            0..=3 => self.open_or_close(),
+            4 | 5 => Action::FocusColumn(self.side()),
+            6 => Action::FocusWindow(self.vertical()),
+            7..=10 => self.arrange(),
+            11 | 12 => self.workspace(),
+            13 => self.monitor_change(),
+            14 | 15 => self.window().map_or(Action::Tick, Action::PointerFocus),
+            16 => Action::CloseFocused,
+            _ => {
+                // Mostly a frame or two; now and then long enough to settle.
+                let most = [20, 400][usize::from(self.rng.below(8) == 0)];
+                self.now += Duration::from_millis(self.rng.below(most) as u64);
+                Action::Tick
+            }
+        }
+    }
+}
+
+fn run(seed: u64) {
+    let mut run = Run::new(seed);
+    for step in 0..STEPS {
+        let action = run.next_action();
+        run.apply(action.clone());
+        if let Err(violation) = run.layout.check() {
+            panic!(
+                "seed {seed}, step {step}, {action:?}: {violation:?}\n{}",
+                run.layout.dump()
+            );
+        }
+    }
+    run.now += Duration::from_secs(5);
+    run.apply(Action::Tick);
+    assert!(
+        !run.layout.animating(),
+        "seed {seed}\n{}",
+        run.layout.dump()
+    );
+}
+
+#[test]
+fn random_actions_keep_invariants() {
+    let since_epoch = SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let today = since_epoch.as_nanos() as u64;
+    println!("time-seeded run: seed {today}");
+    let seeds = (0..20).chain([today]);
+    std::thread::scope(|scope| {
+        for seed in seeds {
+            let thread = std::thread::Builder::new().name(format!("seed {seed}"));
+            thread.spawn_scoped(scope, move || run(seed)).unwrap();
+        }
+    });
+}

@@ -37,7 +37,8 @@ fn autofull_no_view_jump() {
     let mut desk = Desk::new();
     let a = desk.open();
     let before = (desk.view(1), desk.rect(a).loc);
-    desk.open();
+    desk.act_moving(Action::OpenWindow);
+    assert!(!desk.layout.animating());
     assert_eq!((desk.view(1), desk.rect(a).loc), before);
 }
 

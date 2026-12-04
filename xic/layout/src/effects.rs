@@ -1,7 +1,7 @@
 //! What the shell must do after an action, as data. Only changes are
 //! reported, found by comparing with what was reported last.
 
-use crate::arrange::{Placement, each_window, is_on_screen};
+use crate::arrange::{Placement, each_window, visible};
 use crate::geom::Size;
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
@@ -22,12 +22,19 @@ pub enum Effect {
     Focus(Option<WindowId>),
     /// What this monitor shows changed.
     Redraw(MonitorKey),
+    /// The window came into view or left it. A hidden one gets no frame
+    /// callbacks and is told it is suspended.
+    Visibility { window: WindowId, visible: bool },
+    /// Something on this monitor is still moving: send a `Tick` at its next
+    /// frame.
+    Animate(MonitorKey),
 }
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Reported {
     pub configure: Option<(Size, bool)>,
     pub placement: Option<Placement>,
+    pub visible: Option<bool>,
 }
 
 /// Adds a redraw once per monitor.
@@ -37,27 +44,42 @@ pub(crate) fn redraw(out: &mut Vec<Effect>, monitor: MonitorKey) {
     }
 }
 
+fn show(reported: &mut Reported, window: WindowId, visible: bool, out: &mut Vec<Effect>) {
+    if reported.visible.replace(visible) != Some(visible) {
+        out.push(Effect::Visibility { window, visible });
+    }
+}
+
 impl Layout {
     pub(crate) fn report(&mut self, out: &mut Vec<Effect>) {
         for index in 0..self.workspaces.len() {
             self.report_workspace(WorkspaceId(index), out);
+        }
+        for monitor in &self.monitors {
+            let active = monitor.active.map(|ws| &self.workspaces[ws.0]);
+            if active.is_some_and(|ws| ws.view.motion.is_some()) {
+                out.push(Effect::Animate(monitor.key));
+            }
         }
         self.report_focus(out);
     }
 
     fn report_workspace(&mut self, ws: WorkspaceId, out: &mut Vec<Effect>) {
         let Some(host) = self.host_index(ws) else {
-            return;
+            return self.suspend_workspace(ws, out);
         };
         let (key, active) = (self.monitors[host].key, self.monitors[host].active);
         // Borrows the fields apart: the screen reads the config and monitor
         // while the windows are updated.
         let info = &self.monitors[host].info;
-        let screen = crate::view::Screen {
+        let screen = crate::strip::Screen {
             config: &self.config,
             monitor: info.rect,
             work: info.work,
         };
+        // From a rectangle where the view is now to one where it will rest.
+        let view = &self.workspaces[ws.0].view;
+        let ahead = view.offset - view.target;
         let windows = &mut self.windows;
         each_window(
             &screen,
@@ -79,8 +101,9 @@ impl Layout {
                     monitor: key,
                     rect,
                     fullscreen,
-                    on_screen: is_on_screen(active, ws, &rect, &screen),
+                    on_screen: visible(active, ws, &rect, ahead, &screen),
                 };
+                show(&mut state.reported, window, placement.on_screen, out);
                 let old = state.reported.placement.replace(placement);
                 if old != Some(placement) {
                     if let Some(old) = old.filter(|p| p.on_screen) {
@@ -92,6 +115,18 @@ impl Layout {
                 }
             },
         );
+    }
+
+    /// With no monitor at all, every window is out of sight.
+    fn suspend_workspace(&mut self, ws: WorkspaceId, out: &mut Vec<Effect>) {
+        for column in &self.workspaces[ws.0].columns {
+            for &window in &column.windows {
+                if let Some(state) = self.windows.get_mut(window) {
+                    state.reported.placement = None;
+                    show(&mut state.reported, window, false, out);
+                }
+            }
+        }
     }
 
     fn report_focus(&mut self, out: &mut Vec<Effect>) {

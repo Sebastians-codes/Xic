@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::geom::Logical;
 use crate::monitor::MonitorId;
+use crate::view::ViewMode;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceDecl {
@@ -25,6 +26,9 @@ pub struct Config {
     pub width_step: f64,
     pub min_width: f64,
     pub wheel_cooldown: Duration,
+    pub view_mode: ViewMode,
+    /// Of the critically damped spring that moves the view.
+    pub spring_stiffness: f64,
 }
 
 impl Default for Config {
@@ -38,6 +42,8 @@ impl Default for Config {
             width_step: 0.1,
             min_width: 0.1,
             wheel_cooldown: Duration::from_millis(150),
+            view_mode: ViewMode::SnapToEdge,
+            spring_stiffness: 2500.0,
         }
     }
 }

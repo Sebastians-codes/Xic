@@ -3,6 +3,8 @@
 
 use crate::column::FULL;
 use crate::model::{Layout, WindowId, WorkspaceId};
+use crate::strip::Screen;
+use crate::workspace::Workspace;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Violation {
@@ -138,25 +140,46 @@ impl Layout {
         Ok(())
     }
 
-    /// With nothing animating, the view target shows the focused column and
-    /// leaves no blank space while columns hide.
+    /// Where each view will rest shows the focused column and leaves no blank
+    /// space while columns hide; with nothing moving, it is there.
     fn views_are_settled(&self) -> Check {
         for (i, ws) in self.workspaces.iter().enumerate() {
             let Some(screen) = self.screen_of(WorkspaceId(i)) else {
                 continue;
             };
-            let focused = screen.spans(ws).nth(ws.focus);
+            let view = &ws.view;
+            let detail = || {
+                format!(
+                    "workspace {}: view {} at {}",
+                    ws.name, view.target, view.offset
+                )
+            };
             let fullscreen = ws.focused_column().is_some_and(|c| c.fullscreen);
-            let visible = focused.is_none_or(|(x, width)| match fullscreen {
-                true => ws.view == screen.fullscreen_view(x),
-                false => ws.view <= x && x + width <= ws.view + screen.work.size.w,
-            });
-            let detail = || format!("workspace {}: view {}", ws.name, ws.view);
-            ensure(visible, "inv_focused_column_visible", detail)?;
+            let visible = column_shows(&screen, ws, fullscreen);
+            let arrived = view.motion.is_some() || view.offset == view.target;
+            ensure(visible && arrived, "inv_focused_column_visible", detail)?;
             let most = (screen.strip_width(ws) - screen.work.size.w).max(0);
-            let tight = fullscreen || (0..=most).contains(&ws.view);
+            // When all columns fit `most` is 0: all visible, left-aligned.
+            let tight = (fullscreen && !view.held) || (0..=most).contains(&view.target);
             ensure(tight, "inv_no_blank_when_fits", detail)?;
         }
         Ok(())
+    }
+}
+
+/// The focused column is entirely in the resting view, or as much of it as
+/// fits. Only after the pointer focused it may it be partly out.
+fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
+    let Some((x, width)) = screen.spans(ws).nth(ws.focus) else {
+        return true;
+    };
+    let (left, right) = (ws.view.target, ws.view.target + screen.work.size.w);
+    if ws.view.held {
+        x < right && left < x + width
+    } else if fullscreen {
+        left == screen.fullscreen_view(x)
+    } else {
+        let narrow = width + 2 * screen.config.gaps > screen.work.size.w;
+        narrow || (left <= x && x + width <= right)
     }
 }

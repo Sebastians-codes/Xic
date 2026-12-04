@@ -13,6 +13,7 @@ impl Layout {
             Some(next) => {
                 ws.columns.swap(ws.focus, next);
                 ws.focus = next;
+                ws.view.follow();
             }
             None if cross => self.move_column_across(to),
             None => {}
@@ -47,6 +48,7 @@ impl Layout {
         if let Some(next) = step(column.focus, column.windows.len(), to == Vertical::Down) {
             column.windows.swap(column.focus, next);
             column.focus = next;
+            ws.view.follow();
         }
     }
 

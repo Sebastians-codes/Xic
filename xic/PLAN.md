@@ -213,12 +213,24 @@ xic/                     cargo workspace
     src/ids.rs             id allocation and reuse
     src/trace.rs           XIC_DEBUG=protocol line format
   layout/                crate: THE CORE, scrolling tiling (pure, std only)
-    src/strip.rs           columns on an endless horizontal strip
-    src/column.rs          windows stacked in a column, heights
-    src/workspace.rs       vertical workspaces per monitor
-    src/view.rs            the view offset: scroll to the focused column
-    src/actions.rs         focus/move/resize/consume/expel
-    src/anim.rs            springs, driven by a passed-in clock
+    src/lib.rs             what the crate exports
+    src/model.rs           the Layout state and the questions the shell asks it
+    src/config.rs          declared workspaces, sizes, view mode, spring
+    src/monitor.rs         identity, hosting by derivation, plug and unplug
+    src/workspace.rs       one declared workspace: its columns and focus
+    src/column.rs          windows stacked in a column, width and pin
+    src/strip.rs           column widths and positions on the strip
+    src/view.rs            where each view rests and how it gets there
+    src/anim.rs            critically damped spring on the passed-in clock
+    src/actions/           the Action enum; focus, movement, sizing, windows,
+                           workspaces
+    src/arrange.rs         window rectangles in global coordinates
+    src/effects.rs         what the shell must do, reported as changes
+    src/invariants.rs      what holds after every action
+    src/dump.rs            the `xic dump` text
+    src/geom.rs  handle.rs  rng.rs   logical coordinates, generational
+                           handles, a tiny PRNG
+    src/tests/             LAYOUT-TESTS.md, snapshots, the randomized run
   src/                   the xic binary
     main.rs              args, pick backend, run (thin)
     lib.rs               the modules, so integration tests can drive them

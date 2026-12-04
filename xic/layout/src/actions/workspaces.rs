@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::Vertical;
 use super::focus::step;
 use crate::model::{Layout, WorkspaceId};
-use crate::monitor::MonitorId;
+use crate::monitor::MonitorName;
 
 impl Layout {
     /// Shows a workspace on the monitor that hosts it and focuses that monitor.
@@ -32,15 +32,17 @@ impl Layout {
 
     /// Re-homes a workspace on a connected monitor. Focus goes along when it
     /// was the focused workspace.
-    pub(super) fn move_workspace(&mut self, ws: WorkspaceId, to: &MonitorId) {
-        let Some(monitor) = self.monitor_index(to) else {
+    pub(super) fn move_workspace(&mut self, ws: WorkspaceId, to: &MonitorName) {
+        let Some(monitor) = self.monitor_named(to) else {
             return;
         };
         if self.workspace(ws).is_none() {
             return;
         }
         let focused = ws == self.current;
-        self.workspaces[ws.0].home = Some(to.clone());
+        let strip = &mut self.workspaces[ws.0];
+        strip.home = Some(to.id.clone());
+        strip.tie = Some(to.connector.clone());
         if focused {
             self.focus_workspace(ws);
         } else if self.monitors[monitor].active.is_none() {

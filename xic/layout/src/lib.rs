@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 
 mod actions;
+mod anim;
 mod arrange;
 mod column;
 mod config;
@@ -15,6 +16,7 @@ mod invariants;
 mod model;
 mod monitor;
 pub mod rng;
+mod strip;
 mod view;
 mod workspace;
 
@@ -27,7 +29,8 @@ pub use geom::{Logical, Point, Rect, Size};
 pub use handle::{Handle, Slots};
 pub use invariants::Violation;
 pub use model::{Layout, WindowId, WorkspaceId};
-pub use monitor::{MonitorId, MonitorInfo, MonitorKey};
+pub use monitor::{MonitorId, MonitorInfo, MonitorKey, MonitorName};
+pub use view::ViewMode;
 pub use workspace::Workspace;
 
 #[cfg(test)]

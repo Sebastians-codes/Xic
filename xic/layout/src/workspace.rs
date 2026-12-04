@@ -5,19 +5,22 @@ use crate::column::Column;
 use crate::geom::Logical;
 use crate::model::WindowId;
 use crate::monitor::MonitorId;
+use crate::view::View;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Workspace {
     pub(crate) name: String,
     /// Where it belongs, whether or not that monitor is connected.
     pub(crate) home: Option<MonitorId>,
+    /// The connector it was moved to, used only among monitors that share
+    /// `home`'s identity.
+    pub(crate) tie: Option<String>,
     pub(crate) columns: Vec<Column>,
     /// Index into `columns`; 0 when there are none.
     pub(crate) focus: usize,
     /// Empty until M9.
     pub(crate) floating: Vec<WindowId>,
-    /// Target view offset: the strip coordinate at the work area's left edge.
-    pub(crate) view: Logical,
+    pub(crate) view: View,
 }
 
 impl Workspace {
@@ -25,10 +28,11 @@ impl Workspace {
         Workspace {
             name,
             home,
+            tie: None,
             columns: Vec::new(),
             focus: 0,
             floating: Vec::new(),
-            view: 0,
+            view: View::default(),
         }
     }
 
@@ -48,8 +52,14 @@ impl Workspace {
         self.focused_column()?.focused()
     }
 
+    /// The view offset it rests at.
     pub fn view(&self) -> Logical {
-        self.view
+        self.view.target
+    }
+
+    /// The view offset now; differs from [`view`](Self::view) while moving.
+    pub fn offset(&self) -> Logical {
+        self.view.offset
     }
 
     /// Exactly one tiled window: it is shown full width unless the user chose
@@ -69,11 +79,15 @@ impl Workspace {
         let at = at.min(self.columns.len());
         self.columns.insert(at, column);
         self.focus = at;
+        self.view.follow();
     }
 
     /// Takes a column out. When it was focused, focus goes to its left
     /// neighbour, or the right one if it was first.
     pub(crate) fn take(&mut self, index: usize) -> Column {
+        if index == self.focus {
+            self.view.follow();
+        }
         let column = self.columns.remove(index);
         if index <= self.focus {
             self.focus = self.focus.saturating_sub(1);
@@ -93,6 +107,9 @@ impl Workspace {
         }
         for (c, column) in self.columns.iter_mut().enumerate() {
             if let Some(i) = column.windows.iter().position(|&w| w == window) {
+                if c == self.focus && i == column.focus {
+                    self.view.follow();
+                }
                 if column.remove(i) {
                     self.take(c);
                 }

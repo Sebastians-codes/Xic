@@ -1,72 +1,149 @@
-//! The strip's horizontal geometry and where the view sits on it: column
-//! positions and the target offset. The spring that animates it comes later.
+//! Where each workspace's view sits on its strip: the offset it should rest at
+//! and how it gets there.
 
-use crate::column::Column;
-use crate::config::Config;
+use std::time::Duration;
+
+use crate::anim::Spring;
 use crate::geom::{Logical, Rect};
+use crate::model::{Layout, WindowId, WorkspaceId};
+use crate::monitor::MonitorKey;
+use crate::strip::Screen;
 use crate::workspace::Workspace;
 
-/// What a strip is measured against: the monitor that hosts its workspace.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Screen<'a> {
-    pub config: &'a Config,
-    pub monitor: Rect,
-    pub work: Rect,
+/// How the view follows the focused column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewMode {
+    /// The least movement that shows it.
+    #[default]
+    SnapToEdge,
+    /// In the middle, as far as that leaves no blank space.
+    Center,
 }
 
-/// Room for rounding errors in `proportion * pixels`.
-const ROUNDING: f64 = 1e-6;
+/// Where a view is shown. While this stays the same, changes of its target
+/// are animated; otherwise it jumps.
+type Shown = (MonitorKey, Rect, Rect);
+
+/// The state of one workspace's view.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct View {
+    /// Where it rests: the strip coordinate at the work area's left edge.
+    pub target: Logical,
+    /// Where it is now.
+    pub offset: Logical,
+    pub motion: Option<Spring>,
+    /// The pointer focused a partly visible column: don't scroll to it.
+    pub held: bool,
+    /// The focused window and its strip x, to keep it still on screen when
+    /// columns left of it change.
+    anchor: Option<(WindowId, Logical)>,
+    shown: Option<Shown>,
+}
+
+impl View {
+    /// Scroll to the focused column again: the user is acting on the strip.
+    pub fn follow(&mut self) {
+        self.held = false;
+    }
+
+    /// Moves toward the target from where it is, or jumps there.
+    fn steer(&mut self, shift: Logical, animate: bool, stiffness: f64, now: Duration) {
+        let to = f64::from(self.target);
+        let moving = self.motion.and_then(|m| m.sample(now));
+        let keep = shift == 0 && self.motion.is_some_and(|m| m.target == to);
+        if !animate || (keep && moving.is_none()) {
+            self.motion = None;
+        } else if !keep {
+            let (from, velocity) = moving.unwrap_or((f64::from(self.offset), 0.0));
+            let from = from + f64::from(shift);
+            let spring = Spring::new(from, velocity, to, stiffness, now);
+            self.motion = spring.sample(now).map(|_| spring);
+        }
+        let position = self.motion.and_then(|m| m.sample(now));
+        self.offset = position.map_or(self.target, |(p, _)| p.round() as Logical);
+    }
+}
+
+/// The strip x of the column holding a window.
+fn column_x(screen: &Screen, ws: &Workspace, window: WindowId) -> Option<Logical> {
+    let holds = |c: &crate::column::Column| c.windows.contains(&window);
+    let index = ws.columns.iter().position(holds)?;
+    screen.spans(ws).nth(index).map(|(x, _)| x)
+}
 
 impl Screen<'_> {
-    /// Proportions are chosen so that columns adding up to 1 exactly fill the
-    /// work area, gaps included.
-    pub fn column_width(&self, column: &Column, alone: bool) -> Logical {
-        if column.fullscreen {
-            return self.monitor.size.w;
-        }
-        let gaps = self.config.gaps;
-        let span = f64::from((self.work.size.w - gaps).max(0));
-        let share = span * column.proportion(alone, self.config);
-        let width = (share + ROUNDING).floor() as Logical - gaps;
-        width.clamp(1, (self.work.size.w - 2 * gaps).max(1))
-    }
-
-    /// Each column's strip x and width, left to right.
-    pub fn spans<'a>(&'a self, ws: &'a Workspace) -> impl Iterator<Item = (Logical, Logical)> + 'a {
-        let alone = ws.is_alone();
-        let gaps = self.config.gaps;
-        ws.columns.iter().scan(gaps, move |x, column| {
-            let width = self.column_width(column, alone);
-            let left = *x;
-            *x = left.saturating_add(width).saturating_add(gaps);
-            Some((left, width))
-        })
-    }
-
-    pub fn strip_width(&self, ws: &Workspace) -> Logical {
-        self.spans(ws)
-            .last()
-            .map_or(0, |(x, w)| x + w + self.config.gaps)
-    }
-
-    /// The view offset that puts a fullscreen column at strip `x` exactly over
-    /// the monitor.
-    pub fn fullscreen_view(&self, x: Logical) -> Logical {
-        x - (self.monitor.loc.x - self.work.loc.x)
-    }
-
-    /// Where the view should rest: the least movement from `ws.view` that shows
-    /// the focused column, and never blank space while columns hide.
-    pub fn target_view(&self, ws: &Workspace) -> Logical {
+    /// Where the view should rest, and whether it stays held by the pointer.
+    /// Never leaves blank space while columns hide off-screen.
+    pub fn target_view(&self, ws: &Workspace) -> (Logical, bool) {
         let Some((x, width)) = self.spans(ws).nth(ws.focus) else {
-            return 0;
+            return (0, false);
         };
+        let most = (self.strip_width(ws) - self.work.size.w).max(0);
+        if ws.view.held {
+            // Held only as long as part of the column shows, and not all of it.
+            let view = ws.view.target.clamp(0, most);
+            let right = view + self.work.size.w;
+            if x < right && view < x + width && !(view <= x && x + width <= right) {
+                return (view, true);
+            }
+        }
         if ws.focused_column().is_some_and(|c| c.fullscreen) {
-            return self.fullscreen_view(x);
+            return (self.fullscreen_view(x), false);
         }
         let gaps = self.config.gaps;
-        let (left, right) = (x - gaps, x + width + gaps);
-        let view = ws.view.max(right - self.work.size.w).min(left);
-        view.clamp(0, (self.strip_width(ws) - self.work.size.w).max(0))
+        let view = match self.config.view_mode {
+            ViewMode::SnapToEdge => {
+                let right = x + width + gaps - self.work.size.w;
+                ws.view.target.max(right).min(x - gaps)
+            }
+            ViewMode::Center => x - (self.work.size.w - width) / 2,
+        };
+        (view.clamp(0, most), false)
+    }
+}
+
+impl Layout {
+    pub(crate) fn update_views(&mut self, now: Duration) {
+        for i in 0..self.workspaces.len() {
+            self.update_view(WorkspaceId(i), now);
+        }
+    }
+
+    fn update_view(&mut self, id: WorkspaceId, now: Duration) {
+        let Some(host) = self.host_index(id) else {
+            let view = &mut self.workspaces[id.0].view;
+            (view.offset, view.motion, view.shown) = (view.target, None, None);
+            (view.held, view.anchor) = (false, None);
+            return;
+        };
+        let monitor = &self.monitors[host];
+        let shown = (monitor.active == Some(id)).then_some((
+            monitor.key,
+            monitor.info.rect,
+            monitor.info.work,
+        ));
+        let screen = Screen {
+            config: &self.config,
+            monitor: monitor.info.rect,
+            work: monitor.info.work,
+        };
+        let ws = &mut self.workspaces[id.0];
+        let anchor = ws.view.anchor;
+        let shift = anchor.and_then(|(w, x)| Some(column_x(&screen, ws, w)? - x));
+        let shift = shift.unwrap_or(0);
+        ws.view.target += shift;
+        let (target, held) = screen.target_view(ws);
+        (ws.view.target, ws.view.held) = (target, held);
+        let animate = shown.is_some() && ws.view.shown == shown;
+        ws.view
+            .steer(shift, animate, self.config.spring_stiffness, now);
+        ws.view.shown = shown;
+        let focused = ws.focused_window();
+        ws.view.anchor = focused.and_then(|w| Some((w, column_x(&screen, ws, w)?)));
+    }
+
+    /// Whether any shown view is still moving.
+    pub fn animating(&self) -> bool {
+        self.workspaces.iter().any(|w| w.view.motion.is_some())
     }
 }

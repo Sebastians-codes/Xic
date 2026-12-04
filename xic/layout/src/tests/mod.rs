@@ -6,12 +6,17 @@ mod effects;
 mod focus;
 mod fullscreen;
 mod invariants;
+mod monitors;
 mod movement;
 mod pin;
 mod placement;
+mod random;
 mod snapshot;
+mod view;
 mod widths;
 mod workspaces;
+
+use std::time::Duration;
 
 use crate::*;
 
@@ -33,6 +38,14 @@ pub(crate) fn monitor(id: MonitorId, connector: &str, rect: Rect) -> MonitorInfo
         rect,
         work,
     }
+}
+
+pub(crate) fn name_a() -> MonitorName {
+    monitor_a().name()
+}
+
+pub(crate) fn name_b() -> MonitorName {
+    monitor_b().name()
 }
 
 pub(crate) fn monitor_a() -> MonitorInfo {
@@ -66,6 +79,7 @@ pub(crate) struct Desk {
     pub layout: Layout,
     /// What the last action reported.
     pub effects: Vec<Effect>,
+    pub now: Duration,
 }
 
 impl Desk {
@@ -73,6 +87,7 @@ impl Desk {
         Desk {
             layout: Layout::new(config),
             effects: Vec::new(),
+            now: Duration::ZERO,
         }
     }
 
@@ -87,13 +102,31 @@ impl Desk {
         Desk::with(config(5))
     }
 
+    /// Applies the action and lets any animation finish; `effects` keeps what
+    /// the action itself reported.
     pub fn act(&mut self, action: Action) -> &[Effect] {
+        self.act_moving(action);
+        let effects = std::mem::take(&mut self.effects);
+        self.tick(Duration::from_secs(5));
+        assert!(!self.layout.animating(), "{}", self.layout.dump());
+        self.effects = effects;
+        &self.effects
+    }
+
+    /// Applies the action at the current time, leaving animations running.
+    pub fn act_moving(&mut self, action: Action) -> &[Effect] {
         self.effects.clear();
-        self.layout.apply(action.clone(), &mut self.effects);
+        self.layout
+            .apply(action.clone(), self.now, &mut self.effects);
         if let Err(violation) = self.layout.check() {
             panic!("after {action:?}: {violation:?}\n{}", self.layout.dump());
         }
         &self.effects
+    }
+
+    pub fn tick(&mut self, after: Duration) -> &[Effect] {
+        self.now += after;
+        self.act_moving(Action::Tick)
     }
 
     pub fn open(&mut self) -> WindowId {
@@ -133,6 +166,10 @@ impl Desk {
 
     pub fn view(&self, n: usize) -> i32 {
         self.layout.workspace(ws(n)).unwrap().view()
+    }
+
+    pub fn offset(&self, n: usize) -> i32 {
+        self.layout.workspace(ws(n)).unwrap().offset()
     }
 
     pub fn rect(&self, window: WindowId) -> Rect {

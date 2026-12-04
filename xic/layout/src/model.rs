@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::handle::{Handle, Slots};
-use crate::monitor::{Monitor, MonitorId, MonitorKey};
+use crate::monitor::{Monitor, MonitorId, MonitorKey, MonitorName};
 use crate::workspace::Workspace;
 
 pub type WindowId = Handle<Window>;
@@ -30,7 +30,7 @@ pub struct Layout {
     /// The focused workspace; still meaningful with no monitor connected.
     pub(crate) current: WorkspaceId,
     /// What each unplugged monitor was showing.
-    pub(crate) remembered: Vec<(MonitorId, WorkspaceId)>,
+    pub(crate) remembered: Vec<(MonitorName, WorkspaceId)>,
     /// When the wheel last stepped, up and down.
     pub(crate) wheel: [Option<Duration>; 2],
     pub(crate) reported_focus: Option<(WindowId, Option<MonitorKey>)>,

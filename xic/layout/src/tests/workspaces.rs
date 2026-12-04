@@ -36,7 +36,7 @@ fn ws_assignment_ignores_plug_order() {
 #[test]
 fn ws_identity_survives_connector_rename() {
     let mut desk = Desk::new();
-    desk.act(Action::DisconnectMonitor(id_b()));
+    desk.act(Action::DisconnectMonitor(name_b()));
     let mut renamed = monitor_b();
     renamed.connector = "DP-3".into();
     desk.act(Action::ConnectMonitor(renamed));
@@ -96,7 +96,7 @@ fn ws_unplug_moves_to_primary() {
     let mut desk = Desk::new();
     desk.go(7);
     let [a, b] = desk.open_n();
-    desk.act(Action::DisconnectMonitor(id_b()));
+    desk.act(Action::DisconnectMonitor(name_b()));
     for n in 6..=10 {
         assert_eq!(desk.layout.workspace_monitor(ws(n)), Some(&id_a()));
     }
@@ -112,7 +112,7 @@ fn ws_replug_returns_home() {
     desk.go(7);
     let [a, b, c] = desk.open_n();
     desk.act(Action::ConsumeOrExpel(Horizontal::Left));
-    desk.act(Action::DisconnectMonitor(id_b()));
+    desk.act(Action::DisconnectMonitor(name_b()));
     desk.act(Action::ConnectMonitor(monitor_b()));
     for n in 6..=10 {
         assert_eq!(desk.layout.workspace_monitor(ws(n)), Some(&id_b()));
@@ -126,7 +126,7 @@ fn ws_unplug_keeps_active_on_primary() {
     let mut desk = Desk::new();
     desk.go(3);
     desk.go(7);
-    desk.act(Action::DisconnectMonitor(id_b()));
+    desk.act(Action::DisconnectMonitor(name_b()));
     assert_eq!(desk.active(&id_a()), Some(ws(3)));
 }
 
@@ -134,8 +134,8 @@ fn ws_unplug_keeps_active_on_primary() {
 fn ws_survive_with_no_monitor() {
     let mut desk = Desk::new();
     desk.go(7);
-    desk.act(Action::DisconnectMonitor(id_a()));
-    desk.act(Action::DisconnectMonitor(id_b()));
+    desk.act(Action::DisconnectMonitor(name_a()));
+    desk.act(Action::DisconnectMonitor(name_b()));
     assert_eq!(desk.focus(), None);
     let window = desk.open();
     desk.act(Action::ConnectMonitor(monitor_a()));
@@ -150,7 +150,7 @@ fn ws_move_to_monitor_action() {
     let window = desk.open();
     desk.act(Action::MoveWorkspaceToMonitor {
         workspace: ws(3),
-        monitor: id_b(),
+        monitor: name_b(),
     });
     assert_eq!(desk.layout.workspace_monitor(ws(3)), Some(&id_b()));
     assert_eq!(desk.strip(3), [[window]]);
@@ -167,7 +167,7 @@ fn ws_move_other_workspace_keeps_focus() {
     let window = desk.open();
     desk.act(Action::MoveWorkspaceToMonitor {
         workspace: ws(3),
-        monitor: id_b(),
+        monitor: name_b(),
     });
     assert_eq!(desk.focus(), Some(window));
     assert_eq!(desk.active(&id_b()), Some(ws(6)));
@@ -176,10 +176,10 @@ fn ws_move_other_workspace_keeps_focus() {
 #[test]
 fn ws_move_to_missing_monitor_refused() {
     let mut desk = Desk::new();
-    desk.act(Action::DisconnectMonitor(id_b()));
+    desk.act(Action::DisconnectMonitor(name_b()));
     desk.act(Action::MoveWorkspaceToMonitor {
         workspace: ws(3),
-        monitor: id_b(),
+        monitor: name_b(),
     });
     desk.act(Action::ConnectMonitor(monitor_b()));
     assert_eq!(desk.layout.workspace_monitor(ws(3)), Some(&id_a()));
@@ -197,10 +197,8 @@ fn ws_move_column_to_workspace() {
 }
 
 fn wheel(desk: &mut Desk, to: Vertical, ms: u64) {
-    desk.act(Action::WheelWorkspace {
-        to,
-        now: std::time::Duration::from_millis(ms),
-    });
+    desk.now = std::time::Duration::from_millis(ms);
+    desk.act_moving(Action::WheelWorkspace(to));
 }
 
 #[test]

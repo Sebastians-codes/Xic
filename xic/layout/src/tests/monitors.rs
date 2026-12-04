@@ -1,0 +1,141 @@
+//! Replugging, and monitors that share an identity.
+
+use super::*;
+
+/// A shows 3, B is unplugged, 7 (now a guest on A) is focused with a window.
+fn guest_on_a() -> (Desk, WindowId) {
+    let mut desk = Desk::new();
+    desk.go(3);
+    desk.act(Action::DisconnectMonitor(name_b()));
+    desk.go(7);
+    let window = desk.open();
+    (desk, window)
+}
+
+#[test]
+fn replug_takes_the_focused_workspace_and_focus_home() {
+    let (mut desk, window) = guest_on_a();
+    desk.act(Action::ConnectMonitor(monitor_b()));
+    assert_eq!(desk.active(&id_a()), Some(ws(3)));
+    assert_eq!(desk.active(&id_b()), Some(ws(7)));
+    assert_eq!(desk.layout.focused_monitor(), Some(&id_b()));
+    assert_eq!(desk.focus(), Some(window));
+}
+
+#[test]
+fn replug_leaves_focus_when_the_focused_workspace_stays() {
+    let (mut desk, _) = guest_on_a();
+    desk.go(2);
+    desk.act(Action::ConnectMonitor(monitor_b()));
+    assert_eq!(desk.active(&id_a()), Some(ws(2)));
+    assert_eq!(desk.active(&id_b()), Some(ws(6)));
+    assert_eq!(desk.layout.focused_monitor(), Some(&id_a()));
+}
+
+#[test]
+fn replug_of_both_returns_focus_home() {
+    let mut desk = Desk::new();
+    desk.go(3);
+    desk.go(7);
+    let window = desk.open();
+    desk.act(Action::DisconnectMonitor(name_a()));
+    desk.act(Action::DisconnectMonitor(name_b()));
+    desk.act(Action::ConnectMonitor(monitor_a()));
+    desk.act(Action::ConnectMonitor(monitor_b()));
+    assert_eq!(desk.active(&id_a()), Some(ws(3)));
+    assert_eq!(desk.active(&id_b()), Some(ws(7)));
+    assert_eq!(desk.focus(), Some(window));
+}
+
+/// B's twin: same make, model and serial, left of A.
+fn twin() -> MonitorInfo {
+    monitor(id_b(), "DP-1", Rect::new(-1920, 0, 1920, 1080))
+}
+
+fn monitors(desk: &Desk) -> usize {
+    let dump = desk.layout.dump();
+    dump.lines().filter(|l| l.starts_with("monitor")).count()
+}
+
+fn connector_of(desk: &Desk, n: usize) -> String {
+    let dump = desk.layout.dump();
+    let line = dump.lines().find(|l| {
+        let mut words = l.split(' ');
+        words.next().is_some_and(|w| w.starts_with("workspace"))
+            && words.next() == Some(&n.to_string())
+    });
+    line.unwrap().split(' ').nth(3).unwrap().to_string()
+}
+
+#[test]
+fn twins_stay_two_monitors() {
+    let mut desk = Desk::new();
+    desk.act(Action::ConnectMonitor(twin()));
+    assert_eq!(monitors(&desk), 3);
+    // The configured identity goes to one of them, by connector name.
+    assert_eq!(connector_of(&desk, 7), "DP-1");
+    desk.act(Action::MoveWorkspaceToMonitor {
+        workspace: ws(7),
+        monitor: name_b(),
+    });
+    assert_eq!(connector_of(&desk, 7), "HDMI-A-1");
+    assert_eq!(connector_of(&desk, 6), "DP-1");
+    desk.act(Action::DisconnectMonitor(name_b()));
+    assert_eq!(connector_of(&desk, 7), "DP-1");
+    desk.act(Action::ConnectMonitor(monitor_b()));
+    assert_eq!(connector_of(&desk, 7), "HDMI-A-1");
+}
+
+#[test]
+fn twins_assignment_ignores_plug_order() {
+    let mut desk = Desk::unplugged(config(5));
+    desk.act(Action::ConnectMonitor(twin()));
+    desk.act(Action::ConnectMonitor(monitor_b()));
+    assert_eq!(connector_of(&desk, 6), "DP-1");
+}
+
+#[test]
+fn twins_need_the_right_connector() {
+    let mut desk = Desk::new();
+    desk.act(Action::ConnectMonitor(twin()));
+    let mut unknown = name_b();
+    unknown.connector = "DP-9".into();
+    desk.act(Action::DisconnectMonitor(unknown));
+    assert_eq!(monitors(&desk), 3);
+}
+
+#[test]
+fn lone_monitor_ignores_the_connector() {
+    let mut desk = Desk::new();
+    let mut stale = name_b();
+    stale.connector = "DP-9".into();
+    desk.act(Action::MoveWorkspaceToMonitor {
+        workspace: ws(2),
+        monitor: stale.clone(),
+    });
+    assert_eq!(desk.layout.workspace_monitor(ws(2)), Some(&id_b()));
+    desk.act(Action::DisconnectMonitor(stale));
+    assert_eq!(desk.layout.workspace_monitor(ws(2)), Some(&id_a()));
+}
+
+#[test]
+fn same_identity_and_connector_is_an_update() {
+    let mut desk = Desk::new();
+    let key = desk.layout.monitor_key(&id_b());
+    let mut resized = monitor_b();
+    resized.rect.size.w = 1280;
+    resized.work.size.w = 1280;
+    desk.act(Action::ConnectMonitor(resized));
+    assert_eq!(desk.layout.monitor_key(&id_b()), key);
+    assert_eq!(monitors(&desk), 2);
+}
+
+#[test]
+fn work_area_narrower_than_the_gaps_is_survived() {
+    let mut desk = Desk::new();
+    let mut sliver = monitor_a();
+    sliver.work.size.w = 1;
+    desk.act(Action::ConnectMonitor(sliver));
+    desk.open_n::<2>();
+    desk.left();
+}

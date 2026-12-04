@@ -20,6 +20,7 @@ impl Layout {
         column.width = Width::User(width.clamp(self.config.min_width, FULL));
         column.pinned = false;
         column.fullscreen = false;
+        ws.view.follow();
     }
 
     pub(super) fn cycle_preset_width(&mut self) {
@@ -45,8 +46,12 @@ impl Layout {
         };
         column.pinned = !column.pinned;
         column.fullscreen = false;
-        if !column.pinned {
+        let unpinned = !column.pinned;
+        if unpinned {
             column.width = Width::Auto;
+        }
+        ws.view.follow();
+        if unpinned {
             self.reveal_left_neighbour();
         }
     }
@@ -61,7 +66,7 @@ impl Layout {
         let screen = self.screen_of(self.current);
         let span = screen.and_then(|s| s.spans(ws).nth(neighbour));
         if let Some((x, _)) = span {
-            self.workspaces[self.current.0].view = x - self.config.gaps;
+            self.workspaces[self.current.0].view.target = x - self.config.gaps;
         }
     }
 
@@ -72,6 +77,7 @@ impl Layout {
         let Some(column) = ws.columns.get_mut(ws.focus) else {
             return;
         };
+        ws.view.follow();
         if column.fullscreen || column.windows.len() == 1 {
             column.fullscreen = !column.fullscreen;
             return;

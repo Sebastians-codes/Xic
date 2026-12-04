@@ -2,7 +2,7 @@
 
 use super::{Horizontal, Vertical};
 use crate::geom::Rect;
-use crate::model::Layout;
+use crate::model::{Layout, WindowId};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Side {
@@ -50,6 +50,39 @@ pub(super) fn step(at: usize, len: usize, forward: bool) -> Option<usize> {
 }
 
 impl Layout {
+    /// Focuses the window under the pointer without scrolling to it. Ignored
+    /// unless the window is on a shown workspace and reaches into the view.
+    pub(super) fn pointer_focus(&mut self, window: WindowId) {
+        let Some(ws) = self.workspace_of(window) else {
+            return;
+        };
+        let Some(host) = self.host_index(ws) else {
+            return;
+        };
+        if self.monitors[host].active != Some(ws) {
+            return;
+        }
+        let screen = self.screen(host);
+        let strip = &self.workspaces[ws.0];
+        let found = strip.columns.iter().enumerate().find_map(|(c, column)| {
+            let row = column.windows.iter().position(|&w| w == window)?;
+            Some((c, row))
+        });
+        let Some((column, row)) = found else {
+            return;
+        };
+        let view = strip.view.target;
+        let reaches = screen.spans(strip).nth(column);
+        if !reaches.is_some_and(|(x, w)| x < view + screen.work.size.w && view < x + w) {
+            return;
+        }
+        let strip = &mut self.workspaces[ws.0];
+        strip.focus = column;
+        strip.columns[column].focus = row;
+        strip.view.held = true;
+        self.focus_monitor(host);
+    }
+
     /// The nearest monitor on that side which shows a workspace.
     pub(super) fn neighbour_monitor(&self, side: Side) -> Option<usize> {
         let from = self.monitors.get(self.focused)?.info.rect;
@@ -76,7 +109,10 @@ impl Layout {
     pub(super) fn focus_column(&mut self, to: Horizontal) {
         let ws = self.strip_mut();
         match step(ws.focus, ws.columns.len(), to == Horizontal::Right) {
-            Some(next) => ws.focus = next,
+            Some(next) => {
+                ws.focus = next;
+                ws.view.follow();
+            }
             None => self.cross_to(to.into()),
         }
     }
@@ -88,8 +124,9 @@ impl Layout {
             c.focus = step(c.focus, c.windows.len(), to == Vertical::Down)?;
             Some(())
         });
-        if next.is_none() {
-            self.cross_to(to.into());
+        match next {
+            Some(()) => ws.view.follow(),
+            None => self.cross_to(to.into()),
         }
     }
 }

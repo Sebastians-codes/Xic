@@ -5,7 +5,7 @@ use crate::column::Column;
 use crate::geom::{Logical, Rect};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
-use crate::view::Screen;
+use crate::strip::Screen;
 use crate::workspace::Workspace;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,7 +45,7 @@ pub(crate) fn each_window(
     mut each: impl FnMut(WindowId, Rect, bool),
 ) {
     for ((x, width), column) in screen.spans(ws).zip(&ws.columns) {
-        let left = screen.work.loc.x + x - ws.view;
+        let left = screen.work.loc.x + x - ws.view.offset;
         rows(screen, column, |window, y, height| {
             each(window, Rect::new(left, y, width, height), column.fullscreen);
         });
@@ -59,13 +59,15 @@ impl Layout {
         let monitor = &self.monitors[self.host_index(ws)?];
         let screen = self.screen_of(ws)?;
         let mut found = None;
+        let view = &self.workspaces[ws.0].view;
+        let ahead = view.offset - view.target;
         each_window(&screen, &self.workspaces[ws.0], |w, rect, fullscreen| {
             if w == window {
                 found = Some(Placement {
                     monitor: monitor.key,
                     rect,
                     fullscreen,
-                    on_screen: is_on_screen(monitor.active, ws, &rect, &screen),
+                    on_screen: visible(monitor.active, ws, &rect, ahead, &screen),
                 });
             }
         });
@@ -73,11 +75,16 @@ impl Layout {
     }
 }
 
-pub(crate) fn is_on_screen(
+/// Shown, and reaching into the monitor either where it is now or, `ahead`
+/// pixels further, where the view will rest.
+pub(crate) fn visible(
     active: Option<WorkspaceId>,
     ws: WorkspaceId,
     rect: &Rect,
+    ahead: Logical,
     screen: &Screen,
 ) -> bool {
-    active == Some(ws) && rect.intersects(&screen.monitor)
+    let mut resting = *rect;
+    resting.loc.x += ahead;
+    active == Some(ws) && (rect.intersects(&screen.monitor) || resting.intersects(&screen.monitor))
 }

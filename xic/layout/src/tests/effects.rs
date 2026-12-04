@@ -51,7 +51,7 @@ fn effects_switching_workspace_redraws_and_refocuses() {
     desk.open();
     let a = desk.layout.monitor_key(&id_a()).unwrap();
     desk.go(2);
-    assert_eq!(desk.effects[0], Effect::Redraw(a));
+    assert!(desk.effects.contains(&Effect::Redraw(a)));
     assert!(desk.effects.contains(&Effect::Focus(None)));
 }
 
