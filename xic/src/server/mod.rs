@@ -172,6 +172,8 @@ impl Shared {
 
 #[derive(Debug)]
 pub struct Server {
+    /// Buffers a frame still being drawn copies from.
+    pinned: Vec<(ClientId, crate::surface::BufferId)>,
     /// Reused while drawing: pixels of one row.
     line: Vec<u32>,
     clients: Slots<Client>,
@@ -185,6 +187,7 @@ pub struct Server {
 impl Server {
     pub fn new(globals: &'static [Global]) -> Self {
         Server {
+            pinned: Vec::new(),
             clients: Slots::default(),
             connected: 0,
             departed: Vec::new(),

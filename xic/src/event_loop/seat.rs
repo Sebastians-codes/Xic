@@ -10,7 +10,7 @@ use crate::config;
 use crate::log::Level;
 use crate::render::cpu::Canvas;
 use crate::render::scene::Scene;
-use crate::server::Hit;
+use crate::server::{ClientPixels, Hit};
 
 impl EventLoop {
     /// The popup under a point: they lie over every window.
@@ -77,6 +77,22 @@ impl EventLoop {
         pixels.finish();
         self.arrange();
         (size, drawn)
+    }
+
+    /// Hands whatever would draw the monitor its scene and the clients'
+    /// pixels.
+    pub fn with_pixels<T>(&mut self, draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T) -> T {
+        let mut scene = Scene::default();
+        let server = &self.server;
+        self.desktop
+            .compose(&mut scene, |window, rect, popups, out| {
+                server.compose(window, rect, popups, out);
+            });
+        let mut pixels = self.server.pixels();
+        let drawn = draw(&scene, &mut pixels);
+        pixels.finish();
+        self.arrange();
+        drawn
     }
 
     /// Takes randomness for activation tokens from the system from now on.

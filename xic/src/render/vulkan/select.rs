@@ -18,6 +18,8 @@ pub struct Gpu {
     pub family: Option<u32>,
     /// It can share the images it draws as dmabufs.
     pub export: bool,
+    /// It can import host memory.
+    pub host: bool,
     /// It can be asked for a global queue priority.
     pub priority_extension: Option<PriorityExtension>,
 }

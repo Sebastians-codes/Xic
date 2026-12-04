@@ -2,6 +2,8 @@
 //! told something changed, and works out where that is. Pure: memory in,
 //! memory out. Blur is left to the GPU renderer.
 
+use std::os::fd::BorrowedFd;
+
 use layout::{Rect, Size};
 
 use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
@@ -28,10 +30,35 @@ pub trait Pixels {
         false
     }
 
+    /// The sealed shared memory a surface's buffer is in, for a renderer
+    /// whose GPU can read it there.
+    fn host(&self, _key: SurfaceKey) -> Option<Host<'_>> {
+        None
+    }
+
+    /// A renderer's frame copies from the surface's buffer: it is not given
+    /// back to its client until `unpin`.
+    fn pin(&mut self, _key: SurfaceKey) {}
+
+    /// The frames that pinned buffers are done.
+    fn unpin(&mut self) {}
+
     /// The dmabuf a surface shows, for a renderer that imports it.
     fn dmabuf(&self, _key: SurfaceKey) -> Option<&Dmabuf> {
         None
     }
+}
+
+/// Where a buffer is in its client's sealed pool.
+pub struct Host<'a> {
+    /// Names the pool's pages.
+    pub pool: u64,
+    pub file: BorrowedFd<'a>,
+    /// Of the pool.
+    pub length: usize,
+    /// Of the buffer: where it starts, and its rows' distance, in bytes.
+    pub offset: usize,
+    pub stride: usize,
 }
 
 /// A client buffer's size in its own pixels, and whether its alpha counts.

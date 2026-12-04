@@ -51,7 +51,7 @@ impl Cx<'_> {
         result
     }
 
-    fn surface_effect(&mut self, effect: Effect) -> Result<(), Fault> {
+    pub(super) fn surface_effect(&mut self, effect: Effect) -> Result<(), Fault> {
         match effect {
             Effect::Hold(buffer) => {
                 self.resources.shm.hold(buffer);

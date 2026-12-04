@@ -392,6 +392,10 @@ impl EventLoop {
             if presented == Presented::Later {
                 self.desktop.redraw();
             }
+            if !nested.reads_clients() {
+                // Waited for, or never begun: the clients' buffers are free.
+                self.server.release_pins();
+            }
         }
         Ok(nested.take_composed())
     }

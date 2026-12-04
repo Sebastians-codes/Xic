@@ -9,12 +9,12 @@ use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::backend::fence::{self, Access};
 use crate::config;
 use crate::log::Level;
-use crate::render::cpu::{Image, Pixels};
+use crate::render::cpu::{Host, Image, Pixels};
 use crate::render::scene::{Content, Element, Sampling, Scene, Shown, SurfaceKey};
 use crate::shell::{Kind, XdgId};
 use crate::surface::dmabuf::Dmabuf;
 use crate::surface::shm::{Layout, Memory, PoolId, XRGB8888};
-use crate::surface::{HISTORY, Surface, SurfaceId};
+use crate::surface::{Effect, HISTORY, Surface, SurfaceId};
 
 /// A surface and where its top left corner is.
 type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
@@ -163,6 +163,14 @@ impl Server {
             if let Err(error) = fence::attach(plane.fd.as_fd(), fence, Access::Read) {
                 crate::log!(Level::Debug, "a client's dmabuf takes no fence: {error}");
             }
+        }
+    }
+
+    /// The GPU is done copying from clients' memory: whatever has been
+    /// replaced meanwhile goes back to its client.
+    pub fn release_pins(&mut self) {
+        while let Some((id, buffer)) = self.pinned.pop() {
+            self.on_client(id, |cx| cx.surface_effect(Effect::Drop(buffer, None)));
         }
     }
 
@@ -331,6 +339,42 @@ impl Pixels for ClientPixels<'_> {
             opaque: layout.format == XRGB8888,
             import: None,
         })
+    }
+
+    fn host(&self, key: SurfaceKey) -> Option<Host<'_>> {
+        let resources = &self.server.clients.get(key.client)?.resources;
+        let attached = resources.surfaces.get(key.surface)?.current.buffer?;
+        let buffer = resources.shm.buffer(attached.buffer)?;
+        let Memory::Pool(pool) = buffer.memory else {
+            return None;
+        };
+        let mapping = &resources.shm.pool(pool)?.mapping;
+        let layout = buffer.layout;
+        let (offset, stride) = (layout.offset as usize, layout.stride as usize);
+        // The GPU copies whole words.
+        let words = offset.is_multiple_of(4) && stride.is_multiple_of(4);
+        (words && mapping.is_sealed() && mapping.is_whole()).then(|| Host {
+            pool: mapping.serial(),
+            file: mapping.file(),
+            length: mapping.length(),
+            offset,
+            stride,
+        })
+    }
+
+    fn pin(&mut self, key: SurfaceKey) {
+        let Some(client) = self.server.clients.get_mut(key.client) else {
+            return;
+        };
+        let surface = client.resources.surfaces.get(key.surface);
+        if let Some(attached) = surface.and_then(|s| s.current.buffer) {
+            client.resources.shm.hold(attached.buffer);
+            self.server.pinned.push((key.client, attached.buffer));
+        }
+    }
+
+    fn unpin(&mut self) {
+        self.server.release_pins();
     }
 
     fn dmabuf(&self, key: SurfaceKey) -> Option<&Dmabuf> {

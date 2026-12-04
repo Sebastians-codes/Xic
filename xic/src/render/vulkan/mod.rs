@@ -9,7 +9,8 @@
 //! (`cache`, pure, decides what), their dmabufs are
 //! sampled where they are. What the driver compiled is kept on disk
 //! (`store`). All `unsafe` of the renderer is in `loader`, `device`,
-//! `buffer`, `image`, `export`, `import`, `textures`, `pipeline`, `signal`,
+//! `buffer`, `image`, `export`, `import`, `hostmem`, `textures`, `pipeline`,
+//! `signal`,
 //! `commands`, `store` and `validation`.
 
 #[allow(unsafe_code)]
@@ -21,6 +22,8 @@ mod commands;
 mod device;
 #[allow(unsafe_code)]
 mod export;
+#[allow(unsafe_code)]
+mod hostmem;
 #[allow(unsafe_code)]
 mod image;
 #[allow(unsafe_code)]

@@ -285,13 +285,18 @@ impl Nested {
         window.fence.as_ref().filter(|_| fresh).map(AsFd::as_fd)
     }
 
+    /// Whether the GPU still copies from clients' memory.
+    pub fn reads_clients(&self) -> bool {
+        matches!(&self.painter, Painter::Gpu(w) if w.renderer.reads_clients())
+    }
+
     /// What to watch while the GPU is to be heard from: a frame waits to be
-    /// drawn.
+    /// drawn, or clients wait for their buffers.
     pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
         let Painter::Gpu(window) = &self.painter else {
             return None;
         };
-        let wanted = window.blocked;
+        let wanted = window.blocked || window.renderer.reads_clients();
         window.fence.as_ref().filter(|_| wanted).map(AsFd::as_fd)
     }
 

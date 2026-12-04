@@ -8,6 +8,7 @@ use layout::Size;
 use super::buffer::Buffer;
 use super::cache::{SLOTS, Upload};
 use super::device::Device;
+use super::hostmem::{Imports, Source};
 use super::image::{colour_range, extent};
 use super::import;
 use super::pipeline::FORMAT;
@@ -25,6 +26,8 @@ pub struct Recorded {
     pub after: bool,
     /// There was no staging memory: the copies are to be tried again.
     pub retry: bool,
+    /// Copies read clients' memory where it is.
+    pub reads_clients: bool,
 }
 
 #[derive(Default)]
@@ -44,6 +47,10 @@ pub struct Textures {
     sampler: vk::Sampler,
     slots: Vec<Texture>,
     staging: Option<Buffer>,
+    /// Pools the GPU copies from where they are, and for each upload of the
+    /// frame being recorded, where; reused.
+    imports: Imports,
+    sources: Vec<Option<Source>>,
     /// The words the last frame needed of it, and how long it has been more
     /// than needed.
     used: usize,
@@ -77,6 +84,8 @@ impl Textures {
             sampler: vk::Sampler::null(),
             slots: (0..SLOTS).map(|_| Texture::default()).collect(),
             staging: None,
+            imports: Imports::new(device),
+            sources: Vec::new(),
             used: 0,
             keep: Keep::default(),
             family,
@@ -295,11 +304,9 @@ impl Textures {
         pixels: &mut impl Pixels,
         refused: &mut Vec<u32>,
     ) -> Result<Recorded, Error> {
-        let words = uploads
-            .iter()
-            .filter(|u| u.image.import.is_none())
-            .map(|u| u.area.size.w as usize * u.area.size.h as usize)
-            .sum::<usize>();
+        let words = self
+            .imports
+            .sources(device, uploads, pixels, &mut self.sources);
         self.used = words;
         let retry = words > 0 && !self.staging(device, words);
         for upload in uploads.iter().filter(|u| u.image.import.is_some()) {
@@ -312,11 +319,14 @@ impl Textures {
                 refused.push(upload.slot);
             }
         }
-        let copies = words > 0 && !retry;
+        let copied = uploads.iter().any(|u| u.image.import.is_none());
+        let copies = copied && !retry;
+        let reads_clients = copies && self.sources.iter().any(Option::is_some);
         let recorded = Recorded {
             before: copies || !imported.is_empty(),
             after: !imported.is_empty(),
             retry,
+            reads_clients,
         };
         if recorded.before {
             self.begin(before)?;
@@ -364,7 +374,10 @@ impl Textures {
         refused: &mut Vec<u32>,
     ) -> Result<(), Error> {
         let mut at = 0;
-        for upload in uploads.iter().filter(|u| u.image.import.is_none()) {
+        for (index, upload) in uploads.iter().enumerate() {
+            if upload.image.import.is_some() {
+                continue;
+            }
             if upload.create {
                 let size = Size {
                     w: upload.image.width,
@@ -378,9 +391,26 @@ impl Textures {
             if refused.contains(&upload.slot) {
                 continue;
             }
-            self.fill(at, upload, pixels);
-            self.copy(cmd, at, upload);
-            at += upload.area.size.w as usize * upload.area.size.h as usize;
+            let source = match self.sources.get(index).copied().flatten() {
+                Some(source) => {
+                    pixels.pin(upload.key);
+                    source
+                }
+                None => {
+                    self.fill(at, upload, pixels);
+                    let Some(staging) = &self.staging else {
+                        continue;
+                    };
+                    let source = Source {
+                        buffer: staging.raw,
+                        offset: at as u64 * 4,
+                        row: 0,
+                    };
+                    at += upload.area.size.w as usize * upload.area.size.h as usize;
+                    source
+                }
+            };
+            self.copy(cmd, source, upload);
         }
         Ok(())
     }
@@ -401,14 +431,14 @@ impl Textures {
         }
     }
 
-    fn copy(&self, cmd: vk::CommandBuffer, at: usize, upload: &Upload) {
-        let (Some(staging), Some(texture)) = (&self.staging, self.slots.get(upload.slot as usize))
-        else {
+    fn copy(&self, cmd: vk::CommandBuffer, source: Source, upload: &Upload) {
+        let Some(texture) = self.slots.get(upload.slot as usize) else {
             return;
         };
         let area = upload.area;
         let region = vk::BufferImageCopy::default()
-            .buffer_offset(at as u64 * 4)
+            .buffer_offset(source.offset)
+            .buffer_row_length(source.row)
             .image_subresource(vk::ImageSubresourceLayers {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
                 mip_level: 0,
@@ -447,7 +477,7 @@ impl Textures {
                 .cmd_pipeline_barrier(cmd, reading, copying, none, &[], &[], &[to_copy]);
             self.device.cmd_copy_buffer_to_image(
                 cmd,
-                staging.raw,
+                source.buffer,
                 texture.image,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &[region],

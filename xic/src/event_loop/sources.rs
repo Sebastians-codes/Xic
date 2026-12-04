@@ -47,6 +47,9 @@ pub(super) const GPU: Source = Source {
             && let Backend::Nested(nested) = &mut event_loop.backend
         {
             nested.gpu_signalled();
+            if !nested.reads_clients() {
+                event_loop.server.release_pins();
+            }
         }
     },
 };

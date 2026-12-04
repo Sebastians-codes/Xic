@@ -13,6 +13,7 @@ fn gpu(name: &str, card: u64) -> Gpu {
         render: Some(node(127 + card)),
         api: NEEDED_API,
         family: Some(0),
+        host: false,
         export: false,
         priority_extension: None,
     }

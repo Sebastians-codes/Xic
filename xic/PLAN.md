@@ -527,14 +527,26 @@ driver version), so a start that misses the driver's own shader cache does not
 load its compiler: on NVIDIA, nested and idle with three terminals, 45 MiB
 private instead of 77 with the driver's cache off.
 
+Part 3b exists: clients' shm in sealed pools is copied by the GPU where it is
+(`VK_EXT_external_memory_host`), and their buffers given back once that copy
+is done; only pools of at most 64 MiB with no holes, as importing pins every
+page (foot's 512 MiB pools are copied through the CPU, as is anything
+unsealed). Staging memory beyond 1 MiB is given back after 120 frames did
+without it.
+
+Done-when, measured in a headless KWin on the RTX 4070 (not yet in niri):
+alacritty and Brave (brave-origin, Firefox not being installed) draw into
+dmabufs with explicit sync; idle with both open xic woke 0 times in 8 s;
+with alacritty scrolling it used 0.21-0.23 ms of CPU per frame (budget 0.5).
+Brave's animation did not tick there, nor on KWin without xic, so its pacing
+is unproven.
+
 Part 2 exists: the nested window is drawn by Vulkan by default, into two
 dmabuf images shared with the host (a third only while it holds both), only
 where something changed; clients' shm buffers are textures that their damage
 alone is copied into, straight from their memory. Where Vulkan or the host's
 dmabuf feedback is missing, or with `XIC_RENDERER=cpu`, the CPU renderer
-draws into shared memory. Not yet: `VK_EXT_external_memory_host` (every
-changed pixel is still copied once on the CPU), client dmabufs, explicit sync
-(xic waits for its own frame before committing it).
+draws into shared memory.
 
 Part 1 (offscreen) exists: loader, device choice, timestamps, and the demo
 scene drawn from one pre-recorded command buffer, the same pixels as the CPU

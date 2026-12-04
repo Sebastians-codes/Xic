@@ -118,6 +118,10 @@ impl<M> Shm<M> {
         Some(at as PoolId)
     }
 
+    pub fn pool(&self, id: PoolId) -> Option<&Pool<M>> {
+        self.pools.get(id as usize)?.as_ref()
+    }
+
     pub fn pool_mut(&mut self, id: PoolId) -> Option<&mut Pool<M>> {
         self.pools.get_mut(id as usize)?.as_mut()
     }

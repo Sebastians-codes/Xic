@@ -49,6 +49,7 @@ pub struct Renderer {
     imported: Vec<u32>,
     /// A submitted frame has not been waited for.
     drawing: bool,
+    reads_clients: bool,
     /// A submission or its wait failed: the fence may still be in use, so
     /// nothing more may be submitted.
     broken: bool,
@@ -93,6 +94,7 @@ impl Renderer {
             refused: Vec::new(),
             imported: Vec::new(),
             drawing: false,
+            reads_clients: false,
             broken: false,
         })
     }
@@ -189,6 +191,8 @@ impl Renderer {
         pixels: &mut impl Pixels,
     ) -> Result<(), Error> {
         self.finish()?;
+        // Whatever earlier frames copied from, they are done with.
+        pixels.unpin();
         if index >= self.images.len() {
             return Err(Error::NoFrame);
         }
@@ -230,6 +234,7 @@ impl Renderer {
             .submit_frame(image, recorded.before, recorded.after);
         self.checked(submitted)?;
         self.drawing = true;
+        self.reads_clients = recorded.reads_clients;
         Ok(())
     }
 
@@ -291,6 +296,11 @@ impl Renderer {
     fn checked(&mut self, result: Result<(), Error>) -> Result<(), Error> {
         self.broken |= result.is_err();
         result
+    }
+
+    /// Whether the frame being drawn copies from clients' memory.
+    pub fn reads_clients(&self) -> bool {
+        self.drawing && self.reads_clients
     }
 
     /// Whether a frame is still being drawn; one that is done is finished

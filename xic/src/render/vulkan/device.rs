@@ -64,6 +64,18 @@ impl Instance {
         Ok(instance)
     }
 
+    /// What host memory imported into `device` must be aligned to.
+    fn host_alignment(&self, device: vk::PhysicalDevice) -> u64 {
+        let mut host = vk::PhysicalDeviceExternalMemoryHostPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut host);
+        // SAFETY: a physical device of this instance that has the extension.
+        unsafe {
+            self.raw
+                .get_physical_device_properties2(device, &mut properties)
+        };
+        host.min_imported_host_pointer_alignment
+    }
+
     /// Every physical device and what matters about it.
     fn gpus(&self) -> Result<Vec<(vk::PhysicalDevice, Gpu)>, Error> {
         // SAFETY: a live instance.
@@ -115,7 +127,9 @@ impl Instance {
             has(ash::ext::global_priority::NAME).then_some(PriorityExtension::Ext)
         };
         let export = EXPORT.iter().all(|&extension| has(extension));
+        let host = has(ash::ext::external_memory_host::NAME);
         Ok(Gpu {
+            host,
             export,
             name,
             api: main.api_version,
@@ -155,6 +169,8 @@ pub struct Device {
     /// The property bits of each memory type.
     memory: Vec<u32>,
     pub physical: vk::PhysicalDevice,
+    /// What imported host memory must be aligned to; 0 when none can be.
+    pub host_alignment: u64,
     /// The widest or highest 2D image it makes.
     pub largest_side: i32,
     // Last: destroyed after the device.
@@ -171,6 +187,7 @@ impl Device {
         let (physical, gpu) = found[index].clone();
         let family = gpu.family.unwrap_or(0);
         let (raw, high_priority) = create(&instance.raw, physical, family, &gpu)?;
+        let imports_host = gpu.host;
         // SAFETY: a live instance and its device; family 0 queue 0 was asked
         // for when the device was made.
         let (queue, limits, families, memory) = unsafe {
@@ -196,6 +213,11 @@ impl Device {
                 .get(family as usize)
                 .map_or(0, |f| f.timestamp_valid_bits),
             memory: types.iter().map(|t| t.property_flags.as_raw()).collect(),
+            host_alignment: if imports_host {
+                instance.host_alignment(physical)
+            } else {
+                0
+            },
             physical,
             instance,
         })
@@ -307,10 +329,13 @@ fn create(
             queue = queue.push_next(&mut high);
         }
         let queues = [queue];
-        let mut names = [std::ptr::null(); EXPORT.len() + 1];
+        let mut names = [std::ptr::null(); EXPORT.len() + 2];
         let exported = gpu.export.then_some(EXPORT).into_iter().flatten();
         let mut count = 0;
-        for wanted in exported.map(|e| e.as_ptr()).chain(name) {
+        let host = gpu
+            .host
+            .then_some(ash::ext::external_memory_host::NAME.as_ptr());
+        for wanted in exported.map(|e| e.as_ptr()).chain(host).chain(name) {
             names[count] = wanted;
             count += 1;
         }

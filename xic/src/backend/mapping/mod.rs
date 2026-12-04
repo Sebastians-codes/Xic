@@ -6,14 +6,20 @@
 use std::cell::Cell;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod sigbus;
+
+/// Names a mapping's pages: anew each time they may have moved.
+static SERIAL: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
 pub struct Mapping {
     file: File,
+    serial: u64,
     at: NonNull<libc::c_void>,
     length: usize,
     /// The file can never shrink.
@@ -65,6 +71,7 @@ impl Mapping {
         };
         Ok(Mapping {
             at: checked(at)?,
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
             sealed: sealed(&file),
             lost: Cell::new(false),
             file,
@@ -74,6 +81,24 @@ impl Mapping {
 
     pub fn length(&self) -> usize {
         self.length
+    }
+
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    pub fn file(&self) -> BorrowedFd<'_> {
+        self.file.as_fd()
+    }
+
+    /// Whether the file has memory behind all of what is mapped. A device
+    /// that takes the pages in would otherwise make the kernel fill every
+    /// hole.
+    pub fn is_whole(&self) -> bool {
+        let held = |m: std::fs::Metadata| m.blocks().saturating_mul(512);
+        self.file
+            .metadata()
+            .is_ok_and(|m| held(m) >= self.length as u64)
     }
 
     pub fn is_sealed(&self) -> bool {
@@ -133,8 +158,51 @@ impl Mapping {
         let at =
             unsafe { libc::mremap(self.at.as_ptr(), self.length, length, libc::MREMAP_MAYMOVE) };
         self.at = checked(at)?;
+        self.serial = SERIAL.fetch_add(1, Ordering::Relaxed);
         self.length = length;
         Ok(())
+    }
+}
+
+/// A mapping of a sealed file for a device to read: writable, as importing
+/// it into a GPU asks, and never written by us.
+#[derive(Debug)]
+pub struct Pinned {
+    at: NonNull<libc::c_void>,
+    length: usize,
+}
+
+impl Pinned {
+    /// `file` must be sealed against shrinking and hold `length` bytes.
+    pub fn new(file: BorrowedFd<'_>, length: usize) -> io::Result<Self> {
+        // SAFETY: a new mapping at an address the kernel chooses touches no
+        // memory we already use.
+        let at = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                length,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        Ok(Pinned {
+            at: checked(at)?,
+            length,
+        })
+    }
+
+    /// Where it is mapped, page aligned.
+    pub fn at(&self) -> *const libc::c_void {
+        self.at.as_ptr()
+    }
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        // SAFETY: our own mapping, unmapped once.
+        unsafe { libc::munmap(self.at.as_ptr(), self.length) };
     }
 }
 
