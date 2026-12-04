@@ -510,6 +510,12 @@ have. alacritty and ghostty use it nested on NVIDIA. Not yet: explicit sync
 toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 
+Memory: room for a frame's rectangles grows as needed, and the driver's
+compiled pipeline is kept in `~/.cache/xic` (one checksummed file per GPU and
+driver version), so a start that misses the driver's own shader cache does not
+load its compiler: on NVIDIA, nested and idle with three terminals, 45 MiB
+private instead of 77 with the driver's cache off.
+
 Part 2 exists: the nested window is drawn by Vulkan by default, into two
 dmabuf images shared with the host (a third only while it holds both), only
 where something changed; clients' shm buffers are textures that their damage

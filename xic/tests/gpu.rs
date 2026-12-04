@@ -8,6 +8,7 @@ mod validated;
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
 
+use std::path::PathBuf;
 use std::time::Duration;
 use validated::Validated;
 
@@ -177,4 +178,27 @@ fn a_frame_with_more_rectangles_than_the_most_is_refused() {
     let refused = renderer.draw(&crowd(70_000), &mut NoPixels);
     assert!(matches!(refused, Err(Error::TooMuch)), "{refused:?}");
     assert_same(&mut renderer, &crowd(10));
+}
+
+#[test]
+fn what_the_driver_compiled_is_kept_and_a_damaged_file_does_no_harm() {
+    let _validated = Validated::ask();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pipelines");
+    let _ = std::fs::remove_dir_all(&dir);
+    let start = || {
+        let wanted = gpu_choice::from_environment().expect("asking which GPU");
+        let mut renderer = Renderer::keeping(wanted, Some(&dir)).expect("a renderer");
+        assert_same(&mut renderer, &crowd(10));
+    };
+    start();
+    let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .expect("a folder")
+        .map(|f| f.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let written = std::fs::read(&files[0]).unwrap();
+    start();
+    std::fs::write(&files[0], &written[..written.len() / 2]).unwrap();
+    start();
+    assert!(std::fs::read(&files[0]).unwrap().len() > written.len() / 2);
 }

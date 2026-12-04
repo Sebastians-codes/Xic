@@ -1,10 +1,13 @@
 //! The instance, the chosen physical device and a device with one graphics
 //! queue, at high priority where the driver lets us.
 
+use std::path::{Path, PathBuf};
+
 use ash::vk;
 
 use super::loader::{LIBRARY, Loader};
 use super::select::{self, Gpu, PriorityExtension};
+use super::store;
 use super::validation::{self, Messenger};
 use super::{Error, call};
 use crate::backend::drm_node::DrmNode;
@@ -248,6 +251,18 @@ impl Device {
 }
 
 impl Device {
+    /// The file in `dir` for what this GPU's driver compiles.
+    pub fn cache_file(&self, dir: &Path) -> PathBuf {
+        // SAFETY: a live instance and a physical device of it.
+        let found = unsafe {
+            self.instance
+                .raw
+                .get_physical_device_properties(self.physical)
+        };
+        let ids = [found.vendor_id, found.device_id, found.driver_version];
+        store::file(dir, ids, &found.pipeline_cache_uuid)
+    }
+
     /// Waits until the GPU runs nothing of ours, however long its driver
     /// takes to say so.
     pub fn wait_idle(&self) {

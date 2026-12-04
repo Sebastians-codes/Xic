@@ -5,6 +5,7 @@
 //! new appeared.
 
 use std::os::fd::OwnedFd;
+use std::path::Path;
 use std::time::Duration;
 
 use ash::vk;
@@ -20,6 +21,7 @@ use super::image::Image;
 use super::import;
 use super::instances;
 use super::pipeline::Pipeline;
+use super::store;
 use super::textures::Textures;
 use crate::backend::drm_node::DrmNode;
 use crate::render::cpu::Pixels;
@@ -63,11 +65,20 @@ impl Drop for Renderer {
 impl Renderer {
     /// On the GPU owning `wanted`, or the only one.
     pub fn new(wanted: Option<DrmNode>) -> Result<Self, Error> {
+        Self::keeping(wanted, None)
+    }
+
+    /// The same, keeping what the driver compiled in the folder `kept` and
+    /// taking it from there the next time.
+    pub fn keeping(wanted: Option<DrmNode>, kept: Option<&Path>) -> Result<Self, Error> {
         let device = Device::open(wanted)?;
         let mut limits = Limits::default();
         limits.side = limits.side.min(device.largest_side);
         let textures = Textures::new(&device)?;
-        let pipeline = Pipeline::new(&device.raw, textures.layout)?;
+        let file = kept.map(|dir| device.cache_file(dir));
+        let pipeline = store::with(&device.raw, file.as_deref(), |cache| {
+            Pipeline::new(&device.raw, textures.layout, cache)
+        })?;
         Ok(Renderer {
             images: Vec::new(),
             readback: None,

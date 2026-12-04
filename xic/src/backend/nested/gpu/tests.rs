@@ -71,3 +71,21 @@ fn the_host_is_told_new_ids_in_the_order_they_were_taken() {
         }
     }
 }
+
+#[test]
+fn accepts_the_cache_folder_named_or_the_one_under_home() {
+    let path = |p: &str| Some(PathBuf::from(p));
+    assert_eq!(cache_folder(path("/c"), path("/h")), path("/c/xic"));
+    assert_eq!(cache_folder(None, path("/h")), path("/h/.cache/xic"));
+    assert_eq!(
+        cache_folder(path("relative"), path("/h")),
+        path("/h/.cache/xic")
+    );
+}
+
+#[test]
+fn rejects_a_cache_folder_without_an_absolute_path() {
+    let path = |p: &str| Some(PathBuf::from(p));
+    assert_eq!(cache_folder(None, None), None);
+    assert_eq!(cache_folder(path(""), path("home")), None);
+}

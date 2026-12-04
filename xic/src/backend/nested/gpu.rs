@@ -3,6 +3,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::PathBuf;
 
 use layout::{Rect, Size};
 use wire::proto::{wl_buffer, wl_surface, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
@@ -74,6 +75,20 @@ pub enum Painter {
     Gpu(Box<GpuWindow>),
 }
 
+fn env(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from)
+}
+
+/// Where the renderer keeps what the driver compiled: `xic` in the user's
+/// cache folder; nowhere without an absolute path to one.
+fn cache_folder(cache: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let absolute = |p: PathBuf| p.is_absolute().then_some(p);
+    let base = cache
+        .and_then(absolute)
+        .or_else(|| home.and_then(absolute).map(|h| h.join(".cache")))?;
+    Some(base.join("xic"))
+}
+
 fn failed(error: impl std::fmt::Display) -> io::Error {
     broken(&format!("Vulkan: {error}"))
 }
@@ -115,7 +130,8 @@ impl Nested {
             return;
         };
         let feedback = &self.setup.feedback;
-        let renderer = match Renderer::new(named.or(feedback.device)) {
+        let kept = cache_folder(env("XDG_CACHE_HOME"), env("HOME"));
+        let renderer = match Renderer::keeping(named.or(feedback.device), kept.as_deref()) {
             Ok(renderer) => renderer,
             Err(error) => return self.without_vulkan(&error.to_string()),
         };

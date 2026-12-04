@@ -36,7 +36,11 @@ impl Drop for Pipeline {
 }
 
 impl Pipeline {
-    pub fn new(device: &ash::Device, textures: vk::DescriptorSetLayout) -> Result<Self, Error> {
+    pub fn new(
+        device: &ash::Device,
+        textures: vk::DescriptorSetLayout,
+        cache: vk::PipelineCache,
+    ) -> Result<Self, Error> {
         let size = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX)
             .size(8)];
@@ -54,7 +58,7 @@ impl Pipeline {
         let vertex = module(device, VERTEX)?;
         let fragment = module(device, FRAGMENT);
         let built = fragment.and_then(|fragment| {
-            let built = build(device, pipeline.layout, vertex, fragment);
+            let built = build(device, pipeline.layout, [vertex, fragment], cache);
             // SAFETY: the pipeline, if made, no longer needs its modules.
             unsafe { device.destroy_shader_module(fragment, None) };
             built
@@ -78,8 +82,8 @@ fn module(device: &ash::Device, spirv: &[u8]) -> Result<vk::ShaderModule, Error>
 fn build(
     device: &ash::Device,
     layout: vk::PipelineLayout,
-    vertex: vk::ShaderModule,
-    fragment: vk::ShaderModule,
+    [vertex, fragment]: [vk::ShaderModule; 2],
+    cache: vk::PipelineCache,
 ) -> Result<vk::Pipeline, Error> {
     let stage = |kind, module| {
         vk::PipelineShaderStageCreateInfo::default()
@@ -138,8 +142,7 @@ fn build(
         .layout(layout)
         .push_next(&mut rendering);
     // SAFETY: a live device; `info` and all it points at live across the call.
-    let made =
-        unsafe { device.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    let made = unsafe { device.create_graphics_pipelines(cache, &[info], None) };
     let made = made.map_err(|(_, result)| Error::Call("vkCreateGraphicsPipelines", result))?;
     Ok(made[0])
 }

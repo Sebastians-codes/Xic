@@ -7,9 +7,10 @@
 //! (`instances`, pure) that one recorded command buffer per image draws;
 //! clients' buffers are textures that only their damage is copied into
 //! (`cache`, pure, decides what), their dmabufs are
-//! sampled where they are. All `unsafe` of the renderer is in
-//! `loader`, `device`, `buffer`, `image`, `export`, `import`, `textures`,
-//! `pipeline`, `signal` and `commands`.
+//! sampled where they are. What the driver compiled is kept on disk
+//! (`store`). All `unsafe` of the renderer is in `loader`, `device`,
+//! `buffer`, `image`, `export`, `import`, `textures`, `pipeline`, `signal`,
+//! `commands`, `store` and `validation`.
 
 #[allow(unsafe_code)]
 mod buffer;
@@ -33,6 +34,8 @@ mod renderer;
 pub mod select;
 #[allow(unsafe_code)]
 mod signal;
+#[allow(unsafe_code)]
+mod store;
 #[allow(unsafe_code)]
 mod textures;
 #[allow(unsafe_code)]
