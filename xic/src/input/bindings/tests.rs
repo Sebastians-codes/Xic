@@ -208,3 +208,16 @@ fn rejects_program_keys_without_mod_or_with_extra_modifiers() {
     let expel = Command::Layout(Action::ConsumeOrExpel(Horizontal::Right));
     assert_eq!(press(key::L, ctrl_alt, true), Some(expel));
 }
+
+#[test]
+fn accepts_mod_shift_escape_as_the_way_out_and_rejects_it_without_shift() {
+    let held = |mask| Held::from_xkb(mask);
+    assert_eq!(
+        press(key::ESC, held(0x41), false),
+        Some(Command::ReleaseHolds)
+    );
+    assert_ne!(
+        press(key::ESC, held(0x40), false),
+        Some(Command::ReleaseHolds)
+    );
+}

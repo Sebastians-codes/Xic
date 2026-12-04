@@ -16,7 +16,8 @@ impl Desktop {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
         let command = bindings::press(code, self.held, self.options.alt_is_mod);
-        let command = command.filter(|c| !self.inhibited || matches!(c, Command::Quit));
+        let own = |c: &Command| matches!(c, Command::Quit | Command::ReleaseHolds);
+        let command = command.filter(|c| !self.inhibited || own(c));
         let Some(command) = command else {
             self.order(Order::Key {
                 code,
@@ -41,6 +42,7 @@ impl Desktop {
             Command::Spawn(spawn) => self.spawns.push(spawn),
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::Quit => self.quit = true,
+            Command::ReleaseHolds => self.order(Order::ReleaseHolds),
         }
     }
 

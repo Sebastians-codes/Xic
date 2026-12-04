@@ -48,6 +48,8 @@ pub enum Order {
     },
     /// The keyboard went elsewhere: let go of every key.
     ReleaseKeys,
+    /// The user takes the pointer and the shortcuts back.
+    ReleaseHolds,
     Modifiers {
         depressed: u32,
         latched: u32,

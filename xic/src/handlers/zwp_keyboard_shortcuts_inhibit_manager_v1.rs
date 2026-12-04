@@ -29,6 +29,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
         object: new,
         surface,
         active: false,
+        dismissed: false,
     });
     cx.resources.set(new, Data::Inhibitor);
     cx.shared.changed = true;

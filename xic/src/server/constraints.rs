@@ -65,6 +65,9 @@ pub struct Inhibitor {
     pub object: u32,
     pub surface: SurfaceId,
     pub active: bool,
+    /// The user took the shortcuts back; until the surface loses the
+    /// keyboard.
+    pub dismissed: bool,
 }
 
 /// The one constraint in force.
@@ -147,14 +150,14 @@ impl Cx<'_> {
         self.say(held, false)
     }
 
-    /// Puts into force a constraint waiting for the pointer to be here.
-    fn engage(&mut self, under: Under) -> Result<(), Fault> {
+    /// Puts into force a constraint waiting for the pointer to be here, other
+    /// than one the user just dismissed.
+    fn engage(&mut self, under: Under, dismissed: Option<u32>) -> Result<(), Fault> {
         let surface = self.resources.surface(under.hit.surface);
-        let found = self
-            .resources
-            .constraints
-            .iter()
-            .find(|c| Some(c.surface) == surface && !c.spent && c.allows(under.at));
+        let found = self.resources.constraints.iter().find(|c| {
+            let free = !c.spent && dismissed != Some(c.object);
+            Some(c.surface) == surface && free && c.allows(under.at)
+        });
         let Some((object, hold)) = found.map(|c| (c.object, c.hold)) else {
             return Ok(());
         };
@@ -191,7 +194,9 @@ impl Cx<'_> {
         let mut any = false;
         for at in 0..self.resources.inhibitors.len() {
             let i = &mut self.resources.inhibitors[at];
-            let on = Some(i.surface) == focused;
+            let here = Some(i.surface) == focused;
+            i.dismissed &= here;
+            let on = here && !i.dismissed;
             any |= on;
             if std::mem::replace(&mut i.active, on) != on {
                 let object = i.object;
@@ -210,6 +215,12 @@ impl Server {
     /// puts one into force where it now is.
     pub fn update_constraint(&mut self) {
         let under = self.shared.seat.pointer.filter(|_| !self.dragging());
+        // A dismissed constraint may act again once the pointer has left.
+        let over = under.map(|u| (u.hit.client, u.hit.surface));
+        self.shared.dismissed = self.shared.dismissed.filter(|d| over == Some(d.1));
+        // Nor does one act on, or keep, a client without the keyboard.
+        let typing = self.shared.focus.map(|f| f.client);
+        let under = under.filter(|u| typing == Some(u.hit.client));
         if let Some(held) = self.shared.held {
             let mut stays = false;
             if let Some(under) = under.filter(|u| u.hit.client == held.client) {
@@ -225,7 +236,9 @@ impl Server {
             self.on_client(held.client, |cx| cx.release(held));
         }
         if let Some(under) = under {
-            self.on_client(under.hit.client, |cx| cx.engage(under));
+            let ours = |d: &(Held, _)| d.0.client == under.hit.client;
+            let dismissed = self.shared.dismissed.filter(ours).map(|d| d.0.object);
+            self.on_client(under.hit.client, |cx| cx.engage(under, dismissed));
         }
     }
 
@@ -253,6 +266,23 @@ impl Server {
         // A region with a hole in it: stay where it was.
         let (x, y) = if c.allows(inside) { inside } else { under.at };
         Some((origin.0.saturating_add(x), origin.1.saturating_add(y)))
+    }
+
+    /// The user takes the pointer and the shortcuts back, whoever holds
+    /// them.
+    pub fn release_holds(&mut self) {
+        if let (Some(held), Some(under)) = (self.shared.held.take(), self.shared.seat.pointer) {
+            self.shared.dismissed = Some((held, (under.hit.client, under.hit.surface)));
+            self.on_client(held.client, |cx| cx.release(held));
+        }
+        if let Some(focus) = self.shared.focus {
+            self.on_client(focus.client, |cx| {
+                let active = cx.resources.inhibitors.iter_mut().filter(|i| i.active);
+                active.for_each(|i| i.dismissed = true);
+                Ok(())
+            });
+        }
+        self.update_inhibitors();
     }
 
     /// Motion for the client under the pointer.
