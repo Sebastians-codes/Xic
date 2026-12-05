@@ -190,6 +190,22 @@ Keep the loop fast (details in PLAN.md → Development loop):
 - If a build or test loop gets slower, measure where the time goes and fix it.
   Don't accept slowness.
 
+## Booting and updating
+
+The laptop boots into xic: tty1 logs in by itself, `~/.zprofile` runs
+`scripts/xic-session.sh` (in the repo root) unless the boot lock picked niri
+or Hyprland, and that starts the installed xic covered, with `xiq lock --boot`
+as its locker (`XIC_LOCK_AT_START`). The cover is the login: never let that
+session show anything before it is unlocked. niri starts instead if xic or
+xiq is missing or xic ends within 10 s; logs are in `~/.local/state/xic/`.
+
+`fedup sync` builds and installs xic and xiq into `~/.local/bin` when the
+installed `--version` differs from `scripts/source-version.sh`, and gives xic
+`CAP_SYS_NICE`. That script lists what each is built from, and `build.rs`
+watches the same: a new input to the build goes into its list. Never try these
+hooks or the session on the real home or login; `tests/session_sh.rs` runs
+them with stand-ins.
+
 ## Notes
 
 Decisions, findings and issues go in xidian (project `fedup`, about `[[xic]]`).
