@@ -166,6 +166,9 @@ signals. One is in flight at a time, in the renderer's one slot: a frame to be
 composed meanwhile is made after it, a client's buffer is still scanned out.
 `xic-bench --capture` against the portal's socket beside `--pace` measures
 what capturing costs others' pacing.
+Print and Shift+Print (`config::command`) run slurp and grim with
+`XIC_CAPTURE_DISPLAY` naming the portal's socket, the only way they may
+capture; `WAYLAND_DISPLAY` stays the public one, and neither works while locked.
 `xdg-desktop-portal-wlr` (`config::PORTAL`) gets `Trust::Portal` clients
 through a socket of its own (`backend/portal.rs`). A second frame made
 while one waits takes its place with nothing said of the first, against the

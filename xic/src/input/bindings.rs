@@ -38,6 +38,8 @@ pub mod key {
     pub const BRIGHTNESS_DOWN: u32 = 224;
     pub const BRIGHTNESS_UP: u32 = 225;
     pub const MIC_MUTE: u32 = 248;
+    /// Print Screen, which evdev names SysRq.
+    pub const PRINT: u32 = 99;
     pub const SPACE: u32 = 57;
     pub const F1: u32 = 59;
     pub const F2: u32 = 60;
@@ -120,6 +122,10 @@ pub enum Spawn {
     PlayPause,
     NextSong,
     PreviousSong,
+    /// Of a region the user picks.
+    Screenshot,
+    /// Of the whole screen.
+    ScreenshotScreen,
 }
 
 /// Keys of their own, bound whatever is held.
@@ -136,6 +142,17 @@ fn hardware(code: u32) -> Option<Spawn> {
         key::PREVIOUS_SONG => Spawn::PreviousSong,
         _ => return None,
     })
+}
+
+/// Print takes a screenshot of a region, Shift+Print of the screen; with
+/// anything else held it is no bind.
+fn screenshot(code: u32, held: Held) -> Option<Spawn> {
+    let alone = !held.ctrl && !held.alt && !held.logo;
+    match (code == key::PRINT && alone, held.shift) {
+        (true, false) => Some(Spawn::Screenshot),
+        (true, true) => Some(Spawn::ScreenshotScreen),
+        (false, _) => None,
+    }
 }
 
 /// The `Mod` binds that start programs.
@@ -185,6 +202,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if let Some(spawn) = hardware(code) {
         return Some(Command::Spawn(spawn));
     }
+    if let Some(spawn) = screenshot(code, held) {
+        return Some(Command::Spawn(spawn));
+    }
     // `Mod+Ctrl+L`: only with Super, since with `alt_is_mod` it means
     // something else.
     if code == key::L && held.logo && held.ctrl && !held.alt && !held.shift {
@@ -227,6 +247,8 @@ pub fn while_locked(command: &Command) -> bool {
                 | Spawn::PowerMenu
                 | Spawn::Wallpaper
                 | Spawn::WallpaperPicker
+                | Spawn::Screenshot
+                | Spawn::ScreenshotScreen
         ),
         Command::Layout(_) | Command::ToggleOverlay | Command::ToggleDirectScanout => false,
     }
@@ -235,7 +257,7 @@ pub fn while_locked(command: &Command) -> bool {
 /// Whether the command of this key is a `Mod` bind: not a key of its own, as
 /// the media keys are, and not the emergency exit.
 pub fn modded(code: u32, command: &Command) -> bool {
-    hardware(code).is_none() && *command != Command::Quit
+    hardware(code).is_none() && code != key::PRINT && *command != Command::Quit
 }
 
 /// Whether holding the keys of an action does it again and again: focusing,

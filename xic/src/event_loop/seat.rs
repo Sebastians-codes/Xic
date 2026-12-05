@@ -190,6 +190,15 @@ impl EventLoop {
                 self.run_privileged(&config::LOCKER);
                 continue;
             }
+            // grim and slurp capture and draw over the screen only through
+            // the portal's socket.
+            let capture = match spawn {
+                Spawn::Screenshot | Spawn::ScreenshotScreen => match self.capture_socket() {
+                    Some(path) => Some(path),
+                    None => continue,
+                },
+                _ => None,
+            };
             // Without a socket of our own they would open on the host.
             let Some(listener) = &self.listener else {
                 crate::log!(Level::Warn, "{spawn:?}: no socket for it to connect to");
@@ -202,6 +211,10 @@ impl EventLoop {
             let started = self.spawner.start(config::command(spawn), |command| {
                 listener.child_environment(command);
                 command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+                match &capture {
+                    Some(path) => command.env(config::CAPTURE_VARIABLE, path),
+                    None => command.env_remove(config::CAPTURE_VARIABLE),
+                };
                 if let Some(display) = x11 {
                     command.env("DISPLAY", format!(":{display}"));
                 }

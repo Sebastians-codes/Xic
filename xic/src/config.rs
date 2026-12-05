@@ -116,6 +116,25 @@ macro_rules! xiq {
     };
 }
 
+/// A screenshot into `~/Pictures/Screenshots`, `$f`, taken by `$take`, whose
+/// `c` runs a program on the capture socket; told of if `notify-send` is
+/// there.
+macro_rules! screenshot {
+    ($take:literal) => {
+        &[
+            "sh",
+            "-c",
+            concat!(
+                "c() { WAYLAND_DISPLAY=\"$XIC_CAPTURE_DISPLAY\" \"$@\"; }; ",
+                "d=\"${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots\"; mkdir -p \"$d\" || exit; ",
+                "f=\"$d/xic-$(date +%Y%m%d-%H%M%S).png\"; ",
+                $take,
+                " || exit; command -v notify-send >/dev/null && notify-send -i \"$f\" Screenshot \"$f\"; :"
+            ),
+        ]
+    };
+}
+
 /// What the program binds of SPEC.md run.
 pub fn command(spawn: Spawn) -> &'static [&'static str] {
     match spawn {
@@ -142,8 +161,15 @@ pub fn command(spawn: Spawn) -> &'static [&'static str] {
         Spawn::PlayPause => xiq!("media play-pause"),
         Spawn::NextSong => xiq!("media next"),
         Spawn::PreviousSong => xiq!("media previous"),
+        Spawn::Screenshot => screenshot!("g=$(c slurp) || exit; c grim -g \"$g\" \"$f\""),
+        Spawn::ScreenshotScreen => screenshot!("c grim \"$f\""),
     }
 }
+
+/// Set for the screenshot binds: the portal's socket, the one through which
+/// grim may capture the screen and slurp draw over it. `WAYLAND_DISPLAY`
+/// stays ours, so nothing else they run is privileged.
+pub const CAPTURE_VARIABLE: &str = "XIC_CAPTURE_DISPLAY";
 
 /// A script xic runs, as `sh FILE ready`, once it serves clients and X11: how
 /// the session's environment reaches systemd and D-Bus

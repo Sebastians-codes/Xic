@@ -6,13 +6,13 @@
 # Nothing appears on the current desktop. Takes under 3 minutes.
 #   e2e.sh [vulkan] [cpu]    which renderers (default both)
 # Needs kwin_wayland, dbus-run-session, ghostty, foot, xwayland-satellite,
-# glxgears and python with gi.
+# glxgears, grim and python with gi.
 # Logs and screenshots stay in $XIC_E2E_DIR (default ~/.cache/xic/e2e).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/lib.sh
 
-for tool in kwin_wayland dbus-run-session ghostty foot python3 xwayland-satellite glxgears; do
+for tool in kwin_wayland dbus-run-session ghostty foot python3 xwayland-satellite glxgears grim; do
     command -v "$tool" >/dev/null || { echo "e2e: $tool is not installed" >&2; exit 2; }
 done
 python3 -I -c 'from gi.repository import Gio' 2>/dev/null ||

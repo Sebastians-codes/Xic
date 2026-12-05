@@ -15,6 +15,7 @@ import time
 from gi.repository import Gio, GLib
 
 LOGO, ENTER, H, Q, SPACE, LEFT_BUTTON = 125, 28, 35, 16, 57, 0x110
+SHIFT, PRINT = 42, 99
 # The evdev codes of the letters typed.
 KEYS = {"t": 20, "a": 30, "b": 48, "c": 46, " ": SPACE, "\n": ENTER}
 COLOURS = {"ghostty": (0x20, 0x60, 0x80), "foot": (0x80, 0x20, 0x60)}
@@ -309,6 +310,7 @@ class Session:
         if self.note("c") != first:
             raise Failed("Mod+H did not move the focus to ghostty")
         self.done("Mod+H moved the focus")
+        self.screenshot()
         shot = screenshot()
         save(shot, f"{self.keep}/{self.renderer}-both.ppm")
         for terminal in COLOURS:
@@ -327,6 +329,24 @@ class Session:
             raise Failed("xic logged an error")
         if self.renderer == "vulkan" and "drawing on" not in log:
             raise Failed("xic did not draw with Vulkan")
+
+    def screenshot(self):
+        """Shift+Print saves the screen through the portal's socket."""
+        folder = f"{os.environ['HOME']}/Pictures/Screenshots"
+        self.keys.key(SHIFT, 1)
+        self.keys.tap(PRINT)
+        self.keys.key(SHIFT, 0)
+
+        def saved():
+            names = os.listdir(folder) if os.path.isdir(folder) else []
+            files = [f"{folder}/{n}" for n in names if n.endswith(".png")]
+            return [f for f in files if os.path.getsize(f) > 0]
+
+        until("a screenshot to be saved", saved)
+        with open(saved()[0], "rb") as shot:
+            if shot.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise Failed("the screenshot is no PNG")
+        self.done("Shift+Print saved a screenshot")
 
     def x11(self):
         """glxgears through xic's satellite, and through one connected to

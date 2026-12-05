@@ -23,6 +23,25 @@ impl EventLoop {
         Ok(made.path())
     }
 
+    /// The portal's socket for a screenshot bind; `None`, said why, where
+    /// screen capture is off or the socket cannot be made.
+    pub(super) fn capture_socket(&mut self) -> Option<std::path::PathBuf> {
+        if !crate::config::SCREEN_CAPTURE {
+            crate::log!(Level::Warn, "screenshots: screen capture is off");
+            return None;
+        }
+        match self.portal_socket() {
+            Ok(path) => Some(path.to_owned()),
+            Err(error) => {
+                crate::log!(
+                    Level::Warn,
+                    "screenshots: no socket to capture through: {error}"
+                );
+                None
+            }
+        }
+    }
+
     fn accept_portal(&mut self) {
         loop {
             match self.portal.as_ref().map(|p| p.accept()) {

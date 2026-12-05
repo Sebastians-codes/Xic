@@ -275,3 +275,37 @@ fn rejects_space_without_mod_or_with_shift() {
         Some(Command::Session(Session::NextLayout))
     );
 }
+
+const PLAIN_SHIFT: Held = Held {
+    shift: true,
+    ctrl: false,
+    alt: false,
+    logo: false,
+};
+
+#[test]
+fn accepts_print_as_a_screenshot_of_a_region_and_shift_print_of_the_screen() {
+    let shot = |held| press(key::PRINT, held, false);
+    let region = Some(Command::Spawn(Spawn::Screenshot));
+    let screen = Some(Command::Spawn(Spawn::ScreenshotScreen));
+    assert_eq!(shot(Held::default()), region);
+    assert_eq!(shot(PLAIN_SHIFT), screen);
+    // Not a Mod bind: a locked pointer stays locked.
+    assert!(!modded(key::PRINT, &Command::Spawn(Spawn::Screenshot)));
+}
+
+#[test]
+fn rejects_screenshots_while_locked_and_print_with_other_modifiers() {
+    assert!(!while_locked(&Command::Spawn(Spawn::Screenshot)));
+    assert!(!while_locked(&Command::Spawn(Spawn::ScreenshotScreen)));
+    for held in [CTRL_ALT, ALT] {
+        let command = press(key::PRINT, held, false);
+        assert!(
+            !matches!(
+                command,
+                Some(Command::Spawn(Spawn::Screenshot | Spawn::ScreenshotScreen))
+            ),
+            "{held:?}"
+        );
+    }
+}
