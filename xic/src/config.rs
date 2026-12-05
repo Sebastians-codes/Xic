@@ -153,10 +153,21 @@ pub fn always_opaque(app_id: &str) -> bool {
     let family = |f: &&str| app_id.starts_with(f);
     ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
 }
-/// Windows grow in, shrink out and slide to new places (`animations`). The
-/// xic binary sets it at the start; the library begins with them off, as do
-/// the tests.
-pub const ANIMATIONS: bool = true;
+/// The look a run of the xic binary starts with, as settings of `xic set`:
+/// the user's niri look, with gaps wide enough to show, corners of windows and
+/// layer surfaces rounded, blur for the surfaces that ask, nothing seen
+/// through, and windows that grow in, shrink out and slide to new places. The
+/// library itself begins plain (the values above and the layout's own, no
+/// animations), so that tests and replays say what they want.
+pub const LOOK: [(&str, &str); 7] = [
+    ("gaps", "8"),
+    ("corner-radius", "20"),
+    ("layer-corner-radius", "20"),
+    ("blur", "on"),
+    ("active-opacity", "1"),
+    ("inactive-opacity", "1"),
+    ("animations", "on"),
+];
 /// How long a window takes to grow in or shrink out, in milliseconds.
 pub const FADE_MS: u64 = 200;
 

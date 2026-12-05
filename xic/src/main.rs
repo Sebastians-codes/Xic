@@ -19,8 +19,8 @@ use xic::backend::tty::{
     open::{self, Wanted},
 };
 use xic::control::Request;
+use xic::event_loop::EventLoop;
 use xic::event_loop::hardware::Hardware;
-use xic::event_loop::{EventLoop, Input};
 use xic::log::{self, Level};
 use xic::render::choice::{self, Preference};
 use xic::server::Settings;
@@ -120,16 +120,12 @@ fn on_the_display() -> io::Result<()> {
 }
 
 /// What every backend's run starts with: the recording, if one is asked for,
-/// and then what a replay has to turn on as this run does.
+/// and then the look, which a replay so puts on as this run did.
 fn begin(server: &mut EventLoop) -> io::Result<()> {
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
-    let animations = if config::ANIMATIONS { "on" } else { "off" };
-    server.input(Input::Set {
-        key: "animations".to_owned(),
-        value: animations.to_owned(),
-    });
+    server.start_look();
     Ok(())
 }
 

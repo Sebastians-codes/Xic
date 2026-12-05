@@ -9,6 +9,7 @@ use std::os::unix::net::UnixStream;
 use super::sources::Source;
 use super::{EventLoop, Input};
 use crate::backend::control::ControlSocket;
+use crate::config;
 use crate::control::{self, MOST_REQUEST, Request};
 use crate::desktop::settings;
 use crate::log::Level;
@@ -67,6 +68,17 @@ impl Asking {
 }
 
 impl EventLoop {
+    /// Puts on the look a run starts with, one input a setting, so that a
+    /// recording holds it: call once recording, if at all, has begun.
+    pub fn start_look(&mut self) {
+        for (key, value) in config::LOOK {
+            self.input(Input::Set {
+                key: key.to_owned(),
+                value: value.to_owned(),
+            });
+        }
+    }
+
     fn control(&self) -> Option<&ControlSocket> {
         self.listener.as_ref().map(|l| l.control())
     }
