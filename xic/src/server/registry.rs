@@ -169,6 +169,13 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::BACKGROUND_EFFECT,
         bind: handlers::ext_background_effect_manager_v1::bind,
     },
+    Global {
+        iface: Iface::ZwlrOutputManagerV1,
+        version: 4,
+        privileged: true,
+        enabled: config::OUTPUT_MANAGEMENT,
+        bind: handlers::zwlr_output_manager_v1::bind,
+    },
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

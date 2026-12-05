@@ -136,6 +136,11 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         xic_shell_v1,
         zwlr_layer_shell_v1,
         zwlr_layer_surface_v1,
+        zwlr_output_manager_v1,
+        zwlr_output_head_v1,
+        zwlr_output_mode_v1,
+        zwlr_output_configuration_v1,
+        zwlr_output_configuration_head_v1,
     );
     assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
     let mut random = Random(0x9e37_79b9_7f4a_7c15);

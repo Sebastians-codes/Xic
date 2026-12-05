@@ -32,6 +32,8 @@ pub struct Output {
 pub struct Outputs {
     list: Vec<Output>,
     made: u32,
+    /// Counts the changes, for those who arrange monitors.
+    serial: u32,
 }
 
 /// What `set` found.
@@ -50,10 +52,12 @@ impl Outputs {
                 return Change::None;
             }
             found.info = info;
+            self.serial = self.serial.wrapping_add(1);
             return Change::Updated(found.global);
         }
         let global = OUTPUT_NAMES + self.made;
         self.made += 1;
+        self.serial = self.serial.wrapping_add(1);
         self.list.push(Output { global, info });
         Change::Added(global)
     }
@@ -65,6 +69,10 @@ impl Outputs {
 
     pub fn get(&self, global: u32) -> Option<&Output> {
         self.list.iter().find(|o| o.global == global)
+    }
+
+    pub fn serial(&self) -> u32 {
+        self.serial
     }
 
     /// What surfaces are to draw at, in 120ths: the monitor's.

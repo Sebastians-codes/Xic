@@ -112,6 +112,11 @@ impl Server {
 
     /// A monitor appeared or changed.
     pub fn set_output(&mut self, info: OutputInfo) {
+        self.change_output(info);
+        self.tell_managers();
+    }
+
+    fn change_output(&mut self, info: OutputInfo) {
         let rescaled = info.scale != self.shared.outputs.scale();
         match self.shared.outputs.set(info) {
             Change::None => {}

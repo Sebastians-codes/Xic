@@ -55,6 +55,11 @@ pub mod xdg_wm_base;
 pub mod xic_shell_v1;
 pub mod zwlr_layer_shell_v1;
 pub mod zwlr_layer_surface_v1;
+pub mod zwlr_output_configuration_head_v1;
+pub mod zwlr_output_configuration_v1;
+pub mod zwlr_output_head_v1;
+pub mod zwlr_output_manager_v1;
+pub mod zwlr_output_mode_v1;
 pub mod zwp_confined_pointer_v1;
 pub mod zwp_idle_inhibit_manager_v1;
 pub mod zwp_idle_inhibitor_v1;
@@ -124,6 +129,11 @@ pub fn request(
         Iface::ZwpIdleInhibitorV1 => route!(zwp_idle_inhibitor_v1),
         Iface::ZwlrLayerShellV1 => route!(zwlr_layer_shell_v1),
         Iface::ZwlrLayerSurfaceV1 => route!(zwlr_layer_surface_v1),
+        Iface::ZwlrOutputManagerV1 => route!(zwlr_output_manager_v1),
+        Iface::ZwlrOutputHeadV1 => route!(zwlr_output_head_v1),
+        Iface::ZwlrOutputModeV1 => route!(zwlr_output_mode_v1),
+        Iface::ZwlrOutputConfigurationV1 => route!(zwlr_output_configuration_v1),
+        Iface::ZwlrOutputConfigurationHeadV1 => route!(zwlr_output_configuration_head_v1),
         Iface::ExtSessionLockManagerV1 => route!(ext_session_lock_manager_v1),
         Iface::ExtSessionLockV1 => route!(ext_session_lock_v1),
         Iface::ExtSessionLockSurfaceV1 => route!(ext_session_lock_surface_v1),
