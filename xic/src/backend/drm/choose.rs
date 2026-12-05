@@ -23,6 +23,7 @@ pub struct Plane {
     pub id: u32,
     pub crtcs: u32,
     pub primary: bool,
+    pub cursor: bool,
     pub formats: Vec<u32>,
 }
 
@@ -138,6 +139,16 @@ pub fn assign(
         }
     }
     fed
+}
+
+/// A cursor plane for the CRTC with that index that takes `format` and is not
+/// among `taken`.
+pub fn cursor_plane(planes: &[Plane], crtc: usize, format: u32, taken: &[u32]) -> Option<u32> {
+    let fits = |p: &&Plane| {
+        let over = crtc < 32 && p.crtcs & 1 << crtc != 0;
+        p.cursor && over && p.formats.contains(&format) && !taken.contains(&p.id)
+    };
+    planes.iter().find(fits).map(|p| p.id)
 }
 
 /// How many thousandths of a refresh a second this mode makes.

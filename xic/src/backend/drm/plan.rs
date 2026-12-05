@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use super::XRGB8888;
 use layout::MonitorId;
 
-use super::atomic::{Other, Pipe, PlaneProps};
+use super::atomic::{Other, Overlay, Pipe, PlaneProps};
 use super::card::{Card, Property};
 use super::choose::{self, Connector, Feed};
+use super::dumb::ARGB8888;
 use super::lit::{self, Lit};
 use super::uapi::{self, ModeInfo};
 use crate::devices::edid;
@@ -28,6 +29,8 @@ pub struct Plan {
     pub pipe: Pipe,
     /// The layouts the plane scans out.
     pub modifiers: Vec<u64>,
+    /// How large the cursor plane's buffers are, where the way has one.
+    pub cursor_size: Option<(u32, u32)>,
     /// The display's refresh rate can follow the pictures shown (VRR).
     pub vrr_capable: bool,
 }
@@ -80,6 +83,14 @@ fn plane_props(all: &[Property]) -> io::Result<PlaneProps> {
     })
 }
 
+/// A cursor plane and what is set on it; `None` if it will not say, which
+/// leaves the pointer to the picture.
+fn overlay(card: &Card, plane: u32) -> Option<Overlay> {
+    let all = card.properties(plane, uapi::OBJECT_PLANE);
+    let props = all.and_then(|all| plane_props(&all));
+    props.ok().map(|props| Overlay { plane, props })
+}
+
 /// What of this card to show on: every connector with a display, or only the
 /// one named, the built-in panel first. Those of `kept` stay on their CRTCs.
 /// With `probe` the displays are looked at anew.
@@ -96,13 +107,19 @@ pub fn plans(
     let planes = card.planes()?;
     let feeds = choose::assign(&shown, &crtcs, &planes, kept, XRGB8888);
     let makers = std::fs::read_to_string(MAKERS).unwrap_or_default();
-    let mut found = Vec::new();
+    let mut found: Vec<Plan> = Vec::new();
     for connector in &shown {
         let Some(&feed) = feeds.iter().find(|f| f.connector == connector.id) else {
             crate::log!(Level::Warn, "{}: no CRTC left for it", connector.name());
             continue;
         };
-        found.push(plan(card, connector, feed, crtcs[feed.crtc], &makers)?);
+        let taken: Vec<u32> = found.iter().filter_map(|p| p.pipe.cursor_plane()).collect();
+        let cursor = choose::cursor_plane(&planes, feed.crtc, ARGB8888, &taken);
+        let mut made = plan(card, connector, feed, crtcs[feed.crtc], &makers)?;
+        made.pipe.pointer = cursor.and_then(|plane| overlay(card, plane));
+        let size = made.pipe.pointer.and_then(|_| card.cursor_size());
+        made.cursor_size = size;
+        found.push(made);
     }
     Ok(found)
 }
@@ -131,6 +148,7 @@ fn plan(
         plane_props: plane_props(&of_plane)?,
         in_fence: property(&of_plane, "IN_FENCE_FD").map(|p| p.0),
         vrr: property(&of_crtc, "VRR_ENABLED").map(|p| p.0),
+        pointer: None,
     };
     let capable = property(&of_connector, "vrr_capable").is_some_and(|p| p.1 != 0);
     let name = connector.name();
@@ -142,6 +160,7 @@ fn plan(
         feed,
         pipe,
         modifiers,
+        cursor_size: None,
         vrr_capable: capable && pipe.vrr.is_some(),
     })
 }

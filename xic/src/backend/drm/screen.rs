@@ -3,6 +3,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::time::Duration;
 
 use layout::{Rect, Size};
 
@@ -23,6 +24,7 @@ use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 
 mod direct;
+mod pointer;
 mod refusal;
 
 pub(super) use refusal::named;
@@ -51,6 +53,10 @@ pub struct Screen {
     scanout: [Scanout; IMAGES],
     held: [Held; IMAGES],
     direct: direct::Direct,
+    /// The cursor plane, where the pointer goes on one.
+    pointer: Option<pointer::Pointer>,
+    /// When the last flip happened.
+    pub vblank: Option<Duration>,
     pub flips: Flips,
     pub vrr: Vrr,
     /// The number of the picture made, until taken.
@@ -80,6 +86,7 @@ impl Screen {
         let scanout = scanout::make(&mut gpu.renderer, card, size, &plan.modifiers)?;
         let mode_blob = card.create_blob(&plan.mode.bytes())?;
         let vrr = Vrr::of(plan.vrr_capable);
+        let pointer = pointer::of(card, &plan);
         Ok(Screen {
             number,
             plan,
@@ -88,6 +95,8 @@ impl Screen {
             scanout,
             held: Default::default(),
             direct: Default::default(),
+            pointer,
+            vblank: None,
             flips: Flips::starting(base),
             vrr,
             composed: None,
@@ -135,7 +144,7 @@ impl Screen {
         // With a client's buffer on screen, all of ours changes it.
         let front = match self.flips.front() {
             Some(Source::Image(image)) => Some(image),
-            Some(Source::Client { .. }) | None => None,
+            Some(Source::Client { .. } | Source::Kept) | None => None,
         };
         let shown = front.map(|i| &self.held[i].holds);
         cpu::damage(shown, scene, &mut self.changed);
@@ -200,11 +209,12 @@ impl Screen {
         let framebuffer = match commit.source {
             Source::Image(image) => Some(self.scanout[image].framebuffer),
             Source::Client { serial, .. } => self.direct.of(serial),
+            Source::Kept => None,
         };
-        let Some(framebuffer) = framebuffer else {
+        if framebuffer.is_none() && commit.source != Source::Kept {
             self.flips.done_with(Some(commit.source));
             return Ok(Presented::Later);
-        };
+        }
         let pipe = self.plan.pipe;
         let fence = gpu.fence.as_ref().filter(|_| new).map(AsFd::as_fd);
         let fence = fence
@@ -215,14 +225,15 @@ impl Screen {
         }
         let mut flags = uapi::PAGE_FLIP_EVENT | uapi::ATOMIC_NONBLOCK;
         let setting = self.flips.modeset_due();
-        let request: Request = match setting {
-            true => {
+        let mut request: Request = match framebuffer {
+            Some(framebuffer) if setting => {
                 flags |= uapi::ATOMIC_ALLOW_MODESET;
                 let others = plan::others(card, &[kept, &[pipe]].concat())?;
                 self.modeset(framebuffer, fence, &others)
             }
-            false => {
-                let mut request = pipe.flip(framebuffer, fence);
+            framebuffer => {
+                let flip = framebuffer.map(|f| pipe.flip(f, fence));
+                let mut request = flip.unwrap_or_default();
                 if let Some(on) = self.vrr.change() {
                     pipe.vary(&mut request, on);
                     // Should the driver need a mode set for it, it may.
@@ -231,9 +242,11 @@ impl Screen {
                 request
             }
         };
+        let cursor = self.tell_cursor(&mut request, setting);
         let token = u64::from(self.number) << 32 | u64::from(commit.picture);
         match card.commit(&request, flags, token) {
             Ok(()) => {
+                self.cursor_told(cursor);
                 self.went(commit);
                 self.flips.committed(commit);
                 if self.vrr.committed() {
@@ -260,9 +273,14 @@ impl Screen {
             }
             Err(e) => {
                 self.flips.done_with(Some(commit.source));
+                if self.cursor_at_fault(card, request.clone(), cursor, flags, &e) {
+                    return Ok(Presented::Later);
+                }
                 match commit.source {
                     Source::Client { serial, .. } => self.refused_directly(serial, &e),
-                    Source::Image(_) => self.refusal(card, kept, &request, (setting, flags), &e),
+                    Source::Image(_) | Source::Kept => {
+                        self.refusal(card, kept, &request, (setting, flags), &e)
+                    }
                 }
                 Ok(Presented::Later)
             }
@@ -298,6 +316,9 @@ impl Screen {
     /// Lets the images go. The GPU is idle.
     pub fn remove(mut self, gpu: &mut Gpu, card: &Card) -> io::Result<()> {
         self.let_clients_go(card);
+        if let Some(pointer) = self.pointer.take() {
+            pointer.remove(card);
+        }
         let left = gpu.renderer.forget(self.number);
         let freed = scanout::remove(&mut gpu.renderer, card, &self.scanout);
         // Nothing to do about a failure: closing the card frees it.

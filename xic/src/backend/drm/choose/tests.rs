@@ -93,6 +93,7 @@ fn plane_of(id: u32, crtcs: u32, primary: bool, formats: &[u32]) -> Plane {
         id,
         crtcs,
         primary,
+        cursor: false,
         formats: formats.to_vec(),
     }
 }
@@ -183,4 +184,27 @@ fn rejects_a_format_not_listed_and_a_blob_cut_short() {
     assert!(modifiers(&whole, XRGB8888).is_empty());
     assert!(modifiers(&whole[..whole.len() - 1], 7).is_empty());
     assert!(modifiers(&[], 7).is_empty());
+}
+
+#[test]
+fn accepts_a_cursor_plane_of_the_crtc_and_rejects_all_others() {
+    let cursor = |id, crtcs| Plane {
+        cursor: true,
+        ..plane_of(id, crtcs, false, &[XRGB8888])
+    };
+    let planes = [
+        plane_of(1, 3, true, &[XRGB8888]),
+        cursor(2, 1),
+        cursor(3, 2),
+        cursor(4, 3),
+    ];
+    assert_eq!(cursor_plane(&planes, 0, XRGB8888, &[]), Some(2));
+    assert_eq!(cursor_plane(&planes, 1, XRGB8888, &[]), Some(3));
+    assert_eq!(cursor_plane(&planes, 1, XRGB8888, &[3]), Some(4));
+    assert_eq!(cursor_plane(&planes, 1, XRGB8888, &[3, 4]), None);
+    assert_eq!(
+        cursor_plane(&planes, 0, XRGB8888 + 1, &[]),
+        None,
+        "its format"
+    );
 }

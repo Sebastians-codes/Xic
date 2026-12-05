@@ -25,6 +25,8 @@ pub enum Source {
     /// A client's own buffer, scanned out as it is: the one of this serial,
     /// on loan until the display shows something else.
     Client { serial: u64, lent: Lent },
+    /// What is on screen stays: only another plane is told something.
+    Kept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +95,7 @@ impl Flips {
     pub fn back(&self) -> usize {
         match self.front {
             Some(Source::Image(front)) => (front + 1) % IMAGES,
-            Some(Source::Client { .. }) | None => 0,
+            Some(Source::Client { .. } | Source::Kept) | None => 0,
         }
     }
 
@@ -195,8 +197,10 @@ impl Flips {
     /// A flip is done; the commit it was of, unless it is one forgotten.
     pub fn flipped(&mut self, picture: u32) -> Option<Commit> {
         let done = self.pending.take_if(|c| c.picture == picture)?;
-        let before = self.front.replace(done.source);
-        self.done_with(before);
+        if done.source != Source::Kept {
+            let before = self.front.replace(done.source);
+            self.done_with(before);
+        }
         Some(done)
     }
 
@@ -208,6 +212,8 @@ impl Flips {
         let lost = self.pending.take().or(drawn);
         self.done_with(lost.map(|c| c.source));
         self.darkened();
+        // One that showed nothing new is lost to nobody.
+        let lost = lost.filter(|c| c.source != Source::Kept);
         lost.map(|c| c.picture)
     }
 

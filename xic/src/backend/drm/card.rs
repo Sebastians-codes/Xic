@@ -16,6 +16,7 @@ use crate::render::vulkan::Export;
 
 /// The values of a plane's `type` property.
 const PRIMARY: u64 = 1;
+const CURSOR: u64 = 2;
 
 pub struct Card(File);
 
@@ -90,6 +91,20 @@ impl Card {
             unsafe { ioctl(self.as_fd(), &mut cap) }?;
         }
         Ok(())
+    }
+
+    /// How large the buffers of its cursor planes are to be, if it says.
+    pub fn cursor_size(&self) -> Option<(u32, u32)> {
+        let side = |capability| {
+            let mut cap = uapi::GetCap {
+                capability,
+                value: 0,
+            };
+            // SAFETY: no pointers.
+            unsafe { ioctl(self.as_fd(), &mut cap) }.ok()?;
+            u32::try_from(cap.value).ok().filter(|&v| v > 0)
+        };
+        side(uapi::CAP_CURSOR_WIDTH).zip(side(uapi::CAP_CURSOR_HEIGHT))
     }
 
     /// Takes the display, or gives it up.
@@ -210,13 +225,13 @@ impl Card {
             Ok(plane.count_format_types as usize)
         })?;
         let properties = self.properties(id, uapi::OBJECT_PLANE)?;
-        let primary = properties
-            .iter()
-            .any(|p| p.name == "type" && p.value == PRIMARY);
+        let kind = properties.iter().find(|p| p.name == "type");
+        let kind = kind.map(|p| p.value);
         Ok(Plane {
             id,
             crtcs,
-            primary,
+            primary: kind == Some(PRIMARY),
+            cursor: kind == Some(CURSOR),
             formats,
         })
     }

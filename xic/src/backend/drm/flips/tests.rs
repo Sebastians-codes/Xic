@@ -177,3 +177,19 @@ fn a_pause_and_a_darkened_screen_end_every_loan() {
     flips.darkened();
     assert_eq!(returned(&mut flips), 1);
 }
+
+#[test]
+fn a_commit_of_another_plane_alone_leaves_the_screen_as_it_is() {
+    let mut flips = Flips::new();
+    flip(&mut flips, client(1));
+    let kept = flips.picture(Source::Kept, false);
+    flips.committed(kept);
+    assert!(!flips.ready());
+    assert_eq!(flips.flipped(kept.picture), Some(kept));
+    assert_eq!(flips.front(), Some(client(1)));
+    assert_eq!(returned(&mut flips), 0);
+    let kept = flips.picture(Source::Kept, false);
+    flips.committed(kept);
+    assert_eq!(flips.pause(), None, "no picture of anyone's is lost");
+    assert_eq!(returned(&mut flips), 1);
+}

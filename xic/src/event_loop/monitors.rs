@@ -5,6 +5,7 @@ use layout::{Point, Size};
 use super::frames::compose;
 use super::{EventLoop, Input};
 use crate::backend::Event;
+use crate::backend::drm::cursor::Sprite;
 use crate::desktop::{OWN, Plug};
 use crate::log::Level;
 use crate::render::cpu::{Canvas, Pixels};
@@ -104,10 +105,19 @@ impl EventLoop {
 
     /// The surface whose buffer monitor `number` could be shown from as it
     /// is: what a display is asked to scan out instead of a composed picture.
-    pub fn scanned_out(&mut self, number: u32) -> Option<SurfaceKey> {
+    /// `plane` is its cursor plane's picture, if it has one, which takes the
+    /// pointer off the picture where it can.
+    pub fn scanned_out(&mut self, number: u32, plane: Option<&mut Sprite>) -> Option<SurfaceKey> {
         let may = self.desktop.may_scan_out(number);
-        let found =
-            self.with_pixels_of(number, |scene, pixels| sole(scene, |key| pixels.image(key)));
+        let mut scene = Scene::default();
+        compose(&mut self.desktop, &self.server, number, &mut scene);
+        self.add_pointer_apart(number, &mut scene, |_, pointer, pixels| {
+            plane.is_some_and(|p| pointer.is_empty() || p.draw(pointer, pixels).is_some())
+        });
+        let mut pixels = self.server.pixels();
+        let found = sole(&scene, |key| pixels.image(key));
+        pixels.finish();
+        self.arrange();
         found.filter(|_| may)
     }
 

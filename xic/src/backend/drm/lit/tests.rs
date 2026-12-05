@@ -16,6 +16,7 @@ fn ids(at: u32) -> (u32, u32, u32) {
 fn way(connector: u32, fed: u32) -> Pipe {
     Pipe {
         vrr: None,
+        pointer: None,
         connector: ids(connector).0,
         crtc: ids(fed).1,
         plane: ids(fed).2,

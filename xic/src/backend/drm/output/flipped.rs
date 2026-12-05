@@ -1,0 +1,51 @@
+//! What the card says of flips done: when pictures were shown.
+
+use std::io;
+
+use wire::proto::wp_presentation_feedback::kind;
+
+use super::Drm;
+use crate::backend::Event;
+use crate::backend::drm::flips::Source;
+use crate::backend::drm::{choose, events};
+
+impl Drm {
+    /// The card has something to say.
+    pub fn read(&mut self) -> io::Result<()> {
+        let mut buffer = [0; 1024];
+        for flip in events::flips(self.card.read(&mut buffer)?) {
+            let (number, picture) = ((flip.token >> 32) as u32, flip.token as u32);
+            let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
+                continue;
+            };
+            if flip.crtc != 0 && flip.crtc != screen.plan.pipe.crtc {
+                continue;
+            }
+            let Some(commit) = screen.flips.flipped(picture) else {
+                continue;
+            };
+            screen.vblank = Some(flip.at);
+            screen.flipped(&self.card);
+            // Nobody's picture: only the cursor moved.
+            if commit.source == Source::Kept {
+                continue;
+            }
+            let mut flags = kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION;
+            if screen.vrr.on() {
+                flags |= kind::VARIABLE_RATE;
+            }
+            let presented = Event::Presented {
+                picture: commit.picture,
+                at: flip.at,
+                refresh: choose::refresh_ns(&screen.plan.mode),
+                sequence: flip.sequence.into(),
+                flags,
+            };
+            self.heard.push((number, presented));
+            if commit.again {
+                self.heard.push((number, Event::Frame));
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,18 +1,19 @@
 //! The pointer, where xic draws it itself: on the machine's display there is
-//! no host to. It goes last into a monitor's scene, so that a motion damages
-//! only where it was and where it is. A client's cursor surface is drawn like
+//! no host to. It goes on the display's cursor plane where that takes it, and
+//! else last into the monitor's scene, so that a motion damages only where it
+//! was and where it is. A client's cursor surface is drawn like
 //! any surface; a shape comes from the user's cursor theme, read when first
 //! shown, or is xic's own arrow where the theme has none.
 
 use layout::{Point, Rect, Size};
 
-use super::EventLoop;
+use super::{Backend, EventLoop};
 use crate::backend::xcursor::Themes;
 use crate::render::arrow::arrow;
 use crate::render::scale;
 use crate::render::scene::{Content, Element, Scene, intersection};
 use crate::render::xcursor::{self, Picture};
-use crate::server::{Cursor, shape_name};
+use crate::server::{ClientPixels, Cursor, shape_name};
 
 /// Where cursors are looked for, and their nominal size at scale 1.
 pub(super) struct Drawing {
@@ -85,6 +86,23 @@ impl EventLoop {
             }
         }
         keep_those_on(scene, from);
+    }
+
+    /// Appends the pointer to `scene` as [`Self::add_pointer`] does, unless
+    /// `takes` shows it apart from the picture.
+    pub(super) fn add_pointer_apart(
+        &mut self,
+        number: u32,
+        scene: &mut Scene,
+        takes: impl FnOnce(&mut Backend, &[Element], &mut ClientPixels<'_>) -> bool,
+    ) {
+        let from = scene.elements.len();
+        self.add_pointer(number, scene);
+        let mut pixels = self.server.pixels();
+        if takes(&mut self.backend, &scene.elements[from..], &mut pixels) {
+            scene.elements.truncate(from);
+        }
+        pixels.finish();
     }
 
     /// A shape of ours, in the window's own pixels so that it stays sharp.

@@ -810,12 +810,23 @@ fullscreen window, where one client dmabuf is pixel for pixel the whole
 picture (`render/scene/sole.rs`: its size, nothing over it, no effect; alpha
 only over the black behind a fullscreen window), its framebuffer is flipped
 to, once an atomic TEST_ONLY accepted it, and nothing is drawn; anything else
-is composed. A drawn pointer composes, as there is no cursor plane yet. The
+is composed. The
 buffer is lent to the display until the flip that replaces it (`server/lent.rs`):
 neither `wl_buffer.release` nor its release point comes before. `Mod+Shift+D`
 or `xic set direct-scanout off` ends it (`desktop/direct.rs`): on NVIDIA a
 buffer not allocated for scanout can pass every test and still show as
 garbage. The log names each buffer scanned out.
+
+The cursor plane (`backend/drm/cursor.rs`, `screen/pointer.rs`): the pointer's
+elements are taken out of the scene and laid by the CPU (`cursor/sprite.rs`)
+into one of two dumb buffers of the plane's size. A new picture or place goes
+with the next commit; with none coming, a commit of the cursor alone is made
+1.5 ms before the next refresh, so that a client's frame for that refresh
+comes first and takes it along, and where the refresh rate varies (VRR on) it
+waits 33 ms after the last flip. The pointer is composed instead where there
+is no plane or buffer, its picture is larger than the plane or in a dmabuf, or
+the kernel refuses a commit that it passes without the cursor; then until the
+display is ours anew. `config::CURSOR_PLANE` turns it off.
 
 ### Switching from niri to xic
 The user switched on 2026-12-05, after a TTY run that worked: the laptop

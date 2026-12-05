@@ -8,11 +8,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use layout::{MonitorId, Size};
-use wire::proto::wp_presentation_feedback::kind;
 
 use super::card::Card;
 use super::choose;
-use super::events;
 use super::plan::{self, Plan};
 use super::screen::{Gpu, Screen, failed};
 use super::screens::{self, Change, Key};
@@ -29,6 +27,8 @@ use crate::render::vulkan::Renderer;
 use crate::server::Lent;
 use crate::surface::dmabuf::Offered;
 
+mod flipped;
+mod pointer;
 mod recovery;
 
 /// How soon a refused commit is tried again, should nothing else wake us.
@@ -286,11 +286,12 @@ impl Drm {
         screen.composed.take()
     }
 
-    /// When a refused commit is due again; at once while a display is to be
-    /// let go.
+    /// When a refused commit or a cursor's own is due; at once while a display
+    /// is to be let go.
     pub fn due(&self) -> Option<Duration> {
         let now = self.replug.then_some(Duration::ZERO);
-        now.or(self.retry)
+        let cursors = self.screens.iter().filter_map(Screen::cursor_due);
+        now.or_else(|| self.retry.into_iter().chain(cursors).min())
     }
 
     /// Moves the loans of clients' buffers that are over into `into`.
@@ -339,40 +340,6 @@ impl Drm {
     /// The card's descriptor, which turns readable when a flip is done.
     pub fn card(&self) -> BorrowedFd<'_> {
         self.card.as_fd()
-    }
-
-    /// The card has something to say.
-    pub fn read(&mut self) -> io::Result<()> {
-        let mut buffer = [0; 1024];
-        for flip in events::flips(self.card.read(&mut buffer)?) {
-            let (number, picture) = ((flip.token >> 32) as u32, flip.token as u32);
-            let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
-                continue;
-            };
-            if flip.crtc != 0 && flip.crtc != screen.plan.pipe.crtc {
-                continue;
-            }
-            let Some(commit) = screen.flips.flipped(picture) else {
-                continue;
-            };
-            screen.flipped(&self.card);
-            let mut flags = kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION;
-            if screen.vrr.on() {
-                flags |= kind::VARIABLE_RATE;
-            }
-            let presented = Event::Presented {
-                picture: commit.picture,
-                at: flip.at,
-                refresh: choose::refresh_ns(&screen.plan.mode),
-                sequence: flip.sequence.into(),
-                flags,
-            };
-            self.heard.push((number, presented));
-            if commit.again {
-                self.heard.push((number, Event::Frame));
-            }
-        }
-        Ok(())
     }
 
     /// What turns readable when a switch of terminals is asked for.
@@ -442,6 +409,7 @@ impl Drm {
         for screen in &mut self.screens {
             screen.flips.resume();
             screen.vrr.resume();
+            screen.resume_cursor();
             screen.want = true;
         }
         crate::log!(Level::Info, "resumed");

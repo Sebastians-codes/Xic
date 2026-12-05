@@ -10,7 +10,7 @@ use crate::backend::headless::Headless;
 use crate::backend::nested::{Nested, Presented};
 use crate::desktop::Desktop;
 use crate::render::cpu::Pixels;
-use crate::render::scene::Scene;
+use crate::render::scene::{Element, Scene};
 use crate::server::Lent;
 
 pub(super) enum Backend {
@@ -90,6 +90,28 @@ impl Backend {
     pub(super) fn take_returned(&mut self, into: &mut Vec<Lent>) {
         if let Backend::Tty(drm) = self {
             drm.take_returned(into);
+        }
+    }
+
+    /// Takes monitor `number`'s pointer onto a plane of its own; false if it
+    /// is to be composed into the picture, as everywhere but on a display.
+    pub(super) fn point(
+        &mut self,
+        number: u32,
+        elements: &[Element],
+        pixels: &mut impl Pixels,
+    ) -> bool {
+        match self {
+            Backend::Tty(drm) => drm.point(number, elements, pixels),
+            Backend::Headless(_) | Backend::Nested(_) => false,
+        }
+    }
+
+    /// Moves the pointers' planes that are due by themselves.
+    pub(super) fn move_pointers(&mut self) -> io::Result<()> {
+        match self {
+            Backend::Tty(drm) => drm.move_pointers(),
+            Backend::Headless(_) | Backend::Nested(_) => Ok(()),
         }
     }
 

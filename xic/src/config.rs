@@ -251,6 +251,11 @@ pub const BLUR_NOISE: f32 = 0.03;
 /// set direct-scanout` changes it while xic runs.
 pub const DIRECT_SCANOUT: bool = true;
 
+/// On a terminal: whether the pointer goes on the display's cursor plane,
+/// where it has one and the pointer's picture fits it, rather than into the
+/// composed picture.
+pub const CURSOR_PLANE: bool = true;
+
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 

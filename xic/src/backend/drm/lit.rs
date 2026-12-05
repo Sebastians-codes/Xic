@@ -37,10 +37,12 @@ pub struct Lit {
 /// CRTC with a mode but switched off counts, as the kernel wants a connector
 /// on every CRTC with a mode.
 pub fn others(lit: &Lit, keep: &[Pipe]) -> Vec<Other> {
-    let planes = lit
-        .planes
-        .iter()
-        .filter(|plane| plane.framebuffer.1 != 0 && keep.iter().all(|p| p.plane != plane.id));
+    let planes = lit.planes.iter().filter(|plane| {
+        plane.framebuffer.1 != 0
+            && keep
+                .iter()
+                .all(|p| p.plane != plane.id && p.cursor_plane() != Some(plane.id))
+    });
     let planes = planes.map(|p| Other::Plane(p.id, p.framebuffer.0, p.crtc.0));
     let crtcs = lit.crtcs.iter().filter(|crtc| {
         (crtc.active.1 != 0 || crtc.mode.1 != 0) && keep.iter().all(|p| p.crtc != crtc.id)

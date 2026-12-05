@@ -114,6 +114,8 @@ impl EventLoop {
         let mut showed = std::mem::take(&mut self.showed);
         showed.clear();
         let done = self.show(&mut showed);
+        // After the pictures, which take the pointers along.
+        let done = done.and_then(|()| self.backend.move_pointers());
         // First, so that nothing a frame reads is given back meanwhile.
         self.tell_reading();
         self.hear_renderer();
@@ -205,7 +207,10 @@ impl EventLoop {
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);
         compose(&mut self.desktop, &self.server, number, &mut scene);
-        self.add_pointer(number, &mut scene);
+        // Taken out of the picture where a cursor plane shows the pointer.
+        self.add_pointer_apart(number, &mut scene, |backend, pointer, pixels| {
+            backend.point(number, pointer, pixels)
+        });
         self.scene = scene;
         // And the next refresh is asked to be told while a locker waits.
         let again = self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();

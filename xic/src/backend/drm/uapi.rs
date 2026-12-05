@@ -48,6 +48,9 @@ pub unsafe fn ioctl<T: Request>(fd: BorrowedFd<'_>, value: &mut T) -> io::Result
 pub const SET_MASTER: u64 = number(0, 0x1e, 0);
 pub const DROP_MASTER: u64 = number(0, 0x1f, 0);
 
+pub const CAP_CURSOR_WIDTH: u64 = 8;
+pub const CAP_CURSOR_HEIGHT: u64 = 9;
+
 pub const CLIENT_CAP_UNIVERSAL_PLANES: u64 = 2;
 pub const CLIENT_CAP_ATOMIC: u64 = 3;
 
@@ -280,7 +283,44 @@ pub struct GemClose {
     pub pad: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GetCap {
+    pub capability: u64,
+    pub value: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CreateDumb {
+    pub height: u32,
+    pub width: u32,
+    pub bpp: u32,
+    pub flags: u32,
+    pub handle: u32,
+    pub pitch: u32,
+    pub size: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapDumb {
+    pub handle: u32,
+    pub pad: u32,
+    pub offset: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DestroyDumb {
+    pub handle: u32,
+}
+
 requests! {
+    GetCap = READ | WRITE, 0x0c;
+    CreateDumb = READ | WRITE, 0xb2;
+    MapDumb = READ | WRITE, 0xb3;
+    DestroyDumb = READ | WRITE, 0xb4;
     GemClose = WRITE, 0x09;
     SetClientCap = WRITE, 0x0d;
     PrimeHandle = READ | WRITE, 0x2e;

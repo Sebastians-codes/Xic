@@ -298,6 +298,9 @@ impl Screen {
 
     /// Notes what a commit that went through shows, for the log.
     pub(super) fn went(&mut self, commit: Commit) {
+        if commit.source == Source::Kept {
+            return;
+        }
         let scanning = matches!(commit.source, Source::Client { .. });
         if scanning != std::mem::replace(&mut self.direct.scanning, scanning) {
             let what = match scanning {

@@ -16,6 +16,7 @@ use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
 use wire::proto::{Iface, wl_pointer, xdg_toplevel};
 use xic::backend::Event;
+use xic::backend::drm::cursor::Sprite;
 use xic::backend::fence::Fake;
 use xic::backend::xcursor::Themes;
 use xic::event_loop::Input;
@@ -87,7 +88,7 @@ impl Game {
     }
 
     fn found(&mut self) -> Option<SurfaceKey> {
-        self.s.server.scanned_out(OWN)
+        self.s.server.scanned_out(OWN, None)
     }
 
     fn lend(&mut self) -> Lent {
@@ -268,4 +269,53 @@ fn the_release_point_of_a_lent_buffer_signals_only_once_it_is_given_back() {
     assert_eq!(fake.reached(&released).unwrap(), 0, "on screen still");
     game.s.server.take_back(lent);
     assert_eq!(fake.reached(&released).unwrap(), 1);
+}
+
+#[test]
+fn a_pointer_the_cursor_plane_takes_leaves_the_buffer_scanned_out() {
+    let mut game = Game::new();
+    game.s
+        .server
+        .draw_pointer(Themes::new(None, None, None), 24);
+    game.fullscreen();
+    let at = Event::Pointer { x: 100, y: 100 };
+    game.s.server.input(Input::Backend(at));
+    game.s.roundtrip();
+    let mut plane = Sprite::new((256, 256));
+    assert!(game.s.server.scanned_out(OWN, Some(&mut plane)).is_some());
+    assert!(plane.pixels().iter().any(|&p| p != 0), "the arrow is on it");
+    // A plane too small for it: the pointer is composed.
+    let mut small = Sprite::new((8, 8));
+    assert_eq!(game.s.server.scanned_out(OWN, Some(&mut small)), None);
+}
+
+/// A client's own cursor, in shared memory, goes on the plane as any picture
+/// the CPU can read.
+#[test]
+fn a_clients_cursor_surface_goes_on_the_plane_with_its_pixels() {
+    let mut game = Game::new();
+    game.s
+        .server
+        .draw_pointer(Themes::new(None, None, None), 24);
+    let pointer = game.s.client.pointer(game.shell);
+    game.fullscreen();
+    let at = Event::Pointer { x: 100, y: 100 };
+    game.s.server.input(Input::Backend(at));
+    game.s.roundtrip();
+    let surface = game.s.client.surface(game.s.graphics);
+    let serial = game.s.client.pointer_serial;
+    game.s
+        .client
+        .send(|out| wl_pointer::req::set_cursor(out, pointer, serial, Some(surface), 0, 0));
+    let buffer = game.s.client.painted(game.s.graphics, (4, 4), 0x12_3456);
+    game.s.client.attach(surface, Some(buffer));
+    game.s.client.commit(surface);
+    game.s.roundtrip();
+    let mut plane = Sprite::new((64, 64));
+    assert!(game.s.server.scanned_out(OWN, Some(&mut plane)).is_some());
+    let shown = &plane.pixels()[..4];
+    assert!(
+        shown.iter().all(|&p| p & 0x00ff_ffff == 0x12_3456),
+        "{shown:x?}"
+    );
 }
