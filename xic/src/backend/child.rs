@@ -28,9 +28,10 @@ impl Child {
         match pidfd(child.id()) {
             Ok(ended) => Ok(Child { child, ended }),
             Err(error) => {
-                // Unwatched it would be left behind.
+                // Unwatched, so there is nothing to collect it by; it is
+                // not waited for.
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = child.try_wait();
                 Err(error)
             }
         }
@@ -42,7 +43,7 @@ impl Child {
         let _ = self.child.kill();
     }
 
-    /// How it ended, once `ended` says it has or `kill` was called.
+    /// How it ended: only once `ended` says it has, or this waits.
     pub fn reap(mut self) -> io::Result<ExitStatus> {
         self.child.wait()
     }
@@ -56,8 +57,10 @@ impl AsFd for Child {
 
 impl Drop for Child {
     fn drop(&mut self) {
-        // Both fail harmlessly for a child already waited for.
+        // Only when xic itself is going: nothing waits, and what has not
+        // ended by now is collected by whoever takes over our children.
+        // Both fail harmlessly for a child already collected.
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.try_wait();
     }
 }

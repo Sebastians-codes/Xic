@@ -58,7 +58,7 @@ impl EventLoop {
         };
         // A locker nobody can hear from any more is as good as dead.
         if self.deaf(at) {
-            self.programs.list[at].running = None;
+            self.dismiss(at);
         }
         let program = &mut self.programs.list[at];
         if program.running.is_none() {
@@ -96,8 +96,16 @@ impl EventLoop {
                 command.env("DISPLAY", format!(":{display}"));
             }
         });
-        let connected =
-            started.and_then(|(child, socket)| Ok((child, self.connect_trusted(socket)?)));
+        let connected = started.and_then(|(child, socket)| match self.connect_trusted(socket) {
+            Ok(client) => Ok((child, client)),
+            Err(error) => {
+                // Without a connection it is of no use.
+                let mut child = child;
+                child.kill();
+                self.leave(of.name, child);
+                Err(error)
+            }
+        });
         match connected {
             Ok((child, client)) => {
                 let program = &mut self.programs.list[at];
@@ -121,6 +129,16 @@ impl EventLoop {
         program.of.keep == Keep::WhileLocked && program.running.is_some() && lost
     }
 
+    /// Kills program `at`, if it runs, and leaves it to be collected.
+    fn dismiss(&mut self, at: usize) {
+        let program = &mut self.programs.list[at];
+        let name = program.of.name;
+        if let Some(mut child) = program.running.take() {
+            child.kill();
+            self.leave(name, child);
+        }
+    }
+
     /// With the screen locked, ends the lockers that can no longer unlock it;
     /// they are then started again like any that died.
     pub(super) fn end_deaf_lockers(&mut self) {
@@ -131,12 +149,22 @@ impl EventLoop {
             if !self.deaf(at) {
                 continue;
             }
-            let program = &mut self.programs.list[at];
-            if let Some(child) = &mut program.running {
-                crate::log!(Level::Warn, "{} lost its connection", program.of.name);
-                child.kill();
+            let of = self.programs.list[at].of;
+            crate::log!(Level::Warn, "{} lost its connection", of.name);
+            self.dismiss(at);
+            if self.again(of.keep) {
+                self.start_later(at);
             }
-            self.program_ended(at);
+        }
+    }
+
+    /// Plans another start of program `at`, or gives it up.
+    fn start_later(&mut self, at: usize) {
+        let now = self.now();
+        let program = &mut self.programs.list[at];
+        if program.restart.ended(now).is_none() {
+            let name = program.of.name;
+            crate::log!(Level::Error, "{name} is given up: it kept ending at once");
         }
     }
 
@@ -151,7 +179,6 @@ impl EventLoop {
 
     /// Program `at` has ended.
     fn program_ended(&mut self, at: usize) {
-        let now = self.now();
         let Some(program) = self.programs.list.get_mut(at) else {
             return;
         };
@@ -167,12 +194,8 @@ impl EventLoop {
         }
         let how = ended.map_or_else(|e| e.to_string(), |s| s.to_string());
         crate::log!(Level::Warn, "{} ended: {how}", of.name);
-        if again && self.programs.list[at].restart.ended(now).is_none() {
-            crate::log!(
-                Level::Error,
-                "{} is given up: it kept ending at once",
-                of.name
-            );
+        if again {
+            self.start_later(at);
         }
     }
 

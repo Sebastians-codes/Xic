@@ -6,6 +6,7 @@
 //! while a source is due.
 
 mod arrange;
+mod children;
 mod frames;
 mod host;
 mod programs;
@@ -111,6 +112,7 @@ pub struct EventLoop {
     listener: Option<Listener>,
     xwayland: xwayland::Xwayland,
     programs: programs::Programs,
+    leaving: children::Leaving,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
     refusing: Option<usize>,
@@ -169,6 +171,7 @@ impl EventLoop {
             listener: None,
             xwayland: Default::default(),
             programs: Default::default(),
+            leaving: Default::default(),
             refusing: None,
             settings,
             recorder: None,

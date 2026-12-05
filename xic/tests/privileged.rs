@@ -329,3 +329,23 @@ fn asking_replaces_a_locker_that_dropped_its_connection_and_no_other() {
         assert_eq!(server.privileged_running().count(), 1);
     }
 }
+
+#[test]
+fn ending_a_program_never_waits_for_it_on_the_spot() {
+    let starts = folder("stubborn").join("starts");
+    let script = format!(
+        "trap '' TERM; echo x >>{}; exec {{WAYLAND_SOCKET}}>&-; exec sleep 600",
+        starts.display()
+    );
+    let argv = ["bash".to_owned(), "-c".to_owned(), script];
+    let locker = program(&argv, Keep::WhileLocked);
+    let mut server = screen();
+    server.run_privileged(locker);
+    until(&mut server, "it kept its connection", |s| {
+        started(&starts) == 1 && s.server().clients().count() == 0
+    });
+    server.run_privileged(locker);
+    // Killed and left for the loop to collect once it is gone.
+    assert_eq!(server.leaving().count(), 1);
+    until(&mut server, "never collected", |s| s.leaving().count() == 0);
+}

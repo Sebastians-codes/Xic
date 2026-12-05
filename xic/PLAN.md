@@ -341,7 +341,8 @@ The extension points, fixed from M1 on:
 8. **Event sources** (`event_loop/sources.rs`): one fixed table of what the
    loop waits for (the GPU's frame, the nested host, the clients, what their
    held commits wait for, timers armed only while needed, the programs xic
-   runs, the listening socket). An entry says which sockets to watch, when
+   runs and the children it still has to collect, the listening socket).
+   An entry says which sockets to watch, when
    it is due and what its turn does; a new source is a new entry, never an
    edit to `turn`. What it finds goes in through `EventLoop::input`, where
    recording and replay hook in.

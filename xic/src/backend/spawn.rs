@@ -4,6 +4,8 @@
 use std::io;
 use std::process::{Command, Stdio};
 
+use super::child::Child;
+
 /// What a program is started with.
 #[derive(Debug)]
 pub enum Spawner {
@@ -22,17 +24,22 @@ impl Spawner {
     }
 
     /// Runs `command` detached: through a shell that backgrounds it and
-    /// exits at once, so that it is never our child to wait for.
-    pub fn start(&mut self, argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<()> {
+    /// exits at once, so that the program is never our child. The shell is,
+    /// and is returned for collecting once it has ended.
+    pub fn start(
+        &mut self,
+        argv: &[&str],
+        prepare: impl FnOnce(&mut Command),
+    ) -> io::Result<Option<Child>> {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "\"$@\" </dev/null >/dev/null 2>&1 &", "sh"]);
         command.args(argv).stdin(Stdio::null());
         prepare(&mut command);
         match self {
-            Spawner::Run => command.status().map(drop),
+            Spawner::Run => Child::spawn(command).map(Some),
             Spawner::Keep(kept) => {
                 kept.push(command);
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -65,11 +72,13 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let script = "echo \"$MARK\" > \"$0.part\" && mv \"$0.part\" \"$0\"";
         let target = path.to_str().unwrap();
-        Spawner::Run
+        let shell = Spawner::Run
             .start(&["sh", "-c", script, target], |c| {
                 c.env("MARK", "here");
             })
-            .unwrap();
+            .unwrap()
+            .expect("a shell to collect");
+        assert!(shell.reap().unwrap().success());
         let start = std::time::Instant::now();
         while !path.exists() {
             assert!(start.elapsed().as_secs() < 2, "never ran");

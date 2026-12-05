@@ -159,8 +159,10 @@ impl EventLoop {
                     None => command.env_remove("XDG_ACTIVATION_TOKEN"),
                 };
             });
-            if let Err(error) = started {
-                crate::log!(Level::Warn, "{spawn:?} could not be started: {error}");
+            match started {
+                Ok(Some(shell)) => self.leave("a bind's shell", shell),
+                Ok(None) => {}
+                Err(error) => crate::log!(Level::Warn, "{spawn:?} could not be started: {error}"),
             }
         }
         self.spawns = spawns;
