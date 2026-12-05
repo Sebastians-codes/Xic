@@ -44,7 +44,10 @@ pub fn raise_descriptors() -> io::Result<()> {
     limit(0, Some(&raised(now))).map(drop)
 }
 
-/// Gives a program we started the limit we were started with.
+/// Gives a program we started the limit we were started with. Set from here
+/// once it runs: doing it between fork and exec would have us forked for every
+/// program, which costs a frame's time. What it starts in the moment before
+/// keeps ours, which is harmless at [`WANTED`].
 pub fn give_back(pid: u32) -> io::Result<()> {
     match STARTED_WITH.get() {
         Some(started) => limit(pid, Some(started)).map(drop),

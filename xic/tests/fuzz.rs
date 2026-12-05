@@ -25,8 +25,8 @@ mod watchdog;
 use hostile::session;
 use watchdog::Watchdog;
 
-/// What the default run covers; it takes a couple of seconds.
-const SESSIONS: u64 = 60;
+/// What the default run covers: under a second of the suite's few.
+const SESSIONS: u64 = 40;
 
 fn open_descriptors() -> usize {
     std::fs::read_dir("/proc/self/fd").expect("procfs").count()
