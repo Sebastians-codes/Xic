@@ -534,6 +534,8 @@ impl AppState {
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
+                // (The xic page shows what only the backend holds.)
+                self.dirty_settings();
                 if self.model.set_comp(&s) {
                     self.dirty();
                     // Workspaces applets and the dock follow windows and workspaces.

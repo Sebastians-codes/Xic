@@ -582,6 +582,7 @@ mod tests {
             bar_look: 0,
             idle: Default::default(),
             niri: true,
+            xic: None,
             monitors: Default::default(),
             kb: Default::default(),
             autostart: Default::default(),

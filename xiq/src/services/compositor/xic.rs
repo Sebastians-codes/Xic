@@ -15,7 +15,7 @@ use std::time::Duration;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
-use super::{Backend, CompState, SessionAct, WinAction, Window, Workspace};
+use super::{Backend, CompState, SessionAct, Setting, WinAction, Window, Workspace};
 use crate::app::AppState;
 use protocol::xic_shell_v1::{self, Event, WindowState, WorkspaceState, XicShellV1};
 
@@ -35,8 +35,9 @@ pub mod protocol {
 }
 
 pub const GLOBAL: &str = "xic_shell_v1";
-/// The newest version we speak, and the one that can be asked to lock.
-const VERSION: u32 = 2;
+/// The newest version we speak, and the one that can be asked to lock. From
+/// 3 on xic tells its settings.
+const VERSION: u32 = 3;
 const LOCK_SINCE: u32 = 2;
 
 struct Shown {
@@ -60,6 +61,8 @@ pub struct Model {
     /// Windows that had the focus, the last first: xic tells no history.
     recent: Vec<u32>,
     focused_output: String,
+    /// In the order xic first told them.
+    settings: Vec<Setting>,
 }
 
 fn has<T: Copy>(state: WEnum<T>, bit: T) -> bool
@@ -95,6 +98,14 @@ impl Model {
                 }
                 return true;
             }
+            Event::Setting { name, value, takes, shape } => {
+                let new = Setting { name, value, takes, shape };
+                match self.settings.iter_mut().find(|s| s.name == new.name) {
+                    Some(s) => *s = new,
+                    None => self.settings.push(new),
+                }
+            }
+            Event::Refused { why, .. } => eprintln!("xiq: xic: {why}"),
             Event::Locked { .. } | Event::Dumped { .. } => {}
         }
         false
@@ -140,7 +151,7 @@ impl Model {
 struct Heard {
     model: Model,
     /// The state of the last whole batch, until the backend takes it.
-    news: Option<CompState>,
+    news: Option<(CompState, Vec<Setting>)>,
     locked: bool,
 }
 
@@ -164,7 +175,7 @@ impl Link {
         }
         let done = heard.model.apply(event);
         if done {
-            heard.news = Some(heard.model.state());
+            heard.news = Some((heard.model.state(), heard.model.settings.clone()));
         }
         done
     }
@@ -214,6 +225,7 @@ pub struct Xic {
     shell: XicShellV1,
     link: Link,
     state: CompState,
+    settings: Vec<Setting>,
 }
 
 impl Xic {
@@ -222,7 +234,7 @@ impl Xic {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        Xic { shell, link, state: CompState::default() }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new() }
     }
 }
 
@@ -238,9 +250,9 @@ impl Backend for Xic {
     }
 
     fn on_readable(&mut self) -> io::Result<bool> {
-        let Some(news) = self.link.heard().news.take() else { return Ok(false) };
-        let changed = news != self.state;
-        self.state = news;
+        let Some((state, settings)) = self.link.heard().news.take() else { return Ok(false) };
+        let changed = state != self.state || settings != self.settings;
+        (self.state, self.settings) = (state, settings);
         Ok(changed)
     }
 
@@ -272,6 +284,17 @@ impl Backend for Xic {
 
     fn floats(&self) -> bool {
         false
+    }
+
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+
+    fn set_setting(&self, name: &str, value: &str) {
+        // Told of only by an xic that can be asked.
+        if !self.settings.is_empty() {
+            self.shell.set(name.to_string(), value.to_string());
+        }
     }
 
     fn session(&self, act: SessionAct) -> bool {

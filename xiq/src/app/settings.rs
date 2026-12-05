@@ -29,6 +29,7 @@ pub(super) mod effects;
 pub(super) mod layout;
 pub(super) mod autostart;
 pub(super) mod input;
+mod xic;
 
 /// The sidebar (monitors and their pages, then the shared pages) and the
 /// page beside it.
@@ -43,8 +44,9 @@ const SIDE_GAP: u32 = 10;
 const TITLE_H: u32 = 48;
 
 /// The pages: per monitor (display, bar, dock), for all of them (lock,
-/// theme), then niri's own — shown only while the niri backend is active.
-const PAGES: [&str; 11] = ["Display", "Bar", "Dock", "Lock & idle", "Theme", "Monitors", "Keybinds", "Autostart", "Input", "Effects", "Layout"];
+/// theme), then niri's own — shown only while the niri backend is active —
+/// and xic's, while on xic.
+const PAGES: [&str; 12] = ["Display", "Bar", "Dock", "Lock & idle", "Theme", "Monitors", "Keybinds", "Autostart", "Input", "Effects", "Layout", "Settings"];
 const PAGE_DISPLAY: u8 = 0;
 const PAGE_BAR: u8 = 1;
 const PAGE_DOCK: u8 = 2;
@@ -56,6 +58,7 @@ const PAGE_AUTOSTART: u8 = 7;
 const PAGE_INPUT: u8 = 8;
 const PAGE_EFFECTS: u8 = 9;
 const PAGE_LAYOUT: u8 = 10;
+const PAGE_XIC: u8 = 11;
 /// The most rows a page has (the bar's).
 const PAGE_ROWS: u32 = 6;
 const ROW_H: u32 = 40;
@@ -181,6 +184,11 @@ pub enum Act {
     LayPresetAdd,
     /// Remove preset width `a`.
     LayPresetRemove(u8),
+    // ---- xic page (kind bytes 90–91) ----
+    /// Step setting `a` down (`b` 0) or up.
+    XicStep(u8, u8),
+    /// Give setting `a` its choice `b`.
+    XicChoose(u8, u8),
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -263,6 +271,8 @@ impl Act {
             Act::LayDefault(i) => (81, i, 0),
             Act::LayPresetAdd => (82, 0, 0),
             Act::LayPresetRemove(i) => (83, i, 0),
+            Act::XicStep(i, up) => (90, i, up),
+            Act::XicChoose(i, k) => (91, i, k),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -342,6 +352,8 @@ impl Act {
             81 => Act::LayDefault(a),
             82 => Act::LayPresetAdd,
             83 => Act::LayPresetRemove(a),
+            90 => Act::XicStep(a, b),
+            91 => Act::XicChoose(a, b),
             _ => return None,
         })
     }
@@ -379,6 +391,8 @@ pub struct View {
     pub idle: super::idle::IdlePrefs,
     /// The niri backend is active: its section and pages show.
     pub niri: bool,
+    /// xic's settings, while on xic: its section and page show.
+    pub xic: Option<Vec<crate::services::compositor::Setting>>,
     /// The Monitors page's data (a snapshot; its layout stays pure).
     pub monitors: monitors::PageView,
     /// The Keybinds page's display snapshot (T4). Layout reads this; presses
@@ -545,7 +559,7 @@ pub(super) fn no_capture(_: &mut AppState, _: String) -> bool {
 
 /// The pages in `PAGES` order. A new page: its own module with a `PageMod`,
 /// registered here (the niri placeholders share one until T3–T6 land).
-const PAGE_MODS: [PageMod; 11] = [
+const PAGE_MODS: [PageMod; 12] = [
     display::PAGE,
     bar::PAGE,
     dock::PAGE,
@@ -557,6 +571,7 @@ const PAGE_MODS: [PageMod; 11] = [
     input::PAGE, // Input (T5)
     effects::PAGE, // Effects (T6)
     layout::PAGE, // Layout (T6)
+    xic::PAGE,
 ];
 // (The registry is positional: pin its first entries to their indices.)
 const _: () = assert!(PAGE_DISPLAY == 0 && PAGE_BAR == 1 && PAGE_DOCK == 2 && PAGE_LOCK == 3 && PAGE_THEME == 4);
@@ -748,6 +763,9 @@ pub fn height(v: &View) -> u32 {
     if v.niri {
         side += SIDE_GAP + SIDE_HEAD + (PAGE_LAYOUT - PAGE_MONITORS + 1) as u32 * SIDE_ROW;
     }
+    if v.xic.is_some() {
+        side += SIDE_GAP + SIDE_HEAD + SIDE_ROW;
+    }
     side += PAD;
     page.max(side)
 }
@@ -826,6 +844,13 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
         }
     }
 
+    if v.xic.is_some() {
+        sy += SIDE_GAP;
+        side_head(&mut items, sy, "xic", "");
+        sy += SIDE_HEAD;
+        side_row(&mut items, &mut hits, sy, PAGES[PAGE_XIC as usize], Act::Nav(v.sel as u8, PAGE_XIC), v.page == PAGE_XIC);
+    }
+
     // ---- the page: its title (fixed), then its rows (scrolling).
     let Some(m) = v.mons.get(v.sel) else {
         let page_start = items.len();
@@ -871,6 +896,7 @@ impl AppState {
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
             niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
+            xic: self.backend.as_ref().filter(|b| b.name() == "xic").map(|b| b.settings().to_vec()),
             monitors: self.settings_monitors.view(),
             kb: {
                 let mut kb = self.keybinds.clone();
@@ -886,13 +912,19 @@ impl AppState {
         }
     }
 
-    /// The last page reachable: the niri pages only while niri is active.
-    fn settings_max_page(&self) -> u8 {
-        if self.backend.as_ref().is_some_and(|b| b.name() == "niri") { PAGE_LAYOUT } else { PAGE_THEME }
+    /// Page `p`, or the nearest there is: niri's pages only while niri is
+    /// active, xic's only on xic.
+    fn settings_reachable(&self, p: u8) -> u8 {
+        let name = self.backend.as_ref().map_or("", |b| b.name());
+        match p {
+            PAGE_XIC if name == "xic" => p,
+            PAGE_MONITORS..=PAGE_LAYOUT if name == "niri" => p,
+            _ => p.min(PAGE_THEME),
+        }
     }
 
     fn settings_page_now(&self) -> u8 {
-        self.settings_page.min(self.settings_max_page())
+        self.settings_reachable(self.settings_page)
     }
 
     /// A page became the shown one: let it load its data (Monitors reads
@@ -989,7 +1021,7 @@ impl AppState {
             Act::Tab(k) => self.settings_tab = Some(k as usize),
             Act::Nav(k, p) => {
                 self.settings_tab = Some(k as usize);
-                let p = p.min(self.settings_max_page());
+                let p = self.settings_reachable(p);
                 if p != self.settings_page_now() {
                     self.settings_scroll = 0;
                     self.settings_capture = None;
@@ -1261,6 +1293,7 @@ mod tests {
             sel: 0,
             page: std::env::var("XIQ_PAGE").ok().and_then(|p| p.parse().ok()).unwrap_or(PAGE_BAR),
             bar_look: 0,
+            xic: None,
             idle: Default::default(),
             niri: std::env::var_os("XIQ_NIRI").is_some(),
             monitors: Default::default(),
@@ -1355,6 +1388,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn on_xic_its_settings_have_a_section_a_page_and_controls_in_the_panel() {
+        let f = fonts();
+        let setting = |name: &str, value: &str, shape: &str| crate::services::compositor::Setting { name: name.into(), value: value.into(), takes: "t".into(), shape: shape.into() };
+        let settings: Vec<_> = (0..15).map(|i| setting(&format!("n{i}"), "4", "number 0 8 1")).chain([setting("mode", "snap", "choice snap center")]).collect();
+        let plain = view(1);
+        let v = View { page: PAGE_XIC, xic: Some(settings), ..plain.clone() };
+        assert!(height(&v) > height(&plain));
+        let mut scroll = 0;
+        let (mut steps, mut choices) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        loop {
+            let d = layout(&v, None, &f, &SetAnim::default(), scroll);
+            for hit in &d.hits {
+                let Target::Setting(k, a, b) = hit.target else { continue };
+                match k {
+                    90 => assert!(steps.insert((a, b)) || scroll > 0),
+                    91 => {
+                        choices.insert((a, b));
+                    }
+                    24 => {}
+                    _ => panic!("{k}"),
+                }
+                if k != 24 {
+                    assert!(hit.area.x >= SIDE_W + PAD && hit.area.right() <= W - PAD, "{:?}", hit.area);
+                }
+            }
+            let next = d.scroll + ROW_H * 4;
+            if layout(&v, None, &f, &SetAnim::default(), next).scroll == d.scroll {
+                break;
+            }
+            scroll = next;
+        }
+        assert_eq!(steps.len(), 30, "down and up for every number");
+        assert_eq!(choices.len(), 2);
     }
 
     #[test]

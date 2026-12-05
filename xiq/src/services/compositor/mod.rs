@@ -114,11 +114,28 @@ pub trait Backend {
     fn floats(&self) -> bool {
         true
     }
+    /// The compositor's own settings that can be changed as it runs; none
+    /// where its configuration is a file.
+    fn settings(&self) -> &[Setting] {
+        &[]
+    }
+    fn set_setting(&self, _name: &str, _value: &str) {}
     /// Lock or end the session, where the compositor itself is asked; false
     /// where a command does that.
     fn session(&self, _: SessionAct) -> bool {
         false
     }
+}
+
+/// A setting of the compositor's, as it tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub name: String,
+    pub value: String,
+    /// What a value may be, in words.
+    pub takes: String,
+    /// How to offer it: "number LEAST MOST STEP", "choice A B", ...
+    pub shape: String,
 }
 
 /// What is asked of the session as a whole.
