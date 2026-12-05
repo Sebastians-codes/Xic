@@ -57,6 +57,8 @@ fn programs_get_xics_socket_and_the_session_environment() {
     assert_eq!(value("WAYLAND_DISPLAY"), Some(Some(display)));
     assert_eq!(value("XDG_CURRENT_DESKTOP"), Some(Some("xic:GNOME".into())));
     assert_eq!(value("DISPLAY"), Some(None), "not the host's X server");
+    // A socket xic was handed is for xic alone.
+    assert_eq!(value("WAYLAND_SOCKET"), Some(None));
 }
 
 #[test]

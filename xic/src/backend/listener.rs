@@ -67,6 +67,8 @@ impl Listener {
     }
 
     pub fn child_environment(&self, command: &mut Command) {
+        // One handed to us is ours alone; a client would use it first.
+        command.env_remove("WAYLAND_SOCKET");
         command.env("WAYLAND_DISPLAY", &self.name);
     }
 
