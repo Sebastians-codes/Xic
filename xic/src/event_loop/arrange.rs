@@ -34,6 +34,7 @@ impl EventLoop {
             }
             self.server.settle_seat();
             self.desktop.set_locked(self.server.locked());
+            self.server.settle_idle();
             self.server.serve_clipboard();
             self.settle_pointer();
             self.server.tell();

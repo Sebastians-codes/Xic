@@ -10,7 +10,10 @@ use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
-use super::{Board, Constraint, Inhibitor, LayerSurface, LockSurface, Origin, SERVER_ID, Visit};
+use super::{
+    Board, Constraint, Inhibition, Inhibitor, LayerSurface, LockSurface, Notification, Origin,
+    SERVER_ID, Visit,
+};
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
@@ -73,6 +76,10 @@ pub enum Data {
     LockSurface,
     /// A `zwlr_layer_surface_v1`.
     LayerSurface,
+    /// An `ext_idle_notification_v1`.
+    IdleNotification,
+    /// A `zwp_idle_inhibitor_v1`.
+    IdleInhibitor,
 }
 
 /// The latest input serials, oldest overwritten.
@@ -145,6 +152,8 @@ pub struct Resources {
     pub inhibitors: Vec<Inhibitor>,
     pub lock_surfaces: Vec<LockSurface>,
     pub layers: Vec<LayerSurface>,
+    pub idle_notifications: Vec<Notification>,
+    pub idle_inhibitors: Vec<Inhibition>,
     /// An unanswered ping: its serial and when it went.
     pub ping: Option<(u32, Duration)>,
     /// That ping has waited too long.

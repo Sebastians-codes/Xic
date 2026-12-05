@@ -130,8 +130,8 @@ pub(super) const HELD: Source = Source {
 };
 
 /// What happens by time alone, armed only while something waits for it: a
-/// held key repeating, a ping waiting too long for its answer, and a commit
-/// waiting for its time.
+/// held key repeating, a ping waiting too long for its answer, a commit
+/// waiting for its time, and the user about to count as idle.
 pub(super) const TIMERS: Source = Source {
     watch: |_| {},
     due: |event_loop| {
@@ -139,6 +139,7 @@ pub(super) const TIMERS: Source = Source {
             event_loop.desktop.deadline(),
             event_loop.server.ping_deadline(),
             event_loop.server.commit_deadline(),
+            event_loop.server.idle_deadline(),
         ];
         due.into_iter().flatten().min()
     },

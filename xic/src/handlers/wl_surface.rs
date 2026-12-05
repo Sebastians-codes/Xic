@@ -27,6 +27,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             let resources = &mut *cx.resources;
             resources.sync.forget(|s| s.surface == surface);
             resources.lock_surfaces.retain(|l| l.surface != surface);
+            resources.idle_inhibitors.retain(|i| i.surface != surface);
             cx.remove_layer(|l| l.surface == surface)?;
             let resources = &mut *cx.resources;
             resources.surfaces.destroy(surface, &mut resources.effects);

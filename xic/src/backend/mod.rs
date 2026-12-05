@@ -110,3 +110,18 @@ pub enum Event {
     /// The window or the session is gone.
     Closed,
 }
+
+impl Event {
+    /// Something the user did, which ends their being idle.
+    pub fn from_the_user(&self) -> bool {
+        matches!(
+            self,
+            Event::Key { .. }
+                | Event::Pointer { .. }
+                | Event::Button { .. }
+                | Event::Wheel { .. }
+                | Event::Axis { .. }
+                | Event::Relative(_)
+        )
+    }
+}

@@ -6,6 +6,7 @@
 mod events;
 mod extra;
 mod holds;
+mod idle;
 mod input;
 mod layer;
 mod lock;

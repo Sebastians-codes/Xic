@@ -2,6 +2,8 @@
 //! routes: it parses a request with the generated code, calls its handler and
 //! destroys the object after a destructor.
 
+pub mod ext_idle_notification_v1;
+pub mod ext_idle_notifier_v1;
 pub mod ext_session_lock_manager_v1;
 pub mod ext_session_lock_surface_v1;
 pub mod ext_session_lock_v1;
@@ -51,6 +53,8 @@ pub mod xdg_wm_base;
 pub mod zwlr_layer_shell_v1;
 pub mod zwlr_layer_surface_v1;
 pub mod zwp_confined_pointer_v1;
+pub mod zwp_idle_inhibit_manager_v1;
+pub mod zwp_idle_inhibitor_v1;
 pub mod zwp_keyboard_shortcuts_inhibit_manager_v1;
 pub mod zwp_keyboard_shortcuts_inhibitor_v1;
 pub mod zwp_linux_buffer_params_v1;
@@ -110,6 +114,10 @@ pub fn request(
         Iface::ZxdgDecorationManagerV1 => route!(zxdg_decoration_manager_v1),
         Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
         Iface::WlSeat => route!(wl_seat),
+        Iface::ExtIdleNotifierV1 => route!(ext_idle_notifier_v1),
+        Iface::ExtIdleNotificationV1 => route!(ext_idle_notification_v1),
+        Iface::ZwpIdleInhibitManagerV1 => route!(zwp_idle_inhibit_manager_v1),
+        Iface::ZwpIdleInhibitorV1 => route!(zwp_idle_inhibitor_v1),
         Iface::ZwlrLayerShellV1 => route!(zwlr_layer_shell_v1),
         Iface::ZwlrLayerSurfaceV1 => route!(zwlr_layer_surface_v1),
         Iface::ExtSessionLockManagerV1 => route!(ext_session_lock_manager_v1),

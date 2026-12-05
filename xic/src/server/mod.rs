@@ -12,6 +12,7 @@ mod cursor;
 mod dmabuf;
 mod drag;
 mod error;
+mod idle;
 mod input;
 mod invariants;
 mod layers;
@@ -48,6 +49,7 @@ pub use cursor::Cursor;
 pub use dmabuf::Offer;
 pub use drag::{Actions, Dnd, Reply};
 pub use error::Fault;
+pub use idle::{Idle, Inhibition, Notification};
 pub use input::{Hit, REPEAT, Seat, Under};
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lock::{Lock, LockRef, LockSurface};
@@ -118,6 +120,7 @@ pub struct Shared {
     /// The session lock.
     pub lock: Lock,
     pub layers: Layers,
+    pub idle: Idle,
     /// A surface that has the keyboard instead of any window.
     pub keyboard: Option<(ClientId, u32)>,
     /// Who has the selections.
@@ -222,6 +225,7 @@ impl Server {
                 boards: Boards::default(),
                 lock: Lock::default(),
                 layers: Layers::default(),
+                idle: Idle::default(),
                 keyboard: None,
                 dnd: Dnd::default(),
                 dnd_actions: Actions::default(),

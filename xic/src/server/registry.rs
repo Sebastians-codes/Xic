@@ -143,6 +143,16 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::LAYER_SHELL,
         bind: handlers::zwlr_layer_shell_v1::bind,
     },
+    core(
+        Iface::ExtIdleNotifierV1,
+        2,
+        handlers::ext_idle_notifier_v1::bind,
+    ),
+    core(
+        Iface::ZwpIdleInhibitManagerV1,
+        1,
+        handlers::zwp_idle_inhibit_manager_v1::bind,
+    ),
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

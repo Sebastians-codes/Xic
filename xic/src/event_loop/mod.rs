@@ -297,10 +297,17 @@ impl EventLoop {
             Input::Due => {
                 self.desktop.timeout();
                 self.server.check_pings();
+                self.server.check_idle();
             }
             Input::Host => self.hear_host(),
-            Input::Backend(Event::Relative(motion)) => self.server.relative_motion(motion),
+            Input::Backend(Event::Relative(motion)) => {
+                self.server.user_active();
+                self.server.relative_motion(motion);
+            }
             Input::Backend(event) => {
+                if event.from_the_user() {
+                    self.server.user_active();
+                }
                 // A locked pointer doesn't move: nothing else to do.
                 let event = self.restrained(event)?;
                 self.tell_of_frames(event);
