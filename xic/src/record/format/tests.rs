@@ -136,6 +136,7 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Plug(Box::new(plugged())),
         Record::Unplug(3),
         Record::Cover,
+        Record::Proxy { number: 1 },
     ]);
     records
 }

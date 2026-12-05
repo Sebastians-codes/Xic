@@ -11,6 +11,9 @@ use crate::backend::fence::Timelines;
 #[derive(Debug)]
 pub struct Shared {
     pub globals: &'static [Global],
+    /// The client that stands for many programs, X11's satellite: it gets
+    /// more of what is shared out, and its new windows wait a moment.
+    pub proxy: Option<ClientId>,
     pub effects: effects::Effects,
     pub(super) serial: u32,
     /// How many input events have had a serial.

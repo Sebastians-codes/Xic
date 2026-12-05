@@ -115,6 +115,8 @@ pub enum Input {
     Bytes(ClientId, Vec<u8>, Vec<OwnedFd>),
     /// A replayed client's connection ended.
     Gone(ClientId),
+    /// The client stands for many programs: X11's satellite.
+    Proxy(ClientId),
 }
 
 pub struct EventLoop {
@@ -363,6 +365,7 @@ impl EventLoop {
             Input::Connected(conn, trust) => added = Some(self.add(*conn, trust)),
             Input::Bytes(id, bytes, fds) => self.server.feed(id, &bytes, fds),
             Input::Gone(id) => self.server.remove(id),
+            Input::Proxy(id) => self.server.shared.proxy = Some(id),
             Input::Readable(id) => self.readable(id),
             Input::Writable(id) => {
                 self.server.flush(id);

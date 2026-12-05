@@ -218,6 +218,17 @@ writers that keep its journal committing, which is how the log thread is
 proven: before it, a write there held the loop for most of a second. ananicy renices shells and their children by name, so the scripts
 note each process's nice and class rather than trust `nice`.
 
+## X11 windows
+
+A new toplevel of `xwayland-satellite`'s (`shared.proxy`, which a recording
+keeps) is taken into the layout only after `config::X11_SETTLE`
+(`desktop/settling.rs`): one gone by then, as Steam's startup windows are,
+never moved the others. So every X11 window, games' and dialogs' too, opens
+that much later: a window has a buffer from the moment it maps, and what is
+drawn in it is not read, so only time tells a passing one. Native windows are
+taken in at once. The keyboard does not wait (`settling.keyboard`): the
+satellite needs a menu's window to have been focused to make the menu its popup.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

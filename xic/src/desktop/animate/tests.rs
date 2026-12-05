@@ -61,6 +61,7 @@ fn map(desktop: &mut Desktop, window: WindowRef) {
         Wish::Mapped {
             window,
             fullscreen: false,
+            settle: false,
         },
         now,
     );

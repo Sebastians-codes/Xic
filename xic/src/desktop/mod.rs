@@ -13,6 +13,7 @@ mod monitors;
 mod pointer;
 mod repeat;
 pub mod settings;
+mod settling;
 
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use crate::render::overlay::Overlay;
 use crate::render::scale;
 use crate::render::scene::{self, Element, Look, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
-use clients::Clients;
+use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
 pub use monitors::{Monitor, OWN, Plug};
@@ -205,9 +206,10 @@ impl Desktop {
     }
 
     /// When something is due without any event: only while a repeating key is
-    /// held, or a picture waits for clients.
+    /// held, a picture waits for clients, or a new window to be taken in.
     pub fn deadline(&self) -> Option<Duration> {
-        [self.repeat.due(), self.frame_hold]
+        let settled = self.clients.settling.due();
+        [self.repeat.due(), self.frame_hold, settled]
             .into_iter()
             .flatten()
             .min()
@@ -215,6 +217,7 @@ impl Desktop {
 
     /// Does what is due by now.
     pub fn timeout(&mut self) {
+        self.take_in_settled();
         if self.frame_hold.is_some_and(|until| until <= self.now) {
             (self.frame_hold, self.dirty) = (None, true);
         }
@@ -309,6 +312,7 @@ impl Desktop {
         let action_is_news = action != Action::Tick;
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
+        let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.layout.apply(action, self.now, &mut effects);
         let mut closing = None;
         for &effect in &effects {
@@ -326,6 +330,7 @@ impl Desktop {
             self.clients.hear(effect);
         }
         self.effects = effects;
+        self.clients.acted(deed, held);
         self.dirty = true;
         self.changed |= action_is_news;
         self.settle_fades();

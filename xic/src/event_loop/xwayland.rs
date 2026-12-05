@@ -9,9 +9,9 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::EventLoop;
 use super::restart::Restart;
 use super::sources::Source;
+use super::{EventLoop, Input};
 use crate::backend::control::peer;
 use crate::backend::satellite::Satellite;
 use crate::backend::x_display::XDisplay;
@@ -63,10 +63,10 @@ impl EventLoop {
         Ok(())
     }
 
-    /// Says `client` stands for many programs, and gets more of what is
-    /// shared out among clients.
+    /// Says `client` stands for many programs: it gets more of what is
+    /// shared out among clients, and its new windows wait a moment.
     pub fn stands_for_many(&mut self, client: ClientId) {
-        self.server.proxy = Some(client);
+        self.input(Input::Proxy(client));
     }
 
     fn start_satellite(&mut self) {
