@@ -14,6 +14,7 @@ pub mod drm_node;
 #[allow(unsafe_code)]
 pub mod fence;
 pub mod gpu_choice;
+pub mod gpu_heard;
 pub mod headless;
 #[allow(unsafe_code)]
 pub mod inotify;

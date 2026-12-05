@@ -19,6 +19,7 @@ use super::vt::{self, Switch, Terminal};
 use crate::backend::Event;
 use crate::backend::clock::Clock;
 use crate::backend::drm_node::DrmNode;
+use crate::backend::gpu_heard::{self, Waiting};
 use crate::backend::nested::Presented;
 use crate::log::Level;
 use crate::render::cpu::Pixels;
@@ -327,8 +328,13 @@ impl Drm {
             return Some(fence);
         }
         let awaited = self.screens.iter().any(|s| s.flips.awaits_gpu());
-        let wanted = awaited || self.blocked || self.gpu.renderer.reads_clients();
         let watched = self.gpu.renderer.waiting_on();
+        let wanted = gpu_heard::watched(Waiting {
+            commit: awaited,
+            blocked: self.blocked,
+            copying: self.gpu.renderer.reads_clients(),
+            reading: watched.is_some(),
+        });
         watched
             .or_else(|| self.gpu.fence.as_ref().map(AsFd::as_fd))
             .filter(|_| wanted)

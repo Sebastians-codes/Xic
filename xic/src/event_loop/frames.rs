@@ -139,7 +139,8 @@ impl EventLoop {
         });
     }
 
-    /// Shows what changed on each monitor whose backend can take a frame.
+    /// Shows what changed on each monitor whose backend can take a frame,
+    /// and writes out what that gave clients.
     pub(super) fn present(&mut self) -> io::Result<()> {
         self.give_back();
         let mut showed = std::mem::take(&mut self.showed);
@@ -166,9 +167,12 @@ impl EventLoop {
             self.capture(&showed);
         }
         self.showed = showed;
+        // What showing gave clients (buffers let go once a frame is drawn,
+        // captures, presentation) goes out now: the loop may sleep next, and
+        // a client waiting for it would wait with it.
+        let done = done.map(|()| self.give_back());
+        self.server.flush_all();
         done?;
-        // What a commit did not take is lent no longer.
-        self.give_back();
         self.backend.flush()
     }
 

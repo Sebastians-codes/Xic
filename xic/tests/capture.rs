@@ -457,3 +457,17 @@ fn a_waiting_capture_leaves_xic_idle() {
     assert_eq!(s.server.wakeups().total(), before, "something is due");
     assert!(!s.c.seen.contains(&Seen::Capture(second, Heard::Ready)));
 }
+
+#[test]
+fn a_capture_made_while_the_loop_shows_reaches_the_program_before_it_sleeps() {
+    let mut s = setup();
+    let session = s.session(0);
+    let (frame, _file) = s.take(session, &[]);
+    s.c.conn.flush().unwrap();
+    // One turn: it reads the request and draws the capture as it shows.
+    s.server.turn(Some(Duration::ZERO)).unwrap();
+    // Asleep now, it must have written what that turn made.
+    s.c.read_written();
+    let ready = Seen::Capture(frame, Heard::Ready);
+    assert!(s.c.seen.contains(&ready), "{:?}", s.c.seen);
+}

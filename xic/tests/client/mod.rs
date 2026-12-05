@@ -366,6 +366,13 @@ impl TestClient {
     }
 
     /// Reads once; whether anything arrived.
+    /// Reads what the server has already written, giving it no turn: what
+    /// a client sees while the loop sleeps.
+    pub fn read_written(&mut self) {
+        let _ = self.conn.flush();
+        while self.receive() {}
+    }
+
     fn receive(&mut self) -> bool {
         if self.closed {
             return false;

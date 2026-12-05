@@ -14,6 +14,7 @@ use super::swap::{Next, Swap};
 use super::{Nested, Presented, broken};
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{self, Access};
+use crate::backend::gpu_heard::{self, Waiting};
 use crate::log::Level;
 use crate::render::blur;
 use crate::render::capture::{self, Picture};
@@ -367,7 +368,12 @@ impl Nested {
         if let Some(fence) = window.renderer.capture_wait() {
             return Some(fence);
         }
-        let wanted = window.blocked || window.renderer.reads_clients();
+        let wanted = gpu_heard::watched(Waiting {
+            commit: false,
+            blocked: window.blocked,
+            copying: window.renderer.reads_clients(),
+            reading: window.renderer.waiting_on().is_some(),
+        });
         window.fence.as_ref().filter(|_| wanted).map(AsFd::as_fd)
     }
 
