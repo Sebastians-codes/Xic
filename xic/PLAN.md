@@ -713,8 +713,10 @@ the session from the lock screen (refused while locked).
 
 ### M6: Apps and gaming protocols (nested)
 X11 programs run through `xwayland-satellite`, started beside xic on a free
-display and again when it ends (waits double from 1 s to 30 s; given up after
-8 quick ends); it needs no protocol of xic's beyond what other clients use.
+display xic holds itself (its lock and listening sockets, handed over with
+`-listenfd`), and again on the same display when it ends (waits double from 1 s
+to 30 s; given up after 8 quick ends, and the display let go); it needs no
+protocol of xic's beyond what other clients use.
 Programs xic starts get its `DISPLAY`. Nested in a headless KWin, glxgears ran
 at 59 FPS through xic against 60 straight on KWin.
 

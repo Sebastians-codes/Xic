@@ -172,6 +172,18 @@ edge (`desktop/monitors/spread.rs`): a gap there would be one the pointer
 cannot cross. `xic set scale` scales every monitor; `wlr-output-management`
 one by one. Both are remembered while xic runs.
 
+## X11
+
+xic holds the X display itself (`backend/x_display.rs`): the lock file and both
+listening sockets, handed to `xwayland-satellite` with `-listenfd`. Don't give
+that back to the satellite: its Xwayland runs with `-displayfd`, which makes no
+lock file, so another server could take the number before or between starts.
+Holding them keeps `DISPLAY` the same across restarts, and a client that
+connects meanwhile waits for the next Xwayland. A satellite handed sockets logs
+to the system log (`journalctl`, as `xwayland-satell`), not to standard error,
+and ends whenever Xwayland does: with status 0, or by a panic (101) where it
+notices first that a connection broke.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

@@ -6,14 +6,18 @@ import csv
 import statistics
 import sys
 
-# What may grow over the loaded part of a run, how much more than at the idle
-# start the idle end may hold, and what counts as a stall.
+# How fast a column may grow under load, per hour, and how much of a rise is
+# noise whatever its rate; how much more than at the idle start the idle end
+# may hold; and what counts as a stall.
 LIMITS = {
-    "private_mib": 30.0,
+    "private_mib_per_hour": 20.0,
+    "private_mib_noise": 5.0,
     "idle_private_mib": 40.0,
-    "fds": 10.0,
+    "fds_per_hour": 6.0,
+    "fds_noise": 4.0,
     "idle_fds": 4.0,
-    "gpu_mib": 100.0,
+    "gpu_mib_per_hour": 60.0,
+    "gpu_mib_noise": 16.0,
     "widest_ms": 250.0,
     "dump_ms": 1000.0,
 }
@@ -33,13 +37,16 @@ def column(rows, name):
 
 def growth(rows, name):
     """How much a column's median rose from the first third of the loaded
-    samples to the last, the first fifth left out as warming up."""
-    rows = rows[len(rows) // 5 :]
-    values = column(rows, name)
-    if len(values) < ENOUGH:
+    samples to the last, and the hours between the two; the first fifth is
+    left out as warming up. None with too few samples to tell."""
+    rows = [r for r in rows[len(rows) // 5 :] if number(r, name) is not None]
+    if len(rows) < ENOUGH:
         return None
-    third = len(values) // 3
-    return statistics.median(values[-third:]) - statistics.median(values[:third])
+    third = len(rows) // 3
+    first, last = rows[:third], rows[-third:]
+    median = lambda part, of: statistics.median(column(part, of))
+    hours = (median(last, "seconds") - median(first, "seconds")) / 3600
+    return median(last, name) - median(first, name), hours
 
 
 def stalls(rows, limits):
@@ -70,8 +77,13 @@ def judge(rows, limits=LIMITS):
     found = []
     for name in ("private_mib", "fds", "gpu_mib"):
         grown = growth(load, name)
-        if grown is not None and grown > limits[name]:
-            found.append(f"{name} grew by {grown:.1f} under load")
+        if grown is None:
+            continue
+        rise, hours = grown
+        # Above the noise, and faster than may be.
+        allowed = max(limits[f"{name}_noise"], limits[f"{name}_per_hour"] * hours)
+        if rise > allowed:
+            found.append(f"{name} grew by {rise:.1f} in {hours * 60:.0f} min under load")
     if "idle-start" in idle and "idle-end" in idle:
         for name, limit in (("private_mib", "idle_private_mib"), ("fds", "idle_fds")):
             before = number(idle["idle-start"], name)
@@ -106,7 +118,7 @@ def main(path, limits=""):
         values = column(load, name)
         if values:
             grown = growth(load, name)
-            said = "" if grown is None else f", grown {grown:+.1f}"
+            said = "" if grown is None else f", grown {grown[0]:+.1f}"
             print(f"soak: {name}: {min(values):.1f} to {max(values):.1f}{said}")
     for why in found:
         print(f"soak: FAIL {why}")

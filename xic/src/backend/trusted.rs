@@ -27,7 +27,7 @@ fn above_standard(socket: UnixStream) -> io::Result<OwnedFd> {
 }
 
 /// Lets `fd` through an `exec`.
-fn keep(fd: RawFd) -> io::Result<()> {
+pub(super) fn keep(fd: RawFd) -> io::Result<()> {
     // SAFETY: changes one flag of a descriptor number; no memory involved.
     match unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } {
         0 => Ok(()),
