@@ -115,6 +115,8 @@ impl<'p, P: Painter> Screen<'p, P> {
             scene: Scene::default(),
             now: Duration::ZERO,
         };
+        // Motion is what is measured, as xic runs.
+        screen.desktop.change(Change::Animations(true));
         screen.send(Event::Resized(size));
         screen
     }

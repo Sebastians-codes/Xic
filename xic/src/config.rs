@@ -117,7 +117,9 @@ pub fn always_opaque(app_id: &str) -> bool {
     let family = |f: &&str| app_id.starts_with(f);
     ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
 }
-/// Windows grow in, shrink out and slide to new places (`animations`).
+/// Windows grow in, shrink out and slide to new places (`animations`). The
+/// xic binary sets it at the start; the library begins with them off, as do
+/// the tests.
 pub const ANIMATIONS: bool = true;
 /// How long a window takes to grow in or shrink out, in milliseconds.
 pub const FADE_MS: u64 = 200;

@@ -13,8 +13,13 @@ use xic::render::scene::Content;
 
 const FRAME: Duration = Duration::from_millis(16);
 
+/// With animations on, as the xic binary runs; tests begin with them off.
 fn setup() -> (EventLoop, TestClient, Shell) {
     let mut server = screen();
+    server.input(Input::Set {
+        key: "animations".into(),
+        value: "on".into(),
+    });
     let mut client = TestClient::connect(&mut server);
     client.get_registry();
     client.roundtrip(&mut server);

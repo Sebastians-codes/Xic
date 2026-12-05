@@ -16,6 +16,7 @@ fn desktop(demo: u32) -> Desktop {
         demo,
         alt_is_mod: false,
     });
+    desktop.change(crate::desktop::settings::Change::Animations(true));
     desktop.handle(Event::Resized(Size { w: 1000, h: 600 }), Duration::ZERO);
     settle(&mut desktop, Duration::from_secs(1));
     desktop

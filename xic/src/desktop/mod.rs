@@ -109,7 +109,6 @@ fn layout_config() -> Config {
     };
     Config {
         workspaces: config::WORKSPACES.iter().map(declare).collect(),
-        animate_windows: config::ANIMATIONS,
         ..Config::default()
     }
 }
@@ -147,7 +146,8 @@ impl Desktop {
             follows_mouse: true,
             settings_version: 0,
             overlay: None,
-            animate: config::ANIMATIONS,
+            // Off until whoever runs it says: the xic binary turns them on.
+            animate: false,
             fades: Fades::default(),
             frame_hold: None,
             drawn_at: None,

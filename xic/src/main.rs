@@ -15,7 +15,7 @@ use xic::backend::nested::{Nested, host_socket};
 use xic::backend::signals::Signals;
 use xic::backend::tty;
 use xic::control::Request;
-use xic::event_loop::EventLoop;
+use xic::event_loop::{EventLoop, Input};
 use xic::log::{self, Level};
 use xic::render::choice::{self, Preference};
 use xic::server::Settings;
@@ -71,6 +71,12 @@ fn nested(demo: u32) -> io::Result<()> {
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
+    // After the recorder: a replay turns them on as this run did.
+    let animations = if config::ANIMATIONS { "on" } else { "off" };
+    server.input(Input::Set {
+        key: "animations".to_owned(),
+        value: animations.to_owned(),
+    });
     server.end_on(signals);
     server.use_system_randomness()?;
     server.wait_for_monitor()?;

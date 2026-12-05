@@ -338,7 +338,11 @@ fn a_timed_picture_is_on_time_when_the_host_shows_a_refresh_late() {
 
 #[test]
 fn video_is_shown_evenly_while_its_window_grows_in() {
-    let (host, server) = nested(false, None);
+    let (host, mut server) = nested(false, None);
+    server.input(xic::event_loop::Input::Set {
+        key: "animations".into(),
+        value: "on".into(),
+    });
     let p = joined_moving(host, server);
     assert!(p.server.desktop().animating(), "still growing in");
     play(p, 60);
