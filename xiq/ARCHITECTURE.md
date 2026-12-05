@@ -212,7 +212,9 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
   generated from there) on xiq's one Wayland connection, which is the one xic
   trusts; no fd of its own. Window order by focus is kept here. Locking is
   asked of xic (`lock`), since a locker xiq started would not be trusted, and
-  `locked` is what the suspend waits for. Logging out is its `quit`.
+  `locked` is what the suspend waits for. Logging out is its `quit`. xic's
+  live settings come over the same protocol and are the settings panel's xic
+  page (`app/settings/xic.rs`), which names none of them.
 - niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
   pushed up front, incremental events after. Actions (`FocusWorkspace` by id)
   use a short-lived second connection.
