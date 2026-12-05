@@ -1,5 +1,6 @@
 use std::os::unix::net::UnixStream;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::scratch::Scratch;
@@ -22,7 +23,15 @@ fn accepts_the_first_display_nobody_holds_and_holds_it_until_dropped() {
     assert_eq!(XDisplay::claim(&root).unwrap().number, 1);
     drop(held);
     assert!(!root.join(".X0-lock").exists() && !socket.exists());
-    assert!(abstract_connect(&socket).is_err());
+    // A child another test is starting has the socket too, until it runs.
+    let dropped = Instant::now();
+    while abstract_connect(&socket).is_ok() {
+        assert!(
+            dropped.elapsed() < Duration::from_secs(1),
+            "still listening"
+        );
+        std::thread::yield_now();
+    }
 }
 
 #[test]
