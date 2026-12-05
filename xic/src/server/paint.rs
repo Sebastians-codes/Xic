@@ -5,6 +5,7 @@ use layout::{Point, Rect};
 
 use super::{Client, ClientId, Hit, Server, WindowRef};
 use crate::config;
+use crate::render::blur::Blur;
 use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
 use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::{HISTORY, Surface, SurfaceId};
@@ -148,8 +149,16 @@ impl Server {
         let Some(area) = pieces().reduce(around) else {
             return;
         };
-        let content = Content::Backdrop(Backdrop { key, area });
-        out.extend(pieces().map(|piece| Element::new(content, piece, 0)));
+        // The scene's look gives it its strength.
+        let blur = Blur::default();
+        let content = Content::Backdrop(Backdrop { key, area, blur });
+        // Rounded, if the surface is, by what the surface is rounded of.
+        let shape = clip.unwrap_or(place);
+        out.extend(pieces().map(|piece| {
+            let mut element = Element::new(content, piece, 0);
+            element.clip = Some(shape);
+            element
+        }));
     }
 
     /// Whether the window's app is one that is never seen through.

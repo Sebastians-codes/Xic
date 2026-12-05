@@ -1,10 +1,12 @@
 //! `xic-bench --pace FPS [SECONDS]`: how evenly the compositor at
 //! `WAYLAND_DISPLAY` shows a window drawing that often.
 //!
-//! `xic-bench [--vulkan] [--effects] [WIDTH HEIGHT]`: the CPU time of
-//! composed frames on the demo scene, drawn by the CPU renderer or the Vulkan
-//! one (then with the GPU's time too), with `--effects` rounded and seen
-//! through as SPEC.md has it. Measure an optimized build:
+//! `xic-bench [--vulkan [--blur]] [--effects] [WIDTH HEIGHT]`: the CPU time
+//! of composed frames on the demo scene, drawn by the CPU renderer or the
+//! Vulkan one (then with the GPU's time too), with `--effects` rounded and
+//! seen through as SPEC.md has it, and with `--blur` under a blurred bar
+//! across the top and a blurred panel in the middle. Measure an optimized
+//! build:
 //! `cargo run --release --bin xic-bench`.
 #![deny(unsafe_code)]
 
@@ -18,9 +20,11 @@ use xic::backend::nested::{host_socket, pace};
 use xic::backend::{cpu_time, gpu_choice};
 use xic::bench::{self, CpuPainter, Measured, Painter};
 use xic::log::{self, Level};
+use xic::render::blur::{self, Blur};
 use xic::render::cpu::{self, NoPixels};
-use xic::render::scene::Scene;
+use xic::render::scene::{Backdrop, Content, Element, Scene, SurfaceKey};
 use xic::render::vulkan::Renderer;
+use xic::server::Handle;
 
 const DEMO: u32 = 5;
 const ROUNDS: usize = 20;
@@ -31,11 +35,41 @@ struct VulkanPainter {
     renderer: Renderer,
     holds: Option<Scene>,
     areas: Vec<Rect>,
+    /// The scene with the blurred places put over it, if asked for.
+    blurred: Option<Scene>,
+}
+
+/// The scene with a bar and a panel that ask for blur laid over it.
+fn with_blur(into: &mut Scene, scene: &Scene) {
+    into.copy_from(scene);
+    let (w, h) = (scene.size.w, scene.size.h);
+    let places = [
+        Rect::new(0, 0, w, 40),
+        Rect::new(w / 3, h / 4, w / 3, h / 2),
+    ];
+    for (n, area) in (1..).zip(places) {
+        let key = SurfaceKey {
+            client: Handle::made(n),
+            surface: Handle::made(n),
+        };
+        let blur = Blur::default();
+        let content = Content::Backdrop(Backdrop { key, area, blur });
+        into.elements.push(Element::new(content, area, 0));
+    }
 }
 
 impl Painter for VulkanPainter {
     fn paint(&mut self, scene: &Scene) -> u64 {
+        let mut blurred = self.blurred.take();
+        let scene = match &mut blurred {
+            Some(into) => {
+                with_blur(into, scene);
+                into
+            }
+            None => scene,
+        };
         cpu::damage(self.holds.as_ref(), scene, &mut self.areas);
+        blur::spread(scene, &mut self.areas);
         // The demo has no client windows.
         let whole = self.holds.as_ref().is_none_or(|h| h.size != scene.size);
         let drawn = match whole {
@@ -48,6 +82,7 @@ impl Painter for VulkanPainter {
             fail(&error.to_string());
         }
         self.holds.get_or_insert_default().copy_from(scene);
+        self.blurred = blurred;
         let area = |r: &Rect| r.size.w as u64 * r.size.h as u64;
         self.areas.iter().map(area).sum()
     }
@@ -76,17 +111,18 @@ fn size(args: &[String]) -> Option<Size> {
     }
 }
 
-fn report(size: Size, vulkan: bool, effects: bool) -> io::Result<()> {
+fn report(size: Size, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let build = if cfg!(debug_assertions) {
         "dev build"
     } else {
         "release build"
     };
-    let look = if effects {
-        "with effects"
-    } else {
-        "no effects"
+    let look = match (effects, blurred) {
+        (true, true) => "with effects and blur",
+        (true, false) => "with effects",
+        (false, true) => "with blur",
+        (false, false) => "no effects",
     };
     writeln!(
         out,
@@ -101,6 +137,7 @@ fn report(size: Size, vulkan: bool, effects: bool) -> io::Result<()> {
             renderer,
             holds: None,
             areas: Vec::new(),
+            blurred: blurred.then(Scene::default),
         };
         bench::run(size, DEMO, effects, ROUNDS, &mut painter, cpu_time::thread)
     } else {
@@ -145,13 +182,14 @@ fn main() -> ExitCode {
         return ended(pace(rate, length));
     }
     let vulkan = taken(&mut args, "--vulkan");
+    let blurred = vulkan && taken(&mut args, "--blur");
     let effects = taken(&mut args, "--effects");
     let Some(size) = size(&args) else {
-        let usage = "usage: xic-bench [--vulkan] [--effects] [WIDTH HEIGHT]";
+        let usage = "usage: xic-bench [--vulkan [--blur]] [--effects] [WIDTH HEIGHT]";
         xic::log!(Level::Error, "{usage}");
         return ExitCode::from(2);
     };
-    ended(report(size, vulkan, effects))
+    ended(report(size, vulkan, [effects, blurred]))
 }
 
 /// Whether `flag` leads what is left of the arguments; it is taken off.

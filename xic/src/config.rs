@@ -134,6 +134,10 @@ pub const X_ROOT: &str = "/tmp";
 pub const BACKGROUND_EFFECT: bool = true;
 pub const BLUR_PASSES: i32 = 3;
 pub const BLUR_OFFSET: i32 = 4;
+/// What the blurred picture's colours are deepened by, and the grain put on
+/// it (SPEC.md).
+pub const BLUR_SATURATION: f32 = 1.2;
+pub const BLUR_NOISE: f32 = 0.03;
 
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;

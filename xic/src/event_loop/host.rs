@@ -34,6 +34,7 @@ impl EventLoop {
                 Err(error) => crate::log!(Level::Info, "no explicit sync for clients: {error}"),
             }
         }
+        self.hear_renderer();
         if let Some((keymap, size)) = keymap {
             self.input(Input::Keymap(keymap, size));
         }
@@ -48,6 +49,17 @@ impl EventLoop {
             });
         }
         self.from_host = clipboard;
+    }
+
+    /// Takes note of what the nested window's renderer can now do: it starts
+    /// as the host is heard, and may give way to the CPU's at any picture.
+    pub(super) fn hear_renderer(&mut self) {
+        let Backend::Nested(nested) = &mut self.backend else {
+            return;
+        };
+        if let Some(can) = nested.take_blurs() {
+            self.input(Input::RendererBlurs(can));
+        }
     }
 
     /// Passes on to the host what our clients did with the selections and

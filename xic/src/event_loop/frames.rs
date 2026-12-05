@@ -83,6 +83,7 @@ impl EventLoop {
         let showed = self.show()?;
         // First, so that nothing the frame reads is given back meanwhile.
         self.tell_reading();
+        self.hear_renderer();
         if let Some(picture) = showed.timed {
             self.input(Input::Backend(Event::Composed { picture }));
         }

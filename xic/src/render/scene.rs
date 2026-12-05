@@ -30,6 +30,8 @@ pub enum Content {
 pub struct Backdrop {
     pub key: SurfaceKey,
     pub area: Rect,
+    /// How strong, as the look has it: another strength, another picture.
+    pub blur: Blur,
 }
 
 /// Names a client's surface.
@@ -431,6 +433,11 @@ pub fn build(
     }
     layers(Plane::Popups, elements);
     layers(Plane::Drag, elements);
+    for element in elements {
+        if let Content::Backdrop(backdrop) = &mut element.content {
+            backdrop.blur = look.blur;
+        }
+    }
 }
 
 #[cfg(test)]

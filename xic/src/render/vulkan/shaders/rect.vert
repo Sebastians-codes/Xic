@@ -10,8 +10,10 @@ layout(location = 5) in uvec2 step;
 layout(location = 6) in ivec4 shape;
 layout(location = 7) in uint rounding;
 
+// The size of what is drawn into, and where on the monitor it begins.
 layout(push_constant) uniform Screen {
     vec2 size;
+    vec2 origin;
 } screen;
 
 layout(location = 0) flat out vec4 paint;
@@ -29,7 +31,7 @@ const vec2 CORNERS[6] = vec2[](
 
 void main() {
     vec2 at = vec2(rect.xy) + CORNERS[gl_VertexIndex] * vec2(rect.zw);
-    gl_Position = vec4(at / screen.size * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4((at - screen.origin) / screen.size * 2.0 - 1.0, 0.0, 1.0);
     paint = colour;
     first = rect.xy;
     from = uvec4(source, step);

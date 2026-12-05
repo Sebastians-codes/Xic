@@ -92,6 +92,7 @@ fn every_record() -> Vec<Record<'static>> {
             formats: vec![format],
         },
         Record::Timelines,
+        Record::Blurs(true),
         Record::Answer(Answer::Length(None)),
         Record::Answer(Answer::Length(Some(4096))),
         Record::Answer(Answer::Busy(false)),

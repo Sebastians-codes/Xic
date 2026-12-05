@@ -159,7 +159,7 @@ fn join(a: Rect, b: Rect) -> Rect {
 }
 
 /// Adds damage so that no two rectangles overlap: nothing is drawn twice.
-fn add(out: &mut Vec<Rect>, mut rect: Rect) {
+pub(crate) fn add(out: &mut Vec<Rect>, mut rect: Rect) {
     if empty(rect) {
         return;
     }

@@ -15,6 +15,7 @@ use super::{Nested, Presented, broken};
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{self, Access};
 use crate::log::Level;
+use crate::render::blur;
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
 use crate::render::vulkan::{self, Export, Renderer};
@@ -112,6 +113,12 @@ impl Nested {
         self.offer.take()
     }
 
+    /// Whether blur can be drawn, once each time that changes: the GPU's
+    /// renderer blurs, the CPU's never.
+    pub fn take_blurs(&mut self) -> Option<bool> {
+        self.blurs.take()
+    }
+
     /// Whether the window is drawn by the GPU.
     pub fn on_gpu(&self) -> bool {
         matches!(self.painter, Painter::Gpu(_))
@@ -130,6 +137,7 @@ impl Nested {
         self.drop_held();
         crate::log!(Level::Warn, "drawing with the CPU: {why}");
         self.painter = Painter::Cpu;
+        self.blurs = Some(false);
     }
 
     /// The host has said all it takes: starts Vulkan if it can be used.
@@ -149,6 +157,7 @@ impl Nested {
         }
         crate::log!(Level::Info, "drawing on {}", renderer.description());
         self.offer = renderer.client_formats();
+        self.blurs = Some(true);
         self.painter = Painter::Gpu(Box::new(GpuWindow {
             renderer,
             modifiers,
@@ -206,6 +215,8 @@ impl Nested {
         }
         let shown = (!window.shown.elements.is_empty()).then_some(&window.shown);
         cpu::damage(shown, scene, &mut window.changed);
+        // A change within a blur's reach shows all over its area.
+        blur::spread(scene, &mut window.changed);
         if window.changed.is_empty() {
             if !again {
                 return Ok(Presented::Done);
@@ -220,6 +231,7 @@ impl Nested {
             Next::Wait => return Ok(Presented::Later),
         };
         cpu::damage(window.swap.holds(index), scene, &mut window.stale);
+        blur::spread(scene, &mut window.stale);
         window
             .renderer
             .draw_image(index, scene, &window.stale, pixels)

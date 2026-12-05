@@ -87,6 +87,8 @@ pub enum Record<'a> {
     },
     /// Clients may synchronize explicitly from now on.
     Timelines,
+    /// Whether what draws the monitor can blur from now on.
+    Blurs(bool),
     /// What the system answered while the record before was run.
     Answer(Answer),
 }
@@ -185,6 +187,10 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         }
         Record::Offer { device, formats } => sharing::put_offer(out, *device, formats),
         Record::Timelines => out.push(16),
+        Record::Blurs(can) => {
+            out.push(18);
+            put32(out, u32::from(*can));
+        }
         Record::Answer(answer) => sharing::put_answer(out, *answer),
         Record::Keymap(size) => {
             out.push(9);
@@ -337,6 +343,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         12 => Record::Entropy(body.take(16)?.try_into().ok()?),
         15 => sharing::offer(body)?,
         16 => Record::Timelines,
+        18 => Record::Blurs(body.flag()?),
         17 => Record::Answer(sharing::answer(body)?),
         14 => Record::Set {
             key: text(body)?,

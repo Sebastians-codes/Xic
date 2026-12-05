@@ -18,6 +18,13 @@ fn words(spirv: &[u8]) -> Vec<u32> {
     words.iter().map(|&w| u32::from_le_bytes(w)).collect()
 }
 
+/// What both shaders are told of the target: its size and where on the
+/// monitor it begins, four floats.
+pub const SCREEN: u32 = 16;
+pub const STAGES: vk::ShaderStageFlags = vk::ShaderStageFlags::from_raw(
+    vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw(),
+);
+
 pub struct Pipeline {
     device: ash::Device,
     pub layout: vk::PipelineLayout,
@@ -42,8 +49,8 @@ impl Pipeline {
         cache: vk::PipelineCache,
     ) -> Result<Self, Error> {
         let size = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::VERTEX)
-            .size(8)];
+            .stage_flags(STAGES)
+            .size(SCREEN)];
         let sets = [textures];
         let info = vk::PipelineLayoutCreateInfo::default()
             .push_constant_ranges(&size)
@@ -70,7 +77,7 @@ impl Pipeline {
     }
 }
 
-fn module(device: &ash::Device, spirv: &[u8]) -> Result<vk::ShaderModule, Error> {
+pub(super) fn module(device: &ash::Device, spirv: &[u8]) -> Result<vk::ShaderModule, Error> {
     let code = words(spirv);
     let info = vk::ShaderModuleCreateInfo::default().code(&code);
     // SAFETY: valid SPIR-V that we compiled and committed.

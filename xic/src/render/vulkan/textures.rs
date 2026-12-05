@@ -17,6 +17,8 @@ use super::{Error, call};
 use crate::render::cpu::Pixels;
 use crate::surface::dmabuf::Dmabuf;
 
+mod array;
+
 /// What an upload pass recorded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Recorded {
@@ -99,55 +101,6 @@ impl Textures {
         self.imports.available()
     }
 
-    /// The array the shader reads: places may be empty, and may be filled
-    /// while recorded commands refer to the set.
-    fn describe(&mut self) -> Result<(), Error> {
-        let flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND
-            | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND];
-        let mut binding_flags =
-            vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
-        let bindings = [vk::DescriptorSetLayoutBinding::default()
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(SLOTS)
-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
-        let layout = vk::DescriptorSetLayoutCreateInfo::default()
-            .bindings(&bindings)
-            .flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL)
-            .push_next(&mut binding_flags);
-        let sizes = [vk::DescriptorPoolSize {
-            ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-            descriptor_count: SLOTS,
-        }];
-        let pool = vk::DescriptorPoolCreateInfo::default()
-            .max_sets(1)
-            .pool_sizes(&sizes)
-            .flags(vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND);
-        let sampler = vk::SamplerCreateInfo::default();
-        // SAFETY: a live device; the infos live across the calls, and what is
-        // made is kept in `self`.
-        unsafe {
-            let device = &self.device;
-            self.sampler = call("vkCreateSampler", device.create_sampler(&sampler, None))?;
-            self.layout = call(
-                "vkCreateDescriptorSetLayout",
-                device.create_descriptor_set_layout(&layout, None),
-            )?;
-            self.pool = call(
-                "vkCreateDescriptorPool",
-                device.create_descriptor_pool(&pool, None),
-            )?;
-            let layouts = [self.layout];
-            let sets = vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(self.pool)
-                .set_layouts(&layouts);
-            self.set = call(
-                "vkAllocateDescriptorSets",
-                device.allocate_descriptor_sets(&sets),
-            )?[0];
-        }
-        Ok(())
-    }
-
     /// Destroys the texture in a slot. Nothing may be drawing.
     pub fn discard(&mut self, slot: u32) {
         let Some(texture) = self.slots.get_mut(slot as usize) else {
@@ -223,19 +176,8 @@ impl Textures {
                 self.device.create_image_view(&view, None),
             )?;
         }
-        let images = [vk::DescriptorImageInfo {
-            sampler: self.sampler,
-            image_view: texture.view,
-            image_layout: layout,
-        }];
-        let write = [vk::WriteDescriptorSet::default()
-            .dst_set(self.set)
-            .dst_array_element(slot)
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .image_info(&images)];
-        // SAFETY: a set made for updating while commands refer to it, and a
-        // view that lives until the slot is discarded.
-        unsafe { self.device.update_descriptor_sets(&write, &[]) };
+        let view = texture.view;
+        self.point(slot, view, layout);
         Ok(())
     }
 

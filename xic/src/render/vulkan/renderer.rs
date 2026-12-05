@@ -12,6 +12,7 @@ use ash::vk;
 use layout::{Rect, Size};
 
 use super::Error;
+use super::blur::{Blurring, Under, plan};
 use super::buffer::{Buffer, CAPACITY, Frame};
 use super::cache::{Cache, Limits, Upload};
 use super::commands::Commands;
@@ -35,6 +36,7 @@ pub struct Renderer {
     // In the order they must be destroyed: the device last.
     images: Vec<Image>,
     readback: Option<Buffer>,
+    blur: Blurring,
     frame: Frame,
     pipeline: Pipeline,
     textures: Textures,
@@ -77,12 +79,14 @@ impl Renderer {
         limits.side = limits.side.min(device.largest_side);
         let textures = Textures::new(&device)?;
         let file = kept.map(|dir| device.cache_file(dir));
-        let pipeline = store::with(&device.raw, file.as_deref(), |cache| {
-            Pipeline::new(&device.raw, textures.layout, cache)
+        let (pipeline, blur) = store::with(&device.raw, file.as_deref(), |cache| {
+            let pipeline = Pipeline::new(&device.raw, textures.layout, cache)?;
+            Ok((pipeline, Blurring::new(&device, cache)?))
         })?;
         Ok(Renderer {
             images: Vec::new(),
             readback: None,
+            blur,
             frame: Frame::new(&device)?,
             pipeline,
             textures,
@@ -145,6 +149,7 @@ impl Renderer {
         self.finish()?;
         self.images.clear();
         self.readback = None;
+        self.blur.forget();
         Ok(())
     }
 
@@ -225,11 +230,20 @@ impl Renderer {
         if self.refused.iter().any(|slot| self.imported.contains(slot)) {
             return Err(Error::NoFrame);
         }
+        let planned = self.blur.plan(&self.device, &self.textures, scene);
+        self.checked(planned)?;
         self.write(scene, areas)?;
+        let blurs = !self.blur.work.is_empty();
+        if blurs {
+            let with = (&self.pipeline, self.textures.set);
+            let recorded = self
+                .blur
+                .record(&self.commands, scene.size, &self.frame, with);
+            self.checked(recorded)?;
+        }
         let image = &self.images[index];
-        let submitted = self
-            .commands
-            .submit_frame(image, recorded.before, recorded.after);
+        let parts = [recorded.before, blurs, recorded.after];
+        let submitted = self.commands.submit_frame(image, parts);
         self.checked(submitted)?;
         self.images[index].fresh = false;
         self.drawing = true;
@@ -240,34 +254,59 @@ impl Renderer {
     /// Writes the rectangles of the frame, making room first if there are
     /// more than ever before.
     fn write(&mut self, scene: &Scene, areas: &[Rect]) -> Result<(), Error> {
-        let mut count = self.put(scene, areas);
+        let (mut shown, mut count) = self.put(scene, areas);
         if count > CAPACITY {
             return Err(Error::TooMuch);
         }
         if count > self.frame.room {
             self.grow(count)?;
-            count = self.put(scene, areas);
+            (shown, count) = self.put(scene, areas);
         }
-        self.frame.count(count as u32);
+        debug_assert!(count >= shown);
+        self.frame.count(shown as u32);
         Ok(())
     }
 
-    /// Writes the rectangles there is room for and counts all.
-    fn put(&mut self, scene: &Scene, areas: &[Rect]) -> usize {
-        let (cache, frame) = (&self.cache, &mut self.frame);
+    /// Writes the rectangles there is room for: the frame's, then those of
+    /// what lies under each blurred picture to make. Counts the frame's, and
+    /// all.
+    fn put(&mut self, scene: &Scene, areas: &[Rect]) -> (usize, usize) {
+        let (cache, frame, blur) = (&self.cache, &mut self.frame, &mut self.blur);
         let mut count = 0;
-        instances::each(
-            scene,
-            areas,
-            |key| cache.texture(key),
-            |instance| {
-                if count < frame.room {
-                    frame.put(count, instance);
-                }
-                count += 1;
-            },
-        );
-        count
+        let mut put = |below: usize, areas: &[Rect], blur: &Blurring, count: &mut usize| {
+            instances::each_below(
+                scene,
+                below,
+                areas,
+                |key| cache.texture(key),
+                |key| blur.slot(key),
+                |instance| {
+                    if *count < frame.room {
+                        frame.put(*count, instance);
+                    }
+                    *count += 1;
+                },
+            );
+        };
+        put(scene.elements.len(), areas, blur, &mut count);
+        let shown = count;
+        blur.under.clear();
+        for index in 0..blur.work.len() {
+            let work = blur.work[index];
+            let under = [plan::places(work.backdrop, scene.size).under];
+            let first = count;
+            put(work.at, &under, blur, &mut count);
+            blur.under.push(Under {
+                first: first as u32,
+                count: (count - first) as u32,
+            });
+        }
+        (shown, count)
+    }
+
+    /// How many blurred pictures have been made so far.
+    pub fn blurred(&self) -> u64 {
+        self.blur.made
     }
 
     /// Nothing is in flight: the last frame has been waited for.
