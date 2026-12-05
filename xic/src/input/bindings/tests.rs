@@ -220,3 +220,56 @@ fn accepts_mod_binds_as_such_and_rejects_media_keys_and_the_exit() {
     assert!(!bound(key::VOLUME_UP, 0));
     assert!(!bound(key::BACKSPACE, 0x0c));
 }
+
+const CTRL_ALT: Held = Held {
+    shift: false,
+    ctrl: true,
+    alt: true,
+    logo: false,
+};
+
+#[test]
+fn accepts_ctrl_alt_function_keys_as_terminal_switches() {
+    for (code, vt) in [
+        (key::F1, 1),
+        (key::F2, 2),
+        (key::F10, 10),
+        (key::F11, 11),
+        (key::F12, 12),
+    ] {
+        assert_eq!(
+            press(code, CTRL_ALT, false),
+            Some(Command::Session(Session::SwitchVt(vt)))
+        );
+    }
+    assert!(while_locked(&Command::Session(Session::SwitchVt(2))));
+}
+
+#[test]
+fn rejects_function_keys_without_both_ctrl_and_alt() {
+    let ctrl = Held {
+        alt: false,
+        ..CTRL_ALT
+    };
+    for held in [Held::default(), ctrl, ALT, LOGO] {
+        assert_eq!(press(key::F2, held, false), None, "{held:?}");
+    }
+}
+
+#[test]
+fn accepts_mod_space_as_the_next_layout() {
+    assert_eq!(
+        press(key::SPACE, LOGO, false),
+        Some(Command::Session(Session::NextLayout))
+    );
+    assert!(while_locked(&Command::Session(Session::NextLayout)));
+}
+
+#[test]
+fn rejects_space_without_mod_or_with_shift() {
+    assert_eq!(press(key::SPACE, Held::default(), false), None);
+    assert_ne!(
+        press(key::SPACE, SHIFT, false),
+        Some(Command::Session(Session::NextLayout))
+    );
+}

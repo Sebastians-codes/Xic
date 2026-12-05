@@ -47,6 +47,8 @@ pub struct Desktop {
     swallowed: Vec<u32>,
     /// Programs the binds asked to be started.
     spawns: Vec<Spawn>,
+    /// What keys asked of the session on hardware.
+    asks: Vec<bindings::Session>,
     /// Where the pointer is among the monitors, while it is on one.
     pointer: Option<Point>,
     /// And on which.
@@ -115,6 +117,7 @@ impl Desktop {
             held: Held::default(),
             swallowed: Vec::new(),
             spawns: Vec::new(),
+            asks: Vec::new(),
             pointer: None,
             over: None,
             on_popup: false,

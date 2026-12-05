@@ -1,0 +1,11 @@
+RepeatInfo { rate: 25, delay: 600ms }
+Modifiers(0)
+ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }
+Key { code: 42, pressed: true }
+Modifiers(1)
+ModifierState { depressed: 1, latched: 0, locked: 0, group: 0 }
+Key { code: 30, pressed: true }
+Key { code: 30, pressed: false }
+Key { code: 42, pressed: false }
+Modifiers(0)
+ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }

@@ -1,0 +1,144 @@
+//! Recorded evdev streams (`streams/*.stream`) through the seat, against the
+//! events they gave (`*.golden`; `XIC_BLESS=1` approves new output).
+
+use layout::Size;
+
+use super::*;
+use crate::input::stream::{Line, parse_line};
+
+/// The backend events a stream comes to, one a line, on a 1000x600 monitor.
+fn run(stream: &str) -> String {
+    let mut inputs = Inputs::default();
+    inputs.set_size(Size { w: 1000, h: 600 });
+    let mut out = Vec::new();
+    inputs.start(&mut out);
+    for line in stream.lines() {
+        match parse_line(line) {
+            Some(Line::Device(device, what, geometry)) => inputs.add(device, what, geometry),
+            Some(Line::Event(device, raw)) => inputs.feed(device, &raw, &mut out),
+            Some(Line::NextGroup) => inputs.next_group(&mut out),
+            None => {}
+        }
+    }
+    out.iter().map(|e| format!("{e:?}\n")).collect()
+}
+
+fn matches(name: &str) {
+    let dir = format!("{}/src/input/devices/streams", env!("CARGO_MANIFEST_DIR"));
+    let stream = std::fs::read_to_string(format!("{dir}/{name}.stream")).unwrap();
+    let got = run(&stream);
+    let path = format!("{dir}/{name}.golden");
+    if std::env::var_os("XIC_BLESS").is_some() {
+        std::fs::write(&path, &got).unwrap();
+    }
+    let wanted = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(got, wanted, "{name}: XIC_BLESS=1 approves");
+}
+
+#[test]
+fn typing_with_shift_and_a_held_key_s_repeats() {
+    matches("typing");
+}
+
+#[test]
+fn a_mod_bind_and_the_emergency_exit() {
+    matches("binds");
+}
+
+#[test]
+fn alt_gr_is_alt_in_us_and_level_three_in_se() {
+    matches("layouts");
+}
+
+#[test]
+fn a_key_held_on_two_keyboards_counts_once() {
+    matches("two_keyboards");
+}
+
+#[test]
+fn a_mouse_moves_slow_and_fast_clicks_and_scrolls_by_steps() {
+    matches("mouse");
+}
+
+#[test]
+fn a_touchpad_moves_taps_scrolls_and_clicks() {
+    matches("touchpad");
+}
+
+#[test]
+fn a_touchpad_ignores_a_touch_begun_while_typing() {
+    matches("touchpad_typing");
+}
+
+#[test]
+fn what_a_device_said_after_losing_events_counts_from_its_next_report() {
+    matches("dropped");
+}
+
+#[test]
+fn a_device_unplugged_with_keys_down_lets_them_go() {
+    let keyboard = Device {
+        major: 13,
+        minor: 66,
+    };
+    let mut inputs = Inputs::default();
+    let what = What {
+        keyboard: true,
+        ..What::default()
+    };
+    inputs.add(keyboard, what, None);
+    let mut out = Vec::new();
+    let key = |code, value| Raw {
+        time: Duration::from_secs(1),
+        kind: EV_KEY,
+        code,
+        value,
+    };
+    inputs.feed(keyboard, &key(125, 1), &mut out);
+    inputs.feed(keyboard, &key(30, 1), &mut out);
+    out.clear();
+    inputs.remove(keyboard, &mut out);
+    let released: Vec<_> = out
+        .iter()
+        .filter(|e| matches!(e, Event::Key { pressed: false, .. }))
+        .collect();
+    assert_eq!(released.len(), 2, "{out:?}");
+    assert!(out.contains(&Event::Modifiers(0)), "{out:?}");
+}
+
+#[test]
+fn leaving_the_screen_lets_every_key_go_and_keeps_num_lock() {
+    let keyboard = Device {
+        major: 13,
+        minor: 66,
+    };
+    let mut inputs = Inputs::default();
+    let what = What {
+        keyboard: true,
+        ..What::default()
+    };
+    inputs.add(keyboard, what, None);
+    let mut out = Vec::new();
+    for (code, value) in [(69, 1), (69, 0), (42, 1)] {
+        let raw = Raw {
+            time: Duration::from_secs(1),
+            kind: EV_KEY,
+            code,
+            value,
+        };
+        inputs.feed(keyboard, &raw, &mut out);
+    }
+    out.clear();
+    inputs.release_all(&mut out);
+    let last = out.last().copied();
+    assert_eq!(
+        last,
+        Some(Event::ModifierState {
+            depressed: 0,
+            latched: 0,
+            locked: 0x10,
+            group: 0
+        }),
+        "{out:?}"
+    );
+}

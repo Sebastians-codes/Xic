@@ -14,6 +14,8 @@ use xic::session::Request;
 
 #[path = "logind/fake.rs"]
 mod fake;
+#[path = "../src/scratch.rs"]
+mod scratch;
 
 use fake::{CARD, Known, LIMIT, PATH, SEAT, content, logind, told, who};
 
@@ -170,4 +172,53 @@ fn a_device_given_back_before_it_came_is_never_told_of() {
         "{heard:?}"
     );
     assert_eq!(heard.iter().filter(|m| *m == "ReleaseDevice").count(), 1);
+}
+
+/// A sysfs with one keyboard, as `udev::inputs` reads one.
+fn keyboard_sys(name: &str) -> scratch::Scratch {
+    let parent = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let sys = scratch::Scratch::under(parent, name);
+    let at = sys.join("class/input/event2");
+    std::fs::create_dir_all(at.join("device/capabilities")).unwrap();
+    std::fs::write(at.join("dev"), "13:66\n").unwrap();
+    std::fs::write(at.join("device/name"), "AT Translated Set 2 keyboard\n").unwrap();
+    for (file, bits) in [
+        ("capabilities/ev", "120013"),
+        (
+            "capabilities/key",
+            "402000007 ff803078f800d001 feffffdfffcfffff fffffffffffffffe",
+        ),
+        ("capabilities/rel", "0"),
+        ("capabilities/abs", "0"),
+        ("properties", "0"),
+    ] {
+        std::fs::write(at.join("device").join(file), format!("{bits}\n")).unwrap();
+    }
+    sys
+}
+
+#[test]
+fn starting_input_asks_logind_for_each_keyboard_and_gives_clients_the_keymap() {
+    let (socket, bus, calls) = told(Known::Pid);
+    let session = Session::open(socket, &who()).unwrap();
+    let mut server = EventLoop::headless(Settings::default());
+    server.use_hardware(Hardware::new(Some(session), None));
+    let sys = keyboard_sys("input-start");
+    server.start_input(&sys).unwrap();
+    let start = Instant::now();
+    while !calls.try_iter().any(|call| call == "TakeDevice") {
+        server.turn(Some(Duration::from_millis(10))).unwrap();
+        assert!(start.elapsed() < LIMIT, "never asked");
+    }
+    assert!(server.server().shared.keymap.is_some(), "no keymap");
+    drop(server);
+    drop(bus.join().unwrap());
+}
+
+#[test]
+fn starting_input_without_a_session_says_why() {
+    let mut server = EventLoop::headless(Settings::default());
+    let sys = keyboard_sys("input-none");
+    let error = server.start_input(&sys).unwrap_err().to_string();
+    assert!(error.contains("no session"), "{error}");
 }

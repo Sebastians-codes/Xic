@@ -63,8 +63,8 @@ pub const NESTED_VARIABLE: &str = "XIC_NESTED";
 pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
 
 /// On a terminal: any value opens the card ourselves and leaves the keyboard
-/// and the switching of terminals to the console, as while xic reads no input
-/// of its own; else logind gives the card.
+/// and the switching of terminals to the console, with no input read by xic;
+/// else logind gives the card and the input devices.
 pub const DIRECT_VARIABLE: &str = "XIC_TTY_DIRECT";
 /// On a terminal: the DRM card and the connector to show on, as
 /// `/dev/dri/card2` and `eDP-2`; else the best there is.
@@ -159,6 +159,20 @@ pub fn always_opaque(app_id: &str) -> bool {
 pub const ANIMATIONS: bool = true;
 /// How long a window takes to grow in or shrink out, in milliseconds.
 pub const FADE_MS: u64 = 200;
+
+/// On hardware: how held keys repeat in clients (SPEC.md has none of its
+/// own: niri's defaults).
+pub const REPEAT_RATE: u32 = 25;
+pub const REPEAT_DELAY: Duration = Duration::from_millis(600);
+/// A mouse's and a touchpad's speed, from -1 (half) to 1 (half again).
+pub const POINTER_SPEED: f64 = 0.0;
+pub const TOUCHPAD_SPEED: f64 = 0.0;
+/// What a millimetre of a finger on the touchpad is worth before
+/// acceleration: in pixels of pointer motion, and of scrolling.
+pub const TOUCHPAD_PIXELS_PER_MM: f64 = 8.0;
+pub const SCROLL_PIXELS_PER_MM: f64 = 5.0;
+/// Two fingers moving down move the content down, as on a phone.
+pub const NATURAL_SCROLL: bool = false;
 /// The demo windows take these in turn.
 pub const DEMO_COLOURS: [u32; 8] = [
     0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,

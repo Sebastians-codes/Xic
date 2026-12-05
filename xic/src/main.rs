@@ -100,10 +100,16 @@ fn on_the_display() -> io::Result<()> {
         alt_is_mod: false,
     };
     let mut server = EventLoop::tty(Settings::default(), display.drm, options);
+    let session = display.session.is_some();
     if let Some(session) = display.session {
         server.use_hardware(Hardware::new(Some(session), None));
     }
     begin(&mut server)?;
+    // Only logind gives the input devices; opened directly, the console
+    // keeps the keyboard.
+    if session {
+        server.start_input(Path::new("/sys"))?;
+    }
     server.end_on(signals);
     server.use_system_randomness()?;
     server.start_output();

@@ -37,6 +37,12 @@ pub mod key {
     pub const BRIGHTNESS_DOWN: u32 = 224;
     pub const BRIGHTNESS_UP: u32 = 225;
     pub const MIC_MUTE: u32 = 248;
+    pub const SPACE: u32 = 57;
+    pub const F1: u32 = 59;
+    pub const F2: u32 = 60;
+    pub const F10: u32 = 68;
+    pub const F11: u32 = 87;
+    pub const F12: u32 = 88;
 }
 
 /// The modifiers held, as the keyboard reports them.
@@ -70,6 +76,27 @@ pub enum Command {
     Spawn(Spawn),
     /// Leave xic (the emergency exit).
     Quit,
+    /// Something of the session on hardware; nested, the host has it.
+    Session(Session),
+}
+
+/// What the keyboard asks of the session xic runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Session {
+    /// Show this virtual terminal.
+    SwitchVt(u32),
+    /// The keymap's next layout.
+    NextLayout,
+}
+
+/// The terminal `Ctrl+Alt+` this function key shows.
+fn terminal(code: u32) -> Option<u32> {
+    match code {
+        key::F1..=key::F10 => Some(code - key::F1 + 1),
+        key::F11 => Some(11),
+        key::F12 => Some(12),
+        _ => None,
+    }
 }
 
 /// The programs SPEC.md binds keys to; `config` says what each one runs.
@@ -149,6 +176,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if code == key::BACKSPACE && held.ctrl && held.alt {
         return Some(Command::Quit);
     }
+    if let Some(vt) = terminal(code).filter(|_| held.ctrl && held.alt && !held.logo) {
+        return Some(Command::Session(Session::SwitchVt(vt)));
+    }
     if let Some(spawn) = hardware(code) {
         return Some(Command::Spawn(spawn));
     }
@@ -160,6 +190,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     let chord = chord(held, alt_is_mod)?;
     if code == key::O && chord.shift && !chord.alt {
         return Some(Command::ToggleOverlay);
+    }
+    if code == key::SPACE && !chord.shift && !chord.alt {
+        return Some(Command::Session(Session::NextLayout));
     }
     if let Some(spawn) = launched(code, chord.shift).filter(|_| !chord.alt) {
         return Some(Command::Spawn(spawn));
@@ -178,7 +211,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
 /// died.
 pub fn while_locked(command: &Command) -> bool {
     match command {
-        Command::Quit => true,
+        // Another terminal or another layout gives nothing of this session
+        // away; the locker's password may need the other layout.
+        Command::Quit | Command::Session(_) => true,
         Command::Spawn(spawn) => !matches!(
             spawn,
             Spawn::Terminal

@@ -1,4 +1,14 @@
-//! What input means: pure. Events come from a backend; this decides what they
-//! ask for, without devices or a keymap compiler.
+//! What input means: pure, but for `evdev.rs`, the edge that reads devices.
+//! Events come from a backend or from the session's devices; this decides
+//! what they ask for, without a keymap compiler.
 
 pub mod bindings;
+pub mod codes;
+pub mod devices;
+#[allow(unsafe_code)]
+pub mod evdev;
+pub mod keyboard;
+pub mod keymap;
+pub mod pointer;
+pub mod stream;
+pub mod touchpad;

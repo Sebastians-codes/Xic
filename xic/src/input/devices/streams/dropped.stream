@@ -1,0 +1,10 @@
+# A frame lost in the middle: what follows SYN_DROPPED until the next report counts for nothing
+device 13:67 pointer
+13:67 1.000000 EV_REL 0 3
+13:67 1.000000 EV_SYN 0 0
+13:67 1.300000 EV_SYN 3 0
+13:67 1.300000 EV_REL 0 50
+13:67 1.300000 EV_KEY 272 1
+13:67 1.300000 EV_SYN 0 0
+13:67 1.600000 EV_REL 0 2
+13:67 1.600000 EV_SYN 0 0

@@ -1,0 +1,16 @@
+RepeatInfo { rate: 25, delay: 600ms }
+Modifiers(0)
+ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }
+Relative(Motion { time: 1010000, by: [2048, 0], raw: [2048, 0] })
+Pointer { x: 508, y: 300 }
+Relative(Motion { time: 1020000, by: [2048, 0], raw: [2048, 0] })
+Pointer { x: 516, y: 300 }
+Relative(Motion { time: 1030000, by: [2294, 0], raw: [2048, 0] })
+Pointer { x: 524, y: 300 }
+Button { code: 272, pressed: true }
+Button { code: 272, pressed: false }
+Axis { horizontal: false, value: 1280 }
+Axis { horizontal: false, value: 1280 }
+Axis { horizontal: false, value: 1280 }
+Button { code: 273, pressed: true }
+Button { code: 273, pressed: false }

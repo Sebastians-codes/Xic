@@ -1,14 +1,23 @@
 //! The session and the device messages, while xic runs on hardware: what
-//! logind asks is done and answered, and what udevd says is taken in. Of the
-//! devices only the display is used so far.
+//! logind asks is done and answered, and what udevd says is taken in. The
+//! display is the tty backend's; keyboards, mice and touchpads are asked
+//! for, read and let go here, through `devices.rs`.
 
+use std::io;
 use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::EventLoop;
+use super::devices::Devices;
 use super::sources::Source;
+use super::{EventLoop, Input};
 use crate::backend::session::{News, Session};
-use crate::backend::udev::Monitor;
+use crate::backend::udev::{self, Monitor};
+use crate::backend::{Event, shm};
+use crate::devices::input::Input as Found;
+use crate::devices::uevent::{Action, Uevent};
+use crate::input::bindings;
+use crate::input::keymap;
 use crate::log::Level;
 use crate::session::Device;
 
@@ -16,8 +25,14 @@ use crate::session::Device;
 pub struct Hardware {
     pub session: Option<Session>,
     pub monitor: Option<Monitor>,
+    /// The input devices, once [`EventLoop::start_input`] began reading
+    /// them; and where sysfs is, to find new ones.
+    devices: Option<Devices>,
+    sys: PathBuf,
     /// Reused.
     news: Vec<News>,
+    events: Vec<Event>,
+    asks: Vec<bindings::Session>,
 }
 
 impl Hardware {
@@ -25,8 +40,54 @@ impl Hardware {
         Hardware {
             session,
             monitor,
-            news: Vec::new(),
+            ..Hardware::default()
         }
+    }
+
+    /// Asks logind for the device, if it is an input device to read.
+    fn want(&mut self, input: &Found) {
+        let (Some(devices), Some(session)) = (&mut self.devices, &mut self.session) else {
+            return;
+        };
+        if devices.found(input)
+            && let Err(error) = session.take(input.device)
+        {
+            crate::log!(Level::Warn, "input {}: {error}", input.device);
+        }
+    }
+
+    /// News of one of the input devices, or of the session for them; given
+    /// back if it is of no input device. A stop is answered by the caller.
+    fn tell_devices(&mut self, news: News) -> Option<News> {
+        let Some(devices) = &mut self.devices else {
+            return Some(news);
+        };
+        let out = &mut self.events;
+        match news {
+            News::Taken {
+                device,
+                descriptor,
+                paused,
+            } if devices.wants(device) => devices.taken(device, descriptor, paused),
+            News::Use(device, descriptor) if devices.wants(device) => {
+                devices.taken(device, descriptor, false);
+            }
+            News::Stop(device, waited) if devices.wants(device) => {
+                devices.stop(device, out);
+                if waited {
+                    self.stopped(device);
+                }
+            }
+            News::Forget(device) | News::Released(device) if devices.wants(device) => {
+                devices.gone(device, out);
+            }
+            News::Active(on) => {
+                devices.active(on, out);
+                return Some(news);
+            }
+            news => return Some(news),
+        }
+        None
     }
 
     /// What logind has said since the last call.
@@ -53,12 +114,15 @@ impl Hardware {
     }
 
     fn devices(&mut self) {
-        let Some(monitor) = &self.monitor else {
-            return;
-        };
         loop {
+            let Some(monitor) = &self.monitor else {
+                return;
+            };
             match monitor.next() {
-                Ok(Some(event)) => crate::log!(Level::Debug, "udev: {event:?}"),
+                Ok(Some(event)) => {
+                    crate::log!(Level::Debug, "udev: {event:?}");
+                    self.input_plugged(&event);
+                }
                 Ok(None) => return,
                 Err(error) => {
                     crate::log!(Level::Warn, "no more device messages: {error}");
@@ -66,6 +130,27 @@ impl Hardware {
                     return;
                 }
             }
+        }
+    }
+
+    /// An input device came or went.
+    fn input_plugged(&mut self, event: &Uevent) {
+        let Some(node) = event.node.strip_prefix("input/") else {
+            return;
+        };
+        match (event.action, event.device) {
+            (Action::Add, _) => {
+                let found = udev::inputs(&self.sys).into_iter().find(|i| i.node == node);
+                if let Some(input) = found {
+                    self.want(&input);
+                }
+            }
+            (Action::Remove, Some(device)) => {
+                if let Some(devices) = &mut self.devices {
+                    devices.gone(device, &mut self.events);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -82,7 +167,18 @@ impl EventLoop {
         };
         let mut news = hardware.hear();
         for news in news.drain(..) {
-            self.obey(news);
+            let level = match news {
+                News::Refused(..) => Level::Warn,
+                _ => Level::Info,
+            };
+            crate::log!(level, "logind: {news:?}");
+            let left = match &mut self.hardware {
+                Some(hardware) => hardware.tell_devices(news),
+                None => Some(news),
+            };
+            if let Some(news) = left {
+                self.obey(news);
+            }
         }
         if let Some(hardware) = &mut self.hardware {
             // Emptied, to be filled again.
@@ -91,13 +187,8 @@ impl EventLoop {
         }
     }
 
-    /// Does what logind asks of a device, and only then says so.
+    /// Does what logind asks of the display, and only then says so.
     fn obey(&mut self, news: News) {
-        let level = match news {
-            News::Refused(..) => Level::Warn,
-            _ => Level::Info,
-        };
-        crate::log!(level, "logind: {news:?}");
         match news {
             News::Stop(device, waited) => {
                 self.display_lost(device);
@@ -113,8 +204,76 @@ impl EventLoop {
     }
 }
 
-/// logind's bus and udevd's socket; due at once while something already read
-/// from the bus waits.
+impl EventLoop {
+    /// Reads the session's keyboards, mice and touchpads from now on, those
+    /// under `sys` and those plugged in later, and gives clients the keymap.
+    pub fn start_input(&mut self, sys: &Path) -> io::Result<()> {
+        let keymap: Vec<u8> = keymap::file_bytes().collect();
+        self.input(Input::Keymap(shm::sealed(&keymap)?, keymap::file_size()));
+        let Some(hardware) = &mut self.hardware else {
+            return Err(io::Error::other("no session to take input devices from"));
+        };
+        let devices = Devices::default();
+        devices.start(&mut hardware.events);
+        (hardware.devices, hardware.sys) = (Some(devices), sys.to_owned());
+        for input in udev::inputs(sys) {
+            hardware.want(&input);
+        }
+        self.pass_input();
+        Ok(())
+    }
+
+    /// Reads the input devices, and hands what they and the session said on
+    /// to the desktop; then does what its keys asked of the session.
+    fn pass_input(&mut self) {
+        // Backends say where the pointer is in their monitor's own pixels.
+        let (size, scale) = (self.desktop.size(), self.desktop.scale());
+        let physical = |v: i32| crate::render::scale::physical(v, scale);
+        let size = layout::Size {
+            w: physical(size.w),
+            h: physical(size.h),
+        };
+        let pointer = self.desktop.pointer_on_window();
+        let pointer = pointer.map(|(x, y)| layout::Point { x, y });
+        let Some(hardware) = &mut self.hardware else {
+            return;
+        };
+        if let Some(devices) = &mut hardware.devices {
+            devices.follow(size, pointer);
+            devices.read(&mut hardware.events);
+        }
+        let mut events = std::mem::take(&mut hardware.events);
+        for event in events.drain(..) {
+            self.input(Input::Backend(event));
+        }
+        let Some(hardware) = &mut self.hardware else {
+            return;
+        };
+        hardware.events = events;
+        self.desktop.take_session_asks(&mut hardware.asks);
+        if hardware.asks.is_empty() {
+            return;
+        }
+        for ask in std::mem::take(&mut hardware.asks) {
+            match (ask, &mut hardware.session, &mut hardware.devices) {
+                (bindings::Session::SwitchVt(vt), Some(session), _) => {
+                    if let Err(error) = session.switch_to(vt) {
+                        crate::log!(Level::Warn, "no switch to terminal {vt}: {error}");
+                    }
+                }
+                (bindings::Session::NextLayout, _, Some(devices)) => {
+                    devices.next_group(&mut hardware.events);
+                }
+                _ => {}
+            }
+        }
+        // The layout's new modifiers.
+        self.pass_input();
+    }
+}
+
+/// logind's bus and udevd's socket, and the input devices; due at once while
+/// something already read from the bus waits.
 pub(super) const HARDWARE: Source = Source {
     watch: |event_loop| {
         let Some(hardware) = &event_loop.hardware else {
@@ -126,10 +285,18 @@ pub(super) const HARDWARE: Source = Source {
         if let Some(monitor) = &hardware.monitor {
             event_loop.polled.watch(monitor.as_fd(), false);
         }
+        if let Some(devices) = &hardware.devices {
+            for fd in devices.descriptors() {
+                event_loop.polled.watch(fd, false);
+            }
+        }
     },
     due: |event_loop| {
         let session = event_loop.hardware.as_ref()?.session.as_ref()?;
         session.waiting().then_some(Duration::ZERO)
     },
-    ready: |event_loop, _| event_loop.hear_hardware(),
+    ready: |event_loop, _| {
+        event_loop.hear_hardware();
+        event_loop.pass_input();
+    },
 };

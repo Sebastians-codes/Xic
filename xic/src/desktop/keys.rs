@@ -5,7 +5,7 @@ use std::time::Duration;
 use layout::{Action, Vertical};
 
 use super::Desktop;
-use crate::input::bindings::{self, Command, Spawn};
+use crate::input::bindings::{self, Command, Session, Spawn};
 use crate::server::Order;
 
 /// More keys than anyone holds; further binds are not remembered.
@@ -48,6 +48,7 @@ impl Desktop {
             Command::Spawn(spawn) => self.spawns.push(spawn),
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::Quit => self.quit = true,
+            Command::Session(ask) => self.asks.push(ask),
         }
     }
 
@@ -91,6 +92,12 @@ impl Desktop {
         if !bound {
             self.order(Order::Axis { horizontal, value });
         }
+    }
+
+    /// What the keys asked of the session since the last call, moved to
+    /// `into`: only a session on hardware does anything with it.
+    pub fn take_session_asks(&mut self, into: &mut Vec<Session>) {
+        into.append(&mut self.asks);
     }
 
     /// The programs asked for since the last call, moved to `into`.

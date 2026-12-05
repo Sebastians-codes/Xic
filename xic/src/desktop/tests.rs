@@ -305,3 +305,22 @@ fn closing_the_window_or_the_emergency_exit_quits() {
     chord(&mut second, 0x04 | 0x08, key::BACKSPACE);
     assert!(second.wants_to_quit());
 }
+
+#[test]
+fn mod_space_and_ctrl_alt_f2_ask_the_session_and_reach_no_client() {
+    let mut desktop = desktop(1);
+    chord(&mut desktop, LOGO, key::SPACE);
+    chord(&mut desktop, 0x0c, key::F2);
+    let mut asks = Vec::new();
+    desktop.take_session_asks(&mut asks);
+    use crate::input::bindings::Session;
+    assert_eq!(asks, [Session::NextLayout, Session::SwitchVt(2)]);
+    let mut orders = Vec::new();
+    desktop.take_orders(&mut orders);
+    assert!(
+        !orders
+            .iter()
+            .any(|o| matches!(o, Order::Key { pressed: true, .. })),
+        "{orders:?}"
+    );
+}

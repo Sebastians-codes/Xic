@@ -1,0 +1,164 @@
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+
+use super::*;
+use crate::input::codes::{EV_KEY, EV_SYN};
+
+const KEYBOARD: Device = Device {
+    major: 13,
+    minor: 66,
+};
+
+fn keyboard() -> Input {
+    Input {
+        node: "event2".into(),
+        device: KEYBOARD,
+        name: "AT Translated Set 2 keyboard".into(),
+        what: What {
+            keyboard: true,
+            ..What::default()
+        },
+    }
+}
+
+/// Bytes of evdev events as the kernel writes them.
+fn events(list: &[(u16, u16, i32)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for &(kind, code, value) in list {
+        bytes.extend(1_i64.to_ne_bytes());
+        bytes.extend(0_i64.to_ne_bytes());
+        bytes.extend(kind.to_ne_bytes());
+        bytes.extend(code.to_ne_bytes());
+        bytes.extend(value.to_ne_bytes());
+    }
+    bytes
+}
+
+fn press(code: u16, value: i32) -> Vec<u8> {
+    events(&[(EV_KEY, code, value), (EV_SYN, 0, 0)])
+}
+
+/// A keyboard found, asked for and given: and the other end of it.
+fn given() -> (Devices, UnixStream) {
+    let mut devices = Devices::default();
+    assert!(devices.found(&keyboard()));
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    devices.taken(KEYBOARD, OwnedFd::from(ours), false);
+    (devices, theirs)
+}
+
+#[test]
+fn a_keyboard_found_is_asked_for_once_and_others_not_at_all() {
+    let mut devices = Devices::default();
+    assert!(devices.found(&keyboard()));
+    assert!(!devices.found(&keyboard()), "asked already");
+    let lid = Input {
+        what: What {
+            switch: true,
+            ..What::default()
+        },
+        ..keyboard()
+    };
+    let mut other = Devices::default();
+    assert!(!other.found(&lid));
+}
+
+#[test]
+fn what_a_device_given_says_comes_out_as_keys() {
+    let (mut devices, mut theirs) = given();
+    theirs.write_all(&press(30, 1)).unwrap();
+    let mut out = Vec::new();
+    devices.read(&mut out);
+    assert_eq!(
+        out,
+        [Event::Key {
+            code: 30,
+            pressed: true
+        }]
+    );
+    assert_eq!(devices.descriptors().count(), 1);
+}
+
+#[test]
+fn a_device_paused_lets_go_of_its_keys_and_is_not_read_until_given_back() {
+    let (mut devices, mut theirs) = given();
+    theirs.write_all(&press(42, 1)).unwrap();
+    let mut out = Vec::new();
+    devices.read(&mut out);
+    out.clear();
+    assert!(devices.stop(KEYBOARD, &mut out));
+    assert!(
+        out.contains(&Event::Key {
+            code: 42,
+            pressed: false
+        }),
+        "{out:?}"
+    );
+    assert_eq!(devices.descriptors().count(), 0);
+    let (again, mut theirs) = UnixStream::pair().unwrap();
+    devices.taken(KEYBOARD, OwnedFd::from(again), false);
+    theirs.write_all(&press(30, 1)).unwrap();
+    out.clear();
+    devices.read(&mut out);
+    assert_eq!(
+        out,
+        [Event::Key {
+            code: 30,
+            pressed: true
+        }]
+    );
+}
+
+#[test]
+fn a_device_given_paused_is_not_read() {
+    let mut devices = Devices::default();
+    devices.found(&keyboard());
+    let (ours, _theirs) = UnixStream::pair().unwrap();
+    devices.taken(KEYBOARD, OwnedFd::from(ours), true);
+    assert_eq!(devices.descriptors().count(), 0);
+}
+
+#[test]
+fn a_device_never_asked_for_is_not_taken() {
+    let mut devices = Devices::default();
+    let (ours, _theirs) = UnixStream::pair().unwrap();
+    devices.taken(KEYBOARD, OwnedFd::from(ours), false);
+    assert_eq!(devices.descriptors().count(), 0);
+}
+
+#[test]
+fn a_device_that_goes_away_while_read_lets_go_of_its_keys() {
+    let (mut devices, mut theirs) = given();
+    theirs.write_all(&press(125, 1)).unwrap();
+    let mut out = Vec::new();
+    devices.read(&mut out);
+    // Not dropped: a process another test starts can hold it open a while.
+    theirs.shutdown(std::net::Shutdown::Write).unwrap();
+    out.clear();
+    devices.read(&mut out);
+    assert!(
+        out.contains(&Event::Key {
+            code: 125,
+            pressed: false
+        }),
+        "{out:?}"
+    );
+    assert_eq!(devices.descriptors().count(), 0);
+}
+
+#[test]
+fn leaving_the_screen_lets_go_of_everything() {
+    let (mut devices, mut theirs) = given();
+    theirs.write_all(&press(29, 1)).unwrap();
+    let mut out = Vec::new();
+    devices.read(&mut out);
+    out.clear();
+    devices.active(false, &mut out);
+    assert!(
+        out.contains(&Event::Key {
+            code: 29,
+            pressed: false
+        }),
+        "{out:?}"
+    );
+}

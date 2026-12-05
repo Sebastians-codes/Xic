@@ -1,0 +1,140 @@
+//! The session's input devices while xic runs on hardware: asked of logind
+//! when found, read once it gives them, let go when it pauses them or they
+//! are unplugged. What their events mean is `input::devices`; asking logind
+//! is `hardware.rs`.
+
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+
+use layout::{Point, Size};
+
+use crate::backend::Event;
+use crate::devices::input::{Input, What};
+use crate::input::codes::Raw;
+use crate::input::devices::Inputs;
+use crate::input::evdev::Evdev;
+use crate::log::Level;
+use crate::session::Device;
+
+#[derive(Debug, Default)]
+pub struct Devices {
+    inputs: Inputs,
+    /// Asked of logind, or ours: what each is.
+    wanted: Vec<(Device, What)>,
+    /// Those being read; a paused one is not.
+    reading: Vec<(Device, Evdev)>,
+    /// Reused for each read.
+    raw: Vec<Raw>,
+}
+
+/// Whether xic reads a device: keyboards, mice and touchpads.
+fn used(what: What) -> bool {
+    what.keyboard || what.pointer || what.touchpad
+}
+
+impl Devices {
+    /// What clients are told before any key: how keys repeat, and the
+    /// modifiers.
+    pub fn start(&self, out: &mut Vec<Event>) {
+        self.inputs.start(out);
+    }
+
+    /// Whether the device is one of ours, asked for or taken.
+    pub fn wants(&self, device: Device) -> bool {
+        self.wanted.iter().any(|w| w.0 == device)
+    }
+
+    /// A device was found; whether to ask logind for it.
+    pub fn found(&mut self, input: &Input) -> bool {
+        if !used(input.what) || self.wanted.iter().any(|w| w.0 == input.device) {
+            return false;
+        }
+        crate::log!(Level::Info, "input: {} is a {}", input.name, input.what);
+        self.wanted.push((input.device, input.what));
+        true
+    }
+
+    /// logind gave a device asked for, or gave it back after a pause: read
+    /// it from now on unless `paused`.
+    pub fn taken(&mut self, device: Device, descriptor: OwnedFd, paused: bool) {
+        let Some(&(_, what)) = self.wanted.iter().find(|w| w.0 == device) else {
+            return;
+        };
+        self.reading.retain(|r| r.0 != device);
+        if paused {
+            return;
+        }
+        let evdev = match Evdev::new(descriptor) {
+            Ok(evdev) => evdev,
+            Err(error) => return crate::log!(Level::Warn, "input {device}: {error}"),
+        };
+        let geometry = what.touchpad.then(|| evdev.geometry()).flatten();
+        self.inputs.add(device, what, geometry);
+        self.reading.push((device, evdev));
+    }
+
+    /// The device is paused: what it held is let go, and it is not read
+    /// until given back. Whether it was ours.
+    pub fn stop(&mut self, device: Device, out: &mut Vec<Event>) -> bool {
+        let ours = self.wanted.iter().any(|w| w.0 == device);
+        self.reading.retain(|r| r.0 != device);
+        self.inputs.remove(device, out);
+        ours
+    }
+
+    /// The device is gone for good.
+    pub fn gone(&mut self, device: Device, out: &mut Vec<Event>) {
+        self.stop(device, out);
+        self.wanted.retain(|w| w.0 != device);
+    }
+
+    /// The session left the screen, or came back: nothing stays held.
+    pub fn active(&mut self, on: bool, out: &mut Vec<Event>) {
+        if !on {
+            self.inputs.release_all(out);
+        }
+    }
+
+    /// The monitor's size and where the pointer is, as the desktop has them.
+    pub fn follow(&mut self, size: Size, pointer: Option<Point>) {
+        self.inputs.set_size(size);
+        if let Some(at) = pointer {
+            self.inputs.put(at);
+        }
+    }
+
+    pub fn next_group(&mut self, out: &mut Vec<Event>) {
+        self.inputs.next_group(out);
+    }
+
+    /// Reads every device, and appends what that meant.
+    pub fn read(&mut self, out: &mut Vec<Event>) {
+        let mut at = 0;
+        while at < self.reading.len() {
+            let (device, evdev) = &mut self.reading[at];
+            let device = *device;
+            self.raw.clear();
+            let alive = evdev.read(&mut self.raw).unwrap_or_else(|error| {
+                crate::log!(Level::Warn, "input {device}: {error}");
+                false
+            });
+            for raw in &self.raw {
+                self.inputs.feed(device, raw, out);
+            }
+            if alive {
+                at += 1;
+            } else {
+                // Unplugged or revoked: logind or udev says which.
+                self.reading.remove(at);
+                self.inputs.remove(device, out);
+            }
+        }
+    }
+
+    /// The descriptors to watch.
+    pub fn descriptors(&self) -> impl Iterator<Item = BorrowedFd<'_>> {
+        self.reading.iter().map(|r| r.1.as_fd())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,13 +2,13 @@
 # Runs xic on this virtual terminal, showing on the machine's display, with its
 # log in a file, and gives the terminal back however xic ends. Log in on a
 # spare terminal (Ctrl+Alt+F3) and run it there.
-# While xic reads no input of its own it opens the card itself and leaves the
-# keyboard to the console: Ctrl+Alt+Fn switches terminals, Ctrl+C ends xic.
+# logind gives xic the card and the input devices: xic reads the keyboard,
+# Ctrl+Alt+Fn switches terminals and Ctrl+Alt+Backspace ends xic.
 #   XIC_TTY_LOG=FILE     default ~/.cache/xic/tty-TIME.log
 #   XIC_TTY_CLIENT=CMD   run by sh once xic listens (default: foot with a
 #                        running clock); empty: nothing
-#   XIC_TTY_LOGIND=1     take the card from logind instead; no key works then
-#                        until xic reads the keyboard itself
+#   XIC_TTY_DIRECT=1     open the card itself and leave the keyboard to the
+#                        console instead (Ctrl+C ends xic): xic reads no input
 #   XIC_PANIC_TEST=1     xic panics after 5 s, to prove the terminal comes back
 #   XIC_TTY_BINARY=PATH  run this xic instead of building one
 # For tests: XIC_TTY_NAME stands for what `tty` says.
@@ -61,10 +61,8 @@ if [[ -n $client ]]; then
     waiter=$!
 fi
 
-direct=(XIC_TTY_DIRECT=1)
-[[ -z ${XIC_TTY_LOGIND:-} ]] || direct=()
 status=0
-env -u WAYLAND_DISPLAY -u DISPLAY RUST_BACKTRACE=1 "${direct[@]}" \
+env -u WAYLAND_DISPLAY -u DISPLAY RUST_BACKTRACE=1 \
     "$binary" --backend tty >>"$log" 2>&1 || status=$?
 echo "tty-run.sh: xic ended with status $status"
 exit "$status"

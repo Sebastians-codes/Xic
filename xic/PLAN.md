@@ -730,13 +730,28 @@ Vulkan draws what changed into one of two images in a layout the plane takes;
 the flip's event gives presentation times and paces what comes next, and where
 frames get no fence (NVIDIA) the commit waits for the waiter thread. A mode
 set darkens whatever else the last master left lit. A device logind asks back
-pauses drawing before it is answered; a resume sets the mode anew. While xic
-reads no input, `scripts/tty-run.sh` sets `XIC_TTY_DIRECT`: the card is opened
-as it is, the console keeps the keyboard and the switching (`VT_PROCESS`,
-`KD_GRAPHICS`), a panic drops master and restores text mode, and `xic
-vt-restore` does so after a killed xic. Without it logind gives the card and
-turns the keyboard off. Not there yet: input, a cursor, hotplug, a second
-monitor, the CPU renderer as a fallback. Tried on hardware only as far as
+pauses drawing before it is answered; a resume sets the mode anew. With
+`XIC_TTY_DIRECT` the card is opened as it is, the console keeps the keyboard
+and the switching (`VT_PROCESS`, `KD_GRAPHICS`), and xic reads no input; a
+panic drops master and restores text mode, and `xic vt-restore` does so after
+a killed xic. Without it (`scripts/tty-run.sh`'s default) logind gives the
+card and the input devices.
+Part 3 exists: input from the session. Keyboards, mice and touchpads (as sysfs
+classes them) are asked of logind as found and as plugged in, read without
+blocking on `CLOCK_MONOTONIC` (`input/evdev.rs`), let go of when paused or
+unplugged, and turned into the backend events the nested backend gives
+(`input/devices.rs`, `event_loop/devices.rs`). The keymap is
+`keymaps/us-se.xkb`, compiled ahead by `scripts/keymap.sh`; xic works out
+modifiers, Num Lock and the layout group itself (`input/keyboard.rs`), checked
+against libxkbcommon's answers. Mod is Super. Mod+Space is the next layout,
+Ctrl+Alt+F1..F12 switch terminals through logind, Ctrl+Alt+Backspace ends xic.
+Mice are accelerated by speed (`input/pointer.rs`); touchpads tap to click
+(one, two, three fingers: left, right, middle), scroll with two fingers, click
+by finger count when pressed, ignore touches begun while typing, palms and
+touches at the side edges (`input/touchpad.rs`). Recorded streams in
+`input/devices/streams` are its golden tests. Not yet: tap and drag, a
+touchscreen, per-device settings. Not there yet otherwise: a cursor,
+hotplug of monitors, a second monitor, the CPU renderer as a fallback. Tried on hardware only as far as
 framebuffers of Vulkan's images (eDP-2, 2560x1600 at 165.04 Hz, NVIDIA); the
 first run on a terminal is the user's.
 Several monitors exist too, so far without hardware. A backend plugs them in

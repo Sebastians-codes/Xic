@@ -1,0 +1,7 @@
+RepeatInfo { rate: 25, delay: 600ms }
+Modifiers(0)
+ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }
+Relative(Motion { time: 1000000, by: [768, 0], raw: [768, 0] })
+Pointer { x: 503, y: 300 }
+Relative(Motion { time: 1600000, by: [512, 0], raw: [512, 0] })
+Pointer { x: 505, y: 300 }

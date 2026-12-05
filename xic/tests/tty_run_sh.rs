@@ -25,6 +25,11 @@ exit 3
 "#;
 
 fn run(dir: &Path, tty: &str) -> Output {
+    run_with(dir, tty, None)
+}
+
+/// With `XIC_TTY_DIRECT` set to `direct`, if any.
+fn run_with(dir: &Path, tty: &str, direct: Option<&str>) -> Output {
     let xic = dir.join("xic");
     fs::write(&xic, XIC).unwrap();
     fs::set_permissions(&xic, fs::Permissions::from_mode(0o755)).unwrap();
@@ -32,12 +37,16 @@ fn run(dir: &Path, tty: &str) -> Output {
         "echo \"$WAYLAND_DISPLAY\" >'{}'",
         dir.join("client").display()
     );
-    Command::new(SCRIPT)
+    let mut command = Command::new(SCRIPT);
+    match direct {
+        Some(value) => command.env("XIC_TTY_DIRECT", value),
+        None => command.env_remove("XIC_TTY_DIRECT"),
+    };
+    command
         .env("XIC_TTY_NAME", tty)
         .env("XIC_TTY_BINARY", &xic)
         .env("XIC_TTY_LOG", dir.join("log"))
         .env("XIC_TTY_CLIENT", client)
-        .env_remove("XIC_TTY_LOGIND")
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -54,10 +63,19 @@ fn accepts_a_virtual_terminal_and_gives_it_back_though_xic_failed() {
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(
         read(&dir, "runs"),
-        "--backend tty direct=1\nvt-restore direct=no\n"
+        "--backend tty direct=no\nvt-restore direct=no\n",
+        "logind gives the card and the keyboard"
     );
     assert_eq!(read(&dir, "client"), "wayland-7\n");
     assert!(read(&dir, "log").contains("clients can connect"));
+}
+
+#[test]
+fn opens_the_card_itself_only_when_asked() {
+    let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-direct");
+    let output = run_with(&dir, "/dev/tty3", Some("1"));
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(read(&dir, "runs").starts_with("--backend tty direct=1\n"));
 }
 
 #[test]

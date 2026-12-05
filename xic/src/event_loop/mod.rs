@@ -9,6 +9,7 @@ mod arrange;
 mod backend;
 mod children;
 mod control;
+pub mod devices;
 mod frames;
 pub mod hardware;
 mod host;
