@@ -58,8 +58,8 @@ class Gamescope(e2e.Session):
         e2e.until("the game's picture", pictured, 30)
         e2e.save(e2e.screenshot(), f"{self.keep}/gamescope.ppm")
         self.done("gamescope shows the game")
-        if " fullscreen" not in self.dump():
-            raise e2e.Failed("gamescope's window is not fullscreen")
+        # gamescope may ask only after its first picture.
+        e2e.until("its window to be fullscreen", lambda: " fullscreen" in self.dump())
         self.done("its window is fullscreen")
         # The nested window needs the host's pointer on it, and a click.
         self.keys.click(960, 540)

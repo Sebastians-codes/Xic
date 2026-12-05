@@ -40,6 +40,8 @@ struct Plugged {
     held: Vec<u16>,
     /// It lost events: until the next report, nothing it says counts.
     dropped: bool,
+    /// How often it has.
+    losses: u32,
 }
 
 /// Every input device of the seat, and what they share.
@@ -96,6 +98,7 @@ impl Inputs {
             rest: [0; 2],
             held: Vec::new(),
             dropped: false,
+            losses: 0,
         });
     }
 
@@ -160,7 +163,15 @@ impl Inputs {
             (EV_SYN, SYN_DROPPED) => {
                 plugged.dropped = true;
                 // The kernel keeps only a few milliseconds of a fast mouse.
-                crate::log!(Level::Warn, "input {device}: events lost, read too late");
+                // Said ever more rarely: a loaded machine may lose often.
+                plugged.losses = plugged.losses.saturating_add(1);
+                let times = plugged.losses;
+                if times.is_power_of_two() {
+                    crate::log!(
+                        Level::Warn,
+                        "input {device}: events lost, read too late; {times} times so far"
+                    );
+                }
             }
             (EV_SYN, SYN_REPORT) if plugged.dropped => plugged.dropped = false,
             _ if plugged.dropped => {}

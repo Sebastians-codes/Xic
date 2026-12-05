@@ -363,5 +363,6 @@ pub const BOOT_LOCKER: Privileged = Privileged {
 
 /// The most unsent bytes a client may let pile up before it is disconnected:
 /// every motion of a mouse is sent, so a game that stops reading for a moment
-/// under an 8 kHz one must find them waiting (about ten seconds of it).
+/// under an 8 kHz one must find them waiting (about ten seconds of it). Each
+/// client's own, and held only while it lags.
 pub const OUTGOING_CAP: usize = 4 * 1024 * 1024;
