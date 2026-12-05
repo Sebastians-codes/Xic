@@ -6,6 +6,9 @@ use wire::proto::xic_shell_v1::ev;
 use super::{ClientId, Cx, Data, Fault, Server, WindowRef};
 use crate::shell::Kind;
 
+/// The version of `xic_shell_v1` that tells of the lock.
+const LOCKED_SINCE: u32 = 2;
+
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
 
@@ -35,6 +38,8 @@ pub struct Snapshot {
     /// Oldest first.
     pub windows: Vec<WindowInfo>,
     pub focused_output: String,
+    /// The screen is locked and has been seen to be.
+    pub locked: bool,
 }
 
 /// A bound `xic_shell_v1`.
@@ -150,6 +155,15 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
             ev::focused_output(out, object, &now.focused_output)
         })?;
     }
+    let hears_lock = cx
+        .objects
+        .get(object)
+        .is_some_and(|o| o.version >= LOCKED_SINCE);
+    if hears_lock && old.map_or(now.locked, |o| o.locked != now.locked) {
+        news = true;
+        let locked = u32::from(now.locked);
+        cx.send(object, |out| ev::locked(out, object, locked))?;
+    }
     match news {
         true => cx.send(object, |out| ev::done(out, object)),
         false => Ok(()),
@@ -172,10 +186,17 @@ impl Server {
         }
     }
 
+    /// Whether the screen came to be locked, or stopped, since the listeners
+    /// were told.
+    pub fn lock_news(&self) -> bool {
+        self.shared.lock.hidden() != self.shared.ipc.told.locked
+    }
+
     /// Tells the listeners how the state is now; `snapshot` gets the memory
     /// of the one before.
     pub fn publish(&mut self, snapshot: &mut Snapshot) {
         self.name_windows(snapshot);
+        snapshot.locked = self.shared.lock.hidden();
         let old = std::mem::take(&mut self.shared.ipc.told);
         for at in 0..self.shared.ipc.listeners.len() {
             let Some(listener) = self.shared.ipc.listeners.get_mut(at) else {

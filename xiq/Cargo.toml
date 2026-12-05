@@ -7,6 +7,11 @@ license = "MIT"
 
 [dependencies]
 wayland-client = "0.31"
+# Bindings for xic's own protocol, generated from ../xic/protocols; the last
+# two are what the generated code names.
+wayland-scanner = "0.31"
+wayland-backend = "0.3"
+bitflags = "2"
 wayland-protocols-wlr = { version = "0.3", default-features = false, features = ["client"] }
 wayland-protocols = { version = "0.32", default-features = false, features = ["client", "unstable", "staging"] }
 ab_glyph = "0.2"

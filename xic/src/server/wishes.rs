@@ -22,6 +22,7 @@ pub enum ShellWish {
     ToggleFullscreen(u32),
     Act(u32),
     Quit,
+    Lock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

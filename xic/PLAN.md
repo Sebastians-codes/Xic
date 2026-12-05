@@ -737,12 +737,14 @@ Use `cursor-shape` on the host for the pointer in nested mode.
 
 ## Open questions
 
-- xiq gets adapted to xic at M5 (niri-specific calls); xic's config stays
-  Rust + recompile, so xiq's niri settings pages get no xic equivalent: xic
-  settings live only in `config.rs` (per-host sections picked by hostname at
-  startup), and xiq's settings panel only manages xiq. Leaning: xiq stays a separate process with
-  a third backend (`xic`), over a private Wayland protocol for trusted clients.
-- Precise shape of the xic ↔ xiq IPC (our own Wayland protocol extension, or
-  a plain socket like xiq's ipc.rs). Decide at M5, with xiq's needs in hand.
+- ~~xiq on xic~~: answered at M5: xiq stays a separate process with a third
+  backend (`xiq/src/services/compositor/xic.rs`) over `xic_shell_v1`, our own
+  Wayland protocol for trusted clients. Not yet offered there, and so missing
+  on xic: urgent windows, floating windows, moving to another monitor, turning
+  screens off when idle, and the gaps and corner rounding the bar follows
+  elsewhere. xic's config stays Rust + recompile, so xiq's niri settings pages
+  get no xic equivalent: xic settings live only in `config.rs` (per-host
+  sections picked by hostname at startup), and xiq's settings panel only
+  manages xiq.
 - ~~Keymap~~: answered by SPEC.md: one precompiled keymap with two groups
   (us, se) and caps:escape; layout switching is a group change.

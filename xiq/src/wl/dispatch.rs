@@ -29,6 +29,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use crate::app::{unsid, AppState, Kind, Out};
+use crate::services::compositor::xic;
 use crate::wl::shm::BufKey;
 
 /// Clamp an advertised global version to what our generated bindings know.
@@ -47,6 +48,7 @@ impl AppState {
         qh: &QueueHandle<Self>,
     ) {
         match iface {
+            xic::GLOBAL => self.backend = Some(Box::new(xic::Xic::bind(registry, name, version, qh))),
             "wl_compositor" => {
                 self.comp = Some(registry.bind(name, bindable_ver::<WlCompositor>(version), qh, ()));
             }

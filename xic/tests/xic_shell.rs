@@ -3,9 +3,12 @@
 
 mod client;
 
+use std::path::PathBuf;
+use std::time::Duration;
+
 use client::{Seen, Shell, TestClient, Window, screen};
-use wire::proto::xdg_toplevel;
 use wire::proto::xic_shell_v1::{action, error, req};
+use wire::proto::{wl_display, xdg_toplevel};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -61,6 +64,7 @@ fn heard(server: &mut EventLoop, b: &mut Bar) -> Vec<Seen> {
                 | Seen::Window { .. }
                 | Seen::WindowClosed(_)
                 | Seen::FocusedOutput(_)
+                | Seen::ShellLocked(_)
                 | Seen::ShellDone
         )
     };
@@ -276,4 +280,109 @@ fn only_the_emergency_exit_ends_a_locked_session() {
         pressed: true,
     }));
     assert!(server.desktop().wants_to_quit());
+}
+
+/// The locker, as far as asking for the lock.
+fn locker(server: &mut EventLoop) -> (TestClient, u32) {
+    let mut c = TestClient::connect_trusted(server);
+    c.get_registry();
+    c.roundtrip(server);
+    let manager = c.bound("ext_session_lock_manager_v1");
+    let lock = c.lock(manager);
+    c.roundtrip(server);
+    (c, lock)
+}
+
+/// The covered screen is drawn at the loop's turn and shown a frame later.
+fn cover_shown(server: &mut EventLoop) {
+    server.turn(Some(Duration::ZERO)).unwrap();
+    server.input(Input::Frame);
+}
+
+#[test]
+fn the_shell_hears_when_the_screen_is_locked_and_unlocked() {
+    let mut server = screen();
+    let mut b = bar(&mut server);
+    heard(&mut server, &mut b);
+    let (mut l, lock) = locker(&mut server);
+    assert_eq!(heard(&mut server, &mut b), [], "not before it is shown");
+    cover_shown(&mut server);
+    assert_eq!(
+        heard(&mut server, &mut b),
+        [Seen::ShellLocked(1), Seen::ShellDone]
+    );
+    // A shell that comes now hears it with the rest.
+    let mut late = bar(&mut server);
+    assert!(heard(&mut server, &mut late).contains(&Seen::ShellLocked(1)));
+    l.unlock(lock);
+    l.roundtrip(&mut server);
+    assert_eq!(
+        heard(&mut server, &mut b),
+        [Seen::ShellLocked(0), Seen::ShellDone]
+    );
+}
+
+#[test]
+fn a_locker_that_dies_leaves_the_shell_told_locked() {
+    let mut server = screen();
+    let mut b = bar(&mut server);
+    let (l, _) = locker(&mut server);
+    cover_shown(&mut server);
+    heard(&mut server, &mut b);
+    drop(l);
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert_eq!(heard(&mut server, &mut b), []);
+    // Nor does the next one, taking over.
+    let _next = locker(&mut server);
+    assert_eq!(heard(&mut server, &mut b), []);
+}
+
+#[test]
+fn the_shell_can_have_the_screen_locked() {
+    let name = format!("shl-{}", std::process::id());
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut server = screen();
+    server.listen(&dir).unwrap();
+    let mut b = bar(&mut server);
+    let id = b.id;
+    b.c.send(|out| req::lock(out, id));
+    b.c.roundtrip(&mut server);
+    let [started] = server.spawned() else {
+        panic!("{:?}", server.spawned());
+    };
+    let said: Vec<_> = started.get_args().map(|a| a.to_string_lossy()).collect();
+    assert!(said.join(" ").ends_with("/xiq}\" lock"), "{said:?}");
+    // With a locker holding the lock, there is no second.
+    let _holder = locker(&mut server);
+    b.c.send(|out| req::lock(out, id));
+    b.c.roundtrip(&mut server);
+    assert_eq!(server.spawned().len(), 1);
+    // Should it die, one can be asked for, locked as the screen is.
+    drop(_holder);
+    server.turn(Some(Duration::ZERO)).unwrap();
+    b.c.send(|out| req::lock(out, id));
+    b.c.roundtrip(&mut server);
+    assert_eq!(server.spawned().len(), 2);
+}
+
+#[test]
+fn a_shell_of_the_first_version_neither_hears_of_the_lock_nor_asks_for_it() {
+    let mut server = screen();
+    let mut c = TestClient::connect_trusted(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let (global, version) = c.global("xic_shell_v1").unwrap();
+    assert_eq!(version, 2);
+    let id = c.bind(global, "xic_shell_v1", 1);
+    let mut b = Bar { c, id };
+    heard(&mut server, &mut b);
+    let _locker = locker(&mut server);
+    cover_shown(&mut server);
+    assert_eq!(heard(&mut server, &mut b), []);
+    b.c.send(|out| req::lock(out, id));
+    b.c.pump(&mut server);
+    let refused = wl_display::error::INVALID_METHOD;
+    assert_eq!(b.c.error(), Some((id, refused)));
 }

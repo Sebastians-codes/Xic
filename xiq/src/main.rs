@@ -102,15 +102,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     // first frame already has the right bump width.
     app.on_tick(&clock_string(), &date_string());
 
-    // Live workspaces/title: niri or Hyprland, picked from the environment.
-    app.backend = services::compositor::detect();
+    // Live workspaces/title: xic where its shell protocol was offered, else
+    // niri or Hyprland, picked from the environment.
+    if app.backend.is_none() {
+        app.backend = services::compositor::detect();
+    }
     match app.backend.as_ref().map(|b| (b.name(), b.state().clone())) {
         Some((name, initial)) => {
             // Hyprland queried its state on connect; niri's arrives on the fd.
             app.model.set_comp(&initial);
             eprintln!("xiq: compositor backend: {name}");
         }
-        None => eprintln!("xiq: no supported compositor IPC (niri/Hyprland); workspaces disabled"),
+        None => eprintln!("xiq: no supported compositor (xic/niri/Hyprland); workspaces disabled"),
     }
 
     app.poll_services(); // real volume/brightness on the first frame

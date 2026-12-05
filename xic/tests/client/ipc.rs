@@ -35,6 +35,7 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
         Event::WindowClosed { window } => Seen::WindowClosed(window),
         Event::FocusedOutput { output } => Seen::FocusedOutput(output.to_owned()),
         Event::Done => Seen::ShellDone,
+        Event::Locked { locked } => Seen::ShellLocked(locked),
         Event::Dumped { text, size } => {
             let mut bytes = vec![0; size as usize];
             File::from(text).read_exact_at(&mut bytes, 0).unwrap();

@@ -53,7 +53,7 @@ launcher/     the app launcher
 services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
   mpris.rs      native MPRIS over D-Bus (libdbus)
-  compositor/   niri + Hyprland backends (workspaces, focus)
+  compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
   anim.rs       springs + tweens
@@ -183,15 +183,21 @@ blur as an opt-in per compositor backend.
   (on-demand layer-shell surfaces), floating windows. This is how "floating
   stuff / hovers / modals" appear.
 
-## Compositor backends (`src/compositor/`)
+## Compositor backends (`src/services/compositor/`)
 
-Data feeds the model, not the view. `compositor::detect()` picks a backend
-from the environment — `NIRI_SOCKET` → niri, `HYPRLAND_INSTANCE_SIGNATURE` →
-Hyprland — with no configuration. Both produce the neutral `CompState`
+Data feeds the model, not the view. The backend is picked with no
+configuration: xic if `xic_shell_v1` is among the Wayland globals, else by
+`compositor::detect()` from the environment — `NIRI_SOCKET` → niri,
+`HYPRLAND_INSTANCE_SIGNATURE` → Hyprland. All produce the neutral `CompState`
 (`Workspace { id, idx, name, output, active, urgent }` + focused title) behind
 the `Backend` trait, and expose one non-blocking fd that joins the main
 `poll()` (Wayland + timerfd + IPC), so idle CPU stays ~0.
 
+- xic: its own protocol (`../xic/protocols/xic-shell-v1.xml`, bindings
+  generated from there) on xiq's one Wayland connection, which is the one xic
+  trusts; no fd of its own. Window order by focus is kept here. Locking is
+  asked of xic (`lock`), since a locker xiq started would not be trusted, and
+  `locked` is what the suspend waits for. Logging out is its `quit`.
 - niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
   pushed up front, incremental events after. Actions (`FocusWorkspace` by id)
   use a short-lived second connection.

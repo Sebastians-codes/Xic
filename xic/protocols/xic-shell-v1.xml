@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="1">
+  <interface name="xic_shell_v1" version="2">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -14,7 +14,9 @@
       Workspaces are numbered from 1 and never come or go. A window keeps its
       number as long as it lives, and no other gets it. A request naming a
       window or workspace that is not there does nothing. While the session
-      is locked, requests that would change it do nothing, quit among them.
+      is locked, requests that would change it do nothing, quit among them;
+      lock still works. Whether the screen is locked is told by the locked
+      event, in the batches with the rest; a binding hears it only if it is.
     </description>
 
     <enum name="error">
@@ -90,6 +92,14 @@
       <description summary="end the session"/>
     </request>
 
+    <request name="lock" since="2">
+      <description summary="lock the screen">
+        Starts the locker as xic's lock bind does, on a socket of its own: a
+        locker started by the shell would not be trusted with the lock. Does
+        nothing while a locker holds the lock.
+      </description>
+    </request>
+
     <event name="workspace">
       <description summary="a workspace, or how it changed"/>
       <arg name="workspace" type="uint"/>
@@ -121,6 +131,15 @@
 
     <event name="done">
       <description summary="the state is consistent again"/>
+    </event>
+
+    <event name="locked" since="2">
+      <description summary="the screen is covered, or no longer">
+        1 once a picture of the locked screen has been shown, as the locker
+        is told; it stays 1, also if the locker dies, until the screen is
+        unlocked. Then 0.
+      </description>
+      <arg name="locked" type="uint"/>
     </event>
 
     <event name="dumped">

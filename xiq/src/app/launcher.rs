@@ -133,6 +133,11 @@ impl AppState {
             Effect::FocusWindow(id) => self.pending_focus = Some((id, Instant::now() + FOCUS_DELAY)),
             Effect::Copy(text) => self.spawn_detached(&["wl-copy".into(), "--".into(), text]),
             Effect::Internal(cmd) => self.spawn_detached(&["sh".into(), "-c".into(), cmd]),
+            Effect::Session(act) => {
+                if let Some(b) = self.backend.as_ref() {
+                    b.session(act);
+                }
+            }
         }
     }
 
