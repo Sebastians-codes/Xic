@@ -56,7 +56,8 @@ impl Screen {
             named(flags)
         );
         self.flips.refused();
-        (self.want, self.refused) = (true, true);
+        // Tried again when the flips let go, not at once.
+        (self.want, self.refused) = (true, false);
         if setting {
             self.flips.darkened();
             clear(card, kept);
