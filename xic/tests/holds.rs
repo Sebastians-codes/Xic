@@ -3,6 +3,7 @@
 mod client;
 
 use client::{Seen, Shell, TestClient, pool_file, screen};
+use wire::proto::wl_subsurface;
 use wire::proto::zwp_keyboard_shortcuts_inhibit_manager_v1 as inhibits;
 use wire::proto::zwp_pointer_constraints_v1 as constraints;
 use xic::backend::Event;
@@ -298,4 +299,51 @@ fn mod_l_moves_the_focus_on_and_frees_the_pointer() {
     assert_eq!(holds(&a, lock), [true, false]);
     assert_ne!(server.desktop().layout().focus(), focused);
     drop(b);
+}
+
+#[test]
+fn a_surface_made_under_the_pointer_does_not_undo_a_mod_bind() {
+    let (mut server, mut a) = setup();
+    let [_, first] = a.c.constrain(true, a.surface, a.pointer, false);
+    a.c.roundtrip(&mut server);
+    modified(&mut server, &mut a, LOGO, key::DIGIT_1);
+    assert_eq!(holds(&a, first), [true, false]);
+    // A subsurface of its own, in front of the surface that was freed.
+    let child = a.c.surface(a.s.graphics);
+    let link = a.c.subsurface(a.s.graphics, child, a.surface);
+    a.c.send(|out| wl_subsurface::req::set_desync(out, link));
+    let pool = a.c.pool(a.s.graphics, pool_file(40_000), 40_000);
+    let buffer = a.c.buffer_in(pool, [0, 100, 100, 400], 1);
+    a.c.attach(child, Some(buffer));
+    a.c.commit(child);
+    a.c.commit(a.surface);
+    let [_, second] = a.c.constrain(true, child, a.pointer, false);
+    a.c.roundtrip(&mut server);
+    point(&mut server, &mut a, AT + 20, AT + 20);
+    let entered =
+        a.c.seen
+            .iter()
+            .any(|e| matches!(e, Seen::Pointed { surface, .. } if *surface == child));
+    assert!(entered, "the pointer is on the new surface: {:?}", a.c.seen);
+    assert_eq!(holds(&a, second), []);
+    click(&mut server, &mut a);
+    assert_eq!(holds(&a, second), [true]);
+}
+
+#[test]
+fn another_clients_surface_under_the_pointer_may_hold_it_after_a_mod_bind() {
+    let (mut server, mut a) = setup();
+    let mut b = open(&mut server);
+    point(&mut server, &mut a, 1290, AT + 10);
+    point(&mut server, &mut a, AT + 10, AT + 10);
+    let [_, first] = a.c.constrain(true, a.surface, a.pointer, false);
+    a.c.roundtrip(&mut server);
+    modified(&mut server, &mut a, LOGO, key::DIGIT_1);
+    assert_eq!(holds(&a, first), [true, false]);
+    // The pointer goes over to the other window.
+    let [_, theirs] = b.c.constrain(true, b.surface, b.pointer, false);
+    b.c.roundtrip(&mut server);
+    point(&mut server, &mut b, 1290, AT + 10);
+    modified(&mut server, &mut b, 0, A);
+    assert_eq!(holds(&b, theirs), [true]);
 }
