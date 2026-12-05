@@ -16,6 +16,17 @@ pub struct Ticker {
     every: Option<Tick>,
 }
 
+/// The wall clock in whole seconds since the epoch. Not `time()`: that one
+/// lags by a timer tick, and so still reads the old second right when a timer
+/// on this clock fires.
+pub fn now() -> libc::time_t {
+    // SAFETY: plain numbers, all zero is valid.
+    let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: only reads the clock, into a value that is ours.
+    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) };
+    now.tv_sec
+}
+
 /// The timer setting for `every`, at `now` seconds since the epoch, with its
 /// flags. A minute's starts in the past, at the current one: it fires at once,
 /// then on each new one.
@@ -56,9 +67,7 @@ impl Ticker {
         if self.every == Some(every) {
             return;
         }
-        // SAFETY: only reads the clock.
-        let now = unsafe { libc::time(std::ptr::null_mut()) };
-        let (flags, spec) = setting(every, now as i64);
+        let (flags, spec) = setting(every, now() as i64);
         // SAFETY: `spec` lives across the call; no old value is asked for.
         unsafe { libc::timerfd_settime(self.fd(), flags, &spec, std::ptr::null_mut()) };
         self.every = Some(every);
@@ -94,9 +103,32 @@ mod tests {
         assert!(fires(&ticker, 1000), "the current minute");
         ticker.read();
         // (Unless a new minute starts just now.)
-        // SAFETY: only reads the clock.
-        let second = unsafe { libc::time(std::ptr::null_mut()) } % 60;
+        let second = now() % 60;
         assert!(second >= 58 || !fires(&ticker, 1200), "no tick a second");
+    }
+
+    /// As the minute timer does: it fires on a boundary of the wall clock,
+    /// and what is then read there must be past it.
+    #[test]
+    fn accepts_the_new_second_as_read_right_when_a_timer_on_it_fires() {
+        let ticker = Ticker::new().unwrap();
+        for _ in 0..2 {
+            let due = now() + 1;
+            // SAFETY: plain numbers, all zero is valid.
+            let mut spec: libc::itimerspec = unsafe { std::mem::zeroed() };
+            spec.it_value.tv_sec = due;
+            // SAFETY: `spec` lives across the call; no old value is asked for.
+            let set = unsafe { libc::timerfd_settime(ticker.fd(), libc::TFD_TIMER_ABSTIME, &spec, std::ptr::null_mut()) };
+            assert_eq!(set, 0);
+            while !fires(&ticker, 0) {
+                std::hint::spin_loop();
+            }
+            let read = now();
+            assert!(read >= due, "read {read} when {due} was due");
+            let mut count = 0u64;
+            // SAFETY: eight bytes into a u64.
+            unsafe { libc::read(ticker.fd(), (&mut count as *mut u64).cast(), 8) };
+        }
     }
 
     #[test]

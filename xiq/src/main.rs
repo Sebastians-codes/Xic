@@ -323,7 +323,7 @@ extern "C" fn on_sig(_: i32) {
 /// Minutes precision, matching the notch's `SystemClock.Minutes`.
 fn clock_string() -> String {
     unsafe {
-        let t: libc::time_t = libc::time(std::ptr::null_mut());
+        let t = tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
@@ -337,7 +337,7 @@ fn date_string() -> String {
         "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
     ];
     unsafe {
-        let t: libc::time_t = libc::time(std::ptr::null_mut());
+        let t = tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         let wd = WD[tm.tm_wday.max(0).min(6) as usize];

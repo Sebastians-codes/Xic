@@ -33,7 +33,7 @@ const PULSE_EVERY: Duration = Duration::from_millis(2800);
 /// Local time for the night widget.
 pub fn local_clock() -> Clock {
     unsafe {
-        let t = libc::time(std::ptr::null_mut());
+        let t = crate::tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         Clock {

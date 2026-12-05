@@ -145,12 +145,6 @@ impl<'a> Buf<'a> {
         }
     }
 
-    /// The drawable area as a rect.
-    #[cfg(test)]
-    pub fn bounds(&self) -> Rect {
-        Rect::new(self.x0, self.y0, self.w.saturating_sub(self.x0), self.h.saturating_sub(self.y0))
-    }
-
     fn idx(&self, x: u32, y: u32) -> Option<usize> {
         if x >= self.x0 && y >= self.y0 && x < self.w && y < self.h {
             Some((y * self.stride + x) as usize)
