@@ -109,7 +109,14 @@ the same on a terminal, direct scanout against composed.
 All times are `CLOCK_MONOTONIC`, but `held`, `applied`, `composed` and
 `frame` carry the loop turn's time (read once as the turn starts) while
 `sent` reads the clock: effect to picture is 0 within a turn, and picture to
-sent also counts the rest of that turn.
+sent also counts the rest of that turn. A held timed commit's line names the
+time asked for and the time planned, and a slow turn's its lateness, run-queue
+wait and CPU time.
+
+The trace costs something when on: 4-6 lines a frame, each a write, and three
+reads of the thread's `schedstat` a turn; off, one load of a flag. A write to a
+file on a busy disk can block the loop for hundreds of milliseconds, so
+measure through a pipe (`XIC_E2E_PIPE=1`).
 
 Nested baseline, quiet machine, 15 s per stretch:
 - vkcube (FIFO, with fifo-v1 and commit timing): 60.0 frames a second shown,
@@ -124,7 +131,10 @@ Nested baseline, quiet machine, 15 s per stretch:
 - On a busy machine (load average 50-78 from other runs) stalls of 80-430
   ms show up: commits held for their time 190-270 ms past it, once 426 ms
   before a picture went to the host, once 2 s in the host itself; and
-  gamescope once stopped committing for 30 s (xidian issue spbrvzcj).
+  gamescope once stopped committing for 30 s (xidian issue spbrvzcj). Held
+  stalls of this size were later traced to the loop blocked writing the trace
+  itself to disk; at nice 0 against builds at -4 xic also waits tens of
+  milliseconds for a processor.
 
 ## GPU strategy
 
