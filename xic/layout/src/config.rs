@@ -31,6 +31,36 @@ pub struct Config {
     pub spring_stiffness: f64,
 }
 
+/// One of the settings that can be changed while the layout lives; the
+/// caller has checked its value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tune {
+    Gaps(Logical),
+    DefaultWidth(f64),
+    /// Ascending.
+    Presets(Vec<f64>),
+    WidthStep(f64),
+    MinWidth(f64),
+    WheelCooldown(Duration),
+    ViewMode(ViewMode),
+    SpringStiffness(f64),
+}
+
+impl Config {
+    pub(crate) fn tune(&mut self, tune: Tune) {
+        match tune {
+            Tune::Gaps(gaps) => self.gaps = gaps,
+            Tune::DefaultWidth(share) => self.default_width = share,
+            Tune::Presets(presets) => self.presets = presets,
+            Tune::WidthStep(step) => self.width_step = step,
+            Tune::MinWidth(share) => self.min_width = share,
+            Tune::WheelCooldown(cooldown) => self.wheel_cooldown = cooldown,
+            Tune::ViewMode(mode) => self.view_mode = mode,
+            Tune::SpringStiffness(stiffness) => self.spring_stiffness = stiffness,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {

@@ -14,7 +14,7 @@
       Workspaces are numbered from 1 and never come or go. A window keeps its
       number as long as it lives, and no other gets it. A request naming a
       window or workspace that is not there does nothing. While the session
-      is locked, requests that would change it do nothing, except quit.
+      is locked, requests that would change it do nothing, quit among them.
     </description>
 
     <enum name="error">

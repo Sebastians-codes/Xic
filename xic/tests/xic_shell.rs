@@ -8,6 +8,7 @@ use wire::proto::xdg_toplevel;
 use wire::proto::xic_shell_v1::{action, error, req};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
+use xic::input::bindings::key;
 
 const ACTIVE_FOCUSED: u32 = 3;
 const FOCUSED: u32 = 1;
@@ -237,7 +238,7 @@ fn the_state_can_be_had_as_text_and_the_session_ended() {
 }
 
 #[test]
-fn a_locked_session_is_not_rearranged_but_can_be_ended() {
+fn a_locked_session_is_neither_rearranged_nor_ended() {
     let mut server = screen();
     let mut b = bar(&mut server);
     let mut locker = TestClient::connect_trusted(&mut server);
@@ -253,5 +254,26 @@ fn a_locked_session_is_not_rearranged_but_can_be_ended() {
     assert_eq!(server.desktop().layout().current_workspace().0, 0);
     b.c.send(|out| req::quit(out, id));
     b.c.roundtrip(&mut server);
+    assert!(!server.desktop().wants_to_quit());
+}
+
+#[test]
+fn only_the_emergency_exit_ends_a_locked_session() {
+    let mut server = screen();
+    let mut b = bar(&mut server);
+    let manager = b.c.bound("ext_session_lock_manager_v1");
+    let id = b.id;
+    // In one go: the lock holds for what is read along with it.
+    b.c.lock(manager);
+    b.c.send(|out| req::quit(out, id));
+    b.c.roundtrip(&mut server);
+    assert!(server.server().locked());
+    assert!(!server.desktop().wants_to_quit());
+    // Ctrl+Alt+Backspace.
+    server.input(Input::Backend(Event::Modifiers(0x0c)));
+    server.input(Input::Backend(Event::Key {
+        code: key::BACKSPACE,
+        pressed: true,
+    }));
     assert!(server.desktop().wants_to_quit());
 }

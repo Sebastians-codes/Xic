@@ -72,6 +72,11 @@ pub enum Record<'a> {
         kind: String,
     },
     Entropy([u8; 16]),
+    /// `xic set` changed a setting.
+    Set {
+        key: String,
+        value: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +165,11 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         Record::Entropy(bytes) => {
             out.push(12);
             out.extend_from_slice(bytes);
+        }
+        Record::Set { key, value } => {
+            out.push(14);
+            put_text(out, key);
+            put_text(out, value);
         }
         Record::Keymap(size) => {
             out.push(9);
@@ -364,6 +374,10 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
             kind: text(body)?,
         },
         12 => Record::Entropy(body.take(16)?.try_into().ok()?),
+        14 => Record::Set {
+            key: text(body)?,
+            value: text(body)?,
+        },
         8 => Record::Shown {
             number: body.u64()?,
             surface: body.u32()?,

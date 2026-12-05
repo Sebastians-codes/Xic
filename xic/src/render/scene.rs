@@ -198,13 +198,37 @@ pub enum Paint {
     Client,
 }
 
+/// The colours and sizes that can be changed while xic runs (`xic set`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub background: u32,
+    pub focus_ring: u32,
+    /// Of a demo window's ring, and of a client's; 0 for none.
+    pub focus_ring_width: i32,
+    pub client_ring_width: i32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            background: config::BACKGROUND,
+            focus_ring: config::FOCUS_RING,
+            focus_ring_width: config::FOCUS_RING_WIDTH,
+            client_ring_width: config::CLIENT_RING_WIDTH,
+        }
+    }
+}
+
 /// A ring inside a demo window; around a client's, where it covers nothing
 /// of what the client drew.
-fn focus_ring(rect: Rect, around: bool) -> Element {
+fn focus_ring(look: &Look, rect: Rect, around: bool) -> Option<Element> {
     let width = match around {
-        true => config::CLIENT_RING_WIDTH,
-        false => config::FOCUS_RING_WIDTH,
+        true => look.client_ring_width,
+        false => look.focus_ring_width,
     };
+    if width == 0 {
+        return None;
+    }
     let out = if around { width } else { 0 };
     let ring = Rect::new(
         rect.loc.x - out,
@@ -212,7 +236,7 @@ fn focus_ring(rect: Rect, around: bool) -> Element {
         rect.size.w + 2 * out,
         rect.size.h + 2 * out,
     );
-    Element::new(Content::Border(width), ring, config::FOCUS_RING)
+    Some(Element::new(Content::Border(width), ring, look.focus_ring))
 }
 
 /// Whether the focused window is fullscreen, and so over the top layer.
@@ -221,17 +245,30 @@ pub fn covers_top(layout: &Layout) -> bool {
     placed.is_some_and(|p| p.fullscreen)
 }
 
-/// Rebuilds `scene` with what `monitor` shows. Without that monitor it is
-/// left empty.
+/// What a scene is built of.
+#[derive(Clone, Copy)]
+pub struct Stage<'a> {
+    pub layout: &'a Layout,
+    pub monitor: &'a MonitorId,
+    pub size: Size,
+    pub look: &'a Look,
+}
+
+/// Rebuilds `scene` with what the stage's monitor shows. Without that monitor
+/// it is left empty.
 pub fn build(
     scene: &mut Scene,
-    layout: &Layout,
-    monitor: &MonitorId,
-    size: Size,
+    stage: Stage<'_>,
     paint: impl Fn(WindowId) -> Paint,
     mut contents: impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     mut layers: impl FnMut(Plane, &mut Vec<Element>),
 ) {
+    let Stage {
+        layout,
+        monitor,
+        size,
+        look,
+    } = stage;
     scene.size = size;
     scene.elements.clear();
     let Some(shown) = layout.active_workspace(monitor) else {
@@ -239,7 +276,7 @@ pub fn build(
     };
     let whole = Rect::new(0, 0, size.w, size.h);
     let elements = &mut scene.elements;
-    elements.push(Element::new(Content::Fill, whole, config::BACKGROUND));
+    elements.push(Element::new(Content::Fill, whole, look.background));
     let number = Content::Number(shown.0 as u32 + 1);
     elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
     layers(Plane::Beneath, elements);
@@ -273,7 +310,7 @@ pub fn build(
             Paint::Client => contents(window, rect, false, elements),
         }
         if layout.focus() == Some(window) && !placement.fullscreen {
-            ring = Some(focus_ring(rect, matches!(painted, Paint::Client)));
+            ring = focus_ring(look, rect, matches!(painted, Paint::Client));
         }
     }
     elements.extend(ring);

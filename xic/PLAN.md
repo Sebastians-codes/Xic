@@ -169,7 +169,9 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   `Mod+Ctrl+L` stays bound while locked to ask for one by hand; neither ever
   starts a second beside a locker that holds the lock. The
   locker is told `locked` only once a picture of the covered screen has been
-  shown. Nested, only xic's own window is covered, not the host.
+  shown. Nested, only xic's own window is covered, not the host. A locked
+  session is not ended on request (the shell's quit): only the emergency exit
+  ends it.
 - **Slow clients can't grow our memory.** Each client's outgoing buffer is
   capped; a client that hits the cap is disconnected.
 - **Crashes on real hardware recover the TTY.** A panic hook and
@@ -181,8 +183,18 @@ scene is built for them from M3 so adding them later isn't a rewrite:
 
 All settings are Rust in `config.rs`: type-safe, no parser, change =
 recompile (like xiq). Because restarting xic on hardware closes every app,
-values are also adjustable live over the IPC (`xic set <key> <value>`, not
-persisted) for trying things out; the result is then written into `config.rs`.
+values are also adjustable live (`xic set <key> <value>`, not persisted) for
+trying things out; the result is then written into `config.rs`. `xic set`
+alone lists the settings, their values and what each takes
+(`desktop/settings.rs`: the layout's sizes, view mode and spring, background
+and focus ring, the debug overlay).
+
+`xic dump` and `xic set` reach a running xic over its **control socket**,
+`$XDG_RUNTIME_DIR/xic-<its wayland name>.sock`: mode 0600, only its own user
+(`SO_PEERCRED`), one request per connection, and nothing but the dump and the
+settings: no privileged global, no other action. xic puts its path in
+`XIC_SOCKET` for everything it starts; without it the tools take the socket of
+the `WAYLAND_DISPLAY` they are on, else the only xic running.
 Per-machine settings (monitors, workspace pins) are per-host sections in
 `config.rs`, chosen by hostname at startup, so one binary serves every
 machine. xiq's settings panel does not manage xic.
@@ -222,8 +234,8 @@ Fast iteration is a requirement, not a nicety:
 - **Protocol tracing:** `XIC_DEBUG=protocol` prints every message in and out
   (like `WAYLAND_DEBUG`), from M0. It's the main tool for "why does this app
   misbehave".
-- **State dump:** `xic dump` prints the layout tree, focus and surfaces as
-  text, from M2.
+- **State dump:** `xic dump` prints the layout tree, focus and surfaces of a
+  running xic as text.
 - **Real-client smoke list** per milestone (foot, alacritty, Firefox, a GTK
   app, a Qt app, Discord, Steam, gamescope): `scripts/smoke.sh` launches
   them nested and reports which ones mapped.
@@ -301,7 +313,10 @@ xic/                     cargo workspace
     backend/             headless.rs nested/ listener.rs (the socket) spawn.rs mapping/
                          (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
                          clock.rs drm/ session/ udev.rs
-    server/ipc.rs        what xic tells its shell (`xic_shell_v1`), and `xic dump`
+    server/ipc.rs        what xic tells its shell (`xic_shell_v1`), and its dumps
+    control.rs           (pure) what `xic dump` and `xic set` say and hear;
+                         backend/control.rs is the socket and their side of
+                         it, event_loop/control.rs its source
   tests/
     client/              a scripted test client on the generated code
     *.rs                 one integration file per protocol / feature
@@ -350,7 +365,8 @@ The extension points, fixed from M1 on:
 8. **Event sources** (`event_loop/sources.rs`): one fixed table of what the
    loop waits for (the GPU's frame, the nested host, the clients, what their
    held commits wait for, timers armed only while needed, the programs xic
-   runs and the children it still has to collect, the listening socket).
+   runs and the children it still has to collect, the control socket, the
+   listening socket).
    An entry says which sockets to watch, when
    it is due and what its turn does; a new source is a new entry, never an
    edit to `turn`. What it finds goes in through `EventLoop::input`, where

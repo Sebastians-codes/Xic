@@ -140,6 +140,7 @@ impl Replayed {
                 Input::HostWants(of(board), kind, shm::anonymous(0)?)
             }
             Record::Entropy(bytes) => Input::Entropy(bytes),
+            Record::Set { key, value } => Input::Set { key, value },
             Record::Keymap(size) => {
                 let keymap = shm::anonymous(u64::from(size))?;
                 Input::Keymap(keymap, size)

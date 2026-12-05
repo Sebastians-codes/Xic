@@ -48,6 +48,10 @@ impl EventLoop {
                 kind: kind.clone(),
             }),
             Input::Entropy(bytes) => self.record(&Record::Entropy(bytes)),
+            Input::Set { ref key, ref value } => self.record(&Record::Set {
+                key: key.clone(),
+                value: value.clone(),
+            }),
             Input::Shown {
                 client,
                 surface,

@@ -9,6 +9,7 @@ mod workspaces;
 
 use std::time::Duration;
 
+use crate::config::Tune;
 use crate::effects::Effect;
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
@@ -74,6 +75,8 @@ pub enum Action {
     /// A monitor appeared, or its geometry changed.
     ConnectMonitor(MonitorInfo),
     DisconnectMonitor(MonitorName),
+    /// A setting changed; everything is fitted anew.
+    Tune(Tune),
 }
 
 impl Layout {
@@ -107,6 +110,7 @@ impl Layout {
             Action::Tick => {}
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
+            Action::Tune(tune) => self.config.tune(tune),
         }
         self.settle_monitors();
         self.update_views(now);

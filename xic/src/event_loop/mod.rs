@@ -7,6 +7,7 @@
 
 mod arrange;
 mod children;
+mod control;
 mod frames;
 mod host;
 mod ipc;
@@ -39,8 +40,9 @@ use crate::backend::nested::{FromHost, Nested};
 use crate::backend::poll::PollSet;
 use crate::backend::random::Random;
 use crate::backend::spawn::Spawner;
-use crate::desktop::{self, Desktop};
+use crate::desktop::{self, Desktop, settings};
 use crate::input::bindings::Spawn;
+use crate::log::Level;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
 use crate::server::{Board, ClientId, Order, Server, Settings, Snapshot, Trust, Wish};
@@ -77,6 +79,11 @@ pub enum Input {
     HostSelection(Board, Option<Vec<String>>),
     /// The host wants what our clients copied, written into the descriptor.
     HostWants(Board, String, OwnedFd),
+    /// `xic set` changed a setting.
+    Set {
+        key: String,
+        value: String,
+    },
     /// Randomness for an activation token.
     Entropy([u8; 16]),
     /// A replayed client sent this.
@@ -111,6 +118,7 @@ pub struct EventLoop {
     /// The monitor size the clients were last told.
     told_mode: (Size, i32),
     listener: Option<Listener>,
+    asked: control::Asked,
     xwayland: xwayland::Xwayland,
     programs: programs::Programs,
     leaving: children::Leaving,
@@ -173,6 +181,7 @@ impl EventLoop {
             orders: Vec::new(),
             told_mode: Default::default(),
             listener: None,
+            asked: Default::default(),
             xwayland: Default::default(),
             programs: Default::default(),
             leaving: Default::default(),
@@ -330,6 +339,7 @@ impl EventLoop {
             Input::HostSelection(board, types) => self.server.host_selection(board, types),
             Input::HostWants(board, kind, into) => self.server.host_wants(board, &kind, into),
             Input::Entropy(bytes) => self.server.shared.tokens.add_entropy(bytes),
+            Input::Set { key, value } => self.set(&key, &value),
             Input::Shown {
                 client,
                 surface,
@@ -343,6 +353,15 @@ impl EventLoop {
         }
         self.restock();
         added
+    }
+
+    /// Changes a setting. Only values that mean something get here, but for
+    /// those of a recording made by another xic.
+    fn set(&mut self, key: &str, value: &str) {
+        match settings::read(key, value) {
+            Ok(change) => self.desktop.change(change),
+            Err(error) => crate::log!(Level::Warn, "{error}"),
+        }
     }
 
     fn now(&self) -> Duration {

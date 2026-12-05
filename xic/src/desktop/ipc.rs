@@ -90,11 +90,8 @@ impl Desktop {
     }
 
     pub(super) fn shell_wish(&mut self, wish: ShellWish) {
-        if wish == ShellWish::Quit {
-            self.quit = true;
-            return;
-        }
-        // A locked session is not to be rearranged.
+        // A locked session is not to be rearranged, nor ended: what lies
+        // beneath it would show. The emergency exit still ends it.
         if self.locked {
             return;
         }
@@ -126,7 +123,7 @@ impl Desktop {
                     self.apply(action);
                 }
             }
-            ShellWish::Quit => {}
+            ShellWish::Quit => self.quit = true,
         }
     }
 }

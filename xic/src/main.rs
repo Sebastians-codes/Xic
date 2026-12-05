@@ -9,8 +9,10 @@ use std::process::ExitCode;
 
 use xic::args::{self, Command};
 use xic::backend::clock::Clock;
+use xic::backend::control::client::{self, Named};
 use xic::backend::gpu_choice;
 use xic::backend::nested::{Nested, host_socket};
+use xic::control::Request;
 use xic::event_loop::EventLoop;
 use xic::log::{self, Level};
 use xic::render::choice::{self, Preference};
@@ -29,6 +31,7 @@ fn main() -> ExitCode {
     let done = match command {
         Command::Run { demo } => nested(demo),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
+        Command::Ask(request) => ask(&request),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -74,6 +77,13 @@ fn nested(demo: u32) -> io::Result<()> {
     }
     server.show_overlay(std::env::var_os(config::OVERLAY_VARIABLE).is_some_and(|v| !v.is_empty()));
     server.run()
+}
+
+/// `xic dump` and `xic set`.
+fn ask(request: &Request) -> io::Result<()> {
+    let socket = Named::from_environment().find();
+    let answer = socket.and_then(|socket| client::ask(&socket, request));
+    io::stdout().write_all(answer.map_err(io::Error::other)?.as_bytes())
 }
 
 fn replay(file: &Path, dump: bool, until: Option<usize>) -> io::Result<()> {

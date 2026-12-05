@@ -32,6 +32,9 @@ pub const OVERLAY_OUTLINE: i32 = 2;
 pub const OVERLAY_PANEL: u32 = 0x00_0000;
 pub const OVERLAY_TEXT: u32 = 0x00_ff66;
 
+/// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
+pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
+
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 

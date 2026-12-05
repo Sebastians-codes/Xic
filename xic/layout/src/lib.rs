@@ -23,7 +23,7 @@ mod workspace;
 pub use actions::{Action, Horizontal, Vertical};
 pub use arrange::Placement;
 pub use column::{Column, Width};
-pub use config::{Config, WorkspaceDecl};
+pub use config::{Config, Tune, WorkspaceDecl};
 pub use effects::Effect;
 pub use geom::{Logical, Point, Rect, Size};
 pub use handle::{Handle, Slots};

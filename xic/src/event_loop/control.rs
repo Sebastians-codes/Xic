@@ -1,0 +1,165 @@
+//! The control socket's turn: each connection asks once, is answered and
+//! closed. Nothing here waits: what cannot be written yet is written when the
+//! socket takes it.
+
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
+
+use super::sources::Source;
+use super::{EventLoop, Input};
+use crate::backend::control::ControlSocket;
+use crate::control::{self, MOST_REQUEST, Request};
+use crate::desktop::settings;
+use crate::log::Level;
+
+/// Open at once; a new one beyond that closes the oldest, so that none that
+/// says nothing can keep others out.
+const MOST_ASKING: usize = 8;
+
+struct Asking {
+    stream: UnixStream,
+    request: Vec<u8>,
+    /// Empty until the request is whole; then what is still to be sent.
+    reply: Vec<u8>,
+    sent: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Asked {
+    open: Vec<Asking>,
+    /// Whether the socket itself was watched this turn.
+    listening: bool,
+}
+
+impl Asking {
+    /// Takes what has come. `Ok(true)` once a whole line is there.
+    fn hear(&mut self) -> io::Result<bool> {
+        let mut bytes = [0; 512];
+        loop {
+            match self.stream.read(&mut bytes) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(count) => self.request.extend_from_slice(&bytes[..count]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+            if self.request.contains(&b'\n') || self.request.len() > MOST_REQUEST {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// Sends what it can of the reply. `Ok(true)` once all of it is out.
+    fn tell(&mut self) -> io::Result<bool> {
+        while self.sent < self.reply.len() {
+            match self.stream.write(&self.reply[self.sent..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(count) => self.sent += count,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl EventLoop {
+    fn control(&self) -> Option<&ControlSocket> {
+        self.listener.as_ref().map(|l| l.control())
+    }
+
+    /// Does what a request line asks, and says how that went.
+    fn answer(&mut self, request: &[u8]) -> Result<String, String> {
+        let end = request.iter().position(|&b| b == b'\n');
+        let line = end
+            .filter(|&end| end < MOST_REQUEST)
+            .map(|end| &request[..end]);
+        let line = line.and_then(|line| str::from_utf8(line).ok());
+        match Request::parse(line.ok_or("not a request")?)? {
+            Request::Dump => Ok(self.dump()),
+            Request::List => Ok(self.desktop.settings()),
+            Request::Set { key, value } => {
+                settings::read(&key, &value)?;
+                self.input(Input::Set { key, value });
+                Ok(String::new())
+            }
+        }
+    }
+
+    /// Connection `at` is ready; true when it is to be closed.
+    fn serve(&mut self, at: usize) -> bool {
+        let asking = &mut self.asked.open[at];
+        if asking.reply.is_empty() {
+            match asking.hear() {
+                Ok(true) => {}
+                Ok(false) => return false,
+                Err(_) => return true,
+            }
+            let request = std::mem::take(&mut asking.request);
+            let answer = self.answer(&request);
+            self.asked.open[at].reply = control::reply(&answer);
+        }
+        !matches!(self.asked.open[at].tell(), Ok(false))
+    }
+
+    fn take_askers(&mut self) {
+        loop {
+            match self.control().map(ControlSocket::accept) {
+                Some(Ok(Some(stream))) => {
+                    if self.asked.open.len() == MOST_ASKING {
+                        self.asked.open.remove(0);
+                    }
+                    self.asked.open.push(Asking {
+                        stream,
+                        request: Vec::new(),
+                        reply: Vec::new(),
+                        sent: 0,
+                    });
+                }
+                Some(Err(error)) => {
+                    crate::log!(Level::Warn, "control socket: cannot accept: {error}");
+                    self.refusing = Some(self.server.clients().count());
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+}
+
+/// The control socket and everyone asking over it.
+pub(super) const CONTROL: Source = Source {
+    watch: |event_loop| {
+        let polled = &mut event_loop.polled;
+        for asking in &event_loop.asked.open {
+            match asking.reply.is_empty() {
+                true => polled.watch(asking.stream.as_fd(), false),
+                false => polled.watch_unread(asking.stream.as_fd(), true),
+            }
+        }
+        let socket = event_loop.listener.as_ref().map(|l| l.control());
+        let socket = socket.filter(|_| event_loop.refusing.is_none());
+        event_loop.asked.listening = socket.is_some();
+        if let Some(socket) = socket {
+            polled.watch(socket.as_fd(), false);
+        }
+    },
+    due: |_| None,
+    ready: |event_loop, entries| {
+        let first = entries.start;
+        let open = event_loop.asked.open.len();
+        // Backwards, so that the earlier ones stay where they were watched.
+        for at in (0..open).rev() {
+            let polled = &event_loop.polled;
+            let ready = polled.readable(first + at) || polled.writable(first + at);
+            if ready && event_loop.serve(at) {
+                event_loop.asked.open.remove(at);
+            }
+        }
+        if event_loop.asked.listening && event_loop.polled.readable(first + open) {
+            event_loop.take_askers();
+        }
+    },
+};

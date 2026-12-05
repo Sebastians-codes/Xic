@@ -4,6 +4,7 @@
 #[allow(unsafe_code)]
 pub mod child;
 pub mod clock;
+pub mod control;
 #[allow(unsafe_code)]
 pub mod cpu_time;
 pub mod drm_node;

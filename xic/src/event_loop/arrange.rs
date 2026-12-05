@@ -8,6 +8,9 @@ impl EventLoop {
     pub(super) fn arrange(&mut self) {
         let now = self.server.shared.now;
         loop {
+            // First: what was asked is judged by whether the screen is locked
+            // now, also when the lock came in the same read.
+            self.desktop.set_locked(self.server.locked());
             std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
             for wish in self.wishes.drain(..) {
                 self.desktop.wish(wish, now);

@@ -3,6 +3,7 @@
 use std::time::SystemTime;
 
 use super::*;
+use crate::Tune;
 use crate::rng::Rng;
 
 const STEPS: usize = 10_000;
@@ -118,6 +119,21 @@ impl Run {
         }
     }
 
+    /// Any setting, values far apart among them.
+    fn tune(&mut self) -> Tune {
+        let share = [0.01, 0.1, 0.5, 0.9, 1.0][self.rng.below(5)];
+        match self.rng.below(8) {
+            0 => Tune::Gaps([0, 4, 40, 256][self.rng.below(4)]),
+            1 => Tune::DefaultWidth(share),
+            2 => Tune::Presets(vec![share / 2.0, share]),
+            3 => Tune::WidthStep(share),
+            4 => Tune::MinWidth(share),
+            5 => Tune::WheelCooldown(Duration::from_millis(self.rng.below(500) as u64)),
+            6 => Tune::ViewMode([ViewMode::SnapToEdge, ViewMode::Center][self.rng.below(2)]),
+            _ => Tune::SpringStiffness([100.0, 800.0, 100_000.0][self.rng.below(3)]),
+        }
+    }
+
     fn next_action(&mut self) -> Action {
         match self.rng.below(20) {
             0..=3 => self.open_or_close(),
@@ -128,6 +144,7 @@ impl Run {
             13 => self.monitor_change(),
             14 | 15 => self.window().map_or(Action::Tick, Action::PointerFocus),
             16 => Action::CloseFocused,
+            17 if self.rng.below(4) == 0 => Action::Tune(self.tune()),
             _ => {
                 // Mostly a frame or two; now and then long enough to settle.
                 let most = [20, 400][usize::from(self.rng.below(8) == 0)];

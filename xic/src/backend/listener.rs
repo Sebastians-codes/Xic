@@ -1,5 +1,6 @@
 //! The socket clients connect to: `wayland-N` in the runtime directory, held
-//! by a lock file beside it as libwayland does.
+//! by a lock file beside it as libwayland does; and with it the control
+//! socket of this xic.
 
 use std::fs::{self, File, TryLockError};
 use std::io;
@@ -7,6 +8,9 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use super::control::{self, ControlSocket};
+use crate::config;
 
 /// The names tried, `wayland-0` upwards.
 const NAMES: u32 = 32;
@@ -17,6 +21,7 @@ pub struct Listener {
     name: String,
     path: PathBuf,
     lock_path: PathBuf,
+    control: ControlSocket,
     /// Locked as long as the socket is ours.
     _lock: File,
 }
@@ -50,11 +55,13 @@ impl Listener {
             }
             let socket = UnixListener::bind(&path)?;
             socket.set_nonblocking(true)?;
+            let control = ControlSocket::bind(control::path(directory, &name))?;
             return Ok(Listener {
                 socket,
                 name,
                 path,
                 lock_path,
+                control,
                 _lock: held,
             });
         }
@@ -66,11 +73,17 @@ impl Listener {
         &self.name
     }
 
+    pub fn control(&self) -> &ControlSocket {
+        &self.control
+    }
+
+    /// Tells a program we start where we are.
     pub fn child_environment(&self, command: &mut Command) {
         super::forget_host(command);
         // One handed to us is ours alone; a client would use it first.
         command.env_remove("WAYLAND_SOCKET");
         command.env("WAYLAND_DISPLAY", &self.name);
+        command.env(config::SOCKET_VARIABLE, self.control.path());
     }
 
     /// The next waiting client, if any.

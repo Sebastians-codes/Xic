@@ -8,6 +8,7 @@ mod keys;
 mod locked;
 mod pointer;
 mod repeat;
+pub mod settings;
 
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Command, Held, Spawn};
 use crate::render::overlay::Overlay;
-use crate::render::scene::{self, Element, Paint, Plane, Scene};
+use crate::render::scene::{self, Element, Look, Paint, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
 use clients::Clients;
 
@@ -70,6 +71,7 @@ pub struct Desktop {
     locked: bool,
     /// What of the monitor is left for the windows; all of it if `None`.
     work: Option<Rect>,
+    look: Look,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
 }
@@ -110,6 +112,7 @@ impl Desktop {
             quit: false,
             locked: false,
             work: None,
+            look: Look::default(),
             overlay: None,
         }
     }
@@ -363,11 +366,15 @@ impl Desktop {
                 }
             }
         };
+        let stage = Stage {
+            layout: &self.layout,
+            monitor: &self.monitor,
+            size: self.size,
+            look: &self.look,
+        };
         scene::build(
             scene,
-            &self.layout,
-            &self.monitor,
-            self.size,
+            stage,
             paint,
             |window, rect, popups, out| {
                 if let Some(client) = clients.of(window) {

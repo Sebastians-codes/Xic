@@ -46,6 +46,10 @@ fn every_record() -> Vec<Record<'static>> {
             fds: vec![],
         },
         Record::Gone { number: 7 },
+        Record::Set {
+            key: "gaps".into(),
+            value: "12".into(),
+        },
         Record::Frame,
         Record::Event(Event::Relative(Motion {
             time: u64::MAX - 1,

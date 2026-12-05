@@ -138,6 +138,14 @@ first. Build output, recordings (`*.xicrec`) and profiling files are
 git-ignored (fedup's `.gitignore`); a recording that becomes a regression
 test is copied into `tests/` on purpose.
 
+## Control socket
+
+`xic dump` and `xic set` talk to `$XDG_RUNTIME_DIR/xic-<wayland name>.sock`
+(owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump
+and live settings and must never offer more: privileged things stay behind
+the trust of the sockets xic makes for its own children. While the session is
+locked nothing ends xic but the emergency exit.
+
 ## Build and dev loop
 
 Build output goes to `~/.cache/xic/target` through `.cargo/config.toml`,

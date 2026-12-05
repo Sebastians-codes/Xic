@@ -12,6 +12,7 @@ use std::time::Duration;
 use wire::conn::Fill;
 
 use super::children::CHILDREN;
+use super::control::CONTROL;
 use super::programs::PROGRAMS;
 use super::xwayland::XWAYLAND;
 use super::{Backend, EventLoop, Input};
@@ -34,8 +35,8 @@ pub(super) struct Source {
 /// may have disarmed; and new clients last.
 // Clients before programs: a locker's connection is seen to end before its
 // process is.
-pub(super) static SOURCES: [Source; 9] = [
-    GPU, HOST, CLIENTS, HELD, TIMERS, XWAYLAND, PROGRAMS, CHILDREN, LISTENER,
+pub(super) static SOURCES: [Source; 10] = [
+    GPU, HOST, CLIENTS, HELD, TIMERS, XWAYLAND, PROGRAMS, CHILDREN, CONTROL, LISTENER,
 ];
 
 /// The frame the nested backend waits for the GPU to finish, while it does.

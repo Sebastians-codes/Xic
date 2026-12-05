@@ -1,0 +1,216 @@
+//! The settings that can be changed while xic runs (`xic set`): their names,
+//! the values they take and what a value does. Nothing is persisted:
+//! `config.rs` stays what xic starts with.
+
+use std::fmt::Write;
+use std::time::Duration;
+
+use layout::{Action, Config, Tune, ViewMode};
+
+use super::Desktop;
+use crate::render::scene::Look;
+
+/// The widest gap between windows, and ring around one, in pixels.
+const MOST_GAPS: i32 = 256;
+const MOST_RING: i32 = 64;
+const MOST_PRESETS: usize = 16;
+const MOST_COOLDOWN_MS: u64 = 10_000;
+/// Softer than this and a scroll takes seconds to arrive.
+const STIFFNESS: std::ops::RangeInclusive<f64> = 100.0..=100_000.0;
+
+/// A setting with a value it can take.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Layout(Tune),
+    Background(u32),
+    FocusRing(u32),
+    FocusRingWidth(i32),
+    ClientRingWidth(i32),
+    Overlay(bool),
+}
+
+/// What a value of a setting looks like, for the list and for errors.
+struct Key {
+    name: &'static str,
+    takes: &'static str,
+    read: fn(&str) -> Option<Change>,
+    show: fn(&Now<'_>) -> String,
+}
+
+/// The settings as they are.
+struct Now<'a> {
+    layout: &'a Config,
+    look: &'a Look,
+    overlay: bool,
+}
+
+const FRACTION: &str = "a share of the work area, above 0 and at most 1";
+const COLOUR: &str = "a colour as RRGGBB";
+const RING: &str = "pixels, 0 to 64";
+
+const KEYS: [Key; 13] = [
+    Key {
+        name: "gaps",
+        takes: "pixels, 0 to 256",
+        read: |v| whole(v, MOST_GAPS).map(|g| Change::Layout(Tune::Gaps(g))),
+        show: |now| now.layout.gaps.to_string(),
+    },
+    Key {
+        name: "default-width",
+        takes: FRACTION,
+        read: |v| fraction(v).map(|f| Change::Layout(Tune::DefaultWidth(f))),
+        show: |now| now.layout.default_width.to_string(),
+    },
+    Key {
+        name: "presets",
+        takes: "up to 16 rising shares, as 0.33,0.5,1",
+        read: |v| presets(v).map(|p| Change::Layout(Tune::Presets(p))),
+        show: |now| {
+            let each: Vec<_> = now.layout.presets.iter().map(f64::to_string).collect();
+            each.join(",")
+        },
+    },
+    Key {
+        name: "width-step",
+        takes: FRACTION,
+        read: |v| fraction(v).map(|f| Change::Layout(Tune::WidthStep(f))),
+        show: |now| now.layout.width_step.to_string(),
+    },
+    Key {
+        name: "min-width",
+        takes: FRACTION,
+        read: |v| fraction(v).map(|f| Change::Layout(Tune::MinWidth(f))),
+        show: |now| now.layout.min_width.to_string(),
+    },
+    Key {
+        name: "wheel-cooldown-ms",
+        takes: "milliseconds, 0 to 10000",
+        read: |v| {
+            let ms = v.parse().ok().filter(|&ms| ms <= MOST_COOLDOWN_MS)?;
+            let cooldown = Duration::from_millis(ms);
+            Some(Change::Layout(Tune::WheelCooldown(cooldown)))
+        },
+        show: |now| now.layout.wheel_cooldown.as_millis().to_string(),
+    },
+    Key {
+        name: "view-mode",
+        takes: "snap or center",
+        read: |v| {
+            let mode = match v {
+                "snap" => ViewMode::SnapToEdge,
+                "center" => ViewMode::Center,
+                _ => return None,
+            };
+            Some(Change::Layout(Tune::ViewMode(mode)))
+        },
+        show: |now| match now.layout.view_mode {
+            ViewMode::SnapToEdge => "snap".into(),
+            ViewMode::Center => "center".into(),
+        },
+    },
+    Key {
+        name: "spring-stiffness",
+        takes: "a number, 100 to 100000",
+        read: |v| {
+            let k = v.parse().ok().filter(|k| STIFFNESS.contains(k))?;
+            Some(Change::Layout(Tune::SpringStiffness(k)))
+        },
+        show: |now| now.layout.spring_stiffness.to_string(),
+    },
+    Key {
+        name: "background",
+        takes: COLOUR,
+        read: |v| colour(v).map(Change::Background),
+        show: |now| format!("{:06x}", now.look.background),
+    },
+    Key {
+        name: "focus-ring",
+        takes: COLOUR,
+        read: |v| colour(v).map(Change::FocusRing),
+        show: |now| format!("{:06x}", now.look.focus_ring),
+    },
+    Key {
+        name: "focus-ring-width",
+        takes: RING,
+        read: |v| whole(v, MOST_RING).map(Change::FocusRingWidth),
+        show: |now| now.look.focus_ring_width.to_string(),
+    },
+    Key {
+        name: "client-ring-width",
+        takes: RING,
+        read: |v| whole(v, MOST_RING).map(Change::ClientRingWidth),
+        show: |now| now.look.client_ring_width.to_string(),
+    },
+    Key {
+        name: "overlay",
+        takes: "on or off",
+        read: |v| match v {
+            "on" => Some(Change::Overlay(true)),
+            "off" => Some(Change::Overlay(false)),
+            _ => None,
+        },
+        show: |now| if now.overlay { "on" } else { "off" }.into(),
+    },
+];
+
+fn whole(value: &str, most: i32) -> Option<i32> {
+    value.parse().ok().filter(|n| (0..=most).contains(n))
+}
+
+fn fraction(value: &str) -> Option<f64> {
+    value.parse().ok().filter(|&f| f > 0.0 && f <= 1.0)
+}
+
+fn presets(value: &str) -> Option<Vec<f64>> {
+    let shares = value.split(',').map(|one| fraction(one.trim()));
+    let shares: Vec<f64> = shares.collect::<Option<_>>()?;
+    let rising = shares.windows(2).all(|pair| pair[0] < pair[1]);
+    (shares.len() <= MOST_PRESETS && rising).then_some(shares)
+}
+
+fn colour(value: &str) -> Option<u32> {
+    let digits = value.strip_prefix('#').unwrap_or(value);
+    let hex = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    u32::from_str_radix(digits, 16).ok().filter(|_| hex)
+}
+
+/// What setting `key` to `value` means, or why it means nothing.
+pub fn read(key: &str, value: &str) -> Result<Change, String> {
+    let found = KEYS.iter().find(|k| k.name == key);
+    let found = found.ok_or_else(|| format!("unknown setting {key:?}; `xic set` lists them"))?;
+    (found.read)(value).ok_or_else(|| format!("{key} takes {}, not {value:?}", found.takes))
+}
+
+impl Desktop {
+    /// Every setting, as it is and as it may be: a line each.
+    pub fn settings(&self) -> String {
+        let now = Now {
+            layout: self.layout.config(),
+            look: &self.look,
+            overlay: self.overlay_shown(),
+        };
+        let mut text = String::new();
+        for key in &KEYS {
+            let value = (key.show)(&now);
+            // Writing to a String cannot fail.
+            let _ = writeln!(text, "{} {value}    ({})", key.name, key.takes);
+        }
+        text
+    }
+
+    /// Changes a setting until xic ends.
+    pub fn change(&mut self, change: Change) {
+        match change {
+            Change::Layout(tune) => return self.apply(Action::Tune(tune)),
+            Change::Background(colour) => self.look.background = colour,
+            Change::FocusRing(colour) => self.look.focus_ring = colour,
+            Change::FocusRingWidth(width) => self.look.focus_ring_width = width,
+            Change::ClientRingWidth(width) => self.look.client_ring_width = width,
+            Change::Overlay(shown) => return self.show_overlay(shown),
+        }
+        self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests;
