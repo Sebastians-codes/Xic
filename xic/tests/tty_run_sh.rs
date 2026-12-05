@@ -30,21 +30,28 @@ fn run(dir: &Path, tty: &str) -> Output {
 
 /// With `XIC_TTY_DIRECT` set to `direct`, if any.
 fn run_with(dir: &Path, tty: &str, direct: Option<&str>) -> Output {
-    let xic = dir.join("xic");
-    fs::write(&xic, XIC).unwrap();
-    fs::set_permissions(&xic, fs::Permissions::from_mode(0o755)).unwrap();
     let client = format!(
         "echo \"$WAYLAND_DISPLAY\" >'{}'",
         dir.join("client").display()
     );
+    let envs: Vec<_> = direct.map(|v| ("XIC_TTY_DIRECT", v)).into_iter().collect();
+    start(dir, XIC, tty, &client, &envs)
+}
+
+/// Runs the script on `tty` with `xic` standing in, the client and what else
+/// of the environment is given.
+fn start(dir: &Path, xic: &str, tty: &str, client: &str, envs: &[(&str, &str)]) -> Output {
+    let binary = dir.join("xic");
+    fs::write(&binary, xic).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
     let mut command = Command::new(SCRIPT);
-    match direct {
-        Some(value) => command.env("XIC_TTY_DIRECT", value),
-        None => command.env_remove("XIC_TTY_DIRECT"),
-    };
+    for name in ["XIC_TTY_DIRECT", "XIC_TTY_TIMEOUT", "XIC_TTY_GRACE"] {
+        command.env_remove(name);
+    }
     command
+        .envs(envs.iter().copied())
         .env("XIC_TTY_NAME", tty)
-        .env("XIC_TTY_BINARY", &xic)
+        .env("XIC_TTY_BINARY", &binary)
         .env("XIC_TTY_LOG", dir.join("log"))
         .env("XIC_TTY_CLIENT", client)
         .stdin(Stdio::null())
@@ -84,4 +91,66 @@ fn rejects_a_terminal_that_is_no_virtual_one() {
     let output = run(&dir, "/dev/pts/4");
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(read(&dir, "runs"), "");
+}
+
+/// An xic that stays, for two seconds at most: asked to end it does as
+/// `on_term` says.
+fn staying(on_term: &str) -> String {
+    format!(
+        r#"#!/bin/sh
+dir=$(dirname "$0")
+echo "$*" >>"$dir/runs"
+[ "$1" = vt-restore ] && exit 0
+trap {on_term} TERM
+tries=0
+while [ $tries -lt 80 ]; do sleep 0.02; tries=$((tries + 1)); done
+exit 9
+"#
+    )
+}
+
+/// Runs `xic` under the script with a watchdog of these seconds.
+fn watched(dir: &Path, xic: &str, timeout: &str) -> Output {
+    let envs = [("XIC_TTY_TIMEOUT", timeout), ("XIC_TTY_GRACE", "0.1")];
+    start(dir, xic, "/dev/tty3", "", &envs)
+}
+
+#[test]
+fn a_watchdog_asks_xic_to_end_after_its_time_and_the_terminal_comes_back() {
+    let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-timeout");
+    let xic = staying(r#"'echo asked >>"$dir/runs"; exit 0'"#);
+    let output = watched(&dir, &xic, "0.1");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(read(&dir, "runs"), "--backend tty\nasked\nvt-restore\n");
+    assert!(read(&dir, "log").contains("asking xic to end"));
+}
+
+#[test]
+fn a_watchdog_kills_an_xic_that_does_not_end_when_asked() {
+    let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-hung");
+    let output = watched(&dir, &staying("''"), "0.1");
+    assert_eq!(output.status.code(), Some(137), "{output:?}");
+    assert_eq!(read(&dir, "runs"), "--backend tty\nvt-restore\n");
+    assert!(read(&dir, "log").contains("killing it"));
+}
+
+#[test]
+fn a_watchdog_leaves_an_xic_that_ends_in_time_alone() {
+    let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-in-time");
+    let xic = "#!/bin/sh\necho \"$*\" >>\"$(dirname \"$0\")/runs\"\nexit 0\n";
+    // Waiting the watchdog out would hit this test's time limit.
+    let output = watched(&dir, xic, "600");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(read(&dir, "runs"), "--backend tty\nvt-restore\n");
+    assert!(!read(&dir, "log").contains("asking"));
+}
+
+#[test]
+fn rejects_a_time_that_is_no_number_of_seconds_before_anything_runs() {
+    for wrong in ["soon", "0", "-1", "1m"] {
+        let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-wrong");
+        let output = watched(&dir, &staying("''"), wrong);
+        assert_eq!(output.status.code(), Some(1), "{wrong}: {output:?}");
+        assert_eq!(read(&dir, "runs"), "", "{wrong}");
+    }
 }

@@ -9,6 +9,11 @@
 #                        running clock); empty: nothing
 #   XIC_TTY_DIRECT=1     open the card itself and leave the keyboard to the
 #                        console instead (Ctrl+C ends xic): xic reads no input
+#   XIC_TTY_TIMEOUT=N    a watchdog: after N seconds xic is asked to end
+#                        (SIGTERM), and killed XIC_TTY_GRACE (5) seconds later
+#                        if it still runs. logind turns the console keyboard
+#                        off, so a hung xic leaves no key to get out with: give
+#                        a first run XIC_TTY_TIMEOUT=60
 #   XIC_PANIC_TEST=1     xic panics after 5 s, to prove the terminal comes back
 #   XIC_TTY_BINARY=PATH  run this xic instead of building one
 # For tests: XIC_TTY_NAME stands for what `tty` says.
@@ -19,6 +24,14 @@ name=${XIC_TTY_NAME:-$(tty || true)}
     echo "tty-run.sh: this is $name; log in on a virtual terminal (Ctrl+Alt+F3) and run it there" >&2
     exit 1
 }
+timeout=${XIC_TTY_TIMEOUT:-}
+grace=${XIC_TTY_GRACE:-5}
+for seconds in ${timeout:+"$timeout"} "$grace"; do
+    [[ $seconds =~ ^[0-9]*\.?[0-9]+$ && ! $seconds =~ ^[0.]+$ ]] || {
+        echo "tty-run.sh: $seconds is no number of seconds above 0" >&2
+        exit 1
+    }
+done
 binary=${XIC_TTY_BINARY:-}
 if [[ -z $binary ]]; then
     cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -34,8 +47,13 @@ client=${XIC_TTY_CLIENT-"exec foot sh -c '$clock'"}
 
 saved=$(stty -g 2>/dev/null || true)
 waiter=
+watchdog=
+# Where xic's process number goes, for the watchdog.
+pidfile=${timeout:+$log.pid}
 restore() {
     [[ -z $waiter ]] || kill "$waiter" 2>/dev/null || true
+    [[ -z $watchdog ]] || kill "$watchdog" 2>/dev/null || true
+    [[ -z $pidfile ]] || rm -f "$pidfile"
     # Does nothing where xic gave the terminal back itself.
     "$binary" vt-restore >>"$log" 2>&1 || true
     if [[ -n $saved ]]; then
@@ -61,8 +79,32 @@ if [[ -n $client ]]; then
     waiter=$!
 fi
 
+if [[ -n $timeout ]]; then
+    rm -f "$pidfile"
+    (
+        napping=
+        trap '[[ -z $napping ]] || kill "$napping" 2>/dev/null; exit 0' TERM
+        nap() {
+            sleep "$1" &
+            napping=$!
+            wait "$napping"
+        }
+        nap "$timeout"
+        pid=$(cat "$pidfile")
+        echo "tty-run.sh: $timeout s are up; asking xic to end"
+        kill -TERM "$pid" || exit 0
+        nap "$grace"
+        echo "tty-run.sh: xic did not end; killing it"
+        kill -KILL "$pid" || true
+    ) </dev/null >>"$log" 2>&1 &
+    watchdog=$!
+fi
+
+# xic stays in the foreground, where Ctrl+C reaches it; the shell in between
+# only notes the process number, which xic then has.
 status=0
 env -u WAYLAND_DISPLAY -u DISPLAY RUST_BACKTRACE=1 \
+    sh -c '[ -z "$0" ] || echo $$ >"$0"; exec "$@"' "$pidfile" \
     "$binary" --backend tty >>"$log" 2>&1 || status=$?
 echo "tty-run.sh: xic ended with status $status"
 exit "$status"

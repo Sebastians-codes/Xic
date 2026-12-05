@@ -19,6 +19,10 @@ const VT_RELDISP: u64 = 0x5605;
 const VT_AUTO: u8 = 0;
 const VT_PROCESS: u8 = 1;
 const VT_ACKACQ: libc::c_ulong = 2;
+const KDGKBMODE: u64 = 0x4b44;
+const KDSKBMODE: u64 = 0x4b45;
+const K_UNICODE: libc::c_ulong = 3;
+const K_OFF: libc::c_int = 4;
 
 /// The signals that ask us to leave the terminal and say it is ours again.
 const RELEASE: libc::c_int = libc::SIGUSR1;
@@ -81,10 +85,26 @@ fn give_back(fd: RawFd) -> io::Result<()> {
     auto
 }
 
+/// Turns the console's keyboard on again where it is off, as logind has it
+/// while a session is controlled.
+fn keyboard_back(fd: RawFd) -> io::Result<()> {
+    let mut mode: libc::c_int = 0;
+    // SAFETY: the request writes one int.
+    if unsafe { libc::ioctl(fd, KDGKBMODE as _, &raw mut mode) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    match mode {
+        K_OFF => control(fd, KDSKBMODE, K_UNICODE),
+        _ => Ok(()),
+    }
+}
+
 /// Gives the terminal of standard input back to the console: for whoever
 /// cleans up after an xic that could not.
 pub fn restore() -> io::Result<()> {
-    give_back(libc::STDIN_FILENO)
+    let keyboard = keyboard_back(libc::STDIN_FILENO);
+    give_back(libc::STDIN_FILENO)?;
+    keyboard
 }
 
 /// What was asked since the last call, in order.
