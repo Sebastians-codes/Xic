@@ -247,10 +247,14 @@ fn popups_are_destroyed_topmost_first() {
 #[test]
 fn a_popup_is_placed_shown_with_its_parent_and_dismissed() {
     let (mut server, mut c, s) = setup();
+    c.keyboard(s);
     let parent = c.open_window(&mut server, s);
     let p = positioner(&mut c, s, 50);
     let [surface, xdg, object] = popup(&mut c, s, parent.xdg, p);
-    c.send(|out| xdg_popup::req::grab(out, object, s.seat, 0));
+    // The window got the keyboard: the serial of that may ask for a menu.
+    c.roundtrip(&mut server);
+    let serial = c.serial;
+    c.send(|out| xdg_popup::req::grab(out, object, s.seat, serial));
     c.commit(surface);
     c.pump(&mut server);
     // Centred on the middle of the anchor rectangle.
@@ -267,6 +271,7 @@ fn a_popup_is_placed_shown_with_its_parent_and_dismissed() {
     server.frame();
     c.pump(&mut server);
     assert!(c.seen.contains(&Seen::Done(frame)), "{:?}", c.seen);
+    assert!(!c.seen.contains(&Seen::PopupDone(object)), "{:?}", c.seen);
     c.send(|out| xdg_popup::req::reposition(out, object, p, 9));
     c.roundtrip(&mut server);
     assert!(c.seen.contains(&Seen::Repositioned(9)));

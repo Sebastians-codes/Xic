@@ -5,7 +5,7 @@ use wire::proto::xdg_surface::{Request, error};
 use wire::proto::{xdg_toplevel, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Object};
-use crate::shell::{Kind, Parent, Popup, Toplevel, XdgId};
+use crate::shell::{Grab, Kind, Parent, Popup, Toplevel, XdgId};
 use crate::surface::{Rect, Role};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
@@ -164,7 +164,7 @@ fn get_popup(
             object: new,
             parent,
             place,
-            grabbed: false,
+            grab: Grab::Never,
         });
     }
     cx.resources.set(new, Data::Popup(xdg));

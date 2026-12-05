@@ -12,6 +12,7 @@ mod cursor;
 mod dmabuf;
 mod drag;
 mod error;
+mod grab;
 mod idle;
 mod input;
 mod invariants;
@@ -51,6 +52,7 @@ pub use cursor::Cursor;
 pub use dmabuf::Offer;
 pub use drag::{Actions, Dnd, Reply};
 pub use error::Fault;
+pub use grab::{Grabs, NotGrabbed};
 pub use idle::{Idle, Inhibition, Notification};
 pub use input::{Hit, REPEAT, Seat, Under};
 pub use ipc::{Ipc, Snapshot, WindowInfo, WorkspaceInfo};
@@ -127,6 +129,10 @@ pub struct Shared {
     pub ipc: Ipc,
     /// A surface that has the keyboard instead of any window.
     pub keyboard: Option<(ClientId, u32)>,
+    /// The grabbing popup that has the keyboard in place of its window,
+    /// which keeps the focus.
+    pub menu: Option<(ClientId, u32)>,
+    pub grabs: Grabs,
     /// Who has the selections.
     pub boards: Boards,
     /// Some surface may show something new since the last picture.
@@ -235,6 +241,8 @@ impl Server {
                 idle: Idle::default(),
                 ipc: Ipc::default(),
                 keyboard: None,
+                menu: None,
+                grabs: Grabs::default(),
                 dnd: Dnd::default(),
                 dnd_actions: Actions::default(),
                 dnd_replies: Vec::new(),
@@ -435,6 +443,8 @@ impl Server {
         self.shared.layers.gone(id);
         self.shared.ipc.remove(id, None);
         self.shared.keyboard = self.shared.keyboard.filter(|k| k.0 != id);
+        self.shared.menu = self.shared.menu.filter(|m| m.0 != id);
+        self.shared.grabs.gone(id);
         if self.shared.held.is_some_and(|h| h.client == id) {
             self.shared.held = None;
         }

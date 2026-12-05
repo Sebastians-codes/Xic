@@ -3,7 +3,7 @@
 
 use wire::proto::Iface;
 use xic::desktop::Options;
-use xic::event_loop::EventLoop;
+use xic::event_loop::{EventLoop, Input};
 use xic::server::Settings;
 
 use super::{Seen, TestClient};
@@ -73,6 +73,47 @@ impl Scenario {
         let client = &mut self.clients[self.current].1;
         step(client);
         client.pump(&mut self.server);
+        self
+    }
+
+    /// Does something with the current client and the server together, and
+    /// hands back what it made.
+    pub fn make<T>(&mut self, step: impl FnOnce(&mut EventLoop, &mut TestClient) -> T) -> T {
+        let made = step(&mut self.server, &mut self.clients[self.current].1);
+        self.settle_all();
+        made
+    }
+
+    /// Feeds the server an input, such as the user's.
+    pub fn input(mut self, input: Input) -> Self {
+        self.server.input(input);
+        self.settle_all();
+        self
+    }
+
+    fn settle_all(&mut self) {
+        for (_, client) in &mut self.clients {
+            client.pump(&mut self.server);
+        }
+    }
+
+    /// The keyboard `enter`s (true) and `leave`s of surfaces the current
+    /// client was sent since this was last asked.
+    pub fn expect_keyboard(mut self, wanted: &[(bool, u32)]) -> Self {
+        let client = &mut self.clients[self.current].1;
+        let mut got = Vec::new();
+        client.seen.retain(|seen| match *seen {
+            Seen::Entered { surface, .. } => {
+                got.push((true, surface));
+                false
+            }
+            Seen::Left { surface, .. } => {
+                got.push((false, surface));
+                false
+            }
+            _ => true,
+        });
+        assert_eq!(got, wanted, "{:?}", client.seen);
         self
     }
 

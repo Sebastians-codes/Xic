@@ -18,6 +18,10 @@ pub struct Key {
     made: u64,
 }
 
+fn name(item: &Item<Key>) -> (ClientId, u32) {
+    (item.key.client, item.key.wl_surface)
+}
+
 /// All clients' layer surfaces as they are arranged.
 #[derive(Debug, Default)]
 pub struct Layers {
@@ -170,14 +174,33 @@ impl Server {
         })
     }
 
+    /// The topmost layer surface above the windows that keeps the keyboard
+    /// to itself.
+    pub(in crate::server) fn exclusive_layer(&self) -> Option<(ClientId, u32)> {
+        let layers = &self.shared.layers;
+        let mut seen = layers.list.iter().rev().filter(|i| layers.in_sight(i));
+        let found = seen.find(|i| i.wanted.keyboard == 1 && i.wanted.layer >= 2);
+        found.map(name)
+    }
+
+    /// The `wl_surface` of a client's layer surface, and whether it is in
+    /// sight.
+    pub(in crate::server) fn layer_root(
+        &self,
+        client: ClientId,
+        object: u32,
+    ) -> Option<(u32, bool)> {
+        let layers = &self.shared.layers;
+        let mut all = layers.list.iter();
+        let found = all.find(|i| i.key.client == client && i.key.object == object)?;
+        Some((found.key.wl_surface, layers.in_sight(found)))
+    }
+
     /// The layer surface that has the keyboard: the topmost above the windows
     /// that keeps it to itself, else the one the user chose.
     pub(in crate::server) fn layer_keyboard(&self) -> Option<(ClientId, u32)> {
         let layers = &self.shared.layers;
-        let name = |i: &Item<Key>| (i.key.client, i.key.wl_surface);
-        let mut seen = layers.list.iter().rev().filter(|i| layers.in_sight(i));
-        let exclusive = seen.find(|i| i.wanted.keyboard == 1 && i.wanted.layer >= 2);
-        exclusive.map(name).or_else(|| {
+        self.exclusive_layer().or_else(|| {
             let mut all = layers.list.iter().filter(|i| layers.in_sight(i));
             let chosen = all.find(|i| Some(name(i)) == layers.chosen);
             chosen.filter(|i| i.wanted.keyboard != 0).map(name)
@@ -185,8 +208,12 @@ impl Server {
     }
 
     /// The user clicked: a layer surface that takes keys gets them, and a
-    /// click anywhere else takes them away again.
+    /// click anywhere else takes them away again. A click in a menu that has
+    /// the grab changes nothing.
     pub(in crate::server) fn choose_layer(&mut self, hit: Option<Hit>) {
+        if hit.is_some_and(|h| h.popup && self.shared.grabs.holder() == Some(h.client)) {
+            return;
+        }
         let Some(hit) = hit else {
             self.shared.layers.chosen = None;
             return;

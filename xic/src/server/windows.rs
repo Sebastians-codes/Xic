@@ -81,18 +81,44 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// Moves the keyboard between two surfaces of this client, which keeps
+    /// it all along. A surface already destroyed is left without a word.
+    pub(super) fn keyboard_within(&mut self, from: u32, to: u32) -> Result<(), Fault> {
+        for object in 0..self.resources.objects() {
+            if !matches!(self.resources.data(object), Data::Keyboard) {
+                continue;
+            }
+            if self.resources.surface(from).is_some() {
+                self.send_leave(object, from)?;
+            }
+            if self.resources.surface(to).is_some() {
+                self.send_enter(object, to)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn tell_keyboard(&mut self, object: u32, surface: u32, entered: bool) -> Result<(), Fault> {
         // A visit begins with its `enter` and is over with the `leave`.
         match entered {
             true => self.resources.visit.begin(),
             false => self.resources.visit.end(),
         }
-        let serial = self.input_serial();
-        if !entered {
-            return self.send(object, |out| {
-                wl_keyboard::ev::leave(out, object, serial, surface)
-            });
+        match entered {
+            true => self.send_enter(object, surface),
+            false => self.send_leave(object, surface),
         }
+    }
+
+    fn send_leave(&mut self, object: u32, surface: u32) -> Result<(), Fault> {
+        let serial = self.input_serial();
+        self.send(object, |out| {
+            wl_keyboard::ev::leave(out, object, serial, surface)
+        })
+    }
+
+    fn send_enter(&mut self, object: u32, surface: u32) -> Result<(), Fault> {
+        let serial = self.input_serial();
         // The keys already held, so that their releases make sense.
         let mut keys = [0; 128];
         let mut used = 0;
@@ -118,20 +144,6 @@ impl Cx<'_> {
         let serial = self.shared.next_serial();
         self.resources.ping = Some((serial, self.shared.now));
         self.send(base, |out| xdg_wm_base::ev::ping(out, base, serial))
-    }
-
-    /// Dismisses the popups that asked to go when focus leaves.
-    pub(super) fn drop_grabs(&mut self) -> Result<(), Fault> {
-        for index in 0..self.resources.shell.capacity() {
-            let grabbed = self.resources.shell.at(index).filter(|&c| {
-                let x = self.resources.shell.get(c);
-                x.is_some_and(|x| matches!(&x.kind, Kind::Popup(p) if p.grabbed))
-            });
-            if let Some(popup) = grabbed {
-                self.dismiss(popup)?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -201,7 +213,7 @@ impl Server {
     }
 
     /// The `wl_surface` object of a window.
-    fn surface_of(&self, window: WindowRef) -> Option<(u32, SurfaceId)> {
+    pub(super) fn surface_of(&self, window: WindowRef) -> Option<(u32, SurfaceId)> {
         let client = self.clients.get(window.client)?;
         let x = client.resources.shell.get(window.xdg)?;
         Some((x.wl_surface, x.surface))
@@ -212,16 +224,18 @@ impl Server {
         if from == to {
             return;
         }
+        let menu = self.shared.menu.take();
         if let Some(old) = from {
-            let surface = self.surface_of(old);
+            let surface = menu.map(|m| m.1);
+            let surface = surface.or_else(|| self.surface_of(old).map(|s| s.0));
             self.on_client(old.client, |cx| {
                 // Also when its surface is gone and no `leave` can be sent.
                 cx.resources.visit.end();
                 cx.toplevel_shape(old.xdg, |s| s.activated = false);
-                if let Some((object, _)) = surface {
-                    cx.keyboard_focus(object, false)?;
+                match surface.filter(|&s| cx.resources.surface(s).is_some()) {
+                    Some(object) => cx.keyboard_focus(object, false),
+                    None => Ok(()),
                 }
-                cx.drop_grabs()
             });
         }
         if let Some(new) = to {

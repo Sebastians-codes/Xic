@@ -9,6 +9,10 @@ pub fn check(server: &Server) {
     if server.locked() || server.shared.keyboard.is_some() {
         assert_eq!(server.shared.focus, None, "two have the keyboard");
     }
+    if let Some((client, _)) = server.shared.menu {
+        let focused = server.shared.focus.map(|f| f.client);
+        assert_eq!(focused, Some(client), "a menu without its window");
+    }
     for (id, client) in server.clients() {
         let display = client.objects.get(DISPLAY).map(|o| o.iface);
         assert_eq!(

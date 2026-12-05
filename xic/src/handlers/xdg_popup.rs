@@ -3,7 +3,7 @@
 use wire::proto::xdg_popup::{Request, error};
 use wire::proto::{xdg_popup, xdg_wm_base};
 
-use crate::server::{Cx, Data, Fault, Object};
+use crate::server::{Cx, Data, Fault, NotGrabbed, Object};
 use crate::shell::{Kind, Parent, Popup, XdgId};
 
 fn popup<'a>(cx: &'a mut Cx<'_>, xdg: XdgId) -> Option<&'a mut Popup> {
@@ -19,18 +19,20 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
     };
     match request {
         Request::Destroy => destroy(cx, xdg),
-        Request::Grab { .. } => {
-            // A grab asks to be dismissed once the user turns elsewhere.
-            if cx.resources.shell.get(xdg).is_some_and(|x| x.mapped) {
-                return Err(Fault::protocol(id, error::INVALID_GRAB, "already mapped"));
-            }
-            if let Some(p) = popup(cx, xdg) {
-                p.grabbed = true;
-            }
-            Ok(())
-        }
+        Request::Grab { serial, .. } => grab(cx, id, xdg, serial),
         Request::Reposition { positioner, token } => reposition(cx, id, xdg, positioner, token),
     }
+}
+
+fn grab(cx: &mut Cx<'_>, id: u32, xdg: XdgId, serial: u32) -> Result<(), Fault> {
+    let refused = |why| Fault::protocol(id, error::INVALID_GRAB, why);
+    if cx.resources.shell.get(xdg).is_some_and(|x| x.mapped) {
+        return Err(refused("already mapped"));
+    }
+    cx.take_grab(xdg, serial).map_err(|why| match why {
+        NotGrabbed::Parent => refused("its parent popup has no grab"),
+        NotGrabbed::Fault(fault) => fault,
+    })
 }
 
 fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {

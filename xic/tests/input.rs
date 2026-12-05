@@ -257,6 +257,11 @@ fn a_scroll_goes_to_the_surface_unless_a_bind_takes_it() {
 #[test]
 fn a_menu_gets_the_pointer_and_a_click_elsewhere_dismisses_it() {
     let (mut server, mut c, s, window) = pointing(200, 200);
+    // The click that asks for the menu.
+    point(&mut server, &mut c, AT + 150, AT + 150);
+    button(&mut server, &mut c, true);
+    button(&mut server, &mut c, false);
+    let serial = c.pointer_serial;
     let positioner = c.new_object(wire::proto::Iface::XdgPositioner);
     c.send(|out| xdg_wm_base::req::create_positioner(out, s.base, positioner));
     c.send(|out| xdg_positioner::req::set_size(out, positioner, 4, 4));
@@ -266,7 +271,7 @@ fn a_menu_gets_the_pointer_and_a_click_elsewhere_dismisses_it() {
     let xdg = c.xdg_surface(s, surface);
     let popup = c.new_object(wire::proto::Iface::XdgPopup);
     c.send(|out| xdg_surface::req::get_popup(out, xdg, popup, Some(window.xdg), positioner));
-    c.send(|out| xdg_popup::req::grab(out, popup, s.seat, 0));
+    c.send(|out| xdg_popup::req::grab(out, popup, s.seat, serial));
     c.commit(surface);
     c.pump(&mut server);
     c.acknowledge(xdg);

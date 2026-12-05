@@ -4,7 +4,7 @@ use wire::proto::xdg_toplevel::state;
 use wire::proto::{xdg_popup, xdg_surface, xdg_toplevel};
 
 use super::{Cx, Fault};
-use crate::shell::{Kind, Parent, Shape, XdgId};
+use crate::shell::{Grab, Kind, Parent, Shape, XdgId};
 
 /// Versions of `xdg_toplevel` that know a state.
 const TILED_SINCE: u32 = 2;
@@ -99,8 +99,9 @@ impl Cx<'_> {
                 self.dismiss(child)?;
             }
         }
-        match self.resources.shell.get(id).map(|x| &x.kind) {
+        match self.resources.shell.get_mut(id).map(|x| &mut x.kind) {
             Some(Kind::Popup(p)) => {
+                p.grab = Grab::Dismissed;
                 let object = p.object;
                 self.send(object, |out| xdg_popup::ev::popup_done(out, object))
             }

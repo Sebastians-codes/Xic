@@ -65,8 +65,18 @@ pub struct Popup {
     pub parent: Parent,
     /// Relative to the parent's window geometry.
     pub place: Rect,
-    /// It asked to be dismissed when focus goes elsewhere.
-    pub grabbed: bool,
+    pub grab: Grab,
+}
+
+/// Where a popup stands with `xdg_popup.grab`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Grab {
+    #[default]
+    Never,
+    /// It is in the grab chain.
+    Held,
+    /// The compositor dismissed it: nothing may grab on top of it.
+    Dismissed,
 }
 
 #[derive(Debug, Default)]
@@ -208,8 +218,10 @@ impl XSurface {
         self.mapped = false;
         self.configured = false;
         self.serials = Serials::default();
-        if let Kind::Toplevel(t) = &mut self.kind {
-            t.told = None;
+        match &mut self.kind {
+            Kind::Toplevel(t) => t.told = None,
+            Kind::Popup(p) => p.grab = Grab::Never,
+            Kind::Bare => {}
         }
     }
 }

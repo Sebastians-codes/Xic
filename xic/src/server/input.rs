@@ -141,7 +141,7 @@ impl Cx<'_> {
     }
 
     /// A window of it has the keyboard, or a surface of it that took it.
-    fn focused(&self) -> bool {
+    pub(super) fn focused(&self) -> bool {
         let window = self.shared.focus.map(|f| f.client);
         window.or(self.shared.keyboard.map(|k| k.0)) == Some(self.client)
     }
@@ -269,12 +269,14 @@ impl Server {
         if pressed {
             self.choose_layer(self.shared.seat.pointer.map(|u| u.hit));
         }
+        if pressed {
+            self.press_outside_popups(self.shared.seat.pointer.map(|u| u.hit));
+        }
         let Some(under) = self.shared.seat.pointer else {
             return;
         };
         if pressed {
             self.readmit(under.hit);
-            self.press_outside_popups(under.hit);
         }
         let time = self.shared.now.as_millis() as u32;
         let state = match pressed {
@@ -297,15 +299,11 @@ impl Server {
         });
     }
 
-    /// A click elsewhere ends the grabs of menus.
-    fn press_outside_popups(&mut self, hit: Hit) {
-        for index in 0..self.clients.capacity() {
-            let Some(id) = self.clients.handle_at(index) else {
-                continue;
-            };
-            if id != hit.client || !hit.popup {
-                self.on_client(id, |cx| cx.drop_grabs());
-            }
+    /// A click anywhere but in a popup of the grab's client ends the grab.
+    fn press_outside_popups(&mut self, hit: Option<Hit>) {
+        let holder = self.shared.grabs.holder();
+        if !hit.is_some_and(|h| h.popup && holder == Some(h.client)) {
+            self.end_grab();
         }
     }
 
