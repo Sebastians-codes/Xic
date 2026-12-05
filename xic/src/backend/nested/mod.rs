@@ -4,6 +4,7 @@
 //! memory. It never blocks on the host.
 
 mod buffers;
+pub mod capturer;
 mod clipboard;
 mod cursor;
 pub mod dmabuf;

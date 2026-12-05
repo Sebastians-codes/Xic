@@ -190,11 +190,14 @@ impl Commands {
     }
 
     /// Submits a frame: the image's draw, with what was recorded before and
-    /// after it.
+    /// after it. `aside` marks a picture no monitor is shown: it is fenced
+    /// whatever its image, and `Some(true)` copies it out as recorded with
+    /// [`Commands::record_copy`].
     pub fn submit_frame(
         &mut self,
         image: &Image,
         [before, blur, after]: [bool; 3],
+        aside: Option<bool>,
     ) -> Result<(), Error> {
         self.blurred = blur;
         let parts = [
@@ -203,8 +206,9 @@ impl Commands {
             (image.fresh, image.first),
             (true, image.draw),
             (after, self.after),
+            (aside == Some(true), self.once),
         ];
-        let mut wanted = [vk::CommandBuffer::null(); 5];
+        let mut wanted = [vk::CommandBuffer::null(); 6];
         let mut count = 0;
         for (_, buffer) in parts.into_iter().filter(|part| part.0) {
             wanted[count] = buffer;
@@ -212,10 +216,11 @@ impl Commands {
         }
         let all = &wanted[..count];
         self.exported = None;
-        let signal = self.signal.as_ref().filter(|_| image.shared);
+        let fenced = image.shared || aside.is_some();
+        let signal = self.signal.as_ref().filter(|_| fenced);
         let Some(signal) = signal else {
             self.submit(all, &[])?;
-            if let Some(waiter) = self.waiter.as_ref().filter(|_| image.shared) {
+            if let Some(waiter) = self.waiter.as_ref().filter(|_| fenced) {
                 // Without the thread the frame is simply waited for.
                 self.watched = waiter.start().is_ok();
             }
@@ -279,6 +284,13 @@ impl Commands {
 
     /// Submits a copy of an image of our own into `into`.
     pub fn submit_copy(&mut self, image: &Image, into: &Buffer) -> Result<(), Error> {
+        self.record_copy(image, into)?;
+        self.submit(&[self.once], &[])
+    }
+
+    /// Records a copy of an image of our own, resting after its draw, into
+    /// `into`. Nothing may be in flight.
+    pub fn record_copy(&mut self, image: &Image, into: &Buffer) -> Result<(), Error> {
         let region = vk::BufferImageCopy::default()
             .image_subresource(vk::ImageSubresourceLayers {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -310,9 +322,8 @@ impl Commands {
                     &[],
                     &[],
                 );
-            })?;
+            })
         }
-        self.submit(&[self.once], &[])
     }
 
     fn submit(

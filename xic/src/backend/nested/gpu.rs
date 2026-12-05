@@ -305,7 +305,23 @@ impl Nested {
         window.renderer.reset().map_err(failed)
     }
 
-    /// Draws `scene` for a program that captures the window.
+    /// The GPU's renderer, once it draws.
+    pub fn renderer(&mut self) -> Option<&mut Renderer> {
+        match &mut self.painter {
+            Painter::Gpu(window) => Some(&mut window.renderer),
+            Painter::Cpu | Painter::Awaiting(_) => None,
+        }
+    }
+
+    /// A drawing that is under way is to be heard of when done.
+    pub fn await_gpu(&mut self) {
+        if let Painter::Gpu(window) = &mut self.painter {
+            window.blocked = true;
+        }
+    }
+
+    /// Draws `scene` for a program that captures the window; the GPU's is
+    /// only started.
     pub fn capture(
         &mut self,
         scene: &Scene,
@@ -316,7 +332,9 @@ impl Nested {
             Painter::Cpu => capture::cpu(scene, picture, pixels),
             Painter::Awaiting(_) => Err("the renderer has not started".to_owned()),
             Painter::Gpu(window) => {
-                let drawn = window.renderer.capture(scene, picture, pixels);
+                let drawn = window
+                    .renderer
+                    .capture_start(scene, picture.dmabuf(), pixels);
                 drawn.map_err(|e| e.to_string())
             }
         }
@@ -346,6 +364,9 @@ impl Nested {
         let Painter::Gpu(window) = &self.painter else {
             return None;
         };
+        if let Some(fence) = window.renderer.capture_wait() {
+            return Some(fence);
+        }
         let wanted = window.blocked || window.renderer.reads_clients();
         window.fence.as_ref().filter(|_| wanted).map(AsFd::as_fd)
     }

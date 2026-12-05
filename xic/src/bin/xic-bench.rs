@@ -1,5 +1,9 @@
-//! `xic-bench --pace FPS [SECONDS]`: how evenly the compositor at
-//! `WAYLAND_DISPLAY` shows a window drawing that often.
+//! `xic-bench --pace FPS [SECONDS [WIDTH HEIGHT]]`: how evenly the
+//! compositor at `WAYLAND_DISPLAY` shows a window drawing that often, with a
+//! size a fullscreen one.
+//!
+//! `xic-bench --capture [SECONDS]`: captures the first monitor of the
+//! compositor at `WAYLAND_DISPLAY`, a socket that may, frame after frame.
 //!
 //! `xic-bench [--vulkan [--blur]] [--effects] [WIDTH HEIGHT]`: the CPU time
 //! of composed frames on the demo scene, drawn by the CPU renderer or the
@@ -16,7 +20,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use layout::{Rect, Size};
-use xic::backend::nested::{host_socket, pace};
+use xic::backend::nested::{capturer, host_socket, pace};
 use xic::backend::{cpu_time, gpu_choice};
 use xic::bench::{self, CpuPainter, Measured, Painter};
 use xic::log::{self, Level};
@@ -154,35 +158,78 @@ fn report(size: Size, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result
     Ok(())
 }
 
-/// The rate and length `--pace` asks for.
-fn pacing(args: &[String]) -> Option<(u32, Duration)> {
-    let number = |s: &String| s.parse::<u32>().ok().filter(|&n| (1..=1000).contains(&n));
-    let (rate, seconds) = match args {
-        [rate] => (number(rate)?, 10),
-        [rate, seconds] => (number(rate)?, number(seconds)?),
-        _ => return None,
-    };
-    Some((rate, Duration::from_secs(seconds.into())))
+/// What `--pace` asks for.
+struct Pacing {
+    rate: u32,
+    length: Duration,
+    fullscreen: Option<(i32, i32)>,
 }
 
-fn pace(rate: u32, length: Duration) -> io::Result<()> {
+fn pacing(args: &[String]) -> Option<Pacing> {
+    let number = |s: &String| s.parse::<u32>().ok().filter(|&n| (1..=1000).contains(&n));
+    let (rate, seconds, sides) = match args {
+        [rate] => (number(rate)?, 10, None),
+        [rate, seconds] => (number(rate)?, number(seconds)?, None),
+        [rate, seconds, sides @ ..] => (number(rate)?, number(seconds)?, Some(sides)),
+        _ => return None,
+    };
+    let fullscreen = match sides {
+        None => None,
+        Some(sides) => {
+            let found = size(sides)?;
+            Some((found.w, found.h))
+        }
+    };
+    Some(Pacing {
+        rate,
+        length: Duration::from_secs(seconds.into()),
+        fullscreen,
+    })
+}
+
+fn display() -> io::Result<UnixStream> {
     let variable = |name| std::env::var(name).ok();
     let display = variable("WAYLAND_DISPLAY");
     let runtime = variable("XDG_RUNTIME_DIR");
     let socket = host_socket(display.as_deref(), runtime.as_deref())?;
-    let report = pace::play(UnixStream::connect(socket)?, rate, length)?;
+    UnixStream::connect(socket)
+}
+
+fn pace(asked: Pacing) -> io::Result<()> {
+    let report = pace::play(display()?, asked.rate, asked.length, asked.fullscreen)?;
     writeln!(io::stdout().lock(), "{report}")
+}
+
+fn capture(length: Duration) -> io::Result<()> {
+    let report = capturer::capture(display()?, length)?;
+    let ms = |d: Duration| d.as_secs_f64() * 1e3;
+    writeln!(
+        io::stdout().lock(),
+        "captured {} frames at {:.1} fps, {} failed; gaps median {:.1} ms, p95 {:.1} ms, \
+         widest {:.1} ms",
+        report.shown,
+        report.shown_rate,
+        report.discarded,
+        ms(report.median),
+        ms(report.p95),
+        ms(report.widest)
+    )
 }
 
 fn main() -> ExitCode {
     log::init();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--pace") {
-        let Some((rate, length)) = pacing(&args[1..]) else {
-            xic::log!(Level::Error, "usage: xic-bench --pace FPS [SECONDS]");
+        let Some(asked) = pacing(&args[1..]) else {
+            let usage = "usage: xic-bench --pace FPS [SECONDS [WIDTH HEIGHT]]";
+            xic::log!(Level::Error, "{usage}");
             return ExitCode::from(2);
         };
-        return ended(pace(rate, length));
+        return ended(pace(asked));
+    }
+    if taken(&mut args, "--capture") {
+        let seconds = args.first().and_then(|s| s.parse().ok()).unwrap_or(10);
+        return ended(capture(Duration::from_secs(seconds)));
     }
     let vulkan = taken(&mut args, "--vulkan");
     let blurred = vulkan && taken(&mut args, "--blur");

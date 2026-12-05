@@ -20,6 +20,26 @@ pub enum Picture<'a> {
     Dmabuf(&'a Dmabuf),
 }
 
+impl<'a> Picture<'a> {
+    pub fn dmabuf(&self) -> Option<&'a Dmabuf> {
+        match *self {
+            Picture::Dmabuf(dmabuf) => Some(dmabuf),
+            Picture::Memory { .. } => None,
+        }
+    }
+}
+
+/// How a capture the GPU draws is doing.
+#[derive(Debug)]
+pub enum Progress<'a> {
+    Pending,
+    /// Drawn: its pixels, rows of the scene's width, unless it went into a
+    /// dmabuf.
+    Done(Option<&'a [u32]>),
+    /// It never will be.
+    Lost,
+}
+
 /// With the CPU, which draws into memory only.
 pub fn cpu(scene: &Scene, picture: Picture<'_>, pixels: &mut impl Pixels) -> Result<(), String> {
     let Picture::Memory { into, areas } = picture else {

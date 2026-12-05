@@ -40,6 +40,8 @@ struct Player {
     globals: [u32; WANTED.len()],
     surface: u32,
     shell: u32,
+    /// The size asked for, fullscreen as a game's window is; else a video's.
+    fullscreen: Option<(i32, i32)>,
     /// Each buffer, and whether the compositor still has it.
     buffers: Vec<(u32, bool)>,
     configured: bool,
@@ -97,12 +99,17 @@ impl Player {
             xdg_surface::req::get_toplevel(out, shell, toplevel)?;
             xdg_toplevel::req::set_title(out, toplevel, "xic pace")
         })?;
+        if self.fullscreen.is_some() {
+            send(conn, |out| {
+                xdg_toplevel::req::set_fullscreen(out, toplevel, None)
+            })?;
+        }
         self.make_buffers(conn, memory)?;
         send(conn, |out| wl_surface::req::commit(out, surface))
     }
 
     fn make_buffers(&mut self, conn: &mut Conn, memory: u32) -> io::Result<()> {
-        let (width, height) = SIZE;
+        let (width, height) = self.size();
         let one = width * height * 4;
         let all = one * BUFFERS as i32;
         let file = shm::anonymous(all as u64)?;
@@ -130,6 +137,10 @@ impl Player {
         Ok(())
     }
 
+    fn size(&self) -> (i32, i32) {
+        self.fullscreen.unwrap_or(SIZE)
+    }
+
     /// Commits the next picture, if a buffer is free.
     fn draw(&mut self, conn: &mut Conn) -> io::Result<()> {
         let Some(free) = self.buffers.iter_mut().find(|b| !b.1) else {
@@ -140,9 +151,10 @@ impl Player {
         let feedback = self.id()?;
         self.asked.push(feedback);
         let (surface, presentation) = (self.surface, self.globals[3]);
+        let (width, height) = self.size();
         send(conn, |out| {
             wl_surface::req::attach(out, surface, Some(buffer), 0, 0)?;
-            wl_surface::req::damage_buffer(out, surface, 0, 0, SIZE.0, SIZE.1)?;
+            wl_surface::req::damage_buffer(out, surface, 0, 0, width, height)?;
             wp_presentation::req::feedback(out, presentation, surface, feedback)?;
             wl_surface::req::commit(out, surface)
         })
@@ -231,10 +243,18 @@ impl Player {
 }
 
 /// Draws `rate` pictures a second for `length` into a window of the
-/// compositor behind `socket`.
-pub fn play(socket: UnixStream, rate: u32, length: Duration) -> io::Result<Report> {
+/// compositor behind `socket`, a fullscreen one of a size if given.
+pub fn play(
+    socket: UnixStream,
+    rate: u32,
+    length: Duration,
+    fullscreen: Option<(i32, i32)>,
+) -> io::Result<Report> {
     let mut conn = Conn::new(socket, 1 << 16)?;
-    let mut player = Player::default();
+    let mut player = Player {
+        fullscreen,
+        ..Player::default()
+    };
     player.start(&mut conn)?;
     let period = Duration::from_secs(1) / rate.max(1);
     let begun = monotonic();

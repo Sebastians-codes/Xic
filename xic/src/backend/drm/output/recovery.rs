@@ -30,10 +30,12 @@ impl Drm {
         lit::standing(all, number)
     }
 
-    /// Commits what the GPU has finished drawing; false while it draws.
+    /// Commits what the GPU has finished drawing; false while it draws a
+    /// frame. A capture on its way holds up only what is to be composed: a
+    /// client's buffer can still be scanned out.
     pub(super) fn settle(&mut self) -> io::Result<bool> {
         let busy = self.gpu.renderer.busy().map_err(|e| failed("Vulkan", e))?;
-        if busy {
+        if busy && !self.gpu.renderer.capturing() {
             return Ok(false);
         }
         for at in 0..self.screens.len() {
