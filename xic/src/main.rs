@@ -165,6 +165,10 @@ fn serve(mut server: EventLoop, locker: Option<&'static config::Privileged>) -> 
         );
         let x11 = config::XWAYLAND.then(|| (config::SATELLITE, config::X_ROOT.into()));
         server.start_session(&config::SESSION, x11);
+        let ready = std::env::var(config::ON_READY_VARIABLE).ok();
+        if let Some(script) = ready.filter(|s| !s.is_empty()) {
+            server.announce_ready(&script);
+        }
         if let Some(locker) = locker {
             server.run_privileged(locker);
         }

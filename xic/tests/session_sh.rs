@@ -176,8 +176,11 @@ impl Login {
         program(&home.join(".local/bin/xiq"), "true");
         let scripts = home.join(".config/fedup/scripts");
         fs::create_dir_all(&scripts).unwrap();
-        let session = repo().join("scripts/xic-session.sh");
-        symlink(session, scripts.join("xic-session.sh")).unwrap();
+        for script in ["xic-session.sh", "xic-environment.sh"] {
+            symlink(repo().join("scripts").join(script), scripts.join(script)).unwrap();
+        }
+        // Never the real ones: they would act on whoever runs the tests.
+        bus_stubs(&home);
         Login { home }
     }
 
@@ -277,4 +280,137 @@ fn without_a_xic_or_a_xiq_to_lock_it_niri_starts() {
         fs::remove_file(login.home.join(".local/bin").join(missing)).unwrap();
         assert_eq!(login.log_in("10"), ["niri-session -l"], "{missing}");
     }
+}
+
+/// A home with stand-ins for `systemctl` and the D-Bus tool that note being
+/// run; what they noted, in order.
+fn bus_stubs(home: &Path) {
+    for name in ["systemctl", "dbus-update-activation-environment"] {
+        let ran = home.join("bus");
+        let note = format!("echo \"{name} $*\" >>{}", ran.display());
+        program(&home.join("stubs").join(name), &note);
+    }
+}
+
+fn bus_ran(home: &Path) -> Vec<String> {
+    let ran = fs::read_to_string(home.join("bus")).unwrap_or_default();
+    ran.lines().map(str::to_owned).collect()
+}
+
+/// Runs `xic-environment.sh` with `argument` in this environment only.
+fn environment(home: &Path, argument: &str, with: &[(&str, &str)]) {
+    bus_stubs(home);
+    let path = format!("{}:/usr/bin:/bin", home.join("stubs").display());
+    let mut command = Command::new("sh");
+    command.arg(repo().join("scripts/xic-environment.sh"));
+    command.arg(argument).env_clear().env("HOME", home);
+    command.env("PATH", path).envs(with.iter().copied());
+    let (text, done) = said(&mut command);
+    assert!(done, "{text}");
+}
+
+const SESSION: [(&str, &str); 3] = [
+    ("WAYLAND_DISPLAY", "wayland-1"),
+    ("XDG_CURRENT_DESKTOP", "xic:GNOME"),
+    ("XDG_SESSION_TYPE", "wayland"),
+];
+
+#[test]
+fn a_session_tells_systemd_and_the_bus_where_it_is_and_starts_its_target() {
+    let home = fresh("ready");
+    let mut with = SESSION.to_vec();
+    with.push(("DISPLAY", ":1"));
+    environment(&home, "ready", &with);
+    let names = "WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY";
+    assert_eq!(
+        bus_ran(&home),
+        [
+            "systemctl --user daemon-reload".to_owned(),
+            "systemctl --user reset-failed".to_owned(),
+            format!("dbus-update-activation-environment --systemd {names}"),
+            "systemctl --user start xic-session.target".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn what_is_not_set_is_not_passed_on() {
+    let home = fresh("ready-no-x");
+    environment(&home, "ready", &SESSION);
+    assert!(
+        bus_ran(&home)[2].ends_with("XDG_SESSION_TYPE"),
+        "no DISPLAY"
+    );
+    // Without a display of ours there is nothing to tell.
+    let none = fresh("ready-nothing");
+    environment(&none, "ready", &[]);
+    assert!(bus_ran(&none).is_empty());
+}
+
+#[test]
+fn a_nested_xic_never_touches_the_hosts_session() {
+    let mut with = SESSION.to_vec();
+    with.push(("XIC_NESTED", "1"));
+    let home = fresh("ready-nested");
+    environment(&home, "ready", &with);
+    assert!(bus_ran(&home).is_empty());
+    // A bus of its own may be told, but never systemd.
+    with.push(("XIC_NESTED_BUS", "1"));
+    let own = fresh("ready-own-bus");
+    environment(&own, "ready", &with);
+    let ran = bus_ran(&own);
+    assert_eq!(ran.len(), 1);
+    assert!(ran[0].starts_with("dbus-update-activation-environment WAYLAND_DISPLAY"));
+}
+
+#[test]
+fn a_session_that_ends_stops_its_target_and_takes_its_environment_back() {
+    let login = Login::new(
+        "env-flow",
+        "WAYLAND_DISPLAY=wayland-1 sh \"$XIC_ON_READY\" ready",
+    );
+    bus_stubs(&login.home);
+    assert_eq!(login.log_in("0"), [XIC]);
+    let ran = bus_ran(&login.home);
+    let end = &ran[ran.len() - 2..];
+    assert_eq!(
+        end,
+        [
+            "systemctl --user start --job-mode=replace-irreversibly xic-shutdown.target",
+            "systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP \
+             XDG_SESSION_TYPE XIC_SOCKET",
+        ]
+    );
+}
+
+#[test]
+fn a_xic_that_never_got_to_serving_leaves_systemd_alone() {
+    let login = Login::new("env-never", "exit 3");
+    bus_stubs(&login.home);
+    login.log_in("0");
+    assert!(bus_ran(&login.home).is_empty());
+}
+
+/// The files fedup links into the home, which the session starts by name.
+#[test]
+fn fedup_puts_the_sessions_units_and_portals_in_place() {
+    let packages = repo().join("profiles/cachyos/packages.toml");
+    let packages = fs::read_to_string(packages).unwrap();
+    for (file, link) in [
+        ("systemd/user/xic-session.target", ".config/systemd/user"),
+        ("systemd/user/xic-shutdown.target", ".config/systemd/user"),
+        (
+            "xdg-desktop-portal/xic-portals.conf",
+            ".config/xdg-desktop-portal",
+        ),
+    ] {
+        assert!(repo().join("dotfiles").join(file).exists(), "{file}");
+        let name = Path::new(file).file_name().unwrap().to_str().unwrap();
+        let entry = format!("dotfiles/{file}\", link = \"~/{link}/{name}\"");
+        assert!(packages.contains(&entry), "{entry}");
+    }
+    let target = repo().join("dotfiles/systemd/user/xic-session.target");
+    let target = fs::read_to_string(target).unwrap();
+    assert!(target.contains("BindsTo=graphical-session.target"));
+    assert!(target.contains("plasma-polkit-agent.service"));
 }

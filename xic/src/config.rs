@@ -142,6 +142,11 @@ pub fn command(spawn: Spawn) -> &'static [&'static str] {
     }
 }
 
+/// A script xic runs, as `sh FILE ready`, once it serves clients and X11: how
+/// the session's environment reaches systemd and D-Bus
+/// (`scripts/xic-environment.sh`). Nothing xic starts inherits it.
+pub const ON_READY_VARIABLE: &str = "XIC_ON_READY";
+
 /// The environment of the programs we start (SPEC.md, Session).
 pub const ENVIRONMENT: [(&str, &str); 3] = [
     ("XDG_CURRENT_DESKTOP", "xic:GNOME"),

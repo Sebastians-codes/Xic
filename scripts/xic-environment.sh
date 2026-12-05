@@ -1,0 +1,49 @@
+#!/bin/sh
+# Makes a xic session a desktop session, and unmakes it.
+#   ready  run by xic once it serves clients (XIC_ON_READY): tells systemd's
+#          user manager and D-Bus activation where the session's display is,
+#          and starts xic-session.target, which brings
+#          graphical-session.target, the polkit agent and the XDG autostarts.
+#   end    run by xic-session.sh after xic ended: stops all of that.
+# A nested xic (XIC_NESTED) leaves the host's session alone; with
+# XIC_NESTED_BUS=1, saying its D-Bus session bus is its own (dbus-run-session),
+# that bus is told, and never systemd.
+#   XIC_READY_MARK=FILE  written once the target is asked for
+set -u
+state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
+mkdir -p "$state"
+exec >>"$state/environment.log" 2>&1
+
+# What programs need to find the session.
+names=
+for name in WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY XIC_SOCKET; do
+    eval "value=\${$name:-}"
+    [ -z "$value" ] || names="$names $name"
+done
+
+case ${1:-} in
+ready)
+    [ -n "${WAYLAND_DISPLAY:-}" ] || exit 0
+    if [ -n "${XIC_NESTED:-}" ]; then
+        [ -n "${XIC_NESTED_BUS:-}" ] || exit 0
+        # shellcheck disable=SC2086
+        exec dbus-update-activation-environment $names
+    fi
+    # The units as they are on disk now, and the autostarts anew.
+    systemctl --user daemon-reload
+    systemctl --user reset-failed
+    # shellcheck disable=SC2086
+    dbus-update-activation-environment --systemd $names
+    [ -z "${XIC_READY_MARK:-}" ] || : >"$XIC_READY_MARK"
+    systemctl --user start xic-session.target
+    ;;
+end)
+    systemctl --user start --job-mode=replace-irreversibly xic-shutdown.target
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP \
+        XDG_SESSION_TYPE XIC_SOCKET
+    ;;
+*)
+    echo "usage: xic-environment.sh ready|end"
+    exit 2
+    ;;
+esac

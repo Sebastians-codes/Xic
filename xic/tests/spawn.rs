@@ -114,3 +114,34 @@ fn the_lock_bind_asks_for_xiqs_locker() {
     let said: Vec<_> = locker.get_args().map(|a| a.to_string_lossy()).collect();
     assert!(said.join(" ").ends_with("/xiq}\" lock"), "{said:?}");
 }
+
+#[test]
+fn what_is_to_run_once_xic_serves_is_told_where_it_does() {
+    let mut server = screen();
+    let (display, _dir) = listen(&mut server, "ready");
+    server.announce_ready("/some/xic-environment.sh");
+    let [hook] = server.spawned() else {
+        panic!("{:?}", server.spawned());
+    };
+    let said: Vec<_> = hook.get_args().map(|a| a.to_string_lossy()).collect();
+    assert!(said.ends_with(&[
+        "sh".into(),
+        "/some/xic-environment.sh".into(),
+        "ready".into()
+    ]));
+    let value = |name: &str| {
+        let found = hook.get_envs().find(|(k, _)| *k == OsStr::new(name));
+        found.map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    };
+    assert_eq!(value("WAYLAND_DISPLAY"), Some(Some(display)));
+    assert_eq!(value("XDG_CURRENT_DESKTOP"), Some(Some("xic:GNOME".into())));
+    // A xic started from this one is not to announce itself as the session.
+    assert_eq!(value("XIC_ON_READY"), Some(None));
+}
+
+#[test]
+fn nothing_is_announced_without_a_socket_of_our_own() {
+    let mut server = screen();
+    server.announce_ready("/some/xic-environment.sh");
+    assert!(server.spawned().is_empty());
+}

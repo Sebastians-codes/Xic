@@ -817,9 +817,20 @@ boots into xic, niri stays installed as the fallback.
   running session keeps the old programs until it ends.
 - **Switching:** the boot lock offers the other compositors; from xic it ends
   xic with `SIGTERM`, which a locked xic obeys.
-- **Not there yet** in a xic session, which niri's session brings: the systemd
-  and D-Bus environment of the session, `graphical-session.target`, the
-  desktop portals and a polkit agent.
+- **The desktop session:** once xic serves clients and X11 it runs
+  `XIC_ON_READY` (`scripts/xic-environment.sh ready`), which tells systemd's
+  user manager and D-Bus activation `WAYLAND_DISPLAY`, `DISPLAY`,
+  `XDG_CURRENT_DESKTOP=xic:GNOME`, `XDG_SESSION_TYPE` and `XIC_SOCKET`, and
+  starts `xic-session.target`: `graphical-session.target`, the XDG autostarts
+  (the keyring's, as XDG_CURRENT_DESKTOP names GNOME) and KDE's polkit agent.
+  After xic ends, `xic-session.sh` stops it all (`xic-shutdown.target`) and
+  takes the variables back. A nested xic leaves the host's session alone;
+  under a bus of its own (`dbus-run-session`, `XIC_NESTED_BUS=1`) it tells
+  that. Portals: `xic-portals.conf`, gtk for file choosers and settings.
+- **Not there yet:** screen sharing and screenshots through the portals, which
+  need a capture protocol in xic (`ext-image-copy-capture-v1` with
+  `ext-image-capture-source-v1`), `xdg-desktop-portal-wlr` installed and named
+  for ScreenCast and Screenshot in `xic-portals.conf`, and PipeWire.
 
 What was asked for before switching, still to be proven in daily use:
 - M0–M8 done with their proofs (M8 too: rounded corners, opacity and blur

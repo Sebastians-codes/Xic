@@ -1,0 +1,12 @@
+# The user services of a xic session; started by scripts/xic-environment.sh
+# once xic serves clients.
+[Unit]
+Description=xic session
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+Wants=xdg-desktop-autostart.target
+Before=xdg-desktop-autostart.target
+# Asks for passwords when a program needs more rights.
+Wants=plasma-polkit-agent.service

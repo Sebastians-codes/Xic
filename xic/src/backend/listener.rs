@@ -85,6 +85,8 @@ impl Listener {
         super::forget_host(command);
         // One handed to us is ours alone; a client would use it first.
         command.env_remove("WAYLAND_SOCKET");
+        // Only this xic is the session that announces itself.
+        command.env_remove(config::ON_READY_VARIABLE);
         command.env("WAYLAND_DISPLAY", &self.name);
         command.env(config::SOCKET_VARIABLE, self.control.path());
         match self.nested {

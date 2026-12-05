@@ -25,13 +25,23 @@ niri_instead() {
 # Covered with nothing to unlock it would be a dead login too.
 [ -x "${XIC_XIQ:-$HOME/.local/bin/xiq}" ] || niri_instead "there is no xiq to lock with"
 
+# Once xic serves, systemd and D-Bus learn of the session; the mark says they
+# did, so that it is taken back after.
+environment=$(dirname "$0")/xic-environment.sh
+mark=$log.ready
+rm -f "$mark"
 started=$(date +%s)
 env -u WAYLAND_DISPLAY -u DISPLAY XIC_LOCK_AT_START=1 XDG_SESSION_TYPE=wayland \
     XDG_CURRENT_DESKTOP=xic:GNOME RUST_BACKTRACE=1 \
+    XIC_ON_READY="$environment" XIC_READY_MARK="$mark" \
     "$xic" --backend tty >>"$log" 2>&1
 status=$?
 # Does nothing where xic gave the terminal back itself.
 "$xic" vt-restore >>"$log" 2>&1
+if [ -e "$mark" ]; then
+    sh "$environment" end
+    rm -f "$mark"
+fi
 lasted=$(($(date +%s) - started))
 echo "xic-session.sh: xic ended with status $status after $lasted s" >>"$log"
 if [ "$lasted" -lt "$soon" ]; then

@@ -1,0 +1,8 @@
+# Ends what a xic session started; scripts/xic-environment.sh starts it once
+# xic has ended.
+[Unit]
+Description=Shut down a xic session
+DefaultDependencies=no
+StopWhenUnneeded=true
+Conflicts=graphical-session.target graphical-session-pre.target
+After=graphical-session.target graphical-session-pre.target

@@ -41,6 +41,29 @@ impl EventLoop {
         }
     }
 
+    /// Runs the session's `script` with `ready`, once, where clients and X11
+    /// are served: it learns from its environment where.
+    pub fn announce_ready(&mut self, script: &str) {
+        let Some(listener) = &self.listener else {
+            crate::log!(Level::Warn, "{script}: no socket to tell of");
+            return;
+        };
+        let x11 = self.xwayland.display();
+        let argv = ["sh", script, "ready"];
+        let started = self.spawner.start(&argv, |command| {
+            listener.child_environment(command);
+            command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+            if let Some(display) = x11 {
+                command.env("DISPLAY", format!(":{display}"));
+            }
+        });
+        match started {
+            Ok(Some(shell)) => self.leave("the session's shell", shell),
+            Ok(None) => {}
+            Err(error) => crate::log!(Level::Warn, "{script} could not be run: {error}"),
+        }
+    }
+
     /// Runs a privileged program, unless it runs already.
     pub fn run_privileged(&mut self, of: &'static Privileged) {
         let list = &mut self.programs.list;
