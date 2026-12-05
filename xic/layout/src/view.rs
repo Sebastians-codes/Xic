@@ -110,6 +110,7 @@ impl Layout {
         for i in 0..self.workspaces.len() {
             self.update_view(WorkspaceId(i), now);
         }
+        self.update_switches(now);
     }
 
     fn update_view(&mut self, id: WorkspaceId, now: Duration) {
@@ -147,10 +148,13 @@ impl Layout {
         ws.view.shown = shown;
         let focused = ws.focused_window();
         ws.view.anchor = focused.and_then(|w| Some((w, column_x(&screen, ws, w)?)));
+        let (rect, work) = (screen.monitor, screen.work);
+        self.slide_windows(id, (rect, work), shift, animate, now);
     }
 
-    /// Whether any shown view is still moving.
+    /// Whether anything shown is still moving.
     pub fn animating(&self) -> bool {
-        self.workspaces.iter().any(|w| w.view.motion.is_some())
+        (0..self.monitors.len()).any(|i| self.moving_on(i))
+            || self.workspaces.iter().any(|w| w.view.motion.is_some())
     }
 }

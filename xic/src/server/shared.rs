@@ -85,6 +85,8 @@ pub struct Shared {
     pub display: Option<(Duration, u32)>,
     /// How long after being made it shows them.
     pub latency: timing::Latency,
+    /// What is kept of closed windows while they fade out.
+    pub remains: super::Remains,
 }
 
 impl Shared {

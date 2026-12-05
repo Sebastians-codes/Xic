@@ -281,6 +281,7 @@ impl Server {
                 }
             }
             Order::Close(window) => self.on_client(window.client, |cx| cx.close(window.xdg)),
+            Order::Forget(window) => self.forget(window),
             Order::Key { code, pressed } => self.key(code, pressed),
             Order::ReleaseKeys => self.release_keys(),
             Order::ReleaseHolds => self.release_holds(),

@@ -2,7 +2,9 @@
 //! and the passed-in time. Pure: it turns input into layout actions and the
 //! layout into a scene. It draws nothing and talks to no one.
 
+mod animate;
 mod clients;
+pub mod fades;
 mod ipc;
 mod keys;
 mod locked;
@@ -23,9 +25,10 @@ use crate::config;
 use crate::input::bindings::{self, Command, Held, Spawn};
 use crate::render::overlay::Overlay;
 use crate::render::scale;
-use crate::render::scene::{self, Element, Look, Paint, Plane, Scene, Stage};
+use crate::render::scene::{self, Element, Look, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
 use clients::Clients;
+use fades::Fades;
 
 use repeat::Repeat;
 
@@ -89,6 +92,14 @@ pub struct Desktop {
     settings_version: u64,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
+    /// Windows grow in, shrink out and slide.
+    animate: bool,
+    fades: Fades,
+    /// Clients were told to draw while something moves: the next picture
+    /// waits for them until then.
+    frame_hold: Option<Duration>,
+    /// When clients last waited for a frame to draw.
+    drawn_at: Option<Duration>,
 }
 
 fn layout_config() -> Config {
@@ -98,6 +109,7 @@ fn layout_config() -> Config {
     };
     Config {
         workspaces: config::WORKSPACES.iter().map(declare).collect(),
+        animate_windows: config::ANIMATIONS,
         ..Config::default()
     }
 }
@@ -135,6 +147,10 @@ impl Desktop {
             follows_mouse: true,
             settings_version: 0,
             overlay: None,
+            animate: config::ANIMATIONS,
+            fades: Fades::default(),
+            frame_hold: None,
+            drawn_at: None,
         }
     }
 
@@ -203,7 +219,7 @@ impl Desktop {
 
     /// Whether something is moving, so that frames are needed without input.
     pub fn animating(&self) -> bool {
-        self.layout.animating()
+        self.layout.animating() || self.fades.active()
     }
 
     /// Puts the pointer somewhere, as an unlocked client asked.
@@ -237,13 +253,19 @@ impl Desktop {
     }
 
     /// When something is due without any event: only while a repeating key is
-    /// held.
+    /// held, or a picture waits for clients.
     pub fn deadline(&self) -> Option<Duration> {
-        self.repeat.due()
+        [self.repeat.due(), self.frame_hold]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Does what is due by now.
     pub fn timeout(&mut self) {
+        if self.frame_hold.is_some_and(|until| until <= self.now) {
+            (self.frame_hold, self.dirty) = (None, true);
+        }
         let Some(code) = self.repeat.fire(self.now) else {
             return;
         };
@@ -301,7 +323,10 @@ impl Desktop {
             }
             Event::Axis { horizontal, value } => self.scroll(horizontal, value),
             // The next frame of whatever moves.
-            Event::Frame if self.animating() => self.apply(Action::Tick),
+            Event::Frame if self.animating() => {
+                self.apply(Action::Tick);
+                self.hold_frame();
+            }
             Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
@@ -352,6 +377,7 @@ impl Desktop {
                 Effect::Opened(window) => {
                     self.opened += 1;
                     self.numbers.push((window, self.opened));
+                    self.fade_in(window);
                 }
                 Effect::RequestClose(window) if !self.clients.is_client(window) => {
                     closing = Some(window);
@@ -363,8 +389,10 @@ impl Desktop {
         self.effects = effects;
         self.dirty = true;
         self.changed |= action_is_news;
+        self.settle_fades();
         // A demo window closes as soon as it is asked to.
         if let Some(window) = closing {
+            self.fade_out(window, None);
             self.numbers.retain(|&(w, _)| w != window);
             self.apply(Action::CloseWindow(window));
         }
@@ -377,51 +405,43 @@ impl Desktop {
         scene: &mut Scene,
         contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) {
-        self.compose_with(scene, contents, |_, _| {}, |_| false);
+        self.compose_with(scene, contents, |_, _| {}, |_| false, |_, _, _| {});
     }
 
-    /// The same with `layers` appending what lies on each plane, and `opaque`
-    /// naming the windows that are never seen through.
+    /// The same with `layers` appending what lies on each plane, `opaque`
+    /// naming the windows that are never seen through, and `kept` appending
+    /// what a closed client window last showed.
     pub fn compose_with(
         &mut self,
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
         layers: impl FnMut(Plane, &mut Vec<Element>),
         opaque: impl Fn(WindowRef) -> bool,
+        kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     ) {
-        let (numbers, clients) = (&self.numbers, &self.clients);
-        let paint = |window| match clients.of(window) {
-            Some(client) => Paint::Client {
-                opaque: opaque(client),
-            },
-            None => {
-                let found = numbers.iter().find(|&&(w, _)| w == window);
-                let number = found.map_or(0, |&(_, n)| n);
-                let index = number.saturating_sub(1) as usize % config::DEMO_COLOURS.len();
-                Paint::Demo {
-                    colour: config::DEMO_COLOURS[index],
-                    number,
-                }
-            }
-        };
+        let clients = &self.clients;
         let stage = Stage {
             layout: &self.layout,
             monitor: &self.monitor,
             origin: self.origin,
             size: self.size,
             look: &self.look,
+            fades: &self.fades,
+            now: self.now,
         };
-        scene::build(
-            scene,
-            stage,
-            paint,
-            |window, rect, popups, out| {
+        let sources = scene::Sources {
+            paint: |window| self.paint(window, &opaque),
+            contents: |window, rect, popups, out: &mut Vec<Element>| {
                 if let Some(client) = clients.of(window) {
                     contents(client, rect, popups, out);
                 }
             },
             layers,
-        );
+            kept,
+            opaque: &opaque,
+        };
+        scene::build(scene, stage, sources);
+        self.frame_hold = None;
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);
         }

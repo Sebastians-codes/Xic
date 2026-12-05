@@ -3,7 +3,7 @@
 
 use layout::{Point, Rect};
 
-use super::{Client, ClientId, Hit, Server, WindowRef};
+use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::config;
 use crate::render::blur::Blur;
 use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
@@ -14,14 +14,14 @@ use crate::surface::{HISTORY, Surface, SurfaceId};
 type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
 
 /// Its size on the monitor; `None` without content.
-fn extent(client: &Client, surface: &Surface) -> Option<(i32, i32)> {
+fn extent(client: &Resources, surface: &Surface) -> Option<(i32, i32)> {
     let attached = surface.current.buffer?;
-    client.resources.shm.buffer(attached.buffer)?;
+    client.shm.buffer(attached.buffer)?;
     surface.current.size()
 }
 
 /// Whether a surface placed at `origin` takes input at `point`.
-fn takes(client: &Client, surface: &Surface, origin: (i32, i32), point: Point) -> bool {
+fn takes(client: &Resources, surface: &Surface, origin: (i32, i32), point: Point) -> bool {
     let (x, y) = (
         point.x.saturating_sub(origin.0),
         point.y.saturating_sub(origin.1),
@@ -32,8 +32,8 @@ fn takes(client: &Client, surface: &Surface, origin: (i32, i32), point: Point) -
 }
 
 /// A surface and its subsurfaces, bottom first. The tree is shallow.
-fn tree(client: &Client, id: SurfaceId, origin: (i32, i32), visit: &mut Visit<'_>) {
-    let Some(surface) = client.resources.surfaces.get(id) else {
+fn tree(client: &Resources, id: SurfaceId, origin: (i32, i32), visit: &mut Visit<'_>) {
+    let Some(surface) = client.surfaces.get(id) else {
         return;
     };
     if surface.current.buffer.is_none() {
@@ -44,7 +44,7 @@ fn tree(client: &Client, id: SurfaceId, origin: (i32, i32), visit: &mut Visit<'_
             visit(id, surface, origin);
             continue;
         }
-        let child = client.resources.surfaces.get(layer);
+        let child = client.surfaces.get(layer);
         if let Some(link) = child.and_then(|c| c.link) {
             let at = (
                 origin.0.saturating_add(link.position.0),
@@ -56,8 +56,8 @@ fn tree(client: &Client, id: SurfaceId, origin: (i32, i32), visit: &mut Visit<'_
 }
 
 /// The tree of an `xdg_surface` whose window geometry starts at `corner`.
-fn window(client: &Client, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
-    let Some(x) = client.resources.shell.get(xdg).filter(|x| x.mapped) else {
+fn window(client: &Resources, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
+    let Some(x) = client.shell.get(xdg).filter(|x| x.mapped) else {
         return;
     };
     let inset = x.geometry.map_or((0, 0), |g| (g.x, g.y));
@@ -69,8 +69,8 @@ fn window(client: &Client, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>
 }
 
 /// The popups on an `xdg_surface`, and theirs, each above what opened it.
-fn popups(client: &Client, parent: Parent, corner: (i32, i32), visit: &mut Visit<'_>) {
-    for (id, x) in client.resources.shell.iter() {
+fn popups(client: &Resources, parent: Parent, corner: (i32, i32), visit: &mut Visit<'_>) {
+    for (id, x) in client.shell.iter() {
         let Kind::Popup(popup) = &x.kind else {
             continue;
         };
@@ -85,7 +85,7 @@ fn popups(client: &Client, parent: Parent, corner: (i32, i32), visit: &mut Visit
     }
 }
 
-fn layers(client: &Client, at: WindowRef, rect: Rect, popup: bool, visit: &mut Visit<'_>) {
+fn layers(client: &Resources, at: WindowRef, rect: Rect, popup: bool, visit: &mut Visit<'_>) {
     let corner = (rect.loc.x, rect.loc.y);
     match popup {
         true => popups(client, Parent::Xdg(at.xdg), corner, visit),
@@ -173,18 +173,24 @@ impl Server {
         let Some(client) = self.client(at.client) else {
             return;
         };
-        layers(client, at, rect, popup, &mut |id, surface, origin| {
-            let Some((w, h)) = extent(client, surface) else {
-                return;
-            };
-            let shown = shown(at.client, id, surface);
-            let place = Rect::new(origin.0, origin.1, w, h);
-            let clip = (!popup).then_some(rect);
-            self.behind(shown.key, surface, place, clip, out);
-            let mut element = Element::new(Content::Surface(shown), place, 0);
-            element.clip = clip;
-            out.push(element);
-        });
+        layers(
+            &client.resources,
+            at,
+            rect,
+            popup,
+            &mut |id, surface, origin| {
+                let Some((w, h)) = extent(&client.resources, surface) else {
+                    return;
+                };
+                let shown = shown(at.client, id, surface);
+                let place = Rect::new(origin.0, origin.1, w, h);
+                let clip = (!popup).then_some(rect);
+                self.behind(shown.key, surface, place, clip, out);
+                let mut element = Element::new(Content::Surface(shown), place, 0);
+                element.clip = clip;
+                out.push(element);
+            },
+        );
     }
 
     /// Appends a surface and its subsurfaces, at `origin`.
@@ -196,15 +202,20 @@ impl Server {
         origin: (i32, i32),
         out: &mut Vec<Element>,
     ) {
-        tree(client, surface, origin, &mut |surface, state, origin| {
-            let Some((w, h)) = extent(client, state) else {
-                return;
-            };
-            let shown = shown(id, surface, state);
-            let place = Rect::new(origin.0, origin.1, w, h);
-            self.behind(shown.key, state, place, None, out);
-            out.push(Element::new(Content::Surface(shown), place, 0));
-        });
+        tree(
+            &client.resources,
+            surface,
+            origin,
+            &mut |surface, state, origin| {
+                let Some((w, h)) = extent(&client.resources, state) else {
+                    return;
+                };
+                let shown = shown(id, surface, state);
+                let place = Rect::new(origin.0, origin.1, w, h);
+                self.behind(shown.key, state, place, None, out);
+                out.push(Element::new(Content::Surface(shown), place, 0));
+            },
+        );
     }
 
     /// The topmost of a surface at `origin` and its subsurfaces that takes
@@ -218,16 +229,21 @@ impl Server {
         point: Point,
     ) -> Option<Hit> {
         let mut found = None;
-        tree(client, surface, origin, &mut |_, state, origin| {
-            if takes(client, state, origin, point) {
-                found = Some(Hit {
-                    client: id,
-                    surface: state.object,
-                    origin,
-                    popup: false,
-                });
-            }
-        });
+        tree(
+            &client.resources,
+            surface,
+            origin,
+            &mut |_, state, origin| {
+                if takes(&client.resources, state, origin, point) {
+                    found = Some(Hit {
+                        client: id,
+                        surface: state.object,
+                        origin,
+                        popup: false,
+                    });
+                }
+            },
+        );
         found
     }
 
@@ -240,14 +256,19 @@ impl Server {
         corner: (i32, i32),
         out: &mut Vec<Element>,
     ) {
-        popups(client, parent, corner, &mut |surface, state, origin| {
-            if let Some((w, h)) = extent(client, state) {
-                let shown = shown(id, surface, state);
-                let place = Rect::new(origin.0, origin.1, w, h);
-                self.behind(shown.key, state, place, None, out);
-                out.push(Element::new(Content::Surface(shown), place, 0));
-            }
-        });
+        popups(
+            &client.resources,
+            parent,
+            corner,
+            &mut |surface, state, origin| {
+                if let Some((w, h)) = extent(&client.resources, state) {
+                    let shown = shown(id, surface, state);
+                    let place = Rect::new(origin.0, origin.1, w, h);
+                    self.behind(shown.key, state, place, None, out);
+                    out.push(Element::new(Content::Surface(shown), place, 0));
+                }
+            },
+        );
     }
 
     /// The topmost popup surface on something that takes input at `point`.
@@ -260,16 +281,21 @@ impl Server {
         point: Point,
     ) -> Option<Hit> {
         let mut found = None;
-        popups(client, parent, corner, &mut |_, state, origin| {
-            if takes(client, state, origin, point) {
-                found = Some(Hit {
-                    client: id,
-                    surface: state.object,
-                    origin,
-                    popup: true,
-                });
-            }
-        });
+        popups(
+            &client.resources,
+            parent,
+            corner,
+            &mut |_, state, origin| {
+                if takes(&client.resources, state, origin, point) {
+                    found = Some(Hit {
+                        client: id,
+                        surface: state.object,
+                        origin,
+                        popup: true,
+                    });
+                }
+            },
+        );
         found
     }
 
@@ -278,16 +304,41 @@ impl Server {
     pub fn hit(&self, at: WindowRef, rect: Rect, popup: bool, point: Point) -> Option<Hit> {
         let client = self.client(at.client)?;
         let mut found = None;
-        layers(client, at, rect, popup, &mut |_, surface, origin| {
-            if takes(client, surface, origin, point) {
-                found = Some(Hit {
-                    client: at.client,
-                    surface: surface.object,
-                    origin,
-                    popup,
-                });
-            }
-        });
+        layers(
+            &client.resources,
+            at,
+            rect,
+            popup,
+            &mut |_, surface, origin| {
+                if takes(&client.resources, surface, origin, point) {
+                    found = Some(Hit {
+                        client: at.client,
+                        surface: surface.object,
+                        origin,
+                        popup,
+                    });
+                }
+            },
+        );
         found
     }
+}
+
+/// Appends the surfaces of a client's window, its corner at `(0, 0)`.
+pub(super) fn window_elements(
+    resources: &Resources,
+    client: ClientId,
+    xdg: XdgId,
+    out: &mut Vec<Element>,
+) {
+    window(resources, xdg, (0, 0), &mut |id, surface, origin| {
+        if let Some((w, h)) = extent(resources, surface) {
+            let place = Rect::new(origin.0, origin.1, w, h);
+            out.push(Element::new(
+                Content::Surface(shown(client, id, surface)),
+                place,
+                0,
+            ));
+        }
+    });
 }

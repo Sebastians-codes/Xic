@@ -39,6 +39,12 @@ fn painted(server: &mut EventLoop) -> (TestClient, Shell, Window) {
     c.attach(window.surface, Some(buffer));
     c.commit(window.surface);
     c.roundtrip(server);
+    // Grown in, as these look at it whole.
+    while server.desktop().animating() {
+        server.advance(std::time::Duration::from_millis(16));
+        server.frame();
+    }
+    c.roundtrip(server);
     c.seen.retain(|e| matches!(e, Seen::Global { .. }));
     (c, s, window)
 }

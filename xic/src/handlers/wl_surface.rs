@@ -267,6 +267,10 @@ fn shell_commit(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<(XdgId, Co
         return Err(Fault::protocol(x.base, code, "no parent was named"));
     }
     let xdg_object = x.object;
+    // A window closing by losing its buffer: what it showed is kept first.
+    if x.mapped && !content && matches!(x.kind, Kind::Toplevel(_)) {
+        cx.keep_window(xdg);
+    }
     let happened = cx.resources.shell.commit(xdg, content).map_err(|_| {
         let code = xdg_surface::error::UNCONFIGURED_BUFFER;
         Fault::protocol(xdg_object, code, "buffer before the first ack")
@@ -295,6 +299,7 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
             Ok(())
         }
         (Commit::Map, None) => {
+            cx.forget_window(xdg)?;
             let fullscreen =
                 super::xdg_toplevel::toplevel(cx, xdg).is_some_and(|t| t.wants_fullscreen);
             cx.shared.wishes.push(Wish::Mapped { window, fullscreen });

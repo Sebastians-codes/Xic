@@ -117,6 +117,10 @@ pub fn always_opaque(app_id: &str) -> bool {
     let family = |f: &&str| app_id.starts_with(f);
     ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
 }
+/// Windows grow in, shrink out and slide to new places (`animations`).
+pub const ANIMATIONS: bool = true;
+/// How long a window takes to grow in or shrink out, in milliseconds.
+pub const FADE_MS: u64 = 200;
 /// The demo windows take these in turn.
 pub const DEMO_COLOURS: [u32; 8] = [
     0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,

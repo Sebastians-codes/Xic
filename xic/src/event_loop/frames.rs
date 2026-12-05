@@ -19,6 +19,7 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, scene: &mut Scene)
             |window, rect, popups, out| server.compose(window, rect, popups, out),
             |plane, out| server.compose_layers(plane, out),
             |window| server.always_opaque(window),
+            |window, rect, out| server.compose_kept(window, rect, out),
         ),
     }
 }
@@ -107,9 +108,14 @@ impl EventLoop {
         };
         let waiting = self.server.wants_frames();
         let covering = self.server.shared.lock.undrawn();
+        if waiting {
+            self.desktop.clients_drew();
+        }
         let new = self.desktop.dirty() || self.server.shared.changed || covering;
+        // Clients told to draw are waited for until they commit or time is up.
+        let held = self.desktop.frame_held() && !self.server.shared.changed;
         let mut current = false;
-        if (new || waiting) && nested.ready() {
+        if (new || waiting) && !held && nested.ready() {
             // The clock is only read for the overlay.
             let started = self.desktop.overlay_shown().then(cpu_time::thread);
             compose(&mut self.desktop, &self.server, &mut self.scene);

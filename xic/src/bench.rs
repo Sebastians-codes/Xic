@@ -116,8 +116,6 @@ impl<'p, P: Painter> Screen<'p, P> {
             now: Duration::ZERO,
         };
         screen.send(Event::Resized(size));
-        // Mod stays held for the whole run.
-        screen.send(Event::Modifiers(0x40));
         screen
     }
 
@@ -125,7 +123,9 @@ impl<'p, P: Painter> Screen<'p, P> {
         self.desktop.handle(event, self.now);
     }
 
-    fn press(&mut self, code: u32) {
+    /// A key with these modifiers held (xkb's mask).
+    fn press(&mut self, (held, code): (u32, u32)) {
+        self.send(Event::Modifiers(held));
         for pressed in [true, false] {
             self.send(Event::Key { code, pressed });
         }
@@ -185,27 +185,40 @@ impl fmt::Display for Measured {
     }
 }
 
-/// One kind of frame to measure: the keys pressed in turn. None comes back to
-/// the picture of two frames before, which the other buffer would still hold
-/// and nothing would need drawing.
-const SCENARIOS: [(&str, &[u32]); 3] = [
+/// Mod, and Mod with Shift.
+const MOD: u32 = 0x40;
+const SHIFT: u32 = 0x41;
+
+/// One kind of frame to measure: the keys pressed in turn, with the
+/// modifiers held. None comes back to the picture of two frames before,
+/// which the other buffer would still hold and nothing would need drawing.
+const SCENARIOS: [(&str, &[(u32, u32)]); 5] = [
     (
         "scrolling the strip",
         &[
-            key::H,
-            key::H,
-            key::H,
-            key::H,
-            key::L,
-            key::L,
-            key::L,
-            key::L,
+            (MOD, key::H),
+            (MOD, key::H),
+            (MOD, key::H),
+            (MOD, key::H),
+            (MOD, key::L),
+            (MOD, key::L),
+            (MOD, key::L),
+            (MOD, key::L),
         ],
     ),
-    ("cycling a column's width", &[key::R]),
+    ("cycling a column's width", &[(MOD, key::R)]),
     (
         "switching between three workspaces",
-        &[key::DIGIT_1 + 1, key::DIGIT_1 + 2, key::DIGIT_1],
+        &[
+            (MOD, key::DIGIT_1 + 1),
+            (MOD, key::DIGIT_1 + 2),
+            (MOD, key::DIGIT_1),
+        ],
+    ),
+    ("moving a column", &[(SHIFT, key::COMMA), (SHIFT, key::DOT)]),
+    (
+        "opening and closing a window",
+        &[(MOD, key::ENTER), (MOD, key::Q)],
     ),
 ];
 
@@ -227,7 +240,7 @@ pub fn run<P: Painter>(
     painter: &mut P,
     mut clock: impl FnMut() -> Duration,
 ) -> Vec<Measured> {
-    let measure = |(name, keys): (&'static str, &[u32])| {
+    let measure = |(name, keys): (&'static str, &[(u32, u32)])| {
         let mut screen = Screen::new(size, demo, painter);
         for change in EFFECTS.into_iter().filter(|_| effects) {
             screen.desktop.change(change);
@@ -305,11 +318,11 @@ mod tests {
             assert_eq!((stats.mean, stats.worst), (us(100), us(100)));
             assert!(measured.pixels > 1000, "{measured}");
         }
-        // Scrolling takes many frames; a workspace switch one per key.
-        assert!(found[0].stats.frames > 100, "{}", found[0]);
-        assert_eq!(found[2].stats.frames, 12);
-        // A workspace switch redraws the whole screen.
-        assert_eq!(found[2].pixels, 320 * 200);
+        // Every motion takes many frames: scrolling, switching workspaces,
+        // a column sliding, windows growing in and shrinking out.
+        for measured in [&found[0], &found[2], &found[3], &found[4]] {
+            assert!(measured.stats.frames > 100, "{measured}");
+        }
     }
 
     #[test]

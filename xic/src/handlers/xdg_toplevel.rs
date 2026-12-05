@@ -121,6 +121,9 @@ pub(super) fn unmap(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
         return Ok(());
     };
     let (mapped, surface) = (x.mapped, x.surface);
+    if mapped {
+        cx.keep_window(xdg);
+    }
     if let Some(s) = cx.resources.surfaces.get_mut(surface) {
         s.shown = false;
     }

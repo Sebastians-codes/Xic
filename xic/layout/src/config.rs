@@ -29,6 +29,9 @@ pub struct Config {
     pub view_mode: ViewMode,
     /// Of the critically damped spring that moves the view.
     pub spring_stiffness: f64,
+    /// Windows slide to new places and workspaces past each other, with the
+    /// same spring; off, they jump.
+    pub animate_windows: bool,
 }
 
 /// One of the settings that can be changed while the layout lives; the
@@ -44,6 +47,7 @@ pub enum Tune {
     WheelCooldown(Duration),
     ViewMode(ViewMode),
     SpringStiffness(f64),
+    AnimateWindows(bool),
 }
 
 impl Config {
@@ -57,6 +61,7 @@ impl Config {
             Tune::WheelCooldown(cooldown) => self.wheel_cooldown = cooldown,
             Tune::ViewMode(mode) => self.view_mode = mode,
             Tune::SpringStiffness(stiffness) => self.spring_stiffness = stiffness,
+            Tune::AnimateWindows(on) => self.animate_windows = on,
         }
     }
 }
@@ -74,6 +79,7 @@ impl Default for Config {
             wheel_cooldown: Duration::from_millis(150),
             view_mode: ViewMode::SnapToEdge,
             spring_stiffness: 2500.0,
+            animate_windows: false,
         }
     }
 }

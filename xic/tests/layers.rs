@@ -78,6 +78,11 @@ fn stacked() -> (EventLoop, App, Panel) {
     over(layer::TOP, 30, WHITE);
     over(layer::BOTTOM, 100, GREEN);
     p.map(&mut server, wallpaper);
+    // The window grown in.
+    while server.desktop().animating() {
+        server.advance(std::time::Duration::from_millis(16));
+        server.frame();
+    }
     (server, a, p)
 }
 

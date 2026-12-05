@@ -2,13 +2,20 @@
 //! logical coordinates. Pure. Every element carries the effect parameters,
 //! neutral while effects are off, so that adding effects changes no caller.
 
-use std::fmt::Write;
+mod fading;
+mod windows;
 
+use std::fmt::Write;
+use std::time::Duration;
+
+use fading::closing;
 use layout::{Layout, MonitorId, Point, Rect, Size, WindowId};
+use windows::windows;
 
 use super::blur::Blur;
 use crate::config;
-use crate::server::ClientId;
+use crate::desktop::fades::Fades;
+use crate::server::{ClientId, WindowRef};
 use crate::surface::{HISTORY, SurfaceId, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,6 +304,9 @@ pub struct Stage<'a> {
     pub origin: Point,
     pub size: Size,
     pub look: &'a Look,
+    /// Windows growing in and shrinking out, at this time.
+    pub fades: &'a Fades,
+    pub now: Duration,
 }
 
 /// A rectangle of the layout as it lies on the monitor at `origin`.
@@ -307,7 +317,7 @@ fn local(rect: Rect, origin: Point) -> Rect {
 
 /// The corner radius and opacity a window is drawn with. One that covers the
 /// monitor has neither: it hides all there is behind it.
-fn effects(look: &Look, focused: bool, fullscreen: bool) -> (i32, f32) {
+pub(super) fn effects(look: &Look, focused: bool, fullscreen: bool) -> (i32, f32) {
     match (fullscreen, focused) {
         (true, _) => (0, 1.0),
         (false, true) => (look.corner_radius, look.active_opacity),
@@ -360,21 +370,41 @@ fn plane(
     }
 }
 
+/// What a scene asks for beyond the layout: what windows show, what lies on
+/// each plane, and what was kept of closed windows.
+pub struct Sources<P, C, L, K, O> {
+    pub paint: P,
+    pub contents: C,
+    pub layers: L,
+    pub kept: K,
+    /// Whether a client window is never seen through.
+    pub opaque: O,
+}
+
 /// Rebuilds `scene` with what the stage's monitor shows. Without that monitor
 /// it is left empty.
-pub fn build(
-    scene: &mut Scene,
-    stage: Stage<'_>,
-    paint: impl Fn(WindowId) -> Paint,
-    mut contents: impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
-    mut layers: impl FnMut(Plane, &mut Vec<Element>),
-) {
+pub fn build<P, C, L, K, O>(scene: &mut Scene, stage: Stage<'_>, sources: Sources<P, C, L, K, O>)
+where
+    P: Fn(WindowId) -> Paint,
+    C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    L: FnMut(Plane, &mut Vec<Element>),
+    K: FnMut(WindowRef, Rect, &mut Vec<Element>),
+    O: Fn(WindowRef) -> bool,
+{
+    let Sources {
+        paint,
+        mut contents,
+        mut layers,
+        mut kept,
+        opaque,
+    } = sources;
     let Stage {
         layout,
         monitor,
         origin,
         size,
         look,
+        ..
     } = stage;
     scene.size = size;
     scene.elements.clear();
@@ -394,32 +424,13 @@ pub fn build(
     let Some(workspace) = layout.workspace(shown) else {
         return;
     };
-    let windows = workspace.columns().iter().flat_map(|c| c.windows());
-    let mut ring = None;
-    for &window in windows {
-        // Whatever reaches into the monitor now, also what a scroll only
-        // passes over.
-        let Some(placement) = layout.placement(window) else {
-            continue;
-        };
-        let rect = local(placement.rect, origin);
-        let seen = intersection(rect, whole).size;
-        if seen.w == 0 || seen.h == 0 {
-            continue;
-        }
-        let painted = paint(window);
-        let focused = layout.focus() == Some(window);
-        let mut how = effects(look, focused, placement.fullscreen);
-        if matches!(painted, Paint::Client { opaque: true }) {
-            how.1 = 1.0;
-        }
-        append_window(elements, rect, painted, how, |out| {
-            contents(window, rect, false, out);
-        });
-        if focused && !placement.fullscreen {
-            ring = focus_ring(look, rect, matches!(painted, Paint::Client { .. }));
-        }
+    // The workspace sliding away, while another takes its place.
+    let leaving = layout.leaving(monitor).and_then(|ws| layout.workspace(ws));
+    if let Some(leaving) = leaving {
+        windows(elements, stage, leaving, &paint, &mut contents);
     }
+    let ring = windows(elements, stage, workspace, &paint, &mut contents);
+    closing(elements, stage, &mut kept, &opaque);
     elements.extend(ring);
     if !covered {
         plane(elements, look, Plane::Top, &mut layers);
@@ -427,8 +438,8 @@ pub fn build(
     plane(elements, look, Plane::Overlay, &mut layers);
     // Popups lie over every window.
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
-        if let Some(placement) = layout.placement(window) {
-            contents(window, local(placement.rect, origin), true, elements);
+        if let Some(drawn) = layout.drawn(window) {
+            contents(window, local(drawn, origin), true, elements);
         }
     }
     layers(Plane::Popups, elements);

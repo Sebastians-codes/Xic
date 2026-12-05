@@ -15,6 +15,7 @@ mod handle;
 mod invariants;
 mod model;
 mod monitor;
+mod motion;
 pub mod rng;
 mod strip;
 mod view;

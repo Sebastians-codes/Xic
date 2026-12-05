@@ -1,0 +1,213 @@
+//! Windows sliding to where the layout now puts them, and workspaces sliding
+//! past each other on a switch. Only where they are drawn moves: placements,
+//! sizes and input keep to where things rest.
+
+use std::time::Duration;
+
+use crate::anim::Spring;
+use crate::arrange::each_window;
+use crate::geom::{Logical, Point, Rect};
+use crate::model::{Layout, WindowId, WorkspaceId};
+use crate::strip::Screen;
+
+/// How far a window is drawn from where it rests, and how that shrinks.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Slide {
+    /// Its strip position at rest: the column's x in the work area, without
+    /// the view, and its y.
+    rest: Option<(WorkspaceId, Point)>,
+    /// Springs toward no distance, per axis.
+    x: Option<Spring>,
+    y: Option<Spring>,
+    /// The distance now, rounded.
+    pub away: Point,
+}
+
+/// An axis's distance and speed at `now`; nothing once settled.
+fn sampled(spring: Option<Spring>, now: Duration) -> (f64, f64) {
+    spring.and_then(|s| s.sample(now)).unwrap_or((0.0, 0.0))
+}
+
+/// The spring that carries on from `spring` after a jump of `by`.
+fn bumped(spring: Option<Spring>, by: Logical, stiffness: f64, now: Duration) -> Option<Spring> {
+    if by == 0 {
+        return spring.filter(|s| s.sample(now).is_some());
+    }
+    let (distance, velocity) = sampled(spring, now);
+    let next = Spring::new(distance + f64::from(by), velocity, 0.0, stiffness, now);
+    next.sample(now).map(|_| next)
+}
+
+impl Slide {
+    /// The window rests at `at` on workspace `ws` now, `shift` being how far
+    /// the view moved with the strip to keep the focus still.
+    fn rest_at(
+        &mut self,
+        ws: WorkspaceId,
+        at: Point,
+        shift: Logical,
+        animate: Option<f64>,
+        now: Duration,
+    ) {
+        let before = self.rest.replace((ws, at));
+        let jump = before.filter(|b| b.0 == ws).map(|(_, old)| Point {
+            x: old.x + shift - at.x,
+            y: old.y - at.y,
+        });
+        match (jump, animate) {
+            (Some(jump), Some(stiffness)) => {
+                self.x = bumped(self.x, jump.x, stiffness, now);
+                self.y = bumped(self.y, jump.y, stiffness, now);
+            }
+            _ => (self.x, self.y) = (None, None),
+        }
+        let round = |spring| sampled(spring, now).0.round() as Logical;
+        self.away = Point {
+            x: round(self.x),
+            y: round(self.y),
+        };
+    }
+
+    pub fn moving(&self) -> bool {
+        self.x.is_some() || self.y.is_some()
+    }
+}
+
+/// One workspace taking another's place on a monitor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Switch {
+    pub from: WorkspaceId,
+    /// How far down the shown workspace is drawn from where it rests; the
+    /// one leaving is a monitor's height above or below it.
+    spring: Spring,
+    pub away: Logical,
+    /// The leaving one is above.
+    down: bool,
+}
+
+impl Switch {
+    fn new(
+        from: WorkspaceId,
+        to: WorkspaceId,
+        height: Logical,
+        stiffness: f64,
+        now: Duration,
+    ) -> Option<Self> {
+        let down = to.0 > from.0;
+        let start = if down { height } else { -height };
+        let spring = Spring::new(f64::from(start), 0.0, 0.0, stiffness, now);
+        let mut switch = Switch {
+            from,
+            spring,
+            away: start,
+            down,
+        };
+        switch.at(now).then_some(switch)
+    }
+
+    /// Moves it to `now`; false once settled.
+    fn at(&mut self, now: Duration) -> bool {
+        let Some((distance, _)) = self.spring.sample(now) else {
+            return false;
+        };
+        self.away = distance.round() as Logical;
+        true
+    }
+
+    /// How far down the leaving workspace is drawn.
+    fn leaving_away(&self, height: Logical) -> Logical {
+        match self.down {
+            true => self.away - height,
+            false => self.away + height,
+        }
+    }
+}
+
+impl Layout {
+    /// Moves the windows of a workspace shown on a monitor, `(rect, work)`,
+    /// toward where they rest; `animate` while it stays on the same screen.
+    pub(crate) fn slide_windows(
+        &mut self,
+        ws: WorkspaceId,
+        (monitor, work): (Rect, Rect),
+        shift: Logical,
+        animate: bool,
+        now: Duration,
+    ) {
+        let config = &self.config;
+        let stiffness = (animate && config.animate_windows).then_some(config.spring_stiffness);
+        let screen = &Screen {
+            config,
+            monitor,
+            work,
+        };
+        let windows = &mut self.windows;
+        let offset = self.workspaces[ws.0].view.offset;
+        each_window(screen, &self.workspaces[ws.0], |window, rect, _| {
+            if let Some(state) = windows.get_mut(window) {
+                let at = Point {
+                    x: rect.loc.x + offset,
+                    y: rect.loc.y,
+                };
+                state.slide.rest_at(ws, at, shift, stiffness, now);
+            }
+        });
+    }
+
+    /// Starts, moves or ends each monitor's switch between workspaces.
+    pub(crate) fn update_switches(&mut self, now: Duration) {
+        let (animate, stiffness) = (self.config.animate_windows, self.config.spring_stiffness);
+        for monitor in &mut self.monitors {
+            let before = std::mem::replace(&mut monitor.showing, monitor.active);
+            if let Some(switch) = &mut monitor.switch
+                && (!animate || !switch.at(now) || Some(switch.from) == monitor.active)
+            {
+                monitor.switch = None;
+            }
+            if let (Some(from), Some(to)) = (before, monitor.active)
+                && from != to
+                && animate
+            {
+                let height = monitor.info.rect.size.h;
+                monitor.switch = Switch::new(from, to, height, stiffness, now);
+            }
+        }
+    }
+
+    /// Where a window is drawn now: where it rests, or on its way there.
+    pub fn drawn(&self, window: WindowId) -> Option<Rect> {
+        let mut rect = self.placement(window)?.rect;
+        let away = self.windows.get(window)?.slide.away;
+        rect.loc.x += away.x;
+        rect.loc.y += away.y;
+        let ws = self.workspace_of(window)?;
+        let monitor = &self.monitors[self.host_index(ws)?];
+        if let Some(switch) = monitor.switch {
+            let height = monitor.info.rect.size.h;
+            if monitor.active == Some(ws) {
+                rect.loc.y += switch.away;
+            } else if switch.from == ws {
+                rect.loc.y += switch.leaving_away(height);
+            }
+        }
+        Some(rect)
+    }
+
+    /// The workspace sliding off a monitor while another takes its place.
+    pub fn leaving(&self, monitor: &crate::MonitorId) -> Option<WorkspaceId> {
+        let found = &self.monitors[self.monitor_index(monitor)?];
+        found.switch.map(|s| s.from)
+    }
+
+    /// Whether anything shown on monitor `index` moves.
+    pub(crate) fn moving_on(&self, index: usize) -> bool {
+        let monitor = &self.monitors[index];
+        let Some(active) = monitor.active else {
+            return false;
+        };
+        let ws = &self.workspaces[active.0];
+        let slides = ws.columns.iter().flat_map(|c| &c.windows);
+        let sliding = |&w: &WindowId| self.windows.get(w).is_some_and(|s| s.slide.moving());
+        monitor.switch.is_some() || ws.view.motion.is_some() || slides.clone().any(sliding)
+    }
+}

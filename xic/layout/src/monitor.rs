@@ -70,6 +70,9 @@ pub(crate) struct Monitor {
     pub active: Option<WorkspaceId>,
     /// The last workspace belonging to it that it showed.
     pub own: Option<WorkspaceId>,
+    /// What it showed when last updated, to see a switch.
+    pub showing: Option<WorkspaceId>,
+    pub switch: Option<crate::motion::Switch>,
 }
 
 impl Layout {
@@ -214,6 +217,8 @@ impl Layout {
             info,
             active: None,
             own: None,
+            showing: None,
+            switch: None,
         });
         let new = self.monitors.len() - 1;
         if self.host_index(self.current) == Some(new) {

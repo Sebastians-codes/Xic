@@ -47,8 +47,17 @@ fn nested(callbacks_first: bool, clock: Option<u32>) -> (Host, EventLoop) {
     (host, server)
 }
 
-/// A new client of it with a window.
-fn joined(host: Host, mut server: EventLoop) -> Playing {
+/// A new client of it with a window, grown in.
+fn joined(host: Host, server: EventLoop) -> Playing {
+    let mut playing = joined_moving(host, server);
+    while playing.server.desktop().animating() {
+        playing.refresh();
+    }
+    playing
+}
+
+/// The same while it is still growing in.
+fn joined_moving(host: Host, mut server: EventLoop) -> Playing {
     let mut client = TestClient::connect(&mut server);
     client.get_registry();
     client.pump(&mut server);
@@ -325,4 +334,12 @@ fn a_timed_picture_is_shown_at_the_first_refresh_from_its_time() {
 #[test]
 fn a_timed_picture_is_on_time_when_the_host_shows_a_refresh_late() {
     timed(1);
+}
+
+#[test]
+fn video_is_shown_evenly_while_its_window_grows_in() {
+    let (host, server) = nested(false, None);
+    let p = joined_moving(host, server);
+    assert!(p.server.desktop().animating(), "still growing in");
+    play(p, 60);
 }

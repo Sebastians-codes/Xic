@@ -3,14 +3,16 @@
 
 use std::os::fd::{AsFd, BorrowedFd};
 
-use super::{ClientId, Resources, Server};
+use super::remains::{Remains, shown_buffer, shown_id};
+use super::{Client, ClientId, Server, Slots};
 use crate::backend::fence::{self, Access};
+use crate::backend::mapping::Mapping;
 use crate::log::Level;
 use crate::render::cpu::{Host, Image, Pixels};
 use crate::render::scene::{Content, Sampling, Scene, Shown, SurfaceKey};
 use crate::surface::Effect;
 use crate::surface::dmabuf::Dmabuf;
-use crate::surface::shm::{Layout, Memory, PoolId, XRGB8888};
+use crate::surface::shm::{Layout, Memory, Pool, XRGB8888};
 
 impl Server {
     /// A frame of `scene` is being drawn and signals `fence` when done: the
@@ -39,9 +41,8 @@ impl Server {
 
     /// The dmabuf a surface shows.
     fn dmabuf_of(&self, key: SurfaceKey) -> Option<&Dmabuf> {
-        let resources = &self.clients.get(key.client)?.resources;
-        let attached = resources.surfaces.get(key.surface)?.current.buffer?;
-        match &resources.shm.buffer(attached.buffer)?.memory {
+        let (_, buffer) = shown_buffer(&self.clients, &self.shared.remains, key)?;
+        match &buffer.memory {
             Memory::Dmabuf(dmabuf) => Some(dmabuf),
             Memory::Pool(_) => None,
         }
@@ -53,6 +54,19 @@ impl Server {
             lost: Vec::new(),
             server: self,
         }
+    }
+}
+
+/// The shared-memory buffer a surface shows: its layout and pool.
+fn pooled<'a>(
+    clients: &'a Slots<Client>,
+    remains: &'a Remains,
+    key: SurfaceKey,
+) -> Option<(Layout, &'a Pool<Mapping>)> {
+    let (shm, buffer) = shown_buffer(clients, remains, key)?;
+    match buffer.memory {
+        Memory::Pool(pool) => Some((buffer.layout, shm.pool(pool)?)),
+        Memory::Dmabuf(_) => None,
     }
 }
 
@@ -94,20 +108,14 @@ impl ClientPixels<'_> {
         from: (i32, i32),
         into: &mut [u32],
     ) -> Option<()> {
-        let Server { clients, line, .. } = &mut *self.server;
-        let Some(client) = clients.get_mut(shown.key.client) else {
-            return Some(());
-        };
-        let resources = &mut client.resources;
-        let surface = resources.surfaces.get(shown.key.surface);
-        let attached = surface.and_then(|s| s.current.buffer);
-        let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer));
-        let found = buffer.and_then(|b| match b.memory {
-            Memory::Pool(pool) => Some((b.layout, pool)),
-            // The CPU cannot read these.
-            Memory::Dmabuf(_) => None,
-        });
-        let Some((layout, pool)) = found else {
+        let Server {
+            clients,
+            line,
+            shared,
+            ..
+        } = &mut *self.server;
+        // The CPU cannot read dmabufs.
+        let Some((layout, pool)) = pooled(clients, &shared.remains, shown.key) else {
             return Some(());
         };
         let sampling = shown.sampling(size);
@@ -122,7 +130,7 @@ impl ClientPixels<'_> {
         let column = |i: usize| sample(&sampling, 0, from.0 + i as i32, upright.0);
         let (first, last) = (column(0), column(wanted - 1));
         let y = sample(&sampling, 1, from.1, upright.1);
-        let mapping = &resources.shm.pool_mut(pool)?.mapping;
+        let mapping = &pool.mapping;
         let opaque = layout.format == XRGB8888;
         let place = |(x, y): (i32, i32)| {
             layout.offset as usize + y as usize * layout.stride as usize + x as usize * 4
@@ -160,22 +168,10 @@ impl ClientPixels<'_> {
         Some(())
     }
 
-    /// The shared-memory buffer a surface shows: its layout and pool.
-    fn attached(&mut self, key: SurfaceKey) -> Option<(Layout, PoolId, &mut Resources)> {
-        let client = self.server.clients.get_mut(key.client)?;
-        let resources = &mut client.resources;
-        let surface = resources.surfaces.get(key.surface);
-        let attached = surface.and_then(|s| s.current.buffer);
-        let buffer = attached.and_then(|a| resources.shm.buffer(a.buffer))?;
-        match buffer.memory {
-            Memory::Pool(pool) => Some((buffer.layout, pool, resources)),
-            Memory::Dmabuf(_) => None,
-        }
-    }
-
     /// Raw pixels of a buffer row; `None` when the memory is gone.
     fn copy(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> Option<bool> {
-        let Some((layout, pool, resources)) = self.attached(key) else {
+        let Some((layout, pool)) = pooled(&self.server.clients, &self.server.shared.remains, key)
+        else {
             return Some(false);
         };
         let (x, y) = at;
@@ -184,8 +180,7 @@ impl ClientPixels<'_> {
             return Some(false);
         }
         let start = layout.offset as usize + y as usize * layout.stride as usize + x as usize * 4;
-        let mapping = &resources.shm.pool_mut(pool)?.mapping;
-        mapping.read_words(start, into).ok()?;
+        pool.mapping.read_words(start, into).ok()?;
         Some(true)
     }
 
@@ -214,7 +209,7 @@ impl Pixels for ClientPixels<'_> {
                 import: Some(dmabuf.serial),
             });
         }
-        let (layout, ..) = self.attached(key)?;
+        let (layout, _) = pooled(&self.server.clients, &self.server.shared.remains, key)?;
         Some(Image {
             width: layout.width,
             height: layout.height,
@@ -224,14 +219,8 @@ impl Pixels for ClientPixels<'_> {
     }
 
     fn host(&self, key: SurfaceKey) -> Option<Host<'_>> {
-        let resources = &self.server.clients.get(key.client)?.resources;
-        let attached = resources.surfaces.get(key.surface)?.current.buffer?;
-        let buffer = resources.shm.buffer(attached.buffer)?;
-        let Memory::Pool(pool) = buffer.memory else {
-            return None;
-        };
-        let mapping = &resources.shm.pool(pool)?.mapping;
-        let layout = buffer.layout;
+        let (layout, pool) = pooled(&self.server.clients, &self.server.shared.remains, key)?;
+        let mapping = &pool.mapping;
         let (offset, stride) = (layout.offset as usize, layout.stride as usize);
         // The GPU copies whole words.
         let words = offset.is_multiple_of(4) && stride.is_multiple_of(4);
@@ -245,13 +234,13 @@ impl Pixels for ClientPixels<'_> {
     }
 
     fn pin(&mut self, key: SurfaceKey) {
-        let Some(client) = self.server.clients.get_mut(key.client) else {
+        let server = &mut *self.server;
+        let Some(buffer) = shown_id(&server.clients, &server.shared.remains, key) else {
             return;
         };
-        let surface = client.resources.surfaces.get(key.surface);
-        if let Some(attached) = surface.and_then(|s| s.current.buffer) {
-            client.resources.shm.hold(attached.buffer);
-            self.server.pinned.push((key.client, attached.buffer));
+        if let Some(client) = server.clients.get_mut(key.client) {
+            client.resources.shm.hold(buffer);
+            server.pinned.push((key.client, buffer));
         }
     }
 
