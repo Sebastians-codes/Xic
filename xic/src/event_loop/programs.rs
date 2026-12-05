@@ -2,6 +2,7 @@
 //! watched, and started again as its [`Keep`] says.
 
 use std::os::fd::AsFd;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::EventLoop;
@@ -26,6 +27,17 @@ pub(super) struct Programs {
 }
 
 impl EventLoop {
+    /// What starts with the session, once xic listens: X11 first, so that
+    /// the programs are told where it is.
+    pub fn start_session(&mut self, programs: &'static [Privileged], x11: Option<(&str, PathBuf)>) {
+        if let Some((satellite, root)) = x11 {
+            self.serve_x11(satellite, root);
+        }
+        for program in programs.iter().filter(|p| p.enabled) {
+            self.run_privileged(program);
+        }
+    }
+
     /// Runs a privileged program, unless it runs already.
     pub fn run_privileged(&mut self, of: &'static Privileged) {
         let list = &mut self.programs.list;

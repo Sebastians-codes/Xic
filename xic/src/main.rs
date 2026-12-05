@@ -69,12 +69,8 @@ fn nested(demo: u32) -> io::Result<()> {
             Level::Info,
             "clients can connect with WAYLAND_DISPLAY={name}"
         );
-        for program in config::SESSION.iter().filter(|p| p.enabled) {
-            server.run_privileged(program);
-        }
-        if config::XWAYLAND {
-            server.serve_x11(config::SATELLITE, config::X_ROOT.into());
-        }
+        let x11 = config::XWAYLAND.then(|| (config::SATELLITE, config::X_ROOT.into()));
+        server.start_session(&config::SESSION, x11);
     }
     server.show_overlay(std::env::var_os(config::OVERLAY_VARIABLE).is_some_and(|v| !v.is_empty()));
     server.run()

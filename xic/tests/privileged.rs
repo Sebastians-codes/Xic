@@ -254,3 +254,22 @@ fn a_locker_that_keeps_dying_is_given_up_until_asked_for_again() {
     });
     assert_eq!(server.sleep_limit(), Some(Duration::from_secs(1)));
 }
+
+#[test]
+fn a_session_program_is_told_the_x_display() {
+    let dir = folder("session");
+    let out = dir.join("display");
+    let mut server = screen();
+    server.listen(&dir).unwrap();
+    let script = format!(
+        "echo \"$DISPLAY\" >{0}.part && mv {0}.part {0}",
+        out.display()
+    );
+    let argv = ["sh".to_owned(), "-c".to_owned(), script];
+    let programs = std::slice::from_ref(program(&argv, Keep::Once));
+    // `yes` stands in for the satellite: it runs until it is ended.
+    server.start_session(programs, Some(("yes", dir.clone())));
+    let display = server.x_display().expect("X11 served");
+    until(&mut server, "no report", |_| out.exists());
+    assert_eq!(fs::read_to_string(&out).unwrap(), format!(":{display}\n"));
+}
