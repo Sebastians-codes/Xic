@@ -148,6 +148,8 @@ Keep the loop fast (details in PLAN.md → Development loop):
   change recompiles one crate. Pure layout work runs `cargo test -p layout`.
 - Try layout and animation changes with `xic --demo N` nested, not real apps.
 - Debug a misbehaving app with `XIC_DEBUG=protocol` before guessing.
+- A dev build gets the high priority Vulkan queue only after `scripts/prio.sh`
+  (sudo; CAP_SYS_NICE on the release binary), again after every rebuild.
 - Never test unfinished hardware code in your only session: hardware runs go
   through `scripts/tty-run.sh`, which always restores the TTY.
 - If a build or test loop gets slower, measure where the time goes and fix it.
