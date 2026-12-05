@@ -63,8 +63,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::process::exit(ipc::client(&args));
     }
     // The bar runs as a child of a tiny supervisor (this same binary, before
-    // it loads anything) that restarts it if it crashes.
-    if std::env::var_os("XIQ_CHILD").is_none() {
+    // it loads anything) that restarts it if it crashes. Over a handed-in
+    // connection it runs by itself: see `supervises`.
+    let set = |name| std::env::var_os(name).is_some();
+    if supervises(set("XIQ_CHILD"), set("WAYLAND_SOCKET")) {
         std::process::exit(supervise());
     }
 
@@ -320,6 +322,15 @@ extern "C" fn forward_sig(sig: i32) {
     }
 }
 
+/// Whether this process is to be the supervisor rather than the bar, given
+/// whether it is a supervisor's child and whether it was handed a connection
+/// (`WAYLAND_SOCKET`). Such a connection serves one process once: a new bar
+/// on it would be refused by the compositor. Whoever handed it in (xic) has
+/// to start xiq again, with a new one.
+fn supervises(child: bool, handed_socket: bool) -> bool {
+    !child && !handed_socket
+}
+
 /// Keep the bar up: run it (`XIQ_CHILD=1`) and restart it after a crash.
 /// A clean exit (quit, SIGTERM, "another xiq is running") ends it; so do
 /// five crashes in a row within 10 s of starting each (a broken build:
@@ -406,6 +417,23 @@ fn date_string() -> String {
         let wd = WD[tm.tm_wday.max(0).min(6) as usize];
         let mo = MO[tm.tm_mon.max(0).min(11) as usize];
         format!("{wd} · {mo} {}", tm.tm_mday)
+    }
+}
+
+#[cfg(test)]
+mod supervision {
+    use super::supervises;
+
+    #[test]
+    fn accepts_supervising_a_bar_that_connects_by_name() {
+        assert!(supervises(false, false));
+        assert!(!supervises(true, false), "the bar itself");
+    }
+
+    #[test]
+    fn rejects_supervising_over_a_handed_in_socket() {
+        assert!(!supervises(false, true));
+        assert!(!supervises(true, true));
     }
 }
 

@@ -66,10 +66,10 @@ fn a_satellite_that_ends_is_started_again_only_after_a_wait() {
         assert!(start.elapsed() < LIMIT, "its end went unnoticed");
         server.turn(Some(Duration::from_millis(100))).unwrap();
     }
-    assert_eq!(server.sleep_limit(), Some(Duration::from_secs(1)));
+    assert_eq!(server.sleep_limit(), Some(Duration::from_millis(100)));
     server.turn(Some(Duration::ZERO)).unwrap();
     assert_eq!(server.x_display(), None, "not before its time");
-    server.advance(Duration::from_secs(1));
+    server.advance(Duration::from_millis(100));
     server.turn(Some(Duration::ZERO)).unwrap();
     assert_eq!(server.x_display(), Some(1));
 }
@@ -79,5 +79,5 @@ fn a_satellite_that_cannot_be_run_leaves_x_unserved_and_the_loop_waiting() {
     let (mut server, dir) = listening("x-missing");
     server.serve_x11("xic-no-such-satellite", dir);
     assert_eq!(server.x_display(), None);
-    assert_eq!(server.sleep_limit(), Some(Duration::from_secs(1)));
+    assert_eq!(server.sleep_limit(), Some(Duration::from_millis(100)));
 }
