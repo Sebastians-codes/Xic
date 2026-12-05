@@ -219,6 +219,17 @@ fn a_scale_named_for_a_connector_stays_through_one_for_every_monitor() {
     assert!(t.server.desktop().settings().contains("scale 1.5 "));
 }
 
+#[test]
+fn a_monitor_moved_to_another_port_keeps_its_own_scale() {
+    let mut t = tool();
+    set(&mut t, "HDMI-A-1 2");
+    t.server.input(Input::Unplug(1));
+    let mut moved = beside();
+    moved.connector = "DP-3".to_owned();
+    t.server.plug_monitor(moved);
+    assert_eq!(t.scales(), [120, 240]);
+}
+
 /// A tool says of every head what it is to be, changed or not: what is not
 /// changed is no choice of the user's.
 #[test]

@@ -171,8 +171,9 @@ scale changes logical sizes, so the monitors right of and below one follow its
 edge (`desktop/monitors/spread.rs`): a gap there would be one the pointer
 cannot cross. A monitor's scale is its own if one was chosen (`xic set scale
 <connector> N`, or `wlr-output-management` asking for another than it has),
-else the one `xic set scale N` chose, else `config::SCALES`' for its
-connector. Choices are remembered while xic runs; what is to last goes into
+else the one `xic set scale N` chose, else `config::SCALES`'. Both go by the
+monitor's identity, so they follow it to another port; a connector only tells
+alike monitors apart. Choices are remembered while xic runs; what is to last goes into
 `config.rs`.
 
 ## X11

@@ -85,7 +85,7 @@ impl EventLoop {
             id: shown.id.clone(),
             window: shown.size,
             origin,
-            scale: config::scale(&shown.connector).unwrap_or(scale::ONE),
+            scale: config::scale(&shown.id).unwrap_or(scale::ONE),
             refresh: i32::try_from(shown.refresh).unwrap_or(i32::MAX),
         });
     }

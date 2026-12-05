@@ -178,6 +178,14 @@ impl Monitor {
     }
 }
 
+/// Says whether a monitor of `list` other than `number` is on a connector.
+fn held_but(list: &[Monitor], number: u32) -> impl Fn(&str) -> bool {
+    move |connector| {
+        let mut others = list.iter().filter(|m| m.number != number);
+        others.any(|m| m.name.connector == connector)
+    }
+}
+
 /// The backend's own monitor, there once it has a size, then those plugged in.
 #[derive(Debug)]
 pub(super) struct Monitors {
@@ -298,7 +306,8 @@ impl Desktop {
             return false;
         }
         let mut fresh = Monitor::new(plug);
-        fresh.scale = self.monitors.chosen.of(&fresh.name, fresh.scale);
+        let held = held_but(&self.monitors.list, plug.number);
+        fresh.scale = self.monitors.chosen.of(&fresh.name, fresh.scale, held);
         let at = match self.monitors.find(plug.number) {
             Some(at) => {
                 // Another monitor on the same number: the old one went.

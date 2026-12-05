@@ -1,6 +1,6 @@
 //! Scaling the monitors, and moving those beside one whose size that changes.
 
-use super::{Desktop, spread};
+use super::{Desktop, held_but, spread};
 
 impl Desktop {
     /// The number of the monitor on this connector.
@@ -32,7 +32,8 @@ impl Desktop {
             return;
         };
         let name = self.monitors.list[at].name.clone();
-        self.monitors.chosen.own(&name, scale);
+        let held = held_but(&self.monitors.list, number);
+        self.monitors.chosen.own(&name, scale, held);
         self.rescale(at);
         self.spread();
         self.settings_touched();
@@ -41,7 +42,8 @@ impl Desktop {
     /// Gives a monitor the scale chosen for it.
     fn rescale(&mut self, at: usize) {
         let monitor = &self.monitors.list[at];
-        let scale = self.monitors.chosen.of(&monitor.name, monitor.scale);
+        let held = held_but(&self.monitors.list, monitor.number);
+        let scale = self.monitors.chosen.of(&monitor.name, monitor.scale, held);
         self.monitors.list[at].scale = scale;
         self.fit(at);
     }
