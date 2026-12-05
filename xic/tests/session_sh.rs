@@ -223,11 +223,26 @@ fn a_xic_that_ends_at_once_saying_all_went_well_gives_way_too() {
 }
 
 #[test]
-fn a_xic_that_ends_later_does_not_give_way() {
+fn a_xic_that_quits_cleanly_later_ends_the_login() {
     // Every end is later than no time at all.
-    for (name, xic) in [("late", "exit 3"), ("late-well", "exit 0")] {
-        assert_eq!(Login::new(name, xic).log_in("0"), [XIC], "{xic}");
+    assert_eq!(Login::new("late-well", "exit 0").log_in("0"), [XIC]);
+}
+
+#[test]
+fn a_xic_that_ends_with_an_error_gives_way_to_niri_however_late() {
+    // Its own word that it cannot go on, a panic, a kill, a plain signal.
+    for (at, xic) in ["exit 1", "exit 101", "kill -KILL $$", "kill -TERM $$"]
+        .iter()
+        .enumerate()
+    {
+        let ran = Login::new(&format!("late-{at}"), xic).log_in("0");
+        assert_eq!(ran, [XIC, "niri-session -l"], "{xic}");
     }
+    // A switch picked meanwhile does not make an error a quit.
+    let pick = "echo hyprland >\"$HOME/.local/state/xiq/session\"; exit 3";
+    let login = Login::new("late-switched", pick);
+    login.pick("xic\n");
+    assert_eq!(login.log_in("0"), [XIC, "niri-session -l"]);
 }
 
 #[test]
@@ -240,6 +255,19 @@ fn a_switch_picked_on_its_boot_lock_at_once_is_no_failure() {
         login.log_in("10"),
         [XIC, "uwsm start hyprland-uwsm.desktop"]
     );
+}
+
+#[test]
+fn a_switch_that_ends_xic_by_the_signal_itself_is_no_failure_either() {
+    // The boot lock ends xic with SIGTERM; one that dies of it still switches.
+    let pick = "echo hyprland >\"$HOME/.local/state/xiq/session\"; kill -TERM $$";
+    for fail_seconds in ["0", "10"] {
+        let login = Login::new(&format!("switch-killed-{fail_seconds}"), pick);
+        login.pick("xic\n");
+        assert_eq!(login.log_in(fail_seconds), [XIC], "{fail_seconds}");
+        let next = login.log_in(fail_seconds);
+        assert_eq!(next, [XIC, "uwsm start hyprland-uwsm.desktop"]);
+    }
 }
 
 #[test]

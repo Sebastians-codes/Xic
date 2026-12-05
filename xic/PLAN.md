@@ -807,9 +807,10 @@ boots into xic, niri stays installed as the fallback.
   the boot lock's switch picked niri or Hyprland
   (`~/.local/state/xiq/session`). `scripts/xic-session.sh` runs the installed
   xic on the terminal, covered from the start (`XIC_LOCK_AT_START`) with `xiq
-  lock --boot` as its locker, logging to `~/.local/state/xic/`. If xic or xiq
-  is missing, or xic ends within 10 s (whatever its status, unless the boot
-  lock switched meanwhile), niri starts instead.
+  lock --boot` as its locker, logging to `~/.local/state/xic/`. niri starts
+  instead if xic or xiq is missing, if xic ends with an error or is killed, at
+  any time, or if it ends within 10 s at all (unless the boot lock switched
+  meanwhile). Only a clean quit after that ends the login.
 - **Updating:** `fedup sync` builds and installs xic and xiq into
   `~/.local/bin` whenever the installed one's `--version` is not the sources'
   (`scripts/source-version.sh`, put in by each `build.rs`, also in `xic dump`

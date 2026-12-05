@@ -1,11 +1,12 @@
 #!/bin/sh
 # The login session in xic, started by ~/.zprofile on tty1: xic on this
-# terminal, covered and locked from the start, its log in a file. Should it
-# end within its first seconds, however it says it ended, niri is started
-# instead, so that a broken xic never leaves a dead login, nor one logging in
-# over and over. Only a switch picked on its boot lock meanwhile is no failure.
+# terminal, covered and locked from the start, its log in a file. Should it end
+# with an error, killed or not, at any time, niri is started instead, and so it
+# is after any end within the first seconds: a broken xic never leaves a dead
+# login, nor one logging in over and over. Only a clean quit later, or a switch
+# picked on its boot lock, ends the login.
 #   XIC_BINARY=PATH       default ~/.local/bin/xic
-#   XIC_FAIL_SECONDS=N    how soon an end counts as a failure, default 10
+#   XIC_FAIL_SECONDS=N    how soon even a clean end is a failure, default 10
 set -u
 state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 mkdir -p "$state"
@@ -53,12 +54,12 @@ if [ -e "$mark" ]; then
     rm -f "$mark"
 fi
 echo "xic-session.sh: xic ended with status $status after $lasted s" >>"$log"
-if [ "$lasted" -lt "$soon" ]; then
-    picked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/xiq/session" 2>/dev/null)
-    case $status:$picked in
-    # The next login starts what was picked.
-    0:niri | 0:hyprland) ;;
-    *) niri_instead "xic ended after only $lasted s" ;;
-    esac
-fi
-exit "$status"
+picked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/xiq/session" 2>/dev/null)
+case $status:$picked in
+# A switch picked on its boot lock, which ends xic with SIGTERM, heeded or
+# not (143): the next login starts what was picked.
+0:niri | 0:hyprland | 143:niri | 143:hyprland) ;;
+0:*) [ "$lasted" -ge "$soon" ] || niri_instead "xic ended after only $lasted s" ;;
+*) niri_instead "xic failed" ;;
+esac
+exit 0

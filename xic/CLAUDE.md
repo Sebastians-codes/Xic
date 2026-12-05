@@ -197,7 +197,9 @@ The laptop boots into xic: tty1 logs in by itself, `~/.zprofile` runs
 or Hyprland, and that starts the installed xic covered, with `xiq lock --boot`
 as its locker (`XIC_LOCK_AT_START`). The cover is the login: never let that
 session show anything before it is unlocked. niri starts instead if xic or
-xiq is missing or xic ends within 10 s; logs are in `~/.local/state/xic/`.
+xiq is missing, whenever xic ends with an error or is killed, and after any end
+within 10 s (a switch picked on the boot lock excepted); only a clean quit after
+that ends the login. Logs are in `~/.local/state/xic/`.
 
 `fedup sync` builds and installs xic and xiq into `~/.local/bin` when the
 installed `--version` differs from `scripts/source-version.sh`, and gives xic
