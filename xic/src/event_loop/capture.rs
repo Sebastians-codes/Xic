@@ -1,9 +1,11 @@
 //! The captures programs wait for: a monitor's picture composed once more,
 //! compared with what their session got last, drawn into their buffer and
 //! told as ready. A session's first capture is made as soon as it is asked
-//! for; a later one once the monitor shows something else. The GPU is never
-//! waited for: a capture starts when it is idle, and is told of on the turn
-//! that hears it is done. One is under way at a time.
+//! for; a later one once the monitor was shown a picture since the last, so
+//! that no more are made than the monitor has refreshes, however fast they
+//! are asked for. A pointer that moved by itself counts too, once a refresh.
+//! The GPU is never waited for: a capture starts when it is idle, and is told
+//! of on the turn that hears it is done. One is under way at a time.
 
 use std::time::Duration;
 
@@ -25,10 +27,11 @@ struct Taken {
     key: u64,
     /// The monitor it captures.
     monitor: u32,
-    /// The last of its requests looked at.
-    request: u64,
-    /// The monitor was shown something since it was looked at.
+    /// The monitor was shown something since it was looked at, or what was
+    /// drawn then never reached the program.
     due: bool,
+    /// When its last capture was started.
+    started: Duration,
     /// The picture in its last ready frame, once there is one.
     shown: Option<Scene>,
     /// Where the pointer was in it.
@@ -62,6 +65,8 @@ pub(super) struct Capturing {
     /// The CPU's picture.
     canvas: Vec<u32>,
     spread: Spread,
+    /// When a pointer that moved on its own may be captured again.
+    wake: Option<Duration>,
 }
 
 /// Whether another capture can be looked at now.
@@ -72,11 +77,25 @@ enum Next {
 }
 
 impl Capturing {
+    /// When a turn is wanted for a capture that waits for time alone.
+    pub(super) fn deadline(&self) -> Option<Duration> {
+        self.wake
+    }
+
+    /// What was drawn of session `key` never reached its program: it is to be
+    /// looked at again.
+    fn missed(&mut self, key: u64) {
+        if let Some(taken) = self.taken.iter_mut().find(|t| t.key == key) {
+            taken.due = true;
+        }
+    }
+
     /// Tells of the drawn capture: its picture is in `words` if it goes into
     /// shared memory. One nobody waits for any more is dropped.
     fn deliver(&mut self, server: &mut Server, drawing: Drawing, words: Option<&[u32]>) {
         let Drawing { job, .. } = drawing;
         if !server.capture_current(job.key, job.request) {
+            self.missed(job.key);
             return;
         }
         let written = match drawing.memory {
@@ -89,6 +108,7 @@ impl Capturing {
         if let Err(error) = written {
             crate::log!(Level::Warn, "a capture could not be written: {error}");
             server.capture_failed(job.key, Failure::Unknown);
+            self.missed(job.key);
             return;
         }
         server.capture_ready(job.key, &self.changed, drawing.at);
@@ -113,6 +133,7 @@ impl EventLoop {
                 .for_each(|t| t.due = true);
         }
         let mut capturing = std::mem::take(&mut self.capturing);
+        capturing.wake = None;
         if self.land(&mut capturing) == Next::Look {
             self.server.capture_jobs(&mut capturing.jobs);
             capturing.taken.retain(|t| self.server.captured(t.key));
@@ -137,6 +158,7 @@ impl EventLoop {
             Some(Progress::Lost) | None => {
                 self.server
                     .capture_failed(drawing.job.key, Failure::Unknown);
+                capturing.missed(drawing.job.key);
             }
         }
         capturing.flight = None;
@@ -168,8 +190,16 @@ impl EventLoop {
         let pointer = self.desktop.pointer().filter(|_| job.cursors);
         // A pointer a host draws damages nothing of ours.
         let moved = taken.pointer != pointer;
-        if taken.request == job.request && !taken.due && !moved {
-            return Next::Look;
+        if !taken.due && taken.shown.is_some() {
+            if !moved {
+                return Next::Look;
+            }
+            let next = taken.started + self.refresh(job.output);
+            if self.now() < next {
+                let wake = capturing.wake.map_or(next, |w| w.min(next));
+                capturing.wake = Some(wake);
+                return Next::Look;
+            }
         }
         let free = self
             .backend
@@ -178,7 +208,6 @@ impl EventLoop {
         if !free {
             return Next::Later;
         }
-        (taken.request, taken.due) = (job.request, false);
         self.compose_aside(number, job.cursors, &mut capturing.scene);
         let (scene, changed) = (&capturing.scene, &mut capturing.changed);
         // Until the session has heard of a new size.
@@ -186,16 +215,23 @@ impl EventLoop {
         if scene.size != (Size { w, h }) {
             return Next::Look;
         }
+        let now = self.now();
+        let taken = &mut capturing.taken[at];
+        taken.due = false;
         cpu::damage(taken.shown.as_ref(), scene, changed);
         capturing
             .spread
             .spread(taken.shown.as_ref(), scene, changed);
         if changed.is_empty() {
+            // A pointer elsewhere changes nothing here.
+            taken.pointer = pointer;
             return Next::Look;
         }
+        taken.started = now;
         capturing.stale.clear();
         let Some(target) = self.server.capture_target(job.key, &mut capturing.stale) else {
             self.server.capture_failed(job.key, Failure::Unknown);
+            capturing.missed(job.key);
             return Next::Look;
         };
         let whole = Rect::new(0, 0, w, h);
@@ -210,6 +246,15 @@ impl EventLoop {
             at: self.now(),
         };
         self.start_capture(capturing, drawing, number, &target)
+    }
+
+    /// How long the monitor of registry name `output` shows one picture.
+    fn refresh(&self, output: u32) -> Duration {
+        const USUAL: u64 = 60_000;
+        let told = self.server.shared.outputs.get(output);
+        let millihertz = told.and_then(|o| u64::try_from(o.info.refresh).ok());
+        let millihertz = millihertz.filter(|&m| m > 0).unwrap_or(USUAL);
+        Duration::from_nanos(1_000_000_000_000 / millihertz)
     }
 
     /// Composes monitor `number`'s picture with nothing of the desktop taken
@@ -254,6 +299,7 @@ impl EventLoop {
             crate::log!(Level::Warn, "a capture failed: {why}");
             self.server
                 .capture_failed(drawing.job.key, Failure::Unknown);
+            capturing.missed(drawing.job.key);
             return Next::Look;
         }
         if !self.backend.draws_on_gpu() {

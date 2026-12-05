@@ -210,14 +210,18 @@ note each process's nice and class rather than trust `nice`.
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never
 read from what a monitor shows: shared memory gets damage only, a dmabuf the
 whole picture, both before `ready`. The first of a session is made at once, a
-later one when the picture differs from the last. The loop never waits for the
+later one when the monitor was shown a picture since and it differs from the
+last, so never more of them than refreshes however fast they are asked for (an
+animation composes differently at every moment); a pointer that moved with no
+picture shown is captured once a refresh. The loop never waits for the
 GPU for one: it is started only when the GPU is idle and nobody waits to hear
 of it (drawing would take the waiter's wakeup, and a held nested commit would
 never go out), ahead of the next frame, and told of on the turn its fence
 signals. One is in flight at a time, in the renderer's one slot: a frame to be
 composed meanwhile is made after it, a client's buffer is still scanned out.
 `xic-bench --capture` against the portal's socket beside `--pace` measures
-what capturing costs others' pacing.
+what capturing costs others' pacing. Started before `--pace`, its widest gap is
+about 530 ms: `--pace` draws nothing for its last half second.
 Print and Shift+Print (`config::command`) run slurp and grim with
 `XIC_CAPTURE_DISPLAY` naming the portal's socket, the only way they may
 capture; `WAYLAND_DISPLAY` stays the public one, and neither works while locked.
@@ -225,6 +229,9 @@ capture; `WAYLAND_DISPLAY` stays the public one, and neither works while locked.
 through a socket of its own (`backend/portal.rs`). A second frame made
 while one waits takes its place with nothing said of the first, against the
 protocol: that portal does it, and either an error or `failed` ends its share.
+A `gst-launch` consumer that shows one frame and stops is not xic's: the portal
+queued its paused stream's first buffer with timestamp 0, which `pipewiresrc`
+takes as the stream's start.
 
 ## Control socket
 
