@@ -7,6 +7,7 @@ mod events;
 mod extra;
 mod holds;
 mod input;
+mod lock;
 mod scenario;
 mod shell;
 mod surface;
@@ -143,6 +144,15 @@ pub enum Seen {
     /// The feedback, and when and at which refresh it says it was shown.
     Presented(u32, Duration, u32),
     Discarded(u32),
+    /// A session lock was granted, or never will be.
+    Locked(u32),
+    NotLocked(u32),
+    /// A lock surface's configure.
+    Cover {
+        object: u32,
+        serial: u32,
+        size: (i32, i32),
+    },
     Scale(u32),
     Token(String),
     Cancelled(u32),

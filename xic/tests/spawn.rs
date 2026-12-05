@@ -90,7 +90,7 @@ fn without_a_demo_xic_starts_empty() {
 }
 
 #[test]
-fn the_lock_bind_starts_nothing_while_xic_cannot_lock() {
+fn the_lock_bind_asks_for_xiqs_locker() {
     let mut server = screen();
     listen(&mut server, "lk");
     // Mod+Ctrl+L.
@@ -99,7 +99,9 @@ fn the_lock_bind_starts_nothing_while_xic_cannot_lock() {
         let code = key::L;
         server.input(Input::Backend(Event::Key { code, pressed }));
     }
-    assert!(server.spawned().is_empty(), "{:?}", server.spawned());
-    chord(&mut server, key::ENTER);
-    assert_eq!(server.spawned().len(), 1);
+    let [locker] = server.spawned() else {
+        panic!("{:?}", server.spawned());
+    };
+    let said: Vec<_> = locker.get_args().map(|a| a.to_string_lossy()).collect();
+    assert!(said.join(" ").contains("xiq\" lock"), "{said:?}");
 }

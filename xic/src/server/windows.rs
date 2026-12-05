@@ -190,7 +190,7 @@ impl Server {
         Some((x.wl_surface, x.surface))
     }
 
-    fn focus(&mut self, to: Option<WindowRef>) {
+    pub(super) fn focus(&mut self, to: Option<WindowRef>) {
         let from = std::mem::replace(&mut self.shared.focus, to);
         if from == to {
             return;
@@ -240,7 +240,12 @@ impl Server {
                 cx.show(window.xdg, visible);
                 Ok(())
             }),
-            Order::Focus(window) => self.focus(window),
+            Order::Focus(window) => {
+                self.arranged = window;
+                if !self.locked() {
+                    self.focus(window);
+                }
+            }
             Order::Close(window) => self.on_client(window.client, |cx| cx.close(window.xdg)),
             Order::Key { code, pressed } => self.key(code, pressed),
             Order::ReleaseKeys => self.release_keys(),

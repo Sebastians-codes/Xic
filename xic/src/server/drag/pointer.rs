@@ -84,6 +84,20 @@ impl Server {
         });
     }
 
+    /// Ends a drag that cannot go on.
+    pub(in crate::server) fn drag_abort(&mut self) {
+        let Some(drag) = &self.shared.dnd.held else {
+            return;
+        };
+        let (origin, source) = (drag.origin, drag.source);
+        self.drag_off();
+        self.shared.dnd.held = None;
+        if let Some(source) = source {
+            self.report(origin, source, Told::Cancelled);
+        }
+        self.shared.changed = true;
+    }
+
     /// Leaves whatever the drag is over.
     fn drag_off(&mut self) {
         let Some(drag) = &mut self.shared.dnd.held else {

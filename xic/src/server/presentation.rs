@@ -107,6 +107,8 @@ impl Cx<'_> {
 impl Server {
     /// A frame was shown: callbacks that waited for it fire.
     pub fn frame(&mut self) {
+        let told = self.shared.lock.frame();
+        self.tell_locked(told);
         self.shared.frames += 1;
         self.every_client(|cx| cx.fire_frames());
     }
@@ -125,6 +127,11 @@ impl Server {
     /// it had not answered for.
     pub fn answered(&mut self, shown: Option<Shown>) {
         self.shared.answered += 1;
+        let number = self.shared.answered;
+        let told = self.shared.lock.answered(number, shown.is_some());
+        // Never shown: the cover has to be drawn again.
+        self.shared.changed |= self.shared.lock.undrawn();
+        self.tell_locked(told);
         self.every_client(|cx| cx.answer(shown));
     }
 

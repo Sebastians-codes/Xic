@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use layout::Action;
+use layout::{Action, Vertical};
 
 use super::Desktop;
 use crate::input::bindings::{self, Command, Spawn};
@@ -17,7 +17,10 @@ impl Desktop {
         self.repeat.stop();
         // No client can keep a bind from us: an inhibitor covers only what
         // needs no Mod, and every bind we have needs it or is a key of its own.
-        let Some(command) = bindings::press(code, self.held, self.options.alt_is_mod) else {
+        let command = bindings::press(code, self.held, self.options.alt_is_mod);
+        // A locked screen's keys are the locker's.
+        let command = command.filter(|c| !self.locked || bindings::while_locked(c));
+        let Some(command) = command else {
             self.order(Order::Key {
                 code,
                 pressed: true,
@@ -61,6 +64,12 @@ impl Desktop {
         }
     }
 
+    /// What the wheel is bound to as things are.
+    pub(super) fn wheel(&self, down: bool) -> Option<Vertical> {
+        let bound = bindings::wheel(down, self.held, self.options.alt_is_mod);
+        bound.filter(|_| !self.locked)
+    }
+
     pub(super) fn lose_keyboard(&mut self) {
         self.held = Default::default();
         self.repeat.stop();
@@ -78,8 +87,7 @@ impl Desktop {
 
     /// A scroll the binds don't use goes to the surface under the pointer.
     pub(super) fn scroll(&mut self, horizontal: bool, value: i32) {
-        let bound =
-            !horizontal && bindings::wheel(true, self.held, self.options.alt_is_mod).is_some();
+        let bound = !horizontal && self.wheel(true).is_some();
         if !bound {
             self.order(Order::Axis { horizontal, value });
         }

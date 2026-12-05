@@ -173,6 +173,24 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     action.map(Command::Layout)
 }
 
+/// Whether a command works while the session is locked: leaving xic, the
+/// media keys, and the lock bind, which starts a locker should the last have
+/// died.
+pub fn while_locked(command: &Command) -> bool {
+    match command {
+        Command::Quit => true,
+        Command::Spawn(spawn) => !matches!(
+            spawn,
+            Spawn::Terminal
+                | Spawn::Launcher
+                | Spawn::PowerMenu
+                | Spawn::Wallpaper
+                | Spawn::WallpaperPicker
+        ),
+        Command::Layout(_) | Command::ToggleOverlay => false,
+    }
+}
+
 /// Whether the command of this key is a `Mod` bind: not a key of its own, as
 /// the media keys are, and not the emergency exit.
 pub fn modded(code: u32, command: &Command) -> bool {

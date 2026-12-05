@@ -6,6 +6,7 @@
 //! while a source is due.
 
 mod arrange;
+mod frames;
 mod host;
 mod programs;
 mod recording;
@@ -27,15 +28,15 @@ use std::time::Duration;
 use layout::{Point, Size};
 use wire::conn::Conn;
 
+use crate::backend::Event;
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{Fake, Fences, Timelines};
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
-use crate::backend::nested::{FromHost, Nested, Presented};
+use crate::backend::nested::{FromHost, Nested};
 use crate::backend::poll::PollSet;
 use crate::backend::random::Random;
 use crate::backend::spawn::Spawner;
-use crate::backend::{Event, cpu_time};
 use crate::desktop::{self, Desktop};
 use crate::input::bindings::Spawn;
 use crate::record::Recorder;
@@ -246,27 +247,6 @@ impl EventLoop {
         self.input(Input::Frame);
     }
 
-    /// What a backend says of frames, for the clients.
-    fn tell_of_frames(&mut self, event: Event) {
-        match event {
-            Event::Frame => self.server.frame(),
-            Event::Composed => self.server.composed(),
-            Event::Presented {
-                at,
-                refresh,
-                sequence,
-                flags,
-            } => self.server.answered(Some(crate::server::Shown {
-                at,
-                refresh,
-                sequence,
-                flags,
-            })),
-            Event::Discarded => self.server.answered(None),
-            _ => {}
-        }
-    }
-
     /// Reads a client's buffer, as whatever displays it would.
     pub fn read_buffer(&mut self, client: ClientId, buffer: u32, into: &mut Vec<u8>) -> bool {
         let read = self.server.read_buffer(client, buffer, into);
@@ -361,55 +341,6 @@ impl EventLoop {
     /// something is due.
     pub fn sleep_limit(&self) -> Option<Duration> {
         self.until_due(&sources::SOURCES)
-    }
-
-    /// Shows the desktop if it changed and the backend can take a frame.
-    fn present(&mut self) -> io::Result<()> {
-        if self.show()? {
-            self.input(Input::Backend(Event::Composed));
-        }
-        match &mut self.backend {
-            Backend::Nested(nested) => nested.flush(),
-            Backend::Headless(_) => Ok(()),
-        }
-    }
-
-    /// Returns whether the host was given a picture it will answer for.
-    fn show(&mut self) -> io::Result<bool> {
-        let Backend::Nested(nested) = &mut self.backend else {
-            return Ok(false);
-        };
-        let waiting = self.server.wants_frames();
-        let new = self.desktop.dirty() || self.server.shared.changed;
-        if (new || waiting) && nested.ready() {
-            // The clock is only read for the overlay.
-            let started = self.desktop.overlay_shown().then(cpu_time::thread);
-            let server = &self.server;
-            self.desktop
-                .compose(&mut self.scene, |window, rect, popups, out| {
-                    server.compose(window, rect, popups, out);
-                });
-            let again = self.desktop.animating() || waiting;
-            let mut pixels = self.server.pixels();
-            let presented = nested.present(&self.scene, again, &mut pixels)?;
-            pixels.finish();
-            if let Some(fence) = nested.take_read_fence() {
-                self.server.read_by(&self.scene, fence);
-            }
-            self.server.shared.changed = false;
-            if let Some(started) = started {
-                let cost = cpu_time::thread().saturating_sub(started);
-                self.desktop.frame_cost(cost);
-            }
-            if presented == Presented::Later {
-                self.desktop.redraw();
-            }
-            if !nested.reads_clients() {
-                // Waited for, or never begun: the clients' buffers are free.
-                self.server.release_pins();
-            }
-        }
-        Ok(nested.take_composed())
     }
 
     /// Runs until there is a monitor, or the window is gone: clients that

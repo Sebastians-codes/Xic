@@ -3,9 +3,11 @@
 
 use layout::{Point, Rect, Size};
 
+use super::frames::compose;
 use super::{EventLoop, Input};
 use crate::backend::Event;
 use crate::backend::random::Random;
+use crate::backend::spawn::Spawner;
 use crate::config;
 use crate::input::bindings::Spawn;
 use crate::log::Level;
@@ -16,12 +18,18 @@ use crate::server::{ClientPixels, Hit};
 impl EventLoop {
     /// The popup under a point: they lie over every window.
     pub(super) fn popup_at(&self, point: Point) -> Option<Hit> {
+        if self.server.locked() {
+            return None;
+        }
         let windows = self.desktop.client_windows();
         let hits = windows.filter_map(|(w, rect)| self.server.hit(w, rect, true, point));
         hits.last()
     }
 
     fn surface_at(&self, point: Point) -> Option<Hit> {
+        if self.server.locked() {
+            return self.server.lock_hit(point);
+        }
         self.popup_at(point).or_else(|| {
             let mut windows = self.desktop.client_windows().filter(|(_, r)| {
                 (r.loc.x..r.right()).contains(&point.x) && (r.loc.y..r.bottom()).contains(&point.y)
@@ -63,11 +71,7 @@ impl EventLoop {
     pub fn picture(&mut self) -> (Size, Vec<u32>) {
         let size = self.desktop.size();
         let mut scene = Scene::default();
-        let server = &self.server;
-        self.desktop
-            .compose(&mut scene, |window, rect, popups, out| {
-                server.compose(window, rect, popups, out);
-            });
+        compose(&mut self.desktop, &self.server, &mut scene);
         let mut drawn = vec![0; (size.w * size.h) as usize];
         let mut pixels = self.server.pixels();
         let mut canvas = Canvas {
@@ -84,11 +88,7 @@ impl EventLoop {
     /// pixels.
     pub fn with_pixels<T>(&mut self, draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T) -> T {
         let mut scene = Scene::default();
-        let server = &self.server;
-        self.desktop
-            .compose(&mut scene, |window, rect, popups, out| {
-                server.compose(window, rect, popups, out);
-            });
+        compose(&mut self.desktop, &self.server, &mut scene);
         let mut pixels = self.server.pixels();
         let drawn = draw(&scene, &mut pixels);
         pixels.finish();
@@ -128,9 +128,10 @@ impl EventLoop {
         self.desktop.take_spawns(&mut self.spawns);
         let mut spawns = std::mem::take(&mut self.spawns);
         for spawn in spawns.drain(..) {
-            // A locker that can't lock would only look as if it had.
-            if spawn == Spawn::Lock && !config::SESSION_LOCK {
-                crate::log!(Level::Info, "xic can't lock the screen yet");
+            // The locker needs what only a program xic starts itself gets.
+            // Headless, it is only noted like any other.
+            if spawn == Spawn::Lock && matches!(self.spawner, Spawner::Run) {
+                self.run_privileged(&config::LOCKER);
                 continue;
             }
             // Without a socket of our own they would open on the host.

@@ -10,7 +10,7 @@ use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
-use super::{Board, Constraint, Inhibitor, Origin, SERVER_ID, Visit};
+use super::{Board, Constraint, Inhibitor, LockSurface, Origin, SERVER_ID, Visit};
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
@@ -61,6 +61,10 @@ pub enum Data {
     Synced(SurfaceId),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
+    /// An `ext_session_lock_v1`.
+    SessionLock,
+    /// An `ext_session_lock_surface_v1`.
+    LockSurface,
 }
 
 /// The latest input serials, oldest overwritten.
@@ -121,6 +125,7 @@ pub struct Resources {
     pub shell: Shell,
     pub constraints: Vec<Constraint>,
     pub inhibitors: Vec<Inhibitor>,
+    pub lock_surfaces: Vec<LockSurface>,
     /// An unanswered ping: its serial and when it went.
     pub ping: Option<(u32, Duration)>,
     /// That ping has waited too long.
@@ -179,6 +184,18 @@ impl Resources {
             Data::Surface(surface) => Some(*surface),
             _ => None,
         }
+    }
+
+    pub fn lock_surface(&mut self, object: u32) -> Option<&mut LockSurface> {
+        self.lock_surfaces.iter_mut().find(|l| l.object == object)
+    }
+
+    pub fn lock_surface_of(&mut self, surface: SurfaceId) -> Option<&mut LockSurface> {
+        self.lock_surfaces.iter_mut().find(|l| l.surface == surface)
+    }
+
+    pub fn lock_surface_of_any(&self, surface: SurfaceId) -> bool {
+        self.lock_surfaces.iter().any(|l| l.surface == surface)
     }
 
     pub fn buffer(&self, id: u32) -> Option<BufferId> {

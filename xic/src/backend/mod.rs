@@ -86,6 +86,8 @@ pub enum Event {
     Frame,
     /// A picture went to the display, which will say when it showed it.
     Composed,
+    /// A picture of the locked screen was drawn.
+    Covered,
     /// It showed the oldest picture it had not answered for.
     Presented {
         /// On `CLOCK_MONOTONIC`.

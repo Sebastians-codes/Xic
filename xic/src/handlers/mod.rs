@@ -2,6 +2,9 @@
 //! routes: it parses a request with the generated code, calls its handler and
 //! destroys the object after a destructor.
 
+pub mod ext_session_lock_manager_v1;
+pub mod ext_session_lock_surface_v1;
+pub mod ext_session_lock_v1;
 pub mod wl_buffer;
 pub mod wl_callback;
 pub mod wl_compositor;
@@ -99,6 +102,9 @@ pub fn request(
         Iface::ZxdgDecorationManagerV1 => route!(zxdg_decoration_manager_v1),
         Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
         Iface::WlSeat => route!(wl_seat),
+        Iface::ExtSessionLockManagerV1 => route!(ext_session_lock_manager_v1),
+        Iface::ExtSessionLockV1 => route!(ext_session_lock_v1),
+        Iface::ExtSessionLockSurfaceV1 => route!(ext_session_lock_surface_v1),
         Iface::ZwpPointerConstraintsV1 => route!(zwp_pointer_constraints_v1),
         Iface::ZwpLockedPointerV1 => route!(zwp_locked_pointer_v1),
         Iface::ZwpConfinedPointerV1 => route!(zwp_confined_pointer_v1),

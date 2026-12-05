@@ -1,0 +1,115 @@
+//! Pictures: what is on the monitor now, showing it, and what the backend
+//! says of the ones shown.
+
+use std::io;
+
+use super::{Backend, EventLoop, Input};
+use crate::backend::nested::Presented;
+use crate::backend::{Event, cpu_time};
+use crate::desktop::Desktop;
+use crate::render::scene::Scene;
+use crate::server::{self, Server};
+
+/// Writes what the monitor should show into `scene`.
+pub(super) fn compose(desktop: &mut Desktop, server: &Server, scene: &mut Scene) {
+    match server.locked() {
+        true => desktop.compose_locked(scene, |whole, out| server.compose_lock(whole, out)),
+        false => desktop.compose(scene, |window, rect, popups, out| {
+            server.compose(window, rect, popups, out);
+        }),
+    }
+}
+
+/// What came of looking whether to show a picture.
+#[derive(Default)]
+struct Showed {
+    /// What the monitor should show now went out.
+    current: bool,
+    /// The host will say when it shows it.
+    timed: bool,
+}
+
+impl EventLoop {
+    /// What a backend says of frames, for the clients.
+    pub(super) fn tell_of_frames(&mut self, event: Event) {
+        match event {
+            Event::Frame => self.server.frame(),
+            Event::Composed => self.server.composed(),
+            Event::Covered => self.server.lock_drawn(),
+            Event::Presented {
+                at,
+                refresh,
+                sequence,
+                flags,
+            } => self.server.answered(Some(server::Shown {
+                at,
+                refresh,
+                sequence,
+                flags,
+            })),
+            Event::Discarded => self.server.answered(None),
+            _ => {}
+        }
+    }
+
+    /// Shows the desktop if it changed and the backend can take a frame.
+    pub(super) fn present(&mut self) -> io::Result<()> {
+        let showed = self.show()?;
+        if showed.timed {
+            self.input(Input::Backend(Event::Composed));
+        }
+        // A locker waits to hear that the cover is up.
+        if showed.current && self.server.shared.lock.undrawn() {
+            self.input(Input::Backend(Event::Covered));
+        }
+        match &mut self.backend {
+            Backend::Nested(nested) => nested.flush(),
+            Backend::Headless(_) => Ok(()),
+        }
+    }
+
+    fn show(&mut self) -> io::Result<Showed> {
+        let Backend::Nested(nested) = &mut self.backend else {
+            // Nothing is drawn: what there is counts as shown.
+            return Ok(Showed {
+                current: true,
+                timed: false,
+            });
+        };
+        let waiting = self.server.wants_frames();
+        let covering = self.server.shared.lock.undrawn();
+        let new = self.desktop.dirty() || self.server.shared.changed || covering;
+        let mut current = false;
+        if (new || waiting) && nested.ready() {
+            // The clock is only read for the overlay.
+            let started = self.desktop.overlay_shown().then(cpu_time::thread);
+            compose(&mut self.desktop, &self.server, &mut self.scene);
+            // And the host's next frame is asked for while a locker waits.
+            let again =
+                self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
+            let mut pixels = self.server.pixels();
+            let presented = nested.present(&self.scene, again, &mut pixels)?;
+            pixels.finish();
+            if let Some(fence) = nested.take_read_fence() {
+                self.server.read_by(&self.scene, fence);
+            }
+            self.server.shared.changed = false;
+            if let Some(started) = started {
+                let cost = cpu_time::thread().saturating_sub(started);
+                self.desktop.frame_cost(cost);
+            }
+            if presented == Presented::Later {
+                self.desktop.redraw();
+            }
+            current = presented != Presented::Later;
+            if !nested.reads_clients() {
+                // Waited for, or never begun: the clients' buffers are free.
+                self.server.release_pins();
+            }
+        }
+        Ok(Showed {
+            current,
+            timed: nested.take_composed(),
+        })
+    }
+}

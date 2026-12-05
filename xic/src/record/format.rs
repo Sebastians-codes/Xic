@@ -241,6 +241,7 @@ fn put_event(out: &mut Vec<u8>, event: Event) {
             put_time(out, at);
         }
         Event::Discarded => tagged(15, &[]),
+        Event::Covered => tagged(17, &[]),
         Event::Relative(m) => {
             let [x, y] = m.by.map(i32::cast_unsigned);
             let [rx, ry] = m.raw.map(i32::cast_unsigned);
@@ -433,6 +434,7 @@ fn event(body: &mut Bytes<'_>) -> Option<Event> {
         13 => Event::Composed,
         14 => presented(body)?,
         15 => Event::Discarded,
+        17 => Event::Covered,
         16 => Event::Relative(Motion {
             time: u64::from(body.u32()?) << 32 | u64::from(body.u32()?),
             by: [body.i32()?, body.i32()?],

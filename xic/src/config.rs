@@ -131,9 +131,19 @@ pub const SESSION: [Privileged; 2] = [
     },
 ];
 
-/// Whether xic can lock the screen (`ext-session-lock-v1`). Until it can, the
-/// lock bind only says so.
-pub const SESSION_LOCK: bool = false;
+/// Whether xic locks the screen (`ext-session-lock-v1`).
+pub const SESSION_LOCK: bool = true;
+
+/// What a locked screen shows where no lock surface does.
+pub const LOCK_BLANK: u32 = 0x00_0000;
+
+/// Started by its bind, once: it ends when it has unlocked.
+pub const LOCKER: Privileged = Privileged {
+    name: "the locker",
+    argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
+    enabled: true,
+    keep_running: false,
+};
 
 /// The most unsent bytes a client may let pile up before it is disconnected.
 pub const OUTGOING_CAP: usize = 256 * 1024;

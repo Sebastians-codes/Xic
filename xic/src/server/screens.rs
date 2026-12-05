@@ -101,7 +101,10 @@ impl Server {
         match self.shared.outputs.set(info, after) {
             Change::None => {}
             Change::Added(global) => self.each_client(|cx| cx.announce_output(global, true)),
-            Change::Updated(global) => self.each_client(|cx| cx.redescribe(global)),
+            Change::Updated(global) => self.each_client(|cx| {
+                cx.redescribe(global)?;
+                cx.resize_lock_surfaces(global)
+            }),
         }
     }
 

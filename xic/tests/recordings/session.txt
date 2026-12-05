@@ -21,5 +21,5 @@ workspace 8 on nested view 0
 workspace 9 on nested view 0
 workspace 10 on nested view 0
 client 1 Untrusted: wl_display@1v1 wl_registry@2v1 wl_fixes@3v1
-client 1 was sent 828 bytes, hash aec0f2bb77ca1eca
-client 2 was sent 824 bytes, hash e773e2140802b67f
+client 1 was sent 828 bytes, hash 2a8532779615b3b7
+client 2 was sent 824 bytes, hash 3e585bde4556face

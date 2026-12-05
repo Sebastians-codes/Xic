@@ -26,6 +26,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             }
             let resources = &mut *cx.resources;
             resources.sync.forget(|s| s.surface == surface);
+            resources.lock_surfaces.retain(|l| l.surface != surface);
             resources.surfaces.destroy(surface, &mut resources.effects);
             cx.shared.changed = true;
             cx.settle_surfaces()
@@ -181,12 +182,14 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
         });
         return Ok(());
     }
+    cx.lock_commit(surface)?;
     let role = shell_commit(cx, surface)?;
     synced::take_points(cx, surface);
     let resources = &mut *cx.resources;
     let committed = resources.surfaces.commit(surface, &mut resources.effects);
     committed.map_err(|why| refused(cx, id, surface, why))?;
     cx.settle_surfaces()?;
+    cx.lock_committed(surface)?;
     cx.shared.changed = true;
     cx.cursor_committed(surface);
     cx.constraints_committed(surface);

@@ -14,6 +14,7 @@ mod drag;
 mod error;
 mod input;
 mod invariants;
+mod lock;
 mod objects;
 mod outputs;
 mod paint;
@@ -45,6 +46,7 @@ pub use dmabuf::Offer;
 pub use drag::{Actions, Dnd, Reply};
 pub use error::Fault;
 pub use input::{Hit, REPEAT, Seat, Under};
+pub use lock::{Lock, LockRef, LockSurface};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
 pub use outputs::{Output, OutputInfo, Outputs};
 pub use paint::ClientPixels;
@@ -109,6 +111,8 @@ pub struct Shared {
     pub dnd_replies: Vec<(ClientId, u32, Reply)>,
     /// Data sources destroyed since the last look.
     pub gone_sources: Vec<(ClientId, u32)>,
+    /// The session lock.
+    pub lock: Lock,
     /// Who has the selections.
     pub boards: Boards,
     /// Some surface may show something new since the last picture.
@@ -171,6 +175,8 @@ pub struct Server {
     /// Reused while drawing: pixels of one row.
     line: Vec<u32>,
     clients: Slots<Client>,
+    /// Where the desktop last put the keyboard; the lock comes first.
+    arranged: Option<WindowRef>,
     /// How many clients have ever connected.
     connected: u64,
     /// The numbers of those removed since they were last taken.
@@ -183,6 +189,7 @@ impl Server {
         Server {
             pinned: Vec::new(),
             clients: Slots::default(),
+            arranged: None,
             connected: 0,
             departed: Vec::new(),
             shared: Shared {
@@ -198,6 +205,7 @@ impl Server {
                 keymap: None,
                 seat: Seat::default(),
                 boards: Boards::default(),
+                lock: Lock::default(),
                 dnd: Dnd::default(),
                 dnd_actions: Actions::default(),
                 dnd_replies: Vec::new(),
@@ -350,6 +358,7 @@ impl Server {
             self.shared.seat.pointer = None;
         }
         self.shared.changed = true;
+        self.shared.lock.gone(id);
         if self.shared.held.is_some_and(|h| h.client == id) {
             self.shared.held = None;
         }

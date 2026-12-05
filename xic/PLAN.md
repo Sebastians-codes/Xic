@@ -155,6 +155,9 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   The registry filters globals per client from M1 on.
 - **Lock screen fails closed.** If the locker dies, the screen stays locked
   and blank until a new locker takes over (session-lock spec). Tested.
+  `Mod+Ctrl+L` stays bound while locked: it starts that new locker. The
+  locker is told `locked` only once a picture of the covered screen has been
+  shown. Nested, only xic's own window is covered, not the host.
 - **Slow clients can't grow our memory.** Each client's outgoing buffer is
   capped; a client that hits the cap is disconnected.
 - **Crashes on real hardware recover the TTY.** A panic hook and

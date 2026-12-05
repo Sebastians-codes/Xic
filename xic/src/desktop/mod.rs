@@ -4,6 +4,7 @@
 
 mod clients;
 mod keys;
+mod locked;
 mod pointer;
 mod repeat;
 
@@ -62,6 +63,8 @@ pub struct Desktop {
     /// The picture may have changed since it was last taken.
     dirty: bool,
     quit: bool,
+    /// The session is locked.
+    locked: bool,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
 }
@@ -99,6 +102,7 @@ impl Desktop {
             now: Duration::ZERO,
             dirty: false,
             quit: false,
+            locked: false,
             overlay: None,
         }
     }
@@ -237,7 +241,7 @@ impl Desktop {
             // The server hears this for itself.
             Event::Relative(_) => {}
             Event::Wheel { down } => {
-                if let Some(to) = bindings::wheel(down, self.held, self.options.alt_is_mod) {
+                if let Some(to) = self.wheel(down) {
                     self.order(Order::ReleaseHolds);
                     self.apply(Action::WheelWorkspace(to));
                 }
@@ -247,7 +251,7 @@ impl Desktop {
             Event::Frame if self.animating() => self.apply(Action::Tick),
             Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(refresh),
-            Event::Composed | Event::Discarded => {}
+            Event::Composed | Event::Covered | Event::Discarded => {}
             Event::Closed => self.quit = true,
         }
     }

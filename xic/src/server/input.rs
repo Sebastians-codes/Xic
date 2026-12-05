@@ -172,7 +172,8 @@ impl Cx<'_> {
 impl Server {
     /// The client with keyboard focus.
     fn typing(&self) -> Option<ClientId> {
-        self.shared.focus.map(|f| f.client)
+        let window = self.shared.focus.map(|f| f.client);
+        window.or(self.shared.lock.keyboard.map(|k| k.0))
     }
 
     pub(super) fn key(&mut self, code: u32, pressed: bool) {

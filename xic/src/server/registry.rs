@@ -113,6 +113,14 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::zwp_keyboard_shortcuts_inhibit_manager_v1::bind,
     ),
+    // For the programs xic starts itself only.
+    Global {
+        iface: Iface::ExtSessionLockManagerV1,
+        version: 1,
+        privileged: true,
+        enabled: config::SESSION_LOCK,
+        bind: handlers::ext_session_lock_manager_v1::bind,
+    },
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

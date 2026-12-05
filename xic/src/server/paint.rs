@@ -26,6 +26,17 @@ fn extent(client: &Client, surface: &Surface) -> Option<(i32, i32)> {
     surface.current.size()
 }
 
+/// Whether a surface placed at `origin` takes input at `point`.
+fn takes(client: &Client, surface: &Surface, origin: (i32, i32), point: Point) -> bool {
+    let (x, y) = (
+        point.x.saturating_sub(origin.0),
+        point.y.saturating_sub(origin.1),
+    );
+    let inside =
+        extent(client, surface).is_some_and(|(w, h)| (0..w).contains(&x) && (0..h).contains(&y));
+    inside && surface.current.input.contains(x, y)
+}
+
 /// A surface and its subsurfaces, bottom first. The tree is shallow.
 fn tree(client: &Client, id: SurfaceId, origin: (i32, i32), visit: &mut Visit<'_>) {
     let Some(surface) = client.resources.surfaces.get(id) else {
@@ -126,19 +137,55 @@ impl Server {
         });
     }
 
+    /// Appends a surface and its subsurfaces, at `origin`.
+    pub(super) fn compose_tree(
+        &self,
+        id: ClientId,
+        client: &Client,
+        surface: SurfaceId,
+        origin: (i32, i32),
+        out: &mut Vec<Element>,
+    ) {
+        tree(client, surface, origin, &mut |surface, state, origin| {
+            let Some((w, h)) = extent(client, state) else {
+                return;
+            };
+            let shown = shown(id, surface, state);
+            let place = Rect::new(origin.0, origin.1, w, h);
+            out.push(Element::new(Content::Surface(shown), place, 0));
+        });
+    }
+
+    /// The topmost of a surface at the monitor's corner and its subsurfaces
+    /// that takes input at `point`.
+    pub(super) fn hit_tree(
+        &self,
+        id: ClientId,
+        client: &Client,
+        surface: SurfaceId,
+        point: Point,
+    ) -> Option<Hit> {
+        let mut found = None;
+        tree(client, surface, (0, 0), &mut |_, state, origin| {
+            if takes(client, state, origin, point) {
+                found = Some(Hit {
+                    client: id,
+                    surface: state.object,
+                    origin,
+                    popup: false,
+                });
+            }
+        });
+        found
+    }
+
     /// The topmost surface of a window, or of its popups, that takes input
     /// at `point`.
     pub fn hit(&self, at: WindowRef, rect: Rect, popup: bool, point: Point) -> Option<Hit> {
         let client = self.client(at.client)?;
         let mut found = None;
         layers(client, at, rect, popup, &mut |_, surface, origin| {
-            let (x, y) = (
-                point.x.saturating_sub(origin.0),
-                point.y.saturating_sub(origin.1),
-            );
-            let inside = extent(client, surface)
-                .is_some_and(|(w, h)| (0..w).contains(&x) && (0..h).contains(&y));
-            if inside && surface.current.input.contains(x, y) {
+            if takes(client, surface, origin, point) {
                 found = Some(Hit {
                     client: at.client,
                     surface: surface.object,

@@ -28,6 +28,8 @@ impl EventLoop {
             for (window, rect) in self.desktop.client_windows() {
                 self.server.set_window_at(window, (rect.loc.x, rect.loc.y));
             }
+            self.server.settle_lock();
+            self.desktop.set_locked(self.server.locked());
             self.server.serve_clipboard();
             self.settle_pointer();
             self.server.tell();

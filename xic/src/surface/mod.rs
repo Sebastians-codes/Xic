@@ -57,6 +57,8 @@ pub enum Role {
     Cursor,
     /// Given to `wl_data_device.start_drag`.
     DragIcon,
+    /// An `ext_session_lock_surface_v1`, or one again.
+    Lock,
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +92,9 @@ pub struct Surfaces {
     pub(crate) all: Slots<Surface>,
     /// How many have a parent.
     pub(crate) linked: usize,
+    /// The screen is locked: only what a locker or the pointer shows is in
+    /// sight.
+    pub curtain: bool,
 }
 
 impl Surfaces {
@@ -147,7 +152,8 @@ impl Surfaces {
     /// Mapped, and the root of its tree is in sight.
     pub fn visible(&self, id: SurfaceId) -> bool {
         let root = self.all.get(self.root(id));
-        root.is_some_and(|r| r.shown) && self.mapped(id)
+        let behind = |r: &Surface| self.curtain && !matches!(r.role, Role::Lock | Role::Cursor);
+        root.is_some_and(|r| r.shown && !behind(r)) && self.mapped(id)
     }
 
     /// The presentation feedbacks of what visible surfaces show now, which a
