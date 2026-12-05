@@ -243,6 +243,12 @@ Fast iteration is a requirement, not a nicety:
   KWin, with each renderer: real input opens ghostty and foot through the
   binds, types, moves focus, closes one, and KWin's screenshots are checked.
   Not part of `check.sh`.
+- **Gaming check:** `scripts/gamescope.sh` runs gamescope with an X11
+  vkcube in xic, nested the same way: fullscreen, its picture, the pointer
+  lock, every relative motion, a Mod bind freeing the pointer and closing it.
+  gamescope (3.17) binds `wl_seat` only from version 8 and scrolls by
+  `axis_value120` alone; its host side asks for no explicit sync and no
+  shortcut inhibitor. Steam itself needs the user's account: not scripted.
 - **Hardware runs** through `scripts/tty-run.sh`: switches to a free VT,
   runs xic with a log file, and always gives the VT back.
 
