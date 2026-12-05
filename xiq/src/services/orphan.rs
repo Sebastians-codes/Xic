@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Which test this process is to play the bar for.
@@ -20,7 +21,10 @@ fn script(dir: &Path, name: &str, body: &str) {
 /// A directory to be all of `PATH`, so that nothing of the desktop's is
 /// reached: a stand-in for `program` that notes its pid and stays.
 fn stand_ins(program: &str) -> PathBuf {
-    let name = format!("orphan-{program}-{}", std::process::id());
+    // Tests of one program may run at once: each gets its own.
+    static MADE: AtomicU32 = AtomicU32::new(0);
+    let nth = MADE.fetch_add(1, Ordering::Relaxed);
+    let name = format!("orphan-{program}-{}-{nth}", std::process::id());
     let dir = std::env::current_exe().unwrap().with_file_name(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -29,10 +33,11 @@ fn stand_ins(program: &str) -> PathBuf {
     dir
 }
 
-/// Whether process `pid` is still running (a zombie is not).
+/// Whether process `pid` is still running: not once it is a zombie, or in
+/// the dead state it passes through as it is collected.
 fn runs(pid: i32) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
-    stat.is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')))
+    stat.is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X'])))
 }
 
 fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
