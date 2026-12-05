@@ -19,8 +19,10 @@ here=$(dirname "${BASH_SOURCE[0]}")
 if [[ ${1:-} == --judge ]]; then
     exec python3 -I "$here/soak_judge.py" "${2:?soak.sh --judge CSV}"
 fi
-# Whoever works on the machine comes first: the build and the run give way.
-renice -n 19 -p $$ >/dev/null
+# Whoever works on the machine comes first: the build and the run give way, in
+# the idle scheduling class. A nice value would not hold: ananicy-cpp sets bash's
+# anew. So on a busy machine a stall may be the machine's and not xic's.
+chrt --idle -p 0 $$
 hours=${1:-0.15}
 [[ $hours =~ ^[0-9]*\.?[0-9]+$ && ! $hours =~ ^[0.]+$ ]] || {
     echo "soak: $hours is no number of hours above 0" >&2
