@@ -100,6 +100,7 @@ mod tests {
 
     use super::*;
     use crate::backend::trusted;
+    use crate::scratch::Scratch;
 
     /// A descriptor above the usual ones that an `exec` would pass on, as the
     /// NVIDIA driver's pipe is.
@@ -112,14 +113,15 @@ mod tests {
         unsafe { OwnedFd::from_raw_fd(made) }
     }
 
-    fn output(name: &str) -> PathBuf {
-        let name = format!("fds-{name}-{}", std::process::id());
-        std::env::current_exe().unwrap().with_extension(name)
+    /// Where a started program writes, and the directory it goes with.
+    fn output(name: &str) -> (Scratch, PathBuf) {
+        let dir = Scratch::beside_the_tests(name);
+        let path = dir.join("fds");
+        (dir, path)
     }
 
     fn listed(path: &PathBuf) -> Vec<RawFd> {
         let said = fs::read_to_string(path).unwrap();
-        fs::remove_file(path).unwrap();
         let mut fds: Vec<RawFd> = said
             .split_whitespace()
             .map(|f| f.parse().unwrap())
@@ -138,7 +140,7 @@ mod tests {
     #[test]
     fn a_started_program_gets_no_descriptor_it_was_not_meant_to() {
         let _stray = leaked(200);
-        let path = output("plain");
+        let (_dir, path) = output("plain");
         let mut command = Command::new("ls");
         listing(&mut command, &path);
         assert!(Child::spawn(command).unwrap().reap().unwrap().success());
@@ -148,7 +150,7 @@ mod tests {
     #[test]
     fn a_trusted_program_gets_its_socket_besides_and_nothing_else() {
         let _stray = leaked(201);
-        let path = output("trusted");
+        let (_dir, path) = output("trusted");
         let (child, _socket) = trusted::start(&["ls", "/proc/self/fd"], |command| {
             command.stdout(fs::File::create(&path).unwrap());
             command.env("PATH", "/usr/bin:/bin");

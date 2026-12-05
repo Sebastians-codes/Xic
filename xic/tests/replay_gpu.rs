@@ -10,7 +10,7 @@ mod sharing;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use client::{Seen, TestClient, pool_file};
+use client::{Scratch, Seen, TestClient, pool_file, scratch};
 use sharing::{NODE, Sharing, offered};
 use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
@@ -21,9 +21,11 @@ use xic::record::{self, Record, Replayed};
 use xic::server::Settings;
 use xic::surface::dmabuf::XRGB;
 
-fn temporary(name: &str) -> PathBuf {
-    let name = format!("{name}-{}.xicrec", std::process::id());
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
+/// A recording's path, and the directory it goes with.
+fn temporary(name: &str) -> (Scratch, PathBuf) {
+    let dir = scratch(name);
+    let path = dir.join("run.xicrec");
+    (dir, path)
 }
 
 fn connected(server: &mut EventLoop) -> TestClient {
@@ -48,7 +50,7 @@ fn before(path: &Path, wanted: fn(&Record) -> bool) -> usize {
 /// Throws a client out for what `ask` does, and replays up to where it left
 /// by itself: the replay must have thrown it out too.
 fn thrown_out(name: &str, ask: fn(&mut TestClient, client::Graphics)) {
-    let path = temporary(name);
+    let (_dir, path) = temporary(name);
     let mut server = EventLoop::headless(Settings::default());
     server.record_to(&path).unwrap();
     let mut c = connected(&mut server);
@@ -80,7 +82,7 @@ fn a_pool_grown_past_its_file_is_refused_in_a_replay_too() {
 
 #[test]
 fn a_plane_outside_its_buffer_is_refused_in_a_replay_too() {
-    let path = temporary("short-plane");
+    let (_dir, path) = temporary("short-plane");
     let (mut s, _) = recorded(&path);
     let params = s.params();
     s.plane(params, 0, pool_file(16), 64, 0);
@@ -150,7 +152,7 @@ fn holds_and_lets_go(path: &Path, live: &EventLoop) {
 
 #[test]
 fn a_gpu_client_replays_with_the_offer_and_its_commit_held_until_ready() {
-    let path = temporary("held");
+    let (_dir, path) = temporary("held");
     let (mut s, fake) = recorded(&path);
     let ready = pool_file(1024);
     show(&mut s, &ready);
@@ -171,7 +173,7 @@ fn a_gpu_client_replays_with_the_offer_and_its_commit_held_until_ready() {
 
 #[test]
 fn a_commit_held_for_its_acquire_point_replays_the_same_way() {
-    let path = temporary("acquire");
+    let (_dir, path) = temporary("acquire");
     let (mut s, fake) = recorded(&path);
     s.client.get_registry();
     s.roundtrip();
