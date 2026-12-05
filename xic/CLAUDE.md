@@ -216,6 +216,11 @@ apart, through `.cargo/config.toml`: finished programs in its own `xic/target/`
 (git-ignored, as fedup auto-pushes and build output must never be committed),
 everything else under `~/.cache/xic/build/<hash of the workspace path>`. Don't
 point two copies at one `CARGO_TARGET_DIR`: one would run the other's binary.
+Each of those grows to tens of GB, so `check.sh` first runs
+`scripts/sweep-builds.sh` (`--dry-run` lists): it deletes the directory of a
+checkout that is gone (a git worktree, or the path a checkout's own run wrote
+into it) and of nobody known once idle a day or when all take over 60 GB, never
+another live checkout's, and trims this checkout's own past 25 GB.
 
 Keep the loop fast (details in PLAN.md → Development loop):
 - Put code in the smallest crate it belongs to (`wire`, `layout`, `xic`) so a

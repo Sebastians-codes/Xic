@@ -6,6 +6,11 @@ repo=$(cd .. && pwd -P)
 
 step() { printf '== %s\n' "$1"; }
 
+# Old build directories first, so that what follows has room. Never fails the
+# checks.
+step "sweep build directories"
+scripts/sweep-builds.sh || echo "the sweep failed"
+
 step "format"
 cargo fmt --all --check
 
