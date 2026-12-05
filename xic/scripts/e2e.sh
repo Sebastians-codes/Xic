@@ -26,7 +26,10 @@ rm -f "$keep"/*.log "$keep"/*.ppm
 # Short, because socket paths are limited, and never on the current session.
 run=$(mktemp -d "${XDG_RUNTIME_DIR:?}/xic-e2e.XXXXXX")
 
-# Everything started for this run carries its mark; end what still does.
+# Everything of the run is in one process group, ended by its number. What left
+# it (a terminal's shell starts a session of its own) carries the run's mark in
+# its environment; the mark alone would miss kwin_wayland, whose environment
+# cannot be read.
 sweep() {
     local pass entry
     for pass in TERM KILL; do
@@ -38,7 +41,7 @@ sweep() {
         sleep 0.3
     done
 }
-trap 'sweep; rm -rf "$run" 2>/dev/null || true' EXIT
+trap 'end_group; sweep; rm -rf "$run" 2>/dev/null || true' EXIT
 trap 'exit 130' INT TERM
 
 mkdir -m 700 "$run/rt"
@@ -57,10 +60,11 @@ cat >"$run/bus.conf" <<BUS
 BUS
 
 status=0
-env -u DISPLAY -u WAYLAND_DISPLAY -u NIRI_SOCKET -u XIC_NESTED_MOD -u XIC_RECORD \
+in_group 170 \
+    env -u DISPLAY -u WAYLAND_DISPLAY -u NIRI_SOCKET -u XIC_NESTED_MOD -u XIC_RECORD \
     XIC_E2E="$run" HOME="$run/home" XDG_RUNTIME_DIR="$run/rt" \
     XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache" SHELL=/bin/sh \
-    timeout -k 5 170 dbus-run-session --config-file="$run/bus.conf" -- \
+    dbus-run-session --config-file="$run/bus.conf" -- \
     python3 -I "$PWD/scripts/${XIC_E2E_DRIVER:-e2e.py}" "$xic" "$run" "$keep" "$@" || status=$?
 ((status == 124)) && echo "e2e: FAIL, did not finish in time"
 exit "$status"

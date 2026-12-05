@@ -55,8 +55,8 @@ xic_pid=
 client_pid=
 
 stop() {
-    [[ -z $client_pid ]] || kill -- -"$client_pid" 2>/dev/null || true
-    [[ -z $xic_pid ]] || kill "$xic_pid" 2>/dev/null || true
+    [[ -z $client_pid ]] || end_all "-$client_pid"
+    [[ -z $xic_pid ]] || end_all "$xic_pid"
     wait 2>/dev/null || true
     client_pid= xic_pid=
 }

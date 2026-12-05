@@ -58,3 +58,40 @@ client() {
     env -u DISPLAY WAYLAND_DISPLAY="$socket" GDK_BACKEND=wayland \
         QT_QPA_PLATFORM=wayland MOZ_ENABLE_WAYLAND=1 "${bus[@]}" "$@"
 }
+
+# end_all TARGET: ends a process, or with -PGID a whole group: asked first, and
+# killed if anything of it is still there two seconds later. By number, so that
+# nothing need be readable of it: kwin_wayland has a file capability, which
+# hides its environment.
+end_all() {
+    local _
+    kill -TERM -- "$1" 2>/dev/null || return 0
+    for _ in $(seq 20); do
+        kill -0 -- "$1" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -KILL -- "$1" 2>/dev/null || true
+}
+
+# in_group SECONDS COMMAND...: runs COMMAND in a process group of its own, for
+# at most SECONDS (status 124 if it took longer), and then ends whatever of the
+# group is left. A script that can be interrupted calls end_group as it exits.
+group=
+in_group() {
+    local limit=$1 status=0
+    shift
+    # `timeout` makes the group, named by its own process id.
+    timeout -k 5 "$limit" "$@" &
+    group=$!
+    wait "$group" || status=$?
+    end_group
+    return "$status"
+}
+
+end_group() {
+    [[ -n $group ]] || return 0
+    end_all "-$group"
+    # Interrupted before there was a group: the one process.
+    end_all "$group"
+    group=
+}
