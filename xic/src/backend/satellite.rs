@@ -68,14 +68,12 @@ impl AsFd for Satellite {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
 
     use super::*;
+    use crate::scratch::Scratch;
 
-    fn root(name: &str) -> PathBuf {
-        let dir = std::env::current_exe().unwrap();
-        let dir = dir.with_extension(format!("x-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn root(name: &str) -> Scratch {
+        let dir = Scratch::beside_the_tests(name);
         fs::create_dir_all(dir.join(".X11-unix")).unwrap();
         dir
     }

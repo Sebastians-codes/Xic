@@ -67,9 +67,8 @@ mod tests {
 
     #[test]
     fn a_started_program_runs_on_its_own_with_its_environment() {
-        let name = format!("spawned-{}", std::process::id());
-        let path = std::env::current_exe().unwrap().with_extension(name);
-        let _ = std::fs::remove_file(&path);
+        let dir = crate::scratch::Scratch::beside_the_tests("spawned");
+        let path = dir.join("out");
         let script = "echo \"$MARK\" > \"$0.part\" && mv \"$0.part\" \"$0\"";
         let target = path.to_str().unwrap();
         let shell = Spawner::Run
@@ -85,6 +84,5 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "here\n");
-        std::fs::remove_file(path).unwrap();
     }
 }

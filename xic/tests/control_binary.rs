@@ -2,12 +2,15 @@
 //! Alone in its file, since a started process shares the test's sockets until
 //! it is running.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+#[path = "../src/scratch.rs"]
+mod scratch;
+
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use layout::Size;
+use scratch::Scratch;
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::server::Settings;
@@ -30,10 +33,7 @@ fn run(server: &mut EventLoop, socket: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn the_command_line_dumps_sets_and_fails_clearly() {
-    let name = format!("cb-{}", std::process::id());
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "cb");
     let mut server = EventLoop::headless(Settings::default());
     let size = Size { w: 800, h: 600 };
     server.input(Input::Backend(Event::Resized(size)));
@@ -62,6 +62,4 @@ fn the_command_line_dumps_sets_and_fails_clearly() {
     let gone = run(&mut server, &dir.join("absent"), &["dump"]);
     assert!(!gone.status.success());
     assert!(text(&gone.stderr).contains("cannot ask xic at"), "{gone:?}");
-    drop(server);
-    fs::remove_dir_all(dir).unwrap();
 }

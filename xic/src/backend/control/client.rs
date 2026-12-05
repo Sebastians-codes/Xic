@@ -96,14 +96,7 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     use super::*;
-
-    fn runtime(name: &str) -> PathBuf {
-        let dir = format!("xicr-{name}-{}", std::process::id());
-        let dir = std::env::current_exe().unwrap().with_file_name(dir);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        dir
-    }
+    use crate::scratch::Scratch;
 
     fn named(
         runtime: &Path,
@@ -120,7 +113,7 @@ mod tests {
 
     #[test]
     fn the_xic_named_comes_before_the_one_we_are_on_and_the_only_one() {
-        let dir = runtime("find");
+        let dir = Scratch::beside_the_tests("xicr");
         let none = named(&dir, None, Some("wayland-1")).unwrap_err();
         assert!(none.contains("no running xic"), "{none}");
         let first = super::super::path(&dir, "wayland-2");
@@ -134,6 +127,5 @@ mod tests {
         assert!(several.contains("XIC_SOCKET"), "{several}");
         assert_eq!(named(&dir, None, Some("wayland-4")), Ok(second));
         assert_eq!(named(&dir, Some("/x"), Some("wayland-4")), Ok("/x".into()));
-        fs::remove_dir_all(dir).unwrap();
     }
 }

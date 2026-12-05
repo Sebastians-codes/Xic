@@ -1,11 +1,9 @@
-use std::path::PathBuf;
-
 use super::*;
+use crate::scratch::Scratch;
 
 /// An empty directory of this test's own.
-fn directory(name: &str) -> PathBuf {
-    let path = std::env::current_exe().unwrap().with_extension(name);
-    let _ = std::fs::remove_dir_all(&path);
+fn directory(name: &str) -> Scratch {
+    let path = Scratch::beside_the_tests(name);
     std::fs::create_dir_all(path.join("src/deeper")).unwrap();
     std::fs::create_dir_all(path.join("target")).unwrap();
     path

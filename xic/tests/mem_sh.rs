@@ -1,7 +1,12 @@
 //! `scripts/mem.sh` against a made-up `/proc` and the real one.
 
+#[path = "../src/scratch.rs"]
+mod scratch;
+
 use std::path::Path;
 use std::process::{Command, Output};
+
+use scratch::Scratch;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/mem.sh");
 
@@ -14,8 +19,8 @@ fn run(proc: &Path, pid: &str) -> Output {
 }
 
 /// A `/proc` holding one process, 123, with this rollup.
-fn fake(name: &str, rollup: &str) -> std::path::PathBuf {
-    let proc = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+fn fake(name: &str, rollup: &str) -> Scratch {
+    let proc = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
     std::fs::create_dir_all(proc.join("123")).unwrap();
     std::fs::write(proc.join("123/smaps_rollup"), rollup).unwrap();
     proc
@@ -38,7 +43,9 @@ fn accepts_a_process_and_adds_up_only_private_lines() {
 #[test]
 fn rejects_a_missing_process_a_non_pid_and_an_empty_rollup() {
     let proc = fake("mem-empty", "Rss: 4 kB\n");
-    for pid in ["999", "../mem-empty/123", "123"] {
+    let around = proc.file_name().unwrap().to_str().unwrap();
+    let around = format!("../{around}/123");
+    for pid in ["999", &around, "123"] {
         assert!(!run(&proc, pid).status.success(), "{pid}");
     }
 }

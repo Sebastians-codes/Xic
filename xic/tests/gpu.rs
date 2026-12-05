@@ -8,6 +8,9 @@ mod validated;
 #[path = "../wire/tests/counting/mod.rs"]
 mod counting;
 
+#[path = "../src/scratch.rs"]
+mod scratch;
+
 use std::path::PathBuf;
 use std::time::Duration;
 use validated::Validated;
@@ -183,8 +186,8 @@ fn a_frame_with_more_rectangles_than_the_most_is_refused() {
 #[test]
 fn what_the_driver_compiled_is_kept_and_a_damaged_file_does_no_harm() {
     let _validated = Validated::ask();
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pipelines");
-    let _ = std::fs::remove_dir_all(&dir);
+    let parent = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let dir = scratch::Scratch::under(&parent, "pipelines");
     let start = || {
         let wanted = gpu_choice::from_environment().expect("asking which GPU");
         let mut renderer = Renderer::keeping(wanted, Some(&dir)).expect("a renderer");

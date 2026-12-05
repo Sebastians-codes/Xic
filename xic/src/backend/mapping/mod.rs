@@ -222,12 +222,11 @@ mod tests {
     use super::*;
 
     fn file(name: &str, length: u64) -> OwnedFd {
-        let name = format!("{name}-{}", std::process::id());
-        let path = std::env::current_exe().unwrap().with_extension(name);
+        let dir = crate::scratch::Scratch::beside_the_tests(name);
+        let path = dir.join("file");
         let mut options = OpenOptions::new();
         let file = options.read(true).write(true).create(true).truncate(true);
         let file = file.open(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
         file.set_len(length).unwrap();
         file.into()
     }

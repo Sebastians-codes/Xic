@@ -207,9 +207,7 @@ fn a_locked_screen_shows_and_hears_only_the_locker() {
 #[test]
 fn a_locked_screen_obeys_media_keys_and_no_other_bind() {
     let mut server = server();
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let dir = dir.join(format!("lk-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = client::scratch("lk");
     server.listen(&dir).unwrap();
     let mut a = app(&mut server);
     let mut l = locker(&mut server);
@@ -229,9 +227,7 @@ fn a_locked_screen_obeys_media_keys_and_no_other_bind() {
 #[test]
 fn the_lock_bind_starts_a_locker_only_while_none_holds_the_lock() {
     let mut server = server();
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let dir = dir.join(format!("lb-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = client::scratch("lb");
     server.listen(&dir).unwrap();
     let mut l = locker(&mut server);
     l.lock(&mut server);

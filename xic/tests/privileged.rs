@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use client::{LIMIT, TestClient, screen};
+use client::{LIMIT, TestClient, scratch, screen};
 use wire::conn::{Conn, Fill};
 use wire::proto::{Iface, wl_callback, wl_display, wl_registry};
 use xic::config::{Keep, Privileged};
@@ -100,14 +100,6 @@ fn as_a_privileged_program() {
     fs::rename(part, out).unwrap();
 }
 
-fn folder(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let dir = dir.join(format!("{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn program(argv: &[String], keep: Keep) -> &'static Privileged {
     let argv: Vec<&str> = argv.iter().map(|a| &*a.clone().leak()).collect();
     Box::leak(Box::new(Privileged {
@@ -128,7 +120,7 @@ fn until(server: &mut EventLoop, what: &str, mut done: impl FnMut(&EventLoop) ->
 
 #[test]
 fn a_program_xic_starts_sees_privileged_globals_and_nothing_else_does() {
-    let dir = folder("privileged");
+    let dir = scratch("privileged");
     let out = dir.join("report");
     let mut server = EventLoop::headless(Settings {
         globals: GATED,
@@ -211,7 +203,8 @@ fn a_long_running_program_is_started_again_after_a_wait_however_it_ended() {
 /// As when a bar crashes: its socket is used up, so it gets a new one.
 #[test]
 fn a_long_running_program_that_is_killed_is_soon_back_on_a_new_connection() {
-    let starts = folder("killed").join("starts");
+    let dir = scratch("killed");
+    let starts = dir.join("starts");
     let script = format!("echo $$ >>{}; exec sleep 600", starts.display());
     let argv = ["sh".to_owned(), "-c".to_owned(), script];
     let bar = program(&argv, Keep::Running);
@@ -287,7 +280,7 @@ fn a_locker_that_keeps_dying_is_given_up_until_asked_for_again() {
 
 #[test]
 fn a_session_program_is_told_the_x_display() {
-    let dir = folder("session");
+    let dir = scratch("session");
     let out = dir.join("display");
     let mut server = screen();
     server.listen(&dir).unwrap();
@@ -298,7 +291,7 @@ fn a_session_program_is_told_the_x_display() {
     let argv = ["sh".to_owned(), "-c".to_owned(), script];
     let programs = std::slice::from_ref(program(&argv, Keep::Once));
     // `yes` stands in for the satellite: it runs until it is ended.
-    server.start_session(programs, Some(("yes", dir.clone())));
+    server.start_session(programs, Some(("yes", dir.to_path_buf())));
     let display = server.x_display().expect("X11 served");
     until(&mut server, "no report", |_| out.exists());
     assert_eq!(fs::read_to_string(&out).unwrap(), format!(":{display}\n"));
@@ -322,7 +315,8 @@ fn started(starts: &std::path::Path) -> usize {
 
 #[test]
 fn a_locker_that_drops_its_connection_while_locked_is_killed_and_started_again() {
-    let starts = folder("deaf").join("starts");
+    let dir = scratch("deaf");
+    let starts = dir.join("starts");
     let mut server = abandoned();
     server.run_privileged(lingering(&starts, true));
     until(&mut server, "it was left running", |s| {
@@ -337,7 +331,8 @@ fn a_locker_that_drops_its_connection_while_locked_is_killed_and_started_again()
 #[test]
 fn asking_replaces_a_locker_that_dropped_its_connection_and_no_other() {
     for deaf in [true, false] {
-        let starts = folder(&format!("ask-{deaf}")).join("starts");
+        let dir = scratch(&format!("ask-{deaf}"));
+        let starts = dir.join("starts");
         let mut server = screen();
         let locker = lingering(&starts, deaf);
         server.run_privileged(locker);
@@ -359,7 +354,8 @@ fn asking_replaces_a_locker_that_dropped_its_connection_and_no_other() {
 
 #[test]
 fn ending_a_program_never_waits_for_it_on_the_spot() {
-    let starts = folder("stubborn").join("starts");
+    let dir = scratch("stubborn");
+    let starts = dir.join("starts");
     let script = format!(
         "trap '' TERM; echo x >>{}; exec {{WAYLAND_SOCKET}}>&-; exec sleep 600",
         starts.display()

@@ -1,9 +1,14 @@
 //! What `scripts/prio.sh` would run, with `echo` in place of `sudo setcap`.
 
+#[path = "../src/scratch.rs"]
+mod scratch;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
+
+use scratch::Scratch;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/prio.sh");
 
@@ -13,12 +18,8 @@ fn script(setcap: &str) -> Command {
     command
 }
 
-fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let dir = dir.join(format!("prio-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+fn folder(name: &str) -> Scratch {
+    Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
 }
 
 /// A file that passes for a binary; nothing here runs it.
@@ -55,7 +56,7 @@ fn accepts_the_release_build_where_none_is_given() {
     let built = target.join("release/xic");
     binary(&built, 0o755);
     let mut command = script("echo");
-    let output = command.env("CARGO_TARGET_DIR", &target).output().unwrap();
+    let output = command.env("CARGO_TARGET_DIR", &*target).output().unwrap();
     assert!(output.status.success());
     let run = format!("cap_sys_nice=ep {}\n", built.display());
     assert!(said(&output).starts_with(&run), "{}", said(&output));
@@ -66,20 +67,21 @@ fn rejects_what_is_no_binary_without_asking_for_anything() {
     let dir = folder("none");
     let plain = dir.join("plain");
     binary(&plain, 0o644);
-    for given in [dir.join("missing"), plain, dir.clone()] {
+    for given in [dir.join("missing"), plain, dir.to_path_buf()] {
         let output = script("echo").arg(&given).output().unwrap();
         assert!(!output.status.success(), "{}", given.display());
         assert_eq!(said(&output), "", "{}", given.display());
     }
     let mut command = script("echo");
-    let output = command.env("CARGO_TARGET_DIR", &dir).output().unwrap();
+    let output = command.env("CARGO_TARGET_DIR", &*dir).output().unwrap();
     assert!(!output.status.success(), "nothing built");
     assert_eq!(said(&output), "");
 }
 
 #[test]
 fn rejects_calling_it_done_when_setting_it_failed() {
-    let built = folder("refused").join("xic");
+    let dir = folder("refused");
+    let built = dir.join("xic");
     binary(&built, 0o755);
     let output = script("false").arg(&built).output().unwrap();
     assert!(!output.status.success());

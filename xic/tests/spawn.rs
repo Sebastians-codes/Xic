@@ -3,10 +3,8 @@
 mod client;
 
 use std::ffi::OsStr;
-use std::fs;
-use std::path::PathBuf;
 
-use client::screen;
+use client::{Scratch, scratch, screen};
 use layout::Size;
 use xic::backend::Event;
 use xic::desktop::Options;
@@ -23,18 +21,17 @@ fn chord(server: &mut EventLoop, code: u32) {
     }
 }
 
-fn listen(server: &mut EventLoop, name: &str) -> String {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    server.listen(&dir).unwrap().to_owned()
+/// The socket's name, and its directory, to keep while the server runs.
+fn listen(server: &mut EventLoop, name: &str) -> (String, Scratch) {
+    let dir = scratch(name);
+    let display = server.listen(&dir).unwrap().to_owned();
+    (display, dir)
 }
 
 #[test]
 fn programs_get_xics_socket_and_the_session_environment() {
     let mut server = screen();
-    let display = listen(&mut server, "sp");
+    let (display, _dir) = listen(&mut server, "sp");
     chord(&mut server, key::ENTER);
     chord(&mut server, key::BACKSPACE);
     let [terminal, launcher] = server.spawned() else {
@@ -86,7 +83,7 @@ fn in_a_demo_mod_return_opens_a_demo_window_instead() {
     };
     let mut server = EventLoop::headless_with(Settings::default(), options);
     server.input(Input::Backend(Event::Resized(Size { w: 800, h: 600 })));
-    listen(&mut server, "spd");
+    let _dir = listen(&mut server, "spd");
     chord(&mut server, key::ENTER);
     assert!(server.spawned().is_empty());
     let layout = server.desktop().layout();
@@ -104,7 +101,7 @@ fn without_a_demo_xic_starts_empty() {
 #[test]
 fn the_lock_bind_asks_for_xiqs_locker() {
     let mut server = screen();
-    listen(&mut server, "lk");
+    let _dir = listen(&mut server, "lk");
     // Mod+Ctrl+L.
     server.input(Input::Backend(Event::Modifiers(0x44)));
     for pressed in [true, false] {
