@@ -38,6 +38,7 @@ pub use clipboard::FromHost;
 use cursor::Cursors;
 pub use cursor::HostCursor;
 use drag::Drags;
+pub use gpu::kept_folder;
 use objects::Objects;
 use setup::Setup;
 

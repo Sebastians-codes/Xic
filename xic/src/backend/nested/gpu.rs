@@ -88,6 +88,11 @@ fn env(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from)
 }
 
+/// The folder of [`cache_folder`] for this process's environment.
+pub fn kept_folder() -> Option<PathBuf> {
+    cache_folder(env("XDG_CACHE_HOME"), env("HOME"))
+}
+
 /// Where the renderer keeps what the driver compiled: `xic` in the user's
 /// cache folder; nowhere without an absolute path to one.
 fn cache_folder(cache: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
@@ -147,7 +152,7 @@ impl Nested {
             return;
         };
         let feedback = &self.setup.feedback;
-        let kept = cache_folder(env("XDG_CACHE_HOME"), env("HOME"));
+        let kept = kept_folder();
         let renderer = match Renderer::keeping(named.or(feedback.device), kept.as_deref()) {
             Ok(renderer) => renderer,
             Err(error) => return self.without_vulkan(&error.to_string()),

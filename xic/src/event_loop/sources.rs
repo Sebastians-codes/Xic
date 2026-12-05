@@ -17,8 +17,10 @@ use super::control::CONTROL;
 use super::hardware::HARDWARE;
 use super::programs::PROGRAMS;
 use super::signals::SIGNALS;
+use super::tty::DISPLAY;
 use super::xwayland::XWAYLAND;
 use super::{Backend, EventLoop, Input};
+use crate::backend::Event;
 use crate::backend::listener::Listener;
 use crate::log::Level;
 use crate::server::ClientId;
@@ -38,31 +40,31 @@ pub(super) struct Source {
 /// may have disarmed; and new clients last.
 // Clients before programs: a locker's connection is seen to end before its
 // process is.
-pub(super) static SOURCES: [Source; 12] = [
-    GPU, HARDWARE, HOST, CLIENTS, HELD, TIMERS, XWAYLAND, PROGRAMS, CHILDREN, CONTROL, LISTENER,
-    SIGNALS,
+pub(super) static SOURCES: [Source; 13] = [
+    GPU, DISPLAY, HARDWARE, HOST, CLIENTS, HELD, TIMERS, XWAYLAND, PROGRAMS, CHILDREN, CONTROL,
+    LISTENER, SIGNALS,
 ];
 
-/// The frame the nested backend waits for the GPU to finish, while it does.
+/// The frame a backend waits for the GPU to finish, while it does.
 pub(super) const GPU: Source = Source {
     watch: |event_loop| {
-        if let Backend::Nested(nested) = &event_loop.backend
-            && let Some(fence) = nested.gpu_wait()
-        {
+        if let Some(fence) = event_loop.backend.gpu_wait() {
             event_loop.polled.watch(fence, false);
         }
     },
     due: never,
     ready: |event_loop, entries| {
-        if event_loop.polled.readable(entries.start)
-            && let Backend::Nested(nested) = &mut event_loop.backend
-        {
-            nested.gpu_signalled();
-            if !nested.reads_clients() {
-                event_loop.server.release_pins();
-            }
-            event_loop.tell_reading();
+        if !event_loop.polled.readable(entries.start) {
+            return;
         }
+        if let Err(error) = event_loop.backend.gpu_signalled() {
+            crate::log!(Level::Error, "{error}");
+            event_loop.input(Input::Backend(Event::Closed));
+        }
+        if !event_loop.backend.reads_clients() {
+            event_loop.server.release_pins();
+        }
+        event_loop.tell_reading();
     },
 };
 

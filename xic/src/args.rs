@@ -11,8 +11,11 @@ pub const USAGE: &str =
     "usage: xic [--demo N]                 run in a window inside the current Wayland session;
                                       on a terminal with none, as --backend tty
        xic --backend nested [--demo N]
-       xic --backend tty [--probe]    on this virtual terminal: so far, list its
-                                      graphics cards, monitors and input devices
+       xic --backend tty              on this virtual terminal, showing on the
+                                      machine's display (scripts/tty-run.sh)
+       xic --backend tty --probe      list its graphics cards, monitors and
+                                      input devices
+       xic vt-restore                 give this terminal back to the console
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
        xic dump                       print a running xic's state
@@ -29,6 +32,8 @@ pub enum Command {
     Run { demo: u32, chosen: bool },
     /// Run on this virtual terminal; `probe` to only list what is there.
     Tty { probe: bool },
+    /// Give the terminal back to the console, for an xic that could not.
+    RestoreTerminal,
     Replay {
         file: PathBuf,
         /// Print the state at the end.
@@ -49,6 +54,9 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
                 Some("tty") if demo == 0 && !chosen => return tty(args),
                 _ => return Err("--backend takes nested or tty".to_owned()),
             },
+            "vt-restore" if demo == 0 && !chosen => {
+                return alone_as(args, Command::RestoreTerminal);
+            }
             "replay" if demo == 0 => return replay(args),
             "dump" if demo == 0 => return alone(args, Request::Dump),
             "set" if demo == 0 => return set(args),
@@ -67,10 +75,15 @@ fn tty(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
 }
 
 /// `request`, if nothing follows.
-fn alone(mut args: impl Iterator<Item = String>, request: Request) -> Result<Command, String> {
+fn alone(args: impl Iterator<Item = String>, request: Request) -> Result<Command, String> {
+    alone_as(args, Command::Ask(request))
+}
+
+/// `command`, if nothing follows.
+fn alone_as(mut args: impl Iterator<Item = String>, command: Command) -> Result<Command, String> {
     match args.next() {
         Some(more) => Err(format!("unknown argument {more:?}")),
-        None => Ok(Command::Ask(request)),
+        None => Ok(command),
     }
 }
 

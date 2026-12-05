@@ -1,6 +1,9 @@
-//! xic on a virtual terminal of its own. So far it only looks: it takes the
-//! session, finds the graphics cards, monitors and input devices, takes each
-//! from logind and gives everything back.
+//! xic on a virtual terminal of its own: `open` gets the display to run on,
+//! and `probe` only looks, taking the session, finding the graphics cards,
+//! monitors and input devices, taking each from logind and giving everything
+//! back.
+
+pub mod open;
 
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;

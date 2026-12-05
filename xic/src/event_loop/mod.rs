@@ -6,6 +6,7 @@
 //! while a source is due.
 
 mod arrange;
+mod backend;
 mod children;
 mod control;
 mod frames;
@@ -18,6 +19,7 @@ mod restart;
 mod seat;
 mod signals;
 mod sources;
+mod tty;
 mod xwayland;
 
 use std::io;
@@ -50,6 +52,7 @@ use crate::server::{
 };
 use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
+use backend::Backend;
 
 /// Everything that can happen to the server.
 #[derive(Debug)]
@@ -99,12 +102,6 @@ pub enum Input {
     Gone(ClientId),
 }
 
-/// Where the picture goes and time comes from.
-enum Backend {
-    Headless(Headless),
-    Nested(Box<Nested>),
-}
-
 pub struct EventLoop {
     server: Server,
     backend: Backend,
@@ -127,6 +124,8 @@ pub struct EventLoop {
     listener: Option<Listener>,
     asked: control::Asked,
     xwayland: xwayland::Xwayland,
+    /// When to panic, if the way back to the terminal is to be proven.
+    panic_at: Option<Duration>,
     programs: programs::Programs,
     leaving: children::Leaving,
     /// The signals that end us, once taken.
@@ -176,7 +175,7 @@ impl EventLoop {
     fn new(settings: Settings, backend: Backend, options: desktop::Options) -> Self {
         let spawner = match backend {
             Backend::Headless(_) => Spawner::Keep(Vec::new()),
-            Backend::Nested(_) => Spawner::Run,
+            Backend::Nested(_) | Backend::Tty(_) => Spawner::Run,
         };
         EventLoop {
             spawns: Vec::new(),
@@ -195,6 +194,7 @@ impl EventLoop {
             listener: None,
             asked: Default::default(),
             xwayland: Default::default(),
+            panic_at: None,
             programs: Default::default(),
             leaving: Default::default(),
             signals: None,
@@ -314,13 +314,7 @@ impl EventLoop {
 
     /// Moves a manual clock; a real one moves by itself.
     pub fn advance(&mut self, by: Duration) {
-        let now = match &mut self.backend {
-            Backend::Headless(backend) => backend.advance(by),
-            Backend::Nested(nested) => {
-                nested.clock.advance(by);
-                nested.clock.now()
-            }
-        };
+        let now = self.backend.advance(by);
         self.input(Input::Clock(now));
     }
 
@@ -403,10 +397,7 @@ impl EventLoop {
     }
 
     fn now(&self) -> Duration {
-        match &self.backend {
-            Backend::Headless(backend) => backend.now(),
-            Backend::Nested(nested) => nested.clock.now(),
-        }
+        self.backend.now()
     }
 
     /// How long a wait without a limit may take: `None`, for ever, unless

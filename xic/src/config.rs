@@ -39,6 +39,19 @@ pub const NESTED_VARIABLE: &str = "XIC_NESTED";
 /// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
 pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
 
+/// On a terminal: any value opens the card ourselves and leaves the keyboard
+/// and the switching of terminals to the console, as while xic reads no input
+/// of its own; else logind gives the card.
+pub const DIRECT_VARIABLE: &str = "XIC_TTY_DIRECT";
+/// On a terminal: the DRM card and the connector to show on, as
+/// `/dev/dri/card2` and `eDP-2`; else the best there is.
+pub const DRM_DEVICE_VARIABLE: &str = "XIC_DRM_DEVICE";
+pub const CONNECTOR_VARIABLE: &str = "XIC_CONNECTOR";
+/// Any value makes a tty xic panic after `PANIC_AFTER`, to prove that a
+/// crash gives the terminal back.
+pub const PANIC_VARIABLE: &str = "XIC_PANIC_TEST";
+pub const PANIC_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 

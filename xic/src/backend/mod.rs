@@ -9,6 +9,7 @@ pub mod control;
 pub mod cpu_time;
 #[allow(unsafe_code)]
 pub mod dbus;
+pub mod drm;
 pub mod drm_node;
 #[allow(unsafe_code)]
 pub mod fence;

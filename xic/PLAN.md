@@ -719,10 +719,25 @@ Part 1 exists: our D-Bus (`dbus/`, `backend/dbus/`), the logind session
 without force; a device asked back is acknowledged once we stopped using it),
 graphics cards, connectors and input devices from sysfs, hotplug from udevd's
 netlink group (not the kernel's: logind can give a device only once udevd has
-done with it), and `xic --backend tty [--probe]`, which lists them, takes each
+done with it), and `xic --backend tty --probe`, which lists them, takes each
 from logind and gives all back. Opening the session waits for logind; from
 the loop, taking, releasing and switching only send, and what comes of them
-is news, so no frame waits. Output and input are not there yet.
+is news, so no frame waits.
+Part 2 exists: `xic --backend tty` shows on one connector (the built-in panel
+at the highest rate of its preferred size) by atomic commits, never blocking.
+Vulkan draws what changed into one of two images in a layout the plane takes;
+the flip's event gives presentation times and paces what comes next, and where
+frames get no fence (NVIDIA) the commit waits for the waiter thread. A mode
+set darkens whatever else the last master left lit. A device logind asks back
+pauses drawing before it is answered; a resume sets the mode anew. While xic
+reads no input, `scripts/tty-run.sh` sets `XIC_TTY_DIRECT`: the card is opened
+as it is, the console keeps the keyboard and the switching (`VT_PROCESS`,
+`KD_GRAPHICS`), a panic drops master and restores text mode, and `xic
+vt-restore` does so after a killed xic. Without it logind gives the card and
+turns the keyboard off. Not there yet: input, a cursor, hotplug, a second
+monitor, the CPU renderer as a fallback. Tried on hardware only as far as
+framebuffers of Vulkan's images (eDP-2, 2560x1600 at 165.04 Hz, NVIDIA); the
+first run on a terminal is the user's.
 **Done when:** xic starts from a TTY on the laptop and runs a session with
 the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in

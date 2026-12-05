@@ -10,11 +10,16 @@ use std::process::ExitCode;
 use xic::args::{self, Command};
 use xic::backend::clock::Clock;
 use xic::backend::control::client::{self, Named};
+use xic::backend::drm::vt;
 use xic::backend::gpu_choice;
 use xic::backend::nested::{Nested, host_socket};
 use xic::backend::signals::Signals;
-use xic::backend::tty;
+use xic::backend::tty::{
+    self,
+    open::{self, Wanted},
+};
 use xic::control::Request;
+use xic::event_loop::hardware::Hardware;
 use xic::event_loop::{EventLoop, Input};
 use xic::log::{self, Level};
 use xic::render::choice::{self, Preference};
@@ -34,6 +39,7 @@ fn main() -> ExitCode {
         Command::Run { demo, chosen } if demo == 0 && !chosen && on_a_terminal() => tty(false),
         Command::Run { demo, .. } => nested(demo),
         Command::Tty { probe } => tty(probe),
+        Command::RestoreTerminal => vt::restore(),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
         Command::Ask(request) => ask(&request),
     };
@@ -68,19 +74,62 @@ fn nested(demo: u32) -> io::Result<()> {
         alt_is_mod: variable(config::NESTED_MOD_VARIABLE).as_deref() == Some("alt"),
     };
     let mut server = EventLoop::nested(Settings::default(), host, options);
+    begin(&mut server)?;
+    server.end_on(signals);
+    server.use_system_randomness()?;
+    server.wait_for_monitor()?;
+    serve(server)
+}
+
+/// xic on the virtual terminal it was started on.
+fn on_the_display() -> io::Result<()> {
+    let variable = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    let signals = Signals::take()?;
+    let card = variable(config::DRM_DEVICE_VARIABLE);
+    let connector = variable(config::CONNECTOR_VARIABLE);
+    let bus = variable("DBUS_SYSTEM_BUS_ADDRESS");
+    let display = open::open(Wanted {
+        direct: variable(config::DIRECT_VARIABLE).is_some(),
+        card: card.as_deref().map(Path::new),
+        connector: connector.as_deref(),
+        session: variable("XDG_SESSION_ID"),
+        bus: bus.as_deref(),
+    })?;
+    let options = desktop::Options {
+        demo: 0,
+        alt_is_mod: false,
+    };
+    let mut server = EventLoop::tty(Settings::default(), display.drm, options);
+    if let Some(session) = display.session {
+        server.use_hardware(Hardware::new(Some(session), None));
+    }
+    begin(&mut server)?;
+    server.end_on(signals);
+    server.use_system_randomness()?;
+    server.start_output();
+    if variable(config::PANIC_VARIABLE).is_some() {
+        server.panic_after(config::PANIC_AFTER);
+    }
+    serve(server)
+}
+
+/// What every backend's run starts with: the recording, if one is asked for,
+/// and then what a replay has to turn on as this run does.
+fn begin(server: &mut EventLoop) -> io::Result<()> {
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
-    // After the recorder: a replay turns them on as this run did.
     let animations = if config::ANIMATIONS { "on" } else { "off" };
     server.input(Input::Set {
         key: "animations".to_owned(),
         value: animations.to_owned(),
     });
-    server.end_on(signals);
-    server.use_system_randomness()?;
-    server.wait_for_monitor()?;
-    if let Some(runtime) = variable("XDG_RUNTIME_DIR") {
+    Ok(())
+}
+
+/// Opens the socket, starts the session's programs and runs.
+fn serve(mut server: EventLoop) -> io::Result<()> {
+    if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
         let name = server.listen(Path::new(&runtime))?;
         xic::log!(
             Level::Info,
@@ -99,14 +148,14 @@ fn on_a_terminal() -> bool {
     !set("WAYLAND_DISPLAY") && std::env::var_os("XDG_SESSION_TYPE").is_some_and(|v| v == "tty")
 }
 
-/// The virtual terminal's backend, which so far only looks at what is there.
+/// The virtual terminal's backend, or only a look at what is there.
 fn tty(probe: bool) -> io::Result<()> {
+    if !probe {
+        return on_the_display();
+    }
     let variable = |name| std::env::var(name).ok();
     let who = tty::whoami(variable("XDG_SESSION_ID"))?;
     let session = tty::session(variable("DBUS_SYSTEM_BUS_ADDRESS").as_deref(), &who);
-    if !probe {
-        xic::log!(Level::Info, "nothing is drawn on a terminal yet: listing");
-    }
     tty::probe(&mut io::stdout().lock(), Path::new("/sys"), session)
 }
 

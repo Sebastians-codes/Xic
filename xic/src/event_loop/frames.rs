@@ -3,7 +3,7 @@
 
 use std::io;
 
-use super::{Backend, EventLoop, Input};
+use super::{EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::Desktop;
@@ -65,10 +65,9 @@ impl EventLoop {
     /// Tells the server, if it has not heard, whether a frame is reading
     /// clients' dmabufs with nothing to tell them when it is done.
     pub(super) fn tell_reading(&mut self) {
-        let Backend::Nested(nested) = &self.backend else {
+        let Some(reading) = self.backend.reading() else {
             return;
         };
-        let reading = nested.reading();
         if reading != self.server.reading() {
             let event = if reading {
                 Event::Reading
@@ -92,14 +91,11 @@ impl EventLoop {
         if showed.current && self.server.shared.lock.undrawn() {
             self.input(Input::Backend(Event::Covered));
         }
-        match &mut self.backend {
-            Backend::Nested(nested) => nested.flush(),
-            Backend::Headless(_) => Ok(()),
-        }
+        self.backend.flush()
     }
 
     fn show(&mut self) -> io::Result<Showed> {
-        let Backend::Nested(nested) = &mut self.backend else {
+        let Some(ready) = self.backend.ready() else {
             // Nothing is drawn: what there is counts as shown.
             return Ok(Showed {
                 current: true,
@@ -115,7 +111,7 @@ impl EventLoop {
         // Clients told to draw are waited for until they commit or time is up.
         let held = self.desktop.frame_held() && !self.server.shared.changed;
         let mut current = false;
-        if (new || waiting) && !held && nested.ready() {
+        if (new || waiting) && !held && ready {
             // The clock is only read for the overlay.
             let started = self.desktop.overlay_shown().then(cpu_time::thread);
             compose(&mut self.desktop, &self.server, &mut self.scene);
@@ -123,9 +119,9 @@ impl EventLoop {
             let again =
                 self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
             let mut pixels = self.server.pixels();
-            let presented = nested.present(&self.scene, again, &mut pixels)?;
+            let presented = self.backend.present(&self.scene, again, &mut pixels)?;
             pixels.finish();
-            if let Some(fence) = nested.take_read_fence() {
+            if let Some(fence) = self.backend.take_read_fence() {
                 self.server.read_by(&self.scene, fence);
             }
             self.server.shared.changed = false;
@@ -137,14 +133,14 @@ impl EventLoop {
                 self.desktop.redraw();
             }
             current = presented != Presented::Later;
-            if !nested.reads_clients() {
+            if !self.backend.reads_clients() {
                 // Waited for, or never begun: the clients' buffers are free.
                 self.server.release_pins();
             }
         }
         Ok(Showed {
             current,
-            timed: nested.take_composed(),
+            timed: self.backend.take_composed(),
         })
     }
 }
