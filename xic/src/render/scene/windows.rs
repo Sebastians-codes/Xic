@@ -40,7 +40,7 @@ pub(super) fn windows(
             how.1 = 1.0;
         }
         let from = elements.len();
-        append_window(elements, rect, painted, how, |out| {
+        append_window(elements, rect, painted, how, placement.fullscreen, |out| {
             let from = out.len();
             contents(window, drawn, false, out);
             shift(&mut out[from..], stage.origin);

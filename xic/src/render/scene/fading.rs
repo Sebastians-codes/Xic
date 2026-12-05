@@ -55,7 +55,7 @@ pub(super) fn closing(
             how.1 = 1.0;
         }
         let from = elements.len();
-        append_window(elements, rect, painted, how, |out| {
+        append_window(elements, rect, painted, how, closing.fullscreen, |out| {
             if let Gone::Client(window) = closing.gone {
                 let from = out.len();
                 kept(window, closing.rect, out);
