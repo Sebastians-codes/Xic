@@ -9,11 +9,12 @@
 #                        running clock); empty: nothing
 #   XIC_TTY_DIRECT=1     open the card itself and leave the keyboard to the
 #                        console instead (Ctrl+C ends xic): xic reads no input
-#   XIC_TTY_TIMEOUT=N    a watchdog: after N seconds xic is asked to end
-#                        (SIGTERM), and killed XIC_TTY_GRACE (5) seconds later
-#                        if it still runs. logind turns the console keyboard
-#                        off, so a hung xic leaves no key to get out with: give
-#                        a first run XIC_TTY_TIMEOUT=60
+#   XIC_TTY_TIMEOUT=N    a watchdog, 120 unless given, 0 for none: after N
+#                        seconds xic is asked to end (SIGTERM), and killed
+#                        XIC_TTY_GRACE (5) seconds later if it still runs.
+#                        logind turns the console keyboard off, so a hung xic
+#                        leaves no key to get out with: switch it off only once
+#                        xic has proven itself
 #   XIC_PANIC_TEST=1     xic panics after 5 s, to prove the terminal comes back
 #   XIC_TTY_BINARY=PATH  run this xic instead of building one
 # For tests: XIC_TTY_NAME stands for what `tty` says.
@@ -24,7 +25,8 @@ name=${XIC_TTY_NAME:-$(tty || true)}
     echo "tty-run.sh: this is $name; log in on a virtual terminal (Ctrl+Alt+F3) and run it there" >&2
     exit 1
 }
-timeout=${XIC_TTY_TIMEOUT:-}
+timeout=${XIC_TTY_TIMEOUT:-120}
+[[ $timeout != 0 ]] || timeout=
 grace=${XIC_TTY_GRACE:-5}
 for seconds in ${timeout:+"$timeout"} "$grace"; do
     [[ $seconds =~ ^[0-9]*\.?[0-9]+$ && ! $seconds =~ ^[0.]+$ ]] || {
@@ -80,6 +82,7 @@ if [[ -n $client ]]; then
 fi
 
 if [[ -n $timeout ]]; then
+    echo "tty-run.sh: xic will be ended after $timeout s (XIC_TTY_TIMEOUT)" | tee -a "$log"
     rm -f "$pidfile"
     (
         napping=

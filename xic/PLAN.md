@@ -736,9 +736,9 @@ and the switching (`VT_PROCESS`, `KD_GRAPHICS`), and xic reads no input; a
 panic drops master and restores text mode, and `xic vt-restore` does so after
 a killed xic, turning the console's keyboard back on where it is off. Without
 it (`scripts/tty-run.sh`'s default) logind gives the card and the input
-devices and turns that keyboard off; `XIC_TTY_TIMEOUT=N` has the script end
-a run after N seconds (`SIGTERM`, then `SIGKILL`), so a hung xic leaves no
-dead terminal.
+devices and turns that keyboard off; the script ends a run after
+`XIC_TTY_TIMEOUT` seconds (120, 0 never), by `SIGTERM` and then `SIGKILL`, so
+a hung xic leaves no dead terminal.
 Part 3 exists: input from the session. Keyboards, mice and touchpads (as sysfs
 classes them) are asked of logind as found and as plugged in, read without
 blocking on `CLOCK_MONOTONIC` (`input/evdev.rs`), let go of when paused or

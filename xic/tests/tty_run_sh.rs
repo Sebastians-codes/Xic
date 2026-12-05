@@ -146,8 +146,22 @@ fn a_watchdog_leaves_an_xic_that_ends_in_time_alone() {
 }
 
 #[test]
+fn a_run_is_watched_for_two_minutes_unless_told_otherwise() {
+    let xic = "#!/bin/sh\nexit 0\n";
+    let said = |name, envs: &[(&str, &str)]| {
+        let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
+        let output = start(&dir, xic, "/dev/tty3", "", envs);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        read(&dir, "log")
+    };
+    assert!(said("tty-default", &[]).contains("ended after 120 s"));
+    let off = said("tty-off", &[("XIC_TTY_TIMEOUT", "0")]);
+    assert!(!off.contains("ended after"), "{off}");
+}
+
+#[test]
 fn rejects_a_time_that_is_no_number_of_seconds_before_anything_runs() {
-    for wrong in ["soon", "0", "-1", "1m"] {
+    for wrong in ["soon", "0.0", "-1", "1m"] {
         let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-wrong");
         let output = watched(&dir, &staying("''"), wrong);
         assert_eq!(output.status.code(), Some(1), "{wrong}: {output:?}");
