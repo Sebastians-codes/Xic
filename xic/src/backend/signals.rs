@@ -36,7 +36,9 @@ fn handle(handler: libc::sighandler_t) -> io::Result<()> {
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     action.sa_sigaction = handler;
     // What a signal interrupts goes on; `poll` returns whatever this says.
-    action.sa_flags = libc::SA_RESTART;
+    // Each is taken once: should the loop be stuck, the same signal again
+    // ends the process as it ever did.
+    action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
     for signal in ENDING {
         // SAFETY: a complete action; the handler only does what a handler may.
         if unsafe { libc::sigaction(signal, &raw const action, std::ptr::null_mut()) } != 0 {
@@ -49,8 +51,8 @@ fn handle(handler: libc::sighandler_t) -> io::Result<()> {
 pub struct Signals(File);
 
 impl Signals {
-    /// From now on these signals no longer end the process: they are to be
-    /// read here. Only one of these can be taken at a time.
+    /// From now on the first of each of these signals no longer ends the
+    /// process: it is to be read here. Only one of these can be taken at a time.
     pub fn take() -> io::Result<Self> {
         // SAFETY: no addresses are passed.
         let raw = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
@@ -117,6 +119,15 @@ mod tests {
         masks.fold(0, |all, mask| all | mask) & ours
     }
 
+    fn handled_by(signal: libc::c_int) -> libc::sighandler_t {
+        // SAFETY: sigaction is plain data; all zero is a valid empty value.
+        let mut now: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: asks only, into a value that is ours.
+        let asked = unsafe { libc::sigaction(signal, std::ptr::null(), &raw mut now) };
+        assert_eq!(asked, 0);
+        now.sa_sigaction
+    }
+
     /// One test, as the handlers are the whole process's.
     #[test]
     fn a_signal_taken_is_read_once_and_started_programs_are_ended_by_it_as_ever() {
@@ -127,6 +138,9 @@ mod tests {
         assert_eq!(unsafe { libc::raise(libc::SIGHUP) }, 0);
         assert_eq!(signals.read().unwrap(), Some(libc::SIGHUP));
         assert_eq!(signals.read().unwrap(), None);
+        // A loop that is stuck never reads it: the next one must end us.
+        assert_eq!(handled_by(libc::SIGHUP), libc::SIG_DFL);
+        assert_ne!(handled_by(libc::SIGTERM), libc::SIG_DFL, "not yet come");
         // Whatever whoever runs the tests ignores, we add nothing.
         assert_eq!(inherited(), before);
     }

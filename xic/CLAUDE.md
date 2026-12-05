@@ -150,7 +150,8 @@ exit (Ctrl+Alt+Backspace): the shell's quit request is refused. What else
 still ends a locked xic: the host closing the nested window or going away,
 and `SIGTERM`, `SIGINT` or `SIGHUP` (as `SIGKILL` would anyway). Those three
 signals end xic in order, through the loop, so that its sockets and lock
-files go with it.
+files go with it; the same one sent again kills at once, for a loop that is
+stuck.
 
 ## Build and dev loop
 
