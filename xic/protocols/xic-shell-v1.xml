@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="2">
+  <interface name="xic_shell_v1" version="3">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -100,6 +100,15 @@
       </description>
     </request>
 
+    <request name="set" since="3">
+      <description summary="change a setting until xic ends">
+        As `xic set` does; nothing is persisted. Answered by a refused event
+        if it means nothing. Does nothing while the session is locked.
+      </description>
+      <arg name="name" type="string"/>
+      <arg name="value" type="string"/>
+    </request>
+
     <event name="workspace">
       <description summary="a workspace, or how it changed"/>
       <arg name="workspace" type="uint"/>
@@ -140,6 +149,25 @@
         unlocked. Then 0.
       </description>
       <arg name="locked" type="uint"/>
+    </event>
+
+    <event name="setting" since="3">
+      <description summary="a setting that can be changed, as it is">
+        Told on binding, all of them, and then as they change, in the batches
+        with the rest. The names and values are those of `xic set`. takes says
+        in words what a value may be; shape says it for a settings page:
+        "number LEAST MOST STEP", "choice A B ...", "colour" or "text".
+      </description>
+      <arg name="name" type="string"/>
+      <arg name="value" type="string"/>
+      <arg name="takes" type="string"/>
+      <arg name="shape" type="string"/>
+    </event>
+
+    <event name="refused" since="3">
+      <description summary="a value set means nothing"/>
+      <arg name="name" type="string"/>
+      <arg name="why" type="string"/>
     </event>
 
     <event name="dumped">

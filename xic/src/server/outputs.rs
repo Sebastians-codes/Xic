@@ -11,7 +11,12 @@ pub struct OutputInfo {
     pub make: String,
     pub model: String,
     pub position: (i32, i32),
+    /// In logical pixels.
     pub size: (i32, i32),
+    /// Its mode: its own pixels.
+    pub window: (i32, i32),
+    /// Of those to logical ones, in 120ths.
+    pub scale: u32,
     /// Millihertz.
     pub refresh: i32,
 }
@@ -27,6 +32,8 @@ pub struct Output {
 pub struct Outputs {
     list: Vec<Output>,
     made: u32,
+    /// Counts the changes, for those who arrange monitors.
+    serial: u32,
 }
 
 /// What `set` found.
@@ -45,10 +52,12 @@ impl Outputs {
                 return Change::None;
             }
             found.info = info;
+            self.serial = self.serial.wrapping_add(1);
             return Change::Updated(found.global);
         }
         let global = OUTPUT_NAMES + self.made;
         self.made += 1;
+        self.serial = self.serial.wrapping_add(1);
         self.list.push(Output { global, info });
         Change::Added(global)
     }
@@ -60,6 +69,15 @@ impl Outputs {
 
     pub fn get(&self, global: u32) -> Option<&Output> {
         self.list.iter().find(|o| o.global == global)
+    }
+
+    pub fn serial(&self) -> u32 {
+        self.serial
+    }
+
+    /// What surfaces are to draw at, in 120ths: the monitor's.
+    pub fn scale(&self) -> u32 {
+        self.list.first().map_or(120, |o| o.info.scale)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Output> {
@@ -78,6 +96,8 @@ mod tests {
             model: "x".into(),
             position: (0, 0),
             size: (width, 100),
+            window: (width, 100),
+            scale: 120,
             refresh: 60_000,
         }
     }

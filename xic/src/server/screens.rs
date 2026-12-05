@@ -2,7 +2,7 @@
 
 use std::os::fd::OwnedFd;
 
-use wire::proto::{Iface, wl_output, wl_registry};
+use wire::proto::{Iface, wl_output, wl_registry, wp_fractional_scale_v1};
 
 use super::outputs::Change;
 use super::{ClientId, Cx, Data, Fault, OutputInfo, Server};
@@ -23,10 +23,12 @@ impl Cx<'_> {
             // Unknown physical size, subpixel layout and no rotation.
             wl_output::ev::geometry(out, object, x, y, 0, 0, 0, &info.make, &info.model, 0)?;
             let current = wl_output::mode::CURRENT | wl_output::mode::PREFERRED;
-            let (width, height) = info.size;
+            let (width, height) = info.window;
             wl_output::ev::mode(out, object, current, width, height, info.refresh)?;
             if version >= 2 {
-                wl_output::ev::scale(out, object, 1)?;
+                // Whole: a client that knows no fractions draws larger.
+                let whole = info.scale.div_ceil(120);
+                wl_output::ev::scale(out, object, i32::try_from(whole).unwrap_or(1))?;
             }
             if version >= 4 {
                 wl_output::ev::name(out, object, &info.name)?;
@@ -65,6 +67,19 @@ impl Cx<'_> {
             .find(|&object| object > id)
     }
 
+    /// Tells every surface that asked what scale to draw at.
+    fn rescale(&mut self) -> Result<(), Fault> {
+        let scale = self.shared.outputs.scale();
+        self.each(
+            |d| matches!(d, Data::Fraction(_)),
+            |cx, object, _| {
+                cx.send(object, |out| {
+                    wp_fractional_scale_v1::ev::preferred_scale(out, object, scale)
+                })
+            },
+        )
+    }
+
     fn redescribe(&mut self, global: u32) -> Result<(), Fault> {
         for object in 0..self.resources.objects() {
             if matches!(self.resources.data(object), Data::Output(g) if *g == global) {
@@ -97,10 +112,19 @@ impl Server {
 
     /// A monitor appeared or changed.
     pub fn set_output(&mut self, info: OutputInfo) {
+        self.change_output(info);
+        self.tell_managers();
+    }
+
+    fn change_output(&mut self, info: OutputInfo) {
+        let rescaled = info.scale != self.shared.outputs.scale();
         match self.shared.outputs.set(info) {
             Change::None => {}
             Change::Added(global) => self.each_client(|cx| cx.announce_output(global, true)),
             Change::Updated(global) => self.each_client(|cx| {
+                if rescaled {
+                    cx.rescale()?;
+                }
                 cx.redescribe(global)?;
                 cx.resize_lock_surfaces(global)
             }),

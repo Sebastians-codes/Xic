@@ -80,6 +80,7 @@ impl Desktop {
         self.now = now;
         match wish {
             Wish::Shell(wish) => self.shell_wish(wish),
+            Wish::Scale(scale) => self.set_scale(scale),
             Wish::Mapped { window, fullscreen } => {
                 self.clients.arriving = Some(window);
                 self.apply(Action::OpenWindow);
@@ -152,6 +153,8 @@ impl Desktop {
             model: self.monitor.model.clone(),
             position: (self.origin.x, self.origin.y),
             size: (self.size.w, self.size.h),
+            window: (self.window.w, self.window.h),
+            scale: self.scale,
             refresh: self.refresh,
         })
     }

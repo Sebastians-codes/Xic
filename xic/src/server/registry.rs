@@ -156,7 +156,7 @@ pub const GLOBALS: &[Global] = &[
     // xic's shell's own.
     Global {
         iface: Iface::XicShellV1,
-        version: 2,
+        version: 3,
         privileged: true,
         enabled: config::SHELL_PROTOCOL,
         bind: handlers::xic_shell_v1::bind,
@@ -168,6 +168,13 @@ pub const GLOBALS: &[Global] = &[
         privileged: false,
         enabled: config::BACKGROUND_EFFECT,
         bind: handlers::ext_background_effect_manager_v1::bind,
+    },
+    Global {
+        iface: Iface::ZwlrOutputManagerV1,
+        version: 4,
+        privileged: true,
+        enabled: config::OUTPUT_MANAGEMENT,
+        bind: handlers::zwlr_output_manager_v1::bind,
     },
 ];
 

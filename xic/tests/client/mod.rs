@@ -11,6 +11,7 @@ mod input;
 mod ipc;
 mod layer;
 mod lock;
+mod outputs;
 mod scenario;
 #[path = "../../src/scratch.rs"]
 mod scratch;
@@ -107,6 +108,8 @@ pub enum Seen {
     },
     /// Where an output is among them all.
     Geometry(i32, i32),
+    /// The whole scale a `wl_output` told.
+    OutputScale(i32),
     Mode {
         output: u32,
         size: (i32, i32),
@@ -185,6 +188,19 @@ pub enum Seen {
     FocusedOutput(String),
     ShellDone,
     Dumped(String),
+    /// What `zwlr_output_manager_v1` and its objects said.
+    Arranged(u32),
+    Head(&'static str, String),
+    CurrentMode(u32),
+    ModeSize(u32, (i32, i32)),
+    Judged(&'static str),
+    /// A setting the shell protocol told of.
+    Setting {
+        name: String,
+        value: String,
+        shape: String,
+    },
+    SetRefused(String),
     /// The shell protocol said whether the screen is locked.
     ShellLocked(u32),
     Scale(u32),
@@ -257,6 +273,12 @@ impl TestClient {
             pointer_serial: 0,
             offers: Vec::new(),
         }
+    }
+
+    /// The latest object of `iface` the server named.
+    pub fn introduced(&self, iface: Iface) -> u32 {
+        let found = self.offers.iter().rev().find(|o| o.1 == iface);
+        found.expect("introduced").0
     }
 
     pub fn new_object(&mut self, iface: Iface) -> u32 {

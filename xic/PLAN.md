@@ -304,9 +304,12 @@ xic/                     cargo workspace
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
                          windows (clients.rs), keys.rs (binds or clients);
-                         builds the scene. Only the layout knows where a
-                         monitor is among all: desktop and scene builder hand
-                         everything else the monitor's own coordinates
+                         builds the scene; screen.rs the monitor's pixels,
+                         scale and logical size, settings.rs the table behind
+                         `xic set` and the shell's settings. Only the layout
+                         knows where a monitor is among all: desktop and scene
+                         builder hand everything else the monitor's own
+                         coordinates
     record/              XIC_RECORD writer, the file format, replay. Besides
                          the inputs it keeps the dmabuf offer and what the
                          system answered (server/answers.rs: descriptor
@@ -314,12 +317,13 @@ xic/                     cargo workspace
                          gives back in place of its stand-ins' own
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
-    render/              scene.rs (pure), cpu.rs, overlay.rs,
+    render/              scene.rs (pure), scale.rs, cpu.rs, overlay.rs,
                          vulkan/ (loader, select, instances: pure; the rest is the unsafe edge)
     backend/             headless.rs nested/ listener.rs (the socket) spawn.rs mapping/
                          (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
                          clock.rs drm/ session/ udev.rs
-    server/ipc.rs        what xic tells its shell (`xic_shell_v1`), and its dumps
+    server/ipc.rs        what xic tells its shell (`xic_shell_v1`), and its dumps;
+                         management.rs is `wlr-output-management`
     control.rs           (pure) what `xic dump` and `xic set` say and hear;
                          backend/control.rs is the socket and their side of
                          it, event_loop/control.rs its source
@@ -628,6 +632,29 @@ settings), and the xiq backend for xic.
 **Done when:** the full xiq desktop runs on nested xic: bar, wallpaper,
 lock, idle, settings; killing the locker leaves the screen locked.
 
+Output management is `wlr-output-management`, for the programs xic starts
+only (so not `wlr-randr` typed in a terminal): nested, the mode is the host
+window's and only the scale, 1 to 3, can be set; anything else asked to be
+otherwise, or while locked, answers `failed`. A scaled monitor is laid out in
+logical pixels and the finished scene scaled to the window's, sampling the
+nearest pixel, so at a fractional scale a client's picture can be a pixel
+off. The shell is told every setting of `xic set`, from the same table, and
+xiq's settings panel offers them on a page of its own.
+
+**Proof (2026-12-05),** release builds of xic and xiq nested in a headless
+KWin with a home of their own: the bar and wallpaper show; workspaces and
+windows follow xic, and a click switches workspace; Lock in the power menu
+covers the screen with xiq's locker; left alone with "lock after 1 min" it
+locked by itself; the locker killed as often as it came back (4 times in 4 s)
+left the window one colour, black, and the next one then covered it again;
+on xiq's xic page two clicks took the gaps from 4 to 8 and one the scale from
+1 to 1.25 (a 1280x800 window laid out as 1024x640). Over 30 s of an idle
+desktop xic used 0.01 s of CPU and woke 135 times, xiq 0.01 s and 87; that
+run had no sound server, so xiq polled the volume.
+**Not on xic yet:** urgent and floating windows, a second monitor, turning
+screens off when idle, the bar following xic's gaps and rounding, and ending
+the session from the lock screen (refused while locked).
+
 ### M6: Apps and gaming protocols (nested)
 X11 programs run through `xwayland-satellite`, started beside xic on a free
 display and again when it ends (waits double from 1 s to 30 s; given up after
@@ -721,7 +748,7 @@ Floating windows, HDR, tablets, touch screens.
 
 ## Status and next step
 
-**As of 2026-12-05:** M0 to M4 are done (proofs under Milestones; M3 awaits the
+**As of 2026-12-05:** M0 to M5 are done (proofs under Milestones; M3 awaits the
 user's own session). M4: alacritty and Brave draw GPU-accelerated in nested
 xic, idle wakes nothing, and CPU per frame is within budget (headless KWin:
 0.21-0.23 ms against 0.5; in niri "Brave GPU ... PASS (dmabuf+syncobj, 59.8 vs

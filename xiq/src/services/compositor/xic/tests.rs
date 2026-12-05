@@ -57,6 +57,10 @@ fn output() -> Vec<u8> {
     message(SHELL, 3, &[Text("nested")])
 }
 
+fn setting(name: &str, value: &str, shape: &str) -> Vec<u8> {
+    message(SHELL, 6, &[Text(name), Text(value), Text("anything"), Text(shape)])
+}
+
 fn done() -> Vec<u8> {
     message(SHELL, 4, &[])
 }
@@ -222,4 +226,17 @@ fn an_older_xic_is_not_sent_what_it_does_not_know() {
     let mut fake = Fake::offering(VERSION + 1);
     assert!(fake.app.backend.take().unwrap().session(SessionAct::Lock));
     assert_eq!(fake.asked(), [(8, None)]);
+}
+
+#[test]
+fn xics_settings_are_kept_as_told_and_set_over_the_shell() {
+    let mut fake = two_windows();
+    fake.tell(&[setting("gaps", "4", "number 0 256 2"), setting("overlay", "off", "choice off on"), done()]);
+    fake.tell(&[setting("gaps", "6", "number 0 256 2"), done()]);
+    let backend = fake.app.backend.take().unwrap();
+    let held: Vec<_> = backend.settings().iter().map(|s| (s.name.as_str(), s.value.as_str())).collect();
+    assert_eq!(held, [("gaps", "6"), ("overlay", "off")]);
+    backend.set_setting("gaps", "8");
+    // Opcode 9, its first word the length of "gaps".
+    assert_eq!(fake.asked(), [(9, Some(5))]);
 }

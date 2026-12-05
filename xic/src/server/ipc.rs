@@ -6,8 +6,9 @@ use wire::proto::xic_shell_v1::ev;
 use super::{ClientId, Cx, Data, Fault, Server, WindowRef};
 use crate::shell::Kind;
 
-/// The version of `xic_shell_v1` that tells of the lock.
+/// The versions of `xic_shell_v1` that tell of the lock, and of settings.
 const LOCKED_SINCE: u32 = 2;
+const SETTINGS_SINCE: u32 = 3;
 
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
@@ -32,6 +33,24 @@ pub struct WindowInfo {
     pub title: String,
 }
 
+/// A setting as the shell is told of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingInfo {
+    pub name: &'static str,
+    pub value: String,
+    pub takes: &'static str,
+    pub shape: &'static str,
+}
+
+/// A setting the shell asked to be changed.
+#[derive(Debug)]
+pub struct Asked {
+    pub client: ClientId,
+    pub object: u32,
+    pub name: String,
+    pub value: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub workspaces: Vec<WorkspaceInfo>,
@@ -40,6 +59,9 @@ pub struct Snapshot {
     pub focused_output: String,
     /// The screen is locked and has been seen to be.
     pub locked: bool,
+    pub settings: Vec<SettingInfo>,
+    /// Counts the changes of the settings, as of when they were written.
+    pub settings_version: u64,
 }
 
 /// A bound `xic_shell_v1`.
@@ -56,6 +78,7 @@ pub struct Ipc {
     listeners: Vec<Listener>,
     /// Something the server holds changed: a title, or who listens.
     dirty: bool,
+    sets: Vec<Asked>,
     /// Who asked for the state as text.
     dumps: Vec<(ClientId, u32)>,
     /// What listeners were last told.
@@ -76,6 +99,19 @@ impl Ipc {
         std::mem::take(&mut self.dirty)
     }
 
+    pub fn ask_set(&mut self, client: ClientId, object: u32, name: &str, value: &str) {
+        self.sets.push(Asked {
+            client,
+            object,
+            name: name.to_owned(),
+            value: value.to_owned(),
+        });
+    }
+
+    pub fn take_sets(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.sets)
+    }
+
     pub fn ask_dump(&mut self, client: ClientId, object: u32) {
         self.dumps.push((client, object));
     }
@@ -88,6 +124,7 @@ impl Ipc {
         let gone = |c: ClientId, o: u32| c == client && object.is_none_or(|wanted| wanted == o);
         self.listeners.retain(|l| !gone(l.client, l.object));
         self.dumps.retain(|&(c, o)| !gone(c, o));
+        self.sets.retain(|s| !gone(s.client, s.object));
     }
 }
 
@@ -112,6 +149,26 @@ fn cut(into: &mut String, from: &str) {
     }
     into.clear();
     into.push_str(&from[..end]);
+}
+
+/// Sends the settings that differ from `old`'s, or all; whether any did.
+fn tell_settings(
+    cx: &mut Cx<'_>,
+    object: u32,
+    now: &Snapshot,
+    old: Option<&Snapshot>,
+) -> Result<bool, Fault> {
+    let mut news = false;
+    for s in &now.settings {
+        let before = old.and_then(|o| o.settings.iter().find(|b| b.name == s.name));
+        if before != Some(s) {
+            news = true;
+            cx.send(object, |out| {
+                ev::setting(out, object, s.name, &s.value, s.takes, s.shape)
+            })?;
+        }
+    }
+    Ok(news)
 }
 
 /// Sends what of `now` differs from `old`, or all of it.
@@ -155,11 +212,11 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
             ev::focused_output(out, object, &now.focused_output)
         })?;
     }
-    let hears_lock = cx
-        .objects
-        .get(object)
-        .is_some_and(|o| o.version >= LOCKED_SINCE);
-    if hears_lock && old.map_or(now.locked, |o| o.locked != now.locked) {
+    let version = cx.objects.get(object).map_or(0, |o| o.version);
+    if version >= SETTINGS_SINCE {
+        news |= tell_settings(cx, object, now, old)?;
+    }
+    if version >= LOCKED_SINCE && old.map_or(now.locked, |o| o.locked != now.locked) {
         news = true;
         let locked = u32::from(now.locked);
         cx.send(object, |out| ev::locked(out, object, locked))?;
@@ -208,6 +265,16 @@ impl Server {
             self.on_client(client, |cx| tell(cx, object, snapshot, since));
         }
         self.shared.ipc.told = std::mem::replace(snapshot, old);
+    }
+
+    /// Tells a shell that what it set means nothing.
+    pub fn refuse_set(&mut self, asked: &Asked, why: &str) {
+        self.on_client(asked.client, |cx| match cx.resources.data(asked.object) {
+            Data::XicShell => cx.send(asked.object, |out| {
+                ev::refused(out, asked.object, &asked.name, why)
+            }),
+            _ => Ok(()),
+        });
     }
 
     /// Hands a listener the state as text, in a file of its own.

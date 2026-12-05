@@ -1,0 +1,117 @@
+//! What the requests of every client share: the globals, the seat, the
+//! monitor and whatever else is the compositor's rather than one client's.
+
+use std::fs::File;
+use std::time::Duration;
+
+use super::*;
+use crate::backend::fence::Timelines;
+use crate::surface::timing;
+
+/// What requests of every client may read and change.
+#[derive(Debug)]
+pub struct Shared {
+    pub globals: &'static [Global],
+    pub effects: effects::Effects,
+    pub(super) serial: u32,
+    /// How many input events have had a serial.
+    pub(super) inputs: u32,
+    /// The time of the last clock input.
+    pub now: Duration,
+    /// What clients' windows have asked of whatever arranges them.
+    pub wishes: Vec<Wish>,
+    /// The monitor's size; `(0, 0)` until there is one.
+    pub screen: (i32, i32),
+    /// The size a window opened now would get; `(0, 0)` if unknown.
+    pub new_window_size: (i32, i32),
+    /// The window with keyboard focus.
+    pub focus: Option<WindowRef>,
+    pub outputs: Outputs,
+    /// The keymap keyboards are given, and its size.
+    pub keymap: Option<(File, u32)>,
+    pub seat: Seat,
+    /// The drag going on, and the drop being fetched.
+    pub dnd: Dnd,
+    pub dnd_actions: Actions,
+    /// What drag targets said, until their sources are told.
+    pub dnd_replies: Vec<(ClientId, u32, Reply)>,
+    /// Data sources destroyed since the last look.
+    pub gone_sources: Vec<(ClientId, u32)>,
+    /// The session lock.
+    pub lock: Lock,
+    pub layers: Layers,
+    pub idle: Idle,
+    pub ipc: Ipc,
+    /// A surface that has the keyboard instead of any window.
+    pub keyboard: Option<(ClientId, u32)>,
+    /// The grabbing popup that has the keyboard in place of its window,
+    /// which keeps the focus.
+    pub menu: Option<(ClientId, u32)>,
+    pub grabs: Grabs,
+    /// Who has the selections.
+    pub boards: Boards,
+    /// Some surface may show something new since the last picture.
+    pub changed: bool,
+    /// What clients may share as dmabufs; `None` without a renderer for it.
+    pub dmabuf: Option<Offer>,
+    /// Whether clients' buffers are ready.
+    pub fences: Fences,
+    /// What recordings keep of what was asked of the system.
+    pub answers: Answers,
+    /// Clients' synchronization timelines; `None` without a GPU for them.
+    pub timelines: Option<Timelines>,
+    /// How many dmabufs have been made: their serials.
+    pub imports: u64,
+    pub tokens: Tokens,
+    /// What the pointer should look like, and whether that changed.
+    pub cursor: Cursor,
+    pub cursor_changed: bool,
+    /// The pointer constraint in force.
+    pub held: Option<Held>,
+    /// The client the user took the pointer back from: nothing of it takes
+    /// hold again until they click on it, or move the pointer away from it.
+    pub dismissed: Option<Dismissed>,
+    /// Where the pointer is to be moved to: what an unlocked client hinted.
+    pub warp: Option<(i32, i32)>,
+    /// Counts the frames shown.
+    pub frames: u64,
+    /// A frame is reading clients' dmabufs and nothing carries its fence to
+    /// them.
+    pub reading: bool,
+    /// The number of the latest picture made for a display that says when it
+    /// shows them; 0 if none was.
+    pub composed: u64,
+    /// The latest refresh it showed one at, and the nanoseconds between two.
+    pub display: Option<(Duration, u32)>,
+    /// How long after being made it shows them.
+    pub latency: timing::Latency,
+}
+
+impl Shared {
+    /// Whether a global is there to be had.
+    pub fn offers(&self, iface: wire::proto::Iface) -> bool {
+        use wire::proto::Iface;
+        match iface {
+            Iface::ZwpLinuxDmabufV1 => self.dmabuf.is_some(),
+            // Explicit synchronization covers dmabufs only.
+            Iface::WpLinuxDrmSyncobjManagerV1 => self.dmabuf.is_some() && self.timelines.is_some(),
+            _ => true,
+        }
+    }
+
+    /// When a commit not to be shown before `target` may take effect.
+    pub fn release_at(&self, target: Duration) -> Duration {
+        timing::release_for(target, self.display, self.latency.refreshes())
+    }
+
+    pub fn next_serial(&mut self) -> u32 {
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
+    }
+
+    /// A serial for an input event; see [`Visit`].
+    pub(super) fn next_input_serial(&mut self) -> u32 {
+        self.inputs = self.inputs.wrapping_add(1) & (u32::MAX >> 1);
+        visit::input_serial(self.inputs)
+    }
+}

@@ -3,8 +3,8 @@
 
 use layout::{Action, WindowId, WorkspaceId};
 
-use super::Desktop;
 use super::clients::CONNECTOR;
+use super::{Desktop, settings};
 use crate::handlers::xic_shell_v1;
 use crate::input::bindings::Spawn;
 use crate::server::{Order, ShellWish, Snapshot, WindowInfo, WorkspaceInfo};
@@ -61,6 +61,7 @@ impl Desktop {
         into.windows.sort_unstable_by_key(|w| w.number);
         into.focused_output.clear();
         into.focused_output.push_str(CONNECTOR);
+        self.write_settings(into);
     }
 
     fn number_of(&self, window: WindowId) -> u32 {
@@ -77,6 +78,16 @@ impl Desktop {
     fn is_fullscreen(&self, window: WindowId) -> bool {
         let mut columns = self.layout.workspaces().iter().flat_map(|w| w.columns());
         columns.any(|c| c.fullscreen() && c.windows().contains(&window))
+    }
+
+    /// Does what the shell asked to have set; `Err` says why it means
+    /// nothing. A locked session is left as it is.
+    pub fn shell_set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let change = settings::read(name, value)?;
+        if !self.locked {
+            self.change(change);
+        }
+        Ok(())
     }
 
     /// Asks a client's window to close; one of xic's own closes at once.

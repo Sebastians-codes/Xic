@@ -90,7 +90,8 @@ nothing while closed. Open, it reads stats straight from the kernel every
 every 60 s), waking the loop through a pipe. Its clicks go through that
 worker too. The night light (`services/nightlight.rs`) is one `wlsunset`
 that xiq owns: debounced restarts, with state in
-`$XDG_STATE_HOME/xiq/nightlight.json`.
+`$XDG_STATE_HOME/xiq/nightlight.json`. Only that one is ever ended: another's,
+as a host desktop's under a nested xiq, is left alone.
 
 Helper processes that would stay on their own (`pactl subscribe`,
 `wlsunset`, the file index's `fd`) are tied to the bar with
@@ -212,7 +213,9 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
   generated from there) on xiq's one Wayland connection, which is the one xic
   trusts; no fd of its own. Window order by focus is kept here. Locking is
   asked of xic (`lock`), since a locker xiq started would not be trusted, and
-  `locked` is what the suspend waits for. Logging out is its `quit`.
+  `locked` is what the suspend waits for. Logging out is its `quit`. xic's
+  live settings come over the same protocol and are the settings panel's xic
+  page (`app/settings/xic.rs`), which names none of them.
 - niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
   pushed up front, incremental events after. Actions (`FocusWorkspace` by id)
   use a short-lived second connection.

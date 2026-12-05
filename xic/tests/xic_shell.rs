@@ -64,6 +64,7 @@ fn heard(server: &mut EventLoop, b: &mut Bar) -> Vec<Seen> {
                 | Seen::WindowClosed(_)
                 | Seen::FocusedOutput(_)
                 | Seen::ShellLocked(_)
+                | Seen::SetRefused(_)
                 | Seen::ShellDone
         )
     };
@@ -370,7 +371,7 @@ fn a_shell_of_the_first_version_neither_hears_of_the_lock_nor_asks_for_it() {
     c.get_registry();
     c.roundtrip(&mut server);
     let (global, version) = c.global("xic_shell_v1").unwrap();
-    assert_eq!(version, 2);
+    assert!(version >= 2);
     let id = c.bind(global, "xic_shell_v1", 1);
     let mut b = Bar { c, id };
     heard(&mut server, &mut b);

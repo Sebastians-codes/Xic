@@ -8,7 +8,9 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
+use crate::render::scale;
 use crate::render::scene::Look;
+use crate::server::{SettingInfo, Snapshot};
 
 /// The widest gap between windows, and ring around one, in pixels.
 const MOST_GAPS: i32 = 256;
@@ -37,12 +39,17 @@ pub enum Change {
     Blur(bool),
     BlurPasses(i32),
     BlurOffset(i32),
+    /// The monitor's, in 120ths.
+    Scale(u32),
+    FocusFollowsMouse(bool),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
 struct Key {
     name: &'static str,
     takes: &'static str,
+    /// How a settings page may step through it (`xic_shell_v1.setting`).
+    shape: &'static str,
     read: fn(&str) -> Option<Change>,
     show: fn(&Now<'_>) -> String,
 }
@@ -52,6 +59,8 @@ struct Now<'a> {
     layout: &'a Config,
     look: &'a Look,
     overlay: bool,
+    scale: u32,
+    follows: bool,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -60,21 +69,38 @@ const RING: &str = "pixels, 0 to 64";
 const RADIUS: &str = "pixels, 0 to 128";
 const OPACITY: &str = "above 0 and at most 1";
 
-const KEYS: [Key; 20] = [
+const KEYS: [Key; 22] = [
+    Key {
+        name: "focus-follows-mouse",
+        shape: "choice off on",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::FocusFollowsMouse),
+        show: |now| on_off(now.follows),
+    },
+    Key {
+        name: "scale",
+        shape: "number 1 3 0.25",
+        takes: "of the monitor, 1 to 3",
+        read: |v| monitor_scale(v).map(Change::Scale),
+        show: |now| (f64::from(now.scale) / f64::from(scale::ONE)).to_string(),
+    },
     Key {
         name: "gaps",
+        shape: "number 0 256 2",
         takes: "pixels, 0 to 256",
         read: |v| whole(v, MOST_GAPS).map(|g| Change::Layout(Tune::Gaps(g))),
         show: |now| now.layout.gaps.to_string(),
     },
     Key {
         name: "default-width",
+        shape: "number 0.1 1 0.05",
         takes: FRACTION,
         read: |v| fraction(v).map(|f| Change::Layout(Tune::DefaultWidth(f))),
         show: |now| now.layout.default_width.to_string(),
     },
     Key {
         name: "presets",
+        shape: "text",
         takes: "up to 16 rising shares, as 0.33,0.5,1",
         read: |v| presets(v).map(|p| Change::Layout(Tune::Presets(p))),
         show: |now| {
@@ -84,18 +110,21 @@ const KEYS: [Key; 20] = [
     },
     Key {
         name: "width-step",
+        shape: "number 0.05 0.5 0.05",
         takes: FRACTION,
         read: |v| fraction(v).map(|f| Change::Layout(Tune::WidthStep(f))),
         show: |now| now.layout.width_step.to_string(),
     },
     Key {
         name: "min-width",
+        shape: "number 0.05 0.5 0.05",
         takes: FRACTION,
         read: |v| fraction(v).map(|f| Change::Layout(Tune::MinWidth(f))),
         show: |now| now.layout.min_width.to_string(),
     },
     Key {
         name: "wheel-cooldown-ms",
+        shape: "number 0 1000 50",
         takes: "milliseconds, 0 to 10000",
         read: |v| {
             let ms = v.parse().ok().filter(|&ms| ms <= MOST_COOLDOWN_MS)?;
@@ -106,6 +135,7 @@ const KEYS: [Key; 20] = [
     },
     Key {
         name: "view-mode",
+        shape: "choice snap center",
         takes: "snap or center",
         read: |v| {
             let mode = match v {
@@ -122,6 +152,7 @@ const KEYS: [Key; 20] = [
     },
     Key {
         name: "spring-stiffness",
+        shape: "number 100 10000 100",
         takes: "a number, 100 to 100000",
         read: |v| {
             let k = v.parse().ok().filter(|k| STIFFNESS.contains(k))?;
@@ -131,36 +162,42 @@ const KEYS: [Key; 20] = [
     },
     Key {
         name: "background",
+        shape: "colour",
         takes: COLOUR,
         read: |v| colour(v).map(Change::Background),
         show: |now| format!("{:06x}", now.look.background),
     },
     Key {
         name: "focus-ring",
+        shape: "colour",
         takes: COLOUR,
         read: |v| colour(v).map(Change::FocusRing),
         show: |now| format!("{:06x}", now.look.focus_ring),
     },
     Key {
         name: "focus-ring-width",
+        shape: "number 0 16 1",
         takes: RING,
         read: |v| whole(v, MOST_RING).map(Change::FocusRingWidth),
         show: |now| now.look.focus_ring_width.to_string(),
     },
     Key {
         name: "client-ring-width",
+        shape: "number 0 16 1",
         takes: RING,
         read: |v| whole(v, MOST_RING).map(Change::ClientRingWidth),
         show: |now| now.look.client_ring_width.to_string(),
     },
     Key {
         name: "blur",
+        shape: "choice off on",
         takes: "on or off",
         read: |v| switch(v).map(Change::Blur),
         show: |now| on_off(now.look.blur.on),
     },
     Key {
         name: "blur-passes",
+        shape: "number 1 6 1",
         takes: "1 to 6",
         read: |v| {
             let passes = whole(v, MOST_PASSES).filter(|&p| p > 0)?;
@@ -170,36 +207,42 @@ const KEYS: [Key; 20] = [
     },
     Key {
         name: "blur-offset",
+        shape: "number 0 32 1",
         takes: "pixels, 0 to 32",
         read: |v| whole(v, MOST_OFFSET).map(Change::BlurOffset),
         show: |now| now.look.blur.offset.to_string(),
     },
     Key {
         name: "corner-radius",
+        shape: "number 0 128 2",
         takes: RADIUS,
         read: |v| whole(v, MOST_RADIUS).map(Change::CornerRadius),
         show: |now| now.look.corner_radius.to_string(),
     },
     Key {
         name: "layer-corner-radius",
+        shape: "number 0 128 2",
         takes: RADIUS,
         read: |v| whole(v, MOST_RADIUS).map(Change::LayerCornerRadius),
         show: |now| now.look.layer_corner_radius.to_string(),
     },
     Key {
         name: "active-opacity",
+        shape: "number 0.1 1 0.05",
         takes: OPACITY,
         read: |v| opacity(v).map(Change::ActiveOpacity),
         show: |now| now.look.active_opacity.to_string(),
     },
     Key {
         name: "inactive-opacity",
+        shape: "number 0.1 1 0.05",
         takes: OPACITY,
         read: |v| opacity(v).map(Change::InactiveOpacity),
         show: |now| now.look.inactive_opacity.to_string(),
     },
     Key {
         name: "overlay",
+        shape: "choice off on",
         takes: "on or off",
         read: |v| switch(v).map(Change::Overlay),
         show: |now| on_off(now.overlay),
@@ -230,6 +273,14 @@ fn opacity(value: &str) -> Option<f32> {
     value.parse().ok().filter(|&o| o > 0.0 && o <= 1.0)
 }
 
+/// A scale to the nearest 120th.
+fn monitor_scale(value: &str) -> Option<u32> {
+    let asked: f64 = value.parse().ok()?;
+    let steps = (asked * f64::from(scale::ONE)).round();
+    let fits = (f64::from(scale::ONE)..=f64::from(scale::MOST)).contains(&steps);
+    fits.then_some(steps as u32)
+}
+
 fn presets(value: &str) -> Option<Vec<f64>> {
     let shares = value.split(',').map(|one| fraction(one.trim()));
     let shares: Vec<f64> = shares.collect::<Option<_>>()?;
@@ -253,11 +304,7 @@ pub fn read(key: &str, value: &str) -> Result<Change, String> {
 impl Desktop {
     /// Every setting, as it is and as it may be: a line each.
     pub fn settings(&self) -> String {
-        let now = Now {
-            layout: self.layout.config(),
-            look: &self.look,
-            overlay: self.overlay_shown(),
-        };
+        let now = self.settings_now();
         let mut text = String::new();
         for key in &KEYS {
             let value = (key.show)(&now);
@@ -272,8 +319,42 @@ impl Desktop {
         self.look.blur.on
     }
 
+    fn settings_now(&self) -> Now<'_> {
+        Now {
+            layout: self.layout.config(),
+            look: &self.look,
+            overlay: self.overlay_shown(),
+            scale: self.scale(),
+            follows: self.follows_mouse,
+        }
+    }
+
+    /// Writes every setting into `into` for the shell, if any changed since
+    /// it was last written there.
+    pub(super) fn write_settings(&self, into: &mut Snapshot) {
+        if into.settings_version == self.settings_version && !into.settings.is_empty() {
+            return;
+        }
+        let now = self.settings_now();
+        into.settings.clear();
+        into.settings.extend(KEYS.iter().map(|key| SettingInfo {
+            name: key.name,
+            value: (key.show)(&now),
+            takes: key.takes,
+            shape: key.shape,
+        }));
+        into.settings_version = self.settings_version;
+    }
+
+    /// A setting changed: the shell is to hear.
+    pub(super) fn settings_touched(&mut self) {
+        self.settings_version += 1;
+        self.changed = true;
+    }
+
     /// Changes a setting until xic ends.
     pub fn change(&mut self, change: Change) {
+        self.settings_touched();
         match change {
             Change::Layout(tune) => return self.apply(Action::Tune(tune)),
             Change::Background(colour) => self.look.background = colour,
@@ -288,6 +369,8 @@ impl Desktop {
             Change::ActiveOpacity(opacity) => self.look.active_opacity = opacity,
             Change::InactiveOpacity(opacity) => self.look.inactive_opacity = opacity,
             Change::Overlay(shown) => return self.show_overlay(shown),
+            Change::Scale(scale) => return self.set_scale(scale),
+            Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,
         }
         self.dirty = true;
     }

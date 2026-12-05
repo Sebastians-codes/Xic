@@ -6,6 +6,7 @@ use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::time::Duration;
 
+use super::management::{Draft, Told};
 use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
@@ -86,6 +87,15 @@ pub enum Data {
     IdleInhibitor,
     /// An `xic_shell_v1`.
     XicShell,
+    /// A `zwlr_output_manager_v1` and what it has been told.
+    OutputManager(Box<Told>),
+    /// The `zwlr_output_head_v1` and a `zwlr_output_mode_v1` of ours.
+    OutputHead,
+    OutputMode,
+    /// A `zwlr_output_configuration_v1`.
+    OutputConfig(Box<Draft>),
+    /// What a configuration, by its id, asks of the head.
+    ConfigHead(u32),
 }
 
 /// The latest input serials, oldest overwritten.
