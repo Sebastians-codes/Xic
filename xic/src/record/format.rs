@@ -6,12 +6,13 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::backend::Event;
-use crate::desktop;
+use crate::desktop::{self, Plug};
 use crate::server::{Answer, HostDrag, MOST_TYPES, Trust};
 use crate::surface::dmabuf::Offered;
 
 mod drag;
 mod event;
+mod monitors;
 mod sharing;
 
 use event::{event, put_event};
@@ -58,6 +59,13 @@ pub enum Record<'a> {
     Clock(Duration),
     Due,
     Event(Event),
+    /// The same of a monitor the backend plugged in.
+    Monitor {
+        monitor: u32,
+        event: Event,
+    },
+    Plug(Box<Plug>),
+    Unplug(u32),
     /// What a held commit waited for happened.
     Ready {
         number: u64,
@@ -161,6 +169,12 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         Record::Event(event) => {
             out.push(6);
             put_event(out, *event);
+        }
+        Record::Monitor { monitor, event } => monitors::put_event_of(out, *monitor, *event),
+        Record::Plug(plug) => monitors::put_plug(out, plug),
+        Record::Unplug(number) => {
+            out.push(22);
+            put32(out, *number);
         }
         Record::Frame => out.push(7),
         Record::HostSelection { board, types } => {
@@ -324,6 +338,9 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         4 => Record::Clock(body.time()?),
         5 => Record::Due,
         6 => Record::Event(event(body)?),
+        20 => monitors::event_of(body)?,
+        21 => monitors::plug(body)?,
+        22 => Record::Unplug(body.u32()?),
         7 => Record::Frame,
         13 => Record::Ready {
             number: body.u64()?,

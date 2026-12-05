@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use wire::proto::{wl_keyboard, xdg_toplevel, xdg_wm_base};
 
+use layout::Rect;
+
 use super::{ClientId, Cx, Data, Fault, Order, Server, WindowRef};
 use crate::log::Level;
 use crate::shell::{Kind, Parent, XdgId};
@@ -148,23 +150,27 @@ impl Cx<'_> {
 }
 
 impl Cx<'_> {
-    /// Where a window geometry starts on the monitor: a toplevel's where it
-    /// was arranged, a popup's from its parent. Chains are short.
-    fn corner(&self, mut id: XdgId) -> Option<(i32, i32)> {
+    /// Where a window geometry starts among the monitors, and the monitor it
+    /// is on: a toplevel's where it was arranged, a popup's from its parent.
+    /// Chains are short.
+    pub(super) fn corner(&self, mut id: XdgId) -> Option<((i32, i32), Rect)> {
         let (mut x, mut y) = (0_i32, 0_i32);
         for _ in 0..=crate::shell::MAX_SURFACES {
             match &self.resources.shell.get(id)?.kind {
                 Kind::Toplevel(t) => {
                     let at = t.at?;
-                    return Some((x.saturating_add(at.0), y.saturating_add(at.1)));
+                    let (left, top, width, height) = t.screen;
+                    let at = (x.saturating_add(at.0), y.saturating_add(at.1));
+                    return Some((at, Rect::new(left, top, width, height)));
                 }
                 Kind::Popup(p) => {
                     (x, y) = (x.saturating_add(p.place.x), y.saturating_add(p.place.y));
                     match p.parent {
                         Parent::Xdg(parent) => id = parent,
                         Parent::Layer(object) => {
-                            let at = self.layer_origin_of(object)?;
-                            return Some((x.saturating_add(at.0), y.saturating_add(at.1)));
+                            let (at, screen) = self.layer_corner(object)?;
+                            let at = (x.saturating_add(at.0), y.saturating_add(at.1));
+                            return Some((at, screen));
                         }
                         Parent::Awaited(_) => return None,
                     }
@@ -175,26 +181,38 @@ impl Cx<'_> {
         None
     }
 
-    /// The monitor in the coordinates of a parent's window geometry, which
-    /// its popups are placed in.
+    /// Where a layer surface starts, and its monitor.
+    fn layer_corner(&self, object: u32) -> Option<((i32, i32), Rect)> {
+        let at = self.layer_origin_of(object)?;
+        let output = self.layer_output_of(object)?;
+        let bounds = self.shared.outputs.get(output)?.info.bounds();
+        Some((at, bounds))
+    }
+
+    /// The monitor of a parent in the coordinates of its window geometry,
+    /// which its popups are placed in.
     pub fn screen_around(&self, parent: Parent) -> Option<crate::surface::Rect> {
-        let (x, y) = match parent {
+        let ((x, y), screen) = match parent {
             Parent::Xdg(id) => self.corner(id)?,
-            Parent::Layer(object) => self.layer_origin_of(object)?,
+            Parent::Layer(object) => self.layer_corner(object)?,
             Parent::Awaited(_) => return None,
         };
-        let (width, height) = self.shared.screen;
-        (width > 0).then(|| crate::surface::Rect::new(-x, -y, width, height))
+        let size = screen.size;
+        (size.w > 0).then(|| {
+            let (left, top) = (screen.loc.x - x, screen.loc.y - y);
+            crate::surface::Rect::new(left, top, size.w, size.h)
+        })
     }
 }
 
 impl Server {
-    /// Where a window has been arranged.
-    pub fn set_window_at(&mut self, window: WindowRef, at: (i32, i32)) {
+    /// Where a window has been arranged, on the monitor lying at `screen`.
+    pub fn set_window_at(&mut self, window: WindowRef, at: (i32, i32), screen: Rect) {
         let client = self.clients.get_mut(window.client);
         let x = client.and_then(|c| c.resources.shell.get_mut(window.xdg));
         if let Some(Kind::Toplevel(t)) = x.map(|x| &mut x.kind) {
             t.at = Some(at);
+            t.screen = (screen.loc.x, screen.loc.y, screen.size.w, screen.size.h);
         }
     }
 

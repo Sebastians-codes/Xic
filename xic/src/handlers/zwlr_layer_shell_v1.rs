@@ -28,10 +28,11 @@ pub fn request(
     };
     let found = cx.resources.surface(wl_surface);
     let surface = found.ok_or(Fault::invalid_object(id, "not a surface"))?;
-    // One monitor so far: wherever it asks for is there.
-    if output.is_some_and(|o| !matches!(cx.resources.data(o), Data::Output(_))) {
-        return Err(Fault::invalid_object(id, "not an output"));
-    }
+    let output = match output.map(|o| cx.resources.data(o)) {
+        Some(&Data::Output(global)) => Some(global),
+        Some(_) => return Err(Fault::invalid_object(id, "not an output")),
+        None => None,
+    };
     if layer > 3 {
         return Err(Fault::protocol(id, error::INVALID_LAYER, "no such layer"));
     }
@@ -50,5 +51,5 @@ pub fn request(
     if let Some(s) = cx.resources.surfaces.get_mut(surface) {
         s.role = Role::Layer;
     }
-    cx.add_layer_surface(new, surface, wl_surface, layer)
+    cx.add_layer_surface(new, surface, wl_surface, layer, output)
 }

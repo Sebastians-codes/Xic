@@ -1,23 +1,30 @@
-//! Pictures: what is on the monitor now, showing it, and what the backend
-//! says of the ones shown.
+//! Pictures: what is on a monitor now, showing the nested window's, and
+//! what the backend says of the ones shown.
 
 use std::io;
 
 use super::{EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
-use crate::desktop::Desktop;
+use crate::desktop::{Desktop, OWN};
 use crate::render::scene::Scene;
 use crate::server::{self, Server};
 
-/// Writes what the monitor should show into `scene`.
-pub(super) fn compose(desktop: &mut Desktop, server: &Server, scene: &mut Scene) {
+/// Writes what monitor `number` should show into `scene`.
+pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene: &mut Scene) {
+    // Registry names start above 0: a monitor clients were not told of has
+    // nothing of theirs on it.
+    let connector = desktop.monitor(number).map(|m| m.connector());
+    let output = connector.and_then(|c| server.output_global(c)).unwrap_or(0);
     match server.locked() {
-        true => desktop.compose_locked(scene, |whole, out| server.compose_lock(whole, out)),
+        true => desktop.compose_locked(number, scene, |_, bounds, out| {
+            server.compose_lock(output, bounds, out);
+        }),
         false => desktop.compose_with(
+            number,
             scene,
             |window, rect, popups, out| server.compose(window, rect, popups, out),
-            |plane, out| server.compose_layers(plane, out),
+            |plane, out| server.compose_layers(plane, output, out),
             |window| server.always_opaque(window),
             |window, rect, out| server.compose_kept(window, rect, out),
         ),
@@ -35,12 +42,15 @@ struct Showed {
 
 impl EventLoop {
     /// What a backend says of frames, for the clients.
-    pub(super) fn tell_of_frames(&mut self, event: Event) {
+    pub(super) fn tell_of_frames(&mut self, number: u32, event: Event) {
+        // With one monitor there is nothing to tell apart.
+        let monitor = self.desktop.monitor(number).filter(|_| self.several());
+        let on = monitor.and_then(|m| self.server.output_global(m.connector()));
         match event {
-            Event::Frame => self.server.frame(),
+            Event::Frame => self.server.frame_on(on),
             Event::Reading => self.server.set_reading(true),
             Event::Drawn => self.server.set_reading(false),
-            Event::Composed { picture } => self.server.composed(picture),
+            Event::Composed { picture } => self.server.composed(picture, on),
             Event::Covered => self.server.lock_drawn(),
             Event::Presented {
                 picture,
@@ -55,11 +65,15 @@ impl EventLoop {
                     sequence,
                     flags,
                 };
-                self.server.answered(picture, Some(shown));
+                self.server.answered(picture, Some(shown), on);
             }
-            Event::Discarded { picture } => self.server.answered(picture, None),
+            Event::Discarded { picture } => self.server.answered(picture, None, on),
             _ => {}
         }
+    }
+
+    fn several(&self) -> bool {
+        self.desktop.monitors().nth(1).is_some()
     }
 
     /// Tells the server, if it has not heard, whether a frame is reading
@@ -114,7 +128,7 @@ impl EventLoop {
         if (new || waiting) && !held && ready {
             // The clock is only read for the overlay.
             let started = self.desktop.overlay_shown().then(cpu_time::thread);
-            compose(&mut self.desktop, &self.server, &mut self.scene);
+            compose(&mut self.desktop, &self.server, OWN, &mut self.scene);
             // And the host's next frame is asked for while a locker waits.
             let again =
                 self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();

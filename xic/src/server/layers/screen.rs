@@ -1,7 +1,7 @@
 //! Layer surfaces on the monitor: arranging them, drawing and hitting them,
 //! and which of them has the keyboard.
 
-use layout::{Point, Rect, Size};
+use layout::{Point, Rect};
 
 use super::arrange::{self, Item};
 use crate::render::scene::{Element, Plane};
@@ -14,6 +14,8 @@ pub struct Key {
     pub client: ClientId,
     pub object: u32,
     pub surface: SurfaceId,
+    /// Its monitor, by registry name.
+    pub output: u32,
     wl_surface: u32,
     made: u64,
 }
@@ -30,9 +32,14 @@ pub struct Layers {
     pub dirty: bool,
     /// Bottom layer first, and within a layer the oldest. Reused.
     list: Vec<Item<Key>>,
-    arranged_for: Size,
-    /// A fullscreen window covers the top layer.
-    covered: bool,
+    /// The monitors as they were when last arranged.
+    arranged_for: Option<u32>,
+    /// The monitors whose top layer a fullscreen window covers.
+    covered: Vec<u32>,
+    /// Reused for finding those now.
+    covering: Vec<u32>,
+    /// What each monitor leaves for its windows, as last arranged.
+    usable: Vec<(u32, Rect)>,
     /// The one the user clicked to type into.
     chosen: Option<(ClientId, u32)>,
 }
@@ -66,55 +73,116 @@ impl Layers {
 
     /// Whether it is where the user could see it.
     fn in_sight(&self, item: &Item<Key>) -> bool {
-        item.mapped && !(self.covered && item.wanted.layer == 2)
+        let covered = || self.covered.contains(&item.key.output);
+        item.mapped && !(item.wanted.layer == 2 && covered())
     }
 }
 
 impl Server {
-    /// Arranges the layer surfaces on a monitor of `size` again if anything
-    /// changed, tells them their sizes, and returns what is left for the
-    /// windows.
-    pub fn arrange_layers(&mut self, size: Size, covered: bool) -> Option<Rect> {
+    /// Arranges the layer surfaces on their monitors again if anything
+    /// changed, and tells them their sizes. `covered` says of a monitor, by
+    /// connector, whether a fullscreen window covers its top layer. Whether
+    /// it did: then [`Server::work_areas`] has news.
+    pub fn arrange_layers(&mut self, covered: impl Fn(&str) -> bool) -> bool {
         let layers = &mut self.shared.layers;
-        let stale = layers.dirty || layers.arranged_for != size || layers.covered != covered;
-        if !stale || size.w <= 0 {
-            return None;
+        let mut covering = std::mem::take(&mut layers.covering);
+        covering.clear();
+        let outputs = &self.shared.outputs;
+        covering.extend(
+            outputs
+                .iter()
+                .filter(|o| covered(&o.info.name))
+                .map(|o| o.global),
+        );
+        let serial = Some(outputs.serial());
+        let stale = layers.dirty || layers.arranged_for != serial || layers.covered != covering;
+        if !stale {
+            layers.covering = covering;
+            return false;
         }
-        (layers.dirty, layers.arranged_for, layers.covered) = (false, size, covered);
+        (layers.dirty, layers.arranged_for) = (false, serial);
+        layers.covering = std::mem::replace(&mut layers.covered, covering);
+        self.every_client(|cx| cx.close_orphaned_layers());
         self.gather_layers();
-        let whole = Rect::new(0, 0, size.w, size.h);
-        let usable = arrange::arrange(whole, &mut self.shared.layers.list);
+        self.place_layers();
         for index in 0..self.shared.layers.list.len() {
             self.tell_layer(index);
         }
         self.shared.changed = true;
-        Some(usable)
+        true
     }
 
-    /// Lists those that have asked to be arranged.
+    /// What each monitor, by connector, leaves for its windows, among all
+    /// monitors.
+    pub fn work_areas(&self) -> impl Iterator<Item = (&str, Rect)> {
+        let usable = self.shared.layers.usable.iter();
+        usable.filter_map(|&(output, area)| {
+            let output = self.shared.outputs.get(output)?;
+            Some((output.info.name.as_str(), area))
+        })
+    }
+
+    /// Lists those that have asked to be arranged. One that asked for no
+    /// monitor gets the focused one now, and keeps it.
     fn gather_layers(&mut self) {
+        let focused = self.shared.focused_output;
+        let first = self.shared.outputs.iter().next().map(|o| o.global);
+        let fallback = focused
+            .filter(|&o| self.shared.outputs.get(o).is_some())
+            .or(first);
         let list = &mut self.shared.layers.list;
         list.clear();
-        for (client, found) in self.clients.iter() {
-            let asked = found
-                .resources
-                .layers
-                .iter()
-                .filter(|l| l.asked || l.mapped);
-            list.extend(asked.map(|l| Item {
-                key: Key {
-                    client,
-                    object: l.object,
-                    surface: l.surface,
-                    wl_surface: l.wl_surface,
-                    made: l.made,
-                },
-                wanted: l.current,
-                mapped: l.mapped,
-                at: Rect::default(),
-            }));
+        for index in 0..self.clients.capacity() {
+            let Some(client) = self.clients.handle_at(index) else {
+                continue;
+            };
+            let Some(found) = self.clients.get_mut(client) else {
+                continue;
+            };
+            for l in found.resources.layers.iter_mut() {
+                if l.closed || !(l.asked || l.mapped) {
+                    continue;
+                }
+                let Some(output) = l.output.or(fallback) else {
+                    continue;
+                };
+                l.output = Some(output);
+                list.push(Item {
+                    key: Key {
+                        client,
+                        object: l.object,
+                        surface: l.surface,
+                        output,
+                        wl_surface: l.wl_surface,
+                        made: l.made,
+                    },
+                    wanted: l.current,
+                    mapped: l.mapped,
+                    at: Rect::default(),
+                });
+            }
         }
-        list.sort_unstable_by_key(|i| (i.wanted.layer, i.key.made));
+    }
+
+    /// Places each monitor's, and orders all bottom first.
+    fn place_layers(&mut self) {
+        let layers = &mut self.shared.layers;
+        let order = |i: &Item<Key>| (i.key.output, i.wanted.layer, i.key.made);
+        layers.list.sort_unstable_by_key(order);
+        layers.usable.clear();
+        for output in self.shared.outputs.iter() {
+            let from = layers
+                .list
+                .partition_point(|i| i.key.output < output.global);
+            let to = layers
+                .list
+                .partition_point(|i| i.key.output <= output.global);
+            let usable = arrange::arrange(output.info.bounds(), &mut layers.list[from..to]);
+            layers.usable.push((output.global, usable));
+        }
+        layers
+            .list
+            .sort_unstable_by_key(|i| (i.wanted.layer, i.key.made));
     }
 
     fn tell_layer(&mut self, index: usize) {
@@ -143,12 +211,15 @@ impl Server {
         Some(arrange::settle(item.at, actual, item.wanted.anchor))
     }
 
-    /// Appends what the layer surfaces of a plane show.
-    pub fn compose_layers(&self, plane: Plane, out: &mut Vec<Element>) {
+    /// Appends what the layer surfaces of a plane show on the monitor of
+    /// registry name `output`; of popups and what is dragged, all there is,
+    /// as they reach across monitors.
+    pub fn compose_layers(&self, plane: Plane, output: u32, out: &mut Vec<Element>) {
         if plane == Plane::Drag {
             return self.compose_drag_icon(out);
         }
-        for item in self.shared.layers.on(plane) {
+        let here = |i: &&Item<Key>| plane == Plane::Popups || i.key.output == output;
+        for item in self.shared.layers.on(plane).filter(here) {
             let found = self.client(item.key.client).zip(self.layer_origin(item));
             let Some((client, origin)) = found else {
                 continue;

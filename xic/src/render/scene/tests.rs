@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use layout::{Action, Config, Effect, MonitorInfo, WindowId, WorkspaceDecl, WorkspaceId};
+use layout::{
+    Action, Config, Effect, MonitorId, MonitorInfo, MonitorName, WindowId, WorkspaceDecl,
+    WorkspaceId,
+};
 
 use super::*;
 
@@ -9,6 +12,13 @@ const B: Rect = Rect::new(1000, 200, 800, 600);
 
 fn id(name: &str) -> MonitorId {
     MonitorId::new("make", name, "0")
+}
+
+fn named(name: &str) -> MonitorName {
+    MonitorName {
+        id: id(name),
+        connector: name.to_owned(),
+    }
 }
 
 /// Two monitors, B to the right of A and lower, each with a workspace that
@@ -52,7 +62,7 @@ fn two_monitors() -> (Layout, [WindowId; 2]) {
 fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rect, bool)>) {
     let mut scene = Scene::default();
     let mut asked = Vec::new();
-    let monitor = id(name);
+    let monitor = named(name);
     let look = Look::default();
     let stage = Stage {
         layout,
@@ -77,8 +87,9 @@ fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rec
 #[test]
 fn each_monitor_shows_its_own_windows_in_its_own_coordinates() {
     let (layout, windows) = two_monitors();
-    for (window, name, place) in [(windows[0], "a", A), (windows[1], "b", B)] {
-        let global = layout.placement(window).expect("placed").rect;
+    let placed = windows.map(|w| layout.placement(w).expect("placed").rect);
+    for (at, name, place) in [(0, "a", A), (1, "b", B)] {
+        let global = placed[at];
         let own = Rect::new(
             global.loc.x - place.loc.x,
             global.loc.y - place.loc.y,
@@ -86,7 +97,14 @@ fn each_monitor_shows_its_own_windows_in_its_own_coordinates() {
             global.size.h,
         );
         let (scene, asked) = scene(&layout, name, place);
-        assert_eq!(asked, [(window, own, false), (window, own, true)], "{name}");
+        // Its window's contents, then the popups of every monitor's, all
+        // asked for where they are among the monitors.
+        let wanted = [
+            (windows[at], global, false),
+            (windows[0], placed[0], true),
+            (windows[1], placed[1], true),
+        ];
+        assert_eq!(asked, wanted, "{name}");
         // The background covers the monitor from its corner.
         let whole = Rect::new(0, 0, place.size.w, place.size.h);
         assert_eq!(scene.elements[0].rect, whole);
@@ -101,11 +119,51 @@ fn each_monitor_shows_its_own_windows_in_its_own_coordinates() {
     }
 }
 
+#[test]
+fn what_is_asked_for_among_the_monitors_is_brought_to_the_one_drawn() {
+    let (layout, windows) = two_monitors();
+    let monitor = named("b");
+    let look = Look::default();
+    let stage = Stage {
+        layout: &layout,
+        monitor: &monitor,
+        origin: B.loc,
+        size: B.size,
+        look: &look,
+        fades: &Fades::default(),
+        now: Duration::ZERO,
+    };
+    let mut scene = Scene::default();
+    let global = layout.placement(windows[1]).expect("placed").rect;
+    let sources = Sources {
+        paint: |_| Paint::Client { opaque: false },
+        contents: |_, rect, popups: bool, out: &mut Vec<Element>| {
+            if !popups {
+                out.push(Element::new(Content::Fill, rect, 7));
+            }
+        },
+        layers: |plane, out: &mut Vec<Element>| {
+            if plane == Plane::Overlay {
+                out.push(Element::new(Content::Fill, B, 8));
+            }
+        },
+        kept: |_, _, _: &mut Vec<Element>| {},
+        opaque: |_| false,
+    };
+    build(&mut scene, stage, sources);
+    let at = |colour| {
+        let found = scene.elements.iter().find(|e| e.colour == colour);
+        found.expect("drawn").rect
+    };
+    assert_eq!(at(7).loc, local(global, B.loc).loc);
+    assert_eq!(at(8), Rect::new(0, 0, B.size.w, B.size.h));
+}
+
 /// What the one monitor's scene is with this look, a client's window saying
 /// it shows one element, and one layer element on each plane asked for.
 fn looked(layout: &Layout, look: &Look) -> Scene {
     let mut scene = Scene::default();
-    let monitor = id("a");
+    let monitor = named("a");
     let stage = Stage {
         layout,
         monitor: &monitor,
@@ -151,7 +209,8 @@ fn windows_and_layers_get_their_corners_and_popups_stay_as_they_are() {
     let scene = looked(&layout, &look);
     assert_eq!(effects_of(&scene, 1), [(10, 0.5)]);
     assert_eq!(effects_of(&scene, 2), [(6, 1.0); 3]);
-    assert_eq!(effects_of(&scene, 3), [(0, 1.0)]);
+    // The popups of both monitors' windows.
+    assert_eq!(effects_of(&scene, 3), [(0, 1.0); 2]);
     assert_eq!(effects_of(&scene, 4), [(0, 1.0); 2]);
 }
 

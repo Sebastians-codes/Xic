@@ -2,7 +2,7 @@
 
 use std::os::fd::OwnedFd;
 
-use wire::proto::{Iface, wl_output, wl_registry, wp_fractional_scale_v1};
+use wire::proto::{Iface, wl_output, wl_registry, zxdg_output_v1};
 
 use super::outputs::Change;
 use super::{ClientId, Cx, Data, Fault, OutputInfo, Server};
@@ -67,20 +67,52 @@ impl Cx<'_> {
             .find(|&object| object > id)
     }
 
-    /// Tells every surface that asked what scale to draw at.
-    fn rescale(&mut self) -> Result<(), Fault> {
-        let scale = self.shared.outputs.scale();
-        self.each(
-            |d| matches!(d, Data::Fraction(_)),
-            |cx, object, _| {
-                cx.send(object, |out| {
-                    wp_fractional_scale_v1::ev::preferred_scale(out, object, scale)
-                })
-            },
-        )
+    /// Everything about a monitor behind a new `zxdg_output_v1`, made for
+    /// the `wl_output` object `of`.
+    pub fn introduce_xdg_output(&mut self, object: u32, global: u32, of: u32) -> Result<(), Fault> {
+        let Some(info) = self.shared.outputs.get(global).map(|o| o.info.clone()) else {
+            return Ok(());
+        };
+        let version = self.objects.get(object).map_or(1, |o| o.version);
+        if version >= 2 {
+            self.send(object, |out| {
+                zxdg_output_v1::ev::name(out, object, &info.name)?;
+                zxdg_output_v1::ev::description(out, object, &info.model)
+            })?;
+        }
+        self.place_xdg_output(object, global)?;
+        // From version 3 on `wl_output.done` ends what belongs together.
+        let done = self.objects.get(of).is_some_and(|o| o.version >= 2);
+        match version {
+            ..3 => Ok(()),
+            _ if done => self.send(of, |out| wl_output::ev::done(out, of)),
+            _ => Ok(()),
+        }
+    }
+
+    fn place_xdg_output(&mut self, object: u32, global: u32) -> Result<(), Fault> {
+        let Some(info) = self.shared.outputs.get(global).map(|o| o.info.clone()) else {
+            return Ok(());
+        };
+        let version = self.objects.get(object).map_or(1, |o| o.version);
+        self.send(object, |out| {
+            let ((x, y), (w, h)) = (info.position, info.size);
+            zxdg_output_v1::ev::logical_position(out, object, x, y)?;
+            zxdg_output_v1::ev::logical_size(out, object, w, h)?;
+            match version {
+                ..3 => zxdg_output_v1::ev::done(out, object),
+                _ => Ok(()),
+            }
+        })
     }
 
     fn redescribe(&mut self, global: u32) -> Result<(), Fault> {
+        // First what the `wl_output.done` below ends too.
+        for object in 0..self.resources.objects() {
+            if matches!(self.resources.data(object), Data::XdgOutput(g) if *g == global) {
+                self.place_xdg_output(object, global)?;
+            }
+        }
         for object in 0..self.resources.objects() {
             if matches!(self.resources.data(object), Data::Output(g) if *g == global) {
                 self.describe_output(object, global)?;
@@ -117,14 +149,10 @@ impl Server {
     }
 
     fn change_output(&mut self, info: OutputInfo) {
-        let rescaled = info.scale != self.shared.outputs.scale();
         match self.shared.outputs.set(info) {
             Change::None => {}
             Change::Added(global) => self.each_client(|cx| cx.announce_output(global, true)),
             Change::Updated(global) => self.each_client(|cx| {
-                if rescaled {
-                    cx.rescale()?;
-                }
                 cx.redescribe(global)?;
                 cx.resize_lock_surfaces(global)
             }),
@@ -134,7 +162,31 @@ impl Server {
     pub fn remove_output(&mut self, name: &str) {
         if let Some(global) = self.shared.outputs.remove(name) {
             self.each_client(|cx| cx.announce_output(global, false));
+            self.shared.changed = true;
+            self.tell_managers();
         }
+    }
+
+    /// Removes every monitor `keep` does not know by its name.
+    pub fn retain_outputs(&mut self, keep: impl Fn(&str) -> bool) {
+        loop {
+            let all = self.shared.outputs.iter();
+            let gone = all.map(|o| &o.info.name).find(|n| !keep(n)).cloned();
+            let Some(gone) = gone else {
+                return;
+            };
+            self.remove_output(&gone);
+        }
+    }
+
+    /// The registry name of the monitor of this connector.
+    pub fn output_global(&self, name: &str) -> Option<u32> {
+        self.shared.outputs.named(name).map(|o| o.global)
+    }
+
+    /// Says which monitor has the keyboard's focus.
+    pub fn focus_output(&mut self, name: Option<&str>) {
+        self.shared.focused_output = name.and_then(|n| self.output_global(n));
     }
 
     /// The keymap new keyboards get, as a backend provides it.

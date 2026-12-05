@@ -1,0 +1,100 @@
+//! Monitors coming and going, and what backends report of them.
+
+use layout::{Point, Size};
+
+use super::frames::compose;
+use super::{EventLoop, Input};
+use crate::backend::Event;
+use crate::desktop::{OWN, Plug};
+use crate::log::Level;
+use crate::render::cpu::Canvas;
+use crate::render::scene::Scene;
+use crate::server::ClientPixels;
+
+impl EventLoop {
+    /// Something a backend reports of monitor `number`.
+    pub(super) fn backend_event(&mut self, number: u32, event: Event) {
+        if let Event::Relative(motion) = event {
+            self.server.user_active();
+            self.server.relative_motion(motion);
+            return;
+        }
+        let event = self.desktop.in_logical(number, event);
+        if event.from_the_user() {
+            self.server.user_active();
+        }
+        // A locked pointer doesn't move: nothing else to do.
+        let Some(event) = self.restrained(event) else {
+            return;
+        };
+        self.tell_of_frames(number, event);
+        if let Event::Pointer { x, y } = event {
+            let above = self.above_windows(Point { x, y });
+            self.desktop.set_on_popup(above);
+        }
+        self.desktop
+            .handle_on(number, event, self.server.shared.now);
+        self.user_moved(event);
+    }
+
+    pub(super) fn plug(&mut self, plug: &Plug) {
+        if !self.desktop.plug(plug) {
+            let (number, connector) = (plug.number, &plug.connector);
+            crate::log!(Level::Warn, "no monitor {number} on \"{connector}\" can be");
+        }
+    }
+
+    /// Puts the backend's own monitor at `origin` among all, until a backend
+    /// can say where its monitors are. Not recorded.
+    pub fn place_monitor(&mut self, origin: Point) {
+        self.desktop.set_origin(origin);
+        self.arrange();
+    }
+
+    /// What the backend's own monitor would show now, drawn whole: the
+    /// picture without a backend to show it.
+    pub fn picture(&mut self) -> (Size, Vec<u32>) {
+        self.picture_of(OWN)
+    }
+
+    /// The same of monitor `number`; empty if there is none.
+    pub fn picture_of(&mut self, number: u32) -> (Size, Vec<u32>) {
+        self.with_pixels_of(number, |scene, pixels| {
+            let size = scene.size;
+            let mut drawn = vec![0; (size.w * size.h) as usize];
+            let mut canvas = Canvas {
+                pixels: &mut drawn,
+                size,
+            };
+            let whole = layout::Rect::new(0, 0, size.w, size.h);
+            canvas.draw(scene, &[whole], pixels);
+            (size, drawn)
+        })
+    }
+
+    /// Hands whatever would draw the backend's own monitor its scene and the
+    /// clients' pixels.
+    pub fn with_pixels<T>(&mut self, draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T) -> T {
+        self.with_pixels_of(OWN, draw)
+    }
+
+    /// The same for monitor `number`.
+    pub fn with_pixels_of<T>(
+        &mut self,
+        number: u32,
+        draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T,
+    ) -> T {
+        let mut scene = Scene::default();
+        compose(&mut self.desktop, &self.server, number, &mut scene);
+        let mut pixels = self.server.pixels();
+        let drawn = draw(&scene, &mut pixels);
+        pixels.finish();
+        self.arrange();
+        drawn
+    }
+
+    /// Plugs a monitor in, as a backend does.
+    pub fn plug_monitor(&mut self, plug: Plug) {
+        self.input(Input::Plug(Box::new(plug)));
+    }
+}

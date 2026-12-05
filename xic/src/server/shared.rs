@@ -20,8 +20,8 @@ pub struct Shared {
     pub now: Duration,
     /// What clients' windows have asked of whatever arranges them.
     pub wishes: Vec<Wish>,
-    /// The monitor's size; `(0, 0)` until there is one.
-    pub screen: (i32, i32),
+    /// The monitor with the keyboard's focus, by registry name.
+    pub focused_output: Option<u32>,
     /// The size a window opened now would get; `(0, 0)` if unknown.
     pub new_window_size: (i32, i32),
     /// The window with keyboard focus.

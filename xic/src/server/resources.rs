@@ -75,6 +75,8 @@ pub enum Data {
     Tearing(SurfaceId),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
+    /// A `zxdg_output_v1` of the output of this registry name.
+    XdgOutput(u32),
     /// An `ext_session_lock_v1`.
     SessionLock,
     /// An `ext_session_lock_surface_v1`.
@@ -153,7 +155,7 @@ pub struct Resources {
     pub(super) deferred: Vec<(BufferId, Option<u32>)>,
     /// Presentation feedbacks of pictures the display has not answered for,
     /// each with the picture's number.
-    pub(super) awaiting: VecDeque<(u32, u32)>,
+    pub(super) awaiting: VecDeque<(u32, u32, u32)>,
     /// Explicit synchronization.
     pub sync: Sync,
     /// Serials of the input this client was sent lately.

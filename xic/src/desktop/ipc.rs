@@ -3,7 +3,6 @@
 
 use layout::{Action, WindowId, WorkspaceId};
 
-use super::clients::CONNECTOR;
 use super::{Desktop, settings};
 use crate::handlers::xic_shell_v1;
 use crate::input::bindings::Spawn;
@@ -25,7 +24,6 @@ impl Desktop {
     pub fn snapshot(&self, into: &mut Snapshot) {
         let layout = &self.layout;
         let current = layout.current_workspace();
-        let active = layout.active_workspace(&self.monitor);
         let count = layout.workspaces().len();
         into.workspaces.resize_with(count, WorkspaceInfo::default);
         into.windows.clear();
@@ -39,8 +37,10 @@ impl Desktop {
             info.name.clear();
             info.name.push_str(workspace.name());
             info.output.clear();
-            info.output.push_str(CONNECTOR);
-            info.state = if active == Some(id) { ACTIVE } else { 0 };
+            let host = layout.host_info(id);
+            info.output.push_str(host.map_or("", |m| &m.connector));
+            let shown = layout.shown().any(|w| w == id);
+            info.state = if shown { ACTIVE } else { 0 };
             if current == id {
                 info.state |= WS_FOCUSED;
             }
@@ -60,7 +60,9 @@ impl Desktop {
         }
         into.windows.sort_unstable_by_key(|w| w.number);
         into.focused_output.clear();
-        into.focused_output.push_str(CONNECTOR);
+        let focused = layout.focused_info();
+        into.focused_output
+            .push_str(focused.map_or("", |m| &m.connector));
         self.write_settings(into);
     }
 

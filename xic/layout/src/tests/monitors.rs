@@ -160,3 +160,22 @@ fn work_area_narrower_than_the_gaps_is_survived() {
     desk.open_n::<2>();
     desk.left();
 }
+
+#[test]
+fn accepts_focus_for_a_monitor_by_name_with_what_it_shows() {
+    let mut desk = Desk::new();
+    desk.act(Action::FocusMonitor(name_b()));
+    assert_eq!(desk.layout.focused_monitor(), Some(&id_b()));
+    assert_eq!(
+        Some(desk.layout.current_workspace()),
+        desk.layout.shown_on(&name_b())
+    );
+}
+
+#[test]
+fn rejects_focus_for_a_monitor_that_is_not_there_or_shows_nothing() {
+    let mut desk = Desk::new();
+    desk.act(Action::DisconnectMonitor(name_b()));
+    desk.act(Action::FocusMonitor(name_b()));
+    assert_eq!(desk.layout.focused_monitor(), Some(&id_a()));
+}

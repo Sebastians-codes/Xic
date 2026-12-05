@@ -55,7 +55,7 @@ impl Surfaces {
             let Some(id) = self.all.handle_at(index) else {
                 continue;
             };
-            if !self.visible(id) {
+            if !self.visible(id) || !self.on_beat(id) {
                 continue;
             }
             if let Some(surface) = self.all.get_mut(id)
@@ -73,6 +73,9 @@ impl Surfaces {
             let Some(id) = self.all.handle_at(index) else {
                 continue;
             };
+            if !self.on_beat(id) {
+                continue;
+            }
             let hidden = self.mapped(id) && !self.visible(id);
             if let Some(surface) = self.all.get_mut(id)
                 && (all && !hidden || surface.current.barrier == Barrier::Latched)

@@ -4,8 +4,31 @@
 use crate::input::bindings::Spawn;
 use std::time::Duration;
 
-/// The declared workspaces, in `Mod+1..0` order.
-pub const WORKSPACES: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+/// A monitor's make, model and serial.
+pub type Home = (&'static str, &'static str, &'static str);
+
+/// The laptop's panel and the monitor beside it (SPEC.md).
+pub const PANEL: Home = ("AU Optronics", "0xC1A5", "0x0000C1A5");
+pub const ASUS: Home = ("Ancor Communications Inc", "ASUS VG278HV", "F9LMTF146155");
+
+/// The declared workspaces, in `Mod+1..0` order, each with the monitor it
+/// belongs to.
+pub const WORKSPACES: [(&str, Home); 10] = [
+    ("1", PANEL),
+    ("2", PANEL),
+    ("3", PANEL),
+    ("4", PANEL),
+    ("5", PANEL),
+    ("6", ASUS),
+    ("7", ASUS),
+    ("8", ASUS),
+    ("9", ASUS),
+    ("10", ASUS),
+];
+
+/// Hosts the workspaces whose own monitor is missing, if it is there; else
+/// the first monitor does.
+pub const PRIMARY: Home = PANEL;
 
 /// The nested window's size when the host leaves it to us.
 pub const NESTED_SIZE: (i32, i32) = (1280, 800);

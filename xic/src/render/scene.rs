@@ -9,7 +9,7 @@ use std::fmt::Write;
 use std::time::Duration;
 
 use fading::closing;
-use layout::{Layout, MonitorId, Point, Rect, Size, WindowId};
+use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 use windows::windows;
 
 use super::blur::Blur;
@@ -288,9 +288,12 @@ fn focus_ring(look: &Look, rect: Rect, around: bool) -> Option<Element> {
     Some(ring)
 }
 
-/// Whether the focused window is fullscreen, and so over the top layer.
-pub fn covers_top(layout: &Layout) -> bool {
-    let placed = layout.focus().and_then(|w| layout.placement(w));
+/// Whether the window a monitor's workspace has focused is fullscreen, and so
+/// over its top layer.
+pub fn covers_top(layout: &Layout, monitor: &MonitorName) -> bool {
+    let shown = layout.shown_on(monitor).and_then(|ws| layout.workspace(ws));
+    let focused = shown.and_then(|ws| ws.focused_window());
+    let placed = focused.and_then(|w| layout.placement(w));
     placed.is_some_and(|p| p.fullscreen)
 }
 
@@ -298,7 +301,7 @@ pub fn covers_top(layout: &Layout) -> bool {
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
     pub layout: &'a Layout,
-    pub monitor: &'a MonitorId,
+    pub monitor: &'a MonitorName,
     /// Where the monitor is among all: the layout's coordinates are of all of
     /// them, the scene's the monitor's own.
     pub origin: Point,
@@ -309,10 +312,27 @@ pub struct Stage<'a> {
     pub now: Duration,
 }
 
-/// A rectangle of the layout as it lies on the monitor at `origin`.
+/// A rectangle among all monitors as it lies on the one at `origin`.
 fn local(rect: Rect, origin: Point) -> Rect {
-    let (x, y) = (rect.loc.x - origin.x, rect.loc.y - origin.y);
+    let (x, y) = (
+        rect.loc.x.saturating_sub(origin.x),
+        rect.loc.y.saturating_sub(origin.y),
+    );
     Rect::new(x, y, rect.size.w, rect.size.h)
+}
+
+/// Brings elements placed among all monitors to the one at `origin`.
+pub fn shift(elements: &mut [Element], origin: Point) {
+    if origin == Point::default() {
+        return;
+    }
+    for element in elements {
+        element.rect = local(element.rect, origin);
+        element.clip = element.clip.map(|c| local(c, origin));
+        if let Content::Backdrop(backdrop) = &mut element.content {
+            backdrop.area = local(backdrop.area, origin);
+        }
+    }
 }
 
 /// The corner radius and opacity a window is drawn with. One that covers the
@@ -360,18 +380,20 @@ fn append_window(
 fn plane(
     elements: &mut Vec<Element>,
     look: &Look,
-    which: Plane,
+    (which, origin): (Plane, Point),
     layers: &mut impl FnMut(Plane, &mut Vec<Element>),
 ) {
     let from = elements.len();
     layers(which, elements);
+    shift(&mut elements[from..], origin);
     for element in &mut elements[from..] {
         element.corner_radius = look.layer_corner_radius;
     }
 }
 
 /// What a scene asks for beyond the layout: what windows show, what lies on
-/// each plane, and what was kept of closed windows.
+/// each plane, and what was kept of closed windows. Places are asked for and
+/// answered among all monitors.
 pub struct Sources<P, C, L, K, O> {
     pub paint: P,
     pub contents: C,
@@ -381,8 +403,8 @@ pub struct Sources<P, C, L, K, O> {
     pub opaque: O,
 }
 
-/// Rebuilds `scene` with what the stage's monitor shows. Without that monitor
-/// it is left empty.
+/// Rebuilds `scene` with what the stage's monitor shows; popups and what is
+/// dragged come from every monitor, for those that reach here.
 pub fn build<P, C, L, K, O>(scene: &mut Scene, stage: Stage<'_>, sources: Sources<P, C, L, K, O>)
 where
     P: Fn(WindowId) -> Paint,
@@ -408,45 +430,55 @@ where
     } = stage;
     scene.size = size;
     scene.elements.clear();
-    let Some(shown) = layout.active_workspace(monitor) else {
-        return;
-    };
+    let shown = layout.shown_on(monitor);
     let whole = Rect::new(0, 0, size.w, size.h);
     let elements = &mut scene.elements;
     elements.push(Element::new(Content::Fill, whole, look.background));
-    let number = Content::Number(shown.0 as u32 + 1);
-    elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
-    plane(elements, look, Plane::Beneath, &mut layers);
-    let covered = covers_top(layout);
-    if covered {
-        plane(elements, look, Plane::Top, &mut layers);
+    if let Some(shown) = shown {
+        let number = Content::Number(shown.0 as u32 + 1);
+        elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
     }
-    let Some(workspace) = layout.workspace(shown) else {
-        return;
-    };
+    plane(elements, look, (Plane::Beneath, origin), &mut layers);
+    let covered = covers_top(layout, monitor);
+    if covered {
+        plane(elements, look, (Plane::Top, origin), &mut layers);
+    }
     // The workspace sliding away, while another takes its place.
     let leaving = layout.leaving(monitor).and_then(|ws| layout.workspace(ws));
     if let Some(leaving) = leaving {
         windows(elements, stage, leaving, &paint, &mut contents);
     }
-    let ring = windows(elements, stage, workspace, &paint, &mut contents);
+    let workspace = shown.and_then(|ws| layout.workspace(ws));
+    let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
     closing(elements, stage, &mut kept, &opaque);
     elements.extend(ring);
     if !covered {
-        plane(elements, look, Plane::Top, &mut layers);
+        plane(elements, look, (Plane::Top, origin), &mut layers);
     }
-    plane(elements, look, Plane::Overlay, &mut layers);
-    // Popups lie over every window.
-    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
-        if let Some(drawn) = layout.drawn(window) {
-            contents(window, local(drawn, origin), true, elements);
-        }
-    }
+    plane(elements, look, (Plane::Overlay, origin), &mut layers);
+    let from = elements.len();
+    popups(layout, elements, &mut contents);
     layers(Plane::Popups, elements);
     layers(Plane::Drag, elements);
+    shift(&mut elements[from..], origin);
     for element in elements {
         if let Content::Backdrop(backdrop) = &mut element.content {
             backdrop.blur = look.blur;
+        }
+    }
+}
+
+/// The popups of the windows every monitor shows: they lie over every window.
+fn popups(
+    layout: &Layout,
+    elements: &mut Vec<Element>,
+    contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+) {
+    for workspace in layout.shown().filter_map(|ws| layout.workspace(ws)) {
+        for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+            if let Some(drawn) = layout.drawn(window) {
+                contents(window, drawn, true, elements);
+            }
         }
     }
 }

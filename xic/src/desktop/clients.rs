@@ -6,12 +6,7 @@ use std::time::Duration;
 use layout::{Action, Effect, Point, Rect, WindowId};
 
 use super::Desktop;
-use crate::server::{Order, OutputInfo, WindowRef, Wish};
-
-/// What the one monitor is called, and how often it refreshes (mHz).
-pub(super) const CONNECTOR: &str = "nested";
-/// What the monitor is taken to refresh at until the display says.
-pub(super) const REFRESH: i32 = 60_000;
+use crate::server::{Order, WindowRef, Wish};
 
 #[derive(Default)]
 pub(super) struct Clients {
@@ -119,7 +114,7 @@ impl Desktop {
         self.clients.orders.push(order);
     }
 
-    /// Where the pointer is, while it is on the monitor.
+    /// Where the pointer is among the monitors, while it is on one.
     pub fn pointer(&self) -> Option<Point> {
         self.pointer
     }
@@ -130,13 +125,16 @@ impl Desktop {
         self.on_popup = on_popup;
     }
 
-    /// The clients' windows that are in sight, and where.
-    pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect)> {
+    /// The clients' windows that are in sight, where they are among the
+    /// monitors, and the monitor each is on: nothing of it shows or is hit
+    /// outside that.
+    pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
         self.clients.windows.iter().filter_map(|&(window, client)| {
             let placement = self.layout.placement(window)?;
+            let on = self.layout.monitor_info(placement.monitor)?;
             placement
                 .on_screen
-                .then(|| (client, self.local(placement.rect)))
+                .then_some((client, placement.rect, on.rect))
         })
     }
 
@@ -149,19 +147,5 @@ impl Desktop {
     pub fn new_window_size(&self) -> (i32, i32) {
         let size = self.layout.new_window_size();
         size.map_or((0, 0), |s| (s.w, s.h))
-    }
-
-    /// The monitor as clients are to see it; `None` until there is one.
-    pub fn output(&self) -> Option<OutputInfo> {
-        (self.size.w > 0).then(|| OutputInfo {
-            name: CONNECTOR.to_owned(),
-            make: self.monitor.make.clone(),
-            model: self.monitor.model.clone(),
-            position: (self.origin.x, self.origin.y),
-            size: (self.size.w, self.size.h),
-            window: (self.window.w, self.window.h),
-            scale: self.scale,
-            refresh: self.refresh,
-        })
     }
 }

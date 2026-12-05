@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::handle::{Handle, Slots};
-use crate::monitor::{Monitor, MonitorId, MonitorKey, MonitorName};
+use crate::monitor::{Monitor, MonitorId, MonitorInfo, MonitorKey, MonitorName};
 use crate::workspace::Workspace;
 
 pub type WindowId = Handle<Window>;
@@ -105,6 +105,33 @@ impl Layout {
     /// The monitor a workspace lives on now.
     pub fn workspace_monitor(&self, ws: WorkspaceId) -> Option<&MonitorId> {
         Some(&self.monitors[self.host_index(ws)?].info.id)
+    }
+
+    /// The workspace the monitor of this name shows; unlike
+    /// [`active_workspace`](Self::active_workspace) it tells alike ones apart.
+    pub fn shown_on(&self, monitor: &MonitorName) -> Option<WorkspaceId> {
+        self.monitors[self.monitor_named(monitor)?].active
+    }
+
+    /// The connected monitor an effect or a placement names.
+    pub fn monitor_info(&self, key: MonitorKey) -> Option<&MonitorInfo> {
+        let found = self.monitors.iter().find(|m| m.key == key);
+        found.map(|m| &m.info)
+    }
+
+    /// The monitor with keyboard focus.
+    pub fn focused_info(&self) -> Option<&MonitorInfo> {
+        self.monitors.get(self.focused).map(|m| &m.info)
+    }
+
+    /// The monitor a workspace lives on now.
+    pub fn host_info(&self, ws: WorkspaceId) -> Option<&MonitorInfo> {
+        Some(&self.monitors[self.host_index(ws)?].info)
+    }
+
+    /// The workspaces some monitor shows, in their order among monitors.
+    pub fn shown(&self) -> impl Iterator<Item = WorkspaceId> {
+        self.monitors.iter().filter_map(|m| m.active)
     }
 
     pub fn monitor_key(&self, monitor: &MonitorId) -> Option<MonitorKey> {

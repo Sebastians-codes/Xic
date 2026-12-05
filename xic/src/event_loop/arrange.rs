@@ -27,27 +27,24 @@ impl EventLoop {
                     self.server.refuse_set(&asked, &why);
                 }
             }
-            let covered = self.desktop.covers_top();
-            if let Some(work) = self.server.arrange_layers(self.desktop.size(), covered) {
-                self.desktop.set_work_area(work);
+            self.tell_monitors();
+            let desktop = &self.desktop;
+            if self.server.arrange_layers(|name| desktop.covers_top(name)) {
+                for (name, work) in self.server.work_areas() {
+                    self.desktop.set_work_area(name, work);
+                }
             }
             self.desktop.take_orders(&mut self.orders);
             for order in self.orders.drain(..) {
                 self.server.obey(order);
             }
-            if self.desktop.mode() != self.told_mode {
-                self.told_mode = self.desktop.mode();
-                if let Some(output) = self.desktop.output() {
-                    self.server.set_output(output);
-                }
-            }
             self.server.shared.new_window_size = self.desktop.new_window_size();
             self.server.set_blur(self.desktop.blurs());
-            let size = self.desktop.size();
-            self.server.shared.screen = (size.w, size.h);
-            for (window, rect) in self.desktop.client_windows() {
-                self.server.set_window_at(window, (rect.loc.x, rect.loc.y));
+            for (window, rect, screen) in self.desktop.client_windows() {
+                let at = (rect.loc.x, rect.loc.y);
+                self.server.set_window_at(window, at, screen);
             }
+            self.server.settle_places();
             self.server.settle_seat();
             self.desktop.set_locked(self.server.locked());
             self.desktop.set_grabbed(self.server.grabbed());
@@ -67,5 +64,22 @@ impl EventLoop {
         self.end_deaf_lockers();
         self.start_programs();
         self.tell_host();
+    }
+
+    /// Tells the clients of the monitors as they are now, and which has the
+    /// focus.
+    fn tell_monitors(&mut self) {
+        let version = self.desktop.monitors_version();
+        if version != self.told_monitors {
+            self.told_monitors = version;
+            let desktop = &self.desktop;
+            self.server
+                .retain_outputs(|name| desktop.monitors().any(|m| m.connector() == name));
+            for monitor in self.desktop.monitors() {
+                self.server.set_output(monitor.output());
+            }
+        }
+        let focused = self.desktop.focused_monitor();
+        self.server.focus_output(focused.map(|m| m.connector()));
     }
 }

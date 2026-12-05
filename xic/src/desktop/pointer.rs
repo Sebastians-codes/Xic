@@ -9,10 +9,10 @@ use layout::{Action, Point, WindowId};
 use super::Desktop;
 
 impl Desktop {
-    /// The window drawn at a point of the monitor.
+    /// The window drawn at a point among the monitors.
     fn window_at(&self, at: Point) -> Option<WindowId> {
-        let at = self.global(at);
-        let shown = self.layout.active_workspace(&self.monitor)?;
+        let monitor = self.monitors.at(at)?;
+        let shown = self.layout.shown_on(monitor.name())?;
         let columns = self.layout.workspace(shown)?.columns();
         let mut windows = columns.iter().flat_map(|c| c.windows());
         let found = windows.find(|&&window| {
@@ -29,9 +29,19 @@ impl Desktop {
         self.grabbed = grabbed;
     }
 
+    pub(super) fn lose_pointer(&mut self) {
+        (self.pointer, self.over, self.hovered) = (None, None, None);
+    }
+
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) {
-        self.pointer = Some(Point { x, y });
+        let at = Point { x, y };
+        let on = self.monitors.at(at).map(super::Monitor::number);
+        let entered = on != std::mem::replace(&mut self.over, on);
+        self.pointer = Some(at);
         if self.follows_mouse && !self.on_popup && !self.grabbed {
+            if entered {
+                self.focus_under(at);
+            }
             self.point(x, y);
         }
     }
@@ -44,7 +54,19 @@ impl Desktop {
         let outside = self.pointer.filter(|_| held && !self.on_popup);
         if let Some(at) = outside {
             self.hovered = None;
+            self.focus_under(at);
             self.point(at.x, at.y);
+        }
+    }
+
+    /// The monitor a point is on takes the focus, also with no window there.
+    fn focus_under(&mut self, at: Point) {
+        let Some(name) = self.monitors.at(at).map(|m| m.name().clone()) else {
+            return;
+        };
+        let focused = self.layout.focused_info().map(|i| &i.connector);
+        if focused != Some(&name.connector) {
+            self.apply(Action::FocusMonitor(name));
         }
     }
 

@@ -6,8 +6,9 @@ use wire::codec::Args;
 use wire::proto::ext_background_effect_manager_v1 as effects;
 use wire::proto::{
     Iface, wl_buffer, wl_callback, wl_display, wl_keyboard, wl_output, wl_registry, wl_seat,
-    wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zwp_linux_buffer_params_v1,
-    zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1, zxdg_toplevel_decoration_v1,
+    wl_shm, wl_surface, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base,
+    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1, zxdg_output_v1,
+    zxdg_toplevel_decoration_v1,
 };
 
 use super::Seen;
@@ -47,6 +48,26 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
             wl_callback::Event::parse(opcode, args).unwrap();
             Some(Seen::Done(object))
         }
+        Iface::WlSurface => match wl_surface::Event::parse(opcode, args).unwrap() {
+            wl_surface::Event::Enter { output } => Some(Seen::Onto {
+                surface: object,
+                output,
+                entered: true,
+            }),
+            wl_surface::Event::Leave { output } => Some(Seen::Onto {
+                surface: object,
+                output,
+                entered: false,
+            }),
+            _ => None,
+        },
+        Iface::ZxdgOutputV1 => match zxdg_output_v1::Event::parse(opcode, args).unwrap() {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => Some(Seen::LogicalPosition(x, y)),
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                Some(Seen::LogicalSize(width, height))
+            }
+            _ => None,
+        },
         Iface::WlShm => match wl_shm::Event::parse(opcode, args).unwrap() {
             wl_shm::Event::Format { format } => Some(Seen::Format(format)),
         },

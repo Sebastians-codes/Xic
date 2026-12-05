@@ -297,7 +297,8 @@ xic/                     cargo workspace
                          objects stand for), context.rs and configure.rs (what
                          handlers may do), windows.rs and wishes.rs (orders in,
                          wishes out), screens.rs and outputs.rs (wl_output,
-                         keymap), input.rs (keys, pointer), paint.rs (clients'
+                         keymap), places.rs (each surface's monitor),
+                         input.rs (keys, pointer), paint.rs (clients'
                          surfaces and pixels), selection.rs, registry.rs
                          (globals, gating), error.rs, invariants.rs
     handlers/            one file per protocol interface: what each request does
@@ -306,12 +307,12 @@ xic/                     cargo workspace
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
                          windows (clients.rs), keys.rs (binds or clients);
-                         builds the scene; screen.rs the monitor's pixels,
-                         scale and logical size, settings.rs the table behind
-                         `xic set` and the shell's settings. Only the layout
-                         knows where a monitor is among all: desktop and scene
-                         builder hand everything else the monitor's own
-                         coordinates
+                         builds each monitor's scene; monitors.rs their
+                         pixels, places, scales and logical sizes, settings.rs
+                         the table behind `xic set` and the shell's settings.
+                         The server, the pointer and where windows are said to
+                         be use the coordinates of all monitors; only a scene
+                         is in its monitor's own
     record/              XIC_RECORD writer, the file format, replay. Besides
                          the inputs it keeps the dmabuf offer and what the
                          system answered (server/answers.rs: descriptor
@@ -738,6 +739,20 @@ turns the keyboard off. Not there yet: input, a cursor, hotplug, a second
 monitor, the CPU renderer as a fallback. Tried on hardware only as far as
 framebuffers of Vulkan's images (eDP-2, 2560x1600 at 165.04 Hz, NVIDIA); the
 first run on a terminal is the user's.
+Several monitors exist too, so far without hardware. A backend plugs them in
+and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
+it reports of one; all recorded), each with its place, scale and rate. Each
+has its workspaces (the declared ones belong to SPEC.md's monitors, the panel
+the primary; those of a missing one move over and go home), its `wl_output`
+and `zxdg_output_v1`, its scene, its layer surfaces (the output asked for,
+else the focused one; closed when it goes) and its lock surface, with the
+blank where there is none. Moving the pointer onto a monitor focuses it.
+Surfaces hear which monitor they are on and its scale, and a monitor's frames
+and presentation reach only its own. Picture numbers are not shared between
+monitors. Not yet: output management of more than the first monitor, the
+scale setting of any other, commit timing by each monitor's own clock, and a
+lock told only once every monitor showed the cover (the backend says
+`Covered` when all have).
 **Done when:** xic starts from a TTY on the laptop and runs a session with
 the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in

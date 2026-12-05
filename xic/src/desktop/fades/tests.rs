@@ -1,4 +1,4 @@
-use layout::{Action, Config, Effect, Layout, MonitorId, MonitorInfo};
+use layout::{Action, Config, Effect, Layout, MonitorId, MonitorInfo, MonitorKey};
 
 use super::*;
 use crate::server::ClientId;
@@ -8,22 +8,26 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// Windows with names of their own, from a layout that opened them.
-fn windows<const N: usize>() -> [WindowId; N] {
+/// A layout with one monitor.
+fn laid_out() -> (Layout, MonitorId) {
     let mut layout = Layout::new(Config::default());
     let rect = Rect::new(0, 0, 1000, 600);
+    let id = MonitorId::new("make", "model", "0");
     let monitor = MonitorInfo {
-        id: MonitorId::new("make", "model", "0"),
+        id: id.clone(),
         connector: "x".to_owned(),
         rect,
         work: rect,
     };
+    let connect = Action::ConnectMonitor(monitor);
+    layout.apply(connect, Duration::ZERO, &mut Vec::new());
+    (layout, id)
+}
+
+/// Windows with names of their own, from a layout that opened them.
+fn windows<const N: usize>() -> [WindowId; N] {
+    let (mut layout, _) = laid_out();
     let mut effects = Vec::new();
-    layout.apply(
-        Action::ConnectMonitor(monitor),
-        Duration::ZERO,
-        &mut effects,
-    );
     std::array::from_fn(|_| {
         effects.clear();
         layout.apply(Action::OpenWindow, Duration::ZERO, &mut effects);
@@ -46,7 +50,13 @@ fn fades() -> Fades {
     Fades::new(ms(200))
 }
 
-const PLACE: (Rect, bool) = (Rect::new(10, 20, 300, 200), false);
+const RECT: Rect = Rect::new(10, 20, 300, 200);
+
+/// Where a window closed: any monitor's key will do.
+fn place() -> (Rect, bool, MonitorKey) {
+    let (layout, id) = laid_out();
+    (RECT, false, layout.monitor_key(&id).unwrap())
+}
 
 #[test]
 fn an_opening_window_grows_in_and_then_is_whole() {
@@ -74,7 +84,7 @@ fn a_closing_window_shrinks_out_and_is_let_go_when_done() {
     let [w] = windows();
     let window = client_window();
     let mut fades = fades();
-    fades.close(w, Gone::Client(window), PLACE, ms(0));
+    fades.close(w, Gone::Client(window), place(), ms(0));
     let shown = |fades: &Fades, at: u64| fades.closing(ms(at)).map(|c| c.1).next();
     assert_eq!(shown(&fades, 0), Some(1.0));
     let mid = shown(&fades, 100).unwrap();
@@ -99,13 +109,13 @@ fn closing_while_opening_goes_from_as_far_as_it_got() {
             colour: 0,
             number: 1,
         },
-        PLACE,
+        place(),
         ms(30),
     );
     assert_eq!(fades.opening(w, ms(30)), None);
     let (closing, shown) = fades.closing(ms(30)).next().unwrap();
     assert_eq!(shown, got, "no jump");
-    assert_eq!(closing.rect, PLACE.0);
+    assert_eq!(closing.rect, RECT);
 }
 
 #[test]
@@ -126,7 +136,7 @@ fn clearing_ends_everything_and_lets_every_kept_window_go() {
     let window = client_window();
     let mut fades = fades();
     fades.open(a, ms(0));
-    fades.close(b, Gone::Client(window), PLACE, ms(0));
+    fades.close(b, Gone::Client(window), place(), ms(0));
     let mut done = Vec::new();
     fades.clear(&mut done);
     assert_eq!(done, [window]);

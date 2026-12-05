@@ -4,7 +4,9 @@
 use layout::{Rect, WindowId, Workspace};
 
 use super::fading::fade;
-use super::{Element, Paint, Stage, append_window, effects, focus_ring, intersection, local};
+use super::{
+    Element, Paint, Stage, append_window, effects, focus_ring, intersection, local, shift,
+};
 use crate::desktop::fades;
 
 /// Appends the windows of a workspace where they are drawn; returns the
@@ -39,7 +41,9 @@ pub(super) fn windows(
         }
         let from = elements.len();
         append_window(elements, rect, painted, how, |out| {
-            contents(window, rect, false, out);
+            let from = out.len();
+            contents(window, drawn, false, out);
+            shift(&mut out[from..], stage.origin);
         });
         let shown = stage.fades.opening(window, stage.now).map(fades::look);
         if let Some(shown) = shown {

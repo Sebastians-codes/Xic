@@ -1,5 +1,5 @@
 //! `wp_fractional_scale_manager_v1`: tells surfaces the scale to draw at,
-//! the monitor's; `server/screens.rs` tells them when it changes.
+//! their monitor's; `server/places.rs` tells them when it changes.
 
 use wire::proto::Iface;
 use wire::proto::wp_fractional_scale_manager_v1::{Request, error};
@@ -29,7 +29,10 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
                 s.fraction = true;
             }
             cx.resources.set(new, Data::Fraction(surface));
-            let scale = cx.shared.outputs.scale();
+            let scale = cx.scale_for(surface);
+            if let Some(s) = cx.resources.surfaces.get_mut(surface) {
+                s.told_scale = scale;
+            }
             cx.send(new, |out| {
                 wp_fractional_scale_v1::ev::preferred_scale(out, new, scale)
             })

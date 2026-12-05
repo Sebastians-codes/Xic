@@ -92,6 +92,13 @@ pub struct Surface {
     pub(crate) next_stack: Vec<SurfaceId>,
     /// Whatever displays it says it is in sight. Only asked of tree roots.
     pub shown: bool,
+    /// The monitor it is on, by the name whatever displays it gives; 0 if on
+    /// none in particular. Only asked of tree roots.
+    pub output: u32,
+    /// The monitor its client was last told it is on, and the scale; 0 for
+    /// none yet.
+    pub entered: u32,
+    pub told_scale: u32,
     pub pending: Delta,
     /// Committed by a synchronized subsurface, waiting for the parent.
     pub(crate) cached: Delta,
@@ -108,6 +115,9 @@ pub struct Surfaces {
     /// The screen is locked: only what a locker or the pointer shows is in
     /// sight.
     pub curtain: bool,
+    /// While one monitor's refresh is dealt with, that monitor: what is on
+    /// others has no part in it.
+    pub beat: Option<u32>,
 }
 
 impl Surfaces {
@@ -122,6 +132,16 @@ impl Surfaces {
 
     pub fn get(&self, id: SurfaceId) -> Option<&Surface> {
         self.all.get(id)
+    }
+
+    /// The number of slots, in use or not: the bound for `at`.
+    pub fn capacity(&self) -> usize {
+        self.all.capacity()
+    }
+
+    /// The surface in a slot, to walk them while changing them.
+    pub fn at(&self, index: usize) -> Option<SurfaceId> {
+        self.all.handle_at(index)
     }
 
     pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut Surface> {
@@ -169,6 +189,14 @@ impl Surfaces {
         root.is_some_and(|r| r.shown && !behind(r)) && self.mapped(id)
     }
 
+    /// Whether the refresh being dealt with is also this surface's.
+    pub fn on_beat(&self, id: SurfaceId) -> bool {
+        self.beat.is_none_or(|beat| {
+            let root = self.all.get(self.root(id));
+            root.is_none_or(|r| r.output == 0 || r.output == beat)
+        })
+    }
+
     /// The presentation feedbacks of what visible surfaces show now, which a
     /// picture just made holds.
     pub fn take_feedback(&mut self, mut each: impl FnMut(u32)) {
@@ -176,7 +204,7 @@ impl Surfaces {
             let Some(id) = self.all.handle_at(index) else {
                 continue;
             };
-            if !self.visible(id) {
+            if !self.visible(id) || !self.on_beat(id) {
                 continue;
             }
             if let Some(surface) = self.all.get_mut(id) {
@@ -193,7 +221,7 @@ impl Surfaces {
             let Some(id) = self.all.handle_at(index) else {
                 continue;
             };
-            if !self.visible(id) {
+            if !self.visible(id) || !self.on_beat(id) {
                 continue;
             }
             if let Some(surface) = self.all.get_mut(id) {

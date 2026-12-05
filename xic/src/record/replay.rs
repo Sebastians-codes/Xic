@@ -137,6 +137,9 @@ impl Replayed {
             Record::Clock(now) => Input::Clock(now),
             Record::Due => Input::Due,
             Record::Event(event) => Input::Backend(event),
+            Record::Monitor { monitor, event } => Input::Monitor(monitor, event),
+            Record::Plug(plug) => Input::Plug(plug),
+            Record::Unplug(number) => Input::Unplug(number),
             Record::HostSelection { board, types } => Input::HostSelection(of(board), types),
             Record::HostWants { board, kind } => {
                 Input::HostWants(of(board), kind, shm::anonymous(0)?)

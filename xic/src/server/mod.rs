@@ -26,6 +26,7 @@ mod objects;
 mod outputs;
 mod paint;
 mod pixels;
+mod places;
 mod presentation;
 mod reading;
 pub mod registry;
@@ -134,7 +135,7 @@ impl Server {
                 inputs: 0,
                 now: Duration::ZERO,
                 wishes: Vec::new(),
-                screen: (0, 0),
+                focused_output: None,
                 new_window_size: (0, 0),
                 focus: None,
                 outputs: Outputs::default(),

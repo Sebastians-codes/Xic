@@ -33,8 +33,10 @@ pub struct Toplevel {
     pub decoration: Option<u32>,
     /// What it asked for itself.
     pub wants_fullscreen: bool,
-    /// Where it is on the monitor, once arranged.
+    /// Where it is among the monitors, once arranged.
     pub at: Option<(i32, i32)>,
+    /// And the monitor it is on, `(x, y, width, height)`.
+    pub screen: (i32, i32, i32, i32),
     /// What it should be told.
     pub shape: Shape,
     /// What it was told last.

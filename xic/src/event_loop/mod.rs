@@ -13,6 +13,7 @@ mod frames;
 pub mod hardware;
 mod host;
 mod ipc;
+mod monitors;
 mod programs;
 mod recording;
 mod restart;
@@ -29,7 +30,6 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use layout::{Point, Size};
 use wire::conn::Conn;
 
 use crate::backend::Event;
@@ -42,7 +42,7 @@ use crate::backend::poll::PollSet;
 use crate::backend::random::Random;
 use crate::backend::signals::Signals;
 use crate::backend::spawn::Spawner;
-use crate::desktop::{self, Desktop, settings};
+use crate::desktop::{self, Desktop, Plug, settings};
 use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::record::{Record, Recorder};
@@ -66,8 +66,14 @@ pub enum Input {
     Due,
     /// The nested backend's host has something for us.
     Host,
-    /// A backend reports input or a change of its monitor.
+    /// A backend reports input, or of its own monitor.
     Backend(Event),
+    /// The same of a monitor it plugged in.
+    Monitor(u32, Event),
+    /// A backend has a monitor besides its own, or changed one.
+    Plug(Box<Plug>),
+    /// It is gone.
+    Unplug(u32),
     /// A frame was shown.
     Frame,
     /// The backend has a keymap, of this size, for our clients.
@@ -119,8 +125,8 @@ pub struct EventLoop {
     orders: Vec<Order>,
     spawns: Vec<Spawn>,
     spawner: Spawner,
-    /// The monitor's mode and place the clients were last told.
-    told_mode: (Size, Point, u32, i32),
+    /// The version of the monitors the clients were last told.
+    told_monitors: u64,
     listener: Option<Listener>,
     asked: control::Asked,
     xwayland: xwayland::Xwayland,
@@ -190,7 +196,7 @@ impl EventLoop {
             cursor_pixels: Vec::new(),
             wishes: Vec::new(),
             orders: Vec::new(),
-            told_mode: Default::default(),
+            told_monitors: 0,
             listener: None,
             asked: Default::default(),
             xwayland: Default::default(),
@@ -238,13 +244,6 @@ impl EventLoop {
     pub(crate) fn use_timelines(&mut self, timelines: Timelines) {
         self.record(&Record::Timelines);
         self.server.shared.timelines = Some(timelines);
-    }
-
-    /// Puts the monitor at `origin` among all, until a backend can say where
-    /// its monitors are. Not recorded.
-    pub fn place_monitor(&mut self, origin: Point) {
-        self.desktop.set_origin(origin);
-        self.arrange();
     }
 
     /// Shows or hides the debug overlay; it changes only what is drawn.
@@ -340,25 +339,10 @@ impl EventLoop {
                 self.server.check_idle();
             }
             Input::Host => self.hear_host(),
-            Input::Backend(Event::Relative(motion)) => {
-                self.server.user_active();
-                self.server.relative_motion(motion);
-            }
-            Input::Backend(event) => {
-                let event = self.desktop.in_logical(event);
-                if event.from_the_user() {
-                    self.server.user_active();
-                }
-                // A locked pointer doesn't move: nothing else to do.
-                let event = self.restrained(event)?;
-                self.tell_of_frames(event);
-                if let Event::Pointer { x, y } = event {
-                    let above = self.above_windows(Point { x, y });
-                    self.desktop.set_on_popup(above);
-                }
-                self.desktop.handle(event, self.server.shared.now);
-                self.user_moved(event);
-            }
+            Input::Backend(event) => self.backend_event(desktop::OWN, event),
+            Input::Monitor(number, event) => self.backend_event(number, event),
+            Input::Plug(plug) => self.plug(&plug),
+            Input::Unplug(number) => self.desktop.unplug(number),
             Input::Frame => {
                 self.server.frame();
                 self.desktop.handle(Event::Frame, self.server.shared.now);
@@ -409,7 +393,7 @@ impl EventLoop {
     /// Runs until there is a monitor, or the window is gone: clients that
     /// find none give up, so they are let in only after this.
     pub fn wait_for_monitor(&mut self) -> io::Result<()> {
-        while self.desktop.output().is_none() && !self.desktop.wants_to_quit() {
+        while self.desktop.monitors().next().is_none() && !self.desktop.wants_to_quit() {
             self.turn(None)?;
         }
         Ok(())

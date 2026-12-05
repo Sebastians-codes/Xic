@@ -137,7 +137,7 @@ fn motion_off_everything_jumps() {
         desk.tick(FRAME);
     }
     desk.act_moving(Action::FocusWorkspace(ws(2)));
-    assert_eq!(desk.layout.leaving(&id_a()), None);
+    assert_eq!(desk.layout.leaving(&name_a()), None);
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn motion_a_switch_slides_the_workspaces_past() {
     desk.go(1);
     let rest = desk.rect(one);
     desk.act_moving(Action::FocusWorkspace(ws(2)));
-    assert_eq!(desk.layout.leaving(&id_a()), Some(ws(1)));
+    assert_eq!(desk.layout.leaving(&name_a()), Some(ws(1)));
     // Down the list: the new one comes up from below, the old one goes up.
     assert_eq!(drawn(&desk, one), rest, "starts where it was");
     assert_eq!(drawn(&desk, two).loc.y, desk.rect(two).loc.y + 1600);
@@ -186,7 +186,7 @@ fn motion_a_switch_slides_the_workspaces_past() {
     assert!(y1 < rest.loc.y && y2 > desk.rect(two).loc.y, "{y1} {y2}");
     assert_eq!(y2 - y1, 1600, "they move together");
     desk.tick(Duration::from_secs(5));
-    assert_eq!(desk.layout.leaving(&id_a()), None);
+    assert_eq!(desk.layout.leaving(&name_a()), None);
     assert_eq!(drawn(&desk, two), desk.rect(two));
     assert!(!desk.layout.animating());
 }

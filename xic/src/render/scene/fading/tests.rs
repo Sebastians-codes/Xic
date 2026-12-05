@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use layout::{
-    Action, Config, Effect, Layout, MonitorId, MonitorInfo, WindowId, WorkspaceDecl, WorkspaceId,
+    Action, Config, Effect, Layout, MonitorId, MonitorInfo, MonitorKey, MonitorName, WindowId,
+    WorkspaceDecl, WorkspaceId,
 };
 
 use super::super::{Content, Look, Plane, Scene, Sources, Stage, build};
@@ -15,6 +16,10 @@ const MS: Duration = Duration::from_millis(1);
 
 fn id() -> MonitorId {
     MonitorId::new("make", "model", "0")
+}
+
+fn on(layout: &Layout) -> MonitorKey {
+    layout.monitor_key(&id()).unwrap()
 }
 
 fn act(layout: &mut Layout, action: Action, now: Duration) -> Option<WindowId> {
@@ -54,7 +59,10 @@ fn layout() -> Layout {
 fn scene(layout: &Layout, fades: &Fades, now: Duration) -> Scene {
     let mut scene = Scene::default();
     let look = Look::default();
-    let monitor = id();
+    let monitor = MonitorName {
+        id: id(),
+        connector: "x".to_owned(),
+    };
     let stage = Stage {
         layout,
         monitor: &monitor,
@@ -123,7 +131,12 @@ fn a_closing_window_is_drawn_from_what_was_kept_until_it_has_faded() {
     // It was a window of the layout's, which has let go of it since.
     let id = act(&mut layout, Action::OpenWindow, Duration::ZERO).unwrap();
     act(&mut layout, Action::CloseWindow(id), Duration::ZERO);
-    fades.close(id, Gone::Client(window), (MONITOR, false), Duration::ZERO);
+    fades.close(
+        id,
+        Gone::Client(window),
+        (MONITOR, false, on(&layout)),
+        Duration::ZERO,
+    );
     let at = |ms| coloured(&scene(&layout, &fades, ms * MS), 2);
     assert_eq!(at(0)[0].opacity, 1.0);
     let mid = at(100)[0];

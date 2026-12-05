@@ -1,9 +1,8 @@
 //! What needs both the server and the desktop besides arranging windows:
 //! which surface is under the pointer, and starting programs.
 
-use layout::{Point, Rect, Size};
+use layout::{Point, Rect};
 
-use super::frames::compose;
 use super::{EventLoop, Input};
 use crate::backend::Event;
 use crate::backend::random::Random;
@@ -11,9 +10,12 @@ use crate::backend::spawn::Spawner;
 use crate::config;
 use crate::input::bindings::Spawn;
 use crate::log::Level;
-use crate::render::cpu::Canvas;
-use crate::render::scene::{Plane, Scene};
-use crate::server::{ClientPixels, Hit};
+use crate::render::scene::Plane;
+use crate::server::Hit;
+
+fn within(r: Rect, at: Point) -> bool {
+    (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y)
+}
 
 impl EventLoop {
     /// Whether something over the windows is under a point: a popup or a
@@ -24,7 +26,7 @@ impl EventLoop {
             popup.or_else(|| self.server.hit_layers(Plane::Overlay, point))
         };
         let top = || {
-            let seen = !self.desktop.covers_top();
+            let seen = !self.covered_at(point);
             seen.then(|| self.server.hit_layers(Plane::Top, point))?
         };
         !self.server.locked() && (self.popup_at(point).or_else(over).or_else(top)).is_some()
@@ -36,8 +38,14 @@ impl EventLoop {
             return None;
         }
         let windows = self.desktop.client_windows();
-        let hits = windows.filter_map(|(w, rect)| self.server.hit(w, rect, true, point));
+        let hits = windows.filter_map(|(w, rect, _)| self.server.hit(w, rect, true, point));
         hits.last()
+    }
+
+    /// Whether a fullscreen window hides the top layer where `point` is.
+    fn covered_at(&self, point: Point) -> bool {
+        let on = self.desktop.monitor_at(point);
+        on.is_some_and(|m| self.desktop.covers_top(m.connector()))
     }
 
     fn surface_at(&self, point: Point) -> Option<Hit> {
@@ -46,16 +54,15 @@ impl EventLoop {
         }
         let layer = |plane| self.server.hit_layers(plane, point);
         let window = || {
-            let mut windows = self.desktop.client_windows().filter(|(_, r)| {
-                (r.loc.x..r.right()).contains(&point.x) && (r.loc.y..r.bottom()).contains(&point.y)
-            });
-            windows.find_map(|(w, rect)| self.server.hit(w, rect, false, point))
+            let shown = self.desktop.client_windows();
+            let mut windows = shown.filter(|&(_, r, on)| within(r, point) && within(on, point));
+            windows.find_map(|(w, rect, _)| self.server.hit(w, rect, false, point))
         };
         let over = layer(Plane::Popups)
             .or_else(|| self.popup_at(point))
             .or_else(|| layer(Plane::Overlay));
         // A fullscreen window and what is behind it hide the rest.
-        if self.desktop.covers_top() {
+        if self.covered_at(point) {
             return over.or_else(window);
         }
         over.or_else(|| layer(Plane::Top))
@@ -109,11 +116,8 @@ impl EventLoop {
             // locker's.
             point.is_some_and(|at| {
                 let mut windows = desktop.client_windows();
-                let on_window = windows.any(|(w, r)| {
-                    w.client == client
-                        && (r.loc.x..r.right()).contains(&at.x)
-                        && (r.loc.y..r.bottom()).contains(&at.y)
-                });
+                let on_window =
+                    windows.any(|(w, r, on)| w.client == client && within(r, at) && within(on, at));
                 on_window
                     || server.locked()
                     || popup == Some(client)
@@ -141,36 +145,6 @@ impl EventLoop {
         self.follow_pointer();
         self.server.update_constraint();
         self.server.update_inhibitors();
-    }
-
-    /// What the monitor would show now, drawn whole: the picture without a
-    /// backend to show it.
-    pub fn picture(&mut self) -> (Size, Vec<u32>) {
-        let mut scene = Scene::default();
-        compose(&mut self.desktop, &self.server, &mut scene);
-        let size = scene.size;
-        let mut drawn = vec![0; (size.w * size.h) as usize];
-        let mut pixels = self.server.pixels();
-        let mut canvas = Canvas {
-            pixels: &mut drawn,
-            size,
-        };
-        canvas.draw(&scene, &[Rect::new(0, 0, size.w, size.h)], &mut pixels);
-        pixels.finish();
-        self.arrange();
-        (size, drawn)
-    }
-
-    /// Hands whatever would draw the monitor its scene and the clients'
-    /// pixels.
-    pub fn with_pixels<T>(&mut self, draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T) -> T {
-        let mut scene = Scene::default();
-        compose(&mut self.desktop, &self.server, &mut scene);
-        let mut pixels = self.server.pixels();
-        let drawn = draw(&scene, &mut pixels);
-        pixels.finish();
-        self.arrange();
-        drawn
     }
 
     /// Takes randomness for activation tokens from the system from now on.

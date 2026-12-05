@@ -34,6 +34,11 @@ pub struct LayerSurface {
     /// Serials of configures not yet acknowledged.
     sent: Vec<u32>,
     acked: bool,
+    /// Its monitor, by registry name: the one asked for, else the one that
+    /// had the focus when it was first arranged.
+    pub output: Option<u32>,
+    /// Its monitor went away and it was told so: it takes no part any more.
+    pub closed: bool,
     /// It committed without a buffer: it wants to be configured.
     pub asked: bool,
     pub mapped: bool,
@@ -62,6 +67,7 @@ impl Cx<'_> {
         surface: SurfaceId,
         wl_surface: u32,
         layer: u32,
+        output: Option<u32>,
     ) -> Result<(), Fault> {
         if self.resources.layers.len() >= MOST_LAYERS {
             return Err(Fault::implementation(object, "too many layer surfaces"));
@@ -77,6 +83,8 @@ impl Cx<'_> {
             current: Wanted::default(),
             sent: Vec::with_capacity(MOST_SENT),
             acked: false,
+            output,
+            closed: false,
             asked: false,
             mapped: false,
             told: None,
@@ -156,7 +164,7 @@ impl Cx<'_> {
     pub fn layer_committed(&mut self, surface: SurfaceId) -> Result<(), Fault> {
         let found = self.resources.surfaces.get(surface);
         let content = found.is_some_and(|s| s.current.buffer.is_some());
-        let Some(l) = self.resources.layer_of(surface) else {
+        let Some(l) = self.resources.layer_of(surface).filter(|l| !l.closed) else {
             return Ok(());
         };
         let mut gone = None;
@@ -232,5 +240,34 @@ impl Cx<'_> {
             .size()
             .unwrap_or((item.at.size.w, item.at.size.h));
         Some(arrange::settle(item.at, actual, item.wanted.anchor))
+    }
+
+    /// The monitor a client's layer surface is on, once arranged.
+    pub(super) fn layer_output_of(&self, object: u32) -> Option<u32> {
+        let mut found = self.shared.layers.placed();
+        let item = found.find(|p| p.key.client == self.client && p.key.object == object)?;
+        Some(item.key.output)
+    }
+
+    /// Tells each layer surface whose monitor is gone that it is closed.
+    pub(super) fn close_orphaned_layers(&mut self) -> Result<(), Fault> {
+        for index in 0..self.resources.layers.len() {
+            let outputs = &self.shared.outputs;
+            let found = self.resources.layers.get_mut(index);
+            let orphan =
+                found.filter(|l| !l.closed && l.output.is_some_and(|o| outputs.get(o).is_none()));
+            let Some(layer) = orphan else {
+                continue;
+            };
+            layer.reset();
+            layer.closed = true;
+            let (object, surface) = (layer.object, layer.surface);
+            if let Some(s) = self.resources.surfaces.get_mut(surface) {
+                s.shown = false;
+            }
+            self.send(object, |out| ev::closed(out, object))?;
+            dismiss_popups(self, Parent::Layer(object))?;
+        }
+        Ok(())
     }
 }

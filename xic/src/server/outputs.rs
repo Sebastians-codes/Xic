@@ -21,6 +21,14 @@ pub struct OutputInfo {
     pub refresh: i32,
 }
 
+impl OutputInfo {
+    /// Where it lies among all, in logical pixels.
+    pub fn bounds(&self) -> layout::Rect {
+        let ((x, y), (w, h)) = (self.position, self.size);
+        layout::Rect::new(x, y, w, h)
+    }
+}
+
 #[derive(Debug)]
 pub struct Output {
     /// Its name in the registry, never reused.
@@ -64,11 +72,16 @@ impl Outputs {
 
     pub fn remove(&mut self, name: &str) -> Option<u32> {
         let at = self.list.iter().position(|o| o.info.name == name)?;
+        self.serial = self.serial.wrapping_add(1);
         Some(self.list.remove(at).global)
     }
 
     pub fn get(&self, global: u32) -> Option<&Output> {
         self.list.iter().find(|o| o.global == global)
+    }
+
+    pub fn named(&self, name: &str) -> Option<&Output> {
+        self.list.iter().find(|o| o.info.name == name)
     }
 
     pub fn serial(&self) -> u32 {
@@ -109,7 +122,9 @@ mod tests {
         assert_eq!(outputs.set(info("a", 1)), Change::Added(first));
         assert_eq!(outputs.set(info("a", 1)), Change::None);
         assert_eq!(outputs.set(info("a", 2)), Change::Updated(first));
+        let before = outputs.serial();
         assert_eq!(outputs.remove("a"), Some(first));
+        assert_ne!(outputs.serial(), before, "a removal is a change");
         assert_eq!(outputs.remove("a"), None);
         assert_eq!(outputs.set(info("a", 2)), Change::Added(first + 1));
     }

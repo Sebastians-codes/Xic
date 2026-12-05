@@ -194,8 +194,8 @@ impl Layout {
     }
 
     /// The workspace sliding off a monitor while another takes its place.
-    pub fn leaving(&self, monitor: &crate::MonitorId) -> Option<WorkspaceId> {
-        let found = &self.monitors[self.monitor_index(monitor)?];
+    pub fn leaving(&self, monitor: &crate::MonitorName) -> Option<WorkspaceId> {
+        let found = &self.monitors[self.monitor_named(monitor)?];
         found.switch.map(|s| s.from)
     }
 

@@ -77,6 +77,8 @@ pub mod zwp_primary_selection_source_v1;
 pub mod zwp_relative_pointer_manager_v1;
 pub mod zwp_relative_pointer_v1;
 pub mod zxdg_decoration_manager_v1;
+pub mod zxdg_output_manager_v1;
+pub mod zxdg_output_v1;
 pub mod zxdg_toplevel_decoration_v1;
 
 use wire::conn::Message;
@@ -130,6 +132,8 @@ pub fn request(
         Iface::ZwlrLayerShellV1 => route!(zwlr_layer_shell_v1),
         Iface::ZwlrLayerSurfaceV1 => route!(zwlr_layer_surface_v1),
         Iface::ZwlrOutputManagerV1 => route!(zwlr_output_manager_v1),
+        Iface::ZxdgOutputManagerV1 => route!(zxdg_output_manager_v1),
+        Iface::ZxdgOutputV1 => route!(zxdg_output_v1),
         Iface::ZwlrOutputHeadV1 => route!(zwlr_output_head_v1),
         Iface::ZwlrOutputModeV1 => route!(zwlr_output_mode_v1),
         Iface::ZwlrOutputConfigurationV1 => route!(zwlr_output_configuration_v1),

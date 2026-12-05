@@ -8,17 +8,14 @@ pub mod fades;
 mod ipc;
 mod keys;
 mod locked;
+mod monitors;
 mod pointer;
 mod repeat;
-mod screen;
 pub mod settings;
 
 use std::time::Duration;
 
-use layout::{
-    Action, Config, Effect, Layout, MonitorId, MonitorInfo, Point, Rect, Size, WindowId,
-    WorkspaceDecl,
-};
+use layout::{Action, Config, Effect, Layout, MonitorId, Point, Rect, WindowId, WorkspaceDecl};
 
 use crate::backend::Event;
 use crate::config;
@@ -29,6 +26,8 @@ use crate::render::scene::{self, Element, Look, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
 use clients::Clients;
 use fades::Fades;
+use monitors::Monitors;
+pub use monitors::{Monitor, OWN, Plug};
 
 use repeat::Repeat;
 
@@ -41,26 +40,17 @@ pub struct Options {
 
 pub struct Desktop {
     layout: Layout,
-    /// The one monitor, as large as the backend says.
-    monitor: MonitorId,
-    /// In logical pixels, which the layout and the clients speak.
-    size: Size,
-    /// Where the monitor is among all, in logical pixels.
-    origin: Point,
-    /// The backend's monitor, in its own pixels.
-    window: Size,
-    /// Of those to logical ones, in 120ths.
-    scale: u32,
-    /// Millihertz.
-    refresh: i32,
+    monitors: Monitors,
     options: Options,
     held: Held,
     /// Keys a bind took: their release is not for the clients either.
     swallowed: Vec<u32>,
     /// Programs the binds asked to be started.
     spawns: Vec<Spawn>,
-    /// Where the pointer is, while it is on the monitor.
+    /// Where the pointer is among the monitors, while it is on one.
     pointer: Option<Point>,
+    /// And on which.
+    over: Option<u32>,
     /// The pointer is on a popup: focus stays with the popup's window.
     on_popup: bool,
     /// Some client holds a popup grab: the focus does not follow the pointer.
@@ -83,8 +73,6 @@ pub struct Desktop {
     quit: bool,
     /// The session is locked.
     locked: bool,
-    /// What of the monitor is left for the windows; all of it if `None`.
-    work: Option<Rect>,
     look: Look,
     /// The window under the pointer takes the focus.
     follows_mouse: bool,
@@ -103,12 +91,17 @@ pub struct Desktop {
 }
 
 fn layout_config() -> Config {
-    let declare = |name: &&str| WorkspaceDecl {
-        name: (*name).to_owned(),
-        monitor: None,
+    let declare = |&(name, home): &(&str, config::Home)| {
+        let (make, model, serial) = home;
+        WorkspaceDecl {
+            name: name.to_owned(),
+            monitor: Some(MonitorId::new(make, model, serial)),
+        }
     };
+    let (make, model, serial) = config::PRIMARY;
     Config {
         workspaces: config::WORKSPACES.iter().map(declare).collect(),
+        primary: Some(MonitorId::new(make, model, serial)),
         ..Config::default()
     }
 }
@@ -117,17 +110,13 @@ impl Desktop {
     pub fn new(options: Options) -> Self {
         Desktop {
             layout: Layout::new(layout_config()),
-            monitor: MonitorId::new("xic", "nested", "0"),
-            size: Size::default(),
-            origin: Point::default(),
-            window: Size::default(),
-            scale: scale::ONE,
-            refresh: clients::REFRESH,
+            monitors: Monitors::default(),
             options,
             held: Held::default(),
             swallowed: Vec::new(),
             spawns: Vec::new(),
             pointer: None,
+            over: None,
             on_popup: false,
             grabbed: false,
             repeat: Repeat::default(),
@@ -141,7 +130,6 @@ impl Desktop {
             changed: false,
             quit: false,
             locked: false,
-            work: None,
             look: Look::default(),
             follows_mouse: true,
             settings_version: 0,
@@ -162,52 +150,6 @@ impl Desktop {
         &self.layout
     }
 
-    pub fn size(&self) -> Size {
-        self.size
-    }
-
-    /// The display says a refresh takes this many nanoseconds; 0 if that
-    /// varies.
-    fn measured(&mut self, nanoseconds: u32) {
-        if nanoseconds == 0 {
-            return;
-        }
-        let nanoseconds = u64::from(nanoseconds);
-        // To the nearest: 6059138 ns is the panel's 165.040 Hz.
-        let millihertz = (1_000_000_000_000 + nanoseconds / 2) / nanoseconds;
-        let millihertz = i32::try_from(millihertz).unwrap_or(i32::MAX);
-        // Small differences between measurements are no new mode.
-        if millihertz.abs_diff(self.refresh).saturating_mul(200) > self.refresh.unsigned_abs() {
-            self.refresh = millihertz;
-        }
-    }
-
-    /// Puts the monitor at `origin` among all. Only the layout knows: all
-    /// else, the pointer, the scene and where windows are said to be, stays
-    /// in the monitor's own coordinates.
-    pub fn set_origin(&mut self, origin: Point) {
-        if origin != self.origin {
-            self.origin = origin;
-            if self.size != Size::default() {
-                self.connect();
-            }
-        }
-    }
-
-    /// A rectangle of the layout as it lies on the monitor.
-    fn local(&self, rect: Rect) -> Rect {
-        let (x, y) = (rect.loc.x - self.origin.x, rect.loc.y - self.origin.y);
-        Rect::new(x, y, rect.size.w, rect.size.h)
-    }
-
-    /// A point of the monitor as the layout has it.
-    fn global(&self, at: Point) -> Point {
-        Point {
-            x: at.x.saturating_add(self.origin.x),
-            y: at.y.saturating_add(self.origin.y),
-        }
-    }
-
     pub fn wants_to_quit(&self) -> bool {
         self.quit
     }
@@ -224,7 +166,10 @@ impl Desktop {
 
     /// Puts the pointer somewhere, as an unlocked client asked.
     pub fn warp(&mut self, to: Point) {
-        self.pointer = self.pointer.map(|_| to);
+        let on = self.monitors.at(to).map(monitors::Monitor::number);
+        if self.pointer.is_some() && on.is_some() {
+            (self.pointer, self.over) = (Some(to), on);
+        }
     }
 
     pub fn overlay_shown(&self) -> bool {
@@ -276,10 +221,16 @@ impl Desktop {
         }
     }
 
+    /// An event of the backend's own monitor, or of none.
     pub fn handle(&mut self, event: Event, now: Duration) {
+        self.handle_on(OWN, event, now);
+    }
+
+    /// The same of monitor `number`.
+    pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
         match event {
-            Event::Resized(size) => self.resize(size),
+            Event::Resized(size) => self.resize(number, size),
             Event::Modifiers(mask) => self.held = Held::from_xkb(mask),
             Event::ModifierState {
                 depressed,
@@ -303,10 +254,9 @@ impl Desktop {
                 pressed: false,
             } => self.release(code),
             Event::Pointer { x, y } => self.pointer_moved(x, y),
-            Event::PointerLeft => {
-                self.pointer = None;
-                self.hovered = None;
-            }
+            // Leaving one monitor for another is not leaving them all.
+            Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
+            Event::PointerLeft => {}
             Event::Button { code, pressed } => {
                 if pressed {
                     self.pressed_to_focus();
@@ -328,41 +278,18 @@ impl Desktop {
                 self.hold_frame();
             }
             Event::Frame => {}
-            Event::Presented { refresh, .. } => self.measured(refresh),
+            Event::Presented { refresh, .. } => self.measured(number, refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
             Event::Reading | Event::Drawn => {}
             Event::Closed => self.quit = true,
         }
     }
 
-    /// Tells the layout of the monitor as it is now.
-    fn connect(&mut self) {
-        let at = |r: Rect| {
-            let corner = self.global(r.loc);
-            Rect::new(corner.x, corner.y, r.size.w, r.size.h)
-        };
-        let whole = Rect::new(0, 0, self.size.w, self.size.h);
-        let info = MonitorInfo {
-            id: self.monitor.clone(),
-            connector: "nested".to_owned(),
-            rect: at(whole),
-            work: at(self.work.unwrap_or(whole)),
-        };
-        self.apply(Action::ConnectMonitor(info));
-    }
-
-    /// The windows tile within `work` from now on.
-    pub fn set_work_area(&mut self, work: Rect) {
-        let rect = Rect::new(0, 0, self.size.w, self.size.h);
-        if self.size != Size::default() && self.work.unwrap_or(rect) != work {
-            self.work = Some(work);
-            self.connect();
-        }
-    }
-
-    /// Whether a fullscreen window is over the top layer.
-    pub fn covers_top(&self) -> bool {
-        scene::covers_top(&self.layout)
+    /// Whether a fullscreen window is over the top layer of the monitor of
+    /// this connector.
+    pub fn covers_top(&self, connector: &str) -> bool {
+        let monitor = self.monitors.named(connector);
+        monitor.is_some_and(|m| scene::covers_top(&self.layout, m.name()))
     }
 
     fn apply(&mut self, action: Action) {
@@ -398,21 +325,24 @@ impl Desktop {
         }
     }
 
-    /// Writes the current picture into `scene` and counts it as seen.
-    /// `contents` appends what a client's window, or the popups on it, show.
+    /// Writes the current picture of monitor `number` into `scene` and counts
+    /// it as seen. `contents` appends what a client's window, or the popups on
+    /// it, show, at a place among the monitors.
     pub fn compose(
         &mut self,
         scene: &mut Scene,
         contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) {
-        self.compose_with(scene, contents, |_, _| {}, |_| false, |_, _, _| {});
+        self.compose_with(OWN, scene, contents, |_, _| {}, |_| false, |_, _, _| {});
     }
 
-    /// The same with `layers` appending what lies on each plane, `opaque`
-    /// naming the windows that are never seen through, and `kept` appending
-    /// what a closed client window last showed.
+    /// The same with `layers` appending what lies on each plane, among the
+    /// monitors too, `opaque` naming the windows that are never seen through,
+    /// and `kept` appending what a closed client window last showed. A monitor
+    /// that is not there has an empty scene.
     pub fn compose_with(
         &mut self,
+        number: u32,
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
         layers: impl FnMut(Plane, &mut Vec<Element>),
@@ -420,11 +350,16 @@ impl Desktop {
         kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     ) {
         let clients = &self.clients;
+        let Some(monitor) = self.monitors.get(number) else {
+            scene.size = Default::default();
+            scene.elements.clear();
+            return;
+        };
         let stage = Stage {
             layout: &self.layout,
-            monitor: &self.monitor,
-            origin: self.origin,
-            size: self.size,
+            monitor: monitor.name(),
+            origin: monitor.origin(),
+            size: monitor.size(),
             look: &self.look,
             fades: &self.fades,
             now: self.now,
@@ -445,7 +380,7 @@ impl Desktop {
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);
         }
-        scale::scene(scene, self.window, self.scale);
+        scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
     }
 

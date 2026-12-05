@@ -176,6 +176,11 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::OUTPUT_MANAGEMENT,
         bind: handlers::zwlr_output_manager_v1::bind,
     },
+    core(
+        Iface::ZxdgOutputManagerV1,
+        3,
+        handlers::zxdg_output_manager_v1::bind,
+    ),
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

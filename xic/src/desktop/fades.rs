@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use layout::{Rect, WindowId};
+use layout::{MonitorKey, Rect, WindowId};
 
 use crate::server::WindowRef;
 
@@ -25,8 +25,9 @@ pub enum Gone {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Closing {
     pub gone: Gone,
-    /// Where it was last drawn, on the monitor.
+    /// Where it was last drawn, among the monitors, and on which.
     pub rect: Rect,
+    pub on: MonitorKey,
     pub fullscreen: bool,
     /// How much of it showed when it began closing.
     from: f32,
@@ -83,7 +84,7 @@ impl Fades {
         &mut self,
         window: WindowId,
         gone: Gone,
-        (rect, fullscreen): (Rect, bool),
+        (rect, fullscreen, on): (Rect, bool, MonitorKey),
         now: Duration,
     ) {
         let from = self.opening(window, now).unwrap_or(1.0);
@@ -91,6 +92,7 @@ impl Fades {
         self.closing.push(Closing {
             gone,
             rect,
+            on,
             fullscreen,
             from,
             started: now,

@@ -53,20 +53,25 @@ impl Cx<'_> {
     }
 
     /// A picture was made of what is visible: its feedback waits with it.
-    fn composed(&mut self, picture: u32) {
+    fn composed(&mut self, picture: u32, on: u32) {
         let resources = &mut *self.resources;
         resources.surfaces.latch();
         let awaiting = &mut resources.awaiting;
         resources
             .surfaces
-            .take_feedback(|feedback| awaiting.push_back((picture, feedback)));
+            .take_feedback(|feedback| awaiting.push_back((picture, feedback, on)));
     }
 
     /// Answers the feedbacks of `picture`. Once a later picture is shown,
     /// one nothing was said of never will be.
-    fn answer(&mut self, picture: u32, shown: Option<Shown>) -> Result<(), Fault> {
+    fn answer(&mut self, picture: u32, shown: Option<Shown>, on: u32) -> Result<(), Fault> {
         let mut at = 0;
-        while let Some(&(number, feedback)) = self.resources.awaiting.get(at) {
+        while let Some(&(number, feedback, of)) = self.resources.awaiting.get(at) {
+            // Another monitor's pictures are answered for by its own.
+            if of != on {
+                at += 1;
+                continue;
+            }
             // Numbers wrap round: later is less than half of them ahead.
             if number.wrapping_sub(picture).cast_signed() > 0 {
                 break;
@@ -114,25 +119,32 @@ impl Cx<'_> {
 impl Server {
     /// A frame was shown: callbacks that waited for it fire.
     pub fn frame(&mut self) {
+        self.frame_on(None);
+    }
+
+    /// The same of one monitor, by registry name, or of all.
+    pub fn frame_on(&mut self, monitor: Option<u32>) {
         let told = self.shared.lock.frame();
         self.tell_locked(told);
         self.shared.frames += 1;
-        self.every_client(|cx| cx.fire_frames());
+        self.on_beat(monitor, |cx| cx.fire_frames());
     }
 
-    /// A picture of what is visible was made for a display that will say when
-    /// it shows it.
-    pub fn composed(&mut self, picture: u32) {
+    /// A picture of what is visible, on `monitor` or on all, was made for a
+    /// display that will say when it shows it. Pictures' numbers are not
+    /// shared between monitors.
+    pub fn composed(&mut self, picture: u32, monitor: Option<u32>) {
         self.shared.composed = picture.into();
         self.shared.latency.made(picture, self.shared.now);
-        self.every_client(|cx| {
-            cx.composed(picture);
+        self.on_beat(monitor, |cx| {
+            cx.composed(picture, monitor.unwrap_or(0));
             Ok(())
         });
     }
 
-    /// The display showed, or with `None` never showed, picture `picture`.
-    pub fn answered(&mut self, picture: u32, shown: Option<Shown>) {
+    /// The display showed, or with `None` never showed, picture `picture` of
+    /// `monitor`.
+    pub fn answered(&mut self, picture: u32, shown: Option<Shown>, monitor: Option<u32>) {
         let told = self.shared.lock.answered(picture.into(), shown.is_some());
         // Never shown: the cover has to be drawn again.
         self.shared.changed |= self.shared.lock.undrawn();
@@ -142,7 +154,22 @@ impl Server {
             let latency = &mut self.shared.latency;
             latency.shown(picture, shown.at, shown.refresh);
         }
-        self.every_client(|cx| cx.answer(picture, shown));
+        self.every_client(|cx| cx.answer(picture, shown, monitor.unwrap_or(0)));
+    }
+
+    /// Runs `act` on every client with only the surfaces of `monitor` taking
+    /// part in refreshes; with `None`, all.
+    fn on_beat(
+        &mut self,
+        monitor: Option<u32>,
+        mut act: impl FnMut(&mut Cx<'_>) -> Result<(), Fault>,
+    ) {
+        self.every_client(|cx| {
+            cx.resources.surfaces.beat = monitor;
+            let done = act(cx);
+            cx.resources.surfaces.beat = None;
+            done
+        });
     }
 
     pub(super) fn every_client(&mut self, mut act: impl FnMut(&mut Cx<'_>) -> Result<(), Fault>) {

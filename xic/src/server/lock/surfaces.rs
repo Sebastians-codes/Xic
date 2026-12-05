@@ -173,11 +173,12 @@ impl Server {
         })
     }
 
-    /// Appends what covers a monitor of `size` besides the blank.
-    pub fn compose_lock(&self, size: Rect, out: &mut Vec<Element>) {
-        for (id, lock) in self.lock_surfaces() {
+    /// Appends what covers the monitor of registry name `output`, lying at
+    /// `bounds`, besides the blank.
+    pub fn compose_lock(&self, output: u32, bounds: Rect, out: &mut Vec<Element>) {
+        for (id, lock) in self.lock_surfaces().filter(|(_, l)| l.output == output) {
             if let Some(client) = self.client(id) {
-                self.compose_tree(id, client, lock.surface, (size.loc.x, size.loc.y), out);
+                self.compose_tree(id, client, lock.surface, (bounds.loc.x, bounds.loc.y), out);
             }
         }
     }
@@ -186,18 +187,30 @@ impl Server {
     pub fn lock_hit(&self, point: Point) -> Option<Hit> {
         let mut found = None;
         for (id, lock) in self.lock_surfaces() {
+            // One whose monitor is gone is nowhere.
+            let Some(output) = self.shared.outputs.get(lock.output) else {
+                continue;
+            };
+            let at = output.info.position;
             let hit = self.client(id);
             found = hit
-                .and_then(|c| self.hit_tree(id, c, lock.surface, (0, 0), point))
+                .and_then(|c| self.hit_tree(id, c, lock.surface, at, point))
                 .or(found);
         }
         found
     }
 
-    /// The surface the keyboard belongs to while covered: the holder's first
-    /// lock surface.
+    /// The surface the keyboard belongs to while covered: the holder's lock
+    /// surface on the focused monitor, else its first on any.
     pub(in crate::server) fn lock_keyboard(&self) -> Option<(ClientId, u32)> {
-        let (id, lock) = self.lock_surfaces().next()?;
+        let outputs = &self.shared.outputs;
+        let there = || {
+            self.lock_surfaces()
+                .filter(|(_, l)| outputs.get(l.output).is_some())
+        };
+        let focused = self.shared.focused_output;
+        let chosen = there().find(|(_, l)| Some(l.output) == focused);
+        let (id, lock) = chosen.or_else(|| there().next())?;
         let surface = self.client(id)?.resources.surfaces.get(lock.surface)?;
         Some((id, surface.object))
     }

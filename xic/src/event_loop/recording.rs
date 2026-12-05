@@ -61,6 +61,9 @@ impl EventLoop {
             Input::Clock(now) => self.record(&Record::Clock(now)),
             Input::Due => self.record(&Record::Due),
             Input::Backend(event) => self.record(&Record::Event(event)),
+            Input::Monitor(monitor, event) => self.record(&Record::Monitor { monitor, event }),
+            Input::Plug(ref plug) => self.record(&Record::Plug(plug.clone())),
+            Input::Unplug(number) => self.record(&Record::Unplug(number)),
             Input::Frame => self.record(&Record::Frame),
             Input::Ready(client) => {
                 if let Some(client) = self.server.client(client) {

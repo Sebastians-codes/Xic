@@ -6,7 +6,7 @@ use layout::Rect;
 use super::Desktop;
 use crate::config;
 use crate::render::scale;
-use crate::render::scene::{Content, Element, Scene};
+use crate::render::scene::{self, Content, Element, Scene};
 
 impl Desktop {
     pub fn set_locked(&mut self, locked: bool) {
@@ -18,20 +18,28 @@ impl Desktop {
         }
     }
 
-    /// Writes the covered picture into `scene`; `cover` appends what the
-    /// locker shows over the whole monitor.
+    /// Writes the covered picture of monitor `number` into `scene`; `cover`
+    /// appends what the locker shows over it: given its connector and where it
+    /// lies among the monitors, at places among them.
     pub fn compose_locked(
         &mut self,
+        number: u32,
         scene: &mut Scene,
-        cover: impl FnOnce(Rect, &mut Vec<Element>),
+        cover: impl FnOnce(&str, Rect, &mut Vec<Element>),
     ) {
-        let whole = Rect::new(0, 0, self.size.w, self.size.h);
-        scene.size = self.size;
         scene.elements.clear();
+        let Some(monitor) = self.monitors.get(number) else {
+            scene.size = Default::default();
+            return;
+        };
+        let size = monitor.size();
+        let whole = Rect::new(0, 0, size.w, size.h);
+        scene.size = size;
         let blank = Element::new(Content::Fill, whole, config::LOCK_BLANK);
         scene.elements.push(blank);
-        cover(whole, &mut scene.elements);
-        scale::scene(scene, self.window, self.scale);
+        cover(monitor.connector(), monitor.bounds(), &mut scene.elements);
+        scene::shift(&mut scene.elements[1..], monitor.origin());
+        scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
     }
 }

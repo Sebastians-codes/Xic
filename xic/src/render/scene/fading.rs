@@ -3,7 +3,7 @@
 
 use layout::Rect;
 
-use super::{Element, Paint, Stage, append_window, effects};
+use super::{Element, Paint, Stage, append_window, effects, local, shift};
 use crate::desktop::fades::{self, Gone};
 use crate::server::WindowRef;
 
@@ -37,8 +37,13 @@ pub(super) fn closing(
     kept: &mut impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     opaque: &impl Fn(WindowRef) -> bool,
 ) {
-    for (closing, shown) in stage.fades.closing(stage.now) {
-        let rect = closing.rect;
+    let here = |on| {
+        let info = stage.layout.monitor_info(on);
+        info.is_some_and(|i| i.connector == stage.monitor.connector)
+    };
+    let fades = stage.fades.closing(stage.now);
+    for (closing, shown) in fades.filter(|(c, _)| here(c.on)) {
+        let rect = local(closing.rect, stage.origin);
         let painted = match closing.gone {
             Gone::Client(window) => Paint::Client {
                 opaque: opaque(window),
@@ -52,7 +57,9 @@ pub(super) fn closing(
         let from = elements.len();
         append_window(elements, rect, painted, how, |out| {
             if let Gone::Client(window) = closing.gone {
-                kept(window, rect, out);
+                let from = out.len();
+                kept(window, closing.rect, out);
+                shift(&mut out[from..], stage.origin);
             }
         });
         fade(&mut elements[from..], rect, fades::look(shown));

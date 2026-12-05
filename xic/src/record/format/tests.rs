@@ -1,9 +1,10 @@
 use super::event::MOST_PIXELS;
 use super::*;
+use crate::desktop::Plug;
 use crate::server::HostDrag;
 use crate::server::{Answer, Motion};
 use crate::surface::dmabuf::Offered;
-use layout::Size;
+use layout::{MonitorId, Size};
 
 const OPTIONS: desktop::Options = desktop::Options {
     demo: 3,
@@ -125,6 +126,14 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Answer(Answer::Busy(true)),
     ]);
     records.extend(events.map(Record::Event));
+    records.extend([
+        Record::Monitor {
+            monitor: 3,
+            event: Event::Frame,
+        },
+        Record::Plug(Box::new(plugged())),
+        Record::Unplug(3),
+    ]);
     records
 }
 
@@ -206,5 +215,34 @@ fn damaged_files_never_panic() {
             bad[at] = value;
             let _ = parse(&bad);
         }
+    }
+}
+
+fn plugged() -> Plug {
+    Plug {
+        number: 3,
+        connector: "HDMI-A-1".into(),
+        id: MonitorId::new("make", "model", ""),
+        window: Size { w: 1920, h: 1080 },
+        origin: layout::Point { x: -1920, y: 40 },
+        scale: 150,
+        refresh: 144_000,
+    }
+}
+
+#[test]
+fn accepts_a_monitor_a_screen_could_be_and_rejects_others() {
+    assert!(parse(&file(&[Record::Plug(Box::new(plugged()))])).is_ok());
+    let spoiled: [fn(&mut Plug); 4] = [
+        |p| p.window.w = 0,
+        |p| p.origin.x = i32::MIN,
+        |p| p.scale = 10_000,
+        |p| p.refresh = 0,
+    ];
+    for spoil in spoiled {
+        let mut plug = plugged();
+        spoil(&mut plug);
+        let bad = file(&[Record::Plug(Box::new(plug))]);
+        assert_eq!(parse(&bad).err(), Some(Error::Corrupt(1)));
     }
 }

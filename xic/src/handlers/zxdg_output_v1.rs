@@ -1,0 +1,10 @@
+//! `zxdg_output_v1`: only destroying it.
+
+use wire::proto::zxdg_output_v1::Request;
+
+use crate::server::{Cx, Fault, Object};
+
+pub fn request(_: &mut Cx<'_>, _: u32, _: Object, request: Request) -> Result<(), Fault> {
+    let Request::Destroy = request;
+    Ok(())
+}

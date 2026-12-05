@@ -108,7 +108,8 @@ impl Run {
 
     fn workspace(&mut self) -> Action {
         let workspace = ws(1 + self.rng.below(10));
-        match self.rng.below(4) {
+        match self.rng.below(5) {
+            4 => Action::FocusMonitor([name_a(), name_b()][self.rng.below(2)].clone()),
             0 => Action::FocusWorkspace(workspace),
             1 => Action::MoveColumnToWorkspace(workspace),
             2 => Action::WheelWorkspace(self.vertical()),

@@ -70,6 +70,9 @@ pub enum Action {
     Activate(WindowId),
     /// The pointer moved onto a window: focus it without scrolling.
     PointerFocus(WindowId),
+    /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
+    /// Nothing for one that shows no workspace.
+    FocusMonitor(MonitorName),
     /// A frame is due: move whatever is animating.
     Tick,
     /// A monitor appeared, or its geometry changed.
@@ -106,6 +109,11 @@ impl Layout {
             }
             Action::WheelWorkspace(to) => self.wheel_workspace(to, now),
             Action::PointerFocus(window) => self.pointer_focus(window),
+            Action::FocusMonitor(monitor) => {
+                if let Some(at) = self.monitor_named(&monitor) {
+                    self.focus_monitor(at);
+                }
+            }
             Action::Activate(window) => self.activate(window),
             Action::Tick => {}
             Action::ConnectMonitor(info) => self.connect(info),

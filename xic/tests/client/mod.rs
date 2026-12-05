@@ -110,6 +110,14 @@ pub enum Seen {
     Geometry(i32, i32),
     /// The whole scale a `wl_output` told.
     OutputScale(i32),
+    LogicalPosition(i32, i32),
+    LogicalSize(i32, i32),
+    /// A surface came onto the monitor bound as `output`, or left it.
+    Onto {
+        surface: u32,
+        output: u32,
+        entered: bool,
+    },
     Mode {
         output: u32,
         size: (i32, i32),
