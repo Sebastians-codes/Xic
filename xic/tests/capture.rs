@@ -132,14 +132,21 @@ fn where_dmabufs_are_offered_a_session_names_the_device_and_modifiers() {
         major: 226,
         minor: 129,
     };
-    let offered = |fourcc, modifier| Offered {
+    let offered = |fourcc, modifier, drawable| Offered {
         fourcc,
         modifier,
         planes: 1,
+        drawable,
     };
     server.offer_dmabuf(
         node,
-        vec![offered(XRGB, 7), offered(ARGB, 8), offered(XRGB, 9)],
+        vec![
+            offered(XRGB, 7, true),
+            offered(ARGB, 8, true),
+            offered(XRGB, 9, true),
+            // Sampled only.
+            offered(XRGB, 0, false),
+        ],
     );
     let mut s = tool(server);
     let session = s.c.capture_session(s.capture, 0);

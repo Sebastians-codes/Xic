@@ -7,16 +7,19 @@ const OFFERED: [Offered; 3] = [
         fourcc: XRGB,
         modifier: LINEAR,
         planes: 1,
+        drawable: false,
     },
     Offered {
         fourcc: ARGB,
         modifier: TILED,
         planes: 2,
+        drawable: false,
     },
     Offered {
         fourcc: ARGB,
         modifier: LINEAR,
         planes: 1,
+        drawable: false,
     },
 ];
 

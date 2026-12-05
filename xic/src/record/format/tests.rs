@@ -112,6 +112,7 @@ fn every_record() -> Vec<Record<'static>> {
         fourcc: 7,
         modifier: u64::MAX,
         planes: 4,
+        drawable: true,
     };
     records.extend([
         Record::Offer {

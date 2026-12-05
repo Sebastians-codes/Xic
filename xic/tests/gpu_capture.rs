@@ -1,0 +1,245 @@
+//! Pictures drawn for programs that capture the screen, on this machine's GPU
+//! (`cargo test --features hw`): read back, and into a program's dmabuf.
+#![cfg(feature = "hw")]
+
+mod validated;
+
+use layout::{Rect, Size};
+use validated::Validated;
+use xic::backend::gpu_choice;
+use xic::render::capture::Picture;
+use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
+use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
+use xic::render::vulkan::Renderer;
+use xic::server::Handle;
+use xic::surface::HISTORY;
+use xic::surface::dmabuf::{Dmabuf, Plane, XRGB};
+
+const SIZE: Size = Size { w: 640, h: 360 };
+const INSIDE: Size = Size { w: 256, h: 192 };
+
+fn renderer() -> Renderer {
+    let wanted = gpu_choice::from_environment().expect("asking which GPU");
+    Renderer::new(wanted).expect("a GPU to render with")
+}
+
+/// What the client draws into its buffer: a few rectangles.
+fn picture(shade: u32) -> Scene {
+    let fill = |x, y, w, h, colour| Element::new(Content::Fill, Rect::new(x, y, w, h), colour);
+    Scene {
+        fullscreen: false,
+        size: INSIDE,
+        elements: vec![
+            fill(0, 0, INSIDE.w, INSIDE.h, 0x10_2030 + shade),
+            fill(10, 20, 100, 50, 0xff_8000),
+            fill(200, 150, 80, 80, 0x00_ff40),
+        ],
+    }
+}
+
+/// A client's dmabuf, drawn by a renderer of its own.
+struct Client {
+    _gpu: Renderer,
+    buffers: Vec<Dmabuf>,
+    shown: usize,
+}
+
+impl Client {
+    fn new(count: usize) -> Self {
+        let mut gpu = renderer();
+        let (_, formats) = renderer().client_formats().expect("dmabuf support");
+        let theirs: Vec<u64> = formats
+            .iter()
+            .filter(|f| f.drawable && f.planes == 1)
+            .map(|f| f.modifier)
+            .collect();
+        let both: Vec<u64> = gpu
+            .modifiers()
+            .into_iter()
+            .filter(|m| theirs.contains(m))
+            .collect();
+        let buffers = (0..count)
+            .map(|n| {
+                let export = gpu.share(INSIDE, &both).expect("an exportable image");
+                let drawn = picture(n as u32 * 0x40);
+                let whole = [Rect::new(0, 0, INSIDE.w, INSIDE.h)];
+                gpu.draw_image(n, &drawn, &whole, &mut NoPixels).unwrap();
+                gpu.finish().unwrap();
+                let planes = export.planes.iter().map(|&(offset, stride)| Plane {
+                    fd: export.fd.try_clone().unwrap(),
+                    offset,
+                    stride,
+                });
+                Dmabuf {
+                    serial: 1 + n as u64,
+                    width: INSIDE.w,
+                    height: INSIDE.h,
+                    fourcc: XRGB,
+                    modifier: export.modifier,
+                    planes: planes.collect(),
+                }
+            })
+            .collect();
+        Client {
+            _gpu: gpu,
+            buffers,
+            shown: 0,
+        }
+    }
+}
+
+fn name() -> SurfaceKey {
+    SurfaceKey {
+        client: Handle::made(1),
+        surface: Handle::made(1),
+    }
+}
+
+impl Pixels for Client {
+    fn row(&mut self, _: &Shown, _: (i32, i32), _: (i32, i32), _: &mut [u32]) {}
+
+    fn image(&mut self, _: SurfaceKey) -> Option<Image> {
+        let shown = &self.buffers[self.shown];
+        Some(Image {
+            width: shown.width,
+            height: shown.height,
+            opaque: true,
+            import: Some(shown.serial),
+        })
+    }
+
+    fn dmabuf(&self, _: SurfaceKey) -> Option<&Dmabuf> {
+        Some(&self.buffers[self.shown])
+    }
+}
+
+/// A window showing the client's buffer, moved to `left`.
+fn window(left: i32, version: u64) -> Scene {
+    let shown = Shown {
+        key: name(),
+        source: [0, 0, INSIDE.w * 256, INSIDE.h * 256],
+        transform: Default::default(),
+        version,
+        recent: [Rect::default(); HISTORY],
+    };
+    let place = Rect::new(left, 40, INSIDE.w, INSIDE.h);
+    Scene {
+        fullscreen: false,
+        size: SIZE,
+        elements: vec![
+            Element::new(Content::Fill, Rect::new(0, 0, SIZE.w, SIZE.h), 0x20_2020),
+            Element::new(Content::Surface(shown), place, 0),
+        ],
+    }
+}
+
+/// The CPU's picture of the window, with the buffer's content drawn as it is.
+fn reference(left: i32, shade: u32) -> Vec<u32> {
+    let mut scene = window(left, 1);
+    scene.elements.truncate(1);
+    for mut element in picture(shade).elements {
+        let mut rect = element.rect;
+        rect.loc.x += left;
+        rect.loc.y += 40;
+        element.clip = Some(Rect::new(left, 40, INSIDE.w, INSIDE.h));
+        element.rect = rect;
+        scene.elements.push(element);
+    }
+    let mut pixels = vec![0; (SIZE.w * SIZE.h) as usize];
+    let mut areas = Vec::new();
+    cpu::damage(None, &scene, &mut areas);
+    Canvas {
+        pixels: &mut pixels,
+        size: SIZE,
+    }
+    .draw(&scene, &areas, &mut NoPixels);
+    pixels
+}
+
+fn duplicate(dmabuf: &Dmabuf, serial: u64) -> Dmabuf {
+    let planes = dmabuf.planes.iter().map(|p| Plane {
+        fd: p.fd.try_clone().unwrap(),
+        offset: p.offset,
+        stride: p.stride,
+    });
+    Dmabuf {
+        serial,
+        width: dmabuf.width,
+        height: dmabuf.height,
+        fourcc: dmabuf.fourcc,
+        modifier: dmabuf.modifier,
+        planes: planes.collect(),
+    }
+}
+
+fn read(gpu: &mut Renderer, scene: &Scene, pixels: &mut impl Pixels) -> Vec<u32> {
+    let mut got = Vec::new();
+    let whole = [Rect::new(0, 0, scene.size.w, scene.size.h)];
+    let picture = Picture::Memory {
+        into: &mut got,
+        areas: &whole,
+    };
+    gpu.capture(scene, picture, pixels).unwrap();
+    got
+}
+
+fn differing(got: &[u32], wanted: &[u32]) -> usize {
+    assert_eq!(got.len(), wanted.len());
+    let pairs = got.iter().zip(wanted);
+    pairs.filter(|&(&g, &w)| g & 0x00ff_ffff != w).count()
+}
+
+/// A program captures into what xic offers it as drawable: block-linear on
+/// this machine's GPU, which draws into no linear buffer.
+#[test]
+fn what_is_offered_to_draw_into_is_what_the_gpu_draws_in() {
+    let gpu = renderer();
+    let (_, formats) = gpu.client_formats().expect("dmabuf support");
+    let drawable = gpu.modifiers();
+    let offered = formats.iter().filter(|f| f.drawable);
+    assert!(offered.clone().count() > 0, "{formats:?}");
+    for format in offered {
+        assert_eq!(format.fourcc, XRGB);
+        assert!(drawable.contains(&format.modifier), "{format:?}");
+    }
+}
+
+#[test]
+fn a_capture_read_back_shows_the_scene_and_leaves_the_frames_alone() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client) = (renderer(), Client::new(1));
+    ours.draw(&window(30, 0), &mut client).unwrap();
+    let captured = read(&mut ours, &window(100, 0), &mut client);
+    assert_eq!(differing(&captured, &reference(100, 0)), 0, "the capture");
+    let mut frame = Vec::new();
+    ours.read_back(&mut frame).unwrap();
+    assert_eq!(differing(&frame, &reference(30, 0)), 0, "the frame");
+    // And again, from the image kept.
+    let captured = read(&mut ours, &window(7, 0), &mut client);
+    assert_eq!(differing(&captured, &reference(7, 0)), 0, "again");
+}
+
+#[test]
+fn a_capture_into_a_dmabuf_is_all_there_when_the_call_returns() {
+    let _validated = Validated::ask();
+    let (mut ours, mut target) = (renderer(), Client::new(2));
+    // Drawn into twice, so that the kept image is drawn into again.
+    for (round, shade) in [(0, 0x80), (1, 0x30), (0, 0x50)] {
+        let into = duplicate(&target.buffers[round], 10 + round as u64);
+        let scene = picture(shade);
+        let drawn = ours.capture(&scene, Picture::Dmabuf(&into), &mut NoPixels);
+        drawn.unwrap();
+        target.shown = round;
+        let shown = read(&mut renderer(), &window(30, 0), &mut target);
+        assert_eq!(differing(&shown, &reference(30, shade)), 0, "round {round}");
+    }
+}
+
+#[test]
+fn a_dmabuf_of_another_size_is_not_drawn_into() {
+    let _validated = Validated::ask();
+    let (mut ours, target) = (renderer(), Client::new(1));
+    let scene = window(0, 0);
+    let into = Picture::Dmabuf(&target.buffers[0]);
+    assert!(ours.capture(&scene, into, &mut NoPixels).is_err());
+}

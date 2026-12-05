@@ -151,7 +151,7 @@ impl Cx<'_> {
             let modifiers: Vec<u8> = offer
                 .formats
                 .iter()
-                .filter(|f| f.fourcc == XRGB)
+                .filter(|f| f.fourcc == XRGB && f.drawable)
                 .flat_map(|f| f.modifier.to_ne_bytes())
                 .collect();
             if !modifiers.is_empty() {

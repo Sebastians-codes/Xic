@@ -36,6 +36,14 @@ pub(super) struct Capturing {
     changed: Vec<Rect>,
     areas: Vec<Rect>,
     spread: Spread,
+    /// The monitors shown something since captures were last looked at, a
+    /// bit each.
+    drawn: u32,
+}
+
+/// Monitors past the last bit share it: they are looked at the more often.
+fn bit(monitor: u32) -> u32 {
+    1 << monitor.min(31)
 }
 
 impl EventLoop {
@@ -45,27 +53,33 @@ impl EventLoop {
         if !self.server.capturing() && self.capturing.taken.is_empty() {
             return;
         }
+        for shown in showed.iter().filter(|s| s.current) {
+            self.capturing.drawn |= bit(shown.monitor);
+        }
+        // Someone waits to hear that the GPU is done: drawing now would take
+        // that news from them, and a frame held for it would never go out.
+        // That news brings a turn, and captures are looked at again.
+        if self.backend.gpu_wait().is_some() {
+            return;
+        }
         let mut capturing = std::mem::take(&mut self.capturing);
         self.server.capture_jobs(&mut capturing.jobs);
         capturing.taken.retain(|t| self.server.captured(t.key));
         let mut drew = false;
         for at in 0..capturing.jobs.len() {
             let job = capturing.jobs[at];
-            drew |= self.capture_one(&mut capturing, job, showed);
+            drew |= self.capture_one(&mut capturing, job);
         }
+        capturing.drawn = 0;
         self.capturing = capturing;
-        // The renderer may have waited for a monitor's frame on the way:
-        // whoever waits to hear of that frame is told here.
-        if drew && self.backend.gpu_wait().is_some() {
-            if let Err(error) = self.backend.gpu_signalled() {
-                self.fail(error);
-            }
+        // The renderer may have waited for a monitor's frame on the way.
+        if drew {
             self.tell_reading();
         }
     }
 
     /// Whether the renderer was used.
-    fn capture_one(&mut self, capturing: &mut Capturing, job: Job, showed: &[Showed]) -> bool {
+    fn capture_one(&mut self, capturing: &mut Capturing, job: Job) -> bool {
         let found = self.desktop.monitors().map(|m| (m.number(), m.connector()));
         let number = found
             .into_iter()
@@ -88,7 +102,7 @@ impl EventLoop {
         let pointer = self.desktop.pointer().filter(|_| job.cursors);
         // A pointer a host draws damages nothing of ours.
         let moved = taken.pointer != pointer;
-        let drawn = showed.iter().any(|s| s.monitor == number && s.current);
+        let drawn = capturing.drawn & bit(number) != 0;
         if taken.request == job.request && !drawn && !moved {
             return false;
         }

@@ -30,10 +30,15 @@ pub fn sampled(device: &Device) -> Vec<Offered> {
             continue;
         };
         let found = super::export::of(device, format, vk::FormatFeatureFlags::SAMPLED_IMAGE);
+        let drawable = match fourcc {
+            XRGB => super::export::modifiers(device),
+            _ => Vec::new(),
+        };
         offered.extend(found.into_iter().map(|(modifier, planes)| Offered {
             fourcc,
             modifier,
             planes,
+            drawable: drawable.iter().any(|&(m, _)| m == modifier),
         }));
     }
     offered
