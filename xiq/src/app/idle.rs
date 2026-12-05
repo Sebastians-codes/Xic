@@ -81,7 +81,11 @@ fn exe() -> Option<PathBuf> {
 
 /// Start `xiq lock` (it keeps only one instance). With `wait`, return once
 /// it reports the session locked (or after a few seconds): before suspend.
+/// On xic only a locker xic starts may lock: it is asked to.
 pub fn spawn_lock(wait: bool) {
+    if crate::services::compositor::xic::lock(wait.then_some(Duration::from_secs(3))) {
+        return;
+    }
     let Some(exe) = exe() else { return };
     let Ok(mut child) = Command::new(exe).arg("lock").stdin(Stdio::null()).stdout(Stdio::piped()).spawn() else {
         eprintln!("xiq: couldn't start the lock");

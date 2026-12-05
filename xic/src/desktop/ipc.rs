@@ -6,6 +6,7 @@ use layout::{Action, WindowId, WorkspaceId};
 use super::Desktop;
 use super::clients::CONNECTOR;
 use crate::handlers::xic_shell_v1;
+use crate::input::bindings::Spawn;
 use crate::server::{Order, ShellWish, Snapshot, WindowInfo, WorkspaceInfo};
 
 /// The bits of `xic_shell_v1.workspace_state` and `.window_state`.
@@ -90,6 +91,11 @@ impl Desktop {
     }
 
     pub(super) fn shell_wish(&mut self, wish: ShellWish) {
+        // Asked for also of a locked session, whose locker may have died.
+        if wish == ShellWish::Lock {
+            self.spawns.push(Spawn::Lock);
+            return;
+        }
         // A locked session is not to be rearranged, nor ended: what lies
         // beneath it would show. The emergency exit still ends it.
         if self.locked {
@@ -124,6 +130,7 @@ impl Desktop {
                 }
             }
             ShellWish::Quit => self.quit = true,
+            ShellWish::Lock => {}
         }
     }
 }

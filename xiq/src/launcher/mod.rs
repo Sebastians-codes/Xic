@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use crate::config as C;
-use crate::services::compositor::Window;
+use crate::services::compositor::{SessionAct, Window};
 use desktop::App;
 use history::History;
 
@@ -83,6 +83,8 @@ pub enum Effect {
     Copy(String),
     /// One of xiq's own commands (no window opens: no launch prep).
     Internal(String),
+    /// Asked of the compositor.
+    Session(SessionAct),
 }
 
 /// Keys the launcher understands (the keyboard layer maps xkb to these).
@@ -142,7 +144,7 @@ pub struct Launcher {
     apps: Vec<App>,
     terminal: Vec<String>,
     windows: Vec<Window>,
-    /// "niri" / "hyprland" (picks power commands and launch prep).
+    /// "xic" / "niri" / "hyprland" (picks power commands and launch prep).
     compositor: &'static str,
     history: History,
     files: Files,
@@ -653,7 +655,10 @@ impl Launcher {
             Action::Power(p) => {
                 let a = &C::POWER[p];
                 self.history.record(&power_id(a.name), &q, history::now());
-                Effect::Shell(if self.compositor == "hyprland" { a.hyprland } else { a.niri }.to_string())
+                match a.session.filter(|_| self.compositor == "xic") {
+                    Some(act) => Effect::Session(act),
+                    None => Effect::Shell(if self.compositor == "hyprland" { a.hyprland } else { a.niri }.to_string()),
+                }
             }
             Action::Xiq(x) => {
                 let a = &C::ACTIONS[x];
@@ -781,6 +786,22 @@ mod tests {
         typed(&mut l, "");
         typed(&mut l, "s");
         assert_eq!(titles(&l)[0], "Spotify", "was {before} before learning");
+    }
+
+    #[test]
+    fn on_xic_it_is_asked_to_lock_and_to_end_the_session() {
+        let mut l = launcher();
+        l.compositor = "xic";
+        let wanted = [
+            ("lock", Effect::Session(SessionAct::Lock)),
+            ("logout", Effect::Session(SessionAct::Quit)),
+            ("reboot", Effect::Shell("systemctl reboot".into())),
+        ];
+        for (query, effect) in wanted {
+            l.open = true;
+            typed(&mut l, query);
+            assert_eq!(l.activate(0), Some(effect), "{query}");
+        }
     }
 
     #[test]

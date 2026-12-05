@@ -2,8 +2,9 @@
 //! and the actions the bar can request (focus a workspace).
 //!
 //! The bar only ever sees the neutral [`CompState`]; which compositor produced
-//! it is decided once at startup by [`detect`] from the environment
-//! (`NIRI_SOCKET` / `HYPRLAND_INSTANCE_SIGNATURE`). No configuration needed.
+//! it is decided once at startup: xic if its shell protocol is among the
+//! Wayland globals, else by [`detect`] from the environment (`NIRI_SOCKET` /
+//! `HYPRLAND_INSTANCE_SIGNATURE`). No configuration needed.
 //!
 //! Each backend exposes one non-blocking fd that the main `poll()` loop
 //! watches next to the Wayland socket, so idle CPU stays ~0: we only wake when
@@ -12,6 +13,7 @@
 pub mod hyprland;
 pub mod niri;
 pub mod niri_outputs;
+pub mod xic;
 
 use std::io;
 use std::os::fd::RawFd;
@@ -96,7 +98,7 @@ impl CompState {
 pub trait Backend {
     /// Short name for logs.
     fn name(&self) -> &'static str;
-    /// The fd to poll for readability.
+    /// The fd to poll for readability; -1 for none of its own.
     fn fd(&self) -> RawFd;
     /// Drain pending events. `Ok(true)` if the state changed. An error means
     /// the connection is gone (the bar keeps running without live data).
@@ -108,6 +110,22 @@ pub trait Backend {
     fn focus_window(&self, id: &str);
     /// Do something to a window (dock menu).
     fn window_action(&self, id: &str, a: WinAction);
+    /// Whether windows can float, and so be told to.
+    fn floats(&self) -> bool {
+        true
+    }
+    /// Lock or end the session, where the compositor itself is asked; false
+    /// where a command does that.
+    fn session(&self, _: SessionAct) -> bool {
+        false
+    }
+}
+
+/// What is asked of the session as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionAct {
+    Lock,
+    Quit,
 }
 
 /// Things the dock's menu can do to a window.

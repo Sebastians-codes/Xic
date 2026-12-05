@@ -91,6 +91,8 @@ pub enum Choice {
 /// What a dock menu is about: an icon (its windows, pin) or the dock itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DockMenu {
+    /// The compositor has floating windows.
+    pub floats: bool,
     /// Right-clicked on an icon (else the dock's background: settings).
     pub icon: bool,
     /// The app can be started (it's a known desktop app).
@@ -149,7 +151,8 @@ fn rows(c: &Content) -> Vec<Row> {
             if !dm.wins.is_empty() {
                 v.push(head(if dm.wins.len() == 1 { "window" } else { "windows" }));
                 v.extend((0..dm.wins.len().min(8) as u8).map(|k| Row::Item(Choice::DockWin(k))));
-                v.extend([Row::Sep, Row::Item(Choice::WinFullscreen), Row::Item(Choice::WinFloat)]);
+                v.extend([Row::Sep, Row::Item(Choice::WinFullscreen)]);
+                v.extend(dm.floats.then_some(Row::Item(Choice::WinFloat)));
                 v.extend((0..dm.others.len().min(4) as u8).map(|k| Row::Item(Choice::WinMove(k))));
                 v.push(Row::Sep);
             }
@@ -570,6 +573,7 @@ impl AppState {
         let actions: Vec<String> = app.map(|a| a.actions.iter().map(|(n, _)| n.clone()).collect()).unwrap_or_default();
         let title = |id: &str| self.model.comp.windows.iter().find(|w| w.id == id).map(|w| w.title.clone()).unwrap_or_default();
         DockMenu {
+            floats: self.backend.as_ref().is_none_or(|b| b.floats()),
             icon: key.is_some(),
             launchable,
             actions,
@@ -913,6 +917,29 @@ mod tests {
             app.menu_choose(i as u8);
             assert_eq!(app.widgets.get(wk, "A").map(|w| w.outline), Some(0), "{k:?}: No outline");
         }
+    }
+
+    #[test]
+    fn a_window_is_offered_floating_only_where_windows_float() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let offered = |app: &AppState, floats| {
+            let dm = DockMenu {
+                floats,
+                icon: true,
+                launchable: false,
+                actions: Vec::new(),
+                pin: None,
+                edge: super::super::dock::Edge::Bottom,
+                mode: super::super::dock::Mode::ALL[0],
+                wins: vec![("1".into(), "one".into())],
+                others: Vec::new(),
+            };
+            choices(&Content::Dock(&dm, &app.dock))
+        };
+        assert!(offered(&app, true).contains(&Choice::WinFloat));
+        let without = offered(&app, false);
+        assert!(without.contains(&Choice::WinFullscreen) && !without.contains(&Choice::WinFloat));
+        app.backend = None;
     }
 
     #[test]

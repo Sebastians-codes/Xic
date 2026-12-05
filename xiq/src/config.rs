@@ -143,6 +143,8 @@ pub const SEARCH_URL: &str = "https://kagi.com/search?q=";
 /// so the new one opens beside it (dotfiles/niri/autofull.py).
 pub const NIRI_LAUNCH_PREP: &str = "$HOME/.config/niri/autofull.py prepare";
 
+use crate::services::compositor::SessionAct;
+
 /// A power/session action (launcher power mode + inline in app search).
 pub struct PowerAction {
     pub name: &'static str,
@@ -152,6 +154,9 @@ pub struct PowerAction {
     /// Shell command under niri / Hyprland.
     pub niri: &'static str,
     pub hyprland: &'static str,
+    /// What it is of the session: on xic, asked of the compositor in place of
+    /// a command.
+    pub session: Option<SessionAct>,
 }
 
 pub const POWER: [PowerAction; 5] = [
@@ -161,6 +166,7 @@ pub const POWER: [PowerAction; 5] = [
         keywords: "lock lockscreen screen",
         niri: "$HOME/.config/niri/lock.py",
         hyprland: "$HOME/.config/hypr/lock.sh",
+        session: Some(SessionAct::Lock),
     },
     PowerAction {
         name: "Logout",
@@ -168,6 +174,7 @@ pub const POWER: [PowerAction; 5] = [
         keywords: "logout exit signout sign out quit session",
         niri: "niri msg action quit --skip-confirmation",
         hyprland: "hyprctl dispatch 'hl.dsp.exit()'",
+        session: Some(SessionAct::Quit),
     },
     PowerAction {
         name: "Suspend",
@@ -175,6 +182,7 @@ pub const POWER: [PowerAction; 5] = [
         keywords: "suspend sleep hibernate standby",
         niri: "systemctl suspend",
         hyprland: "systemctl suspend",
+        session: None,
     },
     PowerAction {
         name: "Reboot",
@@ -182,6 +190,7 @@ pub const POWER: [PowerAction; 5] = [
         keywords: "reboot restart",
         niri: "systemctl reboot",
         hyprland: "systemctl reboot",
+        session: None,
     },
     PowerAction {
         name: "Shutdown",
@@ -189,6 +198,7 @@ pub const POWER: [PowerAction; 5] = [
         keywords: "shutdown poweroff power off halt turn off",
         niri: "systemctl poweroff",
         hyprland: "systemctl poweroff",
+        session: None,
     },
 ];
 

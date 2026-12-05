@@ -32,6 +32,8 @@ pub struct Lock {
     covered: bool,
     /// It was covered already when the holder asked.
     taken_over: bool,
+    /// A picture of it covered has been shown since it was covered.
+    shown: bool,
     holder: Option<LockRef>,
     confirm: Confirm,
     /// Input has been taken from the windows.
@@ -42,6 +44,12 @@ impl Lock {
     /// Nothing but the holder's surfaces may be seen or typed into.
     pub fn covered(&self) -> bool {
         self.covered
+    }
+
+    /// The screen is covered and has been seen to be: what a holder is told,
+    /// and stays so until it is unlocked.
+    pub fn hidden(&self) -> bool {
+        self.covered && self.shown
     }
 
     pub fn holder(&self) -> Option<LockRef> {
@@ -71,6 +79,7 @@ impl Lock {
         let may = self.told(who);
         if may {
             (self.covered, self.holder) = (false, None);
+            self.shown = false;
         }
         may
     }
@@ -122,7 +131,7 @@ impl Lock {
 
     fn confirmed(&mut self, now: bool) -> Option<LockRef> {
         let who = self.holder.filter(|_| now)?;
-        self.confirm = Confirm::Told;
+        (self.confirm, self.shown) = (Confirm::Told, true);
         Some(who)
     }
 }

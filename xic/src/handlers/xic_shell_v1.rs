@@ -59,6 +59,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
             ShellWish::Act(action)
         }
         Request::Quit => ShellWish::Quit,
+        Request::Lock => ShellWish::Lock,
     };
     cx.shared.wishes.push(Wish::Shell(wish));
     Ok(())

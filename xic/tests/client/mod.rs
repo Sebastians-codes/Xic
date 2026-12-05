@@ -172,6 +172,8 @@ pub enum Seen {
     FocusedOutput(String),
     ShellDone,
     Dumped(String),
+    /// The shell protocol said whether the screen is locked.
+    ShellLocked(u32),
     Scale(u32),
     Token(String),
     Cancelled(u32),

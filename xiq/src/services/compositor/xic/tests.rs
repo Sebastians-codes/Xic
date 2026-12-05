@@ -1,0 +1,207 @@
+//! Against a fake xic: the other end of a socket pair, speaking the wire
+//! format by hand.
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+
+use wayland_client::globals::{registry_queue_init, Global};
+use wayland_client::EventQueue;
+
+use super::*;
+
+/// The objects as the client numbers them: its registry, and the shell bound
+/// after the first roundtrip's callback.
+const REGISTRY: u32 = 2;
+const CALLBACK: u32 = 3;
+const SHELL: u32 = 4;
+
+enum Arg<'a> {
+    Uint(u32),
+    Text(&'a str),
+}
+use Arg::{Text, Uint};
+
+fn message(object: u32, opcode: u16, args: &[Arg]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for arg in args {
+        match arg {
+            Uint(v) => body.extend_from_slice(&v.to_ne_bytes()),
+            Text(t) => {
+                body.extend_from_slice(&(t.len() as u32 + 1).to_ne_bytes());
+                body.extend_from_slice(t.as_bytes());
+                body.resize(body.len() + 4 - t.len() % 4, 0);
+            }
+        }
+    }
+    let mut out = object.to_ne_bytes().to_vec();
+    out.extend_from_slice(&((8 + body.len() as u32) << 16 | u32::from(opcode)).to_ne_bytes());
+    out.extend(body);
+    out
+}
+
+// Event opcodes of `xic_shell_v1`.
+fn workspace(number: u32, state: u32) -> Vec<u8> {
+    let name = number.to_string();
+    message(SHELL, 0, &[Uint(number), Text(&name), Text("nested"), Uint(state)])
+}
+
+fn window(number: u32, at: u32, state: u32, app: &str, title: &str) -> Vec<u8> {
+    message(SHELL, 1, &[Uint(number), Uint(at), Uint(state), Text(app), Text(title)])
+}
+
+fn closed(number: u32) -> Vec<u8> {
+    message(SHELL, 2, &[Uint(number)])
+}
+
+fn output() -> Vec<u8> {
+    message(SHELL, 3, &[Text("nested")])
+}
+
+fn done() -> Vec<u8> {
+    message(SHELL, 4, &[])
+}
+
+fn locked(is: u32) -> Vec<u8> {
+    message(SHELL, 5, &[Uint(is)])
+}
+
+struct Fake {
+    xic: UnixStream,
+    conn: Connection,
+    queue: EventQueue<AppState>,
+    app: AppState,
+}
+
+impl Fake {
+    /// xiq connected to an xic that offers the shell, and has bound it.
+    fn start() -> Self {
+        let (ours, mut xic) = UnixStream::pair().unwrap();
+        let mut hello = message(REGISTRY, 0, &[Uint(7), Text(GLOBAL), Uint(1)]);
+        hello.extend(message(CALLBACK, 0, &[Uint(0)]));
+        xic.write_all(&hello).unwrap();
+        let conn = Connection::from_socket(ours).unwrap();
+        let (globals, queue) = registry_queue_init::<AppState>(&conn).unwrap();
+        let mut app = AppState::default();
+        app.runner = None;
+        for Global { name, interface, version } in globals.contents().clone_list() {
+            app.on_global(globals.registry(), name, &interface, version, &queue.handle());
+        }
+        xic.set_nonblocking(true).unwrap();
+        let mut fake = Fake { xic, conn, queue, app };
+        fake.asked();
+        fake
+    }
+
+    fn tell(&mut self, events: &[Vec<u8>]) {
+        self.xic.write_all(&events.concat()).unwrap();
+        // All of it is there already: one read, never a wait.
+        if let Some(guard) = self.queue.prepare_read() {
+            guard.read().unwrap();
+        }
+        self.queue.dispatch_pending(&mut self.app).unwrap();
+    }
+
+    /// The requests made of the shell object since last asked, as opcode and
+    /// first argument.
+    fn asked(&mut self) -> Vec<(u16, Option<u32>)> {
+        self.conn.flush().unwrap();
+        let mut bytes = vec![0; 4096];
+        let mut length = 0;
+        while let Ok(n @ 1..) = self.xic.read(&mut bytes[length..]) {
+            length += n;
+        }
+        let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
+        let (mut at, mut found) = (0, Vec::new());
+        while at < length {
+            let size = (word(at + 4) >> 16) as usize;
+            if word(at) == SHELL {
+                found.push((word(at + 4) as u16, (size > 8).then(|| word(at + 8))));
+            }
+            at += size;
+        }
+        found
+    }
+}
+
+fn two_windows() -> Fake {
+    let mut fake = Fake::start();
+    fake.tell(&[
+        workspace(1, 3),
+        workspace(2, 0),
+        window(1, 1, 0, "foot", "one"),
+        window(2, 1, 1, "brave", "two"),
+        output(),
+        done(),
+    ]);
+    fake
+}
+
+#[test]
+fn the_bar_shows_xics_workspaces_and_windows() {
+    let fake = two_windows();
+    assert_eq!(fake.app.backend.as_ref().map(|b| b.name()), Some("xic"));
+    let comp = &fake.app.model.comp;
+    let shown: Vec<_> = comp.on_output("nested").map(|w| (w.id, w.name.as_str(), w.active)).collect();
+    assert_eq!(shown, [(1, "1", true), (2, "2", false)]);
+    assert_eq!(comp.title, "two");
+    assert_eq!(comp.focused_output, "nested");
+    let windows: Vec<_> = comp.windows.iter().map(|w| (w.id.as_str(), w.app_id.as_str(), w.focused)).collect();
+    assert_eq!(windows, [("2", "brave", true), ("1", "foot", false)]);
+    assert_eq!(comp.windows[0].workspace, "1");
+    assert_eq!(comp.windows[0].ws_id, Some(1));
+}
+
+#[test]
+fn it_follows_what_changes_once_a_batch_is_whole() {
+    let mut fake = two_windows();
+    fake.tell(&[window(1, 1, 1, "foot", "one"), window(2, 1, 0, "brave", "two")]);
+    assert_eq!(fake.app.model.comp.title, "two", "not before done");
+    fake.tell(&[done()]);
+    assert_eq!(fake.app.model.comp.title, "one");
+    // A third, then the focus back: the order is of who had it last.
+    fake.tell(&[window(3, 2, 1, "mpv", "three"), window(1, 1, 0, "foot", "one"), workspace(1, 0), workspace(2, 3), done()]);
+    fake.tell(&[window(2, 1, 1, "brave", "two"), window(3, 2, 0, "mpv", "three"), done()]);
+    let order: Vec<_> = fake.app.model.comp.windows.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(order, ["2", "3", "1"]);
+    let active: Vec<_> = fake.app.model.comp.workspaces.iter().map(|w| w.active).collect();
+    assert_eq!(active, [false, true]);
+    fake.tell(&[closed(2), done()]);
+    assert_eq!(fake.app.model.comp.title, "");
+    assert_eq!(fake.app.model.comp.windows.len(), 2);
+}
+
+#[test]
+fn clicks_ask_xic() {
+    let mut fake = two_windows();
+    let backend = fake.app.backend.take().unwrap();
+    backend.focus_workspace(2);
+    backend.focus_window("1");
+    backend.window_action("2", WinAction::Close);
+    backend.window_action("2", WinAction::Fullscreen);
+    backend.window_action("2", WinAction::ToggleFloating);
+    backend.window_action("2", WinAction::MoveToMonitor("x".into()));
+    backend.focus_window("not a number");
+    assert!(!backend.floats());
+    assert!(backend.session(SessionAct::Quit));
+    assert!(backend.session(SessionAct::Lock));
+    assert_eq!(fake.asked(), [(1, Some(2)), (2, Some(1)), (3, Some(2)), (4, Some(2)), (7, None), (8, None)]);
+}
+
+#[test]
+fn a_waiter_is_woken_once_xic_says_the_screen_is_locked() {
+    let mut fake = two_windows();
+    // The event decodes, and changes nothing the bar shows.
+    let before = fake.app.model.comp.clone();
+    fake.tell(&[locked(1), done()]);
+    assert_eq!(fake.app.model.comp, before);
+    let link = Link::default();
+    assert!(!link.wait_locked(Duration::ZERO));
+    let waiter = std::thread::spawn({
+        let link = link.clone();
+        move || link.wait_locked(Duration::from_secs(2))
+    });
+    link.hear(Event::Locked { locked: 1 });
+    assert!(waiter.join().unwrap());
+    link.hear(Event::Locked { locked: 0 });
+    assert!(!link.wait_locked(Duration::ZERO));
+}
