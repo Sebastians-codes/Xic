@@ -201,6 +201,18 @@ def save(shot, path):
             out.write(rgb)
 
 
+def free_display():
+    """An X display no server holds, by lock file or by socket."""
+    sockets = open("/proc/net/unix").read().split()
+
+    def free(n):
+        path = f"/tmp/.X11-unix/X{n}"
+        taken = os.path.lexists(f"/tmp/.X{n}-lock") or os.path.lexists(path)
+        return not (taken or path in sockets or "@" + path in sockets)
+
+    return next(n for n in range(33) if free(n))
+
+
 def prepare(run):
     """Terminal colours, the shim that makes the second Mod+Return give foot,
     and `t NAME`, which notes the shell it runs in."""
@@ -327,9 +339,7 @@ class Session:
         through = self.gears(found[1], drawn)
         self.done(f"glxgears maps through X11 ({through:.0f} FPS)")
         runtime = os.environ["XDG_RUNTIME_DIR"]
-        display = next(
-            n for n in range(33) if not os.path.lexists(f"/tmp/.X{n}-lock")
-        )
+        display = free_display()
         env = dict(os.environ, WAYLAND_DISPLAY="kwin")
         with open(f"{self.keep}/satellite-direct.log", "w") as log:
             direct = subprocess.Popen(
