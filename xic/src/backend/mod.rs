@@ -21,6 +21,7 @@ pub mod inotify;
 #[allow(unsafe_code)]
 pub mod limits;
 pub mod listener;
+pub mod log_writer;
 #[allow(unsafe_code)]
 pub mod mapping;
 pub mod nested;

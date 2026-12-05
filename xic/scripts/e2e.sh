@@ -19,7 +19,8 @@ python3 -I -c 'from gi.repository import Gio' 2>/dev/null ||
     { echo "e2e: python's gi module is not installed" >&2; exit 2; }
 
 cargo build --release --bin xic
-xic=$(target_dir)/release/xic
+# XIC_E2E_XIC runs another build of xic, such as an older one to compare.
+xic=${XIC_E2E_XIC:-$(target_dir)/release/xic}
 keep=${XIC_E2E_DIR:-$HOME/.cache/xic/e2e}
 mkdir -p "$keep"
 rm -f "$keep"/*.log "$keep"/*.ppm

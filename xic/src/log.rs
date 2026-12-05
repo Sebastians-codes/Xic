@@ -1,7 +1,8 @@
 //! Logging to stderr, filtered by `XIC_LOG` (`off`, `error`, `warn`, `info`,
 //! `debug`), the output of protocol tracing (`XIC_DEBUG=protocol`) and of the
 //! frame trace (`XIC_DEBUG=frames`, `server/frame_trace.rs`). Owns the levels
-//! and the line format; `wire::trace` formats the messages.
+//! and the line format; `wire::trace` formats the messages, and
+//! `backend::log_writer` writes them off the loop once xic runs.
 
 use std::fmt;
 use std::io::Write;
@@ -137,11 +138,17 @@ pub fn write_line(
     writeln!(out, "[{}] {module}: {message}", level.name())
 }
 
-/// Writes one record to stderr. Use the `log!` macro, which checks the level
-/// before the arguments are evaluated.
+/// Writes one record to stderr: queued for the log's writer thread once it
+/// runs (`backend::log_writer`), at once before. Use the `log!` macro, which
+/// checks the level before the arguments are evaluated.
 pub fn emit(level: Level, module: &str, message: fmt::Arguments<'_>) {
     // A log line that cannot be written has nowhere else to be reported.
-    let _ = write_line(&mut std::io::stderr().lock(), level, module, message);
+    let queued = crate::backend::log_writer::queue(|out| {
+        let _ = write_line(out, level, module, message);
+    });
+    if !queued {
+        let _ = write_line(&mut std::io::stderr().lock(), level, module, message);
+    }
 }
 
 /// `log!(Level::Info, "format", args...)`

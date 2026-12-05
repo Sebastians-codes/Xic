@@ -106,7 +106,11 @@ plugins, no scripting. Features are switched by `const` bools in
   costs no fork, one xic watches between fork and exec). A new thing a client can pile up gets its cap and a test in
   `tests/greed.rs`. `tests/fuzz.rs` sends seeded nonsense on every run;
   `XIC_FUZZ_SESSIONS=3000` for a long one, `XIC_FUZZ_SEED` to repeat one.
-- No `println!`. Log through `log.rs` (level from `XIC_LOG`).
+- No `println!`. Log through `log.rs` (level from `XIC_LOG`). While xic runs,
+  lines go into a 1 MiB queue its log thread writes out, never from the
+  loop: a full queue drops lines and the thread says how many. `main` stops
+  the thread last, and a panic writes what is queued first; nothing that
+  runs between fork and exec may log.
 - Every program is started through `backend/child.rs` (`Child::spawn`), which
   lets nothing of ours but standard input, output and error reach it, whatever
   a driver left open. A descriptor a program is meant to get is let through in
@@ -139,9 +143,12 @@ plugins, no scripting. Features are switched by `const` bools in
   not budgeted. Targets: **< 20 MiB of our own plus buffers** with a few
   windows open, 0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report
   measured numbers, never estimates.
-- Single-threaded, with one exception: on NVIDIA one waiter thread blocks on
-  the in-flight frame's fence and wakes the loop through an `eventfd`. Any
-  other thread needs a recorded decision and a measurement showing why.
+- Single-threaded, with two exceptions: on NVIDIA one waiter thread blocks on
+  the in-flight frame's fence and wakes the loop through an `eventfd`; and
+  one thread writes the log (`backend/log_writer.rs`), since a write to the
+  session's log file can block for hundreds of milliseconds on a busy ext4
+  journal. Any other thread needs a recorded decision and a measurement
+  showing why.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
   on frames where they don't change anything.
 
@@ -203,10 +210,12 @@ write before the loop sleeps. Off, it costs a relaxed load per stage.
 headless KWin with faked motion (sparse and an 8 kHz flood; idle, SCHED_IDLE
 load, and contended at xic's own nice), `scripts/latency-tty.sh` on the
 machine with the user flicking the mouse, and `scripts/latency_report.py`
-joins the three logs per stage. Keep the notes of a run off the disk (both
-scripts write to `$XDG_RUNTIME_DIR` first): a log write can block the loop
-for most of a second while the machine builds, which is then measured as
-latency. ananicy renices shells and their children by name, so the scripts
+joins the three logs per stage, with each phase's turns of 20 ms or more
+and what they were doing. The scripts keep their notes in
+`$XDG_RUNTIME_DIR` (the window's and the sender's are written from their
+own loops); `XIC_LATENCY_DISK=DIR` puts xic's log on a disk instead, beside
+writers that keep its journal committing, which is how the log thread is
+proven: before it, a write there held the loop for most of a second. ananicy renices shells and their children by name, so the scripts
 note each process's nice and class rather than trust `nice`.
 
 ## Screen capture
