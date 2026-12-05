@@ -634,7 +634,8 @@ Part 2a exists: pointer lock and confinement, relative pointer motion and
 shortcut inhibiting for clients; constraints and relative motion are asked of
 the host too when nested. No client keeps a Mod bind from xic, and one frees
 a held pointer, which nothing of that client takes back until the user clicks
-on it or the pointer leaves it.
+on it or moves the pointer away from it; nothing the client does to its own
+surfaces counts as that.
 
 Clipboard + primary selection, xdg-activation, fractional-scale,
 viewporter, cursor-shape, presentation-time, pointer-constraints,

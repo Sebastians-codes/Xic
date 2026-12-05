@@ -71,6 +71,38 @@ impl EventLoop {
         self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
     }
 
+    /// Tells the server of a motion the user made: only such a one lets a
+    /// client take the pointer again after the user took it back.
+    pub(super) fn user_moved(&mut self, event: Event) {
+        let point = match event {
+            Event::Pointer { x, y } => Some(Point { x, y }),
+            Event::PointerLeft => None,
+            _ => return,
+        };
+        if self.server.shared.dismissed.is_none() {
+            return;
+        }
+        let popup = point.and_then(|at| self.popup_at(at)).map(|hit| hit.client);
+        let desktop = &self.desktop;
+        self.server.user_moved(point, |server, client| {
+            // Still on one of its windows where the layout has them, on a
+            // popup or on a layer surface; a locked screen is all the
+            // locker's.
+            point.is_some_and(|at| {
+                let mut windows = desktop.client_windows();
+                let on_window = windows.any(|(w, r)| {
+                    w.client == client
+                        && (r.loc.x..r.right()).contains(&at.x)
+                        && (r.loc.y..r.bottom()).contains(&at.y)
+                });
+                on_window
+                    || server.locked()
+                    || popup == Some(client)
+                    || server.on_layers_of(client, at)
+            })
+        });
+    }
+
     /// A pointer motion as a constraint allows it; `None` while locked.
     pub(super) fn restrained(&mut self, event: Event) -> Option<Event> {
         let Event::Pointer { x, y } = event else {
