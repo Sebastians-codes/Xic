@@ -60,7 +60,7 @@ cat >"$run/bus.conf" <<BUS
 BUS
 
 status=0
-in_group 170 \
+in_group "${XIC_E2E_LIMIT:-170}" \
     env -u DISPLAY -u WAYLAND_DISPLAY -u NIRI_SOCKET -u XIC_NESTED_MOD -u XIC_RECORD \
     XIC_E2E="$run" HOME="$run/home" XDG_RUNTIME_DIR="$run/rt" \
     XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache" SHELL=/bin/sh \
