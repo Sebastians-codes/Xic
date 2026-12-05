@@ -3,7 +3,7 @@
 //! commit, the picture composed, the picture shown), each stamped on
 //! `CLOCK_MONOTONIC`, for `scripts/latency_report.py` to put beside what the
 //! client and the input's sender noted on the same clock. Lines gather for a
-//! turn of the loop and go to stderr in one write before it waits again.
+//! turn of the loop and go to the log in one piece before it waits again.
 //! Off, a stage costs one relaxed load.
 //!
 //! A line is `latency <nanoseconds> <stage> <fields...>`. A `wake` line,
@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::backend::cpu_time::{monotonic, scheduled};
+use crate::backend::log_writer;
 
 static ON: AtomicBool = AtomicBool::new(false);
 /// Client commits read since the start, counted only while tracing.
@@ -200,8 +201,12 @@ impl Trace {
             return;
         }
         let start = monotonic();
-        // A trace line that cannot be written has nowhere else to go.
-        let _ = std::io::stderr().lock().write_all(out.as_bytes());
+        // To the log's writer thread once it runs; else here, and a trace
+        // line that cannot be written has nowhere else to go.
+        let queued = log_writer::queue(|into| into.extend_from_slice(out.as_bytes()));
+        if !queued {
+            let _ = std::io::stderr().lock().write_all(out.as_bytes());
+        }
         out.clear();
         // Writing to a file can block, which would hold input up: said, so a
         // measurement can tell its own cost apart.

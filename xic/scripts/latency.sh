@@ -14,6 +14,11 @@
 #   XIC_LATENCY_FLOOD=SECONDS the flood's length (default 2)
 #   XIC_LATENCY_RELATIVE=1    also a flood of relative motion, pointer locked
 #   XIC_RENDERER=cpu          the CPU renderer instead of Vulkan
+#   XIC_LATENCY_PHASES="..."  only these phases, by name, in this order
+#   XIC_LATENCY_DISK=DIR      xic's log and the notes in DIR, a folder on a
+#                             disk, beside XIC_LATENCY_HOGS (4) writers that
+#                             fsync 4 KiB again and again: a busy journal
+#   XIC_E2E_XIC=BINARY        another build of xic, to compare
 # Needs e2e.sh's tools. Logs and the report stay in $XIC_E2E_DIR (default
 # ~/.cache/xic/latency); latency_report.py DIR XIC_LOG reports again.
 set -euo pipefail

@@ -323,6 +323,23 @@ def tty(name, reads, xic, recv, commits, shown, log):
           f"{': ' + lost[-1].strip() if lost else ''}")
 
 
+def long_turns(wakes):
+    """What xic's turns of 20 ms or more were doing, from its wake lines."""
+    kinds = {"waiting for a CPU": [], "on a CPU": [], "blocked in the kernel": []}
+    for _, fields in wakes.lines:
+        if len(fields) < 6 or int(fields[3]) < 20_000_000:
+            continue
+        turn, ran, waited = (int(n) for n in fields[3:6])
+        if waited >= turn // 2:
+            kinds["waiting for a CPU"].append(turn)
+        elif ran >= turn // 2:
+            kinds["on a CPU"].append(turn)
+        else:
+            kinds["blocked in the kernel"].append(turn)
+    said = [f"{len(t)} {kind} (longest {ms(max(t)):.0f} ms)" for kind, t in kinds.items() if t]
+    print(f"    xic's turns of 20 ms or more: {', '.join(said) if said else 'none'}")
+
+
 def phase(name, folder, xic, log):
     starts, kind = sources(name, folder, xic)
     recv, commits, shown = responder(name, folder)
@@ -352,6 +369,7 @@ def phase(name, folder, xic, log):
     commit_window = Window(commits)
     print(f"\n## {name}")
     machine(name, folder)
+    long_turns(window["wake"])
     if kind == "kernel":
         reads = [s for s in starts if begin <= s[1] <= end]
         if reads:

@@ -13,6 +13,7 @@ use xic::backend::control::client::{self, Named};
 use xic::backend::drm::vt;
 use xic::backend::gpu_choice;
 use xic::backend::limits;
+use xic::backend::log_writer;
 use xic::backend::nested::{Nested, host_socket};
 use xic::backend::signals::Signals;
 use xic::backend::tty::{
@@ -39,6 +40,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Running, the log is written off the loop; asked something, at once.
+    let running = matches!(command, Command::Run { .. } | Command::Tty { probe: false });
+    if running && let Err(error) = log_writer::start() {
+        xic::log!(Level::Warn, "the log is written in the loop: {error}");
+    }
     let done = match command {
         Command::Run { demo, chosen } if demo == 0 && !chosen && on_a_terminal() => tty(false),
         Command::Run { demo, .. } => nested(demo),
@@ -48,13 +54,15 @@ fn main() -> ExitCode {
         Command::Version => say_version(),
         Command::Ask(request) => ask(&request),
     };
-    match done {
+    let status = match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             xic::log!(Level::Error, "{error}");
             ExitCode::FAILURE
         }
-    }
+    };
+    log_writer::stop();
+    status
 }
 
 fn nested(demo: u32) -> io::Result<()> {

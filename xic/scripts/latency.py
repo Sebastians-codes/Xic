@@ -97,21 +97,53 @@ class Latency(e2e.Session):
         self.bench = os.environ["XIC_BENCH"]
         self.keys.click(960, 540)
         time.sleep(0.5)
-        self.phase("sparse-idle", flood=False, loaded=False)
-        self.phase("sparse-loaded", flood=False, loaded=True)
-        self.phase("sparse-paced-idle", flood=False, loaded=False, paced=True)
-        self.phase("sparse-contended", flood=False, loaded="contended")
-        self.phase("flood-idle", flood=True, loaded=False)
-        self.phase("flood-loaded", flood=True, loaded=True)
-        self.phase("flood-contended", flood=True, loaded="contended")
+        phases = {
+            "sparse-idle": dict(flood=False, loaded=False),
+            "sparse-loaded": dict(flood=False, loaded=True),
+            "sparse-paced-idle": dict(flood=False, loaded=False, paced=True),
+            "sparse-contended": dict(flood=False, loaded="contended"),
+            "flood-idle": dict(flood=True, loaded=False),
+            "flood-loaded": dict(flood=True, loaded=True),
+            "flood-contended": dict(flood=True, loaded="contended"),
+            "relative-flood-idle": dict(flood=True, loaded=False, relative=True),
+        }
+        default = [p for p in phases if p != "relative-flood-idle"]
         if os.environ.get("XIC_LATENCY_RELATIVE"):
-            self.phase("relative-flood-idle", flood=True, loaded=False, relative=True)
+            default.append("relative-flood-idle")
+        chosen = os.environ.get("XIC_LATENCY_PHASES", "").split()
+        for name in chosen or default:
+            if name not in phases:
+                raise e2e.Failed(f"no phase {name}; there are {', '.join(phases)}")
+            self.phase(name, **phases[name])
         if self.said("[error]"):
             raise e2e.Failed("xic logged an error")
 
     def said(self, what):
         with open(self.log, errors="replace") as log:
             return log.read().count(what)
+
+
+# Each journal hog: a small write and an fsync, again and again, into a
+# file of its own that never grows: a commit of the disk's journal each time,
+# few bytes.
+HOG = """
+import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+block = b"x" * 4096
+while True:
+    os.pwrite(fd, block, 0)
+    os.fsync(fd)
+"""
+HOGS = int(os.environ.get("XIC_LATENCY_HOGS", "4"))
+
+
+def journal_hogs(folder):
+    """Writers that keep the journal of `folder`'s file system committing."""
+    os.makedirs(folder, exist_ok=True)
+    return [
+        subprocess.Popen([sys.executable, "-I", "-c", HOG, f"{folder}/hog{n}"])
+        for n in range(HOGS)
+    ]
 
 
 def motion(keys, i, relative):
@@ -187,7 +219,13 @@ def main():
         # a write to a disk can block for most of a second when the machine
         # is busy, which would hold xic's loop up and be measured as latency.
         notes = f"{run}/notes"
+        # Asked for a busy disk: xic's log is written there, beside writers
+        # that keep its journal committing, to see whether that holds xic up.
+        disk = os.environ.get("XIC_LATENCY_DISK")
+        if disk:
+            notes = f"{disk}/notes"
         os.makedirs(notes, exist_ok=True)
+        hogs = journal_hogs(disk) if disk else []
         session = Latency(xic, run, notes, os.environ.get("XIC_RENDERER", "vulkan"), keys)
         session.kwin = kwin.pid
         session.check()
@@ -195,6 +233,8 @@ def main():
         failed = True
         print(f"latency: FAIL: {error}", flush=True)
     finally:
+        for hog in hogs:
+            hog.kill()
         if session:
             session.end()
             for name in os.listdir(session.keep):
