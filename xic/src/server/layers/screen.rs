@@ -54,9 +54,9 @@ impl Layers {
             // Their popups lie over every plane.
             Plane::Popups => true,
         };
-        self.list
-            .iter()
-            .filter(move |i| i.mapped && of(i.wanted.layer))
+        // Nothing of a covered one is drawn or hit, its popups neither.
+        let all = self.list.iter();
+        all.filter(move |i| self.in_sight(i) && of(i.wanted.layer))
     }
 
     /// Whether it is where the user could see it.
