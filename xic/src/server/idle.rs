@@ -6,6 +6,7 @@ use std::time::Duration;
 use wire::proto::ext_idle_notification_v1::ev;
 
 use super::{Cx, Fault, Server};
+use crate::config;
 use crate::surface::SurfaceId;
 
 /// More than any program sets up.
@@ -65,6 +66,7 @@ impl Cx<'_> {
             return Err(Fault::implementation(object, "too many notifications"));
         }
         let made = self.shared.now;
+        let timeout = timeout.max(config::IDLE_FLOOR);
         self.resources.idle_notifications.push(Notification {
             object,
             timeout,

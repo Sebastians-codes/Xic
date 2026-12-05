@@ -2,6 +2,7 @@
 //! `const` bools here.
 
 use crate::input::bindings::Spawn;
+use std::time::Duration;
 
 /// The declared workspaces, in `Mod+1..0` order.
 pub const WORKSPACES: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
@@ -151,6 +152,11 @@ pub const HOST_VARIABLES: [&str; 6] = [
     "I3SOCK",
     "WAYFIRE_SOCKET",
 ];
+
+/// The shortest idle time a program is told of; shorter ones asked for are
+/// raised to it. Anyone may ask, and times near zero would give away the
+/// rhythm of typing meant for others.
+pub const IDLE_FLOOR: Duration = Duration::from_secs(1);
 
 /// Whether xic locks the screen (`ext-session-lock-v1`).
 pub const SESSION_LOCK: bool = true;
