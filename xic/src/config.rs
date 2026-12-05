@@ -32,6 +32,17 @@ pub const WORKSPACES: [(&str, Home); 10] = [
 /// right of the one beside it.
 pub const PLACES: [(Home, (i32, i32)); 2] = [(PANEL, (1706, -1100)), (ASUS, (-214, -1100))];
 
+/// The scale of the monitor on each of these connectors, in 120ths, and the
+/// one the places above are meant for; others start at 1. `xic set scale`
+/// changes either until xic ends.
+pub const SCALES: [(&str, u32); 2] = [("eDP-2", 120), ("HDMI-A-1", 120)];
+
+/// The scale the config gives the monitor on `connector`, if it does.
+pub fn scale(connector: &str) -> Option<u32> {
+    let found = SCALES.iter().find(|s| s.0 == connector);
+    found.map(|s| s.1)
+}
+
 /// Where the monitor of this identity lies, if the config says.
 pub fn place(id: &MonitorId) -> Option<Point> {
     let is = |(make, model, serial): Home| MonitorId::new(make, model, serial) == *id;
@@ -416,3 +427,22 @@ pub const BOOT_LOCKER: Privileged = Privileged {
 /// under an 8 kHz one must find them waiting (about ten seconds of it). Each
 /// client's own, and held only while it lags.
 pub const OUTGOING_CAP: usize = 4 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::scale;
+
+    #[test]
+    fn accepts_the_scales_of_the_configured_connectors() {
+        for (connector, given) in SCALES {
+            assert!((scale::ONE..=scale::MOST).contains(&given), "{connector}");
+            assert_eq!(super::scale(connector), Some(given));
+        }
+    }
+
+    #[test]
+    fn rejects_a_scale_for_a_connector_the_config_does_not_name() {
+        assert_eq!(super::scale("DP-9"), None);
+    }
+}

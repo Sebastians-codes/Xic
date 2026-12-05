@@ -1,5 +1,5 @@
 //! The scales the user chose, which a monitor keeps when it goes and comes
-//! back: one for every monitor, and over that its own. Pure.
+//! back: its own, and else one chosen for every monitor. Pure.
 
 use layout::MonitorName;
 
@@ -12,10 +12,13 @@ pub(super) struct Chosen {
 }
 
 impl Chosen {
-    /// Every monitor is to have `scale`, whatever one had of its own.
+    /// Every monitor with none of its own is to have `scale`.
     pub fn every(&mut self, scale: u32) {
         self.every = Some(scale);
-        self.own.clear();
+    }
+
+    pub fn for_every(&self) -> Option<u32> {
+        self.every
     }
 
     pub fn own(&mut self, name: &MonitorName, scale: u32) {
@@ -58,11 +61,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_what_one_had_once_every_monitor_is_scaled_anew() {
+    fn rejects_a_scale_for_every_monitor_over_one_a_monitor_has_of_its_own() {
         let mut chosen = Chosen::default();
         chosen.own(&name("B"), 240);
         chosen.every(180);
-        assert_eq!(chosen.of(&name("B"), 120), 180);
-        assert_eq!(chosen.of(&name("B"), 120), chosen.of(&name("C"), 120));
+        assert_eq!(chosen.of(&name("B"), 120), 240);
+        assert_eq!(chosen.of(&name("C"), 120), 180);
     }
 }

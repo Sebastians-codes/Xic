@@ -3,7 +3,20 @@
 use super::{Desktop, spread};
 
 impl Desktop {
-    /// Scales every monitor, and those still to come, in 120ths.
+    /// The number of the monitor on this connector.
+    pub(in crate::desktop) fn on_connector(&self, connector: &str) -> Option<u32> {
+        self.monitors.named(connector).map(|m| m.number())
+    }
+
+    /// The scale chosen for every monitor, or what the first has while none
+    /// was.
+    pub(in crate::desktop) fn scale_for_every(&self) -> u32 {
+        let chosen = self.monitors.chosen.for_every();
+        chosen.unwrap_or_else(|| self.scale())
+    }
+
+    /// Scales every monitor with no scale of its own, and those still to
+    /// come, in 120ths.
     pub fn set_scale(&mut self, scale: u32) {
         self.monitors.chosen.every(scale);
         for at in 0..self.monitors.list.len() {

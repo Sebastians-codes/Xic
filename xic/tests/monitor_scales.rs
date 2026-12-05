@@ -187,20 +187,56 @@ fn a_monitor_that_goes_takes_its_head_and_comes_back_with_its_scale() {
     );
 }
 
-#[test]
-fn the_scale_setting_scales_every_monitor_and_those_still_to_come() {
-    let mut t = tool();
-    let [panel, other] = t.heads;
-    t.apply(&[(panel, None), (other, Some(512))]);
+fn set(t: &mut Tool, value: &str) {
     t.server.input(Input::Set {
         key: "scale".into(),
-        value: "1.5".into(),
+        value: value.into(),
     });
+}
+
+#[test]
+fn the_scale_setting_scales_the_monitors_with_none_of_their_own() {
+    let mut t = tool();
+    set(&mut t, "1.5");
     assert_eq!(t.scales(), [180, 180]);
     assert_eq!(t.origins(), [0, 667]);
     t.server.input(Input::Unplug(1));
     t.server.plug_monitor(beside());
     assert_eq!(t.scales(), [180, 180]);
+}
+
+#[test]
+fn a_scale_named_for_a_connector_stays_through_one_for_every_monitor() {
+    let mut t = tool();
+    set(&mut t, "HDMI-A-1 2");
+    assert_eq!(t.scales(), [120, 240]);
+    set(&mut t, "1.5");
+    assert_eq!(t.scales(), [180, 240]);
+    t.server.input(Input::Unplug(1));
+    t.server.plug_monitor(beside());
+    assert_eq!(t.scales(), [180, 240]);
+    // The list says what was chosen for every monitor.
+    assert!(t.server.desktop().settings().contains("scale 1.5 "));
+}
+
+/// A tool says of every head what it is to be, changed or not: what is not
+/// changed is no choice of the user's.
+#[test]
+fn a_scale_asked_to_stay_as_it_is_is_not_the_monitors_own() {
+    let mut t = tool();
+    let [panel, other] = t.heads;
+    t.apply(&[(panel, Some(256)), (other, Some(512))]);
+    set(&mut t, "1.5");
+    assert_eq!(t.scales(), [180, 240]);
+}
+
+#[test]
+fn the_setting_says_which_connector_there_is_none_of() {
+    let mut t = tool();
+    let refused = t.server.desktop().read_setting("scale", "DP-9 2");
+    assert!(refused.is_err_and(|why| why.contains("no monitor on \"DP-9\"")));
+    set(&mut t, "DP-9 2");
+    assert_eq!(t.scales(), [120, 120]);
 }
 
 #[test]

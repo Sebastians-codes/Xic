@@ -293,8 +293,13 @@ impl Cx<'_> {
         let cannot = draft.wrong || disables || self.shared.lock.covered();
         if !stale && !cannot && apply {
             for head in &draft.heads {
-                let on = self.shared.outputs.get(head.output).map(|o| o.info.number);
-                if let (Some(monitor), Some(scale)) = (on, head.scale) {
+                let on = self.shared.outputs.get(head.output).map(|o| &o.info);
+                // Tools say what every head is to be: only a change is a
+                // choice, which the monitor then keeps as its own.
+                if let (Some(info), Some(scale)) = (on, head.scale)
+                    && info.scale != scale
+                {
+                    let monitor = info.number;
                     self.shared.wishes.push(Wish::Scale { monitor, scale });
                 }
             }

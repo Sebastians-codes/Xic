@@ -22,6 +22,7 @@ pub const USAGE: &str =
        xic dump                       print a running xic's state
        xic set [KEY VALUE]            change a setting of a running xic until
                                       it ends; alone, list the settings
+       xic set scale [CONNECTOR] N    scale one monitor, or all without one
 XIC_RECORD=FILE records every input of a run.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,7 +97,13 @@ fn set(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
         return Ok(Command::Ask(Request::List));
     };
     let value = args.next();
-    let value = value.ok_or_else(|| format!("set {key} needs a value"))?;
+    let mut value = value.ok_or_else(|| format!("set {key} needs a value"))?;
+    // A scale may name the connector it is of, ahead of it.
+    if key == "scale"
+        && let Some(of) = args.next()
+    {
+        value = format!("{value} {of}");
+    }
     let request = Request::Set { key, value };
     if request.line().is_none() {
         return Err("a setting's name and value are a word and a line".to_owned());
@@ -187,6 +194,11 @@ mod tests {
             value: "-1".into(),
         };
         assert_eq!(parsed(&["set", "gaps", "-1"]), ask(set));
+        let of = Request::Set {
+            key: "scale".into(),
+            value: "eDP-2 1.5".into(),
+        };
+        assert_eq!(parsed(&["set", "scale", "eDP-2", "1.5"]), ask(of));
     }
 
     #[test]
@@ -200,6 +212,7 @@ mod tests {
             &["dump", "all"][..],
             &["set", "gaps"],
             &["set", "gaps", "1", "2"],
+            &["set", "scale", "eDP-2", "1.5", "2"],
             &["set", "gaps", ""],
             &["--demo", "2", "dump"],
             &["--dmo", "5"],
