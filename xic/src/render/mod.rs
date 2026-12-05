@@ -6,5 +6,6 @@ pub mod choice;
 pub mod cpu;
 pub mod overlay;
 pub mod round;
+pub mod scale;
 pub mod scene;
 pub mod vulkan;

@@ -152,6 +152,8 @@ impl Desktop {
             model: self.monitor.model.clone(),
             position: (self.origin.x, self.origin.y),
             size: (self.size.w, self.size.h),
+            window: (self.window.w, self.window.h),
+            scale: self.scale,
             refresh: self.refresh,
         })
     }

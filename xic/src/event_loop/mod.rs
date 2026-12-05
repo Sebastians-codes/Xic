@@ -117,8 +117,8 @@ pub struct EventLoop {
     orders: Vec<Order>,
     spawns: Vec<Spawn>,
     spawner: Spawner,
-    /// The monitor size the clients were last told.
-    told_mode: (Size, Point, i32),
+    /// The monitor's mode and place the clients were last told.
+    told_mode: (Size, Point, u32, i32),
     listener: Option<Listener>,
     asked: control::Asked,
     xwayland: xwayland::Xwayland,
@@ -343,6 +343,7 @@ impl EventLoop {
                 self.server.relative_motion(motion);
             }
             Input::Backend(event) => {
+                let event = self.desktop.in_logical(event);
                 if event.from_the_user() {
                     self.server.user_active();
                 }

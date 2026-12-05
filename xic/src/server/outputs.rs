@@ -11,7 +11,12 @@ pub struct OutputInfo {
     pub make: String,
     pub model: String,
     pub position: (i32, i32),
+    /// In logical pixels.
     pub size: (i32, i32),
+    /// Its mode: its own pixels.
+    pub window: (i32, i32),
+    /// Of those to logical ones, in 120ths.
+    pub scale: u32,
     /// Millihertz.
     pub refresh: i32,
 }
@@ -62,6 +67,11 @@ impl Outputs {
         self.list.iter().find(|o| o.global == global)
     }
 
+    /// What surfaces are to draw at, in 120ths: the monitor's.
+    pub fn scale(&self) -> u32 {
+        self.list.first().map_or(120, |o| o.info.scale)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Output> {
         self.list.iter()
     }
@@ -78,6 +88,8 @@ mod tests {
             model: "x".into(),
             position: (0, 0),
             size: (width, 100),
+            window: (width, 100),
+            scale: 120,
             refresh: 60_000,
         }
     }

@@ -77,6 +77,9 @@ fn rejects_unknown_settings_and_values_out_of_range() {
         ("active-opacity", "0"),
         ("active-opacity", "1.01"),
         ("inactive-opacity", "NaN"),
+        ("scale", "0.9"),
+        ("scale", "3.1"),
+        ("scale", "NaN"),
     ] {
         let said = read(key, value).expect_err(value);
         assert!(said.starts_with(&format!("{key} takes ")), "{said}");

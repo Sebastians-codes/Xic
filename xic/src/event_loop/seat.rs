@@ -126,9 +126,9 @@ impl EventLoop {
     /// What the monitor would show now, drawn whole: the picture without a
     /// backend to show it.
     pub fn picture(&mut self) -> (Size, Vec<u32>) {
-        let size = self.desktop.size();
         let mut scene = Scene::default();
         compose(&mut self.desktop, &self.server, &mut scene);
+        let size = scene.size;
         let mut drawn = vec![0; (size.w * size.h) as usize];
         let mut pixels = self.server.pixels();
         let mut canvas = Canvas {

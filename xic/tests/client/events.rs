@@ -154,6 +154,7 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
                 size: (width, height),
             }),
             wl_output::Event::Geometry { x, y, .. } => Some(Seen::Geometry(x, y)),
+            wl_output::Event::Scale { factor } => Some(Seen::OutputScale(factor)),
             _ => None,
         },
         _ => super::input::parse(iface, object, opcode, args),

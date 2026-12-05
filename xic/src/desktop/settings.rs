@@ -8,6 +8,7 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
+use crate::render::scale;
 use crate::render::scene::Look;
 
 /// The widest gap between windows, and ring around one, in pixels.
@@ -37,6 +38,8 @@ pub enum Change {
     Blur(bool),
     BlurPasses(i32),
     BlurOffset(i32),
+    /// The monitor's, in 120ths.
+    Scale(u32),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
@@ -52,6 +55,7 @@ struct Now<'a> {
     layout: &'a Config,
     look: &'a Look,
     overlay: bool,
+    scale: u32,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -60,7 +64,13 @@ const RING: &str = "pixels, 0 to 64";
 const RADIUS: &str = "pixels, 0 to 128";
 const OPACITY: &str = "above 0 and at most 1";
 
-const KEYS: [Key; 20] = [
+const KEYS: [Key; 21] = [
+    Key {
+        name: "scale",
+        takes: "of the monitor, 1 to 3",
+        read: |v| monitor_scale(v).map(Change::Scale),
+        show: |now| (f64::from(now.scale) / f64::from(scale::ONE)).to_string(),
+    },
     Key {
         name: "gaps",
         takes: "pixels, 0 to 256",
@@ -230,6 +240,14 @@ fn opacity(value: &str) -> Option<f32> {
     value.parse().ok().filter(|&o| o > 0.0 && o <= 1.0)
 }
 
+/// A scale to the nearest 120th.
+fn monitor_scale(value: &str) -> Option<u32> {
+    let asked: f64 = value.parse().ok()?;
+    let steps = (asked * f64::from(scale::ONE)).round();
+    let fits = (f64::from(scale::ONE)..=f64::from(scale::MOST)).contains(&steps);
+    fits.then_some(steps as u32)
+}
+
 fn presets(value: &str) -> Option<Vec<f64>> {
     let shares = value.split(',').map(|one| fraction(one.trim()));
     let shares: Vec<f64> = shares.collect::<Option<_>>()?;
@@ -257,6 +275,7 @@ impl Desktop {
             layout: self.layout.config(),
             look: &self.look,
             overlay: self.overlay_shown(),
+            scale: self.scale(),
         };
         let mut text = String::new();
         for key in &KEYS {
@@ -288,6 +307,7 @@ impl Desktop {
             Change::ActiveOpacity(opacity) => self.look.active_opacity = opacity,
             Change::InactiveOpacity(opacity) => self.look.inactive_opacity = opacity,
             Change::Overlay(shown) => return self.show_overlay(shown),
+            Change::Scale(scale) => return self.set_scale(scale),
         }
         self.dirty = true;
     }

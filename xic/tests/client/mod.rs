@@ -107,6 +107,8 @@ pub enum Seen {
     },
     /// Where an output is among them all.
     Geometry(i32, i32),
+    /// The whole scale a `wl_output` told.
+    OutputScale(i32),
     Mode {
         output: u32,
         size: (i32, i32),

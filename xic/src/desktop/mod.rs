@@ -8,6 +8,7 @@ mod keys;
 mod locked;
 mod pointer;
 mod repeat;
+mod screen;
 pub mod settings;
 
 use std::time::Duration;
@@ -21,6 +22,7 @@ use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Command, Held, Spawn};
 use crate::render::overlay::Overlay;
+use crate::render::scale;
 use crate::render::scene::{self, Element, Look, Paint, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
 use clients::Clients;
@@ -38,9 +40,14 @@ pub struct Desktop {
     layout: Layout,
     /// The one monitor, as large as the backend says.
     monitor: MonitorId,
+    /// In logical pixels, which the layout and the clients speak.
     size: Size,
     /// Where the monitor is among all, in logical pixels.
     origin: Point,
+    /// The backend's monitor, in its own pixels.
+    window: Size,
+    /// Of those to logical ones, in 120ths.
+    scale: u32,
     /// Millihertz.
     refresh: i32,
     options: Options,
@@ -98,6 +105,8 @@ impl Desktop {
             monitor: MonitorId::new("xic", "nested", "0"),
             size: Size::default(),
             origin: Point::default(),
+            window: Size::default(),
+            scale: scale::ONE,
             refresh: clients::REFRESH,
             options,
             held: Held::default(),
@@ -133,12 +142,6 @@ impl Desktop {
 
     pub fn size(&self) -> Size {
         self.size
-    }
-
-    /// The monitor's size, place and refresh rate: what clients are told of
-    /// it.
-    pub fn mode(&self) -> (Size, Point, i32) {
-        (self.size, self.origin, self.refresh)
     }
 
     /// The display says a refresh takes this many nanoseconds; 0 if that
@@ -300,20 +303,6 @@ impl Desktop {
         }
     }
 
-    fn resize(&mut self, size: Size) {
-        if size == self.size {
-            return;
-        }
-        let first = self.size == Size::default();
-        (self.size, self.work) = (size, None);
-        self.connect();
-        if first {
-            for _ in 0..self.options.demo {
-                self.apply(Action::OpenWindow);
-            }
-        }
-    }
-
     /// Tells the layout of the monitor as it is now.
     fn connect(&mut self) {
         let at = |r: Rect| {
@@ -429,6 +418,7 @@ impl Desktop {
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);
         }
+        scale::scene(scene, self.window, self.scale);
         self.dirty = false;
     }
 

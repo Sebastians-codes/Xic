@@ -5,6 +5,7 @@ use layout::Rect;
 
 use super::Desktop;
 use crate::config;
+use crate::render::scale;
 use crate::render::scene::{Content, Element, Scene};
 
 impl Desktop {
@@ -30,6 +31,7 @@ impl Desktop {
         let blank = Element::new(Content::Fill, whole, config::LOCK_BLANK);
         scene.elements.push(blank);
         cover(whole, &mut scene.elements);
+        scale::scene(scene, self.window, self.scale);
         self.dirty = false;
     }
 }
