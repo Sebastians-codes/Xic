@@ -6,7 +6,7 @@ use super::*;
 pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
 
 fn measure(_v: &View, _m: &Mon) -> u32 {
-    6 * ROW_H
+    7 * ROW_H
 }
 
 fn layout(c: &mut Ctx, _v: &View, _m: &Mon) {
@@ -33,6 +33,10 @@ fn layout(c: &mut Ctx, _v: &View, _m: &Mon) {
     let y = c.y;
     c.label(y, "Frosted", "see-through accents, or all text too");
     c.seg(c.x1 - 96 * 3, c.mid(y), 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
+    c.y += ROW_I;
+    let y = c.y;
+    c.label(y, "Frost when blurred", "see-through bar and panels where the compositor blurs");
+    c.switch(c.x1 - 46, y, N::frost_on_blur(), Act::FrostOnBlur.target());
     c.y += ROW_I;
     let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
     let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
@@ -76,6 +80,11 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
             crate::app::picker::save_theme();
             app.forget_frames();
             app.dirty_dock();
+        }
+        Act::FrostOnBlur => {
+            N::set_frost_on_blur(!N::frost_on_blur());
+            crate::app::picker::save_theme();
+            app.rebackground();
         }
         Act::Fps(k) => {
             N::set_fps_cap(N::FPS_CHOICES.get(k as usize).copied().unwrap_or(0));

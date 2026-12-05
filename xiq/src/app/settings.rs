@@ -105,6 +105,8 @@ pub enum Act {
     Fps(u8),
     /// Frosted contents (text, marks, accents) everywhere.
     FrostContents,
+    /// Frost the bar family where the compositor blurs.
+    FrostOnBlur,
     /// Lock after idle: index into `idle::LOCK_CHOICES`.
     LockAfter(u8),
     /// Screens off after the lock: index into `idle::OFF_CHOICES`.
@@ -238,6 +240,7 @@ impl Act {
             Act::BarStyle(s) => (21, s, 0),
             Act::Nav(k, p) => (24, k, p),
             Act::Snap => (25, 0, 0),
+            Act::FrostOnBlur => (23, 0, 0),
             Act::Frost(k) => (22, k, 0),
             Act::MonDrag(k) => (30, k, 0),
             Act::MonMode(c) => (32, c, 0),
@@ -310,6 +313,7 @@ impl Act {
             21 => Act::BarStyle(a),
             24 => Act::Nav(a, b),
             25 => Act::Snap,
+            23 => Act::FrostOnBlur,
             22 => Act::Frost(a),
             30 => Act::MonDrag(a),
             32 => Act::MonMode(a),
@@ -1360,6 +1364,7 @@ mod tests {
         assert_eq!(Act::Nav(1, 4).code(), (24, 1, 4));
         assert_eq!(Act::Frost(2).code(), (22, 2, 0));
         assert_eq!(Act::Snap.code(), (25, 0, 0));
+        assert_eq!(Act::from_code(Act::FrostOnBlur.code()), Some(Act::FrostOnBlur));
         assert_eq!(Act::MonDrag(1).code(), (30, 1, 0));
         assert_eq!(Act::MonRefresh.code(), (38, 0, 0));
     }

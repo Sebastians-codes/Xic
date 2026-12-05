@@ -191,6 +191,12 @@ requires one of:
 Plan: default to translucent-flat + shadow (cheap, works everywhere); treat true
 blur as an opt-in per compositor backend.
 
+Where the compositor offers `ext-background-effect` blur, the bar family (bar,
+panels, notifications, dock, launcher, menus, settings) thins its background to
+at most `BLUR_ALPHA` and asks for blur behind its shapes (`config::bar_bg`,
+"Frost when blurred" on the Theme page, on by default). A background already
+thinner, and the clear look, stay as they are; so does everything without blur.
+
 ## Input & surfaces (milestone 3+)
 
 - `wl_seat` pointer/keyboard -> hit-test the scene tree -> hover/focus/press

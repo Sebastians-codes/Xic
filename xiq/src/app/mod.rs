@@ -706,13 +706,21 @@ impl AppState {
     }
 
     /// The blur manager, if the compositor offers blur right now.
-    pub(super) fn blur(&self) -> Option<wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1> {
+    pub(crate) fn blur(&self) -> Option<wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1> {
         self.blur_mgr.clone().filter(|_| self.blur_ok)
     }
 
-    /// The theme background is translucent: frost the bar, panels, menus.
+    /// The bar family's background is see-through, by the theme or because
+    /// the compositor blurs: ask for blur behind the bar, panels and menus.
     pub(super) fn frost_theme() -> bool {
-        N::bg()[3] < 250 || N::bar_look() == widget::LOOK_FROST
+        N::bg()[3] < 250 || N::bar_look() == widget::LOOK_FROST || N::blur_frosting()
+    }
+
+    /// Draws every surface of the bar family anew: its background changed.
+    pub(crate) fn rebackground(&mut self) {
+        self.forget_frames();
+        self.dirty_dock();
+        self.redraw_all();
     }
 
     /// Some surface has a redraw it couldn't present yet.
@@ -869,6 +877,9 @@ impl AppState {
         }
     }
 }
+
+#[cfg(test)]
+mod frost_tests;
 
 #[cfg(test)]
 mod tests {
