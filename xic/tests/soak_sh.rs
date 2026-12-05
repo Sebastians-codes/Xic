@@ -16,17 +16,32 @@ fn soak(arguments: &[&str]) -> Output {
     Command::new(SCRIPT).args(arguments).output().unwrap()
 }
 
-/// A sample: private memory, descriptors, and the widest gap of its pacing.
-fn row(phase: &str, private: u32, fds: u32, widest: u32) -> String {
-    format!("0,{phase},{private},{fds},80,5,0,0,300,{widest}")
+/// A sample at `seconds`: private memory, descriptors, and the widest gap of
+/// its pacing.
+fn sample(seconds: u32, phase: &str, private: u32, fds: u32, widest: u32) -> String {
+    format!("{seconds},{phase},{private},{fds},80,5,0,0,300,{widest}")
 }
 
-/// The verdict on a run of twelve samples under load, the one at `at` made by
-/// `load`, between two idle ones.
+fn row(phase: &str, private: u32, fds: u32, widest: u32) -> String {
+    sample(0, phase, private, fds, widest)
+}
+
+/// The verdict on a run of twelve samples under load, `every` seconds apart,
+/// the one at `at` made by `load`, between two idle ones.
 fn judged(name: &str, end: String, load: impl Fn(u32) -> String) -> (bool, String) {
+    spaced(name, 40, end, load)
+}
+
+fn spaced(name: &str, every: u32, end: String, load: impl Fn(u32) -> String) -> (bool, String) {
     let kept = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
     let mut rows = vec![HEADER.to_owned(), row("idle-start", 20, 30, 17)];
-    rows.extend((0..12).map(load));
+    // Each row names no time of its own: it is given one here.
+    let timed = |at: u32| {
+        let made = load(at);
+        let rest = made.split_once(',').map_or("", |r| r.1);
+        format!("{},{rest}", every * (at + 1))
+    };
+    rows.extend((0..12).map(timed));
     rows.push(end);
     let file = kept.join("soak.csv");
     std::fs::write(&file, rows.join("\n") + "\n").unwrap();
@@ -54,6 +69,16 @@ fn rejects_memory_or_descriptors_that_keep_growing() {
     assert!(!passed && text.contains("private_mib grew"), "{text}");
     let (passed, text) = judged("soak-fds", calm(), |at| row("load", 50, 90 + 3 * at, 17));
     assert!(!passed && text.contains("fds grew"), "{text}");
+}
+
+#[test]
+fn the_same_rise_is_a_leak_in_minutes_and_none_over_many_hours() {
+    // A MiB a sample: in eight minutes far faster than may be.
+    let load = |at: u32| row("load", 50 + at, 90, 17);
+    let (passed, text) = spaced("soak-fast", 40, calm(), load);
+    assert!(!passed && text.contains("private_mib grew"), "{text}");
+    let (passed, text) = spaced("soak-slow", 3600, calm(), load);
+    assert!(passed, "{text}");
 }
 
 #[test]

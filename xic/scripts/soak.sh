@@ -10,7 +10,7 @@
 #                            machine, so longer only when asked for
 #   soak.sh --judge CSV      only the verdict on a CSV a run wrote
 #   XIC_SOAK_EVERY=SECONDS   between samples, default 30
-#   XIC_SOAK_LIMITS=...      such as "private_mib=30 fds=10 gpu_mib=100 widest_ms=250"
+#   XIC_SOAK_LIMITS=...      such as "private_mib_per_hour=20 fds_noise=4 widest_ms=250"
 # Needs e2e.sh's tools, gamescope, vkcube, ffmpeg and a Brave. Logs, the CSV
 # and screenshots stay in $XIC_E2E_DIR (default ~/.cache/xic/soak).
 set -euo pipefail
@@ -19,6 +19,8 @@ here=$(dirname "${BASH_SOURCE[0]}")
 if [[ ${1:-} == --judge ]]; then
     exec python3 -I "$here/soak_judge.py" "${2:?soak.sh --judge CSV}"
 fi
+# Whoever works on the machine comes first: the build and the run give way.
+renice -n 19 -p $$ >/dev/null
 hours=${1:-0.15}
 [[ $hours =~ ^[0-9]*\.?[0-9]+$ && ! $hours =~ ^[0.]+$ ]] || {
     echo "soak: $hours is no number of hours above 0" >&2
