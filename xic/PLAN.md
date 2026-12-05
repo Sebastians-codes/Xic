@@ -539,7 +539,11 @@ holding the one before (NVIDIA's Vulkan uses it for FIFO swapchains). With
 `commit-timing-v1` a commit takes effect just after the refresh before the
 first one at or after its time (a refresh earlier where the host shows
 xic's pictures that much later, as niri does; xic measures it); `tearing-control-v1` hints are kept for M7
-and nested pictures never tear. Not yet: explicit sync
+and nested pictures never tear. A client with nothing in sight keeps its
+queued and timed commits until seen, so its later requests (destroying a
+window nobody sees, say) wait too, or end with its disconnect. On NVIDIA a
+second thread waits for each nested frame and tells the loop through an
+`eventfd`; clients get no buffer back meanwhile. Not yet: explicit sync
 toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 

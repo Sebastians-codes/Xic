@@ -220,8 +220,17 @@ fn a_frames_fence_goes_with_the_shared_image() {
     let taken = ours.take_fence();
     assert_eq!(taken.is_some(), ours.fences_frames());
     let Some(frame) = taken else {
-        // Waited for instead: done, with nothing left for the dmabuf.
+        // A thread waits for it instead, and says when it is drawn.
+        let done = ours.waiting_on().expect("a waiting thread");
+        assert!(ready(done, Duration::from_secs(1)), "never drawn");
+        assert!(!ours.busy().unwrap());
+        assert!(ours.waiting_on().is_none());
+        // And again for the next one, which finishing also takes.
+        ours.draw_image(0, &picture(1), &whole, &mut NoPixels)
+            .unwrap();
+        assert!(ours.waiting_on().is_some());
         assert!(ours.finish().unwrap().is_some());
+        assert!(ours.waiting_on().is_none());
         return;
     };
     fence::attach(export.fd.as_fd(), frame.as_fd(), Access::Write).expect("the dmabuf takes it");

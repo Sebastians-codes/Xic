@@ -56,6 +56,7 @@ pub(super) const GPU: Source = Source {
             if !nested.reads_clients() {
                 event_loop.server.release_pins();
             }
+            event_loop.tell_reading();
         }
     },
 };

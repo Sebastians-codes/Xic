@@ -34,6 +34,8 @@ impl EventLoop {
     pub(super) fn tell_of_frames(&mut self, event: Event) {
         match event {
             Event::Frame => self.server.frame(),
+            Event::Reading => self.server.set_reading(true),
+            Event::Drawn => self.server.set_reading(false),
             Event::Composed { picture } => self.server.composed(picture),
             Event::Covered => self.server.lock_drawn(),
             Event::Presented {
@@ -56,9 +58,28 @@ impl EventLoop {
         }
     }
 
+    /// Tells the server, if it has not heard, whether a frame is reading
+    /// clients' dmabufs with nothing to tell them when it is done.
+    pub(super) fn tell_reading(&mut self) {
+        let Backend::Nested(nested) = &self.backend else {
+            return;
+        };
+        let reading = nested.reading();
+        if reading != self.server.reading() {
+            let event = if reading {
+                Event::Reading
+            } else {
+                Event::Drawn
+            };
+            self.input(Input::Backend(event));
+        }
+    }
+
     /// Shows the desktop if it changed and the backend can take a frame.
     pub(super) fn present(&mut self) -> io::Result<()> {
         let showed = self.show()?;
+        // First, so that nothing the frame reads is given back meanwhile.
+        self.tell_reading();
         if let Some(picture) = showed.timed {
             self.input(Input::Backend(Event::Composed { picture }));
         }

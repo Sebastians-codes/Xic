@@ -252,6 +252,7 @@ impl Desktop {
             Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
+            Event::Reading | Event::Drawn => {}
             Event::Closed => self.quit = true,
         }
     }

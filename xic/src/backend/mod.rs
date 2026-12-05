@@ -28,6 +28,8 @@ pub mod spawn;
 pub mod syncobj;
 #[allow(unsafe_code)]
 pub mod trusted;
+#[allow(unsafe_code)]
+pub mod waiter;
 
 use std::time::Duration;
 
@@ -84,6 +86,11 @@ pub enum Event {
     },
     /// The last frame was shown and the next one is wanted.
     Frame,
+    /// The GPU is drawing a frame that reads clients' dmabufs, and nothing
+    /// carries its fence to them.
+    Reading,
+    /// That frame is drawn.
+    Drawn,
     /// A picture of this number was made for the display, which will say when
     /// it showed it.
     Composed {

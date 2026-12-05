@@ -13,7 +13,9 @@ use sharing::{Sharing, sharing};
 use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
 use wire::proto::{Iface, wl_surface, wp_linux_drm_syncobj_timeline_v1};
+use xic::backend::Event;
 use xic::backend::fence::Fake;
+use xic::event_loop::Input;
 use xic::surface::dmabuf::XRGB;
 
 struct Explicit {
@@ -259,4 +261,44 @@ fn a_client_keeps_only_so_many_timelines() {
     }
     e.import(file.try_clone().unwrap());
     e.refused_with(manager::error::INVALID_TIMELINE);
+}
+
+/// While a frame reads clients' dmabufs and nothing tells them when it is
+/// done, what is let go is given back only once it is drawn.
+#[test]
+fn a_buffer_let_go_while_a_frame_reads_it_is_given_back_after() {
+    let mut e = explicit();
+    let ((acquire, acquired), (release, released)) = (e.timeline(), e.timeline());
+    e.fake.signal(&acquired, 9).unwrap();
+    let first = e.dmabuf();
+    e.acquire(acquire, 1);
+    e.release(release, 1);
+    e.show(Some(first));
+    e.s.roundtrip();
+    e.s.server.input(Input::Backend(Event::Reading));
+    let second = e.dmabuf();
+    e.acquire(acquire, 2);
+    e.release(release, 2);
+    e.show(Some(second));
+    e.s.roundtrip();
+    assert_eq!(e.fake.reached(&released).unwrap(), 0, "still being read");
+    assert!(!e.s.client.seen.contains(&Seen::Released(first)));
+    e.s.server.input(Input::Backend(Event::Drawn));
+    e.s.roundtrip();
+    assert_eq!(e.fake.reached(&released).unwrap(), 1);
+    assert!(e.s.client.seen.contains(&Seen::Released(first)));
+}
+
+#[test]
+fn shared_memory_is_given_back_at_once_even_while_a_frame_reads() {
+    let mut s = sharing(4);
+    s.server.input(Input::Backend(Event::Reading));
+    let surface = s.client.surface(s.graphics);
+    let (first, second) = (s.client.buffer(s.graphics), s.client.buffer(s.graphics));
+    for buffer in [first, second] {
+        s.client.attach(surface, Some(buffer));
+        s.client.commit(surface);
+    }
+    s.roundtrip();
+    assert!(s.client.seen.contains(&Seen::Released(first)));
 }

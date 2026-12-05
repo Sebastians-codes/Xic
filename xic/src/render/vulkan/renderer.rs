@@ -4,7 +4,7 @@
 //! and submits the recorded commands; nothing is allocated unless something
 //! new appeared.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::time::Duration;
 
@@ -162,9 +162,7 @@ impl Renderer {
             self.commands
                 .prepare(&image, &self.frame, &self.pipeline, self.textures.set);
         self.images.push(image);
-        self.checked(prepared)?;
-        let waited = self.commands.wait(LIMIT);
-        self.checked(waited)
+        self.checked(prepared)
     }
 
     /// Starts drawing the whole `scene` offscreen; it does not wait for the
@@ -233,6 +231,7 @@ impl Renderer {
             .commands
             .submit_frame(image, recorded.before, recorded.after);
         self.checked(submitted)?;
+        self.images[index].fresh = false;
         self.drawing = true;
         self.reads_clients = recorded.reads_clients;
         Ok(())
@@ -318,8 +317,14 @@ impl Renderer {
         Ok(false)
     }
 
-    /// Whether frames drawn into shared images get a fence; if not they are
-    /// waited for.
+    /// While a thread waits for the last frame, what turns readable once it
+    /// is drawn; [`Renderer::busy`] takes it then.
+    pub fn waiting_on(&self) -> Option<BorrowedFd<'_>> {
+        self.commands.watched()
+    }
+
+    /// Whether frames drawn into shared images get a fence; if not a thread
+    /// waits for them.
     pub fn fences_frames(&self) -> bool {
         self.device.gpu.fences_frames()
     }

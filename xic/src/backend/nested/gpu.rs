@@ -45,7 +45,9 @@ pub struct GpuWindow {
 
 impl GpuWindow {
     /// Makes whoever reads the image just drawn wait until it is: its fence
-    /// goes with the dmabuf. If that cannot be done, we wait here.
+    /// goes with the dmabuf; where it has none, a thread waits for the frame
+    /// and the commit to the host waits for that thread. If neither can be
+    /// done, we wait here.
     fn hand_over(&mut self, index: usize) -> Result<(), vulkan::Error> {
         self.fence = self.renderer.take_fence();
         let attached = self.fence.as_ref().is_some_and(|f| {
@@ -55,10 +57,15 @@ impl GpuWindow {
             failed.inspect(|e| crate::log!(Level::Debug, "waiting for a frame: {e}"));
             attached.is_ok()
         });
+        // Only a fence goes to what the frame sampled.
+        self.fresh = attached;
         if !attached {
-            self.renderer.finish()?;
+            let watched = self.renderer.waiting_on();
+            self.fence = watched.and_then(|done| done.try_clone_to_owned().ok());
+            if self.fence.is_none() {
+                self.renderer.finish()?;
+            }
         }
-        self.fresh = true;
         Ok(())
     }
 }
@@ -318,6 +325,12 @@ impl Nested {
             Ok(busy) => window.blocked &= busy,
             Err(error) => self.without_vulkan(&error.to_string()),
         }
+    }
+
+    /// Whether a frame is reading clients' dmabufs with no fence to tell
+    /// them when it is done.
+    pub fn reading(&self) -> bool {
+        matches!(&self.painter, Painter::Gpu(w) if w.renderer.waiting_on().is_some())
     }
 
     /// Whether the GPU's window already shows a frame of this size.
