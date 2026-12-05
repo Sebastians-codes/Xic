@@ -1,7 +1,8 @@
 //! Keeping X11 programs served: `xwayland-satellite` runs beside xic as an
 //! ordinary client, is started again when it ends, less and less often while
-//! it keeps ending at once, and is given up after too many such ends. The
-//! display is held across those starts, so what programs were told stays true.
+//! it keeps ending at once or cannot be run, and is given up after too many
+//! such tries. The display is held across them, so what programs were told
+//! stays true.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -76,30 +77,31 @@ impl EventLoop {
         let (Some((program, root)), Some(listener)) = (&x.wanted, &self.listener) else {
             return;
         };
-        let new = x.held.is_none();
-        let started = match x.held.take() {
-            Some(held) => Ok(held),
-            None => XDisplay::claim(root),
+        if x.held.is_none() {
+            x.held = XDisplay::claim(root)
+                .inspect(|d| {
+                    let n = d.number;
+                    crate::log!(Level::Info, "X11 programs can connect with DISPLAY=:{n}");
+                })
+                .inspect_err(|error| crate::log!(Level::Warn, "no X display: {error}"))
+                .ok();
         }
-        .and_then(|display| {
-            let running = Satellite::start(program, &display, |c| listener.child_environment(c))?;
-            Ok((display, running))
+        // The display stays held if this fails: programs were told of it.
+        let started = x.held.as_ref().and_then(|display| {
+            let environment = |c: &mut _| listener.child_environment(c);
+            Satellite::start(program, display, environment)
+                .inspect(|_| {
+                    let n = display.number;
+                    crate::log!(Level::Info, "{program} started for DISPLAY=:{n}");
+                })
+                .inspect_err(|error| {
+                    crate::log!(Level::Warn, "{program} could not be started: {error}");
+                })
+                .ok()
         });
         match started {
-            Ok((display, running)) => {
-                let n = display.number;
-                if new {
-                    crate::log!(Level::Info, "X11 programs can connect with DISPLAY=:{n}");
-                } else {
-                    crate::log!(Level::Info, "{program} started again for DISPLAY=:{n}");
-                }
-                (x.held, x.running) = (Some(display), Some(running));
-            }
-            // The display is let go: nobody is to wait on what cannot be run.
-            Err(error) => {
-                crate::log!(Level::Warn, "{program} could not be started: {error}");
-                self.plan_restart(now);
-            }
+            Some(running) => x.running = Some(running),
+            None => self.plan_restart(now),
         }
     }
 

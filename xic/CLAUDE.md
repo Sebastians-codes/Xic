@@ -178,8 +178,9 @@ xic holds the X display itself (`backend/x_display.rs`): the lock file and both
 listening sockets, handed to `xwayland-satellite` with `-listenfd`. Don't give
 that back to the satellite: its Xwayland runs with `-displayfd`, which makes no
 lock file, so another server could take the number before or between starts.
-Holding them keeps `DISPLAY` the same across restarts, and a client that
-connects meanwhile waits for the next Xwayland. A satellite handed sockets logs
+Holding them keeps `DISPLAY` the same across restarts and starts that fail
+(tried again with the same growing waits, and the display let go only when xic
+gives up), and a client that connects meanwhile waits for the next Xwayland. A satellite handed sockets logs
 to the system log (`journalctl`, as `xwayland-satell`), not to standard error,
 and ends whenever Xwayland does: with status 0, or by a panic (101) where it
 notices first that a connection broke.

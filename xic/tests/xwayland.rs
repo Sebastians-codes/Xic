@@ -89,9 +89,37 @@ fn a_satellite_given_up_lets_its_display_go() {
 }
 
 #[test]
-fn a_satellite_that_cannot_be_run_leaves_x_unserved_and_the_loop_waiting() {
+fn a_satellite_that_cannot_be_run_is_tried_again_on_the_display_held_for_it() {
+    let (mut server, dir) = listening("x-not-yet");
+    let program = dir.join("satellite");
+    server.serve_x11(program.to_str().unwrap(), dir.to_path_buf());
+    assert_eq!(server.x_display(), Some(1));
+    assert_eq!(server.sleep_limit(), Some(Duration::from_millis(100)));
+    assert_eq!(terminal_environment(&mut server), Some(":1".into()));
+    UnixStream::connect(dir.join(".X11-unix/X1")).expect("held meanwhile");
+    // A lower number coming free changes nothing; the program turns up.
+    fs::remove_file(dir.join(".X0-lock")).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/yes", &program).unwrap();
+    server.advance(Duration::from_millis(100));
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert_eq!(server.x_display(), Some(1));
+    assert_eq!(server.sleep_limit(), None, "it runs");
+}
+
+#[test]
+fn a_satellite_that_can_never_be_run_is_given_up_and_the_display_let_go() {
     let (mut server, dir) = listening("x-missing");
     server.serve_x11("xic-no-such-satellite", dir.to_path_buf());
-    assert_eq!(server.x_display(), None);
-    assert_eq!(server.sleep_limit(), Some(Duration::from_millis(100)));
+    // Each wait, longer than the last, and then no more.
+    let mut tries = 0;
+    while let Some(wait) = server.sleep_limit() {
+        assert_eq!(server.x_display(), Some(1));
+        server.advance(wait);
+        server.turn(Some(Duration::ZERO)).unwrap();
+        tries += 1;
+        assert!(tries <= 8, "never given up");
+    }
+    assert_eq!((tries, server.x_display()), (8, None));
+    assert!(UnixStream::connect(dir.join(".X11-unix/X1")).is_err());
+    assert!(!dir.join(".X1-lock").exists());
 }
