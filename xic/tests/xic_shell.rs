@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use client::{Seen, Shell, TestClient, Window, screen};
-use wire::proto::xdg_toplevel;
 use wire::proto::xic_shell_v1::{action, error, req};
+use wire::proto::{wl_display, xdg_toplevel};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -365,4 +365,24 @@ fn the_shell_can_have_the_screen_locked() {
     b.c.send(|out| req::lock(out, id));
     b.c.roundtrip(&mut server);
     assert_eq!(server.spawned().len(), 2);
+}
+
+#[test]
+fn a_shell_of_the_first_version_neither_hears_of_the_lock_nor_asks_for_it() {
+    let mut server = screen();
+    let mut c = TestClient::connect_trusted(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let (global, version) = c.global("xic_shell_v1").unwrap();
+    assert_eq!(version, 2);
+    let id = c.bind(global, "xic_shell_v1", 1);
+    let mut b = Bar { c, id };
+    heard(&mut server, &mut b);
+    let _locker = locker(&mut server);
+    cover_shown(&mut server);
+    assert_eq!(heard(&mut server, &mut b), []);
+    b.c.send(|out| req::lock(out, id));
+    b.c.pump(&mut server);
+    let refused = wl_display::error::INVALID_METHOD;
+    assert_eq!(b.c.error(), Some((id, refused)));
 }

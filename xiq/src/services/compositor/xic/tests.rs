@@ -75,8 +75,13 @@ struct Fake {
 impl Fake {
     /// xiq connected to an xic that offers the shell, and has bound it.
     fn start() -> Self {
+        Self::offering(VERSION)
+    }
+
+    /// The same with an xic that has the shell at `version`.
+    fn offering(version: u32) -> Self {
         let (ours, mut xic) = UnixStream::pair().unwrap();
-        let mut hello = message(REGISTRY, 0, &[Uint(7), Text(GLOBAL), Uint(1)]);
+        let mut hello = message(REGISTRY, 0, &[Uint(7), Text(GLOBAL), Uint(version)]);
         hello.extend(message(CALLBACK, 0, &[Uint(0)]));
         xic.write_all(&hello).unwrap();
         let conn = Connection::from_socket(ours).unwrap();
@@ -204,4 +209,17 @@ fn a_waiter_is_woken_once_xic_says_the_screen_is_locked() {
     assert!(waiter.join().unwrap());
     link.hear(Event::Locked { locked: 0 });
     assert!(!link.wait_locked(Duration::ZERO));
+}
+
+#[test]
+fn an_older_xic_is_not_sent_what_it_does_not_know() {
+    let mut fake = Fake::offering(1);
+    let backend = fake.app.backend.take().unwrap();
+    assert!(!backend.session(SessionAct::Lock));
+    assert!(backend.session(SessionAct::Quit));
+    assert_eq!(fake.asked(), [(7, None)]);
+    // A newer one is spoken to as far as we know it.
+    let mut fake = Fake::offering(VERSION + 1);
+    assert!(fake.app.backend.take().unwrap().session(SessionAct::Lock));
+    assert_eq!(fake.asked(), [(8, None)]);
 }

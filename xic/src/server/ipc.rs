@@ -6,6 +6,9 @@ use wire::proto::xic_shell_v1::ev;
 use super::{ClientId, Cx, Data, Fault, Server, WindowRef};
 use crate::shell::Kind;
 
+/// The version of `xic_shell_v1` that tells of the lock.
+const LOCKED_SINCE: u32 = 2;
+
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
 
@@ -152,7 +155,11 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
             ev::focused_output(out, object, &now.focused_output)
         })?;
     }
-    if old.map_or(now.locked, |o| o.locked != now.locked) {
+    let hears_lock = cx
+        .objects
+        .get(object)
+        .is_some_and(|o| o.version >= LOCKED_SINCE);
+    if hears_lock && old.map_or(now.locked, |o| o.locked != now.locked) {
         news = true;
         let locked = u32::from(now.locked);
         cx.send(object, |out| ev::locked(out, object, locked))?;

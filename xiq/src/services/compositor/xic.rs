@@ -35,6 +35,9 @@ pub mod protocol {
 }
 
 pub const GLOBAL: &str = "xic_shell_v1";
+/// The newest version we speak, and the one that can be asked to lock.
+const VERSION: u32 = 2;
+const LOCK_SINCE: u32 = 2;
 
 struct Shown {
     name: String,
@@ -176,12 +179,25 @@ impl Link {
 /// The shell object bound, for what asks from outside the backend.
 static SESSION: Mutex<Option<(XicShellV1, Link)>> = Mutex::new(None);
 
+/// Asks xic to lock; false for one too old to be asked.
+fn ask_lock(shell: &XicShellV1) -> bool {
+    if shell.version() < LOCK_SINCE {
+        eprintln!("xiq: this xic is too old to be asked to lock; rebuild it");
+        return false;
+    }
+    shell.lock();
+    true
+}
+
 /// On xic: has the screen locked, and with `wait` returns once xic says it is
-/// (or after that long). False elsewhere: xiq then starts its own locker.
+/// (or after that long). False elsewhere, and on an xic that can't be asked:
+/// xiq then starts its own locker.
 pub fn lock(wait: Option<Duration>) -> bool {
     let session = SESSION.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let Some((shell, link)) = session else { return false };
-    shell.lock();
+    if !ask_lock(&shell) {
+        return false;
+    }
     // We may be off the thread that flushes.
     if let Some(backend) = shell.backend().upgrade() {
         let _ = backend.flush();
@@ -201,10 +217,10 @@ pub struct Xic {
 }
 
 impl Xic {
-    /// Binds the shell global announced as `name`.
-    pub fn bind(registry: &WlRegistry, name: u32, qh: &QueueHandle<AppState>) -> Self {
+    /// Binds the shell global announced as `name`, at `version`.
+    pub fn bind(registry: &WlRegistry, name: u32, version: u32, qh: &QueueHandle<AppState>) -> Self {
         let link = Link::default();
-        let shell: XicShellV1 = registry.bind(name, 1, qh, link.clone());
+        let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
         Xic { shell, link, state: CompState::default() }
     }
@@ -260,10 +276,12 @@ impl Backend for Xic {
 
     fn session(&self, act: SessionAct) -> bool {
         match act {
-            SessionAct::Lock => self.shell.lock(),
-            SessionAct::Quit => self.shell.quit(),
+            SessionAct::Lock => ask_lock(&self.shell),
+            SessionAct::Quit => {
+                self.shell.quit();
+                true
+            }
         }
-        true
     }
 }
 
