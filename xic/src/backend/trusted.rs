@@ -46,6 +46,7 @@ pub fn start(argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<(C
     let mut command = Command::new(program);
     command.args(arguments).stdin(Stdio::null());
     prepare(&mut command);
+    super::forget_host(&mut command);
     let fd = theirs.as_raw_fd();
     command.env("WAYLAND_SOCKET", fd.to_string());
     // Both ends are closed on exec; only in this child, after the fork, is
@@ -55,4 +56,34 @@ pub fn start(argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<(C
     let child = Child::spawn(command)?;
     drop(theirs);
     Ok((child, ours))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    /// Whatever was put there: a trusted program is no way to the host.
+    #[test]
+    fn a_trusted_program_hears_nothing_of_the_host_compositor() {
+        let name = format!("trusted-env-{}", std::process::id());
+        let path = std::env::current_exe().unwrap().with_extension(name);
+        let _ = std::fs::remove_file(&path);
+        let script = "echo \"[$NIRI_SOCKET$SWAYSOCK$HYPRLAND_INSTANCE_SIGNATURE]\" >\"$0\"";
+        let argv = ["sh", "-c", script, path.to_str().unwrap()];
+        let (mut child, _socket) = start(&argv, |command| {
+            for host in ["NIRI_SOCKET", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE"] {
+                command.env(host, "the host's");
+            }
+        })
+        .unwrap();
+        let start = Instant::now();
+        while !child.has_ended() {
+            assert!(start.elapsed().as_secs() < 2, "never ended");
+            std::thread::yield_now();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]\n");
+        std::fs::remove_file(path).unwrap();
+    }
 }

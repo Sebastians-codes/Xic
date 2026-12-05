@@ -34,6 +34,13 @@ use std::time::Duration;
 use crate::server::Motion;
 use layout::Size;
 
+/// Keeps what would let a program talk to the host out of its environment.
+fn forget_host(command: &mut std::process::Command) {
+    for variable in crate::config::HOST_VARIABLES {
+        command.env_remove(variable);
+    }
+}
+
 /// What a backend reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {

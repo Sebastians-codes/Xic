@@ -59,6 +59,16 @@ fn programs_get_xics_socket_and_the_session_environment() {
     assert_eq!(value("DISPLAY"), Some(None), "not the host's X server");
     // A socket xic was handed is for xic alone.
     assert_eq!(value("WAYLAND_SOCKET"), Some(None));
+    // Nothing started in xic may talk to the compositor xic runs under.
+    for host in [
+        "NIRI_SOCKET",
+        "HYPRLAND_INSTANCE_SIGNATURE",
+        "SWAYSOCK",
+        "I3SOCK",
+        "WAYFIRE_SOCKET",
+    ] {
+        assert_eq!(value(host), Some(None), "{host}");
+    }
 }
 
 #[test]

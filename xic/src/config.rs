@@ -141,6 +141,17 @@ pub const SESSION: [Privileged; 2] = [
     },
 ];
 
+/// How programs reach the compositor xic itself runs under, taken from
+/// everything it starts: nothing in xic may drive the host.
+pub const HOST_VARIABLES: [&str; 6] = [
+    "NIRI_SOCKET",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "HYPRLAND_CMD",
+    "SWAYSOCK",
+    "I3SOCK",
+    "WAYFIRE_SOCKET",
+];
+
 /// Whether xic locks the screen (`ext-session-lock-v1`).
 pub const SESSION_LOCK: bool = true;
 
