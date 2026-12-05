@@ -5,6 +5,19 @@ use std::io;
 use std::process::{Command, Stdio};
 
 use super::child::Child;
+use super::limits;
+
+/// Backgrounds its arguments as a command and ends.
+const DETACH: &str = "\"$@\" </dev/null >/dev/null 2>&1 &";
+
+/// The shell's script: with the descriptor `limit` to take back, it does that
+/// first, so that the program never has ours.
+fn script(limit: Option<u64>) -> String {
+    match limit {
+        Some(limit) => format!("ulimit -S -n {limit}; {DETACH}"),
+        None => DETACH.to_owned(),
+    }
+}
 
 /// What a program is started with.
 #[derive(Debug)]
@@ -32,11 +45,14 @@ impl Spawner {
         prepare: impl FnOnce(&mut Command),
     ) -> io::Result<Option<Child>> {
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "\"$@\" </dev/null >/dev/null 2>&1 &", "sh"]);
+        command
+            .arg("-c")
+            .arg(script(limits::started_with()))
+            .arg("sh");
         command.args(argv).stdin(Stdio::null());
         prepare(&mut command);
         match self {
-            Spawner::Run => Child::spawn(command).map(Some),
+            Spawner::Run => Child::spawn_as_is(command).map(Some),
             Spawner::Keep(kept) => {
                 kept.push(command);
                 Ok(None)

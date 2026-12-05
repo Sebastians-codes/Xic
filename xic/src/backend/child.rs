@@ -6,14 +6,13 @@ use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::process::{self, Command, ExitStatus};
 
 use super::limits;
-use crate::log::Level;
 
 /// Has every descriptor of ours above standard error close on `exec`. What we
 /// open ourselves does already; a driver may not see to it, as NVIDIA's with
 /// the pipe it makes when Vulkan starts.
 ///
 /// Done here, before starting, and not in the child: the child would have to
-/// be forked from us for it, which costs a frame's time.
+/// be forked from us for it, which takes some fifteen times a plain start.
 fn keep_ours() -> io::Result<()> {
     let flags = libc::CLOSE_RANGE_CLOEXEC;
     // SAFETY: changes one flag of descriptors; no memory involved.
@@ -42,19 +41,20 @@ fn pidfd(pid: u32) -> io::Result<OwnedFd> {
 }
 
 impl Child {
-    /// Starts `command`, the one way xic starts anything: the program gets
-    /// standard input, output and error, and what `command` itself lets
-    /// through between fork and exec.
+    /// Starts `command`, the way xic starts anything: the program gets
+    /// standard input, output and error, what `command` itself lets through
+    /// between fork and exec, and the descriptor limit xic was started with.
     pub fn spawn(mut command: Command) -> io::Result<Self> {
+        // Ours was raised for what we hold; not theirs.
+        limits::give_back(&mut command);
+        Self::spawn_as_is(command)
+    }
+
+    /// As `spawn`, for a command that takes the descriptor limit back itself
+    /// before it runs anything: we are then not forked for it.
+    pub(super) fn spawn_as_is(mut command: Command) -> io::Result<Self> {
         keep_ours()?;
         let mut child = command.spawn()?;
-        // Ours was raised for what we hold; not theirs.
-        if let Err(error) = limits::give_back(child.id()) {
-            crate::log!(
-                Level::Debug,
-                "a program keeps our descriptor limit: {error}"
-            );
-        }
         match pidfd(child.id()) {
             Ok(ended) => Ok(Child { child, ended }),
             Err(error) => {

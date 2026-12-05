@@ -3,6 +3,8 @@
 //! programs it starts are given back what xic was started with.
 
 use std::io;
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 use std::sync::OnceLock;
 
 /// As many as we ask for, where the hard limit allows: room for several
@@ -13,7 +15,8 @@ const WANTED: libc::rlim_t = 16 * 1024;
 /// The limit we were started with, once raised.
 static STARTED_WITH: OnceLock<libc::rlimit> = OnceLock::new();
 
-fn limit(pid: u32, new: Option<&libc::rlimit>) -> io::Result<libc::rlimit> {
+/// Our own limit, set to `new` if there is one; what it was.
+fn limit(new: Option<&libc::rlimit>) -> io::Result<libc::rlimit> {
     let mut old = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -21,7 +24,7 @@ fn limit(pid: u32, new: Option<&libc::rlimit>) -> io::Result<libc::rlimit> {
     let new = new.map_or(std::ptr::null(), std::ptr::from_ref);
     // SAFETY: both pointers are null or to a whole `rlimit` of ours, the
     // second written.
-    let done = unsafe { libc::prlimit(pid.cast_signed(), libc::RLIMIT_NOFILE, new, &mut old) };
+    let done = unsafe { libc::prlimit(0, libc::RLIMIT_NOFILE, new, &mut old) };
     match done {
         0 => Ok(old),
         _ => Err(io::Error::last_os_error()),
@@ -38,21 +41,37 @@ fn raised(now: libc::rlimit) -> libc::rlimit {
 
 /// Raises our own soft limit.
 pub fn raise_descriptors() -> io::Result<()> {
-    let now = limit(0, None)?;
+    let now = limit(None)?;
     // The first call's is what we were started with.
     let _ = STARTED_WITH.set(now);
-    limit(0, Some(&raised(now))).map(drop)
+    limit(Some(&raised(now))).map(drop)
 }
 
-/// Gives a program we started the limit we were started with. Set from here
-/// once it runs: doing it between fork and exec would have us forked for every
-/// program, which costs a frame's time. What it starts in the moment before
-/// keeps ours, which is harmless at [`WANTED`].
-pub fn give_back(pid: u32) -> io::Result<()> {
-    match STARTED_WITH.get() {
-        Some(started) => limit(pid, Some(started)).map(drop),
-        None => Ok(()),
-    }
+/// The soft limit we were started with, once raised: for a shell to take back
+/// before it runs a program.
+pub fn started_with() -> Option<u64> {
+    STARTED_WITH.get().map(|limit| limit.rlim_cur)
+}
+
+/// Has the program `command` starts given the limit we were started with:
+/// set between fork and exec, so that neither it nor anything it starts ever
+/// has ours. It has us forked for the program, which takes about a
+/// millisecond with the GPU's mappings: for what xic runs and watches itself,
+/// started with the session or again after it ended.
+pub fn give_back(command: &mut Command) {
+    let Some(&started) = STARTED_WITH.get() else {
+        return;
+    };
+    let set = move || {
+        // SAFETY: reads a whole `rlimit` of ours.
+        match unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &started) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    };
+    // SAFETY: between fork and exec, `set` makes one system call and reads
+    // `errno`: both are async-signal-safe, and nothing is allocated.
+    unsafe { command.pre_exec(set) };
 }
 
 #[cfg(test)]

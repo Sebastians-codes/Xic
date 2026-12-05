@@ -99,7 +99,8 @@ plugins, no scripting. Features are switched by `const` bools in
   capped per client (shm pools, dmabuf planes, timelines, unsent bytes and
   descriptors), pastes are not asked of a source that is behind, and xic
   raises its own descriptor limit (`backend/limits.rs`; programs it starts get
-  the old one). A new thing a client can pile up gets its cap and a test in
+  the old one before they run anything: a detached one from its shell, which
+  costs no fork, one xic watches between fork and exec). A new thing a client can pile up gets its cap and a test in
   `tests/greed.rs`. `tests/fuzz.rs` sends seeded nonsense on every run;
   `XIC_FUZZ_SESSIONS=3000` for a long one, `XIC_FUZZ_SEED` to repeat one.
 - No `println!`. Log through `log.rs` (level from `XIC_LOG`).
