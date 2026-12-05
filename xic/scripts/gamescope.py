@@ -58,8 +58,8 @@ class Gamescope(e2e.Session):
         e2e.until("the game's picture", pictured, 30)
         e2e.save(e2e.screenshot(), f"{self.keep}/gamescope.ppm")
         self.done("gamescope shows the game")
-        if " fullscreen" not in self.dump():
-            raise e2e.Failed("gamescope's window is not fullscreen")
+        # gamescope may ask only after its first picture.
+        e2e.until("its window to be fullscreen", lambda: " fullscreen" in self.dump())
         self.done("its window is fullscreen")
         # The nested window needs the host's pointer on it, and a click.
         self.keys.click(960, 540)
@@ -92,7 +92,10 @@ class Gamescope(e2e.Session):
         def heard():
             with open(self.log, errors="replace") as log:
                 log.seek(mark)
-                lines = [l for l in log if ".relative_motion(" in l]
+                text = log.read()
+            # Whole lines only: xic may be writing the last one.
+            whole = text[: text.rfind("\n") + 1].splitlines()
+            lines = [l for l in whole if "-> " in l and ".relative_motion(" in l]
             pointers.update(l.split("-> ")[1].split(".")[0] for l in lines)
             return pointers and len(lines) >= MOTIONS * len(pointers)
 

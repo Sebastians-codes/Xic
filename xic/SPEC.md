@@ -82,7 +82,9 @@ the M2 layout spec and the default `config.rs`.
 - Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
   One precompiled keymap with **two groups** covers this; switching is a
   group change, with no runtime xkb compiler. (Answers the keymap question.)
-- Mouse and touchpad: flat acceleration, speed 0. Touchpad: tap to click.
+- Mice are raw: flat, a device count is a logical pixel (`config::Profile`,
+  per class), and every report of the device reaches the client. The
+  touchpad is accelerated, tap to click.
 - Cursor size 24, hidden while typing and after 3 s idle.
 
 ## Outputs (this laptop)

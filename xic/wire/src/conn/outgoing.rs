@@ -66,8 +66,12 @@ impl Outgoing {
         if self.overflowed {
             return Err(SendError::Overflow);
         }
-        self.out.bytes.drain(..self.sent);
-        self.sent = 0;
+        // Only once that frees half: a long queue behind a slow peer is not
+        // moved along for every message.
+        if self.sent > self.out.bytes.len() / 2 {
+            self.out.bytes.drain(..self.sent);
+            self.sent = 0;
+        }
         let (bytes, fds) = (self.out.bytes.len(), self.out.fds.len());
         if let Err(error) = write(&mut self.out) {
             self.out.bytes.truncate(bytes);

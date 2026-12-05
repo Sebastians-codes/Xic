@@ -768,7 +768,8 @@ unplugged, and turned into the backend events the nested backend gives
 modifiers, Num Lock and the layout group itself (`input/keyboard.rs`), checked
 against libxkbcommon's answers. Mod is Super. Mod+Space is the next layout,
 Ctrl+Alt+F1..F12 switch terminals through logind, Ctrl+Alt+Backspace ends xic.
-Mice are accelerated by speed (`input/pointer.rs`); touchpads tap to click
+Mice are raw and touchpads accelerated, by `config::Profile` per class
+(`input/pointer.rs`); touchpads tap to click
 (one, two, three fingers: left, right, middle), scroll with two fingers, click
 by finger count when pressed, ignore touches begun while typing, palms and
 touches at the side edges (`input/touchpad.rs`). Recorded streams in

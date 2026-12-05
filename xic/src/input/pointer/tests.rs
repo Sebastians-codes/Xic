@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::{self, Profile};
 use layout::{Point, Rect};
 
 fn ms(n: u64) -> Duration {
@@ -127,4 +128,36 @@ fn a_pointer_whose_monitor_goes_ends_up_on_the_first() {
     place.put(Point { x: 0, y: -500 });
     place.set_areas([Rect::new(1706, -1100, 2560, 1600)].into_iter());
     assert_eq!(place.at(), Point { x: 1706, y: -500 });
+}
+
+#[test]
+fn a_flat_profile_moves_by_the_counts_however_fast_they_come() {
+    let mut mouse = Mover::new(Profile::Flat(1.0));
+    for (i, count) in [1.0, 40.0, 400.0].into_iter().enumerate() {
+        // An 8 kHz mouse: 125 microseconds apart.
+        let time = Duration::from_micros(125 * i as u64);
+        assert_eq!(mouse.motion([count, -count], time), [count, -count]);
+    }
+    let mut half = Mover::new(Profile::Flat(0.5));
+    assert_eq!(half.motion([3.0, 1.0], ms(1)), [1.5, 0.5]);
+}
+
+#[test]
+fn what_is_too_fine_to_tell_goes_with_the_next_motion() {
+    let mut mouse = Mover::new(Profile::Flat(0.3));
+    let mut told = [0_i64; 2];
+    for i in 0..1000 {
+        let moved = mouse.motion([1.0, -1.0], ms(i));
+        let fixed = mouse.fixed(moved);
+        told = [told[0] + i64::from(fixed[0]), told[1] + i64::from(fixed[1])];
+    }
+    // 300 pixels each way, in 24.8, off by less than one unit.
+    assert!((told[0] - 76_800).abs() <= 1, "{told:?}");
+    assert!((told[1] + 76_800).abs() <= 1, "{told:?}");
+}
+
+#[test]
+fn mice_are_raw_and_touchpads_accelerated_unless_config_says_otherwise() {
+    assert_eq!(config::MOUSE_PROFILE, Profile::Flat(1.0));
+    assert!(matches!(config::TOUCHPAD_PROFILE, Profile::Adaptive(_)));
 }
