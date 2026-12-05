@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use fading::closing;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
-pub use sole::sole;
+pub use sole::{Refused, sole, why_not};
 use windows::windows;
 
 use super::blur::Blur;

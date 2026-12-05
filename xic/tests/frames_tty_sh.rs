@@ -13,10 +13,19 @@ use scratch::Scratch;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/frames-tty.sh");
 
-/// An xic that says where clients connect and ends at once; asked to give
-/// the terminal back, it does nothing.
-const XIC: &str = "#!/bin/sh\n[ \"$1\" = vt-restore ] && exit 0\n\
-    echo 'info: clients can connect with WAYLAND_DISPLAY=wayland-7' >&2\nexit 3\n";
+/// An xic that names its monitor as xic does, says where clients connect,
+/// waits a little for the game to start and ends; asked to give the
+/// terminal back or to set something, it does nothing.
+const XIC: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+[ "$1" = vt-restore ] || [ "$1" = set ] && exit 0
+echo '[info] xic::backend::drm::output: monitor 0 on eDP-2: AU Optronics 0xC1A5 at 2560x1600@165.040' >&2
+echo '[info] xic::backend::drm::output: monitor 1 on HDMI-A-1: ASUS VG278HV at 1920x1080@60.000' >&2
+echo 'info: clients can connect with WAYLAND_DISPLAY=wayland-7' >&2
+tries=0
+while [ ! -s "$dir/game" ] && [ $tries -lt 100 ]; do sleep 0.02; tries=$((tries + 1)); done
+exit 3
+"#;
 
 fn tool(dir: &Path, name: &str, text: &str) {
     let path = dir.join(name);
@@ -28,9 +37,9 @@ fn tool(dir: &Path, name: &str, text: &str) {
 fn run(dir: &Path, tty: &str) -> Output {
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    for name in ["gamescope", "vkcube"] {
-        tool(&bin, name, "#!/bin/sh\nexit 0\n");
-    }
+    let game = format!("#!/bin/sh\necho \"$*\" >'{}'\n", dir.join("game").display());
+    tool(&bin, "gamescope", &game);
+    tool(&bin, "vkcube", "#!/bin/sh\nexit 0\n");
     tool(dir, "xic", XIC);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let mut command = Command::new(SCRIPT);
@@ -81,4 +90,11 @@ fn accepts_a_virtual_terminal_and_reports_on_the_log_with_xics_status() {
     assert_eq!(output.status.code(), Some(3), "{said}");
     assert!(!said.contains("Traceback"), "{said}");
     assert!(dir.join("log.report").exists(), "{said}");
+    // The game runs at the size of the monitor the focus starts on, so that
+    // its buffer can be all of the picture.
+    let game = fs::read_to_string(dir.join("game")).unwrap_or_default();
+    assert!(
+        game.starts_with("-f -W 2560 -H 1600 -w 2560 -h 1600 "),
+        "{game:?}"
+    );
 }

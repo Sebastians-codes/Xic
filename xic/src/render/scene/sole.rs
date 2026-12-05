@@ -48,25 +48,84 @@ fn on_black(scene: &Scene, top: usize) -> bool {
     })
 }
 
+/// Why no client buffer is the whole picture as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Nothing shows.
+    Empty,
+    /// What lies on top is drawn by xic, not a client's buffer.
+    Ours,
+    /// The surface on top does not cover the monitor; its size.
+    Partial(i32, i32),
+    /// It is scaled, faded, rounded, clipped or turned on its way.
+    Changed,
+    /// Its buffer is in shared memory, not a dmabuf the display can read.
+    NotDmabuf,
+    /// Its buffer, of this size, is not the monitor's pixels one for one
+    /// (another size, or cropped or stretched to fit).
+    Sized(i32, i32),
+    /// It has alpha over something other than black.
+    SeeThrough,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Refused::Empty => write!(f, "nothing shows"),
+            Refused::Ours => write!(f, "something of xic's lies on top"),
+            Refused::Partial(w, h) => write!(f, "the surface on top is {w}x{h}, not all of it"),
+            Refused::Changed => write!(f, "the surface on top is scaled, faded, rounded or turned"),
+            Refused::NotDmabuf => write!(f, "the surface on top is in shared memory"),
+            Refused::Sized(w, h) => write!(
+                f,
+                "the buffer on top is {w}x{h}, or cropped or stretched, not the monitor's pixels"
+            ),
+            Refused::SeeThrough => write!(f, "the buffer on top has alpha over more than black"),
+        }
+    }
+}
+
 /// The surface whose buffer is, pixel for pixel, the whole picture of
 /// `scene`: nothing lies over it, it covers the monitor unchanged, and
 /// nothing shows through it. `image` says what a surface's buffer is.
 pub fn sole(scene: &Scene, image: impl FnOnce(SurfaceKey) -> Option<Image>) -> Option<SurfaceKey> {
+    why_not(scene, image).ok()
+}
+
+/// [`sole`]'s surface, or why there is none.
+pub fn why_not(
+    scene: &Scene,
+    image: impl FnOnce(SurfaceKey) -> Option<Image>,
+) -> Result<SurfaceKey, Refused> {
     let size = scene.size;
     // The topmost element that shows at all.
-    let top = scene.elements.iter().rposition(|e| on(e, size))?;
-    let element = &scene.elements[top];
+    let top = scene.elements.iter().rposition(|e| on(e, size));
+    let element = &scene.elements[top.ok_or(Refused::Empty)?];
     let Content::Surface(shown) = element.content else {
-        return None;
+        return Err(Refused::Ours);
     };
-    if !covers(element.rect, size) || !plain(element, size) || !shown.transform.is_normal() {
-        return None;
+    if !covers(element.rect, size) {
+        return Err(Refused::Partial(element.rect.size.w, element.rect.size.h));
     }
-    let found = image(shown.key).filter(|i| i.import.is_some())?;
-    let whole = [0, 0, size.w.checked_mul(256)?, size.h.checked_mul(256)?];
-    let exact = (found.width, found.height) == (size.w, size.h) && shown.source == whole;
+    if !plain(element, size) || !shown.transform.is_normal() {
+        return Err(Refused::Changed);
+    }
+    let found = image(shown.key).filter(|i| i.import.is_some());
+    let found = found.ok_or(Refused::NotDmabuf)?;
+    let sized = Refused::Sized(found.width, found.height);
+    let (Some(w), Some(h)) = (size.w.checked_mul(256), size.h.checked_mul(256)) else {
+        return Err(sized);
+    };
+    let whole = [0, 0, w, h];
+    if (found.width, found.height) != (size.w, size.h) || shown.source != whole {
+        return Err(sized);
+    }
     // Alpha over black is what the pixels hold without it.
-    (exact && (found.opaque || on_black(scene, top))).then_some(shown.key)
+    let top = top.unwrap_or_default();
+    match found.opaque || on_black(scene, top) {
+        true => Ok(shown.key),
+        false => Err(Refused::SeeThrough),
+    }
 }
 
 #[cfg(test)]
