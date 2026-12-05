@@ -49,8 +49,9 @@ pub fn start(argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<(C
     super::forget_host(&mut command);
     let fd = theirs.as_raw_fd();
     command.env("WAYLAND_SOCKET", fd.to_string());
-    // Both ends are closed on exec; only in this child, after the fork, is
-    // its end let through, so that no other program started gets it.
+    // Both ends are closed on exec, as everything of ours is made to be; only
+    // in this child, after the fork, is its end let through, so that no other
+    // program started gets it.
     // SAFETY: between fork and exec only `fcntl` runs, which is safe there.
     unsafe { command.pre_exec(move || keep(fd)) };
     let child = Child::spawn(command)?;

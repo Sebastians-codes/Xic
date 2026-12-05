@@ -85,6 +85,10 @@ plugins, no scripting. Features are switched by `const` bools in
   that client and a disconnect. No `unwrap`/`expect`/indexing panics on
   anything a client controls. `unwrap` is fine in tests and at startup only.
 - No `println!`. Log through `log.rs` (level from `XIC_LOG`).
+- Every program is started through `backend/child.rs` (`Child::spawn`), which
+  lets nothing of ours but standard input, output and error reach it, whatever
+  a driver left open. A descriptor a program is meant to get is let through in
+  its own `pre_exec`.
 
 ## Performance
 

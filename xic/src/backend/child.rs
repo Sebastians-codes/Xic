@@ -5,6 +5,22 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::process::{self, Command, ExitStatus};
 
+/// Has every descriptor of ours above standard error close on `exec`. What we
+/// open ourselves does already; a driver may not see to it, as NVIDIA's with
+/// the pipe it makes when Vulkan starts.
+///
+/// Done here, before starting, and not in the child: the child would have to
+/// be forked from us for it, which costs a frame's time.
+fn keep_ours() -> io::Result<()> {
+    let flags = libc::CLOSE_RANGE_CLOEXEC;
+    // SAFETY: changes one flag of descriptors; no memory involved.
+    let done = unsafe { libc::syscall(libc::SYS_close_range, 3, u32::MAX, flags) };
+    match done {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 pub struct Child {
     child: process::Child,
     /// Readable once it has ended.
@@ -23,7 +39,11 @@ fn pidfd(pid: u32) -> io::Result<OwnedFd> {
 }
 
 impl Child {
+    /// Starts `command`, the one way xic starts anything: the program gets
+    /// standard input, output and error, and what `command` itself lets
+    /// through between fork and exec.
     pub fn spawn(mut command: Command) -> io::Result<Self> {
+        keep_ours()?;
         let mut child = command.spawn()?;
         match pidfd(child.id()) {
             Ok(ended) => Ok(Child { child, ended }),
@@ -68,5 +88,81 @@ impl Drop for Child {
         // Both fail harmlessly for a child already collected.
         let _ = self.child.kill();
         let _ = self.child.try_wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::fd::{AsRawFd, RawFd};
+    use std::path::PathBuf;
+    use std::process::Stdio;
+
+    use super::*;
+    use crate::backend::trusted;
+
+    /// A descriptor above the usual ones that an `exec` would pass on, as the
+    /// NVIDIA driver's pipe is.
+    fn leaked(at: RawFd) -> OwnedFd {
+        let file = fs::File::open("/dev/null").unwrap();
+        // SAFETY: duplicates our descriptor onto a number nothing uses here.
+        let made = unsafe { libc::dup2(file.as_raw_fd(), at) };
+        assert_eq!(made, at);
+        // SAFETY: a descriptor just made, and ours.
+        unsafe { OwnedFd::from_raw_fd(made) }
+    }
+
+    fn output(name: &str) -> PathBuf {
+        let name = format!("fds-{name}-{}", std::process::id());
+        std::env::current_exe().unwrap().with_extension(name)
+    }
+
+    fn listed(path: &PathBuf) -> Vec<RawFd> {
+        let said = fs::read_to_string(path).unwrap();
+        fs::remove_file(path).unwrap();
+        let mut fds: Vec<RawFd> = said
+            .split_whitespace()
+            .map(|f| f.parse().unwrap())
+            .collect();
+        fds.sort_unstable();
+        fds
+    }
+
+    /// What `ls` has open: what it was started with, and the folder it reads
+    /// on the lowest number free.
+    fn listing(command: &mut Command, path: &PathBuf) {
+        command.arg("/proc/self/fd").stdin(Stdio::null());
+        command.stdout(fs::File::create(path).unwrap());
+    }
+
+    #[test]
+    fn a_started_program_gets_no_descriptor_it_was_not_meant_to() {
+        let _stray = leaked(200);
+        let path = output("plain");
+        let mut command = Command::new("ls");
+        listing(&mut command, &path);
+        assert!(Child::spawn(command).unwrap().reap().unwrap().success());
+        assert_eq!(listed(&path), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_trusted_program_gets_its_socket_besides_and_nothing_else() {
+        let _stray = leaked(201);
+        let path = output("trusted");
+        let (child, _socket) = trusted::start(&["ls", "/proc/self/fd"], |command| {
+            command.stdout(fs::File::create(&path).unwrap());
+            command.env("PATH", "/usr/bin:/bin");
+        })
+        .unwrap();
+        // The socket's number is what the program is told.
+        let started = std::time::Instant::now();
+        let mut child = child;
+        while !child.has_ended() {
+            assert!(started.elapsed().as_secs() < 2, "never ended");
+            std::thread::yield_now();
+        }
+        let fds = listed(&path);
+        assert_eq!(fds.len(), 5, "{fds:?}");
+        assert!(!fds.contains(&200) && !fds.contains(&201), "{fds:?}");
     }
 }
