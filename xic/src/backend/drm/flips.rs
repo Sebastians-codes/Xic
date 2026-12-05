@@ -4,6 +4,10 @@
 /// The images kept: one on screen while the other is drawn.
 pub const IMAGES: usize = 2;
 
+/// How many commits in a row the kernel may refuse before there is no use in
+/// trying on.
+pub const REFUSALS: u8 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Commit {
     pub image: usize,
@@ -24,6 +28,8 @@ pub struct Flips {
     paused: bool,
     /// The display's mode has to be set with the next commit.
     unset: bool,
+    /// Commits refused since a flip last went through.
+    refusals: u8,
 }
 
 impl Flips {
@@ -42,7 +48,7 @@ impl Flips {
 
     /// Whether another picture can be made now.
     pub fn ready(&self) -> bool {
-        !self.paused && self.drawing.is_none() && self.pending.is_none()
+        !self.paused && !self.hopeless() && self.drawing.is_none() && self.pending.is_none()
     }
 
     /// The image on screen.
@@ -85,8 +91,28 @@ impl Flips {
 
     /// It went to the kernel.
     pub fn committed(&mut self, commit: Commit) {
+        // A mode set going through says nothing of the flips after it.
+        if !self.unset {
+            self.refusals = 0;
+        }
         self.pending = Some(commit);
         self.unset = false;
+    }
+
+    /// The kernel refused a commit: the next one sets the mode anew.
+    pub fn refused(&mut self) {
+        self.unset = true;
+        self.refusals = self.refusals.saturating_add(1);
+    }
+
+    /// Nothing is on the screen any more: the next picture is a whole one.
+    pub fn darkened(&mut self) {
+        self.front = None;
+    }
+
+    /// So many commits were refused that the display takes none.
+    pub fn hopeless(&self) -> bool {
+        self.refusals >= REFUSALS
     }
 
     /// A flip is done; the commit it was of, unless it is one forgotten.
@@ -110,6 +136,7 @@ impl Flips {
     pub fn resume(&mut self) {
         self.paused = false;
         self.unset = true;
+        self.refusals = 0;
     }
 
     pub fn paused(&self) -> bool {
@@ -159,6 +186,39 @@ mod tests {
         flips.committed(commit);
         assert_eq!(flips.flipped(commit.picture + 1), None);
         assert!(!flips.ready());
+    }
+
+    #[test]
+    fn accepts_another_try_with_a_mode_set_after_a_refused_commit() {
+        let mut flips = Flips::new();
+        shown(&mut flips);
+        flips.refused();
+        assert!(flips.ready() && flips.modeset_due());
+        flips.darkened();
+        assert_eq!(flips.front(), None);
+        // The mode set and a flip go through: all is forgotten.
+        shown(&mut flips);
+        shown(&mut flips);
+        for _ in 1..REFUSALS {
+            flips.refused();
+        }
+        assert!(flips.ready() && !flips.hopeless());
+    }
+
+    #[test]
+    fn rejects_further_pictures_once_commit_after_commit_is_refused() {
+        let mut flips = Flips::new();
+        // Mode sets going through between refused flips do not count.
+        for _ in 0..REFUSALS {
+            assert!(!flips.hopeless());
+            shown(&mut flips);
+            flips.refused();
+        }
+        assert!(flips.hopeless() && !flips.ready());
+        // Taken from us and given back, it is tried anew.
+        flips.pause();
+        flips.resume();
+        assert!(flips.ready());
     }
 
     #[test]

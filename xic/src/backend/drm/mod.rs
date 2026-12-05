@@ -1,6 +1,6 @@
 //! The tty backend's display: atomic modesetting of one connector through
 //! DRM/KMS, frames drawn by Vulkan into images scanned out as they are, and
-//! flips that pace them. `choose`, `atomic`, `events` and `flips` are pure;
+//! flips that pace them. `choose`, `atomic`, `events`, `flips` and `lit` are pure;
 //! `uapi`, `card` and `vt` are the edge to the kernel; `plan` asks a card
 //! what to show on; `output` shows scenes.
 //! It owns no input and no session: whoever opens the card says when to
@@ -12,6 +12,7 @@ pub mod card;
 pub mod choose;
 pub mod events;
 pub mod flips;
+pub mod lit;
 pub mod output;
 pub mod plan;
 pub mod scanout;

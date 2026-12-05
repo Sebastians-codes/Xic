@@ -10,7 +10,6 @@ use std::time::Duration;
 use layout::{MonitorId, Size};
 use wire::proto::wp_presentation_feedback::kind;
 
-use super::atomic::Pipe;
 use super::card::Card;
 use super::choose;
 use super::events;
@@ -28,6 +27,8 @@ use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 use crate::surface::dmabuf::Offered;
+
+mod recovery;
 
 /// How soon a refused commit is tried again, should nothing else wake us.
 const RETRY: Duration = Duration::from_millis(2);
@@ -67,6 +68,10 @@ pub struct Drm {
     /// A picture waits for the GPU to be done with another.
     blocked: bool,
     retry: Option<Duration>,
+    /// The connectors whose displays take no commit, left alone for now.
+    given_up: Vec<u32>,
+    /// One was just given up: the screens are to be made anew without it.
+    replug: bool,
     /// What happened to which monitor, until taken.
     heard: Vec<(u32, Event)>,
     pub clock: Clock,
@@ -81,10 +86,6 @@ fn describe(screen: &Screen) -> Shown {
         size: screen.size,
         refresh: choose::millihertz(&screen.plan.mode),
     }
-}
-
-fn pipes(screens: &[Screen]) -> impl Iterator<Item = Pipe> {
-    screens.iter().map(|s| s.plan.pipe)
 }
 
 impl Drm {
@@ -120,6 +121,8 @@ impl Drm {
             base: 0,
             blocked: false,
             retry: None,
+            given_up: Vec::new(),
+            replug: false,
             heard: Vec::new(),
             clock: Clock::real(),
         };
@@ -182,6 +185,9 @@ impl Drm {
                 }
             }
         }
+        if !changed.is_empty() {
+            self.test();
+        }
         Ok(changed)
     }
 
@@ -213,6 +219,7 @@ impl Drm {
         }
         let kept: Vec<choose::Feed> = self.screens.iter().map(|s| s.plan.feed).collect();
         let plans = plan::plans(&self.card, self.named.as_deref(), &kept, false)?;
+        let plans = self.without_given_up(plans);
         self.change_to(plans)
     }
 
@@ -236,24 +243,6 @@ impl Drm {
         self.screens.iter_mut().for_each(|s| s.want = true);
     }
 
-    /// Commits what the GPU has finished drawing; false while it draws.
-    fn settle(&mut self) -> io::Result<bool> {
-        let busy = self.gpu.renderer.busy().map_err(|e| failed("Vulkan", e))?;
-        if busy {
-            return Ok(false);
-        }
-        let all: Vec<Pipe> = match self.screens.iter().any(|s| s.flips.awaits_gpu()) {
-            true => pipes(&self.screens).collect(),
-            false => return Ok(true),
-        };
-        for screen in &mut self.screens {
-            if let Some(commit) = screen.flips.drawn() {
-                screen.commit(&mut self.gpu, &self.card, &all, commit, false)?;
-            }
-        }
-        Ok(true)
-    }
-
     /// Makes a picture of `scene` and shows it on monitor `number`; `again`
     /// asks to be told of its next refresh.
     pub fn present(
@@ -270,22 +259,15 @@ impl Drm {
                 .for_each(|s| s.want |= s.number == number);
             return Ok(Presented::Later);
         }
-        // Only a mode set looks at the other displays, and that is rare.
-        let setting = self.screen(number).is_some_and(|s| s.flips.modeset_due());
-        let all: Vec<Pipe> = match setting {
-            true => pipes(&self.screens).collect(),
-            false => Vec::new(),
-        };
+        let kept = self.kept(number);
         let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
             return Ok(Presented::Done);
         };
-        let shown = screen.present(&mut self.gpu, &self.card, &all, scene, again, pixels)?;
+        let shown = screen.present(&mut self.gpu, &self.card, &kept, scene, again, pixels)?;
         if shown == Presented::Later {
             screen.want = true;
         }
-        if screen.refused {
-            self.retry = Some(self.clock.now().saturating_add(RETRY));
-        }
+        self.heed()?;
         Ok(shown)
     }
 
@@ -296,9 +278,11 @@ impl Drm {
         screen.composed.take()
     }
 
-    /// When a refused commit is due again.
+    /// When a refused commit is due again; at once while a display is to be
+    /// let go.
     pub fn due(&self) -> Option<Duration> {
-        self.retry
+        let now = self.replug.then_some(Duration::ZERO);
+        now.or(self.retry)
     }
 
     pub fn retried(&mut self) {
@@ -355,6 +339,9 @@ impl Drm {
             let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
                 continue;
             };
+            if flip.crtc != 0 && flip.crtc != screen.plan.pipe.crtc {
+                continue;
+            }
             let Some(commit) = screen.flips.flipped(picture) else {
                 continue;
             };
@@ -436,6 +423,7 @@ impl Drm {
     /// The display is ours again: each screen's next picture sets its mode
     /// anew.
     pub fn resume(&mut self) {
+        self.given_up.clear();
         for screen in &mut self.screens {
             screen.flips.resume();
             screen.want = true;

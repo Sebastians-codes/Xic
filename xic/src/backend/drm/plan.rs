@@ -11,6 +11,7 @@ use layout::MonitorId;
 use super::atomic::{Other, Pipe, PlaneProps};
 use super::card::{Card, Property};
 use super::choose::{self, Connector, Feed};
+use super::lit::{self, Lit};
 use super::uapi::{self, ModeInfo};
 use crate::devices::edid;
 use crate::log::Level;
@@ -140,35 +141,38 @@ fn plan(
     })
 }
 
-/// Whatever is lit on the card besides what the `pipes` use.
-pub fn others(card: &Card, pipes: &[Pipe]) -> io::Result<Vec<Other>> {
+/// What is lit on the card now.
+fn lit(card: &Card) -> io::Result<Lit> {
     let (crtcs, connectors) = card.resources()?;
-    let mut found = Vec::new();
+    let mut found = Lit::default();
+    let held = |all: &[Property], name| property(all, name).unwrap_or((0, 0));
     for plane in card.planes()? {
         let all = card.properties(plane.id, uapi::OBJECT_PLANE)?;
-        let lit = property(&all, "FB_ID").zip(property(&all, "CRTC_ID"));
-        if let Some(((fb, shown), (crtc, _))) = lit
-            && shown != 0
-            && pipes.iter().all(|p| p.plane != plane.id)
-        {
-            found.push(Other::Plane(plane.id, fb, crtc));
-        }
+        found.planes.push(lit::Plane {
+            id: plane.id,
+            framebuffer: held(&all, "FB_ID"),
+            crtc: held(&all, "CRTC_ID"),
+        });
     }
-    let ours = |id: u32| pipes.iter().any(|p| p.crtc == id);
-    for &id in crtcs.iter().filter(|&&id| !ours(id)) {
+    for id in crtcs {
         let all = card.properties(id, uapi::OBJECT_CRTC)?;
-        if let Some((active, 1)) = property(&all, "ACTIVE") {
-            found.push(Other::Crtc(id, active, needed(&all, "MODE_ID")?));
-        }
+        found.crtcs.push(lit::Crtc {
+            id,
+            active: held(&all, "ACTIVE"),
+            mode: held(&all, "MODE_ID"),
+        });
     }
-    let ours = |id: u32| pipes.iter().any(|p| p.connector == id);
-    for &id in connectors.iter().filter(|&&id| !ours(id)) {
+    for id in connectors {
         let all = card.properties(id, uapi::OBJECT_CONNECTOR)?;
-        if let Some((crtc, 1..)) = property(&all, "CRTC_ID") {
-            found.push(Other::Connector(id, crtc));
-        }
+        let (property, crtc) = held(&all, "CRTC_ID");
+        found.connectors.push(lit::Connector { id, property, crtc });
     }
     Ok(found)
+}
+
+/// Whatever is lit on the card besides what the `keep` pipes use.
+pub fn others(card: &Card, keep: &[Pipe]) -> io::Result<Vec<Other>> {
+    Ok(lit::others(&lit(card)?, keep))
 }
 
 /// The cards of the machine, in order.

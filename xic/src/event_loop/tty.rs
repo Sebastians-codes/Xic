@@ -1,6 +1,7 @@
 //! xic on a terminal of its own, showing on the machine's display: what the
 //! card and the terminal say, as inputs.
 
+use std::io;
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
@@ -8,7 +9,6 @@ use layout::Point;
 
 use super::sources::Source;
 use super::{Backend, EventLoop, Input};
-use crate::backend::Event;
 use crate::backend::drm::{Drm, Hotplug, Shown};
 use crate::backend::fence::Timelines;
 use crate::backend::syncobj;
@@ -103,7 +103,13 @@ impl EventLoop {
         let changed = match drm.hotplug() {
             Ok(changed) => changed,
             Err(error) => {
-                crate::log!(Level::Error, "the displays cannot be read: {error}");
+                let said = format!("the displays cannot be read: {error}");
+                // With none left showing there is no going on.
+                let showing = drm.numbers().next().is_some();
+                match showing {
+                    true => crate::log!(Level::Error, "{said}"),
+                    false => self.fail(io::Error::other(said)),
+                }
                 return;
             }
         };
@@ -150,8 +156,8 @@ impl EventLoop {
             // connected may have changed while we were away.
             Ok(()) => self.displays_changed(),
             Err(error) => {
-                crate::log!(Level::Error, "the display was not given back: {error}");
-                self.input(Input::Backend(Event::Closed));
+                let said = format!("the display was not given back: {error}");
+                self.fail(io::Error::other(said));
             }
         }
     }
@@ -163,6 +169,7 @@ impl EventLoop {
             return;
         };
         drm.retried();
+        let replug = drm.take_replug();
         let mut heard = std::mem::take(&mut self.displayed);
         let mut anew = Ok(false);
         let read = if card { drm.read() } else { Ok(()) };
@@ -176,13 +183,11 @@ impl EventLoop {
         }
         self.displayed = heard;
         match anew {
-            // Whatever was on screen is another's picture now.
-            Ok(true) => self.displays_changed(),
-            Ok(false) => {}
-            Err(error) => {
-                crate::log!(Level::Error, "{error}");
-                self.input(Input::Backend(Event::Closed));
-            }
+            // Whatever was on screen is another's picture now, or a display
+            // was given up.
+            Ok(anew) if anew || replug => self.displays_changed(),
+            Ok(_) => {}
+            Err(error) => self.fail(error),
         }
     }
 }

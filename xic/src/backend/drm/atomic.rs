@@ -1,6 +1,8 @@
 //! Atomic requests: which properties of which objects to set, as the kernel
 //! takes them. Pure.
 
+use std::fmt;
+
 /// The objects of one output and the ids of the properties we set on them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pipe {
@@ -44,6 +46,22 @@ pub struct Request {
     objects: Vec<(u32, Vec<(u32, u64)>)>,
 }
 
+/// `object{property=value ...}` for each, as a log names a request.
+impl fmt::Display for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (at, (object, properties)) in self.objects.iter().enumerate() {
+            let space = if at == 0 { "" } else { " " };
+            write!(f, "{space}{object}{{")?;
+            for (at, (property, value)) in properties.iter().enumerate() {
+                let space = if at == 0 { "" } else { " " };
+                write!(f, "{space}{property}={value}")?;
+            }
+            write!(f, "}}")?;
+        }
+        Ok(())
+    }
+}
+
 /// A request laid out as the ioctl takes it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Arrays {
@@ -54,6 +72,38 @@ pub struct Arrays {
 }
 
 impl Request {
+    /// Darkens `others`.
+    pub fn dark(others: &[Other]) -> Request {
+        let mut request = Request::default();
+        for &other in others {
+            match other {
+                Other::Connector(id, crtc) => request.set(id, crtc, 0),
+                Other::Crtc(id, active, mode) => {
+                    request.set(id, active, 0);
+                    request.set(id, mode, 0);
+                }
+                Other::Plane(id, framebuffer, crtc) => {
+                    request.set(id, framebuffer, 0);
+                    request.set(id, crtc, 0);
+                }
+            }
+        }
+        request
+    }
+
+    /// Sets what `other` sets as well.
+    pub fn add(&mut self, other: Request) {
+        for (object, properties) in other.objects {
+            for (property, value) in properties {
+                self.set(object, property, value);
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
     pub fn set(&mut self, object: u32, property: u32, value: u64) {
         let found = self.objects.iter().position(|o| o.0 == object);
         let at = found.unwrap_or_else(|| {
@@ -116,20 +166,7 @@ impl Pipe {
         fence: Option<i32>,
         others: &[Other],
     ) -> Request {
-        let mut request = Request::default();
-        for &other in others {
-            match other {
-                Other::Connector(id, crtc) => request.set(id, crtc, 0),
-                Other::Crtc(id, active, mode) => {
-                    request.set(id, active, 0);
-                    request.set(id, mode, 0);
-                }
-                Other::Plane(id, framebuffer, crtc) => {
-                    request.set(id, framebuffer, 0);
-                    request.set(id, crtc, 0);
-                }
-            }
-        }
+        let mut request = Request::dark(others);
         request.set(self.connector, self.connector_crtc, self.crtc.into());
         request.set(self.crtc, self.mode, mode.into());
         request.set(self.crtc, self.active, 1);
@@ -143,11 +180,7 @@ impl Pipe {
         for (property, value) in props.place.into_iter().zip([0, 0, w, h]) {
             request.set(self.plane, property, value);
         }
-        for (object, properties) in self.flip(framebuffer, fence).objects {
-            for (property, value) in properties {
-                request.set(object, property, value);
-            }
-        }
+        request.add(self.flip(framebuffer, fence));
         request
     }
 }
@@ -263,6 +296,14 @@ mod tests {
             values: vec![0; 5],
         };
         assert_eq!(second().off().arrays(), wanted);
+    }
+
+    #[test]
+    fn a_log_names_every_object_and_what_is_set_on_it() {
+        let request = pipe().flip(7, Some(5));
+        assert_eq!(request.to_string(), "3{30=7 40=5}");
+        let others = [Other::Connector(6, 10), Other::Crtc(5, 20, 21)];
+        assert_eq!(Request::dark(&others).to_string(), "6{10=0} 5{20=0 21=0}");
     }
 
     #[test]

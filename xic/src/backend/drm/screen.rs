@@ -6,7 +6,7 @@ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 
 use layout::{Rect, Size};
 
-use super::atomic::{Pipe, Request};
+use super::atomic::{Other, Pipe, Request};
 use super::card::Card;
 use super::flips::{Commit, Flips, IMAGES};
 use super::plan::{self, Plan};
@@ -19,6 +19,10 @@ use crate::render::blur::Spread;
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
+
+mod refusal;
+
+pub(super) use refusal::named;
 
 /// The GPU, which every display shares.
 pub struct Gpu {
@@ -48,7 +52,7 @@ pub struct Screen {
     pub composed: Option<u32>,
     /// The monitor may show something else by now than its picture does.
     pub want: bool,
-    /// A commit was refused for now: it is to be tried again.
+    /// A commit was refused: it is to be tried again.
     pub refused: bool,
     /// Reused for every frame: what changed on screen, and in one image.
     changed: Vec<Rect>,
@@ -87,6 +91,11 @@ impl Screen {
         })
     }
 
+    /// One of its images' framebuffers, as a test of its mode set names one.
+    pub(super) fn first_framebuffer(&self) -> u32 {
+        self.scanout[0].framebuffer
+    }
+
     pub fn key(&self) -> Key {
         Key {
             connector: self.plan.pipe.connector,
@@ -96,12 +105,13 @@ impl Screen {
     }
 
     /// Makes a picture of `scene` and shows it; `again` asks to be told of
-    /// the next refresh. `pipes` are all displays' ways. The GPU is idle.
+    /// the next refresh. `kept` are the ways of the other displays already
+    /// set, which a mode set leaves as they are. The GPU is idle.
     pub fn present(
         &mut self,
         gpu: &mut Gpu,
         card: &Card,
-        pipes: &[Pipe],
+        kept: &[Pipe],
         scene: &Scene,
         again: bool,
         pixels: &mut impl Pixels,
@@ -118,7 +128,7 @@ impl Screen {
             // The same picture once more tells of the next refresh.
             if again {
                 let commit = self.flips.picture(front, again);
-                let shown = self.commit(gpu, card, pipes, commit, false)?;
+                let shown = self.commit(gpu, card, kept, commit, false)?;
                 return Ok(self.made(commit, shown));
             }
             self.want = false;
@@ -147,7 +157,7 @@ impl Screen {
         if gpu.fence.is_none() {
             gpu.renderer.finish().map_err(|e| failed("Vulkan", e))?;
         }
-        let shown = self.commit(gpu, card, pipes, commit, true)?;
+        let shown = self.commit(gpu, card, kept, commit, true)?;
         Ok(self.made(commit, shown))
     }
 
@@ -166,7 +176,7 @@ impl Screen {
         &mut self,
         gpu: &mut Gpu,
         card: &Card,
-        pipes: &[Pipe],
+        kept: &[Pipe],
         commit: Commit,
         new: bool,
     ) -> io::Result<Presented> {
@@ -180,12 +190,12 @@ impl Screen {
             gpu.renderer.finish().map_err(|e| failed("Vulkan", e))?;
         }
         let mut flags = uapi::PAGE_FLIP_EVENT | uapi::ATOMIC_NONBLOCK;
-        let request: Request = match self.flips.modeset_due() {
+        let setting = self.flips.modeset_due();
+        let request: Request = match setting {
             true => {
                 flags |= uapi::ATOMIC_ALLOW_MODESET;
-                let others = plan::others(card, pipes)?;
-                let size = (self.size.w as u32, self.size.h as u32);
-                pipe.modeset(self.mode_blob, size, framebuffer, fence, &others)
+                let others = plan::others(card, &[kept, &[pipe]].concat())?;
+                self.modeset(framebuffer, fence, &others)
             }
             false => pipe.flip(framebuffer, fence),
         };
@@ -209,8 +219,23 @@ impl Screen {
                 (self.want, self.refused) = (true, true);
                 Ok(Presented::Later)
             }
-            Err(e) => Err(failed("a commit was refused", e)),
+            Err(e) => {
+                self.refusal(card, kept, &request, (setting, flags), &e);
+                Ok(Presented::Later)
+            }
         }
+    }
+
+    /// Sets this display's whole way, showing `framebuffer`.
+    pub(super) fn modeset(
+        &self,
+        framebuffer: u32,
+        fence: Option<i32>,
+        others: &[Other],
+    ) -> Request {
+        let size = (self.size.w as u32, self.size.h as u32);
+        let pipe = &self.plan.pipe;
+        pipe.modeset(self.mode_blob, size, framebuffer, fence, others)
     }
 
     /// Lets the images go. The GPU is idle.

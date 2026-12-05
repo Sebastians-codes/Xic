@@ -206,6 +206,13 @@ watches the same: a new input to the build goes into its list. Never try these
 hooks or the session on the real home or login; `tests/session_sh.rs` runs
 them with stand-ins.
 
+On the tty, a commit the kernel refuses is logged whole (display, flags,
+request), and tried again as a mode set after darkening whatever is not
+already set by us; a display refusing three in a row is left alone while
+another shows. A mode set darkens every display not yet set by this run, ours
+included: what the console left may clash with the way we give. What cannot be
+gone on from ends xic with a failure status (`EventLoop::fail`).
+
 ## Notes
 
 Decisions, findings and issues go in xidian (project `fedup`, about `[[xic]]`).

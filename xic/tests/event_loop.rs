@@ -3,11 +3,13 @@
 
 mod client;
 
+use std::io;
 use std::time::{Duration, Instant};
 
 use client::{LIMIT, Scenario, TestClient, settle};
 use wire::proto::wl_display;
-use xic::event_loop::EventLoop;
+use xic::backend::Event;
+use xic::event_loop::{EventLoop, Input};
 use xic::server::Settings;
 
 #[test]
@@ -65,4 +67,20 @@ fn the_clock_reaches_the_server_only_as_input() {
     assert_eq!(server.server().shared.now, Duration::ZERO);
     server.advance(Duration::from_millis(16));
     assert_eq!(server.server().shared.now, Duration::from_millis(16));
+}
+
+#[test]
+fn accepts_a_run_asked_to_end_as_one_that_went_well() {
+    let mut server = EventLoop::headless(Settings::default());
+    server.input(Input::Backend(Event::Closed));
+    assert!(server.run().is_ok());
+}
+
+#[test]
+fn rejects_a_run_that_could_not_go_on_with_the_first_error() {
+    let mut server = EventLoop::headless(Settings::default());
+    server.fail(io::Error::other("no display takes a picture"));
+    server.fail(io::Error::other("later"));
+    let error = server.run().expect_err("it failed");
+    assert_eq!(error.to_string(), "no display takes a picture");
 }

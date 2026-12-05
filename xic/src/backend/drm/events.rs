@@ -13,6 +13,9 @@ pub struct Flip {
     pub at: Duration,
     /// The CRTC's count of refreshes.
     pub sequence: u32,
+    /// The CRTC it is of, 0 where the kernel does not say. A commit that
+    /// darkens others tells of each CRTC it touched.
+    pub crtc: u32,
 }
 
 /// The flips among the events of one read; others are skipped, and whatever
@@ -36,6 +39,7 @@ pub fn flips(mut read: &[u8]) -> impl Iterator<Item = Flip> + '_ {
                     token,
                     at,
                     sequence: word(24)?,
+                    crtc: word(28)?,
                 })
             });
             read = &read[length..];
@@ -66,6 +70,7 @@ mod tests {
             token: 7,
             at: Duration::new(3, 5000),
             sequence: 11,
+            crtc: 40,
         };
         assert_eq!(found[0], first);
         assert_eq!(found[1].token, 8 | 1 << 32);

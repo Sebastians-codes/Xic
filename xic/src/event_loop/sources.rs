@@ -20,7 +20,6 @@ use super::signals::SIGNALS;
 use super::tty::DISPLAY;
 use super::xwayland::XWAYLAND;
 use super::{Backend, EventLoop, Input};
-use crate::backend::Event;
 use crate::backend::listener::Listener;
 use crate::log::Level;
 use crate::server::ClientId;
@@ -58,8 +57,7 @@ pub(super) const GPU: Source = Source {
             return;
         }
         if let Err(error) = event_loop.backend.gpu_signalled() {
-            crate::log!(Level::Error, "{error}");
-            event_loop.input(Input::Backend(Event::Closed));
+            event_loop.fail(error);
         }
         if !event_loop.backend.reads_clients() {
             event_loop.server.release_pins();

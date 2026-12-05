@@ -1,0 +1,150 @@
+//! Committing what the GPU drew, and what is done about a display whose
+//! commits the kernel refuses: tried again with a mode set, and in the end
+//! left alone, as long as another shows. With none that does, that is the
+//! end.
+
+use std::io;
+
+use super::{Drm, RETRY};
+use crate::backend::Event;
+use crate::backend::drm::atomic::{Pipe, Request};
+use crate::backend::drm::lit;
+use crate::backend::drm::plan::{self, Plan};
+use crate::backend::drm::screen::{Screen, failed, named};
+use crate::backend::drm::uapi;
+use crate::backend::nested::Presented;
+use crate::log::Level;
+
+impl Drm {
+    /// The ways of the displays already set, but for monitor `number`: what a
+    /// mode set of that one leaves as it is. Empty, at no cost, where it has
+    /// its mode.
+    pub(super) fn kept(&self, number: u32) -> Vec<Pipe> {
+        let setting = self.screen(number).is_some_and(|s| s.flips.modeset_due());
+        if !setting {
+            return Vec::new();
+        }
+        let all = self.screens.iter();
+        let all = all.map(|s| (s.number, s.flips.modeset_due(), s.plan.pipe));
+        lit::standing(all, number)
+    }
+
+    /// Commits what the GPU has finished drawing; false while it draws.
+    pub(super) fn settle(&mut self) -> io::Result<bool> {
+        let busy = self.gpu.renderer.busy().map_err(|e| failed("Vulkan", e))?;
+        if busy {
+            return Ok(false);
+        }
+        for at in 0..self.screens.len() {
+            let Some(commit) = self.screens[at].flips.drawn() else {
+                continue;
+            };
+            // Those committed a moment ago are set by now.
+            let kept = self.kept(self.screens[at].number);
+            let screen = &mut self.screens[at];
+            let shown = screen.commit(&mut self.gpu, &self.card, &kept, commit, false)?;
+            if shown == Presented::Later {
+                // It was told of as it was drawn.
+                let lost = Event::Discarded {
+                    picture: commit.picture,
+                };
+                self.heard.push((screen.number, lost));
+            }
+        }
+        self.heed()?;
+        Ok(true)
+    }
+
+    /// Sees to what the last commits were refused.
+    pub(super) fn heed(&mut self) -> io::Result<()> {
+        if self.screens.iter().any(|s| s.refused) {
+            self.retry = Some(self.clock.now().saturating_add(RETRY));
+        }
+        if !self.screens.iter().any(|s| s.flips.hopeless()) {
+            return Ok(());
+        }
+        if self.screens.iter().all(|s| s.flips.hopeless()) {
+            return Err(failed("no display takes a picture", "commits are refused"));
+        }
+        for screen in self.screens.iter().filter(|s| s.flips.hopeless()) {
+            let connector = screen.plan.pipe.connector;
+            if !self.given_up.contains(&connector) {
+                crate::log!(Level::Error, "giving up on {}", screen.way());
+                self.given_up.push(connector);
+                self.replug = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the screens are to be made anew, as one was given up; once.
+    pub fn take_replug(&mut self) -> bool {
+        std::mem::take(&mut self.replug)
+    }
+
+    /// `plans` without the displays given up. One unplugged meanwhile is
+    /// forgotten, to be tried anew when it comes back.
+    pub(super) fn without_given_up(&mut self, mut plans: Vec<Plan>) -> Vec<Plan> {
+        self.given_up
+            .retain(|&c| plans.iter().any(|p| p.pipe.connector == c));
+        plans.retain(|p| !self.given_up.contains(&p.pipe.connector));
+        plans
+    }
+
+    /// Asks the kernel, changing nothing, whether the mode sets due can all
+    /// stand at once; a plan it would refuse is in the log before any picture.
+    pub(super) fn test(&self) {
+        let due = || self.screens.iter().filter(|s| s.flips.modeset_due());
+        if self.paused() || due().next().is_none() {
+            return;
+        }
+        let all: Vec<Pipe> = self.screens.iter().map(|s| s.plan.pipe).collect();
+        match self.try_modesets(due(), &all) {
+            Ok(()) => crate::log!(Level::Info, "the mode sets pass the kernel's test"),
+            Err((error, _)) if error.raw_os_error() == Some(libc::EACCES) => {
+                crate::log!(Level::Debug, "no test of the mode sets: {error}");
+            }
+            Err((error, request)) => {
+                self.explain(&error, &request);
+                for screen in due() {
+                    let mut kept = self.kept(screen.number);
+                    kept.push(screen.plan.pipe);
+                    match self.try_modesets(std::iter::once(screen), &kept) {
+                        Ok(()) => crate::log!(Level::Warn, "{}: passes alone", screen.way()),
+                        Err((error, request)) => {
+                            crate::log!(Level::Warn, "{}: alone: {error}", screen.way());
+                            self.explain(&error, &request);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn explain(&self, error: &io::Error, request: &Request) {
+        let ways: Vec<String> = self.screens.iter().map(Screen::way).collect();
+        crate::log!(
+            Level::Warn,
+            "the kernel would refuse a mode set: {error}; flags {}; {}; request {request}",
+            named(uapi::ATOMIC_TEST_ONLY | uapi::ATOMIC_ALLOW_MODESET),
+            ways.join(", ")
+        );
+    }
+
+    /// The mode sets of `screens` in one request that darkens all but
+    /// `keep`, only tested.
+    fn try_modesets<'a>(
+        &self,
+        screens: impl Iterator<Item = &'a Screen>,
+        keep: &[Pipe],
+    ) -> Result<(), (io::Error, Request)> {
+        let others = plan::others(&self.card, keep).map_err(|e| (e, Request::default()))?;
+        let mut request = Request::dark(&others);
+        for screen in screens {
+            request.add(screen.modeset(screen.first_framebuffer(), None, &[]));
+        }
+        let flags = uapi::ATOMIC_TEST_ONLY | uapi::ATOMIC_ALLOW_MODESET;
+        let tested = self.card.commit(&request, flags, 0);
+        tested.map_err(|e| (e, request))
+    }
+}

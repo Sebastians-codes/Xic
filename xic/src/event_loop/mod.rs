@@ -10,6 +10,7 @@ mod backend;
 mod children;
 mod control;
 pub mod devices;
+mod ending;
 mod frames;
 pub mod hardware;
 mod host;
@@ -147,6 +148,8 @@ pub struct EventLoop {
     leaving: children::Leaving,
     /// The signals that end us, once taken.
     signals: Option<Signals>,
+    /// What we could not go on from.
+    failed: Option<io::Error>,
     /// Reused for what the shell is told.
     snapshot: Snapshot,
     /// Set while accepting fails, to the number of clients there were: the
@@ -219,6 +222,7 @@ impl EventLoop {
             programs: Default::default(),
             leaving: Default::default(),
             signals: None,
+            failed: None,
             snapshot: Default::default(),
             refusing: None,
             settings,
@@ -418,16 +422,16 @@ impl EventLoop {
         while self.desktop.monitors().next().is_none() && !self.desktop.wants_to_quit() {
             self.turn(None)?;
         }
-        Ok(())
+        self.outcome()
     }
 
     /// Runs until the window is closed, a signal asks us to end or the
-    /// emergency exit is pressed.
+    /// emergency exit is pressed; an error if there was no going on.
     pub fn run(&mut self) -> io::Result<()> {
         while !self.desktop.wants_to_quit() {
             self.turn(None)?;
         }
-        Ok(())
+        self.outcome()
     }
 
     /// Writes out what is queued for clients, without waiting: a replay's
