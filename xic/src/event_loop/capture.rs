@@ -171,7 +171,9 @@ impl EventLoop {
         if taken.request == job.request && !taken.due && !moved {
             return Next::Look;
         }
-        let free = self.backend.free_to_capture();
+        let free = self
+            .backend
+            .free_to_capture(self.server.releases_deferred());
         self.tell_reading();
         if !free {
             return Next::Later;

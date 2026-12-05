@@ -322,8 +322,9 @@ impl Drm {
         self.gpu.renderer.waiting_on().is_some()
     }
 
-    /// What to watch while the GPU is to be heard from.
-    pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+    /// What to watch while the GPU is to be heard from; `deferred` says
+    /// clients wait for dmabufs the frame reads.
+    pub fn gpu_wait(&self, deferred: bool) -> Option<BorrowedFd<'_>> {
         if let Some(fence) = self.gpu.renderer.capture_wait() {
             return Some(fence);
         }
@@ -333,7 +334,7 @@ impl Drm {
             commit: awaited,
             blocked: self.blocked,
             copying: self.gpu.renderer.reads_clients(),
-            reading: watched.is_some(),
+            deferred: deferred && watched.is_some(),
         });
         watched
             .or_else(|| self.gpu.fence.as_ref().map(AsFd::as_fd))

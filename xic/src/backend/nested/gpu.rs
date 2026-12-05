@@ -357,8 +357,9 @@ impl Nested {
     }
 
     /// What to watch while the GPU is to be heard from: a picture waits to be
-    /// committed, a frame to be drawn, or clients wait for their buffers.
-    pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+    /// committed, a frame to be drawn, or clients wait for their buffers;
+    /// `deferred` says some wait for dmabufs the frame reads.
+    pub fn gpu_wait(&self, deferred: bool) -> Option<BorrowedFd<'_>> {
         if let Some(fence) = self.held_fence() {
             return Some(fence);
         }
@@ -372,7 +373,7 @@ impl Nested {
             commit: false,
             blocked: window.blocked,
             copying: window.renderer.reads_clients(),
-            reading: window.renderer.waiting_on().is_some(),
+            deferred: deferred && window.renderer.waiting_on().is_some(),
         });
         window.fence.as_ref().filter(|_| wanted).map(AsFd::as_fd)
     }

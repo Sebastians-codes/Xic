@@ -48,7 +48,8 @@ pub(super) static SOURCES: [Source; 14] = [
 /// The frame a backend waits for the GPU to finish, while it does.
 pub(super) const GPU: Source = Source {
     watch: |event_loop| {
-        if let Some(fence) = event_loop.backend.gpu_wait() {
+        let deferred = event_loop.server.releases_deferred();
+        if let Some(fence) = event_loop.backend.gpu_wait(deferred) {
             event_loop.polled.watch(fence, false);
         }
     },

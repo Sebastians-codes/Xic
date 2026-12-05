@@ -10,14 +10,15 @@ pub struct Waiting {
     pub blocked: bool,
     /// The GPU copies from clients' memory, which they get back after.
     pub copying: bool,
-    /// The frame reads clients' dmabufs with no fence to tell them when it
-    /// is done: the buffers they let go meanwhile wait for it.
-    pub reading: bool,
+    /// Clients let go of dmabufs the frame reads with no fence to tell them
+    /// when it is done (`server/reading.rs`): they get them back at its end.
+    /// Only then: a frame nobody waits for costs no wakeup.
+    pub deferred: bool,
 }
 
 /// Whether the frame's end is to be watched for.
 pub fn watched(waiting: Waiting) -> bool {
-    waiting.commit || waiting.blocked || waiting.copying || waiting.reading
+    waiting.commit || waiting.blocked || waiting.copying || waiting.deferred
 }
 
 #[cfg(test)]
@@ -25,9 +26,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_a_frame_that_reads_clients_dmabufs_as_one_to_watch() {
+    fn accepts_a_frame_that_clients_wait_for_their_dmabufs_from_as_one_to_watch() {
         let reading = Waiting {
-            reading: true,
+            deferred: true,
             ..Waiting::default()
         };
         // Else what clients let go waits for a next frame, which a client

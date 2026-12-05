@@ -158,9 +158,10 @@ impl Backend {
 
     /// Whether a capture can be drawn now without waiting for anything. If a
     /// frame is still being drawn, its end is watched for from now on.
-    pub(super) fn free_to_capture(&mut self) -> bool {
+    /// `deferred` says clients wait for dmabufs the frame reads.
+    pub(super) fn free_to_capture(&mut self, deferred: bool) -> bool {
         // Whoever waits to hear of the GPU would lose that word to a drawing.
-        if self.gpu_wait().is_some() {
+        if self.gpu_wait(deferred).is_some() {
             return false;
         }
         // One that fails says so when drawn with.
@@ -209,11 +210,11 @@ impl Backend {
         }
     }
 
-    pub(super) fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+    pub(super) fn gpu_wait(&self, deferred: bool) -> Option<BorrowedFd<'_>> {
         match self {
             Backend::Headless(_) => None,
-            Backend::Nested(nested) => nested.gpu_wait(),
-            Backend::Tty(drm) => drm.gpu_wait(),
+            Backend::Nested(nested) => nested.gpu_wait(deferred),
+            Backend::Tty(drm) => drm.gpu_wait(deferred),
         }
     }
 
