@@ -29,12 +29,14 @@ toolkit (`ui/`) and on system access (`services/`); `app/` orchestrates;
 ```
 main.rs       bootstrap, client mode, one poll() over every event source
 config.rs     every tunable: features, palette, fonts, sizes, timings
+tick.rs       the clock timer: each second only when needed, else each minute
 ipc.rs        control socket + client (`xiq volume up`, ...)
 model.rs      BarModel: shared state to display (pure)
 
 app/          orchestration
   mod.rs      AppState; event intake (MPRIS, volume, backlight, art, IPC)
   sources.rs  the services' fds in the main poll(); an ended one is dropped
+  needs.rs    what the widgets on present monitors need; tick rate
   surface.rs  Kind/sid, Surf (buffers, frame pacing, damage), Out
   render.rs   surface creation, frames for every surface
   input.rs    pointer + the hover state machine
@@ -72,7 +74,7 @@ tested.
 
 ## Event sources (nothing polls)
 
-One `poll()` waits on: the Wayland socket, a 1 Hz timerfd (clock), the
+One `poll()` waits on: the Wayland socket, the clock timer (`tick.rs`), the
 compositor IPC socket, the session D-Bus (MPRIS `PropertiesChanged`,
 `Seeked`, `NameOwnerChanged`), the album-art worker's wake pipe, `pactl
 subscribe` (volume), the backlight's `actual_brightness` (sysfs notify,

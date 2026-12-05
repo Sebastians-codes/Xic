@@ -322,19 +322,9 @@ impl Widgets {
         }
     }
 
-    /// `w` is out on any monitor.
-    pub fn has(&self, w: W) -> bool {
-        self.0.keys().any(|(k, _)| *k == w)
-    }
-
     /// `w` is out on monitor `out`.
     pub fn has_on(&self, w: W, out: &str) -> bool {
         self.0.contains_key(&(w, out.to_string()))
-    }
-
-    /// Any monitor's `w` uses style `style`.
-    pub fn any_style(&self, w: W, style: u8) -> bool {
-        self.0.iter().any(|((k, _), v)| *k == w && v.style == style)
     }
 
     /// Apply `f` to (`w`, `out`), and — if it's mirrored — to its copies on
@@ -349,14 +339,6 @@ impl Widgets {
                 }
             }
         }
-    }
-
-    pub fn needs_snapshot(&self) -> bool {
-        self.0.keys().any(|(w, _)| w.needs_snapshot())
-    }
-
-    pub fn needs_samples(&self) -> bool {
-        self.0.keys().any(|(w, _)| w.needs_samples())
     }
 }
 

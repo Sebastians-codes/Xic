@@ -43,6 +43,7 @@ mod sys;
 mod fullbar;
 mod wdata;
 mod sources;
+mod needs;
 pub use sources::Src;
 #[cfg(test)]
 pub fn wdata_for_preview() -> wdata::WData {
@@ -843,7 +844,7 @@ impl AppState {
         if self.ticks % 10 == 0 && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
             self.dirty();
         }
-        if (self.np_ext.target() > 0.0 || self.widgets.has(W::Np)) && self.model.np.playing {
+        if (self.np_ext.target() > 0.0 || self.widget_needs().player) && self.model.np.playing {
             self.refresh_position();
         }
         let today = crate::bar::calendar::today();

@@ -105,9 +105,10 @@ impl AppState {
     /// Per-frame: data only flows while it's open; the height eases to fit.
     pub(super) fn step_sys(&mut self, dt: f32) -> bool {
         let open = self.sys_ext.target() > 0.0;
+        // Widgets showing network / Bluetooth / audio / power keep it on.
+        let snapshot = open || self.widget_needs().snapshot;
         if let Some(w) = self.sys_worker.as_ref() {
-            // Widgets showing network / Bluetooth / audio / power keep it on.
-            w.set_active(open || self.widgets.needs_snapshot());
+            w.set_active(snapshot);
         }
         if open && self.sys_ext.value() < 0.001 && self.sys_body.target() == 0.0 {
             // Opening: fresh stats, and start at the right height.
@@ -150,7 +151,7 @@ impl AppState {
     /// 1 Hz: machine stats every 2 s while the panel is open or a widget
     /// graphs them.
     pub(super) fn sys_tick(&mut self) {
-        let graphs = self.widgets.needs_samples();
+        let graphs = self.widget_needs().samples;
         // (A classic bar shows the battery and network: every 5 s.)
         let bar = self.classic_bar_any() && self.ticks % 5 == 0;
         if ((self.sys_ext.target() > 0.0 || graphs) && self.ticks % 2 == 0) || bar {
