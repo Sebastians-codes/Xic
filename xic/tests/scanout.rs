@@ -1,0 +1,274 @@
+//! Direct scanout, as far as it goes without a display: which of a client's
+//! buffers a monitor could be shown from, and that a buffer lent to a display
+//! stays the display's until given back.
+
+mod client;
+#[path = "client/sharing.rs"]
+mod sharing;
+
+use std::os::fd::OwnedFd;
+use std::time::Duration;
+
+use client::{Seen, Shell, Window, pool_file, settle};
+use layout::Size;
+use sharing::{Sharing, TILED, sharing};
+use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
+use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
+use wire::proto::{Iface, wl_pointer, xdg_toplevel};
+use xic::backend::Event;
+use xic::backend::fence::Fake;
+use xic::backend::xcursor::Themes;
+use xic::event_loop::Input;
+use xic::render::cpu::Pixels;
+use xic::render::scene::{SurfaceKey, sole};
+use xic::server::Lent;
+use xic::surface::dmabuf::ARGB;
+
+const SCREEN: Size = Size { w: 2560, h: 1600 };
+const OWN: u32 = 0;
+const LOGO_SHIFT: u32 = 0x41;
+const KEY_F: u32 = 33;
+const KEY_VOLUME_UP: u32 = 115;
+
+struct Game {
+    s: Sharing,
+    shell: Shell,
+    window: Window,
+}
+
+impl Game {
+    /// A client with one window, not yet fullscreen.
+    fn new() -> Self {
+        let mut s = sharing(4);
+        s.server.input(Input::Backend(Event::Resized(SCREEN)));
+        let shell = s.client.shell();
+        let window = s.client.open_window(&mut s.server, shell);
+        Game { s, shell, window }
+    }
+
+    /// A dmabuf the size of the screen, with alpha, as the plane's layout.
+    fn buffer(&mut self, size: Size) -> u32 {
+        let params = self.s.params();
+        self.s.plane(params, 0, pool_file(16384), 10240, TILED);
+        self.s.immediately(params, (size.w, size.h), ARGB, 0)
+    }
+
+    fn show(&mut self, buffer: u32) {
+        self.s.client.attach(self.window.surface, Some(buffer));
+        self.s.client.commit(self.window.surface);
+        self.s.roundtrip();
+    }
+
+    fn fullscreen(&mut self) {
+        let toplevel = self.window.toplevel;
+        self.s
+            .client
+            .send(|out| xdg_toplevel::req::set_fullscreen(out, toplevel, None));
+        self.s.roundtrip();
+        self.s.client.acknowledge(self.window.xdg);
+        let buffer = self.buffer(SCREEN);
+        self.show(buffer);
+        self.arrive();
+    }
+
+    /// Lets the view scroll to where it is going.
+    fn arrive(&mut self) {
+        let step = Duration::from_millis(16);
+        for _ in 0..500 {
+            settle(&mut self.s.server);
+            if !self.s.server.desktop().animating() {
+                return;
+            }
+            self.s.server.advance(step);
+            self.s.server.frame();
+        }
+        panic!("still moving");
+    }
+
+    fn found(&mut self) -> Option<SurfaceKey> {
+        self.s.server.scanned_out(OWN)
+    }
+
+    fn lend(&mut self) -> Lent {
+        let lent = self.s.server.with_pixels(|scene, pixels| {
+            let key = sole(scene, |key| pixels.image(key)).expect("to scan out");
+            pixels.lend(key)
+        });
+        lent.expect("lent")
+    }
+
+    fn released(&mut self, buffer: u32) -> bool {
+        self.s.roundtrip();
+        self.s.client.seen.contains(&Seen::Released(buffer))
+    }
+
+    fn chord(&mut self, mask: u32, code: u32) {
+        let events = [
+            Event::Modifiers(mask),
+            Event::Key {
+                code,
+                pressed: true,
+            },
+            Event::Key {
+                code,
+                pressed: false,
+            },
+            Event::Modifiers(0),
+        ];
+        for event in events {
+            self.s.server.input(Input::Backend(event));
+        }
+        self.s.roundtrip();
+        self.arrive();
+    }
+}
+
+#[test]
+fn accepts_a_fullscreen_windows_buffer_and_rejects_it_once_it_is_not() {
+    let mut game = Game::new();
+    let small = game.buffer(Size { w: 640, h: 480 });
+    game.show(small);
+    assert_eq!(game.found(), None, "a window among others");
+    game.fullscreen();
+    assert!(game.found().is_some());
+    // A buffer of another size is scaled: composed.
+    game.show(small);
+    assert_eq!(game.found(), None);
+    let right = game.buffer(SCREEN);
+    game.show(right);
+    assert!(game.found().is_some());
+    game.chord(LOGO_SHIFT, KEY_F);
+    assert_eq!(game.found(), None);
+}
+
+#[test]
+fn a_bound_key_composes_until_fullscreen_is_entered_anew() {
+    let mut game = Game::new();
+    game.fullscreen();
+    assert!(game.found().is_some());
+    game.chord(0, KEY_VOLUME_UP);
+    assert_eq!(game.found(), None);
+    game.chord(LOGO_SHIFT, KEY_F);
+    game.chord(LOGO_SHIFT, KEY_F);
+    game.s.client.acknowledge(game.window.xdg);
+    let buffer = game.buffer(SCREEN);
+    game.show(buffer);
+    game.arrive();
+    assert!(game.found().is_some());
+}
+
+#[test]
+fn a_pointer_drawn_over_it_composes_and_a_hidden_one_does_not() {
+    let mut game = Game::new();
+    game.s
+        .server
+        .draw_pointer(Themes::new(None, None, None), 24);
+    let pointer = game.s.client.pointer(game.shell);
+    game.fullscreen();
+    let at = Event::Pointer { x: 100, y: 100 };
+    game.s.server.input(Input::Backend(at));
+    game.s.roundtrip();
+    assert_eq!(game.found(), None, "the arrow is over it");
+    let serial = game.s.client.pointer_serial;
+    game.s
+        .client
+        .send(|out| wl_pointer::req::set_cursor(out, pointer, serial, None, 0, 0));
+    game.s.roundtrip();
+    assert!(game.found().is_some(), "hidden, nothing is over it");
+}
+
+#[test]
+fn a_lent_buffer_is_released_only_once_every_loan_is_over() {
+    let mut game = Game::new();
+    game.fullscreen();
+    let first = game.buffer(SCREEN);
+    game.show(first);
+    // Lent twice, as while it is flipped to again.
+    let (one, two) = (game.lend(), game.lend());
+    let second = game.buffer(SCREEN);
+    game.show(second);
+    assert!(!game.released(first), "the display reads it still");
+    game.s.server.take_back(one);
+    assert!(!game.released(first));
+    game.s.server.take_back(two);
+    assert!(game.released(first));
+}
+
+#[test]
+fn a_buffer_still_shown_when_given_back_stays_the_surfaces() {
+    let mut game = Game::new();
+    game.fullscreen();
+    let buffer = game.buffer(SCREEN);
+    game.show(buffer);
+    let lent = game.lend();
+    game.s.server.take_back(lent);
+    assert!(!game.released(buffer));
+    let next = game.buffer(SCREEN);
+    game.show(next);
+    assert!(game.released(buffer));
+}
+
+#[test]
+fn a_loan_to_a_client_that_left_is_simply_forgotten() {
+    let mut game = Game::new();
+    game.fullscreen();
+    let lent = game.lend();
+    let Game { mut s, .. } = game;
+    drop(s.client);
+    settle(&mut s.server);
+    s.server.take_back(lent);
+}
+
+/// With explicit synchronization the release point waits as the release does.
+#[test]
+fn the_release_point_of_a_lent_buffer_signals_only_once_it_is_given_back() {
+    let mut game = Game::new();
+    let fake = Fake::default();
+    game.s.server.use_fences(fake.clone());
+    game.fullscreen();
+    game.s.client.get_registry();
+    game.s.roundtrip();
+    let (name, _) = game
+        .s
+        .client
+        .global("wp_linux_drm_syncobj_manager_v1")
+        .unwrap();
+    let from = game
+        .s
+        .client
+        .bind(name, "wp_linux_drm_syncobj_manager_v1", 1);
+    let surface = game.window.surface;
+    let on = game.s.client.new_object(Iface::WpLinuxDrmSyncobjSurfaceV1);
+    game.s
+        .client
+        .send(|out| manager::req::get_surface(out, from, on, surface));
+    let timeline = |game: &mut Game| -> (u32, OwnedFd) {
+        let file = pool_file(8);
+        let id = game.s.client.new_object(Iface::WpLinuxDrmSyncobjTimelineV1);
+        let theirs = file.try_clone().unwrap();
+        game.s
+            .client
+            .send(|out| manager::req::import_timeline(out, from, id, theirs));
+        (id, file)
+    };
+    let ((acquire, acquired), (release, released)) = (timeline(&mut game), timeline(&mut game));
+    fake.signal(&acquired, 9).unwrap();
+    let points = |game: &mut Game, point: u32| {
+        game.s
+            .client
+            .send(|out| synced::req::set_acquire_point(out, on, acquire, 0, point));
+        game.s
+            .client
+            .send(|out| synced::req::set_release_point(out, on, release, 0, point));
+    };
+    let first = game.buffer(SCREEN);
+    points(&mut game, 1);
+    game.show(first);
+    let lent = game.lend();
+    let second = game.buffer(SCREEN);
+    points(&mut game, 2);
+    game.show(second);
+    assert_eq!(fake.reached(&released).unwrap(), 0, "on screen still");
+    game.s.server.take_back(lent);
+    assert_eq!(fake.reached(&released).unwrap(), 1);
+}

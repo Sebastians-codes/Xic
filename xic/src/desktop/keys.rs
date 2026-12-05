@@ -34,6 +34,8 @@ impl Desktop {
         if bindings::modded(code, &command) {
             self.order(Order::ReleaseHolds);
         }
+        // Before the bind acts: what it leaves is what is fullscreen now.
+        self.compose_after_bind();
         match command {
             Command::Layout(action) => {
                 if bindings::repeats(&action) {

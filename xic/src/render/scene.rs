@@ -3,6 +3,7 @@
 //! neutral while effects are off, so that adding effects changes no caller.
 
 mod fading;
+mod sole;
 mod windows;
 
 use std::fmt::Write;
@@ -10,6 +11,7 @@ use std::time::Duration;
 
 use fading::closing;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
+pub use sole::sole;
 use windows::windows;
 
 use super::blur::Blur;

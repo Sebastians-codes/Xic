@@ -58,7 +58,7 @@ impl Cx<'_> {
                 Ok(())
             }
             Effect::Drop(buffer, point) => {
-                if self.defer(buffer, point) {
+                if self.withheld(buffer, point) || self.defer(buffer, point) {
                     return Ok(());
                 }
                 if let Some(number) = point {

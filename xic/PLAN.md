@@ -799,6 +799,19 @@ the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in
 gamescope runs with direct scanout and VRR active.
 
+Direct scanout (`backend/drm/screen/direct.rs`): on a monitor with a focused
+fullscreen window, where one client dmabuf is pixel for pixel the whole
+picture (`render/scene/sole.rs`: its size, nothing over it, no effect; alpha
+only over the black behind a fullscreen window), its framebuffer is flipped
+to, once an atomic TEST_ONLY accepted it, and nothing is drawn; anything else
+is composed. A drawn pointer composes, as there is no cursor plane yet. The
+buffer is lent to the display until the flip that replaces it (`server/lent.rs`):
+neither `wl_buffer.release` nor its release point comes before. Any bound key
+composes what is fullscreen until it leaves fullscreen (`desktop/direct.rs`),
+and `xic set direct-scanout off` ends it: on NVIDIA a buffer not allocated for
+scanout can pass every test and still show as garbage. The log names each
+buffer scanned out.
+
 ### Switching from niri to xic
 The user switched on 2026-12-05, after a TTY run that worked: the laptop
 boots into xic, niri stays installed as the fallback.

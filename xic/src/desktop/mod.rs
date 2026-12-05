@@ -4,6 +4,7 @@
 
 mod animate;
 mod clients;
+mod direct;
 pub mod fades;
 mod ipc;
 mod keys;
@@ -85,6 +86,8 @@ pub struct Desktop {
     /// Windows grow in, shrink out and slide.
     animate: bool,
     fades: Fades,
+    /// What may be shown straight from a client's buffer.
+    direct: direct::Direct,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -140,6 +143,7 @@ impl Desktop {
             // Off until whoever runs it says: the xic binary turns them on.
             animate: false,
             fades: Fades::default(),
+            direct: Default::default(),
             frame_hold: None,
             drawn_at: None,
         }

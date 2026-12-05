@@ -7,9 +7,9 @@ use super::{EventLoop, Input};
 use crate::backend::Event;
 use crate::desktop::{OWN, Plug};
 use crate::log::Level;
-use crate::render::cpu::Canvas;
-use crate::render::scene::Scene;
-use crate::server::ClientPixels;
+use crate::render::cpu::{Canvas, Pixels};
+use crate::render::scene::{Scene, SurfaceKey, sole};
+use crate::server::{ClientPixels, Lent};
 
 impl EventLoop {
     /// Something a backend reports of monitor `number`.
@@ -100,6 +100,21 @@ impl EventLoop {
         pixels.finish();
         self.arrange();
         drawn
+    }
+
+    /// The surface whose buffer monitor `number` could be shown from as it
+    /// is: what a display is asked to scan out instead of a composed picture.
+    pub fn scanned_out(&mut self, number: u32) -> Option<SurfaceKey> {
+        let may = self.desktop.may_scan_out(number);
+        let found =
+            self.with_pixels_of(number, |scene, pixels| sole(scene, |key| pixels.image(key)));
+        found.filter(|_| may)
+    }
+
+    /// A loan of a client's buffer to a display is over.
+    pub fn take_back(&mut self, lent: Lent) {
+        self.server.take_back(lent);
+        self.server.flush_all();
     }
 
     /// Plugs a monitor in, as a backend does.

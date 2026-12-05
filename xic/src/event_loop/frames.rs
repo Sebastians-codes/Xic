@@ -110,6 +110,7 @@ impl EventLoop {
 
     /// Shows what changed on each monitor whose backend can take a frame.
     pub(super) fn present(&mut self) -> io::Result<()> {
+        self.give_back();
         let mut showed = std::mem::take(&mut self.showed);
         showed.clear();
         let done = self.show(&mut showed);
@@ -127,7 +128,23 @@ impl EventLoop {
         }
         self.showed = showed;
         done?;
+        // What a commit did not take is lent no longer.
+        self.give_back();
         self.backend.flush()
+    }
+
+    /// Gives clients back the buffers the display reads no more.
+    fn give_back(&mut self) {
+        let mut returned = std::mem::take(&mut self.returned);
+        self.backend.take_returned(&mut returned);
+        let any = !returned.is_empty();
+        for lent in returned.drain(..) {
+            self.server.take_back(lent);
+        }
+        self.returned = returned;
+        if any {
+            self.server.flush_all();
+        }
     }
 
     fn show(&mut self, showed: &mut Vec<Showed>) -> io::Result<()> {
@@ -192,10 +209,11 @@ impl EventLoop {
         self.scene = scene;
         // And the next refresh is asked to be told while a locker waits.
         let again = self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
+        let direct = self.desktop.may_scan_out(number);
         let mut pixels = self.server.pixels();
         let presented = self
             .backend
-            .present(number, &self.scene, again, &mut pixels)?;
+            .present(number, &self.scene, (again, direct), &mut pixels)?;
         pixels.finish();
         if let Some(fence) = self.backend.take_read_fence() {
             self.server.read_by(&self.scene, fence);

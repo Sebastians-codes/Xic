@@ -4,7 +4,7 @@
 #![cfg(feature = "hw")]
 
 use layout::Size;
-use xic::backend::drm::{Drm, choose, plan, scanout, uapi};
+use xic::backend::drm::{Drm, XRGB8888, choose, plan, scanout, uapi};
 use xic::backend::drm_node::DrmNode;
 use xic::desktop::Options;
 use xic::event_loop::EventLoop;
@@ -78,6 +78,50 @@ fn accepts_a_mode_set_with_a_variable_refresh_rate() {
         scanout::remove(&mut renderer, &card, &made).unwrap();
         println!("{}: VRR, {tested:?}", plan.name);
         tested.expect("the kernel passes it");
+    }
+}
+
+/// A client's buffer as `gamescope -f` would make one: the monitor's size,
+/// exported from Vulkan by a device of its own. While another session holds
+/// the display the kernel tries no commit of ours: then only the framebuffer
+/// is proven, and the output says so.
+#[test]
+fn a_clients_buffer_the_size_of_the_monitor_can_be_tried_for_scanout() {
+    let (path, card, plans) = plan::find(None, None).expect("a card with a display");
+    let node = DrmNode::of(&path).unwrap();
+    let mut client = Renderer::new(Some(node)).expect("the card's GPU");
+    let (_, offered) = client.client_formats().expect("dmabuf support");
+    for plan in &plans {
+        let size = Size {
+            w: plan.mode.hdisplay.into(),
+            h: plan.mode.vdisplay.into(),
+        };
+        let sampled = offered.iter().filter(|o| o.fourcc == XRGB8888);
+        let sampled: Vec<u64> = sampled.map(|o| o.modifier).collect();
+        let (on_plane, off_plane): (Vec<u64>, Vec<u64>) =
+            sampled.iter().partition(|m| plan.modifiers.contains(m));
+        println!(
+            "{}: offered to clients and on the plane: {on_plane:#x?}",
+            plan.name
+        );
+        println!("{}: offered to clients only: {off_plane:#x?}", plan.name);
+        let drawable = client.modifiers();
+        let both: Vec<u64> = drawable
+            .into_iter()
+            .filter(|m| on_plane.contains(m))
+            .collect();
+        let export = client.share(size, &both).expect("an exportable image");
+        let framebuffer = card.add_framebuffer(size, XRGB8888, &export);
+        let framebuffer = framebuffer.expect("a framebuffer of a client's buffer");
+        let request = plan.pipe.flip(framebuffer, None);
+        match card.commit(&request, uapi::ATOMIC_TEST_ONLY, 0) {
+            Ok(()) => println!("{}: the test of a flip to it passes", plan.name),
+            Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+                println!("{}: the display is another's, no test: {e}", plan.name);
+            }
+            Err(e) => panic!("{}: the flip is refused: {e}", plan.name),
+        }
+        card.remove_framebuffer(framebuffer).expect("let go");
     }
 }
 

@@ -26,6 +26,7 @@ use crate::log::Level;
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
+use crate::server::Lent;
 use crate::surface::dmabuf::Offered;
 
 mod recovery;
@@ -74,6 +75,8 @@ pub struct Drm {
     replug: bool,
     /// What happened to which monitor, until taken.
     heard: Vec<(u32, Event)>,
+    /// Loans of clients' buffers by screens now gone, until taken.
+    returned: Vec<Lent>,
     pub clock: Clock,
 }
 
@@ -124,6 +127,7 @@ impl Drm {
             given_up: Vec::new(),
             replug: false,
             heard: Vec::new(),
+            returned: Vec::new(),
             clock: Clock::real(),
         };
         drm.change_to(plans)?;
@@ -195,7 +199,7 @@ impl Drm {
         let Some(at) = self.screens.iter().position(|s| s.number == number) else {
             return Ok(());
         };
-        let screen = self.screens.remove(at);
+        let mut screen = self.screens.remove(at);
         crate::log!(
             Level::Info,
             "monitor {number} on {} is gone",
@@ -208,6 +212,8 @@ impl Drm {
                 crate::log!(Level::Debug, "{} stays lit: {error}", screen.plan.name);
             }
         }
+        screen.flips.pause();
+        screen.flips.take_returned(&mut self.returned);
         screen.remove(&mut self.gpu, &self.card)
     }
 
@@ -243,13 +249,14 @@ impl Drm {
         self.screens.iter_mut().for_each(|s| s.want = true);
     }
 
-    /// Makes a picture of `scene` and shows it on monitor `number`; `again`
-    /// asks to be told of its next refresh.
+    /// Shows `scene` on monitor `number`, composed or, if `direct` allows,
+    /// straight from a client's buffer; `again` asks to be told of its next
+    /// refresh.
     pub fn present(
         &mut self,
         number: u32,
         scene: &Scene,
-        again: bool,
+        (again, direct): (bool, bool),
         pixels: &mut impl Pixels,
     ) -> io::Result<Presented> {
         if !self.settle()? {
@@ -263,7 +270,8 @@ impl Drm {
         let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
             return Ok(Presented::Done);
         };
-        let shown = screen.present(&mut self.gpu, &self.card, &kept, scene, again, pixels)?;
+        let how = (again, direct);
+        let shown = screen.present(&mut self.gpu, &self.card, &kept, scene, how, pixels)?;
         if shown == Presented::Later {
             screen.want = true;
         }
@@ -283,6 +291,14 @@ impl Drm {
     pub fn due(&self) -> Option<Duration> {
         let now = self.replug.then_some(Duration::ZERO);
         now.or(self.retry)
+    }
+
+    /// Moves the loans of clients' buffers that are over into `into`.
+    pub fn take_returned(&mut self, into: &mut Vec<Lent>) {
+        into.append(&mut self.returned);
+        for screen in &mut self.screens {
+            screen.flips.take_returned(into);
+        }
     }
 
     /// The fence of a frame just drawn, once: what that frame sampled is
@@ -339,6 +355,7 @@ impl Drm {
             let Some(commit) = screen.flips.flipped(picture) else {
                 continue;
             };
+            screen.flipped(&self.card);
             let mut flags = kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION;
             if screen.vrr.on() {
                 flags |= kind::VARIABLE_RATE;

@@ -8,7 +8,7 @@ use layout::{Rect, Size};
 
 use super::atomic::{Other, Pipe, Request};
 use super::card::Card;
-use super::flips::{Commit, Flips, IMAGES};
+use super::flips::{Commit, Flips, IMAGES, Source};
 use super::plan::{self, Plan};
 use super::scanout::{self, Scanout};
 use super::screens::Key;
@@ -22,6 +22,7 @@ use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 
+mod direct;
 mod refusal;
 
 pub(super) use refusal::named;
@@ -49,6 +50,7 @@ pub struct Screen {
     mode_blob: u32,
     scanout: [Scanout; IMAGES],
     held: [Held; IMAGES],
+    direct: direct::Direct,
     pub flips: Flips,
     pub vrr: Vrr,
     /// The number of the picture made, until taken.
@@ -85,6 +87,7 @@ impl Screen {
             mode_blob,
             scanout,
             held: Default::default(),
+            direct: Default::default(),
             flips: Flips::starting(base),
             vrr,
             composed: None,
@@ -109,23 +112,31 @@ impl Screen {
         }
     }
 
-    /// Makes a picture of `scene` and shows it; `again` asks to be told of
-    /// the next refresh. `kept` are the ways of the other displays already
-    /// set, which a mode set leaves as they are. The GPU is idle.
+    /// Shows `scene`, composed or, if `direct` allows, straight from the
+    /// client's buffer that is all of it; `again` asks to be told of the next
+    /// refresh. `kept` are the ways of the other displays already set, which
+    /// a mode set leaves as they are. The GPU is idle.
     pub fn present(
         &mut self,
         gpu: &mut Gpu,
         card: &Card,
         kept: &[Pipe],
         scene: &Scene,
-        again: bool,
+        (again, direct): (bool, bool),
         pixels: &mut impl Pixels,
     ) -> io::Result<Presented> {
         if !self.flips.ready() || scene.size != self.size {
             return Ok(Presented::Later);
         }
         self.vrr.want(config::VRR, scene.fullscreen);
-        let front = self.flips.front();
+        if direct && let Some(shown) = self.directly(gpu, card, scene, again, pixels)? {
+            return Ok(shown);
+        }
+        // With a client's buffer on screen, all of ours changes it.
+        let front = match self.flips.front() {
+            Some(Source::Image(image)) => Some(image),
+            Some(Source::Client { .. }) | None => None,
+        };
         let shown = front.map(|i| &self.held[i].holds);
         cpu::damage(shown, scene, &mut self.changed);
         // A change under a blur, within its reach, shows all over its area.
@@ -133,7 +144,7 @@ impl Screen {
         if let Some(front) = front.filter(|_| self.changed.is_empty()) {
             // The same picture once more tells of the next refresh.
             if again || self.vrr.change().is_some() {
-                let commit = self.flips.picture(front, again);
+                let commit = self.flips.picture(Source::Image(front), again);
                 let shown = self.commit(gpu, card, kept, commit, false)?;
                 return Ok(self.made(commit, shown));
             }
@@ -153,7 +164,7 @@ impl Screen {
         held.drawn = true;
         gpu.fence = gpu.renderer.take_fence();
         gpu.fresh = gpu.fence.is_some();
-        let commit = self.flips.picture(back, again);
+        let commit = self.flips.picture(Source::Image(back), again);
         if gpu.fence.is_none() && gpu.renderer.waiting_on().is_some() {
             // A thread waits for the GPU; the commit waits for that.
             self.flips.draw(commit);
@@ -176,7 +187,7 @@ impl Screen {
         shown
     }
 
-    /// Flips to the commit's image, setting the mode first if that is due.
+    /// Flips to what the commit shows, setting the mode first if that is due.
     /// `new` says the image was just drawn, which its fence goes with.
     pub fn commit(
         &mut self,
@@ -186,7 +197,14 @@ impl Screen {
         commit: Commit,
         new: bool,
     ) -> io::Result<Presented> {
-        let framebuffer = self.scanout[commit.image].framebuffer;
+        let framebuffer = match commit.source {
+            Source::Image(image) => Some(self.scanout[image].framebuffer),
+            Source::Client { serial, .. } => self.direct.of(serial),
+        };
+        let Some(framebuffer) = framebuffer else {
+            self.flips.done_with(Some(commit.source));
+            return Ok(Presented::Later);
+        };
         let pipe = self.plan.pipe;
         let fence = gpu.fence.as_ref().filter(|_| new).map(AsFd::as_fd);
         let fence = fence
@@ -216,6 +234,7 @@ impl Screen {
         let token = u64::from(self.number) << 32 | u64::from(commit.picture);
         match card.commit(&request, flags, token) {
             Ok(()) => {
+                self.went(commit);
                 self.flips.committed(commit);
                 if self.vrr.committed() {
                     let on = if self.vrr.on() { "on" } else { "off" };
@@ -227,6 +246,7 @@ impl Screen {
             // The display was taken from us before we heard of the switch.
             Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
                 crate::log!(Level::Info, "the display is not ours just now");
+                self.flips.done_with(Some(commit.source));
                 self.flips.pause();
                 Ok(Presented::Later)
             }
@@ -234,11 +254,16 @@ impl Screen {
             Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
                 crate::log!(Level::Debug, "{}: not yet", self.plan.name);
                 // The image holds the picture already: it is shown next time.
+                self.flips.done_with(Some(commit.source));
                 (self.want, self.refused) = (true, true);
                 Ok(Presented::Later)
             }
             Err(e) => {
-                self.refusal(card, kept, &request, (setting, flags), &e);
+                self.flips.done_with(Some(commit.source));
+                match commit.source {
+                    Source::Client { serial, .. } => self.refused_directly(serial, &e),
+                    Source::Image(_) => self.refusal(card, kept, &request, (setting, flags), &e),
+                }
                 Ok(Presented::Later)
             }
         }
@@ -271,7 +296,8 @@ impl Screen {
     }
 
     /// Lets the images go. The GPU is idle.
-    pub fn remove(self, gpu: &mut Gpu, card: &Card) -> io::Result<()> {
+    pub fn remove(mut self, gpu: &mut Gpu, card: &Card) -> io::Result<()> {
+        self.let_clients_go(card);
         let left = gpu.renderer.forget(self.number);
         let freed = scanout::remove(&mut gpu.renderer, card, &self.scanout);
         // Nothing to do about a failure: closing the card frees it.

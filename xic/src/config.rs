@@ -246,6 +246,11 @@ pub const BLUR_OFFSET: i32 = 4;
 pub const BLUR_SATURATION: f32 = 1.2;
 pub const BLUR_NOISE: f32 = 0.03;
 
+/// On a terminal: whether a fullscreen client's buffer that is all of a
+/// monitor's picture goes to the display as it is, composing nothing; `xic
+/// set direct-scanout` changes it while xic runs.
+pub const DIRECT_SCANOUT: bool = true;
+
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 

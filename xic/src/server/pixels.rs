@@ -4,7 +4,7 @@
 use std::os::fd::{AsFd, BorrowedFd};
 
 use super::remains::{Remains, shown_buffer, shown_id};
-use super::{Client, ClientId, Server, Slots};
+use super::{Client, ClientId, Lent, Server, Slots};
 use crate::backend::fence::{self, Access};
 use crate::backend::mapping::Mapping;
 use crate::log::Level;
@@ -291,6 +291,14 @@ impl Pixels for ClientPixels<'_> {
 
     fn dmabuf(&self, key: SurfaceKey) -> Option<&Dmabuf> {
         self.server.dmabuf_of(key)
+    }
+
+    fn lend(&mut self, key: SurfaceKey) -> Option<Lent> {
+        self.server.lend(key)
+    }
+
+    fn app_of(&self, key: SurfaceKey) -> &str {
+        self.server.app_of(key)
     }
 
     fn read(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> bool {

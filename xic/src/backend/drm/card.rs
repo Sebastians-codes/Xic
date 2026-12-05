@@ -285,12 +285,21 @@ impl Card {
     /// A framebuffer of an exported image. Its planes all lie in the one
     /// dmabuf.
     pub fn add_framebuffer(&self, size: Size, format: u32, image: &Export) -> io::Result<u32> {
-        let mut prime = uapi::PrimeHandle {
-            fd: image.fd.as_raw_fd(),
-            ..uapi::PrimeHandle::default()
-        };
-        // SAFETY: no pointers.
-        unsafe { ioctl(self.as_fd(), &mut prime) }?;
+        let planes = image.planes.iter();
+        let planes = planes.map(|&(offset, pitch)| (image.fd.as_fd(), offset, pitch));
+        let planes: Vec<_> = planes.collect();
+        self.add_planes(size, format, image.modifier, &planes)
+    }
+
+    /// A framebuffer of dmabufs in the layout `modifier`: for each plane its
+    /// descriptor, offset and pitch.
+    pub fn add_planes(
+        &self,
+        size: Size,
+        format: u32,
+        modifier: u64,
+        planes: &[(BorrowedFd<'_>, u32, u32)],
+    ) -> io::Result<u32> {
         let mut fb = uapi::AddFb {
             width: size.w.max(0) as u32,
             height: size.h.max(0) as u32,
@@ -298,21 +307,39 @@ impl Card {
             flags: uapi::FB_MODIFIERS,
             ..uapi::AddFb::default()
         };
-        for (at, &(offset, pitch)) in image.planes.iter().enumerate().take(4) {
+        let mut made = Ok(());
+        for (at, &(fd, offset, pitch)) in planes.iter().enumerate().take(4) {
+            let mut prime = uapi::PrimeHandle {
+                fd: fd.as_raw_fd(),
+                ..uapi::PrimeHandle::default()
+            };
+            // SAFETY: no pointers.
+            made = unsafe { ioctl(self.as_fd(), &mut prime) };
+            if made.is_err() {
+                break;
+            }
             fb.handles[at] = prime.handle;
             (fb.offsets[at], fb.pitches[at]) = (offset, pitch);
-            fb.modifier[at] = image.modifier;
+            fb.modifier[at] = modifier;
         }
         // SAFETY: no pointers.
-        let added = unsafe { ioctl(self.as_fd(), &mut fb) };
+        let added = made.and_then(|()| unsafe { ioctl(self.as_fd(), &mut fb) });
         // The framebuffer holds the memory on its own.
-        let mut close = uapi::GemClose {
-            handle: prime.handle,
-            pad: 0,
-        };
-        // SAFETY: no pointers.
-        unsafe { ioctl(self.as_fd(), &mut close) }?;
+        self.close_handles(&fb.handles);
         added.map(|()| fb.fb_id)
+    }
+
+    /// Closes each of `handles` once: planes of one buffer share one.
+    fn close_handles(&self, handles: &[u32]) {
+        for (at, &handle) in handles.iter().enumerate() {
+            if handle == 0 || handles[..at].contains(&handle) {
+                continue;
+            }
+            let mut close = uapi::GemClose { handle, pad: 0 };
+            // Nothing to do about a failure: closing the card frees it.
+            // SAFETY: no pointers.
+            let _ = unsafe { ioctl(self.as_fd(), &mut close) };
+        }
     }
 
     pub fn remove_framebuffer(&self, fb_id: u32) -> io::Result<()> {

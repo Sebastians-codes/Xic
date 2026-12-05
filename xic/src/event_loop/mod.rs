@@ -121,6 +121,8 @@ pub struct EventLoop {
     /// Reused every turn, as are what was shown and on which monitors.
     scene: Scene,
     showed: Vec<frames::Showed>,
+    /// Reused: loans of clients' buffers that are over.
+    returned: Vec<crate::server::Lent>,
     numbers: Vec<u32>,
     /// What the display said of which monitor; reused.
     displayed: Vec<(u32, Event)>,
@@ -206,6 +208,7 @@ impl EventLoop {
             desktop: Desktop::new(options),
             scene: Scene::default(),
             showed: Vec::new(),
+            returned: Vec::new(),
             numbers: Vec::new(),
             displayed: Vec::new(),
             heard: Vec::new(),

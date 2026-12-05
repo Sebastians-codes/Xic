@@ -7,6 +7,7 @@ use std::os::fd::BorrowedFd;
 use layout::{Rect, Size};
 
 use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
+use crate::server::Lent;
 use crate::surface::HISTORY;
 use crate::surface::dmabuf::Dmabuf;
 
@@ -48,6 +49,17 @@ pub trait Pixels {
     /// The dmabuf a surface shows, for a renderer that imports it.
     fn dmabuf(&self, _key: SurfaceKey) -> Option<&Dmabuf> {
         None
+    }
+
+    /// Lends the buffer a surface shows to a display that reads it where it
+    /// is: it is not given back to its client until the loan is.
+    fn lend(&mut self, _key: SurfaceKey) -> Option<Lent> {
+        None
+    }
+
+    /// What program a surface is of, for a log.
+    fn app_of(&self, _key: SurfaceKey) -> &str {
+        "?"
     }
 }
 

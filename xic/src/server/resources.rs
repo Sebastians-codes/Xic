@@ -153,6 +153,10 @@ pub struct Resources {
     /// Buffers let go while a frame still read them, with their release
     /// points.
     pub(super) deferred: Vec<(BufferId, Option<u32>)>,
+    /// Buffers displays read directly, once for each loan.
+    pub(super) lent: Vec<BufferId>,
+    /// What would have let go of one meanwhile.
+    pub(super) withheld: Vec<(BufferId, Option<u32>)>,
     /// Presentation feedbacks of pictures the display has not answered for,
     /// each with the picture's number.
     pub(super) awaiting: VecDeque<(u32, u32, u32)>,

@@ -11,6 +11,7 @@ use crate::backend::nested::{Nested, Presented};
 use crate::desktop::Desktop;
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
+use crate::server::Lent;
 
 pub(super) enum Backend {
     Headless(Headless),
@@ -74,13 +75,21 @@ impl Backend {
         &mut self,
         number: u32,
         scene: &Scene,
-        again: bool,
+        (again, direct): (bool, bool),
         pixels: &mut impl Pixels,
     ) -> io::Result<Presented> {
         match self {
             Backend::Headless(_) => Ok(Presented::Done),
             Backend::Nested(nested) => nested.present(scene, again, pixels),
-            Backend::Tty(drm) => drm.present(number, scene, again, pixels),
+            Backend::Tty(drm) => drm.present(number, scene, (again, direct), pixels),
+        }
+    }
+
+    /// Moves the loans of clients' buffers that are over into `into`; only a
+    /// display reads them directly.
+    pub(super) fn take_returned(&mut self, into: &mut Vec<Lent>) {
+        if let Backend::Tty(drm) = self {
+            drm.take_returned(into);
         }
     }
 

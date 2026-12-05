@@ -44,6 +44,8 @@ pub enum Change {
     Scale(u32),
     FocusFollowsMouse(bool),
     Animations(bool),
+    /// Fullscreen clients' buffers go to the display as they are.
+    DirectScanout(bool),
     /// Milliseconds a window takes to grow in or shrink out.
     FadeMs(u64),
 }
@@ -66,6 +68,7 @@ struct Now<'a> {
     scale: u32,
     follows: bool,
     animations: bool,
+    direct: bool,
     fade: Duration,
 }
 
@@ -75,7 +78,7 @@ const RING: &str = "pixels, 0 to 64";
 const RADIUS: &str = "pixels, 0 to 128";
 const OPACITY: &str = "above 0 and at most 1";
 
-const KEYS: [Key; 24] = [
+const KEYS: [Key; 25] = [
     Key {
         name: "focus-follows-mouse",
         shape: "choice off on",
@@ -254,6 +257,13 @@ const KEYS: [Key; 24] = [
         show: |now| on_off(now.overlay),
     },
     Key {
+        name: "direct-scanout",
+        shape: "choice off on",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::DirectScanout),
+        show: |now| on_off(now.direct),
+    },
+    Key {
         name: "animations",
         shape: "choice off on",
         takes: "on or off",
@@ -350,6 +360,7 @@ impl Desktop {
             scale: self.scale(),
             follows: self.follows_mouse,
             animations: self.animations(),
+            direct: self.direct.on,
             fade: self.fades.duration,
         }
     }
@@ -398,6 +409,7 @@ impl Desktop {
             Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),
+            Change::DirectScanout(on) => self.direct.on = on,
         }
         self.dirty = true;
     }

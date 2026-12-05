@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use crate::server::Lent;
+
 /// The images kept: one on screen while the other is drawn.
 pub const IMAGES: usize = 2;
 
@@ -15,9 +17,19 @@ pub const REFUSALS: u8 = 3;
 /// at boot.
 const WAITS: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(1)];
 
+/// What a picture is shown from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// One of the images we draw into.
+    Image(usize),
+    /// A client's own buffer, scanned out as it is: the one of this serial,
+    /// on loan until the display shows something else.
+    Client { serial: u64, lent: Lent },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Commit {
-    pub image: usize,
+    pub source: Source,
     /// The picture's number, which its flip is told by.
     pub picture: u32,
     /// Someone waits to hear of the next refresh.
@@ -26,7 +38,9 @@ pub struct Commit {
 
 #[derive(Debug, Default)]
 pub struct Flips {
-    front: Option<usize>,
+    front: Option<Source>,
+    /// Loans over, until taken.
+    returned: Vec<Lent>,
     /// Drawn, and waiting for the GPU before it is committed.
     drawing: Option<Commit>,
     /// Committed, and waiting for its flip.
@@ -70,25 +84,41 @@ impl Flips {
         !self.paused && !held && self.drawing.is_none() && self.pending.is_none()
     }
 
-    /// The image on screen.
-    pub fn front(&self) -> Option<usize> {
+    /// What is on screen.
+    pub fn front(&self) -> Option<Source> {
         self.front
     }
 
-    /// The image to draw the next picture into.
+    /// The image to draw the next picture into: one not on screen.
     pub fn back(&self) -> usize {
-        self.front.map_or(0, |front| (front + 1) % IMAGES)
+        match self.front {
+            Some(Source::Image(front)) => (front + 1) % IMAGES,
+            Some(Source::Client { .. }) | None => 0,
+        }
+    }
+
+    /// The loan of a commit that is not, or no longer, on its way to the
+    /// screen is over.
+    pub fn done_with(&mut self, source: Option<Source>) {
+        if let Some(Source::Client { lent, .. }) = source {
+            self.returned.push(lent);
+        }
+    }
+
+    /// Moves the loans that are over into `into`.
+    pub fn take_returned(&mut self, into: &mut Vec<Lent>) {
+        into.append(&mut self.returned);
     }
 
     pub fn modeset_due(&self) -> bool {
         self.unset
     }
 
-    /// A new picture of this image.
-    pub fn picture(&mut self, image: usize, again: bool) -> Commit {
+    /// A new picture shown from `source`.
+    pub fn picture(&mut self, source: Source, again: bool) -> Commit {
         self.pictures = self.pictures.wrapping_add(1);
         Commit {
-            image,
+            source,
             picture: self.pictures,
             again,
         }
@@ -153,7 +183,8 @@ impl Flips {
 
     /// Nothing is on the screen any more: the next picture is a whole one.
     pub fn darkened(&mut self) {
-        self.front = None;
+        let front = self.front.take();
+        self.done_with(front);
     }
 
     /// So many commits were refused that the display takes none.
@@ -164,7 +195,8 @@ impl Flips {
     /// A flip is done; the commit it was of, unless it is one forgotten.
     pub fn flipped(&mut self, picture: u32) -> Option<Commit> {
         let done = self.pending.take_if(|c| c.picture == picture)?;
-        self.front = Some(done.image);
+        let before = self.front.replace(done.source);
+        self.done_with(before);
         Some(done)
     }
 
@@ -174,7 +206,8 @@ impl Flips {
         self.paused = true;
         let drawn = self.drawing.take();
         let lost = self.pending.take().or(drawn);
-        self.front = None;
+        self.done_with(lost.map(|c| c.source));
+        self.darkened();
         lost.map(|c| c.picture)
     }
 
@@ -192,125 +225,4 @@ impl Flips {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn shown(flips: &mut Flips) -> Commit {
-        let commit = flips.picture(flips.back(), true);
-        flips.committed(commit);
-        assert_eq!(flips.flipped(commit.picture), Some(commit));
-        commit
-    }
-
-    #[test]
-    fn accepts_a_picture_only_once_the_last_one_is_on_screen() {
-        let mut flips = Flips::new();
-        assert!(flips.ready() && flips.modeset_due());
-        let commit = flips.picture(flips.back(), false);
-        flips.committed(commit);
-        assert!(!flips.ready() && !flips.modeset_due());
-        assert_eq!(flips.flipped(commit.picture), Some(commit));
-        assert!(flips.ready());
-        assert_eq!((flips.front(), flips.back()), (Some(0), 1));
-        shown(&mut flips);
-        assert_eq!((flips.front(), flips.back()), (Some(1), 0));
-    }
-
-    #[test]
-    fn a_picture_the_gpu_draws_holds_the_next_one_back() {
-        let mut flips = Flips::new();
-        let commit = flips.picture(0, false);
-        flips.draw(commit);
-        assert!(!flips.ready() && flips.awaits_gpu());
-        assert_eq!(flips.drawn(), Some(commit));
-        assert_eq!(flips.drawn(), None);
-    }
-
-    #[test]
-    fn rejects_the_flip_of_another_picture() {
-        let mut flips = Flips::new();
-        let commit = flips.picture(0, false);
-        flips.committed(commit);
-        assert_eq!(flips.flipped(commit.picture + 1), None);
-        assert!(!flips.ready());
-    }
-
-    const MS: Duration = Duration::from_millis(1);
-
-    /// A commit refused at `now`, and the wait it asks for sat out; when
-    /// that was over.
-    fn refused_at(flips: &mut Flips, now: Duration) -> Duration {
-        flips.refused();
-        let at = flips.held_until(now).unwrap_or(now);
-        flips.release(at);
-        at
-    }
-
-    #[test]
-    fn accepts_another_try_with_a_mode_set_some_time_after_a_refused_commit() {
-        let mut flips = Flips::new();
-        shown(&mut flips);
-        flips.refused();
-        flips.darkened();
-        assert_eq!(flips.front(), None);
-        assert!(!flips.ready() && flips.modeset_due());
-        assert_eq!(flips.held_until(7 * MS), Some(107 * MS));
-        // The time named first stays, and only its coming lets go.
-        assert_eq!(flips.held_until(50 * MS), Some(107 * MS));
-        flips.release(106 * MS);
-        assert!(!flips.ready());
-        flips.release(107 * MS);
-        assert!(flips.ready());
-        assert_eq!(flips.held_until(108 * MS), None);
-        // The mode set and a flip go through: all is forgotten.
-        shown(&mut flips);
-        shown(&mut flips);
-        flips.refused();
-        assert_eq!(flips.held_until(200 * MS), Some(300 * MS));
-    }
-
-    #[test]
-    fn rejects_further_pictures_once_commit_after_commit_is_refused() {
-        let mut flips = Flips::new();
-        let mut now = Duration::ZERO;
-        // Mode sets going through between refused flips do not count.
-        for _ in 0..REFUSALS {
-            assert!(!flips.hopeless() && flips.ready());
-            shown(&mut flips);
-            now = refused_at(&mut flips, now);
-        }
-        assert!(flips.hopeless() && !flips.ready());
-        assert_eq!(flips.held_until(now), None, "nothing to wait for");
-        // Longer the second time: over a second in all.
-        assert_eq!(now, 1100 * MS);
-        // Taken from us and given back, it is tried anew.
-        flips.pause();
-        flips.resume();
-        assert!(flips.ready());
-    }
-
-    #[test]
-    fn a_pause_ends_the_wait_for_a_refused_commit() {
-        let mut flips = Flips::new();
-        flips.refused();
-        flips.pause();
-        flips.resume();
-        assert!(flips.ready());
-    }
-
-    #[test]
-    fn a_pause_loses_what_was_under_way_and_ends_in_a_modeset() {
-        let mut flips = Flips::new();
-        shown(&mut flips);
-        let commit = flips.picture(flips.back(), false);
-        flips.committed(commit);
-        assert_eq!(flips.pause(), Some(commit.picture));
-        assert!(!flips.ready() && flips.paused());
-        // Its flip may still arrive.
-        assert_eq!(flips.flipped(commit.picture), None);
-        flips.resume();
-        assert!(flips.ready() && flips.modeset_due());
-        assert_eq!(flips.front(), None);
-        assert_eq!(flips.pause(), None);
-    }
-}
+mod tests;
