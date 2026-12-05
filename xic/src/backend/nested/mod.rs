@@ -50,6 +50,8 @@ pub struct Nested {
     painter: gpu::Painter,
     /// What clients may share as dmabufs, until taken.
     offer: Option<(DrmNode, Vec<Offered>)>,
+    /// Whether the renderer draws blur, when that changed, until taken.
+    blurs: Option<bool>,
     /// How many buffers have been made: their releases are told apart by it.
     serials: u32,
     /// A frame callback is outstanding: wait for it before the next frame.
@@ -100,6 +102,7 @@ impl Nested {
             buffers: Buffers::default(),
             painter: gpu::Painter::default(),
             offer: None,
+            blurs: None,
             serials: 0,
             waiting: false,
             composed: None,

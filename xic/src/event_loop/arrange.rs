@@ -1,13 +1,11 @@
 //! The turn between the server and the desktop after every input.
 
-use super::EventLoop;
+use super::{EventLoop, Input};
 
 impl EventLoop {
-    /// Whether what draws the monitor can blur: only then are clients offered
-    /// it. No renderer can yet.
+    /// Says whether what draws the monitor can blur, as a backend does.
     pub fn renderer_blurs(&mut self, can: bool) {
-        self.server.renderer_blurs(can);
-        self.arrange();
+        self.input(Input::RendererBlurs(can));
     }
 
     /// Passes what clients' windows asked on to the desktop, and its answers

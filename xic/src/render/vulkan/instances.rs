@@ -2,13 +2,14 @@
 //! areas to redraw, with clipping and scale applied, borders and numbers
 //! broken into their rectangles and clients' surfaces pointing into their
 //! textures; opacity goes in the colour's alpha and rounded corners in a
-//! shape the fragment shader measures. Pure. Blur is not drawn yet.
+//! shape the fragment shader measures. A backdrop piece is cut from its
+//! surface's blurred picture. Pure.
 
 use layout::Rect;
 
 use crate::render::cpu::{digits, sides};
 use crate::render::round;
-use crate::render::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
+use crate::render::scene::{Backdrop, Content, Element, Scene, Shown, SurfaceKey, intersection};
 
 /// `Instance::texture` for a rectangle of one colour.
 pub const NO_TEXTURE: u32 = u32::MAX;
@@ -85,28 +86,60 @@ pub fn each(
     scene: &Scene,
     areas: &[Rect],
     texture: impl Fn(SurfaceKey) -> Option<Texture>,
+    emit: impl FnMut(Instance),
+) {
+    each_below(scene, scene.elements.len(), areas, texture, |_| None, emit);
+}
+
+/// The same of the first `count` elements only, with `blurred` saying which
+/// texture holds a surface's blurred picture.
+pub fn each_below(
+    scene: &Scene,
+    count: usize,
+    areas: &[Rect],
+    texture: impl Fn(SurfaceKey) -> Option<Texture>,
+    blurred: impl Fn(SurfaceKey) -> Option<u32>,
     mut emit: impl FnMut(Instance),
 ) {
     let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
     for &area in areas {
         let area = intersection(area, screen);
         flat(area, [0, 0, 0, 255]).into_iter().for_each(&mut emit);
-        for element in &scene.elements {
+        for element in scene.elements.iter().take(count) {
             let seen = intersection(element.bounds(), area);
             if seen.size.w <= 0 || seen.size.h <= 0 {
                 continue;
             }
-            if let Content::Surface(shown) = element.content {
-                let found = texture(shown.key);
-                found
+            match element.content {
+                Content::Surface(shown) => texture(shown.key)
                     .and_then(|t| surface(element, shown, seen, t))
                     .into_iter()
-                    .for_each(&mut emit);
-                continue;
+                    .for_each(&mut emit),
+                Content::Backdrop(of) => blurred(of.key)
+                    .and_then(|slot| backdrop(element, of, intersection(seen, screen), slot))
+                    .into_iter()
+                    .for_each(&mut emit),
+                _ => solid(element, seen, &mut emit),
             }
-            solid(element, seen, &mut emit);
         }
     }
+}
+
+/// The part `seen` of a backdrop piece, from the picture in `slot`, which
+/// shows its area as far as that lies on the monitor.
+fn backdrop(element: &Element, of: Backdrop, seen: Rect, slot: u32) -> Option<Instance> {
+    let opacity = alpha(element);
+    let mut instance = flat(seen, [0, 0, 0, opacity]).filter(|_| opacity > 0)?;
+    // The picture starts at the area's corner, or the monitor's edge.
+    let from = [
+        seen.loc.x - of.area.loc.x.max(0),
+        seen.loc.y - of.area.loc.y.max(0),
+    ];
+    instance.source = from.map(|v| u32::try_from(v).unwrap_or(0) << 16);
+    instance.step = [1 << 16; 2];
+    instance.texture = slot;
+    instance.mode = OPAQUE;
+    Some(rounded(instance, element, 0))
 }
 
 fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
@@ -141,7 +174,7 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
                 .into_iter()
                 .for_each(&mut *emit);
         }),
-        // Blur is its own pass.
+        // Both sample a texture.
         Content::Surface(_) | Content::Backdrop(_) => {}
     }
 }

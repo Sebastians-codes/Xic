@@ -86,6 +86,9 @@ pub enum Input {
         key: String,
         value: String,
     },
+    /// Whether what draws the monitor can blur: only then are clients offered
+    /// it.
+    RendererBlurs(bool),
     /// Randomness for an activation token.
     Entropy([u8; 16]),
     /// A replayed client sent this.
@@ -364,6 +367,7 @@ impl EventLoop {
             Input::HostWants(board, kind, into) => self.server.host_wants(board, &kind, into),
             Input::Entropy(bytes) => self.server.shared.tokens.add_entropy(bytes),
             Input::Set { key, value } => self.set(&key, &value),
+            Input::RendererBlurs(can) => self.server.renderer_blurs(can),
             Input::Shown {
                 client,
                 surface,

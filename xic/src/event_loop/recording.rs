@@ -78,6 +78,7 @@ impl EventLoop {
                 kind: kind.clone(),
             }),
             Input::Entropy(bytes) => self.record(&Record::Entropy(bytes)),
+            Input::RendererBlurs(can) => self.record(&Record::Blurs(can)),
             Input::Set { ref key, ref value } => self.record(&Record::Set {
                 key: key.clone(),
                 value: value.clone(),

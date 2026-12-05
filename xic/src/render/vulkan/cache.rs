@@ -11,6 +11,8 @@ use crate::surface::{HISTORY, Rect as Area};
 
 /// The most textures at once; the shader's array has this many places.
 pub const SLOTS: u32 = 256;
+/// The last of those places are for blurred pictures, not clients' buffers.
+pub const BLURRED: u32 = 16;
 
 /// What textures may cost. A client can claim a buffer of any size for
 /// nothing (a sparse file), so what does not fit is simply not drawn.
@@ -200,7 +202,7 @@ impl Cache {
             return;
         }
         let taken = |slot: &u32| self.entries.iter().any(|e| e.slot == *slot);
-        let Some(slot) = (0..SLOTS).find(|s| !taken(s)) else {
+        let Some(slot) = (0..SLOTS - BLURRED).find(|s| !taken(s)) else {
             return;
         };
         upload(slot, whole, true);

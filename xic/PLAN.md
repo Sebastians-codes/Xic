@@ -694,11 +694,16 @@ carries the pieces under their surface, and `render/blur.rs` says which
 blurred pictures a frame must make anew: one per surface, only when its area
 or something under it within the blur's reach changed. `xic set` has `blur`,
 `blur-passes` and `blur-offset`. xiq already asks for blur wherever the
-protocol is offered and its theme is frosted. Nothing draws it yet: the Vulkan pass comes next, and the CPU renderer
-never blurs. So the capability is given only once a renderer says it draws
-blur (`EventLoop::renderer_blurs`), which none does yet; the Vulkan pass has
-to say so when it starts, take it back when the CPU renderer takes over, and
-have recordings keep that.
+protocol is offered and its theme is frosted. 
+Part 2, the Vulkan pass: dual-Kawase over what lies under an area, drawn
+again into scratch pictures from the frame's own rectangles, halved
+`blur-passes` times and doubled back up, with SPEC.md's saturation and grain
+on the last step; one picture per surface in the textures' last 16 places,
+sampled by the backdrop pieces in the one draw, with the corners of what asks
+for it. A change within a blur's reach redraws its whole area; frames with
+nothing changed under a blur record no pass. The nested window says blur can
+be had while Vulkan draws it, and that is recorded. The CPU renderer never
+blurs. Cost per frame: to be measured (`xic-bench --vulkan --blur`).
 
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
 `active-opacity` and `inactive-opacity` (`config.rs`, `xic set`), off by

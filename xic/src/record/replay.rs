@@ -143,6 +143,7 @@ impl Replayed {
             }
             Record::Entropy(bytes) => Input::Entropy(bytes),
             Record::Set { key, value } => Input::Set { key, value },
+            Record::Blurs(can) => Input::RendererBlurs(can),
             Record::Offer { device, formats } => {
                 let node = DrmNode::from_device(device);
                 self.server.offer_dmabuf(node, formats);

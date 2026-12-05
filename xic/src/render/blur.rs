@@ -7,7 +7,7 @@
 use layout::Rect;
 
 use super::cpu;
-use super::scene::{Content, Element, Scene, SurfaceKey, intersection};
+use super::scene::{Backdrop, Content, Element, Scene, intersection};
 use crate::config;
 
 /// How strong the blur is, and whether there is one.
@@ -44,10 +44,9 @@ impl Blur {
 /// over `area`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Work {
-    pub key: SurfaceKey,
+    pub backdrop: Backdrop,
     /// The first element of this backdrop in the scene.
     pub at: usize,
-    pub area: Rect,
 }
 
 /// What is kept from the frame before.
@@ -55,14 +54,12 @@ pub struct Work {
 pub struct Blurs {
     /// The scene the kept pictures show.
     last: Scene,
-    blur: Option<Blur>,
     /// Reused: damage under one backdrop.
     under: Vec<Rect>,
 }
 
-/// Each surface's backdrop in a scene: where its first element is, and the
-/// area its picture covers.
-fn backdrops(scene: &Scene) -> impl Iterator<Item = (usize, SurfaceKey, Rect)> {
+/// Each surface's backdrop in a scene, and where its first element is.
+pub fn backdrops(scene: &Scene) -> impl Iterator<Item = (usize, Backdrop)> {
     let elements = scene.elements.iter().enumerate();
     elements.filter_map(|(at, element)| {
         let Content::Backdrop(backdrop) = element.content else {
@@ -70,11 +67,12 @@ fn backdrops(scene: &Scene) -> impl Iterator<Item = (usize, SurfaceKey, Rect)> {
         };
         // Its further pieces follow it and share the picture.
         let before = at.checked_sub(1).map(|i| scene.elements[i].content);
-        (before != Some(element.content)).then_some((at, backdrop.key, backdrop.area))
+        (before != Some(element.content)).then_some((at, backdrop))
     })
 }
 
-fn grown(area: Rect, by: i32) -> Rect {
+/// `area` and `by` pixels around it.
+pub fn grown(area: Rect, by: i32) -> Rect {
     Rect::new(
         area.loc.x.saturating_sub(by),
         area.loc.y.saturating_sub(by),
@@ -88,44 +86,50 @@ fn meet(a: Rect, b: Rect) -> bool {
     both.w > 0 && both.h > 0
 }
 
+/// Adds to the damage of a frame of `scene` the areas of the blurs it changes:
+/// a change within a blur's reach shows all over its area.
+pub fn spread(scene: &Scene, damage: &mut Vec<Rect>) {
+    let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
+    // Bottom first: a picture changed is a change under those over it.
+    for (_, backdrop) in backdrops(scene) {
+        let reached = grown(backdrop.area, backdrop.blur.reach());
+        if damage.iter().any(|&r| meet(r, reached)) {
+            cpu::add(damage, intersection(backdrop.area, screen));
+        }
+    }
+}
+
 impl Blurs {
-    /// Fills `work` with the pictures `scene` needs made anew, bottom first,
-    /// and adds to `damage` what each of them changes on the monitor. A frame
-    /// in which nothing under a backdrop changed gets neither.
-    pub fn plan(
-        &mut self,
-        scene: &Scene,
-        blur: Blur,
-        work: &mut Vec<Work>,
-        damage: &mut Vec<Rect>,
-    ) {
+    /// Fills `work` with the pictures `scene` needs made anew, bottom first:
+    /// those not `held` any more, and those something changed under. A frame
+    /// in which nothing under a backdrop changed gets none.
+    pub fn plan(&mut self, scene: &Scene, held: impl Fn(Backdrop) -> bool, work: &mut Vec<Work>) {
         work.clear();
-        let same = self.blur == Some(blur) && self.last.size == scene.size;
         let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
-        for (at, key, area) in backdrops(scene) {
-            let kept = backdrops(&self.last).find(|&(_, k, a)| same && k == key && a == area);
-            let reached = grown(area, blur.reach());
+        let same = self.last.size == scene.size;
+        for (at, backdrop) in backdrops(scene) {
+            let was = backdrops(&self.last).find(|&(_, k)| same && k == backdrop);
+            let kept = was.filter(|_| held(backdrop));
+            let reached = grown(backdrop.area, backdrop.blur.reach());
             let stale = match kept {
                 None => true,
-                Some((was, ..)) => {
+                Some((was, _)) => {
                     // A picture below made anew changes what this one saw.
-                    let below = work.iter().any(|w| meet(w.area, reached));
+                    let below = work.iter().any(|w| meet(w.backdrop.area, reached));
                     let (old, new) = (&self.last.elements[..was], &scene.elements[..at]);
                     below || changed(old, new, screen, reached, &mut self.under)
                 }
             };
             if stale {
-                work.push(Work { key, at, area });
-                damage.push(intersection(area, screen));
+                work.push(Work { backdrop, at });
             }
         }
         self.last.copy_from(scene);
-        self.blur = Some(blur);
     }
 
     /// Forgets every picture: the next frame makes them all.
     pub fn forget(&mut self) {
-        self.blur = None;
+        self.last.elements.clear();
     }
 }
 
