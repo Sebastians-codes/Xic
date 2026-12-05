@@ -7,6 +7,7 @@
 
 mod arrange;
 mod backend;
+mod capture;
 mod children;
 mod control;
 pub mod devices;
@@ -17,6 +18,7 @@ mod host;
 mod ipc;
 mod monitors;
 mod pointer_picture;
+mod portal;
 mod programs;
 mod recording;
 mod restart;
@@ -42,6 +44,7 @@ use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
 use crate::backend::nested::{FromHost, Nested};
 use crate::backend::poll::PollSet;
+use crate::backend::portal::PortalSocket;
 use crate::backend::random::Random;
 use crate::backend::signals::Signals;
 use crate::backend::spawn::Spawner;
@@ -147,6 +150,8 @@ pub struct EventLoop {
     /// When to panic, if the way back to the terminal is to be proven.
     panic_at: Option<Duration>,
     programs: programs::Programs,
+    portal: Option<PortalSocket>,
+    capturing: capture::Capturing,
     leaving: children::Leaving,
     /// The signals that end us, once taken.
     signals: Option<Signals>,
@@ -223,6 +228,8 @@ impl EventLoop {
             xwayland: Default::default(),
             panic_at: None,
             programs: Default::default(),
+            portal: None,
+            capturing: Default::default(),
             leaving: Default::default(),
             signals: None,
             failed: None,
@@ -293,7 +300,7 @@ impl EventLoop {
         self.connect_as(socket, Trust::Trusted)
     }
 
-    fn connect_as(&mut self, socket: UnixStream, trust: Trust) -> io::Result<ClientId> {
+    pub(super) fn connect_as(&mut self, socket: UnixStream, trust: Trust) -> io::Result<ClientId> {
         let conn = Conn::new(socket, self.settings.outgoing_cap)?;
         let added = self.input(Input::Connected(Box::new(conn), trust));
         added.ok_or_else(|| io::Error::other("the client was not added"))

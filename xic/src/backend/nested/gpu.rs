@@ -16,6 +16,7 @@ use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{self, Access};
 use crate::log::Level;
 use crate::render::blur;
+use crate::render::capture::{self, Picture};
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
 use crate::render::vulkan::{self, Export, Renderer};
@@ -302,6 +303,23 @@ impl Nested {
         window.images.clear();
         window.shown.elements.clear();
         window.renderer.reset().map_err(failed)
+    }
+
+    /// Draws `scene` for a program that captures the window.
+    pub fn capture(
+        &mut self,
+        scene: &Scene,
+        picture: Picture<'_>,
+        pixels: &mut impl Pixels,
+    ) -> Result<(), String> {
+        match &mut self.painter {
+            Painter::Cpu => capture::cpu(scene, picture, pixels),
+            Painter::Awaiting(_) => Err("the renderer has not started".to_owned()),
+            Painter::Gpu(window) => {
+                let drawn = window.renderer.capture(scene, picture, pixels);
+                drawn.map_err(|e| e.to_string())
+            }
+        }
     }
 
     /// The fence of a frame just committed, once: what that frame sampled is

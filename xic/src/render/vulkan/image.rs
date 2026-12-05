@@ -5,10 +5,11 @@ use ash::vk;
 use layout::Size;
 
 use super::device::Device;
-use super::export::Export;
+use super::export::{self, Export};
 use super::gbm;
 use super::pipeline::FORMAT;
-use super::{Error, call};
+use super::{Error, call, import};
+use crate::surface::dmabuf::Dmabuf;
 
 pub struct Image {
     device: ash::Device,
@@ -128,8 +129,42 @@ impl Image {
         Ok((image, export))
     }
 
+    /// A client's dmabuf to draw into, which rests with the client as a
+    /// shared image does with the host.
+    pub fn target(device: &Device, pool: vk::CommandPool, dmabuf: &Dmabuf) -> Result<Self, Error> {
+        let unusable = Error::Call(
+            "drawing into a dmabuf",
+            vk::Result::ERROR_FORMAT_NOT_SUPPORTED,
+        );
+        let usable = export::modifiers(device);
+        let drawable = usable.iter().any(|&(m, _)| m == dmabuf.modifier);
+        if !drawable || import::format(dmabuf.fourcc) != Some(FORMAT) {
+            return Err(unusable);
+        }
+        let size = Size {
+            w: dmabuf.width,
+            h: dmabuf.height,
+        };
+        let mut image = Self::empty(device, pool, size, true);
+        let made = import::create(device, dmabuf, vk::ImageUsageFlags::COLOR_ATTACHMENT)?;
+        (image.raw, image.memory) = (made.image, made.memory);
+        image.view_and_buffers(device)?;
+        Ok(image)
+    }
+
     /// Binds the memory, makes the view and the command buffers.
     fn finish(&mut self, device: &Device) -> Result<(), Error> {
+        // SAFETY: the image and memory made for it, bound once.
+        unsafe {
+            call(
+                "vkBindImageMemory",
+                device.raw.bind_image_memory(self.raw, self.memory, 0),
+            )?;
+        }
+        self.view_and_buffers(device)
+    }
+
+    fn view_and_buffers(&mut self, device: &Device) -> Result<(), Error> {
         let view = vk::ImageViewCreateInfo::default()
             .image(self.raw)
             .view_type(vk::ImageViewType::TYPE_2D)
@@ -138,12 +173,8 @@ impl Image {
         let buffers = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.pool)
             .command_buffer_count(2);
-        // SAFETY: the image and memory made for it, bound once.
+        // SAFETY: the image made and bound above.
         unsafe {
-            call(
-                "vkBindImageMemory",
-                device.raw.bind_image_memory(self.raw, self.memory, 0),
-            )?;
             self.view = call(
                 "vkCreateImageView",
                 device.raw.create_image_view(&view, None),

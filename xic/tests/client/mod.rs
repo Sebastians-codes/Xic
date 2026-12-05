@@ -3,6 +3,7 @@
 //! satisfied fails as soon as both sides are quiet.
 #![allow(dead_code, unused_imports)] // each test crate uses its own part
 
+mod capture;
 mod events;
 mod extra;
 mod holds;
@@ -28,6 +29,7 @@ use wire::proto::{Iface, wl_display, wl_fixes, wl_registry};
 use xic::event_loop::EventLoop;
 use xic::server::{ClientId, SERVER_ID};
 
+pub use capture::{Capture, Heard};
 pub use scenario::Scenario;
 pub use scratch::Scratch;
 pub use shell::{HEIGHT, Shell, Window, screen};
@@ -216,6 +218,8 @@ pub enum Seen {
     Scale(u32),
     Token(String),
     Cancelled(u32),
+    /// What a screen capture's session or frame said.
+    Capture(u32, Heard),
     /// Asked to write what was copied into the next descriptor.
     Send {
         source: u32,

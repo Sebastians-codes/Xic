@@ -143,6 +143,13 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         zwlr_output_configuration_head_v1,
         zxdg_output_manager_v1,
         zxdg_output_v1,
+        ext_image_capture_source_v1,
+        ext_output_image_capture_source_manager_v1,
+        ext_foreign_toplevel_image_capture_source_manager_v1,
+        ext_image_copy_capture_manager_v1,
+        ext_image_copy_capture_session_v1,
+        ext_image_copy_capture_frame_v1,
+        ext_image_copy_capture_cursor_session_v1,
     );
     assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
     let mut random = Random(0x9e37_79b9_7f4a_7c15);

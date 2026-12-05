@@ -12,8 +12,8 @@ use ash::vk;
 use layout::{Rect, Size};
 
 use super::Error;
-use super::blur::{Blurring, Under, plan};
-use super::buffer::{Buffer, CAPACITY, Frame};
+use super::blur::Blurring;
+use super::buffer::{Buffer, Frame};
 use super::cache::{Cache, Limits, Upload};
 use super::commands::Commands;
 use super::device::Device;
@@ -21,7 +21,6 @@ use super::export::{self, Export};
 use super::gbm;
 use super::image::Image;
 use super::import;
-use super::instances;
 use super::pipeline::Pipeline;
 use super::store;
 use super::textures::Textures;
@@ -30,12 +29,26 @@ use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::surface::dmabuf::Offered;
 
+mod capture;
+mod rects;
+
+use capture::Capture;
+
+/// One of the images, by its index.
+#[derive(Clone, Copy)]
+enum At {
+    Frame(usize),
+    Capture(usize),
+}
+
 /// A frame that takes longer than this is a broken GPU.
 const LIMIT: u64 = Duration::from_secs(2).as_nanos() as u64;
 
 pub struct Renderer {
     // In the order they must be destroyed: the device last.
     images: Vec<Image>,
+    /// Those drawn into for programs that capture the screen.
+    captures: Vec<Capture>,
     readback: Option<Buffer>,
     blur: Blurring,
     frame: Frame,
@@ -88,6 +101,7 @@ impl Renderer {
         })?;
         Ok(Renderer {
             images: Vec::new(),
+            captures: Vec::new(),
             readback: None,
             blur,
             frame: Frame::new(&device)?,
@@ -152,6 +166,7 @@ impl Renderer {
     pub fn reset(&mut self) -> Result<(), Error> {
         self.finish()?;
         self.images.clear();
+        self.captures.clear();
         self.readback = None;
         self.blur.forget();
         Ok(())
@@ -241,10 +256,27 @@ impl Renderer {
         areas: &[Rect],
         pixels: &mut impl Pixels,
     ) -> Result<(), Error> {
+        self.draw_at(At::Frame(index), scene, areas, pixels)
+    }
+
+    fn image(&self, at: At) -> Option<&Image> {
+        match at {
+            At::Frame(index) => self.images.get(index),
+            At::Capture(index) => self.captures.get(index).map(|c| &c.image),
+        }
+    }
+
+    fn draw_at(
+        &mut self,
+        at: At,
+        scene: &Scene,
+        areas: &[Rect],
+        pixels: &mut impl Pixels,
+    ) -> Result<(), Error> {
         self.finish()?;
         // Whatever earlier frames copied from, they are done with.
         pixels.unpin();
-        if self.images.get(index).is_none_or(Image::is_vacant) {
+        if self.image(at).is_none_or(Image::is_vacant) {
             return Err(Error::NoFrame);
         }
         self.uploads.clear();
@@ -292,89 +324,24 @@ impl Renderer {
                 .record(&self.commands, scene.size, &self.frame, with);
             self.checked(recorded)?;
         }
-        let image = &self.images[index];
         let parts = [recorded.before, blurs, recorded.after];
+        let image = match at {
+            At::Frame(index) => &mut self.images[index],
+            At::Capture(index) => &mut self.captures[index].image,
+        };
         let submitted = self.commands.submit_frame(image, parts);
+        if submitted.is_ok() {
+            image.fresh = false;
+        }
         self.checked(submitted)?;
-        self.images[index].fresh = false;
         self.drawing = true;
         self.reads_clients = recorded.reads_clients;
         Ok(())
     }
 
-    /// Writes the rectangles of the frame, making room first if there are
-    /// more than ever before.
-    fn write(&mut self, scene: &Scene, areas: &[Rect]) -> Result<(), Error> {
-        let (mut shown, mut count) = self.put(scene, areas);
-        if count > CAPACITY {
-            return Err(Error::TooMuch);
-        }
-        if count > self.frame.room {
-            self.grow(count)?;
-            (shown, count) = self.put(scene, areas);
-        }
-        debug_assert!(count >= shown);
-        self.frame.count(shown as u32);
-        Ok(())
-    }
-
-    /// Writes the rectangles there is room for: the frame's, then those of
-    /// what lies under each blurred picture to make. Counts the frame's, and
-    /// all.
-    fn put(&mut self, scene: &Scene, areas: &[Rect]) -> (usize, usize) {
-        let (cache, frame, blur) = (&self.cache, &mut self.frame, &mut self.blur);
-        let mut count = 0;
-        let mut put = |below: usize, areas: &[Rect], blur: &Blurring, count: &mut usize| {
-            instances::each_below(
-                scene,
-                below,
-                areas,
-                |key| cache.texture(key),
-                |key| blur.slot(key),
-                |instance| {
-                    if *count < frame.room {
-                        frame.put(*count, instance);
-                    }
-                    *count += 1;
-                },
-            );
-        };
-        put(scene.elements.len(), areas, blur, &mut count);
-        let shown = count;
-        blur.under.clear();
-        for index in 0..blur.work.len() {
-            let work = blur.work[index];
-            let under = [plan::places(work.backdrop, scene.size).under];
-            let first = count;
-            put(work.at, &under, blur, &mut count);
-            blur.under.push(Under {
-                first: first as u32,
-                count: (count - first) as u32,
-            });
-        }
-        (shown, count)
-    }
-
     /// How many blurred pictures have been made so far.
     pub fn blurred(&self) -> u64 {
         self.blur.made
-    }
-
-    /// Nothing is in flight: the last frame has been waited for.
-    fn grow(&mut self, count: usize) -> Result<(), Error> {
-        self.frame.grow(&self.device, count)?;
-        let set = self.textures.set;
-        for index in 0..self.images.len() {
-            let image = &self.images[index];
-            if image.is_vacant() {
-                continue;
-            }
-            let recorded = self
-                .commands
-                .record_draw(image, &self.frame, &self.pipeline, set);
-            self.checked(recorded)?;
-        }
-        Ok(())
     }
 
     fn usable(&self) -> Result<(), Error> {
@@ -451,9 +418,17 @@ impl Renderer {
 
     /// The pixels of the last offscreen frame, `0xAARRGGBB`.
     pub fn read_back(&mut self, pixels: &mut Vec<u32>) -> Result<(), Error> {
+        self.copy_out(At::Frame(0), pixels)
+    }
+
+    /// The pixels of an image of our own.
+    fn copy_out(&mut self, at: At, pixels: &mut Vec<u32>) -> Result<(), Error> {
         self.finish()?;
-        let image = self.images.first().filter(|i| !i.shared);
-        let Some(image) = image else {
+        let image = match at {
+            At::Frame(index) => self.images.get(index),
+            At::Capture(index) => self.captures.get(index).map(|c| &c.image),
+        };
+        let Some(image) = image.filter(|i| !i.shared) else {
             return Err(Error::NoFrame);
         };
         let length = image.size.w.max(1) as usize * image.size.h.max(1) as usize;

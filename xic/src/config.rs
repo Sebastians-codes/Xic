@@ -74,6 +74,9 @@ pub const OVERLAY_TEXT: u32 = 0x00_ff66;
 /// Set for what xic starts while it runs in a window of another compositor,
 /// whose session sleeps and locks: xiq leaves that to it.
 pub const NESTED_VARIABLE: &str = "XIC_NESTED";
+/// Says a nested xic has a D-Bus session bus of its own
+/// (`dbus-run-session`), where its portal may be started.
+pub const NESTED_BUS_VARIABLE: &str = "XIC_NESTED_BUS";
 
 /// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
 pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
@@ -279,36 +282,48 @@ pub enum Keep {
     WhileLocked,
 }
 
-/// A program xic starts on a socket of its own, which gives it the
-/// privileged globals.
+/// How a privileged program is given its privileges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// A connection made for it alone (`WAYLAND_SOCKET`): all privileged
+    /// globals, for it and nothing it starts.
+    Handed,
+    /// The portal's socket as its `WAYLAND_DISPLAY`: screen capture and the
+    /// layer shell, for it and what it starts.
+    Listening,
+}
+
+/// A program xic starts with privileged globals.
 #[derive(Debug)]
 pub struct Privileged {
     pub name: &'static str,
     pub argv: &'static [&'static str],
     pub enabled: bool,
     pub keep: Keep,
+    pub way: Way,
 }
 
 /// xiq is started with the session: its bar and wallpaper.
 const XIQ: bool = true;
-/// The screen-share portal, once xic serves screen capture.
-const SCREEN_SHARE: bool = false;
 
 /// Started with the session.
-pub const SESSION: [Privileged; 2] = [
-    Privileged {
-        name: "xiq",
-        argv: xiq!(""),
-        enabled: XIQ,
-        keep: Keep::Running,
-    },
-    Privileged {
-        name: "the screen-share portal",
-        argv: &["/usr/lib/xdg-desktop-portal-wlr"],
-        enabled: SCREEN_SHARE,
-        keep: Keep::Running,
-    },
-];
+pub const SESSION: [Privileged; 1] = [Privileged {
+    name: "xiq",
+    argv: xiq!(""),
+    enabled: XIQ,
+    keep: Keep::Running,
+    way: Way::Handed,
+}];
+
+/// Started with a session that has a D-Bus session bus of its own: screen
+/// sharing and screenshots. `-r` takes the bus name from one left over.
+pub const PORTAL: Privileged = Privileged {
+    name: "the screen-share portal",
+    argv: &["/usr/lib/xdg-desktop-portal-wlr", "-r"],
+    enabled: SCREEN_CAPTURE,
+    keep: Keep::Running,
+    way: Way::Listening,
+};
 
 /// How programs reach the compositor xic itself runs under, taken from
 /// everything it starts: nothing in xic may drive the host.
@@ -328,6 +343,10 @@ pub const IDLE_FLOOR: Duration = Duration::from_secs(1);
 
 /// Whether the programs xic starts get its shell protocol (`xic_shell_v1`).
 pub const SHELL_PROTOCOL: bool = true;
+
+/// Whether programs xic trusts may capture the screen
+/// (`ext-image-copy-capture-v1`), and the portal for it is started.
+pub const SCREEN_CAPTURE: bool = true;
 
 /// Whether xic locks the screen (`ext-session-lock-v1`).
 pub const SESSION_LOCK: bool = true;
@@ -349,6 +368,7 @@ pub const LOCKER: Privileged = Privileged {
     argv: xiq!("lock"),
     enabled: true,
     keep: Keep::WhileLocked,
+    way: Way::Handed,
 };
 
 /// The locker of a screen covered from the start: the boot lock, which also
@@ -359,6 +379,7 @@ pub const BOOT_LOCKER: Privileged = Privileged {
     argv: xiq!("lock --boot"),
     enabled: true,
     keep: Keep::WhileLocked,
+    way: Way::Handed,
 };
 
 /// The most unsent bytes a client may let pile up before it is disconnected:

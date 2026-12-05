@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -145,6 +145,20 @@ impl Mapping {
         // SAFETY: any bytes make valid words, and `length` is the words' size.
         let bytes = unsafe { std::slice::from_raw_parts_mut(to.as_mut_ptr().cast::<u8>(), length) };
         self.read(offset, bytes)
+    }
+
+    /// Writes pixels into the file from `offset`, through the descriptor: our
+    /// mapping stays read-only, and a client that shrank its file meanwhile
+    /// costs no signal.
+    pub fn write_words(&self, offset: usize, from: &[u32]) -> io::Result<()> {
+        let length = size_of_val(from);
+        let end = offset.checked_add(length);
+        if end.is_none_or(|end| end > self.length) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // SAFETY: words are bytes, and `length` is their size.
+        let bytes = unsafe { std::slice::from_raw_parts(from.as_ptr().cast::<u8>(), length) };
+        self.file.write_all_at(bytes, offset as u64)
     }
 
     /// Maps `length` bytes instead, possibly elsewhere.

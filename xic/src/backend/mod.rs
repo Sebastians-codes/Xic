@@ -23,6 +23,7 @@ pub mod mapping;
 pub mod nested;
 #[allow(unsafe_code)]
 pub mod poll;
+pub mod portal;
 pub mod random;
 pub mod satellite;
 pub mod session;

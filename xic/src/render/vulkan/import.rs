@@ -56,8 +56,13 @@ pub struct Imported {
     pub memory: vk::DeviceMemory,
 }
 
-/// The image over a client's dmabuf, in the layout the client described.
-pub fn create(device: &Device, dmabuf: &Dmabuf) -> Result<Imported, Error> {
+/// The image over a client's dmabuf, in the layout the client described, for
+/// `usage`.
+pub fn create(
+    device: &Device,
+    dmabuf: &Dmabuf,
+    usage: vk::ImageUsageFlags,
+) -> Result<Imported, Error> {
     let unusable = Error::Call("importing a dmabuf", vk::Result::ERROR_FORMAT_NOT_SUPPORTED);
     let format = format(dmabuf.fourcc).ok_or(unusable)?;
     if !one_buffer(dmabuf) {
@@ -92,7 +97,7 @@ pub fn create(device: &Device, dmabuf: &Dmabuf) -> Result<Imported, Error> {
         .array_layers(1)
         .samples(vk::SampleCountFlags::TYPE_1)
         .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-        .usage(vk::ImageUsageFlags::SAMPLED)
+        .usage(usage)
         .push_next(&mut explicit)
         .push_next(&mut external);
     // SAFETY: a live device with the extensions; the params were checked

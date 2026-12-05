@@ -27,6 +27,7 @@ use crate::render::vulkan::Renderer;
 use crate::server::Lent;
 use crate::surface::dmabuf::Offered;
 
+mod capture;
 mod flipped;
 mod leaving;
 mod pointer;

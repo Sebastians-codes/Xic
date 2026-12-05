@@ -1,8 +1,10 @@
 //! The privileged programs xic runs: each on a socket of its own and
 //! watched, and started again as its [`Keep`] says.
 
+use std::io;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::EventLoop;
@@ -10,7 +12,7 @@ use super::restart::Restart;
 use super::sources::Source;
 use crate::backend::child::Child;
 use crate::backend::trusted;
-use crate::config::{self, Keep, Privileged};
+use crate::config::{self, Keep, Privileged, Way};
 use crate::log::Level;
 use crate::server::ClientId;
 
@@ -104,8 +106,28 @@ impl EventLoop {
         };
         program.restart.started(now);
         let of = program.of;
+        let connected = match of.way {
+            Way::Handed => self.start_handed(of),
+            Way::Listening => self.start_listening(of).map(|child| (child, None)),
+        };
+        match connected {
+            Ok((child, client)) => {
+                let program = &mut self.programs.list[at];
+                (program.running, program.client) = (Some(child), client);
+            }
+            Err(error) => {
+                crate::log!(Level::Warn, "{} could not be started: {error}", of.name);
+                if self.again(of.keep) {
+                    self.programs.list[at].restart.ended(now);
+                }
+            }
+        }
+    }
+
+    /// What a privileged program finds around it.
+    fn surroundings(&self) -> impl Fn(&mut Command) {
         let (listener, x11) = (self.listener.as_ref(), self.xwayland.display());
-        let started = trusted::start(of.argv, |command| {
+        move |command| {
             // What it starts finds xic by name, and so isn't trusted: only
             // its own socket is.
             command
@@ -118,29 +140,34 @@ impl EventLoop {
             if let Some(display) = x11 {
                 command.env("DISPLAY", format!(":{display}"));
             }
-        });
-        let connected = started.and_then(|(child, socket)| match self.connect_trusted(socket) {
-            Ok(client) => Ok((child, client)),
+        }
+    }
+
+    /// Runs `of` on a connection made for it.
+    fn start_handed(&mut self, of: &Privileged) -> io::Result<(Child, Option<ClientId>)> {
+        let (mut child, socket) = trusted::start(of.argv, self.surroundings())?;
+        match self.connect_trusted(socket) {
+            Ok(client) => Ok((child, Some(client))),
             Err(error) => {
                 // Without a connection it is of no use.
-                let mut child = child;
                 child.kill();
                 self.leave(of.name, child);
                 Err(error)
             }
-        });
-        match connected {
-            Ok((child, client)) => {
-                let program = &mut self.programs.list[at];
-                (program.running, program.client) = (Some(child), Some(client));
-            }
-            Err(error) => {
-                crate::log!(Level::Warn, "{} could not be started: {error}", of.name);
-                if self.again(of.keep) {
-                    self.programs.list[at].restart.ended(now);
-                }
-            }
         }
+    }
+
+    /// Runs `of` with the portal's socket as its display.
+    fn start_listening(&mut self, of: &Privileged) -> io::Result<Child> {
+        let path = self.portal_socket()?.to_owned();
+        let [program, arguments @ ..] = of.argv else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let mut command = Command::new(program);
+        command.args(arguments).stdin(Stdio::null());
+        self.surroundings()(&mut command);
+        command.env("WAYLAND_DISPLAY", path);
+        Child::spawn(command)
     }
 
     /// Whether program `at` is a locker that runs without its connection.

@@ -9,6 +9,7 @@ use crate::backend::drm::Drm;
 use crate::backend::headless::Headless;
 use crate::backend::nested::{Nested, Presented};
 use crate::desktop::Desktop;
+use crate::render::capture::{self, Picture};
 use crate::render::cpu::Pixels;
 use crate::render::scene::{Element, Scene};
 use crate::server::Lent;
@@ -112,6 +113,22 @@ impl Backend {
         match self {
             Backend::Tty(drm) => drm.move_pointers(),
             Backend::Headless(_) | Backend::Nested(_) => Ok(()),
+        }
+    }
+
+    /// Draws `scene`, a picture of monitor `number`, for a program that
+    /// captures it.
+    pub(super) fn capture(
+        &mut self,
+        number: u32,
+        scene: &Scene,
+        picture: Picture<'_>,
+        pixels: &mut impl Pixels,
+    ) -> Result<(), String> {
+        match self {
+            Backend::Headless(_) => capture::cpu(scene, picture, pixels),
+            Backend::Nested(nested) => nested.capture(scene, picture, pixels),
+            Backend::Tty(drm) => drm.capture(number, scene, picture, pixels),
         }
     }
 

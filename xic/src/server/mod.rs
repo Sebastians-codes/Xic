@@ -5,6 +5,7 @@
 
 mod activation;
 mod answers;
+pub mod capture;
 mod client;
 mod configure;
 mod constraints;
@@ -159,6 +160,7 @@ impl Server {
                 gone_sources: Vec::new(),
                 changed: false,
                 dmabuf: None,
+                captures: Default::default(),
                 fences: Fences::default(),
                 answers: Answers::default(),
                 timelines: None,
@@ -354,6 +356,7 @@ impl Server {
         self.shared.keyboard = self.shared.keyboard.filter(|k| k.0 != id);
         self.shared.menu = self.shared.menu.filter(|m| m.0 != id);
         self.shared.grabs.gone(id);
+        self.shared.captures.gone(id);
         if self.shared.held.is_some_and(|h| h.client == id) {
             self.shared.held = None;
         }

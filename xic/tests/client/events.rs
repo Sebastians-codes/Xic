@@ -75,6 +75,9 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
             wl_buffer::Event::parse(opcode, args).unwrap();
             Some(Seen::Released(object))
         }
+        Iface::ExtImageCopyCaptureSessionV1 | Iface::ExtImageCopyCaptureFrameV1 => {
+            super::capture::parse(iface, object, opcode, args)
+        }
         _ => shell(iface, object, opcode, args),
     }
 }

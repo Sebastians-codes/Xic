@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use client::{LIMIT, TestClient, scratch, screen};
 use wire::conn::{Conn, Fill};
 use wire::proto::{Iface, wl_callback, wl_display, wl_registry};
-use xic::config::{Keep, Privileged};
+use xic::config::{Keep, Privileged, Way};
 use xic::event_loop::EventLoop;
 use xic::handlers;
 use xic::server::{Global, Settings};
@@ -107,6 +107,7 @@ fn program(argv: &[String], keep: Keep) -> &'static Privileged {
         argv: argv.leak(),
         enabled: true,
         keep,
+        way: Way::Handed,
     }))
 }
 
@@ -371,4 +372,69 @@ fn ending_a_program_never_waits_for_it_on_the_spot() {
     // Killed and left for the loop to collect once it is gone.
     assert_eq!(server.leaving().count(), 1);
     until(&mut server, "never collected", |s| s.leaving().count() == 0);
+}
+
+/// The client the server takes for whoever connects to `path` now.
+fn arrive(server: &mut EventLoop, path: &std::path::Path) -> TestClient {
+    let before: Vec<_> = server.server().clients().map(|c| c.0).collect();
+    let socket = UnixStream::connect(path).unwrap();
+    until(server, "not taken", |s| {
+        s.server().clients().count() > before.len()
+    });
+    let id = {
+        let mut clients = server.server().clients().map(|c| c.0);
+        clients.find(|id| !before.contains(id)).unwrap()
+    };
+    let mut c = TestClient::over(socket, id);
+    c.get_registry();
+    c.roundtrip(server);
+    c
+}
+
+/// The screen-share portal is told of a socket of its own, so that what it
+/// starts reaches it too; xic's public socket stays as untrusted as ever.
+#[test]
+fn the_portal_and_what_it_starts_may_capture_the_screen_and_nothing_more() {
+    let dir = scratch("portal-start");
+    let out = dir.join("display");
+    let mut server = screen();
+    let name = server.listen(&dir).unwrap().to_owned();
+    let script = format!(
+        "echo \"$WAYLAND_DISPLAY ${{WAYLAND_SOCKET:-none}}\" >{0}.part && mv {0}.part {0}",
+        out.display()
+    );
+    let argv: Vec<&str> = ["sh", "-c", &script]
+        .iter()
+        .map(|a| &*a.to_string().leak())
+        .collect();
+    let portal = Box::leak(Box::new(Privileged {
+        name: "a test portal",
+        argv: argv.leak(),
+        enabled: true,
+        keep: Keep::Once,
+        way: Way::Listening,
+    }));
+    server.run_privileged(portal);
+    until(&mut server, "it said nothing", |_| out.exists());
+    let said = fs::read_to_string(&out).unwrap();
+    let (display, socket) = said.trim().split_once(' ').unwrap();
+    assert_eq!(socket, "none");
+    let theirs = arrive(&mut server, std::path::Path::new(display));
+    let public = arrive(&mut server, &dir.join(name));
+    let capture = [
+        "ext_image_copy_capture_manager_v1",
+        "ext_output_image_capture_source_manager_v1",
+        "zwlr_layer_shell_v1",
+    ];
+    for global in capture {
+        assert!(theirs.global(global).is_some(), "{global}");
+        assert!(public.global(global).is_none(), "{global}");
+    }
+    for global in [
+        "ext_session_lock_manager_v1",
+        "zwlr_output_manager_v1",
+        "xic_shell_v1",
+    ] {
+        assert!(theirs.global(global).is_none(), "{global}");
+    }
 }
