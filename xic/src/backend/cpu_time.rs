@@ -67,7 +67,13 @@ mod tests {
 
     #[test]
     fn this_thread_has_run_and_reads_so_again() {
-        let (running, _) = scheduled().unwrap();
+        // A thread just begun may have nothing counted to it yet: it works
+        // until the kernel has.
+        let begun = monotonic();
+        let mut running = Duration::ZERO;
+        while running.is_zero() && monotonic().saturating_sub(begun) < Duration::from_secs(1) {
+            running = scheduled().unwrap().0;
+        }
         assert!(running > Duration::ZERO);
         let (again, _) = scheduled().unwrap();
         assert!(again >= running);
