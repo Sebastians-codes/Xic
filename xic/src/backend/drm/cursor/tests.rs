@@ -130,3 +130,38 @@ fn where_refreshes_wait_for_pictures_the_pointer_waits_for_them_too() {
     cursor.arm(500 * MS, Some(100 * MS), PERIOD, Some(33 * MS));
     assert_eq!(cursor.due(), Some(500 * MS));
 }
+
+/// A client at the full rate whose picture comes late in each refresh, with
+/// the pointer moving: no commit of the cursor alone takes its refresh.
+#[test]
+fn rejects_a_commit_of_its_own_while_a_client_fills_every_refresh() {
+    let mut cursor = Cursor::default();
+    for refresh in 0..4 {
+        cursor.shown(PERIOD * (10 + refresh));
+    }
+    let last = PERIOD * 13;
+    cursor.want(Some((0, 0)), true);
+    cursor.arm(last + MS, Some(last), PERIOD, None);
+    let due = cursor.due().unwrap();
+    assert_eq!(due, last + PERIOD - MARGIN);
+    assert!(!cursor.turn(due, Some(last), PERIOD, false));
+    // Put off to the refresh after, not forgotten.
+    assert_eq!(cursor.due(), Some(last + 2 * PERIOD - MARGIN));
+    // The client stops: some refreshes on, the pointer goes by itself.
+    let due = last + 3 * PERIOD - MARGIN;
+    assert!(cursor.turn(due, Some(last), PERIOD, false));
+}
+
+#[test]
+fn accepts_a_commit_of_its_own_between_a_slow_clients_pictures() {
+    let mut cursor = Cursor::default();
+    for refresh in [0, 7, 14] {
+        cursor.shown(PERIOD * (10 + refresh));
+    }
+    let last = PERIOD * 24;
+    cursor.want(Some((0, 0)), true);
+    assert!(cursor.turn(last + 2 * PERIOD - MARGIN, Some(last), PERIOD, false));
+    // Where the refresh starts with the commit, it is judged as of now.
+    assert!(cursor.turn(last + 2 * PERIOD, Some(last), PERIOD, true));
+    assert!(!cursor.turn(PERIOD * 31, Some(last), PERIOD, true));
+}

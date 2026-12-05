@@ -2,14 +2,17 @@
 //! makes the picture, this says which of two buffers takes it, what the next
 //! commit says and by when one of its own is due.
 
+mod pace;
 mod sprite;
 
 use std::time::Duration;
 
+pub use pace::Pace;
 pub use sprite::Sprite;
 
-/// How long before the next refresh a commit of the cursor alone is made: so
-/// late that a picture of the same refresh comes first and takes it along.
+/// How long before a refresh a commit of the cursor alone is made: late, for
+/// the pointer to be where it is then. Only on a refresh no picture is due
+/// on, which [`Pace`] tells.
 const MARGIN: Duration = Duration::from_micros(1500);
 
 /// Where the plane is told to show a picture: which buffer, and where its top
@@ -42,6 +45,8 @@ pub struct Cursor {
     broken: bool,
     /// When a commit of the cursor alone is to be made.
     due: Option<Duration>,
+    /// When the screen's pictures were shown.
+    pace: Pace,
 }
 
 impl Cursor {
@@ -116,6 +121,7 @@ impl Cursor {
 
     /// The display is ours anew: the plane is tried again.
     pub fn resume(&mut self) {
+        self.pace = Pace::default();
         self.broken = false;
         self.forget();
     }
@@ -147,10 +153,50 @@ impl Cursor {
         self.due
     }
 
+    /// A picture was shown at the refresh at `at`.
+    pub fn shown(&mut self, at: Duration) {
+        self.pace.shown(at);
+    }
+
+    /// Whether a commit of the cursor alone, due by now, may be made: not if
+    /// the refresh it would take is one a picture is due on, which then takes
+    /// the cursor along; the commit is put off to the refresh after. `vblank`
+    /// is a refresh that was; `varying` says the next one starts with the
+    /// commit.
+    pub fn turn(
+        &mut self,
+        now: Duration,
+        vblank: Option<Duration>,
+        period: Duration,
+        varying: bool,
+    ) -> bool {
+        let refresh = match vblank {
+            Some(last) if !varying => after(now, last, period),
+            _ => now,
+        };
+        let free = self.pace.spares(refresh, period);
+        if !free {
+            let next = refresh.saturating_add(period).saturating_sub(MARGIN);
+            self.due = Some(next.max(now + MARGIN / 2));
+        }
+        free
+    }
+
     /// The commit is to be tried again at `at`.
     pub fn postpone(&mut self, at: Duration) {
         self.due = Some(at);
     }
+}
+
+/// The first refresh after `now`, `last` being one that was.
+fn after(now: Duration, last: Duration, period: Duration) -> Duration {
+    let (since, period) = (now.saturating_sub(last), period.as_nanos());
+    if period == 0 {
+        return now;
+    }
+    let refreshes = since.as_nanos() / period + 1;
+    let ahead = u64::try_from(refreshes * period).unwrap_or(u64::MAX);
+    last.saturating_add(Duration::from_nanos(ahead))
 }
 
 /// `MARGIN` before the first refresh that is at least that far after `now`.

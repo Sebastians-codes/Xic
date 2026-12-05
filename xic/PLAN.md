@@ -822,9 +822,10 @@ The cursor plane (`backend/drm/cursor.rs`, `screen/pointer.rs`): the pointer's
 elements are taken out of the scene and laid by the CPU (`cursor/sprite.rs`)
 into one of two dumb buffers of the plane's size. A new picture or place goes
 with the next commit; with none coming, a commit of the cursor alone is made
-1.5 ms before the next refresh, so that a client's frame for that refresh
-comes first and takes it along, and where the refresh rate varies (VRR on) it
-waits 33 ms after the last flip. The pointer is composed instead where there
+1.5 ms before a refresh, never the one right after a picture nor one the next
+picture is expected on from the times of the last (`cursor/pace.rs`): a commit
+pending until a refresh costs a frame made meanwhile that refresh. Where the
+refresh rate varies (VRR on) it also waits 33 ms after the last flip. The pointer is composed instead where there
 is no plane or buffer, its picture is larger than the plane or in a dmabuf, or
 the kernel refuses a commit that it passes without the cursor; then until the
 display is ours anew. `config::CURSOR_PLANE` turns it off.

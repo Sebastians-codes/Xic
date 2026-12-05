@@ -30,6 +30,7 @@ impl Drm {
             if commit.source == Source::Kept {
                 continue;
             }
+            screen.cursor_paced(flip.at);
             let mut flags = kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION;
             if screen.vrr.on() {
                 flags |= kind::VARIABLE_RATE;

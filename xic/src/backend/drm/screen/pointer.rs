@@ -163,9 +163,23 @@ impl Screen {
         can.then_some(due)
     }
 
-    /// Moves the cursor plane by a commit of its own, if it is time.
+    /// A picture of ours or a client's was shown at the refresh at `at`.
+    pub fn cursor_paced(&mut self, at: Duration) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.cursor.shown(at);
+        }
+    }
+
+    /// Moves the cursor plane by a commit of its own, if it is time and no
+    /// picture is due on the refresh that would take.
     pub fn move_cursor(&mut self, gpu: &mut Gpu, card: &Card, now: Duration) -> io::Result<()> {
         if self.cursor_due().is_none_or(|due| due > now) {
+            return Ok(());
+        }
+        let period = Duration::from_nanos(choose::refresh_ns(&self.plan.mode).into());
+        let (vblank, varying) = (self.vblank, self.vrr.on());
+        let pointer = self.pointer.as_mut();
+        if !pointer.is_some_and(|p| p.cursor.turn(now, vblank, period, varying)) {
             return Ok(());
         }
         let want = self.want;
