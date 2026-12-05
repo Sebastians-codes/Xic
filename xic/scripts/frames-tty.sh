@@ -27,6 +27,8 @@ seconds=${XIC_FRAMES_SECONDS:-15}
 }
 log=${XIC_TTY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/xic/frames-tty-$(date +%Y%m%d-%H%M%S).log}
 mkdir -p "$(dirname "$log")"
+# Whatever an earlier run left here is no report of this one.
+rm -f "$log" "$log.report"
 : >"$log.phases"
 : >"$log.sched"
 
@@ -89,6 +91,12 @@ XIC_DEBUG=frames XIC_TTY_LOG=$log XIC_TTY_TIMEOUT=$((seconds * 4 + 60)) \
     XIC_TTY_CLIENT="exec bash '$log.client' '$log' $seconds" \
     "$here/tty-run.sh" || status=$?
 rm -f "$log.client"
+# tty-run.sh refused (no virtual terminal, a wrong time) before xic ran:
+# nothing to report on.
+if [[ ! -s $log ]]; then
+    rm -f "$log" "$log.phases" "$log.sched"
+    exit "$status"
+fi
 python3 -I "$here/frames_report.py" "$log" "$log.phases" | tee "$log.report"
 echo "frames-tty: the report is $log.report"
 exit "$status"
