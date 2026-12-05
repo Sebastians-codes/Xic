@@ -5,6 +5,7 @@
 //! edit to `turn`. What a source finds goes in through `EventLoop::input`, so
 //! recording and replay see all of it.
 
+use std::io;
 use std::ops::Range;
 use std::os::fd::AsFd;
 use std::time::Duration;
@@ -173,6 +174,59 @@ fn never(_: &EventLoop) -> Option<Duration> {
 }
 
 impl EventLoop {
+    /// A turn waiting for these sources.
+    pub(super) fn turn_with<const N: usize>(
+        &mut self,
+        sources: &[Source; N],
+        timeout: Option<Duration>,
+    ) -> io::Result<usize> {
+        // Anything queued outside a turn goes out before we sleep.
+        self.server.flush_all();
+        self.present()?;
+        self.polled.clear();
+        // Which entries of the poll set are each source's.
+        let entries: [Range<usize>; N] = std::array::from_fn(|index| {
+            let first = self.polled.len();
+            (sources[index].watch)(self);
+            first..self.polled.len()
+        });
+        let limit = [timeout, self.until_due(sources)];
+        let ready = self.polled.wait(limit.into_iter().flatten().min())?;
+        let now = self.now();
+        let due = self.deadline(sources).is_some_and(|due| due <= now);
+        if ready > 0 || due {
+            self.wakeups.record();
+            self.input(Input::Clock(now));
+        }
+        for (source, entries) in sources.iter().zip(entries) {
+            let polled = &self.polled;
+            let active = entries
+                .clone()
+                .any(|at| polled.readable(at) || polled.writable(at));
+            // Asked only now: what came before may have disarmed it.
+            if active || (source.due)(self).is_some_and(|due| due <= now) {
+                (source.ready)(self, entries);
+            }
+        }
+        self.server.flush_all();
+        // A client lost while writing takes its windows along.
+        self.arrange();
+        self.record_answers();
+        self.note_departures();
+        self.present()?;
+        Ok(ready)
+    }
+
+    /// The earliest time a source wants a turn without any socket.
+    fn deadline(&self, sources: &[Source]) -> Option<Duration> {
+        sources.iter().filter_map(|s| (s.due)(self)).min()
+    }
+
+    /// How long until a source is due, if any waits for a time.
+    pub(super) fn until_due(&self, sources: &[Source]) -> Option<Duration> {
+        Some(self.deadline(sources)?.saturating_sub(self.now()))
+    }
+
     /// Takes every client waiting at the socket.
     fn accept(&mut self) {
         loop {
