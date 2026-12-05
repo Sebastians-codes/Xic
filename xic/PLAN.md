@@ -730,7 +730,13 @@ sampled by the backdrop pieces in the one draw, with the corners of what asks
 for it. A change within a blur's reach redraws its whole area; frames with
 nothing changed under a blur record no pass. The nested window says blur can
 be had while Vulkan draws it, and that is recorded. The CPU renderer never
-blurs. Cost per frame: to be measured (`xic-bench --vulkan --blur`).
+blurs. Cost per frame, measured (`xic-bench --vulkan --blur`, 2560x1600 on
+the RTX 4070, loaded machine): CPU median 4-5 µs without blur, 27-30 µs with;
+GPU mean 88-99 µs without, 185-193 µs with (p95 114 to 220 µs). A change away
+from every blur makes no picture and costs the GPU nothing more (5 µs both);
+one behind a blurred panel makes one picture a frame (GPU 131 against 5 µs,
+CPU 25 against 8); one on top of it makes none but redraws the panel's whole
+area (GPU 38 against 5); a still screen draws nothing.
 
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
 `active-opacity` and `inactive-opacity` (`config.rs`, `xic set`), off by
