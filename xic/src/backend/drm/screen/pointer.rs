@@ -181,6 +181,11 @@ impl Screen {
         Ok(())
     }
 
+    pub(super) fn cursor_framebuffers(&self) -> impl Iterator<Item = u32> {
+        let pointer = self.pointer.iter();
+        pointer.flat_map(|p| p.buffers.iter().map(|b| b.framebuffer))
+    }
+
     pub(super) fn has_cursor(&self) -> bool {
         self.pointer.is_some()
     }

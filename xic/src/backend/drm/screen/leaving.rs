@@ -42,7 +42,9 @@ impl Screen {
     /// something replaces them, and no display goes dark for their going.
     pub(in crate::backend::drm) fn leave_lit(&self, card: &Card) {
         let own = self.scanout.iter().map(|s| s.framebuffer);
-        for framebuffer in own.chain(self.direct.framebuffers()) {
+        // The cursor's too: should its plane not have been darkened.
+        let all = own.chain(self.direct.framebuffers());
+        for framebuffer in all.chain(self.cursor_framebuffers()) {
             if let Err(error) = card.close_framebuffer(framebuffer) {
                 crate::log!(Level::Debug, "{}: not closed: {error}", self.plan.name);
             }
