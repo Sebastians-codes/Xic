@@ -205,7 +205,7 @@ fn a_locked_screen_shows_and_hears_only_the_locker() {
 }
 
 #[test]
-fn a_locked_screen_obeys_media_keys_and_the_lock_bind_and_no_other_bind() {
+fn a_locked_screen_obeys_media_keys_and_no_other_bind() {
     let mut server = server();
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let dir = dir.join(format!("lk-{}", std::process::id()));
@@ -221,9 +221,26 @@ fn a_locked_screen_obeys_media_keys_and_the_lock_bind_and_no_other_bind() {
     keys(&mut server, 0, key::VOLUME_UP);
     keys(&mut server, 0, key::MIC_MUTE);
     keys(&mut server, LOGO_CTRL, key::L);
-    assert_eq!(server.spawned().len(), 3, "{:?}", server.spawned());
+    assert_eq!(server.spawned().len(), 2, "a locker is there");
     a.c.roundtrip(&mut server);
     assert!(!a.c.seen.iter().any(|s| matches!(s, Seen::CloseAsked(_))));
+}
+
+#[test]
+fn the_lock_bind_starts_a_locker_only_while_none_holds_the_lock() {
+    let mut server = server();
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let dir = dir.join(format!("lb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    server.listen(&dir).unwrap();
+    let mut l = locker(&mut server);
+    l.lock(&mut server);
+    keys(&mut server, LOGO_CTRL, key::L);
+    assert_eq!(server.spawned().len(), 0, "never beside a living one");
+    drop(l);
+    server.turn(Some(std::time::Duration::ZERO)).unwrap();
+    keys(&mut server, LOGO_CTRL, key::L);
+    assert_eq!(server.spawned().len(), 1, "{:?}", server.spawned());
 }
 
 #[test]

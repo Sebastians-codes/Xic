@@ -1,5 +1,5 @@
 //! The privileged programs xic runs: each on a socket of its own and
-//! watched; the long-running ones are started again, others run once.
+//! watched, and started again as its [`Keep`] says.
 
 use std::os::fd::AsFd;
 use std::time::Duration;
@@ -9,7 +9,7 @@ use super::restart::Restart;
 use super::sources::Source;
 use crate::backend::child::Child;
 use crate::backend::trusted;
-use crate::config::{self, Privileged};
+use crate::config::{self, Keep, Privileged};
 use crate::log::Level;
 
 struct Program {
@@ -41,6 +41,8 @@ impl EventLoop {
             }
         };
         if list[at].running.is_none() {
+            // Asked for anew: the waits start over.
+            list[at].restart = Restart::default();
             self.start_program(at);
         }
     }
@@ -81,10 +83,19 @@ impl EventLoop {
             Ok(child) => self.programs.list[at].running = Some(child),
             Err(error) => {
                 crate::log!(Level::Warn, "{} could not be started: {error}", of.name);
-                if of.keep_running {
+                if self.again(of.keep) {
                     self.programs.list[at].restart.ended(now);
                 }
             }
+        }
+    }
+
+    /// Whether a program kept like this is to run again as things are.
+    fn again(&self, keep: Keep) -> bool {
+        match keep {
+            Keep::Running => true,
+            Keep::Once => false,
+            Keep::WhileLocked => self.server.locked() && self.server.shared.lock.holder().is_none(),
         }
     }
 
@@ -97,16 +108,30 @@ impl EventLoop {
         let Some(child) = program.running.take() else {
             return;
         };
+        let of = program.of;
         let ended = child.reap();
         let well = ended.as_ref().is_ok_and(|s| s.success());
-        let (name, keep) = (program.of.name, program.of.keep_running);
-        if well && !keep {
+        let again = self.again(of.keep);
+        if well && !again {
             return;
         }
         let how = ended.map_or_else(|e| e.to_string(), |s| s.to_string());
-        crate::log!(Level::Warn, "{name} ended: {how}");
-        if keep && program.restart.ended(now).is_none() {
-            crate::log!(Level::Error, "{name} is given up: it kept ending at once");
+        crate::log!(Level::Warn, "{} ended: {how}", of.name);
+        if again && self.programs.list[at].restart.ended(now).is_none() {
+            crate::log!(
+                Level::Error,
+                "{} is given up: it kept ending at once",
+                of.name
+            );
+        }
+    }
+
+    /// A new start of program `at` is due.
+    fn start_due(&mut self, at: usize) {
+        // Meanwhile the screen may have been unlocked, or taken over.
+        match self.again(self.programs.list[at].of.keep) {
+            true => self.start_program(at),
+            false => self.programs.list[at].restart.next = None,
         }
     }
 }
@@ -134,7 +159,7 @@ pub(super) const PROGRAMS: Source = Source {
         for at in 0..event_loop.programs.list.len() {
             let due = event_loop.programs.list[at].restart.next;
             if due.is_some_and(|due| due <= now) {
-                event_loop.start_program(at);
+                event_loop.start_due(at);
             }
         }
     },

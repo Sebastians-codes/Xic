@@ -99,6 +99,17 @@ pub const X_ROOT: &str = "/tmp";
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 
+/// When a privileged program that ended is started again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// Long-running: however it ends.
+    Running,
+    /// Never.
+    Once,
+    /// Only while the screen is locked and nobody holds the lock.
+    WhileLocked,
+}
+
 /// A program xic starts on a socket of its own, which gives it the
 /// privileged globals.
 #[derive(Debug)]
@@ -106,8 +117,7 @@ pub struct Privileged {
     pub name: &'static str,
     pub argv: &'static [&'static str],
     pub enabled: bool,
-    /// Long-running: started again, however it ends. Otherwise run once.
-    pub keep_running: bool,
+    pub keep: Keep,
 }
 
 /// xiq is started on xic once it has a backend for it (M5).
@@ -121,13 +131,13 @@ pub const SESSION: [Privileged; 2] = [
         name: "xiq",
         argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\""],
         enabled: XIQ,
-        keep_running: true,
+        keep: Keep::Running,
     },
     Privileged {
         name: "the screen-share portal",
         argv: &["/usr/lib/xdg-desktop-portal-wlr"],
         enabled: SCREEN_SHARE,
-        keep_running: true,
+        keep: Keep::Running,
     },
 ];
 
@@ -137,12 +147,12 @@ pub const SESSION_LOCK: bool = true;
 /// What a locked screen shows where no lock surface does.
 pub const LOCK_BLANK: u32 = 0x00_0000;
 
-/// Started by its bind, once: it ends when it has unlocked.
+/// Started by its bind; should it die with the screen locked, again.
 pub const LOCKER: Privileged = Privileged {
     name: "the locker",
     argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
     enabled: true,
-    keep_running: false,
+    keep: Keep::WhileLocked,
 };
 
 /// The most unsent bytes a client may let pile up before it is disconnected.

@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use client::{LIMIT, screen};
+use client::{LIMIT, TestClient, screen};
 use wire::conn::{Conn, Fill};
 use wire::proto::{Iface, wl_callback, wl_display, wl_registry};
-use xic::config::Privileged;
+use xic::config::{Keep, Privileged};
 use xic::event_loop::EventLoop;
 use xic::handlers;
 use xic::server::{Global, Settings};
@@ -108,13 +108,13 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-fn program(argv: &[String], keep_running: bool) -> &'static Privileged {
+fn program(argv: &[String], keep: Keep) -> &'static Privileged {
     let argv: Vec<&str> = argv.iter().map(|a| &*a.clone().leak()).collect();
     Box::leak(Box::new(Privileged {
         name: "a test program",
         argv: argv.leak(),
         enabled: true,
-        keep_running,
+        keep,
     }))
 }
 
@@ -144,7 +144,7 @@ fn a_program_xic_starts_sees_privileged_globals_and_nothing_else_does() {
         "--exact".to_owned(),
         "as_a_privileged_program".to_owned(),
     ];
-    server.run_privileged(program(&argv, false));
+    server.run_privileged(program(&argv, Keep::Once));
     // A program started beside it finds none of its socket.
     let listing = Command::new("ls")
         .args(["-l", "/proc/self/fd"])
@@ -161,26 +161,44 @@ fn a_program_xic_starts_sees_privileged_globals_and_nothing_else_does() {
 }
 
 /// Runs `command` until it has ended: how long until it is run again.
-fn ended(command: &str, keep_running: bool) -> (EventLoop, Option<Duration>) {
-    let mut server = screen();
-    server.run_privileged(program(&[command.to_owned()], keep_running));
-    until(&mut server, "its end went unnoticed", |s| {
+fn ended(server: &mut EventLoop, command: &str, keep: Keep) -> Option<Duration> {
+    server.run_privileged(program(&[command.to_owned()], keep));
+    until(server, "its end went unnoticed", |s| {
         s.privileged_running().count() == 0
     });
-    let wait = server.sleep_limit();
-    (server, wait)
+    server.sleep_limit()
+}
+
+/// A screen somebody locked and then left: covered, with nobody holding it.
+fn abandoned() -> EventLoop {
+    let mut server = screen();
+    let mut locker = TestClient::connect_trusted(&mut server);
+    locker.get_registry();
+    locker.roundtrip(&mut server);
+    let manager = locker.bound("ext_session_lock_manager_v1");
+    locker.lock(manager);
+    locker.roundtrip(&mut server);
+    drop(locker);
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert!(server.server().locked());
+    server
+}
+
+fn started_after_a_second(server: &mut EventLoop) -> usize {
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert_eq!(server.privileged_running().count(), 0, "not yet");
+    server.advance(Duration::from_secs(1));
+    server.turn(Some(Duration::ZERO)).unwrap();
+    server.privileged_running().count()
 }
 
 #[test]
 fn a_long_running_program_is_started_again_after_a_wait_however_it_ended() {
     for command in ["true", "false"] {
-        let (mut server, wait) = ended(command, true);
+        let mut server = screen();
+        let wait = ended(&mut server, command, Keep::Running);
         assert_eq!(wait, Some(Duration::from_secs(1)), "{command}");
-        server.turn(Some(Duration::ZERO)).unwrap();
-        assert_eq!(server.privileged_running().count(), 0, "not yet");
-        server.advance(Duration::from_secs(1));
-        server.turn(Some(Duration::ZERO)).unwrap();
-        assert_eq!(server.privileged_running().count(), 1);
+        assert_eq!(started_after_a_second(&mut server), 1);
     }
 }
 
@@ -188,10 +206,51 @@ fn a_long_running_program_is_started_again_after_a_wait_however_it_ended() {
 fn a_program_run_once_is_never_started_again_even_when_it_failed() {
     for command in ["true", "false", "xic-no-such-program"] {
         let mut server = screen();
-        server.run_privileged(program(&[command.to_owned()], false));
+        assert_eq!(ended(&mut server, command, Keep::Once), None, "{command}");
+    }
+}
+
+#[test]
+fn a_locker_that_ends_while_the_screen_is_locked_is_started_again() {
+    for command in ["true", "false"] {
+        let mut server = abandoned();
+        let wait = ended(&mut server, command, Keep::WhileLocked);
+        assert_eq!(wait, Some(Duration::from_secs(1)), "{command}");
+        assert_eq!(started_after_a_second(&mut server), 1);
+    }
+}
+
+#[test]
+fn a_locker_that_ends_with_the_screen_unlocked_is_left_alone() {
+    for command in ["true", "false"] {
+        let mut server = screen();
+        let wait = ended(&mut server, command, Keep::WhileLocked);
+        assert_eq!(wait, None, "{command}");
+    }
+}
+
+#[test]
+fn a_locker_that_keeps_dying_is_given_up_until_asked_for_again() {
+    let mut server = abandoned();
+    let locker = program(&["false".to_owned()], Keep::WhileLocked);
+    server.run_privileged(locker);
+    let mut starts = 1;
+    loop {
         until(&mut server, "its end went unnoticed", |s| {
             s.privileged_running().count() == 0
         });
-        assert_eq!(server.sleep_limit(), None, "{command}");
+        let Some(wait) = server.sleep_limit() else {
+            break;
+        };
+        assert!(starts < 20, "never given up");
+        server.advance(wait);
+        server.turn(Some(Duration::ZERO)).unwrap();
+        starts += 1;
     }
+    assert_eq!(starts, 9);
+    server.run_privileged(locker);
+    until(&mut server, "its end went unnoticed", |s| {
+        s.privileged_running().count() == 0
+    });
+    assert_eq!(server.sleep_limit(), Some(Duration::from_secs(1)));
 }

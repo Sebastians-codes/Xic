@@ -128,6 +128,10 @@ impl EventLoop {
         self.desktop.take_spawns(&mut self.spawns);
         let mut spawns = std::mem::take(&mut self.spawns);
         for spawn in spawns.drain(..) {
+            // Never a second locker beside one that holds the lock.
+            if spawn == Spawn::Lock && self.server.shared.lock.holder().is_some() {
+                continue;
+            }
             // The locker needs what only a program xic starts itself gets.
             // Headless, it is only noted like any other.
             if spawn == Spawn::Lock && matches!(self.spawner, Spawner::Run) {
