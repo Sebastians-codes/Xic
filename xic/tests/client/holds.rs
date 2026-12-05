@@ -69,6 +69,13 @@ impl TestClient {
         self.send(|out| locked::req::destroy(out, lock));
     }
 
+    pub fn unconstrain(&mut self, lock: bool, held: u32) {
+        self.send(|out| match lock {
+            true => locked::req::destroy(out, held),
+            false => confined::req::destroy(out, held),
+        });
+    }
+
     pub fn relative(&mut self, pointer: u32) -> u32 {
         let manager = self.bound("zwp_relative_pointer_manager_v1");
         let id = self.new_object(Iface::ZwpRelativePointerV1);

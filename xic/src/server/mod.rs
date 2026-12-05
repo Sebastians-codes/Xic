@@ -129,8 +129,9 @@ pub struct Shared {
     pub cursor_changed: bool,
     /// The pointer constraint in force.
     pub held: Option<Held>,
-    /// One the user dismissed, and the surface it was dismissed over.
-    pub dismissed: Option<(Held, (ClientId, u32))>,
+    /// The surface the user took the pointer back from: nothing on it takes
+    /// hold again until they click it, or the pointer leaves.
+    pub dismissed: Option<(ClientId, u32)>,
     /// Where the pointer is to be moved to: what an unlocked client hinted.
     pub warp: Option<(i32, i32)>,
     /// Counts the frames shown.

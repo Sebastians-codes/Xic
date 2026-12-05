@@ -256,6 +256,7 @@ impl Server {
             return;
         };
         if pressed {
+            self.readmit(under.hit);
             self.press_outside_popups(under.hit);
         }
         let time = self.shared.now.as_millis() as u32;

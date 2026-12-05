@@ -224,9 +224,52 @@ fn a_mod_bind_frees_a_locked_or_confined_pointer_even_while_inhibited() {
         point(&mut server, &mut a, AT + 30, AT + 30);
         assert_eq!(motions(&a).last(), Some(&(30, 30)));
         assert_eq!(holds(&a, held), [true, false]);
+        // Until the user clicks there.
+        click(&mut server, &mut a);
+        assert_eq!(holds(&a, held), [true, false, true]);
+        modified(&mut server, &mut a, LOGO, key::F);
         send(&mut server, &mut a, Event::PointerLeft);
         point(&mut server, &mut a, AT + 10, AT + 10);
-        assert_eq!(holds(&a, held), [true, false, true]);
+        assert_eq!(holds(&a, held), [true, false, true, false, true]);
+    }
+}
+
+fn click(server: &mut EventLoop, one: &mut One) {
+    for pressed in [true, false] {
+        let code = 0x110;
+        send(server, one, Event::Button { code, pressed });
+    }
+}
+
+/// Binds that leave pointer and keyboard where they are, and ones that take
+/// the keyboard away and give it back.
+#[test]
+fn asking_anew_never_undoes_a_mod_bind_until_a_click_or_the_pointer_comes_back() {
+    for (lock, once) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (mut server, mut a) = setup();
+        let [_, first] = a.c.constrain(lock, a.surface, a.pointer, once);
+        a.c.roundtrip(&mut server);
+        modified(&mut server, &mut a, LOGO, key::DIGIT_1);
+        assert_eq!(holds(&a, first), [true, false]);
+        a.c.unconstrain(lock, first);
+        a.c.roundtrip(&mut server);
+        // Something else takes the freed id: the new one is another.
+        a.c.region(a.s.graphics);
+        a.c.seen.retain(|e| !matches!(e, Seen::Hold(..)));
+        let [_, second] = a.c.constrain(lock, a.surface, a.pointer, once);
+        a.c.roundtrip(&mut server);
+        point(&mut server, &mut a, AT + 20, AT + 20);
+        assert_eq!(holds(&a, second), [], "lock {lock}, once {once}");
+        click(&mut server, &mut a);
+        assert_eq!(holds(&a, second), [true], "lock {lock}, once {once}");
+        modified(&mut server, &mut a, LOGO, key::DIGIT_1);
+        send(&mut server, &mut a, Event::PointerLeft);
+        a.c.unconstrain(lock, second);
+        a.c.roundtrip(&mut server);
+        a.c.seen.retain(|e| !matches!(e, Seen::Hold(..)));
+        let [_, third] = a.c.constrain(lock, a.surface, a.pointer, once);
+        point(&mut server, &mut a, AT + 10, AT + 10);
+        assert_eq!(holds(&a, third), [true], "lock {lock}, once {once}");
     }
 }
 

@@ -12,7 +12,7 @@ use wire::proto::{
     zwp_relative_pointer_v1 as relative,
 };
 
-use super::{ClientId, Cx, Data, Fault, Server, Under};
+use super::{ClientId, Cx, Data, Fault, Hit, Server, Under};
 use crate::shell::Kind;
 use crate::surface::{Region, SurfaceId};
 
@@ -149,14 +149,14 @@ impl Cx<'_> {
         self.say(held, false)
     }
 
-    /// Puts into force a constraint waiting for the pointer to be here, other
-    /// than one the user just dismissed.
-    fn engage(&mut self, under: Under, dismissed: Option<u32>) -> Result<(), Fault> {
+    /// Puts into force a constraint waiting for the pointer to be here.
+    fn engage(&mut self, under: Under) -> Result<(), Fault> {
         let surface = self.resources.surface(under.hit.surface);
-        let found = self.resources.constraints.iter().find(|c| {
-            let free = !c.spent && dismissed != Some(c.object);
-            Some(c.surface) == surface && free && c.allows(under.at)
-        });
+        let found = self
+            .resources
+            .constraints
+            .iter()
+            .find(|c| Some(c.surface) == surface && !c.spent && c.allows(under.at));
         let Some((object, hold)) = found.map(|c| (c.object, c.hold)) else {
             return Ok(());
         };
@@ -212,12 +212,9 @@ impl Server {
         let under = self.shared.seat.pointer.filter(|_| !self.dragging());
         // Nor does one act on, or keep, a client without the keyboard.
         let typing = self.shared.focus.map(|f| f.client);
-        // A dismissed one may act again once pointer or keyboard has left.
+        // Once the pointer has left, the surface may hold it again.
         let over = under.map(|u| (u.hit.client, u.hit.surface));
-        self.shared.dismissed = self
-            .shared
-            .dismissed
-            .filter(|d| over == Some(d.1) && typing == Some(d.0.client));
+        self.shared.dismissed = self.shared.dismissed.filter(|&d| over == Some(d));
         let under = under.filter(|u| typing == Some(u.hit.client));
         if let Some(held) = self.shared.held {
             let mut stays = false;
@@ -233,10 +230,19 @@ impl Server {
             self.shared.held = None;
             self.on_client(held.client, |cx| cx.release(held));
         }
-        if let Some(under) = under {
-            let ours = |d: &(Held, _)| d.0.client == under.hit.client;
-            let dismissed = self.shared.dismissed.filter(ours).map(|d| d.0.object);
-            self.on_client(under.hit.client, |cx| cx.engage(under, dismissed));
+        if let Some(under) = under.filter(|u| !self.dismissed(u.hit)) {
+            self.on_client(under.hit.client, |cx| cx.engage(under));
+        }
+    }
+
+    fn dismissed(&self, hit: Hit) -> bool {
+        self.shared.dismissed == Some((hit.client, hit.surface))
+    }
+
+    /// The user clicked on a surface: it may hold the pointer again.
+    pub(super) fn readmit(&mut self, hit: Hit) {
+        if self.dismissed(hit) {
+            self.shared.dismissed = None;
         }
     }
 
@@ -269,7 +275,7 @@ impl Server {
     /// The user reached for Mod: the pointer is theirs again.
     pub fn release_holds(&mut self) {
         if let (Some(held), Some(under)) = (self.shared.held.take(), self.shared.seat.pointer) {
-            self.shared.dismissed = Some((held, (under.hit.client, under.hit.surface)));
+            self.shared.dismissed = Some((under.hit.client, under.hit.surface));
             self.on_client(held.client, |cx| cx.release(held));
         }
     }
