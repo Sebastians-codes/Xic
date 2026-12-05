@@ -4,17 +4,22 @@
 
 use std::os::fd::OwnedFd;
 
+use wire::conn::FDS_PER_SEND;
 use wire::proto::zwp_primary_selection_device_v1 as primary_device;
 use wire::proto::zwp_primary_selection_offer_v1 as primary_offer;
 use wire::proto::zwp_primary_selection_source_v1 as primary_source;
 use wire::proto::{Iface, wl_data_device, wl_data_offer, wl_data_source};
 
 use super::{ClientId, Cx, Data, DragIcon, Fault, Object, Server};
+use crate::log::Level;
 
 /// The most types one source may offer.
 pub const MOST_TYPES: usize = 64;
 /// The most orders kept for a host that isn't there to take them.
 const MOST_ORDERS: usize = 64;
+/// How many unsent bytes a source may have before no more pastes are asked of
+/// it.
+const PASTES_BEHIND: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Board {
@@ -230,6 +235,33 @@ impl Cx<'_> {
         })
     }
 
+    /// Passes another client's wish to paste on to the source. Not while the
+    /// source is far behind with what it was sent: another could else pile up
+    /// wishes until it is taken for dead. The one pasting reads nothing.
+    pub(super) fn paste_into(
+        &mut self,
+        board: Board,
+        source: u32,
+        kind: &str,
+        into: OwnedFd,
+    ) -> Result<(), Fault> {
+        if self.far_behind() {
+            // What the socket takes now is no reason to refuse.
+            if let Err(error) = self.outgoing.flush() {
+                crate::log!(Level::Debug, "a source cannot be written to: {error}");
+            }
+        }
+        if self.far_behind() {
+            crate::log!(Level::Debug, "a paste is dropped: its source is behind");
+            return Ok(());
+        }
+        self.write_into(board, source, kind, into)
+    }
+
+    fn far_behind(&self) -> bool {
+        self.outgoing.queued_fds() >= FDS_PER_SEND || self.outgoing.pending() >= PASTES_BEHIND
+    }
+
     pub(super) fn write_into(
         &mut self,
         board: Board,
@@ -317,7 +349,7 @@ impl Server {
                 self.shared.boards.tell_host(order);
             }
             (Origin::Client(s), Some(&Owner::Client(now))) if s == now => {
-                self.on_client(s.client, |cx| cx.write_into(board, s.source, &kind, into));
+                self.on_client(s.client, |cx| cx.paste_into(board, s.source, &kind, into));
             }
             (Origin::HostDrag(drag), _) if drag == self.shared.dnd.host_drags() => {
                 let order = HostOrder::DragReceive { kind, into };
@@ -325,7 +357,7 @@ impl Server {
             }
             (Origin::Drag(s), _) => {
                 self.on_client(s.client, |cx| match cx.resources.data(s.source) {
-                    Data::Source(..) => cx.write_into(board, s.source, &kind, into),
+                    Data::Source(..) => cx.paste_into(board, s.source, &kind, into),
                     _ => Ok(()),
                 });
             }

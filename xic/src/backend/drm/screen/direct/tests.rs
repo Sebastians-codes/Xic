@@ -39,6 +39,7 @@ fn buffer(serial: u64) -> Dmabuf {
         fourcc: ARGB,
         modifier: 0x0300_0000_0060_6014,
         planes: vec![Plane {
+            counted: Default::default(),
             fd,
             offset: 0,
             stride: 10240,

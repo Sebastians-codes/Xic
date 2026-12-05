@@ -25,7 +25,13 @@ const OFFERED: [Offered; 3] = [
 
 fn plane(offset: u32, stride: u32) -> Plane {
     let fd = std::fs::File::open("/dev/null").unwrap().into();
-    Plane { fd, offset, stride }
+    let counted = Default::default();
+    Plane {
+        fd,
+        offset,
+        stride,
+        counted,
+    }
 }
 
 fn params(planes: &[(u32, u32, u32, u64)]) -> Params {

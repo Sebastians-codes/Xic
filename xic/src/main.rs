@@ -12,6 +12,7 @@ use xic::backend::clock::Clock;
 use xic::backend::control::client::{self, Named};
 use xic::backend::drm::vt;
 use xic::backend::gpu_choice;
+use xic::backend::limits;
 use xic::backend::nested::{Nested, host_socket};
 use xic::backend::signals::Signals;
 use xic::backend::tty::{
@@ -158,6 +159,9 @@ fn cursors() -> (Themes, u32) {
 /// and then the look, which a replay so puts on as this run did.
 fn begin(server: &mut EventLoop) -> io::Result<()> {
     xic::log!(Level::Info, "xic {}", xic::VERSION);
+    if let Err(error) = limits::raise_descriptors() {
+        xic::log!(Level::Warn, "the descriptor limit stays low: {error}");
+    }
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }

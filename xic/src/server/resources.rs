@@ -10,6 +10,7 @@ use super::management::{Draft, Told};
 use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
+use crate::surface::dmabuf::Counted;
 
 use super::{
     Board, Constraint, Inhibition, Inhibitor, LayerSurface, LockSurface, Notification, Origin,
@@ -171,6 +172,8 @@ pub struct Resources {
     pub(super) awaiting: VecDeque<(u32, u32, u32)>,
     /// Explicit synchronization.
     pub sync: Sync,
+    /// Every dmabuf plane it has us hold keeps a clone.
+    pub planes: Counted,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
     /// The serial of the last pointer `enter` it was sent: what it names to

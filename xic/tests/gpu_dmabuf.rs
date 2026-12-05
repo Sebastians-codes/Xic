@@ -75,6 +75,7 @@ impl Client {
                 gpu.draw_image(n, &drawn, &whole, &mut NoPixels).unwrap();
                 gpu.finish().unwrap();
                 let planes = export.planes.iter().map(|&(offset, stride)| Plane {
+                    counted: Default::default(),
                     fd: export.fd.try_clone().unwrap(),
                     offset,
                     stride,

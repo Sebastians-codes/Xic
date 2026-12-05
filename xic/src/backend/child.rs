@@ -5,6 +5,9 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::process::{self, Command, ExitStatus};
 
+use super::limits;
+use crate::log::Level;
+
 /// Has every descriptor of ours above standard error close on `exec`. What we
 /// open ourselves does already; a driver may not see to it, as NVIDIA's with
 /// the pipe it makes when Vulkan starts.
@@ -45,6 +48,13 @@ impl Child {
     pub fn spawn(mut command: Command) -> io::Result<Self> {
         keep_ours()?;
         let mut child = command.spawn()?;
+        // Ours was raised for what we hold; not theirs.
+        if let Err(error) = limits::give_back(child.id()) {
+            crate::log!(
+                Level::Debug,
+                "a program keeps our descriptor limit: {error}"
+            );
+        }
         match pidfd(child.id()) {
             Ok(ended) => Ok(Child { child, ended }),
             Err(error) => {

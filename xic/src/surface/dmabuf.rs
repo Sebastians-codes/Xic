@@ -3,6 +3,7 @@
 //! descriptors.
 
 use std::os::fd::OwnedFd;
+use std::rc::Rc;
 
 /// DRM fourccs offered: the shm formats and their red-first twins.
 pub const ARGB: u32 = 0x3432_5241;
@@ -14,6 +15,12 @@ pub const FOURCCS: [u32; 4] = [ARGB, XRGB, ABGR, XBGR];
 /// The linear modifier: rows one after another.
 const LINEAR: u64 = 0;
 pub const MOST_PLANES: usize = 4;
+/// The most planes one client may have the server hold, in params and buffers:
+/// each is a descriptor of ours, which every client shares.
+pub const MAX_PLANES_HELD: usize = 1024;
+
+/// What counts a client's planes: each holds a clone of the client's.
+pub type Counted = Rc<()>;
 /// The widest or highest buffer taken.
 const MOST_SIDE: i32 = 1 << 16;
 
@@ -32,6 +39,7 @@ pub struct Plane {
     pub fd: OwnedFd,
     pub offset: u32,
     pub stride: u32,
+    pub counted: Counted,
 }
 
 /// A buffer made from params.

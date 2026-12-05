@@ -57,6 +57,11 @@ impl Outgoing {
         self.out.bytes.len() - self.sent
     }
 
+    /// Descriptors queued and not yet on the socket.
+    pub fn queued_fds(&self) -> usize {
+        self.out.fds.len()
+    }
+
     /// Queues what `write` appends, flushing only if that would pass the cap.
     /// Once over the cap, every later send fails too.
     pub fn send(

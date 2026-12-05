@@ -95,6 +95,13 @@ plugins, no scripting. Features are switched by `const` bools in
 - **A client can never crash xic.** Bad client input means a protocol error to
   that client and a disconnect. No `unwrap`/`expect`/indexing panics on
   anything a client controls. `unwrap` is fine in tests and at startup only.
+- Nor may one client use up what all share: whatever it can make xic hold is
+  capped per client (shm pools, dmabuf planes, timelines, unsent bytes and
+  descriptors), pastes are not asked of a source that is behind, and xic
+  raises its own descriptor limit (`backend/limits.rs`; programs it starts get
+  the old one). A new thing a client can pile up gets its cap and a test in
+  `tests/greed.rs`. `tests/fuzz.rs` sends seeded nonsense on every run;
+  `XIC_FUZZ_SESSIONS=3000` for a long one, `XIC_FUZZ_SEED` to repeat one.
 - No `println!`. Log through `log.rs` (level from `XIC_LOG`).
 - Every program is started through `backend/child.rs` (`Child::spawn`), which
   lets nothing of ours but standard input, output and error reach it, whatever
