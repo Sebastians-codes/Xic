@@ -3,6 +3,10 @@
 # CAP_SYS_NICE, which the GPU drivers ask for, through sudo. The capability is
 # the file's, so every rebuild drops it: run this again after each build. xic
 # logs at start which priority it got. The installed xic gets it from fedup.
+# Such a binary runs in secure-execution mode: perf, strace and gdb cannot
+# attach to it without root, it leaves no core, and LD_* and the Vulkan
+# loader's VK_* paths are ignored. To debug or profile it, take the capability
+# off first (`sudo setcap -r BINARY`).
 #   prio.sh [BINARY]   default: the release build (cargo build --release)
 # XIC_SETCAP replaces `sudo setcap`, for tests.
 set -euo pipefail
