@@ -218,6 +218,25 @@ impl Surfaces {
         }
     }
 
+    /// Each visible surface of the refresh being dealt with that shows a
+    /// buffer: its version and size, for the frame trace.
+    pub fn each_shown(&self, mut each: impl FnMut(SurfaceId, u64, (i32, i32))) {
+        for index in 0..self.all.capacity() {
+            let Some(id) = self.all.handle_at(index) else {
+                continue;
+            };
+            if !self.visible(id) || !self.on_beat(id) {
+                continue;
+            }
+            let Some(surface) = self.all.get(id) else {
+                continue;
+            };
+            if let Some(size) = surface.current.size() {
+                each(id, surface.current.version, size);
+            }
+        }
+    }
+
     /// Collects the frame callbacks that are due now, and into `shown`, if
     /// given, the presentation feedbacks of what was shown: those of visible
     /// surfaces. Their damage counts as drawn.

@@ -61,8 +61,9 @@ impl Cx<'_> {
 
     /// A picture was made of what is visible: its feedback waits with it.
     fn composed(&mut self, picture: u32, on: u32) {
+        self.resources.surfaces.latch();
+        self.trace_shows();
         let resources = &mut *self.resources;
-        resources.surfaces.latch();
         let awaiting = &mut resources.awaiting;
         resources
             .surfaces

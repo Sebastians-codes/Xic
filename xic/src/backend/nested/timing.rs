@@ -30,6 +30,7 @@ impl Nested {
     /// Asks when the commit about to be sent, of picture `number`, is shown.
     pub(super) fn ask_timing(&mut self, number: u32) -> io::Result<()> {
         let (presentation, surface) = (self.setup.presentation, self.setup.surface);
+        crate::backend::cpu_time::trace_sent(number, 0);
         let timing = self.objects.add(Role::Timing(number))?;
         self.send(|out| wp_presentation::req::feedback(out, presentation, surface, timing))
     }

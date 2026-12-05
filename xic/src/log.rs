@@ -1,6 +1,7 @@
 //! Logging to stderr, filtered by `XIC_LOG` (`off`, `error`, `warn`, `info`,
-//! `debug`), and the output of protocol tracing (`XIC_DEBUG=protocol`). Owns
-//! the levels and the line format; `wire::trace` formats the messages.
+//! `debug`), the output of protocol tracing (`XIC_DEBUG=protocol`) and of the
+//! frame trace (`XIC_DEBUG=frames`, `server/frame_trace.rs`). Owns the levels
+//! and the line format; `wire::trace` formats the messages.
 
 use std::fmt;
 use std::io::Write;
@@ -27,6 +28,7 @@ const DEFAULT: Level = Level::Info;
 
 static MAX: AtomicU8 = AtomicU8::new(DEFAULT as u8);
 static PROTOCOL: AtomicBool = AtomicBool::new(false);
+static FRAMES: AtomicBool = AtomicBool::new(false);
 
 impl Level {
     pub fn parse(text: &str) -> Option<Level> {
@@ -61,6 +63,7 @@ pub fn level_from(value: Option<&str>) -> Result<Level, Level> {
 pub fn init() {
     let debug = std::env::var_os("XIC_DEBUG").map(|v| v.to_string_lossy().into_owned());
     set_protocol_trace(wire::trace::requested(debug.as_deref()));
+    set_frame_trace(asks(debug.as_deref(), "frames"));
     let value = std::env::var_os("XIC_LOG").map(|v| v.to_string_lossy().into_owned());
     match level_from(value.as_deref()) {
         Ok(level) => set_max(level),
@@ -94,6 +97,27 @@ pub fn set_protocol_trace(on: bool) {
 
 pub fn protocol_trace() -> bool {
     PROTOCOL.load(Ordering::Relaxed)
+}
+
+/// Whether the comma-separated words of `XIC_DEBUG` name `word`.
+pub fn asks(value: Option<&str>, word: &str) -> bool {
+    value.is_some_and(|v| v.split(',').any(|w| w.trim() == word))
+}
+
+pub fn set_frame_trace(on: bool) {
+    FRAMES.store(on, Ordering::Relaxed);
+}
+
+/// Whether each picture and client commit is to be traced, for measuring
+/// pacing from outside.
+pub fn frame_trace() -> bool {
+    FRAMES.load(Ordering::Relaxed)
+}
+
+/// Writes one line of the frame trace; callers check [`frame_trace`] first.
+/// Like the protocol trace, `XIC_LOG` does not filter it.
+pub fn frame(message: fmt::Arguments<'_>) {
+    emit(Level::Debug, "frames", message);
 }
 
 /// Writes one protocol message when tracing is on. Asking for the trace is
@@ -190,6 +214,24 @@ mod tests {
         set_protocol_trace(true);
         assert!(protocol_trace());
         set_protocol_trace(false);
+    }
+
+    #[test]
+    fn accepts_a_debug_word_among_others() {
+        assert!(asks(Some("protocol, frames"), "frames"));
+        assert!(asks(Some("frames"), "frames"));
+    }
+
+    #[test]
+    fn rejects_a_debug_word_not_named_whole() {
+        assert!(!asks(None, "frames"));
+        assert!(!asks(Some("protocol"), "frames"));
+        assert!(!asks(Some("framesx,frame"), "frames"));
+    }
+
+    #[test]
+    fn frame_trace_is_off_until_asked_for() {
+        assert!(!frame_trace());
     }
 
     #[test]

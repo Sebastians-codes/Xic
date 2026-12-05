@@ -222,6 +222,10 @@ Keep the loop fast (details in PLAN.md → Development loop):
   change recompiles one crate. Pure layout work runs `cargo test -p layout`.
 - Try layout and animation changes with `xic --demo N` nested, not real apps.
 - Debug a misbehaving app with `XIC_DEBUG=protocol` before guessing.
+- Measure a game's frame pacing with `scripts/frames.sh` (nested) or
+  `scripts/frames-tty.sh` (on a terminal): `XIC_DEBUG=frames` traces every
+  commit, picture and refresh (`server/frame_trace.rs`) and
+  `scripts/frames_report.py` reads that.
 - A dev build gets the high priority Vulkan queue only after `scripts/prio.sh`
   (sudo; CAP_SYS_NICE on the release binary), again after every rebuild.
   Debugging or profiling it needs it off again: `sudo setcap -r <binary>`.

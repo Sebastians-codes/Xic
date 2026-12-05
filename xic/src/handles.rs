@@ -63,6 +63,12 @@ impl<T> Handle<T> {
         self.index
     }
 
+    /// Which of the slot's holders this is: handles of one index that differ
+    /// here name different things.
+    pub fn generation(self) -> u32 {
+        self.generation
+    }
+
     /// Another handle to nothing, told apart by `index`.
     pub fn made(index: u32) -> Self {
         Slots::handle(index, u32::MAX)

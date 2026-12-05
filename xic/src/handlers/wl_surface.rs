@@ -194,6 +194,7 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
         fence => fence.map(Waits::Fence),
     };
     if let Some(wait) = wait {
+        cx.trace_held(surface, crate::server::wait_name(&wait));
         cx.resources.hold = Some(Hold {
             object: id,
             surface,
@@ -208,6 +209,7 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
     let resources = &mut *cx.resources;
     let committed = resources.surfaces.commit(surface, &mut resources.effects);
     committed.map_err(|why| refused(cx, id, surface, why))?;
+    cx.trace_applied(surface);
     cx.settle_surfaces()?;
     cx.lock_committed(surface)?;
     cx.layer_committed(surface)?;

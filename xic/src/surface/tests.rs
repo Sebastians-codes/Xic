@@ -420,3 +420,26 @@ fn accepts_a_crop_that_fits_the_turned_buffer_and_rejects_it_unturned() {
         c.released();
     }
 }
+
+#[test]
+fn each_shown_names_visible_surfaces_with_content_and_their_versions() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    let version = c.surfaces.get(id).unwrap().current.version;
+    let mut seen = Vec::new();
+    c.surfaces.each_shown(|s, v, size| seen.push((s, v, size)));
+    assert_eq!(seen, [(id, version, (4, 4))]);
+}
+
+#[test]
+fn each_shown_leaves_out_hidden_and_empty_surfaces() {
+    let mut c = Client::new();
+    let hidden = c.window(1);
+    c.surfaces.get_mut(hidden).unwrap().shown = false;
+    let empty = c.surfaces.create();
+    c.commit(empty);
+    c.surfaces.get_mut(empty).unwrap().shown = true;
+    let mut seen = Vec::new();
+    c.surfaces.each_shown(|s, _, _| seen.push(s));
+    assert!(seen.is_empty(), "{seen:?}");
+}

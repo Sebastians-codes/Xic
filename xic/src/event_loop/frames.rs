@@ -8,7 +8,7 @@ use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::{Desktop, OWN};
 use crate::render::scene::Scene;
-use crate::server::{self, Server};
+use crate::server::{self, Server, frame_trace};
 
 /// Writes what monitor `number` should show into `scene`.
 pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene: &mut Scene) {
@@ -41,12 +41,38 @@ pub(super) struct Showed {
     timed: Option<u32>,
 }
 
+/// The frame trace's line of what a backend says of monitor `number`.
+fn trace(now: std::time::Duration, number: u32, event: &Event) {
+    match *event {
+        Event::Frame => frame_trace::frame(now, number),
+        Event::Composed { picture } => frame_trace::composed(now, picture, number),
+        Event::Presented {
+            picture,
+            at,
+            refresh,
+            sequence,
+            flags,
+        } => {
+            let shown = server::Shown {
+                at,
+                refresh,
+                sequence,
+                flags,
+            };
+            frame_trace::answered(picture, Some(shown), number);
+        }
+        Event::Discarded { picture } => frame_trace::answered(picture, None, number),
+        _ => {}
+    }
+}
+
 impl EventLoop {
     /// What a backend says of frames, for the clients.
     pub(super) fn tell_of_frames(&mut self, number: u32, event: Event) {
         // With one monitor there is nothing to tell apart.
         let monitor = self.desktop.monitor(number).filter(|_| self.several());
         let on = monitor.and_then(|m| self.server.output_global(m.connector()));
+        trace(self.server.shared.now, number, &event);
         match event {
             Event::Frame => {
                 self.server.lock_frame(Some(number));

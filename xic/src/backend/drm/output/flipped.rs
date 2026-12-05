@@ -45,6 +45,11 @@ impl Drm {
             if screen.vrr.on() {
                 flags |= kind::VARIABLE_RATE;
             }
+            // The client's buffer itself was shown. Clients never hear it
+            // (`server/presentation.rs`); the frame trace does.
+            if matches!(commit.source, Source::Client { .. }) {
+                flags |= kind::ZERO_COPY;
+            }
             let presented = Event::Presented {
                 picture: commit.picture,
                 at,

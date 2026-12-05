@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Frame pacing of a game in xic on this virtual terminal, measured as
+# frames.sh does nested, but on the real display, where xic can scan the game
+# out directly. Through tty-run.sh: log in on a spare terminal (Ctrl+Alt+F3)
+# and run it there. gamescope runs vkcube fullscreen at the monitor's size and
+# four stretches are measured: direct scanout and composed (as Mod+Shift+D
+# switches, here through `xic set direct-scanout`), each with the machine
+# idle and with every core busy at the lowest priority. Then xic ends by
+# itself and the report is printed and kept beside the log. Takes about
+# XIC_FRAMES_SECONDS * 4 + 20 seconds (80 s by default); Ctrl+Alt+Backspace
+# ends it early, and tty-run.sh's watchdog ends a stuck one.
+#   XIC_FRAMES_SECONDS=N   each stretch, default 15
+#   XIC_TTY_LOG=FILE       as tty-run.sh; the phases, each process's niceness
+#                          and class, and the report go beside it as
+#                          FILE.phases, FILE.sched and FILE.report
+# Needs gamescope and vkcube. Afterwards, the report again:
+#   frames.sh --report FILE FILE.phases
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+for tool in gamescope vkcube; do
+    command -v "$tool" >/dev/null || { echo "frames-tty: $tool is not installed" >&2; exit 2; }
+done
+seconds=${XIC_FRAMES_SECONDS:-15}
+[[ $seconds =~ ^[0-9]+$ && $seconds -gt 0 ]] || {
+    echo "frames-tty: XIC_FRAMES_SECONDS=$seconds is no whole number of seconds above 0" >&2
+    exit 2
+}
+log=${XIC_TTY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/xic/frames-tty-$(date +%Y%m%d-%H%M%S).log}
+mkdir -p "$(dirname "$log")"
+: >"$log.phases"
+: >"$log.sched"
+
+# Run by tty-run.sh inside xic's session once it listens.
+cat >"$log.client" <<'CLIENT'
+set -u
+log=$1 seconds=$2
+now() { python3 -I -c 'import time; print(time.monotonic_ns() // 1000)'; }
+say() { echo "frames-tty: $*" >>"$log"; }
+phase() {
+    local begun
+    begun=$(now)
+    sleep "$seconds"
+    echo "$1 $begun $(now)" >>"$log.phases"
+    say "measured $1"
+    # Niceness and class as they ended up: ananicy renices by name.
+    { echo "== $1"; ps -e -o pid,ni,cls,rtprio,comm |
+        grep -E ' (xic|gamescope.*|vkcube|sh|PID)$' | grep -v ' ps$'; } >>"$log.sched"
+}
+load=()
+loaded() {
+    if [ "$1" = on ]; then
+        for _ in $(seq "$(nproc)"); do
+            # SCHED_IDLE too: a niceness alone may not survive ananicy.
+            chrt --idle 0 nice -n 19 sh -c 'while :; do :; done' &
+            load+=($!)
+        done
+    else
+        kill "${load[@]}" 2>/dev/null
+        load=()
+    fi
+}
+size=$(sed -n 's/.*showing on [^ ]* at \([0-9]*\)x\([0-9]*\)@.*/\1 \2/p' "$log" | head -n 1)
+set -- $size
+w=${1:-1920} h=${2:-1080}
+say "gamescope at ${w}x${h}"
+gamescope -f -W "$w" -H "$h" -w "$w" -h "$h" -- vkcube --wsi xcb >>"$log" 2>&1 &
+game=$!
+sleep 6
+xic set direct-scanout true >>"$log" 2>&1
+phase direct-idle
+xic set direct-scanout false >>"$log" 2>&1
+sleep 1
+phase composed-idle
+loaded on
+sleep 1
+phase composed-loaded
+xic set direct-scanout true >>"$log" 2>&1
+sleep 1
+phase direct-loaded
+loaded off
+kill "$game" 2>/dev/null
+sleep 1
+say "done; ending xic"
+kill -TERM "$(cat "$log.pid")"
+CLIENT
+
+status=0
+XIC_DEBUG=frames XIC_TTY_LOG=$log XIC_TTY_TIMEOUT=$((seconds * 4 + 60)) \
+    XIC_TTY_CLIENT="exec bash '$log.client' '$log' $seconds" \
+    "$here/tty-run.sh" || status=$?
+rm -f "$log.client"
+python3 -I "$here/frames_report.py" "$log" "$log.phases" | tee "$log.report"
+echo "frames-tty: the report is $log.report"
+exit "$status"

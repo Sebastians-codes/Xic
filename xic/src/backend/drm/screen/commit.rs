@@ -71,6 +71,9 @@ impl Screen {
         commit.tear &= self.tearing.flip(self.flips.front(), commit.source, alone);
         match self.send(card, &request, flags, &mut commit) {
             Ok(()) => {
+                if commit.source != Source::Kept {
+                    crate::backend::cpu_time::trace_sent(commit.picture, self.number);
+                }
                 self.cursor_told(cursor);
                 self.committed(commit);
                 Ok(Presented::Done)

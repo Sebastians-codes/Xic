@@ -12,6 +12,16 @@ pub fn monotonic() -> Duration {
     read(libc::CLOCK_MONOTONIC)
 }
 
+/// Notes in the frame trace (`server/frame_trace.rs`) that picture `picture`
+/// of `monitor` went to the display or the host just now, its GPU work done
+/// or handed along with it.
+pub fn trace_sent(picture: u32, monitor: u32) {
+    if crate::log::frame_trace() {
+        let at = monotonic().as_micros();
+        crate::log::frame(format_args!("sent {at} {picture} {monitor}"));
+    }
+}
+
 fn read(clock: libc::clockid_t) -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,

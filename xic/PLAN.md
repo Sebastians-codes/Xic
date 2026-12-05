@@ -95,6 +95,32 @@ What KWin and Mutter learned the hard way, adopted from the start:
   /usr/share/wayland-protocols): Vulkan FIFO presentation on Wayland and
   timed presents for games and video. KWin merged commit-timing in 2026; Mesa/SDL use them.
 
+### Games' frame pacing, measured (2026-12-05)
+
+`XIC_DEBUG=frames` makes xic trace each client commit (held, and on what;
+taking effect), each picture (made, sent to the display or host, shown) and
+what surfaces each picture holds (`server/frame_trace.rs`).
+`scripts/frames_report.py` turns a trace into frame times, missed refreshes,
+stalls and latency by stage; `scripts/frames.sh` runs vkcube and gamescope
+nested (headless KWin at 60 Hz, xic composing 1280x800), each idle and with
+every core busy at `chrt --idle` plus nice 19; `scripts/frames-tty.sh` does
+the same on a terminal, direct scanout against composed.
+
+Nested baseline, quiet machine, 15 s per stretch:
+- vkcube (FIFO, with fifo-v1 and commit timing): 60.0 frames a second shown,
+  p50 = p99 = 16.67 ms, 0-1 missed refreshes, no stalls; the same with every
+  core busy. From commit to shown p50 21-30 ms: the commit waits for its
+  time (2-15 ms, by when vkcube sent it), takes effect and is composed in
+  the same turn, xic's GPU work takes p50 0.5 ms and p99 2-3 ms, and the
+  host shows it a refresh later (14 ms).
+- gamescope (no FIFO): 60 fps, 0 missed, no stalls. Its frames wait in xic
+  for the host's next refresh, p50 2-10 ms and p99 13-15 ms, before a
+  picture takes them: from commit to shown p50 19-35 ms.
+- On a busy machine (load average 50-78 from other runs) stalls of 80-430
+  ms show up: commits held for their time 190-270 ms past it, once 426 ms
+  before a picture went to the host, once 2 s in the host itself; and
+  gamescope once stopped committing for 30 s (xidian issue spbrvzcj).
+
 ## GPU strategy
 
 The best compositor barely touches the 3D engine, leaving it for games. Use
