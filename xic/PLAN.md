@@ -155,6 +155,7 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   The registry filters globals per client from M1 on.
 - **Lock screen fails closed.** If the locker dies, the screen stays locked
   and blank until a new locker takes over (session-lock spec). Tested.
+  A locker still running after its connection is gone counts as dead.
   xic starts a new one itself, less and less often while it keeps dying, and
   `Mod+Ctrl+L` stays bound while locked to ask for one by hand; neither ever
   starts a second beside a locker that holds the lock. The

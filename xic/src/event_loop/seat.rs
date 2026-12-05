@@ -128,7 +128,8 @@ impl EventLoop {
         self.desktop.take_spawns(&mut self.spawns);
         let mut spawns = std::mem::take(&mut self.spawns);
         for spawn in spawns.drain(..) {
-            // Never a second locker beside one that holds the lock.
+            // Never a second locker beside one that holds the lock; one that
+            // lost its connection is ended first.
             if spawn == Spawn::Lock && self.server.shared.lock.holder().is_some() {
                 continue;
             }

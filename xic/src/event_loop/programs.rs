@@ -12,10 +12,13 @@ use crate::backend::child::Child;
 use crate::backend::trusted;
 use crate::config::{self, Keep, Privileged};
 use crate::log::Level;
+use crate::server::ClientId;
 
 struct Program {
     of: &'static Privileged,
     running: Option<Child>,
+    /// The connection on the socket made for the one running.
+    client: Option<ClientId>,
     restart: Restart,
 }
 
@@ -47,14 +50,20 @@ impl EventLoop {
                 list.push(Program {
                     of,
                     running: None,
+                    client: None,
                     restart: Restart::default(),
                 });
                 list.len() - 1
             }
         };
-        if list[at].running.is_none() {
+        // A locker nobody can hear from any more is as good as dead.
+        if self.deaf(at) {
+            self.programs.list[at].running = None;
+        }
+        let program = &mut self.programs.list[at];
+        if program.running.is_none() {
             // Asked for anew: the waits start over.
-            list[at].restart = Restart::default();
+            program.restart = Restart::default();
             self.start_program(at);
         }
     }
@@ -87,18 +96,47 @@ impl EventLoop {
                 command.env("DISPLAY", format!(":{display}"));
             }
         });
-        let connected = started.and_then(|(child, socket)| {
-            self.connect_trusted(socket)?;
-            Ok(child)
-        });
+        let connected =
+            started.and_then(|(child, socket)| Ok((child, self.connect_trusted(socket)?)));
         match connected {
-            Ok(child) => self.programs.list[at].running = Some(child),
+            Ok((child, client)) => {
+                let program = &mut self.programs.list[at];
+                (program.running, program.client) = (Some(child), Some(client));
+            }
             Err(error) => {
                 crate::log!(Level::Warn, "{} could not be started: {error}", of.name);
                 if self.again(of.keep) {
                     self.programs.list[at].restart.ended(now);
                 }
             }
+        }
+    }
+
+    /// Whether program `at` is a locker that runs without its connection.
+    fn deaf(&self, at: usize) -> bool {
+        let program = &self.programs.list[at];
+        let lost = program
+            .client
+            .is_some_and(|c| self.server.client(c).is_none());
+        program.of.keep == Keep::WhileLocked && program.running.is_some() && lost
+    }
+
+    /// With the screen locked, ends the lockers that can no longer unlock it;
+    /// they are then started again like any that died.
+    pub(super) fn end_deaf_lockers(&mut self) {
+        if !self.server.locked() {
+            return;
+        }
+        for at in 0..self.programs.list.len() {
+            if !self.deaf(at) {
+                continue;
+            }
+            let program = &mut self.programs.list[at];
+            if let Some(child) = &mut program.running {
+                crate::log!(Level::Warn, "{} lost its connection", program.of.name);
+                child.kill();
+            }
+            self.program_ended(at);
         }
     }
 

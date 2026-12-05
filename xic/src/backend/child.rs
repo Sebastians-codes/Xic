@@ -36,7 +36,13 @@ impl Child {
         }
     }
 
-    /// How it ended, once `ended` says it has.
+    /// Ends it now; `reap` then says how it went.
+    pub fn kill(&mut self) {
+        // Fails harmlessly for one that has ended already.
+        let _ = self.child.kill();
+    }
+
+    /// How it ended, once `ended` says it has or `kill` was called.
     pub fn reap(mut self) -> io::Result<ExitStatus> {
         self.child.wait()
     }

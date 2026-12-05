@@ -179,7 +179,10 @@ fn abandoned() -> EventLoop {
     locker.lock(manager);
     locker.roundtrip(&mut server);
     drop(locker);
-    server.turn(Some(Duration::ZERO)).unwrap();
+    // Another test's fork may hold the socket open for a moment.
+    until(&mut server, "still held", |s| {
+        s.server().shared.lock.holder().is_none()
+    });
     assert!(server.server().locked());
     server
 }
@@ -272,4 +275,57 @@ fn a_session_program_is_told_the_x_display() {
     let display = server.x_display().expect("X11 served");
     until(&mut server, "no report", |_| out.exists());
     assert_eq!(fs::read_to_string(&out).unwrap(), format!(":{display}\n"));
+}
+
+/// A stand-in locker that notes each start in `starts`, then keeps running,
+/// with its connection dropped if `deaf`.
+fn lingering(starts: &std::path::Path, deaf: bool) -> &'static Privileged {
+    let drop = match deaf {
+        true => "exec {WAYLAND_SOCKET}>&-; ",
+        false => "",
+    };
+    let script = format!("echo x >>{}; {drop}exec sleep 600", starts.display());
+    let argv = ["bash".to_owned(), "-c".to_owned(), script];
+    program(&argv, Keep::WhileLocked)
+}
+
+fn started(starts: &std::path::Path) -> usize {
+    fs::read_to_string(starts).map_or(0, |s| s.lines().count())
+}
+
+#[test]
+fn a_locker_that_drops_its_connection_while_locked_is_killed_and_started_again() {
+    let starts = folder("deaf").join("starts");
+    let mut server = abandoned();
+    server.run_privileged(lingering(&starts, true));
+    until(&mut server, "it was left running", |s| {
+        s.privileged_running().count() == 0
+    });
+    assert_eq!(server.sleep_limit(), Some(Duration::from_secs(1)));
+    server.advance(Duration::from_secs(1));
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert_eq!(server.privileged_running().count(), 1);
+}
+
+#[test]
+fn asking_replaces_a_locker_that_dropped_its_connection_and_no_other() {
+    for deaf in [true, false] {
+        let starts = folder(&format!("ask-{deaf}")).join("starts");
+        let mut server = screen();
+        let locker = lingering(&starts, deaf);
+        server.run_privileged(locker);
+        until(&mut server, "it never started", |s| {
+            started(&starts) == 1 && s.server().clients().count() == usize::from(!deaf)
+        });
+        // Nothing is locked: it is left alone until asked for.
+        assert_eq!(server.privileged_running().count(), 1);
+        server.run_privileged(locker);
+        if deaf {
+            until(&mut server, "not replaced", |_| started(&starts) == 2);
+        } else {
+            server.turn(Some(Duration::ZERO)).unwrap();
+            assert_eq!(server.server().clients().count(), 1, "a second beside it");
+        }
+        assert_eq!(server.privileged_running().count(), 1);
+    }
 }
