@@ -180,9 +180,8 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// Takes the selection for one of this client's sources, if it may: it
-    /// has the keyboard and names input it was sent. A refused source is told
-    /// it holds nothing.
+    /// Takes the selection for one of this client's sources, if it may; see
+    /// [`Cx::may_take_selection`]. A refused source is told it holds nothing.
     pub fn select(&mut self, board: Board, source: Option<u32>, serial: u32) -> Result<(), Fault> {
         if !self.may_take_selection(serial) {
             return match source {

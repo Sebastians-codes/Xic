@@ -121,16 +121,17 @@ impl Cx<'_> {
 
     /// A serial for an input event to this client, remembered as such.
     pub fn input_serial(&mut self) -> u32 {
-        let serial = self.shared.next_serial();
+        let serial = self.shared.next_input_serial();
         self.resources.input.note(serial);
+        self.resources.visit.note(serial);
         serial
     }
 
     /// Whether the client may take a selection: it has the keyboard, and
-    /// names input it was sent lately or the keyboard's coming in, which
-    /// stays good while it does. An X11 satellite copies with that one.
+    /// names input it was sent since the keyboard came, however long ago.
+    /// An X11 satellite copies with whatever key or button it last saw.
     pub fn may_take_selection(&self, serial: u32) -> bool {
-        self.may_select(serial) || (self.focused() && self.resources.entered.holds(serial))
+        self.focused() && self.resources.visit.holds(serial)
     }
 
     /// Whether the client has the keyboard and names input it was sent
@@ -144,7 +145,7 @@ impl Cx<'_> {
     }
 
     pub fn send_modifiers(&mut self, object: u32) -> Result<(), Fault> {
-        let serial = self.shared.next_serial();
+        let serial = self.input_serial();
         let [depressed, latched, locked, group] = self.shared.seat.modifiers;
         self.send(object, |out| {
             wl_keyboard::ev::modifiers(out, object, serial, depressed, latched, locked, group)

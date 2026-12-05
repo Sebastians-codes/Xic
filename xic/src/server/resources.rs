@@ -10,7 +10,7 @@ use super::sync::{Imported, Sync};
 use crate::backend::mapping::Mapping;
 use crate::shell::{Positioner, Shell, XdgId};
 
-use super::{Board, Constraint, Inhibitor, Origin, SERVER_ID};
+use super::{Board, Constraint, Inhibitor, Origin, SERVER_ID, Visit};
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
@@ -110,8 +110,8 @@ pub struct Resources {
     pub sync: Sync,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
-    /// Serials the keyboard came in with, while the client has it.
-    pub entered: Serials,
+    /// What it was sent since the keyboard came, while it has the keyboard.
+    pub visit: Visit,
     /// Indexed by object id, which is dense.
     data: Vec<Data>,
     /// The same for the ids of the server's naming, from [`SERVER_ID`].

@@ -235,3 +235,71 @@ fn the_serial_of_an_earlier_visit_of_the_keyboard_stops_holding() {
     a.roundtrip(&mut server);
     assert!(a.seen.contains(&Seen::Cancelled(source)));
 }
+
+/// Sets the selection with `serial`; whether xic took it.
+fn taken(
+    server: &mut EventLoop,
+    c: &mut TestClient,
+    [manager, device]: [u32; 2],
+    serial: u32,
+) -> bool {
+    c.seen.clear();
+    let source = c.source(manager, &["a"]);
+    c.send(|out| wl_data_device::req::set_selection(out, device, Some(source), serial));
+    c.roundtrip(server);
+    !c.seen.contains(&Seen::Cancelled(source))
+}
+
+/// A key typed in an X11 program, then many clicks, then a copy from its
+/// menu: the satellite names the key's release.
+#[test]
+fn the_serial_of_a_key_typed_during_this_visit_holds_through_any_number_of_clicks() {
+    let mut server = screen();
+    let (mut a, shell, clipboard) = connect(&mut server);
+    a.pointer(shell);
+    a.open_window(&mut server, shell);
+    a.roundtrip(&mut server);
+    let entered = a.serial;
+    for pressed in [true, false] {
+        server.input(Input::Backend(Event::Key { code: 30, pressed }));
+    }
+    a.roundtrip(&mut server);
+    let released = a.serial;
+    assert_ne!(released, entered);
+    click_many(&mut server, &mut a);
+    let first_click = a.pointer_serial;
+    for _ in 0..3 {
+        click_many(&mut server, &mut a);
+    }
+    for serial in [released, entered, first_click, a.pointer_serial] {
+        assert!(taken(&mut server, &mut a, clipboard, serial), "{serial:x}");
+    }
+}
+
+#[test]
+fn serials_from_before_this_visit_of_the_keyboard_or_never_sent_are_refused() {
+    let mut server = screen();
+    let (mut a, shell, clipboard) = connect(&mut server);
+    a.pointer(shell);
+    a.open_window(&mut server, shell);
+    a.roundtrip(&mut server);
+    for pressed in [true, false] {
+        server.input(Input::Backend(Event::Key { code: 30, pressed }));
+    }
+    a.roundtrip(&mut server);
+    let earlier = a.serial;
+    let (mut b, other, theirs) = connect(&mut server);
+    b.open_window(&mut server, other);
+    b.roundtrip(&mut server);
+    let others = b.serial;
+    // While another has the keyboard, nothing of ours holds.
+    assert!(!taken(&mut server, &mut a, clipboard, earlier));
+    assert!(taken(&mut server, &mut b, theirs, others));
+    drop(b);
+    a.roundtrip(&mut server);
+    let now = a.serial;
+    for serial in [earlier, others, now + 1000, 0] {
+        assert!(!taken(&mut server, &mut a, clipboard, serial), "{serial:x}");
+    }
+    assert!(taken(&mut server, &mut a, clipboard, now));
+}

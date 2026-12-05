@@ -23,6 +23,7 @@ mod resources;
 mod screens;
 mod selection;
 mod sync;
+mod visit;
 mod windows;
 mod wishes;
 
@@ -54,6 +55,7 @@ pub use resources::{Data, Hold, Request, Resources};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
 pub use sync::{Imported, MOST_TIMELINES, Synced};
+pub use visit::Visit;
 pub use windows::PING_TIMEOUT;
 pub use wishes::{Order, WindowRef, Wish};
 
@@ -90,6 +92,8 @@ impl Default for Settings {
 pub struct Shared {
     pub globals: &'static [Global],
     serial: u32,
+    /// How many input events have had a serial.
+    inputs: u32,
     /// The time of the last clock input.
     pub now: Duration,
     /// What clients' windows have asked of whatever arranges them.
@@ -158,6 +162,12 @@ impl Shared {
         self.serial = self.serial.wrapping_add(1);
         self.serial
     }
+
+    /// A serial for an input event; see [`Visit`].
+    fn next_input_serial(&mut self) -> u32 {
+        self.inputs = self.inputs.wrapping_add(1) & (u32::MAX >> 1);
+        visit::input_serial(self.inputs)
+    }
 }
 
 #[derive(Debug)]
@@ -181,6 +191,7 @@ impl Server {
             shared: Shared {
                 globals,
                 serial: 0,
+                inputs: 0,
                 now: Duration::ZERO,
                 wishes: Vec::new(),
                 screen: (0, 0),
