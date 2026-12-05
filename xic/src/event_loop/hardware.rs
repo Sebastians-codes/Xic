@@ -32,9 +32,13 @@ impl Hardware {
         let Some(session) = &mut self.session else {
             return;
         };
-        let mut heard = session.hear(&mut self.news);
+        let mut heard = session.flush().and_then(|()| session.hear(&mut self.news));
         for news in self.news.drain(..) {
-            crate::log!(Level::Info, "logind: {news:?}");
+            let level = match news {
+                News::Refused(..) => Level::Warn,
+                _ => Level::Info,
+            };
+            crate::log!(level, "logind: {news:?}");
             if let News::Stop(device, true) = news {
                 heard = heard.and_then(|()| session.stopped(device));
             }
@@ -78,7 +82,7 @@ pub(super) const HARDWARE: Source = Source {
             return;
         };
         if let Some(session) = &hardware.session {
-            event_loop.polled.watch(session.as_fd(), false);
+            event_loop.polled.watch(session.as_fd(), session.unsent());
         }
         if let Some(monitor) = &hardware.monitor {
             event_loop.polled.watch(monitor.as_fd(), false);

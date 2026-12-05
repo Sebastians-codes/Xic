@@ -2,9 +2,11 @@
 //! messages, its signals read, and which of our devices may be used. The bus
 //! is `backend/dbus`, the session itself `backend/session`.
 
+mod asked;
 pub mod calls;
 mod held;
 
+pub use asked::{Asked, Request};
 pub use held::{Effect, Held};
 
 /// A device as logind names it.

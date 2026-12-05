@@ -42,7 +42,7 @@ pub fn probe(out: &mut impl Write, sys: &Path, session: io::Result<Session>) -> 
             return Err(io::Error::other(why));
         }
     };
-    let vt = session.vt()?;
+    let vt = session.vt();
     let seat = session.seat().unwrap_or("none").to_owned();
     let screen = if session.active() {
         "on screen"
@@ -55,7 +55,7 @@ pub fn probe(out: &mut impl Write, sys: &Path, session: io::Result<Session>) -> 
         session.path
     )?;
     found(out, &cards, &inputs, &mut |device| {
-        match session.take(device) {
+        match session.take_now(device) {
             // Closed again at once: dropping the session gives it back.
             Ok((_, false)) => ", taken".to_owned(),
             Ok((_, true)) => ", taken, paused".to_owned(),

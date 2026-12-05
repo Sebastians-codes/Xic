@@ -320,7 +320,8 @@ xic/                     cargo workspace
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
     session/             (pure) logind's calls and signals, and which of the
-                         devices taken may be used (held.rs)
+                         devices taken may be used (held.rs) and which calls
+                         wait for a reply (asked.rs)
     devices/             (pure) graphics cards, connectors and input devices
                          from their sysfs attributes; udev's messages
     render/              scene.rs (pure), scale.rs, cpu.rs, overlay.rs,
@@ -707,7 +708,9 @@ without force; a device asked back is acknowledged once we stopped using it),
 graphics cards, connectors and input devices from sysfs, hotplug from udevd's
 netlink group (not the kernel's: logind can give a device only once udevd has
 done with it), and `xic --backend tty [--probe]`, which lists them, takes each
-from logind and gives all back. Output and input are not there yet.
+from logind and gives all back. Opening the session waits for logind; from
+the loop, taking, releasing and switching only send, and what comes of them
+is news, so no frame waits. Output and input are not there yet.
 **Done when:** xic starts from a TTY on the laptop and runs a session with
 the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in

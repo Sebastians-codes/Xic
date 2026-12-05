@@ -22,6 +22,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const MOST_WAITING: usize = 64;
 /// The most messages kept until asked for.
 const MOST_KEPT: usize = 256;
+/// The most bytes waiting for the bus to take them.
+const MOST_UNSENT: usize = 64 * 1024;
 
 /// A message and the descriptors that came with it.
 #[derive(Debug)]
@@ -34,6 +36,8 @@ pub struct Received {
 pub struct Bus {
     socket: UnixStream,
     inbound: Vec<u8>,
+    /// What the socket had no room for yet.
+    outbound: Vec<u8>,
     descriptors: VecDeque<OwnedFd>,
     /// Heard while a reply was waited for, oldest first.
     kept: VecDeque<Received>,
@@ -58,6 +62,7 @@ impl Bus {
         let mut bus = Bus {
             socket,
             inbound: Vec::new(),
+            outbound: Vec::new(),
             descriptors: VecDeque::new(),
             kept: VecDeque::new(),
             serial: 0,
@@ -81,19 +86,48 @@ impl Bus {
         }
     }
 
+    /// Sends `bytes` and what waits before them, waiting for room: only
+    /// while nothing else waits for us.
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let mut left = bytes;
+        self.queue(bytes)?;
+        self.drain()
+    }
+
+    fn drain(&mut self) -> io::Result<()> {
         let deadline = Instant::now() + PATIENCE;
-        while !left.is_empty() {
-            match send(self.socket.as_fd(), left, &[]) {
-                Ok(sent) => left = &left[sent..],
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    socket::wait(self.socket.as_fd(), true, deadline)?;
-                }
+        loop {
+            self.flush()?;
+            if !self.unsent() {
+                return Ok(());
+            }
+            socket::wait(self.socket.as_fd(), true, deadline)?;
+        }
+    }
+
+    fn queue(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.outbound.len() + bytes.len() > MOST_UNSENT {
+            return Err(broken("it takes nothing in any more"));
+        }
+        self.outbound.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Sends what waits, as far as there is room, without waiting.
+    pub fn flush(&mut self) -> io::Result<()> {
+        while self.unsent() {
+            match send(self.socket.as_fd(), &self.outbound, &[]) {
+                Ok(sent) => drop(self.outbound.drain(..sent)),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
         }
         Ok(())
+    }
+
+    /// Whether something waits for room on the socket.
+    pub fn unsent(&self) -> bool {
+        !self.outbound.is_empty()
     }
 
     /// Reads what has arrived; false when there is nothing more.
@@ -140,11 +174,13 @@ impl Bus {
         }))
     }
 
-    /// Sends `message`; returns the serial it went with.
+    /// Sends `message` without waiting: what the socket has no room for goes
+    /// with a later [`Bus::flush`]. Returns the serial it goes with.
     pub fn send(&mut self, mut message: Message) -> io::Result<u32> {
         self.serial = self.serial.checked_add(1).unwrap_or(1);
         message.serial = self.serial;
-        self.write(&message.encode())?;
+        self.queue(&message.encode())?;
+        self.flush()?;
         Ok(self.serial)
     }
 
@@ -152,6 +188,7 @@ impl Bus {
     pub fn call(&mut self, message: Message) -> io::Result<Received> {
         let member = message.member.clone();
         let serial = self.send(message)?;
+        self.drain()?;
         let deadline = Instant::now() + PATIENCE;
         loop {
             while let Some(got) = self.next()? {
@@ -161,7 +198,10 @@ impl Bus {
                 }
                 return match got.message.kind {
                     Kind::Return => Ok(got),
-                    _ => Err(refusal(&member, &got.message)),
+                    _ => {
+                        let why = refusal(&got.message);
+                        Err(io::Error::other(format!("{member} refused: {why}")))
+                    }
                 };
             }
             self.wait(deadline)?;
@@ -209,58 +249,14 @@ impl AsFd for Bus {
     }
 }
 
-/// An error reply as an error: its name and, if it says one, its text.
-fn refusal(member: &str, error: &Message) -> io::Error {
+/// What an error reply says: its name and, if it has one, its text.
+pub fn refusal(error: &Message) -> String {
     let text = match error.signature.starts_with('s') {
         true => error.arguments().string().unwrap_or(""),
         false => "",
     };
-    io::Error::other(format!("{member} refused: {} {text}", error.error))
+    format!("{} {text}", error.error)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn holding(inbound: Vec<u8>) -> Bus {
-        let (socket, _) = UnixStream::pair().unwrap();
-        Bus {
-            socket,
-            inbound,
-            descriptors: VecDeque::new(),
-            kept: VecDeque::new(),
-            serial: 0,
-        }
-    }
-
-    #[test]
-    fn accepts_a_message_read_but_not_taken_as_waiting_and_rejects_half_of_one() {
-        let mut signal = Message::call("", "/a", "a.b", "C");
-        (signal.kind, signal.serial) = (Kind::Signal, 1);
-        let whole = signal.encode();
-        assert!(holding(whole.clone()).waiting());
-        for end in [0, 10, whole.len() - 1] {
-            assert!(!holding(whole[..end].to_vec()).waiting(), "{end}");
-        }
-    }
-
-    #[test]
-    fn rejects_a_message_whose_descriptors_did_not_come() {
-        let mut signal = Message::call("", "/a", "a.b", "C").with("h", |w| w.descriptor(0));
-        (signal.kind, signal.serial, signal.descriptors) = (Kind::Signal, 1, 1);
-        let error = holding(signal.encode()).next().unwrap_err();
-        assert!(
-            error.to_string().contains("without its descriptors"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn the_system_bus_is_where_the_address_says_or_in_its_usual_place() {
-        let usual = PathBuf::from("/run/dbus/system_bus_socket");
-        assert_eq!(system_socket(None), usual);
-        assert_eq!(system_socket(Some("tcp:host=x")), usual);
-        let named = system_socket(Some("unix:path=/a/b,guid=1;tcp:host=x"));
-        assert_eq!(named, PathBuf::from("/a/b"));
-    }
-}
+mod tests;

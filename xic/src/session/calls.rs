@@ -119,6 +119,16 @@ pub fn switch_to(seat: &str, vt: u32) -> Message {
     Message::call(LOGIND, seat, SEAT, "SwitchTo").with("u", |w| w.uint(vt))
 }
 
+/// Whether `reply` may answer a call of ours to logind, whose unique name is
+/// `owner`: it comes from logind, or is the bus saying it cannot.
+pub fn answers(reply: &Message, owner: &str) -> bool {
+    match reply.kind {
+        Kind::Return => reply.sender == owner,
+        Kind::Error => reply.sender == owner || reply.sender == BUS,
+        Kind::Call | Kind::Signal => false,
+    }
+}
+
 /// A reply holding an object path.
 pub fn path_in(reply: &Message) -> Result<String, Malformed> {
     expect(reply, "o")?;

@@ -106,3 +106,32 @@ fn replies_are_read_only_with_the_types_asked_for() {
     assert_eq!(object_in(&none), Ok(None));
     assert!(flag_in(&display).is_err());
 }
+
+#[test]
+fn accepts_answers_of_logind_and_the_buss_word_that_there_is_none() {
+    let from = |kind, sender: &str| Message {
+        kind,
+        sender: sender.into(),
+        ..Message::default()
+    };
+    assert!(answers(&from(Kind::Return, OWNER), OWNER));
+    assert!(answers(&from(Kind::Error, OWNER), OWNER));
+    assert!(answers(&from(Kind::Error, BUS), OWNER));
+}
+
+#[test]
+fn rejects_answers_of_anyone_else() {
+    let from = |kind, sender: &str| Message {
+        kind,
+        sender: sender.into(),
+        ..Message::default()
+    };
+    for (kind, sender) in [
+        (Kind::Return, ":1.8"),
+        (Kind::Return, BUS),
+        (Kind::Error, ":1.8"),
+        (Kind::Signal, OWNER),
+    ] {
+        assert!(!answers(&from(kind, sender), OWNER), "{kind:?} {sender}");
+    }
+}
