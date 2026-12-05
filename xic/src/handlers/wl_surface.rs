@@ -194,7 +194,9 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
         fence => fence.map(Waits::Fence),
     };
     if let Some(wait) = wait {
-        cx.trace_held(surface, crate::server::wait_name(&wait));
+        if crate::log::frame_trace() {
+            cx.trace_held(surface, crate::server::wait_name(&wait));
+        }
         cx.resources.hold = Some(Hold {
             object: id,
             surface,

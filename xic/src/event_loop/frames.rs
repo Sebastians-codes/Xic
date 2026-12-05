@@ -43,6 +43,9 @@ pub(super) struct Showed {
 
 /// The frame trace's line of what a backend says of monitor `number`.
 fn trace(now: std::time::Duration, number: u32, event: &Event) {
+    if !crate::log::frame_trace() {
+        return;
+    }
     match *event {
         Event::Frame => frame_trace::frame(now, number),
         Event::Composed { picture } => frame_trace::composed(now, picture, number),

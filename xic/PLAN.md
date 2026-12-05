@@ -106,6 +106,11 @@ nested (headless KWin at 60 Hz, xic composing 1280x800), each idle and with
 every core busy at `chrt --idle` plus nice 19; `scripts/frames-tty.sh` does
 the same on a terminal, direct scanout against composed.
 
+All times are `CLOCK_MONOTONIC`, but `held`, `applied`, `composed` and
+`frame` carry the loop turn's time (read once as the turn starts) while
+`sent` reads the clock: effect to picture is 0 within a turn, and picture to
+sent also counts the rest of that turn.
+
 Nested baseline, quiet machine, 15 s per stretch:
 - vkcube (FIFO, with fifo-v1 and commit timing): 60.0 frames a second shown,
   p50 = p99 = 16.67 ms, 0-1 missed refreshes, no stalls; the same with every
