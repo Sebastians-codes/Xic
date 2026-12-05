@@ -97,6 +97,14 @@ Helper processes that would stay on their own (`pactl subscribe`,
 `PR_SET_PDEATHSIG` (`services::dies_with_us`), so they end even when it is
 killed. Apps and the lock screen are never tied: they must outlive it.
 
+## Sleep and the lock (logind)
+
+`app/idle.rs` locks before suspend, holding a delay inhibitor, and on
+`loginctl lock-session`. The session is the one xiq's process is in, else
+`XDG_SESSION_ID`'s, else the user's graphical one (`app/session.rs`): a user
+unit is in none. With none, only the lock signal is missing. Under a nested
+xic (`XIC_NESTED`) nothing of this starts: the host's session sleeps.
+
 ## Desktop widgets
 
 Click a panel's background (now playing, calendar) or a sys panel

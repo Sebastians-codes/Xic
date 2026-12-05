@@ -273,7 +273,9 @@ impl EventLoop {
     /// Opens the socket clients connect to in `directory`
     /// (`$XDG_RUNTIME_DIR`) and returns its name.
     pub fn listen(&mut self, directory: &Path) -> io::Result<&str> {
-        Ok(self.listener.insert(Listener::bind(directory)?).name())
+        let mut listener = Listener::bind(directory)?;
+        listener.nested = matches!(self.backend, Backend::Nested(_));
+        Ok(self.listener.insert(listener).name())
     }
 
     /// Tells a program we start where to connect.

@@ -32,6 +32,10 @@ pub const OVERLAY_OUTLINE: i32 = 2;
 pub const OVERLAY_PANEL: u32 = 0x00_0000;
 pub const OVERLAY_TEXT: u32 = 0x00_ff66;
 
+/// Set for what xic starts while it runs in a window of another compositor,
+/// whose session sleeps and locks: xiq leaves that to it.
+pub const NESTED_VARIABLE: &str = "XIC_NESTED";
+
 /// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
 pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
 

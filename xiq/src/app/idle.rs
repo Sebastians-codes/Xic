@@ -17,6 +17,7 @@ use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
 
 use super::*;
+use crate::app::session;
 
 /// Lock-after choices (minutes, 0 = never) and screens-off (minutes after
 /// the lock, 0 = never), as Settings offers them.
@@ -169,11 +170,49 @@ impl Dispatch<ExtIdleNotificationV1, IdleKind> for AppState {
 
 wayland_client::delegate_noop!(AppState: ignore ExtIdleNotifierV1);
 
+/// Set by xic for what it starts while it runs in a window of another
+/// compositor.
+const NESTED: &str = "XIC_NESTED";
+
+const DEST: &str = "org.freedesktop.login1";
+const PATH: &str = "/org/freedesktop/login1";
+const MGR: &str = "org.freedesktop.login1.Manager";
+const ASK: Duration = Duration::from_secs(5);
+
+/// logind on the system bus, for finding our session.
+struct Bus<'a>(&'a dbus::blocking::Connection);
+
+impl Bus<'_> {
+    fn path(&self, method: &str, argument: impl dbus::arg::AppendAll) -> Option<String> {
+        let manager = self.0.with_proxy(DEST, PATH, ASK);
+        let found: Result<(dbus::Path<'static>,), _> = manager.method_call(MGR, method, argument);
+        found.ok().map(|(path,)| path.to_string())
+    }
+}
+
+impl session::Logind for Bus<'_> {
+    fn by_pid(&self, pid: u32) -> Option<String> {
+        self.path("GetSessionByPID", (pid,))
+    }
+
+    fn by_id(&self, id: &str) -> Option<String> {
+        self.path("GetSession", (id,))
+    }
+
+    fn display(&self, uid: u32) -> Option<String> {
+        use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+        let user = self.path("GetUser", (uid,))?;
+        let proxy = self.0.with_proxy(DEST, user, ASK);
+        let (id, path): (String, dbus::Path<'static>) = proxy.get("org.freedesktop.login1.User", "Display").ok()?;
+        session::display_path(&id, &path)
+    }
+}
+
 /// logind, on a thread: lock before suspend (holding a "delay" inhibitor
 /// until the lock is up), screens on after resume, and lock on `loginctl
 /// lock-session` (the session's Lock signal).
 pub fn start_logind() {
-    if !active() {
+    if !session::wanted(std::env::var_os(NESTED).as_deref(), active) {
         return;
     }
     std::thread::Builder::new()
@@ -187,17 +226,20 @@ pub fn start_logind() {
 }
 
 fn logind_loop() -> Result<(), Box<dyn std::error::Error>> {
-    use dbus::blocking::Connection as Bus;
     use dbus::message::MessageType;
-    const DEST: &str = "org.freedesktop.login1";
-    const PATH: &str = "/org/freedesktop/login1";
-    const MGR: &str = "org.freedesktop.login1.Manager";
-    let bus = Bus::new_system()?;
-    let mgr = bus.with_proxy(DEST, PATH, Duration::from_secs(5));
-    // Our session (its Lock signal is for us).
-    let (session,): (dbus::Path<'static>,) = mgr.method_call(MGR, "GetSessionByPID", (std::process::id(),))?;
+    let bus = dbus::blocking::Connection::new_system()?;
+    let mgr = bus.with_proxy(DEST, PATH, ASK);
     bus.add_match_no_cb("type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'")?;
-    bus.add_match_no_cb(&format!("type='signal',interface='org.freedesktop.login1.Session',member='Lock',path='{session}'"))?;
+    // Our session (its Lock signal is for us); sleeping needs none.
+    let named = std::env::var("XDG_SESSION_ID").ok();
+    // SAFETY: no arguments, and it cannot fail.
+    let uid = unsafe { libc::getuid() };
+    match session::find(&Bus(&bus), std::process::id(), named.as_deref(), uid) {
+        Some(ours) => {
+            bus.add_match_no_cb(&format!("type='signal',interface='org.freedesktop.login1.Session',member='Lock',path='{ours}'"))?;
+        }
+        None => eprintln!("xiq: logind: no session of ours: locking before suspend, but not on `loginctl lock-session`"),
+    }
     let inhibit = || -> Option<dbus::arg::OwnedFd> {
         let r: Result<(dbus::arg::OwnedFd,), _> = mgr.method_call(MGR, "Inhibit", ("sleep", "xiq", "lock the screen before suspending", "delay"));
         r.ok().map(|(fd,)| fd)

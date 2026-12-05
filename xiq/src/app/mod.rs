@@ -57,6 +57,7 @@ mod widget;
 mod menu;
 pub(crate) mod picker;
 pub(crate) mod idle;
+mod session;
 mod notifs;
 mod wallpaper;
 mod carousel;

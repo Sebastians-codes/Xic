@@ -22,6 +22,8 @@ pub struct Listener {
     path: PathBuf,
     lock_path: PathBuf,
     control: ControlSocket,
+    /// xic runs in a window of another compositor.
+    pub nested: bool,
     /// Locked as long as the socket is ours.
     _lock: File,
 }
@@ -62,6 +64,7 @@ impl Listener {
                 path,
                 lock_path,
                 control,
+                nested: false,
                 _lock: held,
             });
         }
@@ -84,6 +87,11 @@ impl Listener {
         command.env_remove("WAYLAND_SOCKET");
         command.env("WAYLAND_DISPLAY", &self.name);
         command.env(config::SOCKET_VARIABLE, self.control.path());
+        match self.nested {
+            true => command.env(config::NESTED_VARIABLE, "1"),
+            // What xic itself was started in says nothing of its children.
+            false => command.env_remove(config::NESTED_VARIABLE),
+        };
     }
 
     /// The next waiting client, if any.
@@ -111,5 +119,29 @@ impl Drop for Listener {
         // Nothing to do about a failure while going away.
         let _ = fs::remove_file(&self.path);
         let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn what_a_nested_xic_starts_is_told_so_and_nothing_else_is() {
+        let dir = Scratch::beside_the_tests("nested-env");
+        let mut listener = Listener::bind(&dir).unwrap();
+        for nested in [true, false] {
+            listener.nested = nested;
+            let mut command = Command::new("true");
+            command.env(config::NESTED_VARIABLE, "from our own start");
+            listener.child_environment(&mut command);
+            let said = command
+                .get_envs()
+                .find(|(name, _)| *name == config::NESTED_VARIABLE)
+                .and_then(|(_, value)| value);
+            assert_eq!(said.is_some_and(|v| v == "1"), nested);
+            assert_eq!(said.is_some(), nested);
+        }
     }
 }
