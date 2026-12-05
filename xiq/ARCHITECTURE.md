@@ -90,6 +90,11 @@ worker too. The night light (`services/nightlight.rs`) is one `wlsunset`
 that xiq owns: debounced restarts, with state in
 `$XDG_STATE_HOME/xiq/nightlight.json`.
 
+Helper processes that would stay on their own (`pactl subscribe`,
+`wlsunset`, the file index's `fd`) are tied to the bar with
+`PR_SET_PDEATHSIG` (`services::dies_with_us`), so they end even when it is
+killed. Apps and the lock screen are never tied: they must outlive it.
+
 ## Desktop widgets
 
 Click a panel's background (now playing, calendar) or a sys panel

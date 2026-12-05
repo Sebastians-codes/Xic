@@ -112,7 +112,7 @@ impl NightLight {
         if !self.enabled {
             return;
         }
-        let spawned = Command::new("wlsunset")
+        let spawned = crate::services::dies_with_us(&mut Command::new("wlsunset"))
             .args(["-l", C::NIGHT_LAT, "-L", C::NIGHT_LON])
             .args(["-t", &self.temp.to_string(), "-T", &(self.temp + 1).to_string()])
             .stdin(Stdio::null())
@@ -148,6 +148,16 @@ impl Drop for NightLight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wlsunset_dies_with_a_killed_bar() {
+        let test = "services::nightlight::tests::wlsunset_dies_with_a_killed_bar";
+        crate::services::orphan::assert_dies_with_its_parent(test, "wlsunset", || {
+            let mut night = NightLight::fixed(true, 4500);
+            night.apply();
+            night
+        });
+    }
 
     #[test]
     fn parses_and_clamps_saved_state() {
