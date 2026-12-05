@@ -1,9 +1,12 @@
-//! A pointer's motion: accelerated by how fast it moves, then where that
-//! leaves it among the monitors. Pure: the time is the events'.
+//! A pointer's motion: taken as the device counted it or accelerated by how
+//! fast it moves, as its class of device has it, then where that leaves it
+//! among the monitors. Pure: the time is the events'.
 
 use std::time::Duration;
 
 use layout::{Point, Rect, Size};
+
+use crate::config::Profile;
 
 /// Below this speed, in counts a millisecond, motion is as it came.
 const SLOW: f64 = 0.4;
@@ -55,6 +58,51 @@ impl Accel {
 
     fn factor(&self) -> f64 {
         (1.0 + (self.velocity - SLOW).max(0.0) * RISE).min(MOST)
+    }
+}
+
+/// One class of device's motion, by its profile.
+#[derive(Debug, Clone)]
+pub struct Mover {
+    accel: Accel,
+    /// The factor of a flat profile.
+    flat: Option<f64>,
+    /// What of the motion told so far was too fine for 24.8 to carry.
+    rest: [f64; 2],
+}
+
+impl Mover {
+    pub fn new(profile: Profile) -> Self {
+        let (flat, speed) = match profile {
+            Profile::Flat(factor) => (Some(factor), 0.0),
+            Profile::Adaptive(speed) => (None, speed),
+        };
+        Mover {
+            accel: Accel::new(speed),
+            flat,
+            rest: [0.0; 2],
+        }
+    }
+
+    /// What motion of `by` counts at `time` moves the pointer, in pixels.
+    pub fn motion(&mut self, by: [f64; 2], time: Duration) -> [f64; 2] {
+        match self.flat {
+            Some(factor) => by.map(|v| v * factor),
+            None => self.accel.motion(by, time),
+        }
+    }
+
+    /// `pixels` in 24.8, what is left over going with the next: however many
+    /// small motions are told, they add up to what the device moved.
+    pub fn fixed(&mut self, pixels: [f64; 2]) -> [i32; 2] {
+        let mut told = [0; 2];
+        for (at, rest) in self.rest.iter_mut().enumerate() {
+            let whole = pixels[at] * 256.0 + *rest;
+            let carried = whole.round();
+            *rest = whole - carried;
+            told[at] = carried as i32;
+        }
+        told
     }
 }
 

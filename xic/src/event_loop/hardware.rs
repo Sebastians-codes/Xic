@@ -240,7 +240,9 @@ impl EventLoop {
             return;
         };
         let (origin, scale) = (monitor.origin(), monitor.scale());
-        let physical = |v: i32, from: i32| crate::render::scale::physical(v - from, scale);
+        // The pixel the desktop takes for this very position: else it would
+        // put the pointer back, and slow motion would be lost to that.
+        let physical = |v: i32, from: i32| crate::render::scale::first_pixel(v - from, scale);
         let on = Event::Pointer {
             x: physical(x, origin.x),
             y: physical(y, origin.y),

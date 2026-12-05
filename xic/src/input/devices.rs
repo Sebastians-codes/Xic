@@ -10,11 +10,12 @@ use layout::{Point, Rect, Size};
 
 use super::codes::*;
 use super::keyboard::{Keyboard, Mods, is_modifier};
-use super::pointer::{Accel, Place};
+use super::pointer::{Mover, Place};
 use super::touchpad::{self, Geometry, Touchpad};
 use crate::backend::Event;
 use crate::config;
 use crate::devices::input::What;
+use crate::log::Level;
 use crate::server::Motion;
 use crate::session::Device;
 
@@ -45,8 +46,8 @@ struct Plugged {
 #[derive(Debug)]
 pub struct Inputs {
     keyboard: Keyboard,
-    mouse: Accel,
-    pad: Accel,
+    mouse: Mover,
+    pad: Mover,
     place: Place,
     plugged: Vec<Plugged>,
     /// When a key other than a modifier was last typed.
@@ -59,8 +60,8 @@ impl Default for Inputs {
     fn default() -> Self {
         Inputs {
             keyboard: Keyboard::default(),
-            mouse: Accel::new(config::POINTER_SPEED),
-            pad: Accel::new(config::TOUCHPAD_SPEED),
+            mouse: Mover::new(config::MOUSE_PROFILE),
+            pad: Mover::new(config::TOUCHPAD_PROFILE),
             place: Place::default(),
             plugged: Vec::new(),
             typed: None,
@@ -156,7 +157,11 @@ impl Inputs {
         };
         let plugged = &mut self.plugged[at];
         match (raw.kind, raw.code) {
-            (EV_SYN, SYN_DROPPED) => plugged.dropped = true,
+            (EV_SYN, SYN_DROPPED) => {
+                plugged.dropped = true;
+                // The kernel keeps only a few milliseconds of a fast mouse.
+                crate::log!(Level::Warn, "input {device}: events lost, read too late");
+            }
             (EV_SYN, SYN_REPORT) if plugged.dropped => plugged.dropped = false,
             _ if plugged.dropped => {}
             (EV_SYN, SYN_REPORT) => self.report(at, raw.time, out),
@@ -224,7 +229,8 @@ impl Inputs {
         if moved != [0; 2] {
             let by = moved.map(f64::from);
             let fast = self.mouse.motion(by, time);
-            self.motion(by, fast, time, out);
+            let told = self.mouse.fixed(fast);
+            self.motion(by, (fast, told), time, out);
         }
         wheel(&mut self.plugged[at], wheels, out);
         let Some(pad) = &mut self.plugged[at].touchpad else {
@@ -243,7 +249,8 @@ impl Inputs {
             touchpad::Out::Motion(mm) => {
                 let by = mm.map(|v| v * config::TOUCHPAD_PIXELS_PER_MM);
                 let fast = self.pad.motion(by, time);
-                self.motion(by, fast, time, out);
+                let told = self.pad.fixed(fast);
+                self.motion(by, (fast, told), time, out);
             }
             touchpad::Out::Scroll(mm) => {
                 let sign = if config::NATURAL_SCROLL { -1.0 } else { 1.0 };
@@ -268,13 +275,19 @@ impl Inputs {
         }
     }
 
-    /// The pointer moved `raw` counts, `fast` once accelerated.
-    fn motion(&mut self, raw: [f64; 2], fast: [f64; 2], time: Duration, out: &mut Vec<Event>) {
-        let fixed = |v: [f64; 2]| v.map(|c| (c * 256.0).round() as i32);
+    /// The pointer moved `raw` counts, which move it `fast` pixels, `told`
+    /// of in 24.8.
+    fn motion(
+        &mut self,
+        raw: [f64; 2],
+        (fast, told): ([f64; 2], [i32; 2]),
+        time: Duration,
+        out: &mut Vec<Event>,
+    ) {
         out.push(Event::Relative(Motion {
             time: u64::try_from(time.as_micros()).unwrap_or(u64::MAX),
-            by: fixed(fast),
-            raw: fixed(raw),
+            by: told,
+            raw: raw.map(|c| (c * 256.0).round() as i32),
         }));
         if let Some(at) = self.place.move_by(fast) {
             out.push(Event::Pointer { x: at.x, y: at.y });

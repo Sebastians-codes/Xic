@@ -11,16 +11,16 @@ Relative(Motion { time: 1024000, by: [256, 0], raw: [256, 0] })
 Pointer { x: 504, y: 300 }
 Relative(Motion { time: 1032000, by: [256, 0], raw: [256, 0] })
 Pointer { x: 505, y: 300 }
-Relative(Motion { time: 1040000, by: [3900, -1300], raw: [3072, -1024] })
-Pointer { x: 520, y: 294 }
-Relative(Motion { time: 1041000, by: [9216, -3072], raw: [3072, -1024] })
-Pointer { x: 556, y: 282 }
-Relative(Motion { time: 1042000, by: [9216, -3072], raw: [3072, -1024] })
-Pointer { x: 592, y: 270 }
-Relative(Motion { time: 1043000, by: [9216, -3072], raw: [3072, -1024] })
-Pointer { x: 628, y: 258 }
-Relative(Motion { time: 1044000, by: [9216, -3072], raw: [3072, -1024] })
-Pointer { x: 664, y: 246 }
+Relative(Motion { time: 1040000, by: [3072, -1024], raw: [3072, -1024] })
+Pointer { x: 517, y: 296 }
+Relative(Motion { time: 1041000, by: [3072, -1024], raw: [3072, -1024] })
+Pointer { x: 529, y: 292 }
+Relative(Motion { time: 1042000, by: [3072, -1024], raw: [3072, -1024] })
+Pointer { x: 541, y: 288 }
+Relative(Motion { time: 1043000, by: [3072, -1024], raw: [3072, -1024] })
+Pointer { x: 553, y: 284 }
+Relative(Motion { time: 1044000, by: [3072, -1024], raw: [3072, -1024] })
+Pointer { x: 565, y: 280 }
 Button { code: 272, pressed: true }
 Button { code: 272, pressed: false }
 Axis { horizontal: false, value: 1280, v120: 40 }

@@ -23,6 +23,15 @@ pub fn physical(value: i32, scale: u32) -> i32 {
     nearest(value, scale, ONE)
 }
 
+/// The first pixel whose logical position is `value`, at a scale of one or
+/// more: [`logical`] of it is `value` again, which [`physical`]'s nearest
+/// one does not promise.
+pub fn first_pixel(value: i32, scale: u32) -> i32 {
+    let (value, one) = (i64::from(value), i64::from(ONE));
+    let found = -(-value * i64::from(scale)).div_euclid(one);
+    i32::try_from(found).unwrap_or(i32::MAX)
+}
+
 /// The logical position of a pixel of the window.
 pub fn logical(value: i32, scale: u32) -> i32 {
     let found = i64::from(value) * i64::from(ONE);
@@ -148,5 +157,15 @@ mod tests {
         assert!(grown.loc.x <= 15 && grown.right() >= 21, "{grown:?}");
         let all = damage(Rect::new(0, 0, i32::MAX, i32::MAX), MOST);
         assert_eq!((all.loc.x, all.size.w), (0, i32::MAX));
+    }
+
+    #[test]
+    fn a_position_reported_by_its_first_pixel_is_that_position_again() {
+        for scale in (ONE..=3 * ONE).step_by(15) {
+            for value in -3000..3000 {
+                let back = logical(first_pixel(value, scale), scale);
+                assert_eq!(back, value, "{value} at {scale}");
+            }
+        }
     }
 }

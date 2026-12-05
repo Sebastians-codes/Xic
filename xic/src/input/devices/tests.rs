@@ -61,6 +61,11 @@ fn a_mouse_moves_slow_and_fast_clicks_and_scrolls_by_steps() {
 }
 
 #[test]
+fn every_report_of_an_8_khz_mouse_is_told_raw_with_its_own_microsecond() {
+    matches("high_rate");
+}
+
+#[test]
 fn a_touchpad_moves_taps_scrolls_and_clicks() {
     matches("touchpad");
 }

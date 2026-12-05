@@ -215,9 +215,18 @@ pub const FADE_MS: u64 = 200;
 /// own: niri's defaults).
 pub const REPEAT_RATE: u32 = 25;
 pub const REPEAT_DELAY: Duration = Duration::from_millis(600);
-/// A mouse's and a touchpad's speed, from -1 (half) to 1 (half again).
-pub const POINTER_SPEED: f64 = 0.0;
-pub const TOUCHPAD_SPEED: f64 = 0.0;
+/// How a pointing device's motion becomes the pointer's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Profile {
+    /// What the device counted times this factor, however fast: raw.
+    Flat(f64),
+    /// Faster motion goes further; at a speed from -1 (half) to 1 (half
+    /// again).
+    Adaptive(f64),
+}
+/// Of every mouse: a count is a logical pixel.
+pub const MOUSE_PROFILE: Profile = Profile::Flat(1.0);
+pub const TOUCHPAD_PROFILE: Profile = Profile::Adaptive(0.0);
 /// What a millimetre of a finger on the touchpad is worth before
 /// acceleration: in pixels of pointer motion, and of scrolling.
 pub const TOUCHPAD_PIXELS_PER_MM: f64 = 8.0;
@@ -352,5 +361,7 @@ pub const BOOT_LOCKER: Privileged = Privileged {
     keep: Keep::WhileLocked,
 };
 
-/// The most unsent bytes a client may let pile up before it is disconnected.
-pub const OUTGOING_CAP: usize = 256 * 1024;
+/// The most unsent bytes a client may let pile up before it is disconnected:
+/// every motion of a mouse is sent, so a game that stops reading for a moment
+/// under an 8 kHz one must find them waiting (about ten seconds of it).
+pub const OUTGOING_CAP: usize = 4 * 1024 * 1024;

@@ -2,7 +2,7 @@
 
 mod client;
 
-use client::{Seen, Shell, TestClient, pool_file, screen};
+use client::{Seen, Shell, TestClient, pool_file, screen, settle};
 use wire::proto::zwp_keyboard_shortcuts_inhibit_manager_v1 as inhibits;
 use wire::proto::zwp_pointer_constraints_v1 as constraints;
 use wire::proto::{wl_subsurface, wl_surface};
@@ -149,6 +149,29 @@ const MOVED: Motion = Motion {
     by: [512, -256],
     raw: [768, -256],
 };
+
+/// A game that hitches for a second under an 8 kHz mouse: nothing of it is
+/// merged or dropped, and the game is not taken for dead.
+#[test]
+fn a_client_that_stops_reading_for_a_second_still_gets_every_motion() {
+    const SECOND: u64 = 8000;
+    let (mut server, mut a) = setup();
+    a.c.relative(a.pointer);
+    a.c.roundtrip(&mut server);
+    a.c.seen.clear();
+    for i in 0..SECOND {
+        server.input(Input::Backend(Event::Relative(Motion {
+            time: 1_000_000 + 125 * i,
+            by: [256, 0],
+            raw: [256, 0],
+        })));
+        // What the loop does between reads of the mouse: writes what it can.
+        settle(&mut server);
+    }
+    a.c.roundtrip(&mut server);
+    let heard = a.c.seen.iter().filter(|e| matches!(e, Seen::Relative(_)));
+    assert_eq!(heard.count() as u64, SECOND);
+}
 
 #[test]
 fn relative_motion_reaches_only_the_client_under_the_pointer() {
