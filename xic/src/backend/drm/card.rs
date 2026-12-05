@@ -93,16 +93,27 @@ impl Card {
         Ok(())
     }
 
+    /// What the card says of a capability.
+    fn capability(&self, capability: u64) -> io::Result<u64> {
+        let mut cap = uapi::GetCap {
+            capability,
+            value: 0,
+        };
+        // SAFETY: no pointers.
+        unsafe { ioctl(self.as_fd(), &mut cap) }?;
+        Ok(cap.value)
+    }
+
+    /// Whether the card says it has the capability.
+    pub fn has(&self, capability: u64) -> bool {
+        self.capability(capability).is_ok_and(|value| value != 0)
+    }
+
     /// How large the buffers of its cursor planes are to be, if it says.
     pub fn cursor_size(&self) -> Option<(u32, u32)> {
         let side = |capability| {
-            let mut cap = uapi::GetCap {
-                capability,
-                value: 0,
-            };
-            // SAFETY: no pointers.
-            unsafe { ioctl(self.as_fd(), &mut cap) }.ok()?;
-            u32::try_from(cap.value).ok().filter(|&v| v > 0)
+            let value = self.capability(capability).ok()?;
+            u32::try_from(value).ok().filter(|&v| v > 0)
         };
         side(uapi::CAP_CURSOR_WIDTH).zip(side(uapi::CAP_CURSOR_HEIGHT))
     }

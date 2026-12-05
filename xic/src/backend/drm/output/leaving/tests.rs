@@ -21,6 +21,7 @@ fn display(connector: u32) -> Plan {
         },
         modifiers: Vec::new(),
         cursor_size: None,
+        tears: false,
         vrr_capable: false,
     }
 }

@@ -390,6 +390,12 @@ impl Drm {
 
     /// Stops drawing and gives up the display.
     pub fn pause(&mut self) {
+        // Whoever shows next is given no cursor of ours and a fixed rate.
+        // Under logind the display is another's by the time we hear of it.
+        if self.terminal.is_some() && !self.paused() {
+            self.hear(0);
+            self.quiet();
+        }
         for screen in &mut self.screens {
             if let Some(picture) = screen.flips.pause() {
                 let lost = Event::Discarded { picture };
@@ -415,6 +421,7 @@ impl Drm {
             screen.flips.resume();
             screen.vrr.resume();
             screen.resume_cursor();
+            screen.tearing.resume();
             screen.want = true;
         }
         crate::log!(Level::Info, "resumed");

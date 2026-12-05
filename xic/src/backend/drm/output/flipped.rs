@@ -24,20 +24,30 @@ impl Drm {
             let Some(commit) = screen.flips.flipped(picture) else {
                 continue;
             };
-            screen.vblank = Some(flip.at);
+            // A flip that tore says nothing of when refreshes are.
+            if !commit.tear {
+                screen.vblank = Some(flip.at);
+            }
             screen.flipped(&self.card);
             // Nobody's picture: only the cursor moved.
             if commit.source == Source::Kept {
                 continue;
             }
-            screen.cursor_paced(flip.at);
-            let mut flags = kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION;
+            if !commit.tear {
+                screen.cursor_paced(flip.at);
+            }
+            let (at, mut flags) = match commit.tear {
+                // A flip that tore waited for no refresh, and the time the
+                // kernel names may be the last one's: when we hear of it.
+                true => (self.clock.now(), kind::HW_COMPLETION),
+                false => (flip.at, kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION),
+            };
             if screen.vrr.on() {
                 flags |= kind::VARIABLE_RATE;
             }
             let presented = Event::Presented {
                 picture: commit.picture,
-                at: flip.at,
+                at,
                 refresh: choose::refresh_ns(&screen.plan.mode),
                 sequence: flip.sequence.into(),
                 flags,

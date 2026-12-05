@@ -19,6 +19,13 @@ pub struct Shown {
     pub flags: u32,
 }
 
+/// The nanoseconds from a picture shown to the refresh after, as ours are to
+/// be timed by; 0 where there are none to aim at.
+fn apart(shown: Shown) -> u32 {
+    let aligned = shown.flags & (kind::VSYNC | kind::VARIABLE_RATE) == kind::VSYNC;
+    if aligned { shown.refresh } else { 0 }
+}
+
 impl Cx<'_> {
     /// Fires the frame callbacks of everything visible.
     pub fn fire_frames(&mut self) -> Result<(), Fault> {
@@ -151,11 +158,9 @@ impl Server {
     /// `monitor`.
     pub fn answered(&mut self, picture: u32, shown: Option<Shown>, monitor: Option<u32>) {
         if let Some(shown) = shown {
-            // A rate that varies has no refreshes to aim at: a picture is
-            // shown as soon as it is made.
-            let variable = shown.flags & kind::VARIABLE_RATE != 0;
-            let apart = if variable { 0 } else { shown.refresh };
-            self.shared.display = Some((shown.at, apart));
+            // A rate that varies, or a picture shown without waiting for a
+            // refresh, leaves none to aim at: one is shown once it is made.
+            self.shared.display = Some((shown.at, apart(shown)));
             let latency = &mut self.shared.latency;
             latency.shown(picture, shown.at, shown.refresh);
         }
@@ -189,5 +194,27 @@ impl Server {
                 self.fail(id, fault);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(flags: u32) -> Shown {
+        Shown {
+            at: Duration::ZERO,
+            refresh: 6_000_000,
+            sequence: 0,
+            flags,
+        }
+    }
+
+    #[test]
+    fn accepts_refreshes_to_aim_at_only_from_a_picture_shown_at_one_of_a_fixed_rate() {
+        assert_eq!(apart(shown(kind::VSYNC | kind::HW_CLOCK)), 6_000_000);
+        // One that tore, and one at a rate that varies.
+        assert_eq!(apart(shown(kind::HW_COMPLETION)), 0);
+        assert_eq!(apart(shown(kind::VSYNC | kind::VARIABLE_RATE)), 0);
     }
 }

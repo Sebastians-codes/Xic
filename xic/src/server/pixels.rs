@@ -297,6 +297,10 @@ impl Pixels for ClientPixels<'_> {
         self.server.lend(key)
     }
 
+    fn tears(&self, key: SurfaceKey) -> bool {
+        self.server.tears(key)
+    }
+
     fn app_of(&self, key: SurfaceKey) -> &str {
         self.server.app_of(key)
     }

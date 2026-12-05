@@ -59,6 +59,9 @@ pub const OBJECT_CONNECTOR: u32 = 0xc0c0_c0c0;
 pub const OBJECT_PLANE: u32 = 0xeeee_eeee;
 
 pub const PAGE_FLIP_EVENT: u32 = 0x01;
+pub const PAGE_FLIP_ASYNC: u32 = 0x02;
+/// Whether atomic flips may be asked to tear.
+pub const CAP_ATOMIC_ASYNC_PAGE_FLIP: u64 = 0x15;
 pub const ATOMIC_TEST_ONLY: u32 = 0x0100;
 pub const ATOMIC_NONBLOCK: u32 = 0x0200;
 pub const ATOMIC_ALLOW_MODESET: u32 = 0x0400;
@@ -368,6 +371,7 @@ mod tests {
         assert_eq!(CreateBlob::NUMBER, 0xc010_64bd);
         assert_eq!(PrimeHandle::NUMBER, 0xc00c_642e);
         assert_eq!(SetClientCap::NUMBER, 0x4010_640d);
+        assert_eq!(GetCap::NUMBER, 0xc010_640c);
         assert_eq!(GemClose::NUMBER, 0x4008_6409);
     }
 

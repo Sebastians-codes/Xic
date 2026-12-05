@@ -61,7 +61,14 @@ impl Vrr {
         std::mem::replace(&mut self.on, self.wanted) != self.wanted
     }
 
-    /// The kernel refused a commit.
+    /// The display was told to keep its fixed rate, outside of a picture.
+    pub fn fixed(&mut self) {
+        self.on = false;
+    }
+
+    /// The kernel refused a commit. Any made while it is wanted counts, not
+    /// only the one turning it on: which of its properties was refused the
+    /// kernel does not say.
     pub fn refused(&mut self) {
         if self.wanted {
             self.refusals = self.refusals.saturating_add(1);
@@ -100,6 +107,15 @@ mod tests {
         vrr.want(Mode::OnDemand, false);
         assert_eq!(vrr.change(), Some(false));
         assert!(vrr.committed() && !vrr.on());
+    }
+
+    #[test]
+    fn a_display_given_its_fixed_rate_is_told_again_to_vary_it() {
+        let mut vrr = Vrr::of(true);
+        assert!(shown(&mut vrr, Mode::Always, false));
+        vrr.fixed();
+        assert!(!vrr.on());
+        assert_eq!(vrr.change(), Some(true));
     }
 
     #[test]

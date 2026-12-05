@@ -241,6 +241,13 @@ twice keeps its fixed rate until the terminal is back. The startup test of the
 mode sets also tests them with it on and logs the answer. Presentation
 feedback then names the fastest rate from `wp_presentation` 2, none before.
 
+Tearing (`config::TEARING`, `drm/tearing.rs`): a fullscreen client scanned out
+whose surface asks async has the flip to another of its buffers made with
+`PAGE_FLIP_ASYNC`, only where nothing but the framebuffer changes; refused, it
+waits for the refresh, and three refusals in a row end the asking. Such a
+picture is told without `vsync`, at the time we hear of it, and gives commit
+timing no refresh to aim at.
+
 ## Notes
 
 Decisions, findings and issues go in xidian (project `fedup`, about `[[xic]]`).
