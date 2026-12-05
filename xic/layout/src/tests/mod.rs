@@ -7,6 +7,7 @@ mod focus;
 mod fullscreen;
 mod invariants;
 mod monitors;
+mod motion;
 mod movement;
 mod pin;
 mod placement;

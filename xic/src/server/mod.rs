@@ -29,6 +29,7 @@ mod pixels;
 mod presentation;
 mod reading;
 pub mod registry;
+mod remains;
 mod resources;
 mod screens;
 mod seat;
@@ -69,6 +70,7 @@ pub use outputs::{Output, OutputInfo, Outputs};
 pub use pixels::ClientPixels;
 pub use presentation::Shown;
 pub use registry::{Global, Trust};
+pub use remains::Remains;
 pub use resources::{Data, Hold, Request, Resources, Waits};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
@@ -167,6 +169,7 @@ impl Server {
                 composed: 0,
                 display: None,
                 latency: timing::Latency::default(),
+                remains: Remains::default(),
             },
             line: Vec::new(),
         }
@@ -326,16 +329,12 @@ impl Server {
 
     /// Forgets a client; its windows are gone with it.
     pub fn remove(&mut self, id: ClientId) {
-        let Some(client) = self.clients.remove(id) else {
+        let Some(mut client) = self.clients.remove(id) else {
             return;
         };
         self.departed.push(client.number);
-        for (xdg, x) in client.resources.shell.iter() {
-            if x.mapped && matches!(x.kind, crate::shell::Kind::Toplevel(_)) {
-                let window = WindowRef { client: id, xdg };
-                self.shared.wishes.push(Wish::Unmapped(window));
-            }
-        }
+        let wishes = &mut self.shared.wishes;
+        self.shared.remains.client_gone(id, &mut client, wishes);
         if self.shared.focus.is_some_and(|f| f.client == id) {
             self.shared.focus = None;
         }

@@ -16,6 +16,8 @@ impl EventLoop {
             // First: what was asked is judged by whether the screen is locked
             // now, also when the lock came in the same read.
             self.desktop.set_locked(self.server.locked());
+            // Windows closing from now on are kept to fade out.
+            self.server.shared.remains.keep = self.desktop.animations();
             std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
             for wish in self.wishes.drain(..) {
                 self.desktop.wish(wish, now);

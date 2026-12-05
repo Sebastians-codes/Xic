@@ -47,6 +47,11 @@ fn show(server: &mut EventLoop, c: &mut TestClient, s: Shell, buffer: u32) -> Wi
     c.attach(window.surface, Some(buffer));
     c.commit(window.surface);
     c.roundtrip(server);
+    // Grown in, as these look at it whole.
+    while server.desktop().animating() {
+        server.advance(std::time::Duration::from_millis(16));
+        server.frame();
+    }
     window
 }
 

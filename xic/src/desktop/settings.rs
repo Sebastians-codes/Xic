@@ -20,6 +20,7 @@ const MOST_PRESETS: usize = 16;
 const MOST_PASSES: i32 = 6;
 const MOST_OFFSET: i32 = 32;
 const MOST_COOLDOWN_MS: u64 = 10_000;
+const MOST_FADE_MS: u64 = 2000;
 /// Softer than this and a scroll takes seconds to arrive.
 const STIFFNESS: std::ops::RangeInclusive<f64> = 100.0..=100_000.0;
 
@@ -42,6 +43,9 @@ pub enum Change {
     /// The monitor's, in 120ths.
     Scale(u32),
     FocusFollowsMouse(bool),
+    Animations(bool),
+    /// Milliseconds a window takes to grow in or shrink out.
+    FadeMs(u64),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
@@ -61,6 +65,8 @@ struct Now<'a> {
     overlay: bool,
     scale: u32,
     follows: bool,
+    animations: bool,
+    fade: Duration,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -69,7 +75,7 @@ const RING: &str = "pixels, 0 to 64";
 const RADIUS: &str = "pixels, 0 to 128";
 const OPACITY: &str = "above 0 and at most 1";
 
-const KEYS: [Key; 22] = [
+const KEYS: [Key; 24] = [
     Key {
         name: "focus-follows-mouse",
         shape: "choice off on",
@@ -247,6 +253,23 @@ const KEYS: [Key; 22] = [
         read: |v| switch(v).map(Change::Overlay),
         show: |now| on_off(now.overlay),
     },
+    Key {
+        name: "animations",
+        shape: "choice off on",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::Animations),
+        show: |now| on_off(now.animations),
+    },
+    Key {
+        name: "animation-ms",
+        shape: "number 0 2000 50",
+        takes: "milliseconds a window takes to open or close, 0 to 2000",
+        read: |v| {
+            let ms = v.parse().ok().filter(|&ms| ms <= MOST_FADE_MS)?;
+            Some(Change::FadeMs(ms))
+        },
+        show: |now| now.fade.as_millis().to_string(),
+    },
 ];
 
 fn switch(value: &str) -> Option<bool> {
@@ -326,6 +349,8 @@ impl Desktop {
             overlay: self.overlay_shown(),
             scale: self.scale(),
             follows: self.follows_mouse,
+            animations: self.animations(),
+            fade: self.fades.duration,
         }
     }
 
@@ -371,6 +396,8 @@ impl Desktop {
             Change::Overlay(shown) => return self.show_overlay(shown),
             Change::Scale(scale) => return self.set_scale(scale),
             Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,
+            Change::Animations(on) => return self.set_animations(on),
+            Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),
         }
         self.dirty = true;
     }

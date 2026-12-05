@@ -69,6 +69,11 @@ impl Clients {
         }
     }
 
+    /// Whether any client has a window.
+    pub fn any(&self) -> bool {
+        !self.windows.is_empty()
+    }
+
     pub fn is_client(&self, window: WindowId) -> bool {
         self.of(window).is_some()
     }
@@ -92,6 +97,7 @@ impl Desktop {
                 let Some(window) = self.clients.window(client) else {
                     return;
                 };
+                self.fade_out(window, Some(client));
                 self.clients.windows.retain(|w| w.1 != client);
                 self.numbers.retain(|&(w, _)| w != window);
                 self.apply(Action::CloseWindow(window));

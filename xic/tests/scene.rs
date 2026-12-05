@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use layout::Size;
 use xic::backend::Event;
+use xic::desktop::settings::Change;
 use xic::desktop::{Desktop, Options};
 use xic::input::bindings::key;
 use xic::render::scene::Scene;
@@ -11,11 +12,14 @@ use xic::render::scene::Scene;
 const LOGO: u32 = 0x40;
 const SHIFT: u32 = 0x01;
 
+/// Snapshots of where things rest, with their clock standing still: windows
+/// neither grow in nor slide.
 fn desktop(demo: u32) -> Desktop {
     let mut desktop = Desktop::new(Options {
         demo,
         alt_is_mod: false,
     });
+    desktop.change(Change::Animations(false));
     send(&mut desktop, Event::Resized(Size { w: 1000, h: 600 }));
     desktop
 }

@@ -1,0 +1,149 @@
+use layout::{Action, Config, Effect, Layout, MonitorId, MonitorInfo};
+
+use super::*;
+use crate::server::ClientId;
+use crate::shell::XdgId;
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// Windows with names of their own, from a layout that opened them.
+fn windows<const N: usize>() -> [WindowId; N] {
+    let mut layout = Layout::new(Config::default());
+    let rect = Rect::new(0, 0, 1000, 600);
+    let monitor = MonitorInfo {
+        id: MonitorId::new("make", "model", "0"),
+        connector: "x".to_owned(),
+        rect,
+        work: rect,
+    };
+    let mut effects = Vec::new();
+    layout.apply(
+        Action::ConnectMonitor(monitor),
+        Duration::ZERO,
+        &mut effects,
+    );
+    std::array::from_fn(|_| {
+        effects.clear();
+        layout.apply(Action::OpenWindow, Duration::ZERO, &mut effects);
+        let opened = effects.iter().find_map(|e| match e {
+            Effect::Opened(w) => Some(*w),
+            _ => None,
+        });
+        opened.unwrap()
+    })
+}
+
+fn client_window() -> WindowRef {
+    WindowRef {
+        client: ClientId::made(1),
+        xdg: XdgId::made(1),
+    }
+}
+
+fn fades() -> Fades {
+    Fades::new(ms(200))
+}
+
+const PLACE: (Rect, bool) = (Rect::new(10, 20, 300, 200), false);
+
+#[test]
+fn an_opening_window_grows_in_and_then_is_whole() {
+    let [w] = windows();
+    let mut fades = fades();
+    fades.open(w, ms(1000));
+    assert_eq!(fades.opening(w, ms(1000)), Some(0.0));
+    let steps: Vec<f32> = (0..=200)
+        .step_by(20)
+        .map(|t| fades.opening(w, ms(1000 + t)).unwrap())
+        .collect();
+    assert!(steps.windows(2).all(|p| p[0] < p[1]), "{steps:?}");
+    assert_eq!(steps.last(), Some(&1.0));
+    assert!(steps[2] > 0.4, "fast at first: {steps:?}");
+    let mut done = Vec::new();
+    fades.settle(ms(1199), &mut done);
+    assert!(fades.active());
+    fades.settle(ms(1200), &mut done);
+    assert!(!fades.active() && done.is_empty());
+    assert_eq!(fades.opening(w, ms(1200)), None);
+}
+
+#[test]
+fn a_closing_window_shrinks_out_and_is_let_go_when_done() {
+    let [w] = windows();
+    let window = client_window();
+    let mut fades = fades();
+    fades.close(w, Gone::Client(window), PLACE, ms(0));
+    let shown = |fades: &Fades, at: u64| fades.closing(ms(at)).map(|c| c.1).next();
+    assert_eq!(shown(&fades, 0), Some(1.0));
+    let mid = shown(&fades, 100).unwrap();
+    assert!(0.0 < mid && mid < 0.5, "{mid}");
+    let mut done = Vec::new();
+    fades.settle(ms(150), &mut done);
+    assert!(done.is_empty());
+    fades.settle(ms(200), &mut done);
+    assert_eq!(done, [window]);
+    assert!(!fades.active());
+}
+
+#[test]
+fn closing_while_opening_goes_from_as_far_as_it_got() {
+    let [w] = windows();
+    let mut fades = fades();
+    fades.open(w, ms(0));
+    let got = fades.opening(w, ms(30)).unwrap();
+    fades.close(
+        w,
+        Gone::Demo {
+            colour: 0,
+            number: 1,
+        },
+        PLACE,
+        ms(30),
+    );
+    assert_eq!(fades.opening(w, ms(30)), None);
+    let (closing, shown) = fades.closing(ms(30)).next().unwrap();
+    assert_eq!(shown, got, "no jump");
+    assert_eq!(closing.rect, PLACE.0);
+}
+
+#[test]
+fn a_new_change_of_others_leaves_each_fade_its_own_time() {
+    let [a, b] = windows();
+    let mut fades = fades();
+    fades.open(a, ms(0));
+    fades.open(b, ms(100));
+    let mut done = Vec::new();
+    fades.settle(ms(200), &mut done);
+    assert_eq!(fades.opening(a, ms(200)), None);
+    assert!(fades.opening(b, ms(200)).unwrap() < 1.0);
+}
+
+#[test]
+fn clearing_ends_everything_and_lets_every_kept_window_go() {
+    let [a, b] = windows();
+    let window = client_window();
+    let mut fades = fades();
+    fades.open(a, ms(0));
+    fades.close(b, Gone::Client(window), PLACE, ms(0));
+    let mut done = Vec::new();
+    fades.clear(&mut done);
+    assert_eq!(done, [window]);
+    assert!(!fades.active());
+}
+
+#[test]
+fn no_duration_means_whole_at_once() {
+    let [w] = windows();
+    let mut fades = Fades::new(Duration::ZERO);
+    fades.open(w, ms(5));
+    assert_eq!(fades.opening(w, ms(5)), Some(1.0));
+}
+
+#[test]
+fn the_look_grows_from_nine_tenths_and_from_clear() {
+    assert_eq!(look(0.0), (0.9, 0.0));
+    assert_eq!(look(1.0), (1.0, 1.0));
+    assert_eq!(look(2.0), (1.0, 1.0));
+}

@@ -9,19 +9,29 @@ use std::time::Duration;
 use host::Host;
 use xic::config;
 use xic::desktop::Options;
-use xic::event_loop::EventLoop;
+use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
 
 const W: i32 = 400;
 const H: i32 = 300;
 const LOGO: u32 = 0x40;
 
+/// With windows that neither grow in nor slide: these count frames.
 fn demo(count: u32) -> (Host, EventLoop) {
+    demo_moving(count, false)
+}
+
+fn demo_moving(count: u32, animations: bool) -> (Host, EventLoop) {
     let options = Options {
         demo: count,
         alt_is_mod: false,
     };
     let (mut host, mut server) = Host::start((W, H), options);
+    let value = if animations { "on" } else { "off" };
+    server.input(Input::Set {
+        key: "animations".into(),
+        value: value.into(),
+    });
     host.pump(&mut server);
     (host, server)
 }
@@ -251,4 +261,31 @@ fn a_host_that_goes_away_ends_the_loop() {
     drop(host);
     server.turn(Some(Duration::ZERO)).unwrap();
     assert!(server.desktop().wants_to_quit());
+}
+
+#[test]
+fn windows_grow_in_frame_by_frame_with_the_host_and_then_stop() {
+    let (host, server) = demo_moving(2, true);
+    // Each frame asks the host for the next until the windows are whole.
+    assert!(
+        host.seen.frame_requests >= 3,
+        "{}",
+        host.seen.frame_requests
+    );
+    assert!(!server.desktop().animating() && host.seen.callbacks.is_empty());
+    assert_eq!(host.pixel(20, 20), config::DEMO_COLOURS[0]);
+    assert_eq!(host.pixel(W - 20, 20), config::DEMO_COLOURS[1]);
+}
+
+#[test]
+fn a_closing_window_shrinks_out_and_its_neighbour_slides_then_all_stops() {
+    let (mut host, mut server) = demo_moving(2, true);
+    let (frames, requests) = (host.seen.frames.len(), host.seen.frame_requests);
+    press(&mut host, &mut server, LOGO, key::Q);
+    let asked = host.seen.frame_requests - requests;
+    assert!(asked >= 3, "{asked}");
+    assert_eq!(host.seen.frames.len() - frames, asked + 1);
+    assert!(!server.desktop().animating() && host.seen.callbacks.is_empty());
+    // The one left fills the strip.
+    assert_eq!(host.pixel(W - 20, 20), config::DEMO_COLOURS[0]);
 }

@@ -60,14 +60,17 @@ fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rec
         origin: place.loc,
         size: place.size,
         look: &look,
+        fades: &Fades::default(),
+        now: Duration::ZERO,
     };
-    build(
-        &mut scene,
-        stage,
-        |_| Paint::Client { opaque: false },
-        |window, rect, popups, _| asked.push((window, rect, popups)),
-        |_, _| {},
-    );
+    let sources = Sources {
+        paint: |_| Paint::Client { opaque: false },
+        contents: |window, rect, popups, _: &mut Vec<Element>| asked.push((window, rect, popups)),
+        layers: |_, _: &mut Vec<Element>| {},
+        kept: |_, _, _: &mut Vec<Element>| {},
+        opaque: |_| false,
+    };
+    build(&mut scene, stage, sources);
     (scene, asked)
 }
 
@@ -109,19 +112,24 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
         origin: A.loc,
         size: A.size,
         look,
+        fades: &Fades::default(),
+        now: Duration::ZERO,
     };
     let marked = |colour| Element::new(Content::Fill, Rect::new(1, 1, 2, 2), colour);
-    build(
-        &mut scene,
-        stage,
-        |_| Paint::Client { opaque: false },
-        |_, _, popups, out| out.push(marked(if popups { 3 } else { 1 })),
-        |plane, out| {
+    let sources = Sources {
+        paint: |_| Paint::Client { opaque: false },
+        contents: |_, _, popups, out: &mut Vec<Element>| {
+            out.push(marked(if popups { 3 } else { 1 }));
+        },
+        layers: |plane, out: &mut Vec<Element>| {
             // Popups and what is dragged are no layer surfaces.
             let other = matches!(plane, Plane::Popups | Plane::Drag);
             out.push(marked(if other { 4 } else { 2 }));
         },
-    );
+        kept: |_, _, _: &mut Vec<Element>| {},
+        opaque: |_| false,
+    };
+    build(&mut scene, stage, sources);
     scene
 }
 

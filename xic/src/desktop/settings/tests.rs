@@ -5,11 +5,13 @@ use crate::backend::Event;
 use crate::desktop::Options;
 use crate::render::scene::{Content, Scene};
 
+/// With the windows still: their growing in is not what these look at.
 fn desktop() -> Desktop {
     let mut desktop = Desktop::new(Options {
         demo: 2,
         alt_is_mod: false,
     });
+    desktop.change(Change::Animations(false));
     desktop.handle(Event::Resized(Size { w: 1000, h: 800 }), Duration::ZERO);
     desktop
 }

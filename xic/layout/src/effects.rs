@@ -55,10 +55,11 @@ impl Layout {
         for index in 0..self.workspaces.len() {
             self.report_workspace(WorkspaceId(index), out);
         }
-        for monitor in &self.monitors {
-            let active = monitor.active.map(|ws| &self.workspaces[ws.0]);
-            if active.is_some_and(|ws| ws.view.motion.is_some()) {
-                out.push(Effect::Animate(monitor.key));
+        for index in 0..self.monitors.len() {
+            if self.moving_on(index) {
+                let key = self.monitors[index].key;
+                out.push(Effect::Animate(key));
+                redraw(out, key);
             }
         }
         self.report_focus(out);

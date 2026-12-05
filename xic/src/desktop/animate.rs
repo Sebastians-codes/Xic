@@ -1,0 +1,123 @@
+//! The desktop's side of animation: windows begin growing in as they open
+//! and shrinking out as they close, and what was kept of a closed client
+//! window is let go once it is gone from sight.
+
+use std::time::Duration;
+
+use layout::{Tune, WindowId};
+
+use super::Desktop;
+use super::fades::Gone;
+use crate::config;
+use crate::render::scene::Paint;
+use crate::server::{Order, WindowRef};
+
+/// A client that waited for a frame this recently is taken to be drawing: a
+/// few frames at the slowest video rates.
+const DRAWING: Duration = Duration::from_millis(100);
+
+impl Desktop {
+    /// How a window is painted: a client's shows what it drew, a demo
+    /// window its colour and number.
+    pub(super) fn paint(&self, window: WindowId, opaque: &impl Fn(WindowRef) -> bool) -> Paint {
+        if let Some(client) = self.clients.of(window) {
+            return Paint::Client {
+                opaque: opaque(client),
+            };
+        }
+        let found = self.numbers.iter().find(|&&(w, _)| w == window);
+        let number = found.map_or(0, |&(_, n)| n);
+        let index = number.saturating_sub(1) as usize % config::DEMO_COLOURS.len();
+        Paint::Demo {
+            colour: config::DEMO_COLOURS[index],
+            number,
+        }
+    }
+
+    /// Whether windows grow in, shrink out and slide.
+    pub fn animations(&self) -> bool {
+        self.animate
+    }
+
+    pub(super) fn fade_in(&mut self, window: WindowId) {
+        if self.animate && !self.locked {
+            self.fades.open(window, self.now);
+        }
+    }
+
+    /// A window is about to close: it shrinks out from where it is drawn, if
+    /// it is in sight. Otherwise what was kept of a client's goes at once.
+    pub(super) fn fade_out(&mut self, window: WindowId, client: Option<WindowRef>) {
+        let placement = self.layout.placement(window).filter(|p| p.on_screen);
+        let drawn = self.layout.drawn(window);
+        let gone = match (client, self.paint(window, &|_| false)) {
+            (Some(client), _) => Gone::Client(client),
+            (None, Paint::Demo { colour, number }) => Gone::Demo { colour, number },
+            (None, Paint::Client { .. }) => return,
+        };
+        match (placement, drawn) {
+            (Some(placement), Some(drawn)) if self.animate && !self.locked => {
+                let place = (self.local(drawn), placement.fullscreen);
+                self.fades.close(window, gone, place, self.now);
+            }
+            _ => self.forget(gone),
+        }
+    }
+
+    fn forget(&mut self, gone: Gone) {
+        if let Gone::Client(window) = gone {
+            self.order(Order::Forget(window));
+        }
+    }
+
+    /// Ends the fades that are over; what they kept goes.
+    pub(super) fn settle_fades(&mut self) {
+        let mut done = Vec::new();
+        self.fades.settle(self.now, &mut done);
+        for window in done {
+            self.order(Order::Forget(window));
+        }
+    }
+
+    /// A frame of something moving is due. Its picture waits for what
+    /// clients commit, at most half a refresh: the host's frame callback lets
+    /// one picture go per refresh, and one made at once would leave theirs,
+    /// committed meanwhile, for the refresh after.
+    /// Only while some client may draw, one with a window or one that
+    /// lately waited for a frame: otherwise there is nothing to wait for.
+    pub(super) fn hold_frame(&mut self) {
+        let lately = self
+            .drawn_at
+            .is_some_and(|at| self.now.saturating_sub(at) < DRAWING);
+        let drawing = lately || self.clients.any();
+        if self.animating() && drawing {
+            let millihertz = u64::from(self.refresh.max(1).unsigned_abs());
+            let refresh = Duration::from_nanos(1_000_000_000_000 / millihertz);
+            self.frame_hold = Some(self.now + refresh / 2);
+        }
+    }
+
+    /// Clients wait to draw their next frames: they draw.
+    pub fn clients_drew(&mut self) {
+        self.drawn_at = Some(self.now);
+    }
+
+    /// Whether the next picture waits for clients.
+    pub fn frame_held(&self) -> bool {
+        self.frame_hold.is_some()
+    }
+
+    /// Turns animations on or off; off, whatever moves is where it rests.
+    pub(super) fn set_animations(&mut self, on: bool) {
+        self.animate = on;
+        if !on {
+            let mut done = Vec::new();
+            self.fades.clear(&mut done);
+            done.into_iter().for_each(|w| self.order(Order::Forget(w)));
+        }
+        self.apply(layout::Action::Tune(Tune::AnimateWindows(on)));
+    }
+}
+
+#[cfg(test)]
+mod tests;

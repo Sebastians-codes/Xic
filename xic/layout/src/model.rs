@@ -17,6 +17,7 @@ pub struct WorkspaceId(pub usize);
 #[derive(Debug, Default)]
 pub struct Window {
     pub(crate) reported: crate::effects::Reported,
+    pub(crate) slide: crate::motion::Slide,
 }
 
 pub struct Layout {

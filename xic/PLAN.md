@@ -767,6 +767,23 @@ layer surface is rounded on its own. SPEC.md's apps that are always opaque are
 (`config::always_opaque`). Not yet: setting these over `xic_shell_v1`.
 Frame cost with them on: to be measured (`xic-bench --effects`).
 
+Open, close and move animations exist, on by default (`config::ANIMATIONS`;
+`xic set animations`, `animation-ms` for growing in and shrinking out,
+`spring-stiffness` for sliding). A window grows in from nine tenths and
+clear (`desktop/fades.rs`, eased over 200 ms); a closing one shrinks out from
+where it was drawn, drawn from its last buffers, which the server holds
+unreleased until the fade ends (`server/remains.rs`, also when the client
+left). Windows slide to new places on the layout's view spring, measured so
+that what the view's own spring already carries is not moved twice, and a
+workspace switch slides both workspaces past vertically (`layout/motion.rs`).
+Only where windows are drawn moves: placements, configures and input keep to
+where they rest. Frames come from the host's frame callbacks; nothing is
+scheduled once all is still. While something moves and a client draws, each
+animation frame waits up to half a refresh for the client's commit, as the
+host's frame callback is the one moment a picture can go. Off, everything is
+where it was before. CPU per animated frame: to be measured (`xic-bench`, the
+scenarios "moving a column" and "opening and closing a window").
+
 ### M9: Later
 Floating windows, HDR, tablets, touch screens.
 

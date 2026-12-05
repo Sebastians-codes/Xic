@@ -58,6 +58,8 @@ pub enum Order {
         visible: bool,
     },
     Close(WindowRef),
+    /// What was kept of a closed window to fade it out can go.
+    Forget(WindowRef),
     /// A key for the focused client.
     Key {
         code: u32,

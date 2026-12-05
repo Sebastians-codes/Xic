@@ -32,6 +32,12 @@ fn open(server: &mut EventLoop, c: &mut TestClient) -> Blurred {
     let effect = c.new_object(Iface::ExtBackgroundEffectSurfaceV1);
     c.send(|out| manager::req::get_background_effect(out, manager, effect, window.surface));
     c.roundtrip(server);
+    // Grown in, as these look at where it rests.
+    while server.desktop().animating() {
+        server.advance(std::time::Duration::from_millis(16));
+        server.frame();
+    }
+    c.roundtrip(server);
     Blurred {
         s,
         manager,

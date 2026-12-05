@@ -47,6 +47,11 @@ fn a_listed_app_is_opaque_and_any_other_is_seen_through() {
         c.roundtrip(&mut server);
         let s = c.shell();
         let window = c.open_window(&mut server, s);
+        // Grown in: the fade is not what this looks at.
+        while server.desktop().animating() {
+            server.advance(std::time::Duration::from_millis(16));
+            server.frame();
+        }
         set(&mut server, "active-opacity", "0.5");
         assert_eq!(opacity(&mut server), 0.5);
         // Named after it was shown, and followed.
