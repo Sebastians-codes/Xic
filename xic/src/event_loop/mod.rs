@@ -118,7 +118,7 @@ pub struct EventLoop {
     spawns: Vec<Spawn>,
     spawner: Spawner,
     /// The monitor size the clients were last told.
-    told_mode: (Size, i32),
+    told_mode: (Size, Point, i32),
     listener: Option<Listener>,
     asked: control::Asked,
     xwayland: xwayland::Xwayland,
@@ -219,6 +219,13 @@ impl EventLoop {
     pub fn use_fences(&mut self, fake: Fake) {
         self.server.shared.fences = Fences::Fake(fake.clone());
         self.server.shared.timelines = Some(Timelines::Fake(fake));
+    }
+
+    /// Puts the monitor at `origin` among all, until a backend can say where
+    /// its monitors are. Not recorded.
+    pub fn place_monitor(&mut self, origin: Point) {
+        self.desktop.set_origin(origin);
+        self.arrange();
     }
 
     /// Shows or hides the debug overlay; it changes only what is drawn.

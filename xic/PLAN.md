@@ -304,7 +304,9 @@ xic/                     cargo workspace
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
                          windows (clients.rs), keys.rs (binds or clients);
-                         builds the scene
+                         builds the scene. Only the layout knows where a
+                         monitor is among all: desktop and scene builder hand
+                         everything else the monitor's own coordinates
     record/              XIC_RECORD writer, the file format, replay
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs

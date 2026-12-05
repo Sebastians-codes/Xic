@@ -94,6 +94,8 @@ pub enum Seen {
         keyboard: u32,
         surface: u32,
     },
+    /// Where an output is among them all.
+    Geometry(i32, i32),
     Mode {
         output: u32,
         size: (i32, i32),

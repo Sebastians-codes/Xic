@@ -127,7 +127,9 @@ impl Desktop {
     pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect)> {
         self.clients.windows.iter().filter_map(|&(window, client)| {
             let placement = self.layout.placement(window)?;
-            placement.on_screen.then_some((client, placement.rect))
+            placement
+                .on_screen
+                .then(|| (client, self.local(placement.rect)))
         })
     }
 
@@ -148,7 +150,7 @@ impl Desktop {
             name: CONNECTOR.to_owned(),
             make: self.monitor.make.clone(),
             model: self.monitor.model.clone(),
-            position: (0, 0),
+            position: (self.origin.x, self.origin.y),
             size: (self.size.w, self.size.h),
             refresh: self.refresh,
         })

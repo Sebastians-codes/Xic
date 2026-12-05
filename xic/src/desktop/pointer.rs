@@ -10,6 +10,7 @@ use super::Desktop;
 impl Desktop {
     /// The window drawn at a point of the monitor.
     fn window_at(&self, at: Point) -> Option<WindowId> {
+        let at = self.global(at);
         let shown = self.layout.active_workspace(&self.monitor)?;
         let columns = self.layout.workspace(shown)?.columns();
         let mut windows = columns.iter().flat_map(|c| c.windows());

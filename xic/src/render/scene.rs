@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use layout::{Layout, MonitorId, Rect, Size, WindowId};
+use layout::{Layout, MonitorId, Point, Rect, Size, WindowId};
 
 use crate::config;
 use crate::server::ClientId;
@@ -250,8 +250,17 @@ pub fn covers_top(layout: &Layout) -> bool {
 pub struct Stage<'a> {
     pub layout: &'a Layout,
     pub monitor: &'a MonitorId,
+    /// Where the monitor is among all: the layout's coordinates are of all of
+    /// them, the scene's the monitor's own.
+    pub origin: Point,
     pub size: Size,
     pub look: &'a Look,
+}
+
+/// A rectangle of the layout as it lies on the monitor at `origin`.
+fn local(rect: Rect, origin: Point) -> Rect {
+    let (x, y) = (rect.loc.x - origin.x, rect.loc.y - origin.y);
+    Rect::new(x, y, rect.size.w, rect.size.h)
 }
 
 /// Rebuilds `scene` with what the stage's monitor shows. Without that monitor
@@ -266,6 +275,7 @@ pub fn build(
     let Stage {
         layout,
         monitor,
+        origin,
         size,
         look,
     } = stage;
@@ -295,7 +305,7 @@ pub fn build(
         let Some(placement) = layout.placement(window) else {
             continue;
         };
-        let rect = placement.rect;
+        let rect = local(placement.rect, origin);
         let seen = intersection(rect, whole).size;
         if seen.w == 0 || seen.h == 0 {
             continue;
@@ -321,8 +331,11 @@ pub fn build(
     // Popups lie over every window.
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
         if let Some(placement) = layout.placement(window) {
-            contents(window, placement.rect, true, elements);
+            contents(window, local(placement.rect, origin), true, elements);
         }
     }
     layers(Plane::Popups, elements);
 }
+
+#[cfg(test)]
+mod tests;

@@ -39,6 +39,8 @@ pub struct Desktop {
     /// The one monitor, as large as the backend says.
     monitor: MonitorId,
     size: Size,
+    /// Where the monitor is among all, in logical pixels.
+    origin: Point,
     /// Millihertz.
     refresh: i32,
     options: Options,
@@ -95,6 +97,7 @@ impl Desktop {
             layout: Layout::new(layout_config()),
             monitor: MonitorId::new("xic", "nested", "0"),
             size: Size::default(),
+            origin: Point::default(),
             refresh: clients::REFRESH,
             options,
             held: Held::default(),
@@ -132,9 +135,10 @@ impl Desktop {
         self.size
     }
 
-    /// The monitor's size and refresh rate: what clients are told of it.
-    pub fn mode(&self) -> (Size, i32) {
-        (self.size, self.refresh)
+    /// The monitor's size, place and refresh rate: what clients are told of
+    /// it.
+    pub fn mode(&self) -> (Size, Point, i32) {
+        (self.size, self.origin, self.refresh)
     }
 
     /// The display says a refresh takes this many nanoseconds; 0 if that
@@ -150,6 +154,32 @@ impl Desktop {
         // Small differences between measurements are no new mode.
         if millihertz.abs_diff(self.refresh).saturating_mul(200) > self.refresh.unsigned_abs() {
             self.refresh = millihertz;
+        }
+    }
+
+    /// Puts the monitor at `origin` among all. Only the layout knows: all
+    /// else, the pointer, the scene and where windows are said to be, stays
+    /// in the monitor's own coordinates.
+    pub fn set_origin(&mut self, origin: Point) {
+        if origin != self.origin {
+            self.origin = origin;
+            if self.size != Size::default() {
+                self.connect();
+            }
+        }
+    }
+
+    /// A rectangle of the layout as it lies on the monitor.
+    fn local(&self, rect: Rect) -> Rect {
+        let (x, y) = (rect.loc.x - self.origin.x, rect.loc.y - self.origin.y);
+        Rect::new(x, y, rect.size.w, rect.size.h)
+    }
+
+    /// A point of the monitor as the layout has it.
+    fn global(&self, at: Point) -> Point {
+        Point {
+            x: at.x.saturating_add(self.origin.x),
+            y: at.y.saturating_add(self.origin.y),
         }
     }
 
@@ -286,13 +316,18 @@ impl Desktop {
 
     /// Tells the layout of the monitor as it is now.
     fn connect(&mut self) {
-        let rect = Rect::new(0, 0, self.size.w, self.size.h);
-        self.apply(Action::ConnectMonitor(MonitorInfo {
+        let at = |r: Rect| {
+            let corner = self.global(r.loc);
+            Rect::new(corner.x, corner.y, r.size.w, r.size.h)
+        };
+        let whole = Rect::new(0, 0, self.size.w, self.size.h);
+        let info = MonitorInfo {
             id: self.monitor.clone(),
             connector: "nested".to_owned(),
-            rect,
-            work: self.work.unwrap_or(rect),
-        }));
+            rect: at(whole),
+            work: at(self.work.unwrap_or(whole)),
+        };
+        self.apply(Action::ConnectMonitor(info));
     }
 
     /// The windows tile within `work` from now on.
@@ -372,6 +407,7 @@ impl Desktop {
         let stage = Stage {
             layout: &self.layout,
             monitor: &self.monitor,
+            origin: self.origin,
             size: self.size,
             look: &self.look,
         };

@@ -147,6 +147,7 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
                 output: object,
                 size: (width, height),
             }),
+            wl_output::Event::Geometry { x, y, .. } => Some(Seen::Geometry(x, y)),
             _ => None,
         },
         _ => super::input::parse(iface, object, opcode, args),
