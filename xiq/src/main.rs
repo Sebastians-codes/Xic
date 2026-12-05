@@ -24,32 +24,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use wayland_client::Connection;
 
-use app::AppState;
+use app::{AppState, Src};
 use ui::render::font::{FontSet, Painter};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn load_first(paths: &[&str]) -> Option<Painter> {
     paths.iter().find_map(|p| Painter::new(p).ok())
-}
-
-/// Everything the main loop waits on, one `poll()` for all of it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Src {
-    Wayland,
-    Tick,
-    Compositor,
-    Mpris,
-    Art,
-    Volume,
-    Backlight,
-    Control,
-    Icons,
-    Sys,
-    Peak,
-    Tray,
-    Notify,
-    Wall,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -165,24 +146,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let guard = conn.prepare_read();
         // Sources that exist right now (each can disappear at runtime).
         let mut srcs: Vec<(Src, i32, i16)> = vec![(Src::Wayland, wl_fd, libc::POLLIN), (Src::Tick, tfd, libc::POLLIN)];
-        let optional = [
-            (Src::Compositor, app.backend.as_ref().map(|b| b.fd())),
-            (Src::Mpris, app.mpris.as_ref().map(|m| m.fd())),
-            (Src::Art, app.art_loader.as_ref().map(|a| a.fd())),
-            (Src::Volume, app.vol_events.as_ref().map(|v| v.fd())),
-            (Src::Control, control.as_ref().map(|c| c.fd())),
-            (Src::Icons, app.icons.as_ref().map(|i| i.fd())),
-            (Src::Sys, app.sys_worker.as_ref().map(|w| w.fd())),
-            (Src::Peak, app.peak_fd()),
-            (Src::Tray, app.tray.as_ref().map(|t| t.fd())),
-            (Src::Notify, app.notifier.as_ref().map(|n| n.fd())),
-            (Src::Wall, app.wall_fd()),
-        ];
-        srcs.extend(optional.into_iter().filter_map(|(s, fd)| Some((s, fd?, libc::POLLIN))));
-        if let Some(fd) = app.backlight_watch.as_ref().map(|w| w.fd()) {
-            // sysfs change notifications arrive as POLLPRI.
-            srcs.push((Src::Backlight, fd, libc::POLLPRI));
-        }
+        srcs.extend(app.service_sources());
+        srcs.extend(control.as_ref().map(|c| (Src::Control, c.fd(), libc::POLLIN)));
         let mut pfds: Vec<libc::pollfd> =
             srcs.iter().map(|&(_, fd, events)| libc::pollfd { fd, events, revents: 0 }).collect();
         // Spin at ~120 Hz while animating; otherwise block until an event or
@@ -255,39 +220,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.on_tick(&clock_string(), &date_string());
         }
 
-        if ready(Src::Compositor) {
-            app.on_backend_readable();
-        }
-        if ready(Src::Mpris) {
-            app.on_mpris_readable();
-        }
-        if ready(Src::Art) {
-            app.on_art_readable();
-        }
-        if ready(Src::Volume) {
-            app.on_volume_event();
-        }
-        if ready(Src::Backlight) {
-            app.on_backlight_event();
-        }
-        if ready(Src::Icons) {
-            app.on_icons_readable();
-        }
-        if ready(Src::Sys) {
-            app.on_sys_readable();
-        }
-        if ready(Src::Peak) {
-            app.on_peak_readable();
-        }
-        if ready(Src::Tray) {
-            app.on_tray_readable();
-        }
-        if ready(Src::Notify) {
-            app.on_notify_readable();
-        }
-        if ready(Src::Wall) {
-            app.on_wall_readable();
-        }
+        let polled: Vec<(Src, i16)> = srcs.iter().zip(&pfds).map(|(s, p)| (s.0, p.revents)).collect();
+        app.serve_sources(&polled);
         if ready(Src::Control) {
             if let Some(c) = control.as_ref() {
                 c.serve(|cmd| app.handle_ipc(cmd));

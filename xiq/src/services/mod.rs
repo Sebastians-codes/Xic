@@ -129,6 +129,14 @@ pub struct NowPlaying {
     pub art_url: String,
 }
 
+// ------------------------------------------------------ ended services --
+
+/// Whether `poll()`'s `revents` say the other end of a pipe or socket is
+/// gone. It then says so on every call: stop waiting on the descriptor.
+pub fn hung_up(revents: i16) -> bool {
+    revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
 // ------------------------------------------------------- volume events --
 
 /// Follows PulseAudio/PipeWire-Pulse events (`pactl subscribe`): its stdout

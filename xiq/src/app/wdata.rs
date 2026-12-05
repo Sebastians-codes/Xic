@@ -181,6 +181,8 @@ pub struct WData {
     art_prev: Option<Arc<Vec<u32>>>,
     art_fade: Tween,
     pub peak: Option<PeakReader>,
+    /// A capture ended: no new one before this.
+    capture_after: Option<Instant>,
     /// Bands for the wave player (fed by the same reader).
     spectrum: crate::services::spectrum::Spectrum,
     /// A wave player is out (only then is the spectrum fed and stepped).
@@ -219,6 +221,7 @@ impl Default for WData {
             art_prev: None,
             art_fade: Tween::out_cubic(1.0, 0.5),
             peak: None,
+            capture_after: None,
             spectrum: Default::default(),
             bands_on: false,
             vis_at: None,
@@ -232,7 +235,15 @@ impl Default for WData {
     }
 }
 
+/// How long after the audio capture ends before another is tried: without a
+/// sound server each one ends at once.
+pub(super) const CAPTURE_RETRY: Duration = Duration::from_secs(10);
+
 impl WData {
+    pub(super) fn may_capture(&self, now: Instant) -> bool {
+        self.capture_after.is_none_or(|after| now >= after)
+    }
+
     /// A 2 s sample: append to the histories and scroll it in.
     pub fn push_sample(&mut self, s: &crate::services::sys::Stats) {
         self.series.cpu.push(s.cpu);
@@ -461,7 +472,7 @@ impl AppState {
         // Audio capture only runs for the designs that show live audio: the wave
         // player and the audio meter.
         let want_peak = wave || self.widgets.any_style(W::Audio, crate::widgets::audio::METER);
-        if want_peak && self.wdata.peak.is_none() {
+        if want_peak && self.wdata.peak.is_none() && self.wdata.may_capture(Instant::now()) {
             self.wdata.peak = PeakReader::spawn();
         } else if !want_peak && self.wdata.peak.is_some() {
             self.wdata.peak = None;
@@ -556,9 +567,16 @@ impl AppState {
             Ok(None) => {}
             Err(()) => {
                 eprintln!("xiq: audio capture stopped");
-                self.wdata.peak = None;
+                self.capture_ended();
             }
         }
+    }
+
+    /// The level meter rests, and a new capture waits a while.
+    pub(super) fn capture_ended(&mut self) {
+        self.wdata.peak = None;
+        self.wdata.set_level(0.0);
+        self.wdata.capture_after = Some(Instant::now() + CAPTURE_RETRY);
     }
 }
 

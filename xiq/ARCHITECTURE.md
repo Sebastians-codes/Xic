@@ -34,6 +34,7 @@ model.rs      BarModel: shared state to display (pure)
 
 app/          orchestration
   mod.rs      AppState; event intake (MPRIS, volume, backlight, art, IPC)
+  sources.rs  the services' fds in the main poll(); an ended one is dropped
   surface.rs  Kind/sid, Surf (buffers, frame pacing, damage), Out
   render.rs   surface creation, frames for every surface
   input.rs    pointer + the hover state machine

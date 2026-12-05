@@ -237,6 +237,11 @@ pub fn run(args: &[String]) -> i32 {
         if pfds[1..].iter().any(|p| p.revents != 0) {
             st.on_media();
         }
+        // The art worker, if its pipe hung up (the player's bus says so
+        // itself in `on_media`).
+        if pfds[1..].iter().any(|p| Some(p.fd) == st.art_loader.as_ref().map(|l| l.fd()) && crate::services::hung_up(p.revents)) {
+            st.art_loader = None;
+        }
         if queue.dispatch_pending(&mut st).is_err() {
             break;
         }
@@ -371,7 +376,14 @@ impl State {
 
     /// Player or art news.
     fn on_media(&mut self) {
-        let changed = self.mpris.as_mut().is_some_and(|m| m.on_readable().unwrap_or(false));
+        let changed = match self.mpris.as_mut().map(|m| m.on_readable()) {
+            Some(Err(())) => {
+                eprintln!("xiq lock: session bus closed; now playing disabled");
+                self.mpris = None;
+                false
+            }
+            read => read == Some(Ok(true)),
+        };
         if changed {
             self.refresh_song();
         }

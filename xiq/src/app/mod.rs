@@ -42,6 +42,8 @@ mod surface;
 mod sys;
 mod fullbar;
 mod wdata;
+mod sources;
+pub use sources::Src;
 #[cfg(test)]
 pub fn wdata_for_preview() -> wdata::WData {
     wdata::WData::default()

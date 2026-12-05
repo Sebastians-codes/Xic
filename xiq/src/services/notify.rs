@@ -85,6 +85,11 @@ fn drain(fd: RawFd) {
 
 impl Notifier {
     pub fn spawn() -> Option<Self> {
+        Self::spawn_with(run)
+    }
+
+    /// With `serve` in the thread's place: tests give it one of their own.
+    pub(crate) fn spawn_with(serve: impl FnOnce(OwnedFd, Receiver<(u32, Reason)>, Sender<Event>, OwnedFd) -> Result<(), Box<dyn std::error::Error>> + Send + 'static) -> Option<Self> {
         let (wake, wake_w) = pipe()?;
         let (cmd_r, cmd_w) = pipe()?;
         let (tx, cmd_rx) = channel();
@@ -92,7 +97,7 @@ impl Notifier {
         std::thread::Builder::new()
             .name("xiq-notify".into())
             .spawn(move || {
-                if let Err(e) = run(cmd_r, cmd_rx, ev_tx, wake_w) {
+                if let Err(e) = serve(cmd_r, cmd_rx, ev_tx, wake_w) {
                     eprintln!("xiq: notifications: {e}");
                 }
             })
