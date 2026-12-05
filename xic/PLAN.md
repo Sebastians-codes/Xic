@@ -115,7 +115,9 @@ NVIDIA, whose driver stalls submissions that export one.
 
 ## CPU strategy
 
-- Single-threaded: one `poll()` loop, no locks, no thread wakeups.
+- Single-threaded: one `poll()` loop, no locks. The one exception is the
+  thread that waits for xic's frame on NVIDIA; it sleeps unless a frame is in
+  flight.
 - Wake only for work: a client message, an input event, a page flip, or an
   animation that is still moving. Never a timer that ticks "just in case".
 - Per input event: decode, hit-test, forward. Microseconds, zero allocations.
