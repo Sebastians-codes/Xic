@@ -25,7 +25,7 @@ the M2 layout spec and the default `config.rs`.
 ## The strip (per workspace)
 
 - Columns on a horizontal strip, windows stacked inside a column.
-- Gaps 4, default column width ½, presets ⅓ · ½ · ⅔ · full (`Mod+R` cycles),
+- Gaps 8, default column width ½, presets ⅓ · ½ · ⅔ · full (`Mod+R` cycles),
   `Mod+-` / `Mod+=` change width by 10%.
 - **Auto-full (replaces `autofull.py`):**
   - A workspace with exactly one tiled window shows it full width.
@@ -95,9 +95,9 @@ the M2 layout spec and the default `config.rs`.
 ## Look (effects: the user's daily setup, so M8 is required before switching)
 
 - Rounded corners 20 on every window, content clipped to them.
-- Opacity 0.95 focused / 0.90 unfocused, except ghostty, flow, Edge and
-  Brave (always opaque).
-- Blur behind every window and xiq's frosted surfaces: 3 passes, offset 4,
+- Nothing seen through: opacity 1.0 focused and unfocused. Where set below
+  that (`xic set`), ghostty, flow, Edge and Brave stay opaque.
+- Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,
   noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
 - Focus ring 1 px `#00000055`; no border, no shadow. xiq's theme picker sets
   the outline/shadow colours (today through `xiq.kdl`).

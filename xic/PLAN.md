@@ -827,8 +827,10 @@ measured since it stopped redrawing the panel's whole area, which cost the
 GPU 38 µs against 5); a still screen draws nothing.
 
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
-`active-opacity` and `inactive-opacity` (`config.rs`, `xic set`), off by
-default; SPEC.md's look is 20, 0, 0.95, 0.90. Both renderers draw the same
+`active-opacity` and `inactive-opacity` (`config.rs`, `xic set`). The library
+begins with them off; the xic binary starts with the user's look
+(`config::LOOK`: gaps 8, corners 20, opacity 1, blur, animations), put on as
+recorded settings. Both renderers draw the same
 edge (`render/round.rs` and the fragment shader), in the one pass. A
 fullscreen window stays square and opaque, popups too; a window one sees
 through has no black behind what it leaves uncovered. Opacity is per surface,
@@ -843,7 +845,7 @@ them already, and half as much again or more with them. On that busy machine
 (CPU means varying by about a third) the Vulkan differences are noise: they
 show no large cost, and a run on a quiet machine has yet to prove M8's.
 
-Open, close and move animations exist, on by default (`config::ANIMATIONS`;
+Open, close and move animations exist, on by default (`config::LOOK`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,
 `spring-stiffness` for sliding). A window grows in from nine tenths and
 clear (`desktop/fades.rs`, eased over 200 ms); a closing one shrinks out from
