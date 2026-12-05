@@ -171,11 +171,11 @@ pub const GLOBALS: &[Global] = &[
     },
 ];
 
-/// The highest registry name the fixed table uses; outputs are named after
-/// it.
-pub fn last_name(globals: &[Global]) -> u32 {
-    globals.len() as u32
-}
+/// Where the names of outputs begin, above any the table uses: fixed, so
+/// that a global added to the table renames no output, and older recordings
+/// still bind what they bound.
+pub const OUTPUT_NAMES: u32 = 1000;
+const _: () = assert!(GLOBALS.len() < OUTPUT_NAMES as usize);
 
 /// The globals a client may see, each with its registry name. A name is the
 /// table position plus one, the same for every client.

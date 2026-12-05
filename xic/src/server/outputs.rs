@@ -1,6 +1,8 @@
 //! The monitors clients are told about: one `wl_output` global each, which
 //! come and go.
 
+use super::registry::OUTPUT_NAMES;
+
 /// A monitor as `wl_output` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputInfo {
@@ -36,9 +38,8 @@ pub enum Change {
 }
 
 impl Outputs {
-    /// Adds or updates the monitor of that name. `after` is the last registry
-    /// name the fixed globals use.
-    pub fn set(&mut self, info: OutputInfo, after: u32) -> Change {
+    /// Adds or updates the monitor of that name.
+    pub fn set(&mut self, info: OutputInfo) -> Change {
         if let Some(found) = self.list.iter_mut().find(|o| o.info.name == info.name) {
             if found.info == info {
                 return Change::None;
@@ -46,8 +47,8 @@ impl Outputs {
             found.info = info;
             return Change::Updated(found.global);
         }
+        let global = OUTPUT_NAMES + self.made;
         self.made += 1;
-        let global = after + self.made;
         self.list.push(Output { global, info });
         Change::Added(global)
     }
@@ -84,11 +85,12 @@ mod tests {
     #[test]
     fn adds_updates_and_removes_with_names_never_reused() {
         let mut outputs = Outputs::default();
-        assert_eq!(outputs.set(info("a", 1), 10), Change::Added(11));
-        assert_eq!(outputs.set(info("a", 1), 10), Change::None);
-        assert_eq!(outputs.set(info("a", 2), 10), Change::Updated(11));
-        assert_eq!(outputs.remove("a"), Some(11));
+        let first = OUTPUT_NAMES;
+        assert_eq!(outputs.set(info("a", 1)), Change::Added(first));
+        assert_eq!(outputs.set(info("a", 1)), Change::None);
+        assert_eq!(outputs.set(info("a", 2)), Change::Updated(first));
+        assert_eq!(outputs.remove("a"), Some(first));
         assert_eq!(outputs.remove("a"), None);
-        assert_eq!(outputs.set(info("a", 2), 10), Change::Added(12));
+        assert_eq!(outputs.set(info("a", 2)), Change::Added(first + 1));
     }
 }

@@ -5,6 +5,8 @@ mod client;
 
 use client::{Scenario, Seen};
 use wire::proto::{Iface, wl_display, wl_fixes};
+use xic::backend::Event;
+use xic::event_loop::Input;
 use xic::handlers;
 use xic::server::{Global, Settings};
 
@@ -142,4 +144,17 @@ fn bad_binds_are_errors() {
             })
             .expect_error(wl_display::error::INVALID_OBJECT);
     }
+}
+
+/// So that a new global renames no output, and older recordings keep their
+/// binds.
+#[test]
+fn an_outputs_name_stays_whatever_the_table_of_globals_holds() {
+    let named = |settings| {
+        let size = layout::Size { w: 800, h: 600 };
+        let screen = Input::Backend(Event::Resized(size));
+        let mut s = Scenario::with(settings).input(screen).client("a");
+        s.make(|_, c| c.global("wl_output").expect("a monitor").0)
+    };
+    assert_eq!(named(gated()), named(Settings::default()));
 }

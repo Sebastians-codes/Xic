@@ -5,7 +5,7 @@ use std::os::fd::OwnedFd;
 use wire::proto::{Iface, wl_output, wl_registry};
 
 use super::outputs::Change;
-use super::{ClientId, Cx, Data, Fault, OutputInfo, Server, registry};
+use super::{ClientId, Cx, Data, Fault, OutputInfo, Server};
 use crate::surface::shm::Memory;
 
 /// The `wl_output` version served.
@@ -97,8 +97,7 @@ impl Server {
 
     /// A monitor appeared or changed.
     pub fn set_output(&mut self, info: OutputInfo) {
-        let after = registry::last_name(self.shared.globals);
-        match self.shared.outputs.set(info, after) {
+        match self.shared.outputs.set(info) {
             Change::None => {}
             Change::Added(global) => self.each_client(|cx| cx.announce_output(global, true)),
             Change::Updated(global) => self.each_client(|cx| {
