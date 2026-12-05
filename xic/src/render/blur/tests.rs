@@ -141,21 +141,47 @@ fn a_picture_made_anew_makes_those_over_it_that_see_it_anew_too() {
     assert_eq!(made(&mut blurs, &stacked(9)), [BAR, panel]);
 }
 
+/// The damage of a frame going from `old` to `new`, blurs spread.
+fn spread(old: &Scene, new: &Scene) -> Vec<Rect> {
+    let mut damage = Vec::new();
+    cpu::damage(Some(old), new, &mut damage);
+    Spread::default().spread(Some(old), new, &mut damage);
+    damage
+}
+
 #[test]
-fn a_change_within_reach_damages_the_whole_blurred_area_and_one_beyond_does_not() {
-    let scene = scene(LOW, 2, 3);
+fn a_change_under_within_reach_damages_the_whole_blurred_area_and_one_beyond_does_not() {
     let near = rect(100, 50, 4, 4);
-    let mut damage = vec![near];
-    spread(&scene, &mut damage);
-    assert_eq!(damage, [near, BAR]);
+    assert_eq!(spread(&scene(near, 2, 3), &scene(near, 9, 3)), [near, BAR]);
     let far = rect(100, 100, 4, 4);
-    let mut damage = vec![far];
-    spread(&scene, &mut damage);
-    assert_eq!(damage, [far]);
+    assert_eq!(spread(&scene(far, 2, 3), &scene(far, 9, 3)), [far]);
     // What overlaps is joined: nothing is drawn twice.
-    let mut damage = vec![rect(0, 20, 10, 30)];
-    spread(&scene, &mut damage);
-    assert_eq!(damage, [rect(0, 0, 400, 50)]);
+    let across = rect(0, 20, 10, 30);
+    let joined = spread(&scene(across, 2, 3), &scene(across, 9, 3));
+    assert_eq!(joined, [rect(0, 0, 400, 50)]);
+}
+
+#[test]
+fn a_small_change_over_a_blurred_surface_draws_only_that_rect() {
+    let own = rect(10, 10, 20, 20);
+    assert_eq!(spread(&scene(LOW, 2, 3), &scene(LOW, 2, 4)), [own]);
+}
+
+#[test]
+fn a_picture_that_changes_changes_those_over_it_that_see_it() {
+    let panel = rect(0, 30, 100, 100);
+    let far = rect(300, 200, 50, 50);
+    let window = rect(100, 0, 20, 20);
+    let stacked = |colour| {
+        let mut scene = scene(window, colour, 3);
+        scene.elements.push(backdrop(2, panel));
+        scene.elements.push(backdrop(3, far));
+        scene
+    };
+    // The window is under the bar and out of the panel's reach: the panel
+    // changes only because the bar's picture, which it sees, does.
+    let damage = spread(&stacked(2), &stacked(9));
+    assert_eq!(damage, [rect(0, 0, 400, 130)]);
 }
 
 #[test]

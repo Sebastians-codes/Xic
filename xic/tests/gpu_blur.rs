@@ -9,7 +9,7 @@ mod validated;
 use layout::{Rect, Size};
 use validated::Validated;
 use xic::backend::gpu_choice;
-use xic::render::blur::{self, Blur};
+use xic::render::blur::{Blur, Spread};
 use xic::render::cpu::{self, NoPixels};
 use xic::render::scene::{Backdrop, Content, Element, Scene, SurfaceKey};
 use xic::render::vulkan::Renderer;
@@ -137,10 +137,32 @@ fn drawing_only_the_damage_gives_the_picture_drawing_all_gives() {
     drawn(&mut partly, &before);
     let mut areas = Vec::new();
     cpu::damage(Some(&before), &after, &mut areas);
-    blur::spread(&after, &mut areas);
+    Spread::default().spread(Some(&before), &after, &mut areas);
     partly.draw_image(0, &after, &areas, &mut NoPixels).unwrap();
     let (got, wanted) = (read(&mut partly), drawn(&mut wholly, &after));
     let off = got.iter().zip(&wanted).position(|(a, b)| a != b);
     let found = off.map(|i| (i as i32 % SIZE.w, i as i32 / SIZE.w, got[i], wanted[i]));
     assert_eq!(found, None, "x, y, damage only, whole");
+}
+
+#[test]
+fn a_small_change_over_the_blur_drawn_alone_gives_the_picture_drawing_all_gives() {
+    let _validated = Validated::ask();
+    let (mut partly, mut wholly) = (renderer(), renderer());
+    let over = |colour| {
+        let mut scene = scene(300, 0, 12);
+        scene
+            .elements
+            .push(fill(Rect::new(280, 130, 40, 16), colour));
+        scene
+    };
+    let (before, after) = (over(0xff_0000), over(0x00_ff00));
+    drawn(&mut partly, &before);
+    let mut areas = Vec::new();
+    cpu::damage(Some(&before), &after, &mut areas);
+    Spread::default().spread(Some(&before), &after, &mut areas);
+    assert_eq!(areas, [Rect::new(280, 130, 40, 16)]);
+    partly.draw_image(0, &after, &areas, &mut NoPixels).unwrap();
+    assert_eq!(partly.blurred(), 1, "its picture is kept");
+    assert_eq!(read(&mut partly), drawn(&mut wholly, &after));
 }

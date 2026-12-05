@@ -745,16 +745,18 @@ again into scratch pictures from the frame's own rectangles, halved
 `blur-passes` times and doubled back up, with SPEC.md's saturation and grain
 on the last step; one picture per surface in the textures' last 16 places,
 sampled by the backdrop pieces in the one draw, with the corners of what asks
-for it. A change within a blur's reach redraws its whole area; frames with
-nothing changed under a blur record no pass. The nested window says blur can
+for it. A change under a blur, within its reach, redraws its whole area; one
+over it redraws only itself, from the kept picture. Frames with nothing
+changed under a blur record no pass. The nested window says blur can
 be had while Vulkan draws it, and that is recorded. The CPU renderer never
 blurs. Cost per frame, measured (`xic-bench --vulkan --blur`, 2560x1600 on
 the RTX 4070, loaded machine): CPU median 4-5 µs without blur, 27-30 µs with;
 GPU mean 88-99 µs without, 185-193 µs with (p95 114 to 220 µs). A change away
 from every blur makes no picture and costs the GPU nothing more (5 µs both);
 one behind a blurred panel makes one picture a frame (GPU 131 against 5 µs,
-CPU 25 against 8); one on top of it makes none but redraws the panel's whole
-area (GPU 38 against 5); a still screen draws nothing.
+CPU 25 against 8); one on top of it makes none and redraws only itself (not
+measured since it stopped redrawing the panel's whole area, which cost the
+GPU 38 µs against 5); a still screen draws nothing.
 
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
 `active-opacity` and `inactive-opacity` (`config.rs`, `xic set`), off by
@@ -764,7 +766,7 @@ fullscreen window stays square and opaque, popups too; a window one sees
 through has no black behind what it leaves uncovered. Opacity is per surface,
 so a subsurface over its window is seen through twice; each surface of a
 layer surface is rounded on its own. SPEC.md's apps that are always opaque are
-(`config::always_opaque`). Not yet: setting these over `xic_shell_v1`.
+(`config::always_opaque`).
 Frame cost with them on: to be measured (`xic-bench --effects`).
 
 Open, close and move animations exist, on by default (`config::ANIMATIONS`;
