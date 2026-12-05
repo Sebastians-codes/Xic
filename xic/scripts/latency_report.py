@@ -330,9 +330,14 @@ def tty(name, reads, xic, recv, commits, shown, log):
     to whatever had the pointer while the window came up. The window's
     motions and xic's inputs are paired by time, never by count: the window
     also hears a few motions xic makes itself, not from the mouse."""
-    first = heard_from(xic["inputs"], reads, recv.lines[0][0])
+    # phase() reports a window that heard nothing before coming here; this
+    # holds without it too.
+    first = heard_from(xic["inputs"], reads, recv.lines[0][0]) if recv.lines else None
     if first:
         reads = [r for r in reads if r[1] >= first[1]]
+    if not reads or not recv.lines:
+        print("the window heard no motion: nothing to follow")
+        return
     starts, last = [], None
     for begun, read, count, newest in reads:
         if last is None or begun - last >= STILL:
