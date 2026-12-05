@@ -6,19 +6,23 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use layout::{Rect, Size};
 use wire::codec::Out;
 use wire::proto::xdg_wm_base;
 use xic::backend::Event;
 use xic::backend::fence::Fake;
 use xic::event_loop::{EventLoop, Input};
-use xic::server::{ClientId, Object};
+use xic::render::cpu::Canvas;
+use xic::server::{ClientId, Object, Settings};
 
-use crate::client::{Seen, Shell, TestClient, screen, settle};
+use crate::client::{Seen, Shell, TestClient, settle};
 use crate::dice::Dice;
 use crate::sharing::{NODE, offered};
 use crate::types::Types;
 use crate::watchdog::Watchdog;
 
+/// Small, so that drawing it costs little.
+const SCREEN: Size = Size { w: 320, h: 200 };
 /// How many things happen in a session.
 const STEPS: u32 = 600;
 
@@ -137,7 +141,8 @@ fn newcomer(server: &mut EventLoop, dice: &mut Dice) -> Hostile {
 
 impl Session {
     fn new(seed: u64) -> Self {
-        let mut server = screen();
+        let mut server = EventLoop::headless(Settings::default());
+        server.input(Input::Backend(Event::Resized(SCREEN)));
         server.offer_dmabuf(NODE, offered());
         let fences = Fake::default();
         server.use_fences(fences.clone());
@@ -160,7 +165,7 @@ impl Session {
 
     /// Something the user, the display or the clock does.
     fn happening(&mut self) {
-        let at = |dice: &mut Dice| dice.below(2700) as i32 - 50;
+        let at = |dice: &mut Dice| dice.below(400) as i32 - 40;
         let event = match self.dice.below(8) {
             0 | 1 => Event::Pointer {
                 x: at(&mut self.dice),
@@ -212,6 +217,20 @@ impl Session {
         moved
     }
 
+    /// Draws what the monitor shows, reading clients' pixels as a display
+    /// would: their sizes, crops and transforms meet the renderer here.
+    fn draw(&mut self) {
+        self.server.with_pixels(|scene, pixels| {
+            let size = scene.size;
+            let mut buffer = vec![0; (size.w.max(0) * size.h.max(0)) as usize];
+            let mut canvas = Canvas {
+                pixels: &mut buffer,
+                size,
+            };
+            canvas.draw(scene, &[Rect::new(0, 0, size.w, size.h)], pixels);
+        });
+    }
+
     /// Reads and discards what the server sent, descriptors and all.
     fn drain(&mut self) {
         for client in &mut self.hostile {
@@ -250,7 +269,8 @@ impl Session {
                 self.deliver(at, out);
             }
             72..86 => self.happening(),
-            86..98 => moved = self.passing(),
+            86..96 => moved = self.passing(),
+            96..98 => self.draw(),
             98 => self.drain(),
             // Gone without a word, perhaps in the middle of a message.
             _ => {
