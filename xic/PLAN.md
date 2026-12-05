@@ -115,7 +115,9 @@ NVIDIA, whose driver stalls submissions that export one.
 
 ## CPU strategy
 
-- Single-threaded: one `poll()` loop, no locks, no thread wakeups.
+- Single-threaded: one `poll()` loop, no locks. The one exception is the
+  thread that waits for xic's frame on NVIDIA; it sleeps unless a frame is in
+  flight.
 - Wake only for work: a client message, an input event, a page flip, or an
   animation that is still moving. Never a timer that ticks "just in case".
 - Per input event: decode, hit-test, forward. Microseconds, zero allocations.
@@ -545,7 +547,11 @@ holding the one before (NVIDIA's Vulkan uses it for FIFO swapchains). With
 `commit-timing-v1` a commit takes effect just after the refresh before the
 first one at or after its time (a refresh earlier where the host shows
 xic's pictures that much later, as niri does; xic measures it); `tearing-control-v1` hints are kept for M7
-and nested pictures never tear. Not yet: explicit sync
+and nested pictures never tear. A client with nothing in sight keeps its
+queued and timed commits until seen, so its later requests (destroying a
+window nobody sees, say) wait too, or end with its disconnect. On NVIDIA a
+second thread waits for each nested frame and tells the loop through an
+`eventfd`; clients get no buffer back meanwhile. Not yet: explicit sync
 toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 

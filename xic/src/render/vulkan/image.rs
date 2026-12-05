@@ -18,6 +18,11 @@ pub struct Image {
     pub view: vk::ImageView,
     /// Draws into this image; recorded once.
     pub draw: vk::CommandBuffer,
+    /// Gives it its first layout, ahead of the first draw: submitted with
+    /// that, so making an image waits for nothing.
+    pub first: vk::CommandBuffer,
+    /// Nothing has been drawn into it yet.
+    pub fresh: bool,
     /// It belongs to the host between frames.
     pub shared: bool,
 }
@@ -28,7 +33,8 @@ impl Drop for Image {
         // flight when the renderer drops an image.
         unsafe {
             if self.draw != vk::CommandBuffer::null() {
-                self.device.free_command_buffers(self.pool, &[self.draw]);
+                self.device
+                    .free_command_buffers(self.pool, &[self.draw, self.first]);
             }
             self.device.destroy_image_view(self.view, None);
             self.device.destroy_image(self.raw, None);
@@ -65,6 +71,8 @@ impl Image {
             memory: vk::DeviceMemory::null(),
             view: vk::ImageView::null(),
             draw: vk::CommandBuffer::null(),
+            first: vk::CommandBuffer::null(),
+            fresh: true,
             shared,
         }
     }
@@ -110,7 +118,7 @@ impl Image {
         Ok((image, described))
     }
 
-    /// Binds the memory, makes the view and a command buffer.
+    /// Binds the memory, makes the view and the command buffers.
     fn finish(&mut self, device: &Device) -> Result<(), Error> {
         let view = vk::ImageViewCreateInfo::default()
             .image(self.raw)
@@ -119,7 +127,7 @@ impl Image {
             .subresource_range(colour_range());
         let buffers = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.pool)
-            .command_buffer_count(1);
+            .command_buffer_count(2);
         // SAFETY: the image and memory made for it, bound once.
         unsafe {
             call(
@@ -134,7 +142,7 @@ impl Image {
                 "vkAllocateCommandBuffers",
                 device.raw.allocate_command_buffers(&buffers),
             )?;
-            self.draw = buffers[0];
+            (self.draw, self.first) = (buffers[0], buffers[1]);
         }
         Ok(())
     }

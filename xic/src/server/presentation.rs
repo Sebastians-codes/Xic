@@ -145,7 +145,7 @@ impl Server {
         self.every_client(|cx| cx.answer(picture, shown));
     }
 
-    fn every_client(&mut self, mut act: impl FnMut(&mut Cx<'_>) -> Result<(), Fault>) {
+    pub(super) fn every_client(&mut self, mut act: impl FnMut(&mut Cx<'_>) -> Result<(), Fault>) {
         for index in 0..self.clients.capacity() {
             let Some(id) = self.clients.handle_at(index) else {
                 continue;

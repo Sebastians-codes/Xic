@@ -21,6 +21,7 @@ mod objects;
 mod outputs;
 mod paint;
 mod presentation;
+mod reading;
 pub mod registry;
 mod resources;
 mod screens;
@@ -148,6 +149,9 @@ pub struct Shared {
     pub warp: Option<(i32, i32)>,
     /// Counts the frames shown.
     pub frames: u64,
+    /// A frame is reading clients' dmabufs and nothing carries its fence to
+    /// them.
+    pub reading: bool,
     /// The number of the latest picture made for a display that says when it
     /// shows them; 0 if none was.
     pub composed: u64,
@@ -243,6 +247,7 @@ impl Server {
                 dismissed: None,
                 warp: None,
                 frames: 0,
+                reading: false,
                 composed: 0,
                 display: None,
                 latency: timing::Latency::default(),

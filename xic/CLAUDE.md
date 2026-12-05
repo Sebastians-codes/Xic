@@ -113,8 +113,9 @@ plugins, no scripting. Features are switched by `const` bools in
   not budgeted. Targets: **< 20 MiB of our own plus buffers** with a few
   windows open, 0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report
   measured numbers, never estimates.
-- Single-threaded. A second thread needs a recorded decision and a
-  measurement showing why.
+- Single-threaded, with one exception: on NVIDIA one waiter thread blocks on
+  the in-flight frame's fence and wakes the loop through an `eventfd`. Any
+  other thread needs a recorded decision and a measurement showing why.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
   on frames where they don't change anything.
 

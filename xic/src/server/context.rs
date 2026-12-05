@@ -58,6 +58,9 @@ impl Cx<'_> {
                 Ok(())
             }
             Effect::Drop(buffer, point) => {
+                if self.defer(buffer, point) {
+                    return Ok(());
+                }
                 if let Some(number) = point {
                     synced::release(self, buffer, number);
                 }

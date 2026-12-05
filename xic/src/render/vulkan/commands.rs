@@ -4,7 +4,8 @@
 //! fence that says a submission is done and the two timestamps around the
 //! drawing.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
+use std::time::Duration;
 
 use ash::vk;
 
@@ -14,6 +15,11 @@ use super::image::{Image, colour_range, extent};
 use super::pipeline::Pipeline;
 use super::signal::Signal;
 use super::{Error, call, select};
+use crate::backend::poll::PollSet;
+use crate::backend::waiter::Waiter;
+
+/// A frame that takes longer than this is a broken GPU.
+const LIMIT: u64 = Duration::from_secs(2).as_nanos() as u64;
 
 pub struct Commands {
     device: ash::Device,
@@ -32,6 +38,10 @@ pub struct Commands {
     signal: Option<Signal>,
     /// The fence of the last such frame, until taken.
     exported: Option<OwnedFd>,
+    /// Where such frames cannot be fenced, the thread that waits for them.
+    waiter: Option<Waiter>,
+    /// It waits for the last submission: the fence is its until it says.
+    watched: bool,
     /// The next wait is to fail.
     spoilt: bool,
 }
@@ -43,6 +53,8 @@ impl Drop for Commands {
         unsafe {
             let _ = self.device.device_wait_idle();
             self.signal = None;
+            // Joined before the fence it waits on goes.
+            self.waiter = None;
             self.device.destroy_query_pool(self.times, None);
             self.device.destroy_fence(self.fence, None);
             self.device.destroy_command_pool(self.pool, None);
@@ -64,6 +76,8 @@ impl Commands {
             times: vk::QueryPool::null(),
             signal: Signal::new(device),
             exported: None,
+            waiter: None,
+            watched: false,
             spoilt: false,
         };
         let pool = vk::CommandPoolCreateInfo::default()
@@ -88,7 +102,20 @@ impl Commands {
             commands.fence = call("vkCreateFence", raw.create_fence(&fence, None))?;
             commands.times = call("vkCreateQueryPool", raw.create_query_pool(&times, None))?;
         }
+        if commands.signal.is_none() && device.gpu.export {
+            commands.waiter = Some(commands.fence_waiter()?);
+        }
         Ok(commands)
+    }
+
+    /// A thread that waits on our fence when told to.
+    fn fence_waiter(&self) -> Result<Waiter, Error> {
+        let (device, fences) = (self.device.clone(), [self.fence]);
+        // SAFETY: the fence outlives the thread, which is joined before it is
+        // destroyed, and the thread waits only while a submission is in
+        // flight, during which no one resets or submits it.
+        let wait = move || unsafe { device.wait_for_fences(&fences, true, LIMIT) }.is_ok();
+        Waiter::new(wait).map_err(|_| Error::Call("starting the waiter", vk::Result::ERROR_UNKNOWN))
     }
 
     /// Records into `cmd` what `fill` adds.
@@ -112,8 +139,7 @@ impl Commands {
         }
     }
 
-    /// Records the draw of a new image, and submits its first layout, which
-    /// the caller waits for.
+    /// Records a new image's draw and its first layout.
     pub fn prepare(
         &mut self,
         image: &Image,
@@ -122,13 +148,12 @@ impl Commands {
         textures: vk::DescriptorSet,
     ) -> Result<(), Error> {
         self.record_draw(image, frame, pipeline, textures)?;
-        // SAFETY: the idle `once`, and a new image.
+        // SAFETY: the new image's own buffer, never submitted.
         unsafe {
-            self.record(self.once, |cmd| {
+            self.record(image.first, |cmd| {
                 self.turn(cmd, image, Turn::First);
-            })?;
+            })
         }
-        self.submit(&[self.once], &[])
     }
 
     /// Records an image's draw, again if what it draws from changed. No
@@ -262,14 +287,30 @@ impl Commands {
     /// Submits a frame: the image's draw, with what was recorded before and
     /// after it.
     pub fn submit_frame(&mut self, image: &Image, before: bool, after: bool) -> Result<(), Error> {
-        let all = [self.upload, image.draw, self.after];
-        let (from, to) = (usize::from(!before), 2 + usize::from(after));
+        let parts = [
+            (before, self.upload),
+            (image.fresh, image.first),
+            (true, image.draw),
+            (after, self.after),
+        ];
+        let mut wanted = [vk::CommandBuffer::null(); 4];
+        let mut count = 0;
+        for (_, buffer) in parts.into_iter().filter(|part| part.0) {
+            wanted[count] = buffer;
+            count += 1;
+        }
+        let all = &wanted[..count];
         self.exported = None;
         let signal = self.signal.as_ref().filter(|_| image.shared);
         let Some(signal) = signal else {
-            return self.submit(&all[from..to], &[]);
+            self.submit(all, &[])?;
+            if let Some(waiter) = self.waiter.as_ref().filter(|_| image.shared) {
+                // Without the thread the frame is simply waited for.
+                self.watched = waiter.start().is_ok();
+            }
+            return Ok(());
         };
-        self.submit(&all[from..to], &[signal.semaphore])?;
+        self.submit(all, &[signal.semaphore])?;
         self.exported = signal.export()?;
         Ok(())
     }
@@ -280,8 +321,45 @@ impl Commands {
         self.exported.take()
     }
 
+    /// Readable once the waiting thread is done with the last frame; `None`
+    /// unless it waits for it.
+    pub fn watched(&self) -> Option<BorrowedFd<'_>> {
+        let waiter = self.waiter.as_ref().filter(|_| self.watched)?;
+        Some(waiter.done())
+    }
+
+    /// Takes the waiting thread's word if it has given it, or waits at most
+    /// `limit` nanoseconds for it: after that the fence is ours again. False
+    /// while it is still the thread's.
+    fn reclaim(&mut self, limit: u64) -> Result<bool, Error> {
+        if !self.watched {
+            return Ok(true);
+        }
+        let lost = Error::Call("waiting for the waiter", vk::Result::TIMEOUT);
+        let Some(waiter) = &self.waiter else {
+            return Err(lost);
+        };
+        if limit > 0 {
+            let mut polled = PollSet::default();
+            polled.watch(waiter.done(), false);
+            let waited = polled.wait(Some(Duration::from_nanos(limit)));
+            waited.map_err(|_| Error::Call("poll", vk::Result::ERROR_UNKNOWN))?;
+        }
+        match waiter.finished() {
+            Ok(None) if limit == 0 => Ok(false),
+            Ok(Some(true)) => {
+                self.watched = false;
+                Ok(true)
+            }
+            _ => Err(lost),
+        }
+    }
+
     /// Whether the last submission is done, without waiting.
-    pub fn done(&self) -> Result<bool, Error> {
+    pub fn done(&mut self) -> Result<bool, Error> {
+        if self.watched {
+            return self.reclaim(0);
+        }
         // SAFETY: our fence.
         call("vkGetFenceStatus", unsafe {
             self.device.get_fence_status(self.fence)
@@ -351,6 +429,9 @@ impl Commands {
         if std::mem::take(&mut self.spoilt) {
             // The fence stays in use, as after a real timeout.
             return Err(Error::Call("vkWaitForFences", vk::Result::TIMEOUT));
+        }
+        if !self.reclaim(limit)? {
+            return Err(Error::Call("waiting for the waiter", vk::Result::TIMEOUT));
         }
         let fences = [self.fence];
         // SAFETY: our fence, submitted with the work waited for.
