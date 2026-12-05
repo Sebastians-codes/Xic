@@ -23,6 +23,7 @@ fn every_record() -> Vec<Record<'static>> {
         Event::Wheel { down: false },
         Event::Frame,
         Event::Covered,
+        Event::Darkened,
         Event::Closed,
         Event::Pointer { x: -4, y: i32::MAX },
         Event::PointerLeft,

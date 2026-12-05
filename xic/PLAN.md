@@ -804,7 +804,8 @@ blank where there is none. Moving the pointer onto a monitor focuses it.
 Surfaces hear which monitor they are on and its scale, and a monitor's frames
 and presentation reach only its own. Picture numbers are not shared between
 monitors. A locker is told `locked` only once every monitor there is has shown
-a picture of it covered; one plugged in meanwhile has to as well. A chosen
+a picture of it covered; one plugged in meanwhile has to as well, and one
+taken from us, as on a terminal switch, again (`Event::Darkened`). A chosen
 scale stays with a monitor that goes and comes back, and a monitor keeps its
 distance to those left of and above it as scales change their logical sizes
 (`desktop/monitors/spread.rs`). A commit waiting for its time is let go by the

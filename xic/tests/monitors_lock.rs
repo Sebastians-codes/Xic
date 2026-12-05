@@ -98,6 +98,20 @@ fn a_monitor_plugged_back_has_shown_nothing_of_the_lock_yet() {
     assert!(!c.seen.contains(&Seen::Locked(lock)), "{:?}", c.seen);
 }
 
+/// The tty's display is taken from us, as on a terminal switch.
+#[test]
+fn a_cover_shown_before_the_display_was_taken_counts_no_longer() {
+    let (mut server, mut c, lock) = asking();
+    shows(&mut server, 1);
+    server.input(Input::Monitor(1, Event::Darkened));
+    shows(&mut server, 0);
+    c.roundtrip(&mut server);
+    assert!(!c.seen.contains(&Seen::Locked(lock)), "{:?}", c.seen);
+    shows(&mut server, 1);
+    c.roundtrip(&mut server);
+    assert!(c.seen.contains(&Seen::Locked(lock)), "{:?}", c.seen);
+}
+
 /// The tty's primary display names the monitor the backend has of its own.
 #[test]
 fn the_backends_own_monitor_can_be_said_to_be_a_display() {

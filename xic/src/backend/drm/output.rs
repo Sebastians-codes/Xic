@@ -401,6 +401,7 @@ impl Drm {
                 let lost = Event::Discarded { picture };
                 self.heard.push((screen.number, lost));
             }
+            self.heard.push((screen.number, Event::Darkened));
         }
         if let Err(error) = self.gpu.renderer.finish() {
             crate::log!(Level::Warn, "Vulkan: {error}");

@@ -121,6 +121,8 @@ pub enum Event {
     },
     /// A picture of the locked screen was drawn.
     Covered,
+    /// The monitor is another's now: what it showed is on it no longer.
+    Darkened,
     /// It showed that picture.
     Presented {
         picture: u32,

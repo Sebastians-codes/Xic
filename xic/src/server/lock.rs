@@ -175,7 +175,8 @@ impl Lock {
         Some(who)
     }
 
-    /// Monitor `monitor` is gone: another of its number starts anew.
+    /// Monitor `monitor` is gone, or its picture is: whatever has its number
+    /// next starts anew.
     pub fn left(&mut self, monitor: u32) {
         self.covers.retain(|c| c.monitor != monitor);
     }

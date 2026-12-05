@@ -279,7 +279,7 @@ impl Server {
         self.shared.lock.undrawn(monitor)
     }
 
-    /// Monitor `monitor` is gone.
+    /// Monitor `monitor` is gone, or shows nothing of ours any more.
     pub fn lock_left(&mut self, monitor: u32) {
         self.shared.lock.left(monitor);
     }

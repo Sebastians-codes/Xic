@@ -56,6 +56,8 @@ impl EventLoop {
             Event::Drawn => self.server.set_reading(false),
             Event::Composed { picture } => self.server.composed(picture, on),
             Event::Covered => self.server.lock_drawn(number),
+            // A cover it showed has to be shown again.
+            Event::Darkened => self.server.lock_left(number),
             Event::Presented {
                 picture,
                 at,

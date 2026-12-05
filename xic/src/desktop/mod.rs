@@ -291,6 +291,7 @@ impl Desktop {
             Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(number, refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
+            Event::Darkened => {}
             Event::Reading | Event::Drawn => {}
             Event::Closed => self.quit = true,
         }
