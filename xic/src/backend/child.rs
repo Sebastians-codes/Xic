@@ -97,10 +97,21 @@ mod tests {
     use std::os::fd::{AsRawFd, RawFd};
     use std::path::PathBuf;
     use std::process::Stdio;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use super::*;
     use crate::backend::trusted;
     use crate::scratch::Scratch;
+
+    /// Held by each test that leaves a descriptor open to be passed on, from
+    /// before it does until its program has been checked: the table is all
+    /// the tests', and one made between another's marking and its fork would
+    /// reach that one's program.
+    static LEAKING: Mutex<()> = Mutex::new(());
+
+    fn alone() -> MutexGuard<'static, ()> {
+        LEAKING.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// A descriptor above the usual ones that an `exec` would pass on, as the
     /// NVIDIA driver's pipe is.
@@ -139,6 +150,7 @@ mod tests {
 
     #[test]
     fn a_started_program_gets_no_descriptor_it_was_not_meant_to() {
+        let _alone = alone();
         let _stray = leaked(200);
         let (_dir, path) = output("plain");
         let mut command = Command::new("ls");
@@ -149,6 +161,7 @@ mod tests {
 
     #[test]
     fn a_trusted_program_gets_its_socket_besides_and_nothing_else() {
+        let _alone = alone();
         let _stray = leaked(201);
         let (_dir, path) = output("trusted");
         let (child, _socket) = trusted::start(&["ls", "/proc/self/fd"], |command| {
