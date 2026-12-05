@@ -98,10 +98,17 @@ impl Writer {
         })
     }
 
-    /// Queues a line; false if it was dropped.
+    /// Queues a line; false if it was dropped. The writer sleeps only on
+    /// an empty queue, so only a line into one wakes it: the rest cost the
+    /// append alone, no system call.
     pub fn push(&self, write: impl FnOnce(&mut Vec<u8>)) -> bool {
-        let queued = locked(&self.shared).push(write);
-        self.shared.wake.notify_one();
+        let mut queue = locked(&self.shared);
+        let asleep = queue.idle();
+        let queued = queue.push(write);
+        drop(queue);
+        if asleep {
+            self.shared.wake.notify_one();
+        }
         queued
     }
 
