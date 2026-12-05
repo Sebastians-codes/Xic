@@ -24,14 +24,16 @@ fn accepts_the_gpus_images_as_framebuffers_of_the_displays_plane() {
             h: plan.mode.vdisplay.into(),
         };
         println!(
-            "{}: {} \"{}\" {}x{} at {} mHz, {} layouts",
+            "{}: {} \"{}\" {}x{} at {} mHz, {} layouts, VRR {}, tearing flips {}",
             path.display(),
             plan.name,
             plan.id,
             size.w,
             size.h,
             choose::millihertz(&plan.mode),
-            plan.modifiers.len()
+            plan.modifiers.len(),
+            plan.vrr_capable,
+            plan.tears
         );
         assert!(size.w > 0 && size.h > 0 && plan.mode.vrefresh > 0);
         // Made on the card's own descriptor, and again as a monitor plugged

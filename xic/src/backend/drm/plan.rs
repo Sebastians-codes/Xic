@@ -33,6 +33,8 @@ pub struct Plan {
     pub cursor_size: Option<(u32, u32)>,
     /// The display's refresh rate can follow the pictures shown (VRR).
     pub vrr_capable: bool,
+    /// The card takes atomic flips that tear.
+    pub tears: bool,
 }
 
 fn failed(what: impl std::fmt::Display) -> io::Error {
@@ -162,6 +164,7 @@ fn plan(
         modifiers,
         cursor_size: None,
         vrr_capable: capable && pipe.vrr.is_some(),
+        tears: card.has(uapi::CAP_ATOMIC_ASYNC_PAGE_FLIP),
     })
 }
 

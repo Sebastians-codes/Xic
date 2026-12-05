@@ -65,7 +65,7 @@ impl Drm {
 
     /// Has each screen give up what the console would not: the cursor and a
     /// varying refresh rate.
-    fn quiet(&mut self) {
+    pub(super) fn quiet(&mut self) {
         for screen in &mut self.screens {
             screen.quiet(&self.card);
         }
@@ -74,7 +74,7 @@ impl Drm {
 
     /// Waits, not for long, until no commit of ours is under way, nor `lit`
     /// of those that light displays to be left.
-    fn hear(&mut self, mut lit: usize) {
+    pub(super) fn hear(&mut self, mut lit: usize) {
         let end = Instant::now() + PATIENCE;
         let mut buffer = [0; 1024];
         let mut polled = PollSet::default();

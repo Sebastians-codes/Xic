@@ -19,7 +19,10 @@ impl Screen {
         let token = u64::from(self.number) << 32 | u64::from(commit.picture);
         let flags = uapi::PAGE_FLIP_EVENT | uapi::ATOMIC_NONBLOCK | uapi::ATOMIC_ALLOW_MODESET;
         match card.commit(&request, flags, token) {
-            Ok(()) => self.flips.committed(commit),
+            Ok(()) => {
+                self.flips.committed(commit);
+                self.vrr.fixed();
+            }
             Err(error) => {
                 crate::log!(Level::Debug, "{}: left as it is: {error}", self.plan.name);
             }

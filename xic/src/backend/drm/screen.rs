@@ -2,7 +2,7 @@
 //! the commits that flip between them.
 
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use layout::{Rect, Size};
@@ -10,19 +10,19 @@ use layout::{Rect, Size};
 use super::atomic::{Other, Pipe, Request};
 use super::card::Card;
 use super::flips::{Commit, Flips, IMAGES, Source};
-use super::plan::{self, Plan};
+use super::plan::Plan;
 use super::scanout::{self, Scanout};
 use super::screens::Key;
-use super::uapi;
+use super::tearing::Tearing;
 use super::vrr::Vrr;
 use crate::backend::nested::Presented;
 use crate::config;
-use crate::log::Level;
 use crate::render::blur::Spread;
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 
+mod commit;
 mod direct;
 mod leaving;
 mod pointer;
@@ -60,6 +60,7 @@ pub struct Screen {
     pub vblank: Option<Duration>,
     pub flips: Flips,
     pub vrr: Vrr,
+    pub tearing: Tearing,
     /// The number of the picture made, until taken.
     pub composed: Option<u32>,
     /// The monitor may show something else by now than its picture does.
@@ -88,6 +89,7 @@ impl Screen {
         let mode_blob = card.create_blob(&plan.mode.bytes())?;
         let vrr = Vrr::of(plan.vrr_capable);
         let pointer = pointer::of(card, &plan);
+        let tearing = Tearing::of(plan.tears);
         Ok(Screen {
             number,
             plan,
@@ -100,6 +102,7 @@ impl Screen {
             vblank: None,
             flips: Flips::starting(base),
             vrr,
+            tearing,
             composed: None,
             want: true,
             refused: false,
@@ -195,97 +198,6 @@ impl Screen {
             self.composed = Some(commit.picture);
         }
         shown
-    }
-
-    /// Flips to what the commit shows, setting the mode first if that is due.
-    /// `new` says the image was just drawn, which its fence goes with.
-    pub fn commit(
-        &mut self,
-        gpu: &mut Gpu,
-        card: &Card,
-        kept: &[Pipe],
-        commit: Commit,
-        new: bool,
-    ) -> io::Result<Presented> {
-        let framebuffer = match commit.source {
-            Source::Image(image) => Some(self.scanout[image].framebuffer),
-            Source::Client { serial, .. } => self.direct.of(serial),
-            Source::Kept => None,
-        };
-        if framebuffer.is_none() && commit.source != Source::Kept {
-            self.flips.done_with(Some(commit.source));
-            return Ok(Presented::Later);
-        }
-        let pipe = self.plan.pipe;
-        let fence = gpu.fence.as_ref().filter(|_| new).map(AsFd::as_fd);
-        let fence = fence
-            .map(|f| f.as_raw_fd())
-            .filter(|_| pipe.in_fence.is_some());
-        if new && gpu.fence.is_some() && fence.is_none() {
-            gpu.renderer.finish().map_err(|e| failed("Vulkan", e))?;
-        }
-        let mut flags = uapi::PAGE_FLIP_EVENT | uapi::ATOMIC_NONBLOCK;
-        let setting = self.flips.modeset_due();
-        let mut request: Request = match framebuffer {
-            Some(framebuffer) if setting => {
-                flags |= uapi::ATOMIC_ALLOW_MODESET;
-                let others = plan::others(card, &[kept, &[pipe]].concat())?;
-                self.modeset(framebuffer, fence, &others)
-            }
-            framebuffer => {
-                let flip = framebuffer.map(|f| pipe.flip(f, fence));
-                let mut request = flip.unwrap_or_default();
-                if let Some(on) = self.vrr.change() {
-                    pipe.vary(&mut request, on);
-                    // Should the driver need a mode set for it, it may.
-                    flags |= uapi::ATOMIC_ALLOW_MODESET;
-                }
-                request
-            }
-        };
-        let cursor = self.tell_cursor(&mut request, setting);
-        let token = u64::from(self.number) << 32 | u64::from(commit.picture);
-        match card.commit(&request, flags, token) {
-            Ok(()) => {
-                self.cursor_told(cursor);
-                self.went(commit);
-                self.flips.committed(commit);
-                if self.vrr.committed() {
-                    let on = if self.vrr.on() { "on" } else { "off" };
-                    crate::log!(Level::Info, "{}: VRR {on}", self.plan.name);
-                }
-                (self.want, self.refused) = (false, false);
-                Ok(Presented::Done)
-            }
-            // The display was taken from us before we heard of the switch.
-            Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
-                crate::log!(Level::Info, "the display is not ours just now");
-                self.flips.done_with(Some(commit.source));
-                self.flips.pause();
-                Ok(Presented::Later)
-            }
-            // Another display's change is still under way.
-            Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
-                crate::log!(Level::Debug, "{}: not yet", self.plan.name);
-                // The image holds the picture already: it is shown next time.
-                self.flips.done_with(Some(commit.source));
-                (self.want, self.refused) = (true, true);
-                Ok(Presented::Later)
-            }
-            Err(e) => {
-                self.flips.done_with(Some(commit.source));
-                if self.cursor_at_fault(card, request.clone(), cursor, flags, &e) {
-                    return Ok(Presented::Later);
-                }
-                match commit.source {
-                    Source::Client { serial, .. } => self.refused_directly(serial, &e),
-                    Source::Image(_) | Source::Kept => {
-                        self.refusal(card, kept, &request, (setting, flags), &e)
-                    }
-                }
-                Ok(Presented::Later)
-            }
-        }
     }
 
     /// Sets this display's whole way, showing `framebuffer`.

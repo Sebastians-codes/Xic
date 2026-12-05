@@ -68,6 +68,13 @@ impl Server {
         self.on_client(lent.client, |cx| cx.given_back(lent.buffer));
     }
 
+    /// Whether surface `key` asks for its frames to be shown at once.
+    pub fn tears(&self, key: SurfaceKey) -> bool {
+        let client = self.client(key.client);
+        let surface = client.and_then(|c| c.resources.surfaces.get(key.surface));
+        surface.is_some_and(|s| s.current.asynchronous)
+    }
+
     /// What program a surface is of, as far as its client says, for a log.
     pub fn app_of(&self, key: SurfaceKey) -> &str {
         let shell = self.client(key.client).map(|c| &c.resources.shell);

@@ -11,6 +11,7 @@ use crate::backend::drm::card::Card;
 use crate::backend::drm::flips::{Commit, Source};
 use crate::backend::drm::{atomic::Pipe, uapi};
 use crate::backend::nested::Presented;
+use crate::config;
 use crate::log::Level;
 use crate::render::cpu::{self, Pixels};
 use crate::render::scene::{self, Scene};
@@ -274,7 +275,8 @@ impl Screen {
         let Some(lent) = pixels.lend(key) else {
             return Ok(None);
         };
-        let commit = self.flips.picture(Source::Client { serial, lent }, again);
+        let mut commit = self.flips.picture(Source::Client { serial, lent }, again);
+        commit.tear = config::TEARING && scene.fullscreen && pixels.tears(key);
         let shown = self.commit(gpu, card, &[], commit, false)?;
         if self.direct.refused(serial) {
             return Ok(None);

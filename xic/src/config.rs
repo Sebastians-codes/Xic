@@ -165,6 +165,9 @@ pub enum Vrr {
     Always,
 }
 pub const VRR: Vrr = Vrr::OnDemand;
+/// Whether a fullscreen client scanned out may have its frames shown at once,
+/// tearing, as it asks (`wp_tearing_control_v1`).
+pub const TEARING: bool = true;
 
 /// Colours, `0xRRGGBB`.
 pub const BACKGROUND: u32 = 0x1d_1f21;

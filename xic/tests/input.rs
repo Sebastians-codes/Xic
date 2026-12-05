@@ -283,6 +283,35 @@ fn a_wheels_scroll_is_counted_in_120ths_and_a_fingers_is_not() {
 }
 
 #[test]
+fn a_pointer_bound_before_version_8_is_told_no_turn_of_the_wheel() {
+    let (mut server, mut c, s, _) = pointing(100, 100);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let (name, _) = c.global("wl_seat").expect("a seat");
+    let seat = c.bind(name, "wl_seat", 7);
+    c.pointer(Shell { seat, ..s });
+    c.roundtrip(&mut server);
+    point(&mut server, &mut c, AT + 10, AT + 10);
+    c.seen.clear();
+    send(
+        &mut server,
+        Event::Axis {
+            horizontal: false,
+            value: 3840,
+            v120: 120,
+        },
+    );
+    c.roundtrip(&mut server);
+    let count = |wanted: fn(&Seen) -> bool| c.seen.iter().filter(|e| wanted(e)).count();
+    assert_eq!(
+        count(|e| matches!(e, Seen::Axis { .. })),
+        2,
+        "both pointers"
+    );
+    assert_eq!(count(|e| matches!(e, Seen::Clicks(_))), 1, "only the newer");
+}
+
+#[test]
 fn a_menu_gets_the_pointer_and_a_click_elsewhere_dismisses_it() {
     let (mut server, mut c, s, window) = pointing(200, 200);
     // The click that asks for the menu.

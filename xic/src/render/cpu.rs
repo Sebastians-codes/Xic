@@ -57,6 +57,11 @@ pub trait Pixels {
         None
     }
 
+    /// Whether a surface asks for its frames to be shown at once, tearing.
+    fn tears(&self, _key: SurfaceKey) -> bool {
+        false
+    }
+
     /// What program a surface is of, for a log.
     fn app_of(&self, _key: SurfaceKey) -> &str {
         "?"

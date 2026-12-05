@@ -13,6 +13,7 @@ use crate::log::Level;
 pub(in crate::backend::drm) fn named(flags: u32) -> String {
     let names = [
         (uapi::PAGE_FLIP_EVENT, "PAGE_FLIP_EVENT"),
+        (uapi::PAGE_FLIP_ASYNC, "PAGE_FLIP_ASYNC"),
         (uapi::ATOMIC_TEST_ONLY, "TEST_ONLY"),
         (uapi::ATOMIC_NONBLOCK, "NONBLOCK"),
         (uapi::ATOMIC_ALLOW_MODESET, "ALLOW_MODESET"),

@@ -36,6 +36,9 @@ pub struct Commit {
     pub picture: u32,
     /// Someone waits to hear of the next refresh.
     pub again: bool,
+    /// Its client asks for it at once, tearing; once committed, whether it
+    /// went that way.
+    pub tear: bool,
 }
 
 #[derive(Debug, Default)]
@@ -128,6 +131,7 @@ impl Flips {
             source,
             picture: self.pictures,
             again,
+            tear: false,
         }
     }
 

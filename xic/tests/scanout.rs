@@ -14,6 +14,7 @@ use layout::Size;
 use sharing::{Sharing, TILED, sharing};
 use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
+use wire::proto::wp_tearing_control_v1::{self as tearing, presentation_hint};
 use wire::proto::{Iface, wl_pointer, xdg_toplevel};
 use xic::backend::Event;
 use xic::backend::drm::cursor::Sprite;
@@ -89,6 +90,14 @@ impl Game {
 
     fn found(&mut self) -> Option<SurfaceKey> {
         self.s.server.scanned_out(OWN, None)
+    }
+
+    /// Whether what would be scanned out asks to tear.
+    fn tears(&mut self) -> bool {
+        self.s.server.with_pixels(|scene, pixels| {
+            let key = sole(scene, |key| pixels.image(key)).expect("to scan out");
+            pixels.tears(key)
+        })
     }
 
     fn lend(&mut self) -> Lent {
@@ -318,4 +327,32 @@ fn a_clients_cursor_surface_goes_on_the_plane_with_its_pixels() {
         shown.iter().all(|&p| p & 0x00ff_ffff == 0x12_3456),
         "{shown:x?}"
     );
+}
+
+#[test]
+fn accepts_a_surfaces_wish_to_tear_and_rejects_it_taken_back() {
+    let mut game = Game::new();
+    game.fullscreen();
+    let manager = game.s.client.bound("wp_tearing_control_manager_v1");
+    let control = game.s.client.tearing(manager, game.window.surface);
+    assert!(!game.tears(), "none asked yet");
+    for (hint, wanted) in [
+        (presentation_hint::ASYNC, true),
+        (presentation_hint::VSYNC, false),
+        (presentation_hint::ASYNC, true),
+    ] {
+        game.s
+            .client
+            .send(|out| tearing::req::set_presentation_hint(out, control, hint));
+        let buffer = game.buffer(SCREEN);
+        game.show(buffer);
+        assert_eq!(game.tears(), wanted, "{hint}");
+    }
+    // Gone with its object, from the next commit.
+    game.s
+        .client
+        .send(|out| tearing::req::destroy(out, control));
+    let buffer = game.buffer(SCREEN);
+    game.show(buffer);
+    assert!(!game.tears());
 }
