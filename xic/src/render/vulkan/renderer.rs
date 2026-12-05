@@ -298,6 +298,12 @@ impl Renderer {
     }
 
     /// Whether the frame being drawn copies from clients' memory.
+    /// Whether clients' sealed memory is read where it is, rather than
+    /// copied through the CPU.
+    pub fn imports_client_memory(&self) -> bool {
+        self.textures.imports_client_memory()
+    }
+
     pub fn reads_clients(&self) -> bool {
         self.drawing && self.reads_clients
     }

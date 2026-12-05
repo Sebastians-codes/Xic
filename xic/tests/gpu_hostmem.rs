@@ -76,6 +76,15 @@ impl Pool {
         }
     }
 
+    /// After `frames`, drawn from where it is by a GPU that imports, and
+    /// through the CPU by one that cannot.
+    fn read_as(&self, imports: bool, frames: usize) {
+        match imports {
+            true => assert_eq!((self.pins, self.reads), (frames, 0), "read where it is"),
+            false => assert!(self.pins == 0 && self.reads > 0, "copied through the CPU"),
+        }
+    }
+
     fn pixel(&self, x: i32, y: i32) -> u32 {
         let mut bytes = [0; 4];
         let at = OFFSET + y as usize * STRIDE + x as usize * 4;
@@ -170,12 +179,13 @@ fn assert_same(renderer: &mut Renderer, scene: &Scene, pool: &mut Pool) {
 fn the_gpu_copies_sealed_memory_where_it_is_whole_and_by_damage() {
     let _validated = Validated::ask();
     let (mut renderer, mut pool) = (renderer(), Pool::new(true));
+    let imports = renderer.imports_client_memory();
     assert_same(&mut renderer, &scene(1, Rect::default()), &mut pool);
-    assert_eq!((pool.pins, pool.reads), (1, 0), "read where it is");
+    pool.read_as(imports, 1);
     pool.paint(40, 10, |_, _| 0x0000_ff00);
     let damaged = scene(2, Rect::new(0, 40, SIDE, 10));
     assert_same(&mut renderer, &damaged, &mut pool);
-    assert_eq!((pool.pins, pool.reads), (2, 0));
+    pool.read_as(imports, 2);
 }
 
 #[test]
@@ -214,5 +224,5 @@ fn a_client_that_keeps_drawing_into_sealed_memory_allocates_nothing() {
         }
     });
     assert_eq!(counted, 0);
-    assert_eq!(pool.reads, 0);
+    assert_eq!(pool.reads == 0, renderer.imports_client_memory());
 }

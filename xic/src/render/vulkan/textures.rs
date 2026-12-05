@@ -94,6 +94,11 @@ impl Textures {
         Ok(textures)
     }
 
+    /// Whether clients' memory is read where it is.
+    pub fn imports_client_memory(&self) -> bool {
+        self.imports.available()
+    }
+
     /// The array the shader reads: places may be empty, and may be filled
     /// while recorded commands refer to the set.
     fn describe(&mut self) -> Result<(), Error> {

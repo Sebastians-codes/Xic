@@ -7,11 +7,14 @@
 //! punches a hole in a file and writes there again gives the file new pages,
 //! which an import made before does not see.
 
+use std::os::fd::AsFd;
+
 use ash::vk;
 
 use super::cache::Upload;
 use super::device::Device;
 use crate::backend::mapping::Pinned;
+use crate::backend::shm;
 use crate::log::Level;
 use crate::render::cpu::{Host, Pixels};
 
@@ -64,11 +67,51 @@ impl Imports {
     pub fn new(device: &Device) -> Self {
         let functions = (device.host_alignment > 0)
             .then(|| ash::ext::external_memory_host::Device::new(device.instance(), &device.raw));
-        Imports {
+        let mut imports = Imports {
             device: device.raw.clone(),
             functions,
             entries: Vec::new(),
+        };
+        // Some drivers offer the extension and take no memory of a file:
+        // RADV asks the kernel for anonymous pages only.
+        if imports.available() && !imports.takes_files(device) {
+            let why = "this GPU imports no memory of a file";
+            crate::log!(
+                Level::Info,
+                "clients' memory is copied through the CPU: {why}"
+            );
+            imports.functions = None;
         }
+        imports
+    }
+
+    /// Whether clients' memory is read where it is at all.
+    pub fn available(&self) -> bool {
+        self.functions.is_some()
+    }
+
+    /// Tries an empty file as a client's pool would be.
+    fn takes_files(&mut self, device: &Device) -> bool {
+        let length = device.host_alignment.max(4096);
+        let Ok(file) = shm::anonymous(length) else {
+            return false;
+        };
+        let probe = Host {
+            pool: 0,
+            file: file.as_fd(),
+            length: length as usize,
+            offset: 0,
+            stride: 4,
+        };
+        let Some(imported) = self.import(device, &probe) else {
+            return false;
+        };
+        self.destroy(Entry {
+            pool: 0,
+            imported: Some(imported),
+            unused: 0,
+        });
+        true
     }
 
     /// Notes in `into`, for each upload of a frame about to be recorded,
