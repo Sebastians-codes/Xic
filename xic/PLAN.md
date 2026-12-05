@@ -568,12 +568,14 @@ page (foot's 512 MiB pools are copied through the CPU, as is anything
 unsealed). Staging memory beyond 1 MiB is given back after 120 frames did
 without it.
 
-Done-when, measured in a headless KWin on the RTX 4070 (not yet in niri):
-alacritty and Brave (brave-origin, Firefox not being installed) draw into
-dmabufs with explicit sync; idle with both open xic woke 0 times in 8 s;
-with alacritty scrolling it used 0.21-0.23 ms of CPU per frame (budget 0.5).
-Brave's animation did not tick there, nor on KWin without xic, so its pacing
-is unproven.
+Done-when, measured on the RTX 4070: alacritty and Brave (brave-origin,
+Firefox not being installed) draw into dmabufs with explicit sync. In a
+headless KWin, idle with both open xic woke 0 times in 8 s, and with alacritty
+scrolling it used 0.21-0.23 ms of CPU per frame (budget 0.5). In niri, the
+tester's words: "Brave GPU niri on c7c6f8b: PASS (dmabuf+syncobj, 59.8 vs
+direct 59.6, 30/30)", and with the waiter thread "niri under GPU load,
+before→after: loop ping p99 13→0.07ms (max 14→2), vkcube 72/s→92-107 ...
+Idle: 0 wakeups."
 
 Part 2 exists: the nested window is drawn by Vulkan by default, into two
 dmabuf images shared with the host (a third only while it holds both), only
@@ -662,9 +664,11 @@ Floating windows, HDR, tablets, touch screens.
 
 ## Status and next step
 
-**As of 2026-12-04:** M0 to M3 are done (proofs under Milestones; M3 awaits the
-user's own session). Next: M4 on top of the Vulkan bring-up, with client
-buffers as textures.
+**As of 2026-12-05:** M0 to M4 are done (proofs under Milestones; M3 awaits the
+user's own session). M4: alacritty and Brave draw GPU-accelerated in nested
+xic, idle wakes nothing, and CPU per frame is within budget (headless KWin:
+0.21-0.23 ms against 0.5; in niri "Brave GPU ... PASS (dmabuf+syncobj, 59.8 vs
+direct 59.6, 30/30)").
 
 **Toolchain facts** (checked 2026-12-01, Rust 1.99.1):
 - lld is already rustc's default linker here (`-fuse-ld=lld`): no config needed.
