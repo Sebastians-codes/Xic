@@ -24,6 +24,7 @@ use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 
 mod direct;
+mod leaving;
 mod pointer;
 mod refusal;
 
@@ -299,18 +300,6 @@ impl Screen {
         let mut request = pipe.modeset(self.mode_blob, size, framebuffer, fence, others);
         pipe.vary(&mut request, self.vrr.wanted());
         request
-    }
-
-    /// Leaves the display at its fixed rate for whoever shows on it next.
-    pub fn fix_rate(&self, card: &Card) {
-        if !self.vrr.on() || self.flips.paused() {
-            return;
-        }
-        let mut request = Request::default();
-        self.plan.pipe.vary(&mut request, false);
-        if let Err(error) = card.commit(&request, uapi::ATOMIC_ALLOW_MODESET, 0) {
-            crate::log!(Level::Debug, "{}: VRR stays on: {error}", self.plan.name);
-        }
     }
 
     /// Lets the images go. The GPU is idle.

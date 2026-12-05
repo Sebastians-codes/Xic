@@ -187,6 +187,11 @@ impl Direct {
         self.known.push(known);
     }
 
+    /// The framebuffers held.
+    pub(super) fn framebuffers(&self) -> impl Iterator<Item = u32> {
+        self.known.iter().filter_map(|k| k.framebuffer)
+    }
+
     /// The framebuffer of the buffer of `serial`, if one is held.
     pub(super) fn of(&self, serial: u64) -> Option<u32> {
         let found = self.known.iter().find(|k| k.serial == serial);

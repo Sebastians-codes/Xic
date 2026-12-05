@@ -28,6 +28,7 @@ use crate::server::Lent;
 use crate::surface::dmabuf::Offered;
 
 mod flipped;
+mod leaving;
 mod pointer;
 mod recovery;
 
@@ -448,20 +449,6 @@ impl Drm {
 
 impl Drop for Drm {
     fn drop(&mut self) {
-        if let Err(error) = self.gpu.renderer.finish() {
-            crate::log!(Level::Warn, "Vulkan: {error}");
-        }
-        // Nothing to do about failures while going away: closing the card
-        // frees all of it.
-        for screen in std::mem::take(&mut self.screens) {
-            screen.fix_rate(&self.card);
-            let _ = screen.remove(&mut self.gpu, &self.card);
-        }
-        if self.terminal.is_some() {
-            let _ = self.card.master(false);
-            vt::mind_card(-1);
-        }
-        // Only now: the console shows itself once nobody holds the display.
-        self.terminal = None;
+        self.let_go();
     }
 }

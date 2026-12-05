@@ -828,6 +828,15 @@ is no plane or buffer, its picture is larger than the plane or in a dmabuf, or
 the kernel refuses a commit that it passes without the cursor; then until the
 display is ours anew. `config::CURSOR_PLANE` turns it off.
 
+Letting the card go (`drm/output/leaving.rs`): at the end nothing darkens a
+display or blocks in the kernel. Framebuffers on screen are closed
+(`CLOSEFB`), not removed, so the console takes over lit displays; the cursor
+plane and VRR are switched off by a commit that does not block, and a
+connected display xic did not show on (`XIC_CONNECTOR`, one given up) is lit
+black the same way and given 300 ms. A display the console has to light by a
+blocking commit is what hung exits on NVIDIA: flip events come through a
+driver thread that a display being looked at anew can stall for 3 s a head.
+
 ### Switching from niri to xic
 The user switched on 2026-12-05, after a TTY run that worked: the laptop
 boots into xic, niri stays installed as the fallback.

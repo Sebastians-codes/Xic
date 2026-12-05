@@ -22,9 +22,9 @@ pub struct Dumb {
 }
 
 impl Dumb {
-    /// A buffer of `width` by `height` pixels of `ARGB8888`, with its
-    /// framebuffer.
-    pub fn new(card: &Card, (width, height): (u32, u32)) -> io::Result<Self> {
+    /// A buffer of `width` by `height` pixels of `format`, four bytes each,
+    /// all of them zero, with its framebuffer.
+    pub fn new(card: &Card, (width, height): (u32, u32), format: u32) -> io::Result<Self> {
         let mut made = uapi::CreateDumb {
             width,
             height,
@@ -33,10 +33,10 @@ impl Dumb {
         };
         // SAFETY: no pointers.
         unsafe { ioctl(card.as_fd(), &mut made) }?;
-        Self::ready(card, &made).inspect_err(|_| destroy(card, made.handle))
+        Self::ready(card, &made, format).inspect_err(|_| destroy(card, made.handle))
     }
 
-    fn ready(card: &Card, made: &uapi::CreateDumb) -> io::Result<Self> {
+    fn ready(card: &Card, made: &uapi::CreateDumb, format: u32) -> io::Result<Self> {
         let mut map = uapi::MapDumb {
             handle: made.handle,
             ..uapi::MapDumb::default()
@@ -62,7 +62,7 @@ impl Dumb {
         let mut fb = uapi::AddFb {
             width: made.width,
             height: made.height,
-            pixel_format: ARGB8888,
+            pixel_format: format,
             handles: [made.handle, 0, 0, 0],
             pitches: [made.pitch, 0, 0, 0],
             ..uapi::AddFb::default()
@@ -97,6 +97,15 @@ impl Dumb {
                 std::ptr::copy_nonoverlapping(row.as_ptr().cast::<u8>(), to, self.width * 4);
             }
         }
+    }
+
+    /// Lets it go, but not off a screen showing it: the framebuffer stays
+    /// there until replaced.
+    pub fn leave(self, card: &Card) {
+        // Nothing to do about a failure: closing the card frees it.
+        let _ = card.close_framebuffer(self.framebuffer);
+        unmap(self.memory, self.length);
+        destroy(card, self.handle);
     }
 
     /// Lets it and its framebuffer go.

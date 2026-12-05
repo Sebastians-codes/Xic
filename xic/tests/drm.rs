@@ -4,7 +4,7 @@
 #![cfg(feature = "hw")]
 
 use layout::Size;
-use xic::backend::drm::dumb::Dumb;
+use xic::backend::drm::dumb::{ARGB8888, Dumb};
 use xic::backend::drm::{Drm, XRGB8888, choose, plan, scanout, uapi};
 use xic::backend::drm_node::DrmNode;
 use xic::desktop::Options;
@@ -138,13 +138,27 @@ fn accepts_dumb_buffers_for_every_displays_cursor_plane() {
         let size = plan.cursor_size.expect("its buffers' size");
         println!("{}: cursor plane {plane}, buffers of {size:?}", plan.name);
         planes.push(plane);
-        let mut buffer = Dumb::new(&card, size).expect("a dumb buffer");
+        let mut buffer = Dumb::new(&card, size, ARGB8888).expect("a dumb buffer");
         buffer.write(&vec![0x8040_2010; (size.0 * size.1) as usize]);
         assert!(buffer.framebuffer != 0);
         buffer.remove(&card);
     }
     planes.dedup();
     assert_eq!(planes.len(), plans.len(), "one of its own for each");
+}
+
+/// How the card is left at the end: a framebuffer closed rather than
+/// removed, which would darken a display showing it. Nothing is on screen
+/// here; that the kernel knows the request and then forgets the framebuffer
+/// is what can be seen without the display.
+#[test]
+fn accepts_closing_a_framebuffer_and_rejects_closing_it_twice() {
+    let (_, card, _) = plan::find(None, None).expect("a card with a display");
+    let buffer = Dumb::new(&card, (64, 64), XRGB8888).expect("a dumb buffer");
+    let framebuffer = buffer.framebuffer;
+    card.close_framebuffer(framebuffer).expect("closed");
+    assert!(card.close_framebuffer(framebuffer).is_err());
+    buffer.leave(&card);
 }
 
 #[test]

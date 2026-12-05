@@ -9,7 +9,7 @@ use super::{Gpu, Screen};
 use crate::backend::drm::atomic::{OnPlane, Request};
 use crate::backend::drm::card::Card;
 use crate::backend::drm::cursor::{Cursor, Sprite, Step};
-use crate::backend::drm::dumb::Dumb;
+use crate::backend::drm::dumb::{ARGB8888, Dumb};
 use crate::backend::drm::flips::Source;
 use crate::backend::drm::{choose, uapi};
 use crate::config;
@@ -33,7 +33,8 @@ pub(super) struct Pointer {
 impl Pointer {
     /// For a plane of `size`; `None` where its buffers cannot be had.
     pub fn new(card: &Card, size: (u32, u32), name: &str) -> Option<Self> {
-        let buffers = Dumb::new(card, size).and_then(|first| match Dumb::new(card, size) {
+        let make = || Dumb::new(card, size, ARGB8888);
+        let buffers = make().and_then(|first| match make() {
             Ok(second) => Ok([first, second]),
             Err(error) => {
                 first.remove(card);
@@ -178,6 +179,10 @@ impl Screen {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn has_cursor(&self) -> bool {
+        self.pointer.is_some()
     }
 
     /// The display is ours anew.

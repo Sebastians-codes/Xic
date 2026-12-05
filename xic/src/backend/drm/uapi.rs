@@ -316,7 +316,15 @@ pub struct DestroyDumb {
     pub handle: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CloseFb {
+    pub fb_id: u32,
+    pub pad: u32,
+}
+
 requests! {
+    CloseFb = READ | WRITE, 0xd0;
     GetCap = READ | WRITE, 0x0c;
     CreateDumb = READ | WRITE, 0xb2;
     MapDumb = READ | WRITE, 0xb3;
@@ -346,6 +354,7 @@ mod tests {
     /// The numbers the C headers give, on x86-64.
     #[test]
     fn the_ioctl_numbers_are_the_kernels() {
+        assert_eq!(CloseFb::NUMBER, 0xc008_64d0);
         assert_eq!(SET_MASTER, 0x641e);
         assert_eq!(DROP_MASTER, 0x641f);
         assert_eq!(CardRes::NUMBER, 0xc040_64a0);

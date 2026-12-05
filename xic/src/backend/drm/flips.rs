@@ -86,6 +86,11 @@ impl Flips {
         !self.paused && !held && self.drawing.is_none() && self.pending.is_none()
     }
 
+    /// A commit is on its way to the screen.
+    pub fn in_flight(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// What is on screen.
     pub fn front(&self) -> Option<Source> {
         self.front

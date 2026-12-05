@@ -363,6 +363,14 @@ impl Card {
         unsafe { ioctl(self.as_fd(), &mut fb) }
     }
 
+    /// Forgets a framebuffer without taking it off a plane that shows it,
+    /// which `remove_framebuffer` darkens the display for.
+    pub fn close_framebuffer(&self, fb_id: u32) -> io::Result<()> {
+        let mut fb = uapi::CloseFb { fb_id, pad: 0 };
+        // SAFETY: no pointers.
+        unsafe { ioctl(self.as_fd(), &mut fb) }
+    }
+
     /// Hands the kernel a request; `token` comes back with its flip.
     pub fn commit(&self, request: &Request, flags: u32, token: u64) -> io::Result<()> {
         let mut arrays = request.arrays();
