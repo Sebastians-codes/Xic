@@ -110,6 +110,8 @@ pub struct Resources {
     pub sync: Sync,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
+    /// Serials the keyboard came in with, while the client has it.
+    pub entered: Serials,
     /// Indexed by object id, which is dense.
     data: Vec<Data>,
     /// The same for the ids of the server's naming, from [`SERVER_ID`].

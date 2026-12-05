@@ -126,11 +126,21 @@ impl Cx<'_> {
         serial
     }
 
-    /// Whether the client may take the selection: it has the keyboard and
-    /// names input it was sent.
+    /// Whether the client may take a selection: it has the keyboard, and
+    /// names input it was sent lately or the keyboard's coming in, which
+    /// stays good while it does. An X11 satellite copies with that one.
+    pub fn may_take_selection(&self, serial: u32) -> bool {
+        self.may_select(serial) || (self.focused() && self.resources.entered.holds(serial))
+    }
+
+    /// Whether the client has the keyboard and names input it was sent
+    /// lately.
     pub fn may_select(&self, serial: u32) -> bool {
-        let focused = self.shared.focus.map(|f| f.client) == Some(self.client);
-        focused && self.resources.input.holds(serial)
+        self.focused() && self.resources.input.holds(serial)
+    }
+
+    fn focused(&self) -> bool {
+        self.shared.focus.map(|f| f.client) == Some(self.client)
     }
 
     pub fn send_modifiers(&mut self, object: u32) -> Result<(), Fault> {

@@ -184,7 +184,7 @@ impl Cx<'_> {
     /// has the keyboard and names input it was sent. A refused source is told
     /// it holds nothing.
     pub fn select(&mut self, board: Board, source: Option<u32>, serial: u32) -> Result<(), Fault> {
-        if !self.may_select(serial) {
+        if !self.may_take_selection(serial) {
             return match source {
                 Some(source) => self.cancel(board, source),
                 None => Ok(()),

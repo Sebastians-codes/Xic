@@ -77,6 +77,10 @@ impl Cx<'_> {
 
     pub fn tell_keyboard(&mut self, object: u32, surface: u32, entered: bool) -> Result<(), Fault> {
         let serial = self.input_serial();
+        match entered {
+            true => self.resources.entered.note(serial),
+            false => self.resources.entered = Default::default(),
+        }
         if !entered {
             return self.send(object, |out| {
                 wl_keyboard::ev::leave(out, object, serial, surface)
@@ -193,6 +197,8 @@ impl Server {
         if let Some(old) = from {
             let surface = self.surface_of(old);
             self.on_client(old.client, |cx| {
+                // Also when its surface is gone and no `leave` can be sent.
+                cx.resources.entered = Default::default();
                 cx.toplevel_shape(old.xdg, |s| s.activated = false);
                 if let Some((object, _)) = surface {
                     cx.keyboard_focus(object, false)?;

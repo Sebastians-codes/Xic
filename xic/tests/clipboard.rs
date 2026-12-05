@@ -6,7 +6,8 @@ use std::io::{Read, Write};
 
 use client::{Scenario, Seen, Shell, TestClient, screen};
 use wire::proto::{wl_data_device, wl_data_offer, wl_display};
-use xic::event_loop::EventLoop;
+use xic::backend::Event;
+use xic::event_loop::{EventLoop, Input};
 use xic::server::MOST_TYPES;
 
 fn connect(server: &mut EventLoop) -> (TestClient, Shell, [u32; 2]) {
@@ -183,4 +184,54 @@ fn the_primary_selection_is_refused_without_focus_or_a_serial() {
     select(&mut thief, device, unfocused, serial);
     thief.roundtrip(&mut server);
     assert!(thief.seen.contains(&Seen::Cancelled(unfocused)));
+}
+
+/// More pointer input than a client's recent serials are kept for.
+fn click_many(server: &mut EventLoop, c: &mut TestClient) {
+    server.input(Input::Backend(Event::Pointer { x: 5, y: 5 }));
+    for _ in 0..40 {
+        for pressed in [true, false] {
+            let code = 0x110;
+            server.input(Input::Backend(Event::Button { code, pressed }));
+        }
+        c.roundtrip(server);
+    }
+}
+
+/// As an X11 program's copies do: the satellite names the serial the
+/// keyboard came in with, however much pointer input there was since.
+#[test]
+fn the_serial_the_keyboard_came_in_with_holds_while_it_stays() {
+    let mut server = screen();
+    let (mut a, shell, [manager, device]) = connect(&mut server);
+    a.pointer(shell);
+    a.open_window(&mut server, shell);
+    a.roundtrip(&mut server);
+    let entered = a.serial;
+    click_many(&mut server, &mut a);
+    let source = a.source(manager, &["a"]);
+    a.send(|out| wl_data_device::req::set_selection(out, device, Some(source), entered));
+    a.roundtrip(&mut server);
+    assert!(!a.seen.contains(&Seen::Cancelled(source)), "{:?}", a.seen);
+}
+
+#[test]
+fn the_serial_of_an_earlier_visit_of_the_keyboard_stops_holding() {
+    let mut server = screen();
+    let (mut a, shell, [manager, device]) = connect(&mut server);
+    a.pointer(shell);
+    a.open_window(&mut server, shell);
+    a.roundtrip(&mut server);
+    let earlier = a.serial;
+    // Another window takes the keyboard and leaves again.
+    let (mut b, other, _) = connect(&mut server);
+    b.open_window(&mut server, other);
+    drop(b);
+    a.roundtrip(&mut server);
+    assert_ne!(a.serial, earlier, "the keyboard came back");
+    click_many(&mut server, &mut a);
+    let source = a.source(manager, &["a"]);
+    a.send(|out| wl_data_device::req::set_selection(out, device, Some(source), earlier));
+    a.roundtrip(&mut server);
+    assert!(a.seen.contains(&Seen::Cancelled(source)));
 }
