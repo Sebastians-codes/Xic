@@ -330,7 +330,7 @@ impl Server {
         }
     }
 
-    pub(super) fn axis(&mut self, horizontal: bool, value: i32) {
+    pub(super) fn axis(&mut self, horizontal: bool, value: i32, v120: i32) {
         let Some(under) = self.shared.seat.pointer else {
             return;
         };
@@ -341,6 +341,13 @@ impl Server {
         };
         self.on_client(under.hit.client, |cx| {
             cx.each_pointer(|cx, object| {
+                // A wheel's turn, from the version that counts it in 120ths.
+                let counts = cx.objects.get(object).is_some_and(|o| o.version >= 8);
+                if v120 != 0 && counts {
+                    cx.send(object, |out| {
+                        wl_pointer::ev::axis_value120(out, object, axis, v120)
+                    })?;
+                }
                 cx.send(object, |out| {
                     wl_pointer::ev::axis(out, object, time, axis, Fixed(value))
                 })

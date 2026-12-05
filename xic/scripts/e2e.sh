@@ -61,6 +61,6 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u NIRI_SOCKET -u XIC_NESTED_MOD -u XIC_RECORD
     XIC_E2E="$run" HOME="$run/home" XDG_RUNTIME_DIR="$run/rt" \
     XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache" SHELL=/bin/sh \
     timeout -k 5 170 dbus-run-session --config-file="$run/bus.conf" -- \
-    python3 -I "$PWD/scripts/e2e.py" "$xic" "$run" "$keep" "$@" || status=$?
+    python3 -I "$PWD/scripts/${XIC_E2E_DRIVER:-e2e.py}" "$xic" "$run" "$keep" "$@" || status=$?
 ((status == 124)) && echo "e2e: FAIL, did not finish in time"
 exit "$status"

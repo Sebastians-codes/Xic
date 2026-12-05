@@ -23,8 +23,8 @@ Relative(Motion { time: 1044000, by: [9216, -3072], raw: [3072, -1024] })
 Pointer { x: 664, y: 246 }
 Button { code: 272, pressed: true }
 Button { code: 272, pressed: false }
-Axis { horizontal: false, value: 1280 }
-Axis { horizontal: false, value: 1280 }
+Axis { horizontal: false, value: 1280, v120: 40 }
+Axis { horizontal: false, value: 1280, v120: 40 }
 Wheel { down: true }
-Axis { horizontal: false, value: 1280 }
-Axis { horizontal: true, value: 3840 }
+Axis { horizontal: false, value: 1280, v120: 40 }
+Axis { horizontal: true, value: 3840, v120: 120 }

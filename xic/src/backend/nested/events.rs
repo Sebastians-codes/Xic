@@ -58,6 +58,8 @@ pub(super) enum Heard {
     Event(Event),
     /// One host event that is two of ours.
     Pair(Event, Event),
+    /// A wheel's clicks, horizontal or not, ahead of their scroll.
+    Clicked(bool, i32),
 }
 
 fn malformed(_: Error) -> io::Error {
@@ -190,11 +192,15 @@ impl Nested {
                 Ok(())
             }
             Heard::Event(event) => {
-                events.push(event);
+                events.push(self.wheel.told(event));
                 Ok(())
             }
             Heard::Pair(first, second) => {
-                events.extend([first, second]);
+                events.extend([first, self.wheel.told(second)]);
+                Ok(())
+            }
+            Heard::Clicked(horizontal, clicks) => {
+                self.wheel.clicked(horizontal, clicks);
                 Ok(())
             }
             Heard::Keymap(keymap, size) => {
@@ -461,10 +467,14 @@ fn pointer(event: wl_pointer::Event) -> Heard {
                 pressed: state == wl_pointer::button_state::PRESSED,
             },
         ),
+        wl_pointer::Event::AxisDiscrete { axis, discrete } => {
+            Heard::Clicked(axis == wl_pointer::axis::HORIZONTAL_SCROLL, discrete)
+        }
         wl_pointer::Event::Axis { axis, value, .. } => {
             let scroll = Event::Axis {
                 horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,
                 value: value.0,
+                v120: 0,
             };
             match axis == wl_pointer::axis::VERTICAL_SCROLL && value.0 != 0 {
                 // First the step for the binds, then the scroll itself.

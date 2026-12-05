@@ -86,9 +86,11 @@ pub enum Order {
         code: u32,
         pressed: bool,
     },
-    /// Scrolling, in 24.8 fixed point.
+    /// Scrolling, in 24.8 fixed point, and a wheel's turn in 120ths of a
+    /// click.
     Axis {
         horizontal: bool,
         value: i32,
+        v120: i32,
     },
 }

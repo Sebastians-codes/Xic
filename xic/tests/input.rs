@@ -239,6 +239,7 @@ fn a_scroll_goes_to_the_surface_unless_a_bind_takes_it() {
     let scroll = Event::Axis {
         horizontal: false,
         value: 2560,
+        v120: 0,
     };
     send(&mut server, scroll);
     c.roundtrip(&mut server);
@@ -252,6 +253,33 @@ fn a_scroll_goes_to_the_surface_unless_a_bind_takes_it() {
     send(&mut server, scroll);
     c.roundtrip(&mut server);
     assert!(!c.seen.contains(&seen));
+}
+
+/// A wheel's scroll says how far the wheel turned, which gamescope scrolls
+/// by; any other scroll says nothing of it.
+#[test]
+fn a_wheels_scroll_is_counted_in_120ths_and_a_fingers_is_not() {
+    let (mut server, mut c, _, _) = pointing(100, 100);
+    point(&mut server, &mut c, AT + 10, AT + 10);
+    for v120 in [120, 0] {
+        c.seen.clear();
+        let scroll = Event::Axis {
+            horizontal: false,
+            value: 3840,
+            v120,
+        };
+        send(&mut server, scroll);
+        c.roundtrip(&mut server);
+        let counted: Vec<_> = c
+            .seen
+            .iter()
+            .filter(|e| matches!(e, Seen::Clicks(_)))
+            .collect();
+        match v120 {
+            0 => assert!(counted.is_empty(), "{counted:?}"),
+            _ => assert_eq!(counted, [&Seen::Clicks(v120)]),
+        }
+    }
 }
 
 #[test]

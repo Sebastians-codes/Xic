@@ -144,6 +144,8 @@ pub enum Seen {
         horizontal: bool,
         value: i32,
     },
+    /// A wheel's turn in 120ths of a click, of the scroll that follows.
+    Clicks(i32),
     /// A type the selection's offer has.
     Offered {
         offer: u32,

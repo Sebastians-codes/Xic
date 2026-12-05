@@ -97,10 +97,12 @@ pub enum Event {
     },
     /// How far the pointer moved, wherever that leaves it.
     Relative(Motion),
-    /// Scrolling, in 24.8 fixed point surface units.
+    /// Scrolling, in 24.8 fixed point surface units; `v120` is how far a
+    /// wheel turned for it, in 120ths of a click, and 0 for what is no wheel.
     Axis {
         horizontal: bool,
         value: i32,
+        v120: i32,
     },
     /// The last frame was shown and the next one is wanted.
     Frame,

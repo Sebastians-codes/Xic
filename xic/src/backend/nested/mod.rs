@@ -18,6 +18,7 @@ pub mod probe;
 mod setup;
 mod swap;
 mod timing;
+mod wheel;
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -73,6 +74,7 @@ pub struct Nested {
     input_serial: u32,
     /// The host's keymap and its size, until taken.
     keymap: Option<(OwnedFd, u32)>,
+    wheel: wheel::Wheel,
     pub clock: Clock,
 }
 
@@ -113,6 +115,7 @@ impl Nested {
             pictures: 0,
             held: held::Held::default(),
             keymap: None,
+            wheel: Default::default(),
             clipboards: Clipboards::default(),
             cursors: Cursors::default(),
             holds: holds::Holds::default(),
