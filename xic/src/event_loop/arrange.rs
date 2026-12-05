@@ -41,7 +41,7 @@ impl EventLoop {
             for order in self.orders.drain(..) {
                 self.server.obey(order);
             }
-            self.server.shared.new_window_size = self.desktop.new_window_size();
+            self.server.shared.new_window = self.desktop.new_window_sizes();
             self.server.set_blur(self.desktop.blurs());
             for (window, rect, screen) in self.desktop.client_windows() {
                 let at = (rect.loc.x, rect.loc.y);

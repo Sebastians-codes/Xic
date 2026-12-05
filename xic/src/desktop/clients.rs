@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use layout::{Action, Effect, Point, Rect, WindowId};
+use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
 use super::Desktop;
 use super::settling::Settling;
-use crate::server::{Order, WindowRef, Wish};
+use crate::server::{NewSizes, Order, WindowRef, Wish};
 
 /// What an action means for the keyboard of a window waiting to be taken in.
 #[derive(Clone, Copy)]
@@ -254,9 +254,12 @@ impl Desktop {
         into.append(&mut self.clients.orders);
     }
 
-    /// The size a window opened now would get.
-    pub fn new_window_size(&self) -> (i32, i32) {
-        let size = self.layout.new_window_size();
-        size.map_or((0, 0), |s| (s.w, s.h))
+    /// The size a window opened now would get, tiled and fullscreen.
+    pub fn new_window_sizes(&self) -> NewSizes {
+        let said = |size: Option<Size>| size.map_or((0, 0), |s| (s.w, s.h));
+        NewSizes {
+            tiled: said(self.layout.new_window_size()),
+            fullscreen: said(self.layout.new_fullscreen_size()),
+        }
     }
 }

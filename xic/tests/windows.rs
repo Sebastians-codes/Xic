@@ -336,3 +336,48 @@ fn fullscreen_asked_before_mapping_applies_at_once() {
     c.roundtrip(&mut server);
     assert!(c.has_state(window, state::FULLSCREEN));
 }
+
+/// Every size and fullscreen state told to a client since `from`.
+fn shapes(c: &TestClient, from: usize) -> Vec<((i32, i32), bool)> {
+    let told = c.seen[from..].iter().filter_map(|s| match s {
+        Seen::Shape { size, states, .. } => Some((*size, states.contains(&state::FULLSCREEN))),
+        _ => None,
+    });
+    told.collect()
+}
+
+const SCREEN: ((i32, i32), bool) = ((2560, 1600), true);
+
+/// A game draws its first picture at the size it is first told: that has to
+/// be the screen's, and nothing else may be told on the way in.
+#[test]
+fn fullscreen_asked_before_the_first_commit_is_in_the_first_configure() {
+    let (mut server, mut c, s) = setup();
+    let window = c.unmapped(s);
+    c.send(|out| xdg_toplevel::req::set_fullscreen(out, window.toplevel, None));
+    let from = c.seen.len();
+    c.commit(window.surface);
+    c.pump(&mut server);
+    assert_eq!(shapes(&c, from), [SCREEN]);
+    c.acknowledge(window.xdg);
+    let buffer = c.buffer(s.graphics);
+    c.attach(window.surface, Some(buffer));
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    assert!(shapes(&c, from).iter().all(|&told| told == SCREEN));
+}
+
+#[test]
+fn fullscreen_asked_between_the_first_configure_and_the_picture_is_answered_with_it() {
+    let (mut server, mut c, s) = setup();
+    let window = c.unmapped(s);
+    c.commit(window.surface);
+    c.pump(&mut server);
+    let from = c.seen.len();
+    c.send(|out| xdg_toplevel::req::set_fullscreen(out, window.toplevel, None));
+    c.pump(&mut server);
+    assert_eq!(shapes(&c, from), [SCREEN]);
+    c.send(|out| xdg_toplevel::req::unset_fullscreen(out, window.toplevel));
+    c.pump(&mut server);
+    assert_eq!(shapes(&c, from)[1..], [((WHOLE, HEIGHT), false)]);
+}
