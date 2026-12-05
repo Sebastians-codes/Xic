@@ -2,6 +2,9 @@
 //! commit moves into [`Current`]. Lists are moved by appending, so a steady
 //! stream of commits reuses their memory.
 
+use std::time::Duration;
+
+use super::fifo::Barrier;
 use super::region::{Rect, Region};
 use super::{BufferId, Effect};
 
@@ -27,6 +30,14 @@ pub struct Delta {
     pub opaque_set: bool,
     pub input: Region,
     pub input_set: bool,
+    /// The commit sets a `fifo-v1` barrier, or waits for one to clear.
+    pub set_barrier: bool,
+    pub wait_barrier: bool,
+    /// The commit is not to be shown before this time of the presentation
+    /// clock.
+    pub timestamp: Option<Duration>,
+    /// Whether the surface's pictures may tear.
+    pub asynchronous: Option<bool>,
     /// In surface coordinates.
     pub damage: Vec<Rect>,
     pub buffer_damage: Vec<Rect>,
@@ -56,6 +67,8 @@ pub struct Current {
     pub buffer_damage: Vec<Rect>,
     /// Waiting for the surface to be shown.
     pub frames: Vec<u32>,
+    pub barrier: Barrier,
+    pub asynchronous: bool,
     /// Counts the changes of what the surface shows.
     pub version: u64,
     /// What the latest changes damaged, newest first, in surface coordinates.
@@ -125,6 +138,8 @@ impl Default for Current {
             damage: Vec::new(),
             buffer_damage: Vec::new(),
             frames: Vec::new(),
+            barrier: Barrier::Clear,
+            asynchronous: false,
             version: 0,
             recent: [EVERYTHING; HISTORY],
             source: None,
@@ -167,6 +182,8 @@ impl Delta {
             out.extend(old.map(Effect::dropping));
         }
         self.offset = add(self.offset, std::mem::take(&mut newer.offset));
+        self.set_barrier |= std::mem::take(&mut newer.set_barrier);
+        self.asynchronous = newer.asynchronous.take().or(self.asynchronous);
         self.scale = newer.scale.take().or(self.scale);
         self.transform = newer.transform.take().or(self.transform);
         if std::mem::take(&mut newer.opaque_set) {
@@ -201,6 +218,13 @@ impl Delta {
             out.extend(old.map(Effect::dropping));
         }
         to.offset = add(to.offset, std::mem::take(&mut self.offset));
+        // Waiting, if it had to, is done.
+        self.wait_barrier = false;
+        self.timestamp = None;
+        to.asynchronous = self.asynchronous.take().unwrap_or(to.asynchronous);
+        if std::mem::take(&mut self.set_barrier) {
+            to.barrier = Barrier::Set;
+        }
         to.scale = self.scale.take().unwrap_or(to.scale);
         to.transform = self.transform.take().unwrap_or(to.transform);
         if std::mem::take(&mut self.opaque_set) {

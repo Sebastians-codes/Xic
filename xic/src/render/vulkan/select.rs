@@ -9,6 +9,8 @@ use crate::backend::drm_node::DrmNode;
 #[derive(Clone, Debug, Default)]
 pub struct Gpu {
     pub name: String,
+    /// The PCI vendor.
+    pub vendor: u32,
     /// Its DRM nodes, where the driver reports them.
     pub primary: Option<DrmNode>,
     pub render: Option<DrmNode>,
@@ -30,10 +32,21 @@ pub enum PriorityExtension {
     Ext,
 }
 
+/// NVIDIA's PCI vendor id.
+pub const NVIDIA: u32 = 0x10de;
+
 /// The oldest Vulkan we use: 1.3, for dynamic rendering.
 pub const NEEDED_API: u32 = ash::vk::API_VERSION_1_3;
 
 impl Gpu {
+    /// Whether a frame's completion may be exported as a fence. NVIDIA's
+    /// driver now and then keeps a submission that signals an exportable
+    /// semaphore or fence for 10 to 120 ms; waiting for such a frame instead
+    /// costs well under a millisecond.
+    pub fn fences_frames(&self) -> bool {
+        self.export && self.vendor != NVIDIA
+    }
+
     fn usable(&self) -> bool {
         self.api >= NEEDED_API && self.family.is_some()
     }

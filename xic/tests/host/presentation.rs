@@ -18,9 +18,15 @@ pub struct Display {
     pub clock: Option<u32>,
     /// Frame callbacks are answered before the presentation, not after.
     pub callbacks_first: bool,
-    /// Feedbacks asked for the next commit, and for commits not yet shown.
+    /// The next feedback to be answered is forgotten instead.
+    pub forget: bool,
+    /// How many refreshes after the next a picture is shown, as a host that
+    /// composes right after a refresh does.
+    pub late: u32,
+    /// Feedbacks asked for the next commit, and for commits not yet shown,
+    /// with the refreshes each has still to wait.
     asked: Vec<u32>,
-    committed: Vec<u32>,
+    committed: Vec<(u32, u32)>,
     /// How many feedbacks were ever asked for.
     pub feedbacks: usize,
     refreshes: u64,
@@ -47,8 +53,11 @@ impl Host {
     }
 
     pub(super) fn committed(&mut self) {
+        let late = self.display.late;
         let asked = std::mem::take(&mut self.display.asked);
-        self.display.committed.extend(asked);
+        self.display
+            .committed
+            .extend(asked.into_iter().map(|feedback| (feedback, late)));
     }
 
     /// The time of the latest refresh.
@@ -61,7 +70,11 @@ impl Host {
     /// waiting frame callbacks fire.
     pub fn refresh(&mut self, server: &mut EventLoop) {
         let refresh = self.display.refresh.expect("a display");
-        server.advance(Duration::from_nanos(refresh.into()));
+        // Halfway there time has passed too, and what was due then is done.
+        let step = Duration::from_nanos(refresh.into());
+        server.advance(step / 2);
+        self.exchange(server);
+        server.advance(step - step / 2);
         self.display.refreshes += 1;
         if self.display.callbacks_first {
             self.answer_callbacks();
@@ -80,7 +93,19 @@ impl Host {
 
     fn present(&mut self, refresh: u32) {
         let (at, sequence) = (self.shown_at(), self.display.refreshes);
-        for feedback in std::mem::take(&mut self.display.committed) {
+        let mut due = Vec::new();
+        self.display.committed.retain_mut(|(feedback, wait)| {
+            let now = *wait == 0;
+            if now {
+                due.push(*feedback);
+            }
+            *wait = wait.saturating_sub(1);
+            !now
+        });
+        for feedback in due {
+            if std::mem::take(&mut self.display.forget) {
+                continue;
+            }
             let (seconds, nanoseconds) = (at.as_secs() as u32, at.subsec_nanos());
             self.send(|out| {
                 wp_presentation_feedback::ev::presented(

@@ -35,6 +35,7 @@ use std::time::Duration;
 use wire::conn::{Conn, Fill, Flush};
 
 use crate::surface::dmabuf::Offered;
+use crate::surface::timing;
 
 pub use crate::handles::{Handle, Slots};
 pub use activation::{REFUSED, TOKEN_LIFETIME, Tokens};
@@ -52,7 +53,7 @@ pub use outputs::{Output, OutputInfo, Outputs};
 pub use paint::ClientPixels;
 pub use presentation::Shown;
 pub use registry::{Global, Trust};
-pub use resources::{Data, Hold, Request, Resources};
+pub use resources::{Data, Hold, Request, Resources, Waits};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
 pub use sync::{Imported, MOST_TIMELINES, Synced};
@@ -138,10 +139,13 @@ pub struct Shared {
     pub warp: Option<(i32, i32)>,
     /// Counts the frames shown.
     pub frames: u64,
-    /// The pictures a display that says when it shows them was given, and
-    /// those it has answered for.
+    /// The number of the latest picture made for a display that says when it
+    /// shows them; 0 if none was.
     pub composed: u64,
-    pub answered: u64,
+    /// The latest refresh it showed one at, and the nanoseconds between two.
+    pub display: Option<(Duration, u32)>,
+    /// How long after being made it shows them.
+    pub latency: timing::Latency,
 }
 
 impl Shared {
@@ -154,6 +158,11 @@ impl Shared {
             Iface::WpLinuxDrmSyncobjManagerV1 => self.dmabuf.is_some() && self.timelines.is_some(),
             _ => true,
         }
+    }
+
+    /// When a commit not to be shown before `target` may take effect.
+    pub fn release_at(&self, target: Duration) -> Duration {
+        timing::release_for(target, self.display, self.latency.refreshes())
     }
 
     pub fn next_serial(&mut self) -> u32 {
@@ -223,7 +232,8 @@ impl Server {
                 warp: None,
                 frames: 0,
                 composed: 0,
-                answered: 0,
+                display: None,
+                latency: timing::Latency::default(),
             },
             line: Vec::new(),
         }
@@ -306,6 +316,48 @@ impl Server {
         match committed {
             Ok(()) => self.dispatch(id),
             Err(fault) => self.fail(id, fault),
+        }
+    }
+
+    /// When the held commit of `client` may take effect, if it waits for a
+    /// time.
+    fn release_time(&self, client: &Client) -> Option<Duration> {
+        let hold = client.resources.hold.as_ref()?;
+        let surfaces = &client.resources.surfaces;
+        // Out of sight, no time brings it on.
+        let timed = matches!(hold.wait, Waits::Time) && !surfaces.parked(hold.surface);
+        let target = surfaces.timed(hold.surface).filter(|_| timed)?;
+        Some(self.shared.release_at(target))
+    }
+
+    /// When the first commit waiting for its time is due.
+    pub fn commit_deadline(&self) -> Option<Duration> {
+        let due = self.clients().filter_map(|(_, c)| self.release_time(c));
+        due.min()
+    }
+
+    /// Resumes the clients whose commits waited for a barrier that stands no
+    /// more, or for a time that has come.
+    pub fn release_waits(&mut self) {
+        for index in 0..self.clients.capacity() {
+            let Some(id) = self.clients.handle_at(index) else {
+                continue;
+            };
+            let now = self.shared.now;
+            let free = self.clients.get(id).is_some_and(|c| {
+                let hold = c.resources.hold.as_ref();
+                hold.is_some_and(|h| match h.wait {
+                    Waits::Barrier => !c.resources.surfaces.barred(h.surface),
+                    Waits::Time => {
+                        let parked = c.resources.surfaces.parked(h.surface);
+                        !parked && self.release_time(c).is_none_or(|due| due <= now)
+                    }
+                    Waits::Fence(_) => false,
+                })
+            });
+            if free {
+                self.resume(id);
+            }
         }
     }
 

@@ -109,8 +109,9 @@ the display engine (KMS planes) first, and shaders only when needed:
 5. **Everything else → Vulkan composite of only the damaged regions.**
 
 xic's Vulkan queue runs at high priority (`VK_EXT_global_priority`) so the
-desktop stays smooth while a game saturates the GPU; the CPU never waits on
-the GPU (explicit sync fences, passed along).
+desktop stays smooth while a game saturates the GPU; the CPU does not wait on
+the GPU (explicit sync fences, passed along), except for its own frame on
+NVIDIA, whose driver stalls submissions that export one.
 
 ## CPU strategy
 
@@ -528,7 +529,17 @@ have. alacritty and ghostty use it nested on NVIDIA. Presentation feedback
 and `wl_output` carry the host's presentation times and refresh rate on
 `CLOCK_MONOTONIC`; `tests/pacing.rs` guards that clients at video rates are
 shown at the next refresh, evenly, and `xic-bench --pace FPS` measures it
-against any compositor. Not yet: explicit sync
+against any compositor. A picture the GPU still draws is committed to the
+host only once its fence has signalled (watched, not waited for): niri shows
+a still-fenced commit a refresh later. On NVIDIA no fence is exported:
+its driver now and then keeps such a submission 10 to 120 ms, so xic waits
+for its own frame there (0.34 ms on average). Clients get `fifo-v1`: a commit
+waiting for a barrier takes effect after the next refresh of a picture
+holding the one before (NVIDIA's Vulkan uses it for FIFO swapchains). With
+`commit-timing-v1` a commit takes effect just after the refresh before the
+first one at or after its time (a refresh earlier where the host shows
+xic's pictures that much later, as niri does; xic measures it); `tearing-control-v1` hints are kept for M7
+and nested pictures never tear. Not yet: explicit sync
 toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so
 replays of such sessions diverge.
 

@@ -9,6 +9,7 @@ mod cursor;
 pub mod dmabuf;
 mod events;
 mod gpu;
+mod held;
 mod holds;
 mod objects;
 pub mod pace;
@@ -53,8 +54,12 @@ pub struct Nested {
     serials: u32,
     /// A frame callback is outstanding: wait for it before the next frame.
     waiting: bool,
-    /// A picture was sent that the host will say it showed, until taken.
-    composed: bool,
+    /// The number of a picture made that the host will be asked about, until
+    /// taken.
+    composed: Option<u32>,
+    /// How many such pictures there have been.
+    pictures: u32,
+    held: held::Held,
     clipboards: Clipboards,
     cursors: Cursors,
     holds: holds::Holds,
@@ -97,7 +102,9 @@ impl Nested {
             offer: None,
             serials: 0,
             waiting: false,
-            composed: false,
+            composed: None,
+            pictures: 0,
+            held: held::Held::default(),
             keymap: None,
             clipboards: Clipboards::default(),
             cursors: Cursors::default(),

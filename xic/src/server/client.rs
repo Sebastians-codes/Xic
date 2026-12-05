@@ -8,6 +8,7 @@ use wire::proto::{Iface, wl_display};
 use wire::trace;
 
 use super::context::send_traced;
+use super::resources::Waits;
 use super::{ClientId, Cx, DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
 use crate::{handlers, log};
 
@@ -32,10 +33,17 @@ impl Client {
         }
     }
 
-    /// What a held commit waits for: until it turns readable, the client is
-    /// not read.
-    pub fn held(&self) -> Option<BorrowedFd<'_>> {
-        self.resources.hold.as_ref().map(|h| h.wait.as_fd())
+    /// A commit waits, so the client is not read.
+    pub fn held(&self) -> bool {
+        self.resources.hold.is_some()
+    }
+
+    /// The fence a held commit waits for, to be watched.
+    pub fn held_fence(&self) -> Option<BorrowedFd<'_>> {
+        match &self.resources.hold.as_ref()?.wait {
+            Waits::Fence(fence) => Some(fence.as_fd()),
+            Waits::Barrier | Waits::Time => None,
+        }
     }
 
     /// Runs every complete request, stopping at the first fault or a commit

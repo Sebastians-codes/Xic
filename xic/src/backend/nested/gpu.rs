@@ -120,6 +120,7 @@ impl Nested {
 
     /// Goes on with the CPU renderer, saying why.
     pub(super) fn without_vulkan(&mut self, why: &str) {
+        self.drop_held();
         crate::log!(Level::Warn, "drawing with the CPU: {why}");
         self.painter = Painter::Cpu;
     }
@@ -218,7 +219,8 @@ impl Nested {
             .map_err(failed)?;
         window.hand_over(index).map_err(failed)?;
         let buffer = window.buffers[index];
-        self.attach(buffer, &window.changed, again)?;
+        let fence = window.fence.as_ref().map(AsFd::as_fd);
+        self.commit_when(buffer, &window.changed, again, fence)?;
         window.swap.committed(index, scene);
         window.shown.copy_from(scene);
         Ok(Presented::Done)
@@ -290,9 +292,12 @@ impl Nested {
         matches!(&self.painter, Painter::Gpu(w) if w.renderer.reads_clients())
     }
 
-    /// What to watch while the GPU is to be heard from: a frame waits to be
-    /// drawn, or clients wait for their buffers.
+    /// What to watch while the GPU is to be heard from: a picture waits to be
+    /// committed, a frame to be drawn, or clients wait for their buffers.
     pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+        if let Some(fence) = self.held_fence() {
+            return Some(fence);
+        }
         let Painter::Gpu(window) = &self.painter else {
             return None;
         };
@@ -302,6 +307,10 @@ impl Nested {
 
     /// The watched fence signalled.
     pub fn gpu_signalled(&mut self) {
+        if let Err(error) = self.commit_held() {
+            // A host that is gone is noticed when reading.
+            crate::log!(Level::Warn, "a picture could not be committed: {error}");
+        }
         let Painter::Gpu(window) = &mut self.painter else {
             return;
         };
@@ -318,7 +327,14 @@ impl Nested {
 
     /// Commits `buffer` with its damage, asking for a frame callback if
     /// `again`.
-    pub(super) fn attach(&mut self, buffer: u32, changed: &[Rect], again: bool) -> io::Result<()> {
+    /// `picture` is its number, if the host is to say when it shows it.
+    pub(super) fn attach(
+        &mut self,
+        buffer: u32,
+        changed: &[Rect],
+        again: bool,
+        picture: Option<u32>,
+    ) -> io::Result<()> {
         let surface = self.setup.surface;
         self.send(|out| {
             wl_surface::req::attach(out, surface, Some(buffer), 0, 0)?;
@@ -331,7 +347,9 @@ impl Nested {
             self.send(|out| wl_surface::req::frame(out, surface, callback))?;
             self.waiting = true;
         }
-        self.ask_timing()?;
+        if let Some(number) = picture {
+            self.ask_timing(number)?;
+        }
         self.send(|out| wl_surface::req::commit(out, surface))
     }
 }

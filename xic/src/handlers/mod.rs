@@ -25,14 +25,20 @@ pub mod wl_shm_pool;
 pub mod wl_subcompositor;
 pub mod wl_subsurface;
 pub mod wl_surface;
+pub mod wp_commit_timer_v1;
+pub mod wp_commit_timing_manager_v1;
 pub mod wp_cursor_shape_device_v1;
 pub mod wp_cursor_shape_manager_v1;
+pub mod wp_fifo_manager_v1;
+pub mod wp_fifo_v1;
 pub mod wp_fractional_scale_manager_v1;
 pub mod wp_fractional_scale_v1;
 pub mod wp_linux_drm_syncobj_manager_v1;
 pub mod wp_linux_drm_syncobj_surface_v1;
 pub mod wp_linux_drm_syncobj_timeline_v1;
 pub mod wp_presentation;
+pub mod wp_tearing_control_manager_v1;
+pub mod wp_tearing_control_v1;
 pub mod wp_viewport;
 pub mod wp_viewporter;
 pub mod xdg_activation_token_v1;
@@ -139,6 +145,12 @@ pub fn request(
         Iface::ZwpLinuxDmabufV1 => route!(zwp_linux_dmabuf_v1),
         Iface::ZwpLinuxBufferParamsV1 => route!(zwp_linux_buffer_params_v1),
         Iface::ZwpLinuxDmabufFeedbackV1 => route!(zwp_linux_dmabuf_feedback_v1),
+        Iface::WpFifoManagerV1 => route!(wp_fifo_manager_v1),
+        Iface::WpFifoV1 => route!(wp_fifo_v1),
+        Iface::WpCommitTimingManagerV1 => route!(wp_commit_timing_manager_v1),
+        Iface::WpCommitTimerV1 => route!(wp_commit_timer_v1),
+        Iface::WpTearingControlManagerV1 => route!(wp_tearing_control_manager_v1),
+        Iface::WpTearingControlV1 => route!(wp_tearing_control_v1),
         Iface::WpLinuxDrmSyncobjManagerV1 => route!(wp_linux_drm_syncobj_manager_v1),
         Iface::WpLinuxDrmSyncobjTimelineV1 => route!(wp_linux_drm_syncobj_timeline_v1),
         Iface::WpLinuxDrmSyncobjSurfaceV1 => route!(wp_linux_drm_syncobj_surface_v1),

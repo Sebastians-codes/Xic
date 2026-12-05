@@ -25,8 +25,8 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, scene: &mut Scene)
 struct Showed {
     /// What the monitor should show now went out.
     current: bool,
-    /// The host will say when it shows it.
-    timed: bool,
+    /// The number of a picture made that the host will say it shows.
+    timed: Option<u32>,
 }
 
 impl EventLoop {
@@ -34,20 +34,24 @@ impl EventLoop {
     pub(super) fn tell_of_frames(&mut self, event: Event) {
         match event {
             Event::Frame => self.server.frame(),
-            Event::Composed => self.server.composed(),
+            Event::Composed { picture } => self.server.composed(picture),
             Event::Covered => self.server.lock_drawn(),
             Event::Presented {
+                picture,
                 at,
                 refresh,
                 sequence,
                 flags,
-            } => self.server.answered(Some(server::Shown {
-                at,
-                refresh,
-                sequence,
-                flags,
-            })),
-            Event::Discarded => self.server.answered(None),
+            } => {
+                let shown = server::Shown {
+                    at,
+                    refresh,
+                    sequence,
+                    flags,
+                };
+                self.server.answered(picture, Some(shown));
+            }
+            Event::Discarded { picture } => self.server.answered(picture, None),
             _ => {}
         }
     }
@@ -55,8 +59,8 @@ impl EventLoop {
     /// Shows the desktop if it changed and the backend can take a frame.
     pub(super) fn present(&mut self) -> io::Result<()> {
         let showed = self.show()?;
-        if showed.timed {
-            self.input(Input::Backend(Event::Composed));
+        if let Some(picture) = showed.timed {
+            self.input(Input::Backend(Event::Composed { picture }));
         }
         // A locker waits to hear that the cover is up.
         if showed.current && self.server.shared.lock.undrawn() {
@@ -73,7 +77,7 @@ impl EventLoop {
             // Nothing is drawn: what there is counts as shown.
             return Ok(Showed {
                 current: true,
-                timed: false,
+                timed: None,
             });
         };
         let waiting = self.server.wants_frames();

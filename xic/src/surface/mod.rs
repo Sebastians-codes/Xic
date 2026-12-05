@@ -5,10 +5,12 @@
 
 mod commit;
 pub mod dmabuf;
+pub mod fifo;
 pub mod region;
 pub mod shm;
 pub mod state;
 pub mod sync;
+pub mod timing;
 mod tree;
 
 #[cfg(test)]
@@ -68,6 +70,11 @@ pub struct Surface {
     pub role: Role,
     /// A `wl_subsurface` object for it exists.
     pub sub_object: bool,
+    /// So does a `wp_fifo_v1`.
+    pub fifo: bool,
+    /// And a `wp_commit_timer_v1`, and a `wp_tearing_control_v1`.
+    pub timer: bool,
+    pub tearing: bool,
     /// A `wp_viewport` and a `wp_fractional_scale_v1` exist for it.
     pub viewport: bool,
     pub fraction: bool,

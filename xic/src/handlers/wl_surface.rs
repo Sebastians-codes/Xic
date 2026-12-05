@@ -5,7 +5,7 @@ pub(crate) mod synced;
 use wire::proto::wl_surface::{Request, error};
 use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel};
 
-use crate::server::{Cx, Data, Fault, Hold, Object, Resources, WindowRef, Wish};
+use crate::server::{Cx, Data, Fault, Hold, Object, Resources, Waits, WindowRef, Wish};
 use crate::shell::{Commit, Kind, Shape, XdgId};
 use crate::surface::region::add_damage;
 use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
@@ -170,11 +170,25 @@ fn drop_destroyed(resources: &mut Resources, surface: SurfaceId) {
     }
 }
 
+/// Whether the commit names a time it may not yet take effect for; nothing
+/// in sight, no time brings it on.
+fn early(cx: &Cx<'_>, surface: SurfaceId) -> bool {
+    let surfaces = &cx.resources.surfaces;
+    let target = surfaces.timed(surface);
+    target.is_some_and(|t| surfaces.parked(surface) || cx.shared.release_at(t) > cx.shared.now)
+}
+
 /// Applies the surface's pending state, now or, while its buffer is still
 /// being written, later: see [`crate::server::Server::resume`].
 pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
     drop_destroyed(cx.resources, surface);
-    if let Some(wait) = synced::unfinished(cx, surface)? {
+    let fence = synced::unfinished(cx, surface)?;
+    let wait = match fence {
+        _ if cx.resources.surfaces.barred(surface) => Some(Waits::Barrier),
+        _ if early(cx, surface) => Some(Waits::Time),
+        fence => fence.map(Waits::Fence),
+    };
+    if let Some(wait) = wait {
         cx.resources.hold = Some(Hold {
             object: id,
             surface,

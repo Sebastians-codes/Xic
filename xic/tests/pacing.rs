@@ -101,6 +101,17 @@ impl Playing {
         feedback
     }
 
+    /// Sends a picture to wait its turn behind those before it.
+    fn queue(&mut self, fifo: u32, picture: usize) -> u32 {
+        let surface = self.window.surface;
+        self.client.attach(surface, Some(self.buffers[picture % 2]));
+        self.client.barrier(fifo, true);
+        let feedback = self.client.feedback(self.presentation, surface);
+        self.asked.push((feedback, self.client.seen.len()));
+        self.client.commit(surface);
+        feedback
+    }
+
     fn presented(&self, feedback: u32) -> Vec<(Duration, u32)> {
         let since = self
             .asked
@@ -188,8 +199,10 @@ fn a_host_timing_on_another_clock_is_not_asked() {
     let feedback = p.draw(1);
     p.refresh();
     assert_eq!(p.host.display.feedbacks, 0);
-    // The picture still counts as shown, with the frame.
-    assert_eq!(p.presented(feedback).len(), 1);
+    // The picture still counts as shown, with the frame, at a rate nobody
+    // knows.
+    let told: Vec<u32> = p.presented(feedback).iter().map(|told| told.1).collect();
+    assert_eq!(told, [0]);
 }
 
 #[test]
@@ -211,4 +224,105 @@ fn a_window_opened_after_another_left_is_paced_as_well() {
         host.refresh(&mut server);
     }
     play(joined(host, server), 60);
+}
+
+#[test]
+fn an_answer_the_host_never_gives_costs_only_its_own_picture() {
+    let mut p = playing(false, None);
+    p.host.display.forget = true;
+    let lost = p.draw(1);
+    p.refresh();
+    assert!(p.presented(lost).is_empty());
+    let next = p.draw(2);
+    let committed = p.host.shown_at();
+    p.refresh();
+    let wanted = committed + Duration::from_nanos(REFRESH.into());
+    assert_eq!(p.presented(next), [(wanted, REFRESH)]);
+    let of = |e: &Seen| matches!(e, Seen::Discarded(feedback) if *feedback == lost);
+    assert!(p.client.seen.iter().any(of), "{:?}", p.client.seen);
+}
+
+/// A Vulkan client in FIFO mode: it queues pictures ahead, each setting a
+/// barrier and waiting for the one before. Every one must be shown, one a
+/// refresh, none dropped or shown twice.
+#[test]
+fn pictures_queued_with_fifo_are_shown_one_a_refresh() {
+    for callbacks_first in [false, true] {
+        let mut p = playing(callbacks_first, None);
+        let manager = p.client.bound("wp_fifo_manager_v1");
+        let fifo = p.client.fifo(manager, p.window.surface);
+        let queued: Vec<u32> = (0..8).map(|n| p.queue(fifo, n)).collect();
+        p.settle();
+        let start = p.host.shown_at();
+        for _ in 0..12 {
+            p.refresh();
+        }
+        let at: Vec<Duration> = queued
+            .iter()
+            .map(|&feedback| match p.presented(feedback)[..] {
+                [(at, REFRESH)] => at,
+                ref told => panic!("{feedback}: {told:?}, {:?}", p.client.seen),
+            })
+            .collect();
+        let step = Duration::from_nanos(REFRESH.into());
+        let wanted: Vec<Duration> = (1..=8).map(|n| start + step * n).collect();
+        assert_eq!(at, wanted, "callbacks first: {callbacks_first}");
+    }
+}
+
+/// Commits that name a time are shown at the first refresh at or after it,
+/// never before, whether or not the time falls on a refresh.
+fn timed(late: u32) {
+    let mut p = playing(false, None);
+    p.host.display.late = late;
+    let manager = p.client.bound("wp_commit_timing_manager_v1");
+    let timer = p.client.timer(manager, p.window.surface);
+    // Pictures shown tell xic where the refreshes fall, and how long after
+    // being made one is shown: as many as it remembers.
+    for n in 0..10 {
+        p.draw(n);
+        for _ in 0..=late {
+            p.refresh();
+        }
+    }
+    let start = p.host.shown_at();
+    let step = Duration::from_nanos(REFRESH.into());
+    // In refreshes after the start, as halves: between two, on one, and the
+    // next possible one.
+    let targets = [11_u32, 18, 25, 28];
+    let queued: Vec<u32> = targets
+        .iter()
+        .enumerate()
+        .map(|(n, &halves)| {
+            p.client.timestamp(timer, start + step * halves / 2);
+            let surface = p.window.surface;
+            p.client.attach(surface, Some(p.buffers[n % 2]));
+            let feedback = p.client.feedback(p.presentation, surface);
+            p.asked.push((feedback, p.client.seen.len()));
+            p.client.commit(surface);
+            feedback
+        })
+        .collect();
+    p.settle();
+    for _ in 0..18 {
+        p.refresh();
+    }
+    let at: Vec<Duration> = queued.iter().map(|&f| p.presented(f)[0].0).collect();
+    let wanted: Vec<Duration> = targets
+        .iter()
+        .map(|&h| start + step * h.div_ceil(2))
+        .collect();
+    assert_eq!(at, wanted, "shown {late} refreshes late");
+}
+
+#[test]
+fn a_timed_picture_is_shown_at_the_first_refresh_from_its_time() {
+    timed(0);
+}
+
+/// A host that shows what it is given a refresh later than the next one, as
+/// niri does a nested window's pictures, must not make timed pictures late.
+#[test]
+fn a_timed_picture_is_on_time_when_the_host_shows_a_refresh_late() {
+    timed(1);
 }

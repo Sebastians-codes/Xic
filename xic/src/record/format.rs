@@ -13,7 +13,7 @@ use crate::server::{MOST_TYPES, Motion, Trust};
 
 const MAGIC: &[u8; 6] = b"XICREC";
 /// Raised whenever the meaning of the bytes changes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// More bytes than one read of a socket brings.
 const MOST_BYTES: usize = 2 * 4096;
@@ -227,20 +227,19 @@ fn put_event(out: &mut Vec<u8>, event: Event) {
         Event::Axis { horizontal, value } => {
             tagged(12, &[horizontal.into(), value.cast_unsigned()]);
         }
-        Event::Composed => tagged(13, &[]),
+        Event::Composed { picture } => tagged(13, &[picture]),
         Event::Presented {
+            picture,
             at,
             refresh,
             sequence,
             flags,
         } => {
-            tagged(
-                14,
-                &[refresh, flags, (sequence >> 32) as u32, sequence as u32],
-            );
+            let (high, low) = ((sequence >> 32) as u32, sequence as u32);
+            tagged(14, &[picture, refresh, flags, high, low]);
             put_time(out, at);
         }
-        Event::Discarded => tagged(15, &[]),
+        Event::Discarded { picture } => tagged(15, &[picture]),
         Event::Covered => tagged(17, &[]),
         Event::Relative(m) => {
             let [x, y] = m.by.map(i32::cast_unsigned);
@@ -431,9 +430,13 @@ fn event(body: &mut Bytes<'_>) -> Option<Event> {
             horizontal: body.flag()?,
             value: body.i32()?,
         },
-        13 => Event::Composed,
+        13 => Event::Composed {
+            picture: body.u32()?,
+        },
         14 => presented(body)?,
-        15 => Event::Discarded,
+        15 => Event::Discarded {
+            picture: body.u32()?,
+        },
         17 => Event::Covered,
         16 => Event::Relative(Motion {
             time: u64::from(body.u32()?) << 32 | u64::from(body.u32()?),
@@ -445,9 +448,10 @@ fn event(body: &mut Bytes<'_>) -> Option<Event> {
 }
 
 fn presented(body: &mut Bytes<'_>) -> Option<Event> {
-    let (refresh, flags) = (body.u32()?, body.u32()?);
+    let (picture, refresh, flags) = (body.u32()?, body.u32()?, body.u32()?);
     let sequence = u64::from(body.u32()?) << 32 | u64::from(body.u32()?);
     Some(Event::Presented {
+        picture,
         at: body.time()?,
         refresh,
         sequence,

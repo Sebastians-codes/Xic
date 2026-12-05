@@ -33,6 +33,9 @@ impl EventLoop {
             self.server.serve_clipboard();
             self.settle_pointer();
             self.server.tell();
+            // A refresh, a window leaving sight or time passing may free
+            // held commits.
+            self.server.release_waits();
             // Telling a client can fail it, and its windows then leave.
             if self.server.shared.wishes.is_empty() {
                 break;

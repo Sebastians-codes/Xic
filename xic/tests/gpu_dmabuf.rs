@@ -217,7 +217,13 @@ fn a_frames_fence_goes_with_the_shared_image() {
     let whole = [Rect::new(0, 0, INSIDE.w, INSIDE.h)];
     ours.draw_image(0, &picture(0), &whole, &mut NoPixels)
         .unwrap();
-    let frame = ours.take_fence().expect("a fence of the frame");
+    let taken = ours.take_fence();
+    assert_eq!(taken.is_some(), ours.fences_frames());
+    let Some(frame) = taken else {
+        // Waited for instead: done, with nothing left for the dmabuf.
+        assert!(ours.finish().unwrap().is_some());
+        return;
+    };
     fence::attach(export.fd.as_fd(), frame.as_fd(), Access::Write).expect("the dmabuf takes it");
     let limit = Duration::from_secs(1);
     assert!(ready(frame.as_fd(), limit), "the frame never finished");
@@ -258,8 +264,10 @@ fn timeline_points_follow_signals_and_a_buffers_fences() {
     let whole = [Rect::new(0, 0, INSIDE.w, INSIDE.h)];
     ours.draw_image(0, &picture(0), &whole, &mut NoPixels)
         .unwrap();
-    let frame = ours.take_fence().expect("a fence of the frame");
-    fence::attach(export.fd.as_fd(), frame.as_fd(), Access::Read).unwrap();
+    match ours.take_fence() {
+        Some(frame) => fence::attach(export.fd.as_fd(), frame.as_fd(), Access::Read).unwrap(),
+        None => drop(ours.finish().unwrap()),
+    }
     imported.release(2, Some(export.fd.as_fd())).unwrap();
     let released = theirs.watch(2).unwrap();
     assert!(

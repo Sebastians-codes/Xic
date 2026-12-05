@@ -92,6 +92,21 @@ pub const GLOBALS: &[Global] = &[
         4,
         handlers::zwp_linux_dmabuf_v1::bind,
     ),
+    core(
+        Iface::WpFifoManagerV1,
+        1,
+        handlers::wp_fifo_manager_v1::bind,
+    ),
+    core(
+        Iface::WpCommitTimingManagerV1,
+        1,
+        handlers::wp_commit_timing_manager_v1::bind,
+    ),
+    core(
+        Iface::WpTearingControlManagerV1,
+        1,
+        handlers::wp_tearing_control_manager_v1::bind,
+    ),
     // And only if that GPU has synchronization timelines.
     core(
         Iface::WpLinuxDrmSyncobjManagerV1,

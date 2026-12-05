@@ -269,7 +269,7 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         }
         Role::Feedback => feedback(zwp_linux_dmabuf_feedback_v1::Event::parse(opcode, args)?),
         Role::Presentation => timing::presentation(opcode, args)?,
-        Role::Timing => timing::timing(opcode, args)?,
+        Role::Timing(picture) => timing::timing(picture, opcode, args)?,
         // Formats announced on binding, ahead of the feedback.
         Role::Dmabuf => ignored(zwp_linux_dmabuf_v1::Event::parse(opcode, args))?,
         // Buffers are made at once; a refusal ends the connection.

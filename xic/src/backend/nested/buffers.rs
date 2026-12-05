@@ -76,7 +76,7 @@ impl Nested {
             Painter::Awaiting(_) => false,
             Painter::Gpu(window) => window.swap.next() != Next::Wait,
         };
-        self.setup.configured && !self.waiting && free
+        self.setup.configured && !self.waiting && !self.holding() && free
     }
 
     /// Shows `scene`, drawing only what changed. With `again`, asks the host
@@ -87,7 +87,7 @@ impl Nested {
         again: bool,
         pixels: &mut impl Pixels,
     ) -> io::Result<Presented> {
-        if !self.setup.configured || self.waiting {
+        if !self.setup.configured || self.waiting || self.holding() {
             return Ok(Presented::Later);
         }
         match self.painter {
@@ -127,7 +127,8 @@ impl Nested {
         };
         self.draw(index, scene, pixels);
         let buffer = self.buffers.buffers[index].id;
-        self.attach(buffer, changed, again)?;
+        let picture = self.picture();
+        self.attach(buffer, changed, again, picture)?;
         self.buffers.buffers[index].busy = true;
         self.buffers.shown.copy_from(scene);
         Ok(Presented::Done)

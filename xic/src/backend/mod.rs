@@ -84,12 +84,16 @@ pub enum Event {
     },
     /// The last frame was shown and the next one is wanted.
     Frame,
-    /// A picture went to the display, which will say when it showed it.
-    Composed,
+    /// A picture of this number was made for the display, which will say when
+    /// it showed it.
+    Composed {
+        picture: u32,
+    },
     /// A picture of the locked screen was drawn.
     Covered,
-    /// It showed the oldest picture it had not answered for.
+    /// It showed that picture.
     Presented {
+        picture: u32,
         /// On `CLOCK_MONOTONIC`.
         at: Duration,
         /// Nanoseconds to the next refresh; 0 if that varies.
@@ -100,7 +104,9 @@ pub enum Event {
         flags: u32,
     },
     /// It never showed that picture.
-    Discarded,
+    Discarded {
+        picture: u32,
+    },
     /// The window or the session is gone.
     Closed,
 }

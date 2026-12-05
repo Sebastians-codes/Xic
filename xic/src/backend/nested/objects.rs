@@ -37,8 +37,8 @@ pub enum Role {
     Source(Board),
     FrameCallback,
     Presentation,
-    /// The host's word on when one of our pictures was shown.
-    Timing,
+    /// The host's word on when our picture of this number was shown.
+    Timing(u32),
     Constraints,
     RelativeManager,
     RelativePointer,

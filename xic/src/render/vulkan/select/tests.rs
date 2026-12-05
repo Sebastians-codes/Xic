@@ -9,6 +9,7 @@ fn node(minor: u64) -> DrmNode {
 fn gpu(name: &str, card: u64) -> Gpu {
     Gpu {
         name: name.to_owned(),
+        vendor: 0,
         primary: Some(node(card)),
         render: Some(node(127 + card)),
         api: NEEDED_API,
@@ -99,4 +100,29 @@ fn timestamps_wrap_at_the_bits_the_queue_keeps() {
     assert_eq!(elapsed_ns(0, 1000, 36, 10.0), 10_000);
     assert_eq!(elapsed_ns(0, 4, 64, 0.5), 2);
     assert_eq!(elapsed_ns(0, 4, 0, 1.0), 0);
+}
+
+#[test]
+fn accepts_fencing_frames_where_the_gpu_can_share_and_does_not_stall() {
+    let amd = Gpu {
+        export: true,
+        vendor: 0x1002,
+        ..gpu("amd", 0)
+    };
+    assert!(amd.fences_frames());
+}
+
+#[test]
+fn rejects_fencing_frames_on_nvidia_or_without_sharing() {
+    let nvidia = Gpu {
+        export: true,
+        vendor: NVIDIA,
+        ..gpu("nvidia", 0)
+    };
+    assert!(!nvidia.fences_frames());
+    let unshared = Gpu {
+        vendor: 0x1002,
+        ..gpu("amd", 1)
+    };
+    assert!(!unshared.fences_frames());
 }

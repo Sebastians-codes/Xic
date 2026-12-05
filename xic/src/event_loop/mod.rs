@@ -122,8 +122,9 @@ pub struct EventLoop {
     wakeups: Wakeups,
     /// Reused every turn: the sockets watched, and whose each one is.
     polled: PollSet,
-    watched: Vec<ClientId>,
-    /// And those whose commits wait, in the order they are watched.
+    watched: Vec<(ClientId, bool)>,
+    /// And those whose commits wait for a fence, in the order those are
+    /// watched.
     held: Vec<ClientId>,
 }
 

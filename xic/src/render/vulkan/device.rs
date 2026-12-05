@@ -132,6 +132,7 @@ impl Instance {
             host,
             export,
             name,
+            vendor: main.vendor_id,
             api: main.api_version,
             family: family.map(|f| f as u32),
             priority_extension,

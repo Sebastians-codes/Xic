@@ -251,7 +251,7 @@ impl Desktop {
             Event::Frame if self.animating() => self.apply(Action::Tick),
             Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(refresh),
-            Event::Composed | Event::Covered | Event::Discarded => {}
+            Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
             Event::Closed => self.quit = true,
         }
     }

@@ -9,6 +9,7 @@ use super::{ClientId, Cx, Data, Fault, Order, Server, WindowRef};
 use crate::log::Level;
 use crate::shell::{Kind, XdgId};
 use crate::surface::SurfaceId;
+use crate::surface::fifo::Barrier;
 
 /// A client that leaves a ping unanswered this long has hung.
 pub const PING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -318,7 +319,9 @@ impl Server {
         self.clients().any(|(_, c)| {
             let surfaces = &c.resources.surfaces;
             surfaces.iter().any(|(id, s)| {
-                let waiting = !s.current.frames.is_empty() || !s.current.feedback.is_empty();
+                let waiting = !s.current.frames.is_empty()
+                    || !s.current.feedback.is_empty()
+                    || s.current.barrier != Barrier::Clear;
                 waiting && surfaces.visible(id)
             })
         })

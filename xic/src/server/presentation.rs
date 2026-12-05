@@ -9,9 +9,6 @@ use wire::proto::wp_presentation_feedback::{self, ev, kind};
 use super::{Cx, Fault, Server};
 use crate::handlers;
 
-/// What the nested window is taken to refresh at until a display says.
-const REFRESH_NANOSECONDS: u32 = 16_666_667;
-
 /// How a picture was shown.
 #[derive(Clone, Copy, Debug)]
 pub struct Shown {
@@ -36,7 +33,8 @@ impl Cx<'_> {
         let time = self.shared.now.as_millis() as u32;
         let now = Shown {
             at: self.shared.now,
-            refresh: REFRESH_NANOSECONDS,
+            // Nobody says: unknown.
+            refresh: 0,
             sequence: self.shared.frames,
             flags: 0,
         };
@@ -50,27 +48,36 @@ impl Cx<'_> {
         });
         self.resources.due = due;
         self.resources.shown = shown;
+        self.resources.surfaces.refreshed(untold);
         result
     }
 
     /// A picture was made of what is visible: its feedback waits with it.
-    fn composed(&mut self) {
-        let number = self.shared.composed;
+    fn composed(&mut self, picture: u32) {
         let resources = &mut *self.resources;
+        resources.surfaces.latch();
         let awaiting = &mut resources.awaiting;
         resources
             .surfaces
-            .take_feedback(|feedback| awaiting.push_back((number, feedback)));
+            .take_feedback(|feedback| awaiting.push_back((picture, feedback)));
     }
 
-    /// Answers the feedbacks of every picture the display has answered for.
-    fn answer(&mut self, shown: Option<Shown>) -> Result<(), Fault> {
-        while let Some(&(number, feedback)) = self.resources.awaiting.front() {
-            if number > self.shared.answered {
+    /// Answers the feedbacks of `picture`. Once a later picture is shown,
+    /// one nothing was said of never will be.
+    fn answer(&mut self, picture: u32, shown: Option<Shown>) -> Result<(), Fault> {
+        let mut at = 0;
+        while let Some(&(number, feedback)) = self.resources.awaiting.get(at) {
+            // Numbers wrap round: later is less than half of them ahead.
+            if number.wrapping_sub(picture).cast_signed() > 0 {
                 break;
             }
-            self.resources.awaiting.pop_front();
-            match shown {
+            let of_it = number == picture;
+            if !of_it && shown.is_none() {
+                at += 1;
+                continue;
+            }
+            self.resources.awaiting.remove(at);
+            match shown.filter(|_| of_it) {
                 Some(shown) => self.presented(feedback, shown)?,
                 None => {
                     self.send(feedback, |out| ev::discarded(out, feedback))?;
@@ -113,26 +120,29 @@ impl Server {
         self.every_client(|cx| cx.fire_frames());
     }
 
-    /// A picture of what is visible went to a display that will say when it
-    /// shows it.
-    pub fn composed(&mut self) {
-        self.shared.composed += 1;
+    /// A picture of what is visible was made for a display that will say when
+    /// it shows it.
+    pub fn composed(&mut self, picture: u32) {
+        self.shared.composed = picture.into();
+        self.shared.latency.made(picture, self.shared.now);
         self.every_client(|cx| {
-            cx.composed();
+            cx.composed(picture);
             Ok(())
         });
     }
 
-    /// The display showed, or with `None` never showed, the oldest picture
-    /// it had not answered for.
-    pub fn answered(&mut self, shown: Option<Shown>) {
-        self.shared.answered += 1;
-        let number = self.shared.answered;
-        let told = self.shared.lock.answered(number, shown.is_some());
+    /// The display showed, or with `None` never showed, picture `picture`.
+    pub fn answered(&mut self, picture: u32, shown: Option<Shown>) {
+        let told = self.shared.lock.answered(picture.into(), shown.is_some());
         // Never shown: the cover has to be drawn again.
         self.shared.changed |= self.shared.lock.undrawn();
         self.tell_locked(told);
-        self.every_client(|cx| cx.answer(shown));
+        if let Some(shown) = shown {
+            self.shared.display = Some((shown.at, shown.refresh));
+            let latency = &mut self.shared.latency;
+            latency.shown(picture, shown.at, shown.refresh);
+        }
+        self.every_client(|cx| cx.answer(picture, shown));
     }
 
     fn every_client(&mut self, mut act: impl FnMut(&mut Cx<'_>) -> Result<(), Fault>) {

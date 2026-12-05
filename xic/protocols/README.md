@@ -11,6 +11,9 @@ packages; their license headers must stay intact.
 | xdg-shell.xml | xdg_wm_base 7 | wayland-protocols stable | application windows |
 | xdg-decoration-unstable-v1.xml | zxdg_decoration_manager_v1 2 | wayland-protocols unstable | server-side decorations (no CSD) |
 | linux-dmabuf-v1.xml | zwp_linux_dmabuf_v1 6 | wayland-protocols stable | the host's GPU (nested); client dmabufs (M4) |
+| commit-timing-v1.xml | wp_commit_timing_manager_v1 1 | wayland-protocols staging | frames shown no earlier than a time |
+| tearing-control-v1.xml | wp_tearing_control_manager_v1 1 | wayland-protocols staging | whether a surface may tear (kept for M7) |
+| fifo-v1.xml | wp_fifo_manager_v1 1 | wayland-protocols staging | frames queued one per refresh |
 | linux-drm-syncobj-v1.xml | wp_linux_drm_syncobj_manager_v1 1 | wayland-protocols staging | clients' explicit synchronization |
 | cursor-shape-v1.xml | wp_cursor_shape_manager_v1 2 | wayland-protocols staging | host cursor in nested mode; cursors for clients |
 | primary-selection-unstable-v1.xml | zwp_primary_selection_device_manager_v1 1 | wayland-protocols unstable | middle-click paste, shared with the host |

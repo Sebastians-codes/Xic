@@ -97,6 +97,10 @@ impl EventLoop {
             for (id, object) in client.objects.iter() {
                 let _ = write!(text, " {}@{id}v{}", object.iface.name(), object.version);
             }
+            let surfaces = client.resources.surfaces.iter();
+            for (_, surface) in surfaces.filter(|(_, s)| s.current.asynchronous) {
+                let _ = write!(text, " tearing:{}", surface.object);
+            }
             text.push('\n');
         }
         text

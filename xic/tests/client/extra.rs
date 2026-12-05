@@ -2,10 +2,12 @@
 
 use wire::codec::Args;
 use wire::proto::{
-    Iface, wl_data_device_manager, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+    Iface, wl_data_device_manager, wp_commit_timer_v1, wp_commit_timing_manager_v1,
+    wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1, wp_fifo_manager_v1, wp_fifo_v1,
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1, wp_presentation,
-    wp_presentation_feedback, wp_viewport, wp_viewporter, xdg_activation_token_v1,
-    xdg_activation_v1, zwp_primary_selection_device_manager_v1 as primary_manager,
+    wp_presentation_feedback, wp_tearing_control_manager_v1, wp_viewport, wp_viewporter,
+    xdg_activation_token_v1, xdg_activation_v1,
+    zwp_primary_selection_device_manager_v1 as primary_manager,
     zwp_primary_selection_device_v1 as primary_device,
     zwp_primary_selection_offer_v1 as primary_offer,
     zwp_primary_selection_source_v1 as primary_source,
@@ -136,6 +138,46 @@ impl TestClient {
     pub fn feedback(&mut self, presentation: u32, surface: u32) -> u32 {
         let id = self.new_object(Iface::WpPresentationFeedback);
         self.send(|out| wp_presentation::req::feedback(out, presentation, surface, id));
+        id
+    }
+
+    pub fn fifo(&mut self, manager: u32, surface: u32) -> u32 {
+        let id = self.new_object(Iface::WpFifoV1);
+        self.send(|out| wp_fifo_manager_v1::req::get_fifo(out, manager, id, surface));
+        id
+    }
+
+    /// The next commit sets a barrier, and with `wait` waits for the one
+    /// before.
+    pub fn barrier(&mut self, fifo: u32, wait: bool) {
+        self.send(|out| {
+            if wait {
+                wp_fifo_v1::req::wait_barrier(out, fifo)?;
+            }
+            wp_fifo_v1::req::set_barrier(out, fifo)
+        });
+    }
+
+    pub fn timer(&mut self, manager: u32, surface: u32) -> u32 {
+        let id = self.new_object(Iface::WpCommitTimerV1);
+        self.send(|out| wp_commit_timing_manager_v1::req::get_timer(out, manager, id, surface));
+        id
+    }
+
+    /// The next commit is not to be shown before `time`.
+    pub fn timestamp(&mut self, timer: u32, time: std::time::Duration) {
+        let (seconds, nanoseconds) = (time.as_secs(), time.subsec_nanos());
+        self.send(|out| {
+            let high = (seconds >> 32) as u32;
+            wp_commit_timer_v1::req::set_timestamp(out, timer, high, seconds as u32, nanoseconds)
+        });
+    }
+
+    pub fn tearing(&mut self, manager: u32, surface: u32) -> u32 {
+        let id = self.new_object(Iface::WpTearingControlV1);
+        self.send(|out| {
+            wp_tearing_control_manager_v1::req::get_tearing_control(out, manager, id, surface)
+        });
         id
     }
 

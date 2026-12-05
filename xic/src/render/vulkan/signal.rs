@@ -25,9 +25,10 @@ impl Drop for Signal {
 }
 
 impl Signal {
-    /// `None` if the GPU cannot export its semaphores this way.
+    /// `None` if the GPU cannot export its semaphores this way, or should
+    /// not: frames are then waited for.
     pub fn new(device: &Device) -> Option<Self> {
-        if !device.gpu.export {
+        if !device.gpu.fences_frames() {
             return None;
         }
         let instance = device.instance();

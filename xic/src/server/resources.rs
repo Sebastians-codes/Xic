@@ -59,6 +59,12 @@ pub enum Data {
     Timeline(Rc<Imported>),
     /// A `wp_linux_drm_syncobj_surface_v1` of this surface.
     Synced(SurfaceId),
+    /// A `wp_fifo_v1` of this surface.
+    Fifo(SurfaceId),
+    /// A `wp_commit_timer_v1` of this surface.
+    Timer(SurfaceId),
+    /// A `wp_tearing_control_v1` of this surface.
+    Tearing(SurfaceId),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
     /// An `ext_session_lock_v1`.
@@ -93,15 +99,25 @@ pub struct Request {
     pub used: bool,
 }
 
-/// A commit that waits for its buffer to be written. The client's requests
-/// after it wait too.
+/// What a held commit waits for.
+#[derive(Debug)]
+pub enum Waits {
+    /// Readable once the buffer is ready.
+    Fence(OwnedFd),
+    /// The surface's `fifo-v1` barrier to clear.
+    Barrier,
+    /// The time its commit names, which the display's refreshes turn into
+    /// the time it may take effect.
+    Time,
+}
+
+/// A commit that has to wait. The client's requests after it wait too.
 #[derive(Debug)]
 pub struct Hold {
     /// The `wl_surface` that committed.
     pub object: u32,
     pub surface: SurfaceId,
-    /// Readable once the buffer is ready.
-    pub wait: OwnedFd,
+    pub wait: Waits,
 }
 
 #[derive(Debug, Default)]
@@ -109,7 +125,7 @@ pub struct Resources {
     pub hold: Option<Hold>,
     /// Presentation feedbacks of pictures the display has not answered for,
     /// each with the picture's number.
-    pub(super) awaiting: VecDeque<(u64, u32)>,
+    pub(super) awaiting: VecDeque<(u32, u32)>,
     /// Explicit synchronization.
     pub sync: Sync,
     /// Serials of the input this client was sent lately.

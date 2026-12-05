@@ -318,6 +318,12 @@ impl Renderer {
         Ok(false)
     }
 
+    /// Whether frames drawn into shared images get a fence; if not they are
+    /// waited for.
+    pub fn fences_frames(&self) -> bool {
+        self.device.gpu.fences_frames()
+    }
+
     /// The fence of the last frame drawn into a shared image, once; without
     /// one the frame is to be waited for with [`Renderer::finish`].
     pub fn take_fence(&mut self) -> Option<OwnedFd> {

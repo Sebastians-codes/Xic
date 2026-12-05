@@ -76,7 +76,7 @@ pub(super) const HOST: Source = Source {
     },
 };
 
-/// Every client's socket. Needs `HELD` watched in the same turn.
+/// Every client's socket.
 pub(super) const CLIENTS: Source = Source {
     watch: |event_loop| {
         event_loop.watched.clear();
@@ -84,22 +84,22 @@ pub(super) const CLIENTS: Source = Source {
             let (socket, writing) = (client.conn.as_fd(), client.conn.pending() > 0);
             match client.held() {
                 // Its requests wait, so its socket is left unread.
-                Some(_) => event_loop.polled.watch_unread(socket, writing),
-                None => event_loop.polled.watch(socket, writing),
+                true => event_loop.polled.watch_unread(socket, writing),
+                false => event_loop.polled.watch(socket, writing),
             }
-            event_loop.watched.push(id);
+            event_loop.watched.push((id, client.held()));
         }
     },
     due: never,
     ready: |event_loop, entries| {
         for (index, at) in entries.enumerate() {
-            let id = event_loop.watched[index];
+            let (id, held) = event_loop.watched[index];
             if event_loop.polled.writable(at) {
                 event_loop.input(Input::Writable(id));
             }
             if event_loop.polled.readable(at) {
                 // An unread socket only ever tells of a hang-up.
-                event_loop.input(match event_loop.held.contains(&id) {
+                event_loop.input(match held {
                     true => Input::Gone(id),
                     false => Input::Readable(id),
                 });
@@ -113,7 +113,7 @@ pub(super) const HELD: Source = Source {
     watch: |event_loop| {
         event_loop.held.clear();
         for (id, client) in event_loop.server.clients() {
-            if let Some(wait) = client.held() {
+            if let Some(wait) = client.held_fence() {
                 event_loop.polled.watch(wait, false);
                 event_loop.held.push(id);
             }
@@ -130,13 +130,15 @@ pub(super) const HELD: Source = Source {
 };
 
 /// What happens by time alone, armed only while something waits for it: a
-/// held key repeating, and a ping waiting too long for its answer.
+/// held key repeating, a ping waiting too long for its answer, and a commit
+/// waiting for its time.
 pub(super) const TIMERS: Source = Source {
     watch: |_| {},
     due: |event_loop| {
         let due = [
             event_loop.desktop.deadline(),
             event_loop.server.ping_deadline(),
+            event_loop.server.commit_deadline(),
         ];
         due.into_iter().flatten().min()
     },
