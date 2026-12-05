@@ -8,7 +8,9 @@
 # A nested xic (XIC_NESTED) leaves the host's session alone; with
 # XIC_NESTED_BUS=1, saying its D-Bus session bus is its own (dbus-run-session),
 # that bus is told, and never systemd.
-#   XIC_READY_MARK=FILE  written once the target is asked for
+#   XIC_READY_MARK=FILE  written before the session is told: `end` is due
+#   XIC_LIVE=FILE        there while xic runs; `ready` locks it, and goes no
+#                        further once it is gone
 set -u
 state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 mkdir -p "$state"
@@ -21,6 +23,11 @@ for name in WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY XIC_SOC
     [ -z "$value" ] || names="$names $name"
 done
 
+# Whether the xic that asked is still there.
+live() {
+    [ -z "${XIC_LIVE:-}" ] || [ -e "$XIC_LIVE" ]
+}
+
 case ${1:-} in
 ready)
     [ -n "${WAYLAND_DISPLAY:-}" ] || exit 0
@@ -29,13 +36,23 @@ ready)
         # shellcheck disable=SC2086
         exec dbus-update-activation-environment $names
     fi
+    # xic-session.sh waits for this lock before it takes the session back.
+    if [ -n "${XIC_LIVE:-}" ]; then
+        live || exit 0
+        exec 9<"$XIC_LIVE"
+        flock 9
+        live || exit 0
+    fi
     # The units as they are on disk now, and the autostarts anew.
     systemctl --user daemon-reload
     systemctl --user reset-failed
+    live || exit 0
+    [ -z "${XIC_READY_MARK:-}" ] || : >"$XIC_READY_MARK"
     # shellcheck disable=SC2086
     dbus-update-activation-environment --systemd $names
-    [ -z "${XIC_READY_MARK:-}" ] || : >"$XIC_READY_MARK"
-    systemctl --user start xic-session.target
+    live || exit 0
+    # Not waited for, so that the lock is soon free; `end` replaces the job.
+    systemctl --user start --no-block xic-session.target
     ;;
 end)
     systemctl --user start --job-mode=replace-irreversibly xic-shutdown.target

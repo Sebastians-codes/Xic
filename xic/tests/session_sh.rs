@@ -2,41 +2,12 @@
 //! their own with stand-ins for every program they run.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-#[path = "../src/scratch.rs"]
-mod scratch;
+mod script_home;
 
-use scratch::Scratch;
-
-/// The repo xic is in.
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
-}
-
-fn fresh(name: &str) -> Scratch {
-    Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
-/// A stand-in program that runs `body`.
-fn program(path: &Path, body: &str) {
-    write(path, &format!("#!/bin/sh\n{body}\n"));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// What a command said, and whether it succeeded.
-fn said(command: &mut Command) -> (String, bool) {
-    let output = command.output().expect("it runs");
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (text, output.status.success())
-}
+use script_home::*;
 
 fn git(repo: &Path, arguments: &[&str]) {
     let mut command = Command::new("git");
@@ -213,66 +184,6 @@ fn installing_xic_gives_it_its_capability_in_the_same_step() {
     assert!(run(&["xiq"]));
 }
 
-/// A login on tty1: the profile in a home where `uwsm`, `niri-session`, xic
-/// and xiq are stand-ins that note being run.
-struct Login {
-    home: Scratch,
-}
-
-impl Login {
-    /// `xic` is what the stand-in does after noting how it was started.
-    fn new(name: &str, xic: &str) -> Login {
-        let home = fresh(name);
-        let ran = home.join("ran");
-        let note = |what: &str| format!("echo \"{what}\" >>{}", ran.display());
-        let uwsm = format!("[ \"$1\" = check ] && exit 0; {}", note("uwsm $*"));
-        program(&home.join("stubs/uwsm"), &uwsm);
-        program(&home.join("stubs/niri-session"), &note("niri-session $*"));
-        let started = note("xic $* lock=$XIC_LOCK_AT_START type=$XDG_SESSION_TYPE");
-        let body = format!("[ \"$1\" = vt-restore ] && exit 0\n{started}\n{xic}");
-        program(&home.join(".local/bin/xic"), &body);
-        program(&home.join(".local/bin/xiq"), "true");
-        let scripts = home.join(".config/fedup/scripts");
-        fs::create_dir_all(&scripts).unwrap();
-        for script in ["xic-session.sh", "xic-environment.sh"] {
-            symlink(repo().join("scripts").join(script), scripts.join(script)).unwrap();
-        }
-        // Never the real ones: they would act on whoever runs the tests.
-        bus_stubs(&home);
-        Login { home }
-    }
-
-    fn pick(&self, session: &str) {
-        write(&self.home.join(".local/state/xiq/session"), session);
-    }
-
-    /// Logs in; what was run, in order.
-    fn log_in(&self, fail_seconds: &str) -> Vec<String> {
-        let profile = repo().join("dotfiles/zsh/.zprofile");
-        let path = format!("{}:/usr/bin:/bin", self.home.join("stubs").display());
-        // The login shell is zsh; without it, what it shares with sh.
-        let zsh = Path::new("/usr/bin/zsh");
-        let mut command = match zsh.exists() {
-            true => Command::new(zsh),
-            false => Command::new("sh"),
-        };
-        if zsh.exists() {
-            command.arg("-f");
-        }
-        command.args(["-c", ". \"$0\""]).arg(profile);
-        command
-            .env_clear()
-            .env("HOME", &*self.home)
-            .env("PATH", path);
-        command.env("XIC_FAIL_SECONDS", fail_seconds);
-        let _ = command.output().expect("it runs");
-        let ran = fs::read_to_string(self.home.join("ran")).unwrap_or_default();
-        ran.lines().map(str::to_owned).collect()
-    }
-}
-
-const XIC: &str = "xic --backend tty lock=1 type=wayland";
-
 #[test]
 fn a_login_starts_xic_locked_unless_another_was_picked() {
     let login = Login::new("login", "exit 0");
@@ -338,115 +249,6 @@ fn without_a_xic_or_a_xiq_to_lock_it_niri_starts() {
         fs::remove_file(login.home.join(".local/bin").join(missing)).unwrap();
         assert_eq!(login.log_in("10"), ["niri-session -l"], "{missing}");
     }
-}
-
-/// A home with stand-ins for `systemctl` and the D-Bus tool that note being
-/// run; what they noted, in order.
-fn bus_stubs(home: &Path) {
-    for name in ["systemctl", "dbus-update-activation-environment"] {
-        let ran = home.join("bus");
-        let note = format!("echo \"{name} $*\" >>{}", ran.display());
-        program(&home.join("stubs").join(name), &note);
-    }
-}
-
-fn bus_ran(home: &Path) -> Vec<String> {
-    let ran = fs::read_to_string(home.join("bus")).unwrap_or_default();
-    ran.lines().map(str::to_owned).collect()
-}
-
-/// Runs `xic-environment.sh` with `argument` in this environment only.
-fn environment(home: &Path, argument: &str, with: &[(&str, &str)]) {
-    bus_stubs(home);
-    let path = format!("{}:/usr/bin:/bin", home.join("stubs").display());
-    let mut command = Command::new("sh");
-    command.arg(repo().join("scripts/xic-environment.sh"));
-    command.arg(argument).env_clear().env("HOME", home);
-    command.env("PATH", path).envs(with.iter().copied());
-    let (text, done) = said(&mut command);
-    assert!(done, "{text}");
-}
-
-const SESSION: [(&str, &str); 3] = [
-    ("WAYLAND_DISPLAY", "wayland-1"),
-    ("XDG_CURRENT_DESKTOP", "xic:GNOME"),
-    ("XDG_SESSION_TYPE", "wayland"),
-];
-
-#[test]
-fn a_session_tells_systemd_and_the_bus_where_it_is_and_starts_its_target() {
-    let home = fresh("ready");
-    let mut with = SESSION.to_vec();
-    with.push(("DISPLAY", ":1"));
-    environment(&home, "ready", &with);
-    let names = "WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY";
-    assert_eq!(
-        bus_ran(&home),
-        [
-            "systemctl --user daemon-reload".to_owned(),
-            "systemctl --user reset-failed".to_owned(),
-            format!("dbus-update-activation-environment --systemd {names}"),
-            "systemctl --user start xic-session.target".to_owned(),
-        ]
-    );
-}
-
-#[test]
-fn what_is_not_set_is_not_passed_on() {
-    let home = fresh("ready-no-x");
-    environment(&home, "ready", &SESSION);
-    assert!(
-        bus_ran(&home)[2].ends_with("XDG_SESSION_TYPE"),
-        "no DISPLAY"
-    );
-    // Without a display of ours there is nothing to tell.
-    let none = fresh("ready-nothing");
-    environment(&none, "ready", &[]);
-    assert!(bus_ran(&none).is_empty());
-}
-
-#[test]
-fn a_nested_xic_never_touches_the_hosts_session() {
-    let mut with = SESSION.to_vec();
-    with.push(("XIC_NESTED", "1"));
-    let home = fresh("ready-nested");
-    environment(&home, "ready", &with);
-    assert!(bus_ran(&home).is_empty());
-    // A bus of its own may be told, but never systemd.
-    with.push(("XIC_NESTED_BUS", "1"));
-    let own = fresh("ready-own-bus");
-    environment(&own, "ready", &with);
-    let ran = bus_ran(&own);
-    assert_eq!(ran.len(), 1);
-    assert!(ran[0].starts_with("dbus-update-activation-environment WAYLAND_DISPLAY"));
-}
-
-#[test]
-fn a_session_that_ends_stops_its_target_and_takes_its_environment_back() {
-    let login = Login::new(
-        "env-flow",
-        "WAYLAND_DISPLAY=wayland-1 sh \"$XIC_ON_READY\" ready",
-    );
-    bus_stubs(&login.home);
-    assert_eq!(login.log_in("0"), [XIC]);
-    let ran = bus_ran(&login.home);
-    let end = &ran[ran.len() - 2..];
-    assert_eq!(
-        end,
-        [
-            "systemctl --user start --job-mode=replace-irreversibly xic-shutdown.target",
-            "systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP \
-             XDG_SESSION_TYPE XIC_SOCKET",
-        ]
-    );
-}
-
-#[test]
-fn a_xic_that_never_got_to_serving_leaves_systemd_alone() {
-    let login = Login::new("env-never", "exit 3");
-    bus_stubs(&login.home);
-    login.log_in("0");
-    assert!(bus_ran(&login.home).is_empty());
 }
 
 /// fedup asks every hook's condition before it runs any, so the capability

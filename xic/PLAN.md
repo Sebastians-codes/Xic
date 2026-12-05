@@ -825,7 +825,10 @@ boots into xic, niri stays installed as the fallback.
   starts `xic-session.target`: `graphical-session.target`, the XDG autostarts
   (the keyring's, as XDG_CURRENT_DESKTOP names GNOME) and KDE's polkit agent.
   After xic ends, `xic-session.sh` stops it all (`xic-shutdown.target`) and
-  takes the variables back. A nested xic leaves the host's session alone;
+  takes the variables back. The ready script can outlive a xic that ends at
+  once, so it acts only while the session's `XIC_LIVE` file is there, holding
+  a lock on it; `xic-session.sh` removes the file when xic ends and waits for
+  the lock (10 s at most) before it takes anything back. A nested xic leaves the host's session alone;
   under a bus of its own (`dbus-run-session`, `XIC_NESTED_BUS=1`) it tells
   that. Portals: `xic-portals.conf`, gtk for file choosers and settings.
 - **Not there yet:** screen sharing and screenshots through the portals, which

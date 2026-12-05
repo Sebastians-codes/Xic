@@ -26,23 +26,32 @@ niri_instead() {
 [ -x "${XIC_XIQ:-$HOME/.local/bin/xiq}" ] || niri_instead "there is no xiq to lock with"
 
 # Once xic serves, systemd and D-Bus learn of the session; the mark says they
-# did, so that it is taken back after.
+# did, so that it is taken back after. They are told by a script that may
+# outlive xic: it acts only while `live` is there, holding a lock on it.
 environment=$(dirname "$0")/xic-environment.sh
 mark=$log.ready
+live=$log.live
 rm -f "$mark"
+: >"$live"
 started=$(date +%s)
 env -u WAYLAND_DISPLAY -u DISPLAY XIC_LOCK_AT_START=1 XDG_SESSION_TYPE=wayland \
     XDG_CURRENT_DESKTOP=xic:GNOME RUST_BACKTRACE=1 \
-    XIC_ON_READY="$environment" XIC_READY_MARK="$mark" \
+    XIC_ON_READY="$environment" XIC_READY_MARK="$mark" XIC_LIVE="$live" \
     "$xic" --backend tty >>"$log" 2>&1
 status=$?
+lasted=$(($(date +%s) - started))
+# From here on a ready script does nothing more; one at work finishes its step
+# first, so that nothing of it comes after `end`.
+[ -r "$live" ] && exec 9<"$live"
+rm -f "$live"
 # Does nothing where xic gave the terminal back itself.
 "$xic" vt-restore >>"$log" 2>&1
+flock -w 10 9 || echo "xic-session.sh: the ready script is still at work" >>"$log"
+exec 9<&-
 if [ -e "$mark" ]; then
     sh "$environment" end
     rm -f "$mark"
 fi
-lasted=$(($(date +%s) - started))
 echo "xic-session.sh: xic ended with status $status after $lasted s" >>"$log"
 if [ "$lasted" -lt "$soon" ]; then
     picked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/xiq/session" 2>/dev/null)
