@@ -215,20 +215,21 @@ fn windows_and_layers_get_their_corners_and_popups_stay_as_they_are() {
 }
 
 #[test]
-fn a_window_one_can_see_through_has_nothing_black_behind_it() {
-    let (layout, _) = two_monitors();
+fn only_a_fullscreen_window_has_black_behind_it() {
+    let (mut layout, [first, _]) = two_monitors();
     let black = |scene: &Scene| {
         let fills = scene.elements.iter();
         fills
             .filter(|e| e.colour == config::WINDOW_BACKGROUND)
             .count()
     };
+    // Whatever the opacity: a client's own alpha lets the wallpaper through.
+    assert_eq!(black(&looked(&layout, &Look::default())), 0);
+    let mut effects = Vec::new();
+    for action in [Action::Activate(first), Action::ToggleFullscreen] {
+        layout.apply(action, Duration::from_secs(9), &mut effects);
+    }
     assert_eq!(black(&looked(&layout, &Look::default())), 1);
-    let look = Look {
-        inactive_opacity: 0.9,
-        ..Look::default()
-    };
-    assert_eq!(black(&looked(&layout, &look)), 0);
 }
 
 #[test]

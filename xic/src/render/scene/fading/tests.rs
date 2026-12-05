@@ -7,6 +7,7 @@ use layout::{
 
 use super::super::{Content, Look, Plane, Scene, Sources, Stage, build};
 use super::*;
+use crate::config::WINDOW_BACKGROUND;
 use crate::desktop::fades::Fades;
 use crate::server::ClientId;
 use crate::shell::XdgId;
@@ -147,6 +148,28 @@ fn a_closing_window_is_drawn_from_what_was_kept_until_it_has_faded() {
         "the clip shrinks too"
     );
     assert_eq!(at(200)[0].opacity, 0.0);
+}
+
+#[test]
+fn only_a_window_closed_fullscreen_takes_its_black_with_it() {
+    for fullscreen in [false, true] {
+        let mut layout = layout();
+        let window = WindowRef {
+            client: ClientId::made(1),
+            xdg: XdgId::made(1),
+        };
+        let mut fades = Fades::new(200 * MS);
+        let id = act(&mut layout, Action::OpenWindow, Duration::ZERO).unwrap();
+        act(&mut layout, Action::CloseWindow(id), Duration::ZERO);
+        fades.close(
+            id,
+            Gone::Client(window),
+            (MONITOR, fullscreen, on(&layout)),
+            Duration::ZERO,
+        );
+        let black = coloured(&scene(&layout, &fades, Duration::ZERO), WINDOW_BACKGROUND);
+        assert_eq!(black.len(), usize::from(fullscreen), "{black:?}");
+    }
 }
 
 #[test]

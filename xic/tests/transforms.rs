@@ -114,16 +114,8 @@ fn every_transform_is_undone_in_what_is_drawn_and_in_the_surface_size() {
         assert_eq!(drawn(&mut server, SIZE), wanted((0, 0), SIZE), "{value}");
         let (screen, pixels) = server.picture();
         let beyond = |x: i32, y: i32| pixels[(y * screen.w + x) as usize] & 0x00ff_ffff;
-        assert_eq!(
-            beyond(AT + SIZE.0, AT),
-            config::WINDOW_BACKGROUND,
-            "{value}"
-        );
-        assert_eq!(
-            beyond(AT, AT + SIZE.1),
-            config::WINDOW_BACKGROUND,
-            "{value}"
-        );
+        assert_eq!(beyond(AT + SIZE.0, AT), config::BACKGROUND, "{value}");
+        assert_eq!(beyond(AT, AT + SIZE.1), config::BACKGROUND, "{value}");
     }
 }
 

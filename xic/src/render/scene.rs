@@ -351,6 +351,7 @@ fn append_window(
     rect: Rect,
     painted: Paint,
     (radius, opacity): (i32, f32),
+    fullscreen: bool,
     contents: impl FnOnce(&mut Vec<Element>),
 ) {
     let from = elements.len();
@@ -361,9 +362,9 @@ fn append_window(
             elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
         }
         Paint::Client { .. } => {
-            // Behind what the client leaves uncovered or lets through; not
-            // behind a window one can see through, which it would close up.
-            if opacity >= 1.0 {
+            // A fullscreen window hides all there is behind it. Elsewhere
+            // that shows wherever the client draws nothing or lets through.
+            if fullscreen {
                 let fill = Element::new(Content::Fill, rect, config::WINDOW_BACKGROUND);
                 elements.push(fill);
             }

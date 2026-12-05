@@ -156,7 +156,7 @@ pub const ENVIRONMENT: [(&str, &str); 3] = [
 
 /// Colours, `0xRRGGBB`.
 pub const BACKGROUND: u32 = 0x1d_1f21;
-/// Behind a client's window, where it draws nothing.
+/// Behind a fullscreen client's window, where it draws nothing or lets through.
 pub const WINDOW_BACKGROUND: u32 = 0x00_0000;
 pub const WORKSPACE_NUMBER: u32 = 0x37_3b41;
 pub const WINDOW_NUMBER: u32 = 0x1d_1f21;

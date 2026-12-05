@@ -879,8 +879,9 @@ begins with them off; the xic binary starts with the user's look
 (`config::LOOK`: gaps 8, corners 20, opacity 1, blur, animations), put on as
 recorded settings. Both renderers draw the same
 edge (`render/round.rs` and the fragment shader), in the one pass. A
-fullscreen window stays square and opaque, popups too; a window one sees
-through has no black behind what it leaves uncovered. Opacity is per surface,
+fullscreen window stays square and opaque, popups too, and only it has black
+behind it: elsewhere the wallpaper shows through a client's alpha and under
+what its buffer does not cover yet. Opacity is per surface,
 so a subsurface over its window is seen through twice; each surface of a
 layer surface is rounded on its own. SPEC.md's apps that are always opaque are
 (`config::always_opaque`).

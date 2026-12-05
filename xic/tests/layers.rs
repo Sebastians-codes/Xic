@@ -91,8 +91,8 @@ fn layers_are_drawn_around_the_windows() {
     let (mut server, _a, _p) = stacked();
     assert_eq!(pixel(&mut server, 2, 2), YELLOW);
     assert_eq!(pixel(&mut server, 20, 20), WHITE);
-    // The window covers the bottom layer and the wallpaper.
-    assert_eq!(pixel(&mut server, 50, 50), 0);
+    // Where the window's buffer does not reach, what is behind it shows.
+    assert_eq!(pixel(&mut server, 50, 50), GREEN);
     assert_eq!(pixel(&mut server, 1, 50), GREEN, "beside the window");
     assert_eq!(pixel(&mut server, 1, 200), BLUE);
 }
