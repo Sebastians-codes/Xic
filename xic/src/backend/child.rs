@@ -67,6 +67,11 @@ impl Child {
         }
     }
 
+    /// Its process id.
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Ends it now; `reap` then says how it went.
     pub fn kill(&mut self) {
         // Fails harmlessly for one that has ended already.

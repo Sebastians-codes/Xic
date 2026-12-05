@@ -25,10 +25,19 @@ pub struct Limits {
     /// Bytes of one texture, and of all of them.
     pub texture: u64,
     pub total: u64,
-    /// Bytes of all of one client's, and the places in the array they may
-    /// have, imported buffers' too.
-    pub client: u64,
-    pub client_slots: u32,
+    /// What one client's may take of that, and what the one's that stands
+    /// for many programs: X11's satellite.
+    pub client: Share,
+    pub proxy: Share,
+}
+
+/// One client's part of the textures.
+#[derive(Clone, Copy, Debug)]
+pub struct Share {
+    /// Bytes of all of its copied textures.
+    pub bytes: u64,
+    /// The places in the array they may have, imported buffers' too.
+    pub places: u32,
 }
 
 impl Default for Limits {
@@ -38,10 +47,16 @@ impl Default for Limits {
             // An 8K buffer is 127 MiB.
             texture: 128 << 20,
             total: 512 << 20,
-            // Two 8K buffers.
-            client: 256 << 20,
-            // Three quarters of them.
-            client_slots: (SLOTS - BLURRED) / 4 * 3,
+            // Two 8K buffers, and three quarters of the places.
+            client: Share {
+                bytes: 256 << 20,
+                places: 180,
+            },
+            // All but one largest texture's room, and 32 places.
+            proxy: Share {
+                bytes: 384 << 20,
+                places: SLOTS - BLURRED - 32,
+            },
         }
     }
 }
@@ -93,6 +108,8 @@ pub struct Upload {
 #[derive(Debug, Default)]
 pub struct Cache {
     pub limits: Limits,
+    /// The client that stands for many programs, if one is connected.
+    pub proxy: Option<ClientId>,
     entries: Vec<Entry>,
     /// The slot each surface of the frame planned shows: several may show one
     /// imported buffer. Reused.
@@ -134,6 +151,7 @@ impl Cache {
     pub fn new(limits: Limits) -> Self {
         Cache {
             limits,
+            proxy: None,
             entries: Vec::new(),
             shows: Vec::new(),
         }
@@ -258,6 +276,10 @@ impl Cache {
     /// Whether one more texture of `image` for `client` is within the limits.
     fn fits(&self, client: ClientId, image: Image) -> bool {
         let limits = self.limits;
+        let share = match self.proxy == Some(client) {
+            true => limits.proxy,
+            false => limits.client,
+        };
         let (mut all, mut theirs, mut places) = (0, 0, 0);
         for entry in &self.entries {
             let own = entry.key.client == client;
@@ -272,10 +294,10 @@ impl Cache {
         let size = bytes(image);
         image.width <= limits.side
             && image.height <= limits.side
-            && places < limits.client_slots
+            && places < share.places
             && (image.import.is_some()
                 || size <= limits.texture
-                    && theirs + size <= limits.client
+                    && theirs + size <= share.bytes
                     && all + size <= limits.total)
     }
 

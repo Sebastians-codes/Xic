@@ -86,11 +86,10 @@ fn limited(side: i32, texture: u64, total: u64) -> Cache {
     })
 }
 
-/// As `limited`, with `bytes` and `places` for each client.
+/// With `bytes` and `places` for each client.
 fn shared(bytes: u64, places: u32) -> Cache {
     Cache::new(Limits {
-        client: bytes,
-        client_slots: places,
+        client: Share { bytes, places },
         ..Limits::default()
     })
 }
@@ -297,4 +296,28 @@ fn a_texture_goes_once_no_monitor_shows_it() {
     plan_on(&mut cache, &both, 1);
     cache.leave(1);
     assert_eq!(plan_on(&mut cache, &scene(&[]), 0), (0, 1));
+}
+
+#[test]
+fn accepts_the_proxys_larger_share_and_rejects_what_is_over_it() {
+    let mut cache = shared(3200, 1);
+    cache.limits.proxy = Share {
+        bytes: 6400,
+        places: 2,
+    };
+    cache.proxy = Some(Handle::made(1));
+    let shown = [(1, 0), (1, 1), (1, 2), (2, 3), (2, 4)];
+    assert_eq!(
+        drawn(&mut cache, &shown, IMAGE),
+        [true, true, false, true, false]
+    );
+}
+
+#[test]
+fn the_default_shares_leave_another_client_room_beside_the_proxy() {
+    let limits = Limits::default();
+    assert!(limits.proxy.bytes + limits.texture <= limits.total);
+    assert!(limits.client.bytes < limits.proxy.bytes);
+    assert!(limits.client.places < limits.proxy.places);
+    assert!(limits.proxy.places < SLOTS - BLURRED);
 }

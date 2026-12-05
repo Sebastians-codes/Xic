@@ -81,12 +81,16 @@ fn accepts_dmabufs_up_to_the_most_planes_a_client_may_hold_and_rejects_one_more(
     assert_eq!(error.map(|e| e.1), Some(code));
 }
 
-#[test]
-fn a_clients_huge_buffers_leave_textures_for_the_next_window() {
+/// A client showing buffers of nothing, all but a sliver of what all
+/// textures may take, then one with a terminal's window: how many textures
+/// each of the two gets, the first one `proxy` or not.
+fn textures_beside_a_huge_client(proxy: bool) -> (usize, usize) {
     let mut server = screen();
     let (mut greedy, shell, _) = connect(&mut server);
+    if proxy {
+        server.stands_for_many(greedy.id);
+    }
     let window = greedy.open_window(&mut server, shell);
-    // Buffers of nothing: all but a sliver of what all textures may take.
     const SIZE: i32 = 8192 * 4096 * 4;
     let pool = greedy.pool(shell.graphics, pool_file(SIZE as u64), SIZE);
     for height in [4096, 4096, 4096, 4095] {
@@ -114,14 +118,25 @@ fn a_clients_huge_buffers_leave_textures_for_the_next_window() {
     }
     let mut uploads = Vec::new();
     server.with_pixels(|scene, pixels| {
+        let mut cache = Cache::default();
+        cache.proxy = pixels.proxy();
         let image = |key| pixels.image(key);
-        Cache::default().plan(scene, 0, image, &mut uploads, &mut Vec::new());
+        cache.plan(scene, 0, image, &mut uploads, &mut Vec::new());
     });
     let of = |id| uploads.iter().filter(|u| u.key.client == id).count();
-    assert_eq!(
-        of(next.id),
-        1,
-        "the next window has no texture: {uploads:?}"
-    );
-    assert!(of(greedy.id) >= 1, "nothing of the greedy one: {uploads:?}");
+    (of(greedy.id), of(next.id))
+}
+
+#[test]
+fn a_clients_huge_buffers_leave_textures_for_the_next_window() {
+    let (greedy, next) = textures_beside_a_huge_client(false);
+    // Its window's own and two of the huge ones.
+    assert_eq!((greedy, next), (3, 1));
+}
+
+#[test]
+fn the_x11_satellite_gets_more_of_them_and_still_leaves_the_next_window_its_own() {
+    let (satellite, next) = textures_beside_a_huge_client(true);
+    // Its window's own and three of the huge ones.
+    assert_eq!((satellite, next), (4, 1));
 }

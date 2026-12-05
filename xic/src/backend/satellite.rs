@@ -50,6 +50,10 @@ impl Satellite {
         })
     }
 
+    pub fn process(&self) -> u32 {
+        self.child.id()
+    }
+
     /// How it ended, once its descriptor says it has.
     pub fn reap(self) -> String {
         match self.child.reap() {

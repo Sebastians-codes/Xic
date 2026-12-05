@@ -7,6 +7,7 @@ use std::os::fd::BorrowedFd;
 use layout::{Rect, Size};
 
 use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
+use crate::server::ClientId;
 use crate::server::Lent;
 use crate::surface::HISTORY;
 use crate::surface::dmabuf::Dmabuf;
@@ -36,6 +37,12 @@ pub trait Pixels {
     /// The sealed shared memory a surface's buffer is in, for a renderer
     /// whose GPU can read it there.
     fn host(&self, _key: SurfaceKey) -> Option<Host<'_>> {
+        None
+    }
+
+    /// The client that stands for many programs, for a renderer that gives
+    /// each client a share of its textures.
+    fn proxy(&self) -> Option<ClientId> {
         None
     }
 

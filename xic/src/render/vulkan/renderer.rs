@@ -286,6 +286,7 @@ impl Renderer {
         }
         self.uploads.clear();
         self.dropped.clear();
+        self.cache.proxy = pixels.proxy();
         self.cache.plan(
             scene,
             self.target,

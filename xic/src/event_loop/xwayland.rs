@@ -2,14 +2,19 @@
 //! ordinary client, is started again when it ends, less and less often while
 //! it keeps ending at once, and is given up after too many such ends.
 
+use std::io;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use super::EventLoop;
 use super::restart::Restart;
 use super::sources::Source;
+use crate::backend::control::peer;
 use crate::backend::satellite::{self, Satellite};
 use crate::log::Level;
+use crate::server::ClientId;
 
 #[derive(Default)]
 pub(super) struct Xwayland {
@@ -37,6 +42,27 @@ impl EventLoop {
     /// The display programs reach X on, while something serves it.
     pub fn x_display(&self) -> Option<u32> {
         self.xwayland.display()
+    }
+
+    /// Takes the socket of a client that connected by xic's name: the
+    /// satellite's, which every X11 program is behind, is known by its
+    /// process being the one we run.
+    pub(super) fn take_client(&mut self, socket: UnixStream) -> io::Result<()> {
+        let running = self.xwayland.running.as_ref().map(Satellite::process);
+        let peer = || peer::process(socket.as_fd()).ok();
+        let satellite = running.is_some() && peer() == running;
+        let client = self.connect(socket)?;
+        if satellite {
+            crate::log!(Level::Info, "X11's satellite has connected");
+            self.stands_for_many(client);
+        }
+        Ok(())
+    }
+
+    /// Says `client` stands for many programs, and gets more of what is
+    /// shared out among clients.
+    pub fn stands_for_many(&mut self, client: ClientId) {
+        self.server.proxy = Some(client);
     }
 
     fn start_satellite(&mut self) {
@@ -89,9 +115,7 @@ impl EventLoop {
 pub(super) const XWAYLAND: Source = Source {
     watch: |event_loop| {
         if let Some(running) = &event_loop.xwayland.running {
-            event_loop
-                .polled
-                .watch(std::os::fd::AsFd::as_fd(running), false);
+            event_loop.polled.watch(running.as_fd(), false);
         }
     },
     due: |event_loop| event_loop.xwayland.restart.next,

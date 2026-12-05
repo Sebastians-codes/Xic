@@ -3,7 +3,7 @@
 
 pub mod client;
 #[allow(unsafe_code)]
-mod peer;
+pub(crate) mod peer;
 
 use std::fs;
 use std::io;

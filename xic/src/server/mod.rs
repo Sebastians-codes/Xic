@@ -123,6 +123,9 @@ pub struct Server {
     connected: u64,
     /// The numbers of those removed since they were last taken.
     departed: Vec<u64>,
+    /// The client that stands for many programs, X11's satellite: it gets
+    /// more of what is shared out.
+    pub proxy: Option<ClientId>,
     pub shared: Shared,
 }
 
@@ -134,6 +137,7 @@ impl Server {
             arranged: None,
             connected: 0,
             departed: Vec::new(),
+            proxy: None,
             shared: Shared {
                 globals,
                 effects: Default::default(),

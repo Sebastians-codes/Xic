@@ -233,7 +233,7 @@ impl EventLoop {
         loop {
             match self.listener.as_ref().map(Listener::accept) {
                 Some(Ok(Some(socket))) => {
-                    if let Err(error) = self.connect(socket) {
+                    if let Err(error) = self.take_client(socket) {
                         crate::log!(Level::Warn, "a client could not be taken: {error}");
                     }
                 }

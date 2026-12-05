@@ -285,6 +285,10 @@ impl Pixels for ClientPixels<'_> {
         }
     }
 
+    fn proxy(&self) -> Option<ClientId> {
+        self.server.proxy
+    }
+
     fn unpin(&mut self) {
         self.server.release_pins();
     }
