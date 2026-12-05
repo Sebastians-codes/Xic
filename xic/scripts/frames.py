@@ -36,6 +36,31 @@ def now_us():
     return time.monotonic_ns() // 1000
 
 
+def threads(group):
+    """Each thread of the processes in process group `group` (or of process
+    `group`): its state, niceness, class and the kernel function it waits in."""
+    lines = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            stat = open(f"/proc/{pid}/stat").read()
+            fields = stat[stat.rfind(")") + 2:].split()
+            if int(fields[2]) != group and int(pid) != group:
+                continue
+            for tid in os.listdir(f"/proc/{pid}/task"):
+                t = open(f"/proc/{pid}/task/{tid}/stat").read()
+                name = t[t.find("(") + 1: t.rfind(")")]
+                f = t[t.rfind(")") + 2:].split()
+                wchan = open(f"/proc/{pid}/task/{tid}/wchan").read() or "-"
+                # state, nice (field 19), policy (field 41)
+                lines.append(f"  {pid}/{tid} {name:16s} {f[0]} ni {f[16]} "
+                             f"policy {f[38]} wchan {wchan}")
+        except (OSError, IndexError, ValueError):
+            continue
+    return "\n".join(lines) + "\n"
+
+
 class Frames(e2e.Session):
     def __init__(self, xic, run, keep, keys):
         super().__init__(xic, run, keep, "vulkan", keys)
@@ -103,13 +128,36 @@ class Frames(e2e.Session):
     def phase(self, name):
         begun = now_us()
         deadline = time.monotonic() + SECONDS
+        self.watch_from = os.path.getsize(self.log)
+        self.last_commit = time.monotonic()
         while time.monotonic() < deadline:
             self.running()
+            self.watch(name)
             time.sleep(0.2)
         self.phases.write(f"{name} {begun} {now_us()}\n")
         self.phases.flush()
         self.sched(name)
         self.done(f"measured {name} for {SECONDS:.0f} s")
+
+    def watch(self, name):
+        """Notes, once a second while it lasts, what the game's threads wait
+        on when xic has heard no commit for a second."""
+        with open(self.log, errors="replace") as log:
+            log.seek(self.watch_from)
+            text = log.read()
+        # Whole lines only: xic may be writing the last one.
+        self.watch_from += len(text[: text.rfind("\n") + 1].encode())
+        now = time.monotonic()
+        if "frames: applied " in text:
+            self.last_commit = now
+            return
+        if now - self.last_commit < 1 or now - getattr(self, "noted", 0) < 1:
+            return
+        self.noted = now
+        with open(f"{self.keep}/stalls.txt", "a") as out:
+            out.write(f"== {name}: no commit for {now - self.last_commit:.1f} s, "
+                      f"at {now_us()} us\n")
+            out.write(threads(self.game.pid) + threads(self.xic.pid))
 
     def sched(self, name):
         """The niceness and scheduling class of what takes part, as they are
@@ -185,7 +233,9 @@ def main():
     try:
         e2e.until("KWin's socket", lambda: os.path.exists(f"{runtime}/kwin"))
         keys = e2e.Input(f"{runtime}/kwin")
-        os.environ["XIC_DEBUG"] = "frames"
+        # More to trace, such as protocol, from XIC_FRAMES_DEBUG.
+        more = os.environ.get("XIC_FRAMES_DEBUG")
+        os.environ["XIC_DEBUG"] = "frames" + (f",{more}" if more else "")
         session = Frames(xic, run, keep, keys)
         session.check(games)
     except (e2e.Failed, OSError, subprocess.TimeoutExpired, GLib.Error) as error:

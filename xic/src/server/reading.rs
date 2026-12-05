@@ -37,6 +37,14 @@ impl Server {
         self.shared.reading
     }
 
+    /// Whether a client waits for a dmabuf it let go while a frame reads it.
+    pub fn releases_deferred(&self) -> bool {
+        self.shared.reading
+            && self
+                .clients()
+                .any(|(_, c)| !c.resources.deferred.is_empty())
+    }
+
     pub fn set_reading(&mut self, reading: bool) {
         self.shared.reading = reading;
         if !reading {

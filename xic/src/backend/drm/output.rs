@@ -19,6 +19,7 @@ use super::vt::{self, Switch, Terminal};
 use crate::backend::Event;
 use crate::backend::clock::Clock;
 use crate::backend::drm_node::DrmNode;
+use crate::backend::gpu_heard::{self, Waiting};
 use crate::backend::nested::Presented;
 use crate::log::Level;
 use crate::render::cpu::Pixels;
@@ -321,14 +322,20 @@ impl Drm {
         self.gpu.renderer.waiting_on().is_some()
     }
 
-    /// What to watch while the GPU is to be heard from.
-    pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+    /// What to watch while the GPU is to be heard from; `deferred` says
+    /// clients wait for dmabufs the frame reads.
+    pub fn gpu_wait(&self, deferred: bool) -> Option<BorrowedFd<'_>> {
         if let Some(fence) = self.gpu.renderer.capture_wait() {
             return Some(fence);
         }
         let awaited = self.screens.iter().any(|s| s.flips.awaits_gpu());
-        let wanted = awaited || self.blocked || self.gpu.renderer.reads_clients();
         let watched = self.gpu.renderer.waiting_on();
+        let wanted = gpu_heard::watched(Waiting {
+            commit: awaited,
+            blocked: self.blocked,
+            copying: self.gpu.renderer.reads_clients(),
+            deferred: deferred && watched.is_some(),
+        });
         watched
             .or_else(|| self.gpu.fence.as_ref().map(AsFd::as_fd))
             .filter(|_| wanted)

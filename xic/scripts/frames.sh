@@ -9,6 +9,9 @@
 # about two minutes, half of it with every core busy.
 #   frames.sh [vkcube] [gamescope]   which games (default both)
 #   XIC_FRAMES_SECONDS=N             each stretch measured, default 15
+#   XIC_FRAMES_DEBUG=protocol        more for XIC_DEBUG to trace
+# Where xic hears no commit for a second, stalls.txt notes what each thread
+# of the game and of xic waits on.
 #   frames.sh --report LOG [PHASES]  only the report of a trace
 # Needs e2e.sh's tools, gamescope and vkcube. The log, phases.txt and
 # report.txt stay in $XIC_E2E_DIR (default ~/.cache/xic/frames).

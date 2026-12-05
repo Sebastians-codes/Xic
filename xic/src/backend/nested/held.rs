@@ -115,13 +115,13 @@ mod tests {
         nested
             .commit_when(7, &damage, false, Some(fence.as_fd()))
             .unwrap();
-        assert!(nested.holding() && nested.gpu_wait().is_some());
+        assert!(nested.holding() && nested.gpu_wait(false).is_some());
         nested.gpu_signalled();
         assert_eq!(sent(&mut nested, &mut host), 0, "not drawn yet");
         gpu.write_all(&[1]).unwrap();
         nested.gpu_signalled();
         assert!(sent(&mut nested, &mut host) > 0);
-        assert!(!nested.holding() && nested.gpu_wait().is_none());
+        assert!(!nested.holding() && nested.gpu_wait(false).is_none());
     }
 
     #[test]
