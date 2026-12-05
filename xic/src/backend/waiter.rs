@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use super::poll;
+use super::{poll, priority};
 
 #[derive(Default)]
 struct Shared {
@@ -57,7 +57,10 @@ impl Waiter {
         let thread = std::thread::Builder::new()
             .name("xic-gpu-wait".to_owned())
             .spawn(move || {
+                let mut ahead = false;
                 while take(&told).is_ok() && !state.stop.load(Ordering::SeqCst) {
+                    // The loop waits on us: we are woken as soon as it is.
+                    priority::follow(&mut ahead);
                     state.succeeded.store(wait(), Ordering::SeqCst);
                     if tell(&tells).is_err() {
                         break;

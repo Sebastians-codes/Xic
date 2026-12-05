@@ -28,6 +28,8 @@ pub mod nested;
 #[allow(unsafe_code)]
 pub mod poll;
 pub mod portal;
+#[allow(unsafe_code)]
+pub mod priority;
 pub mod random;
 #[allow(unsafe_code)]
 pub mod satellite;

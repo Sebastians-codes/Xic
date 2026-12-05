@@ -119,6 +119,15 @@ pub const CURSOR_SIZE: u32 = 24;
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 
+/// Whether the loop asks to run ahead of normal processes, so that a busy
+/// machine does not make frames and input late; `XIC_PRIORITY=off` keeps one
+/// run from asking.
+pub const RAISED_PRIORITY: bool = true;
+pub const PRIORITY_VARIABLE: &str = "XIC_PRIORITY";
+/// Its nice value: far ahead of builds, even ones a shell was raised for, and
+/// beside the games ananicy raises.
+pub const NICE: i32 = -11;
+
 /// Runs xiq: the installed one, or the file `XIC_XIQ` names, as for trying a
 /// build before installing it.
 macro_rules! xiq {

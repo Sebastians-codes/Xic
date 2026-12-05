@@ -15,6 +15,7 @@ use xic::backend::gpu_choice;
 use xic::backend::limits;
 use xic::backend::log_writer;
 use xic::backend::nested::{Nested, host_socket};
+use xic::backend::priority;
 use xic::backend::signals::Signals;
 use xic::backend::tty::{
     self,
@@ -205,7 +206,21 @@ fn serve(
         }
     }
     server.show_overlay(std::env::var_os(config::OVERLAY_VARIABLE).is_some_and(|v| !v.is_empty()));
+    // Last: what starting takes is nobody's frame.
+    run_ahead();
     server.run()
+}
+
+/// Puts the loop, which runs on this thread, ahead of normal processes.
+fn run_ahead() {
+    let setting = std::env::var(config::PRIORITY_VARIABLE).ok();
+    if !priority::wanted(setting.as_deref()) {
+        return;
+    }
+    match priority::ahead() {
+        Ok(()) => xic::log!(Level::Info, "the loop runs at nice {}", config::NICE),
+        Err(error) => xic::log!(Level::Info, "no raised priority: {error}"),
+    }
 }
 
 fn say_version() -> io::Result<()> {
