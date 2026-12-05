@@ -27,7 +27,10 @@ import sys
 
 # Nested, the host's share split at the time it stamped the motion with
 # (milliseconds, so to a millisecond): made is our sending -> that stamp,
-# carried is that stamp -> read by xic.
+# carried is that stamp -> read by xic. The protocol leaves the base of
+# wl_pointer's time open: this holds only for a host that stamps in
+# milliseconds of CLOCK_MONOTONIC, as KWin does; with another, made and
+# carried mean nothing (the other stages do not use the stamp).
 SPLIT = ["made", "carried"]
 # Display split where the GPU said the frame was drawn (nested on NVIDIA,
 # where the loop hears of the fence): drawn, then the host's or display's.

@@ -6,6 +6,7 @@
 # through every stage on one clock. Phases: single motions apart and an
 # 8 kHz flood: idle, with every core loaded at SCHED_IDLE, and contended by
 # two busy loops a core at xic's own nice. About a minute.
+# It runs at nice 10, everything it starts too (KWin makes itself realtime).
 # Nothing appears on the current desktop.
 #   latency.sh
 #   XIC_LATENCY_SPARSE=N      motions in a sparse phase (default 150)

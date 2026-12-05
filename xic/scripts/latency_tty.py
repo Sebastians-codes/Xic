@@ -52,6 +52,9 @@ def phase(bench, notes, xic, name, loaded, relative):
 
 def main():
     bench, notes, pidfile = sys.argv[1:4]
+    # The window and the loads at nice 10, as latency.py has them; xic keeps
+    # its own, and contended loads take xic's.
+    os.setpriority(os.PRIO_PROCESS, 0, max(10, os.getpriority(os.PRIO_PROCESS, 0)))
     xic = int(open(pidfile).read())
     time.sleep(2)
     for name, loaded, relative in PHASES:

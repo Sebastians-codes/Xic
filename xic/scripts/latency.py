@@ -156,8 +156,16 @@ def flood_of(keys, relative):
     return sent
 
 
+# The run's own nice, inherited by KWin, xic, the window and the loads: a bare
+# run stays below the user's work, and "contended" loads only that level.
+# Set here, in python, which ananicy has no rule for; a shell's nice would
+# be reset by name within seconds.
+NICE = 10
+
+
 def main():
     xic, run, keep = sys.argv[1:4]
+    os.setpriority(os.PRIO_PROCESS, 0, max(NICE, os.getpriority(os.PRIO_PROCESS, 0)))
     runtime = os.environ["XDG_RUNTIME_DIR"]
     e2e.prepare(run)
     env = dict(
