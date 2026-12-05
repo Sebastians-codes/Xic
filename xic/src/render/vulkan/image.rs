@@ -26,9 +26,6 @@ pub struct Image {
     pub fresh: bool,
     /// It belongs to the host between frames.
     pub shared: bool,
-    /// What the memory of a shared one was allocated as; goes after the
-    /// image made over it.
-    buffer: Option<gbm::Buffer>,
 }
 
 impl Drop for Image {
@@ -78,7 +75,6 @@ impl Image {
             first: vk::CommandBuffer::null(),
             fresh: true,
             shared,
-            buffer: None,
         }
     }
 
@@ -126,9 +122,8 @@ impl Image {
         modifiers: &[u64],
     ) -> Result<(Self, Export), Error> {
         let mut image = Self::empty(device, pool, size, true);
-        let (made, export, buffer) = gbm::create(device, size, modifiers)?;
+        let (made, export) = gbm::create(device, size, modifiers)?;
         (image.raw, image.memory) = (made.image, made.memory);
-        image.buffer = Some(buffer);
         image.finish(device)?;
         Ok((image, export))
     }

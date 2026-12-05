@@ -125,8 +125,6 @@ fn path(node: DrmNode) -> String {
 impl Gbm {
     /// On the GPU of this render node, by `library`, usually [`LIBRARY`].
     pub fn open(library: &CStr, node: DrmNode) -> Result<Rc<Gbm>, String> {
-        let library = Library::open(library)?;
-        let functions = library.functions()?;
         let path = path(node);
         // The render node: opening the card itself could make us its master.
         let file = std::fs::OpenOptions::new()
@@ -137,6 +135,14 @@ impl Gbm {
         if DrmNode::of(path.as_ref()).ok() != Some(node) {
             return Err(format!("{path} is not the GPU's render node"));
         }
+        Gbm::on(library, file)
+    }
+
+    /// On a DRM device someone opened: the render node, or the card whose
+    /// display scans the buffers out.
+    pub fn on(library: &CStr, file: File) -> Result<Rc<Gbm>, String> {
+        let library = Library::open(library)?;
+        let functions = library.functions()?;
         // SAFETY: a DRM descriptor that stays open as long as the device.
         let device = unsafe { (functions.create_device)(file.as_raw_fd()) };
         let device = NonNull::new(device).ok_or("it takes no device of this GPU")?;
@@ -168,7 +174,9 @@ impl Gbm {
     }
 }
 
-/// A buffer object; the memory lives on while anything imported it.
+/// A buffer object. Its memory lives on while anything imported it, so it is
+/// let go as soon as that is done: on the card's own descriptor it holds a
+/// handle that adding a framebuffer would be given too, and then close.
 pub struct Buffer {
     gbm: Rc<Gbm>,
     raw: NonNull<c_void>,
@@ -238,8 +246,17 @@ mod tests {
 
     #[test]
     fn rejects_a_missing_library_one_that_is_not_gbm_and_a_missing_node() {
-        let why = |library, node| Gbm::open(library, node).err().expect("no allocator");
-        assert!(why(c"libxic-no-such-library.so.1", NODE).contains("cannot be loaded"));
-        assert!(why(c"libc.so.6", NODE).contains("gbm_create_device"));
+        let why = |library| {
+            let file = File::open("/dev/null").unwrap();
+            Gbm::on(library, file).err().expect("no allocator")
+        };
+        assert!(why(c"libxic-no-such-library.so.1").contains("cannot be loaded"));
+        assert!(why(c"libc.so.6").contains("gbm_create_device"));
+        let nowhere = DrmNode {
+            major: 226,
+            minor: 4000,
+        };
+        let error = Gbm::open(LIBRARY, nowhere).err().expect("no such node");
+        assert!(error.contains("renderD4000"), "{error}");
     }
 }

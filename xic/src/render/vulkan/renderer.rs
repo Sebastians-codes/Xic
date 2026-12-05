@@ -18,6 +18,7 @@ use super::cache::{Cache, Limits, Upload};
 use super::commands::Commands;
 use super::device::Device;
 use super::export::{self, Export};
+use super::gbm;
 use super::image::Image;
 use super::import;
 use super::instances;
@@ -154,6 +155,12 @@ impl Renderer {
         self.readback = None;
         self.blur.forget();
         Ok(())
+    }
+
+    /// Has shared images allocated on `card`, the display's own descriptor;
+    /// say so before the first one.
+    pub fn allocate_on(&mut self, card: OwnedFd) -> Result<(), Error> {
+        gbm::allocate_on(&self.device, card)
     }
 
     /// Adds an image of `size` shared as a dmabuf in one of `modifiers`; it

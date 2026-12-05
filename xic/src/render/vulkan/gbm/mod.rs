@@ -7,6 +7,8 @@ pub mod layout;
 #[allow(unsafe_code)]
 mod library;
 
+use std::fs::File;
+use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 use ::layout::Size;
@@ -18,9 +20,21 @@ use super::image::extent;
 use super::pipeline::FORMAT;
 use super::{Error, call, import};
 
-pub use library::{Buffer, Gbm, LIBRARY};
+pub use library::{Gbm, LIBRARY};
 
-/// The allocator on the device's GPU, opened when first asked for.
+/// Has the buffers allocated on `card`, the descriptor of the display that
+/// scans them out, rather than on the GPU's render node. To be said before the
+/// first one; later it changes nothing.
+pub fn allocate_on(device: &Device, card: OwnedFd) -> Result<(), Error> {
+    if device.buffers.get().is_none() {
+        let opened = Gbm::on(LIBRARY, File::from(card)).map_err(Error::NoBuffers)?;
+        device.buffers.get_or_init(|| opened);
+    }
+    Ok(())
+}
+
+/// The allocator on the device's GPU, on its render node unless told
+/// otherwise, opened when first asked for.
 fn allocator(device: &Device) -> Result<&Rc<Gbm>, Error> {
     if let Some(open) = device.buffers.get() {
         return Ok(open);
@@ -31,13 +45,9 @@ fn allocator(device: &Device) -> Result<&Rc<Gbm>, Error> {
     Ok(device.buffers.get_or_init(|| opened))
 }
 
-/// An image over a new buffer of `size` in one of `modifiers`, what a display
-/// or a host needs to know of it, and the buffer, to be kept as long.
-pub fn create(
-    device: &Device,
-    size: Size,
-    modifiers: &[u64],
-) -> Result<(Made, Export, Buffer), Error> {
+/// An image over a new buffer of `size` in one of `modifiers`, its memory
+/// yet to be bound, and what a display or a host needs to know of it.
+pub fn create(device: &Device, size: Size, modifiers: &[u64]) -> Result<(Made, Export), Error> {
     let gbm = allocator(device)?;
     let buffer = gbm.allocate(size, modifiers).map_err(Error::NoBuffers)?;
     let width = size.w.max(1) as u32;
@@ -83,7 +93,9 @@ pub fn create(
                 modifier: found.modifier,
                 planes: found.planes,
             };
-            Ok((Made { image, memory }, export, buffer))
+            // The image and the dmabuf hold the memory now.
+            drop(buffer);
+            Ok((Made { image, memory }, export))
         }
         Err(error) => {
             // SAFETY: made above and not handed out.

@@ -3,6 +3,7 @@
 //! allocated is this file's alone.
 
 use std::io;
+use std::os::fd::AsFd;
 
 use layout::Size;
 
@@ -30,6 +31,9 @@ pub fn make(
     size: Size,
     plane: &[u64],
 ) -> io::Result<[Scanout; IMAGES]> {
+    // Where the display scans out from is where the buffers are made.
+    let own = card.as_fd().try_clone_to_owned()?;
+    renderer.allocate_on(own).map_err(|e| failed("Vulkan", e))?;
     let mut modifiers = renderer.modifiers();
     modifiers.retain(|m| plane.contains(m));
     if modifiers.is_empty() {

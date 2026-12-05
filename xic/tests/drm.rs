@@ -4,7 +4,7 @@
 #![cfg(feature = "hw")]
 
 use layout::Size;
-use xic::backend::drm::{Drm, XRGB8888, choose, plan};
+use xic::backend::drm::{Drm, choose, plan, scanout};
 use xic::backend::drm_node::DrmNode;
 use xic::desktop::Options;
 use xic::event_loop::EventLoop;
@@ -14,6 +14,9 @@ use xic::server::Settings;
 #[test]
 fn accepts_the_gpus_images_as_framebuffers_of_the_displays_plane() {
     let (path, card, plans) = plan::find(None, None).expect("a card with a display");
+    let node = DrmNode::of(&path).unwrap();
+    // One for all, as the tty has.
+    let mut renderer = Renderer::new(Some(node)).expect("the card's GPU");
     for plan in &plans {
         let size = Size {
             w: plan.mode.hdisplay.into(),
@@ -30,15 +33,14 @@ fn accepts_the_gpus_images_as_framebuffers_of_the_displays_plane() {
             plan.modifiers.len()
         );
         assert!(size.w > 0 && size.h > 0 && plan.mode.vrefresh > 0);
-        let node = DrmNode::of(&path).unwrap();
-        let mut renderer = Renderer::new(Some(node)).expect("the card's GPU");
-        let mut shared = renderer.modifiers();
-        shared.retain(|m| plan.modifiers.contains(m));
-        assert!(!shared.is_empty(), "no layout both take");
-        let export = renderer.share(size, &shared).expect("an image");
-        let framebuffer = card.add_framebuffer(size, XRGB8888, &export);
-        let framebuffer = framebuffer.expect("the display takes the image");
-        card.remove_framebuffer(framebuffer).unwrap();
+        // Made on the card's own descriptor, and again as a monitor plugged
+        // in anew would have them made.
+        for _ in 0..2 {
+            let made = scanout::make(&mut renderer, &card, size, &plan.modifiers);
+            let made = made.expect("the display takes images of its own card");
+            assert!(made.iter().all(|s| s.framebuffer != 0));
+            scanout::remove(&mut renderer, &card, &made).expect("let go");
+        }
         // The mode's blob, as a mode set hands it over.
         let blob = card.create_blob(&plan.mode.bytes()).unwrap();
         assert_eq!(card.blob(blob).unwrap(), plan.mode.bytes());
