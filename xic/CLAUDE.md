@@ -169,8 +169,12 @@ test is copied into `tests/` on purpose.
 Where a backend puts a monitor is its place at the scale it gives it. A chosen
 scale changes logical sizes, so the monitors right of and below one follow its
 edge (`desktop/monitors/spread.rs`): a gap there would be one the pointer
-cannot cross. `xic set scale` scales every monitor; `wlr-output-management`
-one by one. Both are remembered while xic runs.
+cannot cross. A monitor's scale is its own if one was chosen (`xic set scale
+<connector> N`, or `wlr-output-management` asking for another than it has),
+else the one `xic set scale N` chose, else `config::SCALES`'. Both go by the
+monitor's identity, so they follow it to another port; a connector only tells
+alike monitors apart. Choices are remembered while xic runs; what is to last goes into
+`config.rs`.
 
 ## X11
 

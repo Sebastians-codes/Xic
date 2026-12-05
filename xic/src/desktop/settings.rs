@@ -40,8 +40,10 @@ pub enum Change {
     Blur(bool),
     BlurPasses(i32),
     BlurOffset(i32),
-    /// The monitor's, in 120ths.
+    /// Of every monitor with none of its own, in 120ths.
     Scale(u32),
+    /// Of the monitor on this connector alone.
+    ScaleOf(String, u32),
     FocusFollowsMouse(bool),
     Animations(bool),
     /// Fullscreen clients' buffers go to the display as they are.
@@ -89,8 +91,8 @@ const KEYS: [Key; 25] = [
     Key {
         name: "scale",
         shape: "number 1 3 0.25",
-        takes: "of every monitor, 1 to 3",
-        read: |v| monitor_scale(v).map(Change::Scale),
+        takes: "1 to 3, after a connector for that monitor alone",
+        read: read_scale,
         show: |now| (f64::from(now.scale) / f64::from(scale::ONE)).to_string(),
     },
     Key {
@@ -306,6 +308,17 @@ fn opacity(value: &str) -> Option<f32> {
     value.parse().ok().filter(|&o| o > 0.0 && o <= 1.0)
 }
 
+/// A scale for every monitor, or a connector and the scale of its monitor.
+fn read_scale(value: &str) -> Option<Change> {
+    match value.split_once(' ') {
+        Some((connector, own)) => {
+            let own = monitor_scale(own.trim())?;
+            Some(Change::ScaleOf(connector.to_owned(), own))
+        }
+        None => monitor_scale(value).map(Change::Scale),
+    }
+}
+
 /// A scale to the nearest 120th.
 fn monitor_scale(value: &str) -> Option<u32> {
     let asked: f64 = value.parse().ok()?;
@@ -335,6 +348,17 @@ pub fn read(key: &str, value: &str) -> Result<Change, String> {
 }
 
 impl Desktop {
+    /// What setting `key` to `value` means to this desktop, or why it means
+    /// nothing to it.
+    pub fn read_setting(&self, key: &str, value: &str) -> Result<Change, String> {
+        match read(key, value)? {
+            Change::ScaleOf(connector, _) if self.on_connector(&connector).is_none() => {
+                Err(format!("there is no monitor on {connector:?}"))
+            }
+            change => Ok(change),
+        }
+    }
+
     /// Every setting, as it is and as it may be: a line each.
     pub fn settings(&self) -> String {
         let now = self.settings_now();
@@ -357,7 +381,7 @@ impl Desktop {
             layout: self.layout.config(),
             look: &self.look,
             overlay: self.overlay_shown(),
-            scale: self.scale(),
+            scale: self.scale_for_every(),
             follows: self.follows_mouse,
             animations: self.animations(),
             direct: self.direct.on,
@@ -406,6 +430,12 @@ impl Desktop {
             Change::InactiveOpacity(opacity) => self.look.inactive_opacity = opacity,
             Change::Overlay(shown) => return self.show_overlay(shown),
             Change::Scale(scale) => return self.set_scale(scale),
+            Change::ScaleOf(connector, scale) => {
+                if let Some(number) = self.on_connector(&connector) {
+                    self.set_scale_of(number, scale);
+                }
+                return;
+            }
             Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),

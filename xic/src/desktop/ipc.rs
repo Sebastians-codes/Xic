@@ -3,7 +3,7 @@
 
 use layout::{Action, WindowId, WorkspaceId};
 
-use super::{Desktop, settings};
+use super::Desktop;
 use crate::handlers::xic_shell_v1;
 use crate::input::bindings::Spawn;
 use crate::server::{Order, ShellWish, Snapshot, WindowInfo, WorkspaceInfo};
@@ -85,7 +85,7 @@ impl Desktop {
     /// Does what the shell asked to have set; `Err` says why it means
     /// nothing. A locked session is left as it is.
     pub fn shell_set(&mut self, name: &str, value: &str) -> Result<(), String> {
-        let change = settings::read(name, value)?;
+        let change = self.read_setting(name, value)?;
         if !self.locked {
             self.change(change);
         }

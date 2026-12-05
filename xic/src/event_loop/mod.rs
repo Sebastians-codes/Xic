@@ -48,7 +48,7 @@ use crate::backend::portal::PortalSocket;
 use crate::backend::random::Random;
 use crate::backend::signals::Signals;
 use crate::backend::spawn::Spawner;
-use crate::desktop::{self, Desktop, Plug, settings};
+use crate::desktop::{self, Desktop, Plug};
 use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::record::{Record, Recorder};
@@ -416,7 +416,7 @@ impl EventLoop {
     /// Changes a setting. Only values that mean something get here, but for
     /// those of a recording made by another xic.
     fn set(&mut self, key: &str, value: &str) {
-        match settings::read(key, value) {
+        match self.desktop.read_setting(key, value) {
             Ok(change) => self.desktop.change(change),
             Err(error) => crate::log!(Level::Warn, "{error}"),
         }

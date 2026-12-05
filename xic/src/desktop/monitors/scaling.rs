@@ -1,9 +1,22 @@
 //! Scaling the monitors, and moving those beside one whose size that changes.
 
-use super::{Desktop, spread};
+use super::{Desktop, held_but, spread};
 
 impl Desktop {
-    /// Scales every monitor, and those still to come, in 120ths.
+    /// The number of the monitor on this connector.
+    pub(in crate::desktop) fn on_connector(&self, connector: &str) -> Option<u32> {
+        self.monitors.named(connector).map(|m| m.number())
+    }
+
+    /// The scale chosen for every monitor, or what the first has while none
+    /// was.
+    pub(in crate::desktop) fn scale_for_every(&self) -> u32 {
+        let chosen = self.monitors.chosen.for_every();
+        chosen.unwrap_or_else(|| self.scale())
+    }
+
+    /// Scales every monitor with no scale of its own, and those still to
+    /// come, in 120ths.
     pub fn set_scale(&mut self, scale: u32) {
         self.monitors.chosen.every(scale);
         for at in 0..self.monitors.list.len() {
@@ -19,7 +32,8 @@ impl Desktop {
             return;
         };
         let name = self.monitors.list[at].name.clone();
-        self.monitors.chosen.own(&name, scale);
+        let held = held_but(&self.monitors.list, number);
+        self.monitors.chosen.own(&name, scale, held);
         self.rescale(at);
         self.spread();
         self.settings_touched();
@@ -28,7 +42,8 @@ impl Desktop {
     /// Gives a monitor the scale chosen for it.
     fn rescale(&mut self, at: usize) {
         let monitor = &self.monitors.list[at];
-        let scale = self.monitors.chosen.of(&monitor.name, monitor.scale);
+        let held = held_but(&self.monitors.list, monitor.number);
+        let scale = self.monitors.chosen.of(&monitor.name, monitor.scale, held);
         self.monitors.list[at].scale = scale;
         self.fit(at);
     }

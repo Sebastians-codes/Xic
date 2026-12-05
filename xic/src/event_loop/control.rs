@@ -11,7 +11,6 @@ use super::{EventLoop, Input};
 use crate::backend::control::ControlSocket;
 use crate::config;
 use crate::control::{self, MOST_REQUEST, Request};
-use crate::desktop::settings;
 use crate::log::Level;
 
 /// Waiting at once, for the rest of a request or room for a reply; one more
@@ -94,7 +93,7 @@ impl EventLoop {
             Request::Dump => Ok(format!("xic {}\n{}", crate::VERSION, self.dump())),
             Request::List => Ok(self.desktop.settings()),
             Request::Set { key, value } => {
-                settings::read(&key, &value)?;
+                self.desktop.read_setting(&key, &value)?;
                 self.input(Input::Set { key, value });
                 Ok(String::new())
             }

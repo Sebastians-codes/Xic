@@ -691,7 +691,9 @@ lock, idle, settings; killing the locker leaves the screen locked.
 Output management is `wlr-output-management`, for the programs xic starts
 only (so not `wlr-randr` typed in a terminal): a head for each monitor, and
 only its scale, 1 to 3, can be set; anything else asked to be otherwise, or
-while locked, answers `failed`. `xic set scale` scales every monitor. A scaled monitor is laid out in
+while locked, answers `failed`. A monitor's own scale, from
+`xic set scale <connector> N` or such a tool, stands over `xic set scale N`,
+which scales the others, and that over `config::SCALES`. A scaled monitor is laid out in
 logical pixels and the finished scene scaled to the window's, sampling the
 nearest pixel, so at a fractional scale a client's picture can be a pixel
 off. The shell is told every setting of `xic set`, from the same table, and

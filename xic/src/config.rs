@@ -32,10 +32,25 @@ pub const WORKSPACES: [(&str, Home); 10] = [
 /// right of the one beside it.
 pub const PLACES: [(Home, (i32, i32)); 2] = [(PANEL, (1706, -1100)), (ASUS, (-214, -1100))];
 
+/// The scale of each of these monitors, in 120ths, and the one the places
+/// above are meant for, on whatever port they are; others start at 1.
+/// `xic set scale` changes either until xic ends.
+pub const SCALES: [(Home, u32); 2] = [(PANEL, 120), (ASUS, 120)];
+
+/// Whether `id` is the monitor `home` names.
+fn is((make, model, serial): Home, id: &MonitorId) -> bool {
+    MonitorId::new(make, model, serial) == *id
+}
+
+/// The scale the config gives the monitor of this identity, if it does.
+pub fn scale(id: &MonitorId) -> Option<u32> {
+    let found = SCALES.iter().find(|s| is(s.0, id));
+    found.map(|s| s.1)
+}
+
 /// Where the monitor of this identity lies, if the config says.
 pub fn place(id: &MonitorId) -> Option<Point> {
-    let is = |(make, model, serial): Home| MonitorId::new(make, model, serial) == *id;
-    let found = PLACES.iter().find(|p| is(p.0))?;
+    let found = PLACES.iter().find(|p| is(p.0, id))?;
     Some(Point {
         x: found.1.0,
         y: found.1.1,
@@ -416,3 +431,23 @@ pub const BOOT_LOCKER: Privileged = Privileged {
 /// under an 8 kHz one must find them waiting (about ten seconds of it). Each
 /// client's own, and held only while it lags.
 pub const OUTGOING_CAP: usize = 4 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::scale;
+
+    #[test]
+    fn accepts_the_configured_monitors_by_their_identity() {
+        for ((make, model, serial), given) in SCALES {
+            let id = MonitorId::new(make, model, serial);
+            assert!((scale::ONE..=scale::MOST).contains(&given), "{model}");
+            assert_eq!(super::scale(&id), Some(given));
+        }
+    }
+
+    #[test]
+    fn rejects_a_scale_for_a_monitor_the_config_does_not_name() {
+        assert_eq!(super::scale(&MonitorId::new("a", "b", "c")), None);
+    }
+}
