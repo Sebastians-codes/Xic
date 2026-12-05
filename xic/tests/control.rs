@@ -132,13 +132,26 @@ fn a_request_in_pieces_waits_and_the_silent_keep_nobody_out() {
         Ok(server.dump())
     );
     // The oldest of too many makes room.
-    let mut silent: Vec<_> = (0..20).map(|_| connect(&socket)).collect();
+    let mut silent: Vec<_> = (0..100).map(|_| connect(&socket)).collect();
     assert!(ask(&mut server, &socket, &Request::Dump).is_ok());
     assert_eq!(hear(&mut server, &mut silent[0]), b"");
     // Idle again, nothing wakes the loop.
     drop(silent);
     while server.turn(Some(Duration::ZERO)).unwrap() > 0 {}
     assert_eq!(server.sleep_limit(), None);
+}
+
+#[test]
+fn many_asking_at_once_are_all_answered() {
+    let (mut server, socket) = listening();
+    let mut asking: Vec<_> = (0..100).map(|_| connect(&socket)).collect();
+    for stream in &mut asking {
+        stream.write_all(b"set\n").unwrap();
+    }
+    let wanted = Ok(server.desktop().settings());
+    for stream in &mut asking {
+        assert_eq!(control::answer(&hear(&mut server, stream)), wanted);
+    }
 }
 
 #[test]

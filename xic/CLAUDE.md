@@ -144,7 +144,7 @@ test is copied into `tests/` on purpose.
 (owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump
 and live settings and must never offer more: privileged things stay behind
 the trust of the sockets xic makes for its own children. While the session is
-locked nothing ends xic but the emergency exit.
+locked, nothing asked of xic ends it but the emergency exit.
 
 ## Build and dev loop
 

@@ -13,9 +13,10 @@ use crate::control::{self, MOST_REQUEST, Request};
 use crate::desktop::settings;
 use crate::log::Level;
 
-/// Open at once; a new one beyond that closes the oldest, so that none that
-/// says nothing can keep others out.
-const MOST_ASKING: usize = 8;
+/// Waiting at once, for the rest of a request or room for a reply; one more
+/// closes the oldest, so that none that stalls can keep others out. One whose
+/// request is there when it is taken is answered at once and never waits.
+const MOST_ASKING: usize = 64;
 
 struct Asking {
     stream: UnixStream,
@@ -88,9 +89,8 @@ impl EventLoop {
         }
     }
 
-    /// Connection `at` is ready; true when it is to be closed.
-    fn serve(&mut self, at: usize) -> bool {
-        let asking = &mut self.asked.open[at];
+    /// Goes on with a connection; true when it is to be closed.
+    fn serve(&mut self, asking: &mut Asking) -> bool {
         if asking.reply.is_empty() {
             match asking.hear() {
                 Ok(true) => {}
@@ -99,25 +99,32 @@ impl EventLoop {
             }
             let request = std::mem::take(&mut asking.request);
             let answer = self.answer(&request);
-            self.asked.open[at].reply = control::reply(&answer);
+            asking.reply = control::reply(&answer);
         }
-        !matches!(self.asked.open[at].tell(), Ok(false))
+        !matches!(asking.tell(), Ok(false))
+    }
+
+    /// A new connection: served as far as it goes, and kept if it must wait.
+    fn take(&mut self, stream: UnixStream) {
+        let mut asking = Asking {
+            stream,
+            request: Vec::new(),
+            reply: Vec::new(),
+            sent: 0,
+        };
+        if self.serve(&mut asking) {
+            return;
+        }
+        if self.asked.open.len() == MOST_ASKING {
+            self.asked.open.remove(0);
+        }
+        self.asked.open.push(asking);
     }
 
     fn take_askers(&mut self) {
         loop {
             match self.control().map(ControlSocket::accept) {
-                Some(Ok(Some(stream))) => {
-                    if self.asked.open.len() == MOST_ASKING {
-                        self.asked.open.remove(0);
-                    }
-                    self.asked.open.push(Asking {
-                        stream,
-                        request: Vec::new(),
-                        reply: Vec::new(),
-                        sent: 0,
-                    });
-                }
+                Some(Ok(Some(stream))) => self.take(stream),
                 Some(Err(error)) => {
                     crate::log!(Level::Warn, "control socket: cannot accept: {error}");
                     self.refusing = Some(self.server.clients().count());
@@ -154,8 +161,11 @@ pub(super) const CONTROL: Source = Source {
         for at in (0..open).rev() {
             let polled = &event_loop.polled;
             let ready = polled.readable(first + at) || polled.writable(first + at);
-            if ready && event_loop.serve(at) {
-                event_loop.asked.open.remove(at);
+            if ready {
+                let mut asking = event_loop.asked.open.remove(at);
+                if !event_loop.serve(&mut asking) {
+                    event_loop.asked.open.insert(at, asking);
+                }
             }
         }
         if event_loop.asked.listening && event_loop.polled.readable(first + open) {
