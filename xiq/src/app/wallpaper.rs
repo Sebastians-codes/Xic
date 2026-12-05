@@ -183,10 +183,16 @@ fn lerp_px(a: u32, b: u32, t: u32) -> u32 {
     0xFF00_0000 | rb | g << 8
 }
 
+/// Whether wallpapers are xiq's job: wherever it can put a surface behind
+/// the windows (niri, xic, ...), except under Hyprland, which runs hyprpaper.
+fn draws_wallpapers(layer_shell: bool, compositor: Option<&str>) -> bool {
+    layer_shell && compositor != Some("hyprland")
+}
+
 impl AppState {
-    /// Wallpapers are xiq's job under niri (Hyprland runs hyprpaper).
     pub(super) fn wallpaper_enabled(&self) -> bool {
-        N::WALLPAPER && self.backend.as_ref().is_some_and(|b| b.name() == "niri")
+        let compositor = self.backend.as_ref().map(|b| b.name());
+        N::WALLPAPER && draws_wallpapers(self.layer_shell.is_some(), compositor)
     }
 
     pub fn wall_fd(&self) -> Option<std::os::fd::RawFd> {
@@ -591,7 +597,7 @@ impl AppState {
     pub(super) fn wallpaper_cmd(&mut self, w: crate::ipc::WallCmd) -> Result<String, String> {
         use crate::ipc::WallCmd;
         if !self.wallpaper_enabled() {
-            return Err("xiq draws wallpapers under niri only".into());
+            return Err("xiq draws no wallpaper here (Hyprland runs hyprpaper)".into());
         }
         match w {
             // (Each monitor its own: the focused one.)
@@ -627,6 +633,17 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wallpapers_are_drawn_under_niri_and_any_compositor_with_layers_but_hyprland() {
+        use super::draws_wallpapers;
+        assert!(draws_wallpapers(true, Some("niri")));
+        // xic, and others xiq has no backend for.
+        assert!(draws_wallpapers(true, None));
+        assert!(!draws_wallpapers(true, Some("hyprland")));
+        assert!(!draws_wallpapers(false, None));
+        assert!(!draws_wallpapers(false, Some("niri")));
+    }
+
     use super::*;
 
     #[test]
