@@ -6,6 +6,7 @@ mod host;
 
 use std::fs;
 use std::os::unix::net::UnixListener;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -23,6 +24,16 @@ fn left(dir: &Path) -> Vec<String> {
     names
 }
 
+fn default_signals() -> std::io::Result<()> {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: the default action of a signal.
+        if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// An xic with its runtime directory in `dir`, and the host it runs in, once
 /// it listens. Nothing it would start is there to be found.
 fn start(dir: &Path) -> (Child, Host) {
@@ -38,6 +49,9 @@ fn start(dir: &Path) -> (Child, Host) {
         .env("XDG_RUNTIME_DIR", dir)
         .env("XIC_RENDERER", "cpu")
         .env("PATH", dir.join("nothing"));
+    // Whatever whoever runs the tests ignores, this xic starts with none.
+    // SAFETY: between fork and exec only `signal` runs, which is safe there.
+    unsafe { command.pre_exec(default_signals) };
     let child = command.spawn().unwrap();
     let began = Instant::now();
     let mut host = None;
