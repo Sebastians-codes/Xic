@@ -149,7 +149,7 @@ impl Textures {
     /// Takes a client's dmabuf into a slot.
     fn import(&mut self, device: &Device, slot: u32, dmabuf: &Dmabuf) -> Result<(), Error> {
         self.discard(slot);
-        let made = import::create(device, dmabuf)?;
+        let made = import::create(device, dmabuf, vk::ImageUsageFlags::SAMPLED)?;
         let texture = &mut self.slots[slot as usize];
         (texture.image, texture.memory, texture.imported) = (made.image, made.memory, true);
         let format = import::format(dmabuf.fourcc).ok_or(Error::NoFrame)?;

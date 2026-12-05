@@ -21,6 +21,8 @@ pub(super) struct Drawing {
     size: u32,
     /// Where the pointer was when last looked.
     at: Option<Point>,
+    /// Whether the monitors show it; else only captures that ask for it.
+    shown: bool,
 }
 
 /// The picture of the shape called `name` at `size`: the theme's, its
@@ -38,19 +40,30 @@ impl EventLoop {
     /// Draws the pointer into what the monitors show from now on, with the
     /// cursors of `themes` at `size`.
     pub fn draw_pointer(&mut self, themes: Themes, size: u32) {
+        self.use_pointer(themes, size, true);
+        self.desktop.redraw();
+    }
+
+    /// Has the pointer drawn like that into captures that ask for it, where a
+    /// host draws it on the screen.
+    pub fn capture_pointer(&mut self, themes: Themes, size: u32) {
+        self.use_pointer(themes, size, false);
+    }
+
+    fn use_pointer(&mut self, themes: Themes, size: u32, shown: bool) {
         self.drawing = Some(Drawing {
             themes,
             size: size.clamp(1, 256),
             at: None,
+            shown,
         });
-        self.desktop.redraw();
     }
 
     /// Where we draw the pointer: whether it moved or a client changed what
     /// it looks like, so that the picture has to be taken again. Where a host
     /// draws it, `tell_host` has heard of the latter.
     pub(super) fn heed_pointer(&mut self) {
-        let Some(drawing) = &mut self.drawing else {
+        let Some(drawing) = self.drawing.as_mut().filter(|d| d.shown) else {
             return;
         };
         let at = self.desktop.pointer();
@@ -60,8 +73,15 @@ impl EventLoop {
         }
     }
 
+    /// The pointer on what monitor `number` is shown, where we draw it.
+    pub(super) fn show_pointer(&mut self, number: u32, scene: &mut Scene) {
+        if self.drawing.as_ref().is_some_and(|d| d.shown) {
+            self.add_pointer(number, scene);
+        }
+    }
+
     /// Appends the pointer to `scene`, the finished picture of monitor
-    /// `number`, if we draw it and any of it falls there.
+    /// `number`, if we can draw it and any of it falls there.
     pub(super) fn add_pointer(&mut self, number: u32, scene: &mut Scene) {
         let (Some(_), Some(at)) = (&self.drawing, self.desktop.pointer()) else {
             return;
@@ -96,6 +116,10 @@ impl EventLoop {
         scene: &mut Scene,
         takes: impl FnOnce(&mut Backend, &[Element], &mut ClientPixels<'_>) -> bool,
     ) {
+        // A host draws it: only captures have it from us.
+        if self.drawing.as_ref().is_some_and(|d| !d.shown) {
+            return;
+        }
         let from = scene.elements.len();
         self.add_pointer(number, scene);
         let mut pixels = self.server.pixels();

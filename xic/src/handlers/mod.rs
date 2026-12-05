@@ -6,6 +6,12 @@ pub mod ext_background_effect_manager_v1;
 pub mod ext_background_effect_surface_v1;
 pub mod ext_idle_notification_v1;
 pub mod ext_idle_notifier_v1;
+pub mod ext_image_capture_source_v1;
+pub mod ext_image_copy_capture_cursor_session_v1;
+pub mod ext_image_copy_capture_frame_v1;
+pub mod ext_image_copy_capture_manager_v1;
+pub mod ext_image_copy_capture_session_v1;
+pub mod ext_output_image_capture_source_manager_v1;
 pub mod ext_session_lock_manager_v1;
 pub mod ext_session_lock_surface_v1;
 pub mod ext_session_lock_v1;
@@ -126,6 +132,24 @@ pub fn request(
         Iface::WlSeat => route!(wl_seat),
         Iface::XicShellV1 => route!(xic_shell_v1),
         Iface::ExtIdleNotifierV1 => route!(ext_idle_notifier_v1),
+        Iface::ExtImageCaptureSourceV1 => {
+            route!(ext_image_capture_source_v1)
+        }
+        Iface::ExtImageCopyCaptureCursorSessionV1 => {
+            route!(ext_image_copy_capture_cursor_session_v1)
+        }
+        Iface::ExtImageCopyCaptureFrameV1 => {
+            route!(ext_image_copy_capture_frame_v1)
+        }
+        Iface::ExtImageCopyCaptureManagerV1 => {
+            route!(ext_image_copy_capture_manager_v1)
+        }
+        Iface::ExtImageCopyCaptureSessionV1 => {
+            route!(ext_image_copy_capture_session_v1)
+        }
+        Iface::ExtOutputImageCaptureSourceManagerV1 => {
+            route!(ext_output_image_capture_source_manager_v1)
+        }
         Iface::ExtIdleNotificationV1 => route!(ext_idle_notification_v1),
         Iface::ZwpIdleInhibitManagerV1 => route!(zwp_idle_inhibit_manager_v1),
         Iface::ZwpIdleInhibitorV1 => route!(zwp_idle_inhibitor_v1),

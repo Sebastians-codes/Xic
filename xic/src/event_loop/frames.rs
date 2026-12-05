@@ -34,9 +34,9 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene
 /// What came of looking whether to show a monitor's picture.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Showed {
-    monitor: u32,
+    pub(super) monitor: u32,
     /// What the monitor should show now went out.
-    current: bool,
+    pub(super) current: bool,
     /// The number of a picture made that the display will say it shows.
     timed: Option<u32>,
 }
@@ -127,6 +127,9 @@ impl EventLoop {
             if one.current && self.server.lock_undrawn(one.monitor) {
                 self.report(one.monitor, Event::Covered);
             }
+        }
+        if done.is_ok() {
+            self.capture(&showed);
         }
         self.showed = showed;
         done?;

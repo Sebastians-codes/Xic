@@ -81,7 +81,12 @@ fn nested(demo: u32) -> io::Result<()> {
     server.end_on(signals);
     server.use_system_randomness()?;
     server.wait_for_monitor()?;
-    serve(server, None)
+    // The host draws the pointer; captures of the window need one of ours.
+    let (themes, size) = cursors();
+    server.capture_pointer(themes, size);
+    // The host's session bus has the host's portal.
+    let own_bus = variable(config::NESTED_BUS_VARIABLE).is_some_and(|v| !v.is_empty());
+    serve(server, None, own_bus)
 }
 
 /// xic on the virtual terminal it was started on.
@@ -130,17 +135,23 @@ fn on_the_display() -> io::Result<()> {
     if variable(config::PANIC_VARIABLE).is_some() {
         server.panic_after(config::PANIC_AFTER);
     }
-    serve(server, locked.then_some(&config::BOOT_LOCKER))
+    serve(server, locked.then_some(&config::BOOT_LOCKER), true)
 }
 
 /// The pointer, with the user's cursor theme.
 fn draw_pointer(server: &mut EventLoop) {
+    let (themes, size) = cursors();
+    server.draw_pointer(themes, size);
+}
+
+/// The user's cursor theme and size.
+fn cursors() -> (Themes, u32) {
     let variable = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
     let (name, path) = (variable("XCURSOR_THEME"), variable("XCURSOR_PATH"));
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let themes = Themes::new(name.as_deref(), path.as_deref(), home.as_deref());
     let size = variable("XCURSOR_SIZE").and_then(|s| s.parse().ok());
-    server.draw_pointer(themes, size.unwrap_or(config::CURSOR_SIZE));
+    (themes, size.unwrap_or(config::CURSOR_SIZE))
 }
 
 /// What every backend's run starts with: the recording, if one is asked for,
@@ -156,7 +167,11 @@ fn begin(server: &mut EventLoop) -> io::Result<()> {
 
 /// Opens the socket, starts the session's programs, and `locker` if the
 /// screen starts covered, and runs.
-fn serve(mut server: EventLoop, locker: Option<&'static config::Privileged>) -> io::Result<()> {
+fn serve(
+    mut server: EventLoop,
+    locker: Option<&'static config::Privileged>,
+    own_bus: bool,
+) -> io::Result<()> {
     if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
         let name = server.listen(Path::new(&runtime))?;
         xic::log!(
@@ -165,6 +180,9 @@ fn serve(mut server: EventLoop, locker: Option<&'static config::Privileged>) -> 
         );
         let x11 = config::XWAYLAND.then(|| (config::SATELLITE, config::X_ROOT.into()));
         server.start_session(&config::SESSION, x11);
+        if own_bus && config::PORTAL.enabled {
+            server.run_privileged(&config::PORTAL);
+        }
         let ready = std::env::var(config::ON_READY_VARIABLE).ok();
         if let Some(script) = ready.filter(|s| !s.is_empty()) {
             server.announce_ready(&script);

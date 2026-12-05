@@ -95,7 +95,7 @@ impl EventLoop {
     ) -> T {
         let mut scene = Scene::default();
         compose(&mut self.desktop, &self.server, number, &mut scene);
-        self.add_pointer(number, &mut scene);
+        self.show_pointer(number, &mut scene);
         let mut pixels = self.server.pixels();
         let drawn = draw(&scene, &mut pixels);
         pixels.finish();

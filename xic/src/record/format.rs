@@ -145,7 +145,11 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         Record::Connect { number, trust } => {
             out.push(1);
             put64(out, *number);
-            out.push(u8::from(*trust == Trust::Trusted));
+            out.push(match trust {
+                Trust::Untrusted => 0,
+                Trust::Trusted => 1,
+                Trust::Portal => 2,
+            });
         }
         Record::Read { number, bytes, fds } => {
             out.push(2);
@@ -331,6 +335,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
             trust: match body.u8()? {
                 0 => Trust::Untrusted,
                 1 => Trust::Trusted,
+                2 => Trust::Portal,
                 _ => return None,
             },
         },

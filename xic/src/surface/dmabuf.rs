@@ -23,6 +23,8 @@ pub struct Offered {
     pub fourcc: u32,
     pub modifier: u64,
     pub planes: u32,
+    /// It can draw into such a buffer too, as a capture asks.
+    pub drawable: bool,
 }
 
 #[derive(Debug)]

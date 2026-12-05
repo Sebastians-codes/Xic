@@ -11,6 +11,10 @@ use crate::{config, handlers};
 pub enum Trust {
     Untrusted,
     Trusted,
+    /// Reached over the socket made for the screen-share portal, which the
+    /// programs it starts use too: they may capture the screen and place the
+    /// surfaces one chooses a part of it with, no more.
+    Portal,
 }
 
 /// Sets up a freshly bound object, which is already in the table: the place
@@ -30,9 +34,21 @@ pub struct Global {
 
 impl Global {
     pub fn visible_to(&self, trust: Trust) -> bool {
-        self.enabled && (!self.privileged || trust == Trust::Trusted)
+        let allowed = match trust {
+            Trust::Trusted => true,
+            Trust::Portal => !self.privileged || PORTAL.contains(&self.iface),
+            Trust::Untrusted => !self.privileged,
+        };
+        self.enabled && allowed
     }
 }
+
+/// The privileged globals the screen-share portal's socket offers.
+const PORTAL: [Iface; 3] = [
+    Iface::ExtOutputImageCaptureSourceManagerV1,
+    Iface::ExtImageCopyCaptureManagerV1,
+    Iface::ZwlrLayerShellV1,
+];
 
 const fn core(iface: Iface, version: u32, bind: Bind) -> Global {
     Global {
@@ -181,6 +197,21 @@ pub const GLOBALS: &[Global] = &[
         3,
         handlers::zxdg_output_manager_v1::bind,
     ),
+    // Whoever binds these sees the whole screen.
+    Global {
+        iface: Iface::ExtOutputImageCaptureSourceManagerV1,
+        version: 1,
+        privileged: true,
+        enabled: config::SCREEN_CAPTURE,
+        bind: handlers::ext_output_image_capture_source_manager_v1::bind,
+    },
+    Global {
+        iface: Iface::ExtImageCopyCaptureManagerV1,
+        version: 1,
+        privileged: true,
+        enabled: config::SCREEN_CAPTURE,
+        bind: handlers::ext_image_copy_capture_manager_v1::bind,
+    },
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so
@@ -227,6 +258,8 @@ mod tests {
     fn trusted_clients_see_privileged_globals_and_names_stay_put() {
         assert_eq!(names(Trust::Trusted), [1, 3]);
         assert_eq!(names(Trust::Untrusted), [3]);
+        // A privileged global the portal has no use for.
+        assert_eq!(names(Trust::Portal), [3]);
     }
 
     #[test]

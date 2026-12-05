@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::config::Keep;
+use crate::config::{Keep, Way};
 use crate::server::Settings;
 
 const LONG: Privileged = Privileged {
@@ -9,6 +9,7 @@ const LONG: Privileged = Privileged {
     argv: &["sleep", "600"],
     enabled: true,
     keep: Keep::Once,
+    way: Way::Handed,
 };
 
 /// A program replaced between the poll and its turn must not be waited for

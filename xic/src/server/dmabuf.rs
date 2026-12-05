@@ -70,6 +70,7 @@ mod tests {
             fourcc: XRGB,
             modifier: 0,
             planes: 1,
+            drawable: false,
         }];
         let offer = Offer::new(node, formats).unwrap();
         let file = File::from(offer.table().unwrap().0);
@@ -89,6 +90,7 @@ mod tests {
             fourcc,
             modifier,
             planes: 1,
+            drawable: false,
         };
         let offer = Offer::new(node, vec![offered(XRGB, 0), offered(ARGB, 5)]).unwrap();
         assert_eq!(DrmNode::from_device(offer.device), node);

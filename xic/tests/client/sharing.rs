@@ -22,6 +22,7 @@ pub fn offered() -> Vec<Offered> {
         fourcc,
         modifier,
         planes,
+        drawable: false,
     };
     vec![offered(XRGB, 0, 1), offered(ARGB, TILED, 1)]
 }

@@ -15,7 +15,7 @@ pub(super) fn put_offer(out: &mut Vec<u8>, device: u64, formats: &[Offered]) {
     for format in formats {
         put32(out, format.fourcc);
         put64(out, format.modifier);
-        put32(out, format.planes);
+        put32(out, format.planes | u32::from(format.drawable) << 31);
     }
 }
 
@@ -26,10 +26,13 @@ pub(super) fn offer<'a>(body: &mut Bytes<'_>) -> Option<Record<'a>> {
         return None;
     }
     let format = |_| {
+        let (fourcc, modifier, planes) = (body.u32()?, body.u64()?, body.u32()?);
+        let drawable = planes >> 31 != 0;
         Some(Offered {
-            fourcc: body.u32()?,
-            modifier: body.u64()?,
-            planes: body.u32().filter(|&p| p as usize <= MOST_PLANES)?,
+            fourcc,
+            modifier,
+            planes: Some(planes & !(1 << 31)).filter(|&p| p as usize <= MOST_PLANES)?,
+            drawable,
         })
     };
     let formats = (0..count).map(format).collect::<Option<_>>()?;

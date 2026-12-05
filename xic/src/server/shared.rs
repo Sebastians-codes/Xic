@@ -54,6 +54,8 @@ pub struct Shared {
     pub changed: bool,
     /// What clients may share as dmabufs; `None` without a renderer for it.
     pub dmabuf: Option<Offer>,
+    /// What programs capture of the monitors.
+    pub captures: super::capture::Captures,
     /// Whether clients' buffers are ready.
     pub fences: Fences,
     /// What recordings keep of what was asked of the system.

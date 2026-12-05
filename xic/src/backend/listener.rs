@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::control::{self, ControlSocket};
+use super::portal::PortalSocket;
 use crate::config;
 
 /// The names tried, `wayland-0` upwards.
@@ -78,6 +79,12 @@ impl Listener {
 
     pub fn control(&self) -> &ControlSocket {
         &self.control
+    }
+
+    /// The portal's own socket, in a folder beside ours.
+    pub fn portal_socket(&self) -> io::Result<PortalSocket> {
+        let directory = self.path.parent().unwrap_or(Path::new("."));
+        PortalSocket::bind(directory, &format!("xic-{}-portal", self.name))
     }
 
     /// Tells a program we start where we are.

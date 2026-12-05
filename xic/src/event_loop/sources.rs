@@ -15,6 +15,7 @@ use wire::conn::Fill;
 use super::children::CHILDREN;
 use super::control::CONTROL;
 use super::hardware::HARDWARE;
+use super::portal::PORTAL;
 use super::programs::PROGRAMS;
 use super::signals::SIGNALS;
 use super::tty::DISPLAY;
@@ -39,9 +40,9 @@ pub(super) struct Source {
 /// may have disarmed; and new clients last.
 // Clients before programs: a locker's connection is seen to end before its
 // process is.
-pub(super) static SOURCES: [Source; 13] = [
+pub(super) static SOURCES: [Source; 14] = [
     GPU, DISPLAY, HARDWARE, HOST, CLIENTS, HELD, TIMERS, XWAYLAND, PROGRAMS, CHILDREN, CONTROL,
-    LISTENER, SIGNALS,
+    LISTENER, PORTAL, SIGNALS,
 ];
 
 /// The frame a backend waits for the GPU to finish, while it does.

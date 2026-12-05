@@ -98,6 +98,15 @@ pub enum Data {
     OutputConfig(Box<Draft>),
     /// What a configuration, by its id, asks of the head.
     ConfigHead(u32),
+    /// An `ext_image_capture_source_v1` of the output of this registry name.
+    CaptureSource(Option<u32>),
+    /// An `ext_image_copy_capture_session_v1`, by its key.
+    CaptureSession(u64),
+    /// An `ext_image_copy_capture_frame_v1`.
+    CaptureFrame(Box<crate::server::capture::Frame>),
+    /// An `ext_image_copy_capture_cursor_session_v1`; whether its capture
+    /// session was asked for.
+    CursorCapture(bool),
 }
 
 /// The latest input serials, oldest overwritten.

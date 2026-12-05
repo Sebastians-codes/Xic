@@ -3,6 +3,7 @@
 
 pub mod arrow;
 pub mod blur;
+pub mod capture;
 pub mod choice;
 pub mod cpu;
 pub mod overlay;
