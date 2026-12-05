@@ -162,7 +162,9 @@ later one when the picture differs from the last. Nothing is captured while
 someone waits to hear that the GPU is done (`Backend::gpu_wait`): drawing then
 takes the waiter's wakeup, and a held nested commit would never go out.
 `xdg-desktop-portal-wlr` (`config::PORTAL`) gets `Trust::Portal` clients
-through a socket of its own (`backend/portal.rs`).
+through a socket of its own (`backend/portal.rs`). A second frame made
+while one waits takes its place with nothing said of the first, against the
+protocol: that portal does it, and either an error or `failed` ends its share.
 
 ## Control socket
 

@@ -11,7 +11,7 @@ use layout::{Point, Size};
 use wire::proto::ext_image_copy_capture_cursor_session_v1::req as cursor;
 use wire::proto::ext_image_copy_capture_frame_v1::{error as frame_error, failure_reason};
 use wire::proto::ext_image_copy_capture_manager_v1::{self as manager, options};
-use wire::proto::ext_image_copy_capture_session_v1::{error as session_error, req as sessions};
+use wire::proto::ext_image_copy_capture_session_v1::req as sessions;
 use wire::proto::{Iface, wl_pointer, wl_seat, wl_shm::format};
 use xic::backend::Event;
 use xic::backend::drm_node::DrmNode;
@@ -343,13 +343,48 @@ fn ending_a_session_fails_the_capture_that_waits() {
     assert_eq!(s.heard(second), [Heard::Failed(failure_reason::STOPPED)]);
 }
 
+/// xdg-desktop-portal-wlr asks for a frame while one waits, when its stream
+/// pauses and resumes, and listens to the new one only.
 #[test]
-fn a_session_has_one_frame_at_a_time() {
+fn a_frame_made_over_a_waiting_one_takes_its_place() {
     let mut s = setup();
     let session = s.session(0);
-    s.c.capture_frame(session);
-    s.c.capture_frame(session);
-    s.refused(session, session_error::DUPLICATE_FRAME);
+    let (first, _) = s.take(session, &[]);
+    s.heard(first);
+    s.c.end_frame(first);
+    let (forgotten, kept) = s.take(session, &[]);
+    s.heard(forgotten);
+    let (frame, file) = s.take(session, &[]);
+    assert_eq!(s.heard(frame), [], "nothing changed");
+    s.server.cover();
+    let heard = s.heard(frame);
+    assert_eq!(heard.last(), Some(&Heard::Ready), "{heard:?}");
+    assert!(pixels(&file).iter().all(|&p| p == config::LOCK_BLANK));
+    assert_eq!(s.heard(forgotten), []);
+    assert!(pixels(&kept).iter().all(|&p| p == JUNK), "written");
+    assert_eq!(s.c.error(), None);
+}
+
+#[test]
+fn a_frame_another_took_the_place_of_captures_nothing() {
+    let mut s = setup();
+    let session = s.session(0);
+    let (buffer, file) = s.c.picture(s.graphics, SIZE, JUNK);
+    let forgotten = s.c.capture_frame(session);
+    s.c.attach_capture(forgotten, buffer);
+    let (frame, _) = s.take(session, &[]);
+    s.c.take(forgotten);
+    let heard = s.heard(frame);
+    assert_eq!(heard.last(), Some(&Heard::Ready), "{heard:?}");
+    assert_eq!(s.heard(forgotten), []);
+    assert!(pixels(&file).iter().all(|&p| p == JUNK), "written");
+    // And its end leaves the new one the session's.
+    s.c.end_frame(forgotten);
+    s.c.end_frame(frame);
+    let (next, _) = s.take(session, &[]);
+    s.c.end_frame(next);
+    s.c.roundtrip(&mut s.server);
+    assert_eq!(s.c.error(), None);
 }
 
 #[test]

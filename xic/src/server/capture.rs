@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use layout::Rect;
 use wire::proto::ext_image_copy_capture_frame_v1::{self as frame, ev as frame_ev, failure_reason};
-use wire::proto::ext_image_copy_capture_session_v1::{self as session, ev};
+use wire::proto::ext_image_copy_capture_session_v1::ev;
 use wire::proto::{Iface, wl_output, wl_shm};
 
 use super::{ClientId, Cx, Data, Fault, Server};
+use crate::log::Level;
 use crate::surface::BufferId;
 use crate::surface::dmabuf::XRGB;
 use crate::surface::shm::XRGB8888;
@@ -56,6 +57,8 @@ struct Session {
 pub struct Captures {
     sessions: Vec<Session>,
     made: u64,
+    /// A frame made over another was logged.
+    superseded: bool,
 }
 
 impl Captures {
@@ -183,16 +186,23 @@ impl Cx<'_> {
         let Data::CaptureSession(key) = *self.resources.data(id) else {
             return Err(Fault::invalid_object(id, "not a capture session"));
         };
-        let found = self.shared.captures.find(key);
-        if found.as_ref().is_some_and(|s| s.frame.is_some()) {
-            return Err(Fault::protocol(
-                id,
-                session::error::DUPLICATE_FRAME,
-                "the last frame is not destroyed",
-            ));
+        let captures = &mut self.shared.captures;
+        let mut over = false;
+        if let Some(session) = captures.find(key) {
+            over = session.frame.replace(new).is_some();
+            // What the last one waited for is not made.
+            session.waiting = false;
         }
-        if let Some(found) = found {
-            found.frame = Some(new);
+        // The protocol has an error for this. The screen-share portal does it
+        // when its stream pauses and resumes, and forgets the first frame, so
+        // that one is told nothing: the error would end the share, and so
+        // would `failed`, which it takes to be about the new one.
+        if over && !std::mem::replace(&mut captures.superseded, true) {
+            crate::log!(
+                Level::Warn,
+                "a program asked for a capture frame without destroying its last: \
+                 the new one takes its place"
+            );
         }
         self.create(new, Iface::ExtImageCopyCaptureFrameV1, version)?;
         let state = Frame {
@@ -255,6 +265,10 @@ impl Cx<'_> {
         };
         state.asked = true;
         let session = self.shared.captures.find(key);
+        // One another has taken the place of.
+        if session.as_ref().is_some_and(|s| s.frame != Some(id)) {
+            return Ok(());
+        }
         let Some(output) = session.and_then(|s| s.output) else {
             return self.fail_frame(id, Failure::Stopped);
         };
