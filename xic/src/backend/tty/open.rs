@@ -47,13 +47,14 @@ pub fn open(wanted: Wanted<'_>) -> io::Result<Display> {
     if wanted.direct {
         let terminal = Terminal::take()?;
         vt::restore_on_panic();
-        let (path, card, plan) = plan::find(wanted.card, wanted.connector)?;
-        let drm = Drm::new((&path, card, plan), kept.as_deref(), Some(terminal))?;
+        let (path, card, plans) = plan::find(wanted.card, wanted.connector)?;
+        let found = (path.as_path(), card, plans);
+        let drm = Drm::new(found, kept.as_deref(), Some(terminal), wanted.connector)?;
         return Ok(Display { drm, session: None });
     }
     let who = super::whoami(wanted.session)?;
     let mut session = super::session(wanted.bus, &who)?;
-    let (path, looked, plan) = plan::find(wanted.card, wanted.connector)?;
+    let (path, looked, plans) = plan::find(wanted.card, wanted.connector)?;
     // A card opened while nobody holds its display holds it: ours has to be
     // let go before logind gives its own the display.
     drop(looked);
@@ -63,7 +64,8 @@ pub fn open(wanted: Wanted<'_>) -> io::Result<Display> {
     }
     let card = Card::given(descriptor)?;
     card.use_atomic()?;
-    let drm = Drm::new((&path, card, plan), kept.as_deref(), None)?;
+    let found = (path.as_path(), card, plans);
+    let drm = Drm::new(found, kept.as_deref(), None, wanted.connector)?;
     Ok(Display {
         drm,
         session: Some(session),

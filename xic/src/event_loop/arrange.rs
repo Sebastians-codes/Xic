@@ -13,6 +13,9 @@ impl EventLoop {
     pub(super) fn arrange(&mut self) {
         let now = self.server.shared.now;
         loop {
+            // A locker hears of its lock once every monitor shows the cover.
+            let monitors = self.desktop.monitors().map(|m| m.number());
+            self.server.lock_confirm(monitors);
             // First: what was asked is judged by whether the screen is locked
             // now, also when the lock came in the same read.
             self.desktop.set_locked(self.server.locked());

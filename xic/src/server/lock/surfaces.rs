@@ -250,9 +250,38 @@ impl Server {
         });
     }
 
-    /// A picture of the covered screen has been drawn.
-    pub fn lock_drawn(&mut self) {
+    /// A picture of monitor `monitor`, covered, has been drawn.
+    pub fn lock_drawn(&mut self, monitor: u32) {
         let pictures = self.shared.composed;
-        self.shared.lock.drawn(pictures);
+        self.shared.lock.drawn(monitor, pictures);
+    }
+
+    /// A frame was shown on `monitor`, or on all.
+    pub fn lock_frame(&mut self, monitor: Option<u32>) {
+        self.shared.lock.frame(monitor);
+    }
+
+    /// The display of `monitor` answered for picture `picture`.
+    pub fn lock_answered(&mut self, monitor: u32, picture: u32, shown: bool) {
+        self.shared.lock.answered(monitor, picture.into(), shown);
+        // Never shown: the cover has to be drawn again.
+        self.shared.changed |= self.shared.lock.undrawn(monitor);
+    }
+
+    /// Whether the holder still waits for a picture of `monitor` covered.
+    pub fn lock_undrawn(&self, monitor: u32) -> bool {
+        self.shared.lock.undrawn(monitor)
+    }
+
+    /// Monitor `monitor` is gone.
+    pub fn lock_left(&mut self, monitor: u32) {
+        self.shared.lock.left(monitor);
+    }
+
+    /// Tells the holder the screen is locked, if each of `monitors` has shown
+    /// it covered.
+    pub fn lock_confirm(&mut self, monitors: impl Iterator<Item = u32>) {
+        let told = self.shared.lock.confirm(monitors);
+        self.tell_locked(told);
     }
 }

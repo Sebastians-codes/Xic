@@ -166,3 +166,32 @@ fn a_small_change_over_the_blur_drawn_alone_gives_the_picture_drawing_all_gives(
     assert_eq!(partly.blurred(), 1, "its picture is kept");
     assert_eq!(read(&mut partly), drawn(&mut wholly, &after));
 }
+
+#[test]
+fn each_monitor_keeps_its_own_pictures_while_another_is_drawn() {
+    let _validated = Validated::ask();
+    let mut renderer = renderer();
+    let modifiers = renderer.modifiers();
+    let left = scene(300, 0, 0);
+    let mut right = scene(200, 0, 0);
+    let Some(Content::Backdrop(of)) = right.elements.last_mut().map(|e| &mut e.content) else {
+        panic!("no backdrop");
+    };
+    of.key.surface = Handle::made(2);
+    let whole = [Rect::new(0, 0, SIZE.w, SIZE.h)];
+    for (monitor, scene) in [(0, &left), (1, &right)] {
+        let (image, _export) = renderer.share_at(SIZE, &modifiers).unwrap();
+        renderer.on(monitor);
+        renderer
+            .draw_image(image, scene, &whole, &mut NoPixels)
+            .unwrap();
+    }
+    assert_eq!(renderer.blurred(), 2);
+    for (image, scene) in [(0, &left), (1, &right), (0, &left)] {
+        renderer.on(image as u32);
+        renderer
+            .draw_image(image, scene, &whole, &mut NoPixels)
+            .unwrap();
+    }
+    assert_eq!(renderer.blurred(), 2, "nothing changed on either");
+}

@@ -28,8 +28,14 @@ pub struct Flips {
 
 impl Flips {
     pub fn new() -> Self {
+        Flips::starting(0)
+    }
+
+    /// With pictures numbered from after `base`.
+    pub fn starting(base: u32) -> Self {
         Flips {
             unset: true,
+            pictures: base,
             ..Flips::default()
         }
     }

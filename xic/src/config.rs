@@ -4,6 +4,8 @@
 use crate::input::bindings::Spawn;
 use std::time::Duration;
 
+use layout::{MonitorId, Point};
+
 /// A monitor's make, model and serial.
 pub type Home = (&'static str, &'static str, &'static str);
 
@@ -25,6 +27,20 @@ pub const WORKSPACES: [(&str, Home); 10] = [
     ("9", ASUS),
     ("10", ASUS),
 ];
+
+/// Where SPEC.md's monitors lie among all, in logical pixels: the panel to the
+/// right of the one beside it.
+pub const PLACES: [(Home, (i32, i32)); 2] = [(PANEL, (1706, -1100)), (ASUS, (-214, -1100))];
+
+/// Where the monitor of this identity lies, if the config says.
+pub fn place(id: &MonitorId) -> Option<Point> {
+    let is = |(make, model, serial): Home| MonitorId::new(make, model, serial) == *id;
+    let found = PLACES.iter().find(|p| is(p.0))?;
+    Some(Point {
+        x: found.1.0,
+        y: found.1.1,
+    })
+}
 
 /// Hosts the workspaces whose own monitor is missing, if it is there; else
 /// the first monitor does.

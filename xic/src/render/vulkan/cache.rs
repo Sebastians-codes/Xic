@@ -36,6 +36,10 @@ impl Default for Limits {
     }
 }
 
+fn bit(monitor: u32) -> u32 {
+    1_u32.checked_shl(monitor).unwrap_or(0)
+}
+
 fn bytes(image: Image) -> u64 {
     u64::from(image.width.unsigned_abs()) * u64::from(image.height.unsigned_abs()) * 4
 }
@@ -48,6 +52,10 @@ struct Entry {
     version: u64,
     /// Seen in the frame being planned.
     seen: bool,
+    /// The monitors whose latest frame showed it, a bit each.
+    shown_on: u32,
+    /// The monitor that showed it last.
+    home: u32,
     /// The texture could not be made: nothing until the buffer changes size.
     refused: bool,
     /// Its content could not be copied: all of it is copied next time.
@@ -121,11 +129,19 @@ impl Cache {
         }
     }
 
-    /// Works out the textures for `scene`: appends the copies to make to
-    /// `uploads` and the slots whose textures can go to `dropped`.
+    /// Monitor `monitor` shows nothing any more.
+    pub fn leave(&mut self, monitor: u32) {
+        let others = !bit(monitor);
+        self.entries.iter_mut().for_each(|e| e.shown_on &= others);
+    }
+
+    /// Works out the textures for `scene`, a frame of monitor `monitor`:
+    /// appends the copies to make to `uploads` and the slots whose textures
+    /// can go to `dropped`. What another monitor shows is kept.
     pub fn plan(
         &mut self,
         scene: &Scene,
+        monitor: u32,
         mut image: impl FnMut(SurfaceKey) -> Option<Image>,
         uploads: &mut Vec<Upload>,
         dropped: &mut Vec<u32>,
@@ -143,8 +159,16 @@ impl Cache {
             self.surface(shown, size, found, uploads, dropped);
         }
         self.entries.retain_mut(|entry| {
-            entry.unseen = if entry.seen { 0 } else { entry.unseen + 1 };
-            let kept = entry.seen || entry.image.import.is_some() && entry.unseen <= KEPT_UNSEEN;
+            if entry.seen {
+                (entry.unseen, entry.home) = (0, monitor);
+                entry.shown_on |= bit(monitor);
+            } else {
+                entry.shown_on &= !bit(monitor);
+                // Counted in the frames of whoever showed it last.
+                entry.unseen += u32::from(entry.home == monitor);
+            }
+            let rotating = entry.image.import.is_some() && entry.unseen <= KEPT_UNSEEN;
+            let kept = entry.shown_on != 0 || rotating;
             if !kept {
                 dropped.push(entry.slot);
             }
@@ -213,6 +237,8 @@ impl Cache {
             image,
             version: shown.version,
             seen: true,
+            shown_on: 0,
+            home: 0,
             refused: false,
             stale: false,
             unseen: 0,

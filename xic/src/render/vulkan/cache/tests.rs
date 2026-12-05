@@ -40,7 +40,7 @@ fn scene(shown: &[(u32, u64, Rect)]) -> Scene {
 
 fn plan(cache: &mut Cache, scene: &Scene, image: Image) -> (Vec<Upload>, Vec<u32>) {
     let (mut uploads, mut dropped) = (Vec::new(), Vec::new());
-    cache.plan(scene, |_| Some(image), &mut uploads, &mut dropped);
+    cache.plan(scene, 0, |_| Some(image), &mut uploads, &mut dropped);
     (uploads, dropped)
 }
 
@@ -203,4 +203,37 @@ fn a_new_size_and_a_surface_gone_give_their_textures_back() {
     assert_eq!(dropped, [0, 1]);
     assert!(uploads[0].create);
     assert_eq!(cache.texture(key(1)), None);
+}
+
+/// A frame of `scene` on monitor `on`: what was copied and let go.
+fn plan_on(cache: &mut Cache, scene: &Scene, on: u32) -> (usize, usize) {
+    let (mut uploads, mut dropped) = (Vec::new(), Vec::new());
+    cache.plan(scene, on, |_| Some(IMAGE), &mut uploads, &mut dropped);
+    (uploads.len(), dropped.len())
+}
+
+#[test]
+fn a_monitor_keeps_its_textures_while_another_is_drawn() {
+    let mut cache = Cache::default();
+    let left = scene(&[(0, 1, Rect::default())]);
+    let right = scene(&[(1, 1, Rect::default())]);
+    assert_eq!(plan_on(&mut cache, &left, 0), (1, 0));
+    assert_eq!(plan_on(&mut cache, &right, 1), (1, 0));
+    // Nothing is copied again: a client may have its buffer back by now.
+    assert_eq!(plan_on(&mut cache, &left, 0), (0, 0));
+    assert_eq!(plan_on(&mut cache, &right, 1), (0, 0));
+}
+
+#[test]
+fn a_texture_goes_once_no_monitor_shows_it() {
+    let mut cache = Cache::default();
+    let both = scene(&[(0, 1, Rect::default())]);
+    plan_on(&mut cache, &both, 0);
+    plan_on(&mut cache, &both, 1);
+    assert_eq!(plan_on(&mut cache, &scene(&[]), 0), (0, 0));
+    assert_eq!(plan_on(&mut cache, &scene(&[]), 1), (0, 1));
+    // A monitor unplugged shows nothing either.
+    plan_on(&mut cache, &both, 1);
+    cache.leave(1);
+    assert_eq!(plan_on(&mut cache, &scene(&[]), 0), (0, 1));
 }

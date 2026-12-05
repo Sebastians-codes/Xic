@@ -59,11 +59,12 @@ fn rejects_interlaced_modes_and_an_empty_list() {
 }
 
 #[test]
-fn accepts_the_built_in_panel_before_other_displays_and_a_named_one() {
+fn accepts_every_display_the_built_in_panel_first_or_only_the_one_named() {
     let all = [connector_of(1, 11, true), connector_of(2, 14, true)];
-    assert_eq!(connector(&all, None).unwrap().name(), "eDP-2");
-    assert_eq!(connector(&all, Some("HDMI-A-1")).unwrap().id, 1);
-    assert_eq!(connector(&all[..1], None).unwrap().id, 1);
+    let ids = |found: Vec<&Connector>| found.iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(ids(shown(&all, None)), [2, 1]);
+    assert_eq!(ids(shown(&all, Some("HDMI-A-1"))), [1]);
+    assert_eq!(all[1].name(), "eDP-2");
 }
 
 #[test]
@@ -71,37 +72,80 @@ fn rejects_connectors_without_a_display_or_a_mode_and_unknown_names() {
     let mut empty = connector_of(1, 14, true);
     empty.modes.clear();
     let all = [empty, connector_of(2, 14, false)];
-    assert!(connector(&all, None).is_none());
-    assert!(connector(&[connector_of(1, 14, true)], Some("DP-1")).is_none());
+    assert!(shown(&all, None).is_empty());
+    assert!(shown(&[connector_of(1, 14, true)], Some("DP-1")).is_empty());
 }
 
 #[test]
-fn accepts_the_crtc_in_use_and_else_the_first_that_can() {
+fn accepts_the_panels_highest_rate_but_another_displays_preference() {
+    let modes = vec![timed(1920, 1080, 60, true), timed(1920, 1080, 144, false)];
     let mut c = connector_of(1, 14, true);
-    (c.crtcs, c.crtc) = (0b110, 30);
-    assert_eq!(crtc(&c, &[10, 20, 30]), Some(2));
-    c.crtc = 10;
-    assert_eq!(crtc(&c, &[10, 20, 30]), Some(1));
-    c.crtcs = 0b1000;
-    assert_eq!(crtc(&c, &[10, 20, 30]), None);
+    c.modes = modes;
+    assert_eq!(millihertz(&mode_for(&c).unwrap()), 144_000);
+    c.kind.0 = 11;
+    assert_eq!(millihertz(&mode_for(&c).unwrap()), 60_000);
+    c.modes[0].kind = 0;
+    assert_eq!(millihertz(&mode_for(&c).unwrap()), 144_000);
 }
 
-#[test]
-fn accepts_only_a_primary_plane_of_that_crtc_with_the_format() {
-    let plane_of = |id, crtcs, primary, formats: &[u32]| Plane {
+fn plane_of(id: u32, crtcs: u32, primary: bool, formats: &[u32]) -> Plane {
+    Plane {
         id,
         crtcs,
         primary,
         formats: formats.to_vec(),
-    };
-    let planes = [
-        plane_of(1, 0b10, false, &[XRGB8888]),
-        plane_of(2, 0b01, true, &[XRGB8888]),
-        plane_of(3, 0b10, true, &[7]),
-        plane_of(4, 0b10, true, &[7, XRGB8888]),
-    ];
-    assert_eq!(plane(&planes, 1, XRGB8888).map(|p| p.id), Some(4));
-    assert!(plane(&planes[..3], 1, XRGB8888).is_none());
+    }
+}
+
+/// Three CRTCs, each with a primary plane, and an overlay anyone may use.
+fn planes() -> [Plane; 4] {
+    [
+        plane_of(40, 0b111, false, &[XRGB8888]),
+        plane_of(41, 0b001, true, &[XRGB8888]),
+        plane_of(42, 0b010, true, &[7, XRGB8888]),
+        plane_of(43, 0b100, true, &[XRGB8888]),
+    ]
+}
+
+fn fed(id: u32, crtcs: u32, crtc: u32) -> Connector {
+    let mut c = connector_of(id, 11, true);
+    (c.crtcs, c.crtc) = (crtcs, crtc);
+    c
+}
+
+fn feed(connector: u32, crtc: usize, plane: u32) -> Feed {
+    Feed {
+        connector,
+        crtc,
+        plane,
+    }
+}
+
+#[test]
+fn accepts_each_display_on_a_crtc_of_its_own_the_one_in_use_first() {
+    // The first is fed by the second CRTC now; the second would like it too.
+    let (a, b) = (fed(1, 0b111, 20), fed(2, 0b110, 20));
+    let found = assign(&[&a, &b], &[10, 20, 30], &planes(), &[], XRGB8888);
+    assert_eq!(found, [feed(1, 1, 42), feed(2, 2, 43)]);
+}
+
+#[test]
+fn accepts_what_was_kept_as_it_was_when_another_is_plugged_in() {
+    let (a, b) = (fed(1, 0b111, 0), fed(2, 0b111, 0));
+    let kept = [feed(2, 0, 41)];
+    let found = assign(&[&a, &b], &[10, 20, 30], &planes(), &kept, XRGB8888);
+    assert_eq!(found, [feed(2, 0, 41), feed(1, 1, 42)]);
+    // And what was unplugged gives its CRTC up.
+    let found = assign(&[&a], &[10, 20, 30], &planes(), &found, XRGB8888);
+    assert_eq!(found, [feed(1, 1, 42)]);
+}
+
+#[test]
+fn rejects_a_display_no_crtc_or_plane_is_left_for() {
+    let (a, b) = (fed(1, 0b001, 0), fed(2, 0b001, 0));
+    let found = assign(&[&a, &b], &[10, 20, 30], &planes(), &[], XRGB8888);
+    assert_eq!(found, [feed(1, 0, 41)]);
+    assert!(assign(&[&a], &[10], &planes()[..1], &[], XRGB8888).is_empty());
 }
 
 /// An `IN_FORMATS` blob of these formats and (mask, offset, modifier).

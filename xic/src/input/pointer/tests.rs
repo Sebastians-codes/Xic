@@ -1,4 +1,5 @@
 use super::*;
+use layout::{Point, Rect};
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -87,4 +88,43 @@ fn the_pointer_follows_where_it_was_put() {
     place.set_size(Size { w: 100, h: 100 });
     place.put(Point { x: 10, y: 20 });
     assert_eq!(place.move_by([1.0, 1.0]), Some(Point { x: 11, y: 21 }));
+}
+
+/// The panel and the lower monitor beside it, on its left.
+fn two() -> Place {
+    let mut place = Place::default();
+    let areas = [
+        Rect::new(1706, -1100, 2560, 1600),
+        Rect::new(-214, -1100, 1920, 1080),
+    ];
+    place.set_areas(areas.into_iter());
+    place
+}
+
+#[test]
+fn accepts_a_motion_from_one_monitor_onto_the_one_beside_it() {
+    let mut place = two();
+    assert_eq!(place.at(), Point { x: 2986, y: -300 });
+    place.put(Point { x: 1706, y: -300 });
+    assert_eq!(place.move_by([-6.0, 0.0]), Some(Point { x: 1700, y: -300 }));
+    assert_eq!(place.move_by([10.0, 0.0]), Some(Point { x: 1710, y: -300 }));
+}
+
+#[test]
+fn rejects_leaving_the_monitors_for_where_none_is() {
+    let mut place = two();
+    // Below the lower monitor: stays on the panel's left edge.
+    place.put(Point { x: 1706, y: 300 });
+    assert_eq!(place.move_by([-6.0, 1.0]), Some(Point { x: 1706, y: 301 }));
+    // Down off the monitor beside: held at its bottom.
+    place.put(Point { x: 100, y: -30 });
+    assert_eq!(place.move_by([5.0, 50.0]), Some(Point { x: 105, y: -21 }));
+}
+
+#[test]
+fn a_pointer_whose_monitor_goes_ends_up_on_the_first() {
+    let mut place = two();
+    place.put(Point { x: 0, y: -500 });
+    place.set_areas([Rect::new(1706, -1100, 2560, 1600)].into_iter());
+    assert_eq!(place.at(), Point { x: 1706, y: -500 });
 }

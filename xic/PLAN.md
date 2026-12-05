@@ -724,12 +724,23 @@ done with it), and `xic --backend tty --probe`, which lists them, takes each
 from logind and gives all back. Opening the session waits for logind; from
 the loop, taking, releasing and switching only send, and what comes of them
 is news, so no frame waits.
-Part 2 exists: `xic --backend tty` shows on one connector (the built-in panel
-at the highest rate of its preferred size) by atomic commits, never blocking.
-Vulkan draws what changed into one of two images in a layout the plane takes;
-the flip's event gives presentation times and paces what comes next, and where
-frames get no fence (NVIDIA) the commit waits for the waiter thread. A mode
-set darkens whatever else the last master left lit. A device logind asks back
+Part 2 exists: `xic --backend tty` shows on every connector with a display
+(or only `XIC_CONNECTOR`'s) by atomic commits, never blocking. A built-in
+panel runs at the highest rate of its preferred size, any other display at the
+mode it prefers; each has its own CRTC and plane, two scanout images
+(`backend/drm/scanout.rs`) and flips of its own, which pace its monitor alone.
+The monitors are those of the desktop, named by connector and by what their
+EDID says (`devices/edid.rs`, `pnp.ids`), placed by `config::PLACES` and else
+to the right; the first, the panel, is the backend's own (number 0). A udev
+change of a card's connectors looks again without probing, which would wait
+for the display: new ones are plugged, gone ones darkened and unplugged, and
+if the first goes another takes its number. Coming back from another terminal
+looks again too. One renderer draws for all, one frame at a time, keeping each
+monitor's textures and blurred pictures while another is drawn; it blurs, and
+the tty says so. Vulkan draws what changed into the image not on screen; the
+flip's event gives presentation times, and where frames get no fence (NVIDIA)
+the commit waits for the waiter thread. A mode set darkens whatever else the
+last master left lit. A device logind asks back
 pauses drawing before it is answered; a resume sets the mode anew. With
 `XIC_TTY_DIRECT` the card is opened as it is, the console keeps the keyboard
 and the switching (`VT_PROCESS`, `KD_GRAPHICS`), and xic reads no input; a
@@ -753,10 +764,12 @@ Mice are accelerated by speed (`input/pointer.rs`); touchpads tap to click
 by finger count when pressed, ignore touches begun while typing, palms and
 touches at the side edges (`input/touchpad.rs`). Recorded streams in
 `input/devices/streams` are its golden tests. Not yet: tap and drag, a
-touchscreen, per-device settings. Not there yet otherwise: the cursor plane,
-hotplug of monitors, a second monitor, the CPU renderer as a fallback. Tried on hardware only as far as
-framebuffers of Vulkan's images (eDP-2, 2560x1600 at 165.04 Hz, NVIDIA); the
-first run on a terminal is the user's.
+touchscreen, per-device settings. The pointer moves across the monitors and
+stays on one of them. Not there yet: the cursor plane, the CPU renderer as a
+fallback. The user's first run on a terminal showed the panel with keyboard,
+mouse, cursor and switching terminals working; two monitors and hotplug are
+tried on hardware only as far as framebuffers and the monitors found
+(eDP-2 2560x1600 at 165.04 Hz, HDMI-A-1 1920x1080 at 60 Hz, NVIDIA).
 On the display xic draws the pointer itself (`event_loop/pointer_picture.rs`),
 topmost in the scene of each monitor it reaches, so that a motion redraws only
 where it was and is: a client's cursor surface, nothing where a client asked for
@@ -765,8 +778,7 @@ none, or a shape from the XCursor theme (`XCURSOR_THEME`, `XCURSOR_PATH`,
 shown (`backend/xcursor.rs`, `render/xcursor.rs`), the theme's default for a
 shape it lacks and xic's own arrow (`render/arrow.rs`) where it has none.
 Nested, the host draws it.
-Several monitors exist too, so far without hardware. A backend plugs them in
-and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
+Several monitors exist too. A backend plugs them in and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
 it reports of one; all recorded), each with its place, scale and rate. Each
 has its workspaces (the declared ones belong to SPEC.md's monitors, the panel
 the primary; those of a missing one move over and go home), its `wl_output`
@@ -775,10 +787,10 @@ else the focused one; closed when it goes) and its lock surface, with the
 blank where there is none. Moving the pointer onto a monitor focuses it.
 Surfaces hear which monitor they are on and its scale, and a monitor's frames
 and presentation reach only its own. Picture numbers are not shared between
-monitors. Not yet: output management of more than the first monitor, the
-scale setting of any other, commit timing by each monitor's own clock, and a
-lock told only once every monitor showed the cover (the backend says
-`Covered` when all have).
+monitors. A locker is told `locked` only once every monitor there is has shown
+a picture of it covered; one plugged in meanwhile has to as well. Not yet:
+output management of more than the first monitor, the scale setting of any
+other, and commit timing by each monitor's own clock.
 **Done when:** xic starts from a TTY on the laptop and runs a session with
 the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in

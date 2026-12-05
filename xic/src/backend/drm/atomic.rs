@@ -94,6 +94,18 @@ impl Pipe {
         request
     }
 
+    /// Darkens the way: nothing is shown on it any more.
+    pub fn off(&self) -> Request {
+        let mut request = Request::default();
+        let props = &self.plane_props;
+        request.set(self.plane, props.framebuffer, 0);
+        request.set(self.plane, props.crtc, 0);
+        request.set(self.crtc, self.active, 0);
+        request.set(self.crtc, self.mode, 0);
+        request.set(self.connector, self.connector_crtc, 0);
+        request
+    }
+
     /// Sets the whole way to the display: the mode of blob `mode` and
     /// `framebuffer` over all of `size`, with `others` dark.
     pub fn modeset(
@@ -218,6 +230,39 @@ mod tests {
             ],
         };
         assert_eq!(arrays, wanted);
+    }
+
+    /// The panel's way and a second display's, on the same card.
+    fn second() -> Pipe {
+        Pipe {
+            connector: 101,
+            crtc: 102,
+            plane: 103,
+            ..pipe()
+        }
+    }
+
+    #[test]
+    fn each_of_two_displays_is_set_by_a_request_of_its_own_objects() {
+        let left_lit = [Other::Plane(4, 30, 31)];
+        let first = pipe().modeset(9, (200, 100), 7, None, &left_lit).arrays();
+        let other = second().modeset(8, (64, 32), 6, None, &left_lit).arrays();
+        assert_eq!(first.objects, [4, 1, 2, 3]);
+        assert_eq!(other.objects, [4, 101, 102, 103]);
+        assert_eq!(other.counts, [2, 1, 2, 10]);
+        assert_eq!(other.values[..5], [0, 0, 102, 8, 1]);
+        assert_eq!(second().flip(6, None).arrays().objects, [103]);
+    }
+
+    #[test]
+    fn a_display_unplugged_has_its_whole_way_darkened() {
+        let wanted = Arrays {
+            objects: vec![103, 102, 101],
+            counts: vec![2, 2, 1],
+            properties: vec![30, 31, 20, 21, 10],
+            values: vec![0; 5],
+        };
+        assert_eq!(second().off().arrays(), wanted);
     }
 
     #[test]

@@ -4,15 +4,19 @@
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
+use layout::Point;
+
 use super::sources::Source;
 use super::{Backend, EventLoop, Input};
 use crate::backend::Event;
-use crate::backend::drm::Drm;
+use crate::backend::drm::{Drm, Hotplug, Shown};
 use crate::backend::fence::Timelines;
 use crate::backend::syncobj;
 use crate::backend::tty::open;
-use crate::desktop;
+use crate::config;
+use crate::desktop::{self, OWN, Plug};
 use crate::log::Level;
+use crate::render::scale;
 use crate::server::Settings;
 use crate::session::Device;
 
@@ -31,7 +35,8 @@ pub(super) const DISPLAY: Source = Source {
             return None;
         };
         let now = drm.has_events().then_some(Duration::ZERO);
-        now.or(event_loop.panic_at)
+        let later = [event_loop.panic_at, drm.due()];
+        now.or(later.into_iter().flatten().min())
     },
     ready: |event_loop, entries| {
         let card = !entries.is_empty() && event_loop.polled.readable(entries.start);
@@ -46,13 +51,13 @@ impl EventLoop {
         Self::new(settings, Backend::Tty(Box::new(drm)), options)
     }
 
-    /// Tells of the monitor and of what clients may share with its GPU. Call
-    /// once recording, if at all, has begun.
+    /// Tells of the monitors and of what clients may share with their GPU.
+    /// Call once recording, if at all, has begun.
     pub fn start_output(&mut self) {
         let Backend::Tty(drm) = &self.backend else {
             return;
         };
-        let (size, offer) = (drm.size(), drm.offer());
+        let (shown, offer): (Vec<Shown>, _) = (drm.shown().collect(), drm.offer());
         if let Some((node, formats)) = offer {
             self.offer_dmabuf(node, formats);
             match syncobj::Device::open(node) {
@@ -60,7 +65,61 @@ impl EventLoop {
                 Err(error) => crate::log!(Level::Info, "no explicit sync for clients: {error}"),
             }
         }
-        self.input(Input::Backend(Event::Resized(size)));
+        // Here the GPU draws or nothing does, and it can blur.
+        self.input(Input::RendererBlurs(true));
+        for monitor in &shown {
+            self.plug_display(monitor);
+        }
+    }
+
+    /// A monitor of the display's: put where the config has it, else to the
+    /// right of what there is.
+    fn plug_display(&mut self, shown: &Shown) {
+        let origin = config::place(&shown.id).unwrap_or_else(|| {
+            let others = self.desktop.monitors();
+            let others = others.filter(|m| m.number() != shown.number);
+            let right = others.map(|m| m.bounds().right()).max();
+            Point {
+                x: right.unwrap_or(0),
+                y: 0,
+            }
+        });
+        self.plug_monitor(Plug {
+            number: shown.number,
+            connector: shown.connector.clone(),
+            id: shown.id.clone(),
+            window: shown.size,
+            origin,
+            scale: scale::ONE,
+            refresh: i32::try_from(shown.refresh).unwrap_or(i32::MAX),
+        });
+    }
+
+    /// udev says the card's connectors changed.
+    pub(super) fn displays_changed(&mut self) {
+        let Backend::Tty(drm) = &mut self.backend else {
+            return;
+        };
+        let changed = match drm.hotplug() {
+            Ok(changed) => changed,
+            Err(error) => {
+                crate::log!(Level::Error, "the displays cannot be read: {error}");
+                return;
+            }
+        };
+        for change in changed {
+            match change {
+                // The backend's own monitor goes only for another to take its
+                // number; with none, it stays and shows nothing, and a
+                // waiting lock is not confirmed.
+                Hotplug::Gone(OWN) => {}
+                Hotplug::Gone(number) => {
+                    self.input(Input::Unplug(number));
+                }
+                Hotplug::Here(shown) => self.plug_display(&shown),
+            }
+        }
+        self.desktop.redraw();
     }
 
     /// Panics `after` this long, to prove that a crash gives the terminal
@@ -87,8 +146,9 @@ impl EventLoop {
             return;
         }
         match drm.regained(descriptor) {
-            // Whatever was on screen is another's picture now.
-            Ok(()) => self.desktop.redraw(),
+            // Whatever was on screen is another's picture now, and what is
+            // connected may have changed while we were away.
+            Ok(()) => self.displays_changed(),
             Err(error) => {
                 crate::log!(Level::Error, "the display was not given back: {error}");
                 self.input(Input::Backend(Event::Closed));
@@ -102,25 +162,27 @@ impl EventLoop {
         let Backend::Tty(drm) = &mut self.backend else {
             return;
         };
-        let mut heard = std::mem::take(&mut self.heard);
+        drm.retried();
+        let mut heard = std::mem::take(&mut self.displayed);
         let mut anew = Ok(false);
         let read = if card { drm.read() } else { Ok(()) };
         if terminal {
             anew = drm.switch();
         }
         drm.take_events(&mut heard);
-        match read.and(anew) {
+        let anew = read.and(anew);
+        for (number, event) in heard.drain(..) {
+            self.report(number, event);
+        }
+        self.displayed = heard;
+        match anew {
             // Whatever was on screen is another's picture now.
-            Ok(true) => self.desktop.redraw(),
+            Ok(true) => self.displays_changed(),
             Ok(false) => {}
             Err(error) => {
                 crate::log!(Level::Error, "{error}");
-                heard.push(Event::Closed);
+                self.input(Input::Backend(Event::Closed));
             }
         }
-        for event in heard.drain(..) {
-            self.input(Input::Backend(event));
-        }
-        self.heard = heard;
     }
 }

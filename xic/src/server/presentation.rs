@@ -117,15 +117,14 @@ impl Cx<'_> {
 }
 
 impl Server {
-    /// A frame was shown: callbacks that waited for it fire.
+    /// A frame was shown on every monitor: callbacks that waited for it fire.
     pub fn frame(&mut self) {
+        self.lock_frame(None);
         self.frame_on(None);
     }
 
     /// The same of one monitor, by registry name, or of all.
     pub fn frame_on(&mut self, monitor: Option<u32>) {
-        let told = self.shared.lock.frame();
-        self.tell_locked(told);
         self.shared.frames += 1;
         self.on_beat(monitor, |cx| cx.fire_frames());
     }
@@ -145,10 +144,6 @@ impl Server {
     /// The display showed, or with `None` never showed, picture `picture` of
     /// `monitor`.
     pub fn answered(&mut self, picture: u32, shown: Option<Shown>, monitor: Option<u32>) {
-        let told = self.shared.lock.answered(picture.into(), shown.is_some());
-        // Never shown: the cover has to be drawn again.
-        self.shared.changed |= self.shared.lock.undrawn();
-        self.tell_locked(told);
         if let Some(shown) = shown {
             self.shared.display = Some((shown.at, shown.refresh));
             let latency = &mut self.shared.latency;

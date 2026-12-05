@@ -18,6 +18,7 @@ use xic::backend::tty::{
     self,
     open::{self, Wanted},
 };
+use xic::backend::udev;
 use xic::backend::xcursor::Themes;
 use xic::control::Request;
 use xic::event_loop::EventLoop;
@@ -103,7 +104,11 @@ fn on_the_display() -> io::Result<()> {
     let mut server = EventLoop::tty(Settings::default(), display.drm, options);
     let session = display.session.is_some();
     if let Some(session) = display.session {
-        server.use_hardware(Hardware::new(Some(session), None));
+        // Without udev's word, what is plugged in later stays unseen.
+        let monitor = udev::Monitor::new();
+        let failed = monitor.as_ref().err();
+        failed.inspect(|e| xic::log!(Level::Warn, "no device messages: {e}"));
+        server.use_hardware(Hardware::new(Some(session), monitor.ok()));
     }
     draw_pointer(&mut server);
     begin(&mut server)?;

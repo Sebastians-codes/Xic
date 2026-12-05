@@ -37,7 +37,15 @@ impl EventLoop {
         self.user_moved(event);
     }
 
+    pub(super) fn unplug(&mut self, number: u32) {
+        // Whatever it showed of a lock is gone with it.
+        self.server.lock_left(number);
+        self.desktop.unplug(number);
+    }
+
     pub(super) fn plug(&mut self, plug: &Plug) {
+        // A monitor new or changed has shown nothing of a lock yet.
+        self.server.lock_left(plug.number);
         if !self.desktop.plug(plug) {
             let (number, connector) = (plug.number, &plug.connector);
             crate::log!(Level::Warn, "no monitor {number} on \"{connector}\" can be");

@@ -57,7 +57,7 @@ impl Connector {
     }
 
     /// Whether it is a panel built into the machine: LVDS, eDP or DSI.
-    fn internal(&self) -> bool {
+    pub fn internal(&self) -> bool {
         matches!(self.kind.0, 7 | 14 | 16)
     }
 
@@ -66,17 +66,78 @@ impl Connector {
     }
 }
 
-/// The connector to show on: the one named, else the built-in panel, else
-/// the first with a display.
-pub fn connector<'a>(all: &'a [Connector], named: Option<&str>) -> Option<&'a Connector> {
-    let mut usable = all.iter().filter(|c| c.usable());
-    match named {
-        Some(name) => usable.find(|c| c.name() == name),
-        None => {
-            let panel = all.iter().find(|c| c.usable() && c.internal());
-            panel.or_else(|| usable.next())
+/// The connectors to show on, built-in panels first: all with a display, or
+/// only the one named.
+pub fn shown<'a>(all: &'a [Connector], named: Option<&str>) -> Vec<&'a Connector> {
+    let wanted = |c: &&Connector| c.usable() && named.is_none_or(|name| c.name() == name);
+    let mut found: Vec<&Connector> = all.iter().filter(wanted).collect();
+    found.sort_by_key(|c| !c.internal());
+    found
+}
+
+/// The mode a connector is set to: a built-in panel's size at its highest
+/// rate, any other display's own preference.
+pub fn mode_for(connector: &Connector) -> Option<ModeInfo> {
+    match connector.internal() {
+        true => mode(&connector.modes),
+        false => preferred(&connector.modes).or_else(|| mode(&connector.modes)),
+    }
+}
+
+/// The mode the display prefers, unless it is an interlaced one.
+fn preferred(modes: &[ModeInfo]) -> Option<ModeInfo> {
+    let preferred = |m: &&ModeInfo| {
+        m.kind & uapi::MODE_TYPE_PREFERRED != 0 && m.flags & uapi::MODE_FLAG_INTERLACE == 0
+    };
+    modes.iter().find(preferred).copied()
+}
+
+/// How one connector is fed: its CRTC, by index among the card's, and the
+/// primary plane over that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Feed {
+    pub connector: u32,
+    pub crtc: usize,
+    pub plane: u32,
+}
+
+/// Gives each of `shown` a CRTC and primary plane of its own, taking
+/// `format`. Those in `kept` stay as they are; one for which nothing is left
+/// is left out.
+pub fn assign(
+    shown: &[&Connector],
+    crtcs: &[u32],
+    planes: &[Plane],
+    kept: &[Feed],
+    format: u32,
+) -> Vec<Feed> {
+    let stays = |f: &&Feed| shown.iter().any(|c| c.id == f.connector);
+    let mut fed: Vec<Feed> = kept.iter().filter(stays).copied().collect();
+    for connector in shown {
+        if fed.iter().any(|f| f.connector == connector.id) {
+            continue;
+        }
+        let free = |index: usize| {
+            let taken = fed.iter().any(|f| f.crtc == index);
+            let can = index < 32 && connector.crtcs & 1 << index != 0 && !taken;
+            let spare = |p: &&Plane| fed.iter().all(|f| f.plane != p.id);
+            let found = planes.iter().filter(spare).find(|p| fits(p, index, format));
+            can.then(|| found.map(|p| (index, p.id))).flatten()
+        };
+        // The one feeding it now saves a switch.
+        let now = crtcs.iter().position(|&c| c == connector.crtc);
+        let found = now
+            .and_then(free)
+            .or_else(|| (0..crtcs.len()).find_map(free));
+        if let Some((crtc, plane)) = found {
+            fed.push(Feed {
+                connector: connector.id,
+                crtc,
+                plane,
+            });
         }
     }
+    fed
 }
 
 /// How many thousandths of a refresh a second this mode makes.
@@ -114,20 +175,10 @@ pub fn mode(modes: &[ModeInfo]) -> Option<ModeInfo> {
     same.rev().max_by_key(|m| millihertz(m)).copied()
 }
 
-/// The CRTC to feed the connector from, as its index among `crtcs`: the one
-/// that does so now, else the first that can.
-pub fn crtc(connector: &Connector, crtcs: &[u32]) -> Option<usize> {
-    let can = |index: usize| index < 32 && connector.crtcs & 1 << index != 0;
-    let now = crtcs.iter().position(|&c| c == connector.crtc);
-    now.filter(|&i| can(i))
-        .or_else(|| (0..crtcs.len()).find(|&i| can(i)))
-}
-
-/// The primary plane of the CRTC with that index that takes `format`.
-pub fn plane(planes: &[Plane], crtc: usize, format: u32) -> Option<&Plane> {
-    planes
-        .iter()
-        .find(|p| p.primary && crtc < 32 && p.crtcs & 1 << crtc != 0 && p.formats.contains(&format))
+/// Whether this is a primary plane of the CRTC with that index that takes
+/// `format`.
+fn fits(plane: &Plane, crtc: usize, format: u32) -> bool {
+    plane.primary && crtc < 32 && plane.crtcs & 1 << crtc != 0 && plane.formats.contains(&format)
 }
 
 /// The layouts (format modifiers) a plane's `IN_FORMATS` blob lists for

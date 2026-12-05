@@ -30,9 +30,16 @@ pub struct Property {
 /// Asks twice: how many there are, then for them; again if they grew
 /// meanwhile.
 fn listed<T: Clone + Default>(
+    ask: impl FnMut(&mut [T]) -> io::Result<usize>,
+) -> io::Result<Vec<T>> {
+    listed_into(Vec::new(), ask)
+}
+
+/// The same, asking the first time with room for what `found` holds.
+fn listed_into<T: Clone + Default>(
+    mut found: Vec<T>,
     mut ask: impl FnMut(&mut [T]) -> io::Result<usize>,
 ) -> io::Result<Vec<T>> {
-    let mut found = Vec::new();
     loop {
         let count = ask(&mut found)?;
         if count <= found.len() {
@@ -130,11 +137,15 @@ impl Card {
         Ok(encoder)
     }
 
-    pub fn connector(&self, id: u32) -> io::Result<Connector> {
+    /// What a connector is and has. With `probe`, a master's question has the
+    /// kernel look at the display anew, which takes as long as reading it;
+    /// else it is told what the kernel saw last, as after a hotplug.
+    pub fn connector(&self, id: u32, probe: bool) -> io::Result<Connector> {
         let mut said = uapi::GetConnector::default();
         let mut encoders = Vec::new();
-        // The modes' list grows when a master's question probes the display.
-        let modes = listed(|modes: &mut [uapi::ModeInfo]| {
+        // Asked with no room for modes, the kernel probes.
+        let room = vec![uapi::ModeInfo::default(); usize::from(!probe)];
+        let modes = listed_into(room, |modes: &mut [uapi::ModeInfo]| {
             said = uapi::GetConnector {
                 connector_id: id,
                 modes_ptr: pointer(modes),

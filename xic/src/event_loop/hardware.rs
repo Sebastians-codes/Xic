@@ -33,6 +33,8 @@ pub struct Hardware {
     news: Vec<News>,
     events: Vec<Event>,
     asks: Vec<bindings::Session>,
+    /// udev said a card's connectors changed, since last looked.
+    displays: bool,
 }
 
 impl Hardware {
@@ -121,6 +123,7 @@ impl Hardware {
             match monitor.next() {
                 Ok(Some(event)) => {
                     crate::log!(Level::Debug, "udev: {event:?}");
+                    self.displays |= event.subsystem == "drm" && event.hotplug;
                     self.input_plugged(&event);
                 }
                 Ok(None) => return,
@@ -185,6 +188,10 @@ impl EventLoop {
             hardware.news = news;
             hardware.devices();
         }
+        let hardware = self.hardware.as_mut();
+        if hardware.is_some_and(|h| std::mem::take(&mut h.displays)) {
+            self.displays_changed();
+        }
     }
 
     /// Does what logind asks of the display, and only then says so.
@@ -223,28 +230,39 @@ impl EventLoop {
         Ok(())
     }
 
+    /// An event of the input devices, whose pointer is told among all the
+    /// monitors, as one of the monitor it is on, in that one's own pixels.
+    fn input_of_devices(&mut self, event: Event) {
+        let Event::Pointer { x, y } = event else {
+            return self.input(Input::Backend(event)).map_or((), drop);
+        };
+        let Some(monitor) = self.desktop.monitor_at(layout::Point { x, y }) else {
+            return;
+        };
+        let (origin, scale) = (monitor.origin(), monitor.scale());
+        let physical = |v: i32, from: i32| crate::render::scale::physical(v - from, scale);
+        let on = Event::Pointer {
+            x: physical(x, origin.x),
+            y: physical(y, origin.y),
+        };
+        self.report(monitor.number(), on);
+    }
+
     /// Reads the input devices, and hands what they and the session said on
     /// to the desktop; then does what its keys asked of the session.
     fn pass_input(&mut self) {
-        // Backends say where the pointer is in their monitor's own pixels.
-        let (size, scale) = (self.desktop.size(), self.desktop.scale());
-        let physical = |v: i32| crate::render::scale::physical(v, scale);
-        let size = layout::Size {
-            w: physical(size.w),
-            h: physical(size.h),
-        };
-        let pointer = self.desktop.pointer_on_window();
-        let pointer = pointer.map(|(x, y)| layout::Point { x, y });
+        let pointer = self.desktop.pointer();
         let Some(hardware) = &mut self.hardware else {
             return;
         };
         if let Some(devices) = &mut hardware.devices {
-            devices.follow(size, pointer);
+            let areas = self.desktop.monitors().map(|m| m.bounds());
+            devices.follow(areas, pointer);
             devices.read(&mut hardware.events);
         }
         let mut events = std::mem::take(&mut hardware.events);
         for event in events.drain(..) {
-            self.input(Input::Backend(event));
+            self.input_of_devices(event);
         }
         let Some(hardware) = &mut self.hardware else {
             return;

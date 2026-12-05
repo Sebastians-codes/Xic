@@ -77,6 +77,15 @@ impl Image {
         }
     }
 
+    /// The place of an image let go: nothing, until another takes it.
+    pub fn vacant(device: &Device, pool: vk::CommandPool) -> Self {
+        Self::empty(device, pool, Size::default(), true)
+    }
+
+    pub fn is_vacant(&self) -> bool {
+        self.raw == vk::Image::null()
+    }
+
     /// An image of our own, which pixels can be copied out of.
     pub fn offscreen(device: &Device, pool: vk::CommandPool, size: Size) -> Result<Self, Error> {
         let mut image = Self::empty(device, pool, size, false);

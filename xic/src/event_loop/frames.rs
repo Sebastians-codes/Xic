@@ -3,7 +3,7 @@
 
 use std::io;
 
-use super::{EventLoop, Input};
+use super::{Backend, EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::{Desktop, OWN};
@@ -31,12 +31,13 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene
     }
 }
 
-/// What came of looking whether to show a picture.
-#[derive(Default)]
-struct Showed {
+/// What came of looking whether to show a monitor's picture.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Showed {
+    monitor: u32,
     /// What the monitor should show now went out.
     current: bool,
-    /// The number of a picture made that the host will say it shows.
+    /// The number of a picture made that the display will say it shows.
     timed: Option<u32>,
 }
 
@@ -47,11 +48,14 @@ impl EventLoop {
         let monitor = self.desktop.monitor(number).filter(|_| self.several());
         let on = monitor.and_then(|m| self.server.output_global(m.connector()));
         match event {
-            Event::Frame => self.server.frame_on(on),
+            Event::Frame => {
+                self.server.lock_frame(Some(number));
+                self.server.frame_on(on);
+            }
             Event::Reading => self.server.set_reading(true),
             Event::Drawn => self.server.set_reading(false),
             Event::Composed { picture } => self.server.composed(picture, on),
-            Event::Covered => self.server.lock_drawn(),
+            Event::Covered => self.server.lock_drawn(number),
             Event::Presented {
                 picture,
                 at,
@@ -65,9 +69,13 @@ impl EventLoop {
                     sequence,
                     flags,
                 };
+                self.server.lock_answered(number, picture, true);
                 self.server.answered(picture, Some(shown), on);
             }
-            Event::Discarded { picture } => self.server.answered(picture, None, on),
+            Event::Discarded { picture } => {
+                self.server.lock_answered(number, picture, false);
+                self.server.answered(picture, None, on);
+            }
             _ => {}
         }
     }
@@ -92,72 +100,117 @@ impl EventLoop {
         }
     }
 
-    /// Shows the desktop if it changed and the backend can take a frame.
+    /// What a backend says of monitor `number`, as an input.
+    pub(super) fn report(&mut self, number: u32, event: Event) {
+        self.input(match number {
+            OWN => Input::Backend(event),
+            _ => Input::Monitor(number, event),
+        });
+    }
+
+    /// Shows what changed on each monitor whose backend can take a frame.
     pub(super) fn present(&mut self) -> io::Result<()> {
-        let showed = self.show()?;
-        // First, so that nothing the frame reads is given back meanwhile.
+        let mut showed = std::mem::take(&mut self.showed);
+        showed.clear();
+        let done = self.show(&mut showed);
+        // First, so that nothing a frame reads is given back meanwhile.
         self.tell_reading();
         self.hear_renderer();
-        if let Some(picture) = showed.timed {
-            self.input(Input::Backend(Event::Composed { picture }));
+        for one in &showed {
+            if let Some(picture) = one.timed {
+                self.report(one.monitor, Event::Composed { picture });
+            }
+            // A locker waits to hear that the cover is up.
+            if one.current && self.server.lock_undrawn(one.monitor) {
+                self.report(one.monitor, Event::Covered);
+            }
         }
-        // A locker waits to hear that the cover is up.
-        if showed.current && self.server.shared.lock.undrawn() {
-            self.input(Input::Backend(Event::Covered));
-        }
+        self.showed = showed;
+        done?;
         self.backend.flush()
     }
 
-    fn show(&mut self) -> io::Result<Showed> {
-        let Some(ready) = self.backend.ready() else {
+    fn show(&mut self, showed: &mut Vec<Showed>) -> io::Result<()> {
+        self.numbers.clear();
+        match &self.backend {
             // Nothing is drawn: what there is counts as shown.
-            return Ok(Showed {
-                current: true,
-                timed: None,
-            });
-        };
+            Backend::Headless(_) => {
+                let monitors = self.desktop.monitors().map(|m| m.number());
+                showed.extend(monitors.map(|monitor| Showed {
+                    monitor,
+                    current: true,
+                    timed: None,
+                }));
+                return Ok(());
+            }
+            Backend::Nested(_) => self.numbers.push(OWN),
+            Backend::Tty(drm) => self.numbers.extend(drm.numbers()),
+        }
         let waiting = self.server.wants_frames();
-        let covering = self.server.shared.lock.undrawn();
+        let covering = self
+            .numbers
+            .iter()
+            .any(|&number| self.server.lock_undrawn(number));
         if waiting {
             self.desktop.clients_drew();
         }
         let new = self.desktop.dirty() || self.server.shared.changed || covering;
         // Clients told to draw are waited for until they commit or time is up.
-        let held = self.desktop.frame_held() && !self.server.shared.changed;
-        let mut current = false;
-        if (new || waiting) && !held && ready {
-            // The clock is only read for the overlay.
-            let started = self.desktop.overlay_shown().then(cpu_time::thread);
-            let mut scene = std::mem::take(&mut self.scene);
-            compose(&mut self.desktop, &self.server, OWN, &mut scene);
-            self.add_pointer(OWN, &mut scene);
-            self.scene = scene;
-            // And the host's next frame is asked for while a locker waits.
-            let again =
-                self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
-            let mut pixels = self.server.pixels();
-            let presented = self.backend.present(&self.scene, again, &mut pixels)?;
-            pixels.finish();
-            if let Some(fence) = self.backend.take_read_fence() {
-                self.server.read_by(&self.scene, fence);
-            }
-            self.server.shared.changed = false;
-            if let Some(started) = started {
-                let cost = cpu_time::thread().saturating_sub(started);
-                self.desktop.frame_cost(cost);
-            }
-            if presented == Presented::Later {
-                self.desktop.redraw();
-            }
-            current = presented != Presented::Later;
-            if !self.backend.reads_clients() {
-                // Waited for, or never begun: the clients' buffers are free.
-                self.server.release_pins();
-            }
+        if self.desktop.frame_held() && !self.server.shared.changed {
+            return Ok(());
         }
-        Ok(Showed {
-            current,
-            timed: self.backend.take_composed(),
-        })
+        if new {
+            self.backend.changed();
+        }
+        for at in 0..self.numbers.len() {
+            let number = self.numbers[at];
+            let due = self.backend.wanted(number, new) || waiting;
+            let (current, drawn) = match due && self.backend.ready(number) {
+                true => (self.draw(number, waiting)?, true),
+                false => (false, false),
+            };
+            if drawn {
+                self.server.shared.changed = false;
+            }
+            showed.push(Showed {
+                monitor: number,
+                current,
+                timed: self.backend.take_composed(number),
+            });
+        }
+        Ok(())
+    }
+
+    /// Takes monitor `number`'s picture and hands it to the backend; whether
+    /// it went out. `waiting` says clients wait for the next refresh.
+    fn draw(&mut self, number: u32, waiting: bool) -> io::Result<bool> {
+        // The clock is only read for the overlay.
+        let started = self.desktop.overlay_shown().then(cpu_time::thread);
+        let mut scene = std::mem::take(&mut self.scene);
+        compose(&mut self.desktop, &self.server, number, &mut scene);
+        self.add_pointer(number, &mut scene);
+        self.scene = scene;
+        // And the next refresh is asked to be told while a locker waits.
+        let again = self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
+        let mut pixels = self.server.pixels();
+        let presented = self
+            .backend
+            .present(number, &self.scene, again, &mut pixels)?;
+        pixels.finish();
+        if let Some(fence) = self.backend.take_read_fence() {
+            self.server.read_by(&self.scene, fence);
+        }
+        if let Some(started) = started {
+            let cost = cpu_time::thread().saturating_sub(started);
+            self.desktop.frame_cost(cost);
+        }
+        if presented == Presented::Later {
+            self.backend.later(&mut self.desktop);
+        }
+        if !self.backend.reads_clients() {
+            // Waited for, or never begun: the clients' buffers are free.
+            self.server.release_pins();
+        }
+        Ok(presented != Presented::Later)
     }
 }

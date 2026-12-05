@@ -15,12 +15,14 @@ pub mod flips;
 pub mod output;
 pub mod plan;
 pub mod scanout;
+pub mod screen;
+pub mod screens;
 #[allow(unsafe_code)]
 pub mod uapi;
 #[allow(unsafe_code)]
 pub mod vt;
 
-pub use output::Drm;
+pub use output::{Drm, Hotplug, Shown};
 
 /// `XR24`: the format scanned out.
 pub const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");

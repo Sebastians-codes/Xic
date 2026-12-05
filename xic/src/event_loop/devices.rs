@@ -5,7 +5,7 @@
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
-use layout::{Point, Size};
+use layout::{Point, Rect};
 
 use crate::backend::Event;
 use crate::devices::input::{Input, What};
@@ -94,9 +94,9 @@ impl Devices {
         }
     }
 
-    /// The monitor's size and where the pointer is, as the desktop has them.
-    pub fn follow(&mut self, size: Size, pointer: Option<Point>) {
-        self.inputs.set_size(size);
+    /// Where the monitors lie and the pointer is, as the desktop has them.
+    pub fn follow(&mut self, areas: impl Iterator<Item = Rect>, pointer: Option<Point>) {
+        self.inputs.set_areas(areas);
         if let Some(at) = pointer {
             self.inputs.put(at);
         }

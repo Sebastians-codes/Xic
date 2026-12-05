@@ -1,9 +1,9 @@
 //! A pointer's motion: accelerated by how fast it moves, then where that
-//! leaves it on the monitor. Pure: the time is the events'.
+//! leaves it among the monitors. Pure: the time is the events'.
 
 use std::time::Duration;
 
-use layout::{Point, Size};
+use layout::{Point, Rect, Size};
 
 /// Below this speed, in counts a millisecond, motion is as it came.
 const SLOW: f64 = 0.4;
@@ -58,27 +58,42 @@ impl Accel {
     }
 }
 
-/// Where the pointer is on the monitor, to the fraction of a pixel.
+/// Where the pointer is among the monitors, to the fraction of a pixel.
 #[derive(Debug, Clone, Default)]
 pub struct Place {
     at: [f64; 2],
-    size: Size,
+    areas: Vec<Rect>,
 }
 
 impl Place {
-    /// The monitor is this large; the pointer starts in its middle.
+    /// There is one monitor, this large, at the corner.
     pub fn set_size(&mut self, size: Size) {
-        let first = self.size == Size::default();
-        self.size = size;
-        if first {
-            self.at = [f64::from(size.w) / 2.0, f64::from(size.h) / 2.0];
+        self.set_areas([Rect::new(0, 0, size.w, size.h)].into_iter());
+    }
+
+    /// The monitors lie here from now on; the pointer starts in the middle
+    /// of the first.
+    pub fn set_areas(&mut self, areas: impl Iterator<Item = Rect>) {
+        let first = self.areas.is_empty();
+        self.areas.clear();
+        self.areas
+            .extend(areas.filter(|a| a.size.w > 0 && a.size.h > 0));
+        if let Some(area) = self.areas.first().filter(|_| first) {
+            let middle = |from: i32, length: i32| f64::from(from) + f64::from(length) / 2.0;
+            self.at = [
+                middle(area.loc.x, area.size.w),
+                middle(area.loc.y, area.size.h),
+            ];
         }
-        self.at = self.clamped(self.at);
+        self.at = self.held(self.at);
     }
 
     /// The pointer is where something put it.
     pub fn put(&mut self, at: Point) {
-        self.at = self.clamped([f64::from(at.x), f64::from(at.y)]);
+        // Where it is already, to the fraction.
+        if at != self.at() {
+            self.at = self.held([f64::from(at.x), f64::from(at.y)]);
+        }
     }
 
     pub fn at(&self) -> Point {
@@ -91,18 +106,32 @@ impl Place {
     /// Moves it by `by` pixels; where it is if that is another pixel.
     pub fn move_by(&mut self, by: [f64; 2]) -> Option<Point> {
         let before = self.at();
-        self.at = self.clamped([self.at[0] + by[0], self.at[1] + by[1]]);
+        self.at = self.held([self.at[0] + by[0], self.at[1] + by[1]]);
         Some(self.at()).filter(|&at| at != before)
     }
 
-    fn clamped(&self, at: [f64; 2]) -> [f64; 2] {
-        // Within the last pixel: the right and bottom edges are outside.
-        let most = |length: i32| (f64::from(length) - 1e-6).max(0.0);
-        [
-            at[0].clamp(0.0, most(self.size.w)),
-            at[1].clamp(0.0, most(self.size.h)),
-        ]
+    /// `at` if a monitor is there; else the nearest to it on the monitor the
+    /// pointer is on, or on the first.
+    fn held(&self, at: [f64; 2]) -> [f64; 2] {
+        if self.areas.iter().any(|&a| within(a, at) == at) {
+            return at;
+        }
+        let on = self.areas.iter().find(|&&a| within(a, self.at) == self.at);
+        on.or(self.areas.first()).map_or(at, |&a| within(a, at))
     }
+}
+
+/// The nearest to `at` within `area`.
+fn within(area: Rect, at: [f64; 2]) -> [f64; 2] {
+    // Within the last pixel: the right and bottom edges are outside.
+    let held = |v: f64, from: i32, length: i32| {
+        let from = f64::from(from);
+        v.clamp(from, (from + f64::from(length) - 1e-6).max(from))
+    };
+    [
+        held(at[0], area.loc.x, area.size.w),
+        held(at[1], area.loc.y, area.size.h),
+    ]
 }
 
 #[cfg(test)]

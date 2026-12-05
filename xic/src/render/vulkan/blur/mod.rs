@@ -30,6 +30,8 @@ use target::Target;
 const MOST_PASSES: usize = 6;
 
 struct Picture {
+    /// The monitor it is a picture on.
+    monitor: u32,
     key: SurfaceKey,
     slot: u32,
     /// As large as what shows of the area.
@@ -59,7 +61,9 @@ pub struct Blurring {
     pictures: Vec<Picture>,
     scratch: Scratch,
     pipeline: BlurPipeline,
-    planned: Blurs,
+    /// What each monitor's pictures were made from, and the one being drawn.
+    planned: Vec<(u32, Blurs)>,
+    monitor: u32,
     /// This frame's, bottom first; reused, as is `under`.
     pub work: Vec<Work>,
     pub under: Vec<Under>,
@@ -74,7 +78,8 @@ impl Blurring {
             pictures: Vec::new(),
             scratch: Scratch::default(),
             pipeline: BlurPipeline::new(&device.raw, cache)?,
-            planned: Blurs::default(),
+            planned: Vec::new(),
+            monitor: 0,
             work: Vec::new(),
             under: Vec::new(),
             made: 0,
@@ -83,33 +88,56 @@ impl Blurring {
 
     /// Drops every picture. Nothing may be in flight.
     pub fn forget(&mut self) {
-        self.planned.forget();
+        self.planned.clear();
         self.pictures.clear();
         self.scratch = Scratch::default();
     }
 
-    /// The place of the textures that holds a surface's picture.
-    pub fn slot(&self, key: SurfaceKey) -> Option<u32> {
-        self.pictures.iter().find(|p| p.key == key).map(|p| p.slot)
+    /// Drops the pictures of a monitor that shows nothing any more. Nothing
+    /// may be in flight.
+    pub fn leave(&mut self, monitor: u32) {
+        self.planned.retain(|p| p.0 != monitor);
+        self.pictures.retain(|p| p.monitor != monitor);
     }
 
-    /// Works out what `scene` needs made, and has the pictures to make it in.
-    /// Nothing may be in flight.
+    /// The picture of a surface's backdrop on the monitor being drawn.
+    fn picture(&self, key: SurfaceKey) -> Option<usize> {
+        let monitor = self.monitor;
+        let ours = |p: &Picture| p.monitor == monitor && p.key == key;
+        self.pictures.iter().position(ours)
+    }
+
+    /// The place of the textures that holds a surface's picture.
+    pub fn slot(&self, key: SurfaceKey) -> Option<u32> {
+        self.picture(key).map(|at| self.pictures[at].slot)
+    }
+
+    /// Works out what `scene`, a frame of monitor `monitor`, needs made, and
+    /// has the pictures to make it in. Nothing may be in flight.
     pub fn plan(
         &mut self,
         device: &Device,
         textures: &Textures,
+        monitor: u32,
         scene: &Scene,
     ) -> Result<(), Error> {
+        self.monitor = monitor;
         let shown = |key| backdrops(scene).any(|(_, b)| b.key == key);
-        self.pictures.retain(|p| shown(p.key));
+        self.pictures
+            .retain(|p| p.monitor != monitor || shown(p.key));
+        let at = self.planned.iter().position(|p| p.0 == monitor);
+        let at = at.unwrap_or_else(|| {
+            self.planned.push((monitor, Blurs::default()));
+            self.planned.len() - 1
+        });
         let pictures = &self.pictures;
         let held = |of: Backdrop| {
             let size = plan::places(of, scene.size).shown.size;
-            let found = pictures.iter().find(|p| p.key == of.key);
+            let ours = |p: &&Picture| p.monitor == monitor && p.key == of.key;
+            let found = pictures.iter().find(ours);
             found.is_some_and(|p| p.target.size == size)
         };
-        self.planned.plan(scene, held, &mut self.work);
+        self.planned[at].1.plan(scene, held, &mut self.work);
         let mut index = 0;
         while let Some(&work) = self.work.get(index) {
             if self.room_for(device, textures, work.backdrop, scene.size)? {
@@ -134,11 +162,13 @@ impl Blurring {
         screen: Size,
     ) -> Result<bool, Error> {
         let size = plan::places(of, screen).shown.size;
+        let found = self.picture(of.key);
         if size.w <= 0 || size.h <= 0 {
-            self.pictures.retain(|p| p.key != of.key);
+            if let Some(at) = found {
+                self.pictures.swap_remove(at);
+            }
             return Ok(false);
         }
-        let found = self.pictures.iter().position(|p| p.key == of.key);
         if found.is_some_and(|at| self.pictures[at].target.size == size) {
             return Ok(true);
         }
@@ -152,6 +182,7 @@ impl Blurring {
         let target = Target::new(device, size)?;
         textures.lend(slot, target.view);
         self.pictures.push(Picture {
+            monitor: self.monitor,
             key: of.key,
             slot,
             target,
@@ -214,9 +245,10 @@ impl Blurring {
         let device = &self.device.clone();
         for (work, &under) in self.work.iter().zip(&self.under) {
             let places = plan::places(work.backdrop, screen);
-            let Some(picture) = self.pictures.iter().find(|p| p.key == work.backdrop.key) else {
+            let Some(at) = self.picture(work.backdrop.key) else {
                 continue;
             };
+            let picture = &self.pictures[at];
             let level0 = &self.scratch.levels[0];
             // SAFETY: the caller's; the scratch pictures hold this work.
             unsafe {

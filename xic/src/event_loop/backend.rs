@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::backend::drm::Drm;
 use crate::backend::headless::Headless;
 use crate::backend::nested::{Nested, Presented};
+use crate::desktop::Desktop;
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 
@@ -36,17 +37,42 @@ impl Backend {
         self.now()
     }
 
-    /// Whether another picture can be shown now; `None` where none ever is.
-    pub(super) fn ready(&self) -> Option<bool> {
+    /// Whether another picture of monitor `number` can be shown now.
+    pub(super) fn ready(&self, number: u32) -> bool {
         match self {
-            Backend::Headless(_) => None,
-            Backend::Nested(nested) => Some(nested.ready()),
-            Backend::Tty(drm) => Some(drm.ready()),
+            Backend::Headless(_) => false,
+            Backend::Nested(nested) => nested.ready(),
+            Backend::Tty(drm) => drm.ready(number),
+        }
+    }
+
+    /// Something may look otherwise on any monitor.
+    pub(super) fn changed(&mut self) {
+        if let Backend::Tty(drm) = self {
+            drm.want_all();
+        }
+    }
+
+    /// Whether monitor `number` is due a picture, `new` saying something
+    /// changed just now.
+    pub(super) fn wanted(&self, number: u32, new: bool) -> bool {
+        match self {
+            Backend::Tty(drm) => drm.wanted(number),
+            Backend::Headless(_) | Backend::Nested(_) => new,
+        }
+    }
+
+    /// A picture could not go out now: it is wanted still. Each of the tty's
+    /// monitors remembers that for itself.
+    pub(super) fn later(&self, desktop: &mut Desktop) {
+        if !matches!(self, Backend::Tty(_)) {
+            desktop.redraw();
         }
     }
 
     pub(super) fn present(
         &mut self,
+        number: u32,
         scene: &Scene,
         again: bool,
         pixels: &mut impl Pixels,
@@ -54,7 +80,7 @@ impl Backend {
         match self {
             Backend::Headless(_) => Ok(Presented::Done),
             Backend::Nested(nested) => nested.present(scene, again, pixels),
-            Backend::Tty(drm) => drm.present(scene, again, pixels),
+            Backend::Tty(drm) => drm.present(number, scene, again, pixels),
         }
     }
 
@@ -74,11 +100,11 @@ impl Backend {
         }
     }
 
-    pub(super) fn take_composed(&mut self) -> Option<u32> {
+    pub(super) fn take_composed(&mut self, number: u32) -> Option<u32> {
         match self {
             Backend::Headless(_) => None,
             Backend::Nested(nested) => nested.take_composed(),
-            Backend::Tty(drm) => drm.take_composed(),
+            Backend::Tty(drm) => drm.take_composed(number),
         }
     }
 

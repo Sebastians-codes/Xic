@@ -20,10 +20,10 @@ const REFRESH: i32 = 60_000;
 /// More monitors than any machine drives.
 const MOST: usize = 16;
 
-/// A monitor a backend plugs in besides its own.
+/// A monitor a backend plugs in; number [`OWN`] says who its own is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plug {
-    /// The backend's number for it; not [`OWN`].
+    /// The backend's number for it.
     pub number: u32,
     pub connector: String,
     pub id: MonitorId,
@@ -211,8 +211,7 @@ impl Monitors {
     fn admits(&self, plug: &Plug) -> bool {
         let taken = |m: &Monitor| m.number != plug.number && m.name.connector == plug.connector;
         let known = self.find(plug.number).is_some();
-        plug.number != OWN
-            && plug.window.w > 0
+        plug.window.w > 0
             && plug.window.h > 0
             && !plug.connector.is_empty()
             && !self.list.iter().any(taken)

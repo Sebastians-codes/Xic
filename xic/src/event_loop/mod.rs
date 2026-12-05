@@ -114,8 +114,12 @@ pub struct EventLoop {
     server: Server,
     backend: Backend,
     desktop: Desktop,
-    /// Reused every turn.
+    /// Reused every turn, as are what was shown and on which monitors.
     scene: Scene,
+    showed: Vec<frames::Showed>,
+    numbers: Vec<u32>,
+    /// What the display said of which monitor; reused.
+    displayed: Vec<(u32, Event)>,
     heard: Vec<Event>,
     /// Where tokens' randomness comes from; a replay brings its own.
     random: Option<Random>,
@@ -195,6 +199,9 @@ impl EventLoop {
             backend,
             desktop: Desktop::new(options),
             scene: Scene::default(),
+            showed: Vec::new(),
+            numbers: Vec::new(),
+            displayed: Vec::new(),
             heard: Vec::new(),
             random: None,
             from_host: Vec::new(),
@@ -347,7 +354,7 @@ impl EventLoop {
             Input::Backend(event) => self.backend_event(desktop::OWN, event),
             Input::Monitor(number, event) => self.backend_event(number, event),
             Input::Plug(plug) => self.plug(&plug),
-            Input::Unplug(number) => self.desktop.unplug(number),
+            Input::Unplug(number) => self.unplug(number),
             Input::Frame => {
                 self.server.frame();
                 self.desktop.handle(Event::Frame, self.server.shared.now);

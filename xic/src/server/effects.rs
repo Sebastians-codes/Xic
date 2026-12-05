@@ -60,6 +60,11 @@ impl Resources {
 }
 
 impl Server {
+    /// Whether clients are offered blur now.
+    pub fn offers_blur(&self) -> bool {
+        self.shared.effects.blur()
+    }
+
     /// Switches blur on or off, as the settings now say.
     pub fn set_blur(&mut self, on: bool) {
         self.change_effects(|effects| effects.wanted = on);

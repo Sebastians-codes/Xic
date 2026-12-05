@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use layout::{Point, Size};
+use layout::{Point, Rect, Size};
 
 use super::codes::*;
 use super::keyboard::{Keyboard, Mods, is_modifier};
@@ -128,9 +128,15 @@ impl Inputs {
         }
     }
 
-    /// The monitor's size; the pointer stays on it.
+    /// There is one monitor, this large; the pointer stays on it.
     pub fn set_size(&mut self, size: Size) {
         self.place.set_size(size);
+    }
+
+    /// The monitors lie here; the pointer stays on them, and its motion is
+    /// told in their coordinates.
+    pub fn set_areas(&mut self, areas: impl Iterator<Item = Rect>) {
+        self.place.set_areas(areas);
     }
 
     /// Where the pointer is now, if something else moved it.

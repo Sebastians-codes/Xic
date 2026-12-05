@@ -1,22 +1,29 @@
-//! What on a card to show on: the connector, its mode, the CRTC and plane to
-//! feed it and the properties to set. Only asks; any holder of the card's
+//! What on a card to show on: each connector, who its display says it is, its
+//! mode, the CRTC and plane to feed it and the properties to set. Only asks; any holder of the card's
 //! descriptor may, whoever is its master.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use super::XRGB8888;
+use layout::MonitorId;
+
 use super::atomic::{Other, Pipe, PlaneProps};
 use super::card::{Card, Property};
-use super::choose::{self, Connector};
+use super::choose::{self, Connector, Feed};
 use super::uapi::{self, ModeInfo};
+use crate::devices::edid;
+use crate::log::Level;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Plan {
     /// The connector's name, `eDP-2`.
     pub name: String,
+    /// Who the display says it is.
+    pub id: MonitorId,
     pub internal: bool,
     pub mode: ModeInfo,
+    pub feed: Feed,
     pub pipe: Pipe,
     /// The layouts the plane scans out.
     pub modifiers: Vec<u64>,
@@ -38,8 +45,20 @@ fn needed(all: &[Property], name: &str) -> io::Result<u32> {
         .ok_or_else(|| failed(format!("no property {name}")))
 }
 
-fn connectors(card: &Card, ids: &[u32]) -> io::Result<Vec<Connector>> {
-    ids.iter().map(|&id| card.connector(id)).collect()
+fn connectors(card: &Card, ids: &[u32], probe: bool) -> io::Result<Vec<Connector>> {
+    ids.iter().map(|&id| card.connector(id, probe)).collect()
+}
+
+/// Where the names of monitors' makers are listed.
+const MAKERS: &str = "/usr/share/hwdata/pnp.ids";
+
+/// Who the display on a connector says it is; one that says nothing is
+/// itself by its connector.
+fn identity(card: &Card, properties: &[Property], name: &str, makers: &str) -> MonitorId {
+    let edid = property(properties, "EDID").filter(|p| p.1 != 0);
+    let read = edid.and_then(|p| card.blob(p.1 as u32).ok());
+    let found = read.and_then(|bytes| edid::identity(&bytes, makers));
+    found.unwrap_or_else(|| MonitorId::new("unknown", name, ""))
 }
 
 fn plane_props(all: &[Property]) -> io::Result<PlaneProps> {
@@ -58,43 +77,71 @@ fn plane_props(all: &[Property]) -> io::Result<PlaneProps> {
     })
 }
 
-/// What to show on, of this card: on the connector named, or the best.
-pub fn plan(card: &Card, named: Option<&str>) -> io::Result<Plan> {
+/// What of this card to show on: every connector with a display, or only the
+/// one named, the built-in panel first. Those of `kept` stay on their CRTCs.
+/// With `probe` the displays are looked at anew.
+pub fn plans(
+    card: &Card,
+    named: Option<&str>,
+    kept: &[Feed],
+    probe: bool,
+) -> io::Result<Vec<Plan>> {
     card.use_atomic()?;
     let (crtcs, ids) = card.resources()?;
-    let all = connectors(card, &ids)?;
-    let connector = choose::connector(&all, named).ok_or_else(|| failed("nothing connected"))?;
-    let mode = choose::mode(&connector.modes).ok_or_else(|| failed("no mode"))?;
-    let index = choose::crtc(connector, &crtcs).ok_or_else(|| failed("no CRTC for it"))?;
+    let all = connectors(card, &ids, probe)?;
+    let shown = choose::shown(&all, named);
     let planes = card.planes()?;
-    let plane = choose::plane(&planes, index, XRGB8888).ok_or_else(|| failed("no plane"))?;
+    let feeds = choose::assign(&shown, &crtcs, &planes, kept, XRGB8888);
+    let makers = std::fs::read_to_string(MAKERS).unwrap_or_default();
+    let mut found = Vec::new();
+    for connector in &shown {
+        let Some(&feed) = feeds.iter().find(|f| f.connector == connector.id) else {
+            crate::log!(Level::Warn, "{}: no CRTC left for it", connector.name());
+            continue;
+        };
+        found.push(plan(card, connector, feed, crtcs[feed.crtc], &makers)?);
+    }
+    Ok(found)
+}
+
+fn plan(
+    card: &Card,
+    connector: &Connector,
+    feed: Feed,
+    crtc: u32,
+    makers: &str,
+) -> io::Result<Plan> {
+    let mode = choose::mode_for(connector).ok_or_else(|| failed("no mode"))?;
     let of_connector = card.properties(connector.id, uapi::OBJECT_CONNECTOR)?;
-    let of_crtc = card.properties(crtcs[index], uapi::OBJECT_CRTC)?;
-    let of_plane = card.properties(plane.id, uapi::OBJECT_PLANE)?;
+    let of_crtc = card.properties(crtc, uapi::OBJECT_CRTC)?;
+    let of_plane = card.properties(feed.plane, uapi::OBJECT_PLANE)?;
     let formats = property(&of_plane, "IN_FORMATS").map(|p| p.1);
     let blob = formats.ok_or_else(|| failed("the plane lists no layouts"))?;
     let modifiers = choose::modifiers(&card.blob(blob as u32)?, XRGB8888);
     let pipe = Pipe {
         connector: connector.id,
-        crtc: crtcs[index],
-        plane: plane.id,
+        crtc,
+        plane: feed.plane,
         connector_crtc: needed(&of_connector, "CRTC_ID")?,
         active: needed(&of_crtc, "ACTIVE")?,
         mode: needed(&of_crtc, "MODE_ID")?,
         plane_props: plane_props(&of_plane)?,
         in_fence: property(&of_plane, "IN_FENCE_FD").map(|p| p.0),
     };
+    let name = connector.name();
     Ok(Plan {
-        name: connector.name(),
-        internal: matches!(connector.kind.0, 7 | 14 | 16),
+        id: identity(card, &of_connector, &name, makers),
+        name,
+        internal: connector.internal(),
         mode,
+        feed,
         pipe,
         modifiers,
     })
 }
 
-/// Whatever is lit on the card besides what `pipe` uses.
-pub fn others(card: &Card, pipe: &Pipe) -> io::Result<Vec<Other>> {
+/// Whatever is lit on the card besides what the `pipes` use.
+pub fn others(card: &Card, pipes: &[Pipe]) -> io::Result<Vec<Other>> {
     let (crtcs, connectors) = card.resources()?;
     let mut found = Vec::new();
     for plane in card.planes()? {
@@ -102,18 +149,20 @@ pub fn others(card: &Card, pipe: &Pipe) -> io::Result<Vec<Other>> {
         let lit = property(&all, "FB_ID").zip(property(&all, "CRTC_ID"));
         if let Some(((fb, shown), (crtc, _))) = lit
             && shown != 0
-            && plane.id != pipe.plane
+            && pipes.iter().all(|p| p.plane != plane.id)
         {
             found.push(Other::Plane(plane.id, fb, crtc));
         }
     }
-    for &id in crtcs.iter().filter(|&&id| id != pipe.crtc) {
+    let ours = |id: u32| pipes.iter().any(|p| p.crtc == id);
+    for &id in crtcs.iter().filter(|&&id| !ours(id)) {
         let all = card.properties(id, uapi::OBJECT_CRTC)?;
         if let Some((active, 1)) = property(&all, "ACTIVE") {
             found.push(Other::Crtc(id, active, needed(&all, "MODE_ID")?));
         }
     }
-    for &id in connectors.iter().filter(|&&id| id != pipe.connector) {
+    let ours = |id: u32| pipes.iter().any(|p| p.connector == id);
+    for &id in connectors.iter().filter(|&&id| !ours(id)) {
         let all = card.properties(id, uapi::OBJECT_CONNECTOR)?;
         if let Some((crtc, 1..)) = property(&all, "CRTC_ID") {
             found.push(Other::Connector(id, crtc));
@@ -136,23 +185,33 @@ fn cards() -> io::Result<Vec<PathBuf>> {
 }
 
 /// Opens the card to show on: the one at `device`, else one with a built-in
-/// panel, else the first with a display.
-pub fn find(device: Option<&Path>, connector: Option<&str>) -> io::Result<(PathBuf, Card, Plan)> {
+/// panel, else the first with a display; with what to show on there.
+pub fn find(
+    device: Option<&Path>,
+    connector: Option<&str>,
+) -> io::Result<(PathBuf, Card, Vec<Plan>)> {
     let paths = match device {
         Some(path) => vec![path.to_path_buf()],
         None => cards()?,
     };
-    let mut best: Option<(PathBuf, Card, Plan)> = None;
+    let internal = |plans: &[Plan]| plans.iter().any(|p| p.internal);
+    let mut best: Option<(PathBuf, Card, Vec<Plan>)> = None;
     let mut why = failed("no card");
     for path in paths {
         let found = Card::open(&path).and_then(|card| {
-            let plan = plan(&card, connector)?;
-            Ok((card, plan))
+            let plans = plans(&card, connector, &[], true)?;
+            Ok((card, plans))
         });
         match found {
-            Ok((card, plan)) => {
-                if best.as_ref().is_none_or(|b| plan.internal && !b.2.internal) {
-                    best = Some((path, card, plan));
+            Ok((_, plans)) if plans.is_empty() => {
+                why = failed(format!("{}: nothing connected", path.display()));
+            }
+            Ok((card, plans)) => {
+                if best
+                    .as_ref()
+                    .is_none_or(|b| internal(&plans) && !internal(&b.2))
+                {
+                    best = Some((path, card, plans));
                 }
             }
             Err(error) => why = failed(format!("{}: {error}", path.display())),

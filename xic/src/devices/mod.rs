@@ -3,6 +3,7 @@
 //! changed. Reading sysfs and the netlink socket are `backend/udev`.
 
 pub mod display;
+pub mod edid;
 pub mod input;
 pub mod uevent;
 

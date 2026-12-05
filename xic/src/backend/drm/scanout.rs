@@ -40,9 +40,9 @@ pub fn make(
         framebuffer: 0,
         image: 0,
     }; IMAGES];
-    for (image, scanout) in made.iter_mut().enumerate() {
-        let shared = renderer.share(size, &modifiers);
-        let export = shared.map_err(|e| failed("Vulkan", e))?;
+    for scanout in &mut made {
+        let shared = renderer.share_at(size, &modifiers);
+        let (image, export) = shared.map_err(|e| failed("Vulkan", e))?;
         let added = card.add_framebuffer(size, XRGB8888, &export);
         let framebuffer = added.map_err(|e| failed("a framebuffer", e))?;
         *scanout = Scanout { framebuffer, image };
@@ -50,10 +50,13 @@ pub fn make(
     Ok(made)
 }
 
-/// Lets their framebuffers go; the images are the renderer's to drop.
-pub fn remove(card: &Card, images: &[Scanout]) {
-    // Nothing to do about failures: closing the card frees them.
+/// Lets the images and their framebuffers go. Nothing may be drawing.
+pub fn remove(renderer: &mut Renderer, card: &Card, images: &[Scanout]) -> io::Result<()> {
     for scanout in images {
+        // Nothing to do about a failure: closing the card frees it.
         let _ = card.remove_framebuffer(scanout.framebuffer);
+        let freed = renderer.unshare(scanout.image);
+        freed.map_err(|e| failed("Vulkan", e))?;
     }
+    Ok(())
 }

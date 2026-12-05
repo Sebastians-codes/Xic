@@ -1,22 +1,22 @@
-//! Showing scenes on the connector: the GPU draws what changed into the image
-//! that is not on screen, an atomic commit flips to it, and the flip's event
-//! paces what comes next.
+//! Showing scenes on the card's displays: each connector with a display is a
+//! screen of its own, flipping at its own rate; the GPU draws for one at a
+//! time. Screens come and go with hotplugs.
 
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::time::Duration;
 
-use layout::{Rect, Size};
+use layout::{MonitorId, Size};
 use wire::proto::wp_presentation_feedback::kind;
 
-use super::atomic::Request;
+use super::atomic::Pipe;
 use super::card::Card;
 use super::choose;
 use super::events;
-use super::flips::{Commit, Flips, IMAGES};
 use super::plan::{self, Plan};
-use super::scanout::{self, Scanout};
+use super::screen::{Gpu, Screen, failed};
+use super::screens::{self, Change, Key};
 use super::uapi;
 use super::vt::{self, Switch, Terminal};
 use crate::backend::Event;
@@ -24,57 +24,79 @@ use crate::backend::clock::Clock;
 use crate::backend::drm_node::DrmNode;
 use crate::backend::nested::Presented;
 use crate::log::Level;
-use crate::render::cpu::{self, Pixels};
+use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 use crate::surface::dmabuf::Offered;
 
-/// What was last drawn into a scanout image.
-#[derive(Default)]
-struct Image {
-    holds: Scene,
-    drawn: bool,
+/// How soon a refused commit is tried again, should nothing else wake us.
+const RETRY: Duration = Duration::from_millis(2);
+
+/// A display there is, as the loop tells of monitors.
+#[derive(Debug, Clone)]
+pub struct Shown {
+    pub number: u32,
+    pub connector: String,
+    pub id: MonitorId,
+    pub internal: bool,
+    /// In its own pixels.
+    pub size: Size,
+    /// Millihertz.
+    pub refresh: u64,
+}
+
+/// What a hotplug changed.
+#[derive(Debug)]
+pub enum Hotplug {
+    Gone(u32),
+    Here(Shown),
 }
 
 pub struct Drm {
-    renderer: Renderer,
+    gpu: Gpu,
     card: Card,
     /// The terminal we see to ourselves, and with it who holds the display;
     /// without one, whoever gave us the card does both.
     terminal: Option<Terminal>,
     node: DrmNode,
-    plan: Plan,
-    mode_blob: u32,
-    size: Size,
-    scanout: [Scanout; IMAGES],
-    images: [Image; IMAGES],
-    flips: Flips,
-    /// The fence of the last frame, and whether what it reads is yet to be
-    /// told of it.
-    fence: Option<OwnedFd>,
-    fresh: bool,
-    composed: Option<u32>,
-    /// What happened, until taken.
-    heard: Vec<Event>,
-    /// Reused for every frame: what changed on screen, and in one image.
-    changed: Vec<Rect>,
-    stale: Vec<Rect>,
+    /// The one connector to show on, if only one.
+    named: Option<String>,
+    screens: Vec<Screen>,
+    /// Where the next screen's picture numbers start.
+    base: u32,
+    /// A picture waits for the GPU to be done with another.
+    blocked: bool,
+    retry: Option<Duration>,
+    /// What happened to which monitor, until taken.
+    heard: Vec<(u32, Event)>,
     pub clock: Clock,
 }
 
-fn failed(what: &str, error: impl std::fmt::Display) -> io::Error {
-    io::Error::other(format!("{what}: {error}"))
+fn describe(screen: &Screen) -> Shown {
+    Shown {
+        number: screen.number,
+        connector: screen.plan.name.clone(),
+        id: screen.plan.id.clone(),
+        internal: screen.plan.internal,
+        size: screen.size,
+        refresh: choose::millihertz(&screen.plan.mode),
+    }
+}
+
+fn pipes(screens: &[Screen]) -> impl Iterator<Item = Pipe> {
+    screens.iter().map(|s| s.plan.pipe)
 }
 
 impl Drm {
-    /// Takes the card's display, drawing on the GPU that drives it; `kept` is
+    /// Takes the card's displays, drawing on the GPU that drives it; `kept` is
     /// where the renderer keeps what the driver compiled. `terminal` is the
     /// one we run on, if switching away from it is ours to see to; else the
-    /// card holds the display already.
+    /// card holds the display already. `named` is the one connector wanted.
     pub fn new(
-        (path, card, plan): (&Path, Card, Plan),
+        (path, card, plans): (&Path, Card, Vec<Plan>),
         kept: Option<&Path>,
         terminal: Option<Terminal>,
+        named: Option<&str>,
     ) -> io::Result<Self> {
         if terminal.is_some() {
             let master = card.master(true);
@@ -82,177 +104,242 @@ impl Drm {
             vt::mind_card(card.as_fd().as_raw_fd());
         }
         let node = DrmNode::of(path)?;
-        let mut renderer = Renderer::keeping(Some(node), kept).map_err(|e| failed("Vulkan", e))?;
-        let size = Size {
-            w: plan.mode.hdisplay.into(),
-            h: plan.mode.vdisplay.into(),
-        };
-        let scanout = scanout::make(&mut renderer, &card, size, &plan.modifiers)?;
-        let mode_blob = card.create_blob(&plan.mode.bytes())?;
-        crate::log!(
-            Level::Info,
-            "showing on {} at {}x{}@{:.3}, drawing on {}",
-            plan.name,
-            size.w,
-            size.h,
-            choose::millihertz(&plan.mode) as f64 / 1000.0,
-            renderer.description()
-        );
-        Ok(Drm {
-            renderer,
+        let renderer = Renderer::keeping(Some(node), kept).map_err(|e| failed("Vulkan", e))?;
+        crate::log!(Level::Info, "drawing on {}", renderer.description());
+        let mut drm = Drm {
+            gpu: Gpu {
+                renderer,
+                fence: None,
+                fresh: false,
+            },
             card,
             terminal,
             node,
-            plan,
-            mode_blob,
-            size,
-            scanout,
-            images: Default::default(),
-            flips: Flips::new(),
-            fence: None,
-            fresh: false,
-            composed: None,
+            named: named.map(str::to_owned),
+            screens: Vec::new(),
+            base: 0,
+            blocked: false,
+            retry: None,
             heard: Vec::new(),
-            changed: Vec::new(),
-            stale: Vec::new(),
             clock: Clock::real(),
-        })
+        };
+        drm.change_to(plans)?;
+        Ok(drm)
     }
 
-    pub fn size(&self) -> Size {
-        self.size
+    /// The displays there are.
+    pub fn shown(&self) -> impl Iterator<Item = Shown> {
+        self.screens.iter().map(describe)
+    }
+
+    pub fn numbers(&self) -> impl Iterator<Item = u32> {
+        self.screens.iter().map(|s| s.number)
+    }
+
+    fn screen(&self, number: u32) -> Option<&Screen> {
+        self.screens.iter().find(|s| s.number == number)
+    }
+
+    /// Makes the screens those of `plans`.
+    fn change_to(&mut self, plans: Vec<Plan>) -> io::Result<Vec<Hotplug>> {
+        let now: Vec<(u32, Key)> = self.screens.iter().map(|s| (s.number, s.key())).collect();
+        let found: Vec<Key> = plans
+            .iter()
+            .map(|p| Key {
+                connector: p.pipe.connector,
+                mode: p.mode,
+                id: p.id.clone(),
+            })
+            .collect();
+        let mut changed = Vec::new();
+        for change in screens::changes(&now, &found) {
+            self.gpu
+                .renderer
+                .finish()
+                .map_err(|e| failed("Vulkan", e))?;
+            match change {
+                Change::Remove(number) => {
+                    self.remove(number)?;
+                    changed.push(Hotplug::Gone(number));
+                }
+                Change::Add { number, found } => {
+                    let plan = plans[found].clone();
+                    self.base = self.base.wrapping_add(1 << 20);
+                    let screen = Screen::new(number, plan, self.base, &mut self.gpu, &self.card)?;
+                    let shown = describe(&screen);
+                    crate::log!(
+                        Level::Info,
+                        "monitor {number} on {}: {} at {}x{}@{:.3}",
+                        shown.connector,
+                        shown.id,
+                        shown.size.w,
+                        shown.size.h,
+                        shown.refresh as f64 / 1000.0
+                    );
+                    changed.push(Hotplug::Here(shown));
+                    self.screens.push(screen);
+                    self.screens.sort_by_key(|s| s.number);
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    fn remove(&mut self, number: u32) -> io::Result<()> {
+        let Some(at) = self.screens.iter().position(|s| s.number == number) else {
+            return Ok(());
+        };
+        let screen = self.screens.remove(at);
+        crate::log!(
+            Level::Info,
+            "monitor {number} on {} is gone",
+            screen.plan.name
+        );
+        if !screen.flips.paused() {
+            let flags = uapi::ATOMIC_ALLOW_MODESET | uapi::ATOMIC_NONBLOCK;
+            // Refused, the next mode set darkens it with what is not ours.
+            if let Err(error) = self.card.commit(&screen.plan.pipe.off(), flags, 0) {
+                crate::log!(Level::Debug, "{} stays lit: {error}", screen.plan.name);
+            }
+        }
+        screen.remove(&mut self.gpu, &self.card)
+    }
+
+    /// Looks again at what is connected, as udev says that changed. While the
+    /// display is another's, nothing: coming back looks again.
+    pub fn hotplug(&mut self) -> io::Result<Vec<Hotplug>> {
+        if self.paused() {
+            return Ok(Vec::new());
+        }
+        let kept: Vec<choose::Feed> = self.screens.iter().map(|s| s.plan.feed).collect();
+        let plans = plan::plans(&self.card, self.named.as_deref(), &kept, false)?;
+        self.change_to(plans)
     }
 
     /// The dmabuf formats and node clients may share.
     pub fn offer(&self) -> Option<(DrmNode, Vec<Offered>)> {
-        self.renderer.client_formats()
+        self.gpu.renderer.client_formats()
     }
 
-    pub fn ready(&self) -> bool {
-        self.flips.ready()
+    /// Whether another picture of monitor `number` can be shown now.
+    pub fn ready(&self, number: u32) -> bool {
+        self.screen(number).is_some_and(|s| s.flips.ready())
     }
 
-    /// Makes a picture of `scene` and shows it; `again` asks to be told of
-    /// the next refresh.
+    /// Whether monitor `number` still waits for a picture asked of it.
+    pub fn wanted(&self, number: u32) -> bool {
+        self.screen(number).is_some_and(|s| s.want)
+    }
+
+    /// Every monitor may show something new.
+    pub fn want_all(&mut self) {
+        self.screens.iter_mut().for_each(|s| s.want = true);
+    }
+
+    /// Commits what the GPU has finished drawing; false while it draws.
+    fn settle(&mut self) -> io::Result<bool> {
+        let busy = self.gpu.renderer.busy().map_err(|e| failed("Vulkan", e))?;
+        if busy {
+            return Ok(false);
+        }
+        let all: Vec<Pipe> = match self.screens.iter().any(|s| s.flips.awaits_gpu()) {
+            true => pipes(&self.screens).collect(),
+            false => return Ok(true),
+        };
+        for screen in &mut self.screens {
+            if let Some(commit) = screen.flips.drawn() {
+                screen.commit(&mut self.gpu, &self.card, &all, commit, false)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Makes a picture of `scene` and shows it on monitor `number`; `again`
+    /// asks to be told of its next refresh.
     pub fn present(
         &mut self,
+        number: u32,
         scene: &Scene,
         again: bool,
         pixels: &mut impl Pixels,
     ) -> io::Result<Presented> {
-        let drawing = self.renderer.busy().map_err(|e| failed("Vulkan", e))?;
-        if drawing || !self.flips.ready() || scene.size != self.size {
+        if !self.settle()? {
+            self.blocked = true;
+            self.screens
+                .iter_mut()
+                .for_each(|s| s.want |= s.number == number);
             return Ok(Presented::Later);
         }
-        let front = self.flips.front();
-        let shown = front.map(|i| &self.images[i].holds);
-        cpu::damage(shown, scene, &mut self.changed);
-        if let Some(front) = front.filter(|_| self.changed.is_empty()) {
-            // The same picture once more tells of the next refresh.
-            if again {
-                let commit = self.flips.picture(front, again);
-                self.commit(commit, false)?;
-            }
-            return Ok(Presented::Done);
-        }
-        let back = self.flips.back();
-        let image = &mut self.images[back];
-        let holds = image.drawn.then_some(&image.holds);
-        cpu::damage(holds, scene, &mut self.stale);
-        let target = self.scanout[back].image;
-        let drawn = self.renderer.draw_image(target, scene, &self.stale, pixels);
-        drawn.map_err(|e| failed("Vulkan", e))?;
-        image.holds.copy_from(scene);
-        image.drawn = true;
-        self.fence = self.renderer.take_fence();
-        self.fresh = self.fence.is_some();
-        let commit = self.flips.picture(back, again);
-        if self.fence.is_none() && self.renderer.waiting_on().is_some() {
-            // A thread waits for the GPU; the commit waits for that.
-            self.flips.draw(commit);
-            return Ok(Presented::Done);
-        }
-        if self.fence.is_none() {
-            self.renderer.finish().map_err(|e| failed("Vulkan", e))?;
-        }
-        self.commit(commit, true)?;
-        Ok(Presented::Done)
-    }
-
-    /// Flips to the commit's image, setting the mode first if that is due.
-    /// `new` says the image was just drawn, which its fence goes with.
-    fn commit(&mut self, commit: Commit, new: bool) -> io::Result<()> {
-        let framebuffer = self.scanout[commit.image].framebuffer;
-        let fence = self.fence.as_ref().filter(|_| new).map(AsRawFd::as_raw_fd);
-        let fence = fence.filter(|_| self.plan.pipe.in_fence.is_some());
-        if new && self.fence.is_some() && fence.is_none() {
-            self.renderer.finish().map_err(|e| failed("Vulkan", e))?;
-        }
-        let mut flags = uapi::PAGE_FLIP_EVENT | uapi::ATOMIC_NONBLOCK;
-        let pipe = self.plan.pipe;
-        let request: Request = match self.flips.modeset_due() {
-            true => {
-                flags |= uapi::ATOMIC_ALLOW_MODESET;
-                let others = plan::others(&self.card, &pipe)?;
-                let size = (self.size.w as u32, self.size.h as u32);
-                pipe.modeset(self.mode_blob, size, framebuffer, fence, &others)
-            }
-            false => pipe.flip(framebuffer, fence),
+        // Only a mode set looks at the other displays, and that is rare.
+        let setting = self.screen(number).is_some_and(|s| s.flips.modeset_due());
+        let all: Vec<Pipe> = match setting {
+            true => pipes(&self.screens).collect(),
+            false => Vec::new(),
         };
-        match self.card.commit(&request, flags, commit.picture.into()) {
-            Ok(()) => {
-                self.flips.committed(commit);
-                self.composed = Some(commit.picture);
-                Ok(())
-            }
-            // The display was taken from us before we heard of the switch.
-            Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
-                crate::log!(Level::Info, "the display is not ours just now");
-                self.flips.pause();
-                Ok(())
-            }
-            Err(e) => Err(failed("a commit was refused", e)),
+        let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
+            return Ok(Presented::Done);
+        };
+        let shown = screen.present(&mut self.gpu, &self.card, &all, scene, again, pixels)?;
+        if shown == Presented::Later {
+            screen.want = true;
         }
+        if screen.refused {
+            self.retry = Some(self.clock.now().saturating_add(RETRY));
+        }
+        Ok(shown)
     }
 
-    /// The number of the picture committed since the last call.
-    pub fn take_composed(&mut self) -> Option<u32> {
-        self.composed.take()
+    /// The number of the picture of monitor `number` committed since the last
+    /// call.
+    pub fn take_composed(&mut self, number: u32) -> Option<u32> {
+        let screen = self.screens.iter_mut().find(|s| s.number == number)?;
+        screen.composed.take()
+    }
+
+    /// When a refused commit is due again.
+    pub fn due(&self) -> Option<Duration> {
+        self.retry
+    }
+
+    pub fn retried(&mut self) {
+        if self.retry.is_some_and(|at| at <= self.clock.now()) {
+            self.retry = None;
+        }
     }
 
     /// The fence of a frame just drawn, once: what that frame sampled is
     /// still being read until it signals.
     pub fn take_read_fence(&mut self) -> Option<BorrowedFd<'_>> {
-        let fresh = std::mem::take(&mut self.fresh);
-        self.fence.as_ref().filter(|_| fresh).map(AsFd::as_fd)
+        let fresh = std::mem::take(&mut self.gpu.fresh);
+        self.gpu.fence.as_ref().filter(|_| fresh).map(AsFd::as_fd)
     }
 
     pub fn reads_clients(&self) -> bool {
-        self.renderer.reads_clients()
+        self.gpu.renderer.reads_clients()
     }
 
     /// Whether a frame is reading clients' dmabufs with no fence to tell them
     /// when it is done.
     pub fn reading(&self) -> bool {
-        self.renderer.waiting_on().is_some()
+        self.gpu.renderer.waiting_on().is_some()
     }
 
     /// What to watch while the GPU is to be heard from.
     pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
-        let wanted = self.flips.awaits_gpu() || self.renderer.reads_clients();
-        let watched = self.renderer.waiting_on();
+        let awaited = self.screens.iter().any(|s| s.flips.awaits_gpu());
+        let wanted = awaited || self.blocked || self.gpu.renderer.reads_clients();
+        let watched = self.gpu.renderer.waiting_on();
         watched
-            .or_else(|| self.fence.as_ref().map(AsFd::as_fd))
+            .or_else(|| self.gpu.fence.as_ref().map(AsFd::as_fd))
             .filter(|_| wanted)
     }
 
     /// The watched fence signalled.
     pub fn gpu_signalled(&mut self) -> io::Result<()> {
-        let busy = self.renderer.busy().map_err(|e| failed("Vulkan", e))?;
-        match (!busy).then(|| self.flips.drawn()).flatten() {
-            Some(commit) => self.commit(commit, false),
-            None => Ok(()),
+        if self.settle()? {
+            self.blocked = false;
         }
+        Ok(())
     }
 
     /// The card's descriptor, which turns readable when a flip is done.
@@ -263,20 +350,24 @@ impl Drm {
     /// The card has something to say.
     pub fn read(&mut self) -> io::Result<()> {
         let mut buffer = [0; 1024];
-        let refresh = choose::refresh_ns(&self.plan.mode);
         for flip in events::flips(self.card.read(&mut buffer)?) {
-            let Some(commit) = self.flips.flipped(flip.token as u32) else {
+            let (number, picture) = ((flip.token >> 32) as u32, flip.token as u32);
+            let Some(screen) = self.screens.iter_mut().find(|s| s.number == number) else {
                 continue;
             };
-            self.heard.push(Event::Presented {
+            let Some(commit) = screen.flips.flipped(picture) else {
+                continue;
+            };
+            let presented = Event::Presented {
                 picture: commit.picture,
                 at: flip.at,
-                refresh,
+                refresh: choose::refresh_ns(&screen.plan.mode),
                 sequence: flip.sequence.into(),
                 flags: kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION,
-            });
+            };
+            self.heard.push((number, presented));
             if commit.again {
-                self.heard.push(Event::Frame);
+                self.heard.push((number, Event::Frame));
             }
         }
         Ok(())
@@ -325,10 +416,13 @@ impl Drm {
 
     /// Stops drawing and gives up the display.
     pub fn pause(&mut self) {
-        if let Some(picture) = self.flips.pause() {
-            self.heard.push(Event::Discarded { picture });
+        for screen in &mut self.screens {
+            if let Some(picture) = screen.flips.pause() {
+                let lost = Event::Discarded { picture };
+                self.heard.push((screen.number, lost));
+            }
         }
-        if let Err(error) = self.renderer.finish() {
+        if let Err(error) = self.gpu.renderer.finish() {
             crate::log!(Level::Warn, "Vulkan: {error}");
         }
         if self.terminal.is_some()
@@ -339,9 +433,13 @@ impl Drm {
         crate::log!(Level::Info, "paused");
     }
 
-    /// The display is ours again: the next picture sets the mode anew.
+    /// The display is ours again: each screen's next picture sets its mode
+    /// anew.
     pub fn resume(&mut self) {
-        self.flips.resume();
+        for screen in &mut self.screens {
+            screen.flips.resume();
+            screen.want = true;
+        }
         crate::log!(Level::Info, "resumed");
     }
 
@@ -359,11 +457,11 @@ impl Drm {
     }
 
     pub fn paused(&self) -> bool {
-        self.flips.paused()
+        self.screens.iter().any(|s| s.flips.paused())
     }
 
     /// What happened since the last call.
-    pub fn take_events(&mut self, into: &mut Vec<Event>) {
+    pub fn take_events(&mut self, into: &mut Vec<(u32, Event)>) {
         into.append(&mut self.heard);
     }
 
@@ -378,13 +476,14 @@ impl Drm {
 
 impl Drop for Drm {
     fn drop(&mut self) {
-        if let Err(error) = self.renderer.finish() {
+        if let Err(error) = self.gpu.renderer.finish() {
             crate::log!(Level::Warn, "Vulkan: {error}");
         }
         // Nothing to do about failures while going away: closing the card
         // frees all of it.
-        scanout::remove(&self.card, &self.scanout);
-        let _ = self.card.destroy_blob(self.mode_blob);
+        for screen in std::mem::take(&mut self.screens) {
+            let _ = screen.remove(&mut self.gpu, &self.card);
+        }
         if self.terminal.is_some() {
             let _ = self.card.master(false);
             vt::mind_card(-1);

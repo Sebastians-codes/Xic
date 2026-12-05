@@ -16,15 +16,15 @@ pub struct LockRef {
     pub object: u32,
 }
 
-/// How far the holder is from being told that the screen is locked: only
-/// once a picture of the covered screen has been shown.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Confirm {
-    #[default]
-    Undrawn,
-    /// Drawn, after this many pictures the display will answer for.
-    Drawn(u64),
-    Told,
+/// How far one monitor is with showing the cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cover {
+    /// The backend's number of the monitor.
+    monitor: u32,
+    /// A picture of it covered was drawn, after this many pictures the
+    /// display will answer for; 0 where it answers for none.
+    drawn: Option<u64>,
+    shown: bool,
 }
 
 #[derive(Debug, Default)]
@@ -35,7 +35,10 @@ pub struct Lock {
     /// A picture of it covered has been shown since it was covered.
     shown: bool,
     holder: Option<LockRef>,
-    confirm: Confirm,
+    /// The holder has been told that the screen is locked: only once every
+    /// monitor has shown a picture of it covered.
+    told: bool,
+    covers: Vec<Cover>,
     /// Input has been taken from the windows.
     pub(super) applied: bool,
 }
@@ -64,13 +67,14 @@ impl Lock {
         }
         self.taken_over = self.covered;
         (self.covered, self.holder) = (true, Some(who));
-        self.confirm = Confirm::Undrawn;
+        self.told = false;
+        self.covers.clear();
         true
     }
 
     /// `who` has been told the screen is locked, and holds it.
     pub fn told(&self, who: LockRef) -> bool {
-        self.holder == Some(who) && self.confirm == Confirm::Told
+        self.holder == Some(who) && self.told
     }
 
     /// Only a holder that was told unlocks.
@@ -96,43 +100,78 @@ impl Lock {
         self.holder = self.holder.filter(|h| h.client != client);
     }
 
-    /// The holder waits for a picture of the covered screen to be drawn.
-    pub fn undrawn(&self) -> bool {
-        self.holder.is_some() && self.confirm == Confirm::Undrawn
+    /// The holder waits to be told, and no picture of the cover on this
+    /// monitor is shown or on its way.
+    pub fn undrawn(&self, monitor: u32) -> bool {
+        let found = self.covers.iter().find(|c| c.monitor == monitor);
+        let under_way = found.is_some_and(|c| c.shown || c.drawn.is_some());
+        self.unconfirmed() && !under_way
     }
 
-    /// The holder waits to hear that it is shown.
+    /// The holder waits to hear that the screen is locked.
     pub fn unconfirmed(&self) -> bool {
-        self.holder.is_some() && self.confirm != Confirm::Told
+        self.holder.is_some() && !self.told
     }
 
-    /// Such a picture was drawn; the display answers for `pictures` so far,
-    /// or for none ever.
-    pub fn drawn(&mut self, pictures: u64) {
-        if self.undrawn() {
-            self.confirm = Confirm::Drawn(pictures);
+    /// Such a picture of `monitor` was drawn; its display answers for
+    /// `pictures` so far, or for none ever.
+    pub fn drawn(&mut self, monitor: u32, pictures: u64) {
+        if !self.undrawn(monitor) {
+            return;
+        }
+        let cover = Cover {
+            monitor,
+            drawn: Some(pictures),
+            shown: false,
+        };
+        match self.covers.iter_mut().find(|c| c.monitor == monitor) {
+            Some(found) => *found = cover,
+            None => self.covers.push(cover),
         }
     }
 
-    /// A frame was shown by a display that answers for no picture.
-    pub fn frame(&mut self) -> Option<LockRef> {
-        self.confirmed(self.confirm == Confirm::Drawn(0))
+    /// A frame was shown on `monitor`, or on all, by a display that answers
+    /// for no picture.
+    pub fn frame(&mut self, monitor: Option<u32>) {
+        let of = |c: &&mut Cover| monitor.is_none_or(|m| c.monitor == m);
+        for cover in self.covers.iter_mut().filter(of) {
+            cover.shown |= cover.drawn == Some(0);
+        }
     }
 
-    /// The display answered for picture `number`: shown, or never.
-    pub fn answered(&mut self, number: u64, shown: bool) -> Option<LockRef> {
-        let ours = matches!(self.confirm, Confirm::Drawn(n) if n > 0 && number >= n);
-        if ours && !shown {
-            self.confirm = Confirm::Undrawn;
+    /// The display of `monitor` answered for picture `number`: shown, or
+    /// never.
+    pub fn answered(&mut self, monitor: u32, number: u64, shown: bool) {
+        let found = self.covers.iter_mut().find(|c| c.monitor == monitor);
+        let Some(cover) = found.filter(|c| matches!(c.drawn, Some(n) if n > 0 && number >= n))
+        else {
+            return;
+        };
+        match shown {
+            true => cover.shown = true,
+            // Never shown: it has to be drawn again.
+            false if !cover.shown => cover.drawn = None,
+            false => {}
+        }
+    }
+
+    /// Whom to tell that the screen is locked, once, now that each of
+    /// `monitors` has shown it covered.
+    pub fn confirm(&mut self, mut monitors: impl Iterator<Item = u32>) -> Option<LockRef> {
+        let who = self.holder.filter(|_| !self.told)?;
+        let covers = &self.covers;
+        let shown = |m: u32| covers.iter().any(|c| c.monitor == m && c.shown);
+        let first = monitors.next()?;
+        if !shown(first) || !monitors.all(shown) {
             return None;
         }
-        self.confirmed(ours)
+        (self.told, self.shown) = (true, true);
+        Some(who)
     }
 
-    fn confirmed(&mut self, now: bool) -> Option<LockRef> {
-        let who = self.holder.filter(|_| now)?;
-        (self.confirm, self.shown) = (Confirm::Told, true);
-        Some(who)
+    /// Monitor `monitor` is gone: another of its number starts anew.
+    pub fn left(&mut self, monitor: u32) {
+        self.covers.retain(|c| c.monitor != monitor);
     }
 }
 

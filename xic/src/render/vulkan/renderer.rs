@@ -49,6 +49,8 @@ pub struct Renderer {
     refused: Vec<u32>,
     /// The slots of the dmabufs in the frame.
     imported: Vec<u32>,
+    /// The monitor being drawn for.
+    target: u32,
     /// A submitted frame has not been waited for.
     drawing: bool,
     reads_clients: bool,
@@ -97,6 +99,7 @@ impl Renderer {
             dropped: Vec::new(),
             refused: Vec::new(),
             imported: Vec::new(),
+            target: 0,
             drawing: false,
             reads_clients: false,
             broken: false,
@@ -154,20 +157,58 @@ impl Renderer {
     }
 
     /// Adds an image of `size` shared as a dmabuf in one of `modifiers`; it
-    /// is drawn with its index, counted from 0 since the last `reset`.
+    /// is drawn with its index, counted from 0 since the last `reset` where
+    /// none was let go.
     pub fn share(&mut self, size: Size, modifiers: &[u64]) -> Result<Export, Error> {
-        self.finish()?;
-        let (image, export) = Image::shared(&self.device, self.commands.pool, size, modifiers)?;
-        self.add(image)?;
-        Ok(export)
+        Ok(self.share_at(size, modifiers)?.1)
     }
 
-    fn add(&mut self, image: Image) -> Result<(), Error> {
+    /// The same, with the index it is drawn with: the first one free.
+    pub fn share_at(&mut self, size: Size, modifiers: &[u64]) -> Result<(usize, Export), Error> {
+        self.finish()?;
+        let (image, export) = Image::shared(&self.device, self.commands.pool, size, modifiers)?;
+        Ok((self.add(image)?, export))
+    }
+
+    /// Lets the image of this index go; the others keep theirs.
+    pub fn unshare(&mut self, index: usize) -> Result<(), Error> {
+        self.finish()?;
+        if let Some(image) = self.images.get_mut(index) {
+            *image = Image::vacant(&self.device, self.commands.pool);
+        }
+        Ok(())
+    }
+
+    /// What is drawn from now on is for this one of the monitors, below 32:
+    /// each keeps the textures of what it shows while another is drawn.
+    pub fn on(&mut self, monitor: u32) {
+        self.target = monitor;
+    }
+
+    /// Monitor `monitor` shows nothing any more.
+    pub fn forget(&mut self, monitor: u32) -> Result<(), Error> {
+        self.finish()?;
+        self.cache.leave(monitor);
+        self.blur.leave(monitor);
+        Ok(())
+    }
+
+    fn add(&mut self, image: Image) -> Result<usize, Error> {
         let prepared =
             self.commands
                 .prepare(&image, &self.frame, &self.pipeline, self.textures.set);
-        self.images.push(image);
-        self.checked(prepared)
+        let index = match self.images.iter().position(Image::is_vacant) {
+            Some(free) => {
+                self.images[free] = image;
+                free
+            }
+            None => {
+                self.images.push(image);
+                self.images.len() - 1
+            }
+        };
+        self.checked(prepared)?;
+        Ok(index)
     }
 
     /// Starts drawing the whole `scene` offscreen; it does not wait for the
@@ -196,13 +237,14 @@ impl Renderer {
         self.finish()?;
         // Whatever earlier frames copied from, they are done with.
         pixels.unpin();
-        if index >= self.images.len() {
+        if self.images.get(index).is_none_or(Image::is_vacant) {
             return Err(Error::NoFrame);
         }
         self.uploads.clear();
         self.dropped.clear();
         self.cache.plan(
             scene,
+            self.target,
             |key| pixels.image(key),
             &mut self.uploads,
             &mut self.dropped,
@@ -230,7 +272,9 @@ impl Renderer {
         if self.refused.iter().any(|slot| self.imported.contains(slot)) {
             return Err(Error::NoFrame);
         }
-        let planned = self.blur.plan(&self.device, &self.textures, scene);
+        let planned = self
+            .blur
+            .plan(&self.device, &self.textures, self.target, scene);
         self.checked(planned)?;
         self.write(scene, areas)?;
         let blurs = !self.blur.work.is_empty();
@@ -315,6 +359,9 @@ impl Renderer {
         let set = self.textures.set;
         for index in 0..self.images.len() {
             let image = &self.images[index];
+            if image.is_vacant() {
+                continue;
+            }
             let recorded = self
                 .commands
                 .record_draw(image, &self.frame, &self.pipeline, set);
