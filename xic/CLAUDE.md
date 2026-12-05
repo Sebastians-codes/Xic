@@ -256,7 +256,10 @@ whose surface asks async has the flip to another of its buffers made with
 `PAGE_FLIP_ASYNC`, only where nothing but the framebuffer changes; refused, it
 waits for the refresh, and three refusals in a row end the asking. Such a
 picture is told without `vsync`, at the time we hear of it, and gives commit
-timing no refresh to aim at.
+timing no refresh to aim at. A frame that also moves xic's own pointer on
+its plane is vsynced, and a cursor-only commit under way holds the next flip to
+a refresh: tearing really applies with the pointer hidden or locked, as games
+have it.
 
 ## Notes
 

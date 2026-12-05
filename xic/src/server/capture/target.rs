@@ -25,6 +25,8 @@ fn duplicate(dmabuf: &Dmabuf) -> io::Result<Dmabuf> {
             fd: p.fd.try_clone()?,
             offset: p.offset,
             stride: p.stride,
+            // A descriptor of ours on the client's account while it is held.
+            counted: p.counted.clone(),
         })
     };
     Ok(Dmabuf {
