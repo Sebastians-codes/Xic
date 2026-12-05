@@ -21,6 +21,8 @@ fn client(n: u32) -> WindowRef {
 struct Seat {
     desktop: Desktop,
     keyboard: Option<WindowRef>,
+    /// Every place it was sent, in turn.
+    sent: Vec<Option<WindowRef>>,
 }
 
 impl Seat {
@@ -50,6 +52,7 @@ impl Seat {
         for order in orders {
             if let Order::Focus(to) = order {
                 self.keyboard = to;
+                self.sent.push(to);
             }
         }
     }
@@ -65,6 +68,7 @@ fn seat() -> Seat {
     let mut seat = Seat {
         desktop,
         keyboard: None,
+        sent: Vec::new(),
     };
     seat.map(1, false, Duration::ZERO);
     seat
@@ -139,4 +143,19 @@ fn a_window_the_focus_was_turned_to_meanwhile_keeps_it() {
     assert_eq!(seat.keyboard, Some(client(4)));
     seat.wait_until(END + END);
     assert_eq!(seat.keyboard, Some(client(4)));
+}
+
+/// A satellite told of a leave and an enter sets X's focus by each, and what
+/// it ends at is then a race.
+#[test]
+fn taking_windows_in_sends_the_keyboard_nowhere_it_is_not_to_stay() {
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    seat.map(3, true, LATER);
+    seat.wish(Wish::Activate(client(2)), LATER);
+    for now in [X11_SETTLE, END] {
+        seat.sent.clear();
+        seat.wait_until(now);
+        assert_eq!(seat.sent, [Some(client(2))]);
+    }
 }

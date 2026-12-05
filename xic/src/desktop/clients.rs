@@ -95,6 +95,14 @@ impl Clients {
         self.orders.push(Order::Focus(to));
     }
 
+    /// Of the orders from `told` on, only the last word on the keyboard.
+    fn say_keyboard_once(&mut self, told: usize) {
+        let mut later = self.orders.split_off(told);
+        later.retain(|o| !matches!(o, Order::Focus(_)));
+        self.orders.append(&mut later);
+        self.turn_keyboard();
+    }
+
     /// The layout has done a deed, while the waiting window `held` had the
     /// keyboard, if one did.
     pub fn acted(&mut self, deed: Deed, held: Option<WindowRef>) {
@@ -191,9 +199,17 @@ impl Desktop {
             return;
         }
         let at = settling.keyboard.or(self.clients.focused);
+        let told = self.clients.orders.len();
         while let Some(waited) = self.clients.settling.take_due(self.now) {
             self.arrive(waited.window, waited.fullscreen);
         }
+        self.keep_keyboard(at);
+        // Where the layout's focus went on the way is nobody's business.
+        self.clients.say_keyboard_once(told);
+    }
+
+    /// Has the keyboard at `at` again, if there was somewhere.
+    fn keep_keyboard(&mut self, at: Option<WindowRef>) {
         let Some(at) = at else {
             return;
         };
