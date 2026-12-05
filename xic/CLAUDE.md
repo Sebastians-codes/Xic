@@ -189,7 +189,10 @@ notices first that a connection broke.
 A new toplevel of `xwayland-satellite`'s (`shared.proxy`, which a recording
 keeps) is taken into the layout only after `config::X11_SETTLE`
 (`desktop/settling.rs`): one gone by then, as Steam's startup windows are,
-never moved the others. Native windows are taken in at once.
+never moved the others. So every X11 window, games' and dialogs' too, opens
+that much later: a window has a buffer from the moment it maps, and what is
+drawn in it is not read, so only time tells a passing one. Native windows are
+taken in at once.
 
 ## Screen capture
 

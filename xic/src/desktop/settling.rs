@@ -9,10 +9,12 @@ use crate::config;
 use crate::server::WindowRef;
 
 #[derive(Clone, Copy)]
-struct Waiting {
-    window: WindowRef,
+pub(super) struct Waiting {
+    pub window: WindowRef,
     /// It has asked for the screen meanwhile.
-    fullscreen: bool,
+    pub fullscreen: bool,
+    /// It was to be brought to the user meanwhile.
+    pub activate: bool,
     due: Duration,
 }
 
@@ -25,6 +27,7 @@ impl Settling {
         self.0.push(Waiting {
             window,
             fullscreen,
+            activate: false,
             due: now.saturating_add(config::X11_SETTLE),
         });
     }
@@ -42,15 +45,23 @@ impl Settling {
         found.map(|w| w.fullscreen = on).is_some()
     }
 
+    /// The window is to be brought to the user; whether it is waiting.
+    pub fn activate(&mut self, window: WindowRef) -> bool {
+        let found = self.0.iter_mut().find(|w| w.window == window);
+        found.map(|w| w.activate = true).is_some()
+    }
+
     /// When the next one has waited long enough.
     pub fn due(&self) -> Option<Duration> {
         self.0.first().map(|w| w.due)
     }
 
-    /// The next one that has, with whether it wants the screen.
-    pub fn take_due(&mut self, now: Duration) -> Option<(WindowRef, bool)> {
+    /// The next one that has.
+    pub fn take_due(&mut self, now: Duration) -> Option<Waiting> {
         self.due().filter(|&due| due <= now)?;
-        let first = self.0.remove(0);
-        Some((first.window, first.fullscreen))
+        Some(self.0.remove(0))
     }
 }
+
+#[cfg(test)]
+mod tests;

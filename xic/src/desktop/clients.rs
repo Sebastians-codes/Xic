@@ -105,6 +105,9 @@ impl Desktop {
                 self.apply(Action::CloseWindow(window));
             }
             Wish::Activate(client) => {
+                if self.clients.settling.activate(client) {
+                    return;
+                }
                 if let Some(window) = self.clients.window(client) {
                     self.apply(Action::Activate(window));
                 }
@@ -131,8 +134,14 @@ impl Desktop {
 
     /// Takes in the windows that have waited long enough.
     pub(super) fn take_in_settled(&mut self) {
-        while let Some((window, fullscreen)) = self.clients.settling.take_due(self.now) {
-            self.arrive(window, fullscreen);
+        let mut activate = None;
+        while let Some(waited) = self.clients.settling.take_due(self.now) {
+            self.arrive(waited.window, waited.fullscreen);
+            activate = activate.or(waited.activate.then_some(waited.window));
+        }
+        // Once all are in, so that none opened after it takes the keyboard.
+        if let Some(window) = activate {
+            self.wish(Wish::Activate(window), self.now);
         }
     }
 
