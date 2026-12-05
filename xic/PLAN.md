@@ -694,8 +694,11 @@ carries the pieces under their surface, and `render/blur.rs` says which
 blurred pictures a frame must make anew: one per surface, only when its area
 or something under it within the blur's reach changed. `xic set` has `blur`,
 `blur-passes` and `blur-offset`. xiq already asks for blur wherever the
-protocol is offered and its theme is frosted. Nothing draws it yet: the
-Vulkan pass comes next, and the CPU renderer never blurs.
+protocol is offered and its theme is frosted. Nothing draws it yet: the Vulkan pass comes next, and the CPU renderer
+never blurs. So the capability is given only once a renderer says it draws
+blur (`EventLoop::renderer_blurs`), which none does yet; the Vulkan pass has
+to say so when it starts, take it back when the CPU renderer takes over, and
+have recordings keep that.
 
 ### M9: Later
 Floating windows, HDR, tablets, touch screens.

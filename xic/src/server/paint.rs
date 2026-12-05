@@ -131,7 +131,7 @@ impl Server {
         clip: Option<Rect>,
         out: &mut Vec<Element>,
     ) {
-        if !self.shared.effects.blur || surface.current.blur.is_empty() {
+        if !self.shared.effects.blur() || surface.current.blur.is_empty() {
             return;
         }
         let seen = clip.map_or(place, |clip| intersection(place, clip));

@@ -43,7 +43,9 @@ fn open(server: &mut EventLoop, c: &mut TestClient) -> Blurred {
 fn started() -> (Scenario, Blurred) {
     let size = layout::Size { w: 2560, h: 1600 };
     let screen = Input::Backend(Event::Resized(size));
-    let mut s = Scenario::new().input(screen).client("bar");
+    let mut s = Scenario::new().input(screen);
+    s.server.renderer_blurs(true);
+    let mut s = s.client("bar");
     let blurred = s.make(open);
     (s, blurred)
 }
@@ -129,6 +131,28 @@ fn switching_blur_off_says_so_and_blurs_nothing_until_it_is_on_again() {
 }
 
 #[test]
+fn rejects_offering_blur_that_the_renderer_cannot_draw() {
+    let size = layout::Size { w: 2560, h: 1600 };
+    let screen = Input::Backend(Event::Resized(size));
+    let mut s = Scenario::new().input(screen).client("bar");
+    let b = s.make(open);
+    s = s.run(|c| {
+        assert!(c.seen.contains(&Seen::Effects(0)), "{:?}", c.seen);
+        assert!(!c.seen.contains(&Seen::Effects(1)), "{:?}", c.seen);
+        // Asking all the same is no error, and blurs nothing.
+        ask(c, (b.s, b.effect), &[[0, 0, 4, 4]]);
+        c.commit(b.window.surface);
+    });
+    // Nor does the setting alone offer it.
+    let mut s = set(s, "blur", "on");
+    assert_eq!(pieces(&mut s), NONE);
+    s.server.renderer_blurs(true);
+    let mut s = s.run(|_| {});
+    assert_eq!(pieces(&mut s), [[AT, AT, 4, 4]]);
+    s.check(|c| assert!(c.seen.contains(&Seen::Effects(1)), "{:?}", c.seen));
+}
+
+#[test]
 fn rejects_a_second_effect_object_for_a_surface() {
     let (s, b) = started();
     s.run(|c| {
@@ -154,6 +178,7 @@ fn rejects_a_region_for_a_surface_that_is_gone() {
 #[test]
 fn a_bar_among_the_layers_is_blurred_behind_where_it_asks() {
     let mut server = panel::server();
+    server.renderer_blurs(true);
     let mut p = panel::panel(&mut server);
     let up = p.map(&mut server, panel::bar(30));
     let manager = p.c.bound("ext_background_effect_manager_v1");

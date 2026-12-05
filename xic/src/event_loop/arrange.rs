@@ -3,6 +3,13 @@
 use super::EventLoop;
 
 impl EventLoop {
+    /// Whether what draws the monitor can blur: only then are clients offered
+    /// it. No renderer can yet.
+    pub fn renderer_blurs(&mut self, can: bool) {
+        self.server.renderer_blurs(can);
+        self.arrange();
+    }
+
     /// Passes what clients' windows asked on to the desktop, and its answers
     /// back, until neither has more to say.
     pub(super) fn arrange(&mut self) {

@@ -8,19 +8,34 @@ use crate::surface::SurfaceId;
 
 #[derive(Debug)]
 pub struct Effects {
-    /// Surfaces that ask have what lies behind them blurred.
-    pub blur: bool,
+    /// Blur is switched on (`xic set blur`).
+    wanted: bool,
+    /// The renderer in use draws it.
+    drawn: bool,
 }
 
 impl Default for Effects {
     fn default() -> Self {
-        Effects { blur: true }
+        // Nothing draws it until a renderer says it does.
+        Effects {
+            wanted: true,
+            drawn: false,
+        }
+    }
+}
+
+impl Effects {
+    /// Whether surfaces that ask have what lies behind them blurred. Only
+    /// then is the protocol's capability given: a client told of it makes
+    /// itself translucent, and counts on what shows through being blurred.
+    pub fn blur(&self) -> bool {
+        self.wanted && self.drawn
     }
 }
 
 impl Cx<'_> {
     pub(crate) fn tell_effects(&mut self, manager: u32) -> Result<(), Fault> {
-        let flags = if self.shared.effects.blur {
+        let flags = if self.shared.effects.blur() {
             capability::BLUR
         } else {
             0
@@ -47,7 +62,19 @@ impl Resources {
 impl Server {
     /// Switches blur on or off, as the settings now say.
     pub fn set_blur(&mut self, on: bool) {
-        if std::mem::replace(&mut self.shared.effects.blur, on) == on {
+        self.change_effects(|effects| effects.wanted = on);
+    }
+
+    /// Whether the renderer in use draws blur.
+    pub fn renderer_blurs(&mut self, can: bool) {
+        self.change_effects(|effects| effects.drawn = can);
+    }
+
+    /// Tells whoever bound the protocol, if what can be had has changed.
+    fn change_effects(&mut self, change: impl FnOnce(&mut Effects)) {
+        let had = self.shared.effects.blur();
+        change(&mut self.shared.effects);
+        if self.shared.effects.blur() == had {
             return;
         }
         self.shared.changed = true;
