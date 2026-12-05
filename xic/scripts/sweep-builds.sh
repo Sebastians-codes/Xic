@@ -70,8 +70,11 @@ busy() {
     return 1
 }
 
+# Another sweep may delete what we are looking at: then it weighs nothing.
 kib() {
-    du -sk -- "$1" 2>/dev/null | cut -f1
+    local found
+    found=$(du -sk -- "$1" 2>/dev/null | cut -f1) || true
+    echo "${found:-0}"
 }
 
 gib() {
@@ -102,8 +105,10 @@ for dir in "$root"/??/*; do
     owner=${live[$dir]:-}
     gone=
     if [[ -z $owner && -f $dir/checkout ]]; then
-        named=$(<"$dir/checkout")
-        if [[ -f $named/Cargo.toml ]]; then
+        named=$(<"$dir/checkout") || continue
+        # Gone is the checkout's folder: one standing at a commit without
+        # this workspace is still there.
+        if [[ -d ${named%/*} ]]; then
             owner=$named
         else
             gone=$named
@@ -119,7 +124,8 @@ for dir in "$root"/??/*; do
     elif [[ -n $unasked ]]; then
         say keep "$size" "$dir" "cargo would not say where $unasked builds"
     else
-        used=$(find "$dir" -maxdepth 3 -printf '%T@\n' | sort -n | tail -n 1)
+        used=$(find "$dir" -maxdepth 3 -printf '%T@\n' 2>/dev/null | sort -n | tail -n 1) || true
+        [[ -n $used ]] || continue
         hours=$(((now - ${used%.*}) / 3600))
         if ((hours >= idle_hours)); then
             remove "$dir" "$size" "no checkout, idle $hours h"
