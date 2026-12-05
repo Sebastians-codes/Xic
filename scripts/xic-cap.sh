@@ -1,6 +1,7 @@
 #!/bin/sh
 # Gives the installed xic CAP_SYS_NICE, which its high priority Vulkan queue
-# needs; a fedup hook, again after every install, as that replaces the file.
+# needs; install-built.sh runs it after every install, as that replaces the
+# file.
 #   xic-cap.sh            set it (sudo)
 #   xic-cap.sh --check    succeeds if there is nothing to do: it has it, or
 #                         there is no xic to give it to

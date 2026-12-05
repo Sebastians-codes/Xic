@@ -101,6 +101,16 @@ fn a_version_names_the_last_commit_of_the_sources_and_how_they_differ_from_it() 
     assert!(after != xic && !after.contains("dirty"), "{after}");
 }
 
+/// `scripts/install-built.sh` of `root` in `home`, whose stand-ins are all it
+/// finds of `getcap` and `sudo`: whether it succeeded.
+fn install(root: &Path, home: &Path, arguments: &[&str]) -> bool {
+    let path = format!("{}:/usr/bin:/bin", home.join("stubs").display());
+    let mut command = Command::new("sh");
+    command.arg(root.join("scripts/install-built.sh"));
+    command.args(arguments).env("HOME", home).env("PATH", path);
+    said(&mut command).1
+}
+
 #[test]
 fn a_program_is_built_only_when_the_installed_one_is_not_the_sources() {
     let root = checkout("install");
@@ -111,11 +121,9 @@ fn a_program_is_built_only_when_the_installed_one_is_not_the_sources() {
         built.display()
     );
     program(&home.join(".cargo/bin/cargo"), &cargo);
-    let run = |arguments: &[&str]| {
-        let script = root.join("scripts/install-built.sh");
-        let mut command = Command::new("sh");
-        said(command.arg(script).args(arguments).env("HOME", &*home)).1
-    };
+    program(&home.join("stubs/getcap"), "echo \"$1 cap_sys_nice=ep\"");
+    program(&home.join("stubs/sudo"), "true");
+    let run = |arguments: &[&str]| install(&root, &home, arguments);
     assert!(!run(&["xic", "--check"]), "nothing installed");
     let installed = home.join(".local/bin/xic");
     program(&installed, "echo 'xic 000000000000'");
@@ -153,6 +161,56 @@ fn xic_is_given_its_capability_when_it_is_there_without_it() {
     assert!(!check(), "without it");
     program(&bin.join("getcap"), "echo \"$1 cap_sys_nice=ep\"");
     assert!(check());
+}
+
+#[test]
+fn installing_xic_gives_it_its_capability_in_the_same_step() {
+    let root = checkout("capped");
+    let home = fresh("capped-home");
+    // A file's capability goes when the file is replaced.
+    let cap = home.join("cap");
+    let installed = home.join(".local/bin/xic");
+    let stand_in = home.join("built-xic");
+    let version_sh = root.join("scripts/source-version.sh");
+    let says = format!("echo \"xic $(sh {} xic)\"", version_sh.display());
+    program(&stand_in, &says);
+    let cargo = format!(
+        "[ \"$1\" = --version ] && exit 0\nrm -f {cap}\nmkdir -p {bin}\ncp {from} {to}",
+        cap = cap.display(),
+        bin = installed.parent().unwrap().display(),
+        from = stand_in.display(),
+        to = installed.display(),
+    );
+    program(&home.join(".cargo/bin/cargo"), &cargo);
+    let getcap = format!("[ ! -e {} ] || echo \"$1 cap_sys_nice=ep\"", cap.display());
+    program(&home.join("stubs/getcap"), &getcap);
+    let sudo = format!(
+        "[ \"$*\" = \"setcap cap_sys_nice=ep {}\" ] && : >{}",
+        installed.display(),
+        cap.display()
+    );
+    program(&home.join("stubs/sudo"), &sudo);
+    let run = |arguments: &[&str]| install(&root, &home, arguments);
+    // A fresh install, as fedup does it: the condition, then the hook.
+    assert!(!run(&["xic", "--check"]), "nothing installed");
+    assert!(run(&["xic"]));
+    assert!(cap.exists(), "installed without it");
+    assert!(run(&["xic", "--check"]));
+    // A rebuild over a capped one.
+    write(&root.join("xic/src/main.rs"), "two");
+    program(&installed, "echo 'xic 000000000000'");
+    assert!(!run(&["xic", "--check"]), "another version");
+    assert!(run(&["xic"]));
+    assert!(cap.exists(), "rebuilt without it");
+    // This version but without it: still something to do.
+    fs::remove_file(&cap).unwrap();
+    assert!(!run(&["xic", "--check"]), "no capability");
+    // A sudo that refuses fails the hook, and the next sync asks again.
+    program(&home.join("stubs/sudo"), "exit 1");
+    assert!(!run(&["xic"]));
+    assert!(!run(&["xic", "--check"]));
+    // xiq needs none.
+    assert!(run(&["xiq"]));
 }
 
 /// A login on tty1: the profile in a home where `uwsm`, `niri-session`, xic
@@ -389,6 +447,18 @@ fn a_xic_that_never_got_to_serving_leaves_systemd_alone() {
     bus_stubs(&login.home);
     login.log_in("0");
     assert!(bus_ran(&login.home).is_empty());
+}
+
+/// fedup asks every hook's condition before it runs any, so the capability
+/// cannot be a hook of its own after the install.
+#[test]
+fn fedup_installs_xic_and_caps_it_in_one_hook() {
+    let packages = repo().join("profiles/cachyos/packages.toml");
+    let packages = fs::read_to_string(packages).unwrap();
+    let hook = "{ cmd = \"sh ~/.config/fedup/scripts/install-built.sh xic\", \
+                unless = \"sh ~/.config/fedup/scripts/install-built.sh xic --check\" }";
+    assert!(packages.contains(hook));
+    assert!(!packages.contains("scripts/xic-cap.sh"));
 }
 
 /// The files fedup links into the home, which the session starts by name.

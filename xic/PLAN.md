@@ -813,8 +813,9 @@ boots into xic, niri stays installed as the fallback.
 - **Updating:** `fedup sync` builds and installs xic and xiq into
   `~/.local/bin` whenever the installed one's `--version` is not the sources'
   (`scripts/source-version.sh`, put in by each `build.rs`, also in `xic dump`
-  and the logs), then gives xic `CAP_SYS_NICE` (`scripts/xic-cap.sh`). A
-  running session keeps the old programs until it ends.
+  and the logs). The same step gives xic `CAP_SYS_NICE`
+  (`scripts/xic-cap.sh`), and runs too when only that is missing. A running
+  session keeps the old programs until it ends.
 - **Switching:** the boot lock offers the other compositors; from xic it ends
   xic with `SIGTERM`, which a locked xic obeys.
 - **The desktop session:** once xic serves clients and X11 it runs
