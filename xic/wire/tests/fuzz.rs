@@ -115,6 +115,8 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         zwp_primary_selection_source_v1,
         wp_viewporter,
         wp_viewport,
+        ext_background_effect_manager_v1,
+        ext_background_effect_surface_v1,
         xdg_activation_v1,
         xdg_activation_token_v1,
         zwp_pointer_constraints_v1,
