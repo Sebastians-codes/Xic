@@ -35,6 +35,18 @@ pub const OVERLAY_TEXT: u32 = 0x00_ff66;
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 
+/// Runs xiq: the installed one, or the file `XIC_XIQ` names, as for trying a
+/// build before installing it.
+macro_rules! xiq {
+    ($args:literal) => {
+        &[
+            "sh",
+            "-c",
+            concat!("exec \"${XIC_XIQ:-$HOME/.local/bin/xiq}\" ", $args),
+        ]
+    };
+}
+
 /// What the program binds of SPEC.md run.
 pub fn command(spawn: Spawn) -> &'static [&'static str] {
     match spawn {
@@ -47,24 +59,20 @@ pub fn command(spawn: Spawn) -> &'static [&'static str] {
             "start=$(date +%s); ghostty --gtk-single-instance=false && exit; \
              [ $(($(date +%s) - start)) -lt 5 ] && exec foot",
         ],
-        Spawn::Launcher => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" launcher toggle"],
-        Spawn::PowerMenu => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" launcher power"],
-        Spawn::Lock => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
-        Spawn::Wallpaper => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" wallpaper next"],
-        Spawn::WallpaperPicker => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" wallpaper picker"],
-        Spawn::VolumeUp => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" volume up"],
-        Spawn::VolumeDown => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" volume down"],
-        Spawn::Mute => &[
-            "sh",
-            "-c",
-            "exec \"$HOME/.local/bin/xiq\" volume toggle-mute",
-        ],
+        Spawn::Launcher => xiq!("launcher toggle"),
+        Spawn::PowerMenu => xiq!("launcher power"),
+        Spawn::Lock => xiq!("lock"),
+        Spawn::Wallpaper => xiq!("wallpaper next"),
+        Spawn::WallpaperPicker => xiq!("wallpaper picker"),
+        Spawn::VolumeUp => xiq!("volume up"),
+        Spawn::VolumeDown => xiq!("volume down"),
+        Spawn::Mute => xiq!("volume toggle-mute"),
         Spawn::MicMute => &["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"],
-        Spawn::BrightnessUp => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" brightness up"],
-        Spawn::BrightnessDown => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" brightness down"],
-        Spawn::PlayPause => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" media play-pause"],
-        Spawn::NextSong => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" media next"],
-        Spawn::PreviousSong => &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" media previous"],
+        Spawn::BrightnessUp => xiq!("brightness up"),
+        Spawn::BrightnessDown => xiq!("brightness down"),
+        Spawn::PlayPause => xiq!("media play-pause"),
+        Spawn::NextSong => xiq!("media next"),
+        Spawn::PreviousSong => xiq!("media previous"),
     }
 }
 
@@ -121,8 +129,8 @@ pub struct Privileged {
     pub keep: Keep,
 }
 
-/// xiq is started on xic once it has a backend for it (M5).
-const XIQ: bool = false;
+/// xiq is started with the session: its bar and wallpaper.
+const XIQ: bool = true;
 /// The screen-share portal, once xic serves screen capture.
 const SCREEN_SHARE: bool = false;
 
@@ -130,7 +138,7 @@ const SCREEN_SHARE: bool = false;
 pub const SESSION: [Privileged; 2] = [
     Privileged {
         name: "xiq",
-        argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\""],
+        argv: xiq!(""),
         enabled: XIQ,
         keep: Keep::Running,
     },
@@ -174,7 +182,7 @@ pub const LOCK_BLANK: u32 = 0x00_0000;
 /// Started by its bind; should it die with the screen locked, again.
 pub const LOCKER: Privileged = Privileged {
     name: "the locker",
-    argv: &["sh", "-c", "exec \"$HOME/.local/bin/xiq\" lock"],
+    argv: xiq!("lock"),
     enabled: true,
     keep: Keep::WhileLocked,
 };

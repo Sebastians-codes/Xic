@@ -237,6 +237,8 @@ def prepare(run):
         0o755,
     )
     write(f"{run}/bin/t", f'#!/bin/sh\necho "$PPID" >"{run}/$1"\n', 0o755)
+    # No bar is checked here: something that just stays stands in for xiq.
+    write(f"{run}/bin/xiq", "#!/bin/sh\nexec sleep 600\n", 0o755)
 
 
 class Session:
@@ -255,6 +257,7 @@ class Session:
         env = dict(os.environ, WAYLAND_DISPLAY="kwin", XIC_LOG="info")
         env["PATH"] = f"{run}/bin:{env['PATH']}"
         env["XIC_RENDERER"] = renderer
+        env["XIC_XIQ"] = f"{run}/bin/xiq"
         with open(self.log, "w") as log:
             self.xic = subprocess.Popen([xic], env=env, stdout=log, stderr=log)
         until("xic's socket", lambda: self.alive() and os.path.exists(f"{runtime}/wayland-0"))

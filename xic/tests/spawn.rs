@@ -115,5 +115,5 @@ fn the_lock_bind_asks_for_xiqs_locker() {
         panic!("{:?}", server.spawned());
     };
     let said: Vec<_> = locker.get_args().map(|a| a.to_string_lossy()).collect();
-    assert!(said.join(" ").contains("xiq\" lock"), "{said:?}");
+    assert!(said.join(" ").ends_with("/xiq}\" lock"), "{said:?}");
 }
