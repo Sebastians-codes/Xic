@@ -83,6 +83,10 @@ pub struct Desktop {
     /// What of the monitor is left for the windows; all of it if `None`.
     work: Option<Rect>,
     look: Look,
+    /// The window under the pointer takes the focus.
+    follows_mouse: bool,
+    /// Counts the changes of settings.
+    settings_version: u64,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
 }
@@ -128,6 +132,8 @@ impl Desktop {
             locked: false,
             work: None,
             look: Look::default(),
+            follows_mouse: true,
+            settings_version: 0,
             overlay: None,
         }
     }
@@ -213,6 +219,7 @@ impl Desktop {
         if show != self.overlay_shown() {
             self.overlay = show.then(Overlay::default);
             self.dirty = true;
+            self.settings_touched();
         }
     }
 
@@ -280,7 +287,7 @@ impl Desktop {
             }
             Event::Button { code, pressed } => {
                 if pressed {
-                    self.pressed_past_grab();
+                    self.pressed_to_focus();
                 }
                 self.order(Order::Button { code, pressed });
             }

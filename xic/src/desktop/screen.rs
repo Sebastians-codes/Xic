@@ -28,6 +28,7 @@ impl Desktop {
         self.scale = scale.clamp(scale::ONE, scale::MOST);
         self.fit();
         self.dirty = true;
+        self.settings_touched();
     }
 
     /// Gives the layout the logical size the window and the scale make.

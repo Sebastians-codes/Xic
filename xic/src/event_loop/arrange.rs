@@ -22,6 +22,11 @@ impl EventLoop {
             for wish in self.wishes.drain(..) {
                 self.desktop.wish(wish, now);
             }
+            for asked in self.server.shared.ipc.take_sets() {
+                if let Err(why) = self.desktop.shell_set(&asked.name, &asked.value) {
+                    self.server.refuse_set(&asked, &why);
+                }
+            }
             let covered = self.desktop.covers_top();
             if let Some(work) = self.server.arrange_layers(self.desktop.size(), covered) {
                 self.desktop.set_work_area(work);

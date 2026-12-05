@@ -1,6 +1,7 @@
-//! Focus follows the mouse. Only moving into another window changes focus, so
-//! a resting pointer never takes it back from the keyboard, and the layout
-//! never scrolls for the pointer. While a popup grab is open it is held: the
+//! Focus follows the mouse, unless that is switched off, when a click gives
+//! it. Only moving into another window changes focus, so a resting pointer
+//! never takes it back from the keyboard, and the layout never scrolls for
+//! the pointer. While a popup grab is open it is held: the
 //! pointer may wander, and only a click outside the menu moves the focus.
 
 use layout::{Action, Point, WindowId};
@@ -30,15 +31,17 @@ impl Desktop {
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) {
         self.pointer = Some(Point { x, y });
-        if !self.on_popup && !self.grabbed {
+        if self.follows_mouse && !self.on_popup && !self.grabbed {
             self.point(x, y);
         }
     }
 
-    /// A button going down while the focus is held: outside the menu it ends
-    /// the grab, and the window it lands on gets the focus.
-    pub(super) fn pressed_past_grab(&mut self) {
-        let outside = self.pointer.filter(|_| self.grabbed && !self.on_popup);
+    /// A button going down where moving gave no focus, while it is held by a
+    /// grab or does not follow the mouse: the window it lands on gets it,
+    /// which outside a menu also ends the grab.
+    pub(super) fn pressed_to_focus(&mut self) {
+        let held = self.grabbed || !self.follows_mouse;
+        let outside = self.pointer.filter(|_| held && !self.on_popup);
         if let Some(at) = outside {
             self.hovered = None;
             self.point(at.x, at.y);

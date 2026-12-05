@@ -59,7 +59,7 @@ pub use error::Fault;
 pub use grab::{Grabs, NotGrabbed};
 pub use idle::{Idle, Inhibition, Notification};
 pub use input::{Hit, REPEAT, Seat, Under};
-pub use ipc::{Ipc, Snapshot, WindowInfo, WorkspaceInfo};
+pub use ipc::{Asked, Ipc, SettingInfo, Snapshot, WindowInfo, WorkspaceInfo};
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lock::{Lock, LockRef, LockSurface};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};

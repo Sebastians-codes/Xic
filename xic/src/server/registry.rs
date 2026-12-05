@@ -156,7 +156,7 @@ pub const GLOBALS: &[Global] = &[
     // xic's shell's own.
     Global {
         iface: Iface::XicShellV1,
-        version: 2,
+        version: 3,
         privileged: true,
         enabled: config::SHELL_PROTOCOL,
         bind: handlers::xic_shell_v1::bind,

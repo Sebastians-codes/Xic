@@ -187,6 +187,13 @@ pub enum Seen {
     FocusedOutput(String),
     ShellDone,
     Dumped(String),
+    /// A setting the shell protocol told of.
+    Setting {
+        name: String,
+        value: String,
+        shape: String,
+    },
+    SetRefused(String),
     /// The shell protocol said whether the screen is locked.
     ShellLocked(u32),
     Scale(u32),
