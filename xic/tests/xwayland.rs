@@ -6,6 +6,7 @@ mod client;
 
 use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use client::{LIMIT, Scratch, scratch, screen};
@@ -46,23 +47,45 @@ fn programs_are_told_the_free_display_the_satellite_serves() {
     assert_eq!(terminal_environment(&mut server), Some(":1".into()));
 }
 
-#[test]
-fn a_satellite_that_ends_is_started_again_only_after_a_wait() {
-    let (mut server, dir) = listening("x-again");
-    server.serve_x11("false", dir.to_path_buf());
-    assert_eq!(server.x_display(), Some(1));
-    // The loop learns that it ended.
+/// Turns the loop until the satellite's end has been noticed: a new start is
+/// then what it waits for.
+fn until_it_ended(server: &mut EventLoop) {
     let start = Instant::now();
-    while server.x_display().is_some() {
+    while server.sleep_limit().is_none() {
         assert!(start.elapsed() < LIMIT, "its end went unnoticed");
         server.turn(Some(Duration::from_millis(100))).unwrap();
     }
+}
+
+#[test]
+fn a_satellite_that_ends_is_started_again_after_a_wait_on_the_same_display() {
+    let (mut server, dir) = listening("x-again");
+    server.serve_x11("false", dir.to_path_buf());
+    assert_eq!(server.x_display(), Some(1));
+    until_it_ended(&mut server);
     assert_eq!(server.sleep_limit(), Some(Duration::from_millis(100)));
-    server.turn(Some(Duration::ZERO)).unwrap();
-    assert_eq!(server.x_display(), None, "not before its time");
+    // Meanwhile the display stays ours: programs are told of it, and one that
+    // connects waits for the next satellite.
+    assert_eq!(terminal_environment(&mut server), Some(":1".into()));
+    UnixStream::connect(dir.join(".X11-unix/X1")).expect("held while down");
+    assert!(dir.join(".X1-lock").exists());
     server.advance(Duration::from_millis(100));
     server.turn(Some(Duration::ZERO)).unwrap();
     assert_eq!(server.x_display(), Some(1));
+}
+
+#[test]
+fn a_satellite_given_up_lets_its_display_go() {
+    let (mut server, dir) = listening("x-given-up");
+    server.serve_x11("false", dir.to_path_buf());
+    let start = Instant::now();
+    while server.x_display().is_some() {
+        assert!(start.elapsed() < LIMIT, "never given up");
+        server.advance(Duration::from_secs(1));
+        server.turn(Some(Duration::from_millis(1))).unwrap();
+    }
+    assert!(UnixStream::connect(dir.join(".X11-unix/X1")).is_err());
+    assert!(!dir.join(".X1-lock").exists());
 }
 
 #[test]

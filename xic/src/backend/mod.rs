@@ -27,6 +27,7 @@ pub mod nested;
 pub mod poll;
 pub mod portal;
 pub mod random;
+#[allow(unsafe_code)]
 pub mod satellite;
 pub mod session;
 #[allow(unsafe_code)]
@@ -43,6 +44,8 @@ pub mod tty;
 pub mod udev;
 #[allow(unsafe_code)]
 pub mod waiter;
+#[allow(unsafe_code)]
+pub mod x_display;
 pub mod xcursor;
 
 use std::time::Duration;

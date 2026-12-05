@@ -1,6 +1,7 @@
 //! Keeping X11 programs served: `xwayland-satellite` runs beside xic as an
 //! ordinary client, is started again when it ends, less and less often while
-//! it keeps ending at once, and is given up after too many such ends.
+//! it keeps ending at once, and is given up after too many such ends. The
+//! display is held across those starts, so what programs were told stays true.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -12,7 +13,8 @@ use super::EventLoop;
 use super::restart::Restart;
 use super::sources::Source;
 use crate::backend::control::peer;
-use crate::backend::satellite::{self, Satellite};
+use crate::backend::satellite::Satellite;
+use crate::backend::x_display::XDisplay;
 use crate::log::Level;
 use crate::server::ClientId;
 
@@ -21,13 +23,15 @@ pub(super) struct Xwayland {
     /// What to run, and where X keeps its locks; `None` until asked for.
     wanted: Option<(String, PathBuf)>,
     running: Option<Satellite>,
+    /// The display held for it: from its first start until it is given up.
+    held: Option<XDisplay>,
     restart: Restart,
 }
 
 impl Xwayland {
-    /// The display programs reach X on, while something serves it.
+    /// The display programs reach X on, while one is held.
     pub(super) fn display(&self) -> Option<u32> {
-        self.running.as_ref().map(|s| s.display)
+        self.held.as_ref().map(|d| d.number)
     }
 }
 
@@ -39,7 +43,7 @@ impl EventLoop {
         self.start_satellite();
     }
 
-    /// The display programs reach X on, while something serves it.
+    /// The display programs reach X on, while one is held.
     pub fn x_display(&self) -> Option<u32> {
         self.xwayland.display()
     }
@@ -67,25 +71,31 @@ impl EventLoop {
 
     fn start_satellite(&mut self) {
         let now = self.now();
-        self.xwayland.restart.started(now);
-        let (Some((program, root)), Some(listener)) = (&self.xwayland.wanted, &self.listener)
-        else {
+        let x = &mut self.xwayland;
+        x.restart.started(now);
+        let (Some((program, root)), Some(listener)) = (&x.wanted, &self.listener) else {
             return;
         };
-        let started = satellite::free_display(root)
-            .ok_or_else(|| std::io::Error::other("every X display is taken"))
-            .and_then(|display| {
-                Satellite::start(program, display, |c| listener.child_environment(c))
-            });
+        let new = x.held.is_none();
+        let started = match x.held.take() {
+            Some(held) => Ok(held),
+            None => XDisplay::claim(root),
+        }
+        .and_then(|display| {
+            let running = Satellite::start(program, &display, |c| listener.child_environment(c))?;
+            Ok((display, running))
+        });
         match started {
-            Ok(running) => {
-                let display = running.display;
-                crate::log!(
-                    Level::Info,
-                    "X11 programs can connect with DISPLAY=:{display}"
-                );
-                self.xwayland.running = Some(running);
+            Ok((display, running)) => {
+                let n = display.number;
+                if new {
+                    crate::log!(Level::Info, "X11 programs can connect with DISPLAY=:{n}");
+                } else {
+                    crate::log!(Level::Info, "{program} started again for DISPLAY=:{n}");
+                }
+                (x.held, x.running) = (Some(display), Some(running));
             }
+            // The display is let go: nobody is to wait on what cannot be run.
             Err(error) => {
                 crate::log!(Level::Warn, "{program} could not be started: {error}");
                 self.plan_restart(now);
@@ -95,6 +105,8 @@ impl EventLoop {
 
     fn plan_restart(&mut self, now: Duration) {
         if self.xwayland.restart.ended(now).is_none() {
+            // Those who wait for it are turned away.
+            self.xwayland.held = None;
             crate::log!(Level::Error, "X11 is given up: it kept ending at once");
         }
     }
@@ -104,7 +116,11 @@ impl EventLoop {
             return self.start_satellite();
         }
         if let Some(running) = self.xwayland.running.take() {
-            crate::log!(Level::Warn, "X11 ended: {}", running.reap());
+            let how = running.reap();
+            crate::log!(
+                Level::Warn,
+                "X11 ended: {how}; the system log (journalctl) says why"
+            );
             let now = self.now();
             self.plan_restart(now);
         }

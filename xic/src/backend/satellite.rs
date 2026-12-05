@@ -1,52 +1,49 @@
-//! The process X11 programs go through, `xwayland-satellite`: a free X
-//! display for it, running it as our child, and a descriptor that tells the
-//! loop when it has ended.
+//! The process X11 programs go through, `xwayland-satellite`: running it as
+//! our child on a display xic holds, whose sockets it is handed, and a
+//! descriptor that tells the loop when it has ended.
 
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
-use std::path::Path;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::child::Child;
-
-/// The X displays tried, from `:0` up.
-const DISPLAYS: u32 = 33;
-
-/// The first display with neither a lock file nor a socket under `root`
-/// (`/tmp`, where X keeps them).
-pub fn free_display(root: &Path) -> Option<u32> {
-    (0..DISPLAYS).find(|n| {
-        let lock = root.join(format!(".X{n}-lock"));
-        let socket = root.join(format!(".X11-unix/X{n}"));
-        // A dangling link is taken too.
-        [lock, socket]
-            .iter()
-            .all(|path| path.symlink_metadata().is_err())
-    })
-}
+use super::trusted::keep;
+use super::x_display::XDisplay;
 
 pub struct Satellite {
     child: Child,
-    pub display: u32,
+}
+
+/// Names `display`'s sockets to the program `command` starts, and lets them
+/// through to it. It makes no lock or socket of its own then.
+fn hand_over(command: &mut Command, display: &XDisplay) {
+    let sockets: [RawFd; 2] = display.sockets.each_ref().map(|s| s.as_raw_fd());
+    for socket in sockets {
+        command.arg("-listenfd").arg(socket.to_string());
+    }
+    // SAFETY: between fork and exec only `fcntl` runs, which is safe there.
+    unsafe { command.pre_exec(move || sockets.into_iter().try_for_each(keep)) };
 }
 
 impl Satellite {
     /// Runs `program :display` with what `prepare` adds to its environment.
+    /// Handed sockets, the satellite says what goes wrong in the system log;
+    /// what it says otherwise comes out with ours.
     pub fn start(
         program: &str,
-        display: u32,
+        display: &XDisplay,
         prepare: impl FnOnce(&mut Command),
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
-        command.arg(format!(":{display}")).env_remove("DISPLAY");
         command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .arg(format!(":{}", display.number))
+            .env_remove("DISPLAY");
+        command.stdin(Stdio::null()).stdout(Stdio::null());
         prepare(&mut command);
+        hand_over(&mut command, display);
         Ok(Satellite {
             child: Child::spawn(command)?,
-            display,
         })
     }
 
@@ -76,27 +73,23 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
-    fn root(name: &str) -> Scratch {
-        let dir = Scratch::beside_the_tests(name);
-        fs::create_dir_all(dir.join(".X11-unix")).unwrap();
-        dir
-    }
-
     #[test]
-    fn accepts_the_first_display_nobody_holds() {
-        assert_eq!(free_display(&root("free")), Some(0));
-    }
-
-    #[test]
-    fn rejects_a_display_with_a_lock_or_a_socket() {
-        let dir = root("taken");
-        fs::write(dir.join(".X0-lock"), "1").unwrap();
-        fs::write(dir.join(".X11-unix/X1"), "").unwrap();
-        std::os::unix::fs::symlink("/nowhere", dir.join(".X2-lock")).unwrap();
-        assert_eq!(free_display(&dir), Some(3));
-        for n in 0..DISPLAYS {
-            fs::write(dir.join(format!(".X{n}-lock")), "1").unwrap_or_default();
-        }
-        assert_eq!(free_display(&dir), None);
+    fn the_program_started_gets_both_sockets_and_is_told_their_numbers() {
+        let root = Scratch::beside_the_tests("x-handed");
+        let display = XDisplay::claim(&root).unwrap();
+        let said = root.join("said");
+        let mut command = Command::new("sh");
+        let script = "echo \"$0 $*\"; for fd; do readlink /proc/self/fd/$fd; done; true";
+        command.args(["-c", script, "-"]);
+        command.stdout(fs::File::create(&said).unwrap());
+        hand_over(&mut command, &display);
+        assert!(Child::spawn(command).unwrap().reap().unwrap().success());
+        let said = fs::read_to_string(said).unwrap();
+        let [one, two] = display.sockets.each_ref().map(|s| s.as_raw_fd());
+        let mut lines = said.lines();
+        let told = format!("- -listenfd {one} -listenfd {two}");
+        assert_eq!(lines.next(), Some(told.as_str()));
+        let sockets = lines.filter(|l| l.starts_with("socket:")).count();
+        assert_eq!(sockets, 2, "{said}");
     }
 }
