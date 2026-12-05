@@ -1,10 +1,11 @@
 #!/bin/sh
 # The login session in xic, started by ~/.zprofile on tty1: xic on this
 # terminal, covered and locked from the start, its log in a file. Should it
-# fail within its first seconds, niri is started instead, so that a broken xic
-# never leaves a dead login.
+# end within its first seconds, however it says it ended, niri is started
+# instead, so that a broken xic never leaves a dead login, nor one logging in
+# over and over. Only a switch picked on its boot lock meanwhile is no failure.
 #   XIC_BINARY=PATH       default ~/.local/bin/xic
-#   XIC_FAIL_SECONDS=N    how soon a failure counts, default 10
+#   XIC_FAIL_SECONDS=N    how soon an end counts as a failure, default 10
 set -u
 state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 mkdir -p "$state"
@@ -33,7 +34,12 @@ status=$?
 "$xic" vt-restore >>"$log" 2>&1
 lasted=$(($(date +%s) - started))
 echo "xic-session.sh: xic ended with status $status after $lasted s" >>"$log"
-if [ "$status" -ne 0 ] && [ "$lasted" -lt "$soon" ]; then
-    niri_instead "xic failed after $lasted s"
+if [ "$lasted" -lt "$soon" ]; then
+    picked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/xiq/session" 2>/dev/null)
+    case $status:$picked in
+    # The next login starts what was picked.
+    0:niri | 0:hyprland) ;;
+    *) niri_instead "xic ended after only $lasted s" ;;
+    esac
 fi
 exit "$status"

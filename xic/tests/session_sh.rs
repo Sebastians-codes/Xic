@@ -215,7 +215,7 @@ const XIC: &str = "xic --backend tty lock=1 type=wayland";
 #[test]
 fn a_login_starts_xic_locked_unless_another_was_picked() {
     let login = Login::new("login", "exit 0");
-    assert_eq!(login.log_in("10"), [XIC]);
+    assert_eq!(login.log_in("0"), [XIC]);
     let niri = Login::new("login-niri", "exit 0");
     niri.pick("niri\n");
     assert_eq!(niri.log_in("10"), ["niri-session -l"]);
@@ -224,7 +224,7 @@ fn a_login_starts_xic_locked_unless_another_was_picked() {
     assert_eq!(hyprland.log_in("10"), ["uwsm start hyprland-uwsm.desktop"]);
     let named = Login::new("login-xic", "exit 0");
     named.pick("xic\n");
-    assert_eq!(named.log_in("10"), [XIC]);
+    assert_eq!(named.log_in("0"), [XIC]);
 }
 
 #[test]
@@ -244,10 +244,30 @@ fn a_xic_that_fails_at_once_gives_way_to_niri() {
 }
 
 #[test]
-fn a_xic_that_fails_later_or_ends_well_does_not() {
-    // Every failure is later than no time at all.
-    let late = Login::new("late", "exit 3");
-    assert_eq!(late.log_in("0"), [XIC]);
+fn a_xic_that_ends_at_once_saying_all_went_well_gives_way_too() {
+    // Else tty1 would log in and start it for ever.
+    let login = Login::new("well", "exit 0");
+    assert_eq!(login.log_in("10"), [XIC, "niri-session -l"]);
+}
+
+#[test]
+fn a_xic_that_ends_later_does_not_give_way() {
+    // Every end is later than no time at all.
+    for (name, xic) in [("late", "exit 3"), ("late-well", "exit 0")] {
+        assert_eq!(Login::new(name, xic).log_in("0"), [XIC], "{xic}");
+    }
+}
+
+#[test]
+fn a_switch_picked_on_its_boot_lock_at_once_is_no_failure() {
+    let pick = "echo hyprland >\"$HOME/.local/state/xiq/session\"; exit 0";
+    let login = Login::new("switched", pick);
+    login.pick("xic\n");
+    assert_eq!(login.log_in("10"), [XIC]);
+    assert_eq!(
+        login.log_in("10"),
+        [XIC, "uwsm start hyprland-uwsm.desktop"]
+    );
 }
 
 #[test]
