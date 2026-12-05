@@ -620,7 +620,10 @@ Idle: 0 wakeups."
 
 Part 2 exists: the nested window is drawn by Vulkan by default, into two
 dmabuf images shared with the host (a third only while it holds both), only
-where something changed; clients' shm buffers are textures that their damage
+where something changed. Those images, like the TTY backend's, are allocated
+by `libgbm.so.1`, loaded at run time, and imported into Vulkan in its modifier
+and pitch (`render/vulkan/gbm`): a display may scan them out, and on NVIDIA
+images Vulkan makes itself flicker there. Clients' shm buffers are textures that their damage
 alone is copied into, straight from their memory. Where Vulkan or the host's
 dmabuf feedback is missing, or with `XIC_RENDERER=cpu`, the CPU renderer
 draws into shared memory.
@@ -728,7 +731,7 @@ Part 2 exists: `xic --backend tty` shows on every connector with a display
 (or only `XIC_CONNECTOR`'s) by atomic commits, never blocking. A built-in
 panel runs at the highest rate of its preferred size, any other display at the
 mode it prefers; each has its own CRTC and plane, two scanout images
-(`backend/drm/scanout.rs`) and flips of its own, which pace its monitor alone.
+(`backend/drm/scanout.rs`, allocated by GBM) and flips of its own, which pace its monitor alone.
 The monitors are those of the desktop, named by connector and by what their
 EDID says (`devices/edid.rs`, `pnp.ids`), placed by `config::PLACES` and else
 to the right; the first, the panel, is the backend's own (number 0). A udev

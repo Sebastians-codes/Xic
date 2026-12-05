@@ -5,7 +5,8 @@ use ash::vk;
 use layout::Size;
 
 use super::device::Device;
-use super::export::{self, Export};
+use super::export::Export;
+use super::gbm;
 use super::pipeline::FORMAT;
 use super::{Error, call};
 
@@ -25,6 +26,9 @@ pub struct Image {
     pub fresh: bool,
     /// It belongs to the host between frames.
     pub shared: bool,
+    /// What the memory of a shared one was allocated as; goes after the
+    /// image made over it.
+    buffer: Option<gbm::Buffer>,
 }
 
 impl Drop for Image {
@@ -74,6 +78,7 @@ impl Image {
             first: vk::CommandBuffer::null(),
             fresh: true,
             shared,
+            buffer: None,
         }
     }
 
@@ -112,7 +117,8 @@ impl Image {
         Ok(image)
     }
 
-    /// An image in one of the `modifiers` the host takes, and its dmabuf.
+    /// An image in one of the `modifiers` the display or the host takes, in
+    /// memory GBM allocates for scanout, and its dmabuf.
     pub fn shared(
         device: &Device,
         pool: vk::CommandPool,
@@ -120,11 +126,11 @@ impl Image {
         modifiers: &[u64],
     ) -> Result<(Self, Export), Error> {
         let mut image = Self::empty(device, pool, size, true);
-        let made = export::create(device, size, modifiers)?;
+        let (made, export, buffer) = gbm::create(device, size, modifiers)?;
         (image.raw, image.memory) = (made.image, made.memory);
-        let described = export::describe(device, image.raw, image.memory)?;
+        image.buffer = Some(buffer);
         image.finish(device)?;
-        Ok((image, described))
+        Ok((image, export))
     }
 
     /// Binds the memory, makes the view and the command buffers.

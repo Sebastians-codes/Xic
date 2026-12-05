@@ -8,9 +8,10 @@
 //! clients' buffers are textures that only their damage is copied into
 //! (`cache`, pure, decides what), their dmabufs are
 //! sampled where they are. What the driver compiled is kept on disk
-//! (`store`). All `unsafe` of the renderer is in `loader`, `device`,
-//! `blur`, `buffer`, `image`, `export`, `import`, `hostmem`, `textures`,
-//! `pipeline`,
+//! (`store`). Images shared with a display or host are allocated through GBM
+//! (`gbm`). All `unsafe` of the renderer is in `loader`, `device`,
+//! `blur`, `buffer`, `image`, `export`, `import`, `gbm`, `hostmem`,
+//! `textures`, `pipeline`,
 //! `signal`,
 //! `commands`, `store` and `validation`.
 
@@ -25,6 +26,8 @@ mod commands;
 mod device;
 #[allow(unsafe_code)]
 mod export;
+#[allow(unsafe_code)]
+mod gbm;
 #[allow(unsafe_code)]
 mod hostmem;
 #[allow(unsafe_code)]
@@ -65,6 +68,8 @@ pub enum Error {
     Call(&'static str, vk::Result),
     /// The scene has more rectangles than one frame takes.
     TooMuch,
+    /// No buffers a display can scan out, and why.
+    NoBuffers(String),
     /// Nothing has been sized or drawn yet.
     NoFrame,
     /// A submission could not be waited for: the renderer is done for.
@@ -78,6 +83,7 @@ impl fmt::Display for Error {
             Error::NoDevice(refusal) => write!(f, "no GPU to render with: {refusal}"),
             Error::Call(call, result) => write!(f, "{call} failed: {result}"),
             Error::TooMuch => f.write_str("the scene has too many rectangles"),
+            Error::NoBuffers(why) => write!(f, "no buffers a display can scan out: {why}"),
             Error::NoFrame => f.write_str("no frame has been drawn"),
             Error::Broken => {
                 f.write_str("the GPU did not finish in time: the renderer is unusable")

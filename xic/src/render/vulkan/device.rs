@@ -1,10 +1,13 @@
 //! The instance, the chosen physical device and a device with one graphics
 //! queue, at high priority where the driver lets us.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use ash::vk;
 
+use super::gbm::Gbm;
 use super::loader::{LIBRARY, Loader};
 use super::select::{self, Gpu, PriorityExtension};
 use super::store;
@@ -174,6 +177,9 @@ pub struct Device {
     pub host_alignment: u64,
     /// The widest or highest 2D image it makes.
     pub largest_side: i32,
+    /// The allocator of buffers a display scans out, once one was asked for
+    /// (`gbm`).
+    pub buffers: OnceCell<Rc<Gbm>>,
     // Last: destroyed after the device.
     instance: Instance,
 }
@@ -220,6 +226,7 @@ impl Device {
                 0
             },
             physical,
+            buffers: OnceCell::new(),
             instance,
         })
     }

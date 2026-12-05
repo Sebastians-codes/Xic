@@ -99,7 +99,8 @@ pub fn create(device: &Device, dmabuf: &Dmabuf) -> Result<Imported, Error> {
     // against what the device offers.
     let image = unsafe { device.raw.create_image(&info, None) };
     let image = call("vkCreateImage", image)?;
-    match bind(device, image, dmabuf) {
+    let bound = dmabuf.planes.first().ok_or(Error::NoFrame);
+    match bound.and_then(|first| bind(device, image, &first.fd)) {
         Ok(memory) => Ok(Imported { image, memory }),
         Err(error) => {
             // SAFETY: made above and not handed out.
@@ -109,12 +110,28 @@ pub fn create(device: &Device, dmabuf: &Dmabuf) -> Result<Imported, Error> {
     }
 }
 
-/// Imports the dmabuf's memory for `image` and binds it.
-fn bind(device: &Device, image: vk::Image, dmabuf: &Dmabuf) -> Result<vk::DeviceMemory, Error> {
+/// Imports a dmabuf's memory for `image` and binds it.
+fn bind(device: &Device, image: vk::Image, dmabuf: &OwnedFd) -> Result<vk::DeviceMemory, Error> {
+    let memory = memory(device, image, dmabuf)?;
+    // SAFETY: memory imported for this image, bound once.
+    let bound = unsafe { device.raw.bind_image_memory(image, memory, 0) };
+    if let Err(result) = bound {
+        // SAFETY: allocated above and not handed out.
+        unsafe { device.raw.free_memory(memory, None) };
+        return Err(Error::Call("vkBindImageMemory", result));
+    }
+    Ok(memory)
+}
+
+/// Imports a dmabuf's memory for `image`, which the caller binds.
+pub(super) fn memory(
+    device: &Device,
+    image: vk::Image,
+    dmabuf: &OwnedFd,
+) -> Result<vk::DeviceMemory, Error> {
     let handle = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
     let gone = Error::Call("duplicating a dmabuf", vk::Result::ERROR_TOO_MANY_OBJECTS);
-    let first = dmabuf.planes.first().ok_or(Error::NoFrame)?;
-    let fd = first.fd.try_clone().map_err(|_| gone)?;
+    let fd = dmabuf.try_clone().map_err(|_| gone)?;
     let loader = ash::khr::external_memory_fd::Device::new(device.instance(), &device.raw);
     let mut properties = vk::MemoryFdPropertiesKHR::default();
     // SAFETY: a descriptor we own; the call does not take it.
@@ -142,12 +159,5 @@ fn bind(device: &Device, image: vk::Image, dmabuf: &Dmabuf) -> Result<vk::Device
         // SAFETY: a failed import leaves the descriptor ours: close it.
         drop(unsafe { OwnedFd::from_raw_fd(raw) });
     })?;
-    // SAFETY: memory imported for this image, bound once.
-    let bound = unsafe { device.raw.bind_image_memory(image, memory, 0) };
-    if let Err(result) = bound {
-        // SAFETY: allocated above and not handed out.
-        unsafe { device.raw.free_memory(memory, None) };
-        return Err(Error::Call("vkBindImageMemory", result));
-    }
     Ok(memory)
 }
