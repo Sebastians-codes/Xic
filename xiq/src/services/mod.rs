@@ -21,12 +21,15 @@ pub mod niri_cfg;
 pub mod niri_effects;
 pub mod nightlight;
 pub mod notify;
+#[cfg(test)]
+pub mod orphan;
 pub mod spectrum;
 pub mod tray;
 pub mod wallpaper;
 pub mod sys;
 
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
@@ -129,6 +132,31 @@ pub struct NowPlaying {
     pub art_url: String,
 }
 
+// ------------------------------------------------------------ helpers --
+
+/// Has the kernel kill what `command` starts when the bar ends, however it
+/// ends: a killed bar runs no `Drop`. For helpers that would stay on their
+/// own, never for what is to outlive the bar (apps, the lock screen). The
+/// kernel counts from the thread that starts it, so that one must live as
+/// long as the helper is wanted.
+pub fn dies_with_us(command: &mut Command) -> &mut Command {
+    let us = std::process::id();
+    let tie = move || {
+        // SAFETY: both calls take plain numbers and are safe between fork and
+        // exec.
+        if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // Had we died before that, nothing would ever end it.
+        if unsafe { libc::getppid() } as u32 != us {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
+    };
+    // SAFETY: `tie` allocates nothing and takes no lock.
+    unsafe { command.pre_exec(tie) }
+}
+
 // ------------------------------------------------------ ended services --
 
 /// Whether `poll()`'s `revents` say the other end of a pipe or socket is
@@ -151,7 +179,7 @@ pub struct VolumeEvents {
 impl VolumeEvents {
     /// `None` if `pactl` is not installed (callers then fall back to polling).
     pub fn spawn() -> Option<Self> {
-        let mut child = Command::new("pactl")
+        let mut child = dies_with_us(&mut Command::new("pactl"))
             .arg("subscribe")
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -228,6 +256,12 @@ impl BacklightWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_volume_follower_dies_with_a_killed_bar() {
+        let test = "services::tests::the_volume_follower_dies_with_a_killed_bar";
+        orphan::assert_dies_with_its_parent(test, "pactl", VolumeEvents::spawn);
+    }
 
     #[test]
     fn wpctl_plain_and_muted() {

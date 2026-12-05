@@ -486,6 +486,8 @@ impl Launcher {
         std::thread::spawn(move || {
             let home = std::env::var("HOME").unwrap_or_default();
             let mut cmd = std::process::Command::new("fd");
+            // (This thread waits for it, so it is tied to the bar.)
+            crate::services::dies_with_us(&mut cmd);
             cmd.args(["--absolute-path", "--hidden", "--type", "f"]);
             for ex in [".git", ".cache", "node_modules", "target", ".rustup", ".cargo", ".local/share/Steam"] {
                 cmd.args(["--exclude", ex]);
@@ -802,6 +804,16 @@ mod tests {
             typed(&mut l, query);
             assert_eq!(l.activate(0), Some(effect), "{query}");
         }
+    }
+
+    #[test]
+    fn the_file_index_dies_with_a_killed_bar() {
+        let test = "launcher::tests::the_file_index_dies_with_a_killed_bar";
+        crate::services::orphan::assert_dies_with_its_parent(test, "fd", || {
+            let mut l = Launcher::default();
+            l.ensure_file_index();
+            l
+        });
     }
 
     #[test]
