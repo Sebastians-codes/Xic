@@ -212,7 +212,7 @@ impl AppState {
         // let the compositor center it (top-only anchor). This frame still
         // renders at the acked full width — the scene centers itself, so it
         // looks identical — and the next Configure brings the new size.
-        if !self.outs[i].sized {
+        if !self.outs[i].sized && !self.outs[i].measuring() {
             let o = &mut self.outs[i];
             let sw = if o.screen_w > 0 { o.screen_w } else { o.geom_w };
             if sw > 0 {
@@ -223,7 +223,7 @@ impl AppState {
                     layer.set_size(up(Geom::for_screen(sw).win_w, sc), up(N::SURFACE_H, sc));
                     o.bar_req_h = N::SURFACE_H;
                 }
-                o.sized = true;
+                o.shrunk(Geom::for_screen(sw).win_w);
             }
         }
 

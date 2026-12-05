@@ -164,7 +164,7 @@ impl Dispatch<WlOutput, u32> for AppState {
                 out.dirty_all(); // widgets are per monitor (by name)
                 state.scale_for_name(*data as usize);
             }
-            wl_output::Event::Done => out.dirty_all(),
+            wl_output::Event::Done => out.output_changed(),
             _ => {}
         }
     }
@@ -186,16 +186,10 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for AppState {
         match event {
             zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
                 proxy.ack_configure(serial);
-                // The bar's first Configure (stretched across the top edge)
-                // carries the output's logical width.
-                let s = if kind == Kind::Wall { 1.0 } else { out.ui_scale() };
-                if !panel && out.screen_w == 0 && width > 0 {
-                    out.screen_px = width;
-                    out.screen_w = (width as f32 / out.ui_scale()).round() as u32;
-                    // Everything placed by the screen width can show now
-                    // (widgets skip a monitor until it's known).
-                    out.dirty_all();
+                if !panel {
+                    out.bar_configured(width);
                 }
+                let s = if kind == Kind::Wall { 1.0 } else { out.ui_scale() };
                 let fallback_w = if panel { 0 } else { out.geom_w };
                 let w = if width > 0 { width } else { fallback_w };
                 let h = if height > 0 { height } else if panel { 0 } else { crate::app::up(crate::config::SURFACE_H, s) };

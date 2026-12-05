@@ -38,6 +38,7 @@ mod control;
 mod launcher;
 mod input;
 mod render;
+mod screen;
 mod surface;
 mod sys;
 mod fullbar;

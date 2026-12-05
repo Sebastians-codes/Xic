@@ -572,6 +572,7 @@ pub struct Out {
     pub scale: f32,
     pub rescale: Option<f32>,
     pub sized: bool,
+    pub(crate) measure: super::screen::Measure,
     pub bar: Surf,
     /// Droplet panels: [now playing, calendar, launcher] (see [`Kind::drop_idx`]).
     pub drops: [Drop; KINDS - 1],
@@ -614,6 +615,7 @@ impl Out {
             scale: 1.0,
             rescale: None,
             sized: false,
+            measure: Default::default(),
             bar: Surf::default(),
             drops: Default::default(),
             wall: Default::default(),
