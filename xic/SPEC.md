@@ -109,5 +109,6 @@ the M2 layout spec and the default `config.rs`.
   Electron apps), `QT_QPA_PLATFORMTHEME=kde`,
   `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
 - Autostart: `xiq lock --boot` when tty1 autologin is set up (the lock is
-  the login screen), then `xiq` (the bar, which restarts itself).
+  the login screen), then `xiq` (the bar). xic starts it again when it ends,
+  with a new connection, 0.1 s later the first time.
 - No hotkey overlay.

@@ -1,11 +1,15 @@
-//! When to start a program again that ended: at once is never, the waits grow
-//! while it keeps ending soon, and after too many it is left alone. Pure.
+//! When to start a program again that ended: at once is never, but a first
+//! end is made good almost at once; the waits grow while it keeps ending soon,
+//! and after too many it is left alone. Pure.
 
 use std::time::Duration;
 
-/// The wait before the first new start, doubled for each end that follows
-/// soon, up to the most.
-const FIRST: Duration = Duration::from_secs(1);
+/// The wait before the first new start: short, as what it showed (a bar, a
+/// wallpaper, a locker) is missing meanwhile.
+const FIRST: Duration = Duration::from_millis(100);
+/// The wait after the next end that follows soon, doubled for each one after
+/// that, up to the most.
+const AGAIN: Duration = Duration::from_secs(1);
 const MOST: Duration = Duration::from_secs(30);
 /// Running this long, it ended for a reason of its own: waits start over.
 const SETTLED: Duration = Duration::from_secs(60);
@@ -31,9 +35,10 @@ impl Restart {
             self.quick = 0;
         }
         self.quick += 1;
-        let wait = FIRST
-            .saturating_mul(1 << (self.quick - 1).min(16))
-            .min(MOST);
+        let wait = match self.quick {
+            1 => FIRST,
+            quick => AGAIN.saturating_mul(1 << (quick - 2).min(16)).min(MOST),
+        };
         self.next = (self.quick <= GIVE_UP).then(|| now + wait);
         self.next
     }
@@ -51,16 +56,16 @@ mod tests {
     fn accepts_new_starts_after_longer_and_longer_waits_up_to_the_most() {
         let mut restart = Restart::default();
         let mut now = Duration::ZERO;
-        let waits: Vec<u64> = (0..GIVE_UP)
+        let waits: Vec<u128> = (0..GIVE_UP)
             .map(|_| {
                 restart.started(now);
                 let next = restart.ended(now).expect("another start");
-                let wait = (next - now).as_secs();
+                let wait = (next - now).as_millis();
                 now = next;
                 wait
             })
             .collect();
-        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
+        assert_eq!(waits, [100, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
     }
 
     #[test]
@@ -73,6 +78,7 @@ mod tests {
         restart.started(Duration::ZERO);
         assert_eq!(restart.ended(secs(59)), None);
         restart.started(secs(100));
-        assert_eq!(restart.ended(secs(160)), Some(secs(161)));
+        let soon = Duration::from_millis(100);
+        assert_eq!(restart.ended(secs(160)), Some(secs(160) + soon));
     }
 }
