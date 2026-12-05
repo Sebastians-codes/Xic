@@ -56,7 +56,7 @@ pub use constraints::{Constraint, Dismissed, Grip, Held, Inhibitor, Motion};
 pub use context::Cx;
 pub use cursor::Cursor;
 pub use dmabuf::Offer;
-pub use drag::{Actions, Dnd, Reply};
+pub use drag::{Actions, Dnd, DragIcon, HostDrag, Reply};
 pub use error::Fault;
 pub use grab::{Grabs, NotGrabbed};
 pub use idle::{Idle, Inhibition, Notification};

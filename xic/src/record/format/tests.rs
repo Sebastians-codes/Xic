@@ -1,5 +1,6 @@
 use super::event::MOST_PIXELS;
 use super::*;
+use crate::server::HostDrag;
 use crate::server::{Answer, Motion};
 use crate::surface::dmabuf::Offered;
 use layout::Size;
@@ -81,6 +82,31 @@ fn every_record() -> Vec<Record<'static>> {
             kind: "text/plain".into(),
         },
     ];
+    let entered = HostDrag::Entered {
+        x: -1,
+        y: 7,
+        types: vec!["text/uri-list".into()],
+        actions: 3,
+    };
+    let drags = [
+        entered,
+        HostDrag::Moved { x: 0, y: i32::MIN },
+        HostDrag::Allowed(1),
+        HostDrag::Left,
+        HostDrag::Dropped,
+        HostDrag::Agreed(2),
+        HostDrag::Target(None),
+        HostDrag::Target(Some("text/plain".into())),
+        HostDrag::Action(4),
+        HostDrag::Send {
+            kind: "text/plain".into(),
+            into: (),
+        },
+        HostDrag::Cancelled,
+        HostDrag::Performed,
+        HostDrag::Finished,
+    ];
+    records.extend(drags.map(Record::HostDrag));
     let format = Offered {
         fourcc: 7,
         modifier: u64::MAX,

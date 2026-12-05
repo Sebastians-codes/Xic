@@ -7,6 +7,7 @@ mod buffers;
 mod clipboard;
 mod cursor;
 pub mod dmabuf;
+mod drag;
 mod events;
 mod gpu;
 mod held;
@@ -36,6 +37,7 @@ use clipboard::Clipboards;
 pub use clipboard::FromHost;
 use cursor::Cursors;
 pub use cursor::HostCursor;
+use drag::Drags;
 use objects::Objects;
 use setup::Setup;
 
@@ -65,6 +67,7 @@ pub struct Nested {
     clipboards: Clipboards,
     cursors: Cursors,
     holds: holds::Holds,
+    drags: Drags,
     /// The serial of the host's latest input, to take its selections with.
     input_serial: u32,
     /// The host's keymap and its size, until taken.
@@ -112,6 +115,7 @@ impl Nested {
             clipboards: Clipboards::default(),
             cursors: Cursors::default(),
             holds: holds::Holds::default(),
+            drags: Drags::default(),
             input_serial: 0,
             clock,
         };

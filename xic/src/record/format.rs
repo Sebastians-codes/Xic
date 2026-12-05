@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use crate::backend::Event;
 use crate::desktop;
-use crate::server::{Answer, MOST_TYPES, Trust};
+use crate::server::{Answer, HostDrag, MOST_TYPES, Trust};
 use crate::surface::dmabuf::Offered;
 
+mod drag;
 mod event;
 mod sharing;
 
@@ -17,7 +18,7 @@ use event::{event, put_event};
 
 const MAGIC: &[u8; 6] = b"XICREC";
 /// Raised whenever the meaning of the bytes changes.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// More bytes than one read of a socket brings.
 const MOST_BYTES: usize = 2 * 4096;
@@ -73,6 +74,8 @@ pub enum Record<'a> {
         board: u8,
         kind: String,
     },
+    /// What the host said of a drag; of its descriptor, nothing counts.
+    HostDrag(HostDrag<()>),
     Entropy([u8; 16]),
     /// `xic set` changed a setting.
     Set {
@@ -176,6 +179,7 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             out.push(*board);
             put_text(out, kind);
         }
+        Record::HostDrag(said) => drag::put(out, said),
         Record::Entropy(bytes) => {
             out.push(12);
             out.extend_from_slice(bytes);
@@ -342,6 +346,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         },
         12 => Record::Entropy(body.take(16)?.try_into().ok()?),
         15 => sharing::offer(body)?,
+        19 => drag::drag(body)?,
         16 => Record::Timelines,
         18 => Record::Blurs(body.flag()?),
         17 => Record::Answer(sharing::answer(body)?),

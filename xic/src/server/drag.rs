@@ -1,8 +1,9 @@
-//! Drag and drop between xic's clients: while a button that started it is
+//! Drag and drop. Between xic's clients: while a button that started it is
 //! held, the pointer is the drag's, the surface under it is offered what is
-//! dragged, and the icon, if one was named, goes with the pointer. The host
-//! takes no part.
+//! dragged, and the icon, if one was named, goes with the pointer. Across
+//! nested xic's window the host takes part, as `host` has it.
 
+use wire::codec::{Error, Out};
 use wire::proto::wl_data_device_manager::dnd_action;
 use wire::proto::{Iface, wl_data_device, wl_data_offer, wl_data_source};
 
@@ -14,9 +15,7 @@ const WITH_ACTIONS: u32 = 3;
 
 #[derive(Debug)]
 pub struct Drag {
-    origin: ClientId,
-    /// `None` drags stay within the client that started them.
-    source: Option<u32>,
+    from: From,
     over: Option<Over>,
     /// The origin's surface drawn at the pointer.
     icon: Option<SurfaceId>,
@@ -37,11 +36,52 @@ struct Over {
     action: u32,
 }
 
+/// Whose drag it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum From {
+    /// A client's of ours; without a source it stays within that client.
+    Client {
+        client: ClientId,
+        source: Option<u32>,
+    },
+    /// The host's, with the types it offers and the actions it allows.
+    Host { types: Vec<String>, actions: u32 },
+}
+
+/// Whom what becomes of a drag is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Giver {
+    /// A source of ours.
+    Client {
+        client: ClientId,
+        source: u32,
+    },
+    Host,
+}
+
+impl From {
+    fn giver(&self) -> Option<Giver> {
+        match *self {
+            From::Client { client, source } => {
+                source.map(|source| Giver::Client { client, source })
+            }
+            From::Host { .. } => Some(Giver::Host),
+        }
+    }
+
+    /// The client it began in, if one of ours.
+    fn client(&self) -> Option<ClientId> {
+        match *self {
+            From::Client { client, .. } => Some(client),
+            From::Host { .. } => None,
+        }
+    }
+}
+
 /// A drop whose contents are still being fetched.
 #[derive(Debug)]
 pub struct Dropped {
-    origin: ClientId,
-    source: u32,
+    from: Giver,
     client: ClientId,
     offers: Vec<u32>,
 }
@@ -50,6 +90,19 @@ pub struct Dropped {
 pub struct Dnd {
     held: Option<Drag>,
     dropped: Option<Dropped>,
+    /// A drag of a client's that the host has taken over.
+    exported: Option<Selection>,
+    /// How many drags of the host's there have been: only the latest one's
+    /// offers can be read.
+    host_drags: u32,
+    /// The action the host settled for its latest drag.
+    settled: u32,
+}
+
+impl Dnd {
+    pub(super) fn host_drags(&self) -> u32 {
+        self.host_drags
+    }
 }
 
 /// The one action both sides can do, the preferred one if it is among them.
@@ -91,9 +144,12 @@ impl Cx<'_> {
             let (x, y) = u.hit.origin;
             (x.saturating_add(u.at.0), y.saturating_add(u.at.1))
         };
-        self.shared.dnd.held = Some(Drag {
-            origin: self.client,
+        let from = From::Client {
+            client: self.client,
             source,
+        };
+        self.shared.dnd.held = Some(Drag {
+            from,
             over: None,
             icon,
             at: under.map(on_monitor),
@@ -164,7 +220,7 @@ impl Cx<'_> {
         &mut self,
         surface: u32,
         at: (i32, i32),
-        from: Option<(Selection, &[String], u32)>,
+        from: Option<(Origin, &[String], u32)>,
     ) -> Result<Vec<u32>, Fault> {
         let mut offers = Vec::new();
         let serial = self.shared.next_serial();
@@ -176,8 +232,8 @@ impl Cx<'_> {
                 version,
             };
             let offer = from.and_then(|f| Some((cx.objects.create(object)?, f)));
-            if let Some((id, (source, types, actions))) = offer {
-                let data = Data::Offer(Board::Clipboard, Origin::Drag(source));
+            if let Some((id, (origin, types, actions))) = offer {
+                let data = Data::Offer(Board::Clipboard, origin);
                 cx.resources.set(id, data);
                 cx.send(device, |out| {
                     wl_data_device::ev::data_offer(out, device, id)
@@ -222,38 +278,76 @@ impl Cx<'_> {
         if let Some(over) = &mut drag.over {
             over.accepted = kind.is_some();
         }
-        if let Some(source) = drag.source {
+        if let Some(giver) = drag.from.giver() {
             let kind = kind.map(str::to_owned);
-            self.shared
-                .dnd_replies
-                .push((drag.origin, source, Reply::Target(kind)));
+            self.shared.dnd_replies.push((giver, Reply::Target(kind)));
         }
+    }
+
+    /// An event of an offer, which knows of actions only from version 3 on.
+    pub(super) fn tell_offer(
+        &mut self,
+        offer: u32,
+        write: impl FnOnce(&mut Out) -> Result<(), Error>,
+    ) -> Result<(), Fault> {
+        match matches!(self.resources.data(offer), Data::Offer(..))
+            && self.version(offer) >= WITH_ACTIONS
+        {
+            true => self.send(offer, write),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether this offer is of a drag of the host's dropped on this client.
+    fn dropped_by_host(&self, offer: u32) -> bool {
+        let dropped = self.shared.dnd.dropped.as_ref();
+        dropped.is_some_and(|d| {
+            d.from == Giver::Host && d.client == self.client && d.offers.contains(&offer)
+        })
     }
 
     /// `wl_data_offer.set_actions`.
     pub fn drag_actions(&mut self, offer: u32, actions: u32, preferred: u32) -> Result<(), Fault> {
+        // After a drop that asked, the client names the action it takes; the
+        // host settles it.
+        if self.dropped_by_host(offer) {
+            let wished = Reply::Wished { actions, preferred };
+            self.shared.dnd_replies.push((Giver::Host, wished));
+            return Ok(());
+        }
         if !self.dragged_over(offer) {
             return Ok(());
         }
         let Some(drag) = &mut self.shared.dnd.held else {
             return Ok(());
         };
-        let (Some(over), Some(source)) = (&mut drag.over, drag.source) else {
+        let (Some(over), Some(giver)) = (&mut drag.over, drag.from.giver()) else {
             return Ok(());
         };
-        let Data::Offer(_, Origin::Drag(from)) = self.resources.data(offer) else {
-            return Ok(());
+        let offered = match (self.resources.data(offer), &drag.from) {
+            (Data::Offer(_, Origin::Drag(from)), _) => self.shared.dnd_actions.of(*from),
+            (Data::Offer(_, Origin::HostDrag(_)), From::Host { actions, .. }) => *actions,
+            _ => return Ok(()),
         };
-        let offered = self.shared.dnd_actions.of(*from);
-        let agreed = agree(offered, actions, preferred);
+        // The host settles it for its own drags: it hears what is wished.
+        if giver == Giver::Host {
+            let wished = Reply::Wished { actions, preferred };
+            self.shared.dnd_replies.push((giver, wished));
+        }
+        // The host says nothing anew over another surface that can do what
+        // it had settled.
+        let settled = self.shared.dnd.settled;
+        let agreed = match giver == Giver::Host && actions & settled != 0 {
+            true => settled,
+            false => agree(offered, actions, preferred),
+        };
         if agreed == over.action {
             return Ok(());
         }
         over.action = agreed;
-        let origin = drag.origin;
-        self.shared
-            .dnd_replies
-            .push((origin, source, Reply::Action(agreed)));
+        if giver != Giver::Host {
+            self.shared.dnd_replies.push((giver, Reply::Action(agreed)));
+        }
         self.send(offer, |out| wl_data_offer::ev::action(out, offer, agreed))
     }
 
@@ -265,9 +359,7 @@ impl Cx<'_> {
             return Err(Fault::protocol(offer, code, "nothing was dropped"));
         }
         if let Some(done) = self.shared.dnd.dropped.take() {
-            self.shared
-                .dnd_replies
-                .push((done.origin, done.source, Reply::Finished));
+            self.shared.dnd_replies.push((done.from, Reply::Finished));
         }
         Ok(())
     }
@@ -282,9 +374,7 @@ impl Cx<'_> {
                 false => Reply::Finished,
             };
             if let Some(done) = self.shared.dnd.dropped.take() {
-                self.shared
-                    .dnd_replies
-                    .push((done.origin, done.source, reply));
+                self.shared.dnd_replies.push((done.from, reply));
             }
         }
     }
@@ -295,6 +385,11 @@ impl Cx<'_> {
 pub enum Reply {
     Target(Option<String>),
     Action(u32),
+    /// What the target can do and would rather: for a drag of the host's.
+    Wished {
+        actions: u32,
+        preferred: u32,
+    },
     Finished,
     Cancelled,
 }
@@ -328,7 +423,10 @@ fn fixed(whole: i32) -> wire::codec::Fixed {
     wire::codec::Fixed(whole.saturating_mul(256))
 }
 
+mod host;
 mod pointer;
+
+pub use host::{DragIcon, HostDrag};
 
 #[cfg(test)]
 mod tests {

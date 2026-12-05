@@ -9,7 +9,7 @@ use wire::proto::zwp_primary_selection_offer_v1 as primary_offer;
 use wire::proto::zwp_primary_selection_source_v1 as primary_source;
 use wire::proto::{Iface, wl_data_device, wl_data_offer, wl_data_source};
 
-use super::{ClientId, Cx, Data, Fault, Object, Server};
+use super::{ClientId, Cx, Data, DragIcon, Fault, Object, Server};
 
 /// The most types one source may offer.
 pub const MOST_TYPES: usize = 64;
@@ -51,6 +51,8 @@ pub enum Origin {
     Host,
     /// A drag over, or dropped on, the one offered.
     Drag(Selection),
+    /// A drag of the host's, by its number.
+    HostDrag(u32),
     /// A drag that has moved on.
     Gone,
 }
@@ -86,6 +88,24 @@ pub enum HostOrder {
         kind: String,
         into: OwnedFd,
     },
+    /// Of the host's drag over our window: the type a client would take.
+    DragAccept(Option<String>),
+    /// What a client over which it is can do, and would rather.
+    DragActions { actions: u32, preferred: u32 },
+    /// Have it written into the descriptor.
+    DragReceive { kind: String, into: OwnedFd },
+    /// It was dropped and the client is done with it.
+    DragFinish,
+    /// It came to nothing here.
+    DragAbandon,
+    /// A drag of a client's is the host's from now on.
+    DragStart {
+        types: Vec<String>,
+        actions: u32,
+        icon: Option<DragIcon>,
+    },
+    /// And that one is over.
+    DragEnd,
 }
 
 #[derive(Debug, Default)]
@@ -110,7 +130,7 @@ impl Boards {
         replaced.filter(|&old| self.owner(board) != Some(&Owner::Client(old)))
     }
 
-    fn tell_host(&mut self, order: HostOrder) {
+    pub(super) fn tell_host(&mut self, order: HostOrder) {
         if self.to_host.len() < MOST_ORDERS {
             self.to_host.push(order);
         }
@@ -210,7 +230,7 @@ impl Cx<'_> {
         })
     }
 
-    fn write_into(
+    pub(super) fn write_into(
         &mut self,
         board: Board,
         source: u32,
@@ -298,6 +318,10 @@ impl Server {
             }
             (Origin::Client(s), Some(&Owner::Client(now))) if s == now => {
                 self.on_client(s.client, |cx| cx.write_into(board, s.source, &kind, into));
+            }
+            (Origin::HostDrag(drag), _) if drag == self.shared.dnd.host_drags() => {
+                let order = HostOrder::DragReceive { kind, into };
+                self.shared.boards.tell_host(order);
             }
             (Origin::Drag(s), _) => {
                 self.on_client(s.client, |cx| match cx.resources.data(s.source) {

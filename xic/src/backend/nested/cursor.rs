@@ -1,4 +1,5 @@
-//! The pointer over our window looks as the client under it wants.
+//! The pointer over our window looks as the client under it wants; and the
+//! buffers of small pictures such as it.
 
 use std::io;
 
@@ -38,14 +39,27 @@ impl Default for Kept {
     }
 }
 
+/// A buffer holding a small picture, its pool and the pixels' memory.
+pub struct Picture {
+    pool: u32,
+    buffer: u32,
+    _mapping: Mapping,
+}
+
+impl Picture {
+    pub(super) fn buffer(&self) -> u32 {
+        self.buffer
+    }
+}
+
 #[derive(Default)]
 pub struct Cursors {
     kept: Kept,
     /// The pointer's latest enter serial, while it is on our window.
     pub entered: Option<u32>,
     surface: u32,
-    /// The pool and buffer the cursor surface shows.
-    image: Option<(u32, u32, Mapping)>,
+    /// What the cursor surface shows.
+    image: Option<Picture>,
 }
 
 impl Nested {
@@ -108,30 +122,51 @@ impl Nested {
             self.send(|out| wl_compositor::req::create_surface(out, compositor, surface))?;
             self.cursors.surface = surface;
         }
+        let picture = self.picture_buffer(size, pixels)?;
+        let (buffer, surface) = (picture.buffer, self.cursors.surface);
+        let (w, h) = size;
+        self.send(|out| {
+            wl_surface::req::attach(out, surface, Some(buffer), 0, 0)?;
+            wl_surface::req::damage_buffer(out, surface, 0, 0, w, h)?;
+            wl_surface::req::commit(out, surface)
+        })?;
+        match self.cursors.image.replace(picture) {
+            // The new buffer replaced it on the surface already.
+            Some(old) => self.drop_picture(old),
+            None => Ok(()),
+        }
+    }
+
+    /// A buffer of premultiplied ARGB rows to attach to a surface.
+    pub(super) fn picture_buffer(
+        &mut self,
+        (w, h): (i32, i32),
+        pixels: &[u32],
+    ) -> io::Result<Picture> {
         let mut mapping = Mapping::new(pixels.len())?;
         mapping.pixels().copy_from_slice(pixels);
         let (pool, buffer) = (
             self.objects.add(Role::Pool)?,
             self.objects.add(Role::CursorBuffer)?,
         );
-        let (shm, surface) = (self.setup.shm, self.cursors.surface);
+        let shm = self.setup.shm;
         let (fd, bytes) = (mapping.share()?, mapping.bytes() as i32);
-        let (w, h) = size;
         self.send(|out| {
             wl_shm::req::create_pool(out, shm, pool, fd, bytes)?;
             let format = wl_shm::format::ARGB8888;
-            wl_shm_pool::req::create_buffer(out, pool, buffer, 0, w, h, w * 4, format)?;
-            wl_surface::req::attach(out, surface, Some(buffer), 0, 0)?;
-            wl_surface::req::damage_buffer(out, surface, 0, 0, w, h)?;
-            wl_surface::req::commit(out, surface)
+            wl_shm_pool::req::create_buffer(out, pool, buffer, 0, w, h, w * 4, format)
         })?;
-        match self.cursors.image.replace((pool, buffer, mapping)) {
-            // The new buffer replaced it on the surface already.
-            Some((pool, buffer, _)) => self.send(|out| {
-                wl_buffer::req::destroy(out, buffer)?;
-                wl_shm_pool::req::destroy(out, pool)
-            }),
-            None => Ok(()),
-        }
+        Ok(Picture {
+            pool,
+            buffer,
+            _mapping: mapping,
+        })
+    }
+
+    pub(super) fn drop_picture(&mut self, picture: Picture) -> io::Result<()> {
+        self.send(|out| {
+            wl_buffer::req::destroy(out, picture.buffer)?;
+            wl_shm_pool::req::destroy(out, picture.pool)
+        })
     }
 }

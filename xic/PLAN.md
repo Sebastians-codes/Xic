@@ -674,9 +674,21 @@ at 59 FPS through xic against 60 straight on KWin.
 Part 1 exists: client cursors (shapes and surfaces, passed to the host),
 clipboard and primary selection shared with the host by passing descriptors,
 drag and drop between xic's clients, xdg-activation, viewporter,
-fractional-scale (always 1), presentation-time and popup constraints. Not
-yet in these: drag and drop with the host. A drag's icon is drawn at the
-pointer over everything while the drag lasts.
+fractional-scale (always 1), presentation-time and popup constraints. A
+drag's icon is drawn at the pointer over everything while the drag lasts.
+
+Nested, drags cross the window's edge both ways (`server/drag/host.rs`,
+`backend/nested/drag.rs`). The host's drag over the window is a drag of xic's
+that the host drives: each client under it gets an offer, its accepts and
+actions go to the host's offer, the action the host settles comes back, and
+`receive` hands the client's descriptor to the host. Only the latest host
+drag's offers can be read. A client's drag whose pointer leaves the window
+(the host's grab keeps reporting it there) is started anew on the host with
+the button press's serial and a source that speaks for the client's; if the
+host doesn't take it, the button's release still reaches xic, which cancels
+the drag. Its icon goes along as a picture of the icon surface's own shared
+memory pixels, taken then: one drawn as a dmabuf, subsurfaces and later
+changes are not passed on.
 
 Part 2a exists: pointer lock and confinement, relative pointer motion and
 shortcut inhibiting for clients; constraints and relative motion are asked of

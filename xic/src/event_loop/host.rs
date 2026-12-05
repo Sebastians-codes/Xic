@@ -10,7 +10,7 @@ use crate::backend::fence::Timelines;
 use crate::backend::nested::{FromHost, HostCursor};
 use crate::backend::syncobj;
 use crate::log::Level;
-use crate::server::Cursor;
+use crate::server::{Cursor, HostDrag};
 
 impl EventLoop {
     /// Reads the host and feeds what it said back in as inputs.
@@ -27,6 +27,7 @@ impl EventLoop {
         let offer = nested.take_offer();
         let mut clipboard = std::mem::take(&mut self.from_host);
         nested.take_clipboard(&mut clipboard);
+        let mut drags = nested.take_drags().into_iter().peekable();
         if let Some((node, formats)) = offer {
             self.offer_dmabuf(node, formats);
             match syncobj::Device::open(node) {
@@ -38,8 +39,15 @@ impl EventLoop {
         if let Some((keymap, size)) = keymap {
             self.input(Input::Keymap(keymap, size));
         }
-        for event in heard.drain(..) {
+        // What was said of drags comes between the events it came between.
+        for (at, event) in heard.drain(..).enumerate() {
+            while let Some((_, said)) = drags.next_if(|d| d.0 <= at) {
+                self.input(Input::HostDrag(said));
+            }
             self.input(Input::Backend(event));
+        }
+        for (_, said) in drags {
+            self.input(Input::HostDrag(said));
         }
         self.heard = heard;
         for said in clipboard.drain(..) {
@@ -59,6 +67,24 @@ impl EventLoop {
         };
         if let Some(can) = nested.take_blurs() {
             self.input(Input::RendererBlurs(can));
+        }
+    }
+
+    /// A drag across our window moves the pointer as any motion does.
+    pub(super) fn host_drag(&mut self, said: HostDrag) {
+        let moved = match said {
+            HostDrag::Entered { x, y, .. } | HostDrag::Moved { x, y } => {
+                Some(Event::Pointer { x, y })
+            }
+            HostDrag::Left => Some(Event::PointerLeft),
+            _ => None,
+        };
+        if moved.is_some() {
+            self.server.user_active();
+        }
+        self.server.host_drag(said);
+        if let Some(event) = moved {
+            self.point(event);
         }
     }
 

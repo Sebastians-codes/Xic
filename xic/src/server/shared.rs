@@ -34,7 +34,7 @@ pub struct Shared {
     pub dnd: Dnd,
     pub dnd_actions: Actions,
     /// What drag targets said, until their sources are told.
-    pub dnd_replies: Vec<(ClientId, u32, Reply)>,
+    pub(crate) dnd_replies: Vec<(drag::Giver, Reply)>,
     /// Data sources destroyed since the last look.
     pub gone_sources: Vec<(ClientId, u32)>,
     /// The session lock.

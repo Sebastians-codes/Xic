@@ -63,6 +63,25 @@ impl EventLoop {
             .or_else(|| layer(Plane::Beneath))
     }
 
+    /// The pointer moved, or left: the desktop and the server hear of it.
+    pub(super) fn point(&mut self, event: Event) {
+        if let Event::Pointer { x, y } = event {
+            let above = self.above_windows(Point { x, y });
+            self.desktop.set_on_popup(above);
+        }
+        self.desktop.handle(event, self.server.shared.now);
+        self.user_moved(event);
+    }
+
+    /// Hands the host a client's drag that is off our window.
+    fn drag_across_the_edge(&mut self) {
+        let size = self.desktop.size();
+        let off = |p: Point| !(0..size.w).contains(&p.x) || !(0..size.h).contains(&p.y);
+        if self.desktop.pointer().is_some_and(off) {
+            self.server.export_drag();
+        }
+    }
+
     /// Tells the server what is under the pointer now: it moves, and so do
     /// the surfaces beneath it.
     pub(super) fn follow_pointer(&mut self) {
@@ -118,6 +137,7 @@ impl EventLoop {
         if let Some((x, y)) = self.server.shared.warp.take() {
             self.desktop.warp(Point { x, y });
         }
+        self.drag_across_the_edge();
         self.follow_pointer();
         self.server.update_constraint();
         self.server.update_inhibitors();

@@ -277,6 +277,11 @@ impl Server {
 
     pub(super) fn button(&mut self, code: u32, pressed: bool) {
         hold(&mut self.shared.seat.buttons, code, pressed);
+        // The host keeps the release of a drag it took over: this one it
+        // didn't take.
+        if !pressed && self.abandon_export() {
+            return;
+        }
         if self.dragging() {
             if self.shared.seat.buttons.is_empty() {
                 self.drag_release();

@@ -35,6 +35,8 @@ pub enum Role {
     /// An offer, named by the host.
     Offer(Board),
     Source(Board),
+    /// Our source of a drag the host runs.
+    DragSource,
     FrameCallback,
     Presentation,
     /// The host's word on when our picture of this number was shown.

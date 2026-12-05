@@ -77,6 +77,11 @@ impl EventLoop {
                 board: board as u8,
                 kind: kind.clone(),
             }),
+            Input::HostDrag(ref said) => {
+                if let Ok(said) = said.with(|_| Ok(())) {
+                    self.record(&Record::HostDrag(said));
+                }
+            }
             Input::Entropy(bytes) => self.record(&Record::Entropy(bytes)),
             Input::RendererBlurs(can) => self.record(&Record::Blurs(can)),
             Input::Set { ref key, ref value } => self.record(&Record::Set {

@@ -134,6 +134,9 @@ impl Nested {
             Role::RelativeManager,
         ];
         let chosen = self.setup.choose()?;
+        // The data device manager is the seventh we want, the compositor the
+        // first.
+        self.drags.versions = [6, 0].map(|at: usize| chosen[at].map_or(0, |(_, v)| v));
         let mut ids = [0; WANTED.len()];
         let vulkan = matches!(self.painter, Painter::Awaiting(_));
         for (index, choice) in chosen.into_iter().enumerate() {

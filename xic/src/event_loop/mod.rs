@@ -48,7 +48,9 @@ use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::record::{Record, Recorder};
 use crate::render::scene::Scene;
-use crate::server::{Answers, Board, ClientId, Order, Server, Settings, Snapshot, Trust, Wish};
+use crate::server::{
+    Answers, Board, ClientId, HostDrag, Order, Server, Settings, Snapshot, Trust, Wish,
+};
 use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 
@@ -82,6 +84,8 @@ pub enum Input {
     HostSelection(Board, Option<Vec<String>>),
     /// The host wants what our clients copied, written into the descriptor.
     HostWants(Board, String, OwnedFd),
+    /// What the host said of a drag across our window.
+    HostDrag(HostDrag),
     /// `xic set` changed a setting.
     Set {
         key: String,
@@ -372,6 +376,7 @@ impl EventLoop {
             Input::Keymap(keymap, size) => self.server.set_keymap(keymap, size),
             Input::HostSelection(board, types) => self.server.host_selection(board, types),
             Input::HostWants(board, kind, into) => self.server.host_wants(board, &kind, into),
+            Input::HostDrag(said) => self.host_drag(said),
             Input::Entropy(bytes) => self.server.shared.tokens.add_entropy(bytes),
             Input::Set { key, value } => self.set(&key, &value),
             Input::RendererBlurs(can) => self.server.renderer_blurs(can),

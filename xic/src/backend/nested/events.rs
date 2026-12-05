@@ -17,8 +17,8 @@ use wire::proto::{
 };
 
 use super::objects::Role;
-use super::timing;
 use super::{Nested, broken, read_error};
+use super::{drag, timing};
 use crate::backend::Event;
 use crate::backend::drm_node::DrmNode;
 use crate::config;
@@ -45,6 +45,7 @@ pub(super) enum Heard {
     Selected(Board, Option<u32>),
     Wants(Board, String, OwnedFd),
     Cancelled(Board),
+    Drag(drag::Heard),
     BufferFree(u32),
     Keymap(OwnedFd, u32),
     FrameShown,
@@ -91,7 +92,10 @@ impl Nested {
             }
             _ => hear(role, message.opcode, &mut message.args).map_err(malformed)?,
         };
-        self.react(id, heard, events)?;
+        match heard {
+            Heard::Drag(heard) => self.dragged(id, heard, events.len())?,
+            heard => self.react(id, heard, events)?,
+        }
         Ok(true)
     }
 
@@ -140,6 +144,9 @@ impl Nested {
             }
             Heard::Input(serial, event) => {
                 self.input_serial = serial;
+                if matches!(event, Event::Button { pressed: true, .. }) {
+                    self.drags.press = serial;
+                }
                 events.push(event);
                 Ok(())
             }
@@ -154,6 +161,8 @@ impl Nested {
                 Ok(())
             }
             Heard::Cancelled(board) => self.cancelled(board, from),
+            // Taken where the events are counted.
+            Heard::Drag(_) => Ok(()),
             Heard::BufferFree(serial) => {
                 self.release(serial);
                 Ok(())
@@ -284,7 +293,12 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
         }
         Role::Offer(Board::Clipboard) => match wl_data_offer::Event::parse(opcode, args)? {
             wl_data_offer::Event::Offer { mime_type } => Heard::OfferType(mime_type.to_owned()),
-            _ => Heard::Nothing,
+            wl_data_offer::Event::SourceActions { source_actions } => {
+                Heard::Drag(drag::Heard::Allows(source_actions))
+            }
+            wl_data_offer::Event::Action { dnd_action } => {
+                Heard::Drag(drag::Heard::Settled(dnd_action))
+            }
         },
         Role::Offer(Board::Primary) => match primary_offer::Event::parse(opcode, args)? {
             primary_offer::Event::Offer { mime_type } => Heard::OfferType(mime_type.to_owned()),
@@ -302,6 +316,7 @@ fn hear(role: Role, opcode: u16, args: &mut Args<'_, '_>) -> Result<Heard, Error
             }
             primary_source::Event::Cancelled => Heard::Cancelled(Board::Primary),
         },
+        Role::DragSource => Heard::Drag(drag::source(wl_data_source::Event::parse(opcode, args)?)),
         Role::Buffer(serial) => {
             wl_buffer::Event::parse(opcode, args)?;
             Heard::BufferFree(serial)
@@ -354,8 +369,7 @@ fn data_device(event: wl_data_device::Event) -> Heard {
     match event {
         wl_data_device::Event::DataOffer { id } => Heard::Offered(Board::Clipboard, id),
         wl_data_device::Event::Selection { id } => Heard::Selected(Board::Clipboard, id),
-        // Dragging from the host onto xic is not served yet.
-        _ => Heard::Nothing,
+        event => drag::device(event).map_or(Heard::Nothing, Heard::Drag),
     }
 }
 

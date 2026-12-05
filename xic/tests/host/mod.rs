@@ -76,6 +76,10 @@ pub struct Host {
     pub buffers: Vec<(u32, Buffer)>,
     pub seen: Seen,
     pub sharing: sharing::Sharing,
+    /// Surfaces besides the window's that had a buffer attached, and where
+    /// they were offset to.
+    pub attached_elsewhere: Vec<(u32, Option<u32>)>,
+    pub offsets: Vec<(u32, i32, i32)>,
     pub display: presentation::Display,
     pub holds: holds::Holds,
     pub size: (i32, i32),
@@ -131,6 +135,8 @@ impl Host {
             buffers: Vec::new(),
             seen: Seen::default(),
             sharing: Default::default(),
+            attached_elsewhere: Vec::new(),
+            offsets: Vec::new(),
             display: Default::default(),
             holds: Default::default(),
             size,
@@ -300,7 +306,7 @@ enum Reply {
 mod holds;
 pub mod presentation;
 mod requests;
-mod sharing;
+pub mod sharing;
 pub mod strict;
 
 impl Host {

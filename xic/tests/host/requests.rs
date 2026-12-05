@@ -66,9 +66,13 @@ impl Host {
             Iface::WlSurface if id == self.surface => {
                 self.surface_request(opcode, args, replies)?;
             }
-            Iface::WlSurface => {
-                wl_surface::Request::parse(opcode, args)?;
-            }
+            Iface::WlSurface => match wl_surface::Request::parse(opcode, args)? {
+                wl_surface::Request::Attach { buffer, .. } => {
+                    self.attached_elsewhere.push((id, buffer));
+                }
+                wl_surface::Request::Offset { x, y } => self.offsets.push((id, x, y)),
+                _ => {}
+            },
             Iface::WlDataDeviceManager
             | Iface::WlDataSource
             | Iface::WlDataDevice

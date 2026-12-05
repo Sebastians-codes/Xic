@@ -141,6 +141,7 @@ impl Replayed {
             Record::HostWants { board, kind } => {
                 Input::HostWants(of(board), kind, shm::anonymous(0)?)
             }
+            Record::HostDrag(said) => Input::HostDrag(said.with(|()| shm::anonymous(0))?),
             Record::Entropy(bytes) => Input::Entropy(bytes),
             Record::Set { key, value } => Input::Set { key, value },
             Record::Blurs(can) => Input::RendererBlurs(can),

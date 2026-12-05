@@ -5,7 +5,7 @@ use super::{ClientId, Cx, Server};
 use crate::surface::SurfaceId;
 use crate::surface::shm::{Memory, XRGB8888};
 
-/// The widest or highest cursor surface passed on.
+/// The widest or highest cursor or drag icon passed on.
 const MOST: i32 = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,11 +61,15 @@ impl Cx<'_> {
         }
     }
 
-    /// The cursor surface's pixels as premultiplied ARGB, and its size.
-    fn cursor_pixels(&mut self, surface: SurfaceId, into: &mut Vec<u32>) -> Option<(i32, i32)> {
+    /// A surface's own pixels as premultiplied ARGB, and their size.
+    pub(super) fn surface_pixels(
+        &mut self,
+        surface: SurfaceId,
+        into: &mut Vec<u32>,
+    ) -> Option<(i32, i32)> {
         let current = &self.resources.surfaces.get(surface)?.current;
         let buffer = self.resources.shm.buffer(current.buffer?.buffer)?;
-        // A cursor shared as a dmabuf can't be read: the usual one shows.
+        // One shared as a dmabuf can't be read: the host shows its own.
         let Memory::Pool(pool) = buffer.memory else {
             return None;
         };
@@ -102,7 +106,7 @@ impl Server {
         };
         let mut size = None;
         self.on_client(client, |cx| {
-            size = cx.cursor_pixels(surface, into);
+            size = cx.surface_pixels(surface, into);
             Ok(())
         });
         size
