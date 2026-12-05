@@ -251,7 +251,11 @@ impl Inputs {
                     let pixels = mm[axis] * config::SCROLL_PIXELS_PER_MM * sign;
                     let value = (pixels * 256.0).round() as i32;
                     if value != 0 {
-                        out.push(Event::Axis { horizontal, value });
+                        out.push(Event::Axis {
+                            horizontal,
+                            value,
+                            v120: 0,
+                        });
                     }
                 }
             }
@@ -311,6 +315,7 @@ fn wheel(plugged: &mut Plugged, wheels: [i32; 2], out: &mut Vec<Event>) {
         let scroll = Event::Axis {
             horizontal,
             value: (pixels * 256.0).round() as i32,
+            v120: if horizontal { turned } else { -turned },
         };
         plugged.rest[axis] += turned;
         let steps = plugged.rest[axis] / WHEEL_STEP;

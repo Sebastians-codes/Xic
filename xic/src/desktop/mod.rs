@@ -274,7 +274,11 @@ impl Desktop {
                     self.apply(Action::WheelWorkspace(to));
                 }
             }
-            Event::Axis { horizontal, value } => self.scroll(horizontal, value),
+            Event::Axis {
+                horizontal,
+                value,
+                v120,
+            } => self.scroll(horizontal, value, v120),
             // The next frame of whatever moves.
             Event::Frame if self.animating() => {
                 self.apply(Action::Tick);

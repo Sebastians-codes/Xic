@@ -62,7 +62,7 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::zxdg_decoration_manager_v1::bind,
     ),
-    core(Iface::WlSeat, 7, handlers::wl_seat::bind),
+    core(Iface::WlSeat, 8, handlers::wl_seat::bind),
     core(
         Iface::WlDataDeviceManager,
         3,

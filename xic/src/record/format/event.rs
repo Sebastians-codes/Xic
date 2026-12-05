@@ -35,9 +35,24 @@ pub(super) fn put_event(out: &mut Vec<u8>, event: Event) {
             group,
         } => tagged(10, &[depressed, latched, locked, group]),
         Event::Button { code, pressed } => tagged(11, &[code, pressed.into()]),
-        Event::Axis { horizontal, value } => {
-            tagged(12, &[horizontal.into(), value.cast_unsigned()]);
-        }
+        // A scroll of no wheel is held as before wheels were told apart.
+        Event::Axis {
+            horizontal,
+            value,
+            v120: 0,
+        } => tagged(12, &[horizontal.into(), value.cast_unsigned()]),
+        Event::Axis {
+            horizontal,
+            value,
+            v120,
+        } => tagged(
+            20,
+            &[
+                horizontal.into(),
+                value.cast_unsigned(),
+                v120.cast_unsigned(),
+            ],
+        ),
         Event::Composed { picture } => tagged(13, &[picture]),
         Event::Presented {
             picture,
@@ -101,6 +116,12 @@ pub(super) fn event(body: &mut Bytes<'_>) -> Option<Event> {
         12 => Event::Axis {
             horizontal: body.flag()?,
             value: body.i32()?,
+            v120: 0,
+        },
+        20 => Event::Axis {
+            horizontal: body.flag()?,
+            value: body.i32()?,
+            v120: body.i32()?,
         },
         13 => Event::Composed {
             picture: body.u32()?,

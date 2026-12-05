@@ -35,6 +35,7 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
                 code: button,
                 pressed: state == wl_pointer::button_state::PRESSED,
             }),
+            wl_pointer::Event::AxisValue120 { value120, .. } => Some(Seen::Clicks(value120)),
             wl_pointer::Event::Axis { axis, value, .. } => Some(Seen::Axis {
                 horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,
                 value: value.0,

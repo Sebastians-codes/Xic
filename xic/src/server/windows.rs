@@ -311,7 +311,11 @@ impl Server {
             } => self.modifiers([depressed, latched, locked, group]),
             Order::RepeatInfo { rate, delay } => self.repeat_info(rate, delay),
             Order::Button { code, pressed } => self.button(code, pressed),
-            Order::Axis { horizontal, value } => self.axis(horizontal, value),
+            Order::Axis {
+                horizontal,
+                value,
+                v120,
+            } => self.axis(horizontal, value, v120),
         }
     }
 
