@@ -4,7 +4,7 @@ use wire::proto::xdg_toplevel::state;
 use wire::proto::{xdg_popup, xdg_surface, xdg_toplevel};
 
 use super::{Cx, Fault};
-use crate::shell::{Kind, Shape, XdgId};
+use crate::shell::{Kind, Parent, Shape, XdgId};
 
 /// Versions of `xdg_toplevel` that know a state.
 const TILED_SINCE: u32 = 2;
@@ -93,7 +93,7 @@ impl Cx<'_> {
         for index in 0..self.resources.shell.capacity() {
             let child = self.resources.shell.at(index).filter(|&c| {
                 let x = self.resources.shell.get(c);
-                x.is_some_and(|x| matches!(&x.kind, Kind::Popup(p) if p.parent == id))
+                x.is_some_and(|x| matches!(&x.kind, Kind::Popup(p) if p.parent == Parent::Xdg(id)))
             });
             if let Some(child) = child {
                 self.dismiss(child)?;

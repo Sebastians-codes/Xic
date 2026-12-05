@@ -49,10 +49,20 @@ impl Toplevel {
     }
 }
 
+/// What a popup is placed against.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Parent {
+    Xdg(XdgId),
+    /// A `zwlr_layer_surface_v1`, by its object.
+    Layer(u32),
+    /// Another protocol has yet to name it: the positioner waits for it.
+    Awaited(Positioner),
+}
+
 #[derive(Debug)]
 pub struct Popup {
     pub object: u32,
-    pub parent: XdgId,
+    pub parent: Parent,
     /// Relative to the parent's window geometry.
     pub place: Rect,
     /// It asked to be dismissed when focus goes elsewhere.
@@ -159,7 +169,7 @@ impl Shell {
         found.map(|(id, _)| id)
     }
 
-    pub fn has_popup_on(&self, parent: XdgId) -> bool {
+    pub fn has_popup_on(&self, parent: Parent) -> bool {
         self.iter()
             .any(|(_, x)| matches!(&x.kind, Kind::Popup(p) if p.parent == parent))
     }

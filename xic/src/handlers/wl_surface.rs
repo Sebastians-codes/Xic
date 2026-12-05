@@ -3,10 +3,10 @@
 pub(crate) mod synced;
 
 use wire::proto::wl_surface::{Request, error};
-use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel};
+use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Hold, Object, Resources, Waits, WindowRef, Wish};
-use crate::shell::{Commit, Kind, Shape, XdgId};
+use crate::shell::{Commit, Kind, Parent, Shape, XdgId};
 use crate::surface::region::add_damage;
 use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
 
@@ -27,7 +27,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             let resources = &mut *cx.resources;
             resources.sync.forget(|s| s.surface == surface);
             resources.lock_surfaces.retain(|l| l.surface != surface);
-            cx.remove_layer(|l| l.surface == surface);
+            cx.remove_layer(|l| l.surface == surface)?;
             let resources = &mut *cx.resources;
             resources.surfaces.destroy(surface, &mut resources.effects);
             cx.shared.changed = true;
@@ -207,7 +207,7 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
     committed.map_err(|why| refused(cx, id, surface, why))?;
     cx.settle_surfaces()?;
     cx.lock_committed(surface)?;
-    cx.layer_committed(surface);
+    cx.layer_committed(surface)?;
     cx.shared.changed = true;
     cx.cursor_committed(surface);
     cx.constraints_committed(surface);
@@ -261,6 +261,10 @@ fn shell_commit(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<(XdgId, Co
         let code = xdg_toplevel::error::INVALID_SIZE;
         return Err(Fault::protocol(object, code, "minimum above maximum"));
     }
+    if matches!(&x.kind, Kind::Popup(p) if matches!(p.parent, Parent::Awaited(_))) {
+        let code = xdg_wm_base::error::INVALID_POPUP_PARENT;
+        return Err(Fault::protocol(x.base, code, "no parent was named"));
+    }
     let xdg_object = x.object;
     let happened = cx.resources.shell.commit(xdg, content).map_err(|_| {
         let code = xdg_surface::error::UNCONFIGURED_BUFFER;
@@ -295,10 +299,10 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
             cx.shared.wishes.push(Wish::Mapped { window, fullscreen });
             Ok(())
         }
-        (Commit::Unmap, Some(_)) => super::xdg_toplevel::dismiss_popups(cx, xdg),
+        (Commit::Unmap, Some(_)) => super::xdg_toplevel::dismiss_popups(cx, Parent::Xdg(xdg)),
         (Commit::Unmap, None) => {
             // `commit` already reset the exchange; report the window gone.
-            super::xdg_toplevel::dismiss_popups(cx, xdg)?;
+            super::xdg_toplevel::dismiss_popups(cx, Parent::Xdg(xdg))?;
             cx.shared.wishes.push(Wish::Unmapped(window));
             Ok(())
         }
@@ -319,10 +323,16 @@ fn first_configure(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
 }
 
 /// A popup is in sight when its parent is.
-fn show_popup(cx: &mut Cx<'_>, popup: XdgId, parent: XdgId) {
+fn show_popup(cx: &mut Cx<'_>, popup: XdgId, parent: Parent) {
     let resources = &mut *cx.resources;
     let of = |id| resources.shell.get(id).map(|x| x.surface);
-    let (Some(popup), Some(parent)) = (of(popup), of(parent)) else {
+    let popup = of(popup);
+    let parent = match parent {
+        Parent::Xdg(id) => of(id),
+        Parent::Layer(object) => resources.layer(object).map(|l| l.surface),
+        Parent::Awaited(_) => None,
+    };
+    let (Some(popup), Some(parent)) = (popup, parent) else {
         return;
     };
     let shown = resources.surfaces.get(parent).is_some_and(|s| s.shown);

@@ -6,7 +6,8 @@ mod client;
 use client::{Seen, Shell, TestClient, Window};
 use layout::{Rect, Size};
 use wire::proto::zwlr_layer_shell_v1::{error as shell_error, layer};
-use wire::proto::zwlr_layer_surface_v1::{anchor, error};
+use wire::proto::zwlr_layer_surface_v1::{self as layered, anchor, error};
+use wire::proto::{Iface, xdg_surface, xdg_wm_base};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -423,4 +424,57 @@ fn a_surface_unfit_to_become_a_layer_surface_is_refused() {
         p.c.layer_surface(p.shell, surface, layer::TOP);
     });
     assert_eq!(drawn, (false, shell_error::ALREADY_CONSTRUCTED));
+}
+
+/// A popup of a layer surface, 20 square, at (10, 40) of the surface.
+fn popup(p: &mut Panel, server: &mut EventLoop, up: Up, colour: u32) -> (u32, u32) {
+    let surface = p.c.surface(p.s.graphics);
+    let xdg = p.c.xdg_surface(p.s, surface);
+    let positioner = p.c.positioner(p.s, (20, 20), [10, 40, 1, 1]);
+    let id = p.c.new_object(Iface::XdgPopup);
+    p.c.send(|out| xdg_surface::req::get_popup(out, xdg, id, None, positioner));
+    p.c.send(|out| layered::req::get_popup(out, up.layered, id));
+    p.c.commit(surface);
+    p.c.roundtrip(server);
+    p.c.acknowledge(xdg);
+    let buffer = p.c.painted(p.s.graphics, (20, 20), colour);
+    p.c.attach(surface, Some(buffer));
+    p.c.commit(surface);
+    p.c.roundtrip(server);
+    (surface, id)
+}
+
+#[test]
+fn a_popup_of_a_layer_surface_is_placed_by_it_drawn_over_everything_and_goes_with_it() {
+    let mut server = server();
+    let mut p = panel(&mut server);
+    let up = p.map(&mut server, ask(layer::TOP, CORNER, (100, 30), WHITE));
+    let (surface, id) = popup(&mut p, &mut server, up, GREEN);
+    // Gravity down and right of the one-pixel anchor's middle.
+    assert_eq!(pixel(&mut server, 20, 50), GREEN);
+    p.c.seen.clear();
+    point(&mut server, 20, 50);
+    p.c.roundtrip(&mut server);
+    let on =
+        p.c.seen
+            .iter()
+            .any(|s| matches!(s, Seen::Pointed { surface: on, .. } if *on == surface));
+    assert!(on, "{:?}", p.c.seen);
+    p.unmap(&mut server, up);
+    assert!(p.c.seen.contains(&Seen::PopupDone(id)), "{:?}", p.c.seen);
+}
+
+#[test]
+fn a_popup_committed_before_it_has_a_parent_is_refused() {
+    let mut server = server();
+    let mut p = panel(&mut server);
+    let surface = p.c.surface(p.s.graphics);
+    let xdg = p.c.xdg_surface(p.s, surface);
+    let positioner = p.c.positioner(p.s, (20, 20), [10, 40, 1, 1]);
+    let id = p.c.new_object(Iface::XdgPopup);
+    p.c.send(|out| xdg_surface::req::get_popup(out, xdg, id, None, positioner));
+    p.c.commit(surface);
+    p.c.pump(&mut server);
+    let code = xdg_wm_base::error::INVALID_POPUP_PARENT;
+    assert_eq!(p.c.error(), Some((p.s.base, code)));
 }

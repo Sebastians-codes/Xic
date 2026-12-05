@@ -7,7 +7,7 @@ use wire::proto::{wl_keyboard, xdg_toplevel, xdg_wm_base};
 
 use super::{ClientId, Cx, Data, Fault, Order, Server, WindowRef};
 use crate::log::Level;
-use crate::shell::{Kind, XdgId};
+use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::SurfaceId;
 use crate::surface::fifo::Barrier;
 
@@ -30,10 +30,15 @@ impl Cx<'_> {
         if let Some(s) = self.resources.surfaces.get_mut(x.surface) {
             s.shown = shown;
         }
+        self.show_popups(Parent::Xdg(id), shown);
+    }
+
+    /// Shows or hides the popups on something, and theirs.
+    pub(super) fn show_popups(&mut self, parent: Parent, shown: bool) {
         for index in 0..self.resources.shell.capacity() {
             let popup = self.resources.shell.at(index).filter(|&c| {
                 let x = self.resources.shell.get(c);
-                x.is_some_and(|x| matches!(&x.kind, Kind::Popup(p) if p.parent == id))
+                x.is_some_and(|x| matches!(&x.kind, Kind::Popup(p) if p.parent == parent))
             });
             if let Some(popup) = popup {
                 self.show(popup, shown);
@@ -143,7 +148,14 @@ impl Cx<'_> {
                 }
                 Kind::Popup(p) => {
                     (x, y) = (x.saturating_add(p.place.x), y.saturating_add(p.place.y));
-                    id = p.parent;
+                    match p.parent {
+                        Parent::Xdg(parent) => id = parent,
+                        Parent::Layer(object) => {
+                            let at = self.layer_origin_of(object)?;
+                            return Some((x.saturating_add(at.0), y.saturating_add(at.1)));
+                        }
+                        Parent::Awaited(_) => return None,
+                    }
                 }
                 Kind::Bare => return None,
             }
@@ -153,8 +165,12 @@ impl Cx<'_> {
 
     /// The monitor in the coordinates of a parent's window geometry, which
     /// its popups are placed in.
-    pub fn screen_around(&self, parent: XdgId) -> Option<crate::surface::Rect> {
-        let (x, y) = self.corner(parent)?;
+    pub fn screen_around(&self, parent: Parent) -> Option<crate::surface::Rect> {
+        let (x, y) = match parent {
+            Parent::Xdg(id) => self.corner(id)?,
+            Parent::Layer(object) => self.layer_origin_of(object)?,
+            Parent::Awaited(_) => return None,
+        };
         let (width, height) = self.shared.screen;
         (width > 0).then(|| crate::surface::Rect::new(-x, -y, width, height))
     }

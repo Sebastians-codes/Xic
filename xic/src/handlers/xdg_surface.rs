@@ -5,7 +5,7 @@ use wire::proto::xdg_surface::{Request, error};
 use wire::proto::{xdg_toplevel, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Object};
-use crate::shell::{Kind, Popup, Toplevel, XdgId};
+use crate::shell::{Kind, Parent, Popup, Toplevel, XdgId};
 use crate::surface::{Rect, Role};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
@@ -133,22 +133,28 @@ fn get_popup(
         return Ok(());
     };
     let refused = |code, why| Fault::protocol(base, code, why);
-    // Without a parent only another protocol could give it one.
-    let parent = parent.and_then(|p| match cx.resources.data(p) {
-        Data::XdgSurface(found) => Some(*found),
-        _ => None,
-    });
-    let parent = parent
-        .filter(|&p| p != xdg && constructed(cx, p))
-        .ok_or(refused(
-            xdg_wm_base::error::INVALID_POPUP_PARENT,
-            "no usable parent",
-        ))?;
-    let bounds = cx.screen_around(parent);
-    let place = match cx.resources.data(positioner) {
-        Data::Positioner(p) => p.place(bounds),
-        _ => None,
+    let &Data::Positioner(positioner) = cx.resources.data(positioner) else {
+        return Err(refused(
+            xdg_wm_base::error::INVALID_POSITIONER,
+            "not a positioner",
+        ));
     };
+    let parent = match parent {
+        // Another protocol names it before the first commit.
+        None => Parent::Awaited(positioner),
+        Some(object) => {
+            let found = match cx.resources.data(object) {
+                Data::XdgSurface(found) => Some(*found),
+                _ => None,
+            };
+            let usable = found.filter(|&p| p != xdg && constructed(cx, p));
+            Parent::Xdg(usable.ok_or(refused(
+                xdg_wm_base::error::INVALID_POPUP_PARENT,
+                "no usable parent",
+            ))?)
+        }
+    };
+    let place = positioner.place(cx.screen_around(parent));
     let place = place.ok_or(refused(
         xdg_wm_base::error::INVALID_POSITIONER,
         "incomplete positioner",

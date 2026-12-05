@@ -11,7 +11,7 @@ use crate::config;
 use crate::log::Level;
 use crate::render::cpu::{Host, Image, Pixels};
 use crate::render::scene::{Content, Element, Sampling, Scene, Shown, SurfaceKey};
-use crate::shell::{Kind, XdgId};
+use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::dmabuf::Dmabuf;
 use crate::surface::shm::{Layout, Memory, PoolId, XRGB8888};
 use crate::surface::{Effect, HISTORY, Surface, SurfaceId};
@@ -75,7 +75,7 @@ fn window(client: &Client, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>
 }
 
 /// The popups on an `xdg_surface`, and theirs, each above what opened it.
-fn popups(client: &Client, parent: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
+fn popups(client: &Client, parent: Parent, corner: (i32, i32), visit: &mut Visit<'_>) {
     for (id, x) in client.resources.shell.iter() {
         let Kind::Popup(popup) = &x.kind else {
             continue;
@@ -86,7 +86,7 @@ fn popups(client: &Client, parent: XdgId, corner: (i32, i32), visit: &mut Visit<
                 corner.1.saturating_add(popup.place.y),
             );
             window(client, id, at, visit);
-            popups(client, id, at, visit);
+            popups(client, Parent::Xdg(id), at, visit);
         }
     }
 }
@@ -94,7 +94,7 @@ fn popups(client: &Client, parent: XdgId, corner: (i32, i32), visit: &mut Visit<
 fn layers(client: &Client, at: WindowRef, rect: Rect, popup: bool, visit: &mut Visit<'_>) {
     let corner = (rect.loc.x, rect.loc.y);
     match popup {
-        true => popups(client, at.xdg, corner, visit),
+        true => popups(client, Parent::Xdg(at.xdg), corner, visit),
         false => window(client, at.xdg, corner, visit),
     }
 }
@@ -174,6 +174,47 @@ impl Server {
                     surface: state.object,
                     origin,
                     popup: false,
+                });
+            }
+        });
+        found
+    }
+
+    /// Appends the popups on something whose corner is at `corner`.
+    pub(super) fn compose_popups(
+        &self,
+        id: ClientId,
+        client: &Client,
+        parent: Parent,
+        corner: (i32, i32),
+        out: &mut Vec<Element>,
+    ) {
+        popups(client, parent, corner, &mut |surface, state, origin| {
+            if let Some((w, h)) = extent(client, state) {
+                let shown = shown(id, surface, state);
+                let place = Rect::new(origin.0, origin.1, w, h);
+                out.push(Element::new(Content::Surface(shown), place, 0));
+            }
+        });
+    }
+
+    /// The topmost popup surface on something that takes input at `point`.
+    pub(super) fn hit_popups(
+        &self,
+        id: ClientId,
+        client: &Client,
+        parent: Parent,
+        corner: (i32, i32),
+        point: Point,
+    ) -> Option<Hit> {
+        let mut found = None;
+        popups(client, parent, corner, &mut |_, state, origin| {
+            if takes(client, state, origin, point) {
+                found = Some(Hit {
+                    client: id,
+                    surface: state.object,
+                    origin,
+                    popup: true,
                 });
             }
         });

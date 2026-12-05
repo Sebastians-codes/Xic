@@ -185,6 +185,8 @@ pub enum Plane {
     /// The top layer: above the windows, but not a fullscreen one.
     Top,
     Overlay,
+    /// The popups of layer surfaces: over everything.
+    Popups,
 }
 
 /// How a window is to be painted.
@@ -285,4 +287,5 @@ pub fn build(
             contents(window, placement.rect, true, elements);
         }
     }
+    layers(Plane::Popups, elements);
 }

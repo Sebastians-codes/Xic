@@ -4,7 +4,7 @@ use wire::proto::xdg_popup::{Request, error};
 use wire::proto::{xdg_popup, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Object};
-use crate::shell::{Kind, Popup, XdgId};
+use crate::shell::{Kind, Parent, Popup, XdgId};
 
 fn popup<'a>(cx: &'a mut Cx<'_>, xdg: XdgId) -> Option<&'a mut Popup> {
     match &mut cx.resources.shell.get_mut(xdg)?.kind {
@@ -37,7 +37,7 @@ fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     let Some(base) = cx.resources.shell.get(xdg).map(|x| x.base) else {
         return Ok(());
     };
-    if cx.resources.shell.has_popup_on(xdg) {
+    if cx.resources.shell.has_popup_on(Parent::Xdg(xdg)) {
         return Err(Fault::protocol(
             base,
             xdg_wm_base::error::NOT_THE_TOPMOST_POPUP,

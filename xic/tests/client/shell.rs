@@ -1,7 +1,7 @@
 //! The test client's windows, and the headless screen they appear on.
 
 use layout::Size;
-use wire::proto::{Iface, wl_seat, xdg_surface, xdg_toplevel, xdg_wm_base};
+use wire::proto::{Iface, wl_seat, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::server::Settings;
@@ -116,6 +116,19 @@ impl TestClient {
     pub fn keyboard(&mut self, s: Shell) -> u32 {
         let id = self.new_object(Iface::WlKeyboard);
         self.send(|out| wl_seat::req::get_keyboard(out, s.seat, id));
+        id
+    }
+
+    /// A positioner for a popup `size` large that grows down and right from
+    /// the middle of a rectangle of its parent.
+    pub fn positioner(&mut self, s: Shell, (w, h): (i32, i32), [x, y, rw, rh]: [i32; 4]) -> u32 {
+        let id = self.new_object(Iface::XdgPositioner);
+        self.send(|out| {
+            xdg_wm_base::req::create_positioner(out, s.base, id)?;
+            xdg_positioner::req::set_size(out, id, w, h)?;
+            xdg_positioner::req::set_anchor_rect(out, id, x, y, rw, rh)?;
+            xdg_positioner::req::set_gravity(out, id, xdg_positioner::gravity::BOTTOM_RIGHT)
+        });
         id
     }
 

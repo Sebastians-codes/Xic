@@ -5,10 +5,11 @@
 pub mod arrange;
 mod screen;
 
-use layout::Rect;
 use wire::proto::zwlr_layer_surface_v1::{error, ev};
 
-use super::{Cx, Fault};
+use super::{Cx, Data, Fault};
+use crate::handlers::xdg_toplevel::dismiss_popups;
+use crate::shell::{Kind, Parent};
 use crate::surface::SurfaceId;
 pub use arrange::Wanted;
 pub use screen::Layers;
@@ -152,12 +153,13 @@ impl Cx<'_> {
     }
 
     /// What the commit changed takes effect.
-    pub fn layer_committed(&mut self, surface: SurfaceId) {
+    pub fn layer_committed(&mut self, surface: SurfaceId) -> Result<(), Fault> {
         let found = self.resources.surfaces.get(surface);
         let content = found.is_some_and(|s| s.current.buffer.is_some());
         let Some(l) = self.resources.layer_of(surface) else {
-            return;
+            return Ok(());
         };
+        let mut gone = None;
         let mut news = std::mem::replace(&mut l.current, l.pending) != l.pending;
         match (content, l.mapped) {
             (true, mapped) => {
@@ -166,30 +168,69 @@ impl Cx<'_> {
             }
             (false, true) => {
                 l.reset();
+                gone = Some(Parent::Layer(l.object));
                 news = true;
             }
             (false, false) => news |= !std::mem::replace(&mut l.asked, true),
         }
         self.shared.layers.dirty |= news;
-    }
-
-    /// The layer surface, or its `wl_surface`, is gone.
-    pub fn remove_layer(&mut self, gone: impl Fn(&LayerSurface) -> bool) {
-        let layers = &mut self.resources.layers;
-        if let Some(at) = layers.iter().position(gone) {
-            let surface = layers.remove(at).surface;
-            if let Some(s) = self.resources.surfaces.get_mut(surface) {
-                s.shown = false;
-            }
-            self.shared.layers.dirty = true;
-            self.shared.changed = true;
+        match gone {
+            Some(parent) => dismiss_popups(self, parent),
+            None => Ok(()),
         }
     }
 
-    /// Where a layer surface is on the monitor.
-    pub fn layer_place(&self, object: u32) -> Option<Rect> {
-        let found = self.shared.layers.placed();
-        let mut found = found.filter(|p| p.key.client == self.client);
-        found.find(|p| p.key.object == object).map(|p| p.at)
+    /// The layer surface, or its `wl_surface`, is gone, and its popups with
+    /// it.
+    pub fn remove_layer(&mut self, gone: impl Fn(&LayerSurface) -> bool) -> Result<(), Fault> {
+        let Some(at) = self.resources.layers.iter().position(gone) else {
+            return Ok(());
+        };
+        let removed = self.resources.layers.remove(at);
+        if let Some(s) = self.resources.surfaces.get_mut(removed.surface) {
+            s.shown = false;
+        }
+        self.shared.layers.dirty = true;
+        self.shared.changed = true;
+        dismiss_popups(self, Parent::Layer(removed.object))
+    }
+
+    /// Names a layer surface as the parent of a popup made without one.
+    pub fn adopt_popup(&mut self, object: u32, popup: u32) -> Result<(), Fault> {
+        let &Data::Popup(xdg) = self.resources.data(popup) else {
+            return Err(Fault::invalid_object(object, "not a popup"));
+        };
+        let awaited = match self.resources.shell.get(xdg).map(|x| &x.kind) {
+            Some(Kind::Popup(p)) => match p.parent {
+                Parent::Awaited(positioner) => Some(positioner),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(positioner) = awaited else {
+            let code = error::INVALID_SURFACE_STATE;
+            return Err(Fault::protocol(object, code, "the popup has a parent"));
+        };
+        let parent = Parent::Layer(object);
+        let bounds = self.screen_around(parent);
+        let place = positioner.place(bounds);
+        if let Some(Kind::Popup(p)) = self.resources.shell.get_mut(xdg).map(|x| &mut x.kind) {
+            p.parent = parent;
+            p.place = place.unwrap_or(p.place);
+        }
+        Ok(())
+    }
+
+    /// Where the surface of this client's layer surface starts on the
+    /// monitor.
+    pub(super) fn layer_origin_of(&self, object: u32) -> Option<(i32, i32)> {
+        let mut found = self.shared.layers.placed();
+        let item = found.find(|p| p.key.client == self.client && p.key.object == object)?;
+        let surface = self.resources.surfaces.get(item.key.surface)?;
+        let actual = surface
+            .current
+            .size()
+            .unwrap_or((item.at.size.w, item.at.size.h));
+        Some(arrange::settle(item.at, actual, item.wanted.anchor))
     }
 }

@@ -19,7 +19,10 @@ impl EventLoop {
     /// Whether something over the windows is under a point: a popup or a
     /// layer surface.
     pub(super) fn above_windows(&self, point: Point) -> bool {
-        let over = || self.server.hit_layers(Plane::Overlay, point);
+        let over = || {
+            let popup = self.server.hit_layers(Plane::Popups, point);
+            popup.or_else(|| self.server.hit_layers(Plane::Overlay, point))
+        };
         let top = || {
             let seen = !self.desktop.covers_top();
             seen.then(|| self.server.hit_layers(Plane::Top, point))?
@@ -48,7 +51,9 @@ impl EventLoop {
             });
             windows.find_map(|(w, rect)| self.server.hit(w, rect, false, point))
         };
-        let over = self.popup_at(point).or_else(|| layer(Plane::Overlay));
+        let over = layer(Plane::Popups)
+            .or_else(|| self.popup_at(point))
+            .or_else(|| layer(Plane::Overlay));
         // A fullscreen window and what is behind it hide the rest.
         if self.desktop.covers_top() {
             return over.or_else(window);

@@ -5,7 +5,7 @@ use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
 use crate::server::{Cx, Data, Fault, Object, WindowRef, Wish};
-use crate::shell::{Kind, Toplevel, XdgId};
+use crate::shell::{Kind, Parent, Toplevel, XdgId};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
     match cx.resources.data(id) {
@@ -120,7 +120,7 @@ pub(super) fn unmap(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     if let Some(s) = cx.resources.surfaces.get_mut(surface) {
         s.shown = false;
     }
-    dismiss_popups(cx, xdg)?;
+    dismiss_popups(cx, Parent::Xdg(xdg))?;
     if mapped {
         let window = WindowRef {
             client: cx.client,
@@ -131,7 +131,7 @@ pub(super) fn unmap(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     Ok(())
 }
 
-pub(super) fn dismiss_popups(cx: &mut Cx<'_>, parent: XdgId) -> Result<(), Fault> {
+pub(crate) fn dismiss_popups(cx: &mut Cx<'_>, parent: Parent) -> Result<(), Fault> {
     for index in 0..cx.resources.shell.capacity() {
         let child = cx.resources.shell.at(index).filter(|&c| {
             let x = cx.resources.shell.get(c);

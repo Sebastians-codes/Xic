@@ -47,8 +47,8 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             cx.want(id, |w| w.layer = layer);
         }
         Request::AckConfigure { serial } => return cx.ack_layer(id, serial),
-        Request::Destroy => cx.remove_layer(|l| l.object == id),
-        Request::GetPopup { .. } => return Err(Fault::implementation(id, "not served yet")),
+        Request::Destroy => return cx.remove_layer(|l| l.object == id),
+        Request::GetPopup { popup } => return cx.adopt_popup(id, popup),
         // Version 5, which we do not serve.
         Request::SetExclusiveEdge { .. } => return Err(Fault::implementation(id, "not served")),
     }

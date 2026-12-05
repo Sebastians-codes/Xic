@@ -4,7 +4,7 @@
 
 use crate::surface::Rect;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Positioner {
     pub size: Option<(i32, i32)>,
     pub anchor_rect: Option<Rect>,

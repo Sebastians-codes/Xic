@@ -6,6 +6,7 @@ use layout::{Point, Rect, Size};
 use super::arrange::{self, Item};
 use crate::render::scene::{Element, Plane};
 use crate::server::{ClientId, Hit, Server};
+use crate::shell::Parent;
 use crate::surface::SurfaceId;
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +51,8 @@ impl Layers {
             Plane::Beneath => layer < 2,
             Plane::Top => layer == 2,
             Plane::Overlay => layer == 3,
+            // Their popups lie over every plane.
+            Plane::Popups => true,
         };
         self.list
             .iter()
@@ -119,6 +122,7 @@ impl Server {
             if let Some(s) = cx.resources.surfaces.get_mut(item.key.surface) {
                 s.shown = shown;
             }
+            cx.show_popups(Parent::Layer(item.key.object), shown);
             match cx.resources.layer(item.key.object) {
                 Some(l) if l.told != Some(size) => cx.configure_layer(item.key.object, size),
                 _ => Ok(()),
@@ -138,8 +142,15 @@ impl Server {
     pub fn compose_layers(&self, plane: Plane, out: &mut Vec<Element>) {
         for item in self.shared.layers.on(plane) {
             let found = self.client(item.key.client).zip(self.layer_origin(item));
-            if let Some((client, origin)) = found {
-                self.compose_tree(item.key.client, client, item.key.surface, origin, out);
+            let Some((client, origin)) = found else {
+                continue;
+            };
+            match plane {
+                Plane::Popups => {
+                    let parent = Parent::Layer(item.key.object);
+                    self.compose_popups(item.key.client, client, parent, origin, out);
+                }
+                _ => self.compose_tree(item.key.client, client, item.key.surface, origin, out),
             }
         }
     }
@@ -149,7 +160,13 @@ impl Server {
         self.shared.layers.on(plane).rev().find_map(|item| {
             let client = self.client(item.key.client)?;
             let origin = self.layer_origin(item)?;
-            self.hit_tree(item.key.client, client, item.key.surface, origin, point)
+            match plane {
+                Plane::Popups => {
+                    let parent = Parent::Layer(item.key.object);
+                    self.hit_popups(item.key.client, client, parent, origin, point)
+                }
+                _ => self.hit_tree(item.key.client, client, item.key.surface, origin, point),
+            }
         })
     }
 
