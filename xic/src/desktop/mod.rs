@@ -19,7 +19,7 @@ use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Command, Held, Spawn};
 use crate::render::overlay::Overlay;
-use crate::render::scene::{self, Element, Paint, Scene};
+use crate::render::scene::{self, Element, Paint, Plane, Scene};
 use crate::server::{Order, WindowRef};
 use clients::Clients;
 
@@ -65,6 +65,8 @@ pub struct Desktop {
     quit: bool,
     /// The session is locked.
     locked: bool,
+    /// What of the monitor is left for the windows; all of it if `None`.
+    work: Option<Rect>,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
 }
@@ -103,6 +105,7 @@ impl Desktop {
             dirty: false,
             quit: false,
             locked: false,
+            work: None,
             overlay: None,
         }
     }
@@ -261,19 +264,38 @@ impl Desktop {
             return;
         }
         let first = self.size == Size::default();
-        self.size = size;
-        let rect = Rect::new(0, 0, size.w, size.h);
-        self.apply(Action::ConnectMonitor(MonitorInfo {
-            id: self.monitor.clone(),
-            connector: "nested".to_owned(),
-            rect,
-            work: rect,
-        }));
+        (self.size, self.work) = (size, None);
+        self.connect();
         if first {
             for _ in 0..self.options.demo {
                 self.apply(Action::OpenWindow);
             }
         }
+    }
+
+    /// Tells the layout of the monitor as it is now.
+    fn connect(&mut self) {
+        let rect = Rect::new(0, 0, self.size.w, self.size.h);
+        self.apply(Action::ConnectMonitor(MonitorInfo {
+            id: self.monitor.clone(),
+            connector: "nested".to_owned(),
+            rect,
+            work: self.work.unwrap_or(rect),
+        }));
+    }
+
+    /// The windows tile within `work` from now on.
+    pub fn set_work_area(&mut self, work: Rect) {
+        let rect = Rect::new(0, 0, self.size.w, self.size.h);
+        if self.size != Size::default() && self.work.unwrap_or(rect) != work {
+            self.work = Some(work);
+            self.connect();
+        }
+    }
+
+    /// Whether a fullscreen window is over the top layer.
+    pub fn covers_top(&self) -> bool {
+        scene::covers_top(&self.layout)
     }
 
     fn apply(&mut self, action: Action) {
@@ -308,7 +330,17 @@ impl Desktop {
     pub fn compose(
         &mut self,
         scene: &mut Scene,
+        contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
+    ) {
+        self.compose_with(scene, contents, |_, _| {});
+    }
+
+    /// The same with `layers` appending what lies on each plane.
+    pub fn compose_with(
+        &mut self,
+        scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
+        layers: impl FnMut(Plane, &mut Vec<Element>),
     ) {
         let (numbers, clients) = (&self.numbers, &self.clients);
         let paint = |window| match clients.of(window) {
@@ -334,6 +366,7 @@ impl Desktop {
                     contents(client, rect, popups, out);
                 }
             },
+            layers,
         );
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);

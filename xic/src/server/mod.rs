@@ -14,6 +14,7 @@ mod drag;
 mod error;
 mod input;
 mod invariants;
+mod layers;
 mod lock;
 mod objects;
 mod outputs;
@@ -22,6 +23,7 @@ mod presentation;
 pub mod registry;
 mod resources;
 mod screens;
+mod seat;
 mod selection;
 mod sync;
 mod visit;
@@ -47,6 +49,7 @@ pub use dmabuf::Offer;
 pub use drag::{Actions, Dnd, Reply};
 pub use error::Fault;
 pub use input::{Hit, REPEAT, Seat, Under};
+pub use layers::{LayerSurface, Layers, Wanted};
 pub use lock::{Lock, LockRef, LockSurface};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
 pub use outputs::{Output, OutputInfo, Outputs};
@@ -114,6 +117,9 @@ pub struct Shared {
     pub gone_sources: Vec<(ClientId, u32)>,
     /// The session lock.
     pub lock: Lock,
+    pub layers: Layers,
+    /// A surface that has the keyboard instead of any window.
+    pub keyboard: Option<(ClientId, u32)>,
     /// Who has the selections.
     pub boards: Boards,
     /// Some surface may show something new since the last picture.
@@ -215,6 +221,8 @@ impl Server {
                 seat: Seat::default(),
                 boards: Boards::default(),
                 lock: Lock::default(),
+                layers: Layers::default(),
+                keyboard: None,
                 dnd: Dnd::default(),
                 dnd_actions: Actions::default(),
                 dnd_replies: Vec::new(),
@@ -411,6 +419,8 @@ impl Server {
         }
         self.shared.changed = true;
         self.shared.lock.gone(id);
+        self.shared.layers.gone(id);
+        self.shared.keyboard = self.shared.keyboard.filter(|k| k.0 != id);
         if self.shared.held.is_some_and(|h| h.client == id) {
             self.shared.held = None;
         }

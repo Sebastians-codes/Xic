@@ -243,7 +243,7 @@ impl Server {
             }),
             Order::Focus(window) => {
                 self.arranged = window;
-                if !self.locked() {
+                if !self.locked() && self.shared.keyboard.is_none() {
                     self.focus(window);
                 }
             }

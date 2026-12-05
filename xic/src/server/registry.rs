@@ -136,6 +136,13 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::SESSION_LOCK,
         bind: handlers::ext_session_lock_manager_v1::bind,
     },
+    Global {
+        iface: Iface::ZwlrLayerShellV1,
+        version: 4,
+        privileged: true,
+        enabled: config::LAYER_SHELL,
+        bind: handlers::zwlr_layer_shell_v1::bind,
+    },
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

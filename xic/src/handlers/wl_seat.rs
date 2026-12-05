@@ -50,8 +50,8 @@ fn keyboard(cx: &mut Cx<'_>, id: u32, version: u32) -> Result<(), Fault> {
     }
     let focus = cx.shared.focus.filter(|f| f.client == cx.client);
     let surface = focus.and_then(|f| cx.resources.shell.get(f.xdg));
-    let lock = cx.shared.lock.keyboard.filter(|k| k.0 == cx.client);
-    match surface.map(|x| x.wl_surface).or(lock.map(|k| k.1)) {
+    let own = cx.shared.keyboard.filter(|k| k.0 == cx.client);
+    match surface.map(|x| x.wl_surface).or(own.map(|k| k.1)) {
         Some(surface) => cx.tell_keyboard(id, surface, true),
         None => Ok(()),
     }

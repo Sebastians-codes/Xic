@@ -144,6 +144,10 @@ pub const SESSION: [Privileged; 2] = [
 /// Whether xic locks the screen (`ext-session-lock-v1`).
 pub const SESSION_LOCK: bool = true;
 
+/// Whether the programs xic starts may place layer surfaces
+/// (`zwlr_layer_shell_v1`): bars, wallpapers, launchers, notifications.
+pub const LAYER_SHELL: bool = true;
+
 /// What a locked screen shows where no lock surface does.
 pub const LOCK_BLANK: u32 = 0x00_0000;
 

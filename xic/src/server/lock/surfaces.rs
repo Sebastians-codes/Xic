@@ -188,7 +188,7 @@ impl Server {
         for (id, lock) in self.lock_surfaces() {
             let hit = self.client(id);
             found = hit
-                .and_then(|c| self.hit_tree(id, c, lock.surface, point))
+                .and_then(|c| self.hit_tree(id, c, lock.surface, (0, 0), point))
                 .or(found);
         }
         found
@@ -196,57 +196,34 @@ impl Server {
 
     /// The surface the keyboard belongs to while covered: the holder's first
     /// lock surface.
-    fn lock_keyboard(&self) -> Option<(ClientId, u32)> {
+    pub(in crate::server) fn lock_keyboard(&self) -> Option<(ClientId, u32)> {
         let (id, lock) = self.lock_surfaces().next()?;
         let surface = self.client(id)?.resources.surfaces.get(lock.surface)?;
         Some((id, surface.object))
     }
 
-    /// Brings the seat in line with the lock: after anything that may have
-    /// changed it.
-    pub fn settle_lock(&mut self) {
-        let covered = self.locked();
-        let changed = covered != self.shared.lock.applied;
+    /// Covers or uncovers the monitor as the lock now says.
+    pub(in crate::server) fn settle_lock(&mut self, covered: bool) {
         for index in 0..self.clients.capacity() {
             let id = self.clients.handle_at(index);
             if let Some(client) = id.and_then(|id| self.clients.get_mut(id)) {
                 client.resources.surfaces.curtain = covered;
             }
         }
-        if changed && covered {
-            self.take_the_seat();
-        }
-        let wanted = self.lock_keyboard().filter(|_| covered);
-        if wanted != self.shared.lock.keyboard {
-            let old = std::mem::replace(&mut self.shared.lock.keyboard, wanted);
-            self.move_lock_keyboard(old, false);
-            self.move_lock_keyboard(wanted, true);
-        }
-        if changed {
+        if covered != self.shared.lock.applied {
             self.shared.lock.applied = covered;
             self.shared.changed = true;
-            if !covered {
-                self.focus(self.arranged);
+            if covered {
+                self.take_the_seat();
             }
         }
     }
 
-    /// The screen is being covered: the windows lose keyboard and pointer.
+    /// The screen is being covered: the windows lose the pointer.
     fn take_the_seat(&mut self) {
         self.drag_abort();
         self.shared.seat.buttons.clear();
         self.pointer_to(None, None);
-        self.focus(None);
-    }
-
-    fn move_lock_keyboard(&mut self, to: Option<(ClientId, u32)>, entered: bool) {
-        let Some((id, surface)) = to else {
-            return;
-        };
-        self.on_client(id, |cx| match cx.resources.surface(surface) {
-            Some(_) => cx.keyboard_focus(surface, entered),
-            None => Ok(()),
-        });
     }
 
     /// Tells the holder the screen is locked.

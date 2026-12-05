@@ -1,0 +1,195 @@
+//! Layer surfaces: a shell's bar, wallpaper, launcher and notifications.
+//! What their clients ask of them; `screen` has where they go and what that
+//! means for the monitor.
+
+pub mod arrange;
+mod screen;
+
+use layout::Rect;
+use wire::proto::zwlr_layer_surface_v1::{error, ev};
+
+use super::{Cx, Fault};
+use crate::surface::SurfaceId;
+pub use arrange::Wanted;
+pub use screen::Layers;
+
+/// Configures a client may leave unanswered before the oldest is forgotten.
+const MOST_SENT: usize = 8;
+/// More than any shell has.
+const MOST_LAYERS: usize = 64;
+
+/// A `zwlr_layer_surface_v1`.
+#[derive(Debug)]
+pub struct LayerSurface {
+    pub object: u32,
+    pub surface: SurfaceId,
+    pub wl_surface: u32,
+    /// Counts those ever made: the order within a layer.
+    pub made: u64,
+    /// The layer it was made on, which unmapping returns it to.
+    first: u32,
+    pub pending: Wanted,
+    pub current: Wanted,
+    /// Serials of configures not yet acknowledged.
+    sent: Vec<u32>,
+    acked: bool,
+    /// It committed without a buffer: it wants to be configured.
+    pub asked: bool,
+    pub mapped: bool,
+    /// The size it was told last.
+    pub told: Option<(i32, i32)>,
+}
+
+impl LayerSurface {
+    /// As it is right after it was made, and again after unmapping.
+    fn reset(&mut self) {
+        let fresh = Wanted {
+            layer: self.first,
+            ..Wanted::default()
+        };
+        (self.pending, self.current) = (fresh, fresh);
+        self.sent.clear();
+        (self.acked, self.asked, self.mapped) = (false, false, false);
+        self.told = None;
+    }
+}
+
+impl Cx<'_> {
+    pub fn add_layer_surface(
+        &mut self,
+        object: u32,
+        surface: SurfaceId,
+        wl_surface: u32,
+        layer: u32,
+    ) -> Result<(), Fault> {
+        if self.resources.layers.len() >= MOST_LAYERS {
+            return Err(Fault::implementation(object, "too many layer surfaces"));
+        }
+        self.shared.layers.made += 1;
+        let mut made = LayerSurface {
+            object,
+            surface,
+            wl_surface,
+            made: self.shared.layers.made,
+            first: layer,
+            pending: Wanted::default(),
+            current: Wanted::default(),
+            sent: Vec::with_capacity(MOST_SENT),
+            acked: false,
+            asked: false,
+            mapped: false,
+            told: None,
+        };
+        made.reset();
+        self.resources.layers.push(made);
+        Ok(())
+    }
+
+    /// Changes what a layer surface asks for, from its next commit.
+    pub fn want(&mut self, object: u32, change: impl FnOnce(&mut Wanted)) {
+        if let Some(l) = self.resources.layer(object) {
+            change(&mut l.pending);
+        }
+    }
+
+    pub fn configure_layer(&mut self, object: u32, size: (i32, i32)) -> Result<(), Fault> {
+        let serial = self.shared.next_serial();
+        let Some(l) = self.resources.layer(object) else {
+            return Ok(());
+        };
+        if l.sent.len() == MOST_SENT {
+            l.sent.remove(0);
+        }
+        l.sent.push(serial);
+        l.told = Some(size);
+        let (width, height) = (size.0.max(0) as u32, size.1.max(0) as u32);
+        self.send(object, |out| {
+            ev::configure(out, object, serial, width, height)
+        })
+    }
+
+    pub fn ack_layer(&mut self, object: u32, serial: u32) -> Result<(), Fault> {
+        let Some(l) = self.resources.layer(object) else {
+            return Ok(());
+        };
+        let Some(at) = l.sent.iter().position(|&s| s == serial) else {
+            let code = error::INVALID_SURFACE_STATE;
+            return Err(Fault::protocol(object, code, "no such configure"));
+        };
+        l.sent.drain(..=at);
+        l.acked = true;
+        Ok(())
+    }
+
+    /// Whether a commit of `surface` would leave it with a buffer.
+    fn shows_after(&self, surface: SurfaceId) -> bool {
+        let found = self.resources.surfaces.get(surface);
+        found.is_some_and(|s| match s.pending.attach {
+            Some(attach) => attach.is_some(),
+            None => s.current.buffer.is_some(),
+        })
+    }
+
+    /// Refuses a commit of a layer surface that may not happen.
+    pub fn layer_commit(&mut self, surface: SurfaceId) -> Result<(), Fault> {
+        let content = self.shows_after(surface);
+        let Some(l) = self.resources.layer_of(surface) else {
+            return Ok(());
+        };
+        if content && !l.acked {
+            let code = error::INVALID_SURFACE_STATE;
+            return Err(Fault::protocol(
+                l.object,
+                code,
+                "buffer before the first ack",
+            ));
+        }
+        if !l.pending.sized() {
+            let why = "a length of 0 needs both its edges";
+            return Err(Fault::protocol(l.object, error::INVALID_SIZE, why));
+        }
+        Ok(())
+    }
+
+    /// What the commit changed takes effect.
+    pub fn layer_committed(&mut self, surface: SurfaceId) {
+        let found = self.resources.surfaces.get(surface);
+        let content = found.is_some_and(|s| s.current.buffer.is_some());
+        let Some(l) = self.resources.layer_of(surface) else {
+            return;
+        };
+        let mut news = std::mem::replace(&mut l.current, l.pending) != l.pending;
+        match (content, l.mapped) {
+            (true, mapped) => {
+                l.mapped = true;
+                news |= !mapped;
+            }
+            (false, true) => {
+                l.reset();
+                news = true;
+            }
+            (false, false) => news |= !std::mem::replace(&mut l.asked, true),
+        }
+        self.shared.layers.dirty |= news;
+    }
+
+    /// The layer surface, or its `wl_surface`, is gone.
+    pub fn remove_layer(&mut self, gone: impl Fn(&LayerSurface) -> bool) {
+        let layers = &mut self.resources.layers;
+        if let Some(at) = layers.iter().position(gone) {
+            let surface = layers.remove(at).surface;
+            if let Some(s) = self.resources.surfaces.get_mut(surface) {
+                s.shown = false;
+            }
+            self.shared.layers.dirty = true;
+            self.shared.changed = true;
+        }
+    }
+
+    /// Where a layer surface is on the monitor.
+    pub fn layer_place(&self, object: u32) -> Option<Rect> {
+        let found = self.shared.layers.placed();
+        let mut found = found.filter(|p| p.key.client == self.client);
+        found.find(|p| p.key.object == object).map(|p| p.at)
+    }
+}

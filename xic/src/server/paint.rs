@@ -156,17 +156,18 @@ impl Server {
         });
     }
 
-    /// The topmost of a surface at the monitor's corner and its subsurfaces
-    /// that takes input at `point`.
+    /// The topmost of a surface at `origin` and its subsurfaces that takes
+    /// input at `point`.
     pub(super) fn hit_tree(
         &self,
         id: ClientId,
         client: &Client,
         surface: SurfaceId,
+        origin: (i32, i32),
         point: Point,
     ) -> Option<Hit> {
         let mut found = None;
-        tree(client, surface, (0, 0), &mut |_, state, origin| {
+        tree(client, surface, origin, &mut |_, state, origin| {
             if takes(client, state, origin, point) {
                 found = Some(Hit {
                     client: id,

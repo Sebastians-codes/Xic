@@ -7,6 +7,7 @@ mod events;
 mod extra;
 mod holds;
 mod input;
+mod layer;
 mod lock;
 mod scenario;
 mod shell;
@@ -147,7 +148,7 @@ pub enum Seen {
     /// A session lock was granted, or never will be.
     Locked(u32),
     NotLocked(u32),
-    /// A lock surface's configure.
+    /// A lock or layer surface's configure.
     Cover {
         object: u32,
         serial: u32,

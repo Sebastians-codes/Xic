@@ -61,6 +61,8 @@ pub enum Role {
     DragIcon,
     /// An `ext_session_lock_surface_v1`, or one again.
     Lock,
+    /// A `zwlr_layer_surface_v1`, or one again.
+    Layer,
 }
 
 #[derive(Debug, Default)]

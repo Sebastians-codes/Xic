@@ -36,8 +36,6 @@ pub struct Lock {
     confirm: Confirm,
     /// Input has been taken from the windows.
     pub(super) applied: bool,
-    /// The lock surface with the keyboard.
-    pub keyboard: Option<(ClientId, u32)>,
 }
 
 impl Lock {
@@ -87,7 +85,6 @@ impl Lock {
     /// A client is gone. What it locked stays locked.
     pub fn gone(&mut self, client: ClientId) {
         self.holder = self.holder.filter(|h| h.client != client);
-        self.keyboard = self.keyboard.filter(|k| k.0 != client);
     }
 
     /// The holder waits for a picture of the covered screen to be drawn.

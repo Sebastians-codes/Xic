@@ -177,6 +177,16 @@ impl Scene {
     }
 }
 
+/// Where layer surfaces lie among the windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plane {
+    /// The background and bottom layers.
+    Beneath,
+    /// The top layer: above the windows, but not a fullscreen one.
+    Top,
+    Overlay,
+}
+
 /// How a window is to be painted.
 #[derive(Clone, Copy, Debug)]
 pub enum Paint {
@@ -203,6 +213,12 @@ fn focus_ring(rect: Rect, around: bool) -> Element {
     Element::new(Content::Border(width), ring, config::FOCUS_RING)
 }
 
+/// Whether the focused window is fullscreen, and so over the top layer.
+pub fn covers_top(layout: &Layout) -> bool {
+    let placed = layout.focus().and_then(|w| layout.placement(w));
+    placed.is_some_and(|p| p.fullscreen)
+}
+
 /// Rebuilds `scene` with what `monitor` shows. Without that monitor it is
 /// left empty.
 pub fn build(
@@ -212,6 +228,7 @@ pub fn build(
     size: Size,
     paint: impl Fn(WindowId) -> Paint,
     mut contents: impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    mut layers: impl FnMut(Plane, &mut Vec<Element>),
 ) {
     scene.size = size;
     scene.elements.clear();
@@ -223,6 +240,11 @@ pub fn build(
     elements.push(Element::new(Content::Fill, whole, config::BACKGROUND));
     let number = Content::Number(shown.0 as u32 + 1);
     elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
+    layers(Plane::Beneath, elements);
+    let covered = covers_top(layout);
+    if covered {
+        layers(Plane::Top, elements);
+    }
     let Some(workspace) = layout.workspace(shown) else {
         return;
     };
@@ -253,6 +275,10 @@ pub fn build(
         }
     }
     elements.extend(ring);
+    if !covered {
+        layers(Plane::Top, elements);
+    }
+    layers(Plane::Overlay, elements);
     // Popups lie over every window.
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
         if let Some(placement) = layout.placement(window) {

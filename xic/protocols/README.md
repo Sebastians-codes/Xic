@@ -23,6 +23,8 @@ packages; their license headers must stay intact.
 | presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |
 | pointer-constraints-unstable-v1.xml | zwp_pointer_constraints_v1 1 | wayland-protocols unstable | pointer lock and confinement, asked of the host too |
 | relative-pointer-unstable-v1.xml | zwp_relative_pointer_manager_v1 1 | wayland-protocols unstable | motion without a position, for games |
+| ext-session-lock-v1.xml | ext_session_lock_manager_v1 1 | wayland-protocols staging | the lock screen, for programs xic starts |
+| wlr-layer-shell-unstable-v1.xml | zwlr_layer_shell_v1 4 | wlr-protocols package | bars, wallpapers, launchers, for programs xic starts |
 | keyboard-shortcuts-inhibit-unstable-v1.xml | zwp_keyboard_shortcuts_inhibit_manager_v1 1 | wayland-protocols unstable | a client saying it takes shortcuts; xic keeps its Mod binds |
 
 xic advertises its own (often lower) version per global; that version, not

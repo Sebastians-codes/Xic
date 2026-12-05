@@ -12,12 +12,23 @@ use crate::config;
 use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::render::cpu::Canvas;
-use crate::render::scene::Scene;
+use crate::render::scene::{Plane, Scene};
 use crate::server::{ClientPixels, Hit};
 
 impl EventLoop {
+    /// Whether something over the windows is under a point: a popup or a
+    /// layer surface.
+    pub(super) fn above_windows(&self, point: Point) -> bool {
+        let over = || self.server.hit_layers(Plane::Overlay, point);
+        let top = || {
+            let seen = !self.desktop.covers_top();
+            seen.then(|| self.server.hit_layers(Plane::Top, point))?
+        };
+        !self.server.locked() && (self.popup_at(point).or_else(over).or_else(top)).is_some()
+    }
+
     /// The popup under a point: they lie over every window.
-    pub(super) fn popup_at(&self, point: Point) -> Option<Hit> {
+    fn popup_at(&self, point: Point) -> Option<Hit> {
         if self.server.locked() {
             return None;
         }
@@ -30,12 +41,21 @@ impl EventLoop {
         if self.server.locked() {
             return self.server.lock_hit(point);
         }
-        self.popup_at(point).or_else(|| {
+        let layer = |plane| self.server.hit_layers(plane, point);
+        let window = || {
             let mut windows = self.desktop.client_windows().filter(|(_, r)| {
                 (r.loc.x..r.right()).contains(&point.x) && (r.loc.y..r.bottom()).contains(&point.y)
             });
             windows.find_map(|(w, rect)| self.server.hit(w, rect, false, point))
-        })
+        };
+        let over = self.popup_at(point).or_else(|| layer(Plane::Overlay));
+        // A fullscreen window and what is behind it hide the rest.
+        if self.desktop.covers_top() {
+            return over.or_else(window);
+        }
+        over.or_else(|| layer(Plane::Top))
+            .or_else(window)
+            .or_else(|| layer(Plane::Beneath))
     }
 
     /// Tells the server what is under the pointer now: it moves, and so do

@@ -6,8 +6,8 @@ use wire::proto::Iface;
 use super::{DISPLAY, Server};
 
 pub fn check(server: &Server) {
-    if server.locked() {
-        assert_eq!(server.shared.focus, None, "a window types while locked");
+    if server.locked() || server.shared.keyboard.is_some() {
+        assert_eq!(server.shared.focus, None, "two have the keyboard");
     }
     for (id, client) in server.clients() {
         let display = client.objects.get(DISPLAY).map(|o| o.iface);

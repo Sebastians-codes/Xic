@@ -154,6 +154,12 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   `WAYLAND_DISPLAY` naming the public socket, for what it launches. It must
   connect before it forks: libwayland closes and forgets its socket only then.
   The registry filters globals per client from M1 on.
+- **Layer surfaces** are drawn background, bottom, windows, top, overlay, with
+  popups over all of them and a lock screen over everything. A fullscreen
+  window lies over the top layer (as in niri), which then takes no input and
+  gets no frames; the overlay stays above. The keyboard goes to the topmost
+  top or overlay surface that keeps it to itself; others that take keys get it
+  by a click, until a click elsewhere. Zones shrink the area windows tile in.
 - **Lock screen fails closed.** If the locker dies, the screen stays locked
   and blank until a new locker takes over (session-lock spec). Tested.
   A locker still running after its connection is gone counts as dead.

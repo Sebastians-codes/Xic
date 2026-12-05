@@ -140,8 +140,10 @@ impl Cx<'_> {
         self.focused() && self.resources.input.holds(serial)
     }
 
+    /// A window of it has the keyboard, or a surface of it that took it.
     fn focused(&self) -> bool {
-        self.shared.focus.map(|f| f.client) == Some(self.client)
+        let window = self.shared.focus.map(|f| f.client);
+        window.or(self.shared.keyboard.map(|k| k.0)) == Some(self.client)
     }
 
     pub fn send_modifiers(&mut self, object: u32) -> Result<(), Fault> {
@@ -173,7 +175,7 @@ impl Server {
     /// The client with keyboard focus.
     fn typing(&self) -> Option<ClientId> {
         let window = self.shared.focus.map(|f| f.client);
-        window.or(self.shared.lock.keyboard.map(|k| k.0))
+        window.or(self.shared.keyboard.map(|k| k.0))
     }
 
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
@@ -263,6 +265,9 @@ impl Server {
                 self.drag_release();
             }
             return;
+        }
+        if pressed {
+            self.choose_layer(self.shared.seat.pointer.map(|u| u.hit));
         }
         let Some(under) = self.shared.seat.pointer else {
             return;

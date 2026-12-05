@@ -12,6 +12,10 @@ impl EventLoop {
             for wish in self.wishes.drain(..) {
                 self.desktop.wish(wish, now);
             }
+            let covered = self.desktop.covers_top();
+            if let Some(work) = self.server.arrange_layers(self.desktop.size(), covered) {
+                self.desktop.set_work_area(work);
+            }
             self.desktop.take_orders(&mut self.orders);
             for order in self.orders.drain(..) {
                 self.server.obey(order);
@@ -28,7 +32,7 @@ impl EventLoop {
             for (window, rect) in self.desktop.client_windows() {
                 self.server.set_window_at(window, (rect.loc.x, rect.loc.y));
             }
-            self.server.settle_lock();
+            self.server.settle_seat();
             self.desktop.set_locked(self.server.locked());
             self.server.serve_clipboard();
             self.settle_pointer();

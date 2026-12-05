@@ -305,8 +305,8 @@ impl EventLoop {
                 let event = self.restrained(event)?;
                 self.tell_of_frames(event);
                 if let Event::Pointer { x, y } = event {
-                    let popup = self.popup_at(Point { x, y }).is_some();
-                    self.desktop.set_on_popup(popup);
+                    let above = self.above_windows(Point { x, y });
+                    self.desktop.set_on_popup(above);
                 }
                 self.desktop.handle(event, self.server.shared.now);
             }

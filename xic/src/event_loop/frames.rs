@@ -14,9 +14,11 @@ use crate::server::{self, Server};
 pub(super) fn compose(desktop: &mut Desktop, server: &Server, scene: &mut Scene) {
     match server.locked() {
         true => desktop.compose_locked(scene, |whole, out| server.compose_lock(whole, out)),
-        false => desktop.compose(scene, |window, rect, popups, out| {
-            server.compose(window, rect, popups, out);
-        }),
+        false => desktop.compose_with(
+            scene,
+            |window, rect, popups, out| server.compose(window, rect, popups, out),
+            |plane, out| server.compose_layers(plane, out),
+        ),
     }
 }
 

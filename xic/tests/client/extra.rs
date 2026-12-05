@@ -17,6 +17,7 @@ use super::{Seen, Shell, TestClient};
 
 pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
     match iface {
+        Iface::ZwlrLayerSurfaceV1 => super::layer::parse(object, opcode, args),
         Iface::ExtSessionLockV1 | Iface::ExtSessionLockSurfaceV1 => {
             super::lock::parse(iface, object, opcode, args)
         }
