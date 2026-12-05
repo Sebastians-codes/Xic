@@ -64,7 +64,7 @@ fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rec
     build(
         &mut scene,
         stage,
-        |_| Paint::Client,
+        |_| Paint::Client { opaque: false },
         |window, rect, popups, _| asked.push((window, rect, popups)),
         |_, _| {},
     );
@@ -114,7 +114,7 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
     build(
         &mut scene,
         stage,
-        |_| Paint::Client,
+        |_| Paint::Client { opaque: false },
         |_, _, popups, out| out.push(marked(if popups { 3 } else { 1 })),
         |plane, out| out.push(marked(if plane == Plane::Popups { 4 } else { 2 })),
     );

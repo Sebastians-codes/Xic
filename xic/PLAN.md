@@ -707,9 +707,9 @@ edge (`render/round.rs` and the fragment shader), in the one pass. A
 fullscreen window stays square and opaque, popups too; a window one sees
 through has no black behind what it leaves uncovered. Opacity is per surface,
 so a subsurface over its window is seen through twice; each surface of a
-layer surface is rounded on its own. Not yet: apps that are always opaque,
-and setting these over `xic_shell_v1`. Frame cost with them on: to be
-measured (`xic-bench`).
+layer surface is rounded on its own. SPEC.md's apps that are always opaque are
+(`config::always_opaque`). Not yet: setting these over `xic_shell_v1`.
+Frame cost with them on: to be measured (`xic-bench --effects`).
 
 ### M9: Later
 Floating windows, HDR, tablets, touch screens.

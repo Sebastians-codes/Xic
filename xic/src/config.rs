@@ -103,6 +103,16 @@ pub const LAYER_CORNER_RADIUS: i32 = 0;
 /// Of the focused window and of the others, above 0 and at most 1.
 pub const ACTIVE_OPACITY: f32 = 1.0;
 pub const INACTIVE_OPACITY: f32 = 1.0;
+/// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
+/// the app id, the whole, or what it begins with.
+const ALWAYS_OPAQUE: [&str; 2] = ["com.mitchellh.ghostty", "flow"];
+const ALWAYS_OPAQUE_FAMILIES: [&str; 3] = ["microsoft-edge", "msedge-", "brave"];
+
+/// Whether windows of this app are never seen through.
+pub fn always_opaque(app_id: &str) -> bool {
+    let family = |f: &&str| app_id.starts_with(f);
+    ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
+}
 /// The demo windows take these in turn.
 pub const DEMO_COLOURS: [u32; 8] = [
     0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,

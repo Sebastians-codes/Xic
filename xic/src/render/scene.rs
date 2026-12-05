@@ -215,8 +215,9 @@ pub enum Plane {
 pub enum Paint {
     /// A demo window.
     Demo { colour: u32, number: u32 },
-    /// A client's: what it shows is asked for.
-    Client,
+    /// A client's: what it shows is asked for. An `opaque` one is not seen
+    /// through, whatever windows' opacity is.
+    Client { opaque: bool },
 }
 
 /// The colours and sizes that can be changed while xic runs (`xic set`).
@@ -327,7 +328,7 @@ fn append_window(
             let number = Content::Number(number);
             elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
         }
-        Paint::Client => {
+        Paint::Client { .. } => {
             // Behind what the client leaves uncovered or lets through; not
             // behind a window one can see through, which it would close up.
             if opacity >= 1.0 {
@@ -406,12 +407,15 @@ pub fn build(
         }
         let painted = paint(window);
         let focused = layout.focus() == Some(window);
-        let how = effects(look, focused, placement.fullscreen);
+        let mut how = effects(look, focused, placement.fullscreen);
+        if matches!(painted, Paint::Client { opaque: true }) {
+            how.1 = 1.0;
+        }
         append_window(elements, rect, painted, how, |out| {
             contents(window, rect, false, out);
         });
         if focused && !placement.fullscreen {
-            ring = focus_ring(look, rect, matches!(painted, Paint::Client));
+            ring = focus_ring(look, rect, matches!(painted, Paint::Client { .. }));
         }
     }
     elements.extend(ring);

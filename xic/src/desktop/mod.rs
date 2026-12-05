@@ -381,19 +381,23 @@ impl Desktop {
         scene: &mut Scene,
         contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) {
-        self.compose_with(scene, contents, |_, _| {});
+        self.compose_with(scene, contents, |_, _| {}, |_| false);
     }
 
-    /// The same with `layers` appending what lies on each plane.
+    /// The same with `layers` appending what lies on each plane, and `opaque`
+    /// naming the windows that are never seen through.
     pub fn compose_with(
         &mut self,
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
         layers: impl FnMut(Plane, &mut Vec<Element>),
+        opaque: impl Fn(WindowRef) -> bool,
     ) {
         let (numbers, clients) = (&self.numbers, &self.clients);
         let paint = |window| match clients.of(window) {
-            Some(_) => Paint::Client,
+            Some(client) => Paint::Client {
+                opaque: opaque(client),
+            },
             None => {
                 let found = numbers.iter().find(|&&(w, _)| w == window);
                 let number = found.map_or(0, |&(_, n)| n);

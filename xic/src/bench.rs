@@ -9,6 +9,7 @@ use std::time::Duration;
 use layout::{Rect, Size};
 
 use crate::backend::Event;
+use crate::desktop::settings::Change;
 use crate::desktop::{Desktop, Options};
 use crate::input::bindings::key;
 use crate::render::cpu::{self, Canvas, NoPixels};
@@ -208,17 +209,29 @@ const SCENARIOS: [(&str, &[u32]); 3] = [
     ),
 ];
 
+/// SPEC.md's look: what measuring with effects switches on.
+const EFFECTS: [Change; 3] = [
+    Change::CornerRadius(20),
+    Change::ActiveOpacity(0.95),
+    Change::InactiveOpacity(0.9),
+];
+
 /// Runs every scenario `rounds` times on a monitor of `size` with `demo`
-/// windows, drawn by `painter`. `clock` is the CPU time used so far.
+/// windows, rounded and seen through if `effects`, drawn by `painter`.
+/// `clock` is the CPU time used so far.
 pub fn run<P: Painter>(
     size: Size,
     demo: u32,
+    effects: bool,
     rounds: usize,
     painter: &mut P,
     mut clock: impl FnMut() -> Duration,
 ) -> Vec<Measured> {
     let measure = |(name, keys): (&'static str, &[u32])| {
         let mut screen = Screen::new(size, demo, painter);
+        for change in EFFECTS.into_iter().filter(|_| effects) {
+            screen.desktop.change(change);
+        }
         let mut samples = Samples::default();
         // Bring the windows to rest and both buffers up to date, unmeasured.
         screen.frames(&mut clock, &mut samples);
@@ -245,6 +258,7 @@ pub fn run<P: Painter>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::scene::Content;
 
     fn us(n: u64) -> Duration {
         Duration::from_micros(n)
@@ -283,7 +297,8 @@ mod tests {
             now
         };
         let mut painter = CpuPainter::default();
-        let found = run(Size { w: 320, h: 200 }, 5, 4, &mut painter, clock);
+        let size = Size { w: 320, h: 200 };
+        let found = run(size, 5, false, 4, &mut painter, clock);
         assert_eq!(found.len(), SCENARIOS.len());
         for measured in &found {
             let stats = measured.stats;
@@ -295,5 +310,33 @@ mod tests {
         assert_eq!(found[2].stats.frames, 12);
         // A workspace switch redraws the whole screen.
         assert_eq!(found[2].pixels, 320 * 200);
+    }
+
+    #[test]
+    fn effects_asked_for_are_in_the_frames_measured() {
+        /// Counts the demo windows drawn, and those rounded and seen through.
+        struct Looks(usize, usize);
+        impl Painter for Looks {
+            fn paint(&mut self, scene: &Scene) -> u64 {
+                let windows = scene.elements.iter().filter(|e| {
+                    matches!(e.content, Content::Fill)
+                        && crate::config::DEMO_COLOURS.contains(&e.colour)
+                });
+                for window in windows {
+                    let seen = window.corner_radius == 20 && window.opacity < 1.0;
+                    self.0 += usize::from(seen);
+                    self.1 += 1;
+                }
+                1
+            }
+        }
+        for effects in [false, true] {
+            let mut painter = Looks(0, 0);
+            let size = Size { w: 320, h: 200 };
+            run(size, 5, effects, 1, &mut painter, || Duration::ZERO);
+            let wanted = if effects { painter.1 } else { 0 };
+            assert!(painter.1 > 0);
+            assert_eq!(painter.0, wanted, "effects {effects}");
+        }
     }
 }

@@ -4,6 +4,7 @@
 use layout::{Point, Rect};
 
 use super::{Client, ClientId, Hit, Server, WindowRef};
+use crate::config;
 use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
 use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::{HISTORY, Surface, SurfaceId};
@@ -149,6 +150,13 @@ impl Server {
         };
         let content = Content::Backdrop(Backdrop { key, area });
         out.extend(pieces().map(|piece| Element::new(content, piece, 0)));
+    }
+
+    /// Whether the window's app is one that is never seen through.
+    pub fn always_opaque(&self, at: WindowRef) -> bool {
+        let client = self.client(at.client);
+        let x = client.and_then(|c| c.resources.shell.get(at.xdg));
+        matches!(x.map(|x| &x.kind), Some(Kind::Toplevel(t)) if config::always_opaque(&t.app_id))
     }
 
     /// Appends what a window placed at `rect` shows, or the popups on it.

@@ -1,9 +1,10 @@
 //! `xic-bench --pace FPS [SECONDS]`: how evenly the compositor at
 //! `WAYLAND_DISPLAY` shows a window drawing that often.
 //!
-//! `xic-bench [--vulkan] [WIDTH HEIGHT]`: the CPU time of composed frames on
-//! the demo scene, drawn by the CPU renderer or the Vulkan one (then with the
-//! GPU's time too). Measure an optimized build:
+//! `xic-bench [--vulkan] [--effects] [WIDTH HEIGHT]`: the CPU time of
+//! composed frames on the demo scene, drawn by the CPU renderer or the Vulkan
+//! one (then with the GPU's time too), with `--effects` rounded and seen
+//! through as SPEC.md has it. Measure an optimized build:
 //! `cargo run --release --bin xic-bench`.
 #![deny(unsafe_code)]
 
@@ -75,14 +76,23 @@ fn size(args: &[String]) -> Option<Size> {
     }
 }
 
-fn report(size: Size, vulkan: bool) -> io::Result<()> {
+fn report(size: Size, vulkan: bool, effects: bool) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let build = if cfg!(debug_assertions) {
         "dev build"
     } else {
         "release build"
     };
-    writeln!(out, "{}x{}, {DEMO} demo windows, {build}", size.w, size.h)?;
+    let look = if effects {
+        "with effects"
+    } else {
+        "no effects"
+    };
+    writeln!(
+        out,
+        "{}x{}, {DEMO} demo windows, {look}, {build}",
+        size.w, size.h
+    )?;
     let found: Vec<Measured> = if vulkan {
         let wanted = gpu_choice::from_environment()?;
         let renderer = Renderer::new(wanted).map_err(io::Error::other)?;
@@ -92,11 +102,11 @@ fn report(size: Size, vulkan: bool) -> io::Result<()> {
             holds: None,
             areas: Vec::new(),
         };
-        bench::run(size, DEMO, ROUNDS, &mut painter, cpu_time::thread)
+        bench::run(size, DEMO, effects, ROUNDS, &mut painter, cpu_time::thread)
     } else {
         writeln!(out, "CPU renderer")?;
         let mut painter = CpuPainter::default();
-        bench::run(size, DEMO, ROUNDS, &mut painter, cpu_time::thread)
+        bench::run(size, DEMO, effects, ROUNDS, &mut painter, cpu_time::thread)
     };
     for measured in found {
         writeln!(out, "{measured}")?;
@@ -134,15 +144,23 @@ fn main() -> ExitCode {
         };
         return ended(pace(rate, length));
     }
-    let vulkan = args.first().is_some_and(|a| a == "--vulkan");
-    if vulkan {
-        args.remove(0);
-    }
+    let vulkan = taken(&mut args, "--vulkan");
+    let effects = taken(&mut args, "--effects");
     let Some(size) = size(&args) else {
-        xic::log!(Level::Error, "usage: xic-bench [--vulkan] [WIDTH HEIGHT]");
+        let usage = "usage: xic-bench [--vulkan] [--effects] [WIDTH HEIGHT]";
+        xic::log!(Level::Error, "{usage}");
         return ExitCode::from(2);
     };
-    ended(report(size, vulkan))
+    ended(report(size, vulkan, effects))
+}
+
+/// Whether `flag` leads what is left of the arguments; it is taken off.
+fn taken(args: &mut Vec<String>, flag: &str) -> bool {
+    let found = args.first().is_some_and(|a| a == flag);
+    if found {
+        args.remove(0);
+    }
+    found
 }
 
 fn ended(result: io::Result<()>) -> ExitCode {

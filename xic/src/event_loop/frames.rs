@@ -18,6 +18,7 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, scene: &mut Scene)
             scene,
             |window, rect, popups, out| server.compose(window, rect, popups, out),
             |plane, out| server.compose_layers(plane, out),
+            |window| server.always_opaque(window),
         ),
     }
 }

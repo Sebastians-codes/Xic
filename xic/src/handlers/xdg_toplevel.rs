@@ -44,6 +44,8 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             if let Some(t) = toplevel(cx, xdg) {
                 app_id.clone_into(&mut t.app_id);
                 cx.shared.ipc.touch();
+                // Some apps are drawn otherwise.
+                cx.shared.changed = true;
             }
             Ok(())
         }
