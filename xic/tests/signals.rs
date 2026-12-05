@@ -3,15 +3,18 @@
 //! process shares the test's sockets until it is running.
 
 mod host;
+#[path = "../src/scratch.rs"]
+mod scratch;
 
 use std::fs;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use host::Host;
+use scratch::Scratch;
 
 const LIMIT: Duration = Duration::from_secs(2);
 
@@ -70,10 +73,7 @@ fn start(dir: &Path) -> (Child, Host) {
 #[test]
 fn a_signal_to_end_leaves_no_socket_behind() {
     for signal in ["TERM", "INT", "HUP"] {
-        let name = format!("sig-{signal}-{}", std::process::id());
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "sig");
         let (mut child, mut host) = start(&dir);
         let sockets = ["wayland-0", "wayland-0.lock", "xic-wayland-0.sock"];
         assert_eq!(left(&dir), sockets);
@@ -94,6 +94,5 @@ fn a_signal_to_end_leaves_no_socket_behind() {
         };
         assert!(status.success(), "{signal}: {status}");
         assert_eq!(left(&dir), [""; 0], "{signal}");
-        fs::remove_dir_all(dir).unwrap();
     }
 }

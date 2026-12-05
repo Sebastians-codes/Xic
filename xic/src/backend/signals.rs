@@ -116,18 +116,18 @@ mod tests {
 
     use super::*;
     use crate::backend::child::Child;
+    use crate::scratch::Scratch;
 
     /// What a program started now has of these signals blocked or caught.
     fn inherited() -> u64 {
-        let name = format!("sigmask-{}", std::process::id());
-        let path = std::env::current_exe().unwrap().with_extension(name);
+        let dir = Scratch::beside_the_tests("sigmask");
+        let path = dir.join("out");
         let mut command = Command::new("grep");
         command.args(["-E", "^Sig(Blk|Cgt|Ign)", "/proc/self/status"]);
         command.stdin(Stdio::null());
         command.stdout(fs::File::create(&path).unwrap());
         assert!(Child::spawn(command).unwrap().reap().unwrap().success());
         let said = fs::read_to_string(&path).unwrap();
-        fs::remove_file(path).unwrap();
         let masks = said.lines().map(|line| {
             let mask = line.split_whitespace().nth(1).unwrap();
             u64::from_str_radix(mask, 16).unwrap()
