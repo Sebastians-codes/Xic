@@ -117,6 +117,11 @@ pub fn screen() -> Scenario {
     Scenario::new().input(backend(Event::Resized(size)))
 }
 
+/// Forgets what the client saw, but for the globals it may still bind.
+pub fn forget(c: &mut TestClient) {
+    c.seen.retain(|e| matches!(e, Seen::Global { .. }));
+}
+
 /// A window 100 square, so that there is somewhere on it to click.
 pub fn open(server: &mut EventLoop, c: &mut TestClient, s: Shell) -> Window {
     let window = c.open_window(server, s);
@@ -134,7 +139,7 @@ pub fn windowed(mut s: Scenario) -> (Scenario, Shell, Window) {
         c.keyboard(shell);
         c.pointer(shell);
         let window = open(server, c, shell);
-        c.seen.clear();
+        forget(c);
         (shell, window)
     });
     (s, shell, window)
@@ -175,7 +180,6 @@ pub fn bar(mut s: Scenario, interactivity: u32) -> (Scenario, Shell, Up) {
         c.attach(surface, Some(buffer));
         c.commit(surface);
         c.roundtrip(server);
-        c.seen.clear();
         (shell, Up { surface, layered })
     });
     (s, shell, up)

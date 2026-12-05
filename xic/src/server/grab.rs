@@ -139,6 +139,11 @@ pub enum NotGrabbed {
 }
 
 impl Server {
+    /// Whether some client holds a popup grab.
+    pub fn grabbed(&self) -> bool {
+        self.shared.grabs.holder().is_some()
+    }
+
     /// Dismisses the whole chain, topmost first.
     pub(super) fn end_grab(&mut self) {
         let grabs = &mut self.shared.grabs;

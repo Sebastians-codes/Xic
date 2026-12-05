@@ -168,7 +168,7 @@ fn send_offer(
 impl Cx<'_> {
     /// Tells this client, if it has the keyboard, what the selections are.
     pub fn offer_selections(&mut self) -> Result<(), Fault> {
-        if self.shared.focus.map(|f| f.client) == Some(self.client) {
+        if self.focused() {
             for board in [Board::Clipboard, Board::Primary] {
                 let asked = &mut self.shared.boards.asked;
                 asked.push(Clipboard::Changed {
@@ -314,11 +314,11 @@ impl Server {
                 _ => Ok(()),
             });
         }
-        let Some(focus) = self.shared.focus else {
+        let Some(client) = self.typing() else {
             return;
         };
         let found = self.offered(board);
-        self.on_client(focus.client, |cx| {
+        self.on_client(client, |cx| {
             let offered = found.as_ref().map(|(from, t)| (*from, t.as_slice()));
             cx.each(
                 |d| matches!(d, Data::Device(_)),

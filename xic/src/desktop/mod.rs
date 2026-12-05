@@ -51,6 +51,8 @@ pub struct Desktop {
     pointer: Option<Point>,
     /// The pointer is on a popup: focus stays with the popup's window.
     on_popup: bool,
+    /// Some client holds a popup grab: the focus does not follow the pointer.
+    grabbed: bool,
     repeat: Repeat,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
@@ -100,6 +102,7 @@ impl Desktop {
             spawns: Vec::new(),
             pointer: None,
             on_popup: false,
+            grabbed: false,
             repeat: Repeat::default(),
             hovered: None,
             numbers: Vec::new(),
@@ -237,17 +240,17 @@ impl Desktop {
                 code,
                 pressed: false,
             } => self.release(code),
-            Event::Pointer { x, y } => {
-                self.pointer = Some(Point { x, y });
-                if !self.on_popup {
-                    self.point(x, y);
-                }
-            }
+            Event::Pointer { x, y } => self.pointer_moved(x, y),
             Event::PointerLeft => {
                 self.pointer = None;
                 self.hovered = None;
             }
-            Event::Button { code, pressed } => self.order(Order::Button { code, pressed }),
+            Event::Button { code, pressed } => {
+                if pressed {
+                    self.pressed_past_grab();
+                }
+                self.order(Order::Button { code, pressed });
+            }
             // The server hears this for itself.
             Event::Relative(_) => {}
             Event::Wheel { down } => {

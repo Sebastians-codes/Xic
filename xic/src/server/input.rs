@@ -184,7 +184,7 @@ impl Cx<'_> {
 
 impl Server {
     /// The client with keyboard focus.
-    fn typing(&self) -> Option<ClientId> {
+    pub(super) fn typing(&self) -> Option<ClientId> {
         let window = self.shared.focus.map(|f| f.client);
         window.or(self.shared.keyboard.map(|k| k.0))
     }
