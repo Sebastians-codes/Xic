@@ -779,7 +779,11 @@ through has no black behind what it leaves uncovered. Opacity is per surface,
 so a subsurface over its window is seen through twice; each surface of a
 layer surface is rounded on its own. SPEC.md's apps that are always opaque are
 (`config::always_opaque`).
-Frame cost with them on: to be measured (`xic-bench --effects`).
+Frame cost (`xic-bench --effects`, release, 2560x1600, RTX 4070 laptop on a
+loaded machine, mean µs off → on): Vulkan 7 → 7 scrolling, 5 → 6 cycling
+widths, 4 → 4 switching workspaces, 90-110 µs GPU either way. The CPU
+renderer 4030 → 6200, 2840 → 5280 and 1830 → 2660: over the budget without
+them already, and half as much again or more with them.
 
 Open, close and move animations exist, on by default (`config::ANIMATIONS`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,
