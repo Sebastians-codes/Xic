@@ -116,7 +116,11 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
         stage,
         |_| Paint::Client { opaque: false },
         |_, _, popups, out| out.push(marked(if popups { 3 } else { 1 })),
-        |plane, out| out.push(marked(if plane == Plane::Popups { 4 } else { 2 })),
+        |plane, out| {
+            // Popups and what is dragged are no layer surfaces.
+            let other = matches!(plane, Plane::Popups | Plane::Drag);
+            out.push(marked(if other { 4 } else { 2 }));
+        },
     );
     scene
 }
@@ -140,7 +144,7 @@ fn windows_and_layers_get_their_corners_and_popups_stay_as_they_are() {
     assert_eq!(effects_of(&scene, 1), [(10, 0.5)]);
     assert_eq!(effects_of(&scene, 2), [(6, 1.0); 3]);
     assert_eq!(effects_of(&scene, 3), [(0, 1.0)]);
-    assert_eq!(effects_of(&scene, 4), [(0, 1.0)]);
+    assert_eq!(effects_of(&scene, 4), [(0, 1.0); 2]);
 }
 
 #[test]
