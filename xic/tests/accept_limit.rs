@@ -5,7 +5,6 @@ mod client;
 
 use std::fs;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use xic::event_loop::EventLoop;
@@ -27,10 +26,7 @@ fn limit(soft: libc::rlim_t) -> libc::rlim_t {
 
 #[test]
 fn out_of_descriptors_the_loop_does_not_spin() {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("rtlimit-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = client::scratch("rtlimit");
     let mut server = EventLoop::headless(Settings::default());
     let name = server.listen(&dir).unwrap().to_owned();
     let _waiting = UnixStream::connect(dir.join(name)).unwrap();

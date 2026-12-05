@@ -33,7 +33,7 @@ const PULSE_EVERY: Duration = Duration::from_millis(2800);
 /// Local time for the night widget.
 pub fn local_clock() -> Clock {
     unsafe {
-        let t = libc::time(std::ptr::null_mut());
+        let t = crate::tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         Clock {
@@ -468,10 +468,11 @@ impl AppState {
     /// Per frame: start/stop the level meter with the audio widget, aim
     /// the animations, advance them, redraw the sys widgets if they moved.
     pub(super) fn step_wdata(&mut self, dt: f32) -> bool {
-        let wave = self.widgets.any_style(W::Np, crate::widgets::player::WAVE);
+        let needs = self.widget_needs();
+        let wave = needs.wave;
         // Audio capture only runs for the designs that show live audio: the wave
         // player and the audio meter.
-        let want_peak = wave || self.widgets.any_style(W::Audio, crate::widgets::audio::METER);
+        let want_peak = needs.capture;
         if want_peak && self.wdata.peak.is_none() && self.wdata.may_capture(Instant::now()) {
             self.wdata.peak = PeakReader::spawn();
         } else if !want_peak && self.wdata.peak.is_some() {
@@ -481,9 +482,8 @@ impl AppState {
         let url = self.model.np.art_url.clone();
         let cur = self.art_scaled.iter().filter(|(u, _, _)| *u == url).max_by_key(|(_, s, _)| *s).map(|(_, _, px)| px.clone());
         self.wdata.track_art(&url, cur.as_ref());
-        self.wdata.clock_secs = self.widgets.any_style(W::Clock, 2);
-        let pulse = self.widgets.has(W::Stats);
-        self.wdata.retarget(&self.sys_stats, &self.sys_snap, pulse);
+        self.wdata.clock_secs = needs.second_hand;
+        self.wdata.retarget(&self.sys_stats, &self.sys_snap, needs.stats);
         let moved_ws = self.wdata.step(dt);
         // The level meter alone moves constantly while audio plays: hold it
         // to the visualizer's frame rate.
@@ -502,7 +502,7 @@ impl AppState {
             }
         }
         let moved = !moved_ws.is_empty();
-        let round = wave || self.widgets.any_style(W::Np, crate::widgets::player::VINYL);
+        let round = wave || needs.vinyl;
         self.wdata.set_spin(round && self.model.np.playing);
         let spun = self.wdata.step_spin(dt);
         self.wdata.bands_on = wave;

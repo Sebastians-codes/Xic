@@ -1,7 +1,7 @@
 //! xiq — a tiny, optimized Wayland desktop shell.
 //!
 //! The binary is just the integration layer: connect to the compositor, run
-//! one `poll()` over the Wayland socket plus a 1 Hz timerfd, and drive
+//! one `poll()` over the Wayland socket plus the clock timer, and drive
 //! [`AppState`]. All rendering lives in `render` (pure, tested), all protocol
 //! decoding in `wayland`, buffer management in `shm`, orchestration in `app`.
 
@@ -14,6 +14,7 @@ mod launcher;
 mod lock;
 mod model;
 mod services;
+mod tick;
 mod ui;
 mod widgets;
 mod wl;
@@ -98,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         app.on_global(globals.registry(), g.name, &g.interface, g.version, &qh);
     }
 
-    // Fill the clock/date now instead of after the first 1 Hz tick, so the
+    // Fill the clock/date now instead of after the first clock tick, so the
     // first frame already has the right bump width.
     app.on_tick(&clock_string(), &date_string());
 
@@ -134,7 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Lock before suspend / on `loginctl lock-session` (logind).
     app::idle::start_logind();
 
-    let tfd = timerfd_1hz();
+    let mut ticker = tick::Ticker::new()?;
     let wl_fd = conn.backend().poll_fd().as_raw_fd();
     let mut last = monotonic_ns();
 
@@ -143,18 +144,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             break;
         }
         let _ = evq.flush();
+        // Once a second only where something needs it.
+        ticker.follow(app.tick_every());
 
         // Reserve the right to read before polling (RAII: dropped on a
         // timer-only iteration, releasing the reservation).
         let guard = conn.prepare_read();
         // Sources that exist right now (each can disappear at runtime).
-        let mut srcs: Vec<(Src, i32, i16)> = vec![(Src::Wayland, wl_fd, libc::POLLIN), (Src::Tick, tfd, libc::POLLIN)];
+        let mut srcs: Vec<(Src, i32, i16)> = vec![(Src::Wayland, wl_fd, libc::POLLIN), (Src::Tick, ticker.fd(), libc::POLLIN)];
         srcs.extend(app.service_sources());
         srcs.extend(control.as_ref().map(|c| (Src::Control, c.fd(), libc::POLLIN)));
         let mut pfds: Vec<libc::pollfd> =
             srcs.iter().map(|&(_, fd, events)| libc::pollfd { fd, events, revents: 0 }).collect();
         // Spin at ~120 Hz while animating; otherwise block until an event or
-        // the 1 Hz clock tick. Idle CPU stays ~0.
+        // the clock timer. Idle CPU stays ~0.
         let was_animating = app.any_active();
         // A frame still waiting (its frame callback withheld — e.g. a
         // surface under windows — or no free buffer yet) must not wait for
@@ -216,10 +219,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
 
         if ready(Src::Tick) {
-            let mut c: u64 = 0;
-            unsafe {
-                libc::read(tfd, &mut c as *mut u64 as *mut _, 8);
-            }
+            ticker.read();
             app.on_tick(&clock_string(), &date_string());
         }
 
@@ -319,22 +319,11 @@ extern "C" fn on_sig(_: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-fn timerfd_1hz() -> i32 {
-    unsafe {
-        let fd = libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_CLOEXEC);
-        let mut its: libc::itimerspec = std::mem::zeroed();
-        its.it_interval.tv_sec = 1;
-        its.it_value.tv_sec = 1;
-        libc::timerfd_settime(fd, 0, &its, std::ptr::null_mut());
-        fd
-    }
-}
-
 /// Reading wall-clock time is an integration concern; the model stays pure.
 /// Minutes precision, matching the notch's `SystemClock.Minutes`.
 fn clock_string() -> String {
     unsafe {
-        let t: libc::time_t = libc::time(std::ptr::null_mut());
+        let t = tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
@@ -348,7 +337,7 @@ fn date_string() -> String {
         "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
     ];
     unsafe {
-        let t: libc::time_t = libc::time(std::ptr::null_mut());
+        let t = tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         let wd = WD[tm.tm_wday.max(0).min(6) as usize];

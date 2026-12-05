@@ -1,12 +1,18 @@
 //! The verdict `scripts/smoke.sh` draws from a protocol trace.
 
+#[path = "../src/scratch.rs"]
+mod scratch;
+
 use std::path::Path;
 use std::process::Command;
+
+use scratch::Scratch;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/smoke.sh");
 
 fn verdict(name: &str, requests: &[&str]) -> String {
-    let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("smoke-{name}.log"));
+    let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
+    let log = dir.join("smoke.log");
     let lines: String = requests
         .iter()
         .map(|r| format!("[debug] protocol: {r}\n"))

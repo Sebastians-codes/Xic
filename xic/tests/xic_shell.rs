@@ -3,10 +3,9 @@
 
 mod client;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
-use client::{Seen, Shell, TestClient, Window, screen};
+use client::{Seen, Shell, TestClient, Window, scratch, screen};
 use wire::proto::xic_shell_v1::{action, error, req};
 use wire::proto::{wl_display, xdg_toplevel};
 use xic::backend::Event;
@@ -339,10 +338,7 @@ fn a_locker_that_dies_leaves_the_shell_told_locked() {
 
 #[test]
 fn the_shell_can_have_the_screen_locked() {
-    let name = format!("shl-{}", std::process::id());
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("shl");
     let mut server = screen();
     server.listen(&dir).unwrap();
     let mut b = bar(&mut server);

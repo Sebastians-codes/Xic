@@ -9,33 +9,22 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use client::{LIMIT, TestClient, screen};
+use client::{LIMIT, Scratch, TestClient, scratch, screen};
 use wire::proto::{Iface, wl_compositor};
 use xic::control::{self, Request};
 use xic::event_loop::EventLoop;
 use xic::record;
 use xic::server::Settings;
 
-/// An empty runtime directory of this test's own.
-fn runtime_dir() -> PathBuf {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    // Short: socket paths have about a hundred bytes.
-    let name = format!("ct{n}-{}", std::process::id());
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn listening() -> (EventLoop, PathBuf) {
-    let dir = runtime_dir();
+/// A server, its control socket, and the directory to keep while it runs.
+fn listening() -> (EventLoop, PathBuf, Scratch) {
+    let dir = scratch("ct");
     let mut server = screen();
     server.listen(&dir).unwrap();
-    (server, dir.join("xic-wayland-0.sock"))
+    let socket = dir.join("xic-wayland-0.sock");
+    (server, socket, dir)
 }
 
 fn connect(socket: &Path) -> UnixStream {
@@ -79,7 +68,7 @@ fn set(key: &str, value: &str) -> Request {
 
 #[test]
 fn the_dump_comes_over_the_socket() {
-    let (mut server, socket) = listening();
+    let (mut server, socket, _dir) = listening();
     let mut c = TestClient::connect(&mut server);
     c.get_registry();
     c.roundtrip(&mut server);
@@ -89,7 +78,7 @@ fn the_dump_comes_over_the_socket() {
 
 #[test]
 fn a_setting_set_is_in_force_and_listed() {
-    let (mut server, socket) = listening();
+    let (mut server, socket, _dir) = listening();
     let before = server.desktop().settings();
     assert_eq!(ask(&mut server, &socket, &Request::List), Ok(before));
     assert_eq!(
@@ -103,7 +92,7 @@ fn a_setting_set_is_in_force_and_listed() {
 
 #[test]
 fn what_means_nothing_is_refused_and_changes_nothing() {
-    let (mut server, socket) = listening();
+    let (mut server, socket, _dir) = listening();
     let before = server.desktop().settings();
     let unknown = ask(&mut server, &socket, &set("colour", "red")).unwrap_err();
     assert!(unknown.contains("unknown setting"), "{unknown}");
@@ -120,7 +109,7 @@ fn what_means_nothing_is_refused_and_changes_nothing() {
 
 #[test]
 fn a_request_in_pieces_waits_and_the_silent_keep_nobody_out() {
-    let (mut server, socket) = listening();
+    let (mut server, socket, _dir) = listening();
     let mut slow = connect(&socket);
     slow.write_all(b"du").unwrap();
     server.turn(Some(Duration::ZERO)).unwrap();
@@ -143,7 +132,7 @@ fn a_request_in_pieces_waits_and_the_silent_keep_nobody_out() {
 
 #[test]
 fn many_asking_at_once_are_all_answered() {
-    let (mut server, socket) = listening();
+    let (mut server, socket, _dir) = listening();
     let mut asking: Vec<_> = (0..100).map(|_| connect(&socket)).collect();
     for stream in &mut asking {
         stream.write_all(b"set\n").unwrap();
@@ -156,7 +145,7 @@ fn many_asking_at_once_are_all_answered() {
 
 #[test]
 fn a_long_dump_reaches_a_reader_that_is_slow() {
-    let (mut server, socket) = listening();
+    let (mut server, socket, _dir) = listening();
     let mut clients: Vec<_> = (0..40).map(|_| TestClient::connect(&mut server)).collect();
     for c in &mut clients {
         c.get_registry();
@@ -181,7 +170,7 @@ fn a_long_dump_reaches_a_reader_that_is_slow() {
 
 #[test]
 fn what_a_crashed_xic_left_does_not_stop_the_next() {
-    let dir = runtime_dir();
+    let dir = scratch("ct");
     let socket = dir.join("xic-wayland-0.sock");
     drop(UnixListener::bind(&socket).unwrap());
     let mut server = screen();
@@ -195,7 +184,7 @@ fn what_a_crashed_xic_left_does_not_stop_the_next() {
 
 #[test]
 fn each_xic_has_its_own_and_tells_what_it_starts() {
-    let dir = runtime_dir();
+    let dir = scratch("ct");
     let (mut first, mut second) = (screen(), screen());
     first.listen(&dir).unwrap();
     second.listen(&dir).unwrap();
@@ -213,7 +202,7 @@ fn each_xic_has_its_own_and_tells_what_it_starts() {
 
 #[test]
 fn a_recorded_setting_is_replayed() {
-    let dir = runtime_dir();
+    let dir = scratch("ct");
     let file = dir.join("set.xicrec");
     let mut server = EventLoop::headless(Settings::default());
     server.record_to(&file).unwrap();

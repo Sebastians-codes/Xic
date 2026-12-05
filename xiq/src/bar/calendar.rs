@@ -41,7 +41,7 @@ pub type Date = (i32, u32, u32);
 /// Today in local time.
 pub fn today() -> Date {
     unsafe {
-        let t: libc::time_t = libc::time(std::ptr::null_mut());
+        let t = crate::tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         (tm.tm_year + 1900, tm.tm_mon as u32 + 1, tm.tm_mday as u32)

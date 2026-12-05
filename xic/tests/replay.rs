@@ -7,7 +7,7 @@ mod client;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use client::{Graphics, pool_file};
+use client::{Graphics, Scratch, pool_file, scratch};
 use client::{Scenario, TestClient};
 use layout::Size;
 use wire::codec::Out;
@@ -21,9 +21,11 @@ use xic::server::Settings;
 const LOGO: u32 = 0x40;
 const RECORDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recordings");
 
-fn temporary(name: &str) -> PathBuf {
-    let name = format!("{name}-{}.xicrec", std::process::id());
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
+/// A recording's path, and the directory it goes with.
+fn temporary(name: &str) -> (Scratch, PathBuf) {
+    let dir = scratch(name);
+    let path = dir.join("run.xicrec");
+    (dir, path)
 }
 
 fn event(server: &mut EventLoop, event: Event) {
@@ -82,7 +84,7 @@ fn replayed(file: &[u8], until: Option<usize>) -> record::Replayed {
 
 #[test]
 fn a_recorded_session_replays_to_the_same_state() {
-    let path = temporary("session");
+    let (_path_dir, path) = temporary("session");
     let live = session(&path);
     let file = std::fs::read(&path).unwrap();
     let again = replayed(&file, None);
@@ -93,7 +95,7 @@ fn a_recorded_session_replays_to_the_same_state() {
 
 #[test]
 fn two_replays_give_the_same_dump_answers_included() {
-    let path = temporary("twice");
+    let (_path_dir, path) = temporary("twice");
     session(&path);
     let file = std::fs::read(&path).unwrap();
     let (first, second) = (replayed(&file, None), replayed(&file, None));
@@ -103,7 +105,7 @@ fn two_replays_give_the_same_dump_answers_included() {
 
 #[test]
 fn the_recording_holds_connections_reads_descriptors_and_departures() {
-    let path = temporary("holds");
+    let (_path_dir, path) = temporary("holds");
     session(&path);
     let file = std::fs::read(&path).unwrap();
     let (_, records) = record::parse(&file).unwrap();
@@ -119,7 +121,7 @@ fn the_recording_holds_connections_reads_descriptors_and_departures() {
 
 #[test]
 fn a_replay_can_stop_at_any_step() {
-    let path = temporary("steps");
+    let (_path_dir, path) = temporary("steps");
     session(&path);
     let file = std::fs::read(&path).unwrap();
     let total = replayed(&file, None).steps;
@@ -131,7 +133,7 @@ fn a_replay_can_stop_at_any_step() {
 
 #[test]
 fn cut_and_damaged_recordings_are_errors_never_panics() {
-    let path = temporary("damaged");
+    let (_path_dir, path) = temporary("damaged");
     session(&path);
     let file = std::fs::read(&path).unwrap();
     let run = |bytes: &[u8]| record::replay(bytes, Settings::default(), None).map(|_| ());
@@ -204,7 +206,7 @@ fn drawing(path: &Path) -> String {
 
 #[test]
 fn a_drawing_client_replays_with_its_growing_pool_and_frames() {
-    let path = temporary("drawing");
+    let (_path_dir, path) = temporary("drawing");
     let live = drawing(&path);
     let file = std::fs::read(&path).unwrap();
     let (_, records) = record::parse(&file).unwrap();
@@ -225,8 +227,8 @@ fn a_drawing_client_replays_with_its_growing_pool_and_frames() {
 fn a_recording_is_readable_by_its_owner_only() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fresh = temporary("private-new");
-    let old = temporary("private-old");
+    let (_fresh_dir, fresh) = temporary("private-new");
+    let (_old_dir, old) = temporary("private-old");
     let _ = std::fs::remove_file(&fresh);
     std::fs::write(&old, "left over").unwrap();
     std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -259,7 +261,7 @@ fn drawer(path: &Path) -> (EventLoop, TestClient, Graphics) {
 
 #[test]
 fn the_oldest_of_many_pools_still_grows_in_a_replay() {
-    let path = temporary("many-pools");
+    let (_path_dir, path) = temporary("many-pools");
     let (mut server, mut client, g) = drawer(&path);
     let fd = pool_file(64);
     let file = std::fs::File::from(fd.try_clone().unwrap());
@@ -285,7 +287,7 @@ fn open_descriptors() -> usize {
 #[test]
 fn a_replay_keeps_no_descriptor_of_a_pool_that_is_gone() {
     const POOLS: usize = 1500;
-    let path = temporary("churn");
+    let (_path_dir, path) = temporary("churn");
     let (mut server, mut client, g) = drawer(&path);
     for _ in 0..POOLS / 20 {
         for _ in 0..20 {
@@ -305,7 +307,7 @@ fn a_replay_keeps_no_descriptor_of_a_pool_that_is_gone() {
 
 #[test]
 fn a_keymap_from_the_backend_is_replayed() {
-    let path = temporary("keymap");
+    let (_path_dir, path) = temporary("keymap");
     let (mut server, mut client, _) = drawer(&path);
     server.input(Input::Keymap(pool_file(100), 100));
     client.roundtrip(&mut server);

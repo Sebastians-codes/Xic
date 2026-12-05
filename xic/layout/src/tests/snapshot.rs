@@ -53,9 +53,11 @@ fn dump_without_monitors() {
 
 #[test]
 fn snapshot_accepts_equal_text_and_rejects_other() {
-    // Beside the test binary, in the target directory.
-    let path = std::env::current_exe().unwrap().with_extension("probe");
+    // Beside the test binary, in the build directory; this run's alone.
+    let probe = format!("probe-{}", std::process::id());
+    let path = std::env::current_exe().unwrap().with_extension(probe);
     compare(&path, "a\n", true).unwrap();
     assert_eq!(compare(&path, "a\n", false), Ok(()));
     assert!(compare(&path, "b\n", false).is_err());
+    std::fs::remove_file(path).unwrap();
 }

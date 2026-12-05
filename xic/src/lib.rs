@@ -16,6 +16,10 @@ pub mod log;
 pub mod pace;
 pub mod record;
 pub mod render;
+#[cfg(test)]
+mod scratch;
+#[cfg(test)]
+mod scratch_tests;
 pub mod server;
 pub mod shell;
 pub mod surface;

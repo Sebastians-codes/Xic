@@ -52,6 +52,9 @@ plugins, no scripting. Features are switched by `const` bools in
 
 ## Testing
 
+- **Tests share nothing across runs:** temporary files go in a
+  `scratch::Scratch` directory (`src/scratch.rs`), which no other test or run
+  is given and which goes with the test.
 - **Everything is tested.** Every module with logic has unit tests. Every
   protocol handler has an integration test that drives it with the test client
   (`tests/`, headless backend, real sockets, no GPU, no screen).
@@ -160,8 +163,11 @@ stays ignored.
 
 ## Build and dev loop
 
-Build output goes to `~/.cache/xic/target` through `.cargo/config.toml`,
-because fedup auto-pushes and the target dir must never land in the repo.
+Each copy of the workspace (the main checkout, every git worktree) builds
+apart, through `.cargo/config.toml`: finished programs in its own `xic/target/`
+(git-ignored, as fedup auto-pushes and build output must never be committed),
+everything else under `~/.cache/xic/build/<hash of the workspace path>`. Don't
+point two copies at one `CARGO_TARGET_DIR`: one would run the other's binary.
 
 Keep the loop fast (details in PLAN.md → Development loop):
 - Put code in the smallest crate it belongs to (`wire`, `layout`, `xic`) so a

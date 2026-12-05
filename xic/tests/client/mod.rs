@@ -12,6 +12,8 @@ mod ipc;
 mod layer;
 mod lock;
 mod scenario;
+#[path = "../../src/scratch.rs"]
+mod scratch;
 mod shell;
 mod surface;
 
@@ -26,8 +28,15 @@ use xic::event_loop::EventLoop;
 use xic::server::{ClientId, SERVER_ID};
 
 pub use scenario::Scenario;
+pub use scratch::Scratch;
 pub use shell::{HEIGHT, Shell, Window, screen};
 pub use surface::{Graphics, pool_file};
+
+/// A directory of this test's own, gone when it is dropped.
+pub fn scratch(name: &str) -> Scratch {
+    let parent = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    Scratch::under(parent, name)
+}
 
 /// The hard limit on every wait.
 pub const LIMIT: Duration = Duration::from_secs(2);

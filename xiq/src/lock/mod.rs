@@ -128,7 +128,7 @@ fn now_strings() -> (String, String) {
     const WD: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const MO: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     unsafe {
-        let t = libc::time(std::ptr::null_mut());
+        let t = crate::tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         (format!("{:02}:{:02}", tm.tm_hour, tm.tm_min), format!("{} {} {}", WD[tm.tm_wday as usize % 7], tm.tm_mday, MO[tm.tm_mon as usize % 12]).to_uppercase())
