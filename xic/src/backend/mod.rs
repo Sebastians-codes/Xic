@@ -7,6 +7,8 @@ pub mod clock;
 pub mod control;
 #[allow(unsafe_code)]
 pub mod cpu_time;
+#[allow(unsafe_code)]
+pub mod dbus;
 pub mod drm_node;
 #[allow(unsafe_code)]
 pub mod fence;
@@ -22,6 +24,7 @@ pub mod nested;
 pub mod poll;
 pub mod random;
 pub mod satellite;
+pub mod session;
 #[allow(unsafe_code)]
 pub mod shm;
 #[allow(unsafe_code)]
@@ -31,6 +34,9 @@ pub mod spawn;
 pub mod syncobj;
 #[allow(unsafe_code)]
 pub mod trusted;
+pub mod tty;
+#[allow(unsafe_code)]
+pub mod udev;
 #[allow(unsafe_code)]
 pub mod waiter;
 

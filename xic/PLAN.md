@@ -255,6 +255,8 @@ xic/                     cargo workspace
   Cargo.toml             workspace + the xic binary crate
   protocols/             vendored spec XML + README.md
   scripts/               check.sh dev.sh smoke.sh e2e.sh mem.sh tty-run.sh
+  dbus/                  crate: D-Bus messages and login (pure): auth.rs,
+                         message.rs, write.rs, read.rs, signature.rs
   wire/                  crate: the protocol on a socket (shareable with xiq)
     build.rs               runs build/: protocol XML -> Rust
     build/xml.rs           our minimal XML parser
@@ -317,11 +319,17 @@ xic/                     cargo workspace
                          gives back in place of its stand-ins' own
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
+    session/             (pure) logind's calls and signals, and which of the
+                         devices taken may be used (held.rs)
+    devices/             (pure) graphics cards, connectors and input devices
+                         from their sysfs attributes; udev's messages
     render/              scene.rs (pure), scale.rs, cpu.rs, overlay.rs,
                          vulkan/ (loader, select, instances: pure; the rest is the unsafe edge)
     backend/             headless.rs nested/ listener.rs (the socket) spawn.rs mapping/
                          (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
-                         clock.rs drm/ session/ udev.rs
+                         clock.rs drm/ dbus/ (our bus connection, descriptors)
+                         session/ (logind) udev/ (sysfs, udevd's socket)
+                         tty/ (the backend on a virtual terminal)
     server/ipc.rs        what xic tells its shell (`xic_shell_v1`), and its dumps;
                          management.rs is `wlr-output-management`
     control.rs           (pure) what `xic dump` and `xic set` say and hear;
@@ -693,6 +701,13 @@ own D-Bus client for logind (TakeControl/TakeDevice, pause/resume), udev
 over netlink, evdev, touchpad, static keymap, VT switching, monitor hotplug,
 multiple monitors at their own refresh rates, TTY autostart,
 `scripts/tty-run.sh`, panic-safe VT restore.
+Part 1 exists: our D-Bus (`dbus/`, `backend/dbus/`), the logind session
+(found by process, `XDG_SESSION_ID`, else the user's graphical one; taken
+without force; a device asked back is acknowledged once we stopped using it),
+graphics cards, connectors and input devices from sysfs, hotplug from udevd's
+netlink group (not the kernel's: logind can give a device only once udevd has
+done with it), and `xic --backend tty [--probe]`, which lists them, takes each
+from logind and gives all back. Output and input are not there yet.
 **Done when:** xic starts from a TTY on the laptop and runs a session with
 the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in

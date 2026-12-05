@@ -13,6 +13,7 @@ use xic::backend::control::client::{self, Named};
 use xic::backend::gpu_choice;
 use xic::backend::nested::{Nested, host_socket};
 use xic::backend::signals::Signals;
+use xic::backend::tty;
 use xic::control::Request;
 use xic::event_loop::EventLoop;
 use xic::log::{self, Level};
@@ -30,7 +31,9 @@ fn main() -> ExitCode {
         }
     };
     let done = match command {
-        Command::Run { demo } => nested(demo),
+        Command::Run { demo, chosen } if demo == 0 && !chosen && on_a_terminal() => tty(false),
+        Command::Run { demo, .. } => nested(demo),
+        Command::Tty { probe } => tty(probe),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
         Command::Ask(request) => ask(&request),
     };
@@ -82,6 +85,23 @@ fn nested(demo: u32) -> io::Result<()> {
     }
     server.show_overlay(std::env::var_os(config::OVERLAY_VARIABLE).is_some_and(|v| !v.is_empty()));
     server.run()
+}
+
+/// Started on a virtual terminal, with no compositor to run in.
+fn on_a_terminal() -> bool {
+    let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    !set("WAYLAND_DISPLAY") && std::env::var_os("XDG_SESSION_TYPE").is_some_and(|v| v == "tty")
+}
+
+/// The virtual terminal's backend, which so far only looks at what is there.
+fn tty(probe: bool) -> io::Result<()> {
+    let variable = |name| std::env::var(name).ok();
+    let who = tty::whoami(variable("XDG_SESSION_ID"))?;
+    let session = tty::session(variable("DBUS_SYSTEM_BUS_ADDRESS").as_deref(), &who);
+    if !probe {
+        xic::log!(Level::Info, "nothing is drawn on a terminal yet: listing");
+    }
+    tty::probe(&mut io::stdout().lock(), Path::new("/sys"), session)
 }
 
 /// `xic dump` and `xic set`.

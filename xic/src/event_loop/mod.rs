@@ -9,6 +9,7 @@ mod arrange;
 mod children;
 mod control;
 mod frames;
+pub mod hardware;
 mod host;
 mod ipc;
 mod programs;
@@ -138,6 +139,8 @@ pub struct EventLoop {
     /// `None` unless recording, which then costs a branch.
     recorder: Option<Recorder>,
     wakeups: Wakeups,
+    /// The session and device messages, on hardware.
+    hardware: Option<Box<hardware::Hardware>>,
     /// Reused every turn: the sockets watched, and whose each one is.
     polled: PollSet,
     watched: Vec<(ClientId, bool)>,
@@ -199,6 +202,7 @@ impl EventLoop {
             settings,
             recorder: None,
             wakeups: Wakeups::default(),
+            hardware: None,
             polled: PollSet::default(),
             watched: Vec::new(),
             held: Vec::new(),

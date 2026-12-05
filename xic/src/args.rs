@@ -8,7 +8,11 @@ use crate::control::Request;
 pub const MAX_DEMO: u32 = 100;
 
 pub const USAGE: &str =
-    "usage: xic [--demo N]                 run in a window inside the current Wayland session
+    "usage: xic [--demo N]                 run in a window inside the current Wayland session;
+                                      on a terminal with none, as --backend tty
+       xic --backend nested [--demo N]
+       xic --backend tty [--probe]    on this virtual terminal: so far, list its
+                                      graphics cards, monitors and input devices
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
        xic dump                       print a running xic's state
@@ -20,8 +24,11 @@ XIC_RECORD=FILE records every input of a run.";
 pub enum Command {
     /// Ask a running xic something over its control socket.
     Ask(Request),
-    /// Run nested, with this many built-in coloured windows.
-    Run { demo: u32 },
+    /// Run nested, with this many built-in coloured windows; `chosen` if the
+    /// command line named that backend.
+    Run { demo: u32, chosen: bool },
+    /// Run on this virtual terminal; `probe` to only list what is there.
+    Tty { probe: bool },
     Replay {
         file: PathBuf,
         /// Print the state at the end.
@@ -33,17 +40,30 @@ pub enum Command {
 
 /// Parses the arguments after the program name.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut demo = 0;
+    let (mut demo, mut chosen) = (0, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo" => demo = demo_count(args.next())?,
+            "--backend" => match args.next().as_deref() {
+                Some("nested") => chosen = true,
+                Some("tty") if demo == 0 && !chosen => return tty(args),
+                _ => return Err("--backend takes nested or tty".to_owned()),
+            },
             "replay" if demo == 0 => return replay(args),
             "dump" if demo == 0 => return alone(args, Request::Dump),
             "set" if demo == 0 => return set(args),
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
-    Ok(Command::Run { demo })
+    Ok(Command::Run { demo, chosen })
+}
+
+fn tty(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    match (args.next().as_deref(), args.next()) {
+        (None, _) => Ok(Command::Tty { probe: false }),
+        (Some("--probe"), None) => Ok(Command::Tty { probe: true }),
+        (more, _) => Err(format!("unknown argument {:?}", more.unwrap_or(""))),
+    }
 }
 
 /// `request`, if nothing follows.
@@ -103,9 +123,27 @@ mod tests {
 
     #[test]
     fn accepts_nothing_and_a_demo_count() {
-        assert_eq!(parsed(&[]), Ok(Command::Run { demo: 0 }));
-        assert_eq!(parsed(&["--demo", "5"]), Ok(Command::Run { demo: 5 }));
-        assert_eq!(parsed(&["--demo", "100"]), Ok(Command::Run { demo: 100 }));
+        let run = |demo| {
+            Ok(Command::Run {
+                demo,
+                chosen: false,
+            })
+        };
+        assert_eq!(parsed(&[]), run(0));
+        assert_eq!(parsed(&["--demo", "5"]), run(5));
+        assert_eq!(parsed(&["--demo", "100"]), run(100));
+    }
+
+    #[test]
+    fn accepts_a_backend_by_name_and_the_terminals_probe() {
+        let nested = Ok(Command::Run {
+            demo: 2,
+            chosen: true,
+        });
+        assert_eq!(parsed(&["--backend", "nested", "--demo", "2"]), nested);
+        let tty = |probe| Ok(Command::Tty { probe });
+        assert_eq!(parsed(&["--backend", "tty"]), tty(false));
+        assert_eq!(parsed(&["--backend", "tty", "--probe"]), tty(true));
     }
 
     #[test]
@@ -154,6 +192,12 @@ mod tests {
             &["replay", "f", "--until", "x"],
             &["replay", "f", "g"],
             &["--demo", "2", "replay", "f"],
+            &["--backend"],
+            &["--backend", "drm"],
+            &["--backend", "tty", "--demo", "2"],
+            &["--backend", "tty", "--probe", "x"],
+            &["--demo", "2", "--backend", "tty"],
+            &["--probe"],
         ] {
             assert!(parsed(args).is_err(), "{args:?}");
         }
