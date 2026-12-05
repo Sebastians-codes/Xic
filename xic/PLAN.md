@@ -783,7 +783,9 @@ Frame cost (`xic-bench --effects`, release, 2560x1600, RTX 4070 laptop on a
 loaded machine, mean µs off → on): Vulkan 7 → 7 scrolling, 5 → 6 cycling
 widths, 4 → 4 switching workspaces, 90-110 µs GPU either way. The CPU
 renderer 4030 → 6200, 2840 → 5280 and 1830 → 2660: over the budget without
-them already, and half as much again or more with them.
+them already, and half as much again or more with them. On that busy machine
+(CPU means varying by about a third) the Vulkan differences are noise: they
+show no large cost, and a run on a quiet machine has yet to prove M8's.
 
 Open, close and move animations exist, on by default (`config::ANIMATIONS`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,
