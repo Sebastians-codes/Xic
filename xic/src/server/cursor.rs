@@ -72,10 +72,12 @@ pub enum Cursor {
 
 impl Cx<'_> {
     /// Whether this client may say what the pointer looks like: it is over
-    /// one of its surfaces, and it names input it was sent.
+    /// one of its surfaces, and it names the pointer's enter, which stays
+    /// good however much input follows, or other input it was sent lately.
     pub fn may_point(&self, serial: u32) -> bool {
         let over = self.shared.seat.pointer.map(|u| u.hit.client) == Some(self.client);
-        over && self.resources.input.holds(serial)
+        let named = self.resources.entered == Some(serial) || self.resources.input.holds(serial);
+        over && named
     }
 
     pub fn set_cursor(&mut self, cursor: Cursor) {

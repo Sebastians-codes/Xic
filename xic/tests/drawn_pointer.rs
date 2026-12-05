@@ -270,3 +270,51 @@ fn it_is_drawn_on_every_monitor_it_reaches_at_that_monitors_scale() {
     assert_eq!(top(&mut server, 0), None);
     assert_eq!(top(&mut server, 1), Some(Rect::new(388, 188, 48, 48)));
 }
+
+/// Asks for a cursor surface of `side` white pixels naming `serial`.
+fn cursor_naming(server: &mut EventLoop, one: &mut One, serial: u32, side: i32) {
+    let surface = one.c.surface(one.s.graphics);
+    let pointer = one.pointer;
+    one.c
+        .send(|out| wl_pointer::req::set_cursor(out, pointer, serial, Some(surface), 0, 0));
+    let buffer = one.c.painted(one.s.graphics, (side, side), WHITE);
+    one.c.attach(surface, Some(buffer));
+    one.c.commit(surface);
+    one.c.roundtrip(server);
+}
+
+/// A game hides the pointer, is clicked at for long, then opens its menu:
+/// as Xwayland does, it names the pointer's enter.
+fn hidden_then_clicked(server: &mut EventLoop) -> (One, u32) {
+    let mut one = pointed(server);
+    let (pointer, entered) = (one.pointer, one.c.pointer_serial);
+    one.c
+        .send(|out| wl_pointer::req::set_cursor(out, pointer, entered, None, 0, 0));
+    for _ in 0..40 {
+        for pressed in [true, false] {
+            server.input(Input::Backend(Event::Button {
+                code: 0x110,
+                pressed,
+            }));
+        }
+    }
+    one.c.roundtrip(server);
+    assert_ne!(one.c.pointer_serial, entered, "the clicks were sent");
+    (one, entered)
+}
+
+#[test]
+fn a_cursor_naming_the_pointers_enter_is_taken_however_much_input_came_since() {
+    let (mut server, _icons) = drawing();
+    let (mut one, entered) = hidden_then_clicked(&mut server);
+    cursor_naming(&mut server, &mut one, entered, 8);
+    assert_eq!(pixel(&mut server, 0, (5, 5)), WHITE);
+}
+
+#[test]
+fn a_cursor_naming_a_serial_never_sent_to_the_client_is_refused() {
+    let (mut server, _icons) = drawing();
+    let (mut one, entered) = hidden_then_clicked(&mut server);
+    cursor_naming(&mut server, &mut one, entered.wrapping_sub(1), 8);
+    assert_ne!(pixel(&mut server, 0, (5, 5)), WHITE);
+}

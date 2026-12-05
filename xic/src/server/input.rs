@@ -174,6 +174,9 @@ impl Cx<'_> {
             return Ok(());
         }
         let serial = self.input_serial();
+        if entered {
+            self.resources.entered = Some(serial);
+        }
         let (x, y) = under.at;
         self.each_pointer(|cx, object| {
             cx.send(object, |out| match entered {

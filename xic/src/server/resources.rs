@@ -173,6 +173,9 @@ pub struct Resources {
     pub sync: Sync,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
+    /// The serial of the last pointer `enter` it was sent: what it names to
+    /// set the cursor, however much input came since.
+    pub entered: Option<u32>,
     /// What it was sent since the keyboard came, while it has the keyboard.
     pub visit: Visit,
     /// Indexed by object id, which is dense.
