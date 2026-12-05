@@ -8,6 +8,7 @@ const WHOLE: Rect = Rect::new(0, 0, 100, 60);
 
 fn list(elements: Vec<Element>, areas: &[Rect]) -> Vec<Instance> {
     let scene = Scene {
+        fullscreen: false,
         size: Size { w: 100, h: 60 },
         elements,
     };

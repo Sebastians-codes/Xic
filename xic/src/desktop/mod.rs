@@ -356,6 +356,7 @@ impl Desktop {
         let Some(monitor) = self.monitors.get(number) else {
             scene.size = Default::default();
             scene.elements.clear();
+            scene.fullscreen = false;
             return;
         };
         let stage = Stage {

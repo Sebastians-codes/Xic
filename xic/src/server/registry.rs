@@ -74,7 +74,7 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::wp_fractional_scale_manager_v1::bind,
     ),
-    core(Iface::WpPresentation, 1, handlers::wp_presentation::bind),
+    core(Iface::WpPresentation, 2, handlers::wp_presentation::bind),
     core(Iface::XdgActivationV1, 1, handlers::xdg_activation_v1::bind),
     core(
         Iface::WpCursorShapeManagerV1,

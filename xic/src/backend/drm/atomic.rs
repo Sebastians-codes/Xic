@@ -16,6 +16,8 @@ pub struct Pipe {
     pub plane_props: PlaneProps,
     /// The plane's `IN_FENCE_FD`, where it has one.
     pub in_fence: Option<u32>,
+    /// The CRTC's `VRR_ENABLED`, where it has one.
+    pub vrr: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -144,6 +146,13 @@ impl Pipe {
         request
     }
 
+    /// Has `request` let the refresh rate vary, or keep it fixed.
+    pub fn vary(&self, request: &mut Request, on: bool) {
+        if let Some(property) = self.vrr {
+            request.set(self.crtc, property, on.into());
+        }
+    }
+
     /// Darkens the way: nothing is shown on it any more.
     pub fn off(&self) -> Request {
         let mut request = Request::default();
@@ -153,6 +162,7 @@ impl Pipe {
         request.set(self.crtc, self.active, 0);
         request.set(self.crtc, self.mode, 0);
         request.set(self.connector, self.connector_crtc, 0);
+        self.vary(&mut request, false);
         request
     }
 
@@ -204,6 +214,7 @@ mod tests {
                 place: [36, 37, 38, 39],
             },
             in_fence: Some(40),
+            vrr: None,
         }
     }
 
@@ -296,6 +307,24 @@ mod tests {
             values: vec![0; 5],
         };
         assert_eq!(second().off().arrays(), wanted);
+    }
+
+    #[test]
+    fn the_refresh_rate_varies_by_the_crtcs_property_where_it_has_one() {
+        let mut request = pipe().flip(7, None);
+        pipe().vary(&mut request, true);
+        assert_eq!(request.to_string(), "3{30=7}");
+        let able = Pipe {
+            vrr: Some(22),
+            ..pipe()
+        };
+        able.vary(&mut request, true);
+        assert_eq!(request.to_string(), "3{30=7} 2{22=1}");
+        // A display let go keeps its fixed rate for whoever comes next.
+        assert_eq!(
+            able.off().to_string(),
+            "3{30=0 31=0} 2{20=0 21=0 22=0} 1{10=0}"
+        );
     }
 
     #[test]

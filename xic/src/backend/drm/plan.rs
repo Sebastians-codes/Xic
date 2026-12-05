@@ -28,6 +28,8 @@ pub struct Plan {
     pub pipe: Pipe,
     /// The layouts the plane scans out.
     pub modifiers: Vec<u64>,
+    /// The display's refresh rate can follow the pictures shown (VRR).
+    pub vrr_capable: bool,
 }
 
 fn failed(what: impl std::fmt::Display) -> io::Error {
@@ -128,7 +130,9 @@ fn plan(
         mode: needed(&of_crtc, "MODE_ID")?,
         plane_props: plane_props(&of_plane)?,
         in_fence: property(&of_plane, "IN_FENCE_FD").map(|p| p.0),
+        vrr: property(&of_crtc, "VRR_ENABLED").map(|p| p.0),
     };
+    let capable = property(&of_connector, "vrr_capable").is_some_and(|p| p.1 != 0);
     let name = connector.name();
     Ok(Plan {
         id: identity(card, &of_connector, &name, makers),
@@ -138,6 +142,7 @@ fn plan(
         feed,
         pipe,
         modifiers,
+        vrr_capable: capable && pipe.vrr.is_some(),
     })
 }
 

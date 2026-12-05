@@ -339,12 +339,16 @@ impl Drm {
             let Some(commit) = screen.flips.flipped(picture) else {
                 continue;
             };
+            let mut flags = kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION;
+            if screen.vrr.on() {
+                flags |= kind::VARIABLE_RATE;
+            }
             let presented = Event::Presented {
                 picture: commit.picture,
                 at: flip.at,
                 refresh: choose::refresh_ns(&screen.plan.mode),
                 sequence: flip.sequence.into(),
-                flags: kind::VSYNC | kind::HW_CLOCK | kind::HW_COMPLETION,
+                flags,
             };
             self.heard.push((number, presented));
             if commit.again {
@@ -420,6 +424,7 @@ impl Drm {
         self.given_up.clear();
         for screen in &mut self.screens {
             screen.flips.resume();
+            screen.vrr.resume();
             screen.want = true;
         }
         crate::log!(Level::Info, "resumed");
@@ -464,6 +469,7 @@ impl Drop for Drm {
         // Nothing to do about failures while going away: closing the card
         // frees all of it.
         for screen in std::mem::take(&mut self.screens) {
+            screen.fix_rate(&self.card);
             let _ = screen.remove(&mut self.gpu, &self.card);
         }
         if self.terminal.is_some() {

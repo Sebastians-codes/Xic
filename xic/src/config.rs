@@ -154,6 +154,18 @@ pub const ENVIRONMENT: [(&str, &str); 3] = [
     ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
 ];
 
+/// When a display that can lets its refresh rate follow the pictures shown on
+/// it (VRR).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vrr {
+    Off,
+    /// While a client's fullscreen window covers the monitor: the desktop
+    /// keeps its fixed rate, which does not flicker.
+    OnDemand,
+    Always,
+}
+pub const VRR: Vrr = Vrr::OnDemand;
+
 /// Colours, `0xRRGGBB`.
 pub const BACKGROUND: u32 = 0x1d_1f21;
 /// Behind a fullscreen client's window, where it draws nothing or lets through.

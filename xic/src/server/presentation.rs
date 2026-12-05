@@ -96,8 +96,14 @@ impl Cx<'_> {
     /// Tells a client its content has been shown.
     fn presented(&mut self, feedback: u32, shown: Shown) -> Result<(), Fault> {
         let (seconds, nanoseconds) = (shown.at.as_secs(), shown.at.subsec_nanos());
-        // Whether our picture was scanned out says nothing of their buffer.
-        let flags = shown.flags & !kind::ZERO_COPY;
+        // Whether our picture was scanned out says nothing of their buffer;
+        // and the flags of version 3 are none of ours to send.
+        let flags = shown.flags & !(kind::ZERO_COPY | kind::VARIABLE_RATE);
+        // A rate that varies names its fastest from version 2; before, none.
+        let variable = shown.flags & kind::VARIABLE_RATE != 0;
+        let object = self.objects.get(feedback);
+        let told = object.is_some_and(|o| o.version >= 2);
+        let refresh = if variable && !told { 0 } else { shown.refresh };
         let sequence = shown.sequence;
         self.send(feedback, |out| {
             wp_presentation_feedback::ev::presented(
@@ -106,7 +112,7 @@ impl Cx<'_> {
                 (seconds >> 32) as u32,
                 seconds as u32,
                 nanoseconds,
-                shown.refresh,
+                refresh,
                 (sequence >> 32) as u32,
                 sequence as u32,
                 flags,
@@ -145,7 +151,11 @@ impl Server {
     /// `monitor`.
     pub fn answered(&mut self, picture: u32, shown: Option<Shown>, monitor: Option<u32>) {
         if let Some(shown) = shown {
-            self.shared.display = Some((shown.at, shown.refresh));
+            // A rate that varies has no refreshes to aim at: a picture is
+            // shown as soon as it is made.
+            let variable = shown.flags & kind::VARIABLE_RATE != 0;
+            let apart = if variable { 0 } else { shown.refresh };
+            self.shared.display = Some((shown.at, apart));
             let latency = &mut self.shared.latency;
             latency.shown(picture, shown.at, shown.refresh);
         }

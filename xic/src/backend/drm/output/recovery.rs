@@ -125,8 +125,11 @@ impl Drm {
             return;
         }
         let all: Vec<Pipe> = self.screens.iter().map(|s| s.plan.pipe).collect();
-        match self.try_modesets(due(), &all) {
-            Ok(()) => crate::log!(Level::Info, "the mode sets pass the kernel's test"),
+        match self.try_modesets(due(), &all, false) {
+            Ok(()) => {
+                crate::log!(Level::Info, "the mode sets pass the kernel's test");
+                self.test_varying(&all);
+            }
             Err((error, _)) if error.raw_os_error() == Some(libc::EACCES) => {
                 crate::log!(Level::Debug, "no test of the mode sets: {error}");
             }
@@ -135,7 +138,7 @@ impl Drm {
                 for screen in due() {
                     let mut kept = self.kept(screen.number);
                     kept.push(screen.plan.pipe);
-                    match self.try_modesets(std::iter::once(screen), &kept) {
+                    match self.try_modesets(std::iter::once(screen), &kept, false) {
                         Ok(()) => crate::log!(Level::Warn, "{}: passes alone", screen.way()),
                         Err((error, request)) => {
                             crate::log!(Level::Warn, "{}: alone: {error}", screen.way());
@@ -143,6 +146,27 @@ impl Drm {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// The same with the refresh rate let vary where a display can, for the
+    /// log to say whether this one's driver takes that.
+    fn test_varying(&self, all: &[Pipe]) {
+        let able = || {
+            let screens = self.screens.iter();
+            screens.filter(|s| s.flips.modeset_due() && s.plan.vrr_capable)
+        };
+        let names: Vec<&str> = able().map(|s| s.plan.name.as_str()).collect();
+        if names.is_empty() {
+            return;
+        }
+        let names = names.join(", ");
+        match self.try_modesets(able(), all, true) {
+            Ok(()) => crate::log!(Level::Info, "{names}: VRR passes the kernel's test"),
+            Err((error, request)) => {
+                crate::log!(Level::Warn, "{names}: with VRR on:");
+                self.explain(&error, &request);
             }
         }
     }
@@ -158,16 +182,20 @@ impl Drm {
     }
 
     /// The mode sets of `screens` in one request that darkens all but
-    /// `keep`, only tested.
+    /// `keep`, only tested; `vary` lets their refresh rates vary.
     fn try_modesets<'a>(
         &self,
         screens: impl Iterator<Item = &'a Screen>,
         keep: &[Pipe],
+        vary: bool,
     ) -> Result<(), (io::Error, Request)> {
         let others = plan::others(&self.card, keep).map_err(|e| (e, Request::default()))?;
         let mut request = Request::dark(&others);
         for screen in screens {
             request.add(screen.modeset(screen.first_framebuffer(), None, &[]));
+            if vary {
+                screen.plan.pipe.vary(&mut request, true);
+            }
         }
         let flags = uapi::ATOMIC_TEST_ONLY | uapi::ATOMIC_ALLOW_MODESET;
         let tested = self.card.commit(&request, flags, 0);

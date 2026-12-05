@@ -47,6 +47,7 @@ fn backdrop(area: Rect, radius: i32) -> Element {
 /// and the blur over it all.
 fn scene(edge: i32, mark: u32, radius: i32) -> Scene {
     Scene {
+        fullscreen: false,
         size: SIZE,
         elements: vec![
             fill(Rect::new(0, 0, SIZE.w, SIZE.h), 0),

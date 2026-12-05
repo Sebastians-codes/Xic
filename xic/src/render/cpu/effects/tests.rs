@@ -23,6 +23,7 @@ fn drawn(element: Element, pixels: &mut impl Pixels) -> Vec<u32> {
     let whole = Rect::new(0, 0, W, H);
     let under = Element::new(Content::Fill, whole, BLUE);
     let scene = Scene {
+        fullscreen: false,
         size: Size { w: W, h: H },
         elements: vec![under, element],
     };
@@ -116,6 +117,7 @@ fn a_surface_wider_than_one_fetch_is_mixed_all_the_way() {
     element.rect = Rect::new(0, 0, WIDE, 1);
     element.opacity = 0.5;
     let scene = Scene {
+        fullscreen: false,
         size: Size { w: WIDE, h: 1 },
         elements: vec![element],
     };

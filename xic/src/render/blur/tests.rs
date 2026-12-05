@@ -44,6 +44,7 @@ const fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
 /// content of colour `own` over it.
 fn scene(window: Rect, colour: u32, own: u32) -> Scene {
     Scene {
+        fullscreen: false,
         size: Size { w: 400, h: 300 },
         elements: vec![
             fill(rect(0, 0, 400, 300), 1),

@@ -13,7 +13,9 @@ use super::plan::{self, Plan};
 use super::scanout::{self, Scanout};
 use super::screens::Key;
 use super::uapi;
+use super::vrr::Vrr;
 use crate::backend::nested::Presented;
+use crate::config;
 use crate::log::Level;
 use crate::render::blur::Spread;
 use crate::render::cpu::{self, Pixels};
@@ -48,6 +50,7 @@ pub struct Screen {
     scanout: [Scanout; IMAGES],
     held: [Held; IMAGES],
     pub flips: Flips,
+    pub vrr: Vrr,
     /// The number of the picture made, until taken.
     pub composed: Option<u32>,
     /// The monitor may show something else by now than its picture does.
@@ -74,6 +77,7 @@ impl Screen {
         };
         let scanout = scanout::make(&mut gpu.renderer, card, size, &plan.modifiers)?;
         let mode_blob = card.create_blob(&plan.mode.bytes())?;
+        let vrr = Vrr::of(plan.vrr_capable);
         Ok(Screen {
             number,
             plan,
@@ -82,6 +86,7 @@ impl Screen {
             scanout,
             held: Default::default(),
             flips: Flips::starting(base),
+            vrr,
             composed: None,
             want: true,
             refused: false,
@@ -119,6 +124,7 @@ impl Screen {
         if !self.flips.ready() || scene.size != self.size {
             return Ok(Presented::Later);
         }
+        self.vrr.want(config::VRR, scene.fullscreen);
         let front = self.flips.front();
         let shown = front.map(|i| &self.held[i].holds);
         cpu::damage(shown, scene, &mut self.changed);
@@ -126,7 +132,7 @@ impl Screen {
         self.blurred.spread(shown, scene, &mut self.changed);
         if let Some(front) = front.filter(|_| self.changed.is_empty()) {
             // The same picture once more tells of the next refresh.
-            if again {
+            if again || self.vrr.change().is_some() {
                 let commit = self.flips.picture(front, again);
                 let shown = self.commit(gpu, card, kept, commit, false)?;
                 return Ok(self.made(commit, shown));
@@ -197,12 +203,24 @@ impl Screen {
                 let others = plan::others(card, &[kept, &[pipe]].concat())?;
                 self.modeset(framebuffer, fence, &others)
             }
-            false => pipe.flip(framebuffer, fence),
+            false => {
+                let mut request = pipe.flip(framebuffer, fence);
+                if let Some(on) = self.vrr.change() {
+                    pipe.vary(&mut request, on);
+                    // Should the driver need a mode set for it, it may.
+                    flags |= uapi::ATOMIC_ALLOW_MODESET;
+                }
+                request
+            }
         };
         let token = u64::from(self.number) << 32 | u64::from(commit.picture);
         match card.commit(&request, flags, token) {
             Ok(()) => {
                 self.flips.committed(commit);
+                if self.vrr.committed() {
+                    let on = if self.vrr.on() { "on" } else { "off" };
+                    crate::log!(Level::Info, "{}: VRR {on}", self.plan.name);
+                }
                 (self.want, self.refused) = (false, false);
                 Ok(Presented::Done)
             }
@@ -235,7 +253,21 @@ impl Screen {
     ) -> Request {
         let size = (self.size.w as u32, self.size.h as u32);
         let pipe = &self.plan.pipe;
-        pipe.modeset(self.mode_blob, size, framebuffer, fence, others)
+        let mut request = pipe.modeset(self.mode_blob, size, framebuffer, fence, others);
+        pipe.vary(&mut request, self.vrr.wanted());
+        request
+    }
+
+    /// Leaves the display at its fixed rate for whoever shows on it next.
+    pub fn fix_rate(&self, card: &Card) {
+        if !self.vrr.on() || self.flips.paused() {
+            return;
+        }
+        let mut request = Request::default();
+        self.plan.pipe.vary(&mut request, false);
+        if let Err(error) = card.commit(&request, uapi::ATOMIC_ALLOW_MODESET, 0) {
+            crate::log!(Level::Debug, "{}: VRR stays on: {error}", self.plan.name);
+        }
     }
 
     /// Lets the images go. The GPU is idle.

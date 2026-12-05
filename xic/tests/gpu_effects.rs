@@ -112,6 +112,7 @@ fn effects() -> Scene {
     // Their own size: `Gradient::row` does no scaling.
     add(surface, Rect::new(80, 130, SIDE, SIDE), 0, 18, 1.0);
     Scene {
+        fullscreen: false,
         size: SIZE,
         elements,
     }

@@ -4,7 +4,7 @@
 #![cfg(feature = "hw")]
 
 use layout::Size;
-use xic::backend::drm::{Drm, choose, plan, scanout};
+use xic::backend::drm::{Drm, choose, plan, scanout, uapi};
 use xic::backend::drm_node::DrmNode;
 use xic::desktop::Options;
 use xic::event_loop::EventLoop;
@@ -45,6 +45,39 @@ fn accepts_the_gpus_images_as_framebuffers_of_the_displays_plane() {
         let blob = card.create_blob(&plan.mode.bytes()).unwrap();
         assert_eq!(card.blob(blob).unwrap(), plan.mode.bytes());
         card.destroy_blob(blob).unwrap();
+    }
+}
+
+/// The kernel is asked, changing nothing, whether each display that can vary
+/// its refresh rate may be set with it on. It answers only the display's
+/// master, so this fails with a refused permission while a session holds the
+/// card: run it with that one's terminal switched away from.
+#[test]
+fn accepts_a_mode_set_with_a_variable_refresh_rate() {
+    let (path, card, plans) = plan::find(None, None).expect("a card with a display");
+    let node = DrmNode::of(&path).unwrap();
+    let mut renderer = Renderer::new(Some(node)).expect("the card's GPU");
+    let able: Vec<_> = plans.iter().filter(|p| p.vrr_capable).collect();
+    assert!(!able.is_empty(), "no display here can vary its rate");
+    for plan in able {
+        let size = Size {
+            w: plan.mode.hdisplay.into(),
+            h: plan.mode.vdisplay.into(),
+        };
+        let made = scanout::make(&mut renderer, &card, size, &plan.modifiers).unwrap();
+        let blob = card.create_blob(&plan.mode.bytes()).unwrap();
+        let others = plan::others(&card, &[plan.pipe]).unwrap();
+        let whole = (size.w as u32, size.h as u32);
+        let mut request = plan
+            .pipe
+            .modeset(blob, whole, made[0].framebuffer, None, &others);
+        plan.pipe.vary(&mut request, true);
+        let flags = uapi::ATOMIC_TEST_ONLY | uapi::ATOMIC_ALLOW_MODESET;
+        let tested = card.commit(&request, flags, 0);
+        card.destroy_blob(blob).unwrap();
+        scanout::remove(&mut renderer, &card, &made).unwrap();
+        println!("{}: VRR, {tested:?}", plan.name);
+        tested.expect("the kernel passes it");
     }
 }
 

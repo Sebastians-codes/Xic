@@ -216,6 +216,13 @@ every display not yet set by this run, ours included: what the console left may
 clash with the way we give. What cannot be gone on from ends xic with a failure
 status (`EventLoop::fail`).
 
+VRR (`config::VRR`, on demand) is the CRTC's `VRR_ENABLED`, on while the
+scene says a client's fullscreen window covers the monitor (`drm/vrr.rs`).
+A flip that changes it may set the mode; a display whose driver refuses it
+twice keeps its fixed rate until the terminal is back. The startup test of the
+mode sets also tests them with it on and logs the answer. Presentation
+feedback then names the fastest rate from `wp_presentation` 2, none before.
+
 ## Notes
 
 Decisions, findings and issues go in xidian (project `fedup`, about `[[xic]]`).

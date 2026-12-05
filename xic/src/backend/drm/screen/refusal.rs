@@ -56,6 +56,7 @@ impl Screen {
             named(flags)
         );
         self.flips.refused();
+        self.vrr.refused();
         // Tried again when the flips let go, not at once.
         (self.want, self.refused) = (true, false);
         if setting {

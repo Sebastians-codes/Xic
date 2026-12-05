@@ -33,6 +33,7 @@ fn scene(shown: &[(u32, u64, Rect)]) -> Scene {
         Element::new(Content::Surface(shown), Rect::new(0, 0, 20, 10), 0)
     };
     Scene {
+        fullscreen: false,
         size: Size { w: 100, h: 100 },
         elements: shown.iter().map(element).collect(),
     }

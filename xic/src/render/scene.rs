@@ -165,12 +165,15 @@ pub fn intersection(a: Rect, b: Rect) -> Rect {
 pub struct Scene {
     pub size: Size,
     pub elements: Vec<Element>,
+    /// A client's fullscreen window covers all of the monitor.
+    pub fullscreen: bool,
 }
 
 impl Scene {
     /// Copies another scene, reusing the memory.
     pub fn copy_from(&mut self, other: &Scene) {
         self.size = other.size;
+        self.fullscreen = other.fullscreen;
         self.elements.clone_from(&other.elements);
     }
 
@@ -450,6 +453,7 @@ where
         windows(elements, stage, leaving, &paint, &mut contents);
     }
     let workspace = shown.and_then(|ws| layout.workspace(ws));
+    scene.fullscreen = workspace.is_some_and(|w| windows::covering(stage, w, &paint));
     let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
     closing(elements, stage, &mut kept, &opaque);
     elements.extend(ring);

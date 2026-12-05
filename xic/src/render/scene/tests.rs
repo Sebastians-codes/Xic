@@ -246,3 +246,47 @@ fn a_fullscreen_window_is_square_and_opaque() {
     };
     assert_eq!(effects_of(&looked(&layout, &look), 1), [(0, 1.0)]);
 }
+
+/// [`two_monitors`] with the focus on "a" and its window.
+fn on_a() -> (Layout, WindowId) {
+    let (mut layout, [window, _]) = two_monitors();
+    act(&mut layout, Action::FocusWorkspace(WorkspaceId(0)));
+    (layout, window)
+}
+
+/// Whether the scene of monitor "a" says a client covers it.
+fn covered(layout: &Layout) -> bool {
+    scene(layout, "a", A).0.fullscreen
+}
+
+/// Does `action` and lets whatever it moves come to rest.
+fn act(layout: &mut Layout, action: Action) {
+    let mut effects = Vec::new();
+    layout.apply(action, Duration::from_secs(9), &mut effects);
+    layout.apply(Action::Tick, Duration::from_secs(90), &mut effects);
+}
+
+#[test]
+fn accepts_a_scene_as_fullscreen_while_a_client_s_fullscreen_window_covers_the_monitor() {
+    let (mut layout, window) = on_a();
+    assert!(!covered(&layout), "a window as wide as the monitor is none");
+    let on = Action::SetFullscreen { window, on: true };
+    layout.apply(on, Duration::from_secs(9), &mut Vec::new());
+    assert!(!covered(&layout), "not while the view still moves there");
+    act(&mut layout, Action::Tick);
+    assert!(covered(&layout));
+    assert!(
+        !scene(&layout, "b", B).0.fullscreen,
+        "not the one beside it"
+    );
+    act(&mut layout, Action::SetFullscreen { window, on: false });
+    assert!(!covered(&layout));
+}
+
+#[test]
+fn rejects_a_scene_as_fullscreen_once_another_window_is_shown_beside_it() {
+    let (mut layout, window) = on_a();
+    act(&mut layout, Action::SetFullscreen { window, on: true });
+    act(&mut layout, Action::OpenWindow);
+    assert!(!covered(&layout));
+}

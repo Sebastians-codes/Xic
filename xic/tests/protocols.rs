@@ -2,12 +2,16 @@
 
 mod client;
 
+use std::time::Duration;
+
 use client::{Seen, Shell, TestClient, Window, screen};
+use wire::proto::wp_presentation_feedback::kind;
 use wire::proto::{wl_surface, xdg_toplevel};
 use wire::proto::{
     wp_fractional_scale_manager_v1, wp_viewport, wp_viewporter, xdg_activation_token_v1,
 };
-use xic::event_loop::EventLoop;
+use xic::backend::Event;
+use xic::event_loop::{EventLoop, Input};
 
 fn setup() -> (EventLoop, TestClient, Shell) {
     let mut server = screen();
@@ -117,6 +121,40 @@ fn feedback_tells_which_content_was_presented_and_which_never_was() {
     server.frame();
     c.roundtrip(&mut server);
     assert!(presented(&c), "{:?}", c.seen);
+}
+
+/// The refresh a client bound at `version` is told of a picture shown at a
+/// rate that varies.
+fn varying_refresh(version: u32) -> u32 {
+    let (mut server, mut c, s) = setup();
+    let (name, _) = c.global("wp_presentation").expect("offered");
+    let presentation = c.bind(name, "wp_presentation", version);
+    let window = c.open_window(&mut server, s);
+    let shown = c.feedback(presentation, window.surface);
+    let buffer = c.buffer(s.graphics);
+    c.attach(window.surface, Some(buffer));
+    c.commit(window.surface);
+    c.pump(&mut server);
+    server.input(Input::Backend(Event::Composed { picture: 1 }));
+    server.input(Input::Backend(Event::Presented {
+        picture: 1,
+        at: Duration::from_secs(5),
+        refresh: 6_059_138,
+        sequence: 1,
+        flags: kind::VSYNC | kind::VARIABLE_RATE,
+    }));
+    c.roundtrip(&mut server);
+    let told = c.seen.iter().find_map(|e| match e {
+        Seen::Presented(feedback, _, refresh) if *feedback == shown => Some(*refresh),
+        _ => None,
+    });
+    told.expect("presented")
+}
+
+#[test]
+fn a_rate_that_varies_is_told_by_its_fastest_and_not_at_all_before_version_2() {
+    assert_eq!(varying_refresh(2), 6_059_138);
+    assert_eq!(varying_refresh(1), 0);
 }
 
 /// Two windows of one client, the second focused.

@@ -121,6 +121,7 @@ mod tests {
     #[test]
     fn neighbours_stay_neighbours_and_a_ring_never_vanishes() {
         let mut drawn = Scene {
+            fullscreen: false,
             size: Size { w: 100, h: 100 },
             elements: vec![
                 Element::new(Content::Fill, Rect::new(1, 0, 3, 5), 0),
@@ -133,6 +134,7 @@ mod tests {
         assert_eq!(drawn.elements[0].rect.right(), drawn.elements[1].rect.loc.x);
         assert_eq!(drawn.elements[1].content, Content::Border(1));
         let mut same = Scene {
+            fullscreen: false,
             size: window,
             elements: drawn.elements.clone(),
         };

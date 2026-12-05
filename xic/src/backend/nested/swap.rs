@@ -82,6 +82,7 @@ mod tests {
 
     fn scene(width: i32) -> Scene {
         Scene {
+            fullscreen: false,
             size: Size { w: width, h: 1 },
             elements: Vec::new(),
         }

@@ -9,6 +9,25 @@ use super::{
 };
 use crate::desktop::fades;
 
+/// Whether a client's fullscreen window of the workspace lies over all of the
+/// monitor, not on its way in or out of view.
+pub(super) fn covering(
+    stage: Stage<'_>,
+    workspace: &Workspace,
+    paint: &impl Fn(WindowId) -> Paint,
+) -> bool {
+    let layout = stage.layout;
+    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let mut all = workspace.columns().iter().flat_map(|c| c.windows());
+    all.any(|&window| {
+        let fullscreen = layout.placement(window).is_some_and(|p| p.fullscreen);
+        let drawn = layout.drawn(window);
+        fullscreen
+            && drawn.is_some_and(|d| local(d, stage.origin) == whole)
+            && matches!(paint(window), Paint::Client { .. })
+    })
+}
+
 /// Appends the windows of a workspace where they are drawn; returns the
 /// focus ring, if one of them has it.
 pub(super) fn windows(

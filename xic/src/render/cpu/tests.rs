@@ -8,6 +8,7 @@ const H: i32 = 6;
 
 fn scene(elements: Vec<Element>) -> Scene {
     Scene {
+        fullscreen: false,
         size: Size { w: W, h: H },
         elements,
     }
