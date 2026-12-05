@@ -100,7 +100,8 @@ pub fn why_not(
     let size = scene.size;
     // The topmost element that shows at all.
     let top = scene.elements.iter().rposition(|e| on(e, size));
-    let element = &scene.elements[top.ok_or(Refused::Empty)?];
+    let top = top.ok_or(Refused::Empty)?;
+    let element = &scene.elements[top];
     let Content::Surface(shown) = element.content else {
         return Err(Refused::Ours);
     };
@@ -121,7 +122,6 @@ pub fn why_not(
         return Err(sized);
     }
     // Alpha over black is what the pixels hold without it.
-    let top = top.unwrap_or_default();
     match found.opaque || on_black(scene, top) {
         true => Ok(shown.key),
         false => Err(Refused::SeeThrough),
