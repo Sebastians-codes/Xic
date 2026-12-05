@@ -308,7 +308,12 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
             cx.forget_window(xdg)?;
             let fullscreen =
                 super::xdg_toplevel::toplevel(cx, xdg).is_some_and(|t| t.wants_fullscreen);
-            cx.shared.wishes.push(Wish::Mapped { window, fullscreen });
+            let settle = cx.shared.proxy == Some(cx.client);
+            cx.shared.wishes.push(Wish::Mapped {
+                window,
+                fullscreen,
+                settle,
+            });
             Ok(())
         }
         (Commit::Unmap, Some(_)) => super::xdg_toplevel::dismiss_popups(cx, Parent::Xdg(xdg)),

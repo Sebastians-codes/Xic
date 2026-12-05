@@ -88,6 +88,12 @@ impl EventLoop {
             Input::Entropy(bytes) => self.record(&Record::Entropy(bytes)),
             Input::RendererBlurs(can) => self.record(&Record::Blurs(can)),
             Input::Cover => self.record(&Record::Cover),
+            Input::Proxy(client) => {
+                if let Some(client) = self.server.client(client) {
+                    let number = client.number;
+                    self.record(&Record::Proxy { number });
+                }
+            }
             Input::Set { ref key, ref value } => self.record(&Record::Set {
                 key: key.clone(),
                 value: value.clone(),

@@ -30,6 +30,8 @@ pub enum Wish {
     Mapped {
         window: WindowRef,
         fullscreen: bool,
+        /// An X11 one, taken in only once it has stayed a moment.
+        settle: bool,
     },
     Unmapped(WindowRef),
     /// A monitor, by its backend's number, is to be scaled, in 120ths.

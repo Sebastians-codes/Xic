@@ -242,6 +242,9 @@ pub const LOOK: [(&str, &str); 7] = [
 ];
 /// How long a window takes to grow in or shrink out, in milliseconds.
 pub const FADE_MS: u64 = 200;
+/// How long a new X11 window waits before it is taken into the layout: one
+/// gone by then never moves the others.
+pub const X11_SETTLE: Duration = Duration::from_millis(200);
 
 /// On hardware: how held keys repeat in clients (SPEC.md has none of its
 /// own: niri's defaults).

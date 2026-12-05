@@ -13,6 +13,7 @@ mod monitors;
 mod pointer;
 mod repeat;
 pub mod settings;
+mod settling;
 
 use std::time::Duration;
 
@@ -205,9 +206,10 @@ impl Desktop {
     }
 
     /// When something is due without any event: only while a repeating key is
-    /// held, or a picture waits for clients.
+    /// held, a picture waits for clients, or a new window to be taken in.
     pub fn deadline(&self) -> Option<Duration> {
-        [self.repeat.due(), self.frame_hold]
+        let settled = self.clients.settling.due();
+        [self.repeat.due(), self.frame_hold, settled]
             .into_iter()
             .flatten()
             .min()
@@ -215,6 +217,7 @@ impl Desktop {
 
     /// Does what is due by now.
     pub fn timeout(&mut self) {
+        self.take_in_settled();
         if self.frame_hold.is_some_and(|until| until <= self.now) {
             (self.frame_hold, self.dirty) = (None, true);
         }

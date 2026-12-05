@@ -184,6 +184,13 @@ to the system log (`journalctl`, as `xwayland-satell`), not to standard error,
 and ends whenever Xwayland does: with status 0, or by a panic (101) where it
 notices first that a connection broke.
 
+## X11 windows
+
+A new toplevel of `xwayland-satellite`'s (`shared.proxy`, which a recording
+keeps) is taken into the layout only after `config::X11_SETTLE`
+(`desktop/settling.rs`): one gone by then, as Steam's startup windows are,
+never moved the others. Native windows are taken in at once.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

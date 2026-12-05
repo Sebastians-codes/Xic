@@ -112,6 +112,9 @@ fn textures_beside_a_huge_client(proxy: bool) -> (usize, usize) {
     next.attach(window.surface, Some(buffer));
     next.commit(window.surface);
     next.roundtrip(&mut server);
+    // An X11 window waits to be taken in.
+    server.advance(xic::config::X11_SETTLE);
+    server.input(xic::event_loop::Input::Due);
     while server.desktop().animating() {
         server.advance(std::time::Duration::from_millis(16));
         server.frame();

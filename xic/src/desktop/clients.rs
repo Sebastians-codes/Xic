@@ -6,6 +6,7 @@ use std::time::Duration;
 use layout::{Action, Effect, Point, Rect, WindowId};
 
 use super::Desktop;
+use super::settling::Settling;
 use crate::server::{Order, WindowRef, Wish};
 
 #[derive(Default)]
@@ -14,6 +15,7 @@ pub(super) struct Clients {
     windows: Vec<(WindowId, WindowRef)>,
     /// The window being opened for a client right now.
     arriving: Option<WindowRef>,
+    pub(super) settling: Settling,
     orders: Vec<Order>,
 }
 
@@ -81,14 +83,19 @@ impl Desktop {
         match wish {
             Wish::Shell(wish) => self.shell_wish(wish),
             Wish::Scale { monitor, scale } => self.set_scale_of(monitor, scale),
-            Wish::Mapped { window, fullscreen } => {
-                self.clients.arriving = Some(window);
-                self.apply(Action::OpenWindow);
-                if fullscreen {
-                    self.wish(Wish::Fullscreen { window, on: true }, now);
-                }
-            }
+            Wish::Mapped {
+                window,
+                fullscreen,
+                settle,
+            } => match settle {
+                true => self.clients.settling.wait(window, fullscreen, now),
+                false => self.arrive(window, fullscreen),
+            },
             Wish::Unmapped(client) => {
+                if self.clients.settling.forget(client) {
+                    // Never arranged: only what it showed is to be let go.
+                    return self.order(Order::Forget(client));
+                }
                 let Some(window) = self.clients.window(client) else {
                     return;
                 };
@@ -103,10 +110,29 @@ impl Desktop {
                 }
             }
             Wish::Fullscreen { window, on } => {
+                if self.clients.settling.fullscreen(window, on) {
+                    return;
+                }
                 if let Some(window) = self.clients.window(window) {
                     self.apply(Action::SetFullscreen { window, on });
                 }
             }
+        }
+    }
+
+    /// Takes a client's window into the layout.
+    fn arrive(&mut self, window: WindowRef, fullscreen: bool) {
+        self.clients.arriving = Some(window);
+        self.apply(Action::OpenWindow);
+        if fullscreen {
+            self.wish(Wish::Fullscreen { window, on: true }, self.now);
+        }
+    }
+
+    /// Takes in the windows that have waited long enough.
+    pub(super) fn take_in_settled(&mut self) {
+        while let Some((window, fullscreen)) = self.clients.settling.take_due(self.now) {
+            self.arrive(window, fullscreen);
         }
     }
 
