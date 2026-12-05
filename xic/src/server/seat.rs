@@ -24,6 +24,9 @@ impl Server {
         };
         let held = self.shared.keyboard;
         if wanted != held {
+            if let Some((client, _)) = wanted {
+                self.shared.seat.turned_to(Some(client));
+            }
             self.move_keyboard(held, false);
             self.shared.keyboard = None;
         }

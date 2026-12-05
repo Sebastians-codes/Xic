@@ -6,6 +6,7 @@ mod panel;
 
 use client::Seen;
 use menus::*;
+use xic::input::bindings::key;
 
 #[test]
 fn a_bars_menu_takes_the_keyboard_from_the_window_and_gives_it_back() {
@@ -104,4 +105,29 @@ fn a_grab_while_another_client_holds_one_dismisses_that_chain() {
         .client("bar")
         .run(|_| {})
         .check(|c| assert_eq!(done(c), [waiting.popup]));
+}
+
+/// A click stops counting once the user has turned to another client, even if
+/// nothing has reached the clicked one since.
+#[test]
+fn a_click_the_user_left_by_keyboard_backs_no_grab() {
+    let (s, shell, window) = windowed(screen().client("a"));
+    let (s, _, _) = windowed(s.client("b"));
+    let (s, serial) = click(s.client("a"), 30, 30);
+    let mut s = s
+        .input(modifiers(LOGO))
+        .input(key_input(key::RIGHT, true))
+        .input(key_input(key::RIGHT, false))
+        .input(modifiers(0))
+        .client("b");
+    s.current().seen.clear();
+    let mut s = s.client("a");
+    s.current().seen.clear();
+    let late = s.make(|server, c| menu(server, c, shell, On::Xdg(window.xdg), serial));
+    s.check(|c| assert_eq!(done(c), [late.popup]))
+        .expect_keyboard(&[])
+        .client("b")
+        .run(|_| {})
+        // Still the one with the keyboard.
+        .expect_keyboard(&[]);
 }

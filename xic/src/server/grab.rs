@@ -48,10 +48,11 @@ pub struct Standing {
 impl Cx<'_> {
     /// Whether this names input of the user's that the client may answer
     /// with a grab: sent to it, while the user has not turned elsewhere. It
-    /// has the keyboard, or was the last to be clicked.
+    /// has the keyboard, or was clicked and the keyboard has not been moved
+    /// to another since.
     fn may_grab(&self, serial: u32) -> bool {
         let sent = self.resources.input.holds(serial) || self.resources.visit.holds(serial);
-        let clicked = self.shared.seat.press.map(|p| p.0) == Some(self.client);
+        let clicked = self.shared.seat.clicked == Some(self.client);
         !self.shared.lock.covered() && sent && (self.focused() || clicked)
     }
 
