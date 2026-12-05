@@ -24,7 +24,8 @@ pub struct Seat {
     /// The latest button press a client was sent, and its serial.
     pub press: Option<(ClientId, u32)>,
     /// The client of the latest press, until the keyboard is moved to
-    /// another: the one the user clicked on and has not left since.
+    /// another or the user types into one: the one the user clicked on and
+    /// has not left since.
     pub clicked: Option<ClientId>,
 }
 
@@ -43,7 +44,8 @@ impl Default for Seat {
 }
 
 impl Seat {
-    /// The keyboard is being moved to `client`, or to no client.
+    /// The user's keyboard is now with `client`, or with no client: it is
+    /// being moved there, or a key went there.
     pub fn turned_to(&mut self, client: Option<ClientId>) {
         self.clicked = self.clicked.filter(|&c| Some(c) == client);
     }
@@ -191,6 +193,10 @@ impl Server {
 
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
         hold(&mut self.shared.seat.keys, code, pressed);
+        // A key let go may have been held since before a click.
+        if pressed {
+            self.shared.seat.turned_to(self.typing());
+        }
         if let Some(client) = self.typing() {
             self.on_client(client, |cx| cx.key(code, pressed));
         }

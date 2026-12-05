@@ -3,9 +3,9 @@
 mod client;
 
 use client::{Seen, Shell, TestClient, pool_file, screen};
-use wire::proto::wl_subsurface;
 use wire::proto::zwp_keyboard_shortcuts_inhibit_manager_v1 as inhibits;
 use wire::proto::zwp_pointer_constraints_v1 as constraints;
+use wire::proto::{wl_subsurface, wl_surface};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -346,4 +346,69 @@ fn another_clients_surface_under_the_pointer_may_hold_it_after_a_mod_bind() {
     point(&mut server, &mut b, 1290, AT + 10);
     modified(&mut server, &mut b, 0, A);
     assert_eq!(holds(&b, theirs), [true]);
+}
+
+/// A buffer for the surface, `side` square.
+fn resize(a: &mut One, side: i32) {
+    let length = side * side * 4;
+    let pool = a.c.pool(a.s.graphics, pool_file(length as u64), length);
+    let buffer = a.c.buffer_in(pool, [0, side, side, side * 4], 1);
+    a.c.attach(a.surface, Some(buffer));
+    a.c.commit(a.surface);
+}
+
+/// Takes the surface from under the pointer, or gives it back, in a way of
+/// the client's own.
+fn hide(server: &mut EventLoop, a: &mut One, by_region: bool, hidden: bool) {
+    if by_region {
+        let empty = hidden.then(|| a.c.region(a.s.graphics));
+        a.c.send(|out| wl_surface::req::set_input_region(out, a.surface, empty));
+        a.c.commit(a.surface);
+    } else {
+        resize(a, if hidden { 2 } else { 100 });
+    }
+    a.c.roundtrip(server);
+}
+
+/// What a client does to its surfaces is not the user leaving them: also
+/// when the user happens to move meanwhile.
+#[test]
+fn a_surface_taken_from_under_the_pointer_and_put_back_does_not_undo_a_mod_bind() {
+    for (by_region, moved) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (mut server, mut a) = setup();
+        let [_, first] = a.c.constrain(true, a.surface, a.pointer, false);
+        a.c.roundtrip(&mut server);
+        modified(&mut server, &mut a, LOGO, key::DIGIT_1);
+        assert_eq!(holds(&a, first), [true, false]);
+        hide(&mut server, &mut a, by_region, true);
+        if moved {
+            point(&mut server, &mut a, AT + 12, AT + 12);
+        }
+        hide(&mut server, &mut a, by_region, false);
+        a.c.unconstrain(true, first);
+        a.c.roundtrip(&mut server);
+        a.c.seen.retain(|e| !matches!(e, Seen::Hold(..)));
+        let [_, second] = a.c.constrain(true, a.surface, a.pointer, false);
+        a.c.roundtrip(&mut server);
+        point(&mut server, &mut a, AT + 14, AT + 14);
+        assert_eq!(holds(&a, second), [], "region {by_region}, moved {moved}");
+        click(&mut server, &mut a);
+        assert_eq!(holds(&a, second), [true]);
+    }
+}
+
+#[test]
+fn the_users_pointer_leaving_the_window_and_coming_back_lets_it_hold_again() {
+    let (mut server, mut a) = setup();
+    let [_, lock] = a.c.constrain(true, a.surface, a.pointer, false);
+    a.c.roundtrip(&mut server);
+    modified(&mut server, &mut a, LOGO, key::DIGIT_1);
+    // Within the window's place, though off its small surface: not gone.
+    point(&mut server, &mut a, AT + 500, AT + 500);
+    point(&mut server, &mut a, AT + 10, AT + 10);
+    assert_eq!(holds(&a, lock), [true, false]);
+    // In the gap beside the window there is nothing of its.
+    point(&mut server, &mut a, 1, AT + 10);
+    point(&mut server, &mut a, AT + 10, AT + 10);
+    assert_eq!(holds(&a, lock), [true, false, true]);
 }

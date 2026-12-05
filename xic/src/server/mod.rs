@@ -46,7 +46,7 @@ use crate::surface::timing;
 pub use crate::handles::{Handle, Slots};
 pub use activation::{REFUSED, TOKEN_LIFETIME, Tokens};
 pub use client::Client;
-pub use constraints::{Constraint, Grip, Held, Inhibitor, Motion};
+pub use constraints::{Constraint, Dismissed, Grip, Held, Inhibitor, Motion};
 pub use context::Cx;
 pub use cursor::Cursor;
 pub use dmabuf::Offer;
@@ -152,8 +152,8 @@ pub struct Shared {
     /// The pointer constraint in force.
     pub held: Option<Held>,
     /// The client the user took the pointer back from: nothing of it takes
-    /// hold again until they click on it, or the pointer leaves it.
-    pub dismissed: Option<ClientId>,
+    /// hold again until they click on it, or move the pointer away from it.
+    pub dismissed: Option<Dismissed>,
     /// Where the pointer is to be moved to: what an unlocked client hinted.
     pub warp: Option<(i32, i32)>,
     /// Counts the frames shown.

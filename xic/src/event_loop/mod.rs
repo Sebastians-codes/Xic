@@ -334,6 +334,7 @@ impl EventLoop {
                     self.desktop.set_on_popup(above);
                 }
                 self.desktop.handle(event, self.server.shared.now);
+                self.user_moved(event);
             }
             Input::Frame => {
                 self.server.frame();

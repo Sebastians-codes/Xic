@@ -131,3 +131,38 @@ fn a_click_the_user_left_by_keyboard_backs_no_grab() {
         // Still the one with the keyboard.
         .expect_keyboard(&[]);
 }
+
+/// Typing elsewhere leaves the click behind, also where the keyboard never
+/// moved: it stayed with the window all along.
+#[test]
+fn a_click_the_user_typed_past_backs_no_grab() {
+    let (s, _, _) = windowed(screen().client("a"));
+    let (s, shell, up) = bar(s.trusted_client("bar"), 0);
+    let (s, serial) = click(s, 20, 10);
+    let mut s = s
+        .input(key_input(A, true))
+        .input(key_input(A, false))
+        .client("bar");
+    let late = s.make(|server, c| menu(server, c, shell, On::Layer(up.layered), serial));
+    s.check(|c| assert_eq!(done(c), [late.popup]))
+        .expect_keyboard(&[])
+        .client("a")
+        .run(|_| {})
+        .check(|c| {
+            let left = c.seen.iter().any(|e| matches!(e, Seen::Left { .. }));
+            assert!(!left, "{:?}", c.seen);
+        });
+}
+
+/// A key let go that was held before the click says nothing of the user
+/// having turned away.
+#[test]
+fn a_release_of_a_key_held_through_the_click_leaves_it_good() {
+    let (s, _, _) = windowed(screen().client("a"));
+    let (s, shell, up) = bar(s.trusted_client("bar"), 0);
+    let (s, serial) = click(s.input(key_input(A, true)), 20, 10);
+    let mut s = s.input(key_input(A, false)).client("bar");
+    let m = s.make(|server, c| menu(server, c, shell, On::Layer(up.layered), serial));
+    s.check(|c| assert_eq!(done(c), []))
+        .expect_keyboard(&[(true, m.surface)]);
+}

@@ -30,7 +30,20 @@ extern "C" fn on_signal(signal: libc::c_int) {
     unsafe { *libc::__errno_location() = errno };
 }
 
-/// Has `handler` take these signals from now on.
+/// Whether the signal is being ignored: asked of one we have not changed,
+/// that is how we were started, as under `nohup`.
+fn ignored(signal: libc::c_int) -> io::Result<bool> {
+    // SAFETY: sigaction is plain data; all zero is a valid empty value.
+    let mut now: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: asks only, into a value that is ours.
+    match unsafe { libc::sigaction(signal, std::ptr::null(), &raw mut now) } {
+        0 => Ok(now.sa_sigaction == libc::SIG_IGN),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// Has `handler` take these signals from now on, but for the ignored ones,
+/// which stay so, for us and for the programs we start.
 fn handle(handler: libc::sighandler_t) -> io::Result<()> {
     // SAFETY: sigaction is plain data; all zero is a valid empty value.
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -40,6 +53,9 @@ fn handle(handler: libc::sighandler_t) -> io::Result<()> {
     // ends the process as it ever did.
     action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
     for signal in ENDING {
+        if ignored(signal)? {
+            continue;
+        }
         // SAFETY: a complete action; the handler only does what a handler may.
         if unsafe { libc::sigaction(signal, &raw const action, std::ptr::null_mut()) } != 0 {
             return Err(io::Error::last_os_error());
@@ -52,7 +68,8 @@ pub struct Signals(File);
 
 impl Signals {
     /// From now on the first of each of these signals no longer ends the
-    /// process: it is to be read here. Only one of these can be taken at a time.
+    /// process: it is to be read here. One that is ignored stays ignored.
+    /// Only one of these can be taken at a time.
     pub fn take() -> io::Result<Self> {
         // SAFETY: no addresses are passed.
         let raw = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
@@ -128,20 +145,57 @@ mod tests {
         now.sa_sigaction
     }
 
-    /// One test, as the handlers are the whole process's.
-    #[test]
-    fn a_signal_taken_is_read_once_and_started_programs_are_ended_by_it_as_ever() {
+    fn set(signal: libc::c_int, to: libc::sighandler_t) -> libc::sighandler_t {
+        // SAFETY: `SIG_DFL`, `SIG_IGN` or what a signal had before.
+        let before = unsafe { libc::signal(signal, to) };
+        assert_ne!(before, libc::SIG_ERR);
+        before
+    }
+
+    fn raise(signal: libc::c_int) {
+        // SAFETY: a signal for this thread, which is handled or ignored.
+        assert_eq!(unsafe { libc::raise(signal) }, 0);
+    }
+
+    /// A signal to end that was not ignored.
+    fn taken() {
         let before = inherited();
         let signals = Signals::take().unwrap();
         assert_eq!(signals.read().unwrap(), None, "none has come");
-        // SAFETY: a signal for this thread, which is now handled.
-        assert_eq!(unsafe { libc::raise(libc::SIGHUP) }, 0);
+        raise(libc::SIGHUP);
         assert_eq!(signals.read().unwrap(), Some(libc::SIGHUP));
         assert_eq!(signals.read().unwrap(), None);
         // A loop that is stuck never reads it: the next one must end us.
         assert_eq!(handled_by(libc::SIGHUP), libc::SIG_DFL);
         assert_ne!(handled_by(libc::SIGTERM), libc::SIG_DFL, "not yet come");
-        // Whatever whoever runs the tests ignores, we add nothing.
-        assert_eq!(inherited(), before);
+        assert_eq!(inherited(), before, "we add nothing");
+    }
+
+    /// One ignored from the start, as under `nohup`.
+    fn left_ignored() {
+        set(libc::SIGHUP, libc::SIG_IGN);
+        let before = inherited();
+        let signals = Signals::take().unwrap();
+        assert_eq!(handled_by(libc::SIGHUP), libc::SIG_IGN);
+        raise(libc::SIGHUP);
+        assert_eq!(signals.read().unwrap(), None, "it asks nothing of us");
+        raise(libc::SIGTERM);
+        assert_eq!(signals.read().unwrap(), Some(libc::SIGTERM));
+        assert_eq!(inherited(), before, "programs ignore it too");
+        drop(signals);
+        assert_eq!(handled_by(libc::SIGHUP), libc::SIG_IGN);
+    }
+
+    /// One test, as the handlers are the whole process's: whatever whoever
+    /// runs the tests ignores is put aside for it.
+    #[test]
+    fn a_signal_taken_is_read_once_and_one_ignored_at_the_start_stays_ignored() {
+        let inherited = ENDING.map(|signal| set(signal, libc::SIG_DFL));
+        taken();
+        set(libc::SIGHUP, libc::SIG_DFL);
+        left_ignored();
+        for (signal, to) in ENDING.into_iter().zip(inherited) {
+            set(signal, to);
+        }
     }
 }

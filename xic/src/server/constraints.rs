@@ -5,6 +5,7 @@
 //! inhibitor is told when it is in force, but no bind of xic's yields to it:
 //! each needs Mod or is a key of its own.
 
+use layout::{Point, Rect};
 use wire::codec::Fixed;
 use wire::proto::{
     wl_pointer, zwp_confined_pointer_v1 as confined,
@@ -77,6 +78,15 @@ pub struct Held {
     pub hold: Grip,
 }
 
+/// A client the user took the pointer back from, and where its surface was
+/// under the pointer then. The place is kept as it was: what the client does
+/// to its surfaces afterwards says nothing about where the user went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dismissed {
+    pub client: ClientId,
+    place: Rect,
+}
+
 /// A motion of the pointer: when in microseconds, and how far, as
 /// accelerated and as the device said, in 24.8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +94,10 @@ pub struct Motion {
     pub time: u64,
     pub by: [i32; 2],
     pub raw: [i32; 2],
+}
+
+fn contains(r: Rect, at: Point) -> bool {
+    (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y)
 }
 
 impl Cx<'_> {
@@ -212,9 +226,6 @@ impl Server {
         let under = self.shared.seat.pointer.filter(|_| !self.dragging());
         // Nor does one act on, or keep, a client without the keyboard.
         let typing = self.shared.focus.map(|f| f.client);
-        // Once the pointer has left it, the client may hold it again.
-        let over = under.map(|u| u.hit.client);
-        self.shared.dismissed = self.shared.dismissed.filter(|&d| over == Some(d));
         let under = under.filter(|u| typing == Some(u.hit.client));
         if let Some(held) = self.shared.held {
             let mut stays = false;
@@ -237,7 +248,38 @@ impl Server {
 
     fn dismissed(&self, hit: Hit) -> bool {
         // The whole client: it could always make another surface.
-        self.shared.dismissed == Some(hit.client)
+        self.shared.dismissed.map(|d| d.client) == Some(hit.client)
+    }
+
+    /// The user moved the pointer to `point`, or off the monitor. A dismissed
+    /// client may hold it again once that has carried it away: out of the
+    /// place it was taken back in, and, as `still_on` says, off everything
+    /// else of the client's.
+    pub fn user_moved(&mut self, point: Option<Point>, still_on: impl Fn(&Self, ClientId) -> bool) {
+        let Some(d) = self.shared.dismissed else {
+            return;
+        };
+        let stays = point.is_some_and(|at| contains(d.place, at) || still_on(self, d.client));
+        if !stays {
+            self.shared.dismissed = None;
+        }
+    }
+
+    /// Whether a layer surface of this client's is under `point`.
+    pub fn on_layers_of(&self, client: ClientId, point: Point) -> bool {
+        let mut placed = self.shared.layers.placed();
+        placed.any(|i| i.key.client == client && i.mapped && contains(i.at, point))
+    }
+
+    /// Where the surface under the pointer is.
+    fn place_of(&self, under: Under) -> Rect {
+        let found = self.client(under.hit.client).and_then(|c| {
+            let surfaces = &c.resources.surfaces;
+            surfaces.get(c.resources.surface(under.hit.surface)?)
+        });
+        let (w, h) = found.and_then(|s| s.current.size()).unwrap_or_default();
+        let (x, y) = under.hit.origin;
+        Rect::new(x, y, w, h)
     }
 
     /// The user clicked on a client: it may hold the pointer again.
@@ -276,7 +318,10 @@ impl Server {
     /// The user reached for Mod: the pointer is theirs again.
     pub fn release_holds(&mut self) {
         if let (Some(held), Some(under)) = (self.shared.held.take(), self.shared.seat.pointer) {
-            self.shared.dismissed = Some(under.hit.client);
+            self.shared.dismissed = Some(Dismissed {
+                client: under.hit.client,
+                place: self.place_of(under),
+            });
             self.on_client(held.client, |cx| cx.release(held));
         }
     }
