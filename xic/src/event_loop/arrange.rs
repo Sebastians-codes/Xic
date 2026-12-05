@@ -69,6 +69,7 @@ impl EventLoop {
         self.end_deaf_lockers();
         self.start_programs();
         self.tell_host();
+        self.heed_pointer();
     }
 
     /// Tells the clients of the monitors as they are now, and which has the

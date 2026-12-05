@@ -66,6 +66,8 @@ pub struct Shared {
     /// What the pointer should look like, and whether that changed.
     pub cursor: Cursor,
     pub cursor_changed: bool,
+    /// The pictures of our own cursors read so far.
+    pub cursor_pictures: CursorPictures,
     /// The pointer constraint in force.
     pub held: Option<Held>,
     /// The client the user took the pointer back from: nothing of it takes

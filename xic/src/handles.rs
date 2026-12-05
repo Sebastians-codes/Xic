@@ -59,6 +59,10 @@ impl<T> Handle<T> {
         Self::made(0)
     }
 
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
     /// Another handle to nothing, told apart by `index`.
     pub fn made(index: u32) -> Self {
         Slots::handle(index, u32::MAX)

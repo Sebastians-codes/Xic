@@ -15,6 +15,7 @@ pub mod hardware;
 mod host;
 mod ipc;
 mod monitors;
+mod pointer_picture;
 mod programs;
 mod recording;
 mod restart;
@@ -129,6 +130,8 @@ pub struct EventLoop {
     /// The version of the monitors the clients were last told.
     told_monitors: u64,
     listener: Option<Listener>,
+    /// How we draw the pointer; `None` where a host does, or nothing is.
+    drawing: Option<pointer_picture::Drawing>,
     asked: control::Asked,
     xwayland: xwayland::Xwayland,
     /// When to panic, if the way back to the terminal is to be proven.
@@ -185,6 +188,7 @@ impl EventLoop {
             Backend::Nested(_) | Backend::Tty(_) => Spawner::Run,
         };
         EventLoop {
+            drawing: None,
             spawns: Vec::new(),
             spawner,
             server: Server::new(settings.globals),

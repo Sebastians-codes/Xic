@@ -75,6 +75,9 @@ pub const CONNECTOR_VARIABLE: &str = "XIC_CONNECTOR";
 pub const PANIC_VARIABLE: &str = "XIC_PANIC_TEST";
 pub const PANIC_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The nominal size of cursors at scale 1, unless `XCURSOR_SIZE` says.
+pub const CURSOR_SIZE: u32 = 24;
+
 /// `XIC_RECORD=file` writes every input of the run there, for `xic replay`.
 pub const RECORD_VARIABLE: &str = "XIC_RECORD";
 

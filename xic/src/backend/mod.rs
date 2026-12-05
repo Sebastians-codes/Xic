@@ -40,6 +40,7 @@ pub mod tty;
 pub mod udev;
 #[allow(unsafe_code)]
 pub mod waiter;
+pub mod xcursor;
 
 use std::time::Duration;
 

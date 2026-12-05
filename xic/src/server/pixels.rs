@@ -10,6 +10,7 @@ use crate::backend::mapping::Mapping;
 use crate::log::Level;
 use crate::render::cpu::{Host, Image, Pixels};
 use crate::render::scene::{Content, Sampling, Scene, Shown, SurfaceKey};
+use crate::render::xcursor::Picture;
 use crate::surface::Effect;
 use crate::surface::dmabuf::Dmabuf;
 use crate::surface::shm::{Layout, Memory, Pool, XRGB8888};
@@ -77,6 +78,31 @@ pub struct ClientPixels<'a> {
     lost: Vec<ClientId>,
 }
 
+/// A row of one of our own cursors as a scene shows it, over `into`.
+fn own(picture: &Picture, shown: &Shown, size: (i32, i32), from: (i32, i32), into: &mut [u32]) {
+    let sampling = shown.sampling(size);
+    let wanted = into.len().min((size.0 - from.0).max(0) as usize);
+    let row = sample(&sampling, 1, from.1, picture.height) * picture.width;
+    for (i, under) in into.iter_mut().take(wanted).enumerate() {
+        let x = sample(&sampling, 0, from.0 + i as i32, picture.width);
+        if let Some(&over) = picture.pixels.get((row + x) as usize) {
+            *under = composite(*under, over);
+        }
+    }
+}
+
+/// A row of its own pixels, if it has all of it.
+fn own_row(picture: &Picture, (x, y): (i32, i32), into: &mut [u32]) -> bool {
+    let fits = x >= 0 && y >= 0 && y < picture.height;
+    let fits = fits && x.saturating_add(into.len() as i32) <= picture.width;
+    let start = (y as usize) * picture.width as usize + x as usize;
+    if !fits {
+        return false;
+    }
+    let found = picture.pixels.get(start..start + into.len());
+    found.map(|row| into.copy_from_slice(row)).is_some()
+}
+
 /// Premultiplied `over` on `under`.
 fn composite(under: u32, over: u32) -> u32 {
     let rest = 255 - (over >> 24);
@@ -114,6 +140,10 @@ impl ClientPixels<'_> {
             shared,
             ..
         } = &mut *self.server;
+        if let Some(picture) = shared.cursor_pictures.of(shown.key) {
+            own(picture, shown, size, from, into);
+            return Some(());
+        }
         // The CPU cannot read dmabufs.
         let Some((layout, pool)) = pooled(clients, &shared.remains, shown.key) else {
             return Some(());
@@ -170,6 +200,9 @@ impl ClientPixels<'_> {
 
     /// Raw pixels of a buffer row; `None` when the memory is gone.
     fn copy(&mut self, key: SurfaceKey, at: (i32, i32), into: &mut [u32]) -> Option<bool> {
+        if let Some(picture) = self.server.shared.cursor_pictures.of(key) {
+            return Some(own_row(picture, at, into));
+        }
         let Some((layout, pool)) = pooled(&self.server.clients, &self.server.shared.remains, key)
         else {
             return Some(false);
@@ -201,6 +234,14 @@ impl Pixels for ClientPixels<'_> {
     }
 
     fn image(&mut self, key: SurfaceKey) -> Option<Image> {
+        if let Some(picture) = self.server.shared.cursor_pictures.of(key) {
+            return Some(Image {
+                width: picture.width,
+                height: picture.height,
+                opaque: false,
+                import: None,
+            });
+        }
         if let Some(dmabuf) = self.server.dmabuf_of(key) {
             return Some(Image {
                 width: dmabuf.width,

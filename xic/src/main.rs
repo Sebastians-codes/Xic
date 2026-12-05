@@ -18,6 +18,7 @@ use xic::backend::tty::{
     self,
     open::{self, Wanted},
 };
+use xic::backend::xcursor::Themes;
 use xic::control::Request;
 use xic::event_loop::hardware::Hardware;
 use xic::event_loop::{EventLoop, Input};
@@ -104,6 +105,7 @@ fn on_the_display() -> io::Result<()> {
     if let Some(session) = display.session {
         server.use_hardware(Hardware::new(Some(session), None));
     }
+    draw_pointer(&mut server);
     begin(&mut server)?;
     // Only logind gives the input devices; opened directly, the console
     // keeps the keyboard.
@@ -117,6 +119,16 @@ fn on_the_display() -> io::Result<()> {
         server.panic_after(config::PANIC_AFTER);
     }
     serve(server)
+}
+
+/// The pointer, with the user's cursor theme.
+fn draw_pointer(server: &mut EventLoop) {
+    let variable = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    let (name, path) = (variable("XCURSOR_THEME"), variable("XCURSOR_PATH"));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let themes = Themes::new(name.as_deref(), path.as_deref(), home.as_deref());
+    let size = variable("XCURSOR_SIZE").and_then(|s| s.parse().ok());
+    server.draw_pointer(themes, size.unwrap_or(config::CURSOR_SIZE));
 }
 
 /// What every backend's run starts with: the recording, if one is asked for,

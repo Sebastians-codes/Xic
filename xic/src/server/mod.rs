@@ -10,6 +10,7 @@ mod configure;
 mod constraints;
 mod context;
 mod cursor;
+mod cursor_pictures;
 mod dmabuf;
 mod drag;
 mod effects;
@@ -55,7 +56,8 @@ pub use answers::{Answer, Answers};
 pub use client::Client;
 pub use constraints::{Constraint, Dismissed, Grip, Held, Inhibitor, Motion};
 pub use context::Cx;
-pub use cursor::Cursor;
+pub use cursor::{Cursor, shape_name};
+pub use cursor_pictures::CursorPictures;
 pub use dmabuf::Offer;
 pub use drag::{Actions, Dnd, DragIcon, HostDrag, Reply};
 pub use error::Fault;
@@ -162,6 +164,7 @@ impl Server {
                 tokens: Tokens::default(),
                 cursor: Cursor::Default,
                 cursor_changed: false,
+                cursor_pictures: Default::default(),
                 held: None,
                 dismissed: None,
                 warp: None,
