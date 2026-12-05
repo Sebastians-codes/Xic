@@ -62,7 +62,16 @@ impl Cx<'_> {
     pub(crate) fn trace_held(&self, surface: SurfaceId, why: &'static str) {
         if log::frame_trace() {
             let (at, name) = (us(self.shared.now), Named(self.client, surface));
-            log::frame(format_args!("held {at} {name} {why}"));
+            let surfaces = &self.resources.surfaces;
+            let (timed, on) = (surfaces.timed(surface), surfaces.output_of(surface));
+            match timed.filter(|_| why == "time") {
+                // What the client asked for, and when we mean to let go.
+                Some(target) => {
+                    let (asked, free) = (us(target), us(self.shared.clocks.release_at(on, target)));
+                    log::frame(format_args!("held {at} {name} {why} {asked} {free}"));
+                }
+                None => log::frame(format_args!("held {at} {name} {why}")),
+            }
         }
     }
 
@@ -88,6 +97,31 @@ impl Cx<'_> {
                 log::frame(format_args!("shows {name} {version} {w}x{h}"));
             });
         }
+    }
+}
+
+/// One turn of the loop that mattered to timing: it was to wake by `due` and
+/// woke at `woke` after asking at `asked`; of the wait and of the turn up to
+/// `done`, how long the thread waited for a processor (`queued`).
+pub fn turn(
+    asked: Duration,
+    due: Option<Duration>,
+    woke: Duration,
+    done: Duration,
+    queued: [Duration; 2],
+    ran: Duration,
+) {
+    let late = due.map_or(Duration::ZERO, |due| woke.saturating_sub(due));
+    let slow = Duration::from_millis(2);
+    if late > slow || done.saturating_sub(woke) > slow || queued.iter().any(|q| *q > slow) {
+        let due = due.map_or(0, us);
+        let (asked, woke, done) = (us(asked), us(woke), us(done));
+        let [waking, working] = queued.map(us);
+        log::frame(format_args!(
+            "turn {woke} asked {asked} due {due} late {} done {done} queued_waking {waking} queued_working {working} cpu {}",
+            late.as_micros(),
+            ran.as_micros()
+        ));
     }
 }
 

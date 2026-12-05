@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The driver of scripts/e2e.sh; run by it, inside a session bus of its own."""
 
+import fcntl
 import os
 import re
 import shutil
@@ -260,7 +261,13 @@ class Session:
         env["XIC_RENDERER"] = renderer
         env["XIC_XIQ"] = f"{run}/bin/xiq"
         with open(self.log, "w") as log:
-            self.xic = subprocess.Popen([xic], env=env, stdout=log, stderr=log)
+            sink = log
+            if os.environ.get("XIC_E2E_PIPE"):
+                # Another writes the file, so that xic never waits for the disk.
+                cat = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=log)
+                fcntl.fcntl(cat.stdin, fcntl.F_SETPIPE_SZ, 1 << 20)
+                sink = cat.stdin
+            self.xic = subprocess.Popen([xic], env=env, stdout=sink, stderr=sink)
         until("xic's socket", lambda: self.alive() and os.path.exists(f"{runtime}/wayland-0"))
 
     def alive(self):

@@ -21,6 +21,7 @@ use super::signals::SIGNALS;
 use super::tty::DISPLAY;
 use super::xwayland::XWAYLAND;
 use super::{Backend, EventLoop, Input};
+use crate::backend::cpu_time;
 use crate::backend::listener::Listener;
 use crate::log::Level;
 use crate::server::ClientId;
@@ -199,12 +200,22 @@ impl EventLoop {
             first..self.polled.len()
         });
         self.latency.slow("watch", 0, start);
+        let probe = crate::log::frame_trace().then(|| {
+            let queued = cpu_time::scheduled().unwrap_or_default().1;
+            (
+                self.now(),
+                self.deadline(sources),
+                queued,
+                cpu_time::thread(),
+            )
+        });
         let limit = [timeout, self.until_due(sources)];
         self.latency.flush();
         self.latency.sleep();
         let ready = self.polled.wait(limit.into_iter().flatten().min())?;
         self.latency.woke(ready);
         let now = self.now();
+        let probe = probe.map(|p| (p, cpu_time::scheduled().unwrap_or_default().1));
         let due = self.deadline(sources).is_some_and(|due| due <= now);
         if ready > 0 || due {
             self.wakeups.record();
@@ -230,6 +241,17 @@ impl EventLoop {
         self.note_departures();
         self.latency.slow("arrange", 0, start);
         self.present()?;
+        if let Some(((asked, due, before, cpu), woken)) = probe {
+            let queued = [
+                woken.saturating_sub(before),
+                cpu_time::scheduled()
+                    .unwrap_or_default()
+                    .1
+                    .saturating_sub(woken),
+            ];
+            let ran = cpu_time::thread().saturating_sub(cpu);
+            crate::server::frame_trace::turn(asked, due, now, self.now(), queued, ran);
+        }
         Ok(ready)
     }
 
