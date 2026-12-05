@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Keeps the build directories (~/.cache/xic/build, one per checkout, tens of
+# gigabytes each: .cargo/config.toml) from filling the disk. Run by check.sh.
+#   sweep-builds.sh [--dry-run]
+# A directory is kept while it belongs to a checkout that is there: a git
+# worktree of this repository, or whatever checkout wrote its path into it
+# (each run of this does, for its own). One whose checkout is gone is deleted.
+# One nobody can be named for is deleted once idle XIC_BUILD_IDLE_HOURS (24),
+# or sooner, the longest idle first, while all of them take more than
+# XIC_BUILD_CAP_GB (60). Nothing being built in is touched, and nothing of
+# another live checkout, however large. This checkout's own is trimmed past
+# XIC_BUILD_OWN_CAP_GB (25): its incremental caches, then its dev build.
+set -euo pipefail
+
+dry=
+case ${1:-} in
+    "") ;;
+    -n | --dry-run) dry=1 ;;
+    *)
+        echo "usage: sweep-builds.sh [--dry-run]" >&2
+        exit 2
+        ;;
+esac
+idle_hours=${XIC_BUILD_IDLE_HOURS:-24}
+cap=$((${XIC_BUILD_CAP_GB:-60} * 1024 * 1024))
+own_cap=$((${XIC_BUILD_OWN_CAP_GB:-25} * 1024 * 1024))
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# Where cargo puts what the checkout whose workspace is $1 builds.
+build_dir() {
+    local found
+    found=$(cd "$1" && cargo metadata --format-version 1 --no-deps --offline 2>/dev/null |
+        sed -n 's/.*"build_directory":"\([^"]*\)".*/\1/p') || return 1
+    [[ -n $found ]] && realpath -m -- "$found"
+}
+
+own=$(build_dir "$here") || {
+    echo "sweep: cargo does not say where this checkout builds: nothing done"
+    exit 0
+}
+root=${own%/*/*}
+if [[ $root != */xic/build ]]; then
+    echo "sweep: $own is not in a xic/build directory: nothing done"
+    exit 0
+fi
+if [[ -z $dry ]]; then
+    mkdir -p "$own"
+    printf '%s\n' "$here" >"$own/checkout"
+fi
+
+declare -A live=(["$own"]=$here)
+unasked=
+while IFS= read -r tree; do
+    [[ -f $tree/xic/Cargo.toml ]] || continue
+    if found=$(build_dir "$tree/xic"); then
+        live[$found]=$tree/xic
+    else
+        unasked=$tree/xic
+    fi
+done < <(git -C "$here" worktree list --porcelain | sed -n 's/^worktree //p')
+
+# Whether a cargo holds a lock in build directory $1.
+busy() {
+    local lock
+    for lock in "$1"/.cargo-lock "$1"/*/.cargo-build-lock "$1"/*/.cargo-lock; do
+        if [[ -e $lock ]] && ! flock -n "$lock" true; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+kib() {
+    du -sk -- "$1" 2>/dev/null | cut -f1
+}
+
+gib() {
+    awk -v k="$1" 'BEGIN { printf "%.1f GiB", k / 1048576 }'
+}
+
+say() {
+    printf '%-12s %10s  %s  (%s)\n' "$1" "$(gib "$2")" "$3" "$4"
+}
+
+remove() {
+    local verb=delete
+    [[ -z $dry ]] || verb="would delete"
+    say "$verb" "$2" "$1" "$3"
+    if [[ -z $dry ]]; then
+        rm -rf -- "$1"
+        rmdir -- "${1%/*}" 2>/dev/null || true
+    fi
+}
+
+now=$(date +%s)
+total=0
+# Those nobody can be named for, kept unless there is no room: "used size dir".
+spare=()
+for dir in "$root"/??/*; do
+    [[ -d $dir && ! -L $dir ]] || continue
+    size=$(kib "$dir")
+    owner=${live[$dir]:-}
+    gone=
+    if [[ -z $owner && -f $dir/checkout ]]; then
+        named=$(<"$dir/checkout")
+        if [[ -f $named/Cargo.toml ]]; then
+            owner=$named
+        else
+            gone=$named
+        fi
+    fi
+    if [[ -n $owner ]]; then
+        say keep "$size" "$dir" "$owner"
+    elif busy "$dir"; then
+        say keep "$size" "$dir" "being built in"
+    elif [[ -n $gone ]]; then
+        remove "$dir" "$size" "its checkout is gone: $gone"
+        continue
+    elif [[ -n $unasked ]]; then
+        say keep "$size" "$dir" "cargo would not say where $unasked builds"
+    else
+        used=$(find "$dir" -maxdepth 3 -printf '%T@\n' | sort -n | tail -n 1)
+        hours=$(((now - ${used%.*}) / 3600))
+        if ((hours >= idle_hours)); then
+            remove "$dir" "$size" "no checkout, idle $hours h"
+            continue
+        fi
+        say keep "$size" "$dir" "no checkout known, used $hours h ago"
+        spare+=("${used%.*} $size $dir")
+    fi
+    total=$((total + size))
+done
+
+if ((total > cap && ${#spare[@]} > 0)); then
+    while read -r _ size dir; do
+        ((total > cap)) || break
+        remove "$dir" "$size" "no checkout known, and over the cap"
+        total=$((total - size))
+    done < <(printf '%s\n' "${spare[@]}" | sort -n)
+fi
+
+# This checkout's own, which nobody else builds in.
+trim() {
+    local what=$1 size before
+    [[ -d $what ]] || return 0
+    before=$(kib "$what")
+    remove "$what" "$before" "this checkout's own is over its cap"
+    own_size=$((own_size - before))
+    total=$((total - before))
+}
+if [[ -d $own ]]; then
+    own_size=$(kib "$own")
+    if ((own_size > own_cap)) && ! busy "$own"; then
+        for incremental in "$own"/*/incremental; do
+            trim "$incremental"
+        done
+        ((own_size <= own_cap)) || trim "$own/debug"
+    fi
+fi
+
+printf 'sweep: %s in %s\n' "$(gib "$total")" "$root"
+if ((total > cap)); then
+    echo "sweep: still over $(gib "$cap"), all of it belonging to checkouts that are there"
+fi
