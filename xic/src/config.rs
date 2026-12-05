@@ -96,6 +96,13 @@ pub const FOCUS_RING: u32 = 0xff_ffff;
 pub const FOCUS_RING_WIDTH: i32 = 3;
 /// Around a client's window, in the gap.
 pub const CLIENT_RING_WIDTH: i32 = 2;
+/// Of a window's corners, its ring following them, and of a layer surface's;
+/// 0 for square ones.
+pub const CORNER_RADIUS: i32 = 0;
+pub const LAYER_CORNER_RADIUS: i32 = 0;
+/// Of the focused window and of the others, above 0 and at most 1.
+pub const ACTIVE_OPACITY: f32 = 1.0;
+pub const INACTIVE_OPACITY: f32 = 1.0;
 /// The demo windows take these in turn.
 pub const DEMO_COLOURS: [u32; 8] = [
     0xcc_6666, 0xb5_bd68, 0xf0_c674, 0x81_a2be, 0xb2_94bb, 0x8a_beb7, 0xde_935f, 0x70_c0b1,

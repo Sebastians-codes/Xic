@@ -1,11 +1,13 @@
 //! A scene as the rectangles the GPU draws, back to front: only within the
 //! areas to redraw, with clipping and scale applied, borders and numbers
 //! broken into their rectangles and clients' surfaces pointing into their
-//! textures. Pure. Corner radius and blur are not drawn yet.
+//! textures; opacity goes in the colour's alpha and rounded corners in a
+//! shape the fragment shader measures. Pure. Blur is not drawn yet.
 
 use layout::Rect;
 
 use crate::render::cpu::{digits, sides};
+use crate::render::round;
 use crate::render::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
 
 /// `Instance::texture` for a rectangle of one colour.
@@ -29,6 +31,11 @@ pub struct Instance {
     pub texture: u32,
     /// `OPAQUE` or nothing.
     pub mode: u32,
+    /// What the corners are rounded of, x, y, width, height.
+    pub shape: [i32; 4],
+    /// The radius of those corners, and from bit 16 the width of the border
+    /// around them, if it is one; 0 for square.
+    pub round: u32,
 }
 
 /// Where a surface's texture is.
@@ -38,10 +45,13 @@ pub struct Texture {
     pub opaque: bool,
 }
 
+fn alpha(element: &Element) -> u8 {
+    (element.opacity.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 fn colour(element: &Element) -> [u8; 4] {
     let [_, r, g, b] = element.colour.to_be_bytes();
-    let alpha = (element.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-    [r, g, b, alpha]
+    [r, g, b, alpha(element)]
 }
 
 fn flat(rect: Rect, colour: [u8; 4]) -> Option<Instance> {
@@ -52,7 +62,21 @@ fn flat(rect: Rect, colour: [u8; 4]) -> Option<Instance> {
         step: [0, 0],
         texture: NO_TEXTURE,
         mode: 0,
+        shape: [0; 4],
+        round: 0,
     })
+}
+
+/// `instance` with the corners of `element`, around a border of `width`.
+fn rounded(mut instance: Instance, element: &Element, width: i32) -> Instance {
+    if element.corner_radius > 0 {
+        let shape = element.shape();
+        let radius = round::radius(shape, element.corner_radius);
+        let low = |v: i32| u32::try_from(v.clamp(0, 0xffff)).unwrap_or(0);
+        instance.shape = [shape.loc.x, shape.loc.y, shape.size.w, shape.size.h];
+        instance.round = low(radius) | low(width) << 16;
+    }
+    instance
 }
 
 /// Calls `emit` with the rectangles that redraw `areas` of the scene, which
@@ -75,7 +99,7 @@ pub fn each(
             if let Content::Surface(shown) = element.content {
                 let found = texture(shown.key);
                 found
-                    .and_then(|t| surface(element.rect, shown, seen, t))
+                    .and_then(|t| surface(element, shown, seen, t))
                     .into_iter()
                     .for_each(&mut emit);
                 continue;
@@ -90,26 +114,45 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
     if colour[3] == 0 {
         return;
     }
+    let rect = element.scaled();
+    let around = match element.content {
+        Content::Border(width) => width,
+        _ => 0,
+    };
     let mut show = |rect: Rect| {
         flat(intersection(rect, seen), colour)
+            .map(|i| rounded(i, element, around))
             .into_iter()
             .for_each(&mut *emit);
     };
-    let rect = element.scaled();
     match element.content {
         Content::Fill => show(rect),
+        // Beyond these strips nothing of a rounded border lies.
+        Content::Border(width) if element.corner_radius > 0 => {
+            let shape = element.shape();
+            let most = shape.size.w.min(shape.size.h) / 2;
+            let wide = width.max(round::radius(shape, element.corner_radius));
+            sides(shape, wide.min(most)).into_iter().for_each(show);
+        }
         Content::Border(width) => sides(rect, width).into_iter().for_each(show),
-        Content::Number(value) => digits(rect, value, show),
+        // Digits are blocks, never rounded.
+        Content::Number(value) => digits(rect, value, |block| {
+            flat(intersection(block, seen), colour)
+                .into_iter()
+                .for_each(&mut *emit);
+        }),
         // Blur is its own pass.
         Content::Surface(_) | Content::Backdrop(_) => {}
     }
 }
 
-/// The part `seen` of a surface at `rect`.
-fn surface(rect: Rect, shown: Shown, seen: Rect, texture: Texture) -> Option<Instance> {
+/// The part `seen` of a surface element.
+fn surface(element: &Element, shown: Shown, seen: Rect, texture: Texture) -> Option<Instance> {
+    let rect = element.rect;
     let sampling = shown.sampling((rect.size.w, rect.size.h));
     let within = [seen.loc.x - rect.loc.x, seen.loc.y - rect.loc.y];
-    let mut instance = flat(seen, [0; 4])?;
+    let opacity = alpha(element);
+    let mut instance = flat(seen, [0, 0, 0, opacity]).filter(|_| opacity > 0)?;
     instance.source = [0, 1].map(|axis| {
         let position = sampling.position(axis, within[axis]);
         u32::try_from(position).unwrap_or(u32::MAX)
@@ -118,7 +161,7 @@ fn surface(rect: Rect, shown: Shown, seen: Rect, texture: Texture) -> Option<Ins
     instance.texture = texture.slot;
     let opaque = if texture.opaque { OPAQUE } else { 0 };
     instance.mode = opaque | shown.transform.bits();
-    Some(instance)
+    Some(rounded(instance, element, 0))
 }
 
 #[cfg(test)]

@@ -129,6 +129,11 @@ impl Element {
         Rect::new(x, y, w, h)
     }
 
+    /// What its corners are rounded of: what it is clipped to, else itself.
+    pub fn shape(&self) -> Rect {
+        self.clip.unwrap_or_else(|| self.scaled())
+    }
+
     /// The area it can draw on.
     pub fn bounds(&self) -> Rect {
         match self.clip {
@@ -215,7 +220,7 @@ pub enum Paint {
 }
 
 /// The colours and sizes that can be changed while xic runs (`xic set`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub background: u32,
     pub focus_ring: u32,
@@ -224,6 +229,12 @@ pub struct Look {
     pub client_ring_width: i32,
     /// Behind the surfaces that ask for it.
     pub blur: Blur,
+    /// Of windows' corners, and of layer surfaces'.
+    pub corner_radius: i32,
+    pub layer_corner_radius: i32,
+    /// Of the focused window, and of every other.
+    pub active_opacity: f32,
+    pub inactive_opacity: f32,
 }
 
 impl Default for Look {
@@ -234,6 +245,10 @@ impl Default for Look {
             focus_ring_width: config::FOCUS_RING_WIDTH,
             client_ring_width: config::CLIENT_RING_WIDTH,
             blur: Blur::default(),
+            corner_radius: config::CORNER_RADIUS,
+            layer_corner_radius: config::LAYER_CORNER_RADIUS,
+            active_opacity: config::ACTIVE_OPACITY,
+            inactive_opacity: config::INACTIVE_OPACITY,
         }
     }
 }
@@ -255,7 +270,12 @@ fn focus_ring(look: &Look, rect: Rect, around: bool) -> Option<Element> {
         rect.size.w + 2 * out,
         rect.size.h + 2 * out,
     );
-    Some(Element::new(Content::Border(width), ring, look.focus_ring))
+    let mut ring = Element::new(Content::Border(width), ring, look.focus_ring);
+    if look.corner_radius > 0 {
+        // Around the corners, as far from them as from the sides.
+        ring.corner_radius = look.corner_radius + out;
+    }
+    Some(ring)
 }
 
 /// Whether the focused window is fullscreen, and so over the top layer.
@@ -280,6 +300,61 @@ pub struct Stage<'a> {
 fn local(rect: Rect, origin: Point) -> Rect {
     let (x, y) = (rect.loc.x - origin.x, rect.loc.y - origin.y);
     Rect::new(x, y, rect.size.w, rect.size.h)
+}
+
+/// The corner radius and opacity a window is drawn with. One that covers the
+/// monitor has neither: it hides all there is behind it.
+fn effects(look: &Look, focused: bool, fullscreen: bool) -> (i32, f32) {
+    match (fullscreen, focused) {
+        (true, _) => (0, 1.0),
+        (false, true) => (look.corner_radius, look.active_opacity),
+        (false, false) => (look.corner_radius, look.inactive_opacity),
+    }
+}
+
+/// Appends a window and gives what was appended its corners and opacity.
+fn append_window(
+    elements: &mut Vec<Element>,
+    rect: Rect,
+    painted: Paint,
+    (radius, opacity): (i32, f32),
+    contents: impl FnOnce(&mut Vec<Element>),
+) {
+    let from = elements.len();
+    match painted {
+        Paint::Demo { colour, number } => {
+            elements.push(Element::new(Content::Fill, rect, colour));
+            let number = Content::Number(number);
+            elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
+        }
+        Paint::Client => {
+            // Behind what the client leaves uncovered or lets through; not
+            // behind a window one can see through, which it would close up.
+            if opacity >= 1.0 {
+                let fill = Element::new(Content::Fill, rect, config::WINDOW_BACKGROUND);
+                elements.push(fill);
+            }
+            contents(elements);
+        }
+    }
+    for element in &mut elements[from..] {
+        element.corner_radius = radius;
+        element.opacity *= opacity;
+    }
+}
+
+/// Appends a plane of layer surfaces, each surface with the layers' corners.
+fn plane(
+    elements: &mut Vec<Element>,
+    look: &Look,
+    which: Plane,
+    layers: &mut impl FnMut(Plane, &mut Vec<Element>),
+) {
+    let from = elements.len();
+    layers(which, elements);
+    for element in &mut elements[from..] {
+        element.corner_radius = look.layer_corner_radius;
+    }
 }
 
 /// Rebuilds `scene` with what the stage's monitor shows. Without that monitor
@@ -308,10 +383,10 @@ pub fn build(
     elements.push(Element::new(Content::Fill, whole, look.background));
     let number = Content::Number(shown.0 as u32 + 1);
     elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
-    layers(Plane::Beneath, elements);
+    plane(elements, look, Plane::Beneath, &mut layers);
     let covered = covers_top(layout);
     if covered {
-        layers(Plane::Top, elements);
+        plane(elements, look, Plane::Top, &mut layers);
     }
     let Some(workspace) = layout.workspace(shown) else {
         return;
@@ -330,23 +405,20 @@ pub fn build(
             continue;
         }
         let painted = paint(window);
-        match painted {
-            Paint::Demo { colour, number } => {
-                elements.push(Element::new(Content::Fill, rect, colour));
-                let number = Content::Number(number);
-                elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
-            }
-            Paint::Client => contents(window, rect, false, elements),
-        }
-        if layout.focus() == Some(window) && !placement.fullscreen {
+        let focused = layout.focus() == Some(window);
+        let how = effects(look, focused, placement.fullscreen);
+        append_window(elements, rect, painted, how, |out| {
+            contents(window, rect, false, out);
+        });
+        if focused && !placement.fullscreen {
             ring = focus_ring(look, rect, matches!(painted, Paint::Client));
         }
     }
     elements.extend(ring);
     if !covered {
-        layers(Plane::Top, elements);
+        plane(elements, look, Plane::Top, &mut layers);
     }
-    layers(Plane::Overlay, elements);
+    plane(elements, look, Plane::Overlay, &mut layers);
     // Popups lie over every window.
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
         if let Some(placement) = layout.placement(window) {

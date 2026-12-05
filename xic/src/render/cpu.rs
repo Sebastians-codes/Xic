@@ -10,6 +10,8 @@ use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
 use crate::surface::HISTORY;
 use crate::surface::dmabuf::Dmabuf;
 
+mod effects;
+
 /// More damaged rectangles than this are joined into one.
 const MOST_RECTS: usize = 16;
 
@@ -187,7 +189,7 @@ impl Canvas<'_> {
             for element in &scene.elements {
                 let seen = intersection(element.bounds(), area);
                 match element.content {
-                    Content::Surface(shown) => self.surface(element.rect, shown, seen, pixels),
+                    Content::Surface(shown) => self.surface(element, shown, seen, pixels),
                     _ => self.element(element, seen),
                 }
             }
@@ -200,7 +202,8 @@ impl Canvas<'_> {
         }
         let rect = element.scaled();
         match element.content {
-            Content::Fill => self.rounded(element, rect, area),
+            Content::Fill => self.filled(element, area),
+            Content::Border(width) if element.corner_radius > 0 => self.ring(element, width, area),
             Content::Border(width) => {
                 for side in sides(rect, width) {
                     self.fill(intersection(side, area), element.colour, element.opacity);
@@ -211,46 +214,6 @@ impl Canvas<'_> {
             }),
             // Drawn by `surface`, which fetches its pixels; and no blur.
             Content::Surface(_) | Content::Backdrop(_) => {}
-        }
-    }
-
-    /// The part `area` of a surface at `rect`, straight from the client's
-    /// memory into the canvas.
-    fn surface(&mut self, rect: Rect, shown: Shown, area: Rect, pixels: &mut impl Pixels) {
-        if empty(area) {
-            return;
-        }
-        let stride = self.size.w as usize;
-        let (x, w) = (area.loc.x as usize, area.size.w as usize);
-        let size = (rect.size.w, rect.size.h);
-        for y in area.loc.y..area.bottom() {
-            let start = y as usize * stride + x;
-            let Some(row) = self.pixels.get_mut(start..start + w) else {
-                return;
-            };
-            let from = (area.loc.x - rect.loc.x, y - rect.loc.y);
-            pixels.row(&shown, size, from, row);
-        }
-    }
-
-    /// A filled rectangle with the element's corners.
-    fn rounded(&mut self, element: &Element, rect: Rect, area: Rect) {
-        let most = rect.size.w.min(rect.size.h) / 2;
-        let radius = element.corner_radius.clamp(0, most.max(0));
-        if radius == 0 {
-            return self.fill(area, element.colour, element.opacity);
-        }
-        for y in area.loc.y..area.bottom() {
-            // How far this row is into a corner.
-            let depth = (rect.loc.y + radius - y).max(y - (rect.bottom() - radius - 1));
-            let inset = if depth > 0 {
-                let (r, d) = (radius as f32, depth as f32 - 0.5);
-                (r - (r * r - d * d).max(0.0).sqrt()).round() as i32
-            } else {
-                0
-            };
-            let row = Rect::new(rect.loc.x + inset, y, rect.size.w - 2 * inset, 1);
-            self.fill(intersection(row, area), element.colour, element.opacity);
         }
     }
 

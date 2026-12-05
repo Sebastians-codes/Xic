@@ -97,3 +97,80 @@ fn each_monitor_shows_its_own_windows_in_its_own_coordinates() {
         }
     }
 }
+
+/// What the one monitor's scene is with this look, a client's window saying
+/// it shows one element, and one layer element on each plane asked for.
+fn looked(layout: &Layout, look: &Look) -> Scene {
+    let mut scene = Scene::default();
+    let monitor = id("a");
+    let stage = Stage {
+        layout,
+        monitor: &monitor,
+        origin: A.loc,
+        size: A.size,
+        look,
+    };
+    let marked = |colour| Element::new(Content::Fill, Rect::new(1, 1, 2, 2), colour);
+    build(
+        &mut scene,
+        stage,
+        |_| Paint::Client,
+        |_, _, popups, out| out.push(marked(if popups { 3 } else { 1 })),
+        |plane, out| out.push(marked(if plane == Plane::Popups { 4 } else { 2 })),
+    );
+    scene
+}
+
+fn effects_of(scene: &Scene, colour: u32) -> Vec<(i32, f32)> {
+    let those = scene.elements.iter().filter(|e| e.colour == colour);
+    those.map(|e| (e.corner_radius, e.opacity)).collect()
+}
+
+#[test]
+fn windows_and_layers_get_their_corners_and_popups_stay_as_they_are() {
+    let (layout, _) = two_monitors();
+    let look = Look {
+        corner_radius: 10,
+        layer_corner_radius: 6,
+        inactive_opacity: 0.5,
+        ..Look::default()
+    };
+    // The focus is on the other monitor's window.
+    let scene = looked(&layout, &look);
+    assert_eq!(effects_of(&scene, 1), [(10, 0.5)]);
+    assert_eq!(effects_of(&scene, 2), [(6, 1.0); 3]);
+    assert_eq!(effects_of(&scene, 3), [(0, 1.0)]);
+    assert_eq!(effects_of(&scene, 4), [(0, 1.0)]);
+}
+
+#[test]
+fn a_window_one_can_see_through_has_nothing_black_behind_it() {
+    let (layout, _) = two_monitors();
+    let black = |scene: &Scene| {
+        let fills = scene.elements.iter();
+        fills
+            .filter(|e| e.colour == config::WINDOW_BACKGROUND)
+            .count()
+    };
+    assert_eq!(black(&looked(&layout, &Look::default())), 1);
+    let look = Look {
+        inactive_opacity: 0.9,
+        ..Look::default()
+    };
+    assert_eq!(black(&looked(&layout, &look)), 0);
+}
+
+#[test]
+fn a_fullscreen_window_is_square_and_opaque() {
+    let (mut layout, [first, _]) = two_monitors();
+    let mut effects = Vec::new();
+    for action in [Action::Activate(first), Action::ToggleFullscreen] {
+        layout.apply(action, Duration::from_secs(9), &mut effects);
+    }
+    let look = Look {
+        corner_radius: 10,
+        active_opacity: 0.5,
+        ..Look::default()
+    };
+    assert_eq!(effects_of(&looked(&layout, &look), 1), [(0, 1.0)]);
+}

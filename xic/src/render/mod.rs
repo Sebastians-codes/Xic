@@ -5,5 +5,6 @@ pub mod blur;
 pub mod choice;
 pub mod cpu;
 pub mod overlay;
+pub mod round;
 pub mod scene;
 pub mod vulkan;

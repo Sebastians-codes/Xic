@@ -7,6 +7,8 @@ layout(location = 2) in uvec2 source;
 layout(location = 3) in uint textured;
 layout(location = 4) in uint mode;
 layout(location = 5) in uvec2 step;
+layout(location = 6) in ivec4 shape;
+layout(location = 7) in uint rounding;
 
 layout(push_constant) uniform Screen {
     vec2 size;
@@ -18,6 +20,8 @@ layout(location = 0) flat out vec4 paint;
 layout(location = 1) flat out ivec2 first;
 layout(location = 2) flat out uvec2 how;
 layout(location = 3) flat out uvec4 from;
+layout(location = 4) flat out ivec4 outline;
+layout(location = 5) flat out uint corners;
 
 const vec2 CORNERS[6] = vec2[](
     vec2(0, 0), vec2(1, 0), vec2(0, 1),
@@ -30,4 +34,6 @@ void main() {
     first = rect.xy;
     from = uvec4(source, step);
     how = uvec2(textured, mode);
+    outline = shape;
+    corners = rounding;
 }

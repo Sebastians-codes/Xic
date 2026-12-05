@@ -129,7 +129,11 @@ impl Frame {
         let [dx, dy] = instance.step;
         let colour = u32::from_le_bytes(instance.colour);
         let (texture, mode) = (instance.texture, instance.mode);
-        at.copy_from_slice(&[x, y, w, h, colour, sx, sy, dx, dy, texture, mode]);
+        let [ox, oy, ow, oh] = instance.shape.map(i32::cast_unsigned);
+        let round = instance.round;
+        at.copy_from_slice(&[
+            x, y, w, h, colour, sx, sy, dx, dy, texture, mode, ox, oy, ow, oh, round,
+        ]);
     }
 
     /// Sets how many rectangles the recorded draw takes.

@@ -13,6 +13,7 @@ use crate::render::scene::Look;
 /// The widest gap between windows, and ring around one, in pixels.
 const MOST_GAPS: i32 = 256;
 const MOST_RING: i32 = 64;
+const MOST_RADIUS: i32 = 128;
 const MOST_PRESETS: usize = 16;
 const MOST_PASSES: i32 = 6;
 const MOST_OFFSET: i32 = 32;
@@ -28,6 +29,10 @@ pub enum Change {
     FocusRing(u32),
     FocusRingWidth(i32),
     ClientRingWidth(i32),
+    CornerRadius(i32),
+    LayerCornerRadius(i32),
+    ActiveOpacity(f32),
+    InactiveOpacity(f32),
     Overlay(bool),
     Blur(bool),
     BlurPasses(i32),
@@ -52,8 +57,10 @@ struct Now<'a> {
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
 const COLOUR: &str = "a colour as RRGGBB";
 const RING: &str = "pixels, 0 to 64";
+const RADIUS: &str = "pixels, 0 to 128";
+const OPACITY: &str = "above 0 and at most 1";
 
-const KEYS: [Key; 16] = [
+const KEYS: [Key; 20] = [
     Key {
         name: "gaps",
         takes: "pixels, 0 to 256",
@@ -168,6 +175,30 @@ const KEYS: [Key; 16] = [
         show: |now| now.look.blur.offset.to_string(),
     },
     Key {
+        name: "corner-radius",
+        takes: RADIUS,
+        read: |v| whole(v, MOST_RADIUS).map(Change::CornerRadius),
+        show: |now| now.look.corner_radius.to_string(),
+    },
+    Key {
+        name: "layer-corner-radius",
+        takes: RADIUS,
+        read: |v| whole(v, MOST_RADIUS).map(Change::LayerCornerRadius),
+        show: |now| now.look.layer_corner_radius.to_string(),
+    },
+    Key {
+        name: "active-opacity",
+        takes: OPACITY,
+        read: |v| opacity(v).map(Change::ActiveOpacity),
+        show: |now| now.look.active_opacity.to_string(),
+    },
+    Key {
+        name: "inactive-opacity",
+        takes: OPACITY,
+        read: |v| opacity(v).map(Change::InactiveOpacity),
+        show: |now| now.look.inactive_opacity.to_string(),
+    },
+    Key {
         name: "overlay",
         takes: "on or off",
         read: |v| switch(v).map(Change::Overlay),
@@ -193,6 +224,10 @@ fn whole(value: &str, most: i32) -> Option<i32> {
 
 fn fraction(value: &str) -> Option<f64> {
     value.parse().ok().filter(|&f| f > 0.0 && f <= 1.0)
+}
+
+fn opacity(value: &str) -> Option<f32> {
+    value.parse().ok().filter(|&o| o > 0.0 && o <= 1.0)
 }
 
 fn presets(value: &str) -> Option<Vec<f64>> {
@@ -248,6 +283,10 @@ impl Desktop {
             Change::Blur(on) => self.look.blur.on = on,
             Change::BlurPasses(passes) => self.look.blur.passes = passes,
             Change::BlurOffset(offset) => self.look.blur.offset = offset,
+            Change::CornerRadius(radius) => self.look.corner_radius = radius,
+            Change::LayerCornerRadius(radius) => self.look.layer_corner_radius = radius,
+            Change::ActiveOpacity(opacity) => self.look.active_opacity = opacity,
+            Change::InactiveOpacity(opacity) => self.look.inactive_opacity = opacity,
             Change::Overlay(shown) => return self.show_overlay(shown),
         }
         self.dirty = true;

@@ -85,3 +85,47 @@ fn a_surface_samples_from_where_its_visible_part_begins() {
     assert_eq!(found[0].step, [2 << 16, 2 << 16]);
     assert_eq!((found[0].texture, found[0].mode), (7, OPAQUE));
 }
+
+#[test]
+fn a_rounded_fill_carries_its_shape_and_opacity_goes_into_alpha() {
+    let mut round = fill(5, 5, 20, 20);
+    round.corner_radius = 6;
+    round.opacity = 0.5;
+    let found = drawn(vec![round]);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].shape, found[0].round), ([5, 5, 20, 20], 6));
+    assert_eq!(found[0].colour[3], 128);
+    // Square and opaque, nothing is added.
+    let plain = drawn(vec![fill(5, 5, 20, 20)]);
+    assert_eq!((plain[0].shape, plain[0].round), ([0; 4], 0));
+    assert_eq!(plain[0].colour[3], 255);
+}
+
+#[test]
+fn a_rounded_border_is_four_strips_as_wide_as_its_corners() {
+    let mut ring = fill(0, 0, 40, 30);
+    ring.content = Content::Border(2);
+    ring.corner_radius = 8;
+    let found = drawn(vec![ring]);
+    assert_eq!(found.len(), 4);
+    assert_eq!(found[0].rect, [0, 0, 40, 8]);
+    assert!(found.iter().all(|i| i.round == 8 | 2 << 16));
+}
+
+#[test]
+fn a_surface_seen_through_and_rounded_by_its_clip() {
+    let shown = Shown {
+        key: key(1),
+        source: [0, 0, 20 * 256, 10 * 256],
+        version: 1,
+        recent: [Rect::default(); HISTORY],
+        transform: Default::default(),
+    };
+    let mut element = Element::new(Content::Surface(shown), Rect::new(4, 4, 20, 10), 0);
+    element.clip = Some(Rect::new(0, 0, 30, 20));
+    element.corner_radius = 5;
+    element.opacity = 0.9;
+    let found = drawn(vec![element]);
+    assert_eq!((found[0].shape, found[0].round), ([0, 0, 30, 20], 5));
+    assert_eq!(found[0].colour[3], 230);
+}

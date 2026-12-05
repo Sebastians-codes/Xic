@@ -4,7 +4,6 @@
 use layout::{Point, Rect};
 
 use super::{Client, ClientId, Hit, Server, WindowRef};
-use crate::config;
 use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
 use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::{HISTORY, Surface, SurfaceId};
@@ -157,10 +156,6 @@ impl Server {
         let Some(client) = self.client(at.client) else {
             return;
         };
-        if !popup {
-            // Behind what the client leaves uncovered or lets through.
-            out.push(Element::new(Content::Fill, rect, config::WINDOW_BACKGROUND));
-        }
         layers(client, at, rect, popup, &mut |id, surface, origin| {
             let Some((w, h)) = extent(client, surface) else {
                 return;

@@ -37,6 +37,12 @@ fn accepts_a_value_of_each_kind() {
     );
     assert_eq!(read("background", "000000"), Ok(Change::Background(0)));
     assert_eq!(read("overlay", "on"), Ok(Change::Overlay(true)));
+    assert_eq!(read("corner-radius", "20"), Ok(Change::CornerRadius(20)));
+    let layers = Ok(Change::LayerCornerRadius(0));
+    assert_eq!(read("layer-corner-radius", "0"), layers);
+    assert_eq!(read("active-opacity", "1"), Ok(Change::ActiveOpacity(1.0)));
+    let inactive = Ok(Change::InactiveOpacity(0.9));
+    assert_eq!(read("inactive-opacity", "0.9"), inactive);
 }
 
 #[test]
@@ -65,6 +71,12 @@ fn rejects_unknown_settings_and_values_out_of_range() {
         ("focus-ring", "gggggg"),
         ("focus-ring-width", "65"),
         ("overlay", "1"),
+        ("corner-radius", "-1"),
+        ("corner-radius", "129"),
+        ("layer-corner-radius", "1.5"),
+        ("active-opacity", "0"),
+        ("active-opacity", "1.01"),
+        ("inactive-opacity", "NaN"),
     ] {
         let said = read(key, value).expect_err(value);
         assert!(said.starts_with(&format!("{key} takes ")), "{said}");
@@ -114,4 +126,44 @@ fn a_change_is_listed_and_seen_in_the_picture() {
     assert_ne!(before.elements, after.elements);
     desktop.change(read("focus-ring-width", "0").unwrap());
     assert_eq!(ring(&picture(&mut desktop)), None);
+}
+
+#[test]
+fn corners_and_opacity_are_listed_and_seen_in_the_picture() {
+    let mut desktop = desktop();
+    let plain = picture(&mut desktop);
+    assert!(
+        plain
+            .elements
+            .iter()
+            .all(|e| e.corner_radius == 0 && e.opacity == 1.0)
+    );
+    for (key, value) in [
+        ("corner-radius", "12"),
+        ("active-opacity", "0.95"),
+        ("inactive-opacity", "0.9"),
+    ] {
+        desktop.change(read(key, value).unwrap());
+        assert!(desktop.dirty(), "{key}");
+        let listed = format!("{key} {value} ");
+        assert!(desktop.settings().contains(&listed), "{listed}");
+        desktop.compose(&mut Scene::default(), |_, _, _, _| {});
+    }
+    let shown = picture(&mut desktop);
+    // The background and the workspace's number are no window's.
+    assert!(
+        shown.elements[..2]
+            .iter()
+            .all(|e| e.corner_radius == 0 && e.opacity == 1.0)
+    );
+    // Two demo windows of a fill and a number each, then the focus ring.
+    let of = |opacity: f32| {
+        let those = shown.elements.iter().filter(|e| e.opacity == opacity);
+        those.map(|e| e.corner_radius).collect::<Vec<_>>()
+    };
+    assert_eq!((of(0.95), of(0.9)), (vec![12, 12], vec![12, 12]));
+    let ring = shown.elements.last().expect("a ring");
+    assert!(matches!(ring.content, Content::Border(_)), "{ring:?}");
+    // Inside a demo window, so as round as the window.
+    assert_eq!((ring.opacity, ring.corner_radius), (1.0, 12));
 }

@@ -77,11 +77,12 @@ fn borders_clips_opacity_and_corners() {
     let pixels = drawn(&scene(vec![fill(0, 0, 1, 1, 0x00_0000), half]), &[whole()]);
     assert_eq!(pixels[0], 0x7f_4000);
 
-    let mut round = fill(0, 0, 6, 6, 1);
+    // Corners are rounded in `effects`, whose edges are mixed: no letters.
+    let mut round = fill(0, 0, 6, 6, 0xff_ffff);
     round.corner_radius = 3;
-    let got = picture(&drawn(&scene(vec![round]), &[whole()]));
-    assert_eq!(got[0], ".aaaa...");
-    assert_eq!(got[2], "aaaaaa..");
+    let got = drawn(&scene(vec![round]), &[whole()]);
+    assert_eq!(got[0], 0, "the corner is left black");
+    assert_eq!(got[3 * W as usize + 3], 0xff_ffff);
 }
 
 #[test]
