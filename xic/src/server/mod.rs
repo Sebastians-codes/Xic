@@ -4,6 +4,7 @@
 //! errors and object lifetimes.
 
 mod activation;
+mod answers;
 mod client;
 mod configure;
 mod constraints;
@@ -45,6 +46,7 @@ use crate::surface::timing;
 
 pub use crate::handles::{Handle, Slots};
 pub use activation::{REFUSED, TOKEN_LIFETIME, Tokens};
+pub use answers::{Answer, Answers};
 pub use client::Client;
 pub use constraints::{Constraint, Dismissed, Grip, Held, Inhibitor, Motion};
 pub use context::Cx;
@@ -141,6 +143,8 @@ pub struct Shared {
     pub dmabuf: Option<Offer>,
     /// Whether clients' buffers are ready.
     pub fences: Fences,
+    /// What recordings keep of what was asked of the system.
+    pub answers: Answers,
     /// Clients' synchronization timelines; `None` without a GPU for them.
     pub timelines: Option<Timelines>,
     /// How many dmabufs have been made: their serials.
@@ -250,6 +254,7 @@ impl Server {
                 changed: false,
                 dmabuf: None,
                 fences: Fences::default(),
+                answers: Answers::default(),
                 timelines: None,
                 imports: 0,
                 tokens: Tokens::default(),

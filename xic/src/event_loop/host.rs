@@ -24,15 +24,16 @@ impl EventLoop {
             heard.push(Event::Closed);
         }
         let keymap = nested.take_keymap();
-        if let Some((node, formats)) = nested.take_offer() {
-            self.server.offer_dmabuf(node, formats);
+        let offer = nested.take_offer();
+        let mut clipboard = std::mem::take(&mut self.from_host);
+        nested.take_clipboard(&mut clipboard);
+        if let Some((node, formats)) = offer {
+            self.offer_dmabuf(node, formats);
             match syncobj::Device::open(node) {
-                Ok(device) => self.server.shared.timelines = Some(Timelines::Kernel(device)),
+                Ok(device) => self.use_timelines(Timelines::Kernel(device)),
                 Err(error) => crate::log!(Level::Info, "no explicit sync for clients: {error}"),
             }
         }
-        let mut clipboard = std::mem::take(&mut self.from_host);
-        nested.take_clipboard(&mut clipboard);
         if let Some((keymap, size)) = keymap {
             self.input(Input::Keymap(keymap, size));
         }

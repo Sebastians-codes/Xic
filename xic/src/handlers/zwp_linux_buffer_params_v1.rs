@@ -1,7 +1,7 @@
 //! `zwp_linux_buffer_params_v1`: collects a dmabuf's planes and makes the
 //! `wl_buffer`.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 
 use wire::proto::zwp_linux_buffer_params_v1::{self, Request, error};
 use wire::proto::{Iface, wl_display};
@@ -74,7 +74,8 @@ fn take(
     let Some(Data::Params(params)) = cx.resources.data_mut(id) else {
         return Err(Fault::invalid_object(id, "not buffer params"));
     };
-    let length = |fd: &OwnedFd| shm::length(fd);
+    let answers = &mut cx.shared.answers;
+    let length = |fd: &OwnedFd| answers.length(|| shm::length(fd.as_fd()));
     Ok(params.take(serial, size, format, flags, formats, length))
 }
 

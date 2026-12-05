@@ -95,7 +95,7 @@ impl Params {
         fourcc: u32,
         flags: u32,
         offered: &[Offered],
-        length: impl Fn(&OwnedFd) -> Option<u64>,
+        mut length: impl FnMut(&OwnedFd) -> Option<u64>,
     ) -> Result<Dmabuf, Refusal> {
         if self.used {
             return Err(Refusal::AlreadyUsed);

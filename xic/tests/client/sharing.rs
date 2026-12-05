@@ -1,4 +1,5 @@
 //! A client of a server that offers dmabufs, as a renderer's would.
+#![allow(dead_code)] // each test crate uses its own part
 
 use std::os::fd::OwnedFd;
 
@@ -16,7 +17,7 @@ pub const NODE: DrmNode = DrmNode {
     minor: 129,
 };
 
-fn offered() -> Vec<Offered> {
+pub fn offered() -> Vec<Offered> {
     let offered = |fourcc, modifier, planes| Offered {
         fourcc,
         modifier,

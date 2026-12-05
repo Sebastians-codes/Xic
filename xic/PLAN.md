@@ -307,7 +307,11 @@ xic/                     cargo workspace
                          builds the scene. Only the layout knows where a
                          monitor is among all: desktop and scene builder hand
                          everything else the monitor's own coordinates
-    record/              XIC_RECORD writer, the file format, replay
+    record/              XIC_RECORD writer, the file format, replay. Besides
+                         the inputs it keeps the dmabuf offer and what the
+                         system answered (server/answers.rs: descriptor
+                         lengths, whether a buffer was ready), which a replay
+                         gives back in place of its stand-ins' own
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
     render/              scene.rs (pure), cpu.rs, overlay.rs,

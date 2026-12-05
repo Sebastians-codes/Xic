@@ -7,7 +7,7 @@ use wire::conn::Conn;
 use super::{EventLoop, Input};
 use crate::log::Level;
 use crate::record::Record;
-use crate::server::{ClientId, Trust};
+use crate::server::{Answer, Answers, ClientId, Trust};
 
 impl EventLoop {
     pub(super) fn record(&mut self, record: &Record<'_>) {
@@ -17,6 +17,36 @@ impl EventLoop {
         if let Err(error) = recorder.write(record) {
             crate::log!(Level::Error, "recording stopped: {error}");
             self.recorder = None;
+        }
+    }
+
+    /// Records what the system answered since the last record that made it
+    /// be asked.
+    pub(super) fn record_answers(&mut self) {
+        let Answers::Kept(kept) = &mut self.server.shared.answers else {
+            return;
+        };
+        let mut kept = std::mem::take(kept);
+        for answer in kept.drain(..) {
+            self.record(&Record::Answer(answer));
+        }
+        if let Answers::Kept(empty) = &mut self.server.shared.answers {
+            *empty = kept;
+        }
+    }
+
+    /// From now on what the system would be asked is answered by
+    /// [`EventLoop::give_answers`].
+    pub(crate) fn answer_from_a_recording(&mut self) -> std::io::Result<()> {
+        self.server.shared.answers = Answers::given()?;
+        Ok(())
+    }
+
+    /// The answers recorded for what runs next; those left over are dropped.
+    pub(crate) fn give_answers(&mut self, answers: Vec<Answer>) {
+        if let Answers::Given(given) = &mut self.server.shared.answers {
+            given.queue.clear();
+            given.queue.extend(answers);
         }
     }
 

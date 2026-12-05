@@ -1,5 +1,8 @@
+use super::event::MOST_PIXELS;
 use super::*;
-use crate::server::Motion;
+use crate::server::{Answer, Motion};
+use crate::surface::dmabuf::Offered;
+use layout::Size;
 
 const OPTIONS: desktop::Options = desktop::Options {
     demo: 3,
@@ -78,6 +81,22 @@ fn every_record() -> Vec<Record<'static>> {
             kind: "text/plain".into(),
         },
     ];
+    let format = Offered {
+        fourcc: 7,
+        modifier: u64::MAX,
+        planes: 4,
+    };
+    records.extend([
+        Record::Offer {
+            device: 57_985,
+            formats: vec![format],
+        },
+        Record::Timelines,
+        Record::Answer(Answer::Length(None)),
+        Record::Answer(Answer::Length(Some(4096))),
+        Record::Answer(Answer::Busy(false)),
+        Record::Answer(Answer::Busy(true)),
+    ]);
     records.extend(events.map(Record::Event));
     records
 }

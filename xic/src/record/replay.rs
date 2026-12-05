@@ -10,6 +10,8 @@ use wire::conn::Conn;
 
 use super::format::MOST_FD_SIZE;
 use super::{Error, Record, parse};
+use crate::backend::drm_node::DrmNode;
+use crate::backend::fence::{Fake, Timelines};
 use crate::backend::shm;
 use crate::event_loop::{EventLoop, Input};
 use crate::server::Board;
@@ -141,6 +143,18 @@ impl Replayed {
             }
             Record::Entropy(bytes) => Input::Entropy(bytes),
             Record::Set { key, value } => Input::Set { key, value },
+            Record::Offer { device, formats } => {
+                let node = DrmNode::from_device(device);
+                self.server.offer_dmabuf(node, formats);
+                return Ok(());
+            }
+            // Any file stands for a timeline of these.
+            Record::Timelines => {
+                self.server.use_timelines(Timelines::Fake(Fake::default()));
+                return Ok(());
+            }
+            // Handed to the server with the record they answer.
+            Record::Answer(_) => return Ok(()),
             Record::Keymap(size) => {
                 let keymap = shm::anonymous(u64::from(size))?;
                 Input::Keymap(keymap, size)
@@ -163,11 +177,25 @@ pub fn replay(file: &[u8], mut settings: Settings, until: Option<usize>) -> io::
         steps: 0,
         peers: Vec::new(),
     };
+    replayed.server.answer_from_a_recording()?;
     let wanted = until.unwrap_or(usize::MAX);
-    for (at, record) in (1..).zip(records.into_iter().take(wanted)) {
+    let mut records = records.into_iter().peekable();
+    let mut at = 0;
+    while let Some(record) = records.next_if(|_| at < wanted) {
+        at += 1;
+        // What was asked while it was run follows it.
+        let mut answers = Vec::new();
+        while let Some(Record::Answer(answer)) = records.next_if(|r| matches!(r, Record::Answer(_)))
+        {
+            answers.push(answer);
+        }
+        let skipped = answers.len();
+        replayed.server.give_answers(answers);
         replayed.step(record, at, cap)?;
         replayed.server.settle_output();
         replayed.peers.iter_mut().try_for_each(Peer::drain)?;
+        // Its answers were run with it.
+        at += skipped;
         replayed.steps = at;
     }
     Ok(replayed)

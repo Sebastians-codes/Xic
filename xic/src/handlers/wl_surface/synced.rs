@@ -60,7 +60,7 @@ pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<OwnedFd>
     // If readiness cannot be asked, the buffer is shown as it is.
     let failed = waited.as_ref().err();
     failed.inspect(|e| crate::log!(Level::Debug, "a buffer's readiness is unknown: {e}"));
-    Ok(waited.ok().flatten())
+    Ok(cx.shared.answers.busy(|| waited.ok().flatten()))
 }
 
 /// The writers of the dmabuf a commit attaches, if it attaches one.

@@ -45,9 +45,9 @@ use crate::backend::spawn::Spawner;
 use crate::desktop::{self, Desktop, settings};
 use crate::input::bindings::Spawn;
 use crate::log::Level;
-use crate::record::Recorder;
+use crate::record::{Record, Recorder};
 use crate::render::scene::Scene;
-use crate::server::{Board, ClientId, Order, Server, Settings, Snapshot, Trust, Wish};
+use crate::server::{Answers, Board, ClientId, Order, Server, Settings, Snapshot, Trust, Wish};
 use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 
@@ -157,6 +157,7 @@ impl EventLoop {
     /// starts from nothing, so call this before the first input.
     pub fn record_to(&mut self, path: &Path) -> io::Result<()> {
         self.recorder = Some(Recorder::create(path, self.desktop.options())?);
+        self.server.shared.answers = Answers::Kept(Vec::new());
         Ok(())
     }
 
@@ -211,6 +212,10 @@ impl EventLoop {
 
     /// Offers clients dmabufs, as a renderer that samples them does.
     pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
+        self.record(&Record::Offer {
+            device: node.device(),
+            formats: formats.clone(),
+        });
         self.server.offer_dmabuf(node, formats);
     }
 
@@ -218,7 +223,13 @@ impl EventLoop {
     /// ready, and for their synchronization timelines.
     pub fn use_fences(&mut self, fake: Fake) {
         self.server.shared.fences = Fences::Fake(fake.clone());
-        self.server.shared.timelines = Some(Timelines::Fake(fake));
+        self.use_timelines(Timelines::Fake(fake));
+    }
+
+    /// Clients may synchronize explicitly from now on.
+    pub(crate) fn use_timelines(&mut self, timelines: Timelines) {
+        self.record(&Record::Timelines);
+        self.server.shared.timelines = Some(timelines);
     }
 
     /// Puts the monitor at `origin` among all, until a backend can say where
@@ -360,6 +371,7 @@ impl EventLoop {
             } => self.server.set_shown(client, surface, shown),
         }
         self.arrange();
+        self.record_answers();
         self.note_departures();
         if cfg!(debug_assertions) {
             self.server.check_invariants();
@@ -459,6 +471,7 @@ impl EventLoop {
         self.server.flush_all();
         // A client lost while writing takes its windows along.
         self.arrange();
+        self.record_answers();
         self.note_departures();
         self.present()?;
         Ok(ready)

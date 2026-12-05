@@ -1,12 +1,13 @@
 //! `wl_shm`: shared-memory pools.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 
 use wire::proto::Iface;
 use wire::proto::wl_display;
 use wire::proto::wl_shm::{self, Request, error};
 
 use crate::backend::mapping::Mapping;
+use crate::backend::shm;
 use crate::server::{Cx, DISPLAY, Data, Fault, Object};
 use crate::surface::shm::FORMATS;
 
@@ -33,8 +34,12 @@ fn create_pool(cx: &mut Cx<'_>, id: u32, new: u32, fd: OwnedFd, size: i32) -> Re
         error::INVALID_STRIDE,
         "pool size not positive",
     ))?;
-    let mapping = Mapping::new(fd, size)
-        .map_err(|_| Fault::protocol(id, error::INVALID_FD, "cannot map the pool"))?;
+    let unmapped = || Fault::protocol(id, error::INVALID_FD, "cannot map the pool");
+    let held = cx.shared.answers.length(|| shm::length(fd.as_fd()));
+    if held.is_none_or(|held| held < size as u64) {
+        return Err(unmapped());
+    }
+    let mapping = Mapping::new(fd, size).map_err(|_| unmapped())?;
     let pool = cx
         .resources
         .shm

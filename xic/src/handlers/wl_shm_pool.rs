@@ -4,6 +4,7 @@ use wire::proto::Iface;
 use wire::proto::wl_shm::error;
 use wire::proto::wl_shm_pool::Request;
 
+use crate::backend::shm;
 use crate::server::{Cx, Data, Fault, Object};
 use crate::surface::shm::{BufferError, Layout, PoolId};
 
@@ -63,6 +64,11 @@ fn resize(cx: &mut Cx<'_>, id: u32, pool: PoolId, size: i32) -> Result<(), Fault
     let pool = found.ok_or(Fault::invalid_object(id, "not a pool"))?;
     let size = usize::try_from(size).ok().filter(|&size| size >= pool.size);
     let size = size.ok_or(refused("pools cannot shrink"))?;
+    let answers = &mut cx.shared.answers;
+    let held = answers.length(|| shm::length(pool.mapping.file()));
+    if held.is_none_or(|held| held < size as u64) {
+        return Err(refused("cannot map the new size"));
+    }
     pool.mapping
         .resize(size)
         .map_err(|_| refused("cannot map the new size"))?;
