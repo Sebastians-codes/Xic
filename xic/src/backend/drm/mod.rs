@@ -14,6 +14,7 @@ pub mod events;
 pub mod flips;
 pub mod output;
 pub mod plan;
+pub mod scanout;
 #[allow(unsafe_code)]
 pub mod uapi;
 #[allow(unsafe_code)]

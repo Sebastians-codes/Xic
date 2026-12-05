@@ -10,13 +10,13 @@ use std::time::Duration;
 use layout::{Rect, Size};
 use wire::proto::wp_presentation_feedback::kind;
 
-use super::XRGB8888;
 use super::atomic::Request;
 use super::card::Card;
 use super::choose;
 use super::events;
 use super::flips::{Commit, Flips, IMAGES};
 use super::plan::{self, Plan};
+use super::scanout::{self, Scanout};
 use super::uapi;
 use super::vt::{self, Switch, Terminal};
 use crate::backend::Event;
@@ -29,10 +29,9 @@ use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
 use crate::surface::dmabuf::Offered;
 
-/// A scanout image: its framebuffer and what was last drawn into it.
+/// What was last drawn into a scanout image.
 #[derive(Default)]
 struct Image {
-    framebuffer: u32,
     holds: Scene,
     drawn: bool,
 }
@@ -47,6 +46,7 @@ pub struct Drm {
     plan: Plan,
     mode_blob: u32,
     size: Size,
+    scanout: [Scanout; IMAGES],
     images: [Image; IMAGES],
     flips: Flips,
     /// The fence of the last frame, and whether what it reads is yet to be
@@ -87,19 +87,7 @@ impl Drm {
             w: plan.mode.hdisplay.into(),
             h: plan.mode.vdisplay.into(),
         };
-        let mut modifiers = renderer.modifiers();
-        modifiers.retain(|m| plan.modifiers.contains(m));
-        if modifiers.is_empty() {
-            let why = "the display and the GPU share no image layout";
-            return Err(io::Error::other(why));
-        }
-        let mut images: [Image; IMAGES] = Default::default();
-        for image in &mut images {
-            let shared = renderer.share(size, &modifiers);
-            let export = shared.map_err(|e| failed("Vulkan", e))?;
-            let added = card.add_framebuffer(size, XRGB8888, &export);
-            image.framebuffer = added.map_err(|e| failed("a framebuffer", e))?;
-        }
+        let scanout = scanout::make(&mut renderer, &card, size, &plan.modifiers)?;
         let mode_blob = card.create_blob(&plan.mode.bytes())?;
         crate::log!(
             Level::Info,
@@ -118,7 +106,8 @@ impl Drm {
             plan,
             mode_blob,
             size,
-            images,
+            scanout,
+            images: Default::default(),
             flips: Flips::new(),
             fence: None,
             fresh: false,
@@ -170,7 +159,8 @@ impl Drm {
         let image = &mut self.images[back];
         let holds = image.drawn.then_some(&image.holds);
         cpu::damage(holds, scene, &mut self.stale);
-        let drawn = self.renderer.draw_image(back, scene, &self.stale, pixels);
+        let target = self.scanout[back].image;
+        let drawn = self.renderer.draw_image(target, scene, &self.stale, pixels);
         drawn.map_err(|e| failed("Vulkan", e))?;
         image.holds.copy_from(scene);
         image.drawn = true;
@@ -192,7 +182,7 @@ impl Drm {
     /// Flips to the commit's image, setting the mode first if that is due.
     /// `new` says the image was just drawn, which its fence goes with.
     fn commit(&mut self, commit: Commit, new: bool) -> io::Result<()> {
-        let framebuffer = self.images[commit.image].framebuffer;
+        let framebuffer = self.scanout[commit.image].framebuffer;
         let fence = self.fence.as_ref().filter(|_| new).map(AsRawFd::as_raw_fd);
         let fence = fence.filter(|_| self.plan.pipe.in_fence.is_some());
         if new && self.fence.is_some() && fence.is_none() {
@@ -393,9 +383,7 @@ impl Drop for Drm {
         }
         // Nothing to do about failures while going away: closing the card
         // frees all of it.
-        for image in &self.images {
-            let _ = self.card.remove_framebuffer(image.framebuffer);
-        }
+        scanout::remove(&self.card, &self.scanout);
         let _ = self.card.destroy_blob(self.mode_blob);
         if self.terminal.is_some() {
             let _ = self.card.master(false);
