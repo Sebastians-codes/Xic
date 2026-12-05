@@ -16,6 +16,7 @@ mod holds;
 mod objects;
 pub mod pace;
 pub mod probe;
+pub mod responder;
 mod setup;
 mod swap;
 mod timing;

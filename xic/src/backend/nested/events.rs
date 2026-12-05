@@ -450,10 +450,14 @@ fn pointer(event: wl_pointer::Event) -> Heard {
             ..
         } => Heard::PointerEntered(serial, position(surface_x, surface_y)),
         wl_pointer::Event::Motion {
+            time,
             surface_x,
             surface_y,
-            ..
-        } => Heard::Event(position(surface_x, surface_y)),
+        } => {
+            // The host's own stamp, in milliseconds of its clock.
+            crate::latency::note("host", format_args!("{time}"));
+            Heard::Event(position(surface_x, surface_y))
+        }
         wl_pointer::Event::Leave { .. } => Heard::PointerLeft,
         wl_pointer::Event::Button {
             serial,

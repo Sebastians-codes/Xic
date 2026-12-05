@@ -83,7 +83,11 @@ impl EventLoop {
             }
             Event::Reading => self.server.set_reading(true),
             Event::Drawn => self.server.set_reading(false),
-            Event::Composed { picture } => self.server.composed(picture, on),
+            Event::Composed { picture } => {
+                self.latency
+                    .mark("composed", format_args!("{picture} {number}"));
+                self.server.composed(picture, on);
+            }
             Event::Covered => self.server.lock_drawn(number),
             // A cover it showed has to be shown again.
             Event::Darkened => self.server.lock_left(number),
@@ -94,6 +98,9 @@ impl EventLoop {
                 sequence,
                 flags,
             } => {
+                let (ns, kind) = (at.as_nanos(), flags);
+                let fields = format_args!("{picture} {number} {ns} {refresh} {kind}");
+                self.latency.mark("shown", fields);
                 let shown = server::Shown {
                     at,
                     refresh,
@@ -104,6 +111,8 @@ impl EventLoop {
                 self.server.answered(picture, Some(shown), on);
             }
             Event::Discarded { picture } => {
+                self.latency
+                    .mark("discarded", format_args!("{picture} {number}"));
                 self.server.lock_answered(number, picture, false);
                 self.server.answered(picture, None, on);
             }
@@ -142,18 +151,24 @@ impl EventLoop {
     /// Shows what changed on each monitor whose backend can take a frame,
     /// and writes out what that gave clients.
     pub(super) fn present(&mut self) -> io::Result<()> {
+        let start = self.latency.start();
         self.give_back();
         let mut showed = std::mem::take(&mut self.showed);
         showed.clear();
         // A capture that is due goes ahead of the next frame, which would
         // otherwise leave the GPU no moment for it.
         self.capture(&[]);
+        self.latency.slow("present", 0, start);
+        let start = self.latency.start();
         let done = self.show(&mut showed);
+        self.latency.slow("present", 1, start);
+        let start = self.latency.start();
         // After the pictures, which take the pointers along.
         let done = done.and_then(|()| self.backend.move_pointers());
         // First, so that nothing a frame reads is given back meanwhile.
         self.tell_reading();
         self.hear_renderer();
+        self.latency.slow("present", 2, start);
         for one in &showed {
             if let Some(picture) = one.timed {
                 self.report(one.monitor, Event::Composed { picture });
@@ -173,7 +188,10 @@ impl EventLoop {
         let done = done.map(|()| self.give_back());
         self.server.flush_all();
         done?;
-        self.backend.flush()
+        let start = self.latency.start();
+        let flushed = self.backend.flush();
+        self.latency.slow("present", 3, start);
+        flushed
     }
 
     /// Gives clients back the buffers the display reads no more.
@@ -186,7 +204,7 @@ impl EventLoop {
         }
         self.returned = returned;
         if any {
-            self.server.flush_all();
+            self.flush_clients();
         }
     }
 

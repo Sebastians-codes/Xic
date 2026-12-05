@@ -57,7 +57,10 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
         }
         Request::SetOpaqueRegion { region } => set_region(cx, id, surface, region, true),
         Request::SetInputRegion { region } => set_region(cx, id, surface, region, false),
-        Request::Commit => commit(cx, id, surface),
+        Request::Commit => {
+            crate::latency::commit();
+            commit(cx, id, surface)
+        }
         Request::SetBufferTransform { transform } => {
             if !(0..8).contains(&transform) {
                 return Err(Fault::protocol(

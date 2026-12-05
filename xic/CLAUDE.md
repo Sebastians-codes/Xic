@@ -184,6 +184,27 @@ to the system log (`journalctl`, as `xwayland-satell`), not to standard error,
 and ends whenever Xwayland does: with status 0, or by a panic (101) where it
 notices first that a connection broke.
 
+## Input latency
+
+`XIC_DEBUG=latency` (`latency.rs`) traces each stage an input passes, on
+`CLOCK_MONOTONIC`: the device read (`evdev`, with the kernel's times) or the
+host's event (`host`, with its own stamp), the input, the write to clients
+(`sent`), a client's commit, the picture composed, the GPU done (`gpu`) and
+shown; `wake` lines say how long the loop slept and its longest turn since,
+with that turn's time on a CPU and waiting for one, and `slow` names any
+section of a turn of 2 ms or more. Lines gather for a turn and go out in one
+write before the loop sleeps. Off, it costs a relaxed load per stage.
+`xic-bench --latency` is a window answering each motion with a picture
+(`backend/nested/responder.rs`); `scripts/latency.sh` runs it nested in a
+headless KWin with faked motion (sparse and an 8 kHz flood; idle, SCHED_IDLE
+load, and contended at xic's own nice), `scripts/latency-tty.sh` on the
+machine with the user flicking the mouse, and `scripts/latency_report.py`
+joins the three logs per stage. Keep the notes of a run off the disk (both
+scripts write to `$XDG_RUNTIME_DIR` first): a log write can block the loop
+for most of a second while the machine builds, which is then measured as
+latency. ananicy renices shells and their children by name, so the scripts
+note each process's nice and class rather than trust `nice`.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

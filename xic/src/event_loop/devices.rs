@@ -5,6 +5,8 @@
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
+use std::time::Duration;
+
 use layout::{Point, Rect};
 
 use crate::backend::Event;
@@ -24,6 +26,9 @@ pub struct Devices {
     reading: Vec<(Device, Evdev)>,
     /// Reused for each read.
     raw: Vec<Raw>,
+    /// Of the reports read since last taken, for the latency trace: how
+    /// many, and the kernel's times of the first and the last.
+    stamps: Option<(u32, Duration, Duration)>,
 }
 
 /// Whether xic reads a device: keyboards, mice and touchpads.
@@ -120,6 +125,9 @@ impl Devices {
             for raw in &self.raw {
                 self.inputs.feed(device, raw, out);
             }
+            if crate::latency::on() {
+                stamp(&mut self.stamps, &self.raw);
+            }
             if alive {
                 at += 1;
             } else {
@@ -130,9 +138,23 @@ impl Devices {
         }
     }
 
+    /// What `stamps` holds, emptied.
+    pub fn take_stamps(&mut self) -> Option<(u32, Duration, Duration)> {
+        self.stamps.take()
+    }
+
     /// The descriptors to watch.
     pub fn descriptors(&self) -> impl Iterator<Item = BorrowedFd<'_>> {
         self.reading.iter().map(|r| r.1.as_fd())
+    }
+}
+
+/// Counts the reports among `raw` into `stamps`, keeping the first time and
+/// the last.
+fn stamp(stamps: &mut Option<(u32, Duration, Duration)>, raw: &[Raw]) {
+    for report in raw.iter().filter(|r| r.is_report()) {
+        let (count, first) = stamps.map_or((0, report.time), |(n, first, _)| (n, first));
+        *stamps = Some((count.saturating_add(1), first, report.time));
     }
 }
 

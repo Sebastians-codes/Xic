@@ -15,6 +15,7 @@ use crate::server::{ClientPixels, Lent};
 impl EventLoop {
     /// Something a backend reports of monitor `number`.
     pub(super) fn backend_event(&mut self, number: u32, event: Event) {
+        self.trace_input(&event);
         if let Event::Relative(motion) = event {
             self.server.user_active();
             self.server.relative_motion(motion);
@@ -36,6 +37,26 @@ impl EventLoop {
         self.desktop
             .handle_on(number, event, self.server.shared.now);
         self.user_moved(event);
+    }
+
+    /// Notes an input of the user's in the latency trace.
+    fn trace_input(&mut self, event: &Event) {
+        let trace = &mut self.latency;
+        match *event {
+            Event::Pointer { x, y } => trace.input("motion", format_args!("{x} {y}")),
+            Event::Relative(motion) => {
+                let [x, y] = motion.raw;
+                trace.input("relative", format_args!("{x} {y} {}", motion.time));
+            }
+            Event::Button { code, pressed } => {
+                trace.input("button", format_args!("{code} {}", u8::from(pressed)));
+            }
+            Event::Key { code, pressed } => {
+                trace.input("key", format_args!("{code} {}", u8::from(pressed)));
+            }
+            Event::Axis { value, .. } => trace.input("axis", format_args!("{value}")),
+            _ => {}
+        }
     }
 
     pub(super) fn unplug(&mut self, number: u32) {
@@ -124,7 +145,7 @@ impl EventLoop {
     /// A loan of a client's buffer to a display is over.
     pub fn take_back(&mut self, lent: Lent) {
         self.server.take_back(lent);
-        self.server.flush_all();
+        self.flush_clients();
     }
 
     /// Plugs a monitor in, as a backend does.

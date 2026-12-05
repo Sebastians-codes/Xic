@@ -2,6 +2,14 @@
 //! compositor at `WAYLAND_DISPLAY` shows a window drawing that often, with a
 //! size a fullscreen one.
 //!
+//! `xic-bench --latency SECONDS [--relative] [--paced] [WIDTH HEIGHT]`: a window that
+//! answers each pointer motion with a picture and prints when it heard,
+//! committed and saw each shown (`backend::nested::responder`), fullscreen
+//! with a size; with `--relative` it locks the pointer and answers relative
+//! motion, with `--paced` it draws only on frame callbacks; `0 0` is
+//! fullscreen at the size proposed. For
+//! `scripts/latency.sh`.
+//!
 //! `xic-bench --capture [SECONDS]`: captures the first monitor of the
 //! compositor at `WAYLAND_DISPLAY`, a socket that may, frame after frame.
 //!
@@ -20,7 +28,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use layout::{Rect, Size};
-use xic::backend::nested::{capturer, host_socket, pace};
+use xic::backend::nested::{capturer, host_socket, pace, responder};
 use xic::backend::{cpu_time, gpu_choice};
 use xic::bench::{self, CpuPainter, Measured, Painter};
 use xic::log::{self, Level};
@@ -200,6 +208,36 @@ fn pace(asked: Pacing) -> io::Result<()> {
     writeln!(io::stdout().lock(), "{report}")
 }
 
+fn latency(args: &mut Vec<String>) -> Option<responder::Asked> {
+    let seconds: u64 = args
+        .first()?
+        .parse()
+        .ok()
+        .filter(|&s| (1..=3600).contains(&s))?;
+    args.remove(0);
+    let relative = taken(args, "--relative");
+    let paced = taken(args, "--paced");
+    let fullscreen = match args.as_slice() {
+        [] => None,
+        [w, h] if w == "0" && h == "0" => Some((0, 0)),
+        sides => {
+            let found = size(sides)?;
+            Some((found.w, found.h))
+        }
+    };
+    Some(responder::Asked {
+        length: Duration::from_secs(seconds),
+        fullscreen,
+        relative,
+        paced,
+    })
+}
+
+fn respond(asked: responder::Asked) -> io::Result<()> {
+    let lines = responder::respond(display()?, asked)?;
+    io::stdout().lock().write_all(lines.as_bytes())
+}
+
 fn capture(length: Duration) -> io::Result<()> {
     let report = capturer::capture(display()?, length)?;
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -226,6 +264,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return ended(pace(asked));
+    }
+    if taken(&mut args, "--latency") {
+        let Some(asked) = latency(&mut args) else {
+            let usage = "usage: xic-bench --latency SECONDS [--relative] [--paced] [WIDTH HEIGHT]";
+            xic::log!(Level::Error, "{usage}");
+            return ExitCode::from(2);
+        };
+        return ended(respond(asked));
     }
     if taken(&mut args, "--capture") {
         let seconds = args.first().and_then(|s| s.parse().ok()).unwrap_or(10);

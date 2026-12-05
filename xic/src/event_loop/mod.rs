@@ -174,6 +174,8 @@ pub struct EventLoop {
     /// And those whose commits wait for a fence, in the order those are
     /// watched.
     held: Vec<ClientId>,
+    /// The input latency trace, written each turn while asked for.
+    latency: crate::latency::Trace,
 }
 
 impl EventLoop {
@@ -242,6 +244,7 @@ impl EventLoop {
             polled: PollSet::default(),
             watched: Vec::new(),
             held: Vec::new(),
+            latency: Default::default(),
         }
     }
 
@@ -361,7 +364,10 @@ impl EventLoop {
             Input::Bytes(id, bytes, fds) => self.server.feed(id, &bytes, fds),
             Input::Gone(id) => self.server.remove(id),
             Input::Readable(id) => self.readable(id),
-            Input::Writable(id) => self.server.flush(id),
+            Input::Writable(id) => {
+                self.server.flush(id);
+                self.latency.sent();
+            }
             Input::Ready(id) => self.server.resume(id),
             Input::Clock(now) => {
                 self.server.shared.now = now;
@@ -447,7 +453,7 @@ impl EventLoop {
     /// Writes out what is queued for clients, without waiting: a replay's
     /// stand-in for a turn.
     pub fn settle_output(&mut self) {
-        self.server.flush_all();
+        self.flush_clients();
         self.arrange();
         self.note_departures();
     }
