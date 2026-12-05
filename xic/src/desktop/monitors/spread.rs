@@ -21,9 +21,9 @@ fn along(r: Rect, down: bool) -> (i32, i32, i32, i32) {
     }
 }
 
-/// How far each of `all` moves along one axis: as far as the end of those
-/// wholly before it, and beside it across, moved. The furthest back of the
-/// ends decides.
+/// How far each of `all` moves along one axis: as the one of those wholly
+/// before it, and beside it across, whose end now reaches furthest did, so
+/// that it lies over none of them.
 fn moved(all: &[Placed], down: bool) -> Vec<i32> {
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by_key(|&at| along(all[at].home, down).0);
@@ -37,9 +37,9 @@ fn moved(all: &[Placed], down: bool) -> Vec<i32> {
             let ends = begins.saturating_add(length);
             let new = along(Rect::new(0, 0, all[other].size.w, all[other].size.h), down).1;
             let shift = by[other].saturating_add(new.saturating_sub(length));
-            (other != at && beside && ends <= from).then_some((ends, shift))
+            let now = ends.saturating_add(shift);
+            (other != at && beside && ends <= from).then_some((now, shift))
         });
-        // The nearest before it, and of those the one reaching furthest now.
         by[at] = before.max().map_or(0, |(_, shift)| shift);
     }
     by
@@ -103,6 +103,17 @@ mod tests {
             placed((0, 50, 100, 50), (100, 50)),
         ];
         assert_eq!(at(&row), [(0, 0), (80, 0), (130, 0), (0, 40)]);
+    }
+
+    #[test]
+    fn rejects_lying_over_one_before_it_that_now_reaches_further() {
+        // The lower one ends short of the upper, and grows far past it.
+        let all = [
+            placed((0, 0, 100, 50), (100, 50)),
+            placed((0, 50, 90, 50), (200, 50)),
+            placed((100, 0, 100, 100), (100, 100)),
+        ];
+        assert_eq!(at(&all)[2], (210, 0));
     }
 
     #[test]
