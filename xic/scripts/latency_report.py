@@ -312,13 +312,36 @@ def machine(name, folder):
                 print(f"    {line.rstrip()}")
 
 
+def heard_from(inputs, reads, heard_at):
+    """The read whose report the window heard at `heard_at`: xic's last input
+    before that, and the device read it came from. None before any."""
+    got = bisect.bisect_right(inputs.times, heard_at) - 1
+    if got < 0:
+        return None
+    read_times = [r[1] for r in reads]
+    read = bisect.bisect_right(read_times, inputs.lines[got][0]) - 1
+    return reads[read] if read >= 0 else None
+
+
 def tty(name, reads, xic, recv, commits, shown, log):
     """The machine's own mouse: flick starts followed through every stage
-    from the kernel's time of their first report, and the bursts counted."""
+    from the kernel's time of their first report, and the bursts counted.
+    The phase starts with the read the window first heard: motion before went
+    to whatever had the pointer while the window came up. The window's
+    motions and xic's inputs are paired by time, never by count: the window
+    also hears a few motions xic makes itself, not from the mouse."""
+    # phase() reports a window that heard nothing before coming here; this
+    # holds without it too.
+    first = heard_from(xic["inputs"], reads, recv.lines[0][0]) if recv.lines else None
+    if first:
+        reads = [r for r in reads if r[1] >= first[1]]
+    if not reads or not recv.lines:
+        print("the window heard no motion: nothing to follow")
+        return
     starts, last = [], None
-    for first, read, count, newest in reads:
-        if last is None or first - last >= STILL:
-            starts.append((first,))
+    for begun, read, count, newest in reads:
+        if last is None or begun - last >= STILL:
+            starts.append((begun,))
         last = newest
     print("flick starts (a report after 50 ms of none), from the kernel's time of it:")
     sparse(name, starts, xic, recv, commits, shown)
@@ -329,18 +352,15 @@ def tty(name, reads, xic, recv, commits, shown, log):
     print("stage        n  median     p95     p99     max  (ms)")
     print(f"{'newest':8} {stats([r[1] - r[3] for r in reads])}  a read's last report -> read")
     print(f"{'oldest':8} {stats([r[1] - r[0] for r in reads])}  a read's first report -> read")
-    # Pictures: each commit's newest motion, by order, back to its read.
-    inputs = xic["inputs"].lines
-    read_times = [r[1] for r in reads]
+    # Pictures: each commit's newest motion, the moment the window heard it,
+    # back through xic's input to the read and the kernel's time.
+    heard_at = {count: at for at, count in recv.lines}
     ages = []
-    heard = recv.lines
-    for at, picture, count in commits.lines:
-        when = shown.get(picture)
-        index = count - heard[0][1] if heard else -1
-        if when and 0 <= index < len(inputs):
-            got = bisect.bisect_right(read_times, inputs[index][0]) - 1
-            if got >= 0:
-                ages.append(when[0] - reads[got][3])
+    for _, picture, count in commits.lines:
+        when, at = shown.get(picture), heard_at.get(count)
+        read = heard_from(xic["inputs"], reads, at) if when and at else None
+        if read:
+            ages.append(when[0] - read[3])
     print(f"{'age':8} {stats(ages)}  newest report in a shown picture -> its flip")
     lost = [l for l in open(log, errors="replace") if "events lost, read too late" in l]
     print(f"xic said the kernel dropped events {len(lost)} times in the whole run"
