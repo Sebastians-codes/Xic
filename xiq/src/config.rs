@@ -392,9 +392,14 @@ fn fg_alpha(f: f32) -> Rgba {
     [c[0], c[1], c[2], (c[3] as f32 * f) as u8]
 }
 
+/// How much of the text colour secondary text has, and has where the blur's
+/// frost thinned the background under it.
+pub const MUTED: f32 = 0.42;
+pub const MUTED_FROSTED: f32 = 0.62;
+
 /// Secondary text (labels, values, inactive items): the text colour, dimmed.
 pub fn dim() -> Rgba {
-    frost_if(fg_alpha(0.42))
+    frost_if(fg_alpha(if blur_thins() { MUTED_FROSTED } else { MUTED }))
 }
 
 /// Inactive dots (unselected rows, idle workspaces).
@@ -609,7 +614,7 @@ pub fn set_blur_offered(offered: bool) {
 /// The most a background that is frosted for the blur covers of what is
 /// behind it (its alpha): see-through enough for the blur to show, and dark
 /// (or light) enough for the theme's text.
-pub const BLUR_ALPHA: u8 = 191;
+pub const BLUR_ALPHA: u8 = 217;
 
 /// The alpha of a background of this look and alpha: while `frosting` (the
 /// setting on and blur offered), no more than [`BLUR_ALPHA`]. The clear look
@@ -623,17 +628,28 @@ pub fn blur_frosting() -> bool {
     frost_on_blur() && BLUR_OFFERED.get() && bar_look() != 2
 }
 
+/// The theme background's alpha through the bar's look.
+fn look_alpha() -> u8 {
+    let alpha = bg()[3];
+    match bar_look() {
+        1 => (alpha as f32 * 0.62) as u8,
+        2 => 0,
+        3 => (alpha as f32 * 0.45) as u8,
+        _ => alpha,
+    }
+}
+
+/// The blur's frost makes the bar family's background thinner than the theme
+/// and look have it. Not under an applet, which is not of that family.
+fn blur_thins() -> bool {
+    blur_frosting() && look_alpha() > BLUR_ALPHA && !FROST_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The background the bar family is drawn with: the theme background
 /// through the bar's look, see-through where the compositor blurs.
 pub fn bar_bg() -> Rgba {
     let mut c = bg();
-    c[3] = match bar_look() {
-        1 => (c[3] as f32 * 0.62) as u8,
-        2 => 0,
-        3 => (c[3] as f32 * 0.45) as u8,
-        _ => c[3],
-    };
-    c[3] = blurred_alpha(bar_look(), c[3], blur_frosting());
+    c[3] = blurred_alpha(bar_look(), look_alpha(), blur_frosting());
     c
 }
 
@@ -730,12 +746,22 @@ mod frost_tests {
         0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
     }
 
+    /// The contrast of `text` shown `strength` strong on a background of
+    /// alpha `cover`, over a white window.
+    fn contrast_over_white(cover: u8, strength: f32) -> f32 {
+        let a = f32::from(cover) / 255.0;
+        let behind = [0, 1, 2].map(|i| f32::from(BG[i]) * a + 255.0 * (1.0 - a));
+        let text = [0, 1, 2].map(|i| f32::from(FG[i]) * strength + behind[i] * (1.0 - strength));
+        (luminance(text) + 0.05) / (luminance(behind) + 0.05)
+    }
+
     #[test]
     fn the_default_text_stays_readable_over_a_white_window() {
-        let a = f32::from(BLUR_ALPHA) / 255.0;
-        let behind = [0, 1, 2].map(|i| f32::from(BG[i]) * a + 255.0 * (1.0 - a));
-        let text = [0, 1, 2].map(|i| f32::from(FG[i]));
-        let contrast = (luminance(text) + 0.05) / (luminance(behind) + 0.05);
-        assert!(contrast >= 4.5, "{contrast}");
+        let primary = contrast_over_white(BLUR_ALPHA, 1.0);
+        assert!(primary >= 6.5, "{primary}");
+        // Secondary text: no fainter than on the solid background.
+        let muted = contrast_over_white(BLUR_ALPHA, MUTED_FROSTED);
+        let solid = contrast_over_white(255, MUTED);
+        assert!(muted >= 3.5 && muted > solid, "{muted} {solid}");
     }
 }

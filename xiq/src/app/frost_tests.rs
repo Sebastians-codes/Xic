@@ -72,7 +72,16 @@ impl Fake {
 /// Whether the bar is drawn and blurred as the theme alone has it.
 fn as_the_theme_has_it() -> bool {
     let theme = N::blurred_alpha(N::bar_look(), N::bg()[3], false);
-    N::bar_bg()[3] == theme && !AppState::frost_theme()
+    N::bar_bg()[3] == theme && muted() == strength(N::MUTED) && !AppState::frost_theme()
+}
+
+/// Secondary text's alpha, and what a share of the text colour's is.
+fn muted() -> u8 {
+    N::dim()[3]
+}
+
+fn strength(share: f32) -> u8 {
+    (f32::from(N::fg()[3]) * share) as u8
 }
 
 #[test]
@@ -85,6 +94,11 @@ fn the_bar_frosts_while_the_compositor_offers_blur() {
     assert_eq!(N::bar_bg()[3], N::BLUR_ALPHA);
     assert_eq!(N::bar_bg()[..3], N::bg()[..3], "the theme's colour");
     assert_eq!(N::menu_bg()[3], N::BLUR_ALPHA);
+    assert_eq!(muted(), strength(N::MUTED_FROSTED));
+    {
+        let _applet = N::ThemeFrostOff::new();
+        assert_eq!(muted(), strength(N::MUTED), "an applet is not frosted");
+    }
     // (Only this test turns the setting: it is every thread's.)
     N::set_frost_on_blur(false);
     assert!(as_the_theme_has_it(), "the setting off");
