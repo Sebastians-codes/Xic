@@ -100,15 +100,14 @@ impl NightLight {
         self.apply_at.is_some()
     }
 
-    /// (Re)start wlsunset for the current state, or stop it.
+    /// (Re)start wlsunset for the current state, or stop it. Only ever ours:
+    /// by name it would reach the one of a desktop xiq runs nested in. None
+    /// of ours is left over, as ours end with the bar.
     fn apply(&mut self) {
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
         }
-        // A wlsunset left over from a previous run (or the old bar) would
-        // fight ours.
-        let _ = Command::new("pkill").args(["-x", "wlsunset"]).status();
         if !self.enabled {
             return;
         }
@@ -148,6 +147,21 @@ impl Drop for NightLight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wlsunset_xiq_never_started_is_left_alone() {
+        let test = "services::nightlight::tests::a_wlsunset_xiq_never_started_is_left_alone";
+        crate::services::orphan::assert_spares_strangers(test, "wlsunset", || {
+            // On, a new temperature, off: whatever it ends is its own.
+            let mut night = NightLight::fixed(true, 4500);
+            night.apply();
+            night.temp = 3500;
+            night.apply();
+            night.enabled = false;
+            night.apply();
+            assert!(night.child.is_none());
+        });
+    }
 
     #[test]
     fn wlsunset_dies_with_a_killed_bar() {

@@ -1,4 +1,6 @@
-//! For tests: that a helper process does not outlive a bar that is killed.
+//! For tests of helper processes, with stand-ins on a `PATH` of their own:
+//! that one does not outlive a bar that is killed, and that nothing else is
+//! touched.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,8 +17,8 @@ fn script(dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A directory to be all of `PATH`: a stand-in for `program` that notes its
-/// pid and stays, and a `pkill` that touches nothing of the desktop's.
+/// A directory to be all of `PATH`, so that nothing of the desktop's is
+/// reached: a stand-in for `program` that notes its pid and stays.
 fn stand_ins(program: &str) -> PathBuf {
     let name = format!("orphan-{program}-{}", std::process::id());
     let dir = std::env::current_exe().unwrap().with_file_name(name);
@@ -24,7 +26,6 @@ fn stand_ins(program: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let at = dir.display();
     script(&dir, program, &format!("echo $$ >'{at}/part' && /bin/mv '{at}/part' '{at}/pid'\nexec /bin/sleep 20"));
-    script(&dir, "pkill", "exit 0");
     dir
 }
 
@@ -43,6 +44,37 @@ fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
         assert!(start.elapsed() < LIMIT, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Whether a process nobody here started, though it is another `program`, is
+/// left alone by `act`, run as `test` again in a process of its own whose
+/// `pkill` and `killall` would end it as the real ones would by name.
+pub fn assert_spares_strangers(test: &str, program: &str, act: impl FnOnce()) {
+    if std::env::var(PLAYING).is_ok_and(|t| t == test) {
+        act();
+        return;
+    }
+    let dir = stand_ins(program);
+    let mut stranger = Command::new("/bin/sleep").arg("20").spawn().unwrap();
+    let by_name = format!("kill {}\nexit 0", stranger.id());
+    script(&dir, "pkill", &by_name);
+    script(&dir, "killall", &by_name);
+    let bar = Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--test-threads=1"])
+        .env(PLAYING, test)
+        .env("PATH", &dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    // Its signal, had one been sent, has had time to arrive.
+    std::thread::sleep(Duration::from_millis(50));
+    let spared = stranger.try_wait().unwrap().is_none();
+    let _ = stranger.kill();
+    let _ = stranger.wait();
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(bar.success(), "the bar's part failed");
+    assert!(spared, "a {program} xiq never started was ended");
 }
 
 /// Runs `test` again as a process of its own, which `start`s the helper that
