@@ -1,0 +1,45 @@
+#!/bin/sh
+# The version of a program built from this repo, as its --version says it
+# after its name: the last commit that touched what it is built from, and
+# while that differs from it, "-dirty." and a sum of how. "unknown" without
+# git or history.
+#   source-version.sh xic|xiq            the version
+#   source-version.sh xic|xiq --paths    what it is built from, a line each,
+#                                        from the repo: its build.rs watches
+#                                        these, so a build says what this does
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+wanted=${2-}
+case ${1-} in
+xic)
+    set -- xic/build.rs xic/Cargo.toml xic/Cargo.lock xic/.cargo xic/src \
+        xic/layout xic/wire xic/dbus xic/protocols xic/keymaps
+    ;;
+xiq)
+    # xiq generates its side of xic's protocols from them.
+    set -- xiq/build.rs xiq/Cargo.toml xiq/Cargo.lock xiq/.cargo xiq/src xic/protocols
+    ;;
+*)
+    echo "usage: source-version.sh xic|xiq [--paths]" >&2
+    exit 2
+    ;;
+esac
+cd "$repo"
+if [ "$wanted" = --paths ]; then
+    printf '%s\n' "$@"
+    exit 0
+fi
+commit=$(git log -1 --format=%h --abbrev=12 -- "$@" 2>/dev/null) || commit=
+if [ -z "$commit" ]; then
+    echo unknown
+    exit 0
+fi
+if [ -z "$(git status --porcelain --untracked-files=all -- "$@")" ]; then
+    echo "$commit"
+    exit 0
+fi
+sum=$({
+    git diff HEAD --binary -- "$@"
+    git ls-files -z --others --exclude-standard -- "$@" | xargs -0 -r sha1sum --
+} | git hash-object --stdin | cut -c1-8)
+echo "$commit-dirty.$sum"

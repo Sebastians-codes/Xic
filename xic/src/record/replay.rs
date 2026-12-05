@@ -124,6 +124,7 @@ impl Replayed {
             }
             Record::Gone { number } => Input::Gone(self.peer(number).ok_or_else(damaged)?.id),
             Record::Frame => Input::Frame,
+            Record::Cover => Input::Cover,
             Record::Ready { number } => Input::Ready(self.peer(number).ok_or_else(damaged)?.id),
             Record::Shown {
                 number,

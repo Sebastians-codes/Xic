@@ -800,12 +800,31 @@ replugging a monitor, a forced panic returns a working TTY, and a game in
 gamescope runs with direct scanout and VRR active.
 
 ### Switching from niri to xic
-niri stays the daily driver until all of this holds; then xic becomes the
-TTY autostart and niri stays installed as the fallback session:
+The user switched on 2026-12-05, after a TTY run that worked: the laptop
+boots into xic, niri stays installed as the fallback.
+
+- **Boot:** autologin on tty1; `~/.zprofile` (dotfiles/zsh) starts xic unless
+  the boot lock's switch picked niri or Hyprland
+  (`~/.local/state/xiq/session`). `scripts/xic-session.sh` runs the installed
+  xic on the terminal, covered from the start (`XIC_LOCK_AT_START`) with `xiq
+  lock --boot` as its locker, logging to `~/.local/state/xic/`. If xic or xiq
+  is missing, or xic fails within 10 s, niri starts instead.
+- **Updating:** `fedup sync` builds and installs xic and xiq into
+  `~/.local/bin` whenever the installed one's `--version` is not the sources'
+  (`scripts/source-version.sh`, put in by each `build.rs`, also in `xic dump`
+  and the logs), then gives xic `CAP_SYS_NICE` (`scripts/xic-cap.sh`). A
+  running session keeps the old programs until it ends.
+- **Switching:** the boot lock offers the other compositors; from xic it ends
+  xic with `SIGTERM`, which a locked xic obeys.
+- **Not there yet** in a xic session, which niri's session brings: the systemd
+  and D-Bus environment of the session, `graphical-session.target`, the
+  desktop portals and a polkit agent.
+
+What was asked for before switching, still to be proven in daily use:
 - M0–M8 done with their proofs (M8 too: rounded corners, opacity and blur
   are part of the daily look, see SPEC.md).
-- A week of daily nested use (M5–M6) with no crash and no app you had to
-  open in niri instead.
+- A week of daily use with no crash and no app you had to open in niri
+  instead.
 - Several full TTY sessions on hardware (M7) with no crash, including a
   gaming session and a monitor unplug.
 

@@ -28,6 +28,8 @@ use wayland_client::Connection;
 use app::{AppState, Src};
 use ui::render::font::{FontSet, Painter};
 
+const VERSION: &str = env!("XIQ_VERSION");
+
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn load_first(paths: &[&str]) -> Option<Painter> {
@@ -37,6 +39,11 @@ fn load_first(paths: &[&str]) -> Option<Painter> {
 fn main() -> Result<(), Box<dyn Error>> {
     // `xiq <command>`: act as the client of the running bar.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Which sources this was built from (`build.rs`); the fedup hook asks.
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("xiq {VERSION}");
+        return Ok(());
+    }
     // `xiq lock`: the lock screen (its own process, not a client).
     if args.first().map(String::as_str) == Some("lock") {
         std::process::exit(lock::run(&args[1..]));
@@ -79,6 +86,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         libc::signal(libc::SIGINT, on_sig as *const () as usize);
         libc::signal(libc::SIGTERM, on_sig as *const () as usize);
     }
+
+    eprintln!("xiq {VERSION}");
 
     let mono = load_first(&config::MONO_FONTS).ok_or("no usable mono font found")?;
     let sans = load_first(&config::SANS_FONTS).unwrap_or_else(|| {

@@ -18,6 +18,7 @@ pub const USAGE: &str =
        xic vt-restore                 give this terminal back to the console
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
+       xic --version                  the version of the sources it was built from
        xic dump                       print a running xic's state
        xic set [KEY VALUE]            change a setting of a running xic until
                                       it ends; alone, list the settings
@@ -30,6 +31,8 @@ pub enum Command {
     /// Run nested, with this many built-in coloured windows; `chosen` if the
     /// command line named that backend.
     Run { demo: u32, chosen: bool },
+    /// Say the version.
+    Version,
     /// Run on this virtual terminal; `probe` to only list what is there.
     Tty { probe: bool },
     /// Give the terminal back to the console, for an xic that could not.
@@ -54,6 +57,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
                 Some("tty") if demo == 0 && !chosen => return tty(args),
                 _ => return Err("--backend takes nested or tty".to_owned()),
             },
+            "--version" if demo == 0 && !chosen => return alone_as(args, Command::Version),
             "vt-restore" if demo == 0 && !chosen => {
                 return alone_as(args, Command::RestoreTerminal);
             }
@@ -186,6 +190,11 @@ mod tests {
     }
 
     #[test]
+    fn accepts_a_question_for_the_version() {
+        assert_eq!(parsed(&["--version"]), Ok(Command::Version));
+    }
+
+    #[test]
     fn rejects_unknown_arguments_and_bad_values() {
         for args in [
             &["dump", "all"][..],
@@ -211,6 +220,8 @@ mod tests {
             &["--backend", "tty", "--probe", "x"],
             &["--demo", "2", "--backend", "tty"],
             &["--probe"],
+            &["--version", "x"],
+            &["--demo", "2", "--version"],
         ] {
             assert!(parsed(args).is_err(), "{args:?}");
         }

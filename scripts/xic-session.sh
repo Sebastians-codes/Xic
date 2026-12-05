@@ -1,0 +1,39 @@
+#!/bin/sh
+# The login session in xic, started by ~/.zprofile on tty1: xic on this
+# terminal, covered and locked from the start, its log in a file. Should it
+# fail within its first seconds, niri is started instead, so that a broken xic
+# never leaves a dead login.
+#   XIC_BINARY=PATH       default ~/.local/bin/xic
+#   XIC_FAIL_SECONDS=N    how soon a failure counts, default 10
+set -u
+state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
+mkdir -p "$state"
+log=$state/session-$(date +%Y%m%d-%H%M%S).log
+# The last twenty are enough.
+ls -1 "$state"/session-*.log 2>/dev/null | head -n -19 | xargs -r rm -f --
+xic=${XIC_BINARY:-$HOME/.local/bin/xic}
+soon=${XIC_FAIL_SECONDS:-10}
+
+niri_instead() {
+    echo "xic-session.sh: $1; starting niri" >>"$log"
+    # -l: see ~/.zprofile.
+    exec niri-session -l >/dev/null 2>&1
+}
+
+[ -x "$xic" ] || niri_instead "there is no $xic"
+# Covered with nothing to unlock it would be a dead login too.
+[ -x "${XIC_XIQ:-$HOME/.local/bin/xiq}" ] || niri_instead "there is no xiq to lock with"
+
+started=$(date +%s)
+env -u WAYLAND_DISPLAY -u DISPLAY XIC_LOCK_AT_START=1 XDG_SESSION_TYPE=wayland \
+    XDG_CURRENT_DESKTOP=xic:GNOME RUST_BACKTRACE=1 \
+    "$xic" --backend tty >>"$log" 2>&1
+status=$?
+# Does nothing where xic gave the terminal back itself.
+"$xic" vt-restore >>"$log" 2>&1
+lasted=$(($(date +%s) - started))
+echo "xic-session.sh: xic ended with status $status after $lasted s" >>"$log"
+if [ "$status" -ne 0 ] && [ "$lasted" -lt "$soon" ]; then
+    niri_instead "xic failed after $lasted s"
+fi
+exit "$status"

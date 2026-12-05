@@ -27,7 +27,8 @@ pub enum Hit {
     Prev,
     PlayPause,
     Next,
-    Session,
+    /// The switch to another compositor of this place among those offered.
+    Session(u8),
 }
 
 /// The song playing, as shown.
@@ -50,8 +51,9 @@ pub struct View<'a> {
     /// The pill's sideways shake (px, layout), after a wrong password.
     pub shake: f32,
     pub song: Option<Song<'a>>,
-    /// The boot lock's compositor switch: the label ("Switch to Hyprland").
-    pub session: Option<&'a str>,
+    /// The boot lock's switches to other compositors, by label ("Switch to
+    /// niri"), the first one topmost.
+    pub sessions: &'a [&'a str],
     pub hover: Option<Hit>,
 }
 
@@ -223,14 +225,16 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
         }
     }
 
-    // The boot lock's compositor switch, bottom right.
-    if let Some(label) = v.session {
+    // The boot lock's compositor switches, stacked at the bottom right.
+    for (at, label) in v.sessions.iter().enumerate() {
         let (bw, bh) = (px(210.0), px(40.0));
-        let r = Rect::new(w - bw - px(32.0), h - bh - px(32.0), bw, bh);
-        let rim = if v.hover == Some(Hit::Session) { soft(N::accent_solid(), 0.8) } else { [255, 255, 255, 30] };
+        let below = (v.sessions.len() - 1 - at) as u32 * (bh + px(12.0));
+        let r = Rect::new(w - bw - px(32.0), h - bh - px(32.0) - below, bw, bh);
+        let hit = Hit::Session(at as u8);
+        let rim = if v.hover == Some(hit) { soft(N::accent_solid(), 0.8) } else { [255, 255, 255, 30] };
         glass(&mut items, r, bh as f32 / 2.0, k, rim);
         text(&mut items, r, label, soft(N::fg(), 0.8), 13.0 * k, Family::Sans, 0.5 * k, HAlign::Center);
-        hits.push((r, Hit::Session));
+        hits.push((r, hit));
     }
     crate::ui::scene::CpuRenderer::new(fonts).render(&items, b);
     hits

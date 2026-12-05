@@ -76,6 +76,9 @@ pub enum Input {
     Plug(Box<Plug>),
     /// It is gone.
     Unplug(u32),
+    /// The screen is covered from now on, until a locker takes it over and
+    /// unlocks.
+    Cover,
     /// A frame was shown.
     Frame,
     /// The backend has a keymap, of this size, for our clients.
@@ -308,6 +311,12 @@ impl EventLoop {
         self.input(Input::Frame);
     }
 
+    /// Covers the screen until a locker takes it over and unlocks: for a
+    /// session logged in without a password.
+    pub fn cover(&mut self) {
+        self.input(Input::Cover);
+    }
+
     /// Reads a client's buffer, as whatever displays it would.
     pub fn read_buffer(&mut self, client: ClientId, buffer: u32, into: &mut Vec<u8>) -> bool {
         let read = self.server.read_buffer(client, buffer, into);
@@ -355,6 +364,7 @@ impl EventLoop {
             Input::Monitor(number, event) => self.backend_event(number, event),
             Input::Plug(plug) => self.plug(&plug),
             Input::Unplug(number) => self.unplug(number),
+            Input::Cover => self.server.cover(),
             Input::Frame => {
                 self.server.frame();
                 self.desktop.handle(Event::Frame, self.server.shared.now);

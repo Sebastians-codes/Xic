@@ -43,7 +43,8 @@ fn the_command_line_dumps_sets_and_fails_clearly() {
 
     let dumped = run(&mut server, &socket, &["dump"]);
     assert!(dumped.status.success(), "{dumped:?}");
-    assert_eq!(text(&dumped.stdout), server.dump());
+    let state = format!("xic {}\n{}", xic::VERSION, server.dump());
+    assert_eq!(text(&dumped.stdout), state);
 
     let set = run(&mut server, &socket, &["set", "gaps", "11"]);
     assert!(set.status.success() && set.stdout.is_empty(), "{set:?}");

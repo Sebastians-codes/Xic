@@ -43,6 +43,7 @@ fn main() -> ExitCode {
         Command::Tty { probe } => tty(probe),
         Command::RestoreTerminal => vt::restore(),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
+        Command::Version => say_version(),
         Command::Ask(request) => ask(&request),
     };
     match done {
@@ -80,7 +81,7 @@ fn nested(demo: u32) -> io::Result<()> {
     server.end_on(signals);
     server.use_system_randomness()?;
     server.wait_for_monitor()?;
-    serve(server)
+    serve(server, None)
 }
 
 /// xic on the virtual terminal it was started on.
@@ -112,6 +113,12 @@ fn on_the_display() -> io::Result<()> {
     }
     draw_pointer(&mut server);
     begin(&mut server)?;
+    let locked = variable(config::LOCK_VARIABLE).is_some();
+    if locked {
+        // Covered before there is a picture; the locker comes with the
+        // session.
+        server.cover();
+    }
     // Only logind gives the input devices; opened directly, the console
     // keeps the keyboard.
     if session {
@@ -123,7 +130,7 @@ fn on_the_display() -> io::Result<()> {
     if variable(config::PANIC_VARIABLE).is_some() {
         server.panic_after(config::PANIC_AFTER);
     }
-    serve(server)
+    serve(server, locked.then_some(&config::BOOT_LOCKER))
 }
 
 /// The pointer, with the user's cursor theme.
@@ -139,6 +146,7 @@ fn draw_pointer(server: &mut EventLoop) {
 /// What every backend's run starts with: the recording, if one is asked for,
 /// and then the look, which a replay so puts on as this run did.
 fn begin(server: &mut EventLoop) -> io::Result<()> {
+    xic::log!(Level::Info, "xic {}", xic::VERSION);
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
@@ -146,8 +154,9 @@ fn begin(server: &mut EventLoop) -> io::Result<()> {
     Ok(())
 }
 
-/// Opens the socket, starts the session's programs and runs.
-fn serve(mut server: EventLoop) -> io::Result<()> {
+/// Opens the socket, starts the session's programs, and `locker` if the
+/// screen starts covered, and runs.
+fn serve(mut server: EventLoop, locker: Option<&'static config::Privileged>) -> io::Result<()> {
     if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
         let name = server.listen(Path::new(&runtime))?;
         xic::log!(
@@ -156,9 +165,16 @@ fn serve(mut server: EventLoop) -> io::Result<()> {
         );
         let x11 = config::XWAYLAND.then(|| (config::SATELLITE, config::X_ROOT.into()));
         server.start_session(&config::SESSION, x11);
+        if let Some(locker) = locker {
+            server.run_privileged(locker);
+        }
     }
     server.show_overlay(std::env::var_os(config::OVERLAY_VARIABLE).is_some_and(|v| !v.is_empty()));
     server.run()
+}
+
+fn say_version() -> io::Result<()> {
+    writeln!(io::stdout().lock(), "xic {}", xic::VERSION)
 }
 
 /// Started on a virtual terminal, with no compositor to run in.

@@ -26,3 +26,17 @@ pub mod session;
 pub mod shell;
 pub mod surface;
 pub mod wakeups;
+
+/// The version of the sources this was built from (`build.rs`).
+pub const VERSION: &str = env!("XIC_VERSION");
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_version_is_a_commit_or_says_it_is_unknown() {
+        let version = super::VERSION;
+        let commit = version.split("-dirty.").next().unwrap();
+        let hex = commit.len() >= 12 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+        assert!(hex || version == "unknown", "{version}");
+    }
+}

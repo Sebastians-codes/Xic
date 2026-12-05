@@ -118,3 +118,24 @@ fn withdrawing_undoes_a_first_lock_but_never_uncovers_a_taken_over_one() {
     lock.withdraw(second);
     assert!(lock.covered() && lock.holder().is_none());
 }
+
+#[test]
+fn accepts_a_locker_taking_over_a_screen_covered_from_the_start() {
+    let [first, _] = two();
+    let mut lock = Lock::default();
+    lock.cover();
+    assert!(lock.covered() && lock.holder().is_none());
+    assert!(lock.ask(first));
+    // Giving up before being told leaves it covered.
+    lock.withdraw(first);
+    assert!(lock.covered() && lock.holder().is_none());
+}
+
+#[test]
+fn rejects_unlocking_a_screen_covered_from_the_start_without_having_locked_it() {
+    let [first, _] = two();
+    let mut lock = Lock::default();
+    lock.cover();
+    assert!(!lock.unlock(first));
+    assert!(lock.covered());
+}

@@ -78,6 +78,10 @@ pub const NESTED_VARIABLE: &str = "XIC_NESTED";
 /// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
 pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
 
+/// On a terminal: any value starts with the screen covered and the locker
+/// started, as the login session does, which is logged in without a password.
+pub const LOCK_VARIABLE: &str = "XIC_LOCK_AT_START";
+
 /// On a terminal: any value opens the card ourselves and leaves the keyboard
 /// and the switching of terminals to the console, with no input read by xic;
 /// else logind gives the card and the input devices.
@@ -307,6 +311,16 @@ pub const LOCK_BLANK: u32 = 0x00_0000;
 pub const LOCKER: Privileged = Privileged {
     name: "the locker",
     argv: xiq!("lock"),
+    enabled: true,
+    keep: Keep::WhileLocked,
+};
+
+/// The locker of a screen covered from the start: the boot lock, which also
+/// offers another compositor. The same program as [`LOCKER`] to xic, so no
+/// second one starts beside it.
+pub const BOOT_LOCKER: Privileged = Privileged {
+    name: LOCKER.name,
+    argv: xiq!("lock --boot"),
     enabled: true,
     keep: Keep::WhileLocked,
 };

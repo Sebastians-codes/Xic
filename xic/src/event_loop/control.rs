@@ -91,7 +91,7 @@ impl EventLoop {
             .map(|end| &request[..end]);
         let line = line.and_then(|line| str::from_utf8(line).ok());
         match Request::parse(line.ok_or("not a request")?)? {
-            Request::Dump => Ok(self.dump()),
+            Request::Dump => Ok(format!("xic {}\n{}", crate::VERSION, self.dump())),
             Request::List => Ok(self.desktop.settings()),
             Request::Set { key, value } => {
                 settings::read(&key, &value)?;

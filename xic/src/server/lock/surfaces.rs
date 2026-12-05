@@ -215,6 +215,12 @@ impl Server {
         Some((id, surface.object))
     }
 
+    /// Covers the screen with no locker yet.
+    pub fn cover(&mut self) {
+        self.shared.lock.cover();
+        self.shared.changed = true;
+    }
+
     /// Covers or uncovers the monitor as the lock now says.
     pub(in crate::server) fn settle_lock(&mut self, covered: bool) {
         for index in 0..self.clients.capacity() {

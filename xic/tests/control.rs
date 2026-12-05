@@ -66,6 +66,11 @@ fn set(key: &str, value: &str) -> Request {
     }
 }
 
+/// What `xic dump` says: the version of the one running, then its state.
+fn dumped(server: &EventLoop) -> String {
+    format!("xic {}\n{}", xic::VERSION, server.dump())
+}
+
 #[test]
 fn the_dump_comes_over_the_socket() {
     let (mut server, socket, _dir) = listening();
@@ -73,7 +78,7 @@ fn the_dump_comes_over_the_socket() {
     c.get_registry();
     c.roundtrip(&mut server);
     let said = ask(&mut server, &socket, &Request::Dump);
-    assert_eq!(said, Ok(server.dump()));
+    assert_eq!(said, Ok(dumped(&server)));
 }
 
 #[test]
@@ -118,7 +123,7 @@ fn a_request_in_pieces_waits_and_the_silent_keep_nobody_out() {
     slow.write_all(b"mp\n").unwrap();
     assert_eq!(
         control::answer(&hear(&mut server, &mut slow)),
-        Ok(server.dump())
+        Ok(dumped(&server))
     );
     // The oldest of too many makes room.
     let mut silent: Vec<_> = (0..100).map(|_| connect(&socket)).collect();
@@ -165,7 +170,7 @@ fn a_long_dump_reaches_a_reader_that_is_slow() {
     }
     let said = control::answer(&hear(&mut server, &mut stream)).unwrap();
     assert!(said.len() > 300_000, "{}", said.len());
-    assert_eq!(said, server.dump());
+    assert_eq!(said, dumped(&server));
 }
 
 #[test]

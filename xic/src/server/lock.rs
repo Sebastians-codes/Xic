@@ -59,6 +59,12 @@ impl Lock {
         self.holder
     }
 
+    /// Covers the screen with no holder yet: whoever locks first takes it
+    /// over, and only they can lift it.
+    pub fn cover(&mut self) {
+        self.covered = true;
+    }
+
     /// Covers the screen for `who`, unless someone holds the lock.
     #[must_use]
     pub fn ask(&mut self, who: LockRef) -> bool {

@@ -10,6 +10,7 @@
 //! it before letting the machine suspend). One instance at a time.
 
 pub mod pam;
+mod session;
 mod view;
 
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
@@ -94,8 +95,8 @@ struct State {
     np: crate::services::NowPlaying,
     art_loader: Option<crate::bar::art::ArtLoader>,
     art: Option<(String, std::sync::Arc<Vec<u32>>)>,
-    /// The boot lock's compositor switch: its label and what it switches to.
-    session: Option<(&'static str, &'static str)>,
+    /// The boot lock's switches to other compositors.
+    sessions: Vec<session::Compositor>,
 }
 
 fn state_dir() -> Option<PathBuf> {
@@ -189,7 +190,7 @@ pub fn run(args: &[String]) -> i32 {
         np: Default::default(),
         art_loader: crate::bar::art::ArtLoader::spawn(),
         art: None,
-        session: if boot { session_switch() } else { None },
+        sessions: if boot { session::choices() } else { Vec::new() },
     };
     st.refresh_song();
     for g in globals.contents().clone_list() {
@@ -427,9 +428,9 @@ impl State {
             Hit::Prev => self.mpris.iter().for_each(|m| m.previous(&player)),
             Hit::PlayPause => self.mpris.iter().for_each(|m| m.play_pause(&player)),
             Hit::Next => self.mpris.iter().for_each(|m| m.next(&player)),
-            Hit::Session => {
-                if let Some((_, to)) = self.session {
-                    switch_session(to);
+            Hit::Session(at) => {
+                if let Some(&to) = self.sessions.get(usize::from(at)) {
+                    session::switch(to, state_dir());
                 }
             }
         }
@@ -456,6 +457,7 @@ impl State {
         });
         let caps = self.caps();
         let shm = self.shm.clone();
+        let labels: Vec<&str> = self.sessions.iter().map(|c| c.label()).collect();
         for i in 0..self.screens.len() {
             let s = &mut self.screens[i];
             let (Some((w, h)), true, Some(surface)) = (s.size, s.dirty, s.surface.clone()) else { continue };
@@ -483,7 +485,7 @@ impl State {
                 caps,
                 shake,
                 song,
-                session: self.session.map(|(label, _)| label),
+                sessions: &labels,
                 hover: self.hover,
             };
             let n = (w * h) as usize;
@@ -632,33 +634,6 @@ impl Dispatch<WlPointer, ()> for State {
             _ => {}
         }
     }
-}
-
-/// The compositor not running, if installed: (button label, its name).
-fn session_switch() -> Option<(&'static str, &'static str)> {
-    let has = |p: &str| std::path::Path::new(p).exists();
-    if std::env::var_os("NIRI_SOCKET").is_some() {
-        has("/usr/share/wayland-sessions/hyprland-uwsm.desktop").then_some(("Switch to Hyprland", "hyprland"))
-    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        has("/usr/bin/niri-session").then_some(("Switch to niri", "niri"))
-    } else {
-        None
-    }
-}
-
-/// Start `to` from now on (`~/.zprofile` reads the choice) and end this
-/// session: tty1 logs in again and starts it, at its boot lock.
-fn switch_session(to: &str) {
-    if let Some(d) = state_dir() {
-        let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(d.join("session"), format!("{to}\n"));
-    }
-    let argv: &[&str] = if std::env::var_os("NIRI_SOCKET").is_some() {
-        &["niri", "msg", "action", "quit", "--skip-confirmation"]
-    } else {
-        &["hyprctl", "dispatch", "exit"]
-    };
-    let _ = std::process::Command::new(argv[0]).args(&argv[1..]).status();
 }
 
 wayland_client::delegate_noop!(State: ignore WlCompositor);

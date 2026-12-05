@@ -66,6 +66,8 @@ pub enum Record<'a> {
     },
     Plug(Box<Plug>),
     Unplug(u32),
+    /// The screen was covered with no locker yet.
+    Cover,
     /// What a held commit waited for happened.
     Ready {
         number: u64,
@@ -205,6 +207,7 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         }
         Record::Offer { device, formats } => sharing::put_offer(out, *device, formats),
         Record::Timelines => out.push(16),
+        Record::Cover => out.push(23),
         Record::Blurs(can) => {
             out.push(18);
             put32(out, u32::from(*can));
@@ -365,6 +368,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         15 => sharing::offer(body)?,
         19 => drag::drag(body)?,
         16 => Record::Timelines,
+        23 => Record::Cover,
         18 => Record::Blurs(body.flag()?),
         17 => Record::Answer(sharing::answer(body)?),
         14 => Record::Set {
