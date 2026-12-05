@@ -348,7 +348,8 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for AppState {
         if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
             state.blur_ok = flags.into_result().is_ok_and(|f| f.contains(ext_background_effect_manager_v1::Capability::Blur));
             eprintln!("xiq: compositor blur {}", if state.blur_ok { "available" } else { "unavailable" });
-            state.redraw_all();
+            crate::config::set_blur_offered(state.blur().is_some());
+            state.rebackground();
         }
     }
 }
