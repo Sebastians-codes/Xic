@@ -127,6 +127,20 @@ fn deletes_the_directory_of_a_checkout_that_is_gone_and_only_that() {
 }
 
 #[test]
+fn keeps_the_directory_of_a_checkout_standing_without_its_workspace() {
+    let mut m = Machine::new("sweep-old-commit");
+    let other = m.worktree("other", "11/other");
+    let live = m.built("11/other", Some(&other));
+    fs::remove_dir_all(other.join("xic")).unwrap();
+    let none = [("XIC_BUILD_IDLE_HOURS", "0"), ("XIC_BUILD_CAP_GB", "0")];
+    let said = m.sweep(&[], &none);
+    assert!(live.exists(), "{said}");
+    fs::remove_dir_all(&other).unwrap();
+    let said = m.sweep(&[], &[]);
+    assert!(!live.exists(), "{said}");
+}
+
+#[test]
 fn keeps_a_directory_nobody_is_named_for_until_idle_or_over_the_cap() {
     let mut m = Machine::new("sweep-unnamed");
     m.worktree("other", "11/other");
