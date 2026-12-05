@@ -133,6 +133,30 @@ def sources(name, folder, xic):
     return kernel, "kernel"
 
 
+# How long before the window notes a commit xic may have read it: the window
+# notes it only once written.
+EARLY = 2_000_000
+# And how much later at most: a commit with no line of xic's that close (the
+# window's first, before the phase) is left unpaired.
+LATE = 100_000_000
+
+
+def pair_commits(commits, xic_commits):
+    """{picture: xic's line for it}: the window's commits and xic's commit
+    lines, each taken once, in order, a line counting as many commits as it
+    says. Commits come milliseconds apart, so the first unused line from
+    EARLY before the window's note to LATE after is that commit's."""
+    lines = [line for line in xic_commits.lines for _ in range(int(line[1][1]))]
+    paired, at = {}, 0
+    for noted, picture, _ in commits.lines:
+        while at < len(lines) and lines[at][0] < noted - EARLY:
+            at += 1
+        if at < len(lines) and lines[at][0] <= noted + LATE:
+            paired[picture] = lines[at]
+            at += 1
+    return paired
+
+
 def follow(t0, floor, xic, recv, commits, shown):
     """The stages of one motion that started at t0, matched in order: each
     stage's line is the first at or after t0 that the motion before did not
@@ -155,12 +179,11 @@ def follow(t0, floor, xic, recv, commits, shown):
     commit = next((c for c in later if c[2] >= heard[1] and c[1] in shown), None)
     if not commit:
         return None
-    # The window notes its commit once written, so xic may have read it a
-    # moment before: committed is whichever came first.
-    back = xic["commit"].first(max(heard[0], floor["back"]))
+    # xic's reading of that commit, paired once for all (`paired`): a picture
+    # may answer several motions.
+    back = floor["paired"].get(commit[1])
     if not back:
         return None
-    floor["back"] = back[0] + 1
     composed = xic["composed"].first(back[0])
     at = shown.get(commit[1])
     if not composed:
@@ -199,7 +222,8 @@ def sparse(name, starts, xic, recv, commits, shown):
     lost, held = 0, 0
     why = {"in a turn waiting for a CPU": 0, "in a turn on a CPU": 0,
            "in a turn blocked in the kernel": 0, "not in a long turn": 0}
-    floor = {"input": 0, "heard": 0, "host": 0, "back": 0}
+    paired = pair_commits(commits, xic["commit"])
+    floor = {"input": 0, "heard": 0, "host": 0, "paired": paired}
     for start in starts:
         stages = follow(start[0], floor, xic, recv, commits, shown)
         if stages is None:
