@@ -1,7 +1,11 @@
 //! The captures programs wait for: a monitor's picture composed once more,
 //! compared with what their session got last, drawn into their buffer and
 //! told as ready. A session's first capture is made as soon as it is asked
-//! for; a later one once the monitor shows something else.
+//! for; a later one once the monitor shows something else. The GPU is never
+//! waited for: a capture starts when it is idle, and is told of on the turn
+//! that hears it is done. One is under way at a time.
+
+use std::time::Duration;
 
 use layout::{Point, Rect, Size};
 
@@ -9,21 +13,38 @@ use super::frames::{Showed, compose};
 use super::{Backend, EventLoop};
 use crate::log::Level;
 use crate::render::blur::Spread;
-use crate::render::capture::Picture;
+use crate::render::capture::{Picture, Progress};
 use crate::render::cpu;
-use crate::render::scene::Scene;
+use crate::render::scene::{Scene, intersection};
+use crate::server::Server;
 use crate::server::capture::{Failure, Job, Target};
 
 /// What a session got.
 #[derive(Default)]
 struct Taken {
     key: u64,
+    /// The monitor it captures.
+    monitor: u32,
     /// The last of its requests looked at.
     request: u64,
+    /// The monitor was shown something since it was looked at.
+    due: bool,
     /// The picture in its last ready frame, once there is one.
     shown: Option<Scene>,
     /// Where the pointer was in it.
     pointer: Option<Point>,
+}
+
+/// A capture being drawn; its picture is in [`Capturing::scene`] and what of
+/// it changed beside that.
+#[derive(Clone, Copy)]
+struct Drawing {
+    job: Job,
+    /// It goes into the program's shared memory.
+    memory: bool,
+    pointer: Option<Point>,
+    /// When the picture was taken.
+    at: Duration,
 }
 
 /// Reused from one capture to the next.
@@ -31,62 +52,106 @@ struct Taken {
 pub(super) struct Capturing {
     jobs: Vec<Job>,
     taken: Vec<Taken>,
+    flight: Option<Drawing>,
+    /// The picture being captured, and what changed in it and what is to be
+    /// written: what changed and what is stale in the program's buffer.
     scene: Scene,
-    canvas: Vec<u32>,
     changed: Vec<Rect>,
     areas: Vec<Rect>,
+    stale: Vec<Rect>,
+    /// The CPU's picture.
+    canvas: Vec<u32>,
     spread: Spread,
-    /// The monitors shown something since captures were last looked at, a
-    /// bit each.
-    drawn: u32,
 }
 
-/// Monitors past the last bit share it: they are looked at the more often.
-fn bit(monitor: u32) -> u32 {
-    1 << monitor.min(31)
+/// Whether another capture can be looked at now.
+#[derive(PartialEq, Eq)]
+enum Next {
+    Look,
+    Later,
+}
+
+impl Capturing {
+    /// Tells of the drawn capture: its picture is in `words` if it goes into
+    /// shared memory. One nobody waits for any more is dropped.
+    fn deliver(&mut self, server: &mut Server, drawing: Drawing, words: Option<&[u32]>) {
+        let Drawing { job, .. } = drawing;
+        if !server.capture_current(job.key, job.request) {
+            return;
+        }
+        let written = match drawing.memory {
+            false => Ok(()),
+            true => {
+                let words = words.unwrap_or(&self.canvas);
+                server.capture_write(job.key, &self.areas, words, self.scene.size)
+            }
+        };
+        if let Err(error) = written {
+            crate::log!(Level::Warn, "a capture could not be written: {error}");
+            server.capture_failed(job.key, Failure::Unknown);
+            return;
+        }
+        server.capture_ready(job.key, &self.changed, drawing.at);
+        if let Some(taken) = self.taken.iter_mut().find(|t| t.key == job.key) {
+            taken.shown.get_or_insert_default().copy_from(&self.scene);
+            taken.pointer = drawing.pointer;
+        }
+    }
 }
 
 impl EventLoop {
-    /// Makes the captures waited for that can be made now, `showed` saying
-    /// which monitors were just shown something.
+    /// Goes on with the captures waited for, `showed` saying which monitors
+    /// were just shown something.
     pub(super) fn capture(&mut self, showed: &[Showed]) {
-        if !self.server.capturing() && self.capturing.taken.is_empty() {
+        let idle = self.capturing.taken.is_empty() && self.capturing.flight.is_none();
+        if idle && !self.server.capturing() {
             return;
         }
         for shown in showed.iter().filter(|s| s.current) {
-            self.capturing.drawn |= bit(shown.monitor);
-        }
-        // Someone waits to hear that the GPU is done: drawing now would take
-        // that news from them, and a frame held for it would never go out.
-        // That news brings a turn, and captures are looked at again.
-        if self.backend.gpu_wait().is_some() {
-            return;
+            let on = self.capturing.taken.iter_mut();
+            on.filter(|t| t.monitor == shown.monitor)
+                .for_each(|t| t.due = true);
         }
         let mut capturing = std::mem::take(&mut self.capturing);
-        self.server.capture_jobs(&mut capturing.jobs);
-        capturing.taken.retain(|t| self.server.captured(t.key));
-        let mut drew = false;
-        for at in 0..capturing.jobs.len() {
-            let job = capturing.jobs[at];
-            drew |= self.capture_one(&mut capturing, job);
+        if self.land(&mut capturing) == Next::Look {
+            self.server.capture_jobs(&mut capturing.jobs);
+            capturing.taken.retain(|t| self.server.captured(t.key));
+            for at in 0..capturing.jobs.len() {
+                let job = capturing.jobs[at];
+                if self.capture_one(&mut capturing, job) == Next::Later {
+                    break;
+                }
+            }
         }
-        capturing.drawn = 0;
         self.capturing = capturing;
-        // The renderer may have waited for a monitor's frame on the way.
-        if drew {
-            self.tell_reading();
-        }
     }
 
-    /// Whether the renderer was used.
-    fn capture_one(&mut self, capturing: &mut Capturing, job: Job) -> bool {
+    /// Sees whether the capture being drawn is done.
+    fn land(&mut self, capturing: &mut Capturing) -> Next {
+        let Some(drawing) = capturing.flight else {
+            return Next::Look;
+        };
+        match self.backend.captured() {
+            Some(Progress::Pending) => return Next::Later,
+            Some(Progress::Done(words)) => capturing.deliver(&mut self.server, drawing, words),
+            Some(Progress::Lost) | None => {
+                self.server
+                    .capture_failed(drawing.job.key, Failure::Unknown);
+            }
+        }
+        capturing.flight = None;
+        Next::Look
+    }
+
+    /// Starts the capture `job` asks for, if it is due and can be.
+    fn capture_one(&mut self, capturing: &mut Capturing, job: Job) -> Next {
         let found = self.desktop.monitors().map(|m| (m.number(), m.connector()));
         let number = found
             .into_iter()
             .find(|(_, c)| self.server.output_global(c) == Some(job.output))
             .map(|(number, _)| number);
         let Some(number) = number else {
-            return false;
+            return Next::Look;
         };
         let at = match capturing.taken.iter().position(|t| t.key == job.key) {
             Some(at) => at,
@@ -99,57 +164,50 @@ impl EventLoop {
             }
         };
         let taken = &mut capturing.taken[at];
+        taken.monitor = number;
         let pointer = self.desktop.pointer().filter(|_| job.cursors);
         // A pointer a host draws damages nothing of ours.
         let moved = taken.pointer != pointer;
-        let drawn = capturing.drawn & bit(number) != 0;
-        if taken.request == job.request && !drawn && !moved {
-            return false;
+        if taken.request == job.request && !taken.due && !moved {
+            return Next::Look;
         }
-        taken.request = job.request;
+        let free = self.backend.free_to_capture();
+        self.tell_reading();
+        if !free {
+            return Next::Later;
+        }
+        (taken.request, taken.due) = (job.request, false);
         self.compose_aside(number, job.cursors, &mut capturing.scene);
-        let scene = &capturing.scene;
+        let (scene, changed) = (&capturing.scene, &mut capturing.changed);
         // Until the session has heard of a new size.
-        if scene.size
-            != (Size {
-                w: job.size.0,
-                h: job.size.1,
-            })
-        {
-            return false;
+        let (w, h) = job.size;
+        if scene.size != (Size { w, h }) {
+            return Next::Look;
         }
-        let changed = &mut capturing.changed;
         cpu::damage(taken.shown.as_ref(), scene, changed);
         capturing
             .spread
             .spread(taken.shown.as_ref(), scene, changed);
         if changed.is_empty() {
-            return false;
+            return Next::Look;
         }
-        let areas = &mut capturing.areas;
-        areas.clear();
-        let Some(target) = self.server.capture_target(job.key, areas) else {
+        capturing.stale.clear();
+        let Some(target) = self.server.capture_target(job.key, &mut capturing.stale) else {
             self.server.capture_failed(job.key, Failure::Unknown);
-            return false;
+            return Next::Look;
         };
-        let whole = Rect::new(0, 0, scene.size.w, scene.size.h);
-        let stale = std::mem::take(areas);
-        for rect in stale.iter().chain(changed.iter()) {
-            cpu::add(areas, crate::render::scene::intersection(*rect, whole));
+        let whole = Rect::new(0, 0, w, h);
+        capturing.areas.clear();
+        for rect in capturing.stale.iter().chain(changed.iter()) {
+            cpu::add(&mut capturing.areas, intersection(*rect, whole));
         }
-        match self.take_picture(number, scene, target, job.key, &mut capturing.canvas, areas) {
-            Ok(()) => {
-                let at = self.now();
-                self.server.capture_ready(job.key, changed, at);
-                taken.shown.get_or_insert_default().copy_from(scene);
-                taken.pointer = pointer;
-            }
-            Err(why) => {
-                crate::log!(Level::Warn, "a capture failed: {why}");
-                self.server.capture_failed(job.key, Failure::Unknown);
-            }
-        }
-        true
+        let drawing = Drawing {
+            job,
+            memory: matches!(target, Target::Memory),
+            pointer,
+            at: self.now(),
+        };
+        self.start_capture(capturing, drawing, number, &target)
     }
 
     /// Composes monitor `number`'s picture with nothing of the desktop taken
@@ -163,40 +221,45 @@ impl EventLoop {
         }
     }
 
-    fn take_picture(
+    fn start_capture(
         &mut self,
+        capturing: &mut Capturing,
+        drawing: Drawing,
         number: u32,
-        scene: &Scene,
-        target: Target,
-        key: u64,
-        canvas: &mut Vec<u32>,
-        areas: &[Rect],
-    ) -> Result<(), String> {
-        let mut pixels = self.server.pixels();
-        let drawn = match &target {
-            Target::Memory => {
-                let picture = Picture::Memory {
-                    into: canvas,
-                    areas,
-                };
-                self.backend.capture(number, scene, picture, &mut pixels)
-            }
-            Target::Dmabuf(dmabuf) => {
-                let picture = Picture::Dmabuf(dmabuf);
-                self.backend.capture(number, scene, picture, &mut pixels)
-            }
+        target: &Target,
+    ) -> Next {
+        let picture = match target {
+            Target::Memory => Picture::Memory {
+                into: &mut capturing.canvas,
+                areas: &capturing.areas,
+            },
+            Target::Dmabuf(dmabuf) => Picture::Dmabuf(dmabuf),
         };
+        let mut pixels = self.server.pixels();
+        let drawn = self
+            .backend
+            .capture(number, &capturing.scene, picture, &mut pixels);
         pixels.finish();
+        // What it reads of clients' dmabufs is theirs again once it is done.
+        if let Some(fence) = self.backend.capture_fence() {
+            self.server.read_by(&capturing.scene, fence);
+        }
         if !matches!(self.backend, Backend::Headless(_)) && !self.backend.reads_clients() {
             self.server.release_pins();
         }
-        drawn?;
-        match target {
-            Target::Memory => self
-                .server
-                .capture_write(key, areas, canvas, scene.size)
-                .map_err(|e| format!("writing the buffer: {e}")),
-            Target::Dmabuf(_) => Ok(()),
+        self.tell_reading();
+        if let Err(why) = drawn {
+            crate::log!(Level::Warn, "a capture failed: {why}");
+            self.server
+                .capture_failed(drawing.job.key, Failure::Unknown);
+            return Next::Look;
         }
+        if !self.backend.draws_on_gpu() {
+            // The CPU's: drawn already.
+            capturing.deliver(&mut self.server, drawing, None);
+            return Next::Look;
+        }
+        capturing.flight = Some(drawing);
+        self.land(capturing)
     }
 }

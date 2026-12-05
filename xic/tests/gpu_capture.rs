@@ -4,10 +4,13 @@
 
 mod validated;
 
+use std::time::Duration;
+
 use layout::{Rect, Size};
 use validated::Validated;
 use xic::backend::gpu_choice;
-use xic::render::capture::Picture;
+use xic::backend::poll::PollSet;
+use xic::render::capture::Progress;
 use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
 use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
 use xic::render::vulkan::Renderer;
@@ -172,15 +175,23 @@ fn duplicate(dmabuf: &Dmabuf, serial: u64) -> Dmabuf {
     }
 }
 
+/// Draws a capture as the loop does, but waits for it.
+fn take(
+    gpu: &mut Renderer,
+    scene: &Scene,
+    into: Option<&Dmabuf>,
+    pixels: &mut impl Pixels,
+) -> Vec<u32> {
+    gpu.capture_start(scene, into, pixels).unwrap();
+    gpu.finish().unwrap();
+    match gpu.captured() {
+        Progress::Done(words) => words.map_or_else(Vec::new, <[u32]>::to_vec),
+        other => panic!("{other:?}"),
+    }
+}
+
 fn read(gpu: &mut Renderer, scene: &Scene, pixels: &mut impl Pixels) -> Vec<u32> {
-    let mut got = Vec::new();
-    let whole = [Rect::new(0, 0, scene.size.w, scene.size.h)];
-    let picture = Picture::Memory {
-        into: &mut got,
-        areas: &whole,
-    };
-    gpu.capture(scene, picture, pixels).unwrap();
-    got
+    take(gpu, scene, None, pixels)
 }
 
 fn differing(got: &[u32], wanted: &[u32]) -> usize {
@@ -227,8 +238,7 @@ fn a_capture_into_a_dmabuf_is_all_there_when_the_call_returns() {
     for (round, shade) in [(0, 0x80), (1, 0x30), (0, 0x50)] {
         let into = duplicate(&target.buffers[round], 10 + round as u64);
         let scene = picture(shade);
-        let drawn = ours.capture(&scene, Picture::Dmabuf(&into), &mut NoPixels);
-        drawn.unwrap();
+        take(&mut ours, &scene, Some(&into), &mut NoPixels);
         target.shown = round;
         let shown = read(&mut renderer(), &window(30, 0), &mut target);
         assert_eq!(differing(&shown, &reference(30, shade)), 0, "round {round}");
@@ -240,6 +250,29 @@ fn a_dmabuf_of_another_size_is_not_drawn_into() {
     let _validated = Validated::ask();
     let (mut ours, target) = (renderer(), Client::new(1));
     let scene = window(0, 0);
-    let into = Picture::Dmabuf(&target.buffers[0]);
-    assert!(ours.capture(&scene, into, &mut NoPixels).is_err());
+    let into = Some(&target.buffers[0]);
+    assert!(ours.capture_start(&scene, into, &mut NoPixels).is_err());
+}
+
+/// The call that starts a capture comes back with the GPU still at it, and
+/// something to watch for its end.
+#[test]
+fn starting_a_capture_waits_for_nothing_and_its_end_is_watched() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client) = (renderer(), Client::new(1));
+    ours.capture_start(&window(30, 0), None, &mut client)
+        .unwrap();
+    if ours.capturing() {
+        let watched = ours.capture_wait().expect("something to watch");
+        let mut polled = PollSet::default();
+        polled.watch(watched, false);
+        assert_eq!(polled.wait(Some(Duration::from_secs(2))).unwrap(), 1);
+        // The one thing that asks the GPU.
+        assert!(!ours.busy().unwrap());
+    }
+    let Progress::Done(Some(words)) = ours.captured() else {
+        panic!("not done");
+    };
+    assert_eq!(differing(words, &reference(30, 0)), 0);
+    assert!(matches!(ours.captured(), Progress::Lost), "told once");
 }

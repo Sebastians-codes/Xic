@@ -161,6 +161,10 @@ impl Screen {
             self.want = false;
             return Ok(Presented::Done);
         }
+        // Not waited for: the frame is made once the capture is done.
+        if gpu.renderer.capturing() {
+            return Ok(Presented::Later);
+        }
         let back = self.flips.back();
         let held = &mut self.held[back];
         let holds = held.drawn.then_some(&held.holds);

@@ -158,9 +158,14 @@ test is copied into `tests/` on purpose.
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never
 read from what a monitor shows: shared memory gets damage only, a dmabuf the
 whole picture, both before `ready`. The first of a session is made at once, a
-later one when the picture differs from the last. Nothing is captured while
-someone waits to hear that the GPU is done (`Backend::gpu_wait`): drawing then
-takes the waiter's wakeup, and a held nested commit would never go out.
+later one when the picture differs from the last. The loop never waits for the
+GPU for one: it is started only when the GPU is idle and nobody waits to hear
+of it (drawing would take the waiter's wakeup, and a held nested commit would
+never go out), ahead of the next frame, and told of on the turn its fence
+signals. One is in flight at a time, in the renderer's one slot: a frame to be
+composed meanwhile is made after it, a client's buffer is still scanned out.
+`xic-bench --capture` against the portal's socket beside `--pace` measures
+what capturing costs others' pacing.
 `xdg-desktop-portal-wlr` (`config::PORTAL`) gets `Trust::Portal` clients
 through a socket of its own (`backend/portal.rs`). A second frame made
 while one waits takes its place with nothing said of the first, against the

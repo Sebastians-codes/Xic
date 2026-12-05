@@ -9,9 +9,10 @@ use crate::backend::drm::Drm;
 use crate::backend::headless::Headless;
 use crate::backend::nested::{Nested, Presented};
 use crate::desktop::Desktop;
-use crate::render::capture::{self, Picture};
+use crate::render::capture::{self, Picture, Progress};
 use crate::render::cpu::Pixels;
 use crate::render::scene::{Element, Scene};
+use crate::render::vulkan::Renderer;
 use crate::server::Lent;
 
 pub(super) enum Backend {
@@ -116,8 +117,8 @@ impl Backend {
         }
     }
 
-    /// Draws `scene`, a picture of monitor `number`, for a program that
-    /// captures it.
+    /// Starts drawing `scene`, a picture of monitor `number`, for a program
+    /// that captures it. The CPU's is drawn when this returns.
     pub(super) fn capture(
         &mut self,
         number: u32,
@@ -130,6 +131,48 @@ impl Backend {
             Backend::Nested(nested) => nested.capture(scene, picture, pixels),
             Backend::Tty(drm) => drm.capture(number, scene, picture, pixels),
         }
+    }
+
+    /// The renderer that draws on a GPU, where one does.
+    fn renderer(&mut self) -> Option<&mut Renderer> {
+        match self {
+            Backend::Headless(_) => None,
+            Backend::Nested(nested) => nested.renderer(),
+            Backend::Tty(drm) => Some(drm.renderer()),
+        }
+    }
+
+    pub(super) fn draws_on_gpu(&mut self) -> bool {
+        self.renderer().is_some()
+    }
+
+    /// How the GPU's capture is doing; `None` where the CPU draws.
+    pub(super) fn captured(&mut self) -> Option<Progress<'_>> {
+        self.renderer().map(Renderer::captured)
+    }
+
+    /// The fence of the capture being drawn.
+    pub(super) fn capture_fence(&mut self) -> Option<BorrowedFd<'_>> {
+        self.renderer()?.capture_fence()
+    }
+
+    /// Whether a capture can be drawn now without waiting for anything. If a
+    /// frame is still being drawn, its end is watched for from now on.
+    pub(super) fn free_to_capture(&mut self) -> bool {
+        // Whoever waits to hear of the GPU would lose that word to a drawing.
+        if self.gpu_wait().is_some() {
+            return false;
+        }
+        // One that fails says so when drawn with.
+        let busy = self.renderer().is_some_and(|r| r.busy().unwrap_or(false));
+        if busy {
+            match self {
+                Backend::Headless(_) => {}
+                Backend::Nested(nested) => nested.await_gpu(),
+                Backend::Tty(drm) => drm.await_gpu(),
+            }
+        }
+        !busy
     }
 
     pub(super) fn take_read_fence(&mut self) -> Option<BorrowedFd<'_>> {

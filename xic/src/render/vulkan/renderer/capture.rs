@@ -1,13 +1,18 @@
 //! Pictures drawn for programs that capture the screen, beside the frames the
-//! monitors are shown: into an image of our own, read back, or into the
-//! program's dmabuf. Each is done before the call returns.
+//! monitors are shown: into an image of our own, copied to memory we see, or
+//! into the program's dmabuf. Starting one waits for nothing; it is in flight
+//! as a frame is, one of the two at a time, until the GPU says it is done.
 
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+
+use ash::vk;
 use layout::Rect;
 
 use super::super::Error;
+use super::super::buffer::Buffer;
 use super::super::image::Image;
 use super::{At, Renderer};
-use crate::render::capture::Picture;
+use crate::render::capture::Progress;
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::surface::dmabuf::Dmabuf;
@@ -21,32 +26,104 @@ pub(super) struct Capture {
     pub image: Image,
 }
 
+/// The capture on its way.
+#[derive(Default)]
+pub(super) struct Taking {
+    /// Where a picture read back lands: memory we see.
+    pub words: Option<Buffer>,
+    /// One was started and its end not yet taken; whether it is read back.
+    started: Option<bool>,
+    /// Something was drawn since, so it is long done.
+    done: bool,
+    /// What signals when it is done, where the GPU gives such fences.
+    fence: Option<OwnedFd>,
+}
+
+impl Taking {
+    /// Another picture is about to be drawn, the last one waited for.
+    pub fn overtaken(&mut self) {
+        self.done = self.started.is_some();
+    }
+}
+
 impl Renderer {
-    /// Draws `scene` for a program that captures it.
-    pub fn capture(
+    /// Starts drawing `scene` for a program that captures it, into its
+    /// dmabuf `into` or to be read back. The GPU is to be idle: else this
+    /// waits for it.
+    pub fn capture_start(
         &mut self,
         scene: &Scene,
-        picture: Picture<'_>,
+        into: Option<&Dmabuf>,
         pixels: &mut impl Pixels,
     ) -> Result<(), Error> {
         self.finish()?;
-        let at = match &picture {
-            Picture::Memory { .. } => self.own_capture(scene)?,
-            Picture::Dmabuf(dmabuf) => self.imported_capture(scene, dmabuf)?,
+        self.taking.started = None;
+        let at = match into {
+            None => self.own_capture(scene)?,
+            Some(dmabuf) => self.imported_capture(scene, dmabuf)?,
         };
         let whole = [Rect::new(0, 0, scene.size.w, scene.size.h)];
         self.draw_at(at, scene, &whole, pixels)?;
-        // The fence of such a frame is nobody's: it is waited for here.
-        self.finish()?;
-        let _ = self.take_fence();
-        pixels.unpin();
-        match picture {
-            Picture::Memory { into, .. } => self.copy_out(at, into),
-            Picture::Dmabuf(_) => Ok(()),
+        self.taking.started = Some(into.is_none());
+        self.taking.done = false;
+        self.taking.fence = self.commands.take_fence();
+        if self.taking.fence.is_none() && self.commands.watched().is_none() {
+            // Nothing would say when it is done: it is waited for.
+            self.finish()?;
+        }
+        Ok(())
+    }
+
+    fn flying(&self) -> bool {
+        self.taking.started.is_some() && !self.taking.done && self.drawing
+    }
+
+    /// While a capture is being drawn, what turns readable once it is.
+    pub fn capture_wait(&self) -> Option<BorrowedFd<'_>> {
+        let fence = self.taking.fence.as_ref().map(AsFd::as_fd);
+        fence
+            .or_else(|| self.commands.watched())
+            .filter(|_| self.flying())
+    }
+
+    /// The fence of the capture being drawn, for what it reads of clients.
+    pub fn capture_fence(&self) -> Option<BorrowedFd<'_>> {
+        let fence = self.taking.fence.as_ref().map(AsFd::as_fd);
+        fence.filter(|_| self.flying())
+    }
+
+    /// Whether what is being drawn is a capture.
+    pub fn capturing(&self) -> bool {
+        self.flying()
+    }
+
+    /// How the capture started last is doing; its end is told once. Never
+    /// waits, nor asks the GPU: [`Renderer::busy`] does that.
+    pub fn captured(&mut self) -> Progress<'_> {
+        if self.flying() {
+            return Progress::Pending;
+        }
+        let Some(read) = self.taking.started.take() else {
+            return Progress::Lost;
+        };
+        if self.broken {
+            return Progress::Lost;
+        }
+        match read {
+            false => Progress::Done(None),
+            true => match &mut self.taking.words {
+                Some(buffer) => Progress::Done(Some(buffer.words())),
+                None => Progress::Lost,
+            },
         }
     }
 
     fn own_capture(&mut self, scene: &Scene) -> Result<At, Error> {
+        let length = scene.size.w.max(1) as usize * scene.size.h.max(1) as usize;
+        if self.taking.words.as_ref().is_none_or(|b| b.words != length) {
+            let usage = vk::BufferUsageFlags::TRANSFER_DST;
+            self.taking.words = Some(Buffer::new(&self.device, length, usage)?);
+        }
         let fits = |c: &Capture| c.of.is_none() && c.image.size == scene.size;
         if let Some(index) = self.captures.iter().position(fits) {
             return Ok(At::Capture(index));

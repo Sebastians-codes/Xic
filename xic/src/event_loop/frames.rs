@@ -113,6 +113,9 @@ impl EventLoop {
         self.give_back();
         let mut showed = std::mem::take(&mut self.showed);
         showed.clear();
+        // A capture that is due goes ahead of the next frame, which would
+        // otherwise leave the GPU no moment for it.
+        self.capture(&[]);
         let done = self.show(&mut showed);
         // After the pictures, which take the pointers along.
         let done = done.and_then(|()| self.backend.move_pointers());

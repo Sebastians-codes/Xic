@@ -32,7 +32,7 @@ use crate::surface::dmabuf::Offered;
 mod capture;
 mod rects;
 
-use capture::Capture;
+use capture::{Capture, Taking};
 
 /// One of the images, by its index.
 #[derive(Clone, Copy)]
@@ -49,6 +49,8 @@ pub struct Renderer {
     images: Vec<Image>,
     /// Those drawn into for programs that capture the screen.
     captures: Vec<Capture>,
+    /// The capture on its way.
+    taking: Taking,
     readback: Option<Buffer>,
     blur: Blurring,
     frame: Frame,
@@ -102,6 +104,7 @@ impl Renderer {
         Ok(Renderer {
             images: Vec::new(),
             captures: Vec::new(),
+            taking: Taking::default(),
             readback: None,
             blur,
             frame: Frame::new(&device)?,
@@ -167,6 +170,7 @@ impl Renderer {
         self.finish()?;
         self.images.clear();
         self.captures.clear();
+        self.taking = Taking::default();
         self.readback = None;
         self.blur.forget();
         Ok(())
@@ -274,6 +278,7 @@ impl Renderer {
         pixels: &mut impl Pixels,
     ) -> Result<(), Error> {
         self.finish()?;
+        self.taking.overtaken();
         // Whatever earlier frames copied from, they are done with.
         pixels.unpin();
         if self.image(at).is_none_or(Image::is_vacant) {
@@ -329,7 +334,13 @@ impl Renderer {
             At::Frame(index) => &mut self.images[index],
             At::Capture(index) => &mut self.captures[index].image,
         };
-        let submitted = self.commands.submit_frame(image, parts);
+        let aside = matches!(at, At::Capture(_)).then_some(!image.shared);
+        if let Some(true) = aside {
+            let into = self.taking.words.as_ref().ok_or(Error::NoFrame)?;
+            let recorded = self.commands.record_copy(image, into);
+            recorded.inspect_err(|_| self.broken = true)?;
+        }
+        let submitted = self.commands.submit_frame(image, parts, aside);
         if submitted.is_ok() {
             image.fresh = false;
         }

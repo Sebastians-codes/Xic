@@ -85,15 +85,25 @@ impl Server {
         let layout = buffer.layout;
         let width = size.w.max(0).min(layout.width);
         let height = size.h.max(0).min(layout.height);
+        // Whole rows that follow one another in both go in one write.
+        let joined = width == size.w && layout.stride == width * 4;
         for area in areas {
             let x = area.loc.x.clamp(0, width);
             let right = area.right().clamp(x, width);
-            for y in area.loc.y.clamp(0, height)..area.bottom().clamp(0, height) {
-                let from = y as usize * size.w as usize;
-                let row = pixels.get(from + x as usize..from + right as usize);
-                let row = row.ok_or_else(gone)?;
+            let (top, bottom) = (area.loc.y.clamp(0, height), area.bottom().clamp(0, height));
+            let rows = match joined && x == 0 && right == width {
+                true if bottom > top => bottom - top,
+                true => 0,
+                false => 1,
+            };
+            let mut y = top;
+            while y < bottom {
+                let from = y as usize * size.w as usize + x as usize;
+                let length = (rows.max(1) - 1) as usize * size.w as usize + (right - x) as usize;
+                let run = pixels.get(from..from + length).ok_or_else(gone)?;
                 let at = layout.offset as usize + y as usize * layout.stride as usize;
-                mapping.write_words(at + x as usize * 4, row)?;
+                mapping.write_words(at + x as usize * 4, run)?;
+                y += rows.max(1);
             }
         }
         Ok(())

@@ -376,6 +376,12 @@ impl Server {
         !self.shared.captures.sessions.is_empty()
     }
 
+    /// Whether request `request` of session `key` still waits.
+    pub fn capture_current(&self, key: u64, request: u64) -> bool {
+        let mut sessions = self.shared.captures.sessions.iter();
+        sessions.any(|s| s.key == key && s.waiting && s.asked == request)
+    }
+
     /// Whether the session of this key is still there.
     pub fn captured(&self, key: u64) -> bool {
         self.shared.captures.sessions.iter().any(|s| s.key == key)

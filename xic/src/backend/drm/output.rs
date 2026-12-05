@@ -323,6 +323,9 @@ impl Drm {
 
     /// What to watch while the GPU is to be heard from.
     pub fn gpu_wait(&self) -> Option<BorrowedFd<'_>> {
+        if let Some(fence) = self.gpu.renderer.capture_wait() {
+            return Some(fence);
+        }
         let awaited = self.screens.iter().any(|s| s.flips.awaits_gpu());
         let wanted = awaited || self.blocked || self.gpu.renderer.reads_clients();
         let watched = self.gpu.renderer.waiting_on();
