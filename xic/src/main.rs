@@ -31,6 +31,7 @@ use xic::{config, desktop, record};
 
 fn main() -> ExitCode {
     log::init();
+    xic::latency::init();
     let command = match args::parse(std::env::args().skip(1)) {
         Ok(command) => command,
         Err(error) => {

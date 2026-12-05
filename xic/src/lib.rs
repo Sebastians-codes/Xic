@@ -13,6 +13,7 @@ pub mod event_loop;
 pub mod handlers;
 pub mod handles;
 pub mod input;
+pub mod latency;
 pub mod log;
 pub mod pace;
 pub mod record;

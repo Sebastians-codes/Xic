@@ -1,6 +1,9 @@
 //! The system's clocks: the CPU time this thread has used, which is what a
 //! frame costs us whatever else the machine does, and the monotonic clock.
 
+use std::cell::RefCell;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 pub fn thread() -> Duration {
@@ -22,6 +25,26 @@ pub fn trace_sent(picture: u32, monitor: u32) {
     }
 }
 
+/// This thread's time on a CPU and time waiting, runnable, for one, from
+/// `/proc/thread-self/schedstat`; `None` where that cannot be read. The file
+/// stays open for the next call.
+pub fn scheduled() -> Option<(Duration, Duration)> {
+    thread_local! {
+        static STAT: RefCell<Option<File>> = const { RefCell::new(None) };
+    }
+    STAT.with_borrow_mut(|stat| {
+        if stat.is_none() {
+            *stat = File::open("/proc/thread-self/schedstat").ok();
+        }
+        let mut text = [0_u8; 96];
+        let read = stat.as_ref()?.read_at(&mut text, 0).ok()?;
+        let text = std::str::from_utf8(&text[..read]).ok()?;
+        let mut numbers = text.split_whitespace().map(|n| n.parse::<u64>().ok());
+        let (running, waiting) = (numbers.next()??, numbers.next()??);
+        Some((Duration::from_nanos(running), Duration::from_nanos(waiting)))
+    })
+}
+
 fn read(clock: libc::clockid_t) -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,
@@ -41,6 +64,14 @@ fn read(clock: libc::clockid_t) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_thread_has_run_and_reads_so_again() {
+        let (running, _) = scheduled().unwrap();
+        assert!(running > Duration::ZERO);
+        let (again, _) = scheduled().unwrap();
+        assert!(again >= running);
+    }
 
     #[test]
     fn work_costs_time_and_it_never_runs_backwards() {

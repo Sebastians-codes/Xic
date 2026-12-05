@@ -57,6 +57,7 @@ pub(super) const GPU: Source = Source {
         if !event_loop.polled.readable(entries.start) {
             return;
         }
+        event_loop.latency.mark("gpu", format_args!(""));
         if let Err(error) = event_loop.backend.gpu_signalled() {
             event_loop.fail(error);
         }
@@ -182,8 +183,11 @@ impl EventLoop {
         timeout: Option<Duration>,
     ) -> io::Result<usize> {
         // Anything queued outside a turn goes out before we sleep.
-        self.server.flush_all();
+        let start = self.latency.start();
+        self.flush_clients();
+        self.latency.slow("flush", 0, start);
         self.present()?;
+        let start = self.latency.start();
         self.polled.clear();
         // Which entries of the poll set are each source's.
         let entries: [Range<usize>; N] = std::array::from_fn(|index| {
@@ -191,31 +195,46 @@ impl EventLoop {
             (sources[index].watch)(self);
             first..self.polled.len()
         });
+        self.latency.slow("watch", 0, start);
         let limit = [timeout, self.until_due(sources)];
+        self.latency.flush();
+        self.latency.sleep();
         let ready = self.polled.wait(limit.into_iter().flatten().min())?;
+        self.latency.woke(ready);
         let now = self.now();
         let due = self.deadline(sources).is_some_and(|due| due <= now);
         if ready > 0 || due {
             self.wakeups.record();
             self.input(Input::Clock(now));
         }
-        for (source, entries) in sources.iter().zip(entries) {
+        for (index, (source, entries)) in sources.iter().zip(entries).enumerate() {
             let polled = &self.polled;
             let active = entries
                 .clone()
                 .any(|at| polled.readable(at) || polled.writable(at));
             // Asked only now: what came before may have disarmed it.
             if active || (source.due)(self).is_some_and(|due| due <= now) {
+                let start = self.latency.start();
                 (source.ready)(self, entries);
+                self.latency.slow("source", index, start);
             }
         }
-        self.server.flush_all();
+        self.flush_clients();
+        let start = self.latency.start();
         // A client lost while writing takes its windows along.
         self.arrange();
         self.record_answers();
         self.note_departures();
+        self.latency.slow("arrange", 0, start);
         self.present()?;
         Ok(ready)
+    }
+
+    /// Writes what is queued for every client, and says so in the latency
+    /// trace.
+    pub(super) fn flush_clients(&mut self) {
+        self.server.flush_all();
+        self.latency.sent();
     }
 
     /// The earliest time a source wants a turn without any socket.
@@ -260,6 +279,9 @@ impl EventLoop {
             self.recorder = None;
         }
         self.server.dispatch(id);
+        if let Some(client) = self.server.client(id) {
+            self.latency.read(client.number);
+        }
     }
 }
 

@@ -162,3 +162,31 @@ fn leaving_the_screen_lets_go_of_everything() {
         "{out:?}"
     );
 }
+
+#[test]
+fn stamps_count_the_reports_and_keep_the_first_and_last_time() {
+    let raw = |kind, code, ms| Raw {
+        time: Duration::from_millis(ms),
+        kind,
+        code,
+        value: 0,
+    };
+    let mut stamps = None;
+    stamp(&mut stamps, &[raw(EV_KEY, 30, 1), raw(EV_SYN, 0, 2)]);
+    stamp(&mut stamps, &[raw(EV_SYN, 0, 5), raw(EV_SYN, 0, 9)]);
+    let ms = Duration::from_millis;
+    assert_eq!(stamps, Some((3, ms(2), ms(9))));
+}
+
+#[test]
+fn stamps_take_nothing_that_is_no_report() {
+    let mut stamps = None;
+    let dropped = Raw {
+        time: Duration::from_millis(4),
+        kind: EV_SYN,
+        code: 3,
+        value: 0,
+    };
+    stamp(&mut stamps, &[dropped]);
+    assert_eq!(stamps, None);
+}

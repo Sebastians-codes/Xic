@@ -261,6 +261,11 @@ impl EventLoop {
             let areas = self.desktop.monitors().map(|m| m.bounds());
             devices.follow(areas, pointer);
             devices.read(&mut hardware.events);
+            if let Some((count, first, last)) = devices.take_stamps() {
+                let (first, last) = (first.as_nanos(), last.as_nanos());
+                self.latency
+                    .mark("evdev", format_args!("{count} {first} {last}"));
+            }
         }
         let mut events = std::mem::take(&mut hardware.events);
         for event in events.drain(..) {
