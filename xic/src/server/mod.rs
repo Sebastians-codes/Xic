@@ -12,6 +12,7 @@ mod context;
 mod cursor;
 mod dmabuf;
 mod drag;
+mod effects;
 mod error;
 mod grab;
 mod idle;
@@ -101,6 +102,7 @@ impl Default for Settings {
 #[derive(Debug)]
 pub struct Shared {
     pub globals: &'static [Global],
+    pub effects: effects::Effects,
     serial: u32,
     /// How many input events have had a serial.
     inputs: u32,
@@ -230,6 +232,7 @@ impl Server {
             departed: Vec::new(),
             shared: Shared {
                 globals,
+                effects: Default::default(),
                 serial: 0,
                 inputs: 0,
                 now: Duration::ZERO,

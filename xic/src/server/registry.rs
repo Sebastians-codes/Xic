@@ -161,6 +161,14 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::SHELL_PROTOCOL,
         bind: handlers::xic_shell_v1::bind,
     },
+    // Added last: no older global's number moves under a recording.
+    Global {
+        iface: Iface::ExtBackgroundEffectManagerV1,
+        version: 1,
+        privileged: false,
+        enabled: config::BACKGROUND_EFFECT,
+        bind: handlers::ext_background_effect_manager_v1::bind,
+    },
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

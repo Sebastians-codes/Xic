@@ -30,6 +30,7 @@ impl EventLoop {
                 }
             }
             self.server.shared.new_window_size = self.desktop.new_window_size();
+            self.server.set_blur(self.desktop.blurs());
             let size = self.desktop.size();
             self.server.shared.screen = (size.w, size.h);
             for (window, rect) in self.desktop.client_windows() {

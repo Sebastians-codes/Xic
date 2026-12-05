@@ -14,6 +14,8 @@ use crate::render::scene::Look;
 const MOST_GAPS: i32 = 256;
 const MOST_RING: i32 = 64;
 const MOST_PRESETS: usize = 16;
+const MOST_PASSES: i32 = 6;
+const MOST_OFFSET: i32 = 32;
 const MOST_COOLDOWN_MS: u64 = 10_000;
 /// Softer than this and a scroll takes seconds to arrive.
 const STIFFNESS: std::ops::RangeInclusive<f64> = 100.0..=100_000.0;
@@ -27,6 +29,9 @@ pub enum Change {
     FocusRingWidth(i32),
     ClientRingWidth(i32),
     Overlay(bool),
+    Blur(bool),
+    BlurPasses(i32),
+    BlurOffset(i32),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
@@ -48,7 +53,7 @@ const FRACTION: &str = "a share of the work area, above 0 and at most 1";
 const COLOUR: &str = "a colour as RRGGBB";
 const RING: &str = "pixels, 0 to 64";
 
-const KEYS: [Key; 13] = [
+const KEYS: [Key; 16] = [
     Key {
         name: "gaps",
         takes: "pixels, 0 to 256",
@@ -142,16 +147,45 @@ const KEYS: [Key; 13] = [
         show: |now| now.look.client_ring_width.to_string(),
     },
     Key {
+        name: "blur",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::Blur),
+        show: |now| on_off(now.look.blur.on),
+    },
+    Key {
+        name: "blur-passes",
+        takes: "1 to 6",
+        read: |v| {
+            let passes = whole(v, MOST_PASSES).filter(|&p| p > 0)?;
+            Some(Change::BlurPasses(passes))
+        },
+        show: |now| now.look.blur.passes.to_string(),
+    },
+    Key {
+        name: "blur-offset",
+        takes: "pixels, 0 to 32",
+        read: |v| whole(v, MOST_OFFSET).map(Change::BlurOffset),
+        show: |now| now.look.blur.offset.to_string(),
+    },
+    Key {
         name: "overlay",
         takes: "on or off",
-        read: |v| match v {
-            "on" => Some(Change::Overlay(true)),
-            "off" => Some(Change::Overlay(false)),
-            _ => None,
-        },
-        show: |now| if now.overlay { "on" } else { "off" }.into(),
+        read: |v| switch(v).map(Change::Overlay),
+        show: |now| on_off(now.overlay),
     },
 ];
+
+fn switch(value: &str) -> Option<bool> {
+    match value {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn on_off(on: bool) -> String {
+    if on { "on" } else { "off" }.into()
+}
 
 fn whole(value: &str, most: i32) -> Option<i32> {
     value.parse().ok().filter(|n| (0..=most).contains(n))
@@ -198,6 +232,11 @@ impl Desktop {
         text
     }
 
+    /// Whether surfaces that ask for blur behind them get it.
+    pub fn blurs(&self) -> bool {
+        self.look.blur.on
+    }
+
     /// Changes a setting until xic ends.
     pub fn change(&mut self, change: Change) {
         match change {
@@ -206,6 +245,9 @@ impl Desktop {
             Change::FocusRing(colour) => self.look.focus_ring = colour,
             Change::FocusRingWidth(width) => self.look.focus_ring_width = width,
             Change::ClientRingWidth(width) => self.look.client_ring_width = width,
+            Change::Blur(on) => self.look.blur.on = on,
+            Change::BlurPasses(passes) => self.look.blur.passes = passes,
+            Change::BlurOffset(offset) => self.look.blur.offset = offset,
             Change::Overlay(shown) => return self.show_overlay(shown),
         }
         self.dirty = true;

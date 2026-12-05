@@ -44,6 +44,8 @@ pub const LIMIT: Duration = Duration::from_secs(2);
 /// An event the client received.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seen {
+    /// The background effects that can be had, as a bit set.
+    Effects(u32),
     Global {
         name: u32,
         interface: String,

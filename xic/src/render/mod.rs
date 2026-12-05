@@ -1,6 +1,7 @@
 //! Turning layout state into a picture: `scene` describes it (pure), `cpu`
 //! draws it into memory, `vulkan` with the GPU. Neither knows about backends or protocols.
 
+pub mod blur;
 pub mod choice;
 pub mod cpu;
 pub mod overlay;

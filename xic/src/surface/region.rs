@@ -5,6 +5,8 @@
 pub const MAX_OPS: usize = 256;
 /// Past this many, damage collapses into its bounding box.
 pub const MAX_DAMAGE: usize = 16;
+/// The most rectangles a region is cut into before its shape is given up.
+pub const MAX_PIECES: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -26,6 +28,16 @@ impl Rect {
 
     pub fn is_empty(&self) -> bool {
         self.width <= 0 || self.height <= 0
+    }
+
+    /// The part both cover.
+    pub fn overlap(&self, other: &Rect) -> Option<Rect> {
+        let end = |from: i32, len: i32| from.saturating_add(len.max(0));
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let right = end(self.x, self.width).min(end(other.x, other.width));
+        let bottom = end(self.y, self.height).min(end(other.y, other.height));
+        (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
     }
 
     pub fn contains(&self, x: i32, y: i32) -> bool {
@@ -96,9 +108,55 @@ impl Region {
         room
     }
 
+    /// Fills `out` with rectangles that cover exactly what was added to a
+    /// region of nothing and not taken away since, none over another. Past
+    /// `MAX_PIECES` it gives up the shape for the rectangle around all.
+    pub fn pieces(&self, out: &mut Vec<Rect>) {
+        out.clear();
+        for &(add, rect) in &self.ops {
+            subtract(out, rect);
+            if add {
+                out.push(rect);
+            }
+        }
+        if out.len() > MAX_PIECES {
+            let all = out.iter().fold(out[0], |all, r| all.union(r));
+            out.clear();
+            out.push(all);
+        }
+    }
+
     pub fn contains(&self, x: i32, y: i32) -> bool {
         let last = self.ops.iter().rev().find(|(_, r)| r.contains(x, y));
         last.map_or(self.everything, |&(add, _)| add)
+    }
+}
+
+/// Takes `hole` out of every piece, which leaves up to four of each.
+fn subtract(pieces: &mut Vec<Rect>, hole: Rect) {
+    let mut index = 0;
+    let mut end = pieces.len();
+    while index < end {
+        let piece = pieces[index];
+        let Some(cut) = piece.overlap(&hole) else {
+            index += 1;
+            continue;
+        };
+        let far = |from: i32, length: i32| from.saturating_add(length);
+        let (right, bottom) = (far(piece.x, piece.width), far(piece.y, piece.height));
+        let (cut_right, cut_bottom) = (far(cut.x, cut.width), far(cut.y, cut.height));
+        let left = [
+            Rect::new(piece.x, piece.y, piece.width, cut.y - piece.y),
+            Rect::new(piece.x, cut_bottom, piece.width, bottom - cut_bottom),
+            Rect::new(piece.x, cut.y, cut.x - piece.x, cut.height),
+            Rect::new(cut_right, cut.y, right - cut_right, cut.height),
+        ];
+        pieces.swap_remove(index);
+        // What was swapped in from the end is yet to be looked at.
+        if pieces.len() < end {
+            end = pieces.len();
+        }
+        pieces.extend(left.into_iter().filter(|r| !r.is_empty()));
     }
 }
 
@@ -118,6 +176,41 @@ pub fn add_damage(damage: &mut Vec<Rect>, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pieces_cover_exactly_the_region_and_none_covers_another() {
+        let mut region = Region::default();
+        let ops = [
+            (true, Rect::new(0, 0, 10, 10)),
+            (true, Rect::new(5, 5, 10, 10)),
+            (false, Rect::new(3, 3, 4, 4)),
+            (true, Rect::new(4, 4, 1, 1)),
+            (false, Rect::new(12, -5, 20, 30)),
+        ];
+        for (add, rect) in ops {
+            assert!(region.apply(add, rect));
+        }
+        let mut pieces = Vec::new();
+        region.pieces(&mut pieces);
+        for y in -2..18 {
+            for x in -2..18 {
+                let found = pieces.iter().filter(|r| r.contains(x, y)).count();
+                assert_eq!(found, usize::from(region.contains(x, y)), "{x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_region_cut_too_fine_becomes_the_rectangle_around_it() {
+        let mut region = Region::default();
+        assert!(region.apply(true, Rect::new(0, 0, 1000, 1000)));
+        for i in 0..MAX_OPS as i32 - 1 {
+            assert!(region.apply(false, Rect::new(i * 3 + 1, i * 3 + 1, 1, 1)));
+        }
+        let mut pieces = Vec::new();
+        region.pieces(&mut pieces);
+        assert_eq!(pieces, [Rect::new(0, 0, 1000, 1000)]);
+    }
 
     #[test]
     fn the_latest_operation_wins() {

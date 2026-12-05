@@ -18,6 +18,7 @@ packages; their license headers must stay intact.
 | cursor-shape-v1.xml | wp_cursor_shape_manager_v1 2 | wayland-protocols staging | host cursor in nested mode; cursors for clients |
 | primary-selection-unstable-v1.xml | zwp_primary_selection_device_manager_v1 1 | wayland-protocols unstable | middle-click paste, shared with the host |
 | xdg-activation-v1.xml | xdg_activation_v1 1 | wayland-protocols staging | a program asking for focus |
+| ext-background-effect-v1.xml | ext_background_effect_manager_v1 1 | wayland-protocols staging | blur behind the surfaces that ask |
 | viewporter.xml | wp_viewporter 1 | wayland-protocols stable | cropping and scaling surfaces |
 | fractional-scale-v1.xml | wp_fractional_scale_manager_v1 1 | wayland-protocols staging | telling clients the scale (1 today) |
 | presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |

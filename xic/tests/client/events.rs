@@ -3,6 +3,7 @@
 use std::os::unix::fs::FileExt;
 
 use wire::codec::Args;
+use wire::proto::ext_background_effect_manager_v1 as effects;
 use wire::proto::{
     Iface, wl_buffer, wl_callback, wl_display, wl_keyboard, wl_output, wl_registry, wl_seat,
     wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zwp_linux_buffer_params_v1,
@@ -136,6 +137,11 @@ fn input(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Opt
             ])),
             wl_keyboard::Event::RepeatInfo { rate, delay } => Some(Seen::Repeat(rate, delay)),
         },
+        Iface::ExtBackgroundEffectManagerV1 => {
+            let effects::Event::Capabilities { flags } =
+                effects::Event::parse(opcode, args).unwrap();
+            Some(Seen::Effects(flags))
+        }
         Iface::WlOutput => match wl_output::Event::parse(opcode, args).unwrap() {
             wl_output::Event::Mode {
                 width,

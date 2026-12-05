@@ -5,7 +5,7 @@ use layout::{Point, Rect};
 
 use super::{Client, ClientId, Hit, Server, WindowRef};
 use crate::config;
-use crate::render::scene::{Content, Element, Shown, SurfaceKey};
+use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
 use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::{HISTORY, Surface, SurfaceId};
 
@@ -92,6 +92,17 @@ fn layers(client: &Client, at: WindowRef, rect: Rect, popup: bool, visit: &mut V
     }
 }
 
+/// The rectangle around two.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.loc.x.min(b.loc.x), a.loc.y.min(b.loc.y));
+    Rect::new(
+        x,
+        y,
+        a.right().max(b.right()) - x,
+        a.bottom().max(b.bottom()) - y,
+    )
+}
+
 fn shown(client: ClientId, id: SurfaceId, surface: &Surface) -> Shown {
     let recent = surface.current.recent;
     Shown {
@@ -110,6 +121,37 @@ fn shown(client: ClientId, id: SurfaceId, surface: &Surface) -> Shown {
 }
 
 impl Server {
+    /// Appends the blur asked for behind a surface shown at `place`: the
+    /// pieces of its region on it, all cut from one picture around them.
+    fn behind(
+        &self,
+        key: SurfaceKey,
+        surface: &Surface,
+        place: Rect,
+        clip: Option<Rect>,
+        out: &mut Vec<Element>,
+    ) {
+        if !self.shared.effects.blur || surface.current.blur.is_empty() {
+            return;
+        }
+        let seen = clip.map_or(place, |clip| intersection(place, clip));
+        let pieces = || {
+            surface.current.blur.iter().filter_map(move |r| {
+                let (x, y) = (
+                    place.loc.x.saturating_add(r.x),
+                    place.loc.y.saturating_add(r.y),
+                );
+                let piece = intersection(Rect::new(x, y, r.width, r.height), seen);
+                (piece.size.w > 0 && piece.size.h > 0).then_some(piece)
+            })
+        };
+        let Some(area) = pieces().reduce(around) else {
+            return;
+        };
+        let content = Content::Backdrop(Backdrop { key, area });
+        out.extend(pieces().map(|piece| Element::new(content, piece, 0)));
+    }
+
     /// Appends what a window placed at `rect` shows, or the popups on it.
     pub fn compose(&self, at: WindowRef, rect: Rect, popup: bool, out: &mut Vec<Element>) {
         let Some(client) = self.client(at.client) else {
@@ -125,8 +167,10 @@ impl Server {
             };
             let shown = shown(at.client, id, surface);
             let place = Rect::new(origin.0, origin.1, w, h);
+            let clip = (!popup).then_some(rect);
+            self.behind(shown.key, surface, place, clip, out);
             let mut element = Element::new(Content::Surface(shown), place, 0);
-            element.clip = (!popup).then_some(rect);
+            element.clip = clip;
             out.push(element);
         });
     }
@@ -146,6 +190,7 @@ impl Server {
             };
             let shown = shown(id, surface, state);
             let place = Rect::new(origin.0, origin.1, w, h);
+            self.behind(shown.key, state, place, None, out);
             out.push(Element::new(Content::Surface(shown), place, 0));
         });
     }
@@ -187,6 +232,7 @@ impl Server {
             if let Some((w, h)) = extent(client, state) {
                 let shown = shown(id, surface, state);
                 let place = Rect::new(origin.0, origin.1, w, h);
+                self.behind(shown.key, state, place, None, out);
                 out.push(Element::new(Content::Surface(shown), place, 0));
             }
         });

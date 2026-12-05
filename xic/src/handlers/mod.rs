@@ -2,6 +2,8 @@
 //! routes: it parses a request with the generated code, calls its handler and
 //! destroys the object after a destructor.
 
+pub mod ext_background_effect_manager_v1;
+pub mod ext_background_effect_surface_v1;
 pub mod ext_idle_notification_v1;
 pub mod ext_idle_notifier_v1;
 pub mod ext_session_lock_manager_v1;
@@ -144,6 +146,8 @@ pub fn request(
         Iface::ZwpPrimarySelectionOfferV1 => route!(zwp_primary_selection_offer_v1),
         Iface::XdgActivationV1 => route!(xdg_activation_v1),
         Iface::XdgActivationTokenV1 => route!(xdg_activation_token_v1),
+        Iface::ExtBackgroundEffectManagerV1 => route!(ext_background_effect_manager_v1),
+        Iface::ExtBackgroundEffectSurfaceV1 => route!(ext_background_effect_surface_v1),
         Iface::WpViewporter => route!(wp_viewporter),
         Iface::WpViewport => route!(wp_viewport),
         Iface::WpFractionalScaleManagerV1 => route!(wp_fractional_scale_manager_v1),

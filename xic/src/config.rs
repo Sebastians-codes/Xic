@@ -108,6 +108,12 @@ pub const SATELLITE: &str = "xwayland-satellite";
 /// Where X keeps its lock files and sockets.
 pub const X_ROOT: &str = "/tmp";
 
+/// Whether surfaces may ask for what lies behind them to be blurred
+/// (`ext-background-effect-v1`), and how strong that blur starts.
+pub const BACKGROUND_EFFECT: bool = true;
+pub const BLUR_PASSES: i32 = 3;
+pub const BLUR_OFFSET: i32 = 4;
+
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 

@@ -688,6 +688,15 @@ reduced resolution, `ext-background-effect`).
 within the per-frame CPU budget; blur's cost is measured and is zero for
 frames where nothing behind the window changed.
 
+Blur, part 1, exists: surfaces ask for it over `ext-background-effect-v1`
+(a double-buffered region, cut into rectangles none over another), the scene
+carries the pieces under their surface, and `render/blur.rs` says which
+blurred pictures a frame must make anew: one per surface, only when its area
+or something under it within the blur's reach changed. `xic set` has `blur`,
+`blur-passes` and `blur-offset`. xiq already asks for blur wherever the
+protocol is offered and its theme is frosted. Nothing draws it yet: the
+Vulkan pass comes next, and the CPU renderer never blurs.
+
 ### M9: Later
 Floating windows, HDR, tablets, touch screens.
 

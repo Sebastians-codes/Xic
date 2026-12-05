@@ -30,6 +30,9 @@ pub struct Delta {
     pub opaque_set: bool,
     pub input: Region,
     pub input_set: bool,
+    /// What is to be blurred behind the surface, as rectangles of it none
+    /// over another; empty for nothing.
+    pub blur: Option<Vec<Rect>>,
     /// The commit sets a `fifo-v1` barrier, or waits for one to clear.
     pub set_barrier: bool,
     pub wait_barrier: bool,
@@ -62,6 +65,7 @@ pub struct Current {
     pub transform: i32,
     pub opaque: Region,
     pub input: Region,
+    pub blur: Vec<Rect>,
     /// Since the last frame that showed the surface.
     pub damage: Vec<Rect>,
     pub buffer_damage: Vec<Rect>,
@@ -141,6 +145,7 @@ impl Default for Current {
             transform: 0,
             opaque: Region::default(),
             input: Region::everything(),
+            blur: Vec::new(),
             damage: Vec::new(),
             buffer_damage: Vec::new(),
             frames: Vec::new(),
@@ -206,6 +211,7 @@ impl Delta {
             self.input.clone_from(&newer.input);
             self.input_set = true;
         }
+        self.blur = newer.blur.take().or_else(|| self.blur.take());
         // Content that never took effect is never shown.
         if newer.changes() {
             out.extend(self.feedback.drain(..).map(Effect::Unseen));
@@ -244,6 +250,9 @@ impl Delta {
         }
         if std::mem::take(&mut self.input_set) {
             to.input.clone_from(&self.input);
+        }
+        if let Some(blur) = self.blur.take() {
+            to.blur = blur;
         }
         let resized = self.source.is_some() || self.destination.is_some();
         to.source = self.source.take().unwrap_or(to.source);

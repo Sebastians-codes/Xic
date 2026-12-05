@@ -100,7 +100,8 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
         Content::Fill => show(rect),
         Content::Border(width) => sides(rect, width).into_iter().for_each(show),
         Content::Number(value) => digits(rect, value, show),
-        Content::Surface(_) => {}
+        // Blur is its own pass.
+        Content::Surface(_) | Content::Backdrop(_) => {}
     }
 }
 

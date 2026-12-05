@@ -82,6 +82,8 @@ pub struct Surface {
     /// A `wp_viewport` and a `wp_fractional_scale_v1` exist for it.
     pub viewport: bool,
     pub fraction: bool,
+    /// And an `ext_background_effect_surface_v1`.
+    pub effect: bool,
     /// Its place under a parent surface.
     pub link: Option<Link>,
     /// Itself and its children, bottom first.

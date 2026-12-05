@@ -40,6 +40,10 @@ pub enum Data {
     Token(Request),
     /// The `wp_viewport` of a surface.
     Viewport(SurfaceId),
+    /// An `ext_background_effect_manager_v1`, told what can be had, and the
+    /// effect object of a surface.
+    EffectManager,
+    Effect(SurfaceId),
     /// The `wp_fractional_scale_v1` of a surface.
     Fraction(SurfaceId),
     Pointer,

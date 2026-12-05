@@ -93,10 +93,16 @@ pub fn damage(old: Option<&Scene>, new: &Scene, out: &mut Vec<Rect>) {
         out.push(whole);
         return;
     };
+    damage_between(&old.elements, &new.elements, whole, out);
+}
+
+/// The same between two runs of elements of one monitor, `whole`.
+pub fn damage_between(old: &[Element], new: &[Element], whole: Rect, out: &mut Vec<Rect>) {
+    out.clear();
     // Elements are compared place by place: a changed, added or removed one
     // damages what it covered and covers.
-    for index in 0..old.elements.len().max(new.elements.len()) {
-        let (before, after) = (old.elements.get(index), new.elements.get(index));
+    for index in 0..old.len().max(new.len()) {
+        let (before, after) = (old.get(index), new.get(index));
         if before == after {
             continue;
         }
@@ -203,8 +209,8 @@ impl Canvas<'_> {
             Content::Number(value) => digits(rect, value, |block| {
                 self.fill(intersection(block, area), element.colour, element.opacity);
             }),
-            // Drawn by `surface`, which fetches its pixels.
-            Content::Surface(_) => {}
+            // Drawn by `surface`, which fetches its pixels; and no blur.
+            Content::Surface(_) | Content::Backdrop(_) => {}
         }
     }
 

@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 use layout::{Layout, MonitorId, Point, Rect, Size, WindowId};
 
+use super::blur::Blur;
 use crate::config;
 use crate::server::ClientId;
 use crate::surface::{HISTORY, SurfaceId, Transform};
@@ -19,6 +20,16 @@ pub enum Content {
     Number(u32),
     /// A client's surface, whose pixels are fetched while drawing.
     Surface(Shown),
+    /// A piece of what a surface asked to have blurred behind it, over the
+    /// element's rectangle. The CPU renderer draws no blur.
+    Backdrop(Backdrop),
+}
+
+/// The blurred picture a piece is cut from: the surface's, of all of `area`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Backdrop {
+    pub key: SurfaceKey,
+    pub area: Rect,
 }
 
 /// Names a client's surface.
@@ -211,6 +222,8 @@ pub struct Look {
     /// Of a demo window's ring, and of a client's; 0 for none.
     pub focus_ring_width: i32,
     pub client_ring_width: i32,
+    /// Behind the surfaces that ask for it.
+    pub blur: Blur,
 }
 
 impl Default for Look {
@@ -220,6 +233,7 @@ impl Default for Look {
             focus_ring: config::FOCUS_RING,
             focus_ring_width: config::FOCUS_RING_WIDTH,
             client_ring_width: config::CLIENT_RING_WIDTH,
+            blur: Blur::default(),
         }
     }
 }

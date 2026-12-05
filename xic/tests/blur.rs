@@ -1,0 +1,171 @@
+//! `ext-background-effect-v1`: surfaces saying behind which part of them to
+//! blur, and what of that reaches the picture.
+
+mod client;
+mod panel;
+
+use client::{Scenario, Seen, Shell, TestClient, Window};
+use wire::proto::ext_background_effect_manager_v1::{self as manager, error};
+use wire::proto::ext_background_effect_surface_v1 as effect;
+use wire::proto::{Iface, wl_region};
+use xic::backend::Event;
+use xic::event_loop::{EventLoop, Input};
+use xic::render::scene::Content;
+
+/// Where the first window's surface begins.
+const AT: i32 = 4;
+const NONE: [[i32; 4]; 0] = [];
+
+#[derive(Clone, Copy)]
+struct Blurred {
+    s: Shell,
+    manager: u32,
+    effect: u32,
+    window: Window,
+}
+
+fn open(server: &mut EventLoop, c: &mut TestClient) -> Blurred {
+    let s = c.shell();
+    c.roundtrip(server);
+    let manager = c.bound("ext_background_effect_manager_v1");
+    let window = c.open_window(server, s);
+    let effect = c.new_object(Iface::ExtBackgroundEffectSurfaceV1);
+    c.send(|out| manager::req::get_background_effect(out, manager, effect, window.surface));
+    c.roundtrip(server);
+    Blurred {
+        s,
+        manager,
+        effect,
+        window,
+    }
+}
+
+fn started() -> (Scenario, Blurred) {
+    let size = layout::Size { w: 2560, h: 1600 };
+    let screen = Input::Backend(Event::Resized(size));
+    let mut s = Scenario::new().input(screen).client("bar");
+    let blurred = s.make(open);
+    (s, blurred)
+}
+
+/// Asks for blur behind these rectangles of the window, from its next commit.
+fn ask(c: &mut TestClient, (s, effect_object): (Shell, u32), rects: &[[i32; 4]]) {
+    let region = c.region(s.graphics);
+    for &[x, y, w, h] in rects {
+        c.send(|out| wl_region::req::add(out, region, x, y, w, h));
+    }
+    c.send(|out| effect::req::set_blur_region(out, effect_object, Some(region)));
+    c.send(|out| wl_region::req::destroy(out, region));
+}
+
+/// The pieces of blur in the picture, as `[x, y, width, height]`, and that
+/// each lies right under its surface's own content.
+fn pieces(s: &mut Scenario) -> Vec<[i32; 4]> {
+    s.server.with_pixels(|scene, _| {
+        let mut found = Vec::new();
+        for (at, element) in scene.elements.iter().enumerate() {
+            let Content::Backdrop(backdrop) = element.content else {
+                continue;
+            };
+            let above = scene.elements[at..].iter().find_map(|e| match e.content {
+                Content::Surface(shown) => Some(shown.key),
+                _ => None,
+            });
+            assert_eq!(above, Some(backdrop.key));
+            let r = element.rect;
+            found.push([r.loc.x, r.loc.y, r.size.w, r.size.h]);
+        }
+        found
+    })
+}
+
+fn set(s: Scenario, key: &str, value: &str) -> Scenario {
+    let (key, value) = (key.to_owned(), value.to_owned());
+    s.input(Input::Set { key, value })
+}
+
+#[test]
+fn the_region_asked_for_is_blurred_behind_from_the_next_commit_until_taken_back() {
+    let (mut s, b) = started();
+    s = s.check(|c| assert!(c.seen.contains(&Seen::Effects(1)), "{:?}", c.seen));
+    // The window is 4x4: what reaches beyond it is cut off.
+    let mut s = s.run(|c| ask(c, (b.s, b.effect), &[[1, 1, 100, 2]]));
+    assert_eq!(pieces(&mut s), NONE, "not before the commit");
+    let mut s = s.run(|c| c.commit(b.window.surface));
+    assert_eq!(pieces(&mut s), [[AT + 1, AT + 1, 3, 2]]);
+    let mut s = s.run(|c| {
+        c.send(|out| effect::req::set_blur_region(out, b.effect, None));
+        c.commit(b.window.surface);
+    });
+    assert_eq!(pieces(&mut s), NONE);
+    let mut s = s.run(|c| {
+        ask(c, (b.s, b.effect), &[[0, 0, 4, 4]]);
+        c.commit(b.window.surface);
+    });
+    assert_eq!(pieces(&mut s), [[AT, AT, 4, 4]]);
+    // Giving up the object takes the effect with the next commit.
+    let mut s = s.run(|c| c.send(|out| effect::req::destroy(out, b.effect)));
+    assert_eq!(pieces(&mut s).len(), 1);
+    let mut s = s.run(|c| c.commit(b.window.surface));
+    assert_eq!(pieces(&mut s), NONE);
+    s.expect_alive();
+}
+
+#[test]
+fn switching_blur_off_says_so_and_blurs_nothing_until_it_is_on_again() {
+    let (mut s, b) = started();
+    s = s.run(|c| {
+        ask(c, (b.s, b.effect), &[[0, 0, 2, 2], [2, 2, 2, 2]]);
+        c.commit(b.window.surface);
+        c.seen.clear();
+    });
+    assert_eq!(pieces(&mut s).len(), 2);
+    let mut s = set(s, "blur", "off");
+    assert_eq!(pieces(&mut s), NONE);
+    let s = s.check(|c| assert!(c.seen.contains(&Seen::Effects(0)), "{:?}", c.seen));
+    let mut s = set(s, "blur", "on");
+    assert_eq!(pieces(&mut s).len(), 2);
+    s.check(|c| assert!(c.seen.contains(&Seen::Effects(1)), "{:?}", c.seen));
+}
+
+#[test]
+fn rejects_a_second_effect_object_for_a_surface() {
+    let (s, b) = started();
+    s.run(|c| {
+        let second = c.new_object(Iface::ExtBackgroundEffectSurfaceV1);
+        c.send(|out| manager::req::get_background_effect(out, b.manager, second, b.window.surface));
+    })
+    .expect_error(error::BACKGROUND_EFFECT_EXISTS);
+}
+
+#[test]
+fn rejects_a_region_for_a_surface_that_is_gone() {
+    let (s, b) = started();
+    s.run(|c| {
+        let surface = c.surface(b.s.graphics);
+        let other = c.new_object(Iface::ExtBackgroundEffectSurfaceV1);
+        c.send(|out| manager::req::get_background_effect(out, b.manager, other, surface));
+        c.send(|out| wire::proto::wl_surface::req::destroy(out, surface));
+        c.send(|out| effect::req::set_blur_region(out, other, None));
+    })
+    .expect_error(effect::error::SURFACE_DESTROYED);
+}
+
+#[test]
+fn a_bar_among_the_layers_is_blurred_behind_where_it_asks() {
+    let mut server = panel::server();
+    let mut p = panel::panel(&mut server);
+    let up = p.map(&mut server, panel::bar(30));
+    let manager = p.c.bound("ext_background_effect_manager_v1");
+    let effect = p.c.new_object(Iface::ExtBackgroundEffectSurfaceV1);
+    p.c.send(|out| manager::req::get_background_effect(out, manager, effect, up.surface));
+    ask(&mut p.c, (p.s, effect), &[[0, 0, 100, 30]]);
+    p.c.commit(up.surface);
+    p.c.roundtrip(&mut server);
+    let found: Vec<_> = server.with_pixels(|scene, _| {
+        let blurred = scene.elements.iter();
+        let blurred = blurred.filter(|e| matches!(e.content, Content::Backdrop(_)));
+        blurred.map(|e| (e.rect.size.w, e.rect.size.h)).collect()
+    });
+    assert_eq!(found, [(100, 30)]);
+}
