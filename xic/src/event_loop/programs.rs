@@ -182,7 +182,8 @@ impl EventLoop {
         let Some(program) = self.programs.list.get_mut(at) else {
             return;
         };
-        let Some(child) = program.running.take() else {
+        // Word of an end may be about the one this replaced since the poll.
+        let Some(child) = program.running.take_if(|child| child.has_ended()) else {
             return;
         };
         let of = program.of;
@@ -242,3 +243,6 @@ fn next_start(event_loop: &EventLoop) -> Option<Duration> {
     let list = event_loop.programs.list.iter();
     list.filter_map(|p| p.restart.next).min()
 }
+
+#[cfg(test)]
+mod tests;

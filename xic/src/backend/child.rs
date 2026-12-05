@@ -43,7 +43,13 @@ impl Child {
         let _ = self.child.kill();
     }
 
-    /// How it ended: only once `ended` says it has, or this waits.
+    /// Whether it has ended, without waiting.
+    pub fn has_ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// How it ended: only once `ended` or `has_ended` says it has, or this
+    /// waits.
     pub fn reap(mut self) -> io::Result<ExitStatus> {
         self.child.wait()
     }
