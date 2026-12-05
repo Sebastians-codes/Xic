@@ -29,6 +29,7 @@ fn heard(server: &mut EventLoop, t: &mut Tool) -> Vec<Seen> {
         matches!(
             s,
             Seen::Head(..)
+                | Seen::HeadGone(_)
                 | Seen::CurrentMode(_)
                 | Seen::ModeSize(..)
                 | Seen::Judged(_)
@@ -62,8 +63,8 @@ fn tool(server: &mut EventLoop) -> (Tool, Vec<Seen>) {
     (t, all)
 }
 
-fn said(what: &'static str, value: &str) -> Seen {
-    Seen::Head(what, value.into())
+fn said(head: u32, what: &'static str, value: &str) -> Seen {
+    Seen::Head(head, what, value.into())
 }
 
 #[test]
@@ -81,11 +82,11 @@ fn the_head_is_told_as_it_is() {
     let (t, all) = tool(&mut server);
     let mode = t.c.introduced(Iface::ZwlrOutputModeV1);
     for wanted in [
-        said("name", "nested"),
-        said("enabled", "1"),
-        said("position", "0,0"),
-        said("transform", "0"),
-        said("scale", "256"),
+        said(t.head, "name", "nested"),
+        said(t.head, "enabled", "1"),
+        said(t.head, "position", "0,0"),
+        said(t.head, "transform", "0"),
+        said(t.head, "scale", "256"),
         Seen::ModeSize(mode, (2560, 1600)),
         Seen::CurrentMode(mode),
     ] {
@@ -103,7 +104,7 @@ fn a_scale_applied_is_in_force_and_told() {
     let after = heard(&mut server, &mut t);
     assert_eq!(server.desktop().scale(), 180);
     assert_eq!(after[0], Seen::Judged("succeeded"));
-    assert_eq!(after[1], said("scale", "384"));
+    assert_eq!(after[1], said(t.head, "scale", "384"));
     assert_ne!(serial(&after), serial(&all));
 }
 

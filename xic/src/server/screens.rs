@@ -144,7 +144,15 @@ impl Server {
 
     /// A monitor appeared or changed.
     pub fn set_output(&mut self, info: OutputInfo) {
-        self.change_output(info);
+        self.set_outputs([info]);
+    }
+
+    /// Monitors appeared or changed together: those who arrange them hear of
+    /// it as one change.
+    pub fn set_outputs(&mut self, infos: impl IntoIterator<Item = OutputInfo>) {
+        for info in infos {
+            self.change_output(info);
+        }
         self.tell_managers();
     }
 
@@ -173,6 +181,10 @@ impl Server {
             let all = self.shared.outputs.iter();
             let gone = all.map(|o| &o.info.name).find(|n| !keep(n)).cloned();
             let Some(gone) = gone else {
+                let there = &self.shared.outputs;
+                self.shared
+                    .clocks
+                    .retain(|global| there.get(global).is_some());
                 return;
             };
             self.remove_output(&gone);

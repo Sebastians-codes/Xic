@@ -92,13 +92,15 @@ pub enum Data {
     XicShell,
     /// A `zwlr_output_manager_v1` and what it has been told.
     OutputManager(Box<Told>),
-    /// The `zwlr_output_head_v1` and a `zwlr_output_mode_v1` of ours.
-    OutputHead,
-    OutputMode,
+    /// A `zwlr_output_head_v1` of ours, of the output of this registry name,
+    /// and a `zwlr_output_mode_v1` of one.
+    OutputHead(u32),
+    OutputMode(u32),
     /// A `zwlr_output_configuration_v1`.
     OutputConfig(Box<Draft>),
-    /// What a configuration, by its id, asks of the head.
-    ConfigHead(u32),
+    /// What a configuration, by its id, asks of the head of the output of
+    /// this registry name.
+    ConfigHead(u32, u32),
     /// An `ext_image_capture_source_v1` of the output of this registry name.
     CaptureSource(Option<u32>),
     /// An `ext_image_copy_capture_session_v1`, by its key.

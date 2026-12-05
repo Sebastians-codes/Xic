@@ -147,7 +147,8 @@ impl Server {
     /// shared between monitors.
     pub fn composed(&mut self, picture: u32, monitor: Option<u32>) {
         self.shared.composed = picture.into();
-        self.shared.latency.made(picture, self.shared.now);
+        let now = self.shared.now;
+        self.shared.clocks.made(monitor.unwrap_or(0), picture, now);
         self.on_beat(monitor, |cx| {
             cx.composed(picture, monitor.unwrap_or(0));
             Ok(())
@@ -160,9 +161,9 @@ impl Server {
         if let Some(shown) = shown {
             // A rate that varies, or a picture shown without waiting for a
             // refresh, leaves none to aim at: one is shown once it is made.
-            self.shared.display = Some((shown.at, apart(shown)));
-            let latency = &mut self.shared.latency;
-            latency.shown(picture, shown.at, shown.refresh);
+            let on = monitor.unwrap_or(0);
+            let clocks = &mut self.shared.clocks;
+            clocks.shown(on, picture, shown.at, shown.refresh, apart(shown));
         }
         self.every_client(|cx| cx.answer(picture, shown, monitor.unwrap_or(0)));
     }

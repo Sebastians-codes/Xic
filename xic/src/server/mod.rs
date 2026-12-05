@@ -7,6 +7,7 @@ mod activation;
 mod answers;
 pub mod capture;
 mod client;
+mod clocks;
 mod configure;
 mod constraints;
 mod context;
@@ -50,12 +51,12 @@ use std::time::Duration;
 use wire::conn::{Conn, Fill, Flush};
 
 use crate::surface::dmabuf::Offered;
-use crate::surface::timing;
 
 pub use crate::handles::{Handle, Slots};
 pub use activation::{REFUSED, TOKEN_LIFETIME, Tokens};
 pub use answers::{Answer, Answers};
 pub use client::Client;
+pub use clocks::Clocks;
 pub use constraints::{Constraint, Dismissed, Grip, Held, Inhibitor, Motion};
 pub use context::Cx;
 pub use cursor::{Cursor, shape_name};
@@ -70,7 +71,7 @@ pub use ipc::{Asked, Ipc, SettingInfo, Snapshot, WindowInfo, WorkspaceInfo};
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lent::Lent;
 pub use lock::{Lock, LockRef, LockSurface};
-pub use management::{Choice, Draft, Told};
+pub use management::{Choice, Configured, Draft, Told};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
 pub use outputs::{Output, OutputInfo, Outputs};
 pub use pixels::ClientPixels;
@@ -175,8 +176,7 @@ impl Server {
                 frames: 0,
                 reading: false,
                 composed: 0,
-                display: None,
-                latency: timing::Latency::default(),
+                clocks: Default::default(),
                 remains: Remains::default(),
             },
             line: Vec::new(),
@@ -271,7 +271,8 @@ impl Server {
         // Out of sight, no time brings it on.
         let timed = matches!(hold.wait, Waits::Time) && !surfaces.parked(hold.surface);
         let target = surfaces.timed(hold.surface).filter(|_| timed)?;
-        Some(self.shared.release_at(target))
+        let on = surfaces.output_of(hold.surface);
+        Some(self.shared.clocks.release_at(on, target))
     }
 
     /// When the first commit waiting for its time is due.

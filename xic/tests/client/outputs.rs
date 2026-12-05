@@ -16,13 +16,16 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
             manager::Event::Finished => Seen::Finished(object),
         }),
         Iface::ZwlrOutputHeadV1 => Some(match head::Event::parse(opcode, args).unwrap() {
-            head::Event::Name { name } => Seen::Head("name", name.to_owned()),
+            head::Event::Name { name } => Seen::Head(object, "name", name.to_owned()),
             head::Event::Mode { mode } => Seen::Introduced(mode, Iface::ZwlrOutputModeV1),
             head::Event::CurrentMode { mode } => Seen::CurrentMode(mode),
-            head::Event::Enabled { enabled } => Seen::Head("enabled", enabled.to_string()),
-            head::Event::Position { x, y } => Seen::Head("position", format!("{x},{y}")),
-            head::Event::Transform { transform } => Seen::Head("transform", transform.to_string()),
-            head::Event::Scale { scale } => Seen::Head("scale", scale.0.to_string()),
+            head::Event::Enabled { enabled } => Seen::Head(object, "enabled", enabled.to_string()),
+            head::Event::Position { x, y } => Seen::Head(object, "position", format!("{x},{y}")),
+            head::Event::Transform { transform } => {
+                Seen::Head(object, "transform", transform.to_string())
+            }
+            head::Event::Scale { scale } => Seen::Head(object, "scale", scale.0.to_string()),
+            head::Event::Finished => Seen::HeadGone(object),
             _ => return None,
         }),
         Iface::ZwlrOutputModeV1 => Some(match mode::Event::parse(opcode, args).unwrap() {

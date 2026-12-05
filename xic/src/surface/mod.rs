@@ -189,6 +189,11 @@ impl Surfaces {
         root.is_some_and(|r| r.shown && !behind(r)) && self.mapped(id)
     }
 
+    /// The monitor the surface's tree is on; 0 if none in particular.
+    pub fn output_of(&self, id: SurfaceId) -> u32 {
+        self.all.get(self.root(id)).map_or(0, |r| r.output)
+    }
+
     /// Whether the refresh being dealt with is also this surface's.
     pub fn on_beat(&self, id: SurfaceId) -> bool {
         self.beat.is_none_or(|beat| {

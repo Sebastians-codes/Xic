@@ -178,7 +178,9 @@ fn drop_destroyed(resources: &mut Resources, surface: SurfaceId) {
 fn early(cx: &Cx<'_>, surface: SurfaceId) -> bool {
     let surfaces = &cx.resources.surfaces;
     let target = surfaces.timed(surface);
-    target.is_some_and(|t| surfaces.parked(surface) || cx.shared.release_at(t) > cx.shared.now)
+    let on = surfaces.output_of(surface);
+    let clocks = &cx.shared.clocks;
+    target.is_some_and(|t| surfaces.parked(surface) || clocks.release_at(on, t) > cx.shared.now)
 }
 
 /// Applies the surface's pending state, now or, while its buffer is still

@@ -161,3 +161,13 @@ fn a_work_area_belongs_to_the_monitor_it_is_given_for() {
     desktop.set_work_area("DP-9", Rect::new(0, 0, 1, 1));
     assert!(tiles(&desktop, "monitor* nested").contains("work 1000x600+0+0"));
 }
+
+#[test]
+fn a_scaled_monitor_leaves_no_gap_and_a_new_one_goes_right_of_the_places() {
+    let mut desktop = two();
+    desktop.set_scale_of(OWN, 150);
+    let other = desktop.monitor(1).expect("there");
+    assert_eq!(other.origin(), Point { x: 800, y: 0 });
+    // As if both were as they were placed: scaling back overlaps nothing.
+    assert_eq!(desktop.free_right(2), 1600);
+}

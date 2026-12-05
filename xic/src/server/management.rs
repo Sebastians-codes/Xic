@@ -1,6 +1,6 @@
-//! `wlr-output-management`: the monitor as tools that arrange monitors see
-//! it, and what they may change of it. Nested, the mode is the host window's
-//! and there is one monitor: only its scale can be set.
+//! `wlr-output-management`: the monitors as tools that arrange monitors see
+//! them, and what they may change of them. A head for each, which comes and
+//! goes with it; only their scales can be set.
 
 use wire::codec::Fixed;
 use wire::proto::{
@@ -8,7 +8,7 @@ use wire::proto::{
     zwlr_output_manager_v1 as manager, zwlr_output_mode_v1 as mode_v1,
 };
 
-use super::{Cx, Data, Fault, Object, OutputInfo, Server, Wish};
+use super::{Cx, Data, Fault, Object, OutputInfo, Server, Shared, Wish};
 use crate::render::scale;
 
 /// The versions that added the head's make and model, a mode's and a head's
@@ -17,33 +17,58 @@ const NAMED_SINCE: u32 = 2;
 const RELEASE_SINCE: u32 = 3;
 const SYNC_SINCE: u32 = 4;
 
-/// What a bound manager has been told: its head and that head's mode, none
-/// while there is no monitor.
+/// What a bound manager has been told: a head for each monitor, and the
+/// serial of the last `done`.
 #[derive(Debug, Default, Clone)]
 pub struct Told {
-    head: u32,
-    mode: u32,
-    info: Option<OutputInfo>,
+    heads: Vec<Head>,
+    serial: u32,
 }
 
-/// What a configuration being put together says of the head.
-#[derive(Debug, Default, Clone, Copy)]
+/// A head of ours: the output it is, its current mode, and what was said.
+#[derive(Debug, Clone)]
+struct Head {
+    output: u32,
+    object: u32,
+    mode: u32,
+    info: OutputInfo,
+}
+
+/// What a configuration being put together says.
+#[derive(Debug, Default, Clone)]
 pub struct Draft {
     /// The configuration serial it was made for.
     pub serial: u32,
     pub used: bool,
-    pub head: Choice,
+    pub heads: Vec<Configured>,
     /// Something asked cannot be done here.
     pub wrong: bool,
+}
+
+/// What it says of one head.
+#[derive(Debug, Clone, Copy)]
+pub struct Configured {
+    /// The registry name of the head's output.
+    pub output: u32,
+    pub choice: Choice,
     pub scale: Option<u32>,
     /// A bit for each property set, which may be set once.
     pub set: u8,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+impl Configured {
+    pub fn new(output: u32, choice: Choice) -> Self {
+        Configured {
+            output,
+            choice,
+            scale: None,
+            set: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
-    #[default]
-    Unmentioned,
     Enabled,
     Disabled,
 }
@@ -66,35 +91,36 @@ impl Cx<'_> {
         self.objects.get(object).map_or(1, |o| o.version)
     }
 
-    /// A manager is bound: it hears of the head, and then `done`.
+    /// A manager is bound: it hears of every head, and then `done`.
     pub fn manage_outputs(&mut self, manager: u32) -> Result<(), Fault> {
         let mut told = Told::default();
-        let info = self.shared.outputs.iter().next().map(|o| o.info.clone());
-        if let Some(info) = info {
-            self.introduce_head(manager, &mut told, &info)?;
+        for (output, info) in outputs(self.shared) {
+            told.heads.push(self.introduce_head(manager, output, info)?);
         }
-        self.resources
-            .set(manager, Data::OutputManager(Box::new(told)));
-        self.outputs_done(manager)
+        self.outputs_done(manager, told)
     }
 
-    fn outputs_done(&mut self, object: u32) -> Result<(), Fault> {
-        let serial = self.shared.outputs.serial();
-        self.send(object, |out| manager::ev::done(out, object, serial))
+    /// Ends what belongs together, and keeps what has been told.
+    fn outputs_done(&mut self, manager: u32, mut told: Told) -> Result<(), Fault> {
+        told.serial = self.shared.outputs.serial();
+        let serial = told.serial;
+        self.resources
+            .set(manager, Data::OutputManager(Box::new(told)));
+        self.send(manager, |out| manager::ev::done(out, manager, serial))
     }
 
     fn introduce_head(
         &mut self,
         manager: u32,
-        told: &mut Told,
-        info: &OutputInfo,
-    ) -> Result<(), Fault> {
+        output: u32,
+        info: OutputInfo,
+    ) -> Result<Head, Fault> {
         let version = self.version_of(manager);
         let full = || Fault::implementation(manager, "too many objects of ours");
         let head = self
             .server_object(Iface::ZwlrOutputHeadV1, version)
             .ok_or_else(full)?;
-        self.resources.set(head, Data::OutputHead);
+        self.resources.set(head, Data::OutputHead(output));
         self.send(manager, |out| manager::ev::head(out, manager, head))?;
         self.send(head, |out| {
             head_v1::ev::name(out, head, &info.name)?;
@@ -105,11 +131,12 @@ impl Cx<'_> {
             }
             Ok(())
         })?;
-        told.head = head;
-        told.mode = self.introduce_mode(head, info).ok_or_else(full)??;
+        let mode = self
+            .introduce_mode(head, output, &info)
+            .ok_or_else(full)??;
         self.send(head, |out| {
             head_v1::ev::enabled(out, head, 1)?;
-            head_v1::ev::current_mode(out, head, told.mode)?;
+            head_v1::ev::current_mode(out, head, mode)?;
             head_v1::ev::position(out, head, info.position.0, info.position.1)?;
             head_v1::ev::transform(out, head, 0)?;
             head_v1::ev::scale(out, head, fixed(info.scale))?;
@@ -118,16 +145,25 @@ impl Cx<'_> {
             }
             Ok(())
         })?;
-        told.info = Some(info.clone());
-        Ok(())
+        Ok(Head {
+            output,
+            object: head,
+            mode,
+            info,
+        })
     }
 
     /// A new mode of `head`: the window as it is. `None` if the client holds
     /// too many objects of ours.
-    fn introduce_mode(&mut self, head: u32, info: &OutputInfo) -> Option<Result<u32, Fault>> {
+    fn introduce_mode(
+        &mut self,
+        head: u32,
+        output: u32,
+        info: &OutputInfo,
+    ) -> Option<Result<u32, Fault>> {
         let version = self.version_of(head);
         let mode = self.server_object(Iface::ZwlrOutputModeV1, version)?;
-        self.resources.set(mode, Data::OutputMode);
+        self.resources.set(mode, Data::OutputMode(output));
         let sent = self
             .send(head, |out| head_v1::ev::mode(out, head, mode))
             .and_then(|()| {
@@ -140,40 +176,77 @@ impl Cx<'_> {
         Some(sent.map(|()| mode))
     }
 
-    /// Tells manager `object` how the monitor changed.
-    fn retell(&mut self, object: u32, info: &OutputInfo) -> Result<(), Fault> {
-        let Data::OutputManager(told) = self.resources.data(object) else {
+    /// Tells a manager how the monitors changed since it last heard.
+    fn retell(&mut self, manager: u32) -> Result<(), Fault> {
+        let Data::OutputManager(told) = self.resources.data(manager) else {
             return Ok(());
         };
-        let mut told = (**told).clone();
-        let Some(before) = told.info.clone() else {
-            self.introduce_head(object, &mut told, info)?;
-            self.resources
-                .set(object, Data::OutputManager(Box::new(told)));
-            return self.outputs_done(object);
-        };
-        if (before.window, before.refresh, before.scale) == (info.window, info.refresh, info.scale)
-        {
+        let mut told = Told::clone(told);
+        if told.serial == self.shared.outputs.serial() {
             return Ok(());
         }
-        let head = told.head;
+        let now = outputs(self.shared);
+        let mut heads = std::mem::take(&mut told.heads);
+        for mut head in heads.drain(..) {
+            match now.iter().find(|o| o.0 == head.output) {
+                Some((_, info)) => {
+                    self.change_head(&mut head, info)?;
+                    told.heads.push(head);
+                }
+                None => self.retire_head(&head)?,
+            }
+        }
+        for (output, info) in now {
+            if !told.heads.iter().any(|h| h.output == output) {
+                told.heads.push(self.introduce_head(manager, output, info)?);
+            }
+        }
+        self.outputs_done(manager, told)
+    }
+
+    /// Says of a head what is not as it was.
+    fn change_head(&mut self, head: &mut Head, info: &OutputInfo) -> Result<(), Fault> {
+        let (before, object) = (head.info.clone(), head.object);
+        // Released already by a client quick about it.
+        if self.objects.get(object).is_none() {
+            return Ok(());
+        }
         if (before.window, before.refresh) != (info.window, info.refresh) {
             // A client that releases none keeps its old picture for now.
-            let Some(mode) = self.introduce_mode(head, info) else {
+            let Some(mode) = self.introduce_mode(object, head.output, info) else {
                 return Ok(());
             };
-            let old = std::mem::replace(&mut told.mode, mode?);
-            let mode = told.mode;
-            self.send(head, |out| head_v1::ev::current_mode(out, head, mode))?;
+            let old = std::mem::replace(&mut head.mode, mode?);
+            let mode = head.mode;
+            self.send(object, |out| head_v1::ev::current_mode(out, object, mode))?;
             self.retire_mode(old)?;
         }
-        if before.scale != info.scale {
-            self.send(head, |out| head_v1::ev::scale(out, head, fixed(info.scale)))?;
+        if before.position != info.position {
+            let (x, y) = info.position;
+            self.send(object, |out| head_v1::ev::position(out, object, x, y))?;
         }
-        told.info = Some(info.clone());
-        self.resources
-            .set(object, Data::OutputManager(Box::new(told)));
-        self.outputs_done(object)
+        if before.scale != info.scale {
+            let scale = fixed(info.scale);
+            self.send(object, |out| head_v1::ev::scale(out, object, scale))?;
+        }
+        head.info = info.clone();
+        Ok(())
+    }
+
+    /// A monitor went: so do its head and that head's mode.
+    fn retire_head(&mut self, head: &Head) -> Result<(), Fault> {
+        self.retire_mode(head.mode)?;
+        let object = head.object;
+        if self.objects.get(object).is_none() {
+            return Ok(());
+        }
+        let version = self.version_of(object);
+        self.send(object, |out| head_v1::ev::finished(out, object))?;
+        // Older clients cannot say they are done with it: it ends here.
+        match version < RELEASE_SINCE {
+            true => self.destroy(object),
+            false => Ok(()),
+        }
     }
 
     fn retire_mode(&mut self, mode: u32) -> Result<(), Fault> {
@@ -190,20 +263,41 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether `mode` is the one some manager of the client has as current.
-    pub fn current_mode(&self, mode: u32) -> bool {
-        self.objects.iter().any(
-            |(id, _)| matches!(self.resources.data(id), Data::OutputManager(t) if t.mode == mode),
-        )
+    /// Whether `mode` is the one some manager of the client has as current of
+    /// the head of `output`.
+    pub fn current_mode(&self, mode: u32, output: u32) -> bool {
+        self.objects.iter().any(|(id, _)| {
+            let Data::OutputManager(told) = self.resources.data(id) else {
+                return false;
+            };
+            let mut heads = told.heads.iter();
+            heads.any(|h| h.output == output && h.mode == mode)
+        })
+    }
+
+    /// Whether a configuration says nothing of a monitor it must: of any at
+    /// all, or, made for the monitors as they are, of one of them.
+    pub fn left_out(&self, draft: &Draft) -> bool {
+        let said = |output| draft.heads.iter().any(|h| h.output == output);
+        let mut there = self.shared.outputs.iter();
+        match draft.serial == self.shared.outputs.serial() {
+            true => there.any(|o| !said(o.global)),
+            false => draft.heads.is_empty() && there.next().is_some(),
+        }
     }
 
     /// Answers an `apply` or a `test` of configuration `object`.
-    pub fn judge_outputs(&mut self, object: u32, draft: Draft, apply: bool) -> Result<(), Fault> {
+    pub fn judge_outputs(&mut self, object: u32, draft: &Draft, apply: bool) -> Result<(), Fault> {
         let stale = draft.serial != self.shared.outputs.serial();
-        let cannot = draft.wrong || draft.head == Choice::Disabled || self.shared.lock.covered();
+        let disables = draft.heads.iter().any(|h| h.choice == Choice::Disabled);
+        let cannot = draft.wrong || disables || self.shared.lock.covered();
         if !stale && !cannot && apply {
-            let wish = draft.scale.map(Wish::Scale);
-            self.shared.wishes.extend(wish);
+            for head in &draft.heads {
+                let on = self.shared.outputs.get(head.output).map(|o| o.info.number);
+                if let (Some(monitor), Some(scale)) = (on, head.scale) {
+                    self.shared.wishes.push(Wish::Scale { monitor, scale });
+                }
+            }
         }
         self.send(object, |out| match (stale, cannot) {
             (true, _) => configuration::ev::cancelled(out, object),
@@ -213,17 +307,19 @@ impl Cx<'_> {
     }
 }
 
+/// The monitors as clients see them, by registry name.
+fn outputs(shared: &Shared) -> Vec<(u32, OutputInfo)> {
+    let all = shared.outputs.iter();
+    all.map(|o| (o.global, o.info.clone())).collect()
+}
+
 impl Server {
-    /// The monitor changed: everyone who arranges monitors hears.
+    /// The monitors changed: everyone who arranges them hears.
     pub(super) fn tell_managers(&mut self) {
-        let info = self.shared.outputs.iter().next().map(|o| o.info.clone());
-        let Some(info) = info else {
-            return;
-        };
         self.each_client(|cx| {
             cx.each(
                 |d| matches!(d, Data::OutputManager(_)),
-                |cx, object, _| cx.retell(object, &info),
+                |cx, object, _| cx.retell(object),
             )
         });
     }

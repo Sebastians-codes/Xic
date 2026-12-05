@@ -161,6 +161,14 @@ first. Build output, recordings (`*.xicrec`) and profiling files are
 git-ignored (fedup's `.gitignore`); a recording that becomes a regression
 test is copied into `tests/` on purpose.
 
+## Monitors
+
+Where a backend puts a monitor is its place at the scale it gives it. A chosen
+scale changes logical sizes, so the monitors right of and below one follow its
+edge (`desktop/monitors/spread.rs`): a gap there would be one the pointer
+cannot cross. `xic set scale` scales every monitor; `wlr-output-management`
+one by one. Both are remembered while xic runs.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

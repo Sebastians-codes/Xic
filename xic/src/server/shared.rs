@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use super::*;
 use crate::backend::fence::Timelines;
-use crate::surface::timing;
 
 /// What requests of every client may read and change.
 #[derive(Debug)]
@@ -85,10 +84,8 @@ pub struct Shared {
     /// The number of the latest picture made for a display that says when it
     /// shows them; 0 if none was.
     pub composed: u64,
-    /// The latest refresh it showed one at, and the nanoseconds between two.
-    pub display: Option<(Duration, u32)>,
-    /// How long after being made it shows them.
-    pub latency: timing::Latency,
+    /// The refreshes of each monitor's display.
+    pub clocks: super::Clocks,
     /// What is kept of closed windows while they fade out.
     pub remains: super::Remains,
 }
@@ -103,11 +100,6 @@ impl Shared {
             Iface::WpLinuxDrmSyncobjManagerV1 => self.dmabuf.is_some() && self.timelines.is_some(),
             _ => true,
         }
-    }
-
-    /// When a commit not to be shown before `target` may take effect.
-    pub fn release_at(&self, target: Duration) -> Duration {
-        timing::release_for(target, self.display, self.latency.refreshes())
     }
 
     pub fn next_serial(&mut self) -> u32 {

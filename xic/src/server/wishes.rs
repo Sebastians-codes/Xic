@@ -32,8 +32,11 @@ pub enum Wish {
         fullscreen: bool,
     },
     Unmapped(WindowRef),
-    /// The monitor is to be scaled, in 120ths.
-    Scale(u32),
+    /// A monitor, by its backend's number, is to be scaled, in 120ths.
+    Scale {
+        monitor: u32,
+        scale: u32,
+    },
     /// Something xic's shell asks.
     Shell(ShellWish),
     /// A valid activation: bring the window to the user.

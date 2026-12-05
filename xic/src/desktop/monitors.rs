@@ -3,6 +3,10 @@
 //! pointer and where windows are said to be are in the coordinates of all
 //! monitors; only a monitor's scene is in its own.
 
+mod scales;
+mod scaling;
+mod spread;
+
 use layout::{Action, MonitorId, MonitorInfo, MonitorName, Point, Rect, Size};
 
 use super::Desktop;
@@ -42,7 +46,11 @@ pub struct Monitor {
     number: u32,
     name: MonitorName,
     window: Size,
+    /// Where it lies now.
     origin: Point,
+    /// Where its backend put it, and the scale that was meant for.
+    home: Point,
+    base: u32,
     scale: u32,
     refresh: i32,
     /// `window` in logical pixels; nothing until the backend says.
@@ -74,6 +82,8 @@ impl Monitor {
             },
             window: plug.window,
             origin: plug.origin,
+            home: plug.origin,
+            base: plug.scale.clamp(scale::ONE, scale::MOST),
             scale: plug.scale.clamp(scale::ONE, scale::MOST),
             refresh: plug.refresh.max(1),
             size: Size::default(),
@@ -127,6 +137,12 @@ impl Monitor {
         Rect::new(self.origin.x, self.origin.y, self.size.w, self.size.h)
     }
 
+    /// Where its backend put it, as large as it was meant to be there.
+    fn home_bounds(&self) -> Rect {
+        let size = scale::logical_size(self.window, self.base);
+        Rect::new(self.home.x, self.home.y, size.w, size.h)
+    }
+
     pub fn contains(&self, at: Point) -> bool {
         let r = self.bounds();
         (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y)
@@ -143,6 +159,7 @@ impl Monitor {
             window: (self.window.w, self.window.h),
             scale: self.scale,
             refresh: self.refresh,
+            number: self.number,
         }
     }
 
@@ -167,6 +184,7 @@ pub(super) struct Monitors {
     list: Vec<Monitor>,
     /// Counts what changed of any, for those who tell clients.
     version: u64,
+    chosen: scales::Chosen,
     /// A monitor has been there before.
     any: bool,
 }
@@ -176,6 +194,7 @@ impl Default for Monitors {
         Monitors {
             list: vec![Monitor::own()],
             version: 0,
+            chosen: scales::Chosen::default(),
             any: false,
         }
     }
@@ -229,6 +248,14 @@ impl Desktop {
         self.monitors.there().find(|m| m.number == number)
     }
 
+    /// Where a monitor with no place of its own is to be put: right of all
+    /// but `number` as they were placed, whatever their scales are now.
+    pub fn free_right(&self, number: u32) -> i32 {
+        let others = self.monitors.there().filter(|m| m.number != number);
+        let ends = others.map(|m| m.home_bounds().right());
+        ends.max().unwrap_or(0)
+    }
+
     pub fn monitor_at(&self, point: Point) -> Option<&Monitor> {
         self.monitors.at(point)
     }
@@ -249,15 +276,18 @@ impl Desktop {
         self.monitors.own().size
     }
 
-    /// Of that one, in 120ths.
+    /// The scale of the first monitor there is, the backend's own if it is,
+    /// in 120ths.
     pub fn scale(&self) -> u32 {
-        self.monitors.own().scale
+        let first = self.monitors.there().next();
+        first.unwrap_or_else(|| self.monitors.own()).scale
     }
 
     pub(super) fn resize(&mut self, number: u32, window: Size) {
         if let Some(at) = self.monitors.find(number) {
             self.monitors.list[at].window = window;
             self.fit(at);
+            self.spread();
         }
     }
 
@@ -267,7 +297,8 @@ impl Desktop {
         if !self.monitors.admits(plug) {
             return false;
         }
-        let fresh = Monitor::new(plug);
+        let mut fresh = Monitor::new(plug);
+        fresh.scale = self.monitors.chosen.of(&fresh.name, fresh.scale);
         let at = match self.monitors.find(plug.number) {
             Some(at) => {
                 // Another monitor on the same number: the old one went.
@@ -277,6 +308,7 @@ impl Desktop {
                 } else {
                     let old = &mut self.monitors.list[at];
                     (old.window, old.origin) = (fresh.window, fresh.origin);
+                    (old.home, old.base) = (fresh.home, fresh.base);
                     (old.scale, old.refresh) = (fresh.scale, fresh.refresh);
                     old.size = Size::default();
                 }
@@ -288,6 +320,7 @@ impl Desktop {
             }
         };
         self.fit(at);
+        self.spread();
         true
     }
 
@@ -301,6 +334,7 @@ impl Desktop {
         }
         self.disconnect(at);
         self.monitors.list.remove(at);
+        self.spread();
     }
 
     fn disconnect(&mut self, at: usize) {
@@ -345,20 +379,14 @@ impl Desktop {
     /// can say where its monitors are.
     pub fn set_origin(&mut self, origin: Point) {
         let own = &mut self.monitors.list[0];
-        if origin != own.origin {
-            own.origin = origin;
+        if origin != own.home {
+            (own.home, own.origin) = (origin, origin);
             self.monitors.version += 1;
             if own.there() {
                 self.connect(0);
+                self.spread();
             }
         }
-    }
-
-    /// Scales the backend's own monitor, in 120ths.
-    pub fn set_scale(&mut self, scale: u32) {
-        self.monitors.list[0].scale = scale.clamp(scale::ONE, scale::MOST);
-        self.fit(0);
-        self.settings_touched();
     }
 
     /// The windows tile within `work`, in the monitors' coordinates, on the

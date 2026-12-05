@@ -202,7 +202,8 @@ pub enum Seen {
     Dumped(String),
     /// What `zwlr_output_manager_v1` and its objects said.
     Arranged(u32),
-    Head(&'static str, String),
+    Head(u32, &'static str, String),
+    HeadGone(u32),
     CurrentMode(u32),
     ModeSize(u32, (i32, i32)),
     Judged(&'static str),

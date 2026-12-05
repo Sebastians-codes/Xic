@@ -1,0 +1,54 @@
+//! Scaling the monitors, and moving those beside one whose size that changes.
+
+use super::{Desktop, spread};
+
+impl Desktop {
+    /// Scales every monitor, and those still to come, in 120ths.
+    pub fn set_scale(&mut self, scale: u32) {
+        self.monitors.chosen.every(scale);
+        for at in 0..self.monitors.list.len() {
+            self.rescale(at);
+        }
+        self.spread();
+        self.settings_touched();
+    }
+
+    /// Scales monitor `number` alone, which keeps that if it comes back.
+    pub fn set_scale_of(&mut self, number: u32, scale: u32) {
+        let Some(at) = self.monitors.find(number) else {
+            return;
+        };
+        let name = self.monitors.list[at].name.clone();
+        self.monitors.chosen.own(&name, scale);
+        self.rescale(at);
+        self.spread();
+        self.settings_touched();
+    }
+
+    /// Gives a monitor the scale chosen for it.
+    fn rescale(&mut self, at: usize) {
+        let monitor = &self.monitors.list[at];
+        let scale = self.monitors.chosen.of(&monitor.name, monitor.scale);
+        self.monitors.list[at].scale = scale;
+        self.fit(at);
+    }
+
+    /// Moves the monitors that are there to where their sizes leave them.
+    pub(super) fn spread(&mut self) {
+        let list = &self.monitors.list;
+        let there: Vec<usize> = (0..list.len()).filter(|&at| list[at].there()).collect();
+        let placed = there.iter().map(|&at| spread::Placed {
+            home: list[at].home_bounds(),
+            size: list[at].size,
+        });
+        let origins = spread::origins(&placed.collect::<Vec<_>>());
+        for (at, origin) in there.into_iter().zip(origins) {
+            if self.monitors.list[at].origin != origin {
+                self.monitors.list[at].origin = origin;
+                self.monitors.version += 1;
+                self.dirty = true;
+                self.connect(at);
+            }
+        }
+    }
+}

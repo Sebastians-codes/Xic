@@ -1,5 +1,5 @@
-//! `zwlr_output_configuration_head_v1`: what is asked of the head. Here only
-//! the scale can differ from what is; anything else asked to be otherwise
+//! `zwlr_output_configuration_head_v1`: what is asked of a head. Here only
+//! its scale can differ from what is; anything else asked to be otherwise
 //! makes the configuration fail.
 
 use wire::proto::zwlr_output_configuration_head_v1::{Request, error};
@@ -15,15 +15,20 @@ const SCALE: u8 = 8;
 const SYNC: u8 = 16;
 
 /// What a request asks: of which property, and whether it can be had.
-fn asked(cx: &Cx<'_>, id: u32, request: Request) -> Result<(u8, bool, Option<u32>), Fault> {
+fn asked(
+    cx: &Cx<'_>,
+    id: u32,
+    output: u32,
+    request: Request,
+) -> Result<(u8, bool, Option<u32>), Fault> {
     let refuse = |code, why| Err(Fault::protocol(id, code, why));
-    let monitor = cx.shared.outputs.iter().next().map(|o| &o.info);
+    let monitor = cx.shared.outputs.get(output).map(|o| &o.info);
     Ok(match request {
         Request::SetMode { mode } => {
-            if !matches!(cx.resources.data(mode), Data::OutputMode) {
+            if !matches!(cx.resources.data(mode), Data::OutputMode(of) if *of == output) {
                 return refuse(error::INVALID_MODE, "not a mode of the head");
             }
-            (MODE, cx.current_mode(mode), None)
+            (MODE, cx.current_mode(mode, output), None)
         }
         Request::SetCustomMode {
             width,
@@ -66,20 +71,23 @@ fn asked(cx: &Cx<'_>, id: u32, request: Request) -> Result<(u8, bool, Option<u32
 }
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<(), Fault> {
-    let (property, can, scale) = asked(cx, id, request)?;
-    let Data::ConfigHead(of) = *cx.resources.data(id) else {
+    let Data::ConfigHead(of, output) = *cx.resources.data(id) else {
         return Err(Fault::invalid_object(id, "not a configured head"));
     };
+    let (property, can, scale) = asked(cx, id, output, request)?;
     let Data::OutputConfig(draft) = cx.resources.data(of) else {
         return Ok(());
     };
-    let mut draft: Draft = **draft;
-    if draft.set & property != 0 {
+    let mut draft = Draft::clone(draft);
+    let Some(head) = draft.heads.iter_mut().find(|h| h.output == output) else {
+        return Ok(());
+    };
+    if head.set & property != 0 {
         return Err(Fault::protocol(id, error::ALREADY_SET, "set twice"));
     }
-    draft.set |= property;
+    head.set |= property;
+    head.scale = scale.or(head.scale);
     draft.wrong |= !can;
-    draft.scale = scale.or(draft.scale);
     cx.resources.set(of, Data::OutputConfig(Box::new(draft)));
     Ok(())
 }

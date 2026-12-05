@@ -658,9 +658,9 @@ settings), and the xiq backend for xic.
 lock, idle, settings; killing the locker leaves the screen locked.
 
 Output management is `wlr-output-management`, for the programs xic starts
-only (so not `wlr-randr` typed in a terminal): nested, the mode is the host
-window's and only the scale, 1 to 3, can be set; anything else asked to be
-otherwise, or while locked, answers `failed`. A scaled monitor is laid out in
+only (so not `wlr-randr` typed in a terminal): a head for each monitor, and
+only its scale, 1 to 3, can be set; anything else asked to be otherwise, or
+while locked, answers `failed`. `xic set scale` scales every monitor. A scaled monitor is laid out in
 logical pixels and the finished scene scaled to the window's, sampling the
 nearest pixel, so at a fractional scale a client's picture can be a pixel
 off. The shell is told every setting of `xic set`, from the same table, and
@@ -804,9 +804,11 @@ blank where there is none. Moving the pointer onto a monitor focuses it.
 Surfaces hear which monitor they are on and its scale, and a monitor's frames
 and presentation reach only its own. Picture numbers are not shared between
 monitors. A locker is told `locked` only once every monitor there is has shown
-a picture of it covered; one plugged in meanwhile has to as well. Not yet:
-output management of more than the first monitor, the scale setting of any
-other, and commit timing by each monitor's own clock.
+a picture of it covered; one plugged in meanwhile has to as well. A chosen
+scale stays with a monitor that goes and comes back, and a monitor keeps its
+distance to those left of and above it as scales change their logical sizes
+(`desktop/monitors/spread.rs`). A commit waiting for its time is let go by the
+refreshes of the monitor its surface is on (`server/clocks.rs`).
 **Done when:** xic starts from a TTY on the laptop and runs a session with
 the internal panel at 165 Hz + HDMI at 60 Hz, survives VT switches and
 replugging a monitor, a forced panic returns a working TTY, and a game in

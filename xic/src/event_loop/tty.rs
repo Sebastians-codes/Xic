@@ -75,14 +75,9 @@ impl EventLoop {
     /// A monitor of the display's: put where the config has it, else to the
     /// right of what there is.
     fn plug_display(&mut self, shown: &Shown) {
-        let origin = config::place(&shown.id).unwrap_or_else(|| {
-            let others = self.desktop.monitors();
-            let others = others.filter(|m| m.number() != shown.number);
-            let right = others.map(|m| m.bounds().right()).max();
-            Point {
-                x: right.unwrap_or(0),
-                y: 0,
-            }
+        let origin = config::place(&shown.id).unwrap_or_else(|| Point {
+            x: self.desktop.free_right(shown.number),
+            y: 0,
         });
         self.plug_monitor(Plug {
             number: shown.number,

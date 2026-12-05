@@ -80,7 +80,7 @@ impl Desktop {
         self.now = now;
         match wish {
             Wish::Shell(wish) => self.shell_wish(wish),
-            Wish::Scale(scale) => self.set_scale(scale),
+            Wish::Scale { monitor, scale } => self.set_scale_of(monitor, scale),
             Wish::Mapped { window, fullscreen } => {
                 self.clients.arriving = Some(window);
                 self.apply(Action::OpenWindow);

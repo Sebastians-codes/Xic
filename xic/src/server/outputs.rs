@@ -19,6 +19,8 @@ pub struct OutputInfo {
     pub scale: u32,
     /// Millihertz.
     pub refresh: i32,
+    /// Its backend's number for it.
+    pub number: u32,
 }
 
 impl OutputInfo {
@@ -112,6 +114,7 @@ mod tests {
             window: (width, 100),
             scale: 120,
             refresh: 60_000,
+            number: 0,
         }
     }
 

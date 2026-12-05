@@ -84,9 +84,8 @@ impl EventLoop {
             let desktop = &self.desktop;
             self.server
                 .retain_outputs(|name| desktop.monitors().any(|m| m.connector() == name));
-            for monitor in self.desktop.monitors() {
-                self.server.set_output(monitor.output());
-            }
+            self.server
+                .set_outputs(desktop.monitors().map(|m| m.output()));
         }
         let focused = self.desktop.focused_monitor();
         self.server.focus_output(focused.map(|m| m.connector()));

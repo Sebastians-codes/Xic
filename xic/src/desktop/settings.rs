@@ -89,7 +89,7 @@ const KEYS: [Key; 25] = [
     Key {
         name: "scale",
         shape: "number 1 3 0.25",
-        takes: "of the monitor, 1 to 3",
+        takes: "of every monitor, 1 to 3",
         read: |v| monitor_scale(v).map(Change::Scale),
         show: |now| (f64::from(now.scale) / f64::from(scale::ONE)).to_string(),
     },
