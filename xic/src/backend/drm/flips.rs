@@ -1,12 +1,19 @@
 //! Which of the two scanout images is on screen, drawn or awaited, and when
 //! the next picture may be made. Pure.
 
+use std::time::Duration;
+
 /// The images kept: one on screen while the other is drawn.
 pub const IMAGES: usize = 2;
 
 /// How many commits in a row the kernel may refuse before there is no use in
 /// trying on.
 pub const REFUSALS: u8 = 3;
+
+/// How long after the first refused commit the next one is made, and after
+/// each one more: what refused it may pass, as a display still being set up
+/// at boot.
+const WAITS: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(1)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Commit {
@@ -30,6 +37,17 @@ pub struct Flips {
     unset: bool,
     /// Commits refused since a flip last went through.
     refusals: u8,
+    wait: Wait,
+}
+
+/// What a refused commit holds the next picture back for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    #[default]
+    Nothing,
+    /// A time yet to be named.
+    Time,
+    Until(Duration),
 }
 
 impl Flips {
@@ -48,7 +66,8 @@ impl Flips {
 
     /// Whether another picture can be made now.
     pub fn ready(&self) -> bool {
-        !self.paused && !self.hopeless() && self.drawing.is_none() && self.pending.is_none()
+        let held = self.hopeless() || self.wait != Wait::Nothing;
+        !self.paused && !held && self.drawing.is_none() && self.pending.is_none()
     }
 
     /// The image on screen.
@@ -97,12 +116,39 @@ impl Flips {
         }
         self.pending = Some(commit);
         self.unset = false;
+        self.wait = Wait::Nothing;
     }
 
-    /// The kernel refused a commit: the next one sets the mode anew.
+    /// The kernel refused a commit: the next one sets the mode anew, once
+    /// some time has passed.
     pub fn refused(&mut self) {
         self.unset = true;
         self.refusals = self.refusals.saturating_add(1);
+        self.wait = match self.hopeless() {
+            true => Wait::Nothing,
+            false => Wait::Time,
+        };
+    }
+
+    /// When the next picture may be made after a refused commit, counted
+    /// from `now` the first time this is asked; `None` if nothing holds it.
+    pub fn held_until(&mut self, now: Duration) -> Option<Duration> {
+        if self.wait == Wait::Time {
+            let at = usize::from(self.refusals.saturating_sub(1));
+            let wait = WAITS[at.min(WAITS.len() - 1)];
+            self.wait = Wait::Until(now.saturating_add(wait));
+        }
+        match self.wait {
+            Wait::Until(at) => Some(at),
+            Wait::Nothing | Wait::Time => None,
+        }
+    }
+
+    /// Lets the next picture be made if its time has come by `now`.
+    pub fn release(&mut self, now: Duration) {
+        if matches!(self.wait, Wait::Until(at) if at <= now) {
+            self.wait = Wait::Nothing;
+        }
     }
 
     /// Nothing is on the screen any more: the next picture is a whole one.
@@ -137,6 +183,7 @@ impl Flips {
         self.paused = false;
         self.unset = true;
         self.refusals = 0;
+        self.wait = Wait::Nothing;
     }
 
     pub fn paused(&self) -> bool {
@@ -188,34 +235,64 @@ mod tests {
         assert!(!flips.ready());
     }
 
+    const MS: Duration = Duration::from_millis(1);
+
+    /// A commit refused at `now`, and the wait it asks for sat out; when
+    /// that was over.
+    fn refused_at(flips: &mut Flips, now: Duration) -> Duration {
+        flips.refused();
+        let at = flips.held_until(now).unwrap_or(now);
+        flips.release(at);
+        at
+    }
+
     #[test]
-    fn accepts_another_try_with_a_mode_set_after_a_refused_commit() {
+    fn accepts_another_try_with_a_mode_set_some_time_after_a_refused_commit() {
         let mut flips = Flips::new();
         shown(&mut flips);
         flips.refused();
-        assert!(flips.ready() && flips.modeset_due());
         flips.darkened();
         assert_eq!(flips.front(), None);
+        assert!(!flips.ready() && flips.modeset_due());
+        assert_eq!(flips.held_until(7 * MS), Some(107 * MS));
+        // The time named first stays, and only its coming lets go.
+        assert_eq!(flips.held_until(50 * MS), Some(107 * MS));
+        flips.release(106 * MS);
+        assert!(!flips.ready());
+        flips.release(107 * MS);
+        assert!(flips.ready());
+        assert_eq!(flips.held_until(108 * MS), None);
         // The mode set and a flip go through: all is forgotten.
         shown(&mut flips);
         shown(&mut flips);
-        for _ in 1..REFUSALS {
-            flips.refused();
-        }
-        assert!(flips.ready() && !flips.hopeless());
+        flips.refused();
+        assert_eq!(flips.held_until(200 * MS), Some(300 * MS));
     }
 
     #[test]
     fn rejects_further_pictures_once_commit_after_commit_is_refused() {
         let mut flips = Flips::new();
+        let mut now = Duration::ZERO;
         // Mode sets going through between refused flips do not count.
         for _ in 0..REFUSALS {
-            assert!(!flips.hopeless());
+            assert!(!flips.hopeless() && flips.ready());
             shown(&mut flips);
-            flips.refused();
+            now = refused_at(&mut flips, now);
         }
         assert!(flips.hopeless() && !flips.ready());
+        assert_eq!(flips.held_until(now), None, "nothing to wait for");
+        // Longer the second time: over a second in all.
+        assert_eq!(now, 1100 * MS);
         // Taken from us and given back, it is tried anew.
+        flips.pause();
+        flips.resume();
+        assert!(flips.ready());
+    }
+
+    #[test]
+    fn a_pause_ends_the_wait_for_a_refused_commit() {
+        let mut flips = Flips::new();
+        flips.refused();
         flips.pause();
         flips.resume();
         assert!(flips.ready());

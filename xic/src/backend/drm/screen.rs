@@ -52,7 +52,7 @@ pub struct Screen {
     pub composed: Option<u32>,
     /// The monitor may show something else by now than its picture does.
     pub want: bool,
-    /// A commit was refused: it is to be tried again.
+    /// A commit was refused for now: it is to be tried again at once.
     pub refused: bool,
     /// Reused for every frame: what changed on screen, and in one image.
     changed: Vec<Rect>,

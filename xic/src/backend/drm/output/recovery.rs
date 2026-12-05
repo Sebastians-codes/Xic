@@ -4,6 +4,7 @@
 //! end.
 
 use std::io;
+use std::time::Duration;
 
 use super::{Drm, RETRY};
 use crate::backend::Event;
@@ -57,9 +58,7 @@ impl Drm {
 
     /// Sees to what the last commits were refused.
     pub(super) fn heed(&mut self) -> io::Result<()> {
-        if self.screens.iter().any(|s| s.refused) {
-            self.retry = Some(self.clock.now().saturating_add(RETRY));
-        }
+        self.arm();
         if !self.screens.iter().any(|s| s.flips.hopeless()) {
             return Ok(());
         }
@@ -75,6 +74,33 @@ impl Drm {
             }
         }
         Ok(())
+    }
+
+    /// Sets the time of the next try for what was refused.
+    fn arm(&mut self) {
+        let now = self.clock.now();
+        let busy = self.screens.iter().any(|s| s.refused);
+        let busy = busy.then(|| now.saturating_add(RETRY));
+        let held = self.held(now);
+        if let Some(next) = busy.into_iter().chain(held).min() {
+            self.retry = Some(next);
+        }
+    }
+
+    /// The first time a screen held back by a refused commit is let go.
+    fn held(&mut self, now: Duration) -> Option<Duration> {
+        let screens = self.screens.iter_mut();
+        screens.filter_map(|s| s.flips.held_until(now)).min()
+    }
+
+    /// The time of a try may have come: lets go what waited for it.
+    pub fn retried(&mut self) {
+        let now = self.clock.now();
+        if self.retry.is_some_and(|at| at <= now) {
+            self.screens.iter_mut().for_each(|s| s.flips.release(now));
+            // Others may be held still.
+            self.retry = self.held(now);
+        }
     }
 
     /// Whether the screens are to be made anew, as one was given up; once.

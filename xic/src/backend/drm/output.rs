@@ -285,12 +285,6 @@ impl Drm {
         now.or(self.retry)
     }
 
-    pub fn retried(&mut self) {
-        if self.retry.is_some_and(|at| at <= self.clock.now()) {
-            self.retry = None;
-        }
-    }
-
     /// The fence of a frame just drawn, once: what that frame sampled is
     /// still being read until it signals.
     pub fn take_read_fence(&mut self) -> Option<BorrowedFd<'_>> {
