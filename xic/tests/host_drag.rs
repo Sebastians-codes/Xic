@@ -274,3 +274,19 @@ fn a_drags_icon_goes_to_the_host_with_its_offset() {
     pump(&mut n);
     assert!(n.c.seen.contains(&Seen::Cancelled(source)));
 }
+
+#[test]
+fn nothing_of_the_hosts_drags_onto_a_locked_screen() {
+    let mut n = nested();
+    let mut locker = TestClient::connect_trusted(&mut n.server);
+    locker.get_registry();
+    locker.pump(&mut n.server);
+    locker.shell();
+    let manager = locker.bound("ext_session_lock_manager_v1");
+    locker.lock(manager);
+    locker.pump(&mut n.server);
+    n.host.drag_enter(OFFER, (5, 5), KIND, COPY);
+    pump(&mut n);
+    assert!(n.server.server().locked());
+    assert!(!n.server.server().dragging());
+}
