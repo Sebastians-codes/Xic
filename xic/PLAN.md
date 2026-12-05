@@ -170,8 +170,8 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   starts a second beside a locker that holds the lock. The
   locker is told `locked` only once a picture of the covered screen has been
   shown. Nested, only xic's own window is covered, not the host. A locked
-  session is not ended on request (the shell's quit): only the emergency exit
-  ends it.
+  session is not ended on request (the shell's quit); the emergency exit, the
+  nested window's host and `SIGTERM`, `SIGINT` or `SIGHUP` still end it.
 - **Slow clients can't grow our memory.** Each client's outgoing buffer is
   capped; a client that hits the cap is disconnected.
 - **Crashes on real hardware recover the TTY.** A panic hook and

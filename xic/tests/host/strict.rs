@@ -40,6 +40,9 @@ pub struct Rules {
     /// The version of objects made by the request being handled.
     pub making: u32,
     pub broke: Option<Violation>,
+    /// The client is a process of its own, so that no flush says what it
+    /// has read: no rule rests on that then.
+    pub apart: bool,
 }
 
 impl Default for Rules {
@@ -55,6 +58,7 @@ impl Default for Rules {
             flushes: 0,
             making: 1,
             broke: None,
+            apart: false,
         }
     }
 }
@@ -88,7 +92,7 @@ impl Rules {
     /// Whether the client has certainly read of this deletion: what it asks
     /// now was written after it took in the flush before the latest.
     fn known(&self, freed: &Freed) -> bool {
-        freed.flush != 0 && freed.flush < self.flushes
+        !self.apart && freed.flush != 0 && freed.flush < self.flushes
     }
 
     /// A request made `id`. libwayland reuses the id freed last that it has

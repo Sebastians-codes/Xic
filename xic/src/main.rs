@@ -12,6 +12,7 @@ use xic::backend::clock::Clock;
 use xic::backend::control::client::{self, Named};
 use xic::backend::gpu_choice;
 use xic::backend::nested::{Nested, host_socket};
+use xic::backend::signals::Signals;
 use xic::control::Request;
 use xic::event_loop::EventLoop;
 use xic::log::{self, Level};
@@ -49,6 +50,9 @@ fn nested(demo: u32) -> io::Result<()> {
         variable("XDG_RUNTIME_DIR").as_deref(),
     )?;
     let mut host = Nested::new(UnixStream::connect(path)?, Clock::real())?;
+    // Only once the host has answered: until there is a loop to read them,
+    // signals must end us as usual.
+    let signals = Signals::take()?;
     let wanted = choice::preference(variable(config::RENDERER_VARIABLE).as_deref())
         .map_err(io::Error::other)?;
     if wanted == Preference::Vulkan {
@@ -64,6 +68,7 @@ fn nested(demo: u32) -> io::Result<()> {
     if let Some(file) = std::env::var_os(config::RECORD_VARIABLE).filter(|f| !f.is_empty()) {
         server.record_to(Path::new(&file))?;
     }
+    server.end_on(signals);
     server.use_system_randomness()?;
     server.wait_for_monitor()?;
     if let Some(runtime) = variable("XDG_RUNTIME_DIR") {

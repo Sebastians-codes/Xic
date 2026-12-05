@@ -143,8 +143,14 @@ test is copied into `tests/` on purpose.
 `xic dump` and `xic set` talk to `$XDG_RUNTIME_DIR/xic-<wayland name>.sock`
 (owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump
 and live settings and must never offer more: privileged things stay behind
-the trust of the sockets xic makes for its own children. While the session is
-locked, nothing asked of xic ends it but the emergency exit.
+the trust of the sockets xic makes for its own children.
+
+While the session is locked, nothing asked of xic ends it but the emergency
+exit (Ctrl+Alt+Backspace): the shell's quit request is refused. What else
+still ends a locked xic: the host closing the nested window or going away,
+and `SIGTERM`, `SIGINT` or `SIGHUP` (as `SIGKILL` would anyway). Those three
+signals end xic in order, through the loop, so that its sockets and lock
+files go with it.
 
 ## Build and dev loop
 

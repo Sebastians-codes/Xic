@@ -115,6 +115,13 @@ impl Host {
         (host, theirs)
     }
 
+    /// A host for an xic of its own process, which connected by `socket`.
+    pub fn serving(socket: UnixStream) -> Host {
+        let mut host = Host::over(socket, (320, 200));
+        host.rules.apart = true;
+        host
+    }
+
     fn over(ours: UnixStream, size: (i32, i32)) -> Host {
         Host {
             conn: Some(Conn::new(ours, 1 << 20).unwrap()),

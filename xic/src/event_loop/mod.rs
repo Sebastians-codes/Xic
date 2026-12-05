@@ -15,6 +15,7 @@ mod programs;
 mod recording;
 mod restart;
 mod seat;
+mod signals;
 mod sources;
 mod xwayland;
 
@@ -39,6 +40,7 @@ use crate::backend::listener::Listener;
 use crate::backend::nested::{FromHost, Nested};
 use crate::backend::poll::PollSet;
 use crate::backend::random::Random;
+use crate::backend::signals::Signals;
 use crate::backend::spawn::Spawner;
 use crate::desktop::{self, Desktop, settings};
 use crate::input::bindings::Spawn;
@@ -122,6 +124,8 @@ pub struct EventLoop {
     xwayland: xwayland::Xwayland,
     programs: programs::Programs,
     leaving: children::Leaving,
+    /// The signals that end us, once taken.
+    signals: Option<Signals>,
     /// Reused for what the shell is told.
     snapshot: Snapshot,
     /// Set while accepting fails, to the number of clients there were: the
@@ -185,6 +189,7 @@ impl EventLoop {
             xwayland: Default::default(),
             programs: Default::default(),
             leaving: Default::default(),
+            signals: None,
             snapshot: Default::default(),
             refusing: None,
             settings,
@@ -386,7 +391,8 @@ impl EventLoop {
         Ok(())
     }
 
-    /// Runs until the window is closed or the emergency exit is pressed.
+    /// Runs until the window is closed, a signal asks us to end or the
+    /// emergency exit is pressed.
     pub fn run(&mut self) -> io::Result<()> {
         while !self.desktop.wants_to_quit() {
             self.turn(None)?;

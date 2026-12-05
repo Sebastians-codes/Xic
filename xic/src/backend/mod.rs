@@ -24,6 +24,8 @@ pub mod random;
 pub mod satellite;
 #[allow(unsafe_code)]
 pub mod shm;
+#[allow(unsafe_code)]
+pub mod signals;
 pub mod spawn;
 #[allow(unsafe_code)]
 pub mod syncobj;
