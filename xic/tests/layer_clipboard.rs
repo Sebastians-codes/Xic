@@ -8,6 +8,7 @@ mod panel;
 use client::{Scenario, Seen, Shell, TestClient};
 use menus::*;
 use wire::proto::{wl_data_device, zwp_primary_selection_device_v1 as primary_device};
+use xic::event_loop::Input;
 use xic::server::Board;
 
 const EXCLUSIVE: u32 = 1;
@@ -100,12 +101,60 @@ fn a_selection_changing_under_a_layer_surface_reaches_it() {
     let types = Some(vec!["from the host".to_owned()]);
     let mut s = s;
     s.current().seen.clear();
-    s.input(xic::event_loop::Input::HostSelection(
-        Board::Clipboard,
-        types,
-    ))
-    .check(|c| {
-        let kind = offered(c, Board::Clipboard);
-        assert_eq!(kind.as_deref(), Some("from the host"));
+    s.input(Input::HostSelection(Board::Clipboard, types))
+        .check(|c| {
+            let kind = offered(c, Board::Clipboard);
+            assert_eq!(kind.as_deref(), Some("from the host"));
+        });
+}
+
+/// What was copied, a password for one, is nothing a passer-by may paste at
+/// the lock screen.
+#[test]
+fn the_locker_is_offered_nothing_and_the_window_is_offered_again_on_unlock() {
+    let mut s = copied().trusted_client("locker");
+    let (shell, lock) = s.make(|server, c| {
+        let shell = c.shell();
+        c.keyboard(shell);
+        c.clipboard(shell);
+        let manager = c.bound("ext_session_lock_manager_v1");
+        let output = c.bound("wl_output");
+        let lock = c.lock(manager);
+        let surface = c.surface(shell.graphics);
+        let cover = c.lock_surface(lock, surface, output);
+        c.roundtrip(server);
+        let (serial, size) = c.cover(cover);
+        c.ack_cover(cover, serial);
+        let buffer = c.painted(shell.graphics, size, 0);
+        c.attach(surface, Some(buffer));
+        c.commit(surface);
+        c.roundtrip(server);
+        (shell, lock)
     });
+    // It has the keyboard, and neither a device of before nor of now, nor a
+    // change, brings it a selection.
+    s.make(|server, c| {
+        c.primary(shell);
+        c.roundtrip(server);
+    });
+    let types = Some(vec!["from the host".to_owned()]);
+    let s = s
+        .input(Input::HostSelection(Board::Clipboard, types))
+        .check(|c| {
+            assert!(c.seen.iter().any(|e| matches!(e, Seen::Entered { .. })));
+            let any = |e: &Seen| matches!(e, Seen::Selection(_) | Seen::Primary(_));
+            assert!(!c.seen.iter().any(any), "{:?}", c.seen);
+        });
+    let mut s = s.client("a");
+    forget(s.current());
+    s.client("locker")
+        .input(Input::Frame)
+        .run(|c| c.unlock(lock))
+        .client("a")
+        .run(|_| {})
+        .check(|c| {
+            let kind = offered(c, Board::Clipboard);
+            assert_eq!(kind.as_deref(), Some("from the host"));
+            assert_eq!(offered(c, Board::Primary).as_deref(), Some("primary"));
+        });
 }

@@ -167,8 +167,10 @@ fn send_offer(
 
 impl Cx<'_> {
     /// Tells this client, if it has the keyboard, what the selections are.
+    /// Not while the screen is locked: what was copied, a password for one,
+    /// is nothing to paste at the lock screen.
     pub fn offer_selections(&mut self) -> Result<(), Fault> {
-        if self.focused() {
+        if self.focused() && !self.shared.lock.covered() {
             for board in [Board::Clipboard, Board::Primary] {
                 let asked = &mut self.shared.boards.asked;
                 asked.push(Clipboard::Changed {
@@ -314,7 +316,8 @@ impl Server {
                 _ => Ok(()),
             });
         }
-        let Some(client) = self.typing() else {
+        // The lock screen hears of none; see `offer_selections`.
+        let Some(client) = self.typing().filter(|_| !self.locked()) else {
             return;
         };
         let found = self.offered(board);
