@@ -124,6 +124,7 @@ fn surface(n: u32, rect: Rect, scale: i32, version: u64, damage: Rect) -> Elemen
     let shown = Shown {
         key: name(n),
         source: [0, 0, rect.size.w * scale * 256, rect.size.h * scale * 256],
+        transform: Default::default(),
         version,
         recent,
     };

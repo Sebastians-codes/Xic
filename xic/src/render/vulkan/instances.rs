@@ -10,7 +10,8 @@ use crate::render::scene::{Content, Element, Scene, Shown, SurfaceKey, intersect
 
 /// `Instance::texture` for a rectangle of one colour.
 pub const NO_TEXTURE: u32 = u32::MAX;
-/// Set in `Instance::mode` when a texture's alpha does not count.
+/// Set in `Instance::mode` when a texture's alpha does not count; its lowest
+/// bits are the buffer's transform (`Transform::bits`).
 pub const OPAQUE: u32 = 1 << 31;
 
 /// One rectangle, laid out as the vertex shader reads it.
@@ -114,7 +115,8 @@ fn surface(rect: Rect, shown: Shown, seen: Rect, texture: Texture) -> Option<Ins
     });
     instance.step = sampling.step;
     instance.texture = texture.slot;
-    instance.mode = if texture.opaque { OPAQUE } else { 0 };
+    let opaque = if texture.opaque { OPAQUE } else { 0 };
+    instance.mode = opaque | shown.transform.bits();
     Some(instance)
 }
 

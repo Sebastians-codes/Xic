@@ -11,6 +11,7 @@ pub mod shm;
 pub mod state;
 pub mod sync;
 pub mod timing;
+pub mod transform;
 mod tree;
 
 #[cfg(test)]
@@ -21,6 +22,7 @@ use crate::handles::{Handle, Slots};
 pub use commit::CommitError;
 pub use region::{Rect, Region};
 pub use state::{Attached, Current, Delta, EVERYTHING, HISTORY};
+pub use transform::Transform;
 pub use tree::{Link, MAX_DEPTH, MAX_SUBSURFACES, TreeError};
 
 pub type SurfaceId = Handle<Surface>;

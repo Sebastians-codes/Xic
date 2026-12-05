@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::fifo::Barrier;
 use super::region::{Rect, Region};
-use super::{BufferId, Effect};
+use super::{BufferId, Effect, Transform};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attached {
@@ -94,28 +94,34 @@ pub const EVERYTHING: Rect = Rect {
 const ONE: i32 = 256;
 
 impl Current {
-    /// The surface's size: the viewport's if it says, else the buffer's.
-    pub fn size(&self) -> Option<(i32, i32)> {
+    pub fn turn(&self) -> Transform {
+        Transform::from_wire(self.transform)
+    }
+
+    /// The size of the buffer's picture with the client's transform undone.
+    fn upright(&self) -> Option<(i32, i32)> {
         let buffer = self.buffer?;
+        Some(self.turn().turned((buffer.width, buffer.height)))
+    }
+
+    /// The surface's size: the viewport's if it says, else the buffer's,
+    /// transform and scale undone.
+    pub fn size(&self) -> Option<(i32, i32)> {
+        let (width, height) = self.upright()?;
         let scale = self.scale.max(1);
         let cropped = self.source.map(|s| (s[2] / ONE, s[3] / ONE));
-        let plain = (buffer.width / scale, buffer.height / scale);
+        let plain = (width / scale, height / scale);
         Some(self.destination.or(cropped).unwrap_or(plain))
     }
 
-    /// The part of the buffer shown, `[x, y, width, height]` in 24.8 buffer
-    /// coordinates.
+    /// The part of the upright picture shown, `[x, y, width, height]` in 24.8
+    /// pixels of it.
     pub fn crop(&self) -> Option<[i32; 4]> {
-        let buffer = self.buffer?;
+        let (width, height) = self.upright()?;
         let scale = self.scale.max(1);
         Some(match self.source {
             Some(s) => s.map(|v| v.saturating_mul(scale)),
-            None => [
-                0,
-                0,
-                buffer.width.saturating_mul(ONE),
-                buffer.height.saturating_mul(ONE),
-            ],
+            None => [0, 0, width.saturating_mul(ONE), height.saturating_mul(ONE)],
         })
     }
 
@@ -151,8 +157,14 @@ impl Default for Current {
 
 /// One rectangle covering a change's damage, buffer damage brought to surface
 /// coordinates; everything if it said nothing.
-fn covering(damage: &[Rect], buffer: &[Rect], scale: i32) -> Rect {
+fn covering(damage: &[Rect], buffer: &[Rect], of: &Current) -> Rect {
+    let (turn, scale) = (of.turn(), of.scale);
+    let size = of.buffer.map_or((0, 0), |b| (b.width, b.height));
     let down = |r: &Rect| {
+        let r = match turn.is_normal() {
+            true => *r,
+            false => turn.upright_area(*r, size),
+        };
         let scale = scale.max(1);
         let end = |from: i32, length: i32| from.saturating_add(length).saturating_add(scale - 1);
         let (x, y) = (r.x.div_euclid(scale), r.y.div_euclid(scale));
@@ -241,7 +253,7 @@ impl Delta {
             let viewed = to.source.is_some() || to.destination.is_some();
             let damage = match resized || (viewed && !self.buffer_damage.is_empty()) {
                 true => EVERYTHING,
-                false => covering(&self.damage, &self.buffer_damage, to.scale),
+                false => covering(&self.damage, &self.buffer_damage, to),
             };
             to.changed(damage);
             out.extend(to.feedback.drain(..).map(Effect::Unseen));

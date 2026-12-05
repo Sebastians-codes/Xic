@@ -141,6 +141,7 @@ fn scene(version: u64, damage: Rect) -> Scene {
             surface: Handle::made(1),
         },
         source: [0, 0, SIDE * 256, SIDE * 256],
+        transform: Default::default(),
         version,
         recent,
     };

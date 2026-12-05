@@ -8,7 +8,7 @@ use layout::{Layout, MonitorId, Point, Rect, Size, WindowId};
 
 use crate::config;
 use crate::server::ClientId;
-use crate::surface::{HISTORY, SurfaceId};
+use crate::surface::{HISTORY, SurfaceId, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content {
@@ -32,17 +32,20 @@ pub struct SurfaceKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub key: SurfaceKey,
-    /// The part of the buffer shown over the element, `[x, y, width, height]`
-    /// in 24.8 buffer coordinates.
+    /// The part of the buffer's upright picture shown over the element,
+    /// `[x, y, width, height]` in 24.8 pixels of it.
     pub source: [i32; 4],
+    /// How the buffer holds that picture.
+    pub transform: Transform,
     /// Counts the changes of its content.
     pub version: u64,
     /// What the latest changes damaged, newest first, within the surface.
     pub recent: [Rect; HISTORY],
 }
 
-/// Where in its buffer a surface's pixels come from, per axis, in 16.16
-/// buffer coordinates: both renderers sample by exactly this.
+/// Where in its buffer's upright picture a surface's pixels come from, per
+/// axis, in 16.16: both renderers sample by exactly this and then apply the
+/// transform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sampling {
     /// Under the surface's first pixel.
@@ -185,8 +188,10 @@ pub enum Plane {
     /// The top layer: above the windows, but not a fullscreen one.
     Top,
     Overlay,
-    /// The popups of layer surfaces: over everything.
+    /// The popups of layer surfaces: over all windows and layers.
     Popups,
+    /// What is being dragged: over everything.
+    Drag,
 }
 
 /// How a window is to be painted.
@@ -335,6 +340,7 @@ pub fn build(
         }
     }
     layers(Plane::Popups, elements);
+    layers(Plane::Drag, elements);
 }
 
 #[cfg(test)]

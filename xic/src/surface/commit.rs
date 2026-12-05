@@ -1,7 +1,7 @@
 //! What `commit` does: apply, or cache for a synchronized subsurface, and
 //! take along the cached state of children.
 
-use super::{Effect, SurfaceId, Surfaces};
+use super::{Effect, SurfaceId, Surfaces, Transform};
 
 /// Why a commit is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +39,11 @@ impl Surfaces {
         let within = |from: i32, length: i32, pixels: i32| {
             i64::from(from) + i64::from(length) <= i64::from(pixels / scale) * 256
         };
-        match attach {
-            Some(a) if !within(x, w, a.width) || !within(y, h, a.height) => {
+        // The crop is of the picture with the transform undone.
+        let turn = pending.transform.or(cached.transform);
+        let turn = Transform::from_wire(turn.unwrap_or(now.transform));
+        match attach.map(|a| turn.turned((a.width, a.height))) {
+            Some((width, height)) if !within(x, w, width) || !within(y, h, height) => {
                 Err(CommitError::CropOutside)
             }
             _ => Ok(()),

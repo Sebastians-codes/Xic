@@ -7,7 +7,7 @@ use layout::Rect;
 use super::instances::Texture;
 use crate::render::cpu::Image;
 use crate::render::scene::{Content, Scene, Shown, SurfaceKey, intersection};
-use crate::surface::HISTORY;
+use crate::surface::{HISTORY, Rect as Area};
 
 /// The most textures at once; the shader's array has this many places.
 pub const SLOTS: u32 = 256;
@@ -88,6 +88,9 @@ fn changes(shown: Shown, size: (i32, i32), from: u64, image: Image, mut each: im
         return each(whole);
     };
     let sampling = shown.sampling(size);
+    let turn = shown.transform;
+    let upright = turn.turned((image.width, image.height));
+    let all = Rect::new(0, 0, upright.0, upright.1);
     for r in shown.recent.into_iter().take(behind as usize) {
         // From the texel under its first pixel to the one past its last.
         let span = |axis: usize, from: i32, to: i32| {
@@ -98,9 +101,11 @@ fn changes(shown: Shown, size: (i32, i32), from: u64, image: Image, mut each: im
         };
         let (x, w) = span(0, r.loc.x, r.right());
         let (y, h) = span(1, r.loc.y, r.bottom());
-        let area = intersection(Rect::new(x, y, w, h), whole);
+        let area = intersection(Rect::new(x, y, w, h), all);
         if area.size.w > 0 && area.size.h > 0 {
-            each(area);
+            let area = Area::new(area.loc.x, area.loc.y, area.size.w, area.size.h);
+            let held = turn.buffer_area(area, upright);
+            each(Rect::new(held.x, held.y, held.width, held.height));
         }
     }
 }

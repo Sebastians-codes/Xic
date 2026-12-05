@@ -536,7 +536,12 @@ measurably stop drawing.
   `input.rs`, `draw.rs`; a client's frame is shown without allocating
   (`showing_a_clients_frame_allocates_nothing`).
 
-Not yet: buffer transforms, dmabuf (M4).
+Buffer transforms came later: a surface is its buffer with the transform
+undone, and crop, scale and sampling work on that picture
+(`surface/transform.rs`); the CPU renderer and the shader both mirror and
+swap that picture's pixel coordinates, in no extra pass.
+
+Not yet: dmabuf (M4).
 
 ### M4: Vulkan renderer
 `ash`, device chosen by DRM node, high-priority queue, shm textures, then
@@ -634,7 +639,8 @@ Part 1 exists: client cursors (shapes and surfaces, passed to the host),
 clipboard and primary selection shared with the host by passing descriptors,
 drag and drop between xic's clients, xdg-activation, viewporter,
 fractional-scale (always 1), presentation-time and popup constraints. Not
-yet in these: drag and drop with the host, drag icons.
+yet in these: drag and drop with the host. A drag's icon is drawn at the
+pointer over everything while the drag lasts.
 
 Part 2a exists: pointer lock and confinement, relative pointer motion and
 shortcut inhibiting for clients; constraints and relative motion are asked of

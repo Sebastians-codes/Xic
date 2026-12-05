@@ -1,11 +1,13 @@
 //! Drag and drop between xic's clients: while a button that started it is
-//! held, the pointer is the drag's, and the surface under it is offered what
-//! is dragged. Icons are not drawn, and the host takes no part.
+//! held, the pointer is the drag's, the surface under it is offered what is
+//! dragged, and the icon, if one was named, goes with the pointer. The host
+//! takes no part.
 
 use wire::proto::wl_data_device_manager::dnd_action;
 use wire::proto::{Iface, wl_data_device, wl_data_offer, wl_data_source};
 
 use super::{Board, ClientId, Cx, Data, Fault, Object, Origin, Selection};
+use crate::surface::SurfaceId;
 
 /// `action` events and `dnd_finished` arrived in this version.
 const WITH_ACTIONS: u32 = 3;
@@ -16,6 +18,10 @@ pub struct Drag {
     /// `None` drags stay within the client that started them.
     source: Option<u32>,
     over: Option<Over>,
+    /// The origin's surface drawn at the pointer.
+    icon: Option<SurfaceId>,
+    /// The pointer on the monitor, while it is on it.
+    at: Option<(i32, i32)>,
 }
 
 /// The surface a drag is over, and what its client answered.
@@ -68,18 +74,43 @@ impl Cx<'_> {
         held && over && self.shared.dnd.held.is_none()
     }
 
-    pub fn start_drag(&mut self, source: Option<u32>) -> Result<(), Fault> {
-        if let Some(under) = self.shared.seat.pointer.take() {
+    pub fn start_drag(
+        &mut self,
+        source: Option<u32>,
+        icon: Option<SurfaceId>,
+    ) -> Result<(), Fault> {
+        let under = self.shared.seat.pointer.take();
+        if let Some(under) = under {
             self.pointer_crossed(under, false)?;
         }
         self.set_cursor(super::Cursor::Default);
+        if let Some(icon) = icon {
+            self.icon_in_sight(icon, true);
+        }
+        let on_monitor = |u: super::Under| {
+            let (x, y) = u.hit.origin;
+            (x.saturating_add(u.at.0), y.saturating_add(u.at.1))
+        };
         self.shared.dnd.held = Some(Drag {
             origin: self.client,
             source,
             over: None,
+            icon,
+            at: under.map(on_monitor),
         });
         self.shared.changed = true;
         Ok(())
+    }
+
+    /// An icon is in sight while it is dragged, so it gets its frame
+    /// callbacks. Where it lies from the pointer counts from the drag's start.
+    pub(super) fn icon_in_sight(&mut self, icon: SurfaceId, shown: bool) {
+        if let Some(s) = self.resources.surfaces.get_mut(icon) {
+            if shown {
+                s.current.offset = (0, 0);
+            }
+            s.shown = shown;
+        }
     }
 
     fn version(&self, object: u32) -> u32 {

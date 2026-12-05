@@ -1,9 +1,11 @@
-//! A drag's way across the screen: what it is over, the drop, and its end.
+//! A drag's way across the screen: its icon, what it is over, the drop, and
+//! its end.
 
 use wire::proto::wl_data_device;
 use wire::proto::wl_data_device_manager::dnd_action;
 
 use super::{Dropped, Over, Reply, Told, fixed};
+use crate::render::scene::Element;
 use crate::server::{ClientId, Data, Hit, Selection, Server};
 
 impl Server {
@@ -15,8 +17,45 @@ impl Server {
         self.on_client(client, |cx| cx.tell_source(source, what));
     }
 
+    /// Appends what is being dragged: its icon, at the pointer moved by
+    /// however the icon's commits moved it.
+    pub(in crate::server) fn compose_drag_icon(&self, out: &mut Vec<Element>) {
+        let Some(drag) = &self.shared.dnd.held else {
+            return;
+        };
+        let found = drag.icon.zip(drag.at).zip(self.client(drag.origin));
+        let Some(((icon, (x, y)), client)) = found else {
+            return;
+        };
+        if let Some(surface) = client.resources.surfaces.get(icon) {
+            let (dx, dy) = surface.current.offset;
+            let origin = (x.saturating_add(dx), y.saturating_add(dy));
+            self.compose_tree(drag.origin, client, icon, origin, out);
+        }
+    }
+
+    /// The drag is over: its icon leaves the screen.
+    fn let_go(&mut self) {
+        let Some(drag) = self.shared.dnd.held.take() else {
+            return;
+        };
+        if let Some(icon) = drag.icon {
+            self.on_client(drag.origin, |cx| {
+                cx.icon_in_sight(icon, false);
+                Ok(())
+            });
+        }
+        self.shared.changed = true;
+    }
+
     /// The pointer is at `point`, over `hit`, while dragging.
     pub(in crate::server) fn drag_to(&mut self, point: Option<(i32, i32)>, hit: Option<Hit>) {
+        let Some(drag) = &mut self.shared.dnd.held else {
+            return;
+        };
+        if std::mem::replace(&mut drag.at, point) != point && drag.icon.is_some() {
+            self.shared.changed = true;
+        }
         let Some(drag) = &self.shared.dnd.held else {
             return;
         };
@@ -91,11 +130,10 @@ impl Server {
         };
         let (origin, source) = (drag.origin, drag.source);
         self.drag_off();
-        self.shared.dnd.held = None;
+        self.let_go();
         if let Some(source) = source {
             self.report(origin, source, Told::Cancelled);
         }
-        self.shared.changed = true;
     }
 
     /// Leaves whatever the drag is over.
@@ -124,7 +162,7 @@ impl Server {
             .filter(|over| source.is_none() || (over.accepted && over.action != dnd_action::NONE));
         match taken {
             Some(over) => {
-                self.shared.dnd.held = None;
+                self.let_go();
                 self.on_client(over.client, |cx| {
                     cx.data_devices(|cx, device| {
                         cx.send(device, |out| wl_data_device::ev::drop(out, device))
@@ -142,13 +180,12 @@ impl Server {
             }
             None => {
                 self.drag_off();
-                self.shared.dnd.held = None;
+                self.let_go();
                 if let Some(source) = source {
                     self.report(origin, source, Told::Cancelled);
                 }
             }
         }
-        self.shared.changed = true;
     }
 
     /// A source, or a whole client, is gone: so is what depended on it.
@@ -162,8 +199,7 @@ impl Server {
             held.is_some_and(|d| d.origin == client && source.is_none_or(|s| d.source == Some(s)));
         if ended {
             self.drag_off();
-            self.shared.dnd.held = None;
-            self.shared.changed = true;
+            self.let_go();
         }
         if let (None, Some(drag)) = (source, &mut self.shared.dnd.held) {
             drag.over.take_if(|o| o.client == client);

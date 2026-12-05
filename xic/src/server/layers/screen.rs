@@ -57,6 +57,7 @@ impl Layers {
             Plane::Overlay => layer == 3,
             // Their popups lie over every plane.
             Plane::Popups => true,
+            Plane::Drag => false,
         };
         // Nothing of a covered one is drawn or hit, its popups neither.
         let all = self.list.iter();
@@ -144,6 +145,9 @@ impl Server {
 
     /// Appends what the layer surfaces of a plane show.
     pub fn compose_layers(&self, plane: Plane, out: &mut Vec<Element>) {
+        if plane == Plane::Drag {
+            return self.compose_drag_icon(out);
+        }
         for item in self.shared.layers.on(plane) {
             let found = self.client(item.key.client).zip(self.layer_origin(item));
             let Some((client, origin)) = found else {

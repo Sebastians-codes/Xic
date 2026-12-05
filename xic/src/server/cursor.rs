@@ -69,14 +69,20 @@ impl Cx<'_> {
         let Memory::Pool(pool) = buffer.memory else {
             return None;
         };
-        let layout = buffer.layout;
-        let (width, height) = (layout.width.min(MOST), layout.height.min(MOST));
+        let (layout, turn) = (buffer.layout, current.turn());
+        let upright = turn.turned((layout.width, layout.height));
+        let (width, height) = (upright.0.min(MOST), upright.1.min(MOST));
         into.clear();
         into.resize((width * height) as usize, 0);
         let mapping = &self.resources.shm.pool_mut(pool)?.mapping;
         for (y, row) in into.chunks_mut(width as usize).enumerate() {
-            let at = layout.offset as usize + y * layout.stride as usize;
-            mapping.read_words(at, row).ok()?;
+            // A turned cursor's row is no row of its buffer.
+            let run = if turn.is_normal() { row.len() } else { 1 };
+            for (x, pixels) in row.chunks_mut(run).enumerate() {
+                let (x, y) = turn.texel(((x * run) as i32, y as i32), upright);
+                let at = layout.offset as usize + y as usize * layout.stride as usize;
+                mapping.read_words(at + x as usize * 4, pixels).ok()?;
+            }
         }
         if layout.format == XRGB8888 {
             into.iter_mut().for_each(|p| *p |= 0xff00_0000);

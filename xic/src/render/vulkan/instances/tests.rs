@@ -74,6 +74,7 @@ fn a_surface_samples_from_where_its_visible_part_begins() {
     let shown = Shown {
         key: key(1),
         source: [0, 0, 40 * 256, 20 * 256],
+        transform: Default::default(),
         version: 1,
         recent: [Rect::default(); HISTORY],
     };

@@ -175,6 +175,7 @@ fn surface(rect: Rect, crop: i32, version: u64) -> Element {
     let shown = Shown {
         key: key(),
         source: [0, 0, crop * 256, crop * 256],
+        transform: Default::default(),
         version,
         recent: [
             Rect::new(0, 0, 1, 1),

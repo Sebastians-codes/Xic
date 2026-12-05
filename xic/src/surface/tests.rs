@@ -387,3 +387,36 @@ fn a_viewport_crop_must_be_whole_or_scaled_and_inside_the_buffer() {
     );
     assert_eq!(c.surfaces.get(id).unwrap().current.size(), Some((9, 9)));
 }
+
+#[test]
+fn damage_named_in_a_turned_buffer_is_damaged_where_it_shows() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    // A quarter counter-clockwise: the surface's right edge is the buffer's
+    // top.
+    c.surfaces.get_mut(id).unwrap().pending.transform = Some(1);
+    c.commit(id);
+    let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+    pending.buffer_damage.push(Rect::new(0, 0, 1, 2));
+    c.commit(id);
+    let current = &c.surfaces.get(id).unwrap().current;
+    assert_eq!(current.recent[0], Rect::new(2, 0, 2, 1));
+}
+
+#[test]
+fn accepts_a_crop_that_fits_the_turned_buffer_and_rejects_it_unturned() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    let mut flat = c.buffer(2);
+    flat.height = 2;
+    for (transform, fits) in [(1, true), (0, false)] {
+        c.attach(id, Some(flat));
+        let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+        pending.transform = Some(transform);
+        // Two wide and four high.
+        pending.source = Some(Some([0, 0, 512, 1024]));
+        let committed = c.surfaces.commit(id, &mut c.out);
+        assert_eq!(committed.is_ok(), fits, "{transform}");
+        c.released();
+    }
+}

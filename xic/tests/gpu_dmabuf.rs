@@ -126,6 +126,7 @@ fn window(left: i32, version: u64) -> Scene {
     let shown = Shown {
         key: name(),
         source: [0, 0, INSIDE.w * 256, INSIDE.h * 256],
+        transform: Default::default(),
         version,
         recent: [Rect::default(); HISTORY],
     };
