@@ -14,7 +14,7 @@ use crate::backend::nested::Presented;
 use crate::config;
 use crate::log::Level;
 use crate::render::cpu::{self, Pixels};
-use crate::render::scene::{self, Scene};
+use crate::render::scene::{self, Refused, Scene};
 use crate::surface::dmabuf::{ABGR, ARGB, Dmabuf, XBGR, XRGB};
 
 /// The most buffers whose verdict is remembered: a client's swapchain is a
@@ -97,6 +97,31 @@ fn describe(dmabuf: &Dmabuf) -> String {
     )
 }
 
+/// Why a monitor's picture is composed though a fullscreen client shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// No fullscreen window has the focus, the screen is locked, or direct
+    /// scanout is switched off (`Mod+Shift+D`, `xic set direct-scanout`).
+    Off,
+    /// The picture is more than one client buffer as it is.
+    Scene(Refused),
+    /// The kernel would not take the buffer for the plane (logged with it).
+    Kernel,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Why::Off => write!(
+                f,
+                "no fullscreen window has the focus, or it is locked or off"
+            ),
+            Why::Scene(refused) => write!(f, "{refused}"),
+            Why::Kernel => write!(f, "the plane does not take the buffer"),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Known {
     serial: u64,
@@ -114,6 +139,9 @@ pub(super) struct Direct {
     holds: Scene,
     /// The last commit was of a client's buffer.
     pub(super) scanning: bool,
+    /// Why the last picture was composed; `None` if it was scanned out or
+    /// nothing was said yet.
+    why: Option<Why>,
 }
 
 impl Direct {
@@ -232,6 +260,23 @@ impl Screen {
         }
     }
 
+    /// Notes why the picture is composed, or with `None` that it is scanned
+    /// out, saying so in the log when that changes.
+    pub(super) fn composed_because(&mut self, why: Option<Why>) {
+        if self.direct.why == why {
+            return;
+        }
+        self.direct.why = why;
+        match why {
+            Some(why) => crate::log!(Level::Info, "{}: composed: {why}", self.way()),
+            None => crate::log!(
+                Level::Info,
+                "{}: a client's buffer is scanned out",
+                self.way()
+            ),
+        }
+    }
+
     /// Shows the buffer that is all of `scene` as it is, if there is one and
     /// the plane takes it; `None` if the picture is to be composed.
     pub(super) fn directly(
@@ -246,10 +291,15 @@ impl Screen {
         if self.flips.modeset_due() {
             return Ok(None);
         }
-        let Some(key) = scene::sole(scene, |key| pixels.image(key)) else {
-            return Ok(None);
+        let key = match scene::why_not(scene, |key| pixels.image(key)) {
+            Ok(key) => key,
+            Err(refused) => {
+                self.composed_because(Some(Why::Scene(refused)));
+                return Ok(None);
+            }
         };
         let Some(dmabuf) = pixels.dmabuf(key) else {
+            self.composed_because(Some(Why::Scene(Refused::NotDmabuf)));
             return Ok(None);
         };
         let serial = dmabuf.serial;
@@ -270,8 +320,10 @@ impl Screen {
             .direct
             .framebuffer(&primary, dmabuf, [front, None], pixels.app_of(key));
         if found.is_none() {
+            self.composed_because(Some(Why::Kernel));
             return Ok(None);
         }
+        self.composed_because(None);
         let Some(lent) = pixels.lend(key) else {
             return Ok(None);
         };

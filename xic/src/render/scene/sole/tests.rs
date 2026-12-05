@@ -158,3 +158,40 @@ fn rejects_a_picture_with_no_surface() {
     assert_eq!(sole(&scene, |_| Some(buffer(true))), None);
     assert_eq!(sole(&Scene::default(), |_| Some(buffer(true))), None);
 }
+
+#[test]
+fn says_why_a_picture_is_composed() {
+    let why = |scene: &Scene, image: Option<Image>| why_not(scene, |_| image).err();
+    let mut partial = fullscreen();
+    if let Some(top) = partial.elements.last_mut() {
+        top.rect = Rect::new(0, 0, 1441, 1441);
+    }
+    let small = Image {
+        width: 1920,
+        height: 1080,
+        ..buffer(true)
+    };
+    let mut ours = fullscreen();
+    ours.elements.push(fill(WHOLE, 0));
+    let mut see_through = fullscreen();
+    see_through.elements.remove(1);
+    assert_eq!(why(&fullscreen(), Some(buffer(true))), None);
+    assert_eq!(
+        why(&partial, Some(buffer(true))),
+        Some(Refused::Partial(1441, 1441))
+    );
+    assert_eq!(
+        why(&fullscreen(), Some(small)),
+        Some(Refused::Sized(1920, 1080))
+    );
+    assert_eq!(why(&fullscreen(), None), Some(Refused::NotDmabuf));
+    assert_eq!(why(&ours, Some(buffer(true))), Some(Refused::Ours));
+    assert_eq!(
+        why(&see_through, Some(buffer(false))),
+        Some(Refused::SeeThrough)
+    );
+    assert_eq!(
+        why(&Scene::default(), Some(buffer(true))),
+        Some(Refused::Empty)
+    );
+}

@@ -25,6 +25,13 @@ seconds=${XIC_FRAMES_SECONDS:-15}
     echo "frames-tty: XIC_FRAMES_SECONDS=$seconds is no whole number of seconds above 0" >&2
     exit 2
 }
+# The xic that runs, which tty-run.sh builds there unless it is named, and
+# which the client asks to switch direct scanout.
+binary=${XIC_TTY_BINARY:-}
+if [[ -z $binary ]]; then
+    source "$here/lib.sh"
+    binary=$(cd "$here/.." && target_dir)/release/xic
+fi
 log=${XIC_TTY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/xic/frames-tty-$(date +%Y%m%d-%H%M%S).log}
 mkdir -p "$(dirname "$log")"
 # Whatever an earlier run left here is no report of this one.
@@ -35,7 +42,7 @@ rm -f "$log" "$log.report"
 # Run by tty-run.sh inside xic's session once it listens.
 cat >"$log.client" <<'CLIENT'
 set -u
-log=$1 seconds=$2
+log=$1 seconds=$2 xic=$3
 now() { python3 -I -c 'import time; print(time.monotonic_ns() // 1000)'; }
 say() { echo "frames-tty: $*" >>"$log"; }
 phase() {
@@ -61,22 +68,24 @@ loaded() {
         load=()
     fi
 }
-size=$(sed -n 's/.*showing on [^ ]* at \([0-9]*\)x\([0-9]*\)@.*/\1 \2/p' "$log" | head -n 1)
+# The first monitor's mode, where the focus starts: "monitor 0 on eDP-2: ...
+# at 2560x1600@165.040", or "showing on eDP-2 at ..." from an older xic.
+size=$(sed -n -E 's/.*(showing|monitor [0-9]+) on .* at ([0-9]+)x([0-9]+)@.*/\2 \3/p' "$log" | head -n 1)
 set -- $size
 w=${1:-1920} h=${2:-1080}
 say "gamescope at ${w}x${h}"
 gamescope -f -W "$w" -H "$h" -w "$w" -h "$h" -- vkcube --wsi xcb >>"$log" 2>&1 &
 game=$!
 sleep 6
-xic set direct-scanout true >>"$log" 2>&1
+"$xic" set direct-scanout on >>"$log" 2>&1
 phase direct-idle
-xic set direct-scanout false >>"$log" 2>&1
+"$xic" set direct-scanout off >>"$log" 2>&1
 sleep 1
 phase composed-idle
 loaded on
 sleep 1
 phase composed-loaded
-xic set direct-scanout true >>"$log" 2>&1
+"$xic" set direct-scanout on >>"$log" 2>&1
 sleep 1
 phase direct-loaded
 loaded off
@@ -88,7 +97,7 @@ CLIENT
 
 status=0
 XIC_DEBUG=frames XIC_TTY_LOG=$log XIC_TTY_TIMEOUT=$((seconds * 4 + 60)) \
-    XIC_TTY_CLIENT="exec bash '$log.client' '$log' $seconds" \
+    XIC_TTY_CLIENT="exec bash '$log.client' '$log' $seconds '$binary'" \
     "$here/tty-run.sh" || status=$?
 rm -f "$log.client"
 # tty-run.sh refused (no virtual terminal, a wrong time) before xic ran:

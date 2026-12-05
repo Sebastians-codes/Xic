@@ -142,7 +142,9 @@ impl Screen {
             return Ok(Presented::Later);
         }
         self.vrr.want(config::VRR, scene.fullscreen);
-        if direct && let Some(shown) = self.directly(gpu, card, scene, again, pixels)? {
+        if !direct {
+            self.composed_because(Some(direct::Why::Off));
+        } else if let Some(shown) = self.directly(gpu, card, scene, again, pixels)? {
             return Ok(shown);
         }
         // With a client's buffer on screen, all of ours changes it.
