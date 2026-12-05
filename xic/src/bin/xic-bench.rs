@@ -35,6 +35,7 @@ struct VulkanPainter {
     renderer: Renderer,
     holds: Option<Scene>,
     areas: Vec<Rect>,
+    spreading: blur::Spread,
     /// The scene with the blurred places put over it, if asked for.
     blurred: Option<Scene>,
 }
@@ -69,7 +70,8 @@ impl Painter for VulkanPainter {
             None => scene,
         };
         cpu::damage(self.holds.as_ref(), scene, &mut self.areas);
-        blur::spread(scene, &mut self.areas);
+        self.spreading
+            .spread(self.holds.as_ref(), scene, &mut self.areas);
         // The demo has no client windows.
         let whole = self.holds.as_ref().is_none_or(|h| h.size != scene.size);
         let drawn = match whole {
@@ -137,6 +139,7 @@ fn report(size: Size, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result
             renderer,
             holds: None,
             areas: Vec::new(),
+            spreading: Default::default(),
             blurred: blurred.then(Scene::default),
         };
         bench::run(size, DEMO, effects, ROUNDS, &mut painter, cpu_time::thread)

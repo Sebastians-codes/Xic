@@ -42,6 +42,7 @@ pub struct GpuWindow {
     /// Reused for every frame: what changed on screen, and in one image.
     changed: Vec<Rect>,
     stale: Vec<Rect>,
+    blurred: blur::Spread,
 }
 
 impl GpuWindow {
@@ -171,6 +172,7 @@ impl Nested {
             shown: Scene::default(),
             changed: Vec::new(),
             stale: Vec::new(),
+            blurred: Default::default(),
         }));
     }
 
@@ -215,8 +217,8 @@ impl Nested {
         }
         let shown = (!window.shown.elements.is_empty()).then_some(&window.shown);
         cpu::damage(shown, scene, &mut window.changed);
-        // A change within a blur's reach shows all over its area.
-        blur::spread(scene, &mut window.changed);
+        // A change under a blur, within its reach, shows all over its area.
+        window.blurred.spread(shown, scene, &mut window.changed);
         if window.changed.is_empty() {
             if !again {
                 return Ok(Presented::Done);
@@ -230,8 +232,9 @@ impl Nested {
             Next::Make => self.make(window)?,
             Next::Wait => return Ok(Presented::Later),
         };
-        cpu::damage(window.swap.holds(index), scene, &mut window.stale);
-        blur::spread(scene, &mut window.stale);
+        let holds = window.swap.holds(index);
+        cpu::damage(holds, scene, &mut window.stale);
+        window.blurred.spread(holds, scene, &mut window.stale);
         window
             .renderer
             .draw_image(index, scene, &window.stale, pixels)

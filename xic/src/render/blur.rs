@@ -86,15 +86,40 @@ fn meet(a: Rect, b: Rect) -> bool {
     both.w > 0 && both.h > 0
 }
 
-/// Adds to the damage of a frame of `scene` the areas of the blurs it changes:
-/// a change within a blur's reach shows all over its area.
-pub fn spread(scene: &Scene, damage: &mut Vec<Rect>) {
-    let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
-    // Bottom first: a picture changed is a change under those over it.
-    for (_, backdrop) in backdrops(scene) {
-        let reached = grown(backdrop.area, backdrop.blur.reach());
-        if damage.iter().any(|&r| meet(r, reached)) {
-            cpu::add(damage, intersection(backdrop.area, screen));
+/// Reused for every frame by whoever spreads damage.
+#[derive(Debug, Default)]
+pub struct Spread {
+    /// Damage under one backdrop.
+    under: Vec<Rect>,
+    /// The areas whose pictures change, bottom first.
+    remade: Vec<Rect>,
+}
+
+impl Spread {
+    /// Adds to the damage between `old` and `scene` the areas of the blurs
+    /// whose pictures that changes: a change under one, within its reach,
+    /// shows all over its area. What changes over a blur leaves its picture,
+    /// and is damage only where it is. Without an old picture of the same
+    /// size the damage is everything already.
+    pub fn spread(&mut self, old: Option<&Scene>, scene: &Scene, damage: &mut Vec<Rect>) {
+        let Some(old) = old.filter(|o| o.size == scene.size) else {
+            return;
+        };
+        let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
+        self.remade.clear();
+        // Bottom first: a picture changed is a change under those over it.
+        for (at, backdrop) in backdrops(scene) {
+            let reached = grown(backdrop.area, backdrop.blur.reach());
+            let was = backdrops(old).find(|&(_, k)| k == backdrop);
+            let stale = was.is_none_or(|(was, _)| {
+                let below = self.remade.iter().any(|&r| meet(r, reached));
+                let (old, new) = (&old.elements[..was], &scene.elements[..at]);
+                below || changed(old, new, screen, reached, &mut self.under)
+            });
+            if stale {
+                self.remade.push(backdrop.area);
+                cpu::add(damage, intersection(backdrop.area, screen));
+            }
         }
     }
 }

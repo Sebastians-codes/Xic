@@ -745,8 +745,9 @@ again into scratch pictures from the frame's own rectangles, halved
 `blur-passes` times and doubled back up, with SPEC.md's saturation and grain
 on the last step; one picture per surface in the textures' last 16 places,
 sampled by the backdrop pieces in the one draw, with the corners of what asks
-for it. A change within a blur's reach redraws its whole area; frames with
-nothing changed under a blur record no pass. The nested window says blur can
+for it. A change under a blur, within its reach, redraws its whole area; one
+over it redraws only itself, from the kept picture. Frames with nothing
+changed under a blur record no pass. The nested window says blur can
 be had while Vulkan draws it, and that is recorded. The CPU renderer never
 blurs. Cost per frame, measured (`xic-bench --vulkan --blur`, 2560x1600 on
 the RTX 4070, loaded machine): CPU median 4-5 µs without blur, 27-30 µs with;
