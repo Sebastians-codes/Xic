@@ -3,6 +3,7 @@
 //! layout into a scene. It draws nothing and talks to no one.
 
 mod clients;
+mod ipc;
 mod keys;
 mod locked;
 mod pointer;
@@ -62,6 +63,8 @@ pub struct Desktop {
     now: Duration,
     /// The picture may have changed since it was last taken.
     dirty: bool,
+    /// The layout may have changed since the shell was told of it.
+    changed: bool,
     quit: bool,
     /// The session is locked.
     locked: bool,
@@ -103,6 +106,7 @@ impl Desktop {
             effects: Vec::new(),
             now: Duration::ZERO,
             dirty: false,
+            changed: false,
             quit: false,
             locked: false,
             work: None,
@@ -300,6 +304,8 @@ impl Desktop {
     }
 
     fn apply(&mut self, action: Action) {
+        // Frames of a motion change nothing anyone is told.
+        let action_is_news = action != Action::Tick;
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
         self.layout.apply(action, self.now, &mut effects);
@@ -319,6 +325,7 @@ impl Desktop {
         }
         self.effects = effects;
         self.dirty = true;
+        self.changed |= action_is_news;
         // A demo window closes as soon as it is asked to.
         if let Some(window) = closing {
             self.numbers.retain(|&(w, _)| w != window);

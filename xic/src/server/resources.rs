@@ -80,6 +80,8 @@ pub enum Data {
     IdleNotification,
     /// A `zwp_idle_inhibitor_v1`.
     IdleInhibitor,
+    /// An `xic_shell_v1`.
+    XicShell,
 }
 
 /// The latest input serials, oldest overwritten.

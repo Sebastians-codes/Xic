@@ -8,6 +8,7 @@ mod extra;
 mod holds;
 mod idle;
 mod input;
+mod ipc;
 mod layer;
 mod lock;
 mod scenario;
@@ -155,6 +156,22 @@ pub enum Seen {
         serial: u32,
         size: (i32, i32),
     },
+    /// What xic's shell is told: a workspace, a window at a workspace with
+    /// its state, and so on.
+    Workspace {
+        number: u32,
+        name: String,
+        state: u32,
+    },
+    Window {
+        number: u32,
+        at: (u32, u32),
+        name: String,
+    },
+    WindowClosed(u32),
+    FocusedOutput(String),
+    ShellDone,
+    Dumped(String),
     Scale(u32),
     Token(String),
     Cancelled(u32),

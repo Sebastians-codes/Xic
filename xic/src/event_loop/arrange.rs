@@ -46,6 +46,7 @@ impl EventLoop {
                 break;
             }
         }
+        self.tell_shell();
         self.end_deaf_lockers();
         self.start_programs();
         self.tell_host();

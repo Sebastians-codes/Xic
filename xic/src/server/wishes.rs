@@ -12,6 +12,18 @@ pub struct WindowRef {
     pub xdg: XdgId,
 }
 
+/// What `xic_shell_v1` asks of whatever arranges the windows. Windows are
+/// named by their number, actions by the protocol's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellWish {
+    FocusWorkspace(u32),
+    FocusWindow(u32),
+    CloseWindow(u32),
+    ToggleFullscreen(u32),
+    Act(u32),
+    Quit,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wish {
     Mapped {
@@ -19,6 +31,8 @@ pub enum Wish {
         fullscreen: bool,
     },
     Unmapped(WindowRef),
+    /// Something xic's shell asks.
+    Shell(ShellWish),
     /// A valid activation: bring the window to the user.
     Activate(WindowRef),
     Fullscreen {

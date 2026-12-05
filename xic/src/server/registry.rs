@@ -153,6 +153,14 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::zwp_idle_inhibit_manager_v1::bind,
     ),
+    // xic's shell's own.
+    Global {
+        iface: Iface::XicShellV1,
+        version: 1,
+        privileged: true,
+        enabled: config::SHELL_PROTOCOL,
+        bind: handlers::xic_shell_v1::bind,
+    },
 ];
 
 /// The highest registry name the fixed table uses; outputs are named after

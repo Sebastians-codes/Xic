@@ -15,6 +15,7 @@ mod error;
 mod idle;
 mod input;
 mod invariants;
+mod ipc;
 mod layers;
 mod lock;
 mod objects;
@@ -52,6 +53,7 @@ pub use drag::{Actions, Dnd, Reply};
 pub use error::Fault;
 pub use idle::{Idle, Inhibition, Notification};
 pub use input::{Hit, REPEAT, Seat, Under};
+pub use ipc::{Ipc, Snapshot, WindowInfo, WorkspaceInfo};
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lock::{Lock, LockRef, LockSurface};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};
@@ -65,7 +67,7 @@ pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Own
 pub use sync::{Imported, MOST_TIMELINES, Synced};
 pub use visit::Visit;
 pub use windows::PING_TIMEOUT;
-pub use wishes::{Order, WindowRef, Wish};
+pub use wishes::{Order, ShellWish, WindowRef, Wish};
 
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{Fences, Timelines};
@@ -122,6 +124,7 @@ pub struct Shared {
     pub lock: Lock,
     pub layers: Layers,
     pub idle: Idle,
+    pub ipc: Ipc,
     /// A surface that has the keyboard instead of any window.
     pub keyboard: Option<(ClientId, u32)>,
     /// Who has the selections.
@@ -230,6 +233,7 @@ impl Server {
                 lock: Lock::default(),
                 layers: Layers::default(),
                 idle: Idle::default(),
+                ipc: Ipc::default(),
                 keyboard: None,
                 dnd: Dnd::default(),
                 dnd_actions: Actions::default(),
@@ -429,6 +433,7 @@ impl Server {
         self.shared.changed = true;
         self.shared.lock.gone(id);
         self.shared.layers.gone(id);
+        self.shared.ipc.remove(id, None);
         self.shared.keyboard = self.shared.keyboard.filter(|k| k.0 != id);
         if self.shared.held.is_some_and(|h| h.client == id) {
             self.shared.held = None;

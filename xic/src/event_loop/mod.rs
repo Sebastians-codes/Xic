@@ -9,6 +9,7 @@ mod arrange;
 mod children;
 mod frames;
 mod host;
+mod ipc;
 mod programs;
 mod recording;
 mod restart;
@@ -42,7 +43,7 @@ use crate::desktop::{self, Desktop};
 use crate::input::bindings::Spawn;
 use crate::record::Recorder;
 use crate::render::scene::Scene;
-use crate::server::{Board, ClientId, Order, Server, Settings, Trust, Wish};
+use crate::server::{Board, ClientId, Order, Server, Settings, Snapshot, Trust, Wish};
 use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 
@@ -113,6 +114,8 @@ pub struct EventLoop {
     xwayland: xwayland::Xwayland,
     programs: programs::Programs,
     leaving: children::Leaving,
+    /// Reused for what the shell is told.
+    snapshot: Snapshot,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
     refusing: Option<usize>,
@@ -173,6 +176,7 @@ impl EventLoop {
             xwayland: Default::default(),
             programs: Default::default(),
             leaving: Default::default(),
+            snapshot: Default::default(),
             refusing: None,
             settings,
             recorder: None,

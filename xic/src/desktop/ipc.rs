@@ -1,0 +1,132 @@
+//! The desktop's side of xic's shell protocol: what the layout shows it, and
+//! doing what it asks.
+
+use layout::{Action, WindowId, WorkspaceId};
+
+use super::Desktop;
+use super::clients::CONNECTOR;
+use crate::handlers::xic_shell_v1;
+use crate::server::{Order, ShellWish, Snapshot, WindowInfo, WorkspaceInfo};
+
+/// The bits of `xic_shell_v1.workspace_state` and `.window_state`.
+const ACTIVE: u32 = 1;
+const WS_FOCUSED: u32 = 2;
+const FOCUSED: u32 = 1;
+const FULLSCREEN: u32 = 2;
+
+impl Desktop {
+    /// Whether the layout may have changed since this was last asked.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Writes the state into `into`, titles left to whoever knows them.
+    pub fn snapshot(&self, into: &mut Snapshot) {
+        let layout = &self.layout;
+        let current = layout.current_workspace();
+        let active = layout.active_workspace(&self.monitor);
+        let count = layout.workspaces().len();
+        into.workspaces.resize_with(count, WorkspaceInfo::default);
+        into.windows.clear();
+        for (at, (workspace, info)) in layout
+            .workspaces()
+            .iter()
+            .zip(&mut into.workspaces)
+            .enumerate()
+        {
+            let id = WorkspaceId(at);
+            info.name.clear();
+            info.name.push_str(workspace.name());
+            info.output.clear();
+            info.output.push_str(CONNECTOR);
+            info.state = if active == Some(id) { ACTIVE } else { 0 };
+            if current == id {
+                info.state |= WS_FOCUSED;
+            }
+            for column in workspace.columns() {
+                let full = if column.fullscreen() { FULLSCREEN } else { 0 };
+                for &window in column.windows() {
+                    let focused = layout.focus() == Some(window);
+                    into.windows.push(WindowInfo {
+                        number: self.number_of(window),
+                        client: self.clients.of(window),
+                        workspace: at as u32 + 1,
+                        state: full | if focused { FOCUSED } else { 0 },
+                        ..WindowInfo::default()
+                    });
+                }
+            }
+        }
+        into.windows.sort_unstable_by_key(|w| w.number);
+        into.focused_output.clear();
+        into.focused_output.push_str(CONNECTOR);
+    }
+
+    fn number_of(&self, window: WindowId) -> u32 {
+        let found = self.numbers.iter().find(|n| n.0 == window);
+        found.map_or(0, |n| n.1)
+    }
+
+    fn numbered(&self, number: u32) -> Option<WindowId> {
+        let found = self.numbers.iter().find(|n| n.1 == number);
+        found.map(|n| n.0)
+    }
+
+    /// Whether the column holding `window` covers the output.
+    fn is_fullscreen(&self, window: WindowId) -> bool {
+        let mut columns = self.layout.workspaces().iter().flat_map(|w| w.columns());
+        columns.any(|c| c.fullscreen() && c.windows().contains(&window))
+    }
+
+    /// Asks a client's window to close; one of xic's own closes at once.
+    fn close_numbered(&mut self, window: WindowId) {
+        match self.clients.of(window) {
+            Some(client) => self.order(Order::Close(client)),
+            None => {
+                self.numbers.retain(|n| n.0 != window);
+                self.apply(Action::CloseWindow(window));
+            }
+        }
+    }
+
+    pub(super) fn shell_wish(&mut self, wish: ShellWish) {
+        if wish == ShellWish::Quit {
+            self.quit = true;
+            return;
+        }
+        // A locked session is not to be rearranged.
+        if self.locked {
+            return;
+        }
+        match wish {
+            ShellWish::FocusWorkspace(number) => {
+                let at = (number as usize).checked_sub(1);
+                if let Some(at) = at.filter(|&at| at < self.layout.workspaces().len()) {
+                    self.apply(Action::FocusWorkspace(WorkspaceId(at)));
+                }
+            }
+            ShellWish::FocusWindow(number) => {
+                if let Some(window) = self.numbered(number) {
+                    self.apply(Action::Activate(window));
+                }
+            }
+            ShellWish::CloseWindow(number) => {
+                if let Some(window) = self.numbered(number) {
+                    self.close_numbered(window);
+                }
+            }
+            ShellWish::ToggleFullscreen(number) => {
+                if let Some(window) = self.numbered(number) {
+                    let on = !self.is_fullscreen(window);
+                    self.apply(Action::SetFullscreen { window, on });
+                }
+            }
+            ShellWish::Act(number) => {
+                if let Some(action) = xic_shell_v1::meant(number) {
+                    self.apply(action);
+                }
+            }
+            ShellWish::Quit => {}
+        }
+    }
+}

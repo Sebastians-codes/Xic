@@ -26,6 +26,7 @@ packages; their license headers must stay intact.
 | ext-session-lock-v1.xml | ext_session_lock_manager_v1 1 | wayland-protocols staging | the lock screen, for programs xic starts |
 | ext-idle-notify-v1.xml | ext_idle_notifier_v1 2 | wayland-protocols staging | hearing that the user does nothing |
 | idle-inhibit-unstable-v1.xml | zwp_idle_inhibit_manager_v1 1 | wayland-protocols unstable | a surface in sight keeping the user from counting as idle |
+| xic-shell-v1.xml | xic_shell_v1 1 | xic's own, written here | workspaces, windows and actions, for xic's shell |
 | wlr-layer-shell-unstable-v1.xml | zwlr_layer_shell_v1 4 | wlr-protocols package | bars, wallpapers, launchers, for programs xic starts |
 | keyboard-shortcuts-inhibit-unstable-v1.xml | zwp_keyboard_shortcuts_inhibit_manager_v1 1 | wayland-protocols unstable | a client saying it takes shortcuts; xic keeps its Mod binds |
 

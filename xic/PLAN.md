@@ -301,7 +301,7 @@ xic/                     cargo workspace
     backend/             headless.rs nested/ listener.rs (the socket) spawn.rs mapping/
                          (client memory, SIGBUS guard) shm.rs poll.rs peer.rs
                          clock.rs drm/ session/ udev.rs
-    ipc/                 xic <-> xiq, `xic set`, `xic dump`
+    server/ipc.rs        what xic tells its shell (`xic_shell_v1`), and `xic dump`
   tests/
     client/              a scripted test client on the generated code
     *.rs                 one integration file per protocol / feature

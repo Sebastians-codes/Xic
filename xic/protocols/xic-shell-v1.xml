@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="xic_shell_v1">
+  <copyright>
+    xic's own protocol, between xic and its shell (xiq). Not a standard.
+  </copyright>
+
+  <interface name="xic_shell_v1" version="1">
+    <description summary="what xic's shell sees of it, and asks of it">
+      Offered only to programs xic starts itself. Binding it is answered with
+      the whole state: every workspace, every window, the focused output, then
+      done. After that, only what changed is sent, each batch ending in done.
+      Between two done events the state may be inconsistent.
+
+      Workspaces are numbered from 1 and never come or go. A window keeps its
+      number as long as it lives, and no other gets it. A request naming a
+      window or workspace that is not there does nothing. While the session
+      is locked, requests that would change it do nothing, except quit.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_action" value="0" summary="no such action"/>
+    </enum>
+
+    <enum name="workspace_state" bitfield="true">
+      <entry name="active" value="1" summary="shown on its output"/>
+      <entry name="focused" value="2" summary="has the keyboard"/>
+    </enum>
+
+    <enum name="window_state" bitfield="true">
+      <entry name="focused" value="1"/>
+      <entry name="fullscreen" value="2"/>
+    </enum>
+
+    <enum name="action">
+      <description summary="what xic's binds do to the focused column"/>
+      <entry name="focus_column_left" value="1"/>
+      <entry name="focus_column_right" value="2"/>
+      <entry name="focus_window_up" value="3"/>
+      <entry name="focus_window_down" value="4"/>
+      <entry name="move_column_left" value="5"/>
+      <entry name="move_column_right" value="6"/>
+      <entry name="move_window_up" value="7"/>
+      <entry name="move_window_down" value="8"/>
+      <entry name="consume_or_expel_left" value="9"/>
+      <entry name="consume_or_expel_right" value="10"/>
+      <entry name="cycle_width" value="11"/>
+      <entry name="grow_width" value="12"/>
+      <entry name="shrink_width" value="13"/>
+      <entry name="toggle_pin_full" value="14"/>
+      <entry name="toggle_fullscreen" value="15"/>
+      <entry name="close_focused" value="16"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop hearing of changes"/>
+    </request>
+
+    <request name="focus_workspace">
+      <description summary="show a workspace and give it the keyboard"/>
+      <arg name="workspace" type="uint"/>
+    </request>
+
+    <request name="focus_window">
+      <description summary="bring a window to the user"/>
+      <arg name="window" type="uint"/>
+    </request>
+
+    <request name="close_window">
+      <description summary="ask a window to close"/>
+      <arg name="window" type="uint"/>
+    </request>
+
+    <request name="toggle_window_fullscreen">
+      <description summary="make a window cover its output, or stop"/>
+      <arg name="window" type="uint"/>
+    </request>
+
+    <request name="act">
+      <description summary="do what a bind does"/>
+      <arg name="action" type="uint" enum="action"/>
+    </request>
+
+    <request name="dump">
+      <description summary="ask for xic's state as text">
+        Answered with one dumped event.
+      </description>
+    </request>
+
+    <request name="quit">
+      <description summary="end the session"/>
+    </request>
+
+    <event name="workspace">
+      <description summary="a workspace, or how it changed"/>
+      <arg name="workspace" type="uint"/>
+      <arg name="name" type="string"/>
+      <arg name="output" type="string" summary="the wl_output name it is on"/>
+      <arg name="state" type="uint" enum="workspace_state"/>
+    </event>
+
+    <event name="window">
+      <description summary="a window, or how it changed">
+        Titles and app ids longer than 1024 bytes are cut.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="workspace" type="uint"/>
+      <arg name="state" type="uint" enum="window_state"/>
+      <arg name="app_id" type="string"/>
+      <arg name="title" type="string"/>
+    </event>
+
+    <event name="window_closed">
+      <description summary="a window is gone"/>
+      <arg name="window" type="uint"/>
+    </event>
+
+    <event name="focused_output">
+      <description summary="the output that has the keyboard"/>
+      <arg name="output" type="string"/>
+    </event>
+
+    <event name="done">
+      <description summary="the state is consistent again"/>
+    </event>
+
+    <event name="dumped">
+      <description summary="the state as text">
+        A file of size bytes holding what dump asked for.
+      </description>
+      <arg name="text" type="fd"/>
+      <arg name="size" type="uint"/>
+    </event>
+  </interface>
+</protocol>

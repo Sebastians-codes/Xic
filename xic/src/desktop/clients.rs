@@ -9,7 +9,7 @@ use super::Desktop;
 use crate::server::{Order, OutputInfo, WindowRef, Wish};
 
 /// What the one monitor is called, and how often it refreshes (mHz).
-const CONNECTOR: &str = "nested";
+pub(super) const CONNECTOR: &str = "nested";
 /// What the monitor is taken to refresh at until the display says.
 pub(super) const REFRESH: i32 = 60_000;
 
@@ -79,6 +79,7 @@ impl Desktop {
     pub fn wish(&mut self, wish: Wish, now: Duration) {
         self.now = now;
         match wish {
+            Wish::Shell(wish) => self.shell_wish(wish),
             Wish::Mapped { window, fullscreen } => {
                 self.clients.arriving = Some(window);
                 self.apply(Action::OpenWindow);

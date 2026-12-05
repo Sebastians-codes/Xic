@@ -158,6 +158,9 @@ pub const HOST_VARIABLES: [&str; 6] = [
 /// rhythm of typing meant for others.
 pub const IDLE_FLOOR: Duration = Duration::from_secs(1);
 
+/// Whether the programs xic starts get its shell protocol (`xic_shell_v1`).
+pub const SHELL_PROTOCOL: bool = true;
+
 /// Whether xic locks the screen (`ext-session-lock-v1`).
 pub const SESSION_LOCK: bool = true;
 

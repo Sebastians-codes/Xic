@@ -1,0 +1,50 @@
+//! The test client as xic's shell.
+
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+
+use wire::codec::Args;
+use wire::proto::xic_shell_v1 as shell;
+
+use super::{Seen, TestClient};
+
+pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
+    use shell::Event;
+    Some(match Event::parse(opcode, args).unwrap() {
+        Event::Workspace {
+            workspace,
+            name,
+            output,
+            state,
+        } => Seen::Workspace {
+            number: workspace,
+            name: format!("{name}@{output}"),
+            state,
+        },
+        Event::Window {
+            window,
+            workspace,
+            state,
+            app_id,
+            title,
+        } => Seen::Window {
+            number: window,
+            at: (workspace, state),
+            name: format!("{app_id}: {title}"),
+        },
+        Event::WindowClosed { window } => Seen::WindowClosed(window),
+        Event::FocusedOutput { output } => Seen::FocusedOutput(output.to_owned()),
+        Event::Done => Seen::ShellDone,
+        Event::Dumped { text, size } => {
+            let mut bytes = vec![0; size as usize];
+            File::from(text).read_exact_at(&mut bytes, 0).unwrap();
+            Seen::Dumped(String::from_utf8(bytes).unwrap())
+        }
+    })
+}
+
+impl TestClient {
+    pub fn act(&mut self, shell_id: u32, action: u32) {
+        self.send(|out| shell::req::act(out, shell_id, action));
+    }
+}

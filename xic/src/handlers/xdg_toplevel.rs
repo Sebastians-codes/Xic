@@ -36,12 +36,14 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         Request::SetTitle { title } => {
             if let Some(t) = toplevel(cx, xdg) {
                 title.clone_into(&mut t.title);
+                cx.shared.ipc.touch();
             }
             Ok(())
         }
         Request::SetAppId { app_id } => {
             if let Some(t) = toplevel(cx, xdg) {
                 app_id.clone_into(&mut t.app_id);
+                cx.shared.ipc.touch();
             }
             Ok(())
         }

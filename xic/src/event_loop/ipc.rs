@@ -1,0 +1,34 @@
+//! The turn between the server and the desktop for xic's shell protocol:
+//! telling listeners what changed, and answering dumps.
+
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+
+use super::EventLoop;
+use crate::backend::shm;
+use crate::log::Level;
+
+impl EventLoop {
+    pub(super) fn tell_shell(&mut self) {
+        let layout = self.desktop.take_changed();
+        let server = self.server.shared.ipc.take_dirty();
+        if (layout || server) && self.server.shared.ipc.listened() {
+            self.desktop.snapshot(&mut self.snapshot);
+            self.server.publish(&mut self.snapshot);
+        }
+        for asked in self.server.shared.ipc.take_dumps() {
+            let text = self.dump();
+            match file_of(&text) {
+                Ok(file) => self.server.send_dump(asked, file.into(), text.len() as u32),
+                Err(error) => crate::log!(Level::Warn, "no dump: {error}"),
+            }
+        }
+    }
+}
+
+/// A nameless file holding `text`.
+fn file_of(text: &str) -> std::io::Result<File> {
+    let file = File::from(shm::anonymous(text.len() as u64)?);
+    file.write_all_at(text.as_bytes(), 0)?;
+    Ok(file)
+}
