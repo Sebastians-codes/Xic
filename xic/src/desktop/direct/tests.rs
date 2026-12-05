@@ -42,26 +42,21 @@ fn accepts_a_fullscreen_window_and_rejects_any_other() {
 }
 
 #[test]
-fn a_bound_key_ends_it_until_the_window_leaves_fullscreen() {
+fn mod_shift_d_switches_it_off_and_on_again() {
     let mut desktop = fullscreen();
-    assert!(desktop.may_scan_out(OWN));
-    // A bind that changes nothing on screen still gets a composed picture.
     desktop.dirty = false;
-    chord(&mut desktop, 0, key::VOLUME_UP);
+    chord(&mut desktop, LOGO | SHIFT, key::D);
     assert!(desktop.dirty(), "a picture is composed at once");
     assert!(!desktop.may_scan_out(OWN));
-    assert!(!desktop.may_scan_out(OWN), "and stays composed");
-    // Out of fullscreen and in again, it is scanned out anew.
-    chord(&mut desktop, LOGO | SHIFT, key::F);
-    assert!(!desktop.may_scan_out(OWN));
-    chord(&mut desktop, LOGO | SHIFT, key::F);
+    chord(&mut desktop, LOGO | SHIFT, key::D);
     assert!(desktop.may_scan_out(OWN));
 }
 
 #[test]
-fn keys_that_are_the_clients_leave_it() {
+fn other_binds_and_the_clients_keys_leave_it() {
     let mut desktop = fullscreen();
-    chord(&mut desktop, 0, key::F);
+    chord(&mut desktop, 0, key::VOLUME_UP);
+    chord(&mut desktop, 0, key::D);
     assert!(desktop.may_scan_out(OWN));
 }
 

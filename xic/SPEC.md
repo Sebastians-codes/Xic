@@ -67,6 +67,7 @@ the M2 layout spec and the default `config.rs`.
 | Mod+- / Mod+= | width −10% / +10% |
 | Mod+F | pin full width (toggle) |
 | Mod+Shift+F | fullscreen |
+| Mod+Shift+D | direct scanout of fullscreen apps off/on (on from the start) |
 | Mod+1..9, Mod+0 | focus workspace 1..10 |
 | Mod+Shift+1..0 | move column to workspace 1..10 |
 | Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |

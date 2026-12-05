@@ -14,6 +14,7 @@ pub mod key {
     pub const Q: u32 = 16;
     pub const R: u32 = 19;
     pub const O: u32 = 24;
+    pub const D: u32 = 32;
     pub const ENTER: u32 = 28;
     pub const F: u32 = 33;
     pub const H: u32 = 35;
@@ -72,6 +73,8 @@ pub enum Command {
     Layout(Action),
     /// Show or hide the debug overlay.
     ToggleOverlay,
+    /// Let fullscreen clients' buffers go to the display as they are, or not.
+    ToggleDirectScanout,
     /// Start a program.
     Spawn(Spawn),
     /// Leave xic (the emergency exit).
@@ -191,6 +194,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if code == key::O && chord.shift && !chord.alt {
         return Some(Command::ToggleOverlay);
     }
+    if code == key::D && chord.shift && !chord.alt {
+        return Some(Command::ToggleDirectScanout);
+    }
     if code == key::SPACE && !chord.shift && !chord.alt {
         return Some(Command::Session(Session::NextLayout));
     }
@@ -222,7 +228,7 @@ pub fn while_locked(command: &Command) -> bool {
                 | Spawn::Wallpaper
                 | Spawn::WallpaperPicker
         ),
-        Command::Layout(_) | Command::ToggleOverlay => false,
+        Command::Layout(_) | Command::ToggleOverlay | Command::ToggleDirectScanout => false,
     }
 }
 

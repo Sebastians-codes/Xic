@@ -161,6 +161,8 @@ fn rejects_repeating_what_opens_closes_toggles_or_switches() {
 #[test]
 fn accepts_mod_shift_o_for_the_overlay_and_rejects_o_otherwise() {
     assert_eq!(press(key::O, SHIFT, false), Some(Command::ToggleOverlay));
+    let scanout = Some(Command::ToggleDirectScanout);
+    assert_eq!(press(key::D, SHIFT, false), scanout);
     let alt_shift = Held { shift: true, ..ALT };
     assert_eq!(press(key::O, alt_shift, true), Some(Command::ToggleOverlay));
     for held in [LOGO, LOGO_ALT, Held::default()] {

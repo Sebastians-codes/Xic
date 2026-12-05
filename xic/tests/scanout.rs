@@ -27,6 +27,7 @@ use xic::surface::dmabuf::ARGB;
 const SCREEN: Size = Size { w: 2560, h: 1600 };
 const OWN: u32 = 0;
 const LOGO_SHIFT: u32 = 0x41;
+const KEY_D: u32 = 32;
 const KEY_F: u32 = 33;
 const KEY_VOLUME_UP: u32 = 115;
 
@@ -142,18 +143,14 @@ fn accepts_a_fullscreen_windows_buffer_and_rejects_it_once_it_is_not() {
 }
 
 #[test]
-fn a_bound_key_composes_until_fullscreen_is_entered_anew() {
+fn mod_shift_d_composes_and_other_binds_do_not() {
     let mut game = Game::new();
     game.fullscreen();
-    assert!(game.found().is_some());
     game.chord(0, KEY_VOLUME_UP);
+    assert!(game.found().is_some());
+    game.chord(LOGO_SHIFT, KEY_D);
     assert_eq!(game.found(), None);
-    game.chord(LOGO_SHIFT, KEY_F);
-    game.chord(LOGO_SHIFT, KEY_F);
-    game.s.client.acknowledge(game.window.xdg);
-    let buffer = game.buffer(SCREEN);
-    game.show(buffer);
-    game.arrive();
+    game.chord(LOGO_SHIFT, KEY_D);
     assert!(game.found().is_some());
 }
 
