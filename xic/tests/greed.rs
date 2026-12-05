@@ -9,8 +9,11 @@ use std::os::fd::OwnedFd;
 
 use client::{Seen, Shell, TestClient, pool_file, screen};
 use sharing::{TILED, sharing};
+use wire::proto::wl_shm::format;
 use wire::proto::{wl_data_device, wl_data_offer};
 use xic::event_loop::EventLoop;
+use xic::render::cpu::Pixels;
+use xic::render::vulkan::cache::Cache;
 use xic::surface::dmabuf::{ARGB, MAX_PLANES_HELD};
 
 fn connect(server: &mut EventLoop) -> (TestClient, Shell, [u32; 2]) {
@@ -76,4 +79,49 @@ fn accepts_dmabufs_up_to_the_most_planes_a_client_may_hold_and_rejects_one_more(
     assert_eq!(left, 0);
     let code = wire::proto::wl_display::error::NO_MEMORY;
     assert_eq!(error.map(|e| e.1), Some(code));
+}
+
+#[test]
+fn a_clients_huge_buffers_leave_textures_for_the_next_window() {
+    let mut server = screen();
+    let (mut greedy, shell, _) = connect(&mut server);
+    let window = greedy.open_window(&mut server, shell);
+    // Buffers of nothing: all but a sliver of what all textures may take.
+    const SIZE: i32 = 8192 * 4096 * 4;
+    let pool = greedy.pool(shell.graphics, pool_file(SIZE as u64), SIZE);
+    for height in [4096, 4096, 4096, 4095] {
+        let child = greedy.surface(shell.graphics);
+        greedy.subsurface(shell.graphics, child, window.surface);
+        let shape = [0, 8192, height, 8192 * 4];
+        let buffer = greedy.buffer_in(pool, shape, format::ARGB8888);
+        greedy.attach(child, Some(buffer));
+        greedy.commit(child);
+    }
+    greedy.commit(window.surface);
+    greedy.roundtrip(&mut server);
+    let (mut next, shell, _) = connect(&mut server);
+    let window = next.open_window(&mut server, shell);
+    // A terminal's: 1920x1080, more than the sliver.
+    let size = 1920 * 1080 * 4;
+    let pool = next.pool(shell.graphics, pool_file(size as u64), size);
+    let buffer = next.buffer_in(pool, [0, 1920, 1080, 1920 * 4], format::XRGB8888);
+    next.attach(window.surface, Some(buffer));
+    next.commit(window.surface);
+    next.roundtrip(&mut server);
+    while server.desktop().animating() {
+        server.advance(std::time::Duration::from_millis(16));
+        server.frame();
+    }
+    let mut uploads = Vec::new();
+    server.with_pixels(|scene, pixels| {
+        let image = |key| pixels.image(key);
+        Cache::default().plan(scene, 0, image, &mut uploads, &mut Vec::new());
+    });
+    let of = |id| uploads.iter().filter(|u| u.key.client == id).count();
+    assert_eq!(
+        of(next.id),
+        1,
+        "the next window has no texture: {uploads:?}"
+    );
+    assert!(of(greedy.id) >= 1, "nothing of the greedy one: {uploads:?}");
 }

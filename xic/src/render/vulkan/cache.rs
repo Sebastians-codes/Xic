@@ -7,6 +7,7 @@ use layout::Rect;
 use super::instances::Texture;
 use crate::render::cpu::Image;
 use crate::render::scene::{Content, Scene, Shown, SurfaceKey, intersection};
+use crate::server::ClientId;
 use crate::surface::{HISTORY, Rect as Area};
 
 /// The most textures at once; the shader's array has this many places.
@@ -15,7 +16,8 @@ pub const SLOTS: u32 = 256;
 pub const BLURRED: u32 = 16;
 
 /// What textures may cost. A client can claim a buffer of any size for
-/// nothing (a sparse file), so what does not fit is simply not drawn.
+/// nothing (a sparse file), so what does not fit is simply not drawn; and one
+/// client may take only a part of what all share, to leave the others theirs.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// The widest or highest texture.
@@ -23,6 +25,10 @@ pub struct Limits {
     /// Bytes of one texture, and of all of them.
     pub texture: u64,
     pub total: u64,
+    /// Bytes of all of one client's, and the places in the array they may
+    /// have, imported buffers' too.
+    pub client: u64,
+    pub client_slots: u32,
 }
 
 impl Default for Limits {
@@ -32,6 +38,10 @@ impl Default for Limits {
             // An 8K buffer is 127 MiB.
             texture: 128 << 20,
             total: 512 << 20,
+            // Two 8K buffers.
+            client: 256 << 20,
+            // Three quarters of them.
+            client_slots: (SLOTS - BLURRED) / 4 * 3,
         }
     }
 }
@@ -222,7 +232,7 @@ impl Cache {
             dropped.push(entry.slot);
             self.entries.swap_remove(at);
         }
-        if !self.fits(image) {
+        if !self.fits(shown.key.client, image) {
             return;
         }
         let taken = |slot: &u32| self.entries.iter().any(|e| e.slot == *slot);
@@ -245,19 +255,28 @@ impl Cache {
         });
     }
 
-    /// Whether one more texture of `image` is within the limits.
-    fn fits(&self, image: Image) -> bool {
+    /// Whether one more texture of `image` for `client` is within the limits.
+    fn fits(&self, client: ClientId, image: Image) -> bool {
         let limits = self.limits;
-        // Imported buffers take none of our memory.
-        let held = self
-            .entries
-            .iter()
-            .filter(|e| !e.refused && e.image.import.is_none());
-        let used: u64 = held.map(|e| bytes(e.image)).sum();
+        let (mut all, mut theirs, mut places) = (0, 0, 0);
+        for entry in &self.entries {
+            let own = entry.key.client == client;
+            places += u32::from(own);
+            // Imported buffers take none of our memory, nor does a texture
+            // that could not be made.
+            if !entry.refused && entry.image.import.is_none() {
+                all += bytes(entry.image);
+                theirs += if own { bytes(entry.image) } else { 0 };
+            }
+        }
+        let size = bytes(image);
         image.width <= limits.side
             && image.height <= limits.side
+            && places < limits.client_slots
             && (image.import.is_some()
-                || bytes(image) <= limits.texture && used + bytes(image) <= limits.total)
+                || size <= limits.texture
+                    && theirs + size <= limits.client
+                    && all + size <= limits.total)
     }
 
     /// An upload could not be made this time: it is tried again, without

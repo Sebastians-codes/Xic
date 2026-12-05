@@ -78,13 +78,73 @@ fn too_far_behind_copies_everything() {
 }
 
 fn limited(side: i32, texture: u64, total: u64) -> Cache {
-    Cache {
-        limits: Limits {
-            side,
-            texture,
-            total,
-        },
-        ..Cache::default()
+    Cache::new(Limits {
+        side,
+        texture,
+        total,
+        ..Limits::default()
+    })
+}
+
+/// As `limited`, with `bytes` and `places` for each client.
+fn shared(bytes: u64, places: u32) -> Cache {
+    Cache::new(Limits {
+        client: bytes,
+        client_slots: places,
+        ..Limits::default()
+    })
+}
+
+/// `shown`, each by the client its number says.
+fn of_clients(shown: &[(u32, u32)]) -> Scene {
+    let surfaces: Vec<_> = shown.iter().map(|s| (s.1, 1, Rect::default())).collect();
+    let mut scene = scene(&surfaces);
+    for (element, &(client, _)) in scene.elements.iter_mut().zip(shown) {
+        if let Content::Surface(shown) = &mut element.content {
+            shown.key.client = Handle::made(client);
+        }
+    }
+    scene
+}
+
+/// Which of `shown` got a texture.
+fn drawn(cache: &mut Cache, shown: &[(u32, u32)], image: Image) -> Vec<bool> {
+    let scene = of_clients(shown);
+    plan(cache, &scene, image);
+    let textured = |element: &Element| match element.content {
+        Content::Surface(shown) => cache.texture(shown.key).is_some(),
+        _ => false,
+    };
+    scene.elements.iter().map(textured).collect()
+}
+
+#[test]
+fn accepts_each_client_up_to_its_share_of_bytes_and_places() {
+    // 3200 bytes a texture: two each.
+    for mut cache in [shared(6400, 99), shared(u64::MAX, 2)] {
+        let two_each = [(1, 0), (1, 1), (2, 2), (2, 3)];
+        assert_eq!(drawn(&mut cache, &two_each, IMAGE), [true; 4]);
+    }
+}
+
+#[test]
+fn rejects_what_is_over_a_clients_share_and_leaves_the_next_client_its_own() {
+    for mut cache in [shared(6399, 99), shared(u64::MAX, 1)] {
+        let shown = [(1, 0), (1, 1), (2, 2)];
+        assert_eq!(drawn(&mut cache, &shown, IMAGE), [true, false, true]);
+    }
+}
+
+#[test]
+fn imported_buffers_take_places_of_a_clients_share_but_no_bytes() {
+    let imported = |n| Image {
+        import: Some(n),
+        ..IMAGE
+    };
+    let mut cache = shared(1, 2);
+    let one = of_clients(&[(1, 0)]);
+    for (buffer, made) in [(1, 1), (2, 1), (3, 0)] {
+        assert_eq!(plan(&mut cache, &one, imported(buffer)).0.len(), made);
     }
 }
 

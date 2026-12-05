@@ -97,7 +97,8 @@ plugins, no scripting. Features are switched by `const` bools in
   anything a client controls. `unwrap` is fine in tests and at startup only.
 - Nor may one client use up what all share: whatever it can make xic hold is
   capped per client (shm pools, dmabuf planes, timelines, unsent bytes and
-  descriptors), pastes are not asked of a source that is behind, and xic
+  descriptors, and its share of the renderer's textures: `Limits` in
+  `render/vulkan/cache.rs`), pastes are not asked of a source that is behind, and xic
   raises its own descriptor limit (`backend/limits.rs`; programs it starts get
   the old one before they run anything: a detached one from its shell, which
   costs no fork, one xic watches between fork and exec). A new thing a client can pile up gets its cap and a test in
