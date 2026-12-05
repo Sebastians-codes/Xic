@@ -92,7 +92,10 @@ class Gamescope(e2e.Session):
         def heard():
             with open(self.log, errors="replace") as log:
                 log.seek(mark)
-                lines = [l for l in log if ".relative_motion(" in l]
+                text = log.read()
+            # Whole lines only: xic may be writing the last one.
+            whole = text[: text.rfind("\n") + 1].splitlines()
+            lines = [l for l in whole if "-> " in l and ".relative_motion(" in l]
             pointers.update(l.split("-> ")[1].split(".")[0] for l in lines)
             return pointers and len(lines) >= MOTIONS * len(pointers)
 
