@@ -91,7 +91,9 @@ fn a_satellite_given_up_lets_its_display_go() {
 #[test]
 fn a_satellite_that_cannot_be_run_is_tried_again_on_the_display_held_for_it() {
     let (mut server, dir) = listening("x-not-yet");
+    // A folder in its place: there, but nothing to run.
     let program = dir.join("satellite");
+    fs::create_dir(&program).unwrap();
     server.serve_x11(program.to_str().unwrap(), dir.to_path_buf());
     assert_eq!(server.x_display(), Some(1));
     assert_eq!(server.sleep_limit(), Some(Duration::from_millis(100)));
@@ -99,6 +101,7 @@ fn a_satellite_that_cannot_be_run_is_tried_again_on_the_display_held_for_it() {
     UnixStream::connect(dir.join(".X11-unix/X1")).expect("held meanwhile");
     // A lower number coming free changes nothing; the program turns up.
     fs::remove_file(dir.join(".X0-lock")).unwrap();
+    fs::remove_dir(&program).unwrap();
     std::os::unix::fs::symlink("/usr/bin/yes", &program).unwrap();
     server.advance(Duration::from_millis(100));
     server.turn(Some(Duration::ZERO)).unwrap();
@@ -108,8 +111,10 @@ fn a_satellite_that_cannot_be_run_is_tried_again_on_the_display_held_for_it() {
 
 #[test]
 fn a_satellite_that_can_never_be_run_is_given_up_and_the_display_let_go() {
-    let (mut server, dir) = listening("x-missing");
-    server.serve_x11("xic-no-such-satellite", dir.to_path_buf());
+    let (mut server, dir) = listening("x-never");
+    let program = dir.join("satellite");
+    fs::create_dir(&program).unwrap();
+    server.serve_x11(program.to_str().unwrap(), dir.to_path_buf());
     // Each wait, longer than the last, and then no more.
     let mut tries = 0;
     while let Some(wait) = server.sleep_limit() {
@@ -120,6 +125,15 @@ fn a_satellite_that_can_never_be_run_is_given_up_and_the_display_let_go() {
         assert!(tries <= 8, "never given up");
     }
     assert_eq!((tries, server.x_display()), (8, None));
+    assert!(UnixStream::connect(dir.join(".X11-unix/X1")).is_err());
+    assert!(!dir.join(".X1-lock").exists());
+}
+
+#[test]
+fn a_satellite_that_is_not_installed_is_given_up_at_once() {
+    let (mut server, dir) = listening("x-missing");
+    server.serve_x11("xic-no-such-satellite", dir.to_path_buf());
+    assert_eq!((server.x_display(), server.sleep_limit()), (None, None));
     assert!(UnixStream::connect(dir.join(".X11-unix/X1")).is_err());
     assert!(!dir.join(".X1-lock").exists());
 }

@@ -1,8 +1,8 @@
 //! Keeping X11 programs served: `xwayland-satellite` runs beside xic as an
 //! ordinary client, is started again when it ends, less and less often while
 //! it keeps ending at once or cannot be run, and is given up after too many
-//! such tries. The display is held across them, so what programs were told
-//! stays true.
+//! such tries; one not installed is given up at once. The display is held
+//! across them, so what programs were told stays true.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -86,22 +86,26 @@ impl EventLoop {
                 .inspect_err(|error| crate::log!(Level::Warn, "no X display: {error}"))
                 .ok();
         }
-        // The display stays held if this fails: programs were told of it.
-        let started = x.held.as_ref().and_then(|display| {
-            let environment = |c: &mut _| listener.child_environment(c);
-            Satellite::start(program, display, environment)
-                .inspect(|_| {
-                    let n = display.number;
-                    crate::log!(Level::Info, "{program} started for DISPLAY=:{n}");
-                })
-                .inspect_err(|error| {
-                    crate::log!(Level::Warn, "{program} could not be started: {error}");
-                })
-                .ok()
-        });
-        match started {
-            Some(running) => x.running = Some(running),
-            None => self.plan_restart(now),
+        let Some(display) = &x.held else {
+            return self.plan_restart(now);
+        };
+        let environment = |c: &mut _| listener.child_environment(c);
+        match Satellite::start(program, display, environment) {
+            Ok(running) => {
+                let n = display.number;
+                crate::log!(Level::Info, "{program} started for DISPLAY=:{n}");
+                x.running = Some(running);
+            }
+            // Not installed: trying again would only keep X programs waiting.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                x.held = None;
+                crate::log!(Level::Error, "X11 is not served, no {program}: {error}");
+            }
+            // The display stays held: programs were told of it.
+            Err(error) => {
+                crate::log!(Level::Warn, "{program} could not be started: {error}");
+                self.plan_restart(now);
+            }
         }
     }
 
