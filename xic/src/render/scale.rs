@@ -4,7 +4,7 @@
 
 use layout::{Rect, Size};
 
-use super::scene::{Content, Scene};
+use super::scene::{Content, Element, Scene};
 
 /// Scale 1.
 pub const ONE: u32 = 120;
@@ -76,7 +76,15 @@ pub fn scene(scene: &mut Scene, window: Size, scale: u32) {
         return;
     }
     scene.size = window;
-    for element in &mut scene.elements {
+    elements(&mut scene.elements, scale);
+}
+
+/// The same for some elements of a scene. Allocates nothing.
+pub fn elements(elements: &mut [Element], scale: u32) {
+    if scale == ONE {
+        return;
+    }
+    for element in elements {
         element.rect = rect(element.rect, scale);
         element.clip = element.clip.map(|clip| rect(clip, scale));
         element.corner_radius = physical(element.corner_radius, scale);
@@ -97,7 +105,6 @@ pub fn scene(scene: &mut Scene, window: Size, scale: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::scene::Element;
 
     #[test]
     fn the_logical_screen_covers_the_window_at_any_scale() {

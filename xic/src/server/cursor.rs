@@ -2,8 +2,56 @@
 //! as a surface of its own.
 
 use super::{ClientId, Cx, Server};
+use crate::render::scene::Element;
 use crate::surface::SurfaceId;
 use crate::surface::shm::{Memory, XRGB8888};
+
+/// What themes call each `wp_cursor_shape_device_v1.shape`, from 1.
+const SHAPES: [&str; 36] = [
+    "default",
+    "context-menu",
+    "help",
+    "pointer",
+    "progress",
+    "wait",
+    "cell",
+    "crosshair",
+    "text",
+    "vertical-text",
+    "alias",
+    "copy",
+    "move",
+    "no-drop",
+    "not-allowed",
+    "grab",
+    "grabbing",
+    "e-resize",
+    "n-resize",
+    "ne-resize",
+    "nw-resize",
+    "s-resize",
+    "se-resize",
+    "sw-resize",
+    "w-resize",
+    "ew-resize",
+    "ns-resize",
+    "nesw-resize",
+    "nwse-resize",
+    "col-resize",
+    "row-resize",
+    "all-scroll",
+    "zoom-in",
+    "zoom-out",
+    "dnd-ask",
+    "all-resize",
+];
+
+pub fn shape_name(shape: u32) -> &'static str {
+    let at = (shape as usize).checked_sub(1);
+    at.and_then(|at| SHAPES.get(at))
+        .copied()
+        .unwrap_or(SHAPES[0])
+}
 
 /// The widest or highest cursor or drag icon passed on.
 const MOST: i32 = 256;
@@ -96,6 +144,31 @@ impl Cx<'_> {
 }
 
 impl Server {
+    /// Appends the cursor surface with the pointer at `at`, in logical
+    /// pixels: its hotspot, which its commits' offsets move, lies there.
+    pub fn compose_cursor(&self, at: (i32, i32), out: &mut Vec<Element>) {
+        let Cursor::Surface {
+            client,
+            surface,
+            hotspot,
+        } = self.shared.cursor
+        else {
+            return;
+        };
+        let found = self.client(client);
+        let Some((owner, shown)) =
+            found.and_then(|c| Some((c, c.resources.surfaces.get(surface)?)))
+        else {
+            return;
+        };
+        let (dx, dy) = shown.current.offset;
+        let origin = (
+            at.0.saturating_sub(hotspot.0).saturating_add(dx),
+            at.1.saturating_sub(hotspot.1).saturating_add(dy),
+        );
+        self.compose_tree(client, owner, surface, origin, out);
+    }
+
     /// Reads the current cursor surface; `None` if there's nothing to show.
     pub fn cursor_image(&mut self, into: &mut Vec<u32>) -> Option<(i32, i32)> {
         let Cursor::Surface {

@@ -128,7 +128,10 @@ impl EventLoop {
         if (new || waiting) && !held && ready {
             // The clock is only read for the overlay.
             let started = self.desktop.overlay_shown().then(cpu_time::thread);
-            compose(&mut self.desktop, &self.server, OWN, &mut self.scene);
+            let mut scene = std::mem::take(&mut self.scene);
+            compose(&mut self.desktop, &self.server, OWN, &mut scene);
+            self.add_pointer(OWN, &mut scene);
+            self.scene = scene;
             // And the host's next frame is asked for while a locker waits.
             let again =
                 self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();

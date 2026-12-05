@@ -750,10 +750,18 @@ Mice are accelerated by speed (`input/pointer.rs`); touchpads tap to click
 by finger count when pressed, ignore touches begun while typing, palms and
 touches at the side edges (`input/touchpad.rs`). Recorded streams in
 `input/devices/streams` are its golden tests. Not yet: tap and drag, a
-touchscreen, per-device settings. Not there yet otherwise: a cursor,
+touchscreen, per-device settings. Not there yet otherwise: the cursor plane,
 hotplug of monitors, a second monitor, the CPU renderer as a fallback. Tried on hardware only as far as
 framebuffers of Vulkan's images (eDP-2, 2560x1600 at 165.04 Hz, NVIDIA); the
 first run on a terminal is the user's.
+On the display xic draws the pointer itself (`event_loop/pointer_picture.rs`),
+topmost in the scene of each monitor it reaches, so that a motion redraws only
+where it was and is: a client's cursor surface, nothing where a client asked for
+none, or a shape from the XCursor theme (`XCURSOR_THEME`, `XCURSOR_PATH`,
+`XCURSOR_SIZE`; else `default` and what it inherits), read from disk when first
+shown (`backend/xcursor.rs`, `render/xcursor.rs`), the theme's default for a
+shape it lacks and xic's own arrow (`render/arrow.rs`) where it has none.
+Nested, the host draws it.
 Several monitors exist too, so far without hardware. A backend plugs them in
 and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
 it reports of one; all recorded), each with its place, scale and rate. Each
