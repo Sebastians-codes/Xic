@@ -192,7 +192,8 @@ keeps) is taken into the layout only after `config::X11_SETTLE`
 never moved the others. So every X11 window, games' and dialogs' too, opens
 that much later: a window has a buffer from the moment it maps, and what is
 drawn in it is not read, so only time tells a passing one. Native windows are
-taken in at once.
+taken in at once. The keyboard does not wait (`settling.keyboard`): the
+satellite needs a menu's window to have been focused to make the menu its popup.
 
 ## Screen capture
 

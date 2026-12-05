@@ -9,6 +9,25 @@ use super::Desktop;
 use super::settling::Settling;
 use crate::server::{Order, WindowRef, Wish};
 
+/// What an action means for the keyboard of a window waiting to be taken in.
+#[derive(Clone, Copy)]
+pub(super) enum Deed {
+    Closes,
+    /// The user turns to a window, also one the layout had focused.
+    Turns,
+    Other,
+}
+
+impl Deed {
+    pub fn of(action: &Action) -> Self {
+        match action {
+            Action::CloseWindow(_) => Deed::Closes,
+            Action::Activate(_) | Action::PointerFocus(_) => Deed::Turns,
+            _ => Deed::Other,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Clients {
     /// The layout's name for each client window.
@@ -16,6 +35,8 @@ pub(super) struct Clients {
     /// The window being opened for a client right now.
     arriving: Option<WindowRef>,
     pub(super) settling: Settling,
+    /// The client window the layout has focused.
+    focused: Option<WindowRef>,
     orders: Vec<Order>,
 }
 
@@ -56,13 +77,35 @@ impl Clients {
                     .extend(order.map(|window| Order::Visible { window, visible }));
             }
             Effect::Focus(window) => {
-                let client = window.and_then(|w| self.of(w));
-                self.orders.push(Order::Focus(client));
+                self.focused = window.and_then(|w| self.of(w));
+                self.settling.keyboard = None;
+                self.turn_keyboard();
             }
             Effect::RequestClose(window) => {
                 self.orders.extend(self.of(window).map(Order::Close));
             }
             Effect::Redraw(_) | Effect::Animate(_) => {}
+        }
+    }
+
+    /// Sends the keyboard where it is to be: to a waiting window, or else
+    /// where the layout's focus is.
+    fn turn_keyboard(&mut self) {
+        let to = self.settling.keyboard.or(self.focused);
+        self.orders.push(Order::Focus(to));
+    }
+
+    /// The layout has done a deed, while the waiting window `held` had the
+    /// keyboard, if one did.
+    pub fn acted(&mut self, deed: Deed, held: Option<WindowRef>) {
+        match deed {
+            // Another window's going leaves the newest its keyboard.
+            Deed::Closes if held.is_some() && self.settling.keyboard.is_none() => {
+                self.settling.keyboard = held;
+                self.turn_keyboard();
+            }
+            Deed::Turns if self.settling.keyboard.take().is_some() => self.turn_keyboard(),
+            _ => {}
         }
     }
 
@@ -88,11 +131,18 @@ impl Desktop {
                 fullscreen,
                 settle,
             } => match settle {
-                true => self.clients.settling.wait(window, fullscreen, now),
+                true => {
+                    self.clients.settling.wait(window, fullscreen, now);
+                    self.clients.turn_keyboard();
+                }
                 false => self.arrive(window, fullscreen),
             },
             Wish::Unmapped(client) => {
+                let had = self.clients.settling.keyboard == Some(client);
                 if self.clients.settling.forget(client) {
+                    if had {
+                        self.clients.turn_keyboard();
+                    }
                     // Never arranged: only what it showed is to be let go.
                     return self.order(Order::Forget(client));
                 }
@@ -105,8 +155,9 @@ impl Desktop {
                 self.apply(Action::CloseWindow(window));
             }
             Wish::Activate(client) => {
-                if self.clients.settling.activate(client) {
-                    return;
+                if self.clients.settling.contains(client) {
+                    self.clients.settling.keyboard = Some(client);
+                    return self.clients.turn_keyboard();
                 }
                 if let Some(window) = self.clients.window(client) {
                     self.apply(Action::Activate(window));
@@ -132,16 +183,25 @@ impl Desktop {
         }
     }
 
-    /// Takes in the windows that have waited long enough.
+    /// Takes in the windows that have waited long enough. The keyboard stays
+    /// where it is: arriving gives it to none.
     pub(super) fn take_in_settled(&mut self) {
-        let mut activate = None;
+        let settling = &self.clients.settling;
+        if settling.due().is_none_or(|due| due > self.now) {
+            return;
+        }
+        let at = settling.keyboard.or(self.clients.focused);
         while let Some(waited) = self.clients.settling.take_due(self.now) {
             self.arrive(waited.window, waited.fullscreen);
-            activate = activate.or(waited.activate.then_some(waited.window));
         }
-        // Once all are in, so that none opened after it takes the keyboard.
-        if let Some(window) = activate {
-            self.wish(Wish::Activate(window), self.now);
+        let Some(at) = at else {
+            return;
+        };
+        if self.clients.settling.contains(at) {
+            self.clients.settling.keyboard = Some(at);
+            self.clients.turn_keyboard();
+        } else if let Some(window) = self.clients.window(at) {
+            self.apply(Action::Activate(window));
         }
     }
 

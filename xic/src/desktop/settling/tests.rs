@@ -8,6 +8,8 @@ use crate::desktop::{Desktop, Options};
 use crate::server::{ClientId, Order, WindowRef, Wish};
 use crate::shell::XdgId;
 
+const LATER: Duration = Duration::from_millis(40);
+
 fn client(n: u32) -> WindowRef {
     WindowRef {
         client: ClientId::made(n),
@@ -15,45 +17,126 @@ fn client(n: u32) -> WindowRef {
     }
 }
 
-/// A desktop with X11 windows 1 and 2 waiting since the same moment.
-fn two_waiting() -> Desktop {
+/// A desktop, and where its keyboard was last sent.
+struct Seat {
+    desktop: Desktop,
+    keyboard: Option<WindowRef>,
+}
+
+impl Seat {
+    fn wish(&mut self, wish: Wish, at: Duration) {
+        self.desktop.wish(wish, at);
+        self.heard();
+    }
+
+    fn map(&mut self, n: u32, settle: bool, at: Duration) {
+        let wish = Wish::Mapped {
+            window: client(n),
+            fullscreen: false,
+            settle,
+        };
+        self.wish(wish, at);
+    }
+
+    fn wait_until(&mut self, now: Duration) {
+        self.desktop.set_time(now);
+        self.desktop.timeout();
+        self.heard();
+    }
+
+    fn heard(&mut self) {
+        let mut orders = Vec::new();
+        self.desktop.take_orders(&mut orders);
+        for order in orders {
+            if let Order::Focus(to) = order {
+                self.keyboard = to;
+            }
+        }
+    }
+}
+
+/// A native window 1.
+fn seat() -> Seat {
     let mut desktop = Desktop::new(Options {
         demo: 0,
         alt_is_mod: false,
     });
     desktop.handle(Event::Resized(Size { w: 1000, h: 600 }), Duration::ZERO);
-    for n in [1, 2] {
-        let wish = Wish::Mapped {
-            window: client(n),
-            fullscreen: false,
-            settle: true,
-        };
-        desktop.wish(wish, Duration::ZERO);
+    let mut seat = Seat {
+        desktop,
+        keyboard: None,
+    };
+    seat.map(1, false, Duration::ZERO);
+    seat
+}
+
+const END: Duration = Duration::from_secs(1);
+
+#[test]
+fn a_waiting_window_has_the_keyboard_at_once_and_keeps_it_when_taken_in() {
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    assert_eq!(seat.keyboard, Some(client(2)));
+    seat.wait_until(X11_SETTLE);
+    assert_eq!(seat.keyboard, Some(client(2)));
+}
+
+#[test]
+fn one_gone_while_waiting_gives_the_keyboard_back() {
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    seat.wish(Wish::Unmapped(client(2)), LATER);
+    assert_eq!(seat.keyboard, Some(client(1)));
+}
+
+#[test]
+fn one_activated_after_a_later_one_mapped_has_the_keyboard_once_both_are_in() {
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    seat.map(3, true, LATER);
+    seat.wish(Wish::Activate(client(2)), LATER);
+    assert_eq!(seat.keyboard, Some(client(2)));
+    for now in [X11_SETTLE, END] {
+        seat.wait_until(now);
+        assert_eq!(seat.keyboard, Some(client(2)));
     }
-    desktop
-}
-
-/// Where the keyboard is once both have been taken in.
-fn focused_after_the_wait(mut desktop: Desktop) -> Option<WindowRef> {
-    desktop.set_time(X11_SETTLE);
-    desktop.timeout();
-    let mut orders = Vec::new();
-    desktop.take_orders(&mut orders);
-    let focus = orders.into_iter().rev().find_map(|o| match o {
-        Order::Focus(to) => Some(to),
-        _ => None,
-    });
-    focus.expect("a focus")
 }
 
 #[test]
-fn the_last_taken_in_has_the_keyboard() {
-    assert_eq!(focused_after_the_wait(two_waiting()), Some(client(2)));
+fn one_mapped_after_another_was_activated_has_the_keyboard() {
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    seat.wish(Wish::Activate(client(2)), LATER);
+    seat.map(3, true, LATER);
+    for now in [X11_SETTLE, END] {
+        seat.wait_until(now);
+        assert_eq!(seat.keyboard, Some(client(3)));
+    }
 }
 
 #[test]
-fn one_asked_to_be_activated_while_waiting_has_it_once_in() {
-    let mut desktop = two_waiting();
-    desktop.wish(Wish::Activate(client(1)), Duration::ZERO);
-    assert_eq!(focused_after_the_wait(desktop), Some(client(1)));
+fn the_newest_keeps_the_keyboard_when_another_window_closes() {
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    seat.wish(Wish::Unmapped(client(1)), LATER);
+    assert_eq!(seat.keyboard, Some(client(2)));
+    seat.wait_until(END);
+    assert_eq!(seat.keyboard, Some(client(2)));
+}
+
+#[test]
+fn a_window_the_focus_was_turned_to_meanwhile_keeps_it() {
+    // Asked to be activated, though the layout has it focused already.
+    let mut seat = seat();
+    seat.map(2, true, Duration::ZERO);
+    seat.wish(Wish::Activate(client(1)), LATER);
+    assert_eq!(seat.keyboard, Some(client(1)));
+    seat.wait_until(END);
+    assert_eq!(seat.keyboard, Some(client(1)));
+    // A native window that opens meanwhile.
+    seat.map(3, true, END);
+    seat.map(4, false, END + LATER);
+    assert_eq!(seat.keyboard, Some(client(4)));
+    seat.wait_until(END + END);
+    assert_eq!(seat.keyboard, Some(client(4)));
 }

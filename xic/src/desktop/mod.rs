@@ -26,7 +26,7 @@ use crate::render::overlay::Overlay;
 use crate::render::scale;
 use crate::render::scene::{self, Element, Look, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
-use clients::Clients;
+use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
 pub use monitors::{Monitor, OWN, Plug};
@@ -312,6 +312,7 @@ impl Desktop {
         let action_is_news = action != Action::Tick;
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
+        let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.layout.apply(action, self.now, &mut effects);
         let mut closing = None;
         for &effect in &effects {
@@ -329,6 +330,7 @@ impl Desktop {
             self.clients.hear(effect);
         }
         self.effects = effects;
+        self.clients.acted(deed, held);
         self.dirty = true;
         self.changed |= action_is_news;
         self.settle_fades();

@@ -76,7 +76,9 @@ impl Desktop {
             return;
         }
         self.hovered = under;
-        if let Some(window) = under.filter(|&w| self.layout.focus() != Some(w)) {
+        // Also onto the focused one while a waiting window has the keyboard.
+        let elsewhere = self.clients.settling.keyboard.is_some();
+        if let Some(window) = under.filter(|&w| elsewhere || self.layout.focus() != Some(w)) {
             self.apply(Action::PointerFocus(window));
         }
     }

@@ -21,13 +21,19 @@ fn connect(server: &mut EventLoop) -> (TestClient, Shell) {
 
 /// A native program's window, and X11's satellite with nothing open.
 fn beside_x11() -> (EventLoop, TestClient, TestClient, Shell) {
+    let (server, native, _, x11, shell) = beside_x11_with();
+    (server, native, x11, shell)
+}
+
+/// The same, with the native window.
+fn beside_x11_with() -> (EventLoop, TestClient, Window, TestClient, Shell) {
     let mut server = screen();
     let (mut native, shell) = connect(&mut server);
-    native.open_window(&mut server, shell);
+    let window = native.open_window(&mut server, shell);
     native.roundtrip(&mut server);
     let (x11, shell) = connect(&mut server);
     server.stands_for_many(x11.id);
-    (server, native, x11, shell)
+    (server, native, window, x11, shell)
 }
 
 fn open(server: &mut EventLoop, c: &mut TestClient, s: Shell) -> Window {
@@ -43,15 +49,6 @@ fn pass(server: &mut EventLoop, by: std::time::Duration) {
 
 fn shown(server: &EventLoop) -> usize {
     server.desktop().client_windows().count()
-}
-
-/// How many times a client has been told anything.
-fn told(server: &mut EventLoop, c: &mut TestClient) -> usize {
-    c.roundtrip(server);
-    c.seen
-        .iter()
-        .filter(|s| matches!(s, Seen::Shape { .. }))
-        .count()
 }
 
 #[test]
@@ -73,11 +70,9 @@ fn accepts_an_x11_window_into_the_layout_once_it_has_stayed_a_moment() {
 
 #[test]
 fn rejects_an_x11_window_gone_within_the_moment_with_nothing_moved() {
-    let (mut server, mut native, mut x11, shell) = beside_x11();
-    let (before, heard) = (
-        server.desktop().layout().dump(),
-        told(&mut server, &mut native),
-    );
+    let (mut server, mut native, window, mut x11, shell) = beside_x11_with();
+    native.roundtrip(&mut server);
+    let (before, told) = (server.desktop().layout().dump(), native.told(window));
     // Gone by losing its picture, and by being destroyed.
     let first = open(&mut server, &mut x11, shell);
     x11.attach(first.surface, None);
@@ -89,7 +84,9 @@ fn rejects_an_x11_window_gone_within_the_moment_with_nothing_moved() {
     assert_eq!(server.desktop().deadline(), None);
     pass(&mut server, X11_SETTLE);
     assert_eq!(server.desktop().layout().dump(), before);
-    assert_eq!(told(&mut server, &mut native), heard);
+    // Its shape, and that it is the focused one, are as they were.
+    native.roundtrip(&mut server);
+    assert_eq!(native.told(window), told);
 }
 
 #[test]
@@ -124,4 +121,17 @@ fn a_window_of_any_other_program_is_taken_in_at_once() {
     native.roundtrip(&mut server);
     open(&mut server, &mut native, shell);
     assert_eq!(shown(&server), 2);
+}
+
+#[test]
+fn a_waiting_x11_window_has_the_keyboard_so_that_its_menu_can_be_a_popup() {
+    let (mut server, _native, mut x11, shell) = beside_x11();
+    x11.keyboard(shell);
+    let window = open(&mut server, &mut x11, shell);
+    let entered = x11
+        .seen
+        .iter()
+        .any(|s| matches!(s, Seen::Entered { surface, .. } if *surface == window.surface));
+    assert!(entered, "{:?}", x11.seen);
+    assert_eq!(shown(&server), 1, "and is not in yet");
 }
