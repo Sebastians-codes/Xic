@@ -124,3 +124,20 @@ fn the_log_names_a_buffers_format_and_layout() {
     );
     assert!(said.contains("0+10240"), "{said}");
 }
+
+#[test]
+fn accepts_a_reason_that_only_changed_its_size_as_nothing_new() {
+    let growing = |n| Some(Why::Scene(Refused::Partial(n, n)));
+    assert!(same(growing(1428), growing(1600)));
+    assert!(same(Some(Why::Off), Some(Why::Off)));
+    assert!(same(None, None));
+}
+
+#[test]
+fn rejects_another_reason_or_scanning_out_as_the_same() {
+    let partial = Some(Why::Scene(Refused::Partial(1600, 1600)));
+    assert!(!same(partial, Some(Why::Scene(Refused::Sized(1600, 1600)))));
+    assert!(!same(partial, Some(Why::Off)));
+    assert!(!same(partial, None));
+    assert!(!same(None, Some(Why::Kernel)));
+}

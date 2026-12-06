@@ -74,7 +74,10 @@ size=$(sed -n -E 's/.*(showing|monitor [0-9]+) on .* at ([0-9]+)x([0-9]+)@.*/\2 
 set -- $size
 w=${1:-1920} h=${2:-1080}
 say "gamescope at ${w}x${h}"
-gamescope -f -W "$w" -H "$h" -w "$w" -h "$h" -- vkcube --wsi xcb >>"$log" 2>&1 &
+# vkcube's window is square unless told: gamescope would show it smaller,
+# centred over black, and no buffer would be the whole picture.
+gamescope -f -W "$w" -H "$h" -w "$w" -h "$h" -- \
+    vkcube --wsi xcb --width "$w" --height "$h" >>"$log" 2>&1 &
 game=$!
 sleep 6
 "$xic" set direct-scanout on >>"$log" 2>&1
