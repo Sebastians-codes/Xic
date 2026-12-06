@@ -122,6 +122,16 @@ impl std::fmt::Display for Why {
     }
 }
 
+/// Whether `then` and `now` say the same, sizes aside: a window growing in
+/// is one story, not one a frame.
+fn same(then: Option<Why>, now: Option<Why>) -> bool {
+    use std::mem::discriminant as kind;
+    match (then, now) {
+        (Some(Why::Scene(a)), Some(Why::Scene(b))) => kind(&a) == kind(&b),
+        (a, b) => a.map(|w| kind(&w)) == b.map(|w| kind(&w)),
+    }
+}
+
 #[derive(Debug)]
 struct Known {
     serial: u64,
@@ -261,12 +271,13 @@ impl Screen {
     }
 
     /// Notes why the picture is composed, or with `None` that it is scanned
-    /// out, saying so in the log when that changes.
+    /// out, saying so in the log when that changes, sizes aside.
     pub(super) fn composed_because(&mut self, why: Option<Why>) {
-        if self.direct.why == why {
+        let told = same(self.direct.why, why);
+        self.direct.why = why;
+        if told {
             return;
         }
-        self.direct.why = why;
         match why {
             Some(why) => crate::log!(Level::Info, "{}: composed: {why}", self.way()),
             None => crate::log!(

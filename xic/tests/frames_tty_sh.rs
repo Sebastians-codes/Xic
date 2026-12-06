@@ -90,11 +90,13 @@ fn accepts_a_virtual_terminal_and_reports_on_the_log_with_xics_status() {
     assert_eq!(output.status.code(), Some(3), "{said}");
     assert!(!said.contains("Traceback"), "{said}");
     assert!(dir.join("log.report").exists(), "{said}");
-    // The game runs at the size of the monitor the focus starts on, so that
-    // its buffer can be all of the picture.
+    // The game, and gamescope around it, run at the size of the monitor the
+    // focus starts on, so that its buffer can be all of the picture.
     let game = fs::read_to_string(dir.join("game")).unwrap_or_default();
     assert!(
-        game.starts_with("-f -W 2560 -H 1600 -w 2560 -h 1600 "),
+        game.starts_with(
+            "-f -W 2560 -H 1600 -w 2560 -h 1600 -- vkcube --wsi xcb --width 2560 --height 1600"
+        ),
         "{game:?}"
     );
 }
