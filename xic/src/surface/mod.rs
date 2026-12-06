@@ -196,7 +196,13 @@ impl Surfaces {
 
     /// Whether the refresh being dealt with is also this surface's.
     pub fn on_beat(&self, id: SurfaceId) -> bool {
-        self.beat.is_none_or(|beat| {
+        self.answered_by(id, self.beat)
+    }
+
+    /// Whether a refresh of the monitor `beat`, or with `None` of all, is
+    /// also this surface's.
+    pub fn answered_by(&self, id: SurfaceId, beat: Option<u32>) -> bool {
+        beat.is_none_or(|beat| {
             let root = self.all.get(self.root(id));
             root.is_none_or(|r| r.output == 0 || r.output == beat)
         })

@@ -72,9 +72,7 @@ fn trace(now: std::time::Duration, number: u32, event: &Event) {
 impl EventLoop {
     /// What a backend says of frames, for the clients.
     pub(super) fn tell_of_frames(&mut self, number: u32, event: Event) {
-        // With one monitor there is nothing to tell apart.
-        let monitor = self.desktop.monitor(number).filter(|_| self.several());
-        let on = monitor.and_then(|m| self.server.output_global(m.connector()));
+        let on = self.beat(number);
         trace(self.server.shared.now, number, &event);
         match event {
             Event::Frame => {
@@ -120,8 +118,19 @@ impl EventLoop {
         }
     }
 
-    fn several(&self) -> bool {
-        self.desktop.monitors().nth(1).is_some()
+    /// Whose surfaces a refresh of monitor `number` is, by registry name;
+    /// `None` for all, as with one monitor there is nothing to tell apart.
+    fn beat(&self, number: u32) -> Option<u32> {
+        let several = self.desktop.monitors().nth(1).is_some();
+        let monitor = self.desktop.monitor(number).filter(|_| several);
+        monitor.and_then(|m| self.server.output_global(m.connector()))
+    }
+
+    /// Whether clients wait for the next refresh of monitor `number`: only
+    /// for them is it shown again with nothing new. Another monitor's wait
+    /// for its own.
+    pub fn wants_frames(&self, number: u32) -> bool {
+        self.server.wants_frames(self.beat(number))
     }
 
     /// Tells the server, if it has not heard, whether a frame is reading
@@ -224,7 +233,7 @@ impl EventLoop {
             Backend::Nested(_) => self.numbers.push(OWN),
             Backend::Tty(drm) => self.numbers.extend(drm.numbers()),
         }
-        let waiting = self.server.wants_frames();
+        let waiting = self.server.wants_frames(None);
         let covering = self
             .numbers
             .iter()
@@ -242,6 +251,7 @@ impl EventLoop {
         }
         for at in 0..self.numbers.len() {
             let number = self.numbers[at];
+            let waiting = waiting && self.wants_frames(number);
             let due = self.backend.wanted(number, new) || waiting;
             let (current, drawn) = match due && self.backend.ready(number) {
                 true => (self.draw(number, waiting)?, true),

@@ -370,15 +370,17 @@ impl Server {
         self.client(id).is_some_and(|c| c.resources.hung)
     }
 
-    /// Whether some visible surface waits to draw its next frame.
-    pub fn wants_frames(&self) -> bool {
+    /// Whether some visible surface waits to draw its next frame, of those a
+    /// refresh of `monitor`, by registry name, would answer: its own and
+    /// those on no monitor in particular. With `None`, of all.
+    pub fn wants_frames(&self, monitor: Option<u32>) -> bool {
         self.clients().any(|(_, c)| {
             let surfaces = &c.resources.surfaces;
             surfaces.iter().any(|(id, s)| {
                 let waiting = !s.current.frames.is_empty()
                     || !s.current.feedback.is_empty()
                     || s.current.barrier != Barrier::Clear;
-                waiting && surfaces.visible(id)
+                waiting && surfaces.visible(id) && surfaces.answered_by(id, monitor)
             })
         })
     }

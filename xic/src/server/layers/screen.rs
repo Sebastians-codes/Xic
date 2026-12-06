@@ -4,7 +4,7 @@
 use layout::{Point, Rect};
 
 use super::arrange::{self, Item};
-use crate::render::scene::{Element, Plane};
+use crate::render::scene::{Cover, Element, Plane};
 use crate::server::{ClientId, Hit, Server};
 use crate::shell::Parent;
 use crate::surface::SurfaceId;
@@ -34,10 +34,10 @@ pub struct Layers {
     list: Vec<Item<Key>>,
     /// The monitors as they were when last arranged.
     arranged_for: Option<u32>,
-    /// The monitors whose top layer a fullscreen window covers.
-    covered: Vec<u32>,
+    /// The monitors a fullscreen window hides layers of, and how much.
+    covered: Vec<(u32, Cover)>,
     /// Reused for finding those now.
-    covering: Vec<u32>,
+    covering: Vec<(u32, Cover)>,
     /// What each monitor leaves for its windows, as last arranged.
     usable: Vec<(u32, Rect)>,
     /// The one the user clicked to type into.
@@ -71,19 +71,28 @@ impl Layers {
         all.filter(move |i| self.in_sight(i) && of(i.wanted.layer))
     }
 
-    /// Whether it is where the user could see it.
+    /// Whether it is where the user could see it. What is not is neither
+    /// drawn, hit nor answered: its frame callbacks would have the monitor
+    /// shown again for nothing.
     fn in_sight(&self, item: &Item<Key>) -> bool {
-        let covered = || self.covered.contains(&item.key.output);
-        item.mapped && !(item.wanted.layer == 2 && covered())
+        let mut covered = self.covered.iter();
+        let found = covered.find(|c| c.0 == item.key.output);
+        let hidden = match (found.map_or(Cover::Nothing, |c| c.1), item.wanted.layer) {
+            (Cover::Nothing, _) => false,
+            (Cover::Top, layer) => layer == 2,
+            // All but the overlay layer.
+            (Cover::All, layer) => layer <= 2,
+        };
+        item.mapped && !hidden
     }
 }
 
 impl Server {
     /// Arranges the layer surfaces on their monitors again if anything
     /// changed, and tells them their sizes. `covered` says of a monitor, by
-    /// connector, whether a fullscreen window covers its top layer. Whether
-    /// it did: then [`Server::work_areas`] has news.
-    pub fn arrange_layers(&mut self, covered: impl Fn(&str) -> bool) -> bool {
+    /// connector, which layers a fullscreen window hides. Whether it did:
+    /// then [`Server::work_areas`] has news.
+    pub fn arrange_layers(&mut self, covered: impl Fn(&str) -> Cover) -> bool {
         let layers = &mut self.shared.layers;
         let mut covering = std::mem::take(&mut layers.covering);
         covering.clear();
@@ -91,8 +100,8 @@ impl Server {
         covering.extend(
             outputs
                 .iter()
-                .filter(|o| covered(&o.info.name))
-                .map(|o| o.global),
+                .map(|o| (o.global, covered(&o.info.name)))
+                .filter(|c| c.1 != Cover::Nothing),
         );
         let serial = Some(outputs.serial());
         let stale = layers.dirty || layers.arranged_for != serial || layers.covered != covering;

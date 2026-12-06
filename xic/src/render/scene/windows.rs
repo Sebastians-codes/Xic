@@ -28,6 +28,36 @@ pub(super) fn covering(
     })
 }
 
+/// How much of a monitor's layer surfaces its fullscreen window hides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cover {
+    #[default]
+    Nothing,
+    /// The window it focuses is fullscreen: it is over the top layer.
+    Top,
+    /// And it lies over all of the monitor, as it will stay: nothing of the
+    /// layers beneath it is seen either.
+    All,
+}
+
+/// What the fullscreen window of the stage's monitor hides. The layers
+/// beneath count until it covers the monitor: while it grows, fades in or
+/// slides there they show around and through it.
+pub fn cover(stage: Stage<'_>, paint: impl Fn(WindowId) -> Paint) -> Cover {
+    let layout = stage.layout;
+    if !super::covers_top(layout, stage.monitor) {
+        return Cover::Nothing;
+    }
+    let shown = layout.shown_on(stage.monitor);
+    let workspace = shown.and_then(|ws| layout.workspace(ws));
+    let all = workspace.is_some_and(|workspace| {
+        let focused = workspace.focused_window();
+        let opening = focused.and_then(|w| stage.fades.opening(w, stage.now));
+        opening.is_none() && covering(stage, workspace, &paint)
+    });
+    if all { Cover::All } else { Cover::Top }
+}
+
 /// Appends the windows of a workspace where they are drawn; returns the
 /// focus ring, if one of them has it.
 pub(super) fn windows(

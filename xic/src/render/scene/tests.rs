@@ -290,3 +290,43 @@ fn rejects_a_scene_as_fullscreen_once_another_window_is_shown_beside_it() {
     act(&mut layout, Action::OpenWindow);
     assert!(!covered(&layout));
 }
+
+/// What a client's windows on monitor "a" hide of its layers at `now`.
+fn hidden(layout: &Layout, fades: &Fades, now: Duration) -> Cover {
+    let monitor = named("a");
+    let look = Look::default();
+    let stage = Stage {
+        layout,
+        monitor: &monitor,
+        origin: A.loc,
+        size: A.size,
+        look: &look,
+        fades,
+        now,
+    };
+    cover(stage, |_| Paint::Client { opaque: false })
+}
+
+#[test]
+fn accepts_every_layer_beneath_as_hidden_only_by_a_fullscreen_window_at_rest() {
+    let (mut layout, window) = on_a();
+    let fades = Fades::default();
+    let now = Duration::from_secs(90);
+    assert_eq!(hidden(&layout, &fades, now), Cover::Nothing);
+    let on = Action::SetFullscreen { window, on: true };
+    layout.apply(on, Duration::from_secs(9), &mut Vec::new());
+    // On its way there, the layers beneath show around it.
+    assert_eq!(hidden(&layout, &fades, now), Cover::Top);
+    act(&mut layout, Action::Tick);
+    assert_eq!(hidden(&layout, &fades, now), Cover::All);
+}
+
+#[test]
+fn rejects_the_layers_beneath_as_hidden_while_the_fullscreen_window_fades_in() {
+    let (mut layout, window) = on_a();
+    act(&mut layout, Action::SetFullscreen { window, on: true });
+    let mut fades = Fades::default();
+    let now = Duration::from_secs(90);
+    fades.open(window, now);
+    assert_eq!(hidden(&layout, &fades, now), Cover::Top);
+}

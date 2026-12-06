@@ -24,7 +24,7 @@ use crate::config;
 use crate::input::bindings::{self, Command, Held, Spawn};
 use crate::render::overlay::Overlay;
 use crate::render::scale;
-use crate::render::scene::{self, Element, Look, Plane, Scene, Stage};
+use crate::render::scene::{self, Cover, Element, Look, Plane, Scene, Stage};
 use crate::server::{Order, WindowRef};
 use clients::{Clients, Deed};
 use fades::Fades;
@@ -307,6 +307,28 @@ impl Desktop {
         monitor.is_some_and(|m| scene::covers_top(&self.layout, m.name()))
     }
 
+    /// How much of the layer surfaces of the monitor of this connector its
+    /// fullscreen window hides.
+    pub fn cover(&self, connector: &str) -> Cover {
+        let found = self.monitors.named(connector);
+        found.map_or(Cover::Nothing, |m| {
+            scene::cover(self.stage(m), |window| self.paint(window, &|_| false))
+        })
+    }
+
+    /// What monitor `monitor`'s scene is built of now.
+    fn stage<'a>(&'a self, monitor: &'a Monitor) -> Stage<'a> {
+        Stage {
+            layout: &self.layout,
+            monitor: monitor.name(),
+            origin: monitor.origin(),
+            size: monitor.size(),
+            look: &self.look,
+            fades: &self.fades,
+            now: self.now,
+        }
+    }
+
     fn apply(&mut self, action: Action) {
         // Frames of a motion change nothing anyone is told.
         let action_is_news = action != Action::Tick;
@@ -373,15 +395,7 @@ impl Desktop {
             scene.fullscreen = false;
             return;
         };
-        let stage = Stage {
-            layout: &self.layout,
-            monitor: monitor.name(),
-            origin: monitor.origin(),
-            size: monitor.size(),
-            look: &self.look,
-            fades: &self.fades,
-            now: self.now,
-        };
+        let stage = self.stage(monitor);
         let sources = scene::Sources {
             paint: |window| self.paint(window, &opaque),
             contents: |window, rect, popups, out: &mut Vec<Element>| {

@@ -32,7 +32,7 @@ impl EventLoop {
             }
             self.tell_monitors();
             let desktop = &self.desktop;
-            if self.server.arrange_layers(|name| desktop.covers_top(name)) {
+            if self.server.arrange_layers(|name| desktop.cover(name)) {
                 for (name, work) in self.server.work_areas() {
                     self.desktop.set_work_area(name, work);
                 }

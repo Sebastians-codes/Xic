@@ -190,6 +190,13 @@ monitor's identity, so they follow it to another port; a connector only tells
 alike monitors apart. Choices are remembered while xic runs; what is to last goes into
 `config.rs`.
 
+A monitor is shown again with nothing new only while a surface its own refresh
+would answer waits for it (`EventLoop::wants_frames`), and what a fullscreen
+window hides waits for nothing: the top layer at once, the background and
+bottom layers once the window rests over the whole monitor
+(`render::scene::cover`). Each such picture takes a refresh the window's next
+frame then misses.
+
 ## X11
 
 xic holds the X display itself (`backend/x_display.rs`): the lock file and both

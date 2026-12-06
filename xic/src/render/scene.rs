@@ -13,6 +13,7 @@ use fading::closing;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use sole::{Refused, sole, why_not};
 use windows::windows;
+pub use windows::{Cover, cover};
 
 use super::blur::Blur;
 use crate::config;
