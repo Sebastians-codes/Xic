@@ -35,17 +35,21 @@ fn nice() -> io::Result<i32> {
 
 /// Puts the calling thread ahead of normal ones from now on.
 fn raise() -> io::Result<()> {
-    // One started further ahead stays there.
-    if nice()? > config::NICE {
-        // SAFETY: no addresses; 0 is the calling thread.
-        if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, config::NICE) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
+    // First, so that nothing is ever started from a thread put ahead without
+    // it.
     let normal = libc::sched_param { sched_priority: 0 };
     let policy = libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK;
-    // SAFETY: a whole `sched_param` of ours, only read.
-    match unsafe { libc::sched_setscheduler(0, policy, &normal) } {
+    // SAFETY: a whole `sched_param` of ours, only read; 0 is the calling
+    // thread.
+    if unsafe { libc::sched_setscheduler(0, policy, &normal) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // One started further ahead stays there.
+    if nice()? <= config::NICE {
+        return Ok(());
+    }
+    // SAFETY: no addresses; 0 is the calling thread.
+    match unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, config::NICE) } {
         0 => Ok(()),
         _ => Err(io::Error::last_os_error()),
     }
@@ -108,7 +112,7 @@ mod tests {
             if let Err(error) = raise() {
                 let refused = [Some(libc::EACCES), Some(libc::EPERM)];
                 assert!(refused.contains(&error.raw_os_error()), "{error}");
-                assert_eq!(own(), before);
+                assert_eq!(own(), before, "neither nice nor policy");
                 return;
             }
             assert!(own().0 <= config::NICE, "{:?}", own());
