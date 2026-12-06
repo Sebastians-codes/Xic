@@ -149,6 +149,13 @@ plugins, no scripting. Features are switched by `const` bools in
   session's log file can block for hundreds of milliseconds on a busy ext4
   journal. Any other thread needs a recorded decision and a measurement
   showing why.
+- The loop runs at nice -11 once started (`backend/priority.rs`, the waiter
+  thread too), with reset-on-fork so that programs and the driver's threads
+  stay at 0. **Never realtime:** with `SCHED_RR` xic hung at exit inside
+  NVIDIA's driver on crowded CPUs (xidian). Without the right to
+  (`CAP_SYS_NICE` or `RLIMIT_NICE`) it logs so and runs as before;
+  `XIC_PRIORITY=off` keeps one run at its own. ananicy needs no rule: it
+  changes nothing of a program it has none for.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
   on frames where they don't change anything.
 
