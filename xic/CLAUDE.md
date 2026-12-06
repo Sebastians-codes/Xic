@@ -230,6 +230,14 @@ drawn in it is not read, so only time tells a passing one. Native windows are
 taken in at once. The keyboard does not wait (`settling.keyboard`): the
 satellite needs a menu's window to have been focused to make the menu its popup.
 
+## Fullscreen before the first picture
+
+A toplevel not yet mapped that asks for fullscreen is told so, with the
+monitor's size, in its configure (`expect_shape`), asked before or after the
+first commit. For X11, `xwayland-satellite` 0.8.3 asks only for a window
+exactly an output's size as it creates it, or on a `_NET_WM_STATE` client
+message; the property a program sets before mapping it never reads.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

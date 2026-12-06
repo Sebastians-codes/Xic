@@ -6,7 +6,7 @@ use wire::proto::wl_surface::{Request, error};
 use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Hold, Object, Resources, Waits, WindowRef, Wish};
-use crate::shell::{Commit, Kind, Parent, Shape, XdgId};
+use crate::shell::{Commit, Kind, Parent, XdgId};
 use crate::surface::region::add_damage;
 use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
 
@@ -331,15 +331,8 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
 
 /// The answer to a toplevel's initial commit: the size it will likely get.
 fn first_configure(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
-    let size = cx.shared.new_window_size;
-    if let Some(t) = super::xdg_toplevel::toplevel(cx, xdg) {
-        t.shape = Shape {
-            size,
-            ..Shape::default()
-        };
-        t.told = None;
-    }
-    cx.tell_toplevel(xdg)
+    super::xdg_toplevel::expect_shape(cx, xdg);
+    super::xdg_toplevel::answer(cx, xdg)
 }
 
 /// A popup is in sight when its parent is.

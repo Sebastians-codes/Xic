@@ -5,7 +5,7 @@ use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
 use crate::server::{Cx, Data, Fault, Object, WindowRef, Wish};
-use crate::shell::{Kind, Parent, Toplevel, XdgId};
+use crate::shell::{Kind, Parent, Shape, Toplevel, XdgId};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
     match cx.resources.data(id) {
@@ -70,6 +70,25 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
     }
 }
 
+/// Gives a window not yet mapped the shape it will likely get: the screen's
+/// if it asks for that. A game may draw its first picture, and set its
+/// resolution, by what it is told here.
+pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
+    let new = cx.shared.new_window;
+    if let Some(t) = toplevel(cx, xdg) {
+        let fullscreen = t.wants_fullscreen && new.fullscreen != (0, 0);
+        t.shape = Shape {
+            size: if fullscreen {
+                new.fullscreen
+            } else {
+                new.tiled
+            },
+            fullscreen,
+            ..Shape::default()
+        };
+    }
+}
+
 fn limit(cx: &mut Cx<'_>, id: u32, xdg: XdgId, size: (i32, i32), max: bool) -> Result<(), Fault> {
     if size.0 < 0 || size.1 < 0 {
         return Err(Fault::protocol(id, error::INVALID_SIZE, "negative limit"));
@@ -94,6 +113,9 @@ fn fullscreen(cx: &mut Cx<'_>, xdg: XdgId, on: bool) -> Result<(), Fault> {
             xdg,
         };
         cx.shared.wishes.push(Wish::Fullscreen { window, on });
+    } else {
+        // Nothing arranges it yet: what it will get is ours to say.
+        expect_shape(cx, xdg);
     }
     answer(cx, xdg)
 }

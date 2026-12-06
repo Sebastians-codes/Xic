@@ -7,6 +7,14 @@ use std::time::Duration;
 use super::*;
 use crate::backend::fence::Timelines;
 
+/// What a window opened now would be told: its size in the layout, and
+/// covering the monitor. `(0, 0)` if unknown.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NewSizes {
+    pub tiled: (i32, i32),
+    pub fullscreen: (i32, i32),
+}
+
 /// What requests of every client may read and change.
 #[derive(Debug)]
 pub struct Shared {
@@ -24,8 +32,8 @@ pub struct Shared {
     pub wishes: Vec<Wish>,
     /// The monitor with the keyboard's focus, by registry name.
     pub focused_output: Option<u32>,
-    /// The size a window opened now would get; `(0, 0)` if unknown.
-    pub new_window_size: (i32, i32),
+    /// The sizes a window opened now would get.
+    pub new_window: NewSizes,
     /// The window with keyboard focus.
     pub focus: Option<WindowRef>,
     pub outputs: Outputs,

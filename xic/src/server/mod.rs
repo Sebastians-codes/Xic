@@ -83,7 +83,7 @@ pub use remains::Remains;
 pub use resources::{Data, Hold, Request, Resources, Waits};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
-pub use shared::Shared;
+pub use shared::{NewSizes, Shared};
 pub use sync::{Imported, MOST_TIMELINES, Synced};
 pub use visit::Visit;
 pub use windows::PING_TIMEOUT;
@@ -145,7 +145,7 @@ impl Server {
                 now: Duration::ZERO,
                 wishes: Vec::new(),
                 focused_output: None,
-                new_window_size: (0, 0),
+                new_window: NewSizes::default(),
                 focus: None,
                 outputs: Outputs::default(),
                 keymap: None,

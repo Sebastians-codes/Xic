@@ -70,6 +70,11 @@ impl Layout {
         })
     }
 
+    /// The size one opened now to cover its monitor would get.
+    pub fn new_fullscreen_size(&self) -> Option<Size> {
+        Some(self.screen_of(self.current)?.monitor.size)
+    }
+
     /// `None` for unknown or floating windows, or with no monitor connected.
     pub fn placement(&self, window: WindowId) -> Option<Placement> {
         let ws = self.workspace_of(window)?;
