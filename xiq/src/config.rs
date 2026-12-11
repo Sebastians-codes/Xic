@@ -412,6 +412,11 @@ pub fn hover_tint() -> Rgba {
     fg_alpha(0.08)
 }
 
+/// A button under the pointer, over a `sel_tint` resting fill.
+pub fn press_tint() -> Rgba {
+    fg_alpha(0.16)
+}
+
 pub fn sel_tint() -> Rgba {
     fg_alpha(0.06)
 }

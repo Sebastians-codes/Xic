@@ -288,6 +288,7 @@ impl AppState {
             self.dirty_drop(Kind::Sys);
             self.dirty_dock();
             self.dirty_settings();
+            self.dirty_notes();
             if let Some(m) = self.menu {
                 self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
             }
@@ -439,7 +440,7 @@ impl AppState {
         }
         let target = self.hit_at().map(|h| h.target);
         let on_panel = self.pointer.is_some_and(|p| {
-            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings)
+            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs)
         });
         self.set_drop_hover_target(target.filter(|_| on_panel));
         // Hovering a launcher row selects it.

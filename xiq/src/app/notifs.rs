@@ -341,6 +341,11 @@ impl AppState {
 
         // Per card: shape, content (card-relative -> surface), its clip.
         let bg = N::bar_bg();
+        // The button under the pointer, if it is on this monitor's stack.
+        let hovered = match self.drop_hover_target {
+            Some(Target::NotifAction(j, b)) if self.pointer.is_some_and(|p| p.kind == Kind::Notifs && p.out == i) => Some((j as usize, b as usize)),
+            _ => None,
+        };
         let mut cards: Vec<(Item, Vec<Item>, Rect)> = Vec::new();
         let mut input = Vec::new();
         let mut hits = Vec::new();
@@ -364,6 +369,16 @@ impl AppState {
             let mut content = c.items.clone();
             for it in &mut content {
                 translate(it, edge - WIN_W, top);
+            }
+            if let Some(r) = hovered.filter(|h| h.0 == j).and_then(|h| c.buttons.get(h.1)) {
+                let r = Rect::new(r.x + edge - WIN_W, r.y + top, r.w, r.h);
+                for it in &mut content {
+                    if let Item::Panel { rect, style, .. } = it {
+                        if *rect == r {
+                            style.bg = Some(N::press_tint());
+                        }
+                    }
+                }
             }
             let clip = Rect::new(lead, top, ext_w, c.h);
             if c.ext.value() > 0.5 {
