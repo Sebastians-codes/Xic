@@ -35,6 +35,8 @@ pub struct NCard {
     /// Laid out at full width (card-relative content).
     pub h: u32,
     items: Vec<Item>,
+    /// Its action buttons (card-relative), in `Note::buttons` order.
+    buttons: Vec<Rect>,
     icon_pending: bool,
     start: Instant,
     total_ms: u32,
@@ -80,7 +82,9 @@ impl AppState {
         let (icon, pending) = self.note_icon(&note);
         let Some(fonts) = self.fonts.as_ref() else { return };
         let laid = card::layout(&note, icon, fonts);
-        let total_ms = if note.critical {
+        // 0 is "never" by the spec: a prompt (hyq's Allow / Deny) stays
+        // until it is answered or its sender closes it.
+        let total_ms = if note.critical || note.timeout == 0 {
             0
         } else if note.timeout > 0 {
             note.timeout as u32
@@ -91,6 +95,7 @@ impl AppState {
         if let Some(c) = self.notes.iter_mut().find(|c| c.note.id == note.id && !c.out) {
             c.h = laid.h;
             c.items = laid.items;
+            c.buttons = laid.buttons;
             c.icon_pending = pending;
             c.note = note;
             c.start = Instant::now();
@@ -121,6 +126,7 @@ impl AppState {
             mon,
             h: laid.h,
             items: laid.items,
+            buttons: laid.buttons,
             icon_pending: pending,
             start: Instant::now(),
             total_ms,
@@ -143,7 +149,7 @@ impl AppState {
             if let Some(fonts) = self.fonts.as_ref() {
                 let laid = card::layout(&note, icon, fonts);
                 let c = &mut self.notes[i];
-                (c.h, c.items, c.icon_pending) = (laid.h, laid.items, false);
+                (c.h, c.items, c.buttons, c.icon_pending) = (laid.h, laid.items, laid.buttons, false);
             }
         }
         self.dirty_notes();
@@ -167,11 +173,42 @@ impl AppState {
         }
     }
 
-    /// Card `k` of output `out`'s stack was clicked: it and everything below
-    /// it (on that monitor) roll up.
+    /// Card `k` of output `out`'s stack was clicked: its sender hears its
+    /// `default` action if it has one, and it and everything below it (on
+    /// that monitor) roll up.
     pub(super) fn pop_note(&mut self, out: usize, k: usize) {
         let Some(name) = self.outs.get(out).map(|o| o.name.clone()) else { return };
+        if let Some(c) = self.notes.iter().filter(|c| c.mon == name).nth(k) {
+            if c.note.has_default() && !c.out {
+                if let Some(n) = self.notifier.as_ref() {
+                    n.invoke(c.note.id, crate::services::notify::DEFAULT);
+                }
+            }
+        }
         self.pop_note_named(&name, k);
+    }
+
+    /// Button `b` of card `k` on output `out` was clicked: its sender hears
+    /// that action, and the card leaves (only it, bottom-first like an
+    /// expiry: the cards below it stay).
+    pub(super) fn note_action(&mut self, out: usize, k: usize, b: usize) {
+        let Some(name) = self.outs.get(out).map(|o| o.name.clone()) else { return };
+        self.note_action_named(&name, k, b);
+    }
+
+    fn note_action_named(&mut self, name: &str, k: usize, b: usize) {
+        let Some(c) = self.notes.iter_mut().filter(|c| c.mon == name).nth(k) else { return };
+        if c.out || c.expired {
+            return;
+        }
+        let Some(key) = c.note.buttons().nth(b).map(|(k, _)| k.clone()) else { return };
+        if let Some(n) = self.notifier.as_ref() {
+            n.invoke(c.note.id, &key);
+        }
+        c.expired = true;
+        c.reason = Reason::Dismissed;
+        self.collapse_notes();
+        self.dirty_notes();
     }
 
     fn pop_note_named(&mut self, name: &str, k: usize) {
@@ -331,6 +368,14 @@ impl AppState {
             let clip = Rect::new(lead, top, ext_w, c.h);
             if c.ext.value() > 0.5 {
                 input.push([lead as i32, top as i32, ext_w as i32, c.h as i32]);
+                // The buttons first: the first hit found wins.
+                for (b, r) in c.buttons.iter().enumerate() {
+                    let r = Rect::new(r.x + edge - WIN_W, r.y + top, r.w, r.h);
+                    let r = Rect::intersect(r, clip);
+                    if r.w > 0 && r.h > 0 {
+                        hits.push(Hit { area: r, track: r, target: Target::NotifAction(j as u8, b as u8) });
+                    }
+                }
                 hits.push(Hit { area: clip, track: clip, target: Target::Notif(j as u8) });
             }
             cards.push((shape, content, clip));
@@ -462,7 +507,7 @@ mod tests {
     use super::*;
 
     fn note(id: u32, timeout: i32) -> Note {
-        Note { id, app: "t".into(), summary: format!("n{id}"), body: String::new(), icon: NIcon::None, image: None, critical: false, timeout }
+        Note { id, app: "t".into(), summary: format!("n{id}"), body: String::new(), icon: NIcon::None, image: None, critical: false, timeout, actions: Vec::new() }
     }
 
     fn app() -> AppState {
@@ -507,6 +552,36 @@ mod tests {
             a.step_notes(1.0 / 60.0);
         }
         assert_eq!(a.notes.iter().map(|c| c.note.id).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn a_button_sends_its_action_and_only_its_card_leaves() {
+        let mut a = app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.notifier = crate::services::notify::Notifier::spawn_with(move |_cmd, cmds, _ev, _wake| {
+            for c in cmds {
+                if let crate::services::notify::Cmd::Action(id, key) = c {
+                    let _ = tx.send((id, key));
+                }
+            }
+            Ok(())
+        });
+        let acts = ["default", "", "allow", "Allow", "deny", "Deny"].chunks(2).map(|p| (p[0].to_string(), p[1].to_string())).collect();
+        a.show_note(Note { actions: acts, ..note(1, 0) });
+        a.show_note(note(2, 60_000));
+        assert_eq!(a.notes[0].buttons.len(), 2);
+        assert_eq!(a.notes[0].total_ms, 0, "timeout 0 never expires");
+        settle(&mut a);
+        // Card 1 is above card 2: it leaves only once 2 has gone.
+        a.note_action_named("", 0, 1);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), (1, "deny".to_string()));
+        settle(&mut a);
+        assert_eq!(a.notes.len(), 2, "waits above the card below it");
+        a.pop_note_named("", 1);
+        for _ in 0..60 {
+            a.step_notes(1.0 / 60.0);
+        }
+        assert!(a.notes.is_empty());
     }
 
     #[test]

@@ -45,6 +45,32 @@ pub struct Note {
     pub critical: bool,
     /// ms before it expires (0 = never); -1 = the server's default.
     pub timeout: i32,
+    /// The sender's actions as (key, label), in its order; `default` is the
+    /// card's own click, the others are its buttons.
+    pub actions: Vec<(String, String)>,
+}
+
+impl Note {
+    /// Whether clicking the card itself invokes an action.
+    pub fn has_default(&self) -> bool {
+        self.actions.iter().any(|(k, _)| k == DEFAULT)
+    }
+
+    /// The actions shown as buttons (all but `default`).
+    pub fn buttons(&self) -> impl Iterator<Item = &(String, String)> {
+        self.actions.iter().filter(|(k, _)| k != DEFAULT)
+    }
+}
+
+/// The action key invoked by clicking the card itself.
+pub const DEFAULT: &str = "default";
+
+/// The main loop's word to the server thread.
+pub enum Cmd {
+    /// A card is gone (`NotificationClosed`).
+    Closed(u32, Reason),
+    /// One of a card's actions was clicked (`ActionInvoked`).
+    Action(u32, String),
 }
 
 /// Why a card went away (`NotificationClosed` reasons).
@@ -62,7 +88,7 @@ pub enum Event {
 }
 
 pub struct Notifier {
-    tx: Sender<(u32, Reason)>,
+    tx: Sender<Cmd>,
     cmd_w: OwnedFd,
     rx: Receiver<Event>,
     wake: OwnedFd,
@@ -89,7 +115,7 @@ impl Notifier {
     }
 
     /// With `serve` in the thread's place: tests give it one of their own.
-    pub(crate) fn spawn_with(serve: impl FnOnce(OwnedFd, Receiver<(u32, Reason)>, Sender<Event>, OwnedFd) -> Result<(), Box<dyn std::error::Error>> + Send + 'static) -> Option<Self> {
+    pub(crate) fn spawn_with(serve: impl FnOnce(OwnedFd, Receiver<Cmd>, Sender<Event>, OwnedFd) -> Result<(), Box<dyn std::error::Error>> + Send + 'static) -> Option<Self> {
         let (wake, wake_w) = pipe()?;
         let (cmd_r, cmd_w) = pipe()?;
         let (tx, cmd_rx) = channel();
@@ -116,7 +142,14 @@ impl Notifier {
 
     /// A card is gone: tell the sender.
     pub fn closed(&self, id: u32, why: Reason) {
-        if self.tx.send((id, why)).is_ok() {
+        if self.tx.send(Cmd::Closed(id, why)).is_ok() {
+            poke(&self.cmd_w);
+        }
+    }
+
+    /// Action `key` of card `id` was clicked: tell the sender.
+    pub fn invoke(&self, id: u32, key: &str) {
+        if self.tx.send(Cmd::Action(id, key.to_string())).is_ok() {
             poke(&self.cmd_w);
         }
     }
@@ -214,7 +247,18 @@ fn hint<'a>(hints: &'a PropMap, keys: &[&str]) -> Option<&'a dyn RefArg> {
     keys.iter().find_map(|k| hints.get(*k)).map(|v| &*v.0 as &dyn RefArg)
 }
 
-fn build(id: u32, app: String, icon: String, summary: String, body: String, hints: &PropMap, timeout: i32) -> Note {
+/// The `actions` array's (key, label) pairs; a dangling key is dropped, an
+/// empty label shows the key.
+fn pairs(flat: Vec<String>) -> Vec<(String, String)> {
+    flat.chunks_exact(2)
+        .map(|p| {
+            let label = plain(&p[1]);
+            (p[0].clone(), if label.is_empty() { p[0].clone() } else { label })
+        })
+        .collect()
+}
+
+fn build(id: u32, app: String, icon: String, summary: String, body: String, actions: Vec<String>, hints: &PropMap, timeout: i32) -> Note {
     let critical = hint(hints, &["urgency"]).and_then(|v| v.as_u64()) == Some(2);
     let image = hint(hints, &["image-data", "image_data"])
         .and_then(|v| image_data(v, IMAGE))
@@ -229,7 +273,7 @@ fn build(id: u32, app: String, icon: String, summary: String, body: String, hint
     } else {
         Icon::Name(icon)
     };
-    Note { id, app, summary: plain(&summary), body: plain(&body), icon, image, critical, timeout }
+    Note { id, app, summary: plain(&summary), body: plain(&body), icon, image, critical, timeout, actions: pairs(actions) }
 }
 
 enum Todo {
@@ -237,7 +281,7 @@ enum Todo {
     Close(u32),
 }
 
-fn run(cmd_r: OwnedFd, cmds: Receiver<(u32, Reason)>, events: Sender<Event>, wake: OwnedFd) -> Result<(), Box<dyn std::error::Error>> {
+fn run(cmd_r: OwnedFd, cmds: Receiver<Cmd>, events: Sender<Event>, wake: OwnedFd) -> Result<(), Box<dyn std::error::Error>> {
     let mut ch = dbus::channel::Channel::get_private(dbus::channel::BusType::Session)?;
     ch.set_watch_enabled(true);
     let conn = Connection::from(ch);
@@ -258,7 +302,7 @@ fn run(cmd_r: OwnedFd, cmds: Receiver<(u32, Reason)>, events: Sender<Event>, wak
                 let iface = msg.interface().map(|m| m.to_string()).unwrap_or_default();
                 let reply = match (iface.as_str(), member.as_str()) {
                     (NAME, "GetCapabilities") => {
-                        let caps: Vec<&str> = vec!["body", "body-markup", "icon-static", "persistence"];
+                        let caps: Vec<&str> = vec!["actions", "body", "body-markup", "icon-static", "persistence"];
                         msg.method_return().append1(caps)
                     }
                     (NAME, "GetServerInformation") => msg.method_return().append2("xiq", "xiq").append2("0.1", "1.2"),
@@ -269,12 +313,12 @@ fn run(cmd_r: OwnedFd, cmds: Receiver<(u32, Reason)>, events: Sender<Event>, wak
                         let icon: String = it.read().unwrap_or_default();
                         let summary: String = it.read().unwrap_or_default();
                         let body: String = it.read().unwrap_or_default();
-                        let _actions: Vec<String> = it.read().unwrap_or_default();
+                        let actions: Vec<String> = it.read().unwrap_or_default();
                         let hints: PropMap = it.read().unwrap_or_default();
                         let timeout: i32 = it.read().unwrap_or(-1);
                         let id = if replaces > 0 { replaces } else { next.fetch_add(1, Ordering::Relaxed) };
                         live.lock().unwrap().insert(id, ());
-                        todo.lock().unwrap().push(Todo::Show(build(id, app, icon, summary, body, &hints, timeout)));
+                        todo.lock().unwrap().push(Todo::Show(build(id, app, icon, summary, body, actions, &hints, timeout)));
                         msg.method_return().append1(id)
                     }
                     (NAME, "CloseNotification") => {
@@ -310,10 +354,19 @@ fn run(cmd_r: OwnedFd, cmds: Receiver<(u32, Reason)>, events: Sender<Event>, wak
         unsafe { libc::poll(pfd.as_mut_ptr(), 2, -1) };
         if pfd[1].revents != 0 {
             drain(cmd_r.as_raw_fd());
-            for (id, why) in cmds.try_iter() {
-                live.lock().unwrap().remove(&id);
-                if let Ok(m) = Message::new_signal(PATH, NAME, "NotificationClosed") {
-                    let _ = conn.channel().send(m.append2(id, why as u32));
+            for cmd in cmds.try_iter() {
+                match cmd {
+                    Cmd::Closed(id, why) => {
+                        live.lock().unwrap().remove(&id);
+                        if let Ok(m) = Message::new_signal(PATH, NAME, "NotificationClosed") {
+                            let _ = conn.channel().send(m.append2(id, why as u32));
+                        }
+                    }
+                    Cmd::Action(id, key) => {
+                        if let Ok(m) = Message::new_signal(PATH, NAME, "ActionInvoked") {
+                            let _ = conn.channel().send(m.append2(id, key));
+                        }
+                    }
                 }
             }
         }
@@ -339,6 +392,12 @@ mod tests {
         assert_eq!(plain("<b>Hi</b> &amp; <i>bye</i> &lt;3 &#x41;&#66;"), "Hi & bye <3 AB");
         assert_eq!(plain("a & b"), "a & b", "a bare ampersand stays");
         assert_eq!(plain(r#"<a href="x">link</a>"#), "link");
+    }
+
+    #[test]
+    fn actions_pair_up_and_keep_their_order() {
+        let flat = ["allow", "Allow", "deny", "", "open", "<b>Open</b>", "dangling"].map(String::from).to_vec();
+        assert_eq!(pairs(flat), [("allow".into(), "Allow".into()), ("deny".into(), "deny".into()), ("open".into(), "Open".into())]);
     }
 
     #[test]

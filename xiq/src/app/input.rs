@@ -359,8 +359,10 @@ impl AppState {
         }
         // A notification card: it and everything below it roll away.
         if p.kind == Kind::Notifs {
-            if let Some(Target::Notif(k)) = self.hit_at().map(|h| h.target) {
-                self.pop_note(p.out, k as usize);
+            match self.hit_at().map(|h| h.target) {
+                Some(Target::NotifAction(k, b)) => self.note_action(p.out, k as usize, b as usize),
+                Some(Target::Notif(k)) => self.pop_note(p.out, k as usize),
+                _ => {}
             }
             return;
         }

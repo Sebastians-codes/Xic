@@ -82,6 +82,8 @@ pub enum Target {
     PickWall(u8),
     /// A notification card (index into its monitor's stack).
     Notif(u8),
+    /// Button b of notification card k (as `Notif`).
+    NotifAction(u8, u8),
     /// A tray icon (index into the visible tray items).
     Tray(u8),
     /// Background of a sys panel section: click detaches it as a widget.
