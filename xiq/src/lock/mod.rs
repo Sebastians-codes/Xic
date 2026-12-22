@@ -7,8 +7,10 @@
 //! locked (recover from a TTY) — the protocol's safe failure.
 //!
 //! Prints `locked` on stdout once the lock is in force (the bar waits for
-//! it before letting the machine suspend). One instance at a time.
+//! it before letting the machine suspend). One instance at a time
+//! for each compositor.
 
+mod link;
 pub mod pam;
 mod session;
 mod view;
@@ -113,10 +115,11 @@ fn wallpaper_for(w: &serde_json::Value, name: &str) -> Option<PathBuf> {
     per.or_else(|| w["current"].as_str()).map(PathBuf::from).filter(|p| p.is_file())
 }
 
-/// "Only one of us": a lock file held for the process's life.
-fn single_instance() -> Option<OwnedFd> {
+/// "Only one of us" for this compositor: the lock file `name`, held for the
+/// process's life.
+fn single_instance(name: &str) -> Option<OwnedFd> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let path = std::ffi::CString::new(dir.join("xiq-lock.lock").into_os_string().into_encoded_bytes()).ok()?;
+    let path = std::ffi::CString::new(dir.join(name).into_os_string().into_encoded_bytes()).ok()?;
     let fd = unsafe { libc::open(path.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o600) };
     if fd < 0 {
         return None;
@@ -143,9 +146,16 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("xiq lock: /etc/pam.d/{} is missing (fedup sync installs it); not locking — no password could unlock", pam::SERVICE);
         return 2;
     }
-    let Some(_instance) = single_instance() else {
-        return 0; // already locked by us
-    };
+    let handed = std::env::var_os("WAYLAND_SOCKET").is_some();
+    let display = std::env::var("WAYLAND_DISPLAY").ok();
+    let mut _instance = None;
+    if let Some(name) = link::instance_file(handed, display.as_deref()) {
+        _instance = single_instance(&name);
+        if _instance.is_none() {
+            eprintln!("xiq lock: another xiq lock holds {name}; leaving it to that one");
+            return 0;
+        }
+    }
     crate::app::picker::load_theme();
     let load = |l: &[&str]| l.iter().find_map(|p| Painter::new(p).ok());
     let (Some(mono), Some(sans)) = (load(&crate::config::MONO_FONTS), load(&crate::config::SANS_FONTS).or_else(|| load(&crate::config::MONO_FONTS))) else {
@@ -207,7 +217,8 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     let mut announced = false;
-    while !st.unlock && !st.finished {
+    let mut connected = true;
+    while connected && !st.unlock && !st.finished {
         if st.locked && !announced {
             announced = true;
             println!("locked");
@@ -231,7 +242,7 @@ pub fn run(args: &[String]) -> i32 {
         pfds.extend(extra.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }));
         let r = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as u64, timeout) };
         if r > 0 && pfds[0].revents != 0 {
-            let _ = guard.read();
+            connected = link::read(guard);
         } else {
             drop(guard);
         }
@@ -264,6 +275,10 @@ pub fn run(args: &[String]) -> i32 {
         }
         let _ = queue.roundtrip(&mut st);
         return 0;
+    }
+    if !connected && !st.finished {
+        eprintln!("xiq lock: the compositor is gone");
+        return 1;
     }
     if st.finished && !st.locked {
         eprintln!("xiq lock: the session couldn't be locked (another locker?)");
