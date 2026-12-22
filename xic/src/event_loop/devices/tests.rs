@@ -201,3 +201,12 @@ fn a_device_with_nothing_to_say_is_not_read_and_one_with_something_is() {
     devices.read(&mut out, |at| at == 0);
     assert_eq!(out.len(), 1);
 }
+
+#[test]
+fn stamps_a_trace_left_are_gone_once_reports_are_read_without_one() {
+    let (mut devices, mut theirs) = given();
+    devices.stamps = Some((1, Duration::ZERO, Duration::ZERO));
+    theirs.write_all(&press(30, 1)).unwrap();
+    devices.read(&mut Vec::new(), |_| true);
+    assert_eq!(devices.take_stamps(), None);
+}

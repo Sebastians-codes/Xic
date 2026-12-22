@@ -132,6 +132,9 @@ impl Devices {
             }
             if crate::latency::on() {
                 stamp(&mut self.stamps, &self.raw);
+            } else {
+                // One a trace left as it ended is not the next one's.
+                self.stamps = None;
             }
             if alive {
                 at += 1;

@@ -105,11 +105,15 @@ def summary(values):
 
 
 def game_of(applied):
-    """The surface that changed most often, the largest where they tie closely."""
-    counts = {}
+    """The surface that changed most often, the largest where they tie closely.
+    A commit with no new content is no change: Wine commits a window's own
+    surface twice for each frame of the one the game draws in."""
+    counts, latest = {}, {}
     for a in applied:
         n, area = counts.get(a["surface"], (0, 0))
-        counts[a["surface"]] = (n + 1, max(area, a["area"]))
+        new = latest.get(a["surface"]) != a["version"]
+        latest[a["surface"]] = a["version"]
+        counts[a["surface"]] = (n + new, max(area, a["area"]))
     if not counts:
         return None
     most = max(n for n, _ in counts.values())

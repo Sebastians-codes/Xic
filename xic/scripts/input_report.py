@@ -51,7 +51,7 @@ def main(path):
     for name, column in (("kernel to xic", 0), ("kernel to the game", 1)):
         values = sorted(f[column] for f in found)
         shown = [at(values, s) for s in (0.5, 0.99, 0.999)] + [values[-1]]
-        print(f"  {name:18}" + "".join(f"{v:9.0f}" for v in shown))
+        print(f"  {name:18}" + "".join(f" {v:8.0f}" for v in shown))
     slow = [l.split() for l in lines if l.startswith("latency ") and " slow " in l]
     for words in slow[:10]:
         print(f"  slow: {' '.join(words[3:5])} took {int(words[5]) / 1e6:.1f} ms")
