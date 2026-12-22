@@ -304,13 +304,6 @@ protocol: that portal does it, and either an error or `failed` ends its share.
 A `gst-launch` consumer that shows one frame and stops is not xic's: the portal
 queued its paused stream's first buffer with timestamp 0, which `pipewiresrc`
 takes as the stream's start.
-The portal that runs is our build of it (`scripts/install-portal.sh` in the
-repo root, a fedup hook, into `~/.local/lib/xic`): the same source with a pool
-of four pictures instead of two. With two, Discord, which keeps its pictures
-longer than a frame, got 29 frames a second of 60: the portal asks for one only
-with a free picture to put it in, and waits whole periods for that. The
-package's runs where ours is missing or `--help` fails. When the package gets
-a new version, move the script's commit along.
 
 ## Control socket
 
