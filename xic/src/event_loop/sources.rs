@@ -220,7 +220,10 @@ impl EventLoop {
         let limit = [timeout, self.until_due(sources)];
         self.latency.flush();
         self.latency.sleep();
-        let ready = self.polled.wait(limit.into_iter().flatten().min())?;
+        let same = self.rest.same_files();
+        let ready = self
+            .polled
+            .wait_kept(limit.into_iter().flatten().min(), same)?;
         self.latency.woke(ready);
         let now = self.now();
         let probe = probe.map(|p| (p, cpu_time::scheduled().unwrap_or_default().1));

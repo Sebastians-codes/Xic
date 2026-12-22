@@ -248,7 +248,7 @@ impl EventLoop {
             recorder: None,
             wakeups: Wakeups::default(),
             hardware: None,
-            polled: PollSet::default(),
+            polled: PollSet::keeping(),
             first_device: 0,
             watched: Vec::new(),
             held: Vec::new(),

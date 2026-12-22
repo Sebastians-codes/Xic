@@ -163,6 +163,11 @@ plugins, no scripting. Features are switched by `const` bools in
   `arrange_again`, and a source that does says `inputs_only: false`. The layout
   changes only through `Desktop::apply`, which counts. Debug builds check each
   time that nothing had moved. Only devices the poll names are read.
+  What the loop waits for stays with the kernel between waits
+  (`backend/poll/kept.rs`, `epoll`), and is gone through again only after
+  something disturbed `Rest` or a fence was made: what opens or closes a
+  waited-for descriptor in any other place calls `rest.opened()`, or the loop
+  may miss it. Debug builds check that too.
   `sudo scripts/profile-game.sh` profiles the running xic during a game.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
   on frames where they don't change anything.

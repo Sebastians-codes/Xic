@@ -16,19 +16,36 @@ pub(super) struct Rest {
     /// [`crate::desktop::Desktop::applied`] then.
     applied: u64,
     pointer: Option<Point>,
+    /// Whether a descriptor may have been opened or closed since the loop
+    /// last waited.
+    files: bool,
 }
 
 impl Rest {
     /// Something other than time and the pointer may have changed.
     pub fn disturb(&mut self) {
         self.rounds = 0;
+        self.files = true;
+    }
+
+    /// A descriptor the loop may wait for was opened or closed, and nothing
+    /// else changed.
+    pub fn opened(&mut self) {
+        self.files = true;
+    }
+
+    /// Whether the loop's descriptors are the files they were when this was
+    /// last asked.
+    pub fn same_files(&mut self) -> bool {
+        !std::mem::take(&mut self.files)
     }
 
     /// Whether everything is where it was, now that the layout was given
     /// `applied` actions and the desktop or the server has `news`.
     fn still(&mut self, applied: u64, news: bool) -> bool {
         if news || self.applied != applied {
-            (self.rounds, self.applied) = (0, applied);
+            self.disturb();
+            self.applied = applied;
         }
         self.rounds >= 2
     }
@@ -201,6 +218,31 @@ mod tests {
         let mut rest = settled();
         rest.disturb();
         assert!(!rest.still(7, false));
+    }
+
+    #[test]
+    fn accepts_files_as_the_same_when_nothing_was_said() {
+        let mut rest = settled();
+        rest.same_files();
+        assert!(rest.still(7, false) && rest.same_files());
+    }
+
+    #[test]
+    fn rejects_files_as_the_same_after_one_opened_news_and_a_disturbance() {
+        let after = |change: fn(&mut Rest)| {
+            let mut rest = settled();
+            rest.same_files();
+            change(&mut rest);
+            let first = rest.same_files();
+            assert!(rest.same_files(), "told once");
+            first
+        };
+        assert!(after(|_| ()));
+        assert!(!after(Rest::opened));
+        assert!(!after(Rest::disturb));
+        assert!(!after(|rest| {
+            rest.still(7, true);
+        }));
     }
 
     #[test]

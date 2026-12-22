@@ -1,8 +1,15 @@
-//! `poll()` over a reused list of descriptors.
+//! Waiting for a list of descriptors, reused: with `poll()`, or, for the
+//! loop's, with what is kept in the kernel between waits (`kept.rs`).
 
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::time::Duration;
+
+mod kept;
+
+use kept::Kept;
+
+use crate::log::Level;
 
 /// Whether reading `fd` would not wait. Allocates nothing.
 pub fn ready(fd: BorrowedFd<'_>) -> io::Result<bool> {
@@ -18,12 +25,46 @@ pub fn ready(fd: BorrowedFd<'_>) -> io::Result<bool> {
     }
 }
 
+/// `timeout` as the kernel takes it, never less.
+fn milliseconds(timeout: Option<Duration>) -> libc::c_int {
+    timeout.map_or(-1, |t| {
+        i32::try_from(t.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+    })
+}
+
 #[derive(Default)]
 pub struct PollSet {
     entries: Vec<libc::pollfd>,
+    kept: Option<Kept>,
 }
 
 impl PollSet {
+    /// One that keeps its descriptors with the kernel, where it can.
+    pub fn keeping() -> Self {
+        PollSet {
+            entries: Vec::new(),
+            kept: Kept::new().ok(),
+        }
+    }
+
+    /// `wait`, by one that is `keeping`; `same` says no descriptor was opened
+    /// or closed since the last.
+    pub fn wait_kept(&mut self, timeout: Option<Duration>, same: bool) -> io::Result<usize> {
+        let Some(kept) = &mut self.kept else {
+            return self.wait(timeout);
+        };
+        match kept.wait(&mut self.entries, same, milliseconds(timeout)) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
+            Err(error) => {
+                crate::log!(Level::Warn, "waiting with poll() from now on: {error}");
+                // There are files it does not take, and `poll()` does.
+                self.kept = None;
+                self.wait(timeout)
+            }
+            ready => ready,
+        }
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -62,12 +103,9 @@ impl PollSet {
     /// Waits until something is ready or the timeout passes (`None`: forever)
     /// and returns how many are ready. A signal counts as none.
     pub fn wait(&mut self, timeout: Option<Duration>) -> io::Result<usize> {
-        let milliseconds = timeout.map_or(-1, |t| {
-            i32::try_from(t.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
-        });
         let count = self.entries.len() as libc::nfds_t;
         // SAFETY: `entries` is writable for `count` pollfds during the call.
-        let ready = unsafe { libc::poll(self.entries.as_mut_ptr(), count, milliseconds) };
+        let ready = unsafe { libc::poll(self.entries.as_mut_ptr(), count, milliseconds(timeout)) };
         if let Ok(ready) = usize::try_from(ready) {
             return Ok(ready);
         }
@@ -118,5 +156,83 @@ mod tests {
         assert_eq!(set.wait(Some(Duration::ZERO)).unwrap(), 1);
         assert!(set.readable(0) && set.writable(0));
         assert!(!set.readable(1));
+    }
+
+    /// Whether a kept set with only `fd` finds it ready.
+    fn kept_ready(set: &mut PollSet, fd: BorrowedFd<'_>, same: bool) -> bool {
+        set.clear();
+        set.watch(fd, false);
+        set.wait_kept(Some(Duration::ZERO), same).unwrap() == 1 && set.readable(0)
+    }
+
+    #[test]
+    fn a_kept_set_tells_what_poll_does_again_and_again() {
+        let (mut a, b) = UnixStream::pair().unwrap();
+        let mut set = PollSet::keeping();
+        assert!(!kept_ready(&mut set, b.as_fd(), false));
+        a.write_all(b"x").unwrap();
+        for same in [true, true, false] {
+            assert!(kept_ready(&mut set, b.as_fd(), same));
+        }
+        set.clear();
+        set.watch(b.as_fd(), true);
+        assert_eq!(set.wait_kept(Some(Duration::ZERO), true).unwrap(), 1);
+        assert!(set.readable(0) && set.writable(0));
+        assert!(set.kept.is_some());
+    }
+
+    #[test]
+    fn a_kept_set_follows_a_number_to_the_file_it_now_is() {
+        let mut set = PollSet::keeping();
+        let (_a, b) = UnixStream::pair().unwrap();
+        assert!(!kept_ready(&mut set, b.as_fd(), false));
+        let (mut c, d) = UnixStream::pair().unwrap();
+        c.write_all(b"x").unwrap();
+        // The same number, for another file.
+        // SAFETY: both are open, and `b` still owns its number after.
+        assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
+        assert!(kept_ready(&mut set, b.as_fd(), false));
+    }
+
+    #[test]
+    fn a_file_closed_here_and_open_elsewhere_is_told_of_no_more() {
+        let mut set = PollSet::keeping();
+        let (mut a, b) = UnixStream::pair().unwrap();
+        let elsewhere = b.try_clone().unwrap();
+        assert!(!kept_ready(&mut set, b.as_fd(), false));
+        drop(b);
+        a.write_all(b"x").unwrap();
+        let (_c, d) = UnixStream::pair().unwrap();
+        for _ in 0..3 {
+            assert!(!kept_ready(&mut set, d.as_fd(), false));
+        }
+        assert!(set.kept.is_some());
+        drop(elsewhere);
+    }
+
+    #[test]
+    fn a_file_the_kernel_keeps_none_of_is_polled() {
+        let mut set = PollSet::keeping();
+        let file = std::fs::File::open("/proc/self/exe").unwrap();
+        assert!(kept_ready(&mut set, file.as_fd(), false));
+        assert!(set.kept.is_none());
+    }
+
+    #[test]
+    fn a_leftover_whose_number_is_another_file_now_is_not_taken_for_it() {
+        let mut set = PollSet::keeping();
+        let (mut a, b) = UnixStream::pair().unwrap();
+        let elsewhere = b.try_clone().unwrap();
+        assert!(!kept_ready(&mut set, b.as_fd(), false));
+        let (_c, d) = UnixStream::pair().unwrap();
+        // SAFETY: both are open, and `b` still owns its number after.
+        assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
+        // Ready is the file that had the number, not the one that has it.
+        a.write_all(b"x").unwrap();
+        for _ in 0..3 {
+            assert!(!kept_ready(&mut set, b.as_fd(), false));
+        }
+        assert!(set.kept.is_some());
+        drop(elsewhere);
     }
 }
