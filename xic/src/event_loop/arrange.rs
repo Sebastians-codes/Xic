@@ -1,6 +1,50 @@
 //! The turn between the server and the desktop after every input.
 
+use layout::Point;
+
 use super::{EventLoop, Input};
+use crate::backend::Event;
+
+/// What the last arranging left. While only time passes and the pointer
+/// moves, as a mouse has it a thousand times a second and more, windows and
+/// surfaces are where they were, and are not looked at again.
+#[derive(Debug, Default)]
+pub(super) struct Rest {
+    /// How often in a row all was arranged with nothing new: the first may
+    /// have changed what the next one sees.
+    rounds: u8,
+    /// [`crate::desktop::Desktop::applied`] then.
+    applied: u64,
+    pointer: Option<Point>,
+}
+
+impl Rest {
+    /// Something other than time and the pointer may have changed.
+    pub fn disturb(&mut self) {
+        self.rounds = 0;
+    }
+
+    /// Whether everything is where it was, now that the layout was given
+    /// `applied` actions and the desktop or the server has `news`.
+    fn still(&mut self, applied: u64, news: bool) -> bool {
+        if news || self.applied != applied {
+            (self.rounds, self.applied) = (0, applied);
+        }
+        self.rounds >= 2
+    }
+}
+
+/// Whether `input` is no more than time passing or the pointer moving: what
+/// follows from it goes through the desktop, which says so.
+pub(super) fn moves_only(input: &Input) -> bool {
+    match input {
+        Input::Clock(_) => true,
+        Input::Backend(event) | Input::Monitor(_, event) => {
+            matches!(event, Event::Pointer { .. } | Event::Relative(_))
+        }
+        _ => false,
+    }
+}
 
 impl EventLoop {
     /// Says whether what draws the monitor can blur, as a backend does.
@@ -11,6 +55,13 @@ impl EventLoop {
     /// Passes what clients' windows asked on to the desktop, and its answers
     /// back, until neither has more to say.
     pub(super) fn arrange(&mut self) {
+        self.rest.disturb();
+        self.arrange_again();
+    }
+
+    /// The same where every change since the last time was an input, or
+    /// disturbed `rest`.
+    pub(super) fn arrange_again(&mut self) {
         let now = self.server.shared.now;
         loop {
             // A locker hears of its lock once every monitor shows the cover.
@@ -22,38 +73,39 @@ impl EventLoop {
             // Windows closing from now on are kept to fade out.
             self.server.shared.remains.keep = self.desktop.animations();
             std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
+            let mut news = !self.wishes.is_empty();
             for wish in self.wishes.drain(..) {
                 self.desktop.wish(wish, now);
             }
             for asked in self.server.shared.ipc.take_sets() {
+                news = true;
                 if let Err(why) = self.desktop.shell_set(&asked.name, &asked.value) {
                     self.server.refuse_set(&asked, &why);
                 }
             }
-            self.tell_monitors();
+            news |= self.tell_monitors();
             let desktop = &self.desktop;
             if self.server.arrange_layers(|name| desktop.cover(name)) {
+                news = true;
                 for (name, work) in self.server.work_areas() {
                     self.desktop.set_work_area(name, work);
                 }
             }
             self.desktop.take_orders(&mut self.orders);
+            news |= !self.orders.is_empty();
             for order in self.orders.drain(..) {
                 self.server.obey(order);
             }
             self.server.shared.new_window = self.desktop.new_window_sizes();
             self.server.set_blur(self.desktop.blurs());
-            for (window, rect, screen) in self.desktop.client_windows() {
-                let at = (rect.loc.x, rect.loc.y);
-                self.server.set_window_at(window, at, screen);
-            }
-            self.server.settle_places();
+            let still = self.rest.still(self.desktop.applied(), news);
+            self.place_windows(still);
             self.server.settle_seat();
             self.desktop.set_locked(self.server.locked());
             self.desktop.set_grabbed(self.server.grabbed());
             self.server.settle_idle();
             self.server.serve_clipboard();
-            self.settle_pointer();
+            self.aim(still);
             self.server.tell();
             // A refresh, a window leaving sight or time passing may free
             // held commits.
@@ -63,6 +115,7 @@ impl EventLoop {
                 break;
             }
         }
+        self.rest.rounds = self.rest.rounds.saturating_add(1);
         // Nested, the host switches terminals and layouts: nobody else would
         // take what the keys asked of the session.
         if self.hardware.is_none() {
@@ -75,11 +128,39 @@ impl EventLoop {
         self.heed_pointer();
     }
 
+    /// Tells the server where each window is, and clients which monitor their
+    /// surfaces are on; nothing if all is `still` where it was.
+    fn place_windows(&mut self, still: bool) {
+        if still {
+            if cfg!(debug_assertions) {
+                self.server.check_places(self.desktop.client_windows());
+            }
+            return;
+        }
+        for (window, rect, screen) in self.desktop.client_windows() {
+            let at = (rect.loc.x, rect.loc.y);
+            self.server.set_window_at(window, at, screen);
+        }
+        self.server.settle_places();
+    }
+
+    /// Settles the pointer, unless it and all it may be over are `still`
+    /// where they were.
+    fn aim(&mut self, still: bool) {
+        let at = self.desktop.pointer();
+        if still && self.rest.pointer == at && self.server.shared.warp.is_none() {
+            return;
+        }
+        self.settle_pointer();
+        self.rest.pointer = self.desktop.pointer();
+    }
+
     /// Tells the clients of the monitors as they are now, and which has the
-    /// focus.
-    fn tell_monitors(&mut self) {
+    /// focus; whether they are others than before.
+    fn tell_monitors(&mut self) -> bool {
         let version = self.desktop.monitors_version();
-        if version != self.told_monitors {
+        let new = version != self.told_monitors;
+        if new {
             self.told_monitors = version;
             let desktop = &self.desktop;
             self.server
@@ -89,5 +170,49 @@ impl EventLoop {
         }
         let focused = self.desktop.focused_monitor();
         self.server.focus_output(focused.map(|m| m.connector()));
+        new
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Arranged often enough that nothing is left to follow.
+    fn settled() -> Rest {
+        let mut rest = Rest::default();
+        for _ in 0..2 {
+            assert!(!rest.still(7, false));
+            rest.rounds += 1;
+        }
+        rest
+    }
+
+    #[test]
+    fn accepts_as_still_what_was_arranged_twice_with_nothing_new() {
+        let mut rest = settled();
+        assert!(rest.still(7, false));
+    }
+
+    #[test]
+    fn rejects_as_still_a_changed_layout_news_and_a_disturbance() {
+        assert!(!settled().still(8, false));
+        assert!(!settled().still(7, true));
+        let mut rest = settled();
+        rest.disturb();
+        assert!(!rest.still(7, false));
+    }
+
+    #[test]
+    fn accepts_time_and_motion_and_rejects_a_button_as_moving_only() {
+        let pointer = Event::Pointer { x: 1, y: 2 };
+        assert!(moves_only(&Input::Clock(Default::default())));
+        assert!(moves_only(&Input::Backend(pointer)));
+        let button = Event::Button {
+            code: 272,
+            pressed: true,
+        };
+        assert!(!moves_only(&Input::Backend(button)));
+        assert!(!moves_only(&Input::Due));
     }
 }

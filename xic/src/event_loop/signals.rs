@@ -36,6 +36,7 @@ impl EventLoop {
 }
 
 pub(super) const SIGNALS: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         if let Some(signals) = &event_loop.signals {
             event_loop.polled.watch(signals.as_fd(), false);

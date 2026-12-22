@@ -4,7 +4,10 @@
 
 use wire::proto::{wl_surface, wp_fractional_scale_v1};
 
-use super::{Cx, Data, Fault, Server};
+use layout::Rect;
+
+use super::{Cx, Data, Fault, Server, WindowRef};
+use crate::shell::Kind;
 use crate::surface::SurfaceId;
 
 impl Cx<'_> {
@@ -130,5 +133,31 @@ impl Server {
     /// Tells every client where its surfaces are now.
     pub fn settle_places(&mut self) {
         self.every_client(|cx| cx.settle_places());
+    }
+
+    /// Panics unless `windows` and every surface are where they were last
+    /// told to be: what leaving that out relies on. For debug builds.
+    pub fn check_places(&mut self, windows: impl Iterator<Item = (WindowRef, Rect, Rect)>) {
+        for (window, rect, screen) in windows {
+            let client = self.clients.get(window.client);
+            let xdg = client.and_then(|c| c.resources.shell.get(window.xdg));
+            if let Some(Kind::Toplevel(t)) = xdg.map(|x| &x.kind) {
+                assert_eq!(t.at, Some((rect.loc.x, rect.loc.y)), "{window:?} moved");
+                let on = (screen.loc.x, screen.loc.y, screen.size.w, screen.size.h);
+                assert_eq!(t.screen, on, "{window:?} is on another monitor");
+            }
+        }
+        self.every_client(|cx| {
+            let surfaces = &cx.resources.surfaces;
+            for id in (0..surfaces.capacity()).filter_map(|at| surfaces.at(at)) {
+                let place = cx.place_of(surfaces.root(id));
+                let known = surfaces.get(surfaces.root(id)).map_or(0, |r| r.output);
+                assert!(place == 0 || place == known, "{id:?} is on another monitor");
+                let entered = surfaces.get(id).map_or(0, |s| s.entered);
+                let told = !surfaces.mapped(id) || entered == known;
+                assert!(told, "{id:?} was not told of its monitor");
+            }
+            Ok(())
+        });
     }
 }

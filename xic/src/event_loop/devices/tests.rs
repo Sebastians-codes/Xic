@@ -68,7 +68,7 @@ fn what_a_device_given_says_comes_out_as_keys() {
     let (mut devices, mut theirs) = given();
     theirs.write_all(&press(30, 1)).unwrap();
     let mut out = Vec::new();
-    devices.read(&mut out);
+    devices.read(&mut out, |_| true);
     assert_eq!(
         out,
         [Event::Key {
@@ -84,7 +84,7 @@ fn a_device_paused_lets_go_of_its_keys_and_is_not_read_until_given_back() {
     let (mut devices, mut theirs) = given();
     theirs.write_all(&press(42, 1)).unwrap();
     let mut out = Vec::new();
-    devices.read(&mut out);
+    devices.read(&mut out, |_| true);
     out.clear();
     assert!(devices.stop(KEYBOARD, &mut out));
     assert!(
@@ -99,7 +99,7 @@ fn a_device_paused_lets_go_of_its_keys_and_is_not_read_until_given_back() {
     devices.taken(KEYBOARD, OwnedFd::from(again), false);
     theirs.write_all(&press(30, 1)).unwrap();
     out.clear();
-    devices.read(&mut out);
+    devices.read(&mut out, |_| true);
     assert_eq!(
         out,
         [Event::Key {
@@ -131,11 +131,11 @@ fn a_device_that_goes_away_while_read_lets_go_of_its_keys() {
     let (mut devices, mut theirs) = given();
     theirs.write_all(&press(125, 1)).unwrap();
     let mut out = Vec::new();
-    devices.read(&mut out);
+    devices.read(&mut out, |_| true);
     // Not dropped: a process another test starts can hold it open a while.
     theirs.shutdown(std::net::Shutdown::Write).unwrap();
     out.clear();
-    devices.read(&mut out);
+    devices.read(&mut out, |_| true);
     assert!(
         out.contains(&Event::Key {
             code: 125,
@@ -151,7 +151,7 @@ fn leaving_the_screen_lets_go_of_everything() {
     let (mut devices, mut theirs) = given();
     theirs.write_all(&press(29, 1)).unwrap();
     let mut out = Vec::new();
-    devices.read(&mut out);
+    devices.read(&mut out, |_| true);
     out.clear();
     devices.active(false, &mut out);
     assert!(
@@ -189,4 +189,15 @@ fn stamps_take_nothing_that_is_no_report() {
     };
     stamp(&mut stamps, &[dropped]);
     assert_eq!(stamps, None);
+}
+
+#[test]
+fn a_device_with_nothing_to_say_is_not_read_and_one_with_something_is() {
+    let (mut devices, mut theirs) = given();
+    theirs.write_all(&press(30, 1)).unwrap();
+    let mut out = Vec::new();
+    devices.read(&mut out, |at| at != 0);
+    assert_eq!(out, []);
+    devices.read(&mut out, |at| at == 0);
+    assert_eq!(out.len(), 1);
 }

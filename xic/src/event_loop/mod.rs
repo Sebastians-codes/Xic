@@ -140,6 +140,8 @@ pub struct EventLoop {
     /// Reused while passing wishes and orders between server and desktop.
     wishes: Vec<Wish>,
     orders: Vec<Order>,
+    /// What the last arranging left, to do no more than has changed.
+    rest: arrange::Rest,
     spawns: Vec<Spawn>,
     spawner: Spawner,
     /// The version of the monitors the clients were last told.
@@ -172,6 +174,8 @@ pub struct EventLoop {
     hardware: Option<Box<hardware::Hardware>>,
     /// Reused every turn: the sockets watched, and whose each one is.
     polled: PollSet,
+    /// The entry of the first input device among those.
+    first_device: usize,
     watched: Vec<(ClientId, bool)>,
     /// And those whose commits wait for a fence, in the order those are
     /// watched.
@@ -226,6 +230,7 @@ impl EventLoop {
             cursor_pixels: Vec::new(),
             wishes: Vec::new(),
             orders: Vec::new(),
+            rest: Default::default(),
             told_monitors: 0,
             listener: None,
             asked: Default::default(),
@@ -244,6 +249,7 @@ impl EventLoop {
             wakeups: Wakeups::default(),
             hardware: None,
             polled: PollSet::default(),
+            first_device: 0,
             watched: Vec::new(),
             held: Vec::new(),
             latency: Default::default(),
@@ -360,6 +366,9 @@ impl EventLoop {
     /// The single entry point. Returns the id of a client it added.
     pub fn input(&mut self, input: Input) -> Option<ClientId> {
         self.record_input(&input);
+        if !arrange::moves_only(&input) {
+            self.rest.disturb();
+        }
         let mut added = None;
         match input {
             Input::Connected(conn, trust) => added = Some(self.add(*conn, trust)),
@@ -406,7 +415,7 @@ impl EventLoop {
                 shown,
             } => self.server.set_shown(client, surface, shown),
         }
-        self.arrange();
+        self.arrange_again();
         self.record_answers();
         self.note_departures();
         if cfg!(debug_assertions) {

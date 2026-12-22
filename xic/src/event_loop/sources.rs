@@ -34,6 +34,8 @@ pub(super) struct Source {
     pub due: fn(&EventLoop) -> Option<Duration>,
     /// Its turn: one of its entries in the poll set is ready, or it is due.
     pub ready: fn(&mut EventLoop, Range<usize>),
+    /// Whether all it changes is through inputs, or disturbs `rest` itself.
+    pub inputs_only: bool,
 }
 
 /// In the order they are handled: the GPU ahead of the host, whose events may
@@ -48,6 +50,7 @@ pub(super) static SOURCES: [Source; 14] = [
 
 /// The frame a backend waits for the GPU to finish, while it does.
 pub(super) const GPU: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         let deferred = event_loop.server.releases_deferred();
         if let Some(fence) = event_loop.backend.gpu_wait(deferred) {
@@ -72,6 +75,7 @@ pub(super) const GPU: Source = Source {
 
 /// The compositor the nested backend runs in.
 pub(super) const HOST: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         if let Backend::Nested(nested) = &event_loop.backend {
             event_loop.polled.watch(nested.as_fd(), nested.pending());
@@ -88,6 +92,7 @@ pub(super) const HOST: Source = Source {
 
 /// Every client's socket.
 pub(super) const CLIENTS: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         event_loop.watched.clear();
         for (id, client) in event_loop.server.clients() {
@@ -120,6 +125,7 @@ pub(super) const CLIENTS: Source = Source {
 
 /// What the held commits of clients wait for.
 pub(super) const HELD: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         event_loop.held.clear();
         for (id, client) in event_loop.server.clients() {
@@ -144,6 +150,7 @@ pub(super) const HELD: Source = Source {
 /// waiting for its time, the user about to count as idle, and a capture of a
 /// pointer that moved sooner than a refresh after the last.
 pub(super) const TIMERS: Source = Source {
+    inputs_only: false,
     watch: |_| {},
     due: |event_loop| {
         let due = [
@@ -162,6 +169,7 @@ pub(super) const TIMERS: Source = Source {
 
 /// The socket new clients connect to.
 pub(super) const LISTENER: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         let clients = event_loop.server.clients().count();
         // A client that left freed a descriptor.
@@ -229,14 +237,17 @@ impl EventLoop {
             // Asked only now: what came before may have disarmed it.
             if active || (source.due)(self).is_some_and(|due| due <= now) {
                 let start = self.latency.start();
+                if !source.inputs_only {
+                    self.rest.disturb();
+                }
                 (source.ready)(self, entries);
                 self.latency.slow("source", index, start);
             }
         }
         self.flush_clients();
         let start = self.latency.start();
-        // A client lost while writing takes its windows along.
-        self.arrange();
+        // A client lost while writing takes its windows along, by a wish.
+        self.arrange_again();
         self.record_answers();
         self.note_departures();
         self.latency.slow("arrange", 0, start);

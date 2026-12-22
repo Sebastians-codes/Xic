@@ -64,6 +64,7 @@ impl EventLoop {
 /// Clients of the portal's socket; left waiting, like others, while none can
 /// be taken.
 pub(super) const PORTAL: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         if let Some(portal) = event_loop.portal.as_ref()
             && event_loop.refusing.is_none()

@@ -111,10 +111,15 @@ impl Devices {
         self.inputs.next_group(out);
     }
 
-    /// Reads every device, and appends what that meant.
-    pub fn read(&mut self, out: &mut Vec<Event>) {
-        let mut at = 0;
+    /// Reads the devices with something to `say`, asked by their place among
+    /// the descriptors, and appends what that meant.
+    pub fn read(&mut self, out: &mut Vec<Event>, say: impl Fn(usize) -> bool) {
+        let (mut at, mut gone) = (0, 0);
         while at < self.reading.len() {
+            if !say(at + gone) {
+                at += 1;
+                continue;
+            }
             let (device, evdev) = &mut self.reading[at];
             let device = *device;
             self.raw.clear();
@@ -133,6 +138,7 @@ impl Devices {
             } else {
                 // Unplugged or revoked: logind or udev says which.
                 self.reading.remove(at);
+                gone += 1;
                 self.inputs.remove(device, out);
             }
         }

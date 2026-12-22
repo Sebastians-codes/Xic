@@ -72,6 +72,8 @@ pub struct Desktop {
     now: Duration,
     /// The picture may have changed since it was last taken.
     dirty: bool,
+    /// How many actions the layout was given: nothing else changes it.
+    applied: u64,
     /// The layout may have changed since the shell was told of it.
     changed: bool,
     quit: bool,
@@ -134,6 +136,7 @@ impl Desktop {
             effects: Vec::new(),
             now: Duration::ZERO,
             dirty: false,
+            applied: 0,
             changed: false,
             quit: false,
             locked: false,
@@ -165,6 +168,11 @@ impl Desktop {
     /// Whether the picture needs looking at again.
     pub fn dirty(&self) -> bool {
         self.dirty
+    }
+
+    /// The same number as before: every window is where it was.
+    pub fn applied(&self) -> u64 {
+        self.applied
     }
 
     /// Whether something is moving, so that frames are needed without input.
@@ -335,6 +343,7 @@ impl Desktop {
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
+        self.applied += 1;
         self.layout.apply(action, self.now, &mut effects);
         let mut closing = None;
         for &effect in &effects {

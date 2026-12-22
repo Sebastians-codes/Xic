@@ -156,6 +156,14 @@ plugins, no scripting. Features are switched by `const` bools in
   (`CAP_SYS_NICE` or `RLIMIT_NICE`) it logs so and runs as before;
   `XIC_PRIORITY=off` keeps one run at its own. ananicy needs no rule: it
   changes nothing of a program it has none for.
+- **A mouse report is the hottest path** (a thousand a second and more): after
+  one, or time passing, `arrange` leaves out windows, surfaces and an unmoved
+  pointer that are where they were (`event_loop/arrange.rs`, `Rest`). What
+  changes them another way than through an input calls `arrange`, not
+  `arrange_again`, and a source that does says `inputs_only: false`. The layout
+  changes only through `Desktop::apply`, which counts. Debug builds check each
+  time that nothing had moved. Only devices the poll names are read.
+  `sudo scripts/profile-game.sh` profiles the running xic during a game.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
   on frames where they don't change anything.
 

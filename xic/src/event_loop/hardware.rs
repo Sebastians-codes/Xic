@@ -169,6 +169,9 @@ impl EventLoop {
             return;
         };
         let mut news = hardware.hear();
+        if !news.is_empty() {
+            self.rest.disturb();
+        }
         for news in news.drain(..) {
             let level = match news {
                 News::Refused(..) => Level::Warn,
@@ -190,6 +193,7 @@ impl EventLoop {
         }
         let hardware = self.hardware.as_mut();
         if hardware.is_some_and(|h| std::mem::take(&mut h.displays)) {
+            self.rest.disturb();
             self.displays_changed();
         }
     }
@@ -226,7 +230,7 @@ impl EventLoop {
         for input in udev::inputs(sys) {
             hardware.want(&input);
         }
-        self.pass_input();
+        self.pass_input(Ready::All);
         Ok(())
     }
 
@@ -252,7 +256,8 @@ impl EventLoop {
 
     /// Reads the input devices, and hands what they and the session said on
     /// to the desktop; then does what its keys asked of the session.
-    fn pass_input(&mut self) {
+    /// Only those `ready` says so of, by their place among them.
+    fn pass_input(&mut self, ready: Ready) {
         let pointer = self.desktop.pointer();
         let Some(hardware) = &mut self.hardware else {
             return;
@@ -260,7 +265,14 @@ impl EventLoop {
         if let Some(devices) = &mut hardware.devices {
             let areas = self.desktop.monitors().map(|m| m.bounds());
             devices.follow(areas, pointer);
-            devices.read(&mut hardware.events);
+            match ready {
+                Ready::All => devices.read(&mut hardware.events, |_| true),
+                Ready::Polled(first) => {
+                    let polled = &self.polled;
+                    devices.read(&mut hardware.events, |at| polled.readable(first + at));
+                }
+                Ready::None => {}
+            }
             if let Some((count, first, last)) = devices.take_stamps() {
                 let (first, last) = (first.as_nanos(), last.as_nanos());
                 self.latency
@@ -293,13 +305,22 @@ impl EventLoop {
             }
         }
         // The layout's new modifiers.
-        self.pass_input();
+        self.pass_input(Ready::None);
     }
+}
+
+/// Which input devices to read.
+enum Ready {
+    None,
+    All,
+    /// Those the poll set says it of, the first of them at this entry.
+    Polled(usize),
 }
 
 /// logind's bus and udevd's socket, and the input devices; due at once while
 /// something already read from the bus waits.
 pub(super) const HARDWARE: Source = Source {
+    inputs_only: true,
     watch: |event_loop| {
         let Some(hardware) = &event_loop.hardware else {
             return;
@@ -310,6 +331,7 @@ pub(super) const HARDWARE: Source = Source {
         if let Some(monitor) = &hardware.monitor {
             event_loop.polled.watch(monitor.as_fd(), false);
         }
+        event_loop.first_device = event_loop.polled.len();
         if let Some(devices) = &hardware.devices {
             for fd in devices.descriptors() {
                 event_loop.polled.watch(fd, false);
@@ -320,8 +342,18 @@ pub(super) const HARDWARE: Source = Source {
         let session = event_loop.hardware.as_ref()?.session.as_ref()?;
         session.waiting().then_some(Duration::ZERO)
     },
-    ready: |event_loop, _| {
-        event_loop.hear_hardware();
-        event_loop.pass_input();
+    ready: |event_loop, entries| {
+        let first = event_loop.first_device;
+        let polled = &event_loop.polled;
+        let told = (entries.start..first).any(|at| polled.readable(at) || polled.writable(at));
+        // A mouse reports a thousand times a second and more: what has
+        // nothing to say is not asked each time.
+        if told || (HARDWARE.due)(event_loop).is_some() {
+            event_loop.hear_hardware();
+            // There may be other devices than those watched.
+            event_loop.pass_input(Ready::All);
+        } else {
+            event_loop.pass_input(Ready::Polled(first));
+        }
     },
 };

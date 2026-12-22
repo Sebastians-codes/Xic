@@ -22,6 +22,7 @@ use crate::session::Device;
 
 /// The card's flips, the terminal's switches, and what came of either.
 pub(super) const DISPLAY: Source = Source {
+    inputs_only: false,
     watch: |event_loop| {
         if let Backend::Tty(drm) = &event_loop.backend {
             event_loop.polled.watch(drm.card(), false);
