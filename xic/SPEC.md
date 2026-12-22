@@ -49,7 +49,7 @@ the M2 layout spec and the default `config.rs`.
 
 | Keys | Action |
 |---|---|
-| Mod+Return | terminal (ghostty) |
+| Mod+Return | terminal (hyq; ghostty, then foot, where it does not start) |
 | Mod+BackSpace | `xiq launcher toggle` |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
@@ -99,7 +99,7 @@ the M2 layout spec and the default `config.rs`.
 
 - Rounded corners 20 on every window, content clipped to them.
 - Nothing seen through: opacity 1.0 focused and unfocused. Where set below
-  that (`xic set`), ghostty, flow, Edge and Brave stay opaque.
+  that (`xic set`), ghostty, hyq, flow, Edge and Brave stay opaque.
 - Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,
   noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
 - Focus ring 1 px `#00000055`; no border, no shadow. xiq's theme picker sets
@@ -109,7 +109,7 @@ the M2 layout spec and the default `config.rs`.
 ## Session
 
 - Environment for children: `XDG_CURRENT_DESKTOP=xic:GNOME` (keyring for
-  Electron apps), `QT_QPA_PLATFORMTHEME=kde`,
+  Electron apps), `QT_QPA_PLATFORMTHEME=kde`, `TERMINAL=hyq`,
   `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
 - Autostart: `xiq lock --boot` when tty1 autologin is set up (the lock is
   the login screen), then `xiq` (the bar). xic starts it again when it ends,

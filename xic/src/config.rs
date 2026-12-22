@@ -162,14 +162,17 @@ macro_rules! screenshot {
 /// What the program binds of SPEC.md run.
 pub fn command(spawn: Spawn) -> &'static [&'static str] {
     match spawn {
-        // ghostty draws with OpenGL, which on xic means in software until
-        // dmabuf (M4): when it gives up at once, foot takes its place. It
-        // must not hand the window to an instance running on the host.
+        // hyq, installed for the user alone. When it is missing or gives up
+        // at once ghostty takes its place, and foot that one's: a way in is
+        // always left. ghostty must not hand the window to an instance
+        // running on the host.
         Spawn::Terminal => &[
             "sh",
             "-c",
-            "start=$(date +%s); ghostty --gtk-single-instance=false && exit; \
-             [ $(($(date +%s) - start)) -lt 5 ] && exec foot",
+            "PATH=$PATH:$HOME/.local/bin; \
+             tried() { start=$(date +%s); \"$@\" && exit; \
+             [ $(($(date +%s) - start)) -lt 5 ] || exit; }; \
+             tried hyq; tried ghostty --gtk-single-instance=false; exec foot",
         ],
         Spawn::Launcher => xiq!("launcher toggle"),
         Spawn::PowerMenu => xiq!("launcher power"),
@@ -201,10 +204,12 @@ pub const CAPTURE_VARIABLE: &str = "XIC_CAPTURE_DISPLAY";
 pub const ON_READY_VARIABLE: &str = "XIC_ON_READY";
 
 /// The environment of the programs we start (SPEC.md, Session).
-pub const ENVIRONMENT: [(&str, &str); 3] = [
+pub const ENVIRONMENT: [(&str, &str); 4] = [
     ("XDG_CURRENT_DESKTOP", "xic:GNOME"),
     ("QT_QPA_PLATFORMTHEME", "kde"),
     ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
+    // For whatever opens a terminal itself.
+    ("TERMINAL", "hyq"),
 ];
 
 /// When a display that can lets its refresh rate follow the pictures shown on
@@ -241,7 +246,7 @@ pub const ACTIVE_OPACITY: f32 = 1.0;
 pub const INACTIVE_OPACITY: f32 = 1.0;
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.
-const ALWAYS_OPAQUE: [&str; 2] = ["com.mitchellh.ghostty", "flow"];
+const ALWAYS_OPAQUE: [&str; 3] = ["com.mitchellh.ghostty", "flow", "hyq"];
 const ALWAYS_OPAQUE_FAMILIES: [&str; 3] = ["microsoft-edge", "msedge-", "brave"];
 
 /// Whether windows of this app are never seen through.

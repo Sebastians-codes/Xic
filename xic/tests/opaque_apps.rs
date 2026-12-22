@@ -33,6 +33,7 @@ fn a_listed_app_is_opaque_and_any_other_is_seen_through() {
     for (app_id, opaque) in [
         ("com.mitchellh.ghostty", true),
         ("flow", true),
+        ("hyq", true),
         ("microsoft-edge-beta", true),
         ("msedge-_abc-Default", true),
         ("brave-origin", true),

@@ -238,6 +238,8 @@ def prepare(run):
         f'#!/bin/sh\nmkdir "{run}/ghostty-ran" 2>/dev/null || exit 1\nexec {real} "$@"\n',
         0o755,
     )
+    # And ghostty when hyq does: never the user's own sessions.
+    write(f"{run}/bin/hyq", "#!/bin/sh\nexit 1\n", 0o755)
     write(f"{run}/bin/t", f'#!/bin/sh\necho "$PPID" >"{run}/$1"\n', 0o755)
     # No bar is checked here: something that just stays stands in for xiq.
     write(f"{run}/bin/xiq", "#!/bin/sh\nexec sleep 600\n", 0o755)
