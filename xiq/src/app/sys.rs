@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::bar::syspanel::{self, View};
-use crate::services::sys::SysAction;
+use crate::services::sys::{Pace, SysAction};
 
 /// The surface height is the panel height rounded up to this, so a list
 /// growing by a row doesn't resize (reallocate) the surface every time.
@@ -106,9 +106,9 @@ impl AppState {
     pub(super) fn step_sys(&mut self, dt: f32) -> bool {
         let open = self.sys_ext.target() > 0.0;
         // Widgets showing network / Bluetooth / audio / power keep it on.
-        let snapshot = open || self.widget_needs().snapshot;
+        let widgets = self.widget_needs().snapshot;
         if let Some(w) = self.sys_worker.as_ref() {
-            w.set_active(snapshot);
+            w.set_pace(Pace::of(open, widgets));
         }
         if open && self.sys_ext.value() < 0.001 && self.sys_body.target() == 0.0 {
             // Opening: fresh stats, and start at the right height.
@@ -161,6 +161,9 @@ impl AppState {
             }
             if graphs {
                 self.wdata.push_sample(&s);
+                if self.model.comp.fullscreen {
+                    self.wdata.no_glide();
+                }
                 self.dirty_sys_widgets();
             }
             if s != self.sys_stats {

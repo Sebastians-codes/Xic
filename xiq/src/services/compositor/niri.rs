@@ -269,6 +269,7 @@ impl Model {
                 })
                 .collect(),
             focused_output,
+            fullscreen: false,
         };
         s.sort();
         s

@@ -49,6 +49,7 @@ struct Shown {
 struct Open {
     workspace: u32,
     focused: bool,
+    fullscreen: bool,
     app_id: String,
     title: String,
 }
@@ -84,7 +85,8 @@ impl Model {
             }
             Event::Window { window, workspace, state, app_id, title } => {
                 let focused = has(state, WindowState::Focused);
-                self.windows.insert(window, Open { workspace, focused, app_id, title });
+                let fullscreen = has(state, WindowState::Fullscreen);
+                self.windows.insert(window, Open { workspace, focused, fullscreen, app_id, title });
             }
             Event::WindowClosed { window } => {
                 self.windows.remove(&window);
@@ -141,6 +143,7 @@ impl Model {
             title: self.windows.values().find(|w| w.focused).map_or_else(String::new, |w| w.title.clone()),
             windows: order.filter_map(|&n| window(n)).collect(),
             focused_output: self.focused_output.clone(),
+            fullscreen: self.windows.values().any(|w| w.focused && w.fullscreen),
         };
         state.sort();
         state

@@ -4,15 +4,16 @@
 //! Costs nothing while the panel is closed. Cheap stats come straight from
 //! the kernel on the main thread (`/proc/stat`, `/proc/meminfo`, `statvfs`,
 //! sysfs battery, `/proc/net/route` — no subprocesses). Everything slower
-//! (`nmcli`, `bluetoothctl`, `pactl`, `powerprofilesctl`, fedup's HTTP API)
-//! runs on a worker thread, only while the panel is open, and wakes the
-//! main `poll()` through a pipe when a fresh snapshot is ready. Actions
+//! (`nmcli`, `bluetoothctl`, `pactl`, the power profile, fedup's HTTP API)
+//! runs on a worker thread, only while something shows it and as often as
+//! that needs ([`Pace`]), and wakes the main `poll()` through a pipe when a
+//! fresh snapshot is ready. Actions
 //! (connect, toggle, set default) go through the same worker, which then
 //! refreshes immediately so the panel shows the result.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -318,8 +319,40 @@ enum Msg {
 /// Rows of networks / Bluetooth devices shown (SysContent.qml).
 const MAX_NETS: usize = 4;
 const MAX_BT: usize = 3;
-/// Refresh period while the panel is open.
-const PERIOD: Duration = Duration::from_secs(3);
+/// How often a snapshot is taken: each starts about ten programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pace {
+    /// Nothing shows it.
+    Never,
+    /// Widgets do, which are glanced at.
+    Slow,
+    /// The panel is open.
+    Fast,
+}
+
+impl Pace {
+    /// What the open panel or, without it, widgets ask for.
+    pub fn of(panel: bool, widgets: bool) -> Self {
+        match (panel, widgets) {
+            (true, _) => Pace::Fast,
+            (false, true) => Pace::Slow,
+            (false, false) => Pace::Never,
+        }
+    }
+
+    fn period(self) -> Option<Duration> {
+        match self {
+            Pace::Never => None,
+            Pace::Slow => Some(Duration::from_secs(15)),
+            Pace::Fast => Some(Duration::from_secs(3)),
+        }
+    }
+
+    fn load(from: &AtomicU8) -> Self {
+        [Pace::Never, Pace::Slow, Pace::Fast][usize::from(from.load(Ordering::Relaxed)).min(2)]
+    }
+}
+
 /// fedup's server caches; asking more often is pointless.
 const FEDUP_PERIOD: Duration = Duration::from_secs(60);
 
@@ -327,7 +360,7 @@ pub struct SysWorker {
     tx: Sender<Msg>,
     done: Receiver<Snapshot>,
     wake: OwnedFd,
-    active: Arc<AtomicBool>,
+    pace: Arc<AtomicU8>,
 }
 
 fn run(argv: &[&str]) -> String {
@@ -352,6 +385,16 @@ fn act(a: &SysAction) {
         SysAction::DefaultSource(n) => drop(run(&["pactl", "set-default-source", n])),
         SysAction::Profile(p) => drop(run(&["powerprofilesctl", "set", p])),
     }
+}
+
+/// The power profile, asked of its daemon: `powerprofilesctl` starts a Python
+/// for it.
+fn profile() -> Option<String> {
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    const NAME: &str = "org.freedesktop.UPower.PowerProfiles";
+    let bus = dbus::blocking::Connection::new_system().ok()?;
+    let daemon = bus.with_proxy(NAME, "/org/freedesktop/UPower/PowerProfiles", Duration::from_secs(2));
+    daemon.get(NAME, "ActiveProfile").ok()
 }
 
 fn gather(fedup: &mut (Option<Instant>, Option<Fedup>)) -> Snapshot {
@@ -381,7 +424,7 @@ fn gather(fedup: &mut (Option<Instant>, Option<Fedup>)) -> Snapshot {
         sink: run(&["pactl", "get-default-sink"]).trim().to_string(),
         sources: parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sources"])),
         source: run(&["pactl", "get-default-source"]).trim().to_string(),
-        profile: run(&["powerprofilesctl", "get"]).trim().to_string(),
+        profile: profile().unwrap_or_default(),
         fedup: fedup.1.clone(),
     }
 }
@@ -395,15 +438,17 @@ impl SysWorker {
         let (wake, wake_w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
         let (tx, rx) = channel::<Msg>();
         let (done_tx, done) = channel();
-        let active = Arc::new(AtomicBool::new(false));
-        let act_flag = active.clone();
+        let pace = Arc::new(AtomicU8::new(Pace::Never as u8));
+        let asked = pace.clone();
         std::thread::spawn(move || {
             let mut fedup = (None, None);
             loop {
-                // Idle (panel closed): block until asked. Open: refresh every PERIOD.
-                let msg = if act_flag.load(Ordering::Relaxed) {
-                    match rx.recv_timeout(PERIOD) {
+                // Idle: block until asked.
+                let msg = if let Some(period) = Pace::load(&asked).period() {
+                    match rx.recv_timeout(period) {
                         Ok(m) => Some(m),
+                        // Nothing shows it any more.
+                        Err(RecvTimeoutError::Timeout) if Pace::load(&asked) == Pace::Never => continue,
                         Err(RecvTimeoutError::Timeout) => None,
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
@@ -428,13 +473,21 @@ impl SysWorker {
                 unsafe { libc::write(wake_w.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
             }
         });
-        Some(Self { tx, done, wake, active })
+        Some(Self { tx, done, wake, pace })
     }
 
-    /// The panel opened (refresh now, then periodically) or closed (stop).
-    pub fn set_active(&self, on: bool) {
-        let was = self.active.swap(on, Ordering::Relaxed);
-        if on && !was {
+    /// From now on at this pace; a faster one than before starts right away.
+    pub fn set_pace(&self, pace: Pace) {
+        let was = Pace::load(&self.pace);
+        self.pace.store(pace as u8, Ordering::Relaxed);
+        if pace > was {
+            self.refresh();
+        }
+    }
+
+    /// Something it tells has changed: a new snapshot now, if any is wanted.
+    pub fn refresh(&self) {
+        if Pace::load(&self.pace) != Pace::Never {
             let _ = self.tx.send(Msg::Refresh);
         }
     }
@@ -458,6 +511,43 @@ impl SysWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_is_read_often_widgets_seldom_and_nothing_never() {
+        assert_eq!([Pace::of(true, false), Pace::of(true, true)], [Pace::Fast; 2]);
+        assert_eq!(Pace::of(false, true), Pace::Slow);
+        assert_eq!(Pace::of(false, false).period(), None);
+        assert!(Pace::Fast.period() < Pace::Slow.period());
+    }
+
+    /// A worker without its thread: what it would be asked.
+    fn idle() -> (SysWorker, Receiver<Msg>) {
+        let (tx, asked) = channel();
+        let wake = std::fs::File::open("/dev/null").unwrap().into();
+        (SysWorker { tx, done: channel().1, wake, pace: Arc::default() }, asked)
+    }
+
+    #[test]
+    fn accepts_a_faster_pace_and_a_change_as_reasons_to_look_at_once() {
+        let (worker, asked) = idle();
+        worker.set_pace(Pace::Slow);
+        worker.set_pace(Pace::Fast);
+        worker.refresh();
+        assert_eq!(asked.try_iter().count(), 3);
+    }
+
+    #[test]
+    fn rejects_looking_for_a_slower_pace_the_same_one_or_when_nothing_shows_it() {
+        let (worker, asked) = idle();
+        worker.refresh();
+        worker.set_pace(Pace::Fast);
+        asked.try_iter().count();
+        worker.set_pace(Pace::Fast);
+        worker.set_pace(Pace::Slow);
+        worker.set_pace(Pace::Never);
+        worker.refresh();
+        assert_eq!(asked.try_iter().count(), 0);
+    }
 
     #[test]
     fn cpu_mem_route() {

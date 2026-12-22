@@ -94,7 +94,9 @@ pub fn read_effects(flat: &[FlatNode]) -> Effects {
             }
             "window-rule" => {
                 let s = niri_cfg::section(&f.node);
-                if let Some(r) = s.child("geometry-corner-radius").and_then(arg_f64) {
+                // Every window's: a rule that matches some (games) is not it.
+                let radius = s.child("geometry-corner-radius").and_then(arg_f64);
+                if let Some(r) = radius.filter(|_| s.child("match").is_none()) {
                     e.corner_radius = r;
                 }
                 // An opacity rule matches is-active=true/false.
@@ -233,6 +235,14 @@ mod tests {
         assert_eq!(e.corner_radius, 20.0);
         assert!(e.exclusions.iter().any(|p| p == "^flow$"));
         assert!(e.exclusions.iter().any(|p| p.contains("ghostty")));
+    }
+
+    #[test]
+    fn accepts_a_radius_for_every_window_and_rejects_one_for_some() {
+        let all = "window-rule {\n    geometry-corner-radius 12\n}\n";
+        let games = "window-rule {\n    match app-id=\"^gamescope$\"\n    geometry-corner-radius 0\n}\n";
+        assert_eq!(read_effects(&flat(all)).corner_radius, 12.0);
+        assert_eq!(read_effects(&flat(&format!("{all}{games}"))).corner_radius, 12.0);
     }
 
     #[test]

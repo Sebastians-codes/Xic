@@ -194,10 +194,11 @@ impl VolumeEvents {
         self.stdout.as_raw_fd()
     }
 
-    /// Drain events; `Ok(true)` if the volume may have changed. `Err` when
-    /// `pactl` exited.
-    pub fn on_readable(&mut self) -> std::io::Result<bool> {
-        Ok(self.lines.drain(&mut self.stdout)?.iter().any(|l| is_volume_event(l)))
+    /// Drain events: whether the volume may have changed, and whether the
+    /// devices or which of them is the default. `Err` when `pactl` exited.
+    pub fn on_readable(&mut self) -> std::io::Result<(bool, bool)> {
+        let lines = self.lines.drain(&mut self.stdout)?;
+        Ok((lines.iter().any(|l| is_volume_event(l)), lines.iter().any(|l| is_device_event(l))))
     }
 }
 
@@ -206,6 +207,12 @@ impl Drop for VolumeEvents {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// A device came or went, or another is the default.
+pub fn is_device_event(line: &str) -> bool {
+    let device = line.contains(" on sink #") || line.contains(" on source #");
+    line.contains(" on server") || (device && !line.contains("'change'"))
 }
 
 /// `Event 'change' on sink #70` / `... on server` (default sink switched).
@@ -276,6 +283,12 @@ mod tests {
         assert!(is_volume_event("Event 'change' on server #0"));
         assert!(!is_volume_event("Event 'change' on client #8544"));
         assert!(!is_volume_event("Event 'new' on sink-input #12"));
+        for told in ["Event 'new' on sink #70", "Event 'remove' on source #7", "Event 'change' on server #0"] {
+            assert!(is_device_event(told), "{told}");
+        }
+        for other in ["Event 'change' on sink #70", "Event 'new' on sink-input #12", "Event 'new' on client #8"] {
+            assert!(!is_device_event(other), "{other}");
+        }
     }
 
     #[test]

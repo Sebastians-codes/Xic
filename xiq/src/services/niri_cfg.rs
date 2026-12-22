@@ -1539,7 +1539,8 @@ mod tests {
         assert!(doc.node("blur").is_some());
         assert!(doc.node("binds").is_some());
         assert_eq!(doc.nodes_named("spawn-at-startup").count(), 3);
-        assert_eq!(doc.nodes_named("window-rule").count(), 4);
+        // The rules every window goes by; more may follow, as for games.
+        assert!(doc.nodes_named("window-rule").count() >= 4);
         let incs = includes(&doc);
         assert_eq!(incs.len(), 3);
         assert_eq!(incs[0].path, "host.kdl");

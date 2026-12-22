@@ -86,8 +86,12 @@ The sys panel (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) costs
 nothing while closed. Open, it reads stats straight from the kernel every
 2 s (`/proc/stat`, `/proc/meminfo`, `statvfs`, sysfs battery,
 `/proc/net/route`), and a worker thread refreshes the slower sources every
-3 s (`nmcli`, `bluetoothctl`, `pactl`, `powerprofilesctl`, fedup's HTTP API
-every 60 s), waking the loop through a pipe. Its clicks go through that
+3 s (`nmcli`, `bluetoothctl`, `pactl`, the power profile over D-Bus, fedup's
+HTTP API every 60 s), waking the loop through a pipe. Each such reading starts
+about ten programs, so widgets alone get one every 15 s (`Pace`), and one at
+once when a sound device or the default changes. While a fullscreen window has
+the focus (`CompState::fullscreen`, told by xic only) widgets get none, no
+sound is captured, and nothing moves for show (`Needs::resting`). Its clicks go through that
 worker too. The night light (`services/nightlight.rs`) is one `wlsunset`
 that xiq owns: debounced restarts, with state in
 `$XDG_STATE_HOME/xiq/nightlight.json`. Only that one is ever ended: another's,

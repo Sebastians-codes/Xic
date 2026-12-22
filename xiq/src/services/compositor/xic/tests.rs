@@ -240,3 +240,12 @@ fn xics_settings_are_kept_as_told_and_set_over_the_shell() {
     // Opcode 9, its first word the length of "gaps".
     assert_eq!(fake.asked(), [(9, Some(5))]);
 }
+
+#[test]
+fn accepts_a_focused_window_as_fullscreen_and_rejects_one_without_the_focus() {
+    let mut fake = two_windows();
+    fake.tell(&[window(1, 1, 3, "gamescope", "game"), done()]);
+    assert!(fake.app.model.comp.fullscreen);
+    fake.tell(&[window(1, 1, 2, "gamescope", "game"), window(2, 1, 1, "brave", "two"), done()]);
+    assert!(!fake.app.model.comp.fullscreen);
+}

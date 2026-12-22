@@ -394,8 +394,14 @@ impl AppState {
     pub fn on_volume_event(&mut self) {
         let Some(v) = self.vol_events.as_mut() else { return };
         match v.on_readable() {
-            Ok(true) => self.read_volume(),
-            Ok(false) => {}
+            Ok((volume, devices)) => {
+                if volume {
+                    self.read_volume();
+                }
+                if let Some(w) = self.sys_worker.as_ref().filter(|_| devices) {
+                    w.refresh();
+                }
+            }
             Err(e) => {
                 eprintln!("xiq: pactl exited ({e}); polling volume instead");
                 self.vol_events = None;

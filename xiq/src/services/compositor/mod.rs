@@ -64,6 +64,8 @@ pub struct CompState {
     pub windows: Vec<Window>,
     /// Output (connector name) with keyboard focus — where the launcher opens.
     pub focused_output: String,
+    /// The focused window is fullscreen, as a game is. Only xic tells.
+    pub fullscreen: bool,
 }
 
 impl CompState {

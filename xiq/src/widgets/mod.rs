@@ -525,7 +525,7 @@ pub(crate) mod tests {
         let mut sampler = crate::services::sys::Sampler::default();
         let mut data = crate::app::wdata_for_preview();
         let worker = crate::services::sys::SysWorker::spawn().unwrap();
-        worker.set_active(true);
+        worker.set_pace(crate::services::sys::Pace::Fast);
         let mut stats = sampler.sample();
         for _ in 0..12 {
             std::thread::sleep(std::time::Duration::from_millis(150));

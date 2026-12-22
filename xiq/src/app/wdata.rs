@@ -244,6 +244,12 @@ impl WData {
         self.capture_after.is_none_or(|after| now >= after)
     }
 
+    /// The graphs stand at their newest sample: gliding there takes thirty
+    /// pictures a second.
+    pub fn no_glide(&mut self) {
+        self.scroll.set(1.0);
+    }
+
     /// A 2 s sample: append to the histories and scroll it in.
     pub fn push_sample(&mut self, s: &crate::services::sys::Stats) {
         self.series.cpu.push(s.cpu);

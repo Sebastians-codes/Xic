@@ -180,6 +180,7 @@ pub fn build(workspaces: &Value, monitors: &Value, active: &Value, clients: &Val
         .collect();
     urgent.retain(|id| !visible.contains(id));
     let mut s = CompState {
+        fullscreen: false,
         workspaces: workspaces
             .as_array()
             .into_iter()

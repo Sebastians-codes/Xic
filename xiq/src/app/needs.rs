@@ -43,6 +43,14 @@ impl Needs {
         }
         needs
     }
+
+    /// What is left of them while a game (any fullscreen window) has the
+    /// focus: nothing moves for show, as every frame of it takes time on the
+    /// CPU, the GPU and in the compositor from the game's. What tells
+    /// something, as a clock or a track's position, goes on.
+    fn resting(self) -> Self {
+        Self { capture: false, wave: false, vinyl: false, ..self }
+    }
 }
 
 /// What can't wait for the next minute.
@@ -75,7 +83,12 @@ impl Seconds {
 
 impl AppState {
     pub(super) fn widget_needs(&self) -> Needs {
-        Needs::of(&self.widgets, |name| self.outs.iter().any(|o| !o.gone && o.name == name))
+        let needs = Needs::of(&self.widgets, |name| self.outs.iter().any(|o| !o.gone && o.name == name));
+        if self.model.comp.fullscreen {
+            needs.resting()
+        } else {
+            needs
+        }
     }
 
     /// How often the clock timer has to fire as things stand.
@@ -118,6 +131,13 @@ mod tests {
     #[test]
     fn rejects_every_need_of_widgets_on_monitors_that_are_not_there() {
         assert_eq!(Needs::of(&widgets(), |out| out == "nested"), Needs::default());
+    }
+
+    #[test]
+    fn a_game_rests_what_moves_for_show_and_nothing_that_tells_something() {
+        let needs = Needs::of(&widgets(), |_| true).resting();
+        assert!(!needs.capture && !needs.wave && !needs.vinyl);
+        assert!(needs.player && needs.second_hand && needs.snapshot && needs.samples);
     }
 
     #[test]
