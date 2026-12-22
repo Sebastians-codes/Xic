@@ -151,7 +151,7 @@ impl PollSet {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::os::fd::AsFd;
+    use std::os::fd::{AsFd, FromRawFd, OwnedFd};
     use std::os::unix::net::UnixStream;
 
     use super::*;
@@ -205,6 +205,34 @@ mod tests {
         // SAFETY: both are open, and `b` still owns its number after.
         assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
         assert!(kept_ready(&mut set, b.as_fd(), false));
+    }
+
+    #[test]
+    fn a_file_closed_here_and_given_the_same_number_again_is_watched() {
+        let mut set = PollSet::keeping();
+        let (mut a, b) = UnixStream::pair().unwrap();
+        let fleeting = |set: &mut PollSet, fd: BorrowedFd<'_>| {
+            set.clear();
+            set.watch_fleeting(fd);
+            set.wait_kept(Some(Duration::ZERO), true).unwrap() == 1 && set.readable(0)
+        };
+        // A number of our own choosing, so that no other test is given it.
+        let number = 900;
+        // SAFETY: `b` is open, and `number` is nobody's.
+        let again = || unsafe {
+            assert_eq!(libc::dup2(b.as_raw_fd(), number), number);
+            OwnedFd::from_raw_fd(number)
+        };
+        let first = again();
+        assert!(!fleeting(&mut set, first.as_fd()));
+        drop(first);
+        set.clear();
+        assert_eq!(set.wait_kept(Some(Duration::ZERO), true).unwrap(), 0);
+        let second = again();
+        assert!(!fleeting(&mut set, second.as_fd()));
+        a.write_all(b"x").unwrap();
+        assert!(fleeting(&mut set, second.as_fd()));
+        assert!(set.kept.is_some(), "gave up on epoll");
     }
 
     #[test]

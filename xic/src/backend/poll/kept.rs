@@ -107,7 +107,14 @@ impl Kept {
             events: new.events,
             serial: self.serial,
         };
-        self.control(libc::EPOLL_CTL_ADD, entry)?;
+        match self.control(libc::EPOLL_CTL_ADD, entry) {
+            // The leftover of a duplicate closed since, and this another of
+            // the same file under the same number: it is ours again.
+            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {
+                self.control(libc::EPOLL_CTL_MOD, entry)?;
+            }
+            added => added?,
+        }
         Ok(entry)
     }
 
