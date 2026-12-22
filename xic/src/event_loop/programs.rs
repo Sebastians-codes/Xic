@@ -145,13 +145,12 @@ impl EventLoop {
 
     /// Runs `of` on a connection made for it.
     fn start_handed(&mut self, of: &Privileged) -> io::Result<(Child, Option<ClientId>)> {
-        let (mut child, socket) = trusted::start(of.argv, self.surroundings())?;
+        let (child, socket) = trusted::start(of.argv, self.surroundings())?;
         match self.connect_trusted(socket) {
             Ok(client) => Ok((child, Some(client))),
             Err(error) => {
                 // Without a connection it is of no use.
-                child.kill();
-                self.leave(of.name, child);
+                self.end(of.name, child);
                 Err(error)
             }
         }
@@ -183,9 +182,8 @@ impl EventLoop {
     fn dismiss(&mut self, at: usize) {
         let program = &mut self.programs.list[at];
         let name = program.of.name;
-        if let Some(mut child) = program.running.take() {
-            child.kill();
-            self.leave(name, child);
+        if let Some(child) = program.running.take() {
+            self.end(name, child);
         }
     }
 
@@ -200,7 +198,11 @@ impl EventLoop {
                 continue;
             }
             let of = self.programs.list[at].of;
-            crate::log!(Level::Warn, "{} lost its connection", of.name);
+            crate::log!(
+                Level::Warn,
+                "{} is no longer connected and cannot unlock",
+                of.name
+            );
             self.dismiss(at);
             if self.again(of.keep) {
                 self.start_later(at);
