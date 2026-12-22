@@ -69,9 +69,12 @@ pub fn until_next_second() -> Duration {
 
 /// The second hand (0..60): springs from the last second to this one with
 /// a slight overshoot (like a quartz movement), then rests.
-fn second_hand() -> f32 {
+fn second_hand(still: bool) -> f32 {
     let t = now_secs();
     let s = (t.floor() as u64 % 60) as f32;
+    if still {
+        return s;
+    }
     let p = tick_progress();
     // OutBack: past the mark a touch, then back.
     let (c1, c3) = (1.70158f32, 2.70158f32);
@@ -171,8 +174,13 @@ pub struct WData {
     bt: HashMap<String, Tween>,
     /// Stat rings (cpu, ram, disk, battery), gliding between samples.
     rings: [Tween; 4],
+    /// They jumped to a new sample, still to be drawn.
+    stepped: bool,
     /// An analog clock shows: its second hand ticks.
     pub clock_secs: bool,
+    /// A game has the focus: what changes steps there instead of gliding,
+    /// which takes up to sixty pictures a second.
+    pub still: bool,
     /// The second hand's last drawn position (a change = a redraw).
     sec_drawn: f32,
     /// The album art the players show (its URL), the one before it while
@@ -216,6 +224,8 @@ impl Default for WData {
             bt: HashMap::new(),
             rings: std::array::from_fn(|_| Tween::out_cubic(0.0, 0.6)),
             clock_secs: false,
+            still: false,
+            stepped: false,
             sec_drawn: -1.0,
             art_shown: None,
             art_prev: None,
@@ -242,12 +252,6 @@ pub(super) const CAPTURE_RETRY: Duration = Duration::from_secs(10);
 impl WData {
     pub(super) fn may_capture(&self, now: Instant) -> bool {
         self.capture_after.is_none_or(|after| now >= after)
-    }
-
-    /// The graphs stand at their newest sample: gliding there takes thirty
-    /// pictures a second.
-    pub fn no_glide(&mut self) {
-        self.scroll.set(1.0);
     }
 
     /// A 2 s sample: append to the histories and scroll it in.
@@ -278,6 +282,9 @@ impl WData {
         if self.series.cpu.len() > 1 {
             self.scroll.set(0.0);
             self.scroll.to(1.0);
+            if self.still {
+                self.scroll.set(1.0);
+            }
         }
     }
 
@@ -300,8 +307,12 @@ impl WData {
         let targets = [cpu, stats.ram, stats.disk, stats.battery.map_or(0.0, |b| b.0)];
         for (t, v) in self.rings.iter_mut().zip(targets) {
             t.to(v.clamp(0.0, 1.0));
+            if self.still && t.is_active() {
+                self.stepped = true;
+                t.set(v.clamp(0.0, 1.0));
+            }
         }
-        let charging = pulse && stats.battery.is_some_and(|(_, c)| c);
+        let charging = pulse && !self.still && stats.battery.is_some_and(|(_, c)| c);
         if charging && !self.pulse.is_active() && self.pulse_at.is_none_or(|t| Instant::now() >= t) {
             self.pulse.set(0.0);
             self.pulse.to(1.0);
@@ -395,12 +406,12 @@ impl WData {
             bt |= t.step(dt);
         }
         mark(bt, &[W::Bt]);
-        let mut rings = false;
+        let mut rings = std::mem::take(&mut self.stepped);
         for t in &mut self.rings {
             rings |= t.step(dt);
         }
         mark(rings, &[W::Stats]);
-        let sec = self.clock_secs.then(second_hand);
+        let sec = self.clock_secs.then(|| second_hand(self.still));
         if let Some(s) = sec {
             if s != self.sec_drawn {
                 self.sec_drawn = s;
@@ -438,7 +449,7 @@ impl WData {
             || self.bt.values().any(|t| t.is_active())
             || self.rings.iter().any(|t| t.is_active())
             || self.art_fade.is_active()
-            || (self.clock_secs && tick_progress() < 1.0)
+            || (self.clock_secs && !self.still && tick_progress() < 1.0)
     }
 
     pub fn debug(&self) -> String {
@@ -463,7 +474,7 @@ impl WData {
             || self.bt.values().any(|t| t.is_active())
             || self.rings.iter().any(|t| t.is_active())
             || self.art_fade.is_active()
-            || (self.clock_secs && tick_progress() < 1.0)
+            || (self.clock_secs && !self.still && tick_progress() < 1.0)
             || self.spin_on
             || self.spin_vel > 0.0
             || (self.bands_on && self.peak.is_some() && self.spectrum.busy())
@@ -489,6 +500,7 @@ impl AppState {
         let cur = self.art_scaled.iter().filter(|(u, _, _)| *u == url).max_by_key(|(_, s, _)| *s).map(|(_, _, px)| px.clone());
         self.wdata.track_art(&url, cur.as_ref());
         self.wdata.clock_secs = needs.second_hand;
+        self.wdata.still = self.model.comp.fullscreen;
         self.wdata.retarget(&self.sys_stats, &self.sys_snap, needs.stats);
         let moved_ws = self.wdata.step(dt);
         // The level meter alone moves constantly while audio plays: hold it
@@ -596,6 +608,35 @@ mod tests {
                  lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n enp2s0: 123456 10 0 0 0 0 0 0 654321 20 0 0 0 0 0 0\n";
         assert_eq!(parse_net_dev(t, "enp2s0"), Some((123456, 654321)));
         assert_eq!(parse_net_dev(t, "wlan0"), None);
+    }
+
+    /// What a charging machine's new sample sets going on a clock with a
+    /// second hand, rings and graphs.
+    fn sampled(still: bool) -> WData {
+        let mut d = WData { still, clock_secs: true, ..Default::default() };
+        let s = crate::services::sys::Stats { cpu: 0.5, ram: 0.4, battery: Some((0.7, true)), ..Default::default() };
+        d.push_sample(&s);
+        d.push_sample(&s);
+        d.retarget(&s, &Default::default(), true);
+        d
+    }
+
+    #[test]
+    fn accepts_a_new_sample_during_a_game_as_one_picture() {
+        let mut d = sampled(true);
+        assert!(!d.active(), "nothing glides");
+        assert!(d.step(0.0).contains(&W::Stats), "drawn once");
+        assert_eq!(d.live.rings.unwrap()[1], 0.4);
+        assert!(!d.step(0.01).contains(&W::Stats), "and no more");
+        assert_eq!(second_hand(true).fract(), 0.0);
+    }
+
+    #[test]
+    fn rejects_stepping_outside_a_game() {
+        let mut d = sampled(false);
+        assert!(d.active());
+        assert!(d.step(0.01).contains(&W::Stats));
+        assert!(d.live.rings.unwrap()[1] < 0.4, "still on its way");
     }
 
     #[test]

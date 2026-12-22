@@ -161,9 +161,6 @@ impl AppState {
             }
             if graphs {
                 self.wdata.push_sample(&s);
-                if self.model.comp.fullscreen {
-                    self.wdata.no_glide();
-                }
                 self.dirty_sys_widgets();
             }
             if s != self.sys_stats {
