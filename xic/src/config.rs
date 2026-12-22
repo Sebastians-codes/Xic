@@ -387,9 +387,18 @@ pub const SESSION: [Privileged; 1] = [Privileged {
 
 /// Started with a session that has a D-Bus session bus of its own: screen
 /// sharing and screenshots. `-r` takes the bus name from one left over.
+/// Ours, which `scripts/install-portal.sh` builds with a larger pool of
+/// pictures, or the package's where that one is missing or cannot run.
 pub const PORTAL: Privileged = Privileged {
     name: "the screen-share portal",
-    argv: &["/usr/lib/xdg-desktop-portal-wlr", "-r"],
+    argv: &[
+        "sh",
+        "-c",
+        "ours=$HOME/.local/lib/xic/xdg-desktop-portal-wlr
+         \"$ours\" --help >/dev/null 2>&1 && exec \"$ours\" -r
+         exec \"$0\" -r",
+        "/usr/lib/xdg-desktop-portal-wlr",
+    ],
     enabled: SCREEN_CAPTURE,
     keep: Keep::Running,
     way: Way::Listening,
