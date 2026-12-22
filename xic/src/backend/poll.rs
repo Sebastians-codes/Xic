@@ -53,7 +53,7 @@ impl PollSet {
         let Some(kept) = &mut self.kept else {
             return self.wait(timeout);
         };
-        match kept.wait(&mut self.entries, same, milliseconds(timeout)) {
+        match kept.wait(&mut self.entries, same, timeout) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
             Err(error) => {
                 crate::log!(Level::Warn, "waiting with poll() from now on: {error}");
@@ -234,5 +234,22 @@ mod tests {
         }
         assert!(set.kept.is_some());
         drop(elsewhere);
+    }
+
+    #[test]
+    fn a_kept_set_waits_no_whole_millisecond_for_less() {
+        let mut set = PollSet::keeping();
+        let (_a, b) = UnixStream::pair().unwrap();
+        set.watch(b.as_fd(), false);
+        let wanted = Duration::from_micros(100);
+        let waits = (0..50).map(|_| {
+            let start = std::time::Instant::now();
+            assert_eq!(set.wait_kept(Some(wanted), true).unwrap(), 0);
+            start.elapsed()
+        });
+        // A busy machine makes some longer, none shorter.
+        let shortest = waits.min().unwrap();
+        assert!(shortest >= wanted, "{shortest:?}");
+        assert!(shortest < Duration::from_micros(900), "{shortest:?}");
     }
 }

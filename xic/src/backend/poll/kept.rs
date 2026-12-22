@@ -11,6 +11,8 @@
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::ptr;
+use std::time::Duration;
 
 /// The most told of at once; what else is ready is told by the next wait.
 const MOST: usize = 32;
@@ -116,22 +118,31 @@ impl Kept {
         Ok(entry)
     }
 
-    /// As `poll()` on `wanted`.
+    /// As `poll()` on `wanted`, but to the nanosecond: a frame due at a time
+    /// must not go out a millisecond after it.
     pub fn wait(
         &mut self,
         wanted: &mut [libc::pollfd],
         same: bool,
-        milliseconds: libc::c_int,
+        timeout: Option<Duration>,
     ) -> io::Result<usize> {
         self.follow(wanted, same)?;
         let mut told = [libc::epoll_event { events: 0, u64: 0 }; MOST];
-        // SAFETY: the kernel writes at most `MOST` events into `told`.
+        let limit = timeout.map(|t| libc::timespec {
+            tv_sec: libc::time_t::try_from(t.as_secs()).unwrap_or(libc::time_t::MAX),
+            tv_nsec: t.subsec_nanos().into(),
+        });
+        let limit = limit.as_ref().map_or(ptr::null(), ptr::from_ref);
+        // SAFETY: the kernel writes at most `MOST` events into `told` and
+        // reads `limit`, null or a timespec that outlives the call; no signal
+        // mask is given.
         let count = unsafe {
-            libc::epoll_wait(
+            libc::epoll_pwait2(
                 self.epoll.as_raw_fd(),
                 told.as_mut_ptr(),
                 MOST as libc::c_int,
-                milliseconds,
+                limit,
+                ptr::null(),
             )
         };
         let Ok(count) = usize::try_from(count) else {
