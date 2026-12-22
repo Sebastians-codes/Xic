@@ -886,7 +886,7 @@ behind such a surface is left out. Composed as before: what does not fit, is in
 a dmabuf, faded or scaled, or drawn by xic; and everything once the kernel
 refused the plane, until the terminal is back. The plane is first told anything
 when something first lies over a game: the mode sets do not name it before.
-Not yet seen on a display.
+Not yet seen on a display: `scripts/overlay-tty.sh` tries it on one.
 
 The cursor plane (`backend/drm/cursor.rs`, `screen/pointer.rs`): the pointer's
 elements are taken out of the scene and laid by the CPU (`cursor/sprite.rs`)
