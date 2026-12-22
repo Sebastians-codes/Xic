@@ -156,7 +156,7 @@ NVIDIA, whose driver stalls submissions that export one.
 
 ## CPU strategy
 
-- Single-threaded: one `poll()` loop, no locks. The one exception is the
+- Single-threaded: one loop, no locks, waiting with `epoll` (`backend/poll/kept.rs`). The one exception is the
   thread that waits for xic's frame on NVIDIA; it sleeps unless a frame is in
   flight.
 - Wake only for work: a client message, an input event, a page flip, or an
@@ -886,7 +886,7 @@ behind such a surface is left out. Composed as before: what does not fit, is in
 a dmabuf, faded or scaled, or drawn by xic; and everything once the kernel
 refused the plane, until the terminal is back. The plane is first told anything
 when something first lies over a game: the mode sets do not name it before.
-Not yet seen on a display: `scripts/overlay-tty.sh` tries it on one.
+Seen on the laptop's panel over a game; `scripts/overlay-tty.sh` tries it alone.
 
 The cursor plane (`backend/drm/cursor.rs`, `screen/pointer.rs`): the pointer's
 elements are taken out of the scene and laid by the CPU (`cursor/sprite.rs`)
