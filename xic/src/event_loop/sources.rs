@@ -37,6 +37,9 @@ pub(super) struct Source {
     pub ready: fn(&mut EventLoop, Range<usize>),
     /// Whether all it changes is through inputs, or disturbs `rest` itself.
     pub inputs_only: bool,
+    /// Whether its turn may close what the loop waits for, other than a
+    /// fence or a client.
+    pub closes: bool,
 }
 
 /// In the order they are handled: the GPU ahead of the host, whose events may
@@ -52,10 +55,11 @@ pub(super) static SOURCES: [Source; 15] = [
 /// The frame a backend waits for the GPU to finish, while it does.
 pub(super) const GPU: Source = Source {
     inputs_only: false,
+    closes: false,
     watch: |event_loop| {
         let deferred = event_loop.server.releases_deferred();
         if let Some(fence) = event_loop.backend.gpu_wait(deferred) {
-            event_loop.polled.watch(fence, false);
+            event_loop.polled.watch_fleeting(fence);
         }
     },
     due: never,
@@ -77,6 +81,7 @@ pub(super) const GPU: Source = Source {
 /// The compositor the nested backend runs in.
 pub(super) const HOST: Source = Source {
     inputs_only: false,
+    closes: false,
     watch: |event_loop| {
         if let Backend::Nested(nested) = &event_loop.backend {
             event_loop.polled.watch(nested.as_fd(), nested.pending());
@@ -94,6 +99,7 @@ pub(super) const HOST: Source = Source {
 /// Every client's socket.
 pub(super) const CLIENTS: Source = Source {
     inputs_only: false,
+    closes: false,
     watch: |event_loop| {
         event_loop.watched.clear();
         for (id, client) in event_loop.server.clients() {
@@ -127,11 +133,12 @@ pub(super) const CLIENTS: Source = Source {
 /// What the held commits of clients wait for.
 pub(super) const HELD: Source = Source {
     inputs_only: false,
+    closes: false,
     watch: |event_loop| {
         event_loop.held.clear();
         for (id, client) in event_loop.server.clients() {
             if let Some(wait) = client.held_fence() {
-                event_loop.polled.watch(wait, false);
+                event_loop.polled.watch_fleeting(wait);
                 event_loop.held.push(id);
             }
         }
@@ -152,6 +159,7 @@ pub(super) const HELD: Source = Source {
 /// pointer that moved sooner than a refresh after the last.
 pub(super) const TIMERS: Source = Source {
     inputs_only: false,
+    closes: false,
     watch: |_| {},
     due: |event_loop| {
         let due = [
@@ -171,6 +179,7 @@ pub(super) const TIMERS: Source = Source {
 /// The socket new clients connect to.
 pub(super) const LISTENER: Source = Source {
     inputs_only: false,
+    closes: true,
     watch: |event_loop| {
         let clients = event_loop.server.clients().count();
         // A client that left freed a descriptor.
@@ -221,7 +230,7 @@ impl EventLoop {
         let limit = [timeout, self.until_due(sources)];
         self.latency.flush();
         self.latency.sleep();
-        let same = self.rest.same_files();
+        let same = self.rest.same_files(self.now());
         let ready = self
             .polled
             .wait_kept(limit.into_iter().flatten().min(), same)?;
@@ -243,6 +252,9 @@ impl EventLoop {
                 let start = self.latency.start();
                 if !source.inputs_only {
                     self.rest.disturb();
+                }
+                if source.closes {
+                    self.rest.closed();
                 }
                 (source.ready)(self, entries);
                 self.latency.slow("source", index, start);

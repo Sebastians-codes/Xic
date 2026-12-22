@@ -272,8 +272,6 @@ impl EventLoop {
     /// Takes monitor `number`'s picture and hands it to the backend; whether
     /// it went out. `waiting` says clients wait for the next refresh.
     fn draw(&mut self, number: u32, waiting: bool) -> io::Result<bool> {
-        // It may make a fence to wait for.
-        self.rest.opened();
         // The clock is only read for the overlay.
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);

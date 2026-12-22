@@ -171,6 +171,7 @@ impl EventLoop {
         let mut news = hardware.hear();
         if !news.is_empty() {
             self.rest.disturb();
+            self.rest.closed();
         }
         for news in news.drain(..) {
             let level = match news {
@@ -194,6 +195,7 @@ impl EventLoop {
         let hardware = self.hardware.as_mut();
         if hardware.is_some_and(|h| std::mem::take(&mut h.displays)) {
             self.rest.disturb();
+            self.rest.closed();
             self.displays_changed();
         }
     }
@@ -321,6 +323,7 @@ enum Ready {
 /// something already read from the bus waits.
 pub(super) const HARDWARE: Source = Source {
     inputs_only: true,
+    closes: false,
     watch: |event_loop| {
         let Some(hardware) = &event_loop.hardware else {
             return;

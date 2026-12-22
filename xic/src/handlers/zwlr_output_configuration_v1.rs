@@ -54,7 +54,9 @@ fn settle(cx: &mut Cx<'_>, id: u32, apply: bool) -> Result<(), Fault> {
 
 /// Ends the objects made for the head in configuration `id`.
 fn forget_heads(cx: &mut Cx<'_>, id: u32) -> Result<(), Fault> {
-    for object in 0..cx.resources.objects() {
+    let mut last = 0;
+    while let Some(object) = cx.resources.after(last) {
+        last = object;
         if matches!(cx.resources.data(object), Data::ConfigHead(of, _) if *of == id) {
             cx.destroy(object)?;
         }

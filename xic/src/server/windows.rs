@@ -75,7 +75,9 @@ impl Cx<'_> {
 
     /// Sends `enter` or `leave` to every keyboard of this client.
     pub fn keyboard_focus(&mut self, surface: u32, entered: bool) -> Result<(), Fault> {
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if matches!(self.resources.data(object), Data::Keyboard) {
                 self.tell_keyboard(object, surface, entered)?;
             }
@@ -86,7 +88,9 @@ impl Cx<'_> {
     /// Moves the keyboard between two surfaces of this client, which keeps
     /// it all along. A surface already destroyed is left without a word.
     pub(super) fn keyboard_within(&mut self, from: u32, to: u32) -> Result<(), Fault> {
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if !matches!(self.resources.data(object), Data::Keyboard) {
                 continue;
             }

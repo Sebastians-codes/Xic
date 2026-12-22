@@ -65,6 +65,7 @@ impl EventLoop {
 /// be taken.
 pub(super) const PORTAL: Source = Source {
     inputs_only: false,
+    closes: true,
     watch: |event_loop| {
         if let Some(portal) = event_loop.portal.as_ref()
             && event_loop.refusing.is_none()

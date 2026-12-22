@@ -265,6 +265,7 @@ impl EventLoop {
 /// Each running program's end, and the next new start that is due.
 pub(super) const PROGRAMS: Source = Source {
     inputs_only: false,
+    closes: true,
     watch: |event_loop| {
         let programs = &mut event_loop.programs;
         programs.watched.clear();

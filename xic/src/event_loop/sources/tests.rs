@@ -58,18 +58,21 @@ fn table() -> [Source; 3] {
     [
         Source {
             inputs_only: false,
+            closes: true,
             watch: CLIENTS.watch,
             due: never,
             ready: |_, entries| note(1, entries),
         },
         Source {
             inputs_only: false,
+            closes: true,
             watch: |_| {},
             due: never,
             ready: |_, entries| note(2, entries),
         },
         Source {
             inputs_only: false,
+            closes: true,
             watch: |_| {},
             due: |_| Some(Duration::ZERO),
             ready: |_, entries| note(3, entries),

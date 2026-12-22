@@ -85,7 +85,9 @@ impl Cx<'_> {
         if output == 0 {
             return Ok(());
         }
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if matches!(self.resources.data(object), Data::Output(g) if *g == output) {
                 self.send(surface, |out| match entered {
                     true => wl_surface::ev::enter(out, surface, object),
@@ -110,7 +112,9 @@ impl Cx<'_> {
     }
 
     fn prefer(&mut self, surface: SurfaceId, scale: u32) -> Result<(), Fault> {
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if matches!(self.resources.data(object), Data::Fraction(s) if *s == surface) {
                 self.send(object, |out| {
                     wp_fractional_scale_v1::ev::preferred_scale(out, object, scale)

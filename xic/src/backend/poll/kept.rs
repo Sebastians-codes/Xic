@@ -5,8 +5,8 @@
 //! The kernel keeps files, not numbers: a number closed and given to another
 //! file is not watched any more, and a file closed here but held open
 //! elsewhere (logind holds the input devices) still is. So all are asked
-//! about again unless the caller knows that none was opened or closed since,
-//! and each is given under a serial of its own: one told of under a serial
+//! about again unless the caller knows that none was closed since; fleeting
+//! ones, as a frame's fence, always. And each is given under a serial of its own: one told of under a serial
 //! that is no longer ours is such a leftover, and the set starts over.
 
 use std::io;
@@ -68,19 +68,9 @@ impl Kept {
         }
     }
 
-    /// Makes the kernel's set `wanted`; `same` says no descriptor was opened
-    /// or closed since the last time.
-    fn follow(&mut self, wanted: &[libc::pollfd], same: bool) -> io::Result<()> {
-        let unchanged = self.entries.len() == wanted.len()
-            && self
-                .entries
-                .iter()
-                .zip(wanted)
-                .all(|(a, b)| a.fd == b.fd && a.events == b.events);
-        let same = same && unchanged;
-        if same && !cfg!(debug_assertions) {
-            return Ok(());
-        }
+    /// Makes the kernel's set `wanted`; `same` says none but the `fleeting`,
+    /// which are told apart by their place, was closed since the last time.
+    fn follow(&mut self, wanted: &[libc::pollfd], fleeting: &[bool], same: bool) -> io::Result<()> {
         std::mem::swap(&mut self.entries, &mut self.before);
         self.entries.clear();
         for old in &self.before {
@@ -89,15 +79,18 @@ impl Kept {
                 let _ = self.control(libc::EPOLL_CTL_DEL, *old);
             }
         }
-        for new in wanted {
+        for (new, &fleeting) in wanted.iter().zip(fleeting) {
             let known = self.before.iter().find(|e| e.fd == new.fd);
+            let sure = known.is_some_and(|e| same && !fleeting && e.events == new.events);
             let kept = known.map(|old| Entry {
                 events: new.events,
                 ..*old
             });
             // Refused for a number that is another file's now.
-            let kept = kept.filter(|k| self.control(libc::EPOLL_CTL_MOD, *k).is_ok());
-            debug_assert!(kept.is_some() || !same, "{} changed unannounced", new.fd);
+            let kept = kept.filter(|k| {
+                sure && !cfg!(debug_assertions) || self.control(libc::EPOLL_CTL_MOD, *k).is_ok()
+            });
+            debug_assert!(kept.is_some() || !sure, "{} changed unannounced", new.fd);
             let entry = match kept {
                 Some(entry) => entry,
                 None => self.add(new)?,
@@ -123,10 +116,11 @@ impl Kept {
     pub fn wait(
         &mut self,
         wanted: &mut [libc::pollfd],
+        fleeting: &[bool],
         same: bool,
         timeout: Option<Duration>,
     ) -> io::Result<usize> {
-        self.follow(wanted, same)?;
+        self.follow(wanted, fleeting, same)?;
         let mut told = [libc::epoll_event { events: 0, u64: 0 }; MOST];
         let limit = timeout.map(|t| libc::timespec {
             tv_sec: libc::time_t::try_from(t.as_secs()).unwrap_or(libc::time_t::MAX),

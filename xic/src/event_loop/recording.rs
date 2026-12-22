@@ -128,10 +128,15 @@ impl EventLoop {
 
     pub(super) fn note_departures(&mut self) {
         if self.recorder.is_none() {
-            self.server.departed().for_each(drop);
+            if self.server.departed().count() > 0 {
+                self.rest.closed();
+            }
             return;
         }
         let gone: Vec<u64> = self.server.departed().collect();
+        if !gone.is_empty() {
+            self.rest.closed();
+        }
         for number in gone {
             self.record(&Record::Gone { number });
         }

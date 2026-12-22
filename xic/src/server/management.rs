@@ -266,8 +266,8 @@ impl Cx<'_> {
     /// Whether `mode` is the one some manager of the client has as current of
     /// the head of `output`.
     pub fn current_mode(&self, mode: u32, output: u32) -> bool {
-        self.objects.iter().any(|(id, _)| {
-            let Data::OutputManager(told) = self.resources.data(id) else {
+        self.resources.iter().any(|(_, data)| {
+            let Data::OutputManager(told) = data else {
                 return false;
             };
             let mut heads = told.heads.iter();

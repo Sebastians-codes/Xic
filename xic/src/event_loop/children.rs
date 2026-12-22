@@ -72,6 +72,7 @@ fn telling(status: ExitStatus, killed: bool) -> bool {
 
 pub(super) const CHILDREN: Source = Source {
     inputs_only: false,
+    closes: true,
     watch: |event_loop| {
         for Left { child, .. } in &event_loop.leaving.0 {
             event_loop.polled.watch(child.as_fd(), false);

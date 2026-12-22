@@ -245,8 +245,6 @@ impl EventLoop {
             pointer,
             at: self.now(),
         };
-        // Its fence is waited for.
-        self.rest.opened();
         self.start_capture(capturing, drawing, number, &target)
     }
 

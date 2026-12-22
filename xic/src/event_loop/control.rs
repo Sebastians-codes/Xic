@@ -154,6 +154,7 @@ impl EventLoop {
 /// The control socket and everyone asking over it.
 pub(super) const CONTROL: Source = Source {
     inputs_only: false,
+    closes: true,
     watch: |event_loop| {
         let polled = &mut event_loop.polled;
         for asking in &event_loop.asked.open {

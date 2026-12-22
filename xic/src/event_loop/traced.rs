@@ -59,6 +59,7 @@ impl EventLoop {
 /// The end of a trace.
 pub(super) const TRACED: Source = Source {
     inputs_only: true,
+    closes: false,
     watch: |_| {},
     due: |event_loop| event_loop.traced.as_ref().map(|t| t.until),
     ready: |event_loop, _| event_loop.end_trace(),

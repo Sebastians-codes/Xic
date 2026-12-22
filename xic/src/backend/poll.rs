@@ -35,6 +35,8 @@ fn milliseconds(timeout: Option<Duration>) -> libc::c_int {
 #[derive(Default)]
 pub struct PollSet {
     entries: Vec<libc::pollfd>,
+    /// Of each, whether it is closed without a word.
+    fleeting: Vec<bool>,
     kept: Option<Kept>,
 }
 
@@ -43,17 +45,18 @@ impl PollSet {
     pub fn keeping() -> Self {
         PollSet {
             entries: Vec::new(),
+            fleeting: Vec::new(),
             kept: Kept::new().ok(),
         }
     }
 
-    /// `wait`, by one that is `keeping`; `same` says no descriptor was opened
-    /// or closed since the last.
+    /// `wait`, by one that is `keeping`; `same` says no descriptor but
+    /// the fleeting ones was closed since the last.
     pub fn wait_kept(&mut self, timeout: Option<Duration>, same: bool) -> io::Result<usize> {
         let Some(kept) = &mut self.kept else {
             return self.wait(timeout);
         };
-        match kept.wait(&mut self.entries, same, timeout) {
+        match kept.wait(&mut self.entries, &self.fleeting, same, timeout) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
             Err(error) => {
                 crate::log!(Level::Warn, "waiting with poll() from now on: {error}");
@@ -67,6 +70,7 @@ impl PollSet {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.fleeting.clear();
     }
 
     /// How many descriptors are watched: the index the next one gets.
@@ -98,6 +102,15 @@ impl PollSet {
             events,
             revents: 0,
         });
+        self.fleeting.push(false);
+    }
+
+    /// Watches `fd` for input, one that whoever has it may close, and give its
+    /// number to another, at any time.
+    pub fn watch_fleeting(&mut self, fd: BorrowedFd<'_>) {
+        self.add(fd, libc::POLLIN, false);
+        self.fleeting.pop();
+        self.fleeting.push(true);
     }
 
     /// Waits until something is ready or the timeout passes (`None`: forever)
@@ -251,5 +264,22 @@ mod tests {
         let shortest = waits.min().unwrap();
         assert!(shortest >= wanted, "{shortest:?}");
         assert!(shortest < Duration::from_micros(900), "{shortest:?}");
+    }
+
+    #[test]
+    fn a_kept_set_follows_a_fleeting_number_without_a_word() {
+        let mut set = PollSet::keeping();
+        let (_a, b) = UnixStream::pair().unwrap();
+        let mut ready = |fd: BorrowedFd<'_>| {
+            set.clear();
+            set.watch_fleeting(fd);
+            set.wait_kept(Some(Duration::ZERO), true).unwrap() == 1
+        };
+        assert!(!ready(b.as_fd()));
+        let (mut c, d) = UnixStream::pair().unwrap();
+        c.write_all(b"x").unwrap();
+        // SAFETY: both are open, and `b` still owns its number after.
+        assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
+        assert!(ready(b.as_fd()));
     }
 }

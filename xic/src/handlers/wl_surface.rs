@@ -229,8 +229,9 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
 
 /// The protocol error of a refused commit, on the object it is about.
 fn refused(cx: &Cx<'_>, id: u32, surface: SurfaceId, why: CommitError) -> Fault {
-    let viewport = (0..cx.resources.objects())
-        .find(|&o| matches!(cx.resources.data(o), Data::Viewport(s) if *s == surface));
+    let mut standing = cx.resources.iter();
+    let viewport = standing.find(|(_, d)| matches!(d, Data::Viewport(of) if *of == surface));
+    let viewport = viewport.map(|(object, _)| object);
     let viewport = viewport.unwrap_or(id);
     match why {
         CommitError::InvalidSize => {

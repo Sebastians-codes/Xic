@@ -136,6 +136,7 @@ impl EventLoop {
 /// Watched while it runs; due when it is to be started again.
 pub(super) const XWAYLAND: Source = Source {
     inputs_only: false,
+    closes: true,
     watch: |event_loop| {
         if let Some(running) = &event_loop.xwayland.running {
             event_loop.polled.watch(running.as_fd(), false);

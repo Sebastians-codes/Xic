@@ -164,13 +164,19 @@ plugins, no scripting. Features are switched by `const` bools in
   changes only through `Desktop::apply`, which counts. Debug builds check each
   time that nothing had moved. Only devices the poll names are read.
   What the loop waits for stays with the kernel between waits
-  (`backend/poll/kept.rs`, `epoll`), and is gone through again only after
-  something disturbed `Rest` or a fence was made: what opens or closes a
-  waited-for descriptor in any other place calls `rest.opened()`, or the loop
-  may miss it. Debug builds check that too. That wait ends on the nanosecond
+  (`backend/poll/kept.rs`, `epoll`): fences (`watch_fleeting`) are asked about
+  each time, the rest once a second and after a source that says `closes: true`
+  had its turn or a client left. What closes a waited-for descriptor in any
+  other place calls `rest.closed()`, or the loop may miss the next file of that
+  number. Debug builds check that too. That wait ends on the nanosecond
   (`epoll_pwait2`), not `poll()`'s next whole millisecond: a FIFO game's every
   frame can be a commit held for a time, and one let go late delays the next.
   `sudo scripts/profile-game.sh` profiles the running xic during a game.
+- **Never go over a client's object ids.** `resources.after` and `iter` give
+  only the objects that stand for something. A native game under Wine on NVIDIA
+  makes some 300 `wl_registry` a second while it is not in front and destroys
+  none, so registries do not count towards `MAX_OBJECTS`, which would end it
+  within minutes, and of very many only the first and last hear of a monitor.
 - Effects (opacity, blur, animation) must cost nothing when off, and nothing
   on frames where they don't change anything.
 

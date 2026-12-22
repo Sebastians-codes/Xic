@@ -6,8 +6,15 @@ use wire::proto::{Iface, wl_display};
 pub const DISPLAY: u32 = 1;
 
 /// The most ids one client may have in use, so it cannot grow our memory
-/// without end.
+/// without end; its registries aside.
 pub const MAX_OBJECTS: usize = 1 << 16;
+
+/// The most ids in all, registries included. A registry cannot be destroyed
+/// but through `wl_fixes`, which drivers do not use: a game under Wine's
+/// Wayland driver on NVIDIA leaves about 300 a second behind while it is not
+/// in front, and must not end for it. They cost 8 bytes each, 64 MiB in all,
+/// and that rate takes 7 hours to get there.
+const MAX_IDS: usize = 1 << 23;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Object {
@@ -33,6 +40,8 @@ pub struct Objects {
     slots: Vec<Option<Object>>,
     /// Those the server created, from [`SERVER_ID`] up.
     own: Vec<Option<Object>>,
+    /// How many of `slots` are registries.
+    registries: usize,
 }
 
 impl Default for Objects {
@@ -44,6 +53,7 @@ impl Default for Objects {
         Objects {
             slots: vec![None, Some(display)],
             own: Vec::new(),
+            registries: 0,
         }
     }
 }
@@ -80,7 +90,7 @@ impl Objects {
             return Err(NewIdError::Invalid);
         }
         if index == self.slots.len() {
-            if index >= MAX_OBJECTS {
+            if index - self.registries >= MAX_OBJECTS || index >= MAX_IDS {
                 return Err(NewIdError::TooMany);
             }
             self.slots.push(None);
@@ -88,6 +98,7 @@ impl Objects {
         match &mut self.slots[index] {
             slot @ None => {
                 *slot = Some(object);
+                self.registries += usize::from(object.iface == Iface::WlRegistry);
                 Ok(())
             }
             Some(_) => Err(NewIdError::Invalid),
@@ -97,7 +108,11 @@ impl Objects {
     pub fn remove(&mut self, id: u32) -> Option<Object> {
         match id.checked_sub(SERVER_ID) {
             Some(own) => self.own.get_mut(own as usize)?.take(),
-            None => self.slots.get_mut(id as usize)?.take(),
+            None => {
+                let object = self.slots.get_mut(id as usize)?.take()?;
+                self.registries -= usize::from(object.iface == Iface::WlRegistry);
+                Some(object)
+            }
         }
     }
 
@@ -171,5 +186,31 @@ mod tests {
         }
         let over = objects.insert(MAX_OBJECTS as u32, CALLBACK);
         assert_eq!(over, Err(NewIdError::TooMany));
+    }
+
+    const REGISTRY: Object = Object {
+        iface: Iface::WlRegistry,
+        version: 1,
+    };
+
+    #[test]
+    fn accepts_registries_past_the_most_of_other_objects() {
+        let mut objects = Objects::default();
+        for id in 2..2 * MAX_OBJECTS as u32 {
+            assert_eq!(objects.insert(id, REGISTRY), Ok(()), "{id}");
+        }
+        let id = 2 * MAX_OBJECTS as u32;
+        assert_eq!(objects.insert(id, CALLBACK), Ok(()));
+    }
+
+    #[test]
+    fn rejects_more_than_the_most_objects_among_registries() {
+        let mut objects = Objects::default();
+        let mut next = 2u32..;
+        for id in next.by_ref().take(1000) {
+            objects.insert(id, REGISTRY).unwrap();
+        }
+        let took = next.take_while(|&id| objects.insert(id, CALLBACK).is_ok());
+        assert_eq!(took.count(), MAX_OBJECTS - 2);
     }
 }

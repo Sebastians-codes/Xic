@@ -43,9 +43,7 @@ impl Cx<'_> {
 
     /// Announces or withdraws an output on each of the client's registries.
     fn announce_output(&mut self, global: u32, there: bool) -> Result<(), Fault> {
-        let mut next = 0;
-        while let Some(object) = self.registry_after(next) {
-            next = object;
+        for object in self.registries_told() {
             self.send(object, |out| match there {
                 true => {
                     let name = Iface::WlOutput.name();
@@ -57,14 +55,18 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn registry_after(&self, id: u32) -> Option<u32> {
-        let objects = self
-            .objects
-            .iter()
-            .filter(|(_, o)| o.iface == Iface::WlRegistry);
-        objects
-            .map(|(object, _)| object)
-            .find(|&object| object > id)
+    /// The registries that hear of outputs: all, or of very many the first
+    /// and the last. A client that has so many forgot most of them, and to
+    /// tell each would be more than it can be sent.
+    fn registries_told(&self) -> Vec<u32> {
+        const EACH_END: usize = 64;
+        let objects = self.objects.iter();
+        let registries = objects.filter(|(_, o)| o.iface == Iface::WlRegistry);
+        let mut told: Vec<_> = registries.map(|(object, _)| object).collect();
+        if told.len() > 2 * EACH_END {
+            told.drain(EACH_END..told.len() - EACH_END);
+        }
+        told
     }
 
     /// Everything about a monitor behind a new `zxdg_output_v1`, made for
@@ -108,12 +110,16 @@ impl Cx<'_> {
 
     fn redescribe(&mut self, global: u32) -> Result<(), Fault> {
         // First what the `wl_output.done` below ends too.
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if matches!(self.resources.data(object), Data::XdgOutput(g) if *g == global) {
                 self.place_xdg_output(object, global)?;
             }
         }
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if matches!(self.resources.data(object), Data::Output(g) if *g == global) {
                 self.describe_output(object, global)?;
             }

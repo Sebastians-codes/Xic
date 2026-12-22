@@ -90,7 +90,9 @@ impl Cx<'_> {
         kind: fn(&Data) -> bool,
         mut send: impl FnMut(&mut Self, u32, u32) -> Result<(), Fault>,
     ) -> Result<(), Fault> {
-        for object in 0..self.resources.objects() {
+        let mut last = 0;
+        while let Some(object) = self.resources.after(last) {
+            last = object;
             if kind(self.resources.data(object)) {
                 let version = self.objects.get(object).map_or(1, |o| o.version);
                 send(self, object, version)?;
