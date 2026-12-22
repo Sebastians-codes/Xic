@@ -95,3 +95,8 @@ end_group() {
     end_all "$group"
     group=
 }
+
+# Whether, by the dump on standard input, the focused window is fullscreen.
+fullscreen_focused() {
+    awk '/^workspace/ {on = /^workspace\*/} on && /^  column\*/ {found = /fullscreen/} END {exit !found}'
+}

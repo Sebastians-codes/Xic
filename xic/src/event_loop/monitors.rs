@@ -51,8 +51,9 @@ impl EventLoop {
             Event::Button { code, pressed } => {
                 trace.input("button", format_args!("{code} {}", u8::from(pressed)));
             }
-            Event::Key { code, pressed } => {
-                trace.input("key", format_args!("{code} {}", u8::from(pressed)));
+            // Not which: the log must not hold what the user types.
+            Event::Key { pressed, .. } => {
+                trace.input("key", format_args!("{}", u8::from(pressed)));
             }
             Event::Axis { value, .. } => trace.input("axis", format_args!("{value}")),
             _ => {}

@@ -25,6 +25,7 @@ mod restart;
 mod seat;
 mod signals;
 mod sources;
+mod traced;
 mod tty;
 mod xwayland;
 
@@ -150,6 +151,7 @@ pub struct EventLoop {
     /// How we draw the pointer; `None` where a host does, or nothing is.
     drawing: Option<pointer_picture::Drawing>,
     asked: control::Asked,
+    traced: Option<traced::Traced>,
     xwayland: xwayland::Xwayland,
     /// When to panic, if the way back to the terminal is to be proven.
     panic_at: Option<Duration>,
@@ -234,6 +236,7 @@ impl EventLoop {
             told_monitors: 0,
             listener: None,
             asked: Default::default(),
+            traced: None,
             xwayland: Default::default(),
             panic_at: None,
             programs: Default::default(),

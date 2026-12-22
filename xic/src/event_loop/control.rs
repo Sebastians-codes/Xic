@@ -92,6 +92,10 @@ impl EventLoop {
         match Request::parse(line.ok_or("not a request")?)? {
             Request::Dump => Ok(format!("xic {}\n{}", crate::VERSION, self.dump())),
             Request::List => Ok(self.desktop.settings()),
+            Request::Trace { seconds, what } => {
+                self.trace(seconds, what);
+                Ok(String::new())
+            }
             Request::Set { key, value } => {
                 self.desktop.read_setting(&key, &value)?;
                 self.input(Input::Set { key, value });

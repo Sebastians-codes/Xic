@@ -23,6 +23,8 @@ pub const USAGE: &str =
        xic set [KEY VALUE]            change a setting of a running xic until
                                       it ends; alone, list the settings
        xic set scale [CONNECTOR] N    scale one monitor, or all without one
+       xic trace SECONDS WHAT         have a running xic write frames or latency
+                                      to its log for a while
 XIC_RECORD=FILE records every input of a run.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,6 +67,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             "replay" if demo == 0 => return replay(args),
             "dump" if demo == 0 => return alone(args, Request::Dump),
             "set" if demo == 0 => return set(args),
+            "trace" if demo == 0 => return trace(args),
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
@@ -82,6 +85,12 @@ fn tty(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
 /// `request`, if nothing follows.
 fn alone(args: impl Iterator<Item = String>, request: Request) -> Result<Command, String> {
     alone_as(args, Command::Ask(request))
+}
+
+fn trace(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut word = || args.next().unwrap_or_default();
+    let request = Request::trace(&word(), &word())?;
+    alone(args, request)
 }
 
 /// `command`, if nothing follows.
@@ -199,6 +208,8 @@ mod tests {
             value: "eDP-2 1.5".into(),
         };
         assert_eq!(parsed(&["set", "scale", "eDP-2", "1.5"]), ask(of));
+        let trace = Request::trace("20", "frames").unwrap();
+        assert_eq!(parsed(&["trace", "20", "frames"]), ask(trace));
     }
 
     #[test]
@@ -214,6 +225,10 @@ mod tests {
             &["set", "gaps", "1", "2"],
             &["set", "scale", "eDP-2", "1.5", "2"],
             &["set", "gaps", ""],
+            &["trace"],
+            &["trace", "20"],
+            &["trace", "20", "keys"],
+            &["trace", "20", "frames", "x"],
             &["--demo", "2", "dump"],
             &["--dmo", "5"],
             &["5"],

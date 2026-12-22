@@ -225,6 +225,10 @@ notices first that a connection broke.
 
 ## Input latency
 
+`scripts/measure-game.sh NAME` measures the live session during a game: its
+frames' pacing, then the mouse's way through xic. A trace never says which
+key was pressed: the log must not hold what the user types.
+
 `XIC_DEBUG=latency` (`latency.rs`) traces each stage an input passes, on
 `CLOCK_MONOTONIC`: the device read (`evdev`, with the kernel's times) or the
 host's event (`host`, with its own stamp), the input, the write to clients
@@ -296,8 +300,10 @@ takes as the stream's start.
 ## Control socket
 
 `xic dump` and `xic set` talk to `$XDG_RUNTIME_DIR/xic-<wayland name>.sock`
-(owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump
-and live settings and must never offer more: privileged things stay behind
+(owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump,
+live settings and `xic trace SECONDS frames|latency`, which has the running
+xic write that trace to its log and ends by itself (`event_loop/traced.rs`;
+60 s at most), and must never offer more: privileged things stay behind
 the trust of the sockets xic makes for its own children.
 
 While the session is locked, nothing asked of xic ends it but the emergency

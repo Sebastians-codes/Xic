@@ -1,9 +1,36 @@
-//! What `xic dump` and `xic set` say to a running xic over its control
+//! What `xic dump`, `xic set` and `xic trace` say to a running xic over its control
 //! socket, and hear back. One request, a line, per connection; one reply, then
 //! the connection ends. Pure: text in, text out.
 
 /// The longest request line read.
 pub const MOST_REQUEST: usize = 4096;
+
+/// The longest trace, in seconds: one asked for and forgotten must not fill
+/// the disk.
+pub const MOST_TRACE: u32 = 60;
+
+/// What can be traced for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trace {
+    /// As `XIC_DEBUG=frames`.
+    Frames,
+    /// As `XIC_DEBUG=latency`.
+    Latency,
+}
+
+impl Trace {
+    pub fn name(self) -> &'static str {
+        match self {
+            Trace::Frames => "frames",
+            Trace::Latency => "latency",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let all = [Trace::Frames, Trace::Latency];
+        all.into_iter().find(|what| what.name() == text)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -15,9 +42,26 @@ pub enum Request {
         key: String,
         value: String,
     },
+    /// To trace something into the log for so many seconds.
+    Trace {
+        seconds: u32,
+        what: Trace,
+    },
 }
 
 impl Request {
+    /// The trace two words ask for.
+    pub fn trace(seconds: &str, what: &str) -> Result<Self, String> {
+        let some = seconds.parse().ok();
+        let some = some.filter(|s| (1..=MOST_TRACE).contains(s));
+        match (some, Trace::parse(what)) {
+            (Some(seconds), Some(what)) => Ok(Request::Trace { seconds, what }),
+            _ => Err(format!(
+                "trace takes seconds, 1 to {MOST_TRACE}, and frames or latency"
+            )),
+        }
+    }
+
     /// The line that asks for this, its newline included; `None` if the key or
     /// the value cannot be said on one line.
     pub fn line(&self) -> Option<String> {
@@ -30,6 +74,7 @@ impl Request {
                 }
                 format!("set {key} {value}")
             }
+            Request::Trace { seconds, what } => format!("trace {seconds} {}", what.name()),
         };
         let fits = line.len() < MOST_REQUEST && !line.contains('\n');
         fits.then(|| line + "\n")
@@ -46,7 +91,8 @@ impl Request {
                 value: value.trim().to_owned(),
             }),
             ("set", None) => Err(format!("{rest} needs a value")),
-            _ => Err("only dump and set are offered here".to_owned()),
+            ("trace", Some((seconds, what))) => Request::trace(seconds, what),
+            _ => Err("only dump, set and trace are offered here".to_owned()),
         }
     }
 }
@@ -87,7 +133,12 @@ mod tests {
 
     #[test]
     fn accepts_the_requests_it_makes() {
-        for request in [Request::Dump, Request::List, set("presets", "0.5, 1")] {
+        let trace = Request::Trace {
+            seconds: MOST_TRACE,
+            what: Trace::Latency,
+        };
+        let set = set("presets", "0.5, 1");
+        for request in [Request::Dump, Request::List, set, trace] {
             let line = request.line().unwrap();
             assert_eq!(Request::parse(line.trim_end_matches('\n')), Ok(request));
         }
@@ -102,6 +153,13 @@ mod tests {
             "set gaps",
             "lock now please",
             "Dump",
+            "trace",
+            "trace 5",
+            "trace 0 frames",
+            "trace 61 frames",
+            "trace -1 frames",
+            "trace 5 protocol",
+            "trace 5 frames now",
         ] {
             assert!(Request::parse(line).is_err(), "{line:?}");
         }
