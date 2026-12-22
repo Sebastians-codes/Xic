@@ -122,3 +122,19 @@ fn rejects_what_the_plane_cannot_show() {
     assert!(sprite.draw(&dmabuf, &mut pixels).unwrap().redrawn);
     assert_eq!(sprite.draw(&[], &mut pixels), None);
 }
+
+#[test]
+fn rounded_corners_let_what_lies_under_through() {
+    let (mut sprite, mut pixels) = (Sprite::new((8, 8)), buffer());
+    pixels.pixels = [0xffff_ffff; 4];
+    let mut panel = surface(Rect::new(30, 40, 8, 8), 1);
+    panel.corner_radius = 2;
+    assert!(sprite.draw(&[panel], &mut pixels).is_some());
+    let corner = at(&sprite, 0, 0);
+    assert!(corner >> 24 < 0x80, "{corner:#x}");
+    assert_eq!(corner & 0xff, corner >> 24, "premultiplied");
+    for (x, y) in [(0, 7), (7, 0), (7, 7)] {
+        assert_eq!(at(&sprite, x, y), corner);
+    }
+    assert_eq!([at(&sprite, 4, 0), at(&sprite, 3, 3)], [0xffff_ffff; 2]);
+}

@@ -19,9 +19,10 @@ use crate::backend::nested::Presented;
 use crate::config;
 use crate::render::blur::Spread;
 use crate::render::cpu::{self, Pixels};
-use crate::render::scene::Scene;
+use crate::render::scene::{Element, Scene};
 use crate::render::vulkan::Renderer;
 
+mod above;
 mod commit;
 mod direct;
 mod leaving;
@@ -56,6 +57,16 @@ pub struct Screen {
     direct: direct::Direct,
     /// The cursor plane, where the pointer goes on one.
     pointer: Option<pointer::Pointer>,
+    /// The overlay plane, once something lay over a client scanned out, or
+    /// its buffers could not be had.
+    above: Option<pointer::Pointer>,
+    above_tried: bool,
+    /// What goes on it now, reused.
+    over: Vec<Element>,
+    /// A client over a scanned out one waits to hear of a refresh.
+    awaited: bool,
+    /// When the picture being made was asked for.
+    pub now: Duration,
     /// When the last flip happened.
     pub vblank: Option<Duration>,
     pub flips: Flips,
@@ -99,6 +110,11 @@ impl Screen {
             held: Default::default(),
             direct: Default::default(),
             pointer,
+            above: None,
+            above_tried: false,
+            over: Vec::new(),
+            awaited: false,
+            now: Duration::ZERO,
             vblank: None,
             flips: Flips::starting(base),
             vrr,
@@ -147,6 +163,7 @@ impl Screen {
         } else if let Some(shown) = self.directly(gpu, card, scene, again, pixels)? {
             return Ok(shown);
         }
+        self.nothing_above();
         // With a client's buffer on screen, all of ours changes it.
         let front = match self.flips.front() {
             Some(Source::Image(image)) => Some(image),
@@ -223,8 +240,8 @@ impl Screen {
     /// Lets the images go. The GPU is idle.
     pub fn remove(mut self, gpu: &mut Gpu, card: &Card) -> io::Result<()> {
         self.let_clients_go(card);
-        if let Some(pointer) = self.pointer.take() {
-            pointer.remove(card);
+        for small in [self.pointer.take(), self.above.take()] {
+            small.into_iter().for_each(|s| s.remove(card));
         }
         let left = gpu.renderer.forget(self.number);
         let freed = scanout::remove(&mut gpu.renderer, card, &self.scanout);

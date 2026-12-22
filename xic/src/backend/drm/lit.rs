@@ -33,7 +33,8 @@ pub struct Lit {
     pub planes: Vec<Plane>,
 }
 
-/// Whatever is lit besides what `keep` use: everything not of those pipes. A
+/// Whatever is lit besides what `keep` use: everything not of those pipes, and
+/// their overlay planes, which are told anew what they show. A
 /// CRTC with a mode but switched off counts, as the kernel wants a connector
 /// on every CRTC with a mode.
 pub fn others(lit: &Lit, keep: &[Pipe]) -> Vec<Other> {
@@ -41,7 +42,7 @@ pub fn others(lit: &Lit, keep: &[Pipe]) -> Vec<Other> {
         plane.framebuffer.1 != 0
             && keep
                 .iter()
-                .all(|p| p.plane != plane.id && p.cursor_plane() != Some(plane.id))
+                .all(|p| p.plane != plane.id && p.pointer.map(|o| o.plane) != Some(plane.id))
     });
     let planes = planes.map(|p| Other::Plane(p.id, p.framebuffer.0, p.crtc.0));
     let crtcs = lit.crtcs.iter().filter(|crtc| {

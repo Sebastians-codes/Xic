@@ -20,6 +20,8 @@ pub struct Pipe {
     pub vrr: Option<u32>,
     /// A plane over the CRTC for the pointer, where there is one.
     pub pointer: Option<Overlay>,
+    /// Another, for what lies over a client's buffer scanned out.
+    pub above: Option<Overlay>,
 }
 
 /// A plane beside the primary one, and the ids of its properties.
@@ -176,13 +178,15 @@ impl Pipe {
         }
     }
 
-    pub fn cursor_plane(&self) -> Option<u32> {
-        self.pointer.map(|p| p.plane)
+    /// The planes beside the primary one.
+    pub fn small_planes(&self) -> impl Iterator<Item = u32> {
+        self.pointer.into_iter().chain(self.above).map(|p| p.plane)
     }
 
-    /// Shows on the cursor plane what `shows` says, or darkens it.
-    pub fn cursor(&self, request: &mut Request, shows: Option<OnPlane>) {
-        let Some(Overlay { plane, props }) = self.pointer else {
+    /// Shows on `on`, one of its planes beside the primary one, what `shows`
+    /// says, or darkens it.
+    pub fn small(&self, on: Option<Overlay>, request: &mut Request, shows: Option<OnPlane>) {
+        let Some(Overlay { plane, props }) = on else {
             return;
         };
         let Some(OnPlane {
@@ -212,7 +216,8 @@ impl Pipe {
     /// Darkens the way: nothing is shown on it any more.
     pub fn off(&self) -> Request {
         let mut request = Request::default();
-        self.cursor(&mut request, None);
+        self.small(self.pointer, &mut request, None);
+        self.small(self.above, &mut request, None);
         let props = &self.plane_props;
         request.set(self.plane, props.framebuffer, 0);
         request.set(self.plane, props.crtc, 0);

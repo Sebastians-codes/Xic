@@ -873,6 +873,21 @@ or `xic set direct-scanout off` ends it (`desktop/direct.rs`): on NVIDIA a
 buffer not allocated for scanout can pass every test and still show as
 garbage. The log names each buffer scanned out.
 
+What lies over a game (`screen/above.rs`, `config::OVERLAY_PLANE`): where all
+that keeps a client's buffer from being the whole picture is clients' surfaces
+over it (`scene::beneath`), as notifications are, they are laid by the CPU into
+a dumb buffer of 768x384 on the display's overlay plane, just as the pointer is
+on the cursor plane, and the game stays scanned out. Composing would cost it a
+fifth of its frames at 165 Hz: gamescope commits about 4.4 ms after a flip and
+composing adds about 2.3 ms, past the 6.06 ms of a refresh. What changes on the
+plane goes with the game's next flip; by itself only on a refresh no picture is
+due on, also to tell a client over the game of a refresh it waits for. The blur
+behind such a surface is left out. Composed as before: what does not fit, is in
+a dmabuf, faded or scaled, or drawn by xic; and everything once the kernel
+refused the plane, until the terminal is back. The plane is first told anything
+when something first lies over a game: the mode sets do not name it before.
+Not yet seen on a display.
+
 The cursor plane (`backend/drm/cursor.rs`, `screen/pointer.rs`): the pointer's
 elements are taken out of the scene and laid by the CPU (`cursor/sprite.rs`)
 into one of two dumb buffers of the plane's size. A new picture or place goes

@@ -1,12 +1,13 @@
 //! The pointer on a screen's cursor plane: its picture in one of two small
 //! buffers, told to the plane with whatever picture is committed next, or by
-//! a commit of its own just before a refresh.
+//! a commit of its own just before a refresh. What lies over a game goes on
+//! the overlay plane the same way (`above.rs`).
 
 use std::io;
 use std::time::Duration;
 
 use super::{Gpu, Screen};
-use crate::backend::drm::atomic::{OnPlane, Request};
+use crate::backend::drm::atomic::{OnPlane, Overlay, Pipe, Request};
 use crate::backend::drm::card::Card;
 use crate::backend::drm::cursor::{Cursor, Sprite, Step};
 use crate::backend::drm::dumb::{ARGB8888, Dumb};
@@ -19,12 +20,12 @@ use crate::render::scene::Element;
 
 /// How long a commit of the cursor alone waits after the last picture where
 /// the refresh rate varies.
-const VARYING: Duration = Duration::from_millis(33);
+pub(super) const VARYING: Duration = Duration::from_millis(33);
 /// And how soon one the kernel was not ready for is tried again.
 const AGAIN: Duration = Duration::from_millis(1);
 
 pub(super) struct Pointer {
-    sprite: Sprite,
+    pub sprite: Sprite,
     buffers: [Dumb; 2],
     pub cursor: Cursor,
     size: (u32, u32),
@@ -51,7 +52,7 @@ impl Pointer {
             Err(error) => {
                 crate::log!(
                     Level::Warn,
-                    "{name}: the pointer is composed, no buffer for it: {error}"
+                    "{name}: no buffers for a small plane, it is composed: {error}"
                 );
                 None
             }
@@ -61,7 +62,42 @@ impl Pointer {
     pub fn remove(self, card: &Card) {
         self.buffers.into_iter().for_each(|b| b.remove(card));
     }
+
+    pub fn framebuffers(&self) -> impl Iterator<Item = u32> {
+        self.buffers.iter().map(|b| b.framebuffer)
+    }
+
+    /// Adds to `request` what the plane `on` is to be told, and its picture
+    /// to the buffer it is to be shown from; `setting` says all of it is to
+    /// be said.
+    fn tell(
+        &mut self,
+        (pipe, on): (&Pipe, Option<Overlay>),
+        request: &mut Request,
+        setting: bool,
+    ) -> Option<Step> {
+        if setting {
+            self.cursor.forget();
+        }
+        let step = self.cursor.step()?;
+        let shows = step.shows.map(|(buffer, at)| {
+            if step.write {
+                self.buffers[buffer].write(self.sprite.pixels());
+                self.cursor.wrote(step);
+            }
+            OnPlane {
+                framebuffer: self.buffers[buffer].framebuffer,
+                at,
+                size: self.size,
+            }
+        });
+        pipe.small(on, request, shows);
+        Some(step)
+    }
 }
+
+/// What a commit tells the cursor plane and the overlay plane.
+pub(super) type Steps = [Option<Step>; 2];
 
 impl Screen {
     /// Takes `elements`, this monitor's pointer, onto the cursor plane; false
@@ -86,128 +122,138 @@ impl Screen {
         }
         let period = Duration::from_nanos(choose::refresh_ns(&self.plan.mode).into());
         let slow = self.vrr.on().then_some(VARYING);
-        pointer.cursor.arm(now, self.vblank, period, slow);
+        pointer.cursor.arm(now, self.vblank, period, slow, false);
         true
     }
 
-    /// Adds to `request` what the plane is to be told, and its picture to the
-    /// buffer it is to be shown from; `setting` says all of it is to be said.
-    pub(super) fn tell_cursor(&mut self, request: &mut Request, setting: bool) -> Option<Step> {
+    /// Adds to `request` what the small planes are to be told; `setting` says
+    /// all of it is to be said.
+    pub(super) fn tell_small(&mut self, request: &mut Request, setting: bool) -> Steps {
         let pipe = &self.plan.pipe;
-        let pointer = self.pointer.as_mut()?;
-        if setting {
-            pointer.cursor.forget();
-        }
-        let step = pointer.cursor.step()?;
-        let shows = step.shows.map(|(buffer, at)| {
-            if step.write {
-                pointer.buffers[buffer].write(pointer.sprite.pixels());
-                pointer.cursor.wrote(step);
-            }
-            OnPlane {
-                framebuffer: pointer.buffers[buffer].framebuffer,
-                at,
-                size: pointer.size,
-            }
-        });
-        pipe.cursor(request, shows);
-        Some(step)
+        let pointer = self.pointer.as_mut();
+        let above = self.above.as_mut();
+        [
+            pointer.and_then(|p| p.tell((pipe, pipe.pointer), request, setting)),
+            above.and_then(|p| p.tell((pipe, pipe.above), request, setting)),
+        ]
     }
 
-    pub(super) fn cursor_told(&mut self, step: Option<Step>) {
-        if let Some((pointer, step)) = self.pointer.as_mut().zip(step) {
-            pointer.cursor.committed(step);
+    /// A commit telling them `steps` went through; `again` says it tells of
+    /// the next refresh.
+    pub(super) fn small_told(&mut self, steps: Steps, again: bool) {
+        self.awaited &= !again;
+        for (small, step) in [&mut self.pointer, &mut self.above].into_iter().zip(steps) {
+            match (small, step) {
+                (Some(small), Some(step)) => small.cursor.committed(step),
+                (Some(small), None) if again => small.cursor.told_nothing(),
+                _ => {}
+            }
         }
     }
 
-    /// Whether the cursor in `request`, which the kernel refused with
-    /// `flags`, is why: if so it is left to the picture from now on. The
-    /// kernel is asked whether the rest would pass without it.
-    pub(super) fn cursor_at_fault(
+    /// Whether a small plane in `request`, which the kernel refused with
+    /// `flags`, is why: if so what it shows is left to the picture from now
+    /// on. The kernel is asked whether the rest would pass without it.
+    pub(super) fn small_at_fault(
         &mut self,
         card: &Card,
-        mut request: Request,
-        step: Option<Step>,
+        request: &Request,
+        steps: Steps,
         flags: u32,
         error: &io::Error,
     ) -> bool {
-        let plane = self.plan.pipe.cursor_plane();
-        let (Some(step), Some(plane)) = (step, plane) else {
-            return false;
-        };
-        request.remove(plane);
-        let test = uapi::ATOMIC_TEST_ONLY | flags & uapi::ATOMIC_ALLOW_MODESET;
-        let rest = request.is_empty() || card.commit(&request, test, 0).is_ok();
         let way = self.way();
-        let Some(pointer) = self.pointer.as_mut().filter(|_| rest) else {
-            return false;
-        };
-        let what = if step.shows.is_some() {
-            "shown"
-        } else {
-            "darkened"
-        };
-        crate::log!(
-            Level::Warn,
-            "{way}: the cursor plane was refused being {what}, the pointer is composed: {error}"
+        let (pipe, test) = (
+            self.plan.pipe,
+            uapi::ATOMIC_TEST_ONLY | flags & uapi::ATOMIC_ALLOW_MODESET,
         );
-        pointer.cursor.refused();
-        (self.want, self.refused) = (true, true);
-        true
+        let planes = [
+            ("cursor", pipe.pointer, &mut self.pointer),
+            ("overlay", pipe.above, &mut self.above),
+        ];
+        for ((name, on, small), step) in planes.into_iter().zip(steps) {
+            let (Some(on), Some(small), Some(step)) = (on, small, step) else {
+                continue;
+            };
+            let mut rest = request.clone();
+            rest.remove(on.plane);
+            if !rest.is_empty() && card.commit(&rest, test, 0).is_err() {
+                continue;
+            }
+            let what = if step.shows.is_some() {
+                "shown"
+            } else {
+                "darkened"
+            };
+            crate::log!(
+                Level::Warn,
+                "{way}: the {name} plane was refused being {what}, it is composed: {error}"
+            );
+            small.cursor.refused();
+            (self.want, self.refused) = (true, true);
+            return true;
+        }
+        false
     }
 
-    /// When a commit of the cursor alone is to be made, if one can be then.
-    pub fn cursor_due(&self) -> Option<Duration> {
-        let due = self.pointer.as_ref()?.cursor.due()?;
+    /// When a commit of the small planes alone is to be made, if one can be
+    /// then.
+    pub fn small_due(&self) -> Option<Duration> {
+        let small = self.pointer.iter().chain(&self.above);
+        let due = small.filter_map(|p| p.cursor.due()).min()?;
         let can = self.flips.ready() && !self.flips.modeset_due() && self.flips.front().is_some();
         can.then_some(due)
     }
 
     /// A picture of ours or a client's was shown at the refresh at `at`.
-    pub fn cursor_paced(&mut self, at: Duration) {
-        if let Some(pointer) = &mut self.pointer {
-            pointer.cursor.shown(at);
+    pub fn small_paced(&mut self, at: Duration) {
+        for small in self.pointer.iter_mut().chain(&mut self.above) {
+            small.cursor.shown(at);
         }
     }
 
-    /// Moves the cursor plane by a commit of its own, if it is time and no
+    /// Tells the small planes by a commit of their own, if it is time and no
     /// picture is due on the refresh that would take.
-    pub fn move_cursor(&mut self, gpu: &mut Gpu, card: &Card, now: Duration) -> io::Result<()> {
-        if self.cursor_due().is_none_or(|due| due > now) {
+    pub fn move_small(&mut self, gpu: &mut Gpu, card: &Card, now: Duration) -> io::Result<()> {
+        if self.small_due().is_none_or(|due| due > now) {
             return Ok(());
         }
         let period = Duration::from_nanos(choose::refresh_ns(&self.plan.mode).into());
         let (vblank, varying) = (self.vblank, self.vrr.on());
-        let pointer = self.pointer.as_mut();
-        if !pointer.is_some_and(|p| p.cursor.turn(now, vblank, period, varying)) {
+        let mut turn = false;
+        for small in self.pointer.iter_mut().chain(&mut self.above) {
+            let due = small.cursor.due().is_some_and(|due| due <= now);
+            turn |= due && small.cursor.turn(now, vblank, period, varying);
+        }
+        if !turn {
             return Ok(());
         }
-        let want = self.want;
-        let commit = self.flips.picture(Source::Kept, false);
+        let (want, again) = (self.want, self.awaited);
+        if let Some(above) = self.above.as_mut().filter(|_| again) {
+            // A commit has to name some plane to tell of a refresh.
+            above.cursor.forget();
+        }
+        let commit = self.flips.picture(Source::Kept, again);
         self.commit(gpu, card, &[], commit, false)?;
         self.want |= want;
-        if let Some(pointer) = &mut self.pointer {
+        for small in self.pointer.iter_mut().chain(&mut self.above) {
             // Not taken just now.
-            if pointer.cursor.due().is_some() {
-                pointer.cursor.postpone(now + AGAIN);
+            if small.cursor.due().is_some_and(|due| due <= now) {
+                small.cursor.postpone(now + AGAIN);
             }
         }
         Ok(())
     }
 
-    pub(super) fn cursor_framebuffers(&self) -> impl Iterator<Item = u32> {
-        let pointer = self.pointer.iter();
-        pointer.flat_map(|p| p.buffers.iter().map(|b| b.framebuffer))
-    }
-
-    pub(super) fn has_cursor(&self) -> bool {
-        self.pointer.is_some()
+    pub(super) fn small_framebuffers(&self) -> impl Iterator<Item = u32> {
+        let small = self.pointer.iter().chain(&self.above);
+        small.flat_map(Pointer::framebuffers)
     }
 
     /// The display is ours anew.
-    pub fn resume_cursor(&mut self) {
-        if let Some(pointer) = &mut self.pointer {
-            pointer.cursor.resume();
+    pub fn resume_small(&mut self) {
+        for small in self.pointer.iter_mut().chain(&mut self.above) {
+            small.cursor.resume();
         }
     }
 }

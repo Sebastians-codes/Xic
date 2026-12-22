@@ -195,3 +195,47 @@ fn says_why_a_picture_is_composed() {
         Some(Refused::Empty)
     );
 }
+
+/// A notification over the window: a small surface, blurred behind.
+fn notified() -> Scene {
+    let mut scene = fullscreen();
+    let place = Rect::new(2040, 20, 500, 144);
+    let backdrop = Backdrop {
+        key: key(),
+        area: place,
+        blur: Default::default(),
+    };
+    let behind = Element::new(Content::Backdrop(backdrop), place, 0);
+    scene.elements.extend([behind, surface(place)]);
+    scene
+}
+
+#[test]
+fn accepts_clients_surfaces_over_the_whole_picture_as_shown_apart() {
+    let image = |_| Some(buffer(true));
+    assert_eq!(sole(&notified(), image), None);
+    assert_eq!(beneath(&notified(), image), Some((3, key())));
+}
+
+#[test]
+fn rejects_showing_apart_what_is_not_only_surfaces_over_a_whole_picture() {
+    let image = |_| Some(buffer(true));
+    assert_eq!(beneath(&fullscreen(), image), None, "nothing over it");
+    let mut ours = notified();
+    ours.elements.push(fill(Rect::new(5, 5, 9, 9), 0xff_ffff));
+    assert_eq!(beneath(&ours, image), None, "xic drew some of it");
+    let mut windowed = notified();
+    windowed.fullscreen = false;
+    assert_eq!(beneath(&windowed, image), None);
+    let small = |_| {
+        Some(Image {
+            width: 1920,
+            ..buffer(true)
+        })
+    };
+    assert_eq!(beneath(&notified(), small), None, "stretched");
+    assert_eq!(beneath(&notified(), |_| None), None);
+    let mut faded = notified();
+    faded.elements[2].opacity = 0.5;
+    assert_eq!(beneath(&faded, image), None);
+}

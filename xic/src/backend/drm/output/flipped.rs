@@ -29,12 +29,15 @@ impl Drm {
                 screen.vblank = Some(flip.at);
             }
             screen.flipped(&self.card);
-            // Nobody's picture: only the cursor moved.
+            // Nobody's picture: only a small plane changed.
             if commit.source == Source::Kept {
+                if commit.again {
+                    self.heard.push((number, Event::Frame));
+                }
                 continue;
             }
             if !commit.tear {
-                screen.cursor_paced(flip.at);
+                screen.small_paced(flip.at);
             }
             let (at, mut flags) = match commit.tear {
                 // A flip that tore waited for no refresh, and the time the

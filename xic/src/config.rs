@@ -329,6 +329,15 @@ pub const DIRECT_SCANOUT: bool = true;
 /// composed picture.
 pub const CURSOR_PLANE: bool = true;
 
+/// On a terminal: whether small surfaces over a fullscreen client that is
+/// scanned out, as notifications are, go on the display's overlay plane,
+/// where it has one, without the blur behind them: composing them would cost
+/// a game a fifth of its frames. Switching direct scanout off ends it too.
+pub const OVERLAY_PLANE: bool = true;
+/// How large that plane's buffers are, in pixels: what does not fit is
+/// composed.
+pub const OVERLAY_SIZE: (u32, u32) = (768, 384);
+
 /// The `wl_fixes` global.
 pub const FIXES: bool = true;
 

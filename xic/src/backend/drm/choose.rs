@@ -151,6 +151,17 @@ pub fn cursor_plane(planes: &[Plane], crtc: usize, format: u32, taken: &[u32]) -
     planes.iter().find(fits).map(|p| p.id)
 }
 
+/// A plane for that CRTC that lies over the primary one, the cursor's aside,
+/// takes `format` and is not among `taken`.
+pub fn overlay_plane(planes: &[Plane], crtc: usize, format: u32, taken: &[u32]) -> Option<u32> {
+    let fits = |p: &&Plane| {
+        let over = crtc < 32 && p.crtcs & 1 << crtc != 0;
+        let free = !p.primary && !p.cursor && !taken.contains(&p.id);
+        free && over && p.formats.contains(&format)
+    };
+    planes.iter().find(fits).map(|p| p.id)
+}
+
 /// How many thousandths of a refresh a second this mode makes.
 pub fn millihertz(mode: &ModeInfo) -> u64 {
     let mut lines = u64::from(mode.vtotal) * u64::from(mode.htotal);

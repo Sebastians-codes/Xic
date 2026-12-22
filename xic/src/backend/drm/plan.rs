@@ -85,8 +85,8 @@ fn plane_props(all: &[Property]) -> io::Result<PlaneProps> {
     })
 }
 
-/// A cursor plane and what is set on it; `None` if it will not say, which
-/// leaves the pointer to the picture.
+/// A small plane and what is set on it; `None` if it will not say, which
+/// leaves what it would show to the picture.
 fn overlay(card: &Card, plane: u32) -> Option<Overlay> {
     let all = card.properties(plane, uapi::OBJECT_PLANE);
     let props = all.and_then(|all| plane_props(&all));
@@ -115,10 +115,12 @@ pub fn plans(
             crate::log!(Level::Warn, "{}: no CRTC left for it", connector.name());
             continue;
         };
-        let taken: Vec<u32> = found.iter().filter_map(|p| p.pipe.cursor_plane()).collect();
+        let taken: Vec<u32> = found.iter().flat_map(|p| p.pipe.small_planes()).collect();
         let cursor = choose::cursor_plane(&planes, feed.crtc, ARGB8888, &taken);
+        let above = choose::overlay_plane(&planes, feed.crtc, ARGB8888, &taken);
         let mut made = plan(card, connector, feed, crtcs[feed.crtc], &makers)?;
         made.pipe.pointer = cursor.and_then(|plane| overlay(card, plane));
+        made.pipe.above = above.and_then(|plane| overlay(card, plane));
         let size = made.pipe.pointer.and_then(|_| card.cursor_size());
         made.cursor_size = size;
         found.push(made);
@@ -151,6 +153,7 @@ fn plan(
         in_fence: property(&of_plane, "IN_FENCE_FD").map(|p| p.0),
         vrr: property(&of_crtc, "VRR_ENABLED").map(|p| p.0),
         pointer: None,
+        above: None,
     };
     let capable = property(&of_connector, "vrr_capable").is_some_and(|p| p.1 != 0);
     let name = connector.name();

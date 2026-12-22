@@ -8,7 +8,7 @@ use crate::backend::drm::uapi;
 use crate::log::Level;
 
 impl Screen {
-    /// Darkens the cursor plane and fixes the refresh rate, by a commit that
+    /// Darkens the small planes and fixes the refresh rate, by a commit that
     /// does not block.
     pub(in crate::backend::drm) fn quiet(&mut self, card: &Card) {
         let request = self.quieting();
@@ -32,11 +32,15 @@ impl Screen {
     /// What `quiet` has to say.
     fn quieting(&self) -> Request {
         let mut request = Request::default();
-        if self.has_cursor() {
-            self.plan.pipe.cursor(&mut request, None);
+        let pipe = &self.plan.pipe;
+        if self.pointer.is_some() {
+            pipe.small(pipe.pointer, &mut request, None);
+        }
+        if self.above.is_some() {
+            pipe.small(pipe.above, &mut request, None);
         }
         if self.vrr.on() {
-            self.plan.pipe.vary(&mut request, false);
+            pipe.vary(&mut request, false);
         }
         request
     }
@@ -45,9 +49,9 @@ impl Screen {
     /// something replaces them, and no display goes dark for their going.
     pub(in crate::backend::drm) fn leave_lit(&self, card: &Card) {
         let own = self.scanout.iter().map(|s| s.framebuffer);
-        // The cursor's too: should its plane not have been darkened.
+        // The small planes' too: should they not have been darkened.
         let all = own.chain(self.direct.framebuffers());
-        for framebuffer in all.chain(self.cursor_framebuffers()) {
+        for framebuffer in all.chain(self.small_framebuffers()) {
             if let Err(error) = card.close_framebuffer(framebuffer) {
                 crate::log!(Level::Debug, "{}: not closed: {error}", self.plan.name);
             }

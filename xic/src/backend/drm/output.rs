@@ -274,6 +274,7 @@ impl Drm {
             return Ok(Presented::Done);
         };
         let how = (again, direct);
+        screen.now = self.clock.now();
         let shown = screen.present(&mut self.gpu, &self.card, &kept, scene, how, pixels)?;
         if shown == Presented::Later {
             screen.want = true;
@@ -293,7 +294,7 @@ impl Drm {
     /// is to be let go.
     pub fn due(&self) -> Option<Duration> {
         let now = self.replug.then_some(Duration::ZERO);
-        let cursors = self.screens.iter().filter_map(Screen::cursor_due);
+        let cursors = self.screens.iter().filter_map(Screen::small_due);
         now.or_else(|| self.retry.into_iter().chain(cursors).min())
     }
 
@@ -428,7 +429,7 @@ impl Drm {
         for screen in &mut self.screens {
             screen.flips.resume();
             screen.vrr.resume();
-            screen.resume_cursor();
+            screen.resume_small();
             screen.tearing.resume();
             screen.want = true;
         }

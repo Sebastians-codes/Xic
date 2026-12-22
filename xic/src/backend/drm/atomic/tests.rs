@@ -17,6 +17,7 @@ fn pipe() -> Pipe {
         in_fence: Some(40),
         vrr: None,
         pointer: None,
+        above: None,
     }
 }
 
@@ -170,7 +171,11 @@ fn pointed() -> Pipe {
 #[test]
 fn a_cursor_is_shown_whole_where_it_lies_also_off_the_monitor() {
     let mut request = Request::default();
-    pointed().cursor(&mut request, Some(on_plane((-3, 20), 256)));
+    pointed().small(
+        pointed().pointer,
+        &mut request,
+        Some(on_plane((-3, 20), 256)),
+    );
     let arrays = request.arrays();
     assert_eq!(arrays.objects, [9]);
     assert_eq!(arrays.properties, [50, 51, 52, 53, 54, 55, 56, 57, 58, 59]);
@@ -182,18 +187,33 @@ fn a_cursor_is_shown_whole_where_it_lies_also_off_the_monitor() {
 #[test]
 fn a_cursor_darkens_with_its_plane_and_with_the_whole_way() {
     let mut request = Request::default();
-    pointed().cursor(&mut request, None);
+    pointed().small(pointed().pointer, &mut request, None);
     assert_eq!(request.to_string(), "9{50=0 51=0}");
     assert!(pointed().off().to_string().starts_with("9{50=0 51=0}"));
     let mut without = Request::default();
-    pipe().cursor(&mut without, Some(on_plane((0, 0), 64)));
+    pipe().small(pipe().pointer, &mut without, Some(on_plane((0, 0), 64)));
     assert!(without.is_empty(), "no plane for it");
 }
 
 #[test]
 fn an_object_can_be_taken_out_of_a_request() {
     let mut request = pipe().flip(7, None);
-    pointed().cursor(&mut request, None);
+    pointed().small(pointed().pointer, &mut request, None);
     request.remove(9);
     assert_eq!(request, pipe().flip(7, None));
+}
+
+#[test]
+fn both_planes_beside_the_primary_one_go_dark_with_the_way() {
+    let above = Overlay {
+        plane: 8,
+        ..pointed().pointer.unwrap_or_default()
+    };
+    let way = Pipe {
+        above: Some(above),
+        ..pointed()
+    };
+    assert_eq!(way.small_planes().collect::<Vec<_>>(), [9, 8]);
+    let said = way.off().to_string();
+    assert!(said.starts_with("9{50=0 51=0} 8{50=0 51=0}"), "{said}");
 }

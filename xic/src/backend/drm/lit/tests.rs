@@ -17,6 +17,7 @@ fn way(connector: u32, fed: u32) -> Pipe {
     Pipe {
         vrr: None,
         pointer: None,
+        above: None,
         connector: ids(connector).0,
         crtc: ids(fed).1,
         plane: ids(fed).2,

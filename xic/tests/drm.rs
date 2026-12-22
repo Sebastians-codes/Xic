@@ -136,13 +136,30 @@ fn accepts_dumb_buffers_for_every_displays_cursor_plane() {
     let (_, card, plans) = plan::find(None, None).expect("a card with a display");
     let mut planes = Vec::new();
     for plan in &plans {
-        let plane = plan.pipe.cursor_plane().expect("a cursor plane");
+        let plane = plan.pipe.pointer.map(|o| o.plane).expect("a cursor plane");
         let size = plan.cursor_size.expect("its buffers' size");
         println!("{}: cursor plane {plane}, buffers of {size:?}", plan.name);
         planes.push(plane);
         let mut buffer = Dumb::new(&card, size, ARGB8888).expect("a dumb buffer");
         buffer.write(&vec![0x8040_2010; (size.0 * size.1) as usize]);
         assert!(buffer.framebuffer != 0);
+        buffer.remove(&card);
+    }
+    planes.dedup();
+    assert_eq!(planes.len(), plans.len(), "one of its own for each");
+}
+
+/// The same for what lies over a game, on the planes that are left.
+#[test]
+fn accepts_dumb_buffers_for_every_displays_overlay_plane() {
+    let (_, card, plans) = plan::find(None, None).expect("a card with a display");
+    let mut planes = Vec::new();
+    for plan in &plans {
+        let plane = plan.pipe.above.map(|o| o.plane).expect("an overlay plane");
+        let size = xic::config::OVERLAY_SIZE;
+        println!("{}: overlay plane {plane}, buffers of {size:?}", plan.name);
+        planes.push(plane);
+        let buffer = Dumb::new(&card, size, ARGB8888).expect("a dumb buffer");
         buffer.remove(&card);
     }
     planes.dedup();

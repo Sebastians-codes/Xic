@@ -208,3 +208,21 @@ fn accepts_a_cursor_plane_of_the_crtc_and_rejects_all_others() {
         "its format"
     );
 }
+
+#[test]
+fn accepts_an_overlay_plane_of_the_crtc_and_rejects_primary_cursor_and_taken_ones() {
+    let cursor = Plane {
+        cursor: true,
+        ..plane_of(2, 3, false, &[XRGB8888])
+    };
+    let planes = [
+        plane_of(1, 3, true, &[XRGB8888]),
+        cursor,
+        plane_of(3, 1, false, &[XRGB8888]),
+        plane_of(4, 2, false, &[XRGB8888]),
+    ];
+    assert_eq!(overlay_plane(&planes, 0, XRGB8888, &[]), Some(3));
+    assert_eq!(overlay_plane(&planes, 1, XRGB8888, &[]), Some(4));
+    assert_eq!(overlay_plane(&planes, 0, XRGB8888, &[3]), None);
+    assert_eq!(overlay_plane(&planes, 0, XRGB8888 + 1, &[]), None);
+}

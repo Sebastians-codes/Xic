@@ -3,6 +3,7 @@
 //! stays the display's until given back.
 
 mod client;
+mod panel;
 #[path = "client/sharing.rs"]
 mod sharing;
 
@@ -15,6 +16,7 @@ use sharing::{Sharing, TILED, sharing};
 use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
 use wire::proto::wp_tearing_control_v1::{self as tearing, presentation_hint};
+use wire::proto::zwlr_layer_shell_v1::layer;
 use wire::proto::{Iface, wl_pointer, xdg_toplevel};
 use xic::backend::Event;
 use xic::backend::drm::cursor::Sprite;
@@ -22,7 +24,7 @@ use xic::backend::fence::Fake;
 use xic::backend::xcursor::Themes;
 use xic::event_loop::Input;
 use xic::render::cpu::Pixels;
-use xic::render::scene::{SurfaceKey, sole};
+use xic::render::scene::{Content, SurfaceKey, beneath, sole};
 use xic::server::Lent;
 use xic::surface::dmabuf::ARGB;
 
@@ -355,4 +357,36 @@ fn accepts_a_surfaces_wish_to_tear_and_rejects_it_taken_back() {
     let buffer = game.buffer(SCREEN);
     game.show(buffer);
     assert!(!game.tears());
+}
+
+/// A notification: a layer surface over everything, in shared memory.
+#[test]
+fn a_notification_over_a_game_fits_the_overlay_plane_and_leaves_the_game_whole() {
+    let mut game = Game::new();
+    game.fullscreen();
+    let alone = game.found().expect("to scan out");
+    let mut shell = panel::panel(&mut game.s.server);
+    let mut asked = panel::ask(layer::OVERLAY, panel::CORNER, (500, 144), panel::WHITE);
+    asked.zone = -1;
+    let up = shell.map(&mut game.s.server, asked);
+    game.arrive();
+    assert_eq!(game.found(), None, "it lies over the game");
+    let (width, height) = xic::config::OVERLAY_SIZE;
+    let mut sprite = Sprite::new((width, height));
+    let apart = game.s.server.with_pixels(|scene, pixels| {
+        let (count, key) = beneath(scene, |key| pixels.image(key))?;
+        let over = scene.elements[count..].iter();
+        let over: Vec<_> = over
+            .filter(|e| !matches!(e.content, Content::Backdrop(_)))
+            .copied()
+            .collect();
+        let placed = sprite.draw(&over, pixels)?;
+        Some((key, placed.at))
+    });
+    assert_eq!(apart, Some((alone, (0, 0))));
+    let row = &sprite.pixels()[..width as usize];
+    assert_eq!((row[0], row[499], row[500]), (0xffff_ffff, 0xffff_ffff, 0));
+    shell.unmap(&mut game.s.server, up);
+    game.arrive();
+    assert_eq!(game.found(), Some(alone));
 }

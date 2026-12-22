@@ -14,7 +14,7 @@ use crate::backend::nested::Presented;
 use crate::config;
 use crate::log::Level;
 use crate::render::cpu::{self, Pixels};
-use crate::render::scene::{self, Refused, Scene};
+use crate::render::scene::{self, Refused, Scene, SurfaceKey};
 use crate::surface::dmabuf::{ABGR, ARGB, Dmabuf, XBGR, XRGB};
 
 /// The most buffers whose verdict is remembered: a client's swapchain is a
@@ -145,8 +145,10 @@ struct Known {
 pub(super) struct Direct {
     /// The buffers asked about, the one used last at the end.
     known: Vec<Known>,
-    /// The picture last shown this way.
+    /// The picture last shown this way, without what lay over it.
     holds: Scene,
+    /// The one to show, reused.
+    base: Scene,
     /// The last commit was of a client's buffer.
     pub(super) scanning: bool,
     /// Why the last picture was composed; `None` if it was scanned out or
@@ -302,13 +304,36 @@ impl Screen {
         if self.flips.modeset_due() {
             return Ok(None);
         }
-        let key = match scene::why_not(scene, |key| pixels.image(key)) {
-            Ok(key) => key,
-            Err(refused) => {
-                self.composed_because(Some(Why::Scene(refused)));
-                return Ok(None);
+        let mut base = std::mem::take(&mut self.direct.base);
+        base.copy_from(scene);
+        let found = scene::why_not(scene, |key| pixels.image(key));
+        let shown = match found {
+            Ok(key) => {
+                self.nothing_above();
+                self.straight(gpu, card, (&base, key), again, pixels)
             }
+            // Or with what lies over it on a plane of its own.
+            Err(refused) => match self.aside(card, scene, &mut base, pixels) {
+                Some(key) => self.straight(gpu, card, (&base, key), again, pixels),
+                None => {
+                    self.composed_because(Some(Why::Scene(refused)));
+                    Ok(None)
+                }
+            },
         };
+        self.direct.base = base;
+        shown
+    }
+
+    /// Shows the buffer of surface `key`, which is all of `scene`.
+    fn straight(
+        &mut self,
+        gpu: &mut Gpu,
+        card: &Card,
+        (scene, key): (&Scene, SurfaceKey),
+        again: bool,
+        pixels: &mut impl Pixels,
+    ) -> io::Result<Option<Presented>> {
         let Some(dmabuf) = pixels.dmabuf(key) else {
             self.composed_because(Some(Why::Scene(Refused::NotDmabuf)));
             return Ok(None);
@@ -318,9 +343,9 @@ impl Screen {
             Some(Source::Client { serial, .. }) => Some(serial),
             _ => None,
         };
-        if front == Some(serial) && !again && self.vrr.change().is_none() {
+        if front == Some(serial) && self.vrr.change().is_none() {
             cpu::damage(Some(&self.direct.holds), scene, &mut self.changed);
-            if self.changed.is_empty() {
+            if self.changed.is_empty() && (self.wait_above(again) || !again) {
                 self.want = false;
                 return Ok(Some(Presented::Done));
             }

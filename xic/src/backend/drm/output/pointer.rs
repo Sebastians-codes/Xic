@@ -20,7 +20,7 @@ impl Drm {
     pub fn move_pointers(&mut self) -> io::Result<()> {
         let now = self.clock.now();
         for screen in &mut self.screens {
-            screen.move_cursor(&mut self.gpu, &self.card, now)?;
+            screen.move_small(&mut self.gpu, &self.card, now)?;
         }
         self.heed()
     }

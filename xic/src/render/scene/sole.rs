@@ -97,10 +97,37 @@ pub fn why_not(
     scene: &Scene,
     image: impl FnOnce(SurfaceKey) -> Option<Image>,
 ) -> Result<SurfaceKey, Refused> {
-    let size = scene.size;
     // The topmost element that shows at all.
-    let top = scene.elements.iter().rposition(|e| on(e, size));
-    let top = top.ok_or(Refused::Empty)?;
+    let top = scene.elements.iter().rposition(|e| on(e, scene.size));
+    whole(scene, top.ok_or(Refused::Empty)?, image)
+}
+
+/// How many elements of a fullscreen window's `scene` are its picture, where
+/// the last of them is a surface that could be the monitor's whole picture
+/// but for the rest, all clients' surfaces, lying over it: those may be
+/// shown apart, by another plane. `None` if there is no such surface, or
+/// nothing over it.
+pub fn beneath(
+    scene: &Scene,
+    image: impl FnOnce(SurfaceKey) -> Option<Image>,
+) -> Option<(usize, SurfaceKey)> {
+    let (elements, size) = (&scene.elements, scene.size);
+    let filling = |e: &Element| matches!(e.content, Content::Surface(_)) && covers(e.rect, size);
+    let top = elements.iter().rposition(filling)?;
+    let mut over = elements[top + 1..].iter().filter(|e| on(e, size));
+    let clients = |e: &Element| matches!(e.content, Content::Surface(_) | Content::Backdrop(_));
+    let apart = scene.fullscreen && over.clone().all(clients) && over.next().is_some();
+    let key = apart.then(|| whole(scene, top, image).ok()).flatten()?;
+    Some((top + 1, key))
+}
+
+/// Whether the element at `top`, were nothing over it, is the whole picture.
+fn whole(
+    scene: &Scene,
+    top: usize,
+    image: impl FnOnce(SurfaceKey) -> Option<Image>,
+) -> Result<SurfaceKey, Refused> {
+    let size = scene.size;
     let element = &scene.elements[top];
     let Content::Surface(shown) = element.content else {
         return Err(Refused::Ours);

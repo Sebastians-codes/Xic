@@ -1,13 +1,14 @@
-//! The pointer as a cursor plane's picture: its elements laid into a buffer of
-//! the plane's size, premultiplied alpha and all. Pure: pixels come from
+//! The pointer as a cursor plane's picture, or what lies over a game as an
+//! overlay plane's: the elements laid into a buffer of the plane's size, premultiplied alpha and all. Pure: pixels come from
 //! whoever has them.
 
 use layout::{Rect, Size};
 
 use crate::render::cpu::{Image, Pixels};
+use crate::render::round;
 use crate::render::scene::{Content, Element, Shown, intersection};
 
-/// A wider buffer than this is no cursor.
+/// A wider buffer than this is not for a small plane.
 const WIDEST: i32 = 1024;
 
 #[derive(Default)]
@@ -32,7 +33,7 @@ pub struct Placed {
     pub redrawn: bool,
 }
 
-/// Drawn over what lies under just as it is, from a buffer the right way up.
+/// Drawn over what lies under as it is, but for rounded corners, from a buffer the right way up.
 fn plain(element: &Element) -> Option<Shown> {
     let Content::Surface(shown) = element.content else {
         return None;
@@ -40,7 +41,7 @@ fn plain(element: &Element) -> Option<Shown> {
     let whole = element
         .clip
         .is_none_or(|c| intersection(c, element.rect) == element.rect);
-    let unchanged = element.scale == 1.0 && element.opacity >= 1.0 && element.corner_radius == 0;
+    let unchanged = element.scale == 1.0 && element.opacity >= 1.0;
     (whole && unchanged && shown.transform.is_normal()).then_some(shown)
 }
 
@@ -62,6 +63,15 @@ fn blend(under: u32, over: u32) -> u32 {
     let channel = |shift: u32| {
         let (u, o) = ((under >> shift) & 0xff, (over >> shift) & 0xff);
         (o + (u * rest + 127) / 255).min(255) << shift
+    };
+    channel(24) | channel(16) | channel(8) | channel(0)
+}
+
+/// A premultiplied pixel of which only `part` is there.
+fn faded(pixel: u32, part: f32) -> u32 {
+    let channel = |shift: u32| {
+        let value = ((pixel >> shift) & 0xff) as f32 * part;
+        (value.round() as u32) << shift
     };
     channel(24) | channel(16) | channel(8) | channel(0)
 }
@@ -119,13 +129,20 @@ impl Sprite {
             };
             let found = pixels.image(shown.key);
             let found = found.filter(|i| i.import.is_none() && (1..=WIDEST).contains(&i.width));
-            found.is_some_and(|image| self.lay(element.rect, shown, image, pixels))
+            found.is_some_and(|image| self.lay(element, shown, image, pixels))
         })
     }
 
-    /// Lays one surface over the picture at `rect`; false if its pixels are
+    /// Lays one surface over the picture where it lies; false if its pixels are
     /// gone.
-    fn lay(&mut self, rect: Rect, shown: Shown, image: Image, pixels: &mut impl Pixels) -> bool {
+    fn lay(
+        &mut self,
+        element: &Element,
+        shown: Shown,
+        image: Image,
+        pixels: &mut impl Pixels,
+    ) -> bool {
+        let (rect, radius) = (element.rect, element.corner_radius);
         let sampling = shown.sampling((rect.size.w, rect.size.h));
         let within = |axis: usize, at: i32, most: i32| {
             let pixel = sampling.position(axis, at) >> 16;
@@ -144,8 +161,13 @@ impl Sprite {
             let Some(under) = self.pixels.get_mut(start..start + rect.size.w as usize) else {
                 return false;
             };
+            let corners = round::corners_in(rect, radius, rect.loc.y + y);
             for (x, under) in (0..).zip(under) {
-                let over = self.row[within(0, x, image.width) as usize] | solid;
+                let mut over = self.row[within(0, x, image.width) as usize] | solid;
+                if x < corners || x >= rect.size.w - corners {
+                    let part = round::coverage(rect, radius, rect.loc.x + x, rect.loc.y + y);
+                    over = faded(over, part);
+                }
                 *under = blend(*under, over);
             }
         }

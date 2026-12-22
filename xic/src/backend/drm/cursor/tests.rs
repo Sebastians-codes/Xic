@@ -94,21 +94,21 @@ fn a_commit_of_its_own_is_due_just_before_the_next_refresh_and_stays_due_then() 
     let mut cursor = Cursor::default();
     cursor.want(Some((0, 0)), true);
     let last = 100 * MS;
-    cursor.arm(103 * MS, Some(last), PERIOD, None);
+    cursor.arm(103 * MS, Some(last), PERIOD, None, false);
     assert_eq!(cursor.due(), Some(110 * MS - MARGIN));
     // Another motion does not put it off.
     cursor.want(Some((1, 0)), false);
-    cursor.arm(109 * MS, Some(last), PERIOD, None);
+    cursor.arm(109 * MS, Some(last), PERIOD, None, false);
     assert_eq!(cursor.due(), Some(110 * MS - MARGIN));
     // Too close to a refresh, and long after the last: the one after.
     cursor.forget();
-    cursor.arm(109 * MS, Some(last), PERIOD, None);
+    cursor.arm(109 * MS, Some(last), PERIOD, None, false);
     assert_eq!(cursor.due(), Some(120 * MS - MARGIN));
     cursor.forget();
-    cursor.arm(1003 * MS, Some(last), PERIOD, None);
+    cursor.arm(1003 * MS, Some(last), PERIOD, None, false);
     assert_eq!(cursor.due(), Some(1010 * MS - MARGIN));
     cursor.forget();
-    cursor.arm(5 * MS, None, PERIOD, None);
+    cursor.arm(5 * MS, None, PERIOD, None, false);
     assert_eq!(cursor.due(), Some(5 * MS));
 }
 
@@ -116,7 +116,7 @@ fn a_commit_of_its_own_is_due_just_before_the_next_refresh_and_stays_due_then() 
 fn with_nothing_to_tell_nothing_is_due() {
     let mut cursor = Cursor::default();
     shown(&mut cursor, (0, 0), true);
-    cursor.arm(5 * MS, Some(MS), PERIOD, None);
+    cursor.arm(5 * MS, Some(MS), PERIOD, None, false);
     assert_eq!(cursor.due(), None);
 }
 
@@ -124,10 +124,10 @@ fn with_nothing_to_tell_nothing_is_due() {
 fn where_refreshes_wait_for_pictures_the_pointer_waits_for_them_too() {
     let mut cursor = Cursor::default();
     cursor.want(Some((0, 0)), true);
-    cursor.arm(103 * MS, Some(100 * MS), PERIOD, Some(33 * MS));
+    cursor.arm(103 * MS, Some(100 * MS), PERIOD, Some(33 * MS), false);
     assert_eq!(cursor.due(), Some(133 * MS));
     cursor.forget();
-    cursor.arm(500 * MS, Some(100 * MS), PERIOD, Some(33 * MS));
+    cursor.arm(500 * MS, Some(100 * MS), PERIOD, Some(33 * MS), false);
     assert_eq!(cursor.due(), Some(500 * MS));
 }
 
@@ -141,7 +141,7 @@ fn rejects_a_commit_of_its_own_while_a_client_fills_every_refresh() {
     }
     let last = PERIOD * 13;
     cursor.want(Some((0, 0)), true);
-    cursor.arm(last + MS, Some(last), PERIOD, None);
+    cursor.arm(last + MS, Some(last), PERIOD, None, false);
     let due = cursor.due().unwrap();
     assert_eq!(due, last + PERIOD - MARGIN);
     assert!(!cursor.turn(due, Some(last), PERIOD, false));
@@ -164,4 +164,20 @@ fn accepts_a_commit_of_its_own_between_a_slow_clients_pictures() {
     // Where the refresh starts with the commit, it is judged as of now.
     assert!(cursor.turn(last + 2 * PERIOD, Some(last), PERIOD, true));
     assert!(!cursor.turn(PERIOD * 31, Some(last), PERIOD, true));
+}
+
+#[test]
+fn a_refresh_waited_for_is_due_with_nothing_to_tell_until_one_is_told_of() {
+    let mut cursor = Cursor::default();
+    shown(&mut cursor, (0, 0), true);
+    cursor.arm(103 * MS, Some(100 * MS), PERIOD, None, false);
+    assert_eq!(cursor.due(), None);
+    cursor.arm(103 * MS, Some(100 * MS), PERIOD, Some(33 * MS), true);
+    assert_eq!(
+        cursor.due(),
+        Some(133 * MS),
+        "after the game's next pictures"
+    );
+    cursor.told_nothing();
+    assert_eq!(cursor.due(), None);
 }

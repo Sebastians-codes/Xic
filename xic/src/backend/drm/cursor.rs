@@ -55,6 +55,11 @@ impl Cursor {
         !self.broken
     }
 
+    /// Whether the plane shows something or is to.
+    pub fn used(&self) -> bool {
+        self.at.is_some() || matches!(self.told, Some((Some(_), _)))
+    }
+
     /// Wants the picture at `at`, or none; `redrawn` says it looks other
     /// than before.
     pub fn want(&mut self, at: Option<(i32, i32)>, redrawn: bool) {
@@ -131,14 +136,16 @@ impl Cursor {
     /// time from one to the next have it. `slow`, where the refresh waits
     /// for pictures, holds it back that long after the last, so that the
     /// pointer starts no refresh of its own while pictures keep coming.
+    /// `awaited` says a refresh is waited for even with nothing to tell.
     pub fn arm(
         &mut self,
         now: Duration,
         vblank: Option<Duration>,
         period: Duration,
         slow: Option<Duration>,
+        awaited: bool,
     ) {
-        if self.step().is_none() {
+        if self.step().is_none() && !awaited {
             self.due = None;
         } else if self.due.is_none() {
             self.due = Some(match (vblank, slow) {
@@ -146,6 +153,14 @@ impl Cursor {
                 (Some(last), None) => before_refresh(now, last, period),
                 (None, _) => now,
             });
+        }
+    }
+
+    /// A commit with nothing for the plane went through, telling of the
+    /// refresh too: nothing is due any more unless there is something to tell.
+    pub fn told_nothing(&mut self) {
+        if self.step().is_none() {
+            self.due = None;
         }
     }
 
