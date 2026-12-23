@@ -64,6 +64,7 @@ impl Server {
         match &buffer.memory {
             Memory::Pool(_) => Some(Target::Memory),
             Memory::Dmabuf(dmabuf) => duplicate(dmabuf).ok().map(Target::Dmabuf),
+            Memory::Pixel(_) => None,
         }
     }
 

@@ -96,7 +96,7 @@ pub fn release(cx: &mut Cx<'_>, buffer: crate::surface::BufferId, number: u32) {
     let resources = &mut *cx.resources;
     let found = resources.shm.buffer(buffer).and_then(|b| match &b.memory {
         Memory::Dmabuf(dmabuf) => dmabuf.planes.first(),
-        Memory::Pool(_) => None,
+        Memory::Pool(_) | Memory::Pixel(_) => None,
     });
     resources.sync.release(number, found.map(|p| p.fd.as_fd()));
 }

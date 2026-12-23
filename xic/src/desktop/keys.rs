@@ -5,7 +5,7 @@ use std::time::Duration;
 use layout::{Action, Vertical};
 
 use super::Desktop;
-use crate::input::bindings::{self, Command, Session, Spawn, Switch};
+use crate::input::bindings::{self, Command, Session, Spawn, Switch, key};
 use crate::input::keyboard;
 use crate::server::Order;
 
@@ -25,6 +25,12 @@ impl Desktop {
     pub(super) fn press(&mut self, code: u32) {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
+        // Esc ends a drag, and is no client's.
+        if code == key::ESC && self.drag_cursor().is_some() {
+            self.cancel_drag();
+            self.swallow(code);
+            return;
+        }
         // No client can keep a bind from us: an inhibitor covers only what
         // needs no Mod, and every bind we have needs it, is Alt+Tab or is a
         // key of its own.
@@ -54,6 +60,7 @@ impl Desktop {
         self.run(command);
     }
 
+    /// This key's release is not for the clients either.
     fn swallow(&mut self, code: u32) {
         if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
             self.swallowed.push(code);
@@ -63,9 +70,13 @@ impl Desktop {
     /// Does what a key is bound to, on its press and each repeat.
     pub(super) fn run(&mut self, command: Command) {
         match command {
-            Command::Layout(action) => {
+            Command::Layout(mut action) => {
                 // Another bind while choosing: what it does stands.
                 self.switcher.stay();
+                // A lifted tile is floating already: it is to stay so.
+                if action == Action::ToggleFloating {
+                    action = self.grab.keep().unwrap_or(action);
+                }
                 self.apply(action);
             }
             // The demo's windows are what a terminal would be.

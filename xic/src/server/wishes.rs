@@ -77,6 +77,14 @@ pub enum Wish {
         window: WindowRef,
         on: bool,
     },
+    /// The user took hold of a window's title bar or border: move it, or
+    /// with `edges` (`xdg_toplevel.resize_edge`) resize it, while `button`
+    /// is down.
+    Grab {
+        window: WindowRef,
+        button: u32,
+        edges: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

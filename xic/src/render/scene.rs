@@ -18,7 +18,7 @@ use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
 pub use windows::{Cover, cover};
-use windows::{floats, rings, shadows, tiles};
+use windows::{drop_hint, floats, rings, shadows, tiles};
 
 use super::blur::Blur;
 use crate::config;
@@ -433,6 +433,7 @@ where
         floats(elements, stage, workspace, &paint, &mut contents, true);
     }
     closing(elements, stage, &mut kept, &opaque, |c| !under(c));
+    elements.extend(drop_hint(stage));
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }

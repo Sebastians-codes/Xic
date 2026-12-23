@@ -4,12 +4,12 @@
 mod client;
 
 use client::{Seen, Shell, TestClient, Window, pool_file, screen};
-use wire::proto::{wl_keyboard, wl_region, wl_subsurface, wl_surface};
+use wire::proto::{wl_keyboard, wl_pointer, wl_region, wl_subsurface, wl_surface};
 use wire::proto::{xdg_popup, xdg_positioner, xdg_surface, xdg_wm_base};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
-use xic::server::PING_TIMEOUT;
+use xic::server::{Cursor, PING_TIMEOUT};
 
 const LOGO: u32 = 0x40;
 const A: u32 = 30;
@@ -180,12 +180,74 @@ fn the_surface_under_the_pointer_gets_it_in_its_own_coordinates() {
     assert!(c.seen.contains(&Seen::Motion(11, 20)));
     button(&mut server, &mut c, true);
     button(&mut server, &mut c, false);
-    assert!(c.seen.contains(&Seen::Button {
-        code: LEFT_BUTTON,
-        pressed: true
-    }));
+    let pressed = |s: &Seen| {
+        matches!(
+            s,
+            Seen::Button {
+                code: LEFT_BUTTON,
+                pressed: true,
+                ..
+            }
+        )
+    };
+    assert!(c.seen.iter().any(pressed));
     point(&mut server, &mut c, AT + 500, AT + 500);
     assert!(c.seen.contains(&Seen::Unpointed(window.surface)));
+}
+
+#[test]
+fn a_pointer_bound_under_the_pointer_is_told_where_it_is() {
+    let (mut server, mut c, s, window) = pointing(100, 100);
+    point(&mut server, &mut c, AT + 10, AT + 20);
+    let serial = c.pointer_serial;
+    c.seen.clear();
+    let late = c.pointer(s);
+    c.roundtrip(&mut server);
+    let entered = Seen::Pointed {
+        surface: window.surface,
+        at: (10, 20),
+    };
+    // Only the new one: the other has been there all along.
+    assert_eq!(c.seen.iter().filter(|e| **e == entered).count(), 1);
+    // One visit of the pointer, one serial: either pointer may set the cursor.
+    assert_eq!(c.pointer_serial, serial);
+    c.send(|out| wl_pointer::req::set_cursor(out, late, serial, None, 0, 0));
+    c.roundtrip(&mut server);
+    assert_eq!(server.server().shared.cursor, Cursor::Hidden);
+}
+
+#[test]
+fn a_pointer_bound_elsewhere_is_told_nothing() {
+    let (mut server, mut c, s, _) = pointing(100, 100);
+    let mut other = TestClient::connect(&mut server);
+    other.get_registry();
+    other.roundtrip(&mut server);
+    let theirs = other.shell();
+    let pointed = |c: &TestClient| c.seen.iter().any(|e| matches!(e, Seen::Pointed { .. }));
+    // Over no surface at all.
+    point(&mut server, &mut c, AT + 500, AT + 500);
+    c.seen.clear();
+    c.pointer(s);
+    c.roundtrip(&mut server);
+    assert!(!pointed(&c));
+    // Over another client's.
+    point(&mut server, &mut c, AT + 10, AT + 10);
+    other.pointer(theirs);
+    other.roundtrip(&mut server);
+    assert!(!pointed(&other));
+}
+
+#[test]
+fn a_keyboard_bound_while_focused_is_told_of_the_focus() {
+    let (mut server, mut c, s) = setup();
+    let window = window(&mut server, &mut c, s, 100, 100);
+    c.seen.clear();
+    let late = c.keyboard(s);
+    c.roundtrip(&mut server);
+    assert!(c.seen.contains(&Seen::Entered {
+        keyboard: late,
+        surface: window.surface
+    }));
 }
 
 #[test]

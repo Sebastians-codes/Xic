@@ -77,10 +77,40 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         Request::SetFullscreen { .. } => fullscreen(cx, xdg, true),
         Request::UnsetFullscreen => fullscreen(cx, xdg, false),
         Request::SetMaximized | Request::UnsetMaximized => answer(cx, xdg),
-        Request::ShowWindowMenu { .. }
-        | Request::Move { .. }
-        | Request::Resize { .. }
-        | Request::SetMinimized => Ok(()),
+        Request::Move { serial, .. } => {
+            grab(cx, xdg, serial, None);
+            Ok(())
+        }
+        Request::Resize { serial, edges, .. } => match edges {
+            // Top or bottom and left or right, not both of a pair.
+            0 => Ok(()),
+            1 | 2 | 4..=6 | 8..=10 => {
+                grab(cx, xdg, serial, Some(edges));
+                Ok(())
+            }
+            _ => Err(Fault::protocol(id, error::INVALID_RESIZE_EDGE, "no edge")),
+        },
+        Request::ShowWindowMenu { .. } | Request::SetMinimized => Ok(()),
+    }
+}
+
+/// Passes on a drag the client's own decorations begin, if it names the
+/// press whose button is still down.
+fn grab(cx: &mut Cx<'_>, xdg: XdgId, serial: u32, edges: Option<u32>) {
+    let seat = &cx.shared.seat;
+    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
+    let pressed = seat.press == Some((cx.client, serial));
+    let button = seat.pressed;
+    if mapped && pressed && seat.buttons.contains(&button) {
+        let window = WindowRef {
+            client: cx.client,
+            xdg,
+        };
+        cx.shared.wishes.push(Wish::Grab {
+            window,
+            button,
+            edges,
+        });
     }
 }
 
@@ -184,7 +214,9 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
         return;
     };
     let was = std::mem::replace(&mut t.committed, size);
-    if !settled {
+    // A size it has yet to hear of is on its way: what it draws is stale.
+    let untold = t.told.is_some_and(|told| told.size != t.shape.size);
+    if !settled || untold {
         return;
     }
     if size != t.shape.size && t.late.is_some_and(|late| late.contains(&size)) {

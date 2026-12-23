@@ -314,3 +314,28 @@ fn fedup_puts_the_sessions_units_and_portals_in_place() {
     assert!(target.contains("BindsTo=graphical-session.target"));
     assert!(target.contains("plasma-polkit-agent.service"));
 }
+
+/// What only GNOME's portal has must be named, or `XDG_CURRENT_DESKTOP`'s
+/// GNOME starts it; the keyring's secrets must stay.
+#[test]
+fn no_portal_is_asked_that_needs_gnomes_shell() {
+    let conf = repo().join("dotfiles/xdg-desktop-portal/xic-portals.conf");
+    let conf = fs::read_to_string(conf).unwrap();
+    let asked = |interface: &str| {
+        let key = format!("org.freedesktop.impl.portal.{interface}=");
+        conf.lines().find_map(|l| l.strip_prefix(&key))
+    };
+    for interface in [
+        "RemoteDesktop",
+        "Background",
+        "Clipboard",
+        "GlobalShortcuts",
+        "InputCapture",
+        "Usb",
+        "Wallpaper",
+    ] {
+        assert_eq!(asked(interface), Some("none;"), "{interface}");
+    }
+    assert_eq!(asked("Secret"), Some("gnome-keyring;"));
+    assert!(!conf.contains("=gnome;"));
+}

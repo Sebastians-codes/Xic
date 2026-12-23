@@ -214,6 +214,15 @@ impl Desktop {
                     self.apply(Action::Activate(window));
                 }
             }
+            Wish::Grab {
+                window,
+                button,
+                edges,
+            } => {
+                if let Some(window) = self.clients.window(window) {
+                    self.client_grab(window, button, edges);
+                }
+            }
             Wish::Fullscreen { window, on } => {
                 if self.clients.settling.fullscreen(window, on) {
                     return;

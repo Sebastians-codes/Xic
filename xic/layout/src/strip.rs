@@ -35,6 +35,13 @@ impl Screen<'_> {
         width.clamp(1, (self.work.size.w - 2 * gaps).max(1))
     }
 
+    /// The share of the work area a column `width` pixels wide takes.
+    pub fn share_of(&self, width: Logical) -> f64 {
+        let gaps = self.config.gaps;
+        let span = f64::from((self.work.size.w - gaps).max(1));
+        f64::from(width.saturating_add(gaps)) / span
+    }
+
     /// Each column's strip x and width, left to right.
     pub fn spans<'a>(&'a self, ws: &'a Workspace) -> impl Iterator<Item = (Logical, Logical)> + 'a {
         let alone = ws.is_alone();

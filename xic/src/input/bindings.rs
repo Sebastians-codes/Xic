@@ -294,6 +294,12 @@ pub fn repeats(action: &Action) -> bool {
     )
 }
 
+/// Whether the held modifiers make a press of a pointer button a drag:
+/// `Mod` alone.
+pub fn drag(held: Held, alt_is_mod: bool) -> bool {
+    chord(held, alt_is_mod).is_some_and(|c| !c.shift && !c.alt)
+}
+
 /// Which way `Mod` plus the wheel steps through workspaces.
 pub fn wheel(down: bool, held: Held, alt_is_mod: bool) -> Option<Vertical> {
     let chord = chord(held, alt_is_mod)?;
