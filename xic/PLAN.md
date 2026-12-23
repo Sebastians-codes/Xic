@@ -772,6 +772,32 @@ commit-timing-v1, xwayland-satellite, screen capture via
 and explicit sync; Discord screen sharing works; Steam's own window works
 through satellite; the smoke list is all green.
 
+**What the user's apps ask for and xic lacks** (2026-12-23, from the interface
+names in their binaries and toolkits: a name says a program can use it, not
+that it must). Chromium is Brave, Discord, Vesktop and Spotify; ghostty and
+the gtk portal's dialogs are GTK 4 and 3; Wine is Proton's Wayland driver. mpv
+is not installed.
+
+| Protocol | Who names it | What xic does |
+| --- | --- | --- |
+| single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | to do: a colour, no texture |
+| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
+| alpha-modifier-v1 | Wine, SDL | to do: the element's opacity |
+| content-type-v1 | Chromium, Wine | to do: kept, steers nothing yet |
+| xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | to do: kept with the window |
+| color-management-v1 | nearly all | with HDR (M9) |
+| pointer-gestures-v1 | Chromium, GTK, Qt, SDL, hyq | with the touchpad gestures |
+| text-input-v3 | nearly all | only for input methods; the user runs none |
+| tablet-v2 | nearly all | later (M9): the user has none |
+| xdg-toplevel-icon-v1 | Chromium, GTK 4, Qt, SDL, Wine, foot | none: xiq takes icons from the app id's desktop file |
+| pointer-warp-v1 | Qt, SDL, Wine | later: games that lock the pointer don't need it |
+| xdg-toplevel-drag-v1 | Chromium, Qt | later: a tab dragged out drops as a window without it |
+| xdg-session-management | Chromium, GTK 4, Qt | none: workspaces are declared |
+| xdg-system-bell-v1 | GTK 4, Qt, foot, hyq | none |
+| xdg-toplevel-tag-v1 | foot, Wine | with window rules, if they want it |
+| xwayland-shell-v1 | satellite | none: it is for a compositor's own Xwayland |
+| kde blur, appmenu, server-decoration; frog colour; eglstream | hyq, Qt, Chromium, GTK, NVIDIA | none: a standard one serves, or it is dead |
+
 ### M7: Real hardware
 DRM/KMS atomic modesetting and page flips, cursor plane, direct scanout,
 overlay planes, VRR, async (tearing) flips, late composite scheduling, our
@@ -945,6 +971,8 @@ boots into xic, niri stays installed as the fallback.
   the lock (10 s at most) before it takes anything back. A nested xic leaves the host's session alone;
   under a bus of its own (`dbus-run-session`, `XIC_NESTED_BUS=1`) it tells
   that. Portals: `xic-portals.conf`, gtk for file choosers and settings.
+  What only GNOME's portal has (background, clipboard, global shortcuts, input
+  capture, USB, wallpaper) is `none`: it needs GNOME's shell, so it never starts.
 - **Screen capture:** `ext-image-copy-capture-v1` with monitors as sources
   (no windows, no cursor on its own), for the portal xic starts itself on the
   tty: `xic portal` (`backend/screencast/`), our own process for ScreenCast
