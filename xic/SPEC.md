@@ -215,7 +215,8 @@ leaving it covers the monitor as before.
   given back on return); the order of use changes only at the switch.
 - Held for 120 ms, the choice fades in on the focused monitor as a row of
   cards: the windows' live pictures in their own proportions, most recently
-  used first, the chosen one larger with the focus ring. More windows make
+  used first, each with the faint line the overview's rows have, the chosen
+  one larger with the focus ring. More windows make
   smaller cards; past the smallest, only those around the chosen one show,
   with three dots on each side where there are more.
   Under each are its icon and title, drawn by the shell into a surface xic

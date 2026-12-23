@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use layout::{Rect, Size, WindowId, Zoom};
 
+use crate::config::{OVERVIEW_BACKDROP_EDGE, OVERVIEW_BACKDROP_LINE};
 use crate::desktop::Desktop;
 use crate::desktop::clients::Clients;
 use crate::desktop::switcher::cards::{APART, Card, Cards, DOT, DOTS, RING};
@@ -242,6 +243,7 @@ impl Desktop {
         let chosen = self.switcher.chosen();
         for card in &self.shown.cards.shown {
             let picture = self.draw_picture(card, out, &mut contents);
+            out.push(edge(picture));
             if chosen == Some(card.window) {
                 let around = grown(picture, RING + APART);
                 out.push(scene::ring(
@@ -302,6 +304,16 @@ impl Desktop {
         }
         picture
     }
+}
+
+/// The faint line just inside a picture, as around the overview's rows: a
+/// dark window stands out from the panel by it.
+fn edge(picture: Rect) -> Element {
+    let (colour, opacity) = OVERVIEW_BACKDROP_EDGE;
+    let line = Content::Border(OVERVIEW_BACKDROP_LINE);
+    let mut edge = Element::new(line, picture, colour);
+    (edge.opacity, edge.corner_radius) = (opacity, PICTURE_RADIUS);
+    edge
 }
 
 /// The mark that the row goes on where it is.
