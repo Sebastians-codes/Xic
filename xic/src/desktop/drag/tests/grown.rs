@@ -39,7 +39,13 @@ fn held(code: u32, aside: i32) -> (Desktop, WindowId, Rect, (i32, i32)) {
 
 fn grow(desktop: &mut Desktop, size: (i32, i32)) {
     let window = client();
-    desktop.wish(Wish::Resized { window, size }, Duration::from_secs(1));
+    let answer = false;
+    let wish = Wish::Resized {
+        window,
+        size,
+        answer,
+    };
+    desktop.wish(wish, Duration::from_secs(1));
 }
 
 fn drag(desktop: &mut Desktop, x: i32, y: i32) {

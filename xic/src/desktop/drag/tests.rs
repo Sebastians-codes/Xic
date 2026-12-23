@@ -334,3 +334,29 @@ fn a_clients_gesture_is_cancelled_by_a_drag_and_none_begins_during_one() {
     assert!(!orders.iter().any(begun), "{orders:?}");
 }
 mod grown;
+
+#[test]
+fn mod_v_while_a_float_moves_ends_the_drag_and_docks_it() {
+    let mut desktop = desktop(1);
+    send(&mut desktop, Event::Modifiers(LOGO));
+    let v = |desktop: &mut Desktop| {
+        for pressed in [true, false] {
+            let code = key::V;
+            send(desktop, Event::Key { code, pressed });
+        }
+    };
+    v(&mut desktop);
+    let (window, float) = focused(&desktop);
+    pointer(&mut desktop, float.loc.x + 10, float.loc.y + 10);
+    button(&mut desktop, LEFT, true);
+    pointer(&mut desktop, float.loc.x + 40, float.loc.y + 30);
+    send(&mut desktop, Event::Frame);
+    v(&mut desktop);
+    assert_eq!(desktop.drag_cursor(), None);
+    pointer(&mut desktop, float.loc.x + 90, float.loc.y + 60);
+    send(&mut desktop, Event::Frame);
+    button(&mut desktop, LEFT, false);
+    assert!(!desktop.layout().is_floating(window));
+    v(&mut desktop);
+    assert_eq!(rect(&desktop, window).size, float.size);
+}

@@ -21,7 +21,11 @@ fn dialog(desk: &mut Desk, parent: Option<WindowId>, size: Size) -> WindowId {
 
 /// The client makes itself `size`: what it is told of that.
 fn grow(desk: &mut Desk, window: WindowId, size: Size) -> Vec<Size> {
-    let effects = desk.act(Action::ClientResized { window, size });
+    let effects = desk.act(Action::ClientResized {
+        window,
+        size,
+        answer: false,
+    });
     let told = effects.iter().filter_map(|e| match e {
         Effect::Configure {
             window: w, size, ..

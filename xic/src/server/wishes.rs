@@ -61,6 +61,9 @@ pub enum Wish {
     Resized {
         window: WindowRef,
         size: (i32, i32),
+        /// It may still be answering a size it was asked, not resizing of
+        /// its own accord.
+        answer: bool,
     },
     /// A mapped window has said anew what sizes it takes.
     Limits {

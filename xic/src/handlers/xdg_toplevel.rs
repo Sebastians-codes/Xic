@@ -300,14 +300,20 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     if !settled || untold {
         return;
     }
+    // A size it was asked and has not answered for good.
+    let answer = t.late.is_some();
     // Also a size drawn before, as of an app that takes whole cells only.
-    let drew = t.shape.floating && (was != size || size != t.shape.size);
+    let drew = answer && t.shape.floating && (was != size || size != t.shape.size);
     let resized = resized(t, was, size);
     if drew {
         cx.shared.wishes.push(Wish::Drawn { window, size });
     }
     if resized {
-        cx.shared.wishes.push(Wish::Resized { window, size });
+        cx.shared.wishes.push(Wish::Resized {
+            window,
+            size,
+            answer,
+        });
     }
 }
 
@@ -329,7 +335,11 @@ fn resized(t: &mut Toplevel, was: (i32, i32), size: (i32, i32)) -> bool {
     if size != t.shape.size && late && !kept {
         return false;
     }
-    t.late = None;
+    // The size it had, taken for its answer, may be a frame it began before
+    // it heard: the one of the size asked can still come.
+    if !kept {
+        t.late = None;
+    }
     if !t.shape.floating || (was == size && !kept) || t.shape.size == size {
         return false;
     }

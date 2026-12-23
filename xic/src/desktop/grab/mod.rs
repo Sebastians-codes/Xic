@@ -465,6 +465,14 @@ impl Grab {
         lifted.then_some(Action::PutBack(held.target.window))
     }
 
+    /// Ends a drag of this window here and now, as a release does, with the
+    /// button still down and not the clients': the last change. None of a
+    /// lifted tile, which [`Grab::keep`] takes.
+    pub fn end(&mut self, window: WindowId) -> Option<Action> {
+        let ends = |h: &mut Held| h.target.window == window;
+        self.held.take_if(ends).and_then(|mut held| held.change())
+    }
+
     /// Asks that a lifted tile stay floating; the drag goes on moving it.
     pub fn keep(&mut self) -> Option<Action> {
         let held = self.held.as_mut()?;
