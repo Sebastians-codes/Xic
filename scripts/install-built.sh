@@ -33,7 +33,12 @@ if [ "${2-}" = --check ]; then
     exit
 fi
 sh "$repo/scripts/xic-back.sh" --keep
+version=$(sh "$repo/scripts/source-version.sh" "$name")
 # From its own directory, where its .cargo/config.toml says where to build.
 cd "$repo/$name"
 cargo install --path . --bin "$name" --root "$HOME/.local" --locked
+# For xic-back.sh, which goes back from it.
+state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
+mkdir -p "$state"
+echo "$version" >"$state/installed-$name"
 [ "$name" != xic ] || sh "$repo/scripts/xic-cap.sh"

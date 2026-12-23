@@ -8,7 +8,7 @@
 #       one installed over since, and never tried, is not worth going back to.
 #       install-built.sh asks for it before it installs either
 #   xic-back.sh --held           succeeds if these sources, of both, are the ones
-#       gone back from
+#       gone back from: those installed then, whatever they had become since
 set -eu
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 bin=$HOME/.local/bin
@@ -23,6 +23,15 @@ version() {
 sources() {
     for name in xic xiq; do
         echo "$name $(sh "$scripts/source-version.sh" "$name")"
+    done
+}
+
+# What the installed ones were built from, as install-built.sh noted: a broken
+# one cannot say, and the sources may have a fix by now. One installed before
+# there were notes says it itself.
+noted() {
+    for name in xic xiq; do
+        echo "$name $(cat "$state/installed-$name" 2>/dev/null || version "$bin/$name" | cut -d ' ' -f 2)"
     done
 }
 
@@ -63,7 +72,7 @@ case ${1-} in
         }
     done
     mkdir -p "$state"
-    sources >"$held"
+    noted >"$held"
     for name in xic xiq; do
         put "$bin/$name.before" "$bin/$name"
         echo "Back to $(version "$bin/$name")."
