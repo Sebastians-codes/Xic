@@ -101,9 +101,11 @@ impl EventLoop {
         let on = self.beat(number);
         trace(self.server.shared.now, number, &event);
         match event {
+            Event::Flipped { at } => self.told.flipped(number, at),
             Event::Frame => {
                 self.server.lock_frame(Some(number));
                 self.server.frame_on(on);
+                self.await_told(number);
             }
             Event::Reading => self.server.set_reading(true),
             Event::Drawn => self.server.set_reading(false),
@@ -146,7 +148,7 @@ impl EventLoop {
 
     /// Whose surfaces a refresh of monitor `number` is, by registry name;
     /// `None` for all, as with one monitor there is nothing to tell apart.
-    fn beat(&self, number: u32) -> Option<u32> {
+    pub(super) fn beat(&self, number: u32) -> Option<u32> {
         let several = self.desktop.monitors().nth(1).is_some();
         let monitor = self.desktop.monitor(number).filter(|_| several);
         monitor.and_then(|m| self.server.output_global(m.connector()))
@@ -284,11 +286,13 @@ impl EventLoop {
         if new {
             self.backend.changed();
         }
+        self.told.look();
         for at in 0..self.numbers.len() {
             let number = self.numbers[at];
             let waiting = waiting && self.wants_frames(number);
             let due = self.backend.wanted(number, new) || waiting;
-            let (current, drawn) = match due && self.backend.ready(number) {
+            let go = due && self.backend.ready(number) && !self.holds_back(number);
+            let (current, drawn) = match go {
                 true => (self.draw(number, waiting)?, true),
                 false => (false, false),
             };

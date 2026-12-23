@@ -347,6 +347,7 @@ fn plain(code: u32) -> Option<Action> {
         key::Q => Action::CloseFocused,
         key::V => Action::ToggleFloating,
         key::S => Action::ToggleScratchpad,
+        key::TAB => Action::ToggleOverview,
         _ => Action::FocusWorkspace(workspace(code)?),
     })
 }

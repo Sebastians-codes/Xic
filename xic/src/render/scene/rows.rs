@@ -1,0 +1,184 @@
+//! The windows of a monitor's workspaces as they are drawn: of the one shown,
+//! with the one sliding away, or, in the overview, of all of them, each drawn
+//! small in its row.
+
+use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
+
+use super::fading::{closing, closing_shadows};
+use super::windows::{append as append_window, drop_hint, floats, rings, shadows, tiles};
+use super::{Content, Element, Paint, Sources, Stage, local, windows, zoomed};
+use crate::config;
+use crate::desktop::fades::Closing;
+use crate::server::WindowRef;
+
+type Row<'a> = (WorkspaceId, &'a Workspace);
+
+/// Appends the windows of the stage's monitor; whether a fullscreen one is
+/// all there is to see of it.
+pub(super) fn append<P, C, L, K, O>(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    sources: &mut Sources<P, C, L, K, O>,
+) -> bool
+where
+    P: Fn(WindowId) -> Paint,
+    C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    K: FnMut(WindowRef, Rect, &mut Vec<Element>),
+    O: Fn(WindowRef) -> Option<f32>,
+{
+    let layout = stage.layout;
+    let found = |id| Some((id, layout.workspace(id)?));
+    let shown = layout.shown_on(stage.monitor).and_then(found);
+    if let Some(progress) = layout.overview_progress(stage.monitor) {
+        overview(elements, stage, progress, shown.map(|s| s.0), sources);
+        lifted(elements, stage, sources);
+        return false;
+    }
+    // The workspace sliding away, while another takes its place.
+    let leaving = layout.leaving(stage.monitor).and_then(found);
+    let fullscreen = shown.is_some_and(|(_, w)| windows::covering(stage, w, &sources.paint));
+    for (_, any) in [leaving, shown].into_iter().flatten() {
+        shadows(elements, stage, any, &sources.paint);
+    }
+    if !fullscreen {
+        closing_shadows(elements, stage);
+    }
+    if let Some(leaving) = leaving {
+        let (paint, contents) = (&sources.paint, &mut sources.contents);
+        tiles(elements, stage, leaving.1, paint, contents);
+        floats(elements, stage, leaving, paint, contents, false, &mut None);
+    }
+    current(elements, stage, shown, sources);
+    lifted(elements, stage, sources);
+    fullscreen
+}
+
+/// Appends the workspace that is shown, with what is closing on the monitor
+/// and where a carried window would land.
+fn current<P, C, L, K, O>(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    workspace: Option<Row<'_>>,
+    sources: &mut Sources<P, C, L, K, O>,
+) where
+    P: Fn(WindowId) -> Paint,
+    C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    K: FnMut(WindowRef, Rect, &mut Vec<Element>),
+    O: Fn(WindowRef) -> Option<f32>,
+{
+    let Sources {
+        paint,
+        contents,
+        kept,
+        opacity,
+        ..
+    } = sources;
+    if let Some((_, w)) = workspace {
+        tiles(elements, stage, w, paint, contents);
+    }
+    // Closing tiles and the tiles' rings lie beneath the floats; what closes
+    // of the floats, and of a fullscreen window over them, lies above.
+    let under = |c: &Closing| !c.floating && !c.fullscreen;
+    closing(elements, stage, kept, opacity, under);
+    // The hint of what is carried across the overview goes with it, on top.
+    let in_row = stage.layout.carried_small().is_none();
+    let mut hint = in_row.then(|| drop_hint(stage)).flatten();
+    if let Some(workspace) = workspace {
+        rings(elements, stage, workspace.1, paint);
+        floats(elements, stage, workspace, paint, contents, true, &mut hint);
+    }
+    closing(elements, stage, kept, opacity, |c| !under(c));
+    // A hint on a monitor the carried window is not of goes here.
+    elements.extend(hint.into_iter().flatten());
+}
+
+/// Appends all the monitor's workspaces over the dimmed wallpaper, each drawn
+/// as the layout's zoom has it.
+fn overview<P, C, L, K, O>(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    progress: f64,
+    shown: Option<WorkspaceId>,
+    sources: &mut Sources<P, C, L, K, O>,
+) where
+    P: Fn(WindowId) -> Paint,
+    C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    K: FnMut(WindowRef, Rect, &mut Vec<Element>),
+    O: Fn(WindowRef) -> Option<f32>,
+{
+    let layout = stage.layout;
+    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let mut dim = Element::new(Content::Fill, whole, config::OVERVIEW_DIM.0);
+    dim.opacity = config::OVERVIEW_DIM.1 * progress as f32;
+    elements.push(dim);
+    for id in layout.overview_rows(stage.monitor) {
+        let (Some(workspace), Some(zoom)) = (layout.workspace(id), layout.zoom(id)) else {
+            continue;
+        };
+        let zoom = zoom.local(stage.origin);
+        // What of the monitor at full size is in sight drawn so.
+        let from = zoom.back(whole.loc);
+        let to = zoom.back(layout::Point {
+            x: whole.right(),
+            y: whole.bottom(),
+        });
+        let sight = Rect::new(from.x, from.y, to.x - from.x, to.y - from.y);
+        let row = Stage {
+            sight: Some(sight),
+            ..stage
+        };
+        let first = elements.len();
+        shadows(elements, row, workspace, &sources.paint);
+        if shown == Some(id) {
+            closing_shadows(elements, row);
+            current(elements, row, Some((id, workspace)), sources);
+        } else {
+            let (paint, contents) = (&sources.paint, &mut sources.contents);
+            tiles(elements, row, workspace, paint, contents);
+            floats(
+                elements,
+                row,
+                (id, workspace),
+                paint,
+                contents,
+                false,
+                &mut None,
+            );
+        }
+        zoomed(elements, first, zoom);
+    }
+}
+
+/// Appends the window the pointer carries across the overview, above all,
+/// with where it would land. On each monitor it reaches into.
+pub(super) fn lifted<P, C, L, K, O>(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    sources: &mut Sources<P, C, L, K, O>,
+) where
+    P: Fn(WindowId) -> Paint,
+    C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    K: FnMut(WindowRef, Rect, &mut Vec<Element>),
+    O: Fn(WindowRef) -> Option<f32>,
+{
+    let Some((window, full, drawn)) = stage.layout.carried_small() else {
+        return;
+    };
+    elements.extend(drop_hint(stage).into_iter().flatten());
+    // Built at full size where the layout has it, then drawn under the
+    // pointer. All of it, wherever that is.
+    let (full, drawn) = (local(full, stage.origin), local(drawn, stage.origin));
+    let stage = Stage {
+        sight: Some(full),
+        ..stage
+    };
+    let first = elements.len();
+    append_window(
+        elements,
+        stage,
+        window,
+        &sources.paint,
+        &mut sources.contents,
+    );
+    zoomed(elements, first, Zoom::fit(full, drawn));
+}

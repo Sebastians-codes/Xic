@@ -135,6 +135,27 @@ the M2 layout spec and the default `config.rs`.
   drag; a carried window goes back where it was, and the strip is scrolled as
   it was. It works through a game's pointer lock.
 
+## Overview
+
+Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
+one above another, each strip as it is, over the dimmed wallpaper; windows
+stay live. The same keys, Esc or a click on empty space leave. A click on a
+window focuses it and leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and
+down a column and on to the next workspace, Enter leaves where the focus is,
+and the wheel brings another workspace to the middle. Left drag (with or
+without Mod) carries a window, small, under the pointer to another place,
+strip or workspace; a float stays one. Dropped on no workspace it goes back,
+as it does if the overview closes first. Meanwhile no app on that monitor
+gets keys, clicks or the pointer; bars and other layers work as ever, and on
+another monitor, once the pointer or the focus is there, so do apps and keys.
+Four fingers up while it closes turn it round where it is, and closing it some
+other way ends their say. Print picks a region or the monitor over it, no
+window. Opening a
+terminal, the launcher or a picker, Alt+Tab and locking close it first; the
+overview never opens on a locked screen. A
+fullscreen window is drawn small like any other, with the bar shown; on
+leaving it covers the monitor as before.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -146,6 +167,7 @@ the M2 layout spec and the default `config.rs`.
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
 | Alt+` | the same among the focused app's windows |
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
+| Mod+Tab | the overview |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
@@ -199,7 +221,9 @@ the M2 layout spec and the default `config.rs`.
 - Touchpad gestures follow the fingers. Three fingers sideways slide the strip
   and settle on a column, up and down slide the workspaces, both 1:1 and by
   where and how fast they let go (`xic set swipe-speed`, `swipe-throw`), with
-  a rubber band at the ends. Four fingers up is the overview's. Pinches, and
+  a rubber band at the ends. Four fingers up open the
+  overview as far as they go (40 mm all the way), and let go it opens or shuts
+  by where and how fast they were. Pinches, and
   swipes xic has no use for, go to the app under the pointer
   (`zwp_pointer_gestures_v1`); two fingers moving together scroll.
 - A mouse drag goes before the fingers: starting one ends the gesture under

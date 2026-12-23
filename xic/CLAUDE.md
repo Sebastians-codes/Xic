@@ -237,6 +237,13 @@ bottom layers once the window rests over the whole monitor
 (`render::scene::cover`). Each such picture takes a refresh the window's next
 frame then misses.
 
+A tty monitor takes one picture a refresh, so one made before every client the
+refresh told to draw has committed leaves the late ones at half the rate. The
+picture waits for them (`event_loop/told.rs`), at most until a third of the
+refresh, and 4 ms or more, is left to make it in, counted from the flip's own
+time (`Event::Flipped`) however late it is heard of; never under a fullscreen
+window, nor while a screenshot is picked, and nested not at all. `tests/flip_pacing.rs` plays such a display.
+
 ## X11
 
 xic holds the X display itself (`backend/x_display.rs`): the lock file and both
@@ -448,6 +455,15 @@ installed `--version` differs from `scripts/source-version.sh`, and gives xic
 watches the same: a new input to the build goes into its list. Never try these
 hooks or the session on the real home or login; `tests/session_sh.rs` runs
 them with stand-ins.
+
+The install first keeps the pair the running session was started with, as
+`xic.before` and `xiq.before`; one never tried does not replace it.
+`scripts/xic-back.sh` puts them back, and syncs then leave both until the
+sources of either change. xic and xiq are swapped one after the other under a
+running session, so each must work with the other's last version.
+`scripts/rehearse.sh` goes through all of it nested, with copies of the user's
+settings: run it before a version that changes `xic_shell_v1`, the settings
+files or these scripts is given to the user.
 
 On the tty, a commit the kernel refuses is logged whole (display, flags,
 request), and tried again as a mode set after darkening whatever is not

@@ -107,6 +107,8 @@ pub struct Surface {
     pub(crate) next_stack: Vec<SurfaceId>,
     /// Whatever displays it says it is in sight. Only asked of tree roots.
     pub shown: bool,
+    /// The last refresh told it to draw, and it has not committed since.
+    pub told: bool,
     /// A small picture of it is in sight, whether or not it is itself.
     pub peeked: bool,
     /// The monitor it is on, by the name whatever displays it gives; 0 if on
@@ -225,6 +227,13 @@ impl Surfaces {
         })
     }
 
+    /// Whether a surface in sight that a refresh of monitor `beat`, or with
+    /// `None` of all, told to draw has yet to commit.
+    pub fn awaited(&self, beat: Option<u32>) -> bool {
+        let mut all = self.iter();
+        all.any(|(id, s)| s.told && self.visible(id) && self.answered_by(id, beat))
+    }
+
     /// The presentation feedbacks of what visible surfaces show now, which a
     /// picture just made holds.
     pub fn take_feedback(&mut self, mut each: impl FnMut(u32)) {
@@ -272,6 +281,7 @@ impl Surfaces {
                 continue;
             }
             if let Some(surface) = self.all.get_mut(id) {
+                surface.told = !surface.current.frames.is_empty();
                 due.append(&mut surface.current.frames);
                 if let Some(shown) = shown.as_deref_mut() {
                     shown.append(&mut surface.current.feedback);

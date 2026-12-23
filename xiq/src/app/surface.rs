@@ -131,6 +131,34 @@ pub struct Drop {
     /// a `wl_display.sync` after the move): pointer coordinates are
     /// relative to this, not to `pos`, until the sync comes back.
     pub applied: Option<(i32, i32)>,
+    /// Widgets: the surface's room around them.
+    pub(super) room: Room,
+}
+
+/// A widget surface's room for its shadow (layout px): up to `side` left of
+/// and `top` above the widget's place, and the whole surface's size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Room {
+    pub side: u32,
+    pub top: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Room {
+    /// The room a widget of body and fillets `w`×`h` wants: a shadow's
+    /// margin beyond its card, which has a fillet of `f` to each side.
+    pub fn of(w: u32, h: u32, f: u32, shadow: bool) -> Room {
+        let m = if shadow { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
+        let side = m.saturating_sub(f);
+        Room { side, top: m, w: w + 2 * side, h: h + 2 * m }
+    }
+
+    /// How far the surface of a widget at `pos` starts left of and above it:
+    /// as much of the room as the screen has there.
+    pub fn inset(&self, pos: (i32, i32)) -> (u32, u32) {
+        (pos.0.clamp(0, self.side as i32) as u32, pos.1.clamp(0, self.top as i32) as u32)
+    }
 }
 
 /// User data of the sync sent after moving a widget: its surface id and

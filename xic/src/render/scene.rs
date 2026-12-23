@@ -7,6 +7,7 @@ mod element;
 mod fading;
 mod look;
 pub mod picking;
+mod rows;
 mod sole;
 mod windows;
 mod zoomed;
@@ -17,16 +18,14 @@ use std::time::Duration;
 use decor::{effects, focus_ring, ring_content};
 pub use decor::{ring, shadow};
 pub use element::{Backdrop, Content, Element, Sampling, Shown, SurfaceKey, intersection};
-use fading::{closing, closing_shadows};
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
 pub use windows::{Cover, alone, cover};
-use windows::{drop_hint, floats, rings, shadows, tiles};
 pub use zoomed::zoomed;
 
 use crate::config;
-use crate::desktop::fades::{Closing, Fades};
+use crate::desktop::fades::Fades;
 use crate::server::WindowRef;
 
 #[derive(Debug, Default, PartialEq)]
@@ -106,7 +105,8 @@ pub enum Paint {
 /// over its top layer.
 pub fn covers_top(layout: &Layout, monitor: &MonitorName) -> bool {
     let shown = layout.shown_on(monitor).and_then(|ws| layout.workspace(ws));
-    shown.is_some_and(|ws| ws.strip_fullscreen())
+    // The overview draws it small like the others: nothing is covered.
+    layout.overview_progress(monitor).is_none() && shown.is_some_and(|ws| ws.strip_fullscreen())
 }
 
 /// What a scene is built of.
@@ -118,6 +118,9 @@ pub struct Stage<'a> {
     /// them, the scene's the monitor's own.
     pub origin: Point,
     pub size: Size,
+    /// What of the monitor is in sight, where not all of it: a row of the
+    /// overview shows more than the monitor at full size.
+    pub sight: Option<Rect>,
     pub look: Look,
     /// Windows growing in and shrinking out, at this time.
     pub fades: &'a Fades,
@@ -216,13 +219,7 @@ where
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
     O: Fn(WindowRef) -> Option<f32>,
 {
-    let Sources {
-        paint,
-        mut contents,
-        mut layers,
-        mut kept,
-        opacity,
-    } = sources;
+    let mut sources = sources;
     let Stage {
         layout,
         monitor,
@@ -241,64 +238,20 @@ where
         let number = Content::Number(shown.0 as u32 + 1);
         elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
     }
-    plane(elements, &look, (Plane::Beneath, origin), &mut layers);
+    let layers = &mut sources.layers;
+    plane(elements, &look, (Plane::Beneath, origin), layers);
     let covered = covers_top(layout, monitor);
     if covered {
-        plane(elements, &look, (Plane::Top, origin), &mut layers);
+        plane(elements, &look, (Plane::Top, origin), layers);
     }
-    // The workspace sliding away, while another takes its place.
-    let found = |id| Some((id, layout.workspace(id)?));
-    let leaving = layout.leaving(monitor).and_then(found);
-    let workspace = shown.and_then(found);
-    scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
-    for (_, any) in [leaving, workspace].into_iter().flatten() {
-        shadows(elements, stage, any, &paint);
-    }
-    if !scene.fullscreen {
-        closing_shadows(elements, stage);
-    }
-    if let Some(leaving) = leaving {
-        tiles(elements, stage, leaving.1, &paint, &mut contents);
-        floats(
-            elements,
-            stage,
-            leaving,
-            &paint,
-            &mut contents,
-            false,
-            &mut None,
-        );
-    }
-    if let Some((_, w)) = workspace {
-        tiles(elements, stage, w, &paint, &mut contents);
-    }
-    // Closing tiles and the tiles' rings lie beneath the floats; what closes
-    // of the floats, and of a fullscreen window over them, lies above.
-    let under = |c: &Closing| !c.floating && !c.fullscreen;
-    closing(elements, stage, &mut kept, &opacity, under);
-    let mut hint = drop_hint(stage);
-    if let Some(workspace) = workspace {
-        rings(elements, stage, workspace.1, &paint);
-        let above = &mut hint;
-        floats(
-            elements,
-            stage,
-            workspace,
-            &paint,
-            &mut contents,
-            true,
-            above,
-        );
-    }
-    closing(elements, stage, &mut kept, &opacity, |c| !under(c));
-    // A hint on a monitor the carried window is not of goes here.
-    elements.extend(hint.into_iter().flatten());
+    scene.fullscreen = rows::append(elements, stage, &mut sources);
+    let (layers, contents) = (&mut sources.layers, &mut sources.contents);
     if !covered {
-        plane(elements, &look, (Plane::Top, origin), &mut layers);
+        plane(elements, &look, (Plane::Top, origin), layers);
     }
-    plane(elements, &look, (Plane::Overlay, origin), &mut layers);
+    plane(elements, &look, (Plane::Overlay, origin), layers);
     let from = elements.len();
-    popups(layout, elements, &mut contents);
+    popups(layout, elements, contents);
     layers(Plane::Popups, elements);
     layers(Plane::Drag, elements);
     shift(&mut elements[from..], origin);
@@ -316,7 +269,10 @@ fn popups(
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
     for id in layout.shown() {
-        let Some(workspace) = layout.workspace(id) else {
+        // The overview draws no window's popups: they would lie where the
+        // window is at full size.
+        let zoomed = layout.zoom(id).is_some();
+        let Some(workspace) = layout.workspace(id).filter(|_| !zoomed) else {
             continue;
         };
         let tiled = workspace.columns().iter().flat_map(|c| c.windows());

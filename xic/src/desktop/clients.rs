@@ -1,10 +1,13 @@
 //! Clients' windows on the layout: their wishes become layout actions, and
 //! what the layout then says about them becomes orders to the server.
 
+mod places;
+
 use std::time::Duration;
 
 use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
+use self::places::{Place, Places};
 use super::Desktop;
 use super::settling::Settling;
 use crate::server::{ClientId, NewSizes, Order, WindowRef, Wish};
@@ -40,6 +43,7 @@ pub(super) struct Clients {
     /// The client window the layout has focused.
     focused: Option<WindowRef>,
     orders: Vec<Order>,
+    places: Places,
 }
 
 impl Clients {
@@ -317,33 +321,39 @@ impl Desktop {
     /// monitors and the monitor it is on: nothing of it shows or is hit
     /// outside that.
     pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
+        self.find_places();
         let windows = self.clients.windows.iter();
-        let tiles = windows.filter_map(|&(window, client, _)| self.in_sight(window, client));
-        self.client_floats()
-            .chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
+        let tiles = windows.filter_map(|&(window, ..)| self.clients.places.at(window));
+        self.found_floats()
+            .chain(tiles.filter(|p| !p.floating).filter_map(Place::listed))
     }
 
     /// The floating ones of those.
     pub fn client_floats(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
+        // Most often there is none, and every motion asks twice.
+        if self.shown_floats().next().is_some() {
+            self.find_places();
+        }
+        self.found_floats()
+    }
+
+    fn found_floats(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
+        let floats = self.shown_floats();
+        floats.filter_map(|w| self.clients.places.at(w)?.listed())
+    }
+
+    /// The floats of the shown workspaces, the topmost of each first.
+    fn shown_floats(&self) -> impl Iterator<Item = WindowId> {
         let shown = self.monitors().filter_map(|m| {
             let shown = self.layout.shown_on(m.name())?;
             self.layout.workspace(shown)
         });
-        let floats = shown.flat_map(|ws| ws.floating().iter().rev());
-        let floats = floats.filter_map(|&w| self.in_sight(w, self.clients.of(w)?));
-        floats.map(|(_, on)| on)
+        shown.flat_map(|ws| ws.floating().iter().rev().copied())
     }
 
-    /// Whether a client's window in sight floats, and where it is.
-    fn in_sight(
-        &self,
-        window: WindowId,
-        client: WindowRef,
-    ) -> Option<(bool, (WindowRef, Rect, Rect))> {
-        let placement = self.layout.placement(window)?;
-        let on = self.layout.monitor_info(placement.monitor)?;
-        let at = (client, placement.rect, on.rect);
-        placement.on_screen.then_some((placement.floating, at))
+    fn find_places(&self) {
+        let clients = &self.clients;
+        clients.places.find(&self.layout, &clients.windows);
     }
 
     /// Moves the orders gathered since the last call to the end of `into`.
@@ -360,3 +370,6 @@ impl Desktop {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -99,7 +99,7 @@ impl AppState {
         };
         // Slid up out of sight by this much (autohide / dodge): the shadow
         // under it goes too.
-        let away = N::BAR_H + if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
+        let away = crate::ui::render::deco::tucked_away(N::BAR_H, N::shadows());
         let shift = (self.tuck_of(i) * away as f32).round() as u32;
         // Across the top edge (the compositor gives it the screen's width),
         // taller while a panel is open: it draws their backgrounds.

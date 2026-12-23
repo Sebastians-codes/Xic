@@ -22,6 +22,10 @@ pub(super) fn put_event(out: &mut Vec<u8>, event: Event) {
         Event::Key { code, pressed } => tagged(3, &[code, pressed.into()]),
         Event::Wheel { down } => tagged(4, &[down.into()]),
         Event::Frame => tagged(5, &[]),
+        Event::Flipped { at } => {
+            tagged(23, &[]);
+            put_time(out, at);
+        }
         Event::Gesture(g) => {
             tagged(22, &[]);
             put_gesture(out, g);
@@ -99,6 +103,7 @@ pub(super) fn event(body: &mut Bytes<'_>) -> Option<Event> {
         },
         4 => Event::Wheel { down: body.flag()? },
         5 => Event::Frame,
+        23 => Event::Flipped { at: body.time()? },
         6 => Event::Closed,
         7 => Event::Pointer {
             x: body.i32()?,
