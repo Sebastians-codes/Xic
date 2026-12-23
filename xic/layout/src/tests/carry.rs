@@ -79,7 +79,8 @@ fn put_back_it_is_where_it_was() {
     let mut desk = Desk::new();
     let [a, b, c] = desk.open_n();
     desk.left();
-    carry(&mut desk, b, (3500, 500));
+    // High on the other monitor, where the window goes over to it.
+    carry(&mut desk, b, (3500, 100));
     desk.act(Action::PutBack(b));
     assert_eq!(desk.strip(1), [vec![a], vec![b], vec![c]]);
     assert_eq!(desk.layout.carried(), None);

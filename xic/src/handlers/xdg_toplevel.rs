@@ -90,10 +90,8 @@ fn grab(cx: &mut Cx<'_>, xdg: XdgId, serial: u32, edges: Option<u32>) {
     let seat = &cx.shared.seat;
     let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
     let pressed = seat.press == Some((cx.client, serial));
-    let Some(&button) = seat.buttons.last() else {
-        return;
-    };
-    if mapped && pressed {
+    let button = seat.pressed;
+    if mapped && pressed && seat.buttons.contains(&button) {
         let window = WindowRef {
             client: cx.client,
             xdg,

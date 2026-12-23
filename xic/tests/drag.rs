@@ -254,15 +254,18 @@ fn resize_by_border(drag: &mut Dragging, serial: u32) {
 }
 
 #[test]
-fn a_clients_border_resizes_and_the_release_is_the_clients() {
+fn a_clients_border_resizes_and_the_app_loses_the_pointer() {
     let mut drag = dragging();
     let serial = pressed_on(&mut drag);
     resize_by_border(&mut drag, serial);
     assert!(drag.server.desktop().drag_cursor().is_some());
     assert_eq!(drag.to(HOLD.0 + 101).len(), 1);
+    drag.c.seen.clear();
     button(&mut drag.server, false);
     drag.c.roundtrip(&mut drag.server);
     assert_eq!(drag.server.desktop().drag_cursor(), None);
+    let heard = drag.c.seen.iter();
+    assert!(!heard.into_iter().any(|s| matches!(s, Seen::Button { .. })));
     // No button is left held: the next press is a first one again.
     pressed_on(&mut drag);
 }
@@ -275,6 +278,27 @@ fn a_border_drag_with_another_serial_or_no_button_down_is_no_drag() {
     assert_eq!(drag.server.desktop().drag_cursor(), None);
     button(&mut drag.server, false);
     resize_by_border(&mut drag, serial);
+    assert_eq!(drag.server.desktop().drag_cursor(), None);
+}
+
+#[test]
+fn a_serial_of_a_button_since_let_go_is_no_drag() {
+    let mut drag = dragging();
+    pressed_on(&mut drag);
+    drag.c.seen.clear();
+    let left = |drag: &mut Dragging, pressed| {
+        let code = LEFT_BUTTON;
+        input(&mut drag.server, Event::Button { code, pressed });
+        drag.c.roundtrip(&mut drag.server);
+    };
+    // The right button is down, the left pressed and let go: its serial.
+    left(&mut drag, true);
+    let serial = drag.c.seen.iter().find_map(|s| match s {
+        Seen::Button { serial, .. } => Some(*serial),
+        _ => None,
+    });
+    left(&mut drag, false);
+    resize_by_border(&mut drag, serial.expect("told of the press"));
     assert_eq!(drag.server.desktop().drag_cursor(), None);
 }
 

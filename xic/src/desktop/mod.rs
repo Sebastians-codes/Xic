@@ -218,10 +218,11 @@ impl Desktop {
     }
 
     /// When something is due without any event: only while a repeating key is
-    /// held, a picture waits for clients, or a new window to be taken in.
+    /// held, a picture waits for clients, a new window is to be taken in, or the
+    /// strip is to scroll under a carried one.
     pub fn deadline(&self) -> Option<Duration> {
         let settled = self.clients.settling.due();
-        [self.repeat.due(), self.frame_hold, settled]
+        [self.repeat.due(), self.frame_hold, settled, self.grab.due()]
             .into_iter()
             .flatten()
             .min()
@@ -230,6 +231,7 @@ impl Desktop {
     /// Does what is due by now.
     pub fn timeout(&mut self) {
         self.take_in_settled();
+        self.drag_due();
         if self.frame_hold.is_some_and(|until| until <= self.now) {
             (self.frame_hold, self.dirty) = (None, true);
         }

@@ -16,6 +16,8 @@ const BAR: Logical = 40;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Carried {
     pub window: WindowId,
+    /// The workspace it was lifted from.
+    from: WorkspaceId,
     /// Where the pointer is.
     at: Point,
     /// Where it floated before it was last docked, to float there again.
@@ -38,14 +40,24 @@ impl Layout {
     }
 
     pub(super) fn carry(&mut self, window: WindowId, rect: Rect, at: Point) {
-        let before = match self.carried.filter(|c| c.window == window) {
-            Some(carried) => carried.before,
-            None => self.windows.get(window).and_then(|s| s.spot),
+        let (from, before) = match self.carried.filter(|c| c.window == window) {
+            Some(carried) => (carried.from, carried.before),
+            None => {
+                let Some(from) = self.workspace_of(window) else {
+                    return;
+                };
+                (from, self.windows.get(window).and_then(|s| s.spot))
+            }
         };
         self.place_floating(window, rect);
         // With no monitor nothing lifts.
         if self.is_floating(window) {
-            self.carried = Some(Carried { window, at, before });
+            self.carried = Some(Carried {
+                window,
+                from,
+                at,
+                before,
+            });
         }
     }
 
@@ -90,8 +102,29 @@ impl Layout {
 
     /// The carried window goes back where it was lifted from.
     pub(super) fn put_back(&mut self, window: WindowId) {
-        if self.carried() == Some(window) {
-            self.set_floating(window, false);
+        let Some(carried) = self.carried.filter(|c| c.window == window) else {
+            return;
+        };
+        self.send_back(window, carried.from);
+        self.set_floating(window, false);
+    }
+
+    /// Takes a float that went to another monitor's workspace to `to` again,
+    /// and the focus with it if it had that.
+    fn send_back(&mut self, window: WindowId, to: WorkspaceId) {
+        let Some(on) = self.workspace_of(window).filter(|&on| on != to) else {
+            return;
+        };
+        let source = &mut self.workspaces[on.0];
+        source.floating.retain(|&w| w != window);
+        let focused = source.float_focus == Some(window);
+        if focused {
+            source.float_focus = None;
+        }
+        self.workspaces[to.0].floating.push(window);
+        if focused {
+            self.workspaces[to.0].focus_float(window);
+            self.focus_workspace(to);
         }
     }
 

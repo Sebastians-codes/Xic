@@ -91,13 +91,25 @@ fn one_change_per_picture_however_many_motions() {
         assert_eq!(grab.motion(at(x, 110), MONITOR), None);
     }
     assert!(grab.wants_frame());
-    assert_eq!(grab.frame(1, T), None, "another monitor's");
-    let asked = resized(grab.frame(MONITOR, T));
+    assert_eq!(grab.frame(1), None, "another monitor's");
+    let asked = resized(grab.frame(MONITOR));
     assert_eq!(asked.0, Some((Horizontal::Right, 509)));
     // Nothing new: the next motion goes at once.
-    assert_eq!(grab.frame(MONITOR, T), None);
+    assert_eq!(grab.frame(MONITOR), None);
     assert!(!grab.wants_frame());
     assert!(grab.motion(at(610, 110), MONITOR).is_some());
+}
+
+#[test]
+fn a_frame_of_the_monitor_left_behind_lets_the_change_go() {
+    let mut grab = Grab::default();
+    grab.press(RIGHT, tile(0, 1), at(490, 110), MONITOR, T);
+    assert!(grab.motion(at(500, 110), MONITOR).is_some());
+    // The other monitor's frame comes, then the pointer crosses to it.
+    assert_eq!(grab.frame(1), None);
+    assert_eq!(grab.motion(at(520, 110), 1), None);
+    let asked = resized(grab.frame(MONITOR));
+    assert_eq!(asked.0, Some((Horizontal::Right, 430)));
 }
 
 #[test]
@@ -238,8 +250,8 @@ fn a_cancelled_lift_goes_back_and_a_kept_one_stays() {
     assert_eq!(grab.keep(), Some(Action::KeepFloating(window)));
     assert_eq!(grab.keep(), None, "it is kept already");
     // Where it is, asked again as a float's; then the next motion.
-    grab.frame(MONITOR, T);
-    grab.frame(MONITOR, T);
+    grab.frame(MONITOR);
+    grab.frame(MONITOR);
     let moved = grab.motion(at(260, 190), MONITOR);
     assert!(matches!(moved, Some(Action::PlaceFloating { .. })));
     assert_eq!(grab.cancel(), None, "a float stays where it is");
@@ -249,19 +261,22 @@ fn a_cancelled_lift_goes_back_and_a_kept_one_stays() {
 fn the_strip_scrolls_a_column_at_a_time_while_the_pointer_stays_at_the_side() {
     let mut grab = Grab::default();
     lifted(&mut grab);
-    grab.frame(MONITOR, T);
-    assert!(!grab.wants_frame());
+    grab.frame(MONITOR);
+    assert_eq!(grab.due(), None);
     grab.at_edge(true, T);
-    assert!(grab.wants_frame(), "it looks at the time again");
-    assert_eq!(grab.frame(MONITOR, T + SCROLL / 2), None);
+    assert_eq!(grab.due(), Some(T + SCROLL));
+    assert!(!grab.wants_frame(), "a timer, not frames, waits for it");
+    assert_eq!(grab.fire(T + SCROLL / 2), None);
     grab.at_edge(true, T + SCROLL / 2);
     let scrolled = Some(Action::ScrollCarried);
-    assert_eq!(grab.frame(MONITOR, T + SCROLL), scrolled);
-    assert_eq!(grab.frame(MONITOR, T + SCROLL * 3 / 2), None);
-    assert_eq!(grab.frame(MONITOR, T + SCROLL * 2), scrolled);
+    assert_eq!(grab.fire(T + SCROLL), scrolled);
+    assert_eq!(grab.due(), None, "not before its picture");
+    grab.frame(MONITOR);
+    assert_eq!(grab.fire(T + SCROLL * 3 / 2), None);
+    assert_eq!(grab.fire(T + SCROLL * 2), scrolled);
     grab.at_edge(false, T + SCROLL * 2);
-    grab.frame(MONITOR, T + SCROLL * 2);
-    assert!(!grab.wants_frame());
+    grab.frame(MONITOR);
+    assert_eq!(grab.due(), None);
 }
 
 #[test]

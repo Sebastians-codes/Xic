@@ -56,8 +56,9 @@ struct Held {
     dragged: (bool, bool),
     /// What the layout was last asked.
     asked: Option<Action>,
-    /// A change went to the layout and no picture has been taken since.
-    gated: bool,
+    /// A change went to the layout and no picture has been taken since: the
+    /// monitor that paced it then.
+    gated: Option<u32>,
     /// Since when the pointer is where the strip scrolls from.
     edge: Option<Duration>,
 }
@@ -162,7 +163,7 @@ impl Held {
             return None;
         }
         self.asked = Some(wanted.clone());
-        self.gated = true;
+        self.gated = Some(self.monitor);
         Some(wanted)
     }
 }
@@ -302,8 +303,8 @@ impl Grab {
     }
 
     /// A client's own title bar or border, pressed with `button`: a move, or a
-    /// resize by `edges`. The press and its release stay the client's. False
-    /// where that drags nothing.
+    /// resize by `edges`. Neither the press nor its release is swallowed.
+    /// False where that drags nothing.
     pub fn take(
         &mut self,
         button: u32,
@@ -335,7 +336,7 @@ impl Grab {
             at,
             dragged: (false, false),
             asked: None,
-            gated: false,
+            gated: None,
             edge: None,
         });
     }
@@ -378,25 +379,21 @@ impl Grab {
         let held = self.held.as_mut()?;
         (held.at, held.monitor) = (at, monitor);
         match held.gated {
-            true => None,
-            false => held.change(),
+            Some(_) => None,
+            None => held.change(),
         }
     }
 
     /// Monitor `monitor` is due a picture: the change held back since the
-    /// last one.
-    pub fn frame(&mut self, monitor: u32, now: Duration) -> Option<Action> {
-        let held = self.held.as_mut().filter(|h| h.monitor == monitor)?;
-        held.gated = false;
-        let change = held.change();
-        if change.is_some() {
-            return change;
+    /// last one. The monitor the pointer has since left counts too: its
+    /// picture may be the only one still to come.
+    pub fn frame(&mut self, monitor: u32) -> Option<Action> {
+        let held = self.held.as_mut()?;
+        if held.monitor != monitor && held.gated != Some(monitor) {
+            return None;
         }
-        let since = held.edge.filter(|&t| now.saturating_sub(t) >= SCROLL);
-        since.map(|_| {
-            (held.edge, held.gated) = (Some(now), true);
-            Action::ScrollCarried
-        })
+        held.gated = None;
+        held.change()
     }
 
     /// Whether the pointer is where the strip under it scrolls.
@@ -406,10 +403,24 @@ impl Grab {
         }
     }
 
+    /// When the strip is to scroll, though nothing else happens. While a
+    /// change waits for its picture, no time: the picture comes first.
+    pub fn due(&self) -> Option<Duration> {
+        let held = self.held.as_ref().filter(|h| h.gated.is_none())?;
+        held.edge.map(|since| since + SCROLL)
+    }
+
+    /// Scrolls the strip if that is due.
+    pub fn fire(&mut self, now: Duration) -> Option<Action> {
+        self.due().filter(|&due| due <= now)?;
+        let held = self.held.as_mut()?;
+        (held.edge, held.gated) = (Some(now), Some(held.monitor));
+        Some(Action::ScrollCarried)
+    }
+
     /// Whether a frame is needed to go on.
     pub fn wants_frame(&self) -> bool {
-        let held = self.held.as_ref();
-        held.is_some_and(|h| h.gated || h.edge.is_some())
+        self.held.as_ref().is_some_and(|h| h.gated.is_some())
     }
 
     /// Ends the drag where it is, but a lifted tile goes back. The button's

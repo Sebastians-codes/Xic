@@ -287,7 +287,8 @@ and while it drags a configure waits for the one before (`shared.paced`,
 `Serials::outstanding`); so `follow_size` must not take a size drawn late for
 the client resizing itself. A Mod drag's press and release never reach the
 server; one an app starts (`xdg_toplevel.move`/`resize`) must let the release
-through, or the button stays held there. A lifted tile is a float the layout
+through, or the server holds the button as down (the app, its pointer gone,
+does not hear it). A lifted tile is a float the layout
 marks `carried` (`layout/src/actions/carry.rs`), which also gives the drop hint.
 
 ## Screen capture

@@ -33,7 +33,8 @@ impl Desktop {
     }
 
     /// A client's title bar or border was taken hold of. It has seen the
-    /// press, so it is to hear of the release too.
+    /// press, so the server is to hear of the release, though the client, its
+    /// pointer gone, does not.
     pub(super) fn client_grab(&mut self, window: WindowId, button: u32, edges: Option<u32>) {
         if self.locked || self.grab.window().is_some() {
             return;
@@ -112,7 +113,15 @@ impl Desktop {
     }
 
     pub(super) fn drag_frame(&mut self, monitor: u32) {
-        if let Some(action) = self.grab.frame(monitor, self.now) {
+        if let Some(action) = self.grab.frame(monitor) {
+            self.apply(action);
+            self.drag_at_edge();
+        }
+    }
+
+    /// The strip's scrolling under a carried window, by the clock.
+    pub(super) fn drag_due(&mut self) {
+        if let Some(action) = self.grab.fire(self.now) {
             self.apply(action);
             self.drag_at_edge();
         }

@@ -189,6 +189,21 @@ fn mod_and_the_left_button_carry_a_tile_to_another_place() {
 }
 
 #[test]
+fn a_tile_held_still_at_the_side_scrolls_with_nothing_else_drawing() {
+    let mut desktop = desktop(5);
+    // At rest, so that the strip is where its windows are.
+    desktop.handle(Event::Frame, Duration::from_secs(10));
+    carried(&mut desktop, 5);
+    assert!(desktop.layout().carry_edge().is_some());
+    let due = desktop.deadline().expect("a time to scroll at");
+    let applied = desktop.applied();
+    desktop.set_time(due);
+    desktop.timeout();
+    assert_eq!(desktop.applied(), applied + 1);
+    assert!(desktop.dirty());
+}
+
+#[test]
 fn a_carried_tile_goes_back_on_escape_and_stays_a_float_on_mod_v() {
     for keep in [false, true] {
         let mut desktop = desktop(2);
