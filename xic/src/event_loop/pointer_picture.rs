@@ -116,7 +116,7 @@ impl EventLoop {
     pub(super) fn cursor(&self) -> Cursor {
         match self.desktop.picking() {
             true => Cursor::Shape(CROSSHAIR),
-            false if self.hid => Cursor::Hidden,
+            false if self.hid || self.server.cursor_blank() => Cursor::Hidden,
             false => self.server.shared.cursor,
         }
     }

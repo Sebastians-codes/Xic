@@ -245,7 +245,9 @@ leaving it covers the monitor as before.
   A key that moves the focus brings no pointer into sight: where none was
   before it, because of typing or rest, a game's or video player's own, or a
   lock, none shows after it, over whatever window, until the mouse itself
-  moves, clicks or scrolls. One in sight stays so.
+  moves, clicks or scrolls; a host naming the place the pointer is at, as it
+  does when nested xic lets a lock go, is no motion. One in sight stays so.
+  A program asks for no cursor with none or with an empty surface, as GTK does.
 - When a key moves the focus (columns, stacked windows, floats, workspaces,
   monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
   choice is made) or moves the focused window, the pointer goes to the middle

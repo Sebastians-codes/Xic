@@ -264,7 +264,7 @@ impl Desktop {
     /// The same of monitor `number`.
     pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
-        self.hiding.heard(event, now);
+        self.hiding.heard(event, now, self.pointer);
         if self.picked(event) {
             return;
         }

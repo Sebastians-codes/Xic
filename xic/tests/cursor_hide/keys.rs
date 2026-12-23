@@ -2,12 +2,14 @@
 
 use wire::proto::{wl_pointer, xdg_toplevel};
 use xic::backend::Event;
+use xic::desktop::Options;
 use xic::event_loop::EventLoop;
 use xic::input::bindings::key;
 use xic::server::Motion;
 
 use super::*;
 use crate::client::{Seen, pool_file};
+use crate::host::Host;
 
 const ALT: u32 = 0x8;
 const ALT_KEY: u32 = 56;
@@ -209,4 +211,70 @@ fn alt_tab_brings_no_cursor_into_sight() {
     assert!(!shown(&mut server), "looking through the cards");
     alt(&mut server, false);
     stays_unseen(&mut server);
+}
+
+/// As GTK shows no cursor, for its "none": a cursor surface with no buffer.
+fn hides_as_gtk(server: &mut EventLoop, one: &mut One) {
+    one.c.roundtrip(server);
+    let graphics = one.c.shell().graphics;
+    let surface = one.c.surface(graphics);
+    one.c.attach(surface, None);
+    one.c.commit(surface);
+    let (pointer, serial) = (one.pointer, one.c.pointer_serial);
+    one.c
+        .send(|out| wl_pointer::req::set_cursor(out, pointer, serial, Some(surface), 0, 0));
+    one.c.roundtrip(server);
+    assert!(!shown(server), "the client's doing");
+}
+
+#[test]
+fn a_key_out_of_an_app_with_an_empty_cursor_surface_brings_no_cursor_into_sight() {
+    let mut server = drawing();
+    let (_first, mut second) = two(&mut server);
+    hides_as_gtk(&mut server, &mut second);
+    with_super(&mut server, key::H);
+    stays_unseen(&mut server);
+}
+
+#[test]
+fn a_key_out_of_a_fullscreen_app_with_an_empty_cursor_surface_brings_none_either() {
+    let mut server = drawing();
+    let (_first, mut second) = two(&mut server);
+    fullscreen(&mut server, &mut second);
+    hides_as_gtk(&mut server, &mut second);
+    with_super(&mut server, key::H);
+    stays_unseen(&mut server);
+}
+
+#[test]
+fn a_pointer_told_where_it_already_is_is_no_motion_of_the_mouse() {
+    // A host does so as a lock is let go, at the place the lock's hint gave.
+    let mut server = drawing();
+    let (_first, mut game) = two(&mut server);
+    hides_its_own(&mut server, &mut game);
+    with_super(&mut server, key::H);
+    let at = server.desktop().pointer().expect("a pointer");
+    point(&mut server, (at.x, at.y));
+    assert!(!shown(&mut server));
+    point(&mut server, (at.x + 1, at.y));
+    assert!(shown(&mut server));
+}
+
+#[test]
+fn a_host_is_told_of_no_cursor_where_a_program_shows_an_empty_surface() {
+    let options = Options {
+        demo: 0,
+        alt_is_mod: false,
+    };
+    let (mut host, mut server) = Host::start((640, 360), options);
+    host.pump(&mut server);
+    host.enter_pointer();
+    let mut one = pointed(&mut server);
+    let r = server.desktop().layout();
+    let r = r.resting(r.focus().expect("a focus")).expect("on it");
+    host.motion(r.loc.x + 3, r.loc.y + 3);
+    host.pump(&mut server);
+    hides_as_gtk(&mut server, &mut one);
+    host.pump(&mut server);
+    assert_eq!(host.sharing.cursor.map(|c| c.0), Some(None));
 }

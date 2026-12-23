@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use layout::Point;
+
 use super::Desktop;
 use crate::backend::Event;
 use crate::config;
@@ -49,11 +51,15 @@ impl Hiding {
         self.due.get_or_insert(now + config::CURSOR_HIDES_AFTER);
     }
 
-    pub(super) fn heard(&mut self, event: Event, now: Duration) {
-        if matches!(
-            event,
-            Event::Pointer { .. } | Event::Button { .. } | Event::Axis { .. } | Event::Wheel { .. }
-        ) {
+    pub(super) fn heard(&mut self, event: Event, now: Duration, at: Option<Point>) {
+        // A pointer told where it is has not moved: a host says so as a
+        // lock is let go, at the place we gave it.
+        let used = match event {
+            Event::Pointer { x, y } => at != Some(Point { x, y }),
+            Event::Button { .. } | Event::Axis { .. } | Event::Wheel { .. } => true,
+            _ => false,
+        };
+        if used {
             self.unseen = false;
         }
         match event {
