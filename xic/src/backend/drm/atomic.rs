@@ -18,6 +18,8 @@ pub struct Pipe {
     pub in_fence: Option<u32>,
     /// The CRTC's `VRR_ENABLED`, where it has one.
     pub vrr: Option<u32>,
+    /// The CRTC's `GAMMA_LUT`, if it has one.
+    pub colours: Option<u32>,
     /// A plane over the CRTC for the pointer, where there is one.
     pub pointer: Option<Overlay>,
     /// Another, for what lies over a client's buffer scanned out.
@@ -127,6 +129,14 @@ impl Request {
         self.objects.retain(|o| o.0 != object);
     }
 
+    /// Sets `property` of `object` no more.
+    pub fn unset(&mut self, object: u32, property: u32) {
+        for (_, properties) in self.objects.iter_mut().filter(|o| o.0 == object) {
+            properties.retain(|p| p.0 != property);
+        }
+        self.objects.retain(|o| !o.1.is_empty());
+    }
+
     pub fn is_empty(&self) -> bool {
         self.objects.is_empty()
     }
@@ -178,6 +188,20 @@ impl Pipe {
         }
     }
 
+    /// Has `request` put every colour through the table of `blob`; 0 is none.
+    pub fn tint(&self, request: &mut Request, blob: u32) {
+        if let Some(property) = self.colours {
+            request.set(self.crtc, property, blob.into());
+        }
+    }
+
+    /// Has `request` say nothing of that.
+    pub fn untinted(&self, request: &mut Request) {
+        if let Some(property) = self.colours {
+            request.unset(self.crtc, property);
+        }
+    }
+
     /// The planes beside the primary one.
     pub fn small_planes(&self) -> impl Iterator<Item = u32> {
         self.pointer.into_iter().chain(self.above).map(|p| p.plane)
@@ -225,6 +249,7 @@ impl Pipe {
         request.set(self.crtc, self.mode, 0);
         request.set(self.connector, self.connector_crtc, 0);
         self.vary(&mut request, false);
+        self.tint(&mut request, 0);
         request
     }
 

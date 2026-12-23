@@ -2,6 +2,7 @@
 //! actions; afterwards views are refitted and changes reported.
 
 mod carry;
+mod centre;
 mod drag;
 mod floating;
 mod focus;
@@ -67,6 +68,13 @@ pub enum Action {
         window: WindowId,
         rect: Rect,
     },
+    /// The same for a float the pointer, at `at`, drags: it goes to the
+    /// monitor the pointer is on, whichever its middle is over.
+    DragFloating {
+        window: WindowId,
+        rect: Rect,
+        at: Point,
+    },
     /// The pointer, at `at`, carries a tile: it floats as `rect`.
     Carry {
         window: WindowId,
@@ -91,6 +99,11 @@ pub enum Action {
     ToggleFloatingFocus,
     /// A floating window's client has made it this size.
     ClientResized {
+        window: WindowId,
+        size: Size,
+    },
+    /// A float's client drew a picture this large, whatever it was asked.
+    ClientDrew {
         window: WindowId,
         size: Size,
     },
@@ -165,6 +178,15 @@ pub enum Action {
     /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
     /// Nothing for one that shows no workspace.
     FocusMonitor(MonitorName),
+    /// Opens or closes the overview of the focused monitor.
+    Overview(bool),
+    /// Holds the overview this far open, 0 to 1, as a finger drags it.
+    OverviewAt(f64),
+    /// Another workspace comes to the middle of the overview.
+    OverviewScroll(Vertical),
+    /// Up or down in the column, and past its end to the workspace drawn
+    /// above or below.
+    OverviewFocus(Vertical),
     /// A frame is due: move whatever is animating.
     Tick,
     /// A monitor appeared, or its geometry changed.
@@ -225,6 +247,13 @@ impl Layout {
             }
             Action::Activate(window) => self.activate(window),
             Action::Tick => {}
+            Action::Overview(open) => self.set_overview(open, now),
+            Action::OverviewAt(progress) => self.set_overview_progress(progress),
+            Action::OverviewScroll(to) => {
+                let by = if to == Vertical::Up { -1 } else { 1 };
+                self.scroll_overview(by, now);
+            }
+            Action::OverviewFocus(to) => self.overview_focus(to),
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
             Action::Tune(tune) => self.config.tune(tune),
@@ -233,7 +262,10 @@ impl Layout {
             Action::Change { window, to } => self.change(window, &to),
             Action::ToggleFloating => self.toggle_floating(),
             Action::SetFloating { window, on } => self.set_floating(window, on),
-            Action::PlaceFloating { window, rect } => self.place_floating(window, rect),
+            Action::PlaceFloating { window, rect } => self.place_floating(window, rect, None),
+            Action::DragFloating { window, rect, at } => {
+                self.place_floating(window, rect, Some(at));
+            }
             Action::Raise(window) => self.raise(window),
             Action::SendToScratchpad => self.send_to_scratchpad(),
             Action::ToggleScratchpad => self.toggle_scratchpad(),
@@ -244,6 +276,7 @@ impl Layout {
             Action::ScrollCarried => self.scroll_carried(),
             Action::ToggleFloatingFocus => self.toggle_floating_focus(),
             Action::ClientResized { window, size } => self.client_resized(window, size),
+            Action::ClientDrew { window, size } => self.client_drew(window, size),
             Action::SetLimits { window, min, max } => self.set_limits(window, min, max),
         }
     }

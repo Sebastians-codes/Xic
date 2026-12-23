@@ -50,6 +50,12 @@ pub enum Wish {
         settle: bool,
         about: About,
     },
+    /// A floating window's client drew a picture this large, having heard
+    /// all it was told.
+    Drawn {
+        window: WindowRef,
+        size: (i32, i32),
+    },
     /// A floating window has made itself this size.
     Resized {
         window: WindowRef,

@@ -22,7 +22,7 @@ use crate::handles::{Handle, Slots};
 
 pub use commit::CommitError;
 pub use region::{Rect, Region};
-pub use state::{Attached, Current, Delta, EVERYTHING, HISTORY};
+pub use state::{Attached, Current, Delta, EVERYTHING, HISTORY, NOTHING};
 pub use transform::Transform;
 pub use tree::{Link, MAX_DEPTH, MAX_SUBSURFACES, TreeError};
 

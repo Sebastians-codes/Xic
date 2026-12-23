@@ -17,6 +17,7 @@ pub mod hardware;
 mod host;
 mod ipc;
 mod monitors;
+mod night;
 mod pointer_picture;
 mod portal;
 mod programs;
@@ -159,6 +160,7 @@ pub struct EventLoop {
     panic_at: Option<Duration>,
     programs: programs::Programs,
     portal: Option<PortalSocket>,
+    night: night::Clock,
     capturing: capture::Capturing,
     leaving: children::Leaving,
     /// The signals that end us, once taken.
@@ -243,6 +245,7 @@ impl EventLoop {
             panic_at: None,
             programs: Default::default(),
             portal: None,
+            night: Default::default(),
             capturing: Default::default(),
             leaving: Default::default(),
             signals: None,

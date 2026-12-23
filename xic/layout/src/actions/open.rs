@@ -3,7 +3,7 @@
 
 use crate::column::Column;
 use crate::effects::Effect;
-use crate::floating::Spot;
+use crate::floating::{Centred, Spot};
 use crate::geom::{Point, Rect, Size};
 use crate::model::{Layout, Window, WindowId, WorkspaceId};
 use crate::monitor::MonitorId;
@@ -53,21 +53,20 @@ impl Layout {
         }
     }
 
-    /// The spot of a float of `size` on `ws`: at `place`, else centred on
-    /// `over` or the work area.
-    fn spot_on(
-        &self,
-        ws: WorkspaceId,
-        size: Size,
-        place: Option<Place>,
-        over: Option<Rect>,
-    ) -> Spot {
+    /// The spot of a float of `size` on `ws`: at `place`, else one that keeps
+    /// to the middle, which `centre_again` then finds.
+    fn spot_on(&self, ws: WorkspaceId, size: Size, place: Option<Place>) -> Spot {
+        let centred = place.is_none().then_some(Centred {
+            wanted: size,
+            over: None,
+        });
         let Some(work) = self.screen_of(ws).map(|s| s.work) else {
-            let at = Point::default();
             return Spot {
-                at,
+                at: Point::default(),
                 size,
                 area: size,
+                centred,
+                far: (None, None),
             };
         };
         // Told nothing of its size, a client may ask for more than fits.
@@ -76,7 +75,8 @@ impl Layout {
             h: size.h.min(work.size.h),
         };
         let Some((x, y)) = place else {
-            return Spot::centred(size, over.unwrap_or(work), work);
+            let spot = Spot::centred(size, work, work);
+            return Spot { centred, ..spot };
         };
         let along = |room: i32, share: u8| room * i32::from(share.min(100)) / 100;
         let x = work.loc.x + along(work.size.w - size.w, x);
@@ -94,9 +94,7 @@ impl Layout {
             ..Window::default()
         });
         if how.float {
-            let over = parent.filter(|&p| self.workspace_of(p) == Some(ws));
-            let over = over.and_then(|p| self.placement(p)).map(|p| p.rect);
-            let spot = self.spot_on(ws, how.size, how.place, over);
+            let spot = self.spot_on(ws, how.size, how.place);
             if let Some(state) = self.windows.get_mut(window) {
                 state.spot = Some(spot);
             }
@@ -105,6 +103,7 @@ impl Layout {
             if how.focus {
                 strip.focus_float(window);
             }
+            self.centre_again(window, Some(how.size));
         } else {
             let strip = &mut self.workspaces[ws.0];
             match how.focus || strip.columns.is_empty() {
@@ -135,10 +134,11 @@ impl Layout {
         let Some(size) = to.size.or(had.map(|s| s.size)) else {
             return;
         };
-        let spot = self.spot_on(ws, size, to.place, None);
+        let spot = self.spot_on(ws, size, to.place);
         if let Some(state) = self.windows.get_mut(window) {
             state.spot = Some(spot);
         }
+        self.centre_again(window, Some(size));
     }
 
     /// Takes a window to another workspace; the focus stays where the user is.

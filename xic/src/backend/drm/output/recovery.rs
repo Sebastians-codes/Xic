@@ -44,7 +44,9 @@ impl Drm {
             };
             // Those committed a moment ago are set by now.
             let kept = self.kept(self.screens[at].number);
+            let now = self.clock.now();
             let screen = &mut self.screens[at];
+            screen.now = now;
             let shown = screen.commit(&mut self.gpu, &self.card, &kept, commit, false)?;
             if shown == Presented::Later {
                 // It was told of as it was drawn.

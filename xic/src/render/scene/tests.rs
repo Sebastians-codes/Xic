@@ -336,7 +336,7 @@ fn rejects_the_layers_beneath_as_hidden_while_the_fullscreen_window_fades_in() {
 }
 
 #[test]
-fn a_carried_window_is_seen_through_and_the_drop_hint_is_over_it() {
+fn a_carried_window_is_seen_through_and_the_drop_hint_lies_under_it() {
     let (mut layout, [window, _]) = two_monitors();
     let look = Look::default();
     let hints = |scene: &Scene| effects_of(scene, look.focus_ring);
@@ -348,6 +348,10 @@ fn a_carried_window_is_seen_through_and_the_drop_hint_is_over_it() {
     layout.apply(action, Duration::from_secs(1), &mut Vec::new());
     let scene = looked(&layout, &look);
     let carried = config::CARRIED_OPACITY;
-    assert!(scene.elements.iter().any(|e| e.opacity == carried));
-    assert_eq!(hints(&scene), [(0, config::DROP_HINT_OPACITY)]);
+    let lifted = scene.elements.iter().position(|e| e.opacity == carried);
+    let hint = |e: &Element| e.opacity == config::DROP_HINT_OPACITY;
+    let hint = scene.elements.iter().position(hint);
+    assert!(hint < lifted && hint.is_some(), "{}", scene.dump());
+    let parts = [(0, config::DROP_HINT_OPACITY), (0, 1.0)];
+    assert_eq!(hints(&scene), parts);
 }

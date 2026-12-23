@@ -240,6 +240,7 @@ pub struct Xic {
     link: Link,
     state: CompState,
     settings: Vec<Setting>,
+    unlocked: bool,
 }
 
 impl Xic {
@@ -248,7 +249,7 @@ impl Xic {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        Xic { shell, link, state: CompState::default(), settings: Vec::new() }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), unlocked: false }
     }
 }
 
@@ -268,10 +269,15 @@ impl Backend for Xic {
             let mut heard = self.link.heard();
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
+        self.unlocked |= unlocked;
         let Some((state, settings)) = news else { return Ok(unlocked) };
         let changed = state != self.state || settings != self.settings;
         (self.state, self.settings) = (state, settings);
         Ok(changed || unlocked)
+    }
+
+    fn unlocked(&mut self) -> bool {
+        std::mem::take(&mut self.unlocked)
     }
 
     fn state(&self) -> &CompState {

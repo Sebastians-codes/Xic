@@ -313,3 +313,26 @@ fn an_edge_that_is_none_is_the_clients_error() {
     let code = xdg_toplevel::error::INVALID_RESIZE_EDGE;
     assert_eq!(drag.c.error(), Some((toplevel, code)));
 }
+
+#[test]
+fn an_app_taking_less_than_asked_leaves_the_far_corner_still() {
+    let mut drag = floating(RIGHT_BUTTON);
+    let before = drag.rect();
+    // Held by its top left corner; the app takes whole cells only.
+    drag.drag_by(before, 100, 100);
+    let (w, h) = (before.size.w - 107, before.size.h - 109);
+    let xdg = drag.window.xdg;
+    for step in [100, 104] {
+        drag.drag_by(before, step, step);
+        drag.c.acknowledge(xdg);
+        drag.c
+            .send(|out| xdg_surface::req::set_window_geometry(out, xdg, 0, 0, w, h));
+        drag.c.commit(drag.window.surface);
+        drag.c.roundtrip(&mut drag.server);
+        let at = drag.rect().loc;
+        assert_eq!((at.x + w, at.y + h), (before.right(), before.bottom()));
+        // Also where it answers with the size it had.
+        let size = drag.rect().size;
+        assert_eq!((size.w, size.h), (w, h), "step {step}");
+    }
+}

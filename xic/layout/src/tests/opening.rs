@@ -88,3 +88,51 @@ fn changing_floats_moves_and_places_an_open_window() {
     let r = desk.rect(b);
     assert_eq!((r.loc, r.size.w, r.size.h), (work.loc, 300, 200));
 }
+
+#[test]
+fn a_float_opened_without_a_place_keeps_to_the_middle() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let size = Size { w: 500, h: 400 };
+    let window = open(&mut desk, how(true));
+    desk.act(Action::ClientResized { window, size });
+    let at = desk.rect(window).loc;
+    let middle = (
+        work.loc.x + (work.size.w - size.w) / 2,
+        work.loc.y + (work.size.h - size.h) / 2,
+    );
+    assert_eq!((at.x, at.y), middle);
+}
+
+#[test]
+fn a_float_opened_at_a_place_stays_there() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let mut to = how(true);
+    to.place = Some((0, 0));
+    let window = open(&mut desk, to);
+    let size = Size { w: 500, h: 400 };
+    desk.act(Action::ClientResized { window, size });
+    assert_eq!(desk.rect(window).loc, work.loc);
+}
+
+#[test]
+fn a_float_given_only_a_size_later_keeps_to_the_middle() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let window = open(&mut desk, how(true));
+    let size = Size { w: 500, h: 400 };
+    let to = Change {
+        size: Some(size),
+        ..Change::default()
+    };
+    desk.act(Action::Change { window, to });
+    let size = Size { w: 600, h: 300 };
+    desk.act(Action::ClientResized { window, size });
+    let at = desk.rect(window).loc;
+    let middle = (
+        work.loc.x + (work.size.w - size.w) / 2,
+        work.loc.y + (work.size.h - size.h) / 2,
+    );
+    assert_eq!((at.x, at.y), middle);
+}

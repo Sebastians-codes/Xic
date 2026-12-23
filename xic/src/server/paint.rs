@@ -162,7 +162,10 @@ impl Server {
         clip: Option<Rect>,
         out: &mut Vec<Element>,
     ) {
-        if !self.shared.effects.blur() || surface.current.blur.is_empty() {
+        let current = &surface.current;
+        // Faded out altogether, it has nothing to be behind of.
+        let seen = current.opacity > 0.0 && !current.blur.is_empty();
+        if !seen || !self.shared.effects.blur() {
             return;
         }
         let seen = clip.map_or(place, |clip| intersection(place, clip));
