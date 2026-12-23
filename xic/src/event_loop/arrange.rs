@@ -114,6 +114,11 @@ impl EventLoop {
                     self.desktop.set_work_area(name, work);
                 }
             }
+            // Read once, as an overview opens: what bars do later moves nothing.
+            let wanting = self.desktop.overview_wants_room();
+            if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
+                self.desktop.set_overview_room(room);
+            }
             self.desktop.take_orders(&mut self.orders);
             news |= !self.orders.is_empty();
             for order in self.orders.drain(..) {

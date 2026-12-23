@@ -20,6 +20,8 @@ pub struct Key {
     made: u64,
     /// It is shown over Alt+Tab's cards alone.
     titles: bool,
+    /// The shell's bar or dock.
+    pub(super) room: bool,
 }
 
 fn name(item: &Item<Key>) -> (ClientId, u32) {
@@ -33,7 +35,7 @@ pub struct Layers {
     /// Something changed since they were arranged.
     pub dirty: bool,
     /// Bottom layer first, and within a layer the oldest. Reused.
-    list: Vec<Item<Key>>,
+    pub(super) list: Vec<Item<Key>>,
     /// The monitors as they were when last arranged.
     arranged_for: Option<u32>,
     /// The monitors a fullscreen window hides layers of, and how much.
@@ -41,7 +43,7 @@ pub struct Layers {
     /// Reused for finding those now.
     covering: Vec<(u32, Cover)>,
     /// What each monitor leaves for its windows, as last arranged.
-    usable: Vec<(u32, Rect)>,
+    pub(super) usable: Vec<(u32, Rect)>,
     /// The one the user clicked to type into.
     chosen: Option<(ClientId, u32)>,
 }
@@ -171,6 +173,7 @@ impl Server {
                         wl_surface: l.wl_surface,
                         made: l.made,
                         titles: l.titles,
+                        room: l.room,
                     },
                     wanted: l.current,
                     mapped: l.mapped,
@@ -220,7 +223,7 @@ impl Server {
     }
 
     /// Where a mapped layer surface's own surface starts.
-    fn layer_origin(&self, item: &Item<Key>) -> Option<(i32, i32)> {
+    pub(super) fn layer_origin(&self, item: &Item<Key>) -> Option<(i32, i32)> {
         let client = self.client(item.key.client)?;
         let surface = client.resources.surfaces.get(item.key.surface)?;
         let actual = surface.current.size()?;

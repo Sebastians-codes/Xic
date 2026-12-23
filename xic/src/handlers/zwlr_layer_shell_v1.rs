@@ -21,6 +21,7 @@ pub fn request(
         surface: wl_surface,
         output,
         layer,
+        namespace,
         ..
     } = request
     else {
@@ -51,5 +52,5 @@ pub fn request(
     if let Some(s) = cx.resources.surfaces.get_mut(surface) {
         s.role = Role::Layer;
     }
-    cx.add_layer_surface(new, surface, wl_surface, layer, output)
+    cx.add_layer_surface(new, surface, wl_surface, (layer, namespace), output)
 }
