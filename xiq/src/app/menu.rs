@@ -376,7 +376,7 @@ pub fn layout(c: &Content, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>
                 }
                 let (label, on) = label(c, ch);
                 let color = if matches!(ch, Choice::Close | Choice::DockHide | Choice::WinClose | Choice::WinCloseAll) {
-                    N::ERROR
+                    N::error_ink()
                 } else if enabled {
                     N::fg()
                 } else {

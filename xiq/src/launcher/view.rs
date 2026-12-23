@@ -168,7 +168,7 @@ pub fn items(
     // Mode label (reserved row so the list never shifts).
     let label = l.mode_label();
     if !label.is_empty() {
-        let color = if l.mode == Mode::Power { N::ERROR } else { N::dim() };
+        let color = if l.mode == Mode::Power { N::quiet_ink(N::ERROR) } else { N::dim() };
         out.push(Item::Text {
             rect: Rect::new(cx + 4, field.bottom() + GAP, cw, MODE_H),
             text: label.to_uppercase(),

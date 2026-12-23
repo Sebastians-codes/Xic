@@ -414,13 +414,34 @@ pub const MUTED_FROSTED: f32 = 0.62;
 /// but no more than leaves it readable on a see-through background.
 pub fn dim() -> Rgba {
     let base = if blur_thins() { MUTED_FROSTED } else { MUTED };
-    let (alpha, blurred) = if FROST_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+    let (alpha, blurred) = text_ground();
+    frost_if(fg_alpha(readable::dim_share(bg(), alpha, fg(), brightest(blurred), base)))
+}
+
+/// What text is being drawn on: its alpha, and whether it asks for blur. An
+/// applet's card while one is drawn, else the bar family's background.
+fn text_ground() -> (u8, bool) {
+    if FROST_OFF.load(std::sync::atomic::Ordering::Relaxed) {
         let card = APPLET_CARD.load(std::sync::atomic::Ordering::Relaxed);
         ((card >> 1) as u8, card & 1 == 1)
     } else {
         (menu_bg()[3], shell_blurred())
-    };
-    frost_if(fg_alpha(readable::dim_share(bg(), alpha, fg(), brightest(blurred), base)))
+    }
+}
+
+fn ink(colour: Rgba, least: f32) -> Rgba {
+    let (alpha, blurred) = text_ground();
+    readable::ink(bg(), alpha, fg(), colour, brightest(blurred), least)
+}
+
+/// [`ERROR`] as main text: a destructive choice, a critical notification.
+pub fn error_ink() -> Rgba {
+    ink(ERROR, readable::MAIN)
+}
+
+/// A coloured word of secondary text, readable where it lies.
+pub fn quiet_ink(colour: Rgba) -> Rgba {
+    ink(colour, readable::SECONDARY)
 }
 
 /// Inactive dots (unselected rows, idle workspaces).

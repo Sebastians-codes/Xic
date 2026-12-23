@@ -59,3 +59,18 @@ fn what_has_no_see_through_background_is_left() {
 fn text_between_black_and_the_backdrop_reads_nowhere_near_it() {
     assert_eq!(contrast([128, 128, 128, 255], 0, [128, 128, 128, 255], 1.0, 1.0), 0.0);
 }
+
+#[test]
+fn coloured_text_is_lifted_only_as_far_as_it_takes() {
+    let (bg, fg) = THEMES[1];
+    let red = [0xd8, 0x64, 0x7e, 255];
+    let alpha = (f32::from(bg[3]) * 0.45) as u8;
+    for least in [SECONDARY, MAIN] {
+        let lifted = ink(bg, alpha, fg, red, CEILING, least);
+        let got = worst(bg, alpha, fg, lifted, 1.0, CEILING);
+        assert!((least..least + 0.3).contains(&got), "{least}: {got} {lifted:?}");
+        assert!(lifted[0] > lifted[1], "still red: {lifted:?}");
+    }
+    assert_eq!(ink(bg, 255, fg, red, CEILING, MAIN), red, "opaque: as it is");
+    assert_eq!(ink(bg, alpha, fg, fg, CEILING, MAIN), fg, "reads already");
+}

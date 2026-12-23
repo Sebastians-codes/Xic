@@ -222,6 +222,15 @@ it (`MUTED_FROSTED`) and asks for blur behind its shapes (`config::bar_bg`,
 "Frost when blurred" on the Theme page, on by default). A background already
 thinner, and the clear look, stay as they are; so does everything without blur.
 
+Text on a see-through background must read over any window or wallpaper: 4.5:1
+for main text, 3:1 for secondary (`readable`). xic holds its blurred backdrop
+to `blur-ceiling` of white (42 %), and xiq, told that setting, covers more or
+strengthens secondary text only where the worst backdrop would still hide it;
+without blur, or under a compositor with no such setting, the worst is white.
+Draw text in a colour of its own (`ERROR`, the accent) through `error_ink` or
+`quiet_ink`. The clear look has no background and is left: its bar, dock and
+applet text lies on whatever is there (its menus keep 75 % and do read).
+
 ## Input & surfaces (milestone 3+)
 
 - `wl_seat` pointer/keyboard -> hit-test the scene tree -> hover/focus/press
