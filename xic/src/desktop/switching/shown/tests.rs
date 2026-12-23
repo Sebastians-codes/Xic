@@ -89,6 +89,31 @@ fn click(desktop: &mut Desktop, x: i32, y: i32, now: Duration) {
     }
 }
 
+/// WCAG's contrast of the titles of the cards not chosen, on the panel over a
+/// white window that nothing blurred.
+fn titles_over_white(panel: f32) -> f32 {
+    let ground = |i: u32| {
+        let of = ((PANEL >> (16 - 8 * i)) & 0xff) as f32;
+        of * panel + 255.0 * (1.0 - panel)
+    };
+    let text = |i: u32| ground(i) + (255.0 - ground(i)) * 170.0 / 255.0;
+    let light = |c: &dyn Fn(u32) -> f32| {
+        let linear = |v: f32| ((v / 255.0 + 0.055) / 1.055).powf(2.4);
+        0.2126 * linear(c(0)) + 0.7152 * linear(c(1)) + 0.0722 * linear(c(2))
+    };
+    (light(&text) + 0.05) / (light(&ground) + 0.05)
+}
+
+#[test]
+fn the_panel_is_thin_only_where_what_is_behind_it_is_blurred() {
+    let mut desktop = choosing(2);
+    assert!(desktop.blurs(), "the setting is on");
+    let alone = panel(&mut desktop).expect("a panel");
+    assert!(titles_over_white(alone) >= 4.5, "{alone}");
+    desktop.renderer_blurs(true);
+    assert!(panel(&mut desktop).expect("a panel") < alone);
+}
+
 #[test]
 fn a_quick_tap_draws_nothing() {
     let mut desktop = desktop(3);

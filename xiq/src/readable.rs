@@ -14,6 +14,8 @@ pub const SECONDARY: f32 = 3.0;
 /// What small, thin secondary text is lifted to: the picture's rounding takes
 /// a little from it, and it is to read at [`SECONDARY`] as drawn.
 pub const SMALL: f32 = 3.15;
+/// The same margin for small main text, to read at [`MAIN`] as drawn.
+pub const SMALL_MAIN: f32 = 4.65;
 
 /// The strongest secondary text is made before the background is made to
 /// cover more instead: stronger and it would pass for main text.

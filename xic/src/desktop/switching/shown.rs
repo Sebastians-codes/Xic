@@ -255,7 +255,9 @@ impl Desktop {
         };
         let from = scene.elements.len();
         let out = &mut scene.elements;
-        panel(out, self.shown.cards.panel, self.look.blur);
+        let mut blur = self.look.blur;
+        blur.on &= self.blur_drawn;
+        panel(out, self.shown.cards.panel, blur);
         let chosen = self.switcher.chosen();
         for card in &self.shown.cards.shown {
             let picture = self.draw_picture(card, out, &mut contents);
@@ -343,7 +345,15 @@ fn dots(out: &mut Vec<Element>, mark: Rect) {
     }
 }
 
-/// What lies behind the cards, over a blur of what is there if that is on.
+impl Desktop {
+    /// Whether what draws the monitors can blur, as its backend says.
+    pub fn renderer_blurs(&mut self, can: bool) {
+        self.dirty |= std::mem::replace(&mut self.blur_drawn, can) != can;
+    }
+}
+
+/// What lies behind the cards, over a blur of what is there if that is on and
+/// can be drawn: without one the panel alone keeps the titles readable.
 fn panel(out: &mut Vec<Element>, area: Rect, blur: Blur) {
     if blur.on {
         // A name no client's surface has, nor a cursor's picture.

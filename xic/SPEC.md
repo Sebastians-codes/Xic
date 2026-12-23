@@ -230,6 +230,9 @@ hidden from them has one, as with Alt+Tab's cards.
   Under each are its icon and title, drawn by the shell into a surface xic
   shows with the cards and at no other time (`titles_surface`); without the
   shell, or while it is late, the cards show without them.
+  The panel behind them is thin over a blur of what it covers; where nothing
+  blurs (the setting off, or the CPU renderer) it is nearly opaque, so the
+  titles read over a white window.
   Shares and screenshots see a window hidden from them as a black card, and
   no icons or titles at all while it has a card, and after that until the
   shell has changed or unmapped its surface, which may have its title still.
