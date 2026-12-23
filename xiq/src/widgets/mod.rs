@@ -677,7 +677,7 @@ mod bench {
             v.fill(0);
             dc.under(&mut v, &items[..1], deco, Open::NONE, &fonts);
             lap(2, &mut at);
-            let r = crate::ui::scene::CpuRenderer::new(&fonts);
+            let r = crate::ui::scene::CpuRenderer::new(&fonts).over_shadow(&items[..1]);
             r.render(&items[..1], &mut v);
             lap(3, &mut at);
             let texts: Vec<Item> = items.iter().filter(|it| matches!(it, Item::Text { .. })).cloned().collect();

@@ -855,7 +855,7 @@ impl AppState {
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1], deco, open, fonts);
-            let r = crate::ui::scene::CpuRenderer::new(fonts);
+            let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1]);
             r.render(&items[..1], &mut b.clipped(clip));
             let v = Rect::intersect(clip, vis);
             if v.w > 0 && v.h > 0 {

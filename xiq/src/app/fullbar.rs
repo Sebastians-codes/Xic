@@ -231,7 +231,7 @@ impl AppState {
         let committed = out.bar.present(shm, comp, qh, sid(i, Kind::Bar), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             deco_c.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
-            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&shapes).render(&items, &mut b.clipped(clip));
             deco_c.over(&mut b.clipped(clip), deco);
             if shift > 0 {
                 b.shift_up(shift);

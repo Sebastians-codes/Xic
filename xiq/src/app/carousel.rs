@@ -366,7 +366,7 @@ impl AppState {
             } else {
                 b.clipped(clip).fill(0);
                 dc.under(&mut b.clipped(clip), &items[..1], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
-                r.render(&items[..1], &mut b.clipped(clip));
+                r.over_shadow(&items[..1]).render(&items[..1], &mut b.clipped(clip));
             }
             // Content: cut where the droplet hasn't risen yet, and at the
             // body's inner edges (cards slide under them).

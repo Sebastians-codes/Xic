@@ -1255,7 +1255,7 @@ impl AppState {
             // Shadow under, the panel, the outline over it.
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            let r = crate::ui::scene::CpuRenderer::new(fonts);
+            let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1.min(items.len())]);
             r.render(&items[..page_start], &mut b.clipped(clip));
             r.render(&items[page_start..], &mut b.clipped(clip).clipped(page_clip));
             dc.over(&mut b.clipped(clip), deco);

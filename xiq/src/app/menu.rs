@@ -884,7 +884,7 @@ impl AppState {
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Menu), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1.min(items.len())]).render(&items, &mut b.clipped(clip));
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;

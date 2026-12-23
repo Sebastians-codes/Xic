@@ -110,13 +110,16 @@ pub struct Buf<'a> {
     /// renderer scales what it draws; primitives work in pixels (the
     /// renderer hands them an unscaled view).
     pub s: f32,
+    /// What is drawn takes the place of what is there, by its coverage: a
+    /// background shape over its shadow, which is to end at the shape's edge.
+    pub replace: bool,
 }
 
 impl<'a> Buf<'a> {
     #[inline]
     /// A view over the whole of `px` (`w`×`h`, row stride `stride`).
     pub fn new(px: &'a mut [u32], w: u32, h: u32, stride: u32) -> Self {
-        Self { px, w, h, stride, x0: 0, y0: 0, s: 1.0 }
+        Self { px, w, h, stride, x0: 0, y0: 0, s: 1.0, replace: false }
     }
 
     /// The same view at UI scale `s`.
@@ -127,7 +130,7 @@ impl<'a> Buf<'a> {
 
     /// The same view, unscaled (pixel coordinates).
     pub fn unscaled(&mut self) -> Buf<'_> {
-        Buf { px: &mut *self.px, w: self.w, h: self.h, stride: self.stride, x0: self.x0, y0: self.y0, s: 1.0 }
+        Buf { px: &mut *self.px, w: self.w, h: self.h, stride: self.stride, x0: self.x0, y0: self.y0, s: 1.0, replace: self.replace }
     }
 
     /// A view of the same pixels where drawing is confined to `r` (within
@@ -142,6 +145,7 @@ impl<'a> Buf<'a> {
             x0: r.x.max(self.x0),
             y0: r.y.max(self.y0),
             s: self.s,
+            replace: self.replace,
         }
     }
 
@@ -447,6 +451,9 @@ impl<'a> Buf<'a> {
     #[inline]
     pub fn blend_cov(&mut self, x: u32, y: u32, src: Premul, cov: u8) {
         let a = src >> 24;
+        if self.replace {
+            return self.lay(x, y, src, cov);
+        }
         // Fast path: fully covered opaque source simply replaces the pixel.
         if cov == 255 && a == 255 {
             if let Some(i) = self.idx(x, y) {
@@ -472,6 +479,14 @@ impl<'a> Buf<'a> {
         let og = (src >> 8 & 0xFF) * cov as u32 / 255 + (d >> 8 & 0xFF) * inv / 255;
         let ob = (src & 0xFF) * cov as u32 / 255 + (d & 0xFF) * inv / 255;
         self.px[i] = oa << 24 | or_ << 16 | og << 8 | ob;
+    }
+
+    /// `src` in place of as much of the pixel as `cov` says.
+    fn lay(&mut self, x: u32, y: u32, src: Premul, cov: u8) {
+        let Some(i) = self.idx(x, y) else { return };
+        let (d, cov) = (self.px[i], cov as u32);
+        let mix = |at: u32| ((src >> at & 0xFF) * cov / 255 + (d >> at & 0xFF) * (255 - cov) / 255) << at;
+        self.px[i] = mix(24) | mix(16) | mix(8) | mix(0);
     }
 }
 

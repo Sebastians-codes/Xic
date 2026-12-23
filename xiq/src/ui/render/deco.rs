@@ -6,8 +6,10 @@
 //! - outline: a ~1 px line just inside the silhouette's edge (the mask minus
 //!   its 1 px erosion), drawn over the content. Sides that sit on the
 //!   screen edge (`open`) get none: the shape continues off-screen.
-//! - shadow: the mask moved down and blurred, kept only outside the shape,
-//!   drawn under the content. The surface needs room for it
+//! - shadow: the mask moved down and blurred, drawn under the content. The
+//!   shapes take its place as they are drawn over it
+//!   ([`CpuRenderer::over_shadow`](crate::ui::scene::CpuRenderer::over_shadow)),
+//!   so it ends exactly at their edges. The surface needs room for it
 //!   ([`SHADOW_MARGIN`]).
 
 use super::fb::{premul, Buf};
@@ -33,16 +35,18 @@ impl Deco {
 /// The glass rim's brightness (white) at full strength.
 const SHEEN_A: f32 = 0.22;
 
-/// Shadow shape (layout px): how far down it falls and how soft it is.
-const SHADOW_DY: f32 = 4.0;
-const SHADOW_SOFT: f32 = 10.0;
+/// Shadow shape (layout px): how far down it falls and how soft it is. xic's
+/// window shadows fall 6 and spread 24 to either side of their edge: one
+/// light over windows and chrome.
+const SHADOW_DY: f32 = 6.0;
+const SHADOW_SOFT: f32 = 16.0;
 /// Its darkness at full coverage.
 const SHADOW_A: f32 = 0.42;
 /// Room (layout px) a surface keeps below / beside its shape for the shadow.
-pub const SHADOW_MARGIN: u32 = 18;
+pub const SHADOW_MARGIN: u32 = 28;
 /// How far (layout px) a shadow can reach from its shape: a redraw around a
 /// changed shape covers this much, or old shadow is left behind.
-pub const SHADOW_REACH: u32 = 32;
+pub const SHADOW_REACH: u32 = 44;
 
 /// Which sides of the surface lie on the screen edge: no outline there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,6 +92,10 @@ pub struct Cache {
     text: Vec<(u32, u8)>,
 }
 
+/// The faintest background whose coverage is read back from a frame with a
+/// shadow in it: well above the shadow's own alpha.
+const FAINT: u8 = (SHADOW_A * 255.0) as u8 + 32;
+
 /// The shadow is worked out at 1/`Q` resolution (it's soft: nothing is
 /// lost) — 1/16 of the rendering and blurring while a shape animates.
 const Q: u32 = 4;
@@ -118,6 +126,15 @@ impl Cache {
             // a frame's worth.
             self.edge_pending = deco.outline.is_some() || deco.sheen;
             self.bg_alpha = shape_alpha(shapes);
+            // A background about as faint as the shadow can't be told from
+            // it in the frame: trace those shapes on their own.
+            if self.edge_pending && deco.shadow && self.bg_alpha < FAINT {
+                self.edge_pending = false;
+                if let Some(bb) = mask(shapes, w, h, b.s, fonts, &mut self.px, &mut self.mask) {
+                    let sheen = deco.sheen.then_some(&mut self.sheen);
+                    edge(&self.mask, w, h, open, bb, &mut self.edge, sheen);
+                }
+            }
             if deco.shadow {
                 // The shadow needs the shapes alone (it goes under them): a
                 // quarter-size render of them.
@@ -283,12 +300,18 @@ fn mask_from_frame(px: &[u32], w: u32, h: u32, bg_a: u8, shade: &[(u32, u8)], m:
         let a = p >> 24;
         if a + 3 >= bg { 255 } else { ((a * k) >> 16).min(255) as u8 }
     }));
-    // Where the shadow is: the frame's alpha is the shape's over it —
-    // a = b + s·(1 − b) — so the shape's own is (a − s) / (1 − s).
-    for &(i, sv) in shade {
-        let (a, sa) = ((px[i as usize] >> 24) as f32, sv as f32);
-        let ba = if sa >= 255.0 { 0.0 } else { ((a - sa) / (1.0 - sa / 255.0)).max(0.0) };
-        m[i as usize] = if ba + 3.0 >= bg as f32 { 255 } else { (ba * 255.0 / bg as f32).min(255.0) as u8 };
+    // Where the shadow is: the shape took its place by its coverage c —
+    // a = c·bg + (1 − c)·s — so c is (a − s) / (bg − s).
+    for &(i, s) in shade {
+        let (a, s) = ((px[i as usize] >> 24) as i32, s as i32);
+        let over = bg as i32 - s;
+        m[i as usize] = if a + 3 >= bg as i32 {
+            255
+        } else if a <= s + 1 || over <= 0 {
+            0
+        } else {
+            ((a - s) * 255 / over).min(255) as u8
+        };
     }
     bbox_of(m, w, h)
 }
@@ -425,31 +448,35 @@ fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>
 
 /// The drop shadow from a 1/`Q` mask (`m`, `w4`×`h4`): moved down, blurred
 /// (three box passes ≈ a Gaussian) at that size, then sampled back up to the
-/// `w`×`h` buffer — only in the band around the shape where it shows —
-/// at `SHADOW_A`, only where the shape isn't.
+/// `w`×`h` buffer — only in the band around the shape where it shows — at
+/// `SHADOW_A`. It reaches in under the shape's edge, which is drawn over it.
 #[allow(clippy::too_many_arguments)]
 fn shade_lowres(m: &[u8], w4: u32, h4: u32, s: f32, bb: BBox, w: u32, h: u32, out: &mut Vec<(u32, u8)>) {
     let q = Q as f32;
-    let dy = ((SHADOW_DY * s) / q).round() as i64;
+    // (Down by a fraction of a low-res row too: two rows mixed.)
+    let fall = SHADOW_DY * s / q;
+    let (dy, part) = (fall as i64, fall.fract());
     let r = ((SHADOW_SOFT * s) / 2.0 / q).round().max(1.0) as usize;
     let reach = 3 * r as i64 + 2;
     // The low-res region: the box, shifted down, grown by the blur's reach.
     let x0 = (bb.x0 as i64 - reach).max(0);
     let y0 = (bb.y0 as i64 + dy - reach).max(0);
     let x1 = (bb.x1 as i64 + reach).min(w4 as i64 - 1);
-    let y1 = (bb.y1 as i64 + dy + reach).min(h4 as i64 - 1);
+    let y1 = (bb.y1 as i64 + dy + 1 + reach).min(h4 as i64 - 1);
     if x0 > x1 || y0 > y1 {
         return;
     }
     let (rw, rh) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
     let mut f = vec![0f32; rw * rh];
     for ry in 0..rh {
-        let sy = y0 + ry as i64 - dy;
-        if sy < 0 || sy >= h4 as i64 {
-            continue;
-        }
-        for rx in 0..rw {
-            f[ry * rw + rx] = m[sy as usize * w4 as usize + x0 as usize + rx] as f32;
+        for (up, weight) in [(dy, 1.0 - part), (dy + 1, part)] {
+            let sy = y0 + ry as i64 - up;
+            if sy < 0 || sy >= h4 as i64 {
+                continue;
+            }
+            for rx in 0..rw {
+                f[ry * rw + rx] += m[sy as usize * w4 as usize + x0 as usize + rx] as f32 * weight;
+            }
         }
     }
     let mut tmp = vec![0f32; f.len()];
@@ -459,7 +486,7 @@ fn shade_lowres(m: &[u8], w4: u32, h4: u32, s: f32, bb: BBox, w: u32, h: u32, ou
     }
     // Back up to full size, separably: each low-res row stretched across
     // (linear), then pairs of those rows blended down — for the shadow field
-    // and for the shape (no shadow under it).
+    // and for the shape (nothing to keep deep under it).
     let q4 = Q as usize;
     let (fx0, fx1) = (x0 as usize * q4, ((x1 as usize + 1) * q4).min(w as usize));
     let (fy0, fy1) = (y0 as usize * q4, ((y1 as usize + 1) * q4).min(h as usize));
@@ -493,14 +520,13 @@ fn shade_lowres(m: &[u8], w4: u32, h4: u32, s: f32, bb: BBox, w: u32, h: u32, ou
         }
         for i in 0..fw {
             if ma[i] >= 255.0 && mb[i] >= 255.0 {
-                continue; // under the shape: no shadow
+                continue; // deep under the shape: never seen
             }
             let field = fa[i] * (1.0 - t) + fb[i] * t;
             if field < 0.5 {
                 continue;
             }
-            let inside = (ma[i] * (1.0 - t) + mb[i] * t) / 255.0;
-            let v = (field * SHADOW_A * (1.0 - inside)).round().clamp(0.0, 255.0) as u8;
+            let v = (field * SHADOW_A).round().clamp(0.0, 255.0) as u8;
             if v > 0 {
                 out.push((y as u32 * w + (fx0 + i) as u32, v));
             }
@@ -591,5 +617,32 @@ mod tests {
         let s = dense(&out, 1600);
         assert_eq!(s[15 * 40 + 20], 0, "none under the shape");
         assert!(s[22 * 40 + 20] > s[8 * 40 + 20], "falls below more than above");
+    }
+
+    /// A translucent card drawn over its shadow, as a surface draws it: the
+    /// alpha down the column through its middle.
+    fn card_over_shadow() -> Vec<u8> {
+        let fonts = fonts();
+        let card = [Item::Card { x: 50.0, y: 20.0, w: 100.0, h: 40.0, fillet: 0.0, top_radius: 12.0, radius: 12.0, color: [200, 200, 200, 179] }];
+        let mut px = vec![0u32; 200 * 110];
+        let mut b = Buf::new(&mut px, 200, 110, 200);
+        let deco = Deco { shadow: true, ..Deco::default() };
+        Cache::default().under(&mut b, &card, deco, Open::NONE, &fonts);
+        crate::ui::scene::CpuRenderer::new(&fonts).over_shadow(&card).render(&card, &mut b);
+        (0..110).map(|y| (px[y * 200 + 100] >> 24) as u8).collect()
+    }
+
+    fn fonts() -> FontSet {
+        let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
+        FontSet::new(p(), p())
+    }
+
+    #[test]
+    fn the_shadow_is_darkest_at_the_shapes_edge_and_none_is_inside() {
+        let a = card_over_shadow();
+        assert_eq!((a[40], a[59]), (179, 179), "the shape keeps its own alpha up to its edge");
+        assert!(a[60] >= 64, "shadow right at the edge: {}", a[60]);
+        assert!(a[60..].windows(2).all(|w| w[1] <= w[0]), "darker further off than at the edge: {:?}", &a[60..]);
+        assert_eq!(*a.last().unwrap(), 0, "and gone before the surface ends");
     }
 }

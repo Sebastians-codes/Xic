@@ -1079,7 +1079,7 @@ impl AppState {
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
             let visible = Rect::new(clip.x, clip.y, clip.w, gs.h.saturating_sub(clip.y).min(clip.h));
             if visible.h > 0 {
-                let r = crate::ui::scene::CpuRenderer::new(fonts);
+                let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1.min(items.len())]);
                 if text_shadow && !items.is_empty() {
                     // Card, then the soft text shadow, then the content.
                     r.render(&items[..1], &mut b.clipped(visible));

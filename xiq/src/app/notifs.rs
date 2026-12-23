@@ -450,7 +450,7 @@ impl AppState {
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Notifs), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
-            let r = crate::ui::scene::CpuRenderer::new(fonts);
+            let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&shapes);
             for (shape, content, cclip) in &cards {
                 r.render(std::slice::from_ref(shape), &mut b.clipped(clip));
                 let c = Rect::intersect(*cclip, clip);
