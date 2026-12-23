@@ -354,11 +354,17 @@ class Session:
     def screenshot(self):
         """Shift+Print saves the screen."""
         folder = f"{os.environ['HOME']}/Pictures/Screenshots"
+        # The other renderer's is there already, and is not the same picture.
+        before = set(pictures(folder))
+
+        def saved():
+            return [path for path in pictures(folder) if path not in before]
+
         self.keys.key(SHIFT, 1)
         self.keys.tap(PRINT)
         self.keys.key(SHIFT, 0)
 
-        file = until("a screenshot to be saved", lambda: pictures(folder))[0]
+        file = until("a screenshot to be saved", saved)[0]
         with open(file, "rb") as shot:
             if shot.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise Failed("the screenshot is no PNG")

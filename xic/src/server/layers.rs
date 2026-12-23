@@ -5,6 +5,7 @@
 pub mod arrange;
 mod screen;
 
+use wire::proto::xic_shell_v1;
 use wire::proto::zwlr_layer_surface_v1::{error, ev};
 
 use super::{Cx, Data, Fault};
@@ -42,6 +43,8 @@ pub struct LayerSurface {
     /// It committed without a buffer: it wants to be configured.
     pub asked: bool,
     pub mapped: bool,
+    /// It has the titles of Alt+Tab's cards: shown over those alone.
+    pub titles: bool,
     /// The size it was told last.
     pub told: Option<(i32, i32)>,
 }
@@ -87,6 +90,7 @@ impl Cx<'_> {
             closed: false,
             asked: false,
             mapped: false,
+            titles: false,
             told: None,
         };
         made.reset();
@@ -99,6 +103,20 @@ impl Cx<'_> {
         if let Some(l) = self.resources.layer(object) {
             change(&mut l.pending);
         }
+    }
+
+    /// Has the layer surface of `wl_surface` hold the cards' titles, as
+    /// `object` of the shell's asked.
+    pub fn show_titles_on(&mut self, object: u32, wl_surface: u32) -> Result<(), Fault> {
+        let surface = self.resources.surface(wl_surface);
+        let layer = surface.and_then(|s| self.resources.layer_of(s));
+        let Some(layer) = layer else {
+            let code = xic_shell_v1::error::NOT_A_LAYER;
+            return Err(Fault::protocol(object, code, "not a layer surface"));
+        };
+        layer.titles = true;
+        self.shared.layers.dirty = true;
+        Ok(())
     }
 
     pub fn configure_layer(&mut self, object: u32, size: (i32, i32)) -> Result<(), Fault> {

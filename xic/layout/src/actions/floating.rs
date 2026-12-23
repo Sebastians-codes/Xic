@@ -211,7 +211,7 @@ impl Layout {
 
     /// To another workspace, where it stays in the same place of the work
     /// area; focus goes along if that workspace takes it over.
-    fn move_float(&mut self, window: WindowId, from: WorkspaceId, to: WorkspaceId) {
+    pub(super) fn move_float(&mut self, window: WindowId, from: WorkspaceId, to: WorkspaceId) {
         let source = &mut self.workspaces[from.0];
         let focused = source.float_focus == Some(window);
         source.floating.retain(|&w| w != window);

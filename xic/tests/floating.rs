@@ -377,3 +377,31 @@ fn rejects_the_pointer_on_what_a_tile_drew_around_its_window() {
     let beside = (rect.loc.x - 5, rect.loc.y + 50);
     assert_eq!(on(&mut server, &mut c, beside), None);
 }
+
+/// The overview takes the clicks over its monitor, also of a pointer that has
+/// not moved since it was over a float's shadow.
+#[test]
+fn the_overview_takes_a_click_where_a_float_had_drawn() {
+    let (mut server, mut c, s) = setup();
+    c.pointer(s);
+    let tile = open(&mut server, &mut c, s);
+    let under = placed(&server)[0].1.rect;
+    paint(&mut server, &mut c, s, tile, (under.size.w, under.size.h));
+    let float = dialog(&mut server, &mut c, s, tile);
+    c.send(|out| xdg_surface::req::set_window_geometry(out, float.xdg, 10, 10, 400, 300));
+    paint(&mut server, &mut c, s, float, (420, 320));
+    let rect = floats(&server)[0];
+    let beside = (rect.loc.x - 5, rect.loc.y + 50);
+    assert_eq!(on(&mut server, &mut c, beside), Some(float.surface));
+    server.input(Input::Backend(Event::Modifiers(LOGO)));
+    for pressed in [true, false] {
+        server.input(Input::Backend(Event::Key { code: 15, pressed }));
+    }
+    server.input(Input::Backend(Event::Modifiers(0)));
+    for pressed in [true, false] {
+        let code = 0x110;
+        server.input(Input::Backend(Event::Button { code, pressed }));
+    }
+    c.roundtrip(&mut server);
+    assert!(!server.desktop().layout().overview_open());
+}

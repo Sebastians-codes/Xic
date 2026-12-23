@@ -137,6 +137,9 @@ impl AppState {
             if self.outs[i].drop(Kind::Carousel).surf.ready() {
                 self.render_carousel(i, qh);
             }
+            if self.outs[i].drop(Kind::Titles).surf.ready() {
+                self.render_titles(i, qh);
+            }
             if self.outs[i].drop(Kind::Settings).surf.ready() {
                 self.render_settings(i, qh);
             }

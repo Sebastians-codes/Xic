@@ -34,10 +34,11 @@ impl Desktop {
     }
 
     /// Whether monitor `number` may be shown from a client's buffer as it
-    /// is: it has a fullscreen window, direct scanout is on, and the screen
-    /// is not locked.
+    /// is: it has a fullscreen window, direct scanout is on, the screen is not
+    /// locked and Alt+Tab's cards are not over it.
     pub fn may_scan_out(&self, number: u32) -> bool {
-        self.direct.on && !self.locked && self.fullscreen_on(number).is_some()
+        let free = self.direct.on && !self.locked && !self.shown.on(number);
+        free && self.fullscreen_on(number).is_some()
     }
 
     pub(super) fn toggle_direct_scanout(&mut self) {

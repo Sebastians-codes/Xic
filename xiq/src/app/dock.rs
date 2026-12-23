@@ -294,7 +294,7 @@ fn body_len(n: usize) -> u32 {
 
 impl AppState {
     /// Desktop apps for the dock (scanned at most every 30 s, on demand).
-    fn dock_apps(&mut self) -> &[App] {
+    pub(super) fn dock_apps(&mut self) -> &[App] {
         // Rescan only when needed: the first time, or a window belongs to
         // no known app (just installed?) — at most every 30 s.
         let stale = self.dock_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(30))

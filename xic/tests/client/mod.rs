@@ -237,6 +237,15 @@ pub enum Seen {
         name: String,
         value: String,
     },
+    /// Where Alt+Tab's cards are, and a place for a title.
+    Cards {
+        output: String,
+        chosen: u32,
+    },
+    Card {
+        window: u32,
+        at: (i32, i32, i32, i32),
+    },
     /// The shell protocol said whether the screen is locked.
     ShellLocked(u32),
     Scale(u32),

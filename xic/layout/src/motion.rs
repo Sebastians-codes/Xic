@@ -203,21 +203,51 @@ impl Layout {
 
     /// Where a window is drawn now: where it rests, or on its way there.
     pub fn drawn(&self, window: WindowId) -> Option<Rect> {
-        let mut rect = self.placement(window)?.rect;
+        let rect = self.placement(window)?.rect;
+        self.slid(window, rect, self.switched_by(self.workspace_of(window)?))
+    }
+
+    /// Each tiled window of `ws` in its columns' order, with where `drawn`
+    /// has it and whether it is fullscreen, going over them once.
+    pub fn each_tile_drawn(&self, ws: WorkspaceId, mut each: impl FnMut(WindowId, Rect, bool)) {
+        let (Some(strip), Some(screen)) = (self.workspaces.get(ws.0), self.screen_of(ws)) else {
+            return;
+        };
+        let switch = self.switched_by(ws);
+        each_window(&screen, strip, |window, rect, fullscreen| {
+            if let Some(rect) = self.slid(window, rect, switch) {
+                each(window, rect, fullscreen);
+            }
+        });
+    }
+
+    /// Where `drawn` has `window`, which floats on `ws`, without looking for
+    /// its workspace.
+    pub fn float_drawn(&self, ws: WorkspaceId, window: WindowId) -> Option<Rect> {
+        let rect = self.float_rect(ws, window)?;
+        self.slid(window, rect, self.switched_by(ws))
+    }
+
+    /// A window resting at `rect`, on its way there, on a workspace drawn
+    /// `switch` pixels down.
+    fn slid(&self, window: WindowId, mut rect: Rect, switch: i32) -> Option<Rect> {
         let away = self.windows.get(window)?.slide.away;
         rect.loc.x += away.x;
-        rect.loc.y += away.y;
-        let ws = self.workspace_of(window)?;
-        let monitor = &self.monitors[self.host_index(ws)?];
-        if let Some(switch) = monitor.switch {
-            let height = monitor.info.rect.size.h;
-            if monitor.active == Some(ws) {
-                rect.loc.y += switch.away;
-            } else if switch.from == Some(ws) {
-                rect.loc.y += switch.leaving_away(height);
-            }
-        }
+        rect.loc.y += away.y + switch;
         Some(rect)
+    }
+
+    /// How far down a workspace is drawn while its monitor switches.
+    pub(crate) fn switched_by(&self, ws: WorkspaceId) -> i32 {
+        let Some(monitor) = self.host_index(ws).map(|i| &self.monitors[i]) else {
+            return 0;
+        };
+        let height = monitor.info.rect.size.h;
+        match monitor.switch {
+            Some(switch) if monitor.active == Some(ws) => switch.away,
+            Some(switch) if switch.from == Some(ws) => switch.leaving_away(height),
+            _ => 0,
+        }
     }
 
     /// The workspace sliding off a monitor while another takes its place.

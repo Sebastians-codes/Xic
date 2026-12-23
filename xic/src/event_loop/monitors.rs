@@ -30,8 +30,15 @@ impl EventLoop {
             return;
         };
         self.tell_of_frames(number, event);
-        if let Event::Pointer { x, y } = event {
-            let above = self.above_windows(Point { x, y });
+        // Also as a button goes down: what lies under a resting pointer may
+        // have changed since it moved.
+        let at = match event {
+            Event::Pointer { x, y } => Some(Point { x, y }),
+            Event::Button { pressed: true, .. } => self.desktop.pointer(),
+            _ => None,
+        };
+        if let Some(at) = at {
+            let above = self.above_windows(at);
             self.desktop.set_on_popup(above);
         }
         self.desktop

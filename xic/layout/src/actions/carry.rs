@@ -25,6 +25,10 @@ pub(crate) struct Carried {
     at: Point,
     /// Where it floated before it was last docked, to float there again.
     before: Option<Spot>,
+    /// Taken from the overview: drawn here, small, under the pointer.
+    small: Option<Rect>,
+    /// It was a float when taken, and stays one.
+    float: bool,
 }
 
 /// Where a carried window would land.
@@ -42,18 +46,49 @@ impl Layout {
         self.carried.map(|c| c.window)
     }
 
+    /// Whether the pointer carries this window across the overview.
+    pub(crate) fn carried_small_is(&self, window: WindowId) -> bool {
+        self.carried
+            .is_some_and(|c| c.window == window && c.small.is_some())
+    }
+
+    /// The window the pointer carries across the overview, with where it is
+    /// at full size and where it is drawn instead, both in global places.
+    pub fn carried_small(&self) -> Option<(WindowId, Rect, Rect)> {
+        let carried = self.carried?;
+        let drawn = carried.small?;
+        let full = self.placement(carried.window)?.rect;
+        Some((carried.window, full, drawn))
+    }
+
     pub(super) fn carry(&mut self, window: WindowId, rect: Rect, at: Point) {
-        let (from, view, before) = match self.carried.filter(|c| c.window == window) {
-            Some(carried) => (carried.from, carried.view, carried.before),
+        let had = self.carried.filter(|c| c.window == window);
+        let (from, view, before, float, small) = match had {
+            Some(c) => (c.from, c.view, c.before, c.float, c.small.is_some()),
             None => {
                 let Some(from) = self.workspace_of(window) else {
                     return;
                 };
                 let view = self.workspaces[from.0].view.target;
-                (from, view, self.windows.get(window).and_then(|s| s.spot))
+                let spot = self.windows.get(window).and_then(|s| s.spot);
+                let float = self.is_floating(window);
+                (from, view, spot, float, self.zoom(from).is_some())
             }
         };
-        self.place_floating(window, rect, Some(at));
+        // Across the overview it stays on its workspace, and only where it is
+        // drawn moves.
+        if small && had.is_none() && !float {
+            // A float of its own size, as it was in the strip.
+            let size = self.placement(window).map(|p| p.rect.size);
+            self.set_floating(window, true);
+            let work = self.screen_of(from).map(|s| s.work);
+            let state = self.windows.get_mut(window);
+            if let (Some(size), Some(work), Some(state)) = (size, work, state) {
+                state.spot = Some(Spot::of(Rect { size, ..work }, work));
+            }
+        } else if !small {
+            self.place_floating(window, rect, Some(at));
+        }
         // With no monitor nothing lifts.
         if self.is_floating(window) {
             self.carried = Some(Carried {
@@ -62,6 +97,8 @@ impl Layout {
                 view,
                 at,
                 before,
+                small: small.then_some(rect),
+                float,
             });
         }
     }
@@ -71,9 +108,12 @@ impl Layout {
         if self.carried() != Some(window) {
             return;
         }
-        let Some((to, slot)) = self.slot_at(at) else {
+        let Some((to, slot, point)) = self.slot_at(at) else {
             return self.put_back(window);
         };
+        if self.carried.is_some_and(|c| c.float) {
+            return self.drop_float(window, to, at, point);
+        }
         let Some(from) = self.workspace_of(window) else {
             return;
         };
@@ -105,12 +145,48 @@ impl Layout {
         self.focus_workspace(to);
     }
 
+    /// Lets go of a float carried across the overview: onto a workspace, at
+    /// the place of it the pointer is on.
+    fn drop_float(&mut self, window: WindowId, to: WorkspaceId, at: Point, point: Point) {
+        let Some((_, full, drawn)) = self.carried_small() else {
+            return;
+        };
+        let (Some(from), Some(work)) = (
+            self.workspace_of(window),
+            self.screen_of(to).map(|s| s.work),
+        ) else {
+            return;
+        };
+        self.carried = None;
+        // The pointer keeps its place on the window.
+        let back = |to: Logical, grabbed: Logical| {
+            let scale = f64::from(drawn.size.w.max(1)) / f64::from(full.size.w.max(1));
+            to - (f64::from(grabbed) / scale).round() as Logical
+        };
+        let loc = Point {
+            x: back(point.x, at.x - drawn.loc.x),
+            y: back(point.y, at.y - drawn.loc.y),
+        };
+        if from != to {
+            self.move_float(window, from, to);
+        }
+        if let Some(state) = self.windows.get_mut(window) {
+            state.spot = Some(Spot::of(Rect { loc, ..full }, work));
+        }
+        self.workspaces[to.0].focus_float(window);
+        self.focus_workspace(to);
+    }
+
     /// The carried window goes back where it was lifted from.
     pub(super) fn put_back(&mut self, window: WindowId) {
         let Some(carried) = self.carried.filter(|c| c.window == window) else {
             return;
         };
         self.send_back(window, carried.from);
+        if carried.float {
+            self.forget_carry(window);
+            return;
+        }
         self.set_floating(window, false);
         // The strip is scrolled as before: what kept the neighbours still
         // while it was out would now scroll them by its width.
@@ -153,9 +229,14 @@ impl Layout {
         self.carried.take_if(|c| c.window == window);
     }
 
-    /// The workspace and place in its strip that a point is over.
-    fn slot_at(&self, at: Point) -> Option<(WorkspaceId, Slot)> {
-        let ws = self.monitor_over(at)?.active?;
+    /// The workspace and place in its strip that a point is over, and the
+    /// point of that workspace it is: another where the overview draws it.
+    fn slot_at(&self, at: Point) -> Option<(WorkspaceId, Slot, Point)> {
+        let shown = self.monitor_over(at)?.active?;
+        let (ws, at) = match self.zoom(shown) {
+            Some(_) => self.overview_hit(at)?,
+            None => (shown, at),
+        };
         let screen = self.screen_of(ws)?;
         let strip = &self.workspaces[ws.0];
         let gaps = self.config.gaps;
@@ -163,33 +244,33 @@ impl Layout {
         for (c, ((x, width), column)) in spans.enumerate() {
             let left = screen.work.loc.x + x - strip.view.offset;
             if at.x < left + width / 4 {
-                return Some((ws, Slot::Column(c)));
+                return Some((ws, Slot::Column(c), at));
             }
             if at.x >= left + width + gaps {
                 continue;
             }
             if at.x >= left + width - width / 4 || column.fullscreen {
-                return Some((ws, Slot::Column(c + 1)));
+                return Some((ws, Slot::Column(c + 1), at));
             }
             let below = |&&w: &&WindowId| {
                 let rect = self.placement(w).map(|p| p.rect);
                 rect.is_some_and(|r| r.loc.y + r.size.h / 2 < at.y)
             };
             let row = column.windows.iter().filter(below).count();
-            return Some((ws, Slot::Stack(c, row)));
+            return Some((ws, Slot::Stack(c, row), at));
         }
-        Some((ws, Slot::Column(strip.columns.len())))
+        Some((ws, Slot::Column(strip.columns.len()), at))
     }
 
     /// Where the carried window would land, to show it: a bar between two
     /// columns, or the place it would have in one.
     pub fn drop_hint(&self) -> Option<Rect> {
         let carried = self.carried?;
-        let (ws, slot) = self.slot_at(carried.at)?;
+        let (ws, slot, _) = self.slot_at(carried.at)?;
         let screen = self.screen_of(ws)?;
         let strip = &self.workspaces[ws.0];
         let (gaps, work) = (self.config.gaps, screen.work);
-        match slot {
+        let hint = match slot {
             Slot::Column(c) => {
                 let mut spans = screen.spans(strip);
                 let before = c.checked_sub(1).and_then(|c| screen.spans(strip).nth(c));
@@ -203,13 +284,14 @@ impl Layout {
                 Some(Rect::new(x, work.loc.y + gaps, BAR, height.max(1)))
             }
             Slot::Stack(c, row) => joined(&screen, strip, c, row, carried.window),
-        }
+        }?;
+        Some(self.zoom(ws).map_or(hint, |zoom| zoom.rect(hint)))
     }
 
     /// The side of its monitor the carrying pointer is at, where the strip has
     /// more to show there.
     pub fn carry_edge(&self) -> Option<Horizontal> {
-        let at = self.carried?.at;
+        let at = self.carried.filter(|c| c.small.is_none())?.at;
         let monitor = self.monitor_over(at)?;
         let rect = monitor.info.rect;
         let side = if at.x < rect.loc.x + EDGE {

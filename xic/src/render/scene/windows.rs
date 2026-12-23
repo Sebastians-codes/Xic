@@ -15,19 +15,19 @@ use crate::desktop::fades;
 /// monitor, not on its way in or out of view.
 pub(super) fn covering(
     stage: Stage<'_>,
-    workspace: &Workspace,
+    workspace: WorkspaceId,
     paint: &impl Fn(WindowId) -> Paint,
 ) -> bool {
-    let layout = stage.layout;
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
-    let mut all = workspace.columns().iter().flat_map(|c| c.windows());
-    all.any(|&window| {
-        let fullscreen = layout.placement(window).is_some_and(|p| p.fullscreen);
-        let drawn = layout.drawn(window);
-        fullscreen
-            && drawn.is_some_and(|d| local(d, stage.origin) == whole)
-            && matches!(paint(window), Paint::Client { .. })
-    })
+    let mut found = false;
+    let layout = stage.layout;
+    layout.each_tile_drawn(workspace, |window, drawn, fullscreen| {
+        found = found
+            || fullscreen
+                && local(drawn, stage.origin) == whole
+                && matches!(paint(window), Paint::Client { .. });
+    });
+    found
 }
 
 /// How much of a monitor's layer surfaces its fullscreen window hides.
@@ -55,10 +55,14 @@ pub fn cover(stage: Stage<'_>, paint: impl Fn(WindowId) -> Paint) -> Cover {
     let all = workspace.is_some_and(|workspace| {
         let focused = workspace.focused_window();
         let opening = focused.and_then(|w| stage.fades.opening(w, stage.now));
-        opening.is_none() && covering(stage, workspace, &paint)
+        opening.is_none() && shown.is_some_and(|ws| covering(stage, ws, &paint))
     });
     if all { Cover::All } else { Cover::Top }
 }
+
+/// A window, where it is drawn among the monitors, and whether it is
+/// fullscreen.
+pub(super) type Drawn = (WindowId, Rect, bool);
 
 /// How far the focus has come to a window that is on its way to or from it.
 fn lit(stage: Stage<'_>, window: WindowId) -> f32 {
@@ -66,11 +70,12 @@ fn lit(stage: Stage<'_>, window: WindowId) -> f32 {
     stage.fades.lit(window, focused, stage.now)
 }
 
-/// Where a window of the stage's monitor is drawn, if `reach` of it shows:
-/// its rectangle, or all its shadow covers.
-fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Option<Rect> {
-    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
-    let rect = local(stage.layout.drawn(window)?, stage.origin);
+/// Where a window `drawn` there lies on the stage's monitor, if `reach` of it
+/// shows: its rectangle, or all its shadow covers.
+fn seen(stage: Stage<'_>, drawn: Rect, reach: impl Fn(Rect) -> Rect) -> Option<Rect> {
+    let all = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let whole = stage.sight.unwrap_or(all);
+    let rect = local(drawn, stage.origin);
     let seen = intersection(reach(rect), whole).size;
     (seen.w > 0 && seen.h > 0).then_some(rect)
 }
@@ -80,27 +85,28 @@ fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Opt
 pub(super) fn shadows(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
-    workspace: &Workspace,
+    workspace: WorkspaceId,
     paint: &impl Fn(WindowId) -> Paint,
 ) {
     if covering(stage, workspace, paint) {
         return;
     }
-    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+    let layout = stage.layout;
+    layout.each_tile_drawn(workspace, |window, drawn, fullscreen| {
         let strength = stage.look.shadow.at(lit(stage, window));
-        cast(elements, stage, window, strength);
-    }
+        cast(elements, stage, (window, drawn, fullscreen), strength);
+    });
 }
 
 /// Appends a window's shadow of `strength`, if any of it shows.
-fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, window: WindowId, strength: f32) {
+fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, one: Drawn, strength: f32) {
+    let (window, drawn, fullscreen) = one;
     let look = &stage.look;
-    let placement = stage.layout.placement(window);
-    if !look.shadow.on || placement.is_none_or(|p| p.fullscreen) {
+    if !look.shadow.on || fullscreen {
         return;
     }
     let reach = |rect| shadow(look, rect, strength).map_or(rect, |s| s.bounds());
-    let Some(rect) = seen(stage, window, reach) else {
+    let Some(rect) = seen(stage, drawn, reach) else {
         return;
     };
     let from = elements.len();
@@ -123,13 +129,20 @@ fn floating<'a>(
 pub(super) fn tiles(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
-    workspace: &Workspace,
+    workspace: WorkspaceId,
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
-    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
-        append(elements, stage, window, paint, contents);
-    }
+    let layout = stage.layout;
+    layout.each_tile_drawn(workspace, |window, drawn, fullscreen| {
+        append(
+            elements,
+            stage,
+            (window, drawn, fullscreen),
+            paint,
+            contents,
+        );
+    });
 }
 
 /// Appends the floating windows of a workspace where they are drawn, each over
@@ -144,39 +157,45 @@ pub(super) fn floats(
     ringed: bool,
     hint: &mut Option<[Element; 2]>,
 ) {
+    let small = stage.layout.carried_small().map(|c| c.0);
     for window in floating(stage, workspace) {
+        // Carried across the overview it goes over all the rows.
+        if small == Some(window) {
+            continue;
+        }
         let strength = stage.look.shadow.floating_at(lit(stage, window));
         if stage.layout.carried() == Some(window) {
             elements.extend(hint.take().into_iter().flatten());
         }
-        cast(elements, stage, window, strength);
-        append(elements, stage, window, paint, contents);
+        let Some(drawn) = stage.layout.float_drawn(workspace.0, window) else {
+            continue;
+        };
+        let one = (window, drawn, false);
+        cast(elements, stage, one, strength);
+        append(elements, stage, one, paint, contents);
         if ringed {
-            ring(elements, stage, window, paint);
+            ring(elements, stage, one, paint);
         }
     }
 }
 
 /// Appends one window where it is drawn.
-fn append(
+pub(super) fn append(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
-    window: WindowId,
+    (window, drawn, fullscreen): Drawn,
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
     let (layout, look) = (stage.layout, &stage.look);
     // Whatever reaches into the monitor now, also what a scroll only
     // passes over.
-    let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window)) else {
-        return;
-    };
-    let Some(rect) = seen(stage, window, |rect| rect) else {
+    let Some(rect) = seen(stage, drawn, |rect| rect) else {
         return;
     };
     let painted = paint(window);
     let focused = layout.focus() == Some(window);
-    let mut how = effects(look, focused, placement.fullscreen);
+    let mut how = effects(look, focused, fullscreen);
     if let Paint::Client { opacity: Some(own) } = painted {
         how.1 = own;
     }
@@ -185,7 +204,7 @@ fn append(
         how.1 *= config::CARRIED_OPACITY;
     }
     let from = elements.len();
-    append_window(elements, rect, painted, how, placement.fullscreen, |out| {
+    append_window(elements, rect, painted, how, fullscreen, |out| {
         let from = out.len();
         contents(window, drawn, false, out);
         shift(&mut out[from..], stage.origin);
@@ -200,27 +219,27 @@ fn append(
 pub(super) fn rings(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
-    workspace: &Workspace,
+    workspace: WorkspaceId,
     paint: &impl Fn(WindowId) -> Paint,
 ) {
-    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
-        ring(elements, stage, window, paint);
-    }
+    let layout = stage.layout;
+    layout.each_tile_drawn(workspace, |window, drawn, fullscreen| {
+        ring(elements, stage, (window, drawn, fullscreen), paint);
+    });
 }
 
 /// Appends a window's focus ring, as far as the focus is at it.
 fn ring(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
-    window: WindowId,
+    (window, drawn, fullscreen): Drawn,
     paint: &impl Fn(WindowId) -> Paint,
 ) {
-    let placement = stage.layout.placement(window);
     let lit = lit(stage, window);
-    if lit <= 0.0 || placement.is_none_or(|p| p.fullscreen) {
+    if lit <= 0.0 || fullscreen {
         return;
     }
-    let Some(rect) = seen(stage, window, |rect| rect) else {
+    let Some(rect) = seen(stage, drawn, |rect| rect) else {
         return;
     };
     let around = matches!(paint(window), Paint::Client { .. });

@@ -4,8 +4,10 @@
 
 mod animate;
 mod clients;
+mod compose;
 mod direct;
 mod drag;
+mod due;
 pub mod fades;
 mod gestures;
 pub mod grab;
@@ -13,6 +15,7 @@ mod ipc;
 mod keys;
 mod locked;
 mod monitors;
+mod overview;
 pub mod picker;
 mod picking;
 mod pointer;
@@ -25,16 +28,15 @@ mod switching;
 
 use std::time::Duration;
 
-use layout::{Action, Config, Effect, Layout, MonitorId, Point, Rect, WindowId, WorkspaceDecl};
+use layout::{Action, Config, Effect, Layout, MonitorId, Point, WindowId, WorkspaceDecl};
 
 use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Held, Spawn};
 use crate::night::Night;
 use crate::render::overlay::Overlay;
-use crate::render::scale;
-use crate::render::scene::{self, Cover, Element, Look, Plane, Scene, Stage};
-use crate::server::{Order, WindowRef};
+use crate::render::scene::{self, Cover, Look, Stage};
+use crate::server::Order;
 use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
@@ -68,11 +70,14 @@ pub struct Desktop {
     over: Option<u32>,
     /// The pointer is on a popup: focus stays with the popup's window.
     on_popup: bool,
+    /// The buttons down that the overview took.
+    overview_pressed: Vec<u32>,
     /// Some client holds a popup grab: the focus does not follow the pointer.
     grabbed: bool,
     repeat: Repeat,
     swipes: gestures::Swipes,
     switcher: Switcher<WindowId>,
+    shown: switching::shown::Shown,
     grab: grab::Grab,
     picking: picking::Picking,
     /// The window the pointer is over.
@@ -146,10 +151,12 @@ impl Desktop {
             pointer: None,
             over: None,
             on_popup: false,
+            overview_pressed: Vec::with_capacity(8),
             grabbed: false,
             repeat: Repeat::default(),
             swipes: Default::default(),
             switcher: Switcher::default(),
+            shown: Default::default(),
             grab: Default::default(),
             picking: Default::default(),
             hovered: None,
@@ -233,34 +240,6 @@ impl Desktop {
         self.now = now;
     }
 
-    /// When something is due without any event: only while a repeating key is
-    /// held, a picture waits for clients, a new window is to be taken in, or the
-    /// strip is to scroll under a carried one.
-    pub fn deadline(&self) -> Option<Duration> {
-        let settled = self.clients.settling.due();
-        [self.repeat.due(), self.frame_hold, settled, self.grab.due()]
-            .into_iter()
-            .flatten()
-            .min()
-    }
-
-    /// Does what is due by now.
-    pub fn timeout(&mut self) {
-        self.take_in_settled();
-        self.drag_due();
-        if self.frame_hold.is_some_and(|until| until <= self.now) {
-            (self.frame_hold, self.dirty) = (None, true);
-        }
-        let Some(code) = self.repeat.fire(self.now) else {
-            return;
-        };
-        match self.bound(code) {
-            Some(command) if self.repeat.is_of(&command) => self.run(command),
-            // The modifiers changed under the key: it means something else.
-            _ => self.repeat.stop(),
-        }
-    }
-
     /// An event of the backend's own monitor, or of none.
     pub fn handle(&mut self, event: Event, now: Duration) {
         self.handle_on(OWN, event, now);
@@ -310,7 +289,10 @@ impl Desktop {
             Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
             Event::PointerLeft => {}
             Event::Button { code, pressed } => {
-                if self.drag_button(code, pressed) {
+                if self.card_button(code, pressed)
+                    || self.overview_button(code, pressed)
+                    || self.drag_button(code, pressed)
+                {
                     return;
                 }
                 if pressed {
@@ -321,7 +303,8 @@ impl Desktop {
             // The server hears this for itself.
             Event::Relative(_) => {}
             Event::Wheel { down } => {
-                if let Some(to) = self.wheel(down) {
+                if self.overview_wheel(down) {
+                } else if let Some(to) = self.wheel(down) {
                     self.order(Order::ReleaseHolds);
                     self.switcher.stay();
                     self.apply(Action::WheelWorkspace(to));
@@ -331,12 +314,16 @@ impl Desktop {
                 horizontal,
                 value,
                 v120,
-            } => self.scroll(horizontal, value, v120),
+            } if !self.pointer.is_some_and(|at| self.zoomed_at(at)) => {
+                self.scroll(horizontal, value, v120);
+            }
+            Event::Axis { .. } => {}
             Event::Gesture(gesture) => self.gesture(gesture),
             // The next frame of whatever moves, and of what is held.
             Event::Frame => {
                 self.held_frame(number);
                 self.drag_frame(number);
+                self.cards_frame();
                 if self.layout.animating() || self.fades.active() || self.picking.animating() {
                     self.picking.settle(now);
                     self.apply(Action::Tick);
@@ -378,6 +365,7 @@ impl Desktop {
             monitor: monitor.name(),
             origin: monitor.origin(),
             size: monitor.size(),
+            sight: None,
             look: self.fades.tinted(self.look, self.now),
             fades: &self.fades,
             now: self.now,
@@ -393,6 +381,9 @@ impl Desktop {
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.applied += 1;
+        if matches!(action, Action::Overview(_) | Action::ToggleOverview) {
+            self.swipes.drop_overview();
+        }
         if let Action::CloseWindow(window) = action {
             self.switcher.closed(window);
         }
@@ -424,6 +415,9 @@ impl Desktop {
         self.dirty |= seen;
         self.changed |= action_is_news;
         self.drag_checked();
+        if self.switcher.active() {
+            self.follow_choice();
+        }
         self.settle_fades();
         // A demo window closes as soon as it is asked to.
         if let Some(window) = closing {
@@ -431,59 +425,6 @@ impl Desktop {
             self.numbers.retain(|&(w, _)| w != window);
             self.apply(Action::CloseWindow(window));
         }
-    }
-
-    /// Writes the current picture of monitor `number` into `scene` and counts
-    /// it as seen. `contents` appends what a client's window, or the popups on
-    /// it, show, at a place among the monitors.
-    pub fn compose(
-        &mut self,
-        scene: &mut Scene,
-        contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
-    ) {
-        self.compose_with(OWN, scene, contents, |_, _| {}, |_| None, |_, _, _| {});
-    }
-
-    /// The same with `layers` appending what lies on each plane, among the
-    /// monitors too, `opacity` giving the windows that have their own strength,
-    /// and `kept` appending what a closed client window last showed. A monitor
-    /// that is not there has an empty scene.
-    pub fn compose_with(
-        &mut self,
-        number: u32,
-        scene: &mut Scene,
-        mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
-        layers: impl FnMut(Plane, &mut Vec<Element>),
-        opacity: impl Fn(WindowRef) -> Option<f32>,
-        kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
-    ) {
-        let clients = &self.clients;
-        let Some(monitor) = self.monitors.get(number) else {
-            scene.size = Default::default();
-            scene.elements.clear();
-            scene.fullscreen = false;
-            return;
-        };
-        let stage = self.stage(monitor);
-        let sources = scene::Sources {
-            paint: |window| self.paint(window, &opacity),
-            contents: |window, rect, popups, out: &mut Vec<Element>| {
-                if let Some(client) = clients.of(window) {
-                    contents(client, rect, popups, out);
-                }
-            },
-            layers,
-            kept,
-            opacity: &opacity,
-        };
-        scene::build(scene, stage, sources);
-        self.frame_hold = None;
-        if let Some(overlay) = &mut self.overlay {
-            overlay.decorate(scene);
-        }
-        scale::scene(scene, monitor.window(), monitor.scale());
-        self.dirty = false;
-        self.held_drawn(number);
     }
 }
 
