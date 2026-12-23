@@ -43,6 +43,8 @@ pub mod wp_alpha_modifier_surface_v1;
 pub mod wp_alpha_modifier_v1;
 pub mod wp_commit_timer_v1;
 pub mod wp_commit_timing_manager_v1;
+pub mod wp_content_type_manager_v1;
+pub mod wp_content_type_v1;
 pub mod wp_cursor_shape_device_v1;
 pub mod wp_cursor_shape_manager_v1;
 pub mod wp_fifo_manager_v1;
@@ -190,6 +192,8 @@ pub fn request(
         }
         Iface::WpAlphaModifierV1 => route!(wp_alpha_modifier_v1),
         Iface::WpAlphaModifierSurfaceV1 => route!(wp_alpha_modifier_surface_v1),
+        Iface::WpContentTypeManagerV1 => route!(wp_content_type_manager_v1),
+        Iface::WpContentTypeV1 => route!(wp_content_type_v1),
         Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
         Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
         Iface::ZwpPrimarySelectionDeviceManagerV1 => {

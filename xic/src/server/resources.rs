@@ -82,6 +82,8 @@ pub enum Data {
     Tearing(SurfaceId),
     /// A `wp_alpha_modifier_surface_v1` of this surface.
     Alpha(SurfaceId),
+    /// A `wp_content_type_v1` of this surface.
+    ContentType(SurfaceId),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
     /// A `zxdg_output_v1` of the output of this registry name.

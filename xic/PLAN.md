@@ -783,7 +783,7 @@ is not installed.
 | single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
 | xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
 | alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
-| content-type-v1 | Chromium, Wine | to do: kept, steers nothing yet |
+| content-type-v1 | Chromium, Wine | done: kept (`xic dump` shows it), steers nothing yet: see below |
 | xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | to do: kept with the window |
 | color-management-v1 | nearly all | with HDR (M9) |
 | pointer-gestures-v1 | Chromium, GTK, Qt, SDL, hyq | with the touchpad gestures |
@@ -797,6 +797,20 @@ is not installed.
 | xdg-toplevel-tag-v1 | foot, Wine | with window rules, if they want it |
 | xwayland-shell-v1 | satellite | none: it is for a compositor's own Xwayland |
 | kde blur, appmenu, server-decoration; frog colour; eglstream | hyq, Qt, Chromium, GTK, NVIDIA | none: a standard one serves, or it is dead |
+
+**What a content type could steer** (a proposal: nothing is switched yet, and
+each needs a try on the panel):
+- *VRR.* `vrr on-demand` follows any fullscreen window. A photo gains nothing
+  from it, and a panel whose rate swings can flicker: leave it off for
+  `photo`. For `video` keep it on: 24 pictures a second then each stay equally
+  long; below the panel's lowest rate the driver repeats them. A surface that
+  says nothing must go on counting as a game: few games say so.
+- *Pacing.* For `game` alone, compose as late as the last frames allowed; for
+  `video`, the usual margin, since steadiness matters and latency doesn't.
+- *Tearing* stays the client's own wish (tearing-control), never implied.
+- *The monitor.* The connector's `content type` property (HDMI) can pass the
+  kind of the fullscreen surface on, which puts many screens in their game
+  mode. It takes a commit of its own as the kind changes, never per frame.
 
 ### M7: Real hardware
 DRM/KMS atomic modesetting and page flips, cursor plane, direct scanout,

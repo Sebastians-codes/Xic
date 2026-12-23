@@ -76,6 +76,8 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         wp_single_pixel_buffer_manager_v1,
         wp_alpha_modifier_v1,
         wp_alpha_modifier_surface_v1,
+        wp_content_type_manager_v1,
+        wp_content_type_v1,
         wl_display,
         wl_registry,
         wl_callback,

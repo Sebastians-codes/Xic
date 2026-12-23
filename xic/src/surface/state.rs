@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::fifo::Barrier;
 use super::region::{Rect, Region};
-use super::{BufferId, Effect, Transform};
+use super::{BufferId, Effect, Kind, Transform};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attached {
@@ -43,6 +43,7 @@ pub struct Delta {
     pub asynchronous: Option<bool>,
     /// What the surface's alpha is multiplied by, 0 to 1.
     pub opacity: Option<f32>,
+    pub kind: Option<Kind>,
     /// In surface coordinates.
     pub damage: Vec<Rect>,
     pub buffer_damage: Vec<Rect>,
@@ -76,6 +77,7 @@ pub struct Current {
     pub barrier: Barrier,
     pub asynchronous: bool,
     pub opacity: f32,
+    pub kind: Kind,
     /// Counts the changes of what the surface shows.
     pub version: u64,
     /// What the latest changes damaged, newest first, in surface coordinates.
@@ -155,6 +157,7 @@ impl Default for Current {
             barrier: Barrier::Clear,
             asynchronous: false,
             opacity: 1.0,
+            kind: Kind::Unsaid,
             version: 0,
             recent: [EVERYTHING; HISTORY],
             source: None,
@@ -206,6 +209,7 @@ impl Delta {
         self.set_barrier |= std::mem::take(&mut newer.set_barrier);
         self.asynchronous = newer.asynchronous.take().or(self.asynchronous);
         self.opacity = newer.opacity.take().or(self.opacity);
+        self.kind = newer.kind.take().or(self.kind);
         self.scale = newer.scale.take().or(self.scale);
         self.transform = newer.transform.take().or(self.transform);
         if std::mem::take(&mut newer.opaque_set) {
@@ -246,6 +250,7 @@ impl Delta {
         self.timestamp = None;
         to.asynchronous = self.asynchronous.take().unwrap_or(to.asynchronous);
         to.opacity = self.opacity.take().unwrap_or(to.opacity);
+        to.kind = self.kind.take().unwrap_or(to.kind);
         if std::mem::take(&mut self.set_barrier) {
             to.barrier = Barrier::Set;
         }

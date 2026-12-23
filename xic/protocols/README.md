@@ -22,6 +22,7 @@ packages; their license headers must stay intact.
 | viewporter.xml | wp_viewporter 1 | wayland-protocols stable | cropping and scaling surfaces |
 | single-pixel-buffer-v1.xml | wp_single_pixel_buffer_manager_v1 1 | wayland-protocols staging | a colour as a buffer, drawn without a texture |
 | alpha-modifier-v1.xml | wp_alpha_modifier_v1 1 | wayland-protocols staging | surfaces shown fainter than their buffers |
+| content-type-v1.xml | wp_content_type_manager_v1 1 | wayland-protocols staging | whether a surface shows a photo, a video or a game; kept only |
 | fractional-scale-v1.xml | wp_fractional_scale_manager_v1 1 | wayland-protocols staging | telling clients the scale (1 today) |
 | presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |
 | pointer-constraints-unstable-v1.xml | zwp_pointer_constraints_v1 1 | wayland-protocols unstable | pointer lock and confinement, asked of the host too |
