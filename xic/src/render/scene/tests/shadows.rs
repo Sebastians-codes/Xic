@@ -89,7 +89,7 @@ fn painted(
         contents: |_, _, _, _: &mut Vec<Element>| {},
         layers: |_, _: &mut Vec<Element>| {},
         kept: |_, _, _: &mut Vec<Element>| {},
-        opaque: |_| false,
+        opacity: |_| None,
     };
     build(&mut scene, stage, sources);
     scene

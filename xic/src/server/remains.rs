@@ -20,6 +20,16 @@ struct Remain {
     held: Vec<(SurfaceKey, BufferId)>,
     /// Where the surfaces were, about the window's corner.
     elements: Vec<Element>,
+    /// What was asked of how it is shown, which goes on as it fades: its
+    /// toplevel is gone by then.
+    shown: Shownness,
+}
+
+/// How a toplevel is to be shown, whatever windows are.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Shownness {
+    pub opacity: Option<f32>,
+    pub hidden_from_shares: bool,
 }
 
 #[derive(Debug, Default)]
@@ -57,8 +67,15 @@ impl Remains {
                 window,
                 held,
                 elements,
+                shown: Shownness::of(resources, xdg),
             });
         }
+    }
+
+    /// How a window that is kept is to be shown.
+    pub(super) fn shown_as(&self, window: WindowRef) -> Option<Shownness> {
+        let found = self.list.iter().find(|r| r.window == window);
+        found.map(|r| r.shown)
     }
 
     /// Whether anything of this client's is kept.

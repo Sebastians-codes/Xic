@@ -12,6 +12,7 @@ use crate::backend::control::ControlSocket;
 use crate::config;
 use crate::control::{self, MOST_REQUEST, Request};
 use crate::log::Level;
+use crate::rules::Rule;
 
 /// Waiting at once, for the rest of a request or room for a reply; one more
 /// closes the oldest, so that none that stalls can keep others out. One whose
@@ -67,9 +68,15 @@ impl Asking {
 }
 
 impl EventLoop {
+    /// The window rules windows are looked up in from now on.
+    pub fn use_rules(&mut self, rules: &'static [Rule]) {
+        self.server.shared.rules = rules;
+    }
+
     /// Puts on the look a run starts with, one input a setting, so that a
     /// recording holds it: call once recording, if at all, has begun.
     pub fn start_look(&mut self) {
+        self.input(Input::Rules);
         for (key, value) in config::LOOK {
             self.input(Input::Set {
                 key: key.to_owned(),
@@ -91,6 +98,7 @@ impl EventLoop {
         let line = line.and_then(|line| str::from_utf8(line).ok());
         match Request::parse(line.ok_or("not a request")?)? {
             Request::Dump => Ok(format!("xic {}\n{}", crate::VERSION, self.dump())),
+            Request::Windows => Ok(self.server.list_windows()),
             Request::List => Ok(self.desktop.settings()),
             Request::Trace { seconds, what } => {
                 self.trace(seconds, what);

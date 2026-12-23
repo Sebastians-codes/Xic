@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use crate::config;
+use crate::rules::Set;
 use crate::server::{About, WindowRef};
 
 #[derive(Clone, Copy)]
@@ -40,7 +41,9 @@ impl Settling {
             about,
             due: now.saturating_add(config::X11_SETTLE),
         });
-        self.keyboard = Some(window);
+        if about.set.focus != Some(false) {
+            self.keyboard = Some(window);
+        }
     }
 
     pub fn contains(&self, window: WindowRef) -> bool {
@@ -62,6 +65,14 @@ impl Settling {
     pub fn fullscreen(&mut self, window: WindowRef, on: bool) -> bool {
         let found = self.waiting.iter_mut().find(|w| w.window == window);
         found.map(|w| w.fullscreen = on).is_some()
+    }
+
+    /// Rules match a waiting window that did not before; whether it is one.
+    pub fn ruled(&mut self, window: WindowRef, set: Set) -> bool {
+        let found = self.waiting.iter_mut().find(|w| w.window == window);
+        found
+            .map(|w| w.about.set = w.about.set.under(set))
+            .is_some()
     }
 
     /// The window says which app it is of; nothing for one not waiting.

@@ -262,7 +262,7 @@ impl EventLoop {
     fn compose_aside(&mut self, number: u32, cursors: bool, scene: &mut Scene) {
         let server = &self.server;
         self.desktop
-            .aside(|desktop| compose(desktop, server, number, scene));
+            .aside(|desktop| compose(desktop, server, number, scene, true));
         if cursors {
             self.add_pointer(number, scene);
         }
