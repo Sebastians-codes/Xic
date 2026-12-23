@@ -83,6 +83,10 @@ fn locked(is: u32) -> Vec<u8> {
     message(SHELL, 5, &[Uint(is)])
 }
 
+fn quiet(is: u32) -> Vec<u8> {
+    message(SHELL, 13, &[Uint(is)])
+}
+
 struct Fake {
     xic: UnixStream,
     conn: Connection,
@@ -216,6 +220,16 @@ fn clicks_ask_xic() {
     assert!(backend.session(SessionAct::Quit));
     assert!(backend.session(SessionAct::Lock));
     assert_eq!(fake.asked(), [(1, Some(2)), (2, Some(1)), (3, Some(2)), (4, Some(2)), (7, None), (8, None)]);
+}
+
+#[test]
+fn a_game_played_is_heard_and_over_again() {
+    let mut fake = two_windows();
+    for is in [true, false] {
+        fake.tell(&[quiet(u32::from(is)), done()]);
+        fake.app.on_backend_readable();
+        assert_eq!(fake.app.backend.as_ref().unwrap().quiet(), is);
+    }
 }
 
 #[test]

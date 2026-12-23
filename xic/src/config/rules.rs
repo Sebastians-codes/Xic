@@ -15,6 +15,11 @@ const CORNER: Set = Set {
     ..FLOAT
 };
 
+const GAME: Set = Set {
+    game: Some(true),
+    ..Set::NONE
+};
+
 const fn titled(title: &'static str, set: Set) -> Rule {
     Rule {
         title: Some(title),
@@ -41,4 +46,8 @@ pub const RULES: &[Rule] = &[
     app("org.freedesktop.impl.portal.desktop.*", FLOAT),
     app("org.gnome.Calculator", FLOAT),
     app("org.kde.kcalc", FLOAT),
+    // Games by their name alone: few say what they show. Proton's games are
+    // `steam_app_` and a number.
+    app("gamescope", GAME),
+    app("steam_app_*", GAME),
 ];

@@ -75,6 +75,8 @@ struct Display {
     pipe: Pipe,
     tint: Tint,
     now: Duration,
+    /// The next commit shows a picture of its own.
+    drawing: bool,
 }
 
 impl Display {
@@ -89,6 +91,7 @@ impl Display {
             },
             tint: Tint::of(Some(256)),
             now: Duration::ZERO,
+            drawing: false,
         }
     }
 
@@ -97,7 +100,12 @@ impl Display {
         let mut request = Request::default();
         request.set(self.pipe.plane, PLANE, 7);
         let (card, now) = (&self.card, self.now);
-        let told = self.tint.tell(card, &self.pipe, &mut request, now, setting);
+        let picture = std::mem::take(&mut self.drawing);
+        if picture {
+            self.tint.pictured(now);
+        }
+        let how = (setting, picture);
+        let told = self.tint.tell(card, &self.pipe, &mut request, now, how);
         let taken = card.commit(&request);
         self.tint.answered(card, taken, now);
         assert!(card.blobs.borrow().is_empty(), "a blob was kept");
@@ -162,6 +170,35 @@ fn pictures_take_the_steps_along_no_faster_than_they_are_due() {
         assert!(display.picture(false));
     }
     assert!((8..=10).contains(&display.card.made.get()));
+}
+
+#[test]
+fn a_game_takes_a_change_in_one_step_along_with_its_own_picture() {
+    let mut display = Display::warm();
+    let frame = Duration::from_millis(16);
+    display.drawing = true;
+    display.picture(false);
+    display.tint.rides(true);
+    display.tint.want(6500);
+    for _ in 0..30 {
+        assert_eq!(display.idle(frame), 0, "a flip of the old picture");
+        display.drawing = true;
+        assert!(display.picture(false));
+        assert_eq!(*display.card.table.borrow(), None, "all in one step");
+    }
+    assert_eq!(display.tint.due(), None);
+}
+
+#[test]
+fn a_game_that_draws_nothing_is_told_after_a_while() {
+    let mut display = Display::warm();
+    display.drawing = true;
+    display.picture(false);
+    display.tint.rides(true);
+    display.tint.want(6500);
+    assert_eq!(display.idle(PATIENCE - STEP), 0);
+    assert_eq!(display.idle(SECOND), 1);
+    assert_eq!(*display.card.table.borrow(), None);
 }
 
 #[test]

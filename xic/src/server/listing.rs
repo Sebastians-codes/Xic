@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use super::Server;
+use super::{Server, WindowRef};
 use crate::shell::Kind;
 
 impl Server {
@@ -12,7 +12,7 @@ impl Server {
         let mut out = String::new();
         for (id, client) in self.clients.iter() {
             let x11 = self.shared.proxy == Some(id);
-            for (_, x) in client.resources.shell.iter() {
+            for (xdg, x) in client.resources.shell.iter() {
                 let Kind::Toplevel(t) = &x.kind else {
                     continue;
                 };
@@ -26,6 +26,9 @@ impl Server {
                 for (at, number) in t.ruled.numbers().enumerate() {
                     out.push_str(if at == 0 { "  rules " } else { ", " });
                     let _ = write!(out, "{number}");
+                }
+                if self.is_game(WindowRef { client: id, xdg }) {
+                    out.push_str("  game");
                 }
                 out.push('\n');
             }

@@ -23,6 +23,7 @@ impl Desktop {
 
     /// Writes the state into `into`, titles left to whoever knows them.
     pub fn snapshot(&self, into: &mut Snapshot) {
+        into.quiet = self.game.notifications();
         let layout = &self.layout;
         let current = layout.current_workspace();
         let count = layout.workspaces().len();

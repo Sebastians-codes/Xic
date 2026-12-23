@@ -36,6 +36,7 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
         Event::FocusedOutput { output } => Seen::FocusedOutput(output.to_owned()),
         Event::Done => Seen::ShellDone,
         Event::Locked { locked } => Seen::ShellLocked(locked),
+        Event::Quiet { quiet } => Seen::ShellQuiet(quiet),
         Event::Setting {
             name, value, shape, ..
         } => Seen::Setting {

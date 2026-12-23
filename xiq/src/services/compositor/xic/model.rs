@@ -33,6 +33,8 @@ pub struct Model {
     /// Windows that had the focus, the last first: xic tells no history.
     recent: Vec<u32>,
     focused_output: String,
+    /// A game is played.
+    pub(super) quiet: bool,
     /// In the order xic first told them.
     pub(super) settings: Vec<Setting>,
     /// Alt+Tab's cards: their output, the window chosen, and each window with
@@ -78,6 +80,7 @@ impl Model {
                 self.recent.retain(|&w| w != window);
             }
             Event::FocusedOutput { output } => self.focused_output = output,
+            Event::Quiet { quiet } => self.quiet = quiet != 0,
             Event::Done => {
                 if let Some((&number, _)) = self.windows.iter().find(|(_, w)| w.focused) {
                     self.recent.retain(|&w| w != number);

@@ -12,7 +12,7 @@ impl Desktop {
     pub fn deadline(&self) -> Option<Duration> {
         let settled = self.clients.settling.due();
         let ours = [self.repeat.due(), self.frame_hold, self.shown.due()];
-        let others = [settled, self.grab.due(), self.hiding.due()];
+        let others = [settled, self.grab.due(), self.hiding.due(), self.game.due()];
         ours.into_iter().chain(others).flatten().min()
     }
 

@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="8">
+  <interface name="xic_shell_v1" version="9">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -249,6 +249,14 @@
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </event>
+
+    <event name="quiet" since="9">
+      <description summary="notifications are to stay quiet, or no longer">
+        1 while a game is played and game mode keeps notifications quiet, 0
+        after. A shell that binds hears it only if it is 1.
+      </description>
+      <arg name="quiet" type="uint"/>
     </event>
   </interface>
 </protocol>

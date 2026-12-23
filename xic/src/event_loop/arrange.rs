@@ -177,6 +177,8 @@ impl EventLoop {
         if self.hardware.is_none() {
             self.desktop.take_session_asks(&mut Vec::new());
         }
+        // Ahead of the shell, which is told of it.
+        self.follow_game();
         self.tell_shell();
         self.end_deaf_lockers();
         self.start_programs();

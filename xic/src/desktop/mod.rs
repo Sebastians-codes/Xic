@@ -9,6 +9,7 @@ mod direct;
 mod drag;
 mod due;
 pub mod fades;
+mod game;
 mod gestures;
 pub mod grab;
 mod hiding;
@@ -35,6 +36,7 @@ use layout::{Action, Config, Effect, Layout, MonitorId, Point, WindowId, Workspa
 
 use crate::backend::Event;
 use crate::config;
+use crate::game::Game;
 use crate::input::bindings::{self, Held, Spawn};
 use crate::night::Night;
 use crate::render::overlay::Overlay;
@@ -128,6 +130,7 @@ pub struct Desktop {
     /// What may be shown straight from a client's buffer.
     direct: direct::Direct,
     night: Night,
+    game: Game,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -199,6 +202,7 @@ impl Desktop {
             fades: Fades::default(),
             direct: Default::default(),
             night: Night::default(),
+            game: Game::default(),
             frame_hold: None,
             drawn_at: None,
         };
