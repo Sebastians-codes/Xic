@@ -188,6 +188,12 @@ fn a_held_pointer_is_let_go_and_given_back_on_return() {
     send(&mut server, Event::Pointer { x: 100, y: 100 });
     hear(&mut server, &mut a);
     let (surface, pointer) = (a[0].surface, a[0].pointer);
+    // It fills its window: Alt+Tab brings the pointer to the middle of that.
+    let (app, bytes) = (&mut a[0], 2560 * 1600 * 4);
+    let pool = app.c.pool(app.s.graphics, pool_file(bytes), bytes as i32);
+    let buffer = app.c.buffer_in(pool, [0, 2560, 1600, 4 * 2560], 1);
+    app.c.attach(surface, Some(buffer));
+    app.c.commit(surface);
     let [_, lock] = a[0].c.constrain(true, surface, pointer, false);
     hear(&mut server, &mut a);
     alt_tab(&mut server, 1);

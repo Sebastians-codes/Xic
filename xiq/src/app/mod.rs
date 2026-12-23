@@ -224,6 +224,7 @@ pub struct AppState {
     // ---- dock
     pub dock: dock::DockSettings,
     dock_apps: Vec<crate::launcher::desktop::App>,
+    dock_found: dock::Found,
     dock_scan: Option<Instant>,
     /// The bar wants to be open (it may wait for a top dock to dive).
     bar_wants: bool,
@@ -553,6 +554,12 @@ impl AppState {
                 let brighter = ceiling != N::blur_ceiling();
                 N::set_blur_ceiling(ceiling);
                 let s = b.state().clone();
+                // A window dragged about, at every picture: the dock and bar
+                // look where it is as they step, and redraw as that changes.
+                if b.only_moved() && !first {
+                    self.model.comp = s;
+                    return;
+                }
                 let cards = b.cards().clone();
                 let how = match (first, b.unlocked()) {
                     (true, _) => Told::First,

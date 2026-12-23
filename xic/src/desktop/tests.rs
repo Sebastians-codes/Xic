@@ -304,8 +304,9 @@ fn a_pointer_over_nothing_or_resting_leaves_focus_alone() {
     assert_eq!(focused(&desktop), 1);
     let first = over(&desktop, 0);
     send(&mut desktop, first);
-    // The keyboard moves on; moving within the same window changes nothing.
-    down(&mut desktop, key::L, 2000);
+    // The focus moves on by no key, so the pointer stays where it is; moving
+    // within the same window changes nothing.
+    desktop.apply(Action::FocusColumn(layout::Horizontal::Right));
     send(&mut desktop, first);
     assert_eq!(focused(&desktop), 1);
     // Leaving and coming back is entering it again.

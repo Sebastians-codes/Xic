@@ -3,6 +3,8 @@
 
 mod client;
 mod host;
+#[path = "cursor_hide/keys.rs"]
+mod keys;
 
 use std::time::Duration;
 
@@ -13,6 +15,7 @@ use wire::proto::ext_image_copy_capture_manager_v1::options;
 use wire::proto::xdg_toplevel;
 use xic::backend::Event;
 use xic::backend::xcursor::Themes;
+use xic::config::CURSOR_HIDES_AFTER;
 use xic::desktop::Options;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -296,4 +299,68 @@ fn a_host_is_told_to_show_no_cursor_and_then_its_own_again() {
     host.motion(21, 20);
     host.pump(&mut server);
     assert_eq!(host.seen.cursor_shape, Some(1));
+}
+
+#[test]
+fn a_pointer_taken_to_the_focus_by_a_key_stays_hidden() {
+    let mut server = drawing();
+    let mut first = pointed(&mut server);
+    let s = first.c.shell();
+    first.c.open_window(&mut server, s);
+    press(&mut server, key::Q);
+    let before = server.desktop().pointer();
+    send(&mut server, Event::Modifiers(LOGO));
+    press(&mut server, key::H);
+    send(&mut server, Event::Modifiers(0));
+    assert_ne!(server.desktop().pointer(), before, "it did jump");
+    assert!(!shown(&mut server));
+    // Whatever else it waits for, it is not to hide what already is.
+    assert!(
+        server
+            .sleep_limit()
+            .is_none_or(|left| left > CURSOR_HIDES_AFTER)
+    );
+}
+
+#[test]
+fn a_game_that_lets_the_pointer_go_shows_it_at_once_and_for_three_seconds() {
+    let mut server = drawing();
+    let mut one = pointed(&mut server);
+    let [_, lock] = one.c.constrain(true, one.surface, one.pointer, false);
+    one.c.roundtrip(&mut server);
+    press(&mut server, key::Q);
+    wait(&mut server, 5000);
+    // Its inventory or menu opens.
+    one.c.unconstrain(true, lock);
+    one.c.roundtrip(&mut server);
+    assert!(shown(&mut server));
+    wait(&mut server, 2999);
+    assert!(shown(&mut server));
+    wait(&mut server, 1);
+    assert!(!shown(&mut server));
+}
+
+#[test]
+fn leaving_fullscreen_with_the_mouse_long_at_rest_shows_it() {
+    let mut server = drawing();
+    let mut one = pointed(&mut server);
+    let toplevel = one.toplevel;
+    one.c
+        .send(|out| xdg_toplevel::req::set_fullscreen(out, toplevel, None));
+    one.c.roundtrip(&mut server);
+    wait(&mut server, 5000);
+    one.c
+        .send(|out| xdg_toplevel::req::unset_fullscreen(out, toplevel));
+    one.c.roundtrip(&mut server);
+    assert!(shown(&mut server));
+    wait(&mut server, 3000);
+    assert!(!shown(&mut server));
+}
+
+#[test]
+fn caps_lock_being_escape_here_hides_it_as_typing_does() {
+    let mut server = drawing();
+    point(&mut server, BARE);
+    press(&mut server, key::CAPSLOCK);
+    assert!(!shown(&mut server));
 }

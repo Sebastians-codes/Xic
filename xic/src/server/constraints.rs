@@ -282,6 +282,12 @@ impl Server {
         Rect::new(x, y, w, h)
     }
 
+    /// The user chose another window by key: whoever was dismissed may hold
+    /// the pointer again.
+    pub fn readmit_all(&mut self) {
+        self.shared.dismissed = None;
+    }
+
     /// The user clicked on a client: it may hold the pointer again.
     pub(super) fn readmit(&mut self, hit: Hit) {
         if self.dismissed(hit) {

@@ -334,6 +334,9 @@ pub const NIGHT_FULLSCREEN: bool = true;
 /// composed picture.
 pub const CURSOR_PLANE: bool = true;
 
+/// Whether the pointer goes to the middle of the window a key gave the focus.
+pub const CURSOR_FOLLOWS_FOCUS: bool = true;
+
 /// How long the mouse rests before the pointer's picture is taken away.
 pub const CURSOR_HIDES_AFTER: Duration = Duration::from_secs(3);
 
