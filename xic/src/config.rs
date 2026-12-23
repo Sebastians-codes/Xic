@@ -341,6 +341,10 @@ pub const X_ROOT: &str = "/tmp";
 pub const BACKGROUND_EFFECT: bool = true;
 pub const BLUR_PASSES: i32 = 3;
 pub const BLUR_OFFSET: i32 = 4;
+/// The brightest the blurred picture gets, in percent of white, so that the
+/// light text of a panel tinted dark over it reads over any window (SPEC.md).
+/// xiq's `readable` test counts on this much.
+pub const BLUR_CEILING: i32 = 42;
 /// What the blurred picture's colours are deepened by, and the grain put on
 /// it (SPEC.md).
 pub const BLUR_SATURATION: f32 = 1.2;

@@ -1,0 +1,61 @@
+use super::*;
+
+/// The blur's brightest backdrop as xic starts (its `blur-ceiling`).
+const CEILING: f32 = 0.42;
+
+/// (background, text): xiq's own theme, a black one, and a light one.
+const THEMES: [(Rgba, Rgba); 3] = [
+    ([0x1c, 0x1c, 0x24, 255], [0xcd, 0xcd, 0xcd, 255]),
+    ([0, 0, 0, 179], [0xe1, 0xe1, 0xe1, 255]),
+    ([0xf4, 0xf4, 0xf4, 255], [0x20, 0x20, 0x20, 255]),
+];
+
+/// Glass, Frosted, the blur's frost, a clear look's menus, a faint theme.
+fn alphas(theme: u8) -> [u8; 5] {
+    let of = |f: f32| (f32::from(theme) * f) as u8;
+    [of(0.62), of(0.45), theme.min(217), of(0.75), of(0.1)]
+}
+
+#[test]
+fn text_reads_over_the_worst_backdrop() {
+    for (bg, fg) in THEMES {
+        for alpha in alphas(bg[3]) {
+            for brightest in [CEILING, 1.0] {
+                let cover = cover(bg, alpha, fg, brightest);
+                let share = dim_share(bg, cover, fg, brightest, 0.42);
+                let main = contrast(bg, cover, fg, 1.0, brightest);
+                let dim = contrast(bg, cover, fg, share, brightest);
+                let of = (bg, alpha, brightest, cover, share);
+                assert!(main >= MAIN, "main {main} {of:?}");
+                assert!(dim >= SECONDARY, "secondary {dim} {of:?}");
+                assert!(share <= DIM_MOST + 0.01, "secondary passes for main {of:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn under_the_ceiling_a_dark_theme_keeps_its_background() {
+    for (bg, fg) in &THEMES[..2] {
+        // The Frosted look's.
+        let alpha = (f32::from(bg[3]) * 0.45) as u8;
+        assert_eq!(cover(*bg, alpha, *fg, CEILING), alpha, "{bg:?}");
+        assert!(cover(*bg, alpha, *fg, 1.0) > alpha, "unblurred, white is behind: {bg:?}");
+    }
+}
+
+#[test]
+fn what_has_no_see_through_background_is_left() {
+    let (bg, fg) = THEMES[0];
+    for alpha in [0, 255] {
+        assert_eq!(cover(bg, alpha, fg, 1.0), alpha);
+        assert_eq!(dim_share(bg, alpha, fg, 1.0, 0.42), 0.42);
+    }
+    // Text as dark as its background reads on none: nothing to save.
+    assert_eq!(cover(bg, 90, [0x30, 0x30, 0x30, 255], 1.0), 90);
+}
+
+#[test]
+fn text_between_black_and_the_backdrop_reads_nowhere_near_it() {
+    assert_eq!(contrast([128, 128, 128, 255], 0, [128, 128, 128, 255], 1.0, 1.0), 0.0);
+}

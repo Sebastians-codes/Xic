@@ -13,6 +13,7 @@ mod ipc;
 mod launcher;
 mod lock;
 mod model;
+mod readable;
 mod services;
 mod tick;
 mod ui;

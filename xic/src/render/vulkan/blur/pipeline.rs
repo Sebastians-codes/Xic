@@ -10,7 +10,7 @@ const VERTEX: &[u8] = include_bytes!("../shaders/blur.vert.spv");
 const FRAGMENT: &[u8] = include_bytes!("../shaders/blur.frag.spv");
 
 /// The words of a pass's push constants.
-pub const PASS: u32 = 52;
+pub const PASS: u32 = 56;
 /// The most pictures sampled from at once: the scratch levels.
 const SETS: u32 = 8;
 

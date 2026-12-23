@@ -1101,7 +1101,8 @@ Blur, part 1, exists: surfaces ask for it over `ext-background-effect-v1`
 carries the pieces under their surface, and `render/blur.rs` says which
 blurred pictures a frame must make anew: one per surface, only when its area
 or something under it within the blur's reach changed. `xic set` has `blur`,
-`blur-passes` and `blur-offset`. xiq already asks for blur wherever the
+`blur-passes`, `blur-offset` and `blur-ceiling` (the last step holds the
+picture no brighter than it). xiq already asks for blur wherever the
 protocol is offered and its theme is frosted. 
 Part 2, the Vulkan pass: dual-Kawase over what lies under an area, drawn
 again into scratch pictures from the frame's own rectangles, halved
