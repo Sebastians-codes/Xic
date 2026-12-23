@@ -1,0 +1,168 @@
+//! `Mod` and a button on a window drag it: the right one resizes it, the left
+//! one moves a float or carries a tile elsewhere. The presses, motions and frames go to the
+//! [`Grab`](super::grab::Grab), and what it asks goes to the layout. The clients hear nothing of it.
+
+use layout::{Action, Placement, Point, WindowId};
+
+use super::Desktop;
+use super::grab::{LEFT, Press, RIGHT, Target};
+use crate::input::bindings;
+use crate::server::Order;
+
+impl Desktop {
+    /// The window a drag may be begun on at a point.
+    fn target_at(&self, at: Point) -> Option<Target> {
+        self.target_of(self.window_at(at)?)
+    }
+
+    fn target_of(&self, window: WindowId) -> Option<Target> {
+        let placed = self.draggable(window)?;
+        let workspace = self.layout.workspace(self.layout.workspace_of(window)?)?;
+        let stacked = workspace.columns().iter().find_map(|column| {
+            let row = column.windows().iter().position(|&w| w == window)?;
+            Some((row, column.windows().len()))
+        });
+        let (row, rows) = stacked.unwrap_or((0, 1));
+        Some(Target {
+            window,
+            rect: placed.rect,
+            floating: placed.floating,
+            row,
+            rows,
+        })
+    }
+
+    /// A client's title bar or border was taken hold of. It has seen the
+    /// press, so the server is to hear of the release, though the client, its
+    /// pointer gone, does not.
+    pub(super) fn client_grab(&mut self, window: WindowId, button: u32, edges: Option<u32>) {
+        if self.locked || self.grab.window().is_some() {
+            return;
+        }
+        let Some((at, monitor)) = self.pointer.zip(self.over) else {
+            return;
+        };
+        if self.draggable(window).is_some() {
+            self.end_gesture();
+        }
+        let Some(target) = self.target_of(window) else {
+            return;
+        };
+        if !self.grab.take(button, target, edges, at, monitor) {
+            return;
+        }
+        if self.layout.focus() != Some(window) {
+            self.apply(Action::PointerFocus(window));
+        }
+        if target.floating {
+            self.apply(Action::Raise(window));
+        }
+    }
+
+    /// Where a window that may be dragged is: in sight and not fullscreen.
+    fn draggable(&self, window: WindowId) -> Option<Placement> {
+        let placed = self.layout.placement(window)?;
+        (placed.on_screen && !placed.fullscreen).then_some(placed)
+    }
+
+    /// Whether a button event is a drag's, and so not the clients'.
+    pub(super) fn drag_button(&mut self, code: u32, pressed: bool) -> bool {
+        if !pressed {
+            let (kept, last) = self.grab.release(code, self.now);
+            if let Some(action) = last {
+                self.apply(action);
+            }
+            return kept;
+        }
+        if self.grab.pressed(code) {
+            return true;
+        }
+        let held = bindings::drag(self.held, self.options.alt_is_mod);
+        if !held || self.locked || self.on_popup {
+            return false;
+        }
+        let Some((at, monitor)) = self.pointer.zip(self.over) else {
+            return false;
+        };
+        // What the fingers held settles first: the drag is of what is then
+        // under the pointer.
+        if matches!(code, LEFT | RIGHT) && self.target_at(at).is_some() {
+            self.end_gesture();
+        }
+        let Some(target) = self.target_at(at) else {
+            return false;
+        };
+        let now = self.now;
+        let Some(press) = self.grab.press(code, target, at, monitor, now) else {
+            return false;
+        };
+        // As any Mod bind: a game that holds the pointer lets go.
+        self.order(Order::ReleaseHolds);
+        if self.layout.focus() != Some(target.window) {
+            self.apply(Action::PointerFocus(target.window));
+        }
+        if target.floating {
+            self.apply(Action::Raise(target.window));
+        }
+        if let Press::Reset(action) = press {
+            self.apply(action);
+        }
+        true
+    }
+
+    pub(super) fn drag_motion(&mut self, at: Point) {
+        let Some(monitor) = self.over else {
+            return;
+        };
+        if let Some(action) = self.grab.motion(at, monitor) {
+            self.apply(action);
+            self.drag_at_edge();
+        }
+    }
+
+    pub(super) fn drag_frame(&mut self, monitor: u32) {
+        if let Some(action) = self.grab.frame(monitor) {
+            self.apply(action);
+            self.drag_at_edge();
+        }
+    }
+
+    /// The strip's scrolling under a carried window, by the clock.
+    pub(super) fn drag_due(&mut self) {
+        if let Some(action) = self.grab.fire(self.now) {
+            self.apply(action);
+            self.drag_at_edge();
+        }
+    }
+
+    fn drag_at_edge(&mut self) {
+        let edge = self.layout.carry_edge().is_some();
+        self.grab.at_edge(edge, self.now);
+    }
+
+    /// Ends a drag whose window went, left the screen or covers it.
+    pub(super) fn drag_checked(&mut self) {
+        let gone = self
+            .grab
+            .window()
+            .is_some_and(|w| self.draggable(w).is_none());
+        if gone {
+            self.cancel_drag();
+        }
+    }
+
+    pub(super) fn cancel_drag(&mut self) {
+        if let Some(action) = self.grab.cancel() {
+            self.apply(action);
+        }
+    }
+
+    /// The pointer's shape while it drags something: the clients then do not
+    /// have it.
+    pub fn drag_cursor(&self) -> Option<u32> {
+        self.grab.cursor()
+    }
+}
+
+#[cfg(test)]
+mod tests;

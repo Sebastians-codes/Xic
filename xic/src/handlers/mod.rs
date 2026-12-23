@@ -39,8 +39,12 @@ pub mod wl_shm_pool;
 pub mod wl_subcompositor;
 pub mod wl_subsurface;
 pub mod wl_surface;
+pub mod wp_alpha_modifier_surface_v1;
+pub mod wp_alpha_modifier_v1;
 pub mod wp_commit_timer_v1;
 pub mod wp_commit_timing_manager_v1;
+pub mod wp_content_type_manager_v1;
+pub mod wp_content_type_v1;
 pub mod wp_cursor_shape_device_v1;
 pub mod wp_cursor_shape_manager_v1;
 pub mod wp_fifo_manager_v1;
@@ -51,17 +55,20 @@ pub mod wp_linux_drm_syncobj_manager_v1;
 pub mod wp_linux_drm_syncobj_surface_v1;
 pub mod wp_linux_drm_syncobj_timeline_v1;
 pub mod wp_presentation;
+pub mod wp_single_pixel_buffer_manager_v1;
 pub mod wp_tearing_control_manager_v1;
 pub mod wp_tearing_control_v1;
 pub mod wp_viewport;
 pub mod wp_viewporter;
 pub mod xdg_activation_token_v1;
 pub mod xdg_activation_v1;
+pub mod xdg_dialog_v1;
 pub mod xdg_popup;
 pub mod xdg_positioner;
 pub mod xdg_surface;
 pub mod xdg_toplevel;
 pub mod xdg_wm_base;
+pub mod xdg_wm_dialog_v1;
 pub mod xic_shell_v1;
 pub mod zwlr_layer_shell_v1;
 pub mod zwlr_layer_surface_v1;
@@ -190,6 +197,15 @@ pub fn request(
             route!(zwp_keyboard_shortcuts_inhibit_manager_v1)
         }
         Iface::ZwpKeyboardShortcutsInhibitorV1 => route!(zwp_keyboard_shortcuts_inhibitor_v1),
+        Iface::WpSinglePixelBufferManagerV1 => {
+            route!(wp_single_pixel_buffer_manager_v1)
+        }
+        Iface::WpAlphaModifierV1 => route!(wp_alpha_modifier_v1),
+        Iface::WpAlphaModifierSurfaceV1 => route!(wp_alpha_modifier_surface_v1),
+        Iface::WpContentTypeManagerV1 => route!(wp_content_type_manager_v1),
+        Iface::WpContentTypeV1 => route!(wp_content_type_v1),
+        Iface::XdgWmDialogV1 => route!(xdg_wm_dialog_v1),
+        Iface::XdgDialogV1 => route!(xdg_dialog_v1),
         Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
         Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
         Iface::ZwpPrimarySelectionDeviceManagerV1 => {

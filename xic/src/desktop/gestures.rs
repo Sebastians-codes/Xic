@@ -1,7 +1,9 @@
 //! What swipes and pinches do: three fingers move the focused strip sideways
 //! and the workspaces up and down, four up are the overview's, and the rest
 //! is the client's under the pointer. What is held moves once a picture: with
-//! one made, the fingers' way since waits until its frame.
+//! one made, the fingers' way since waits until its frame. A pointer drag goes
+//! before the fingers: it ends the gesture under way, and one begun during it
+//! does nothing.
 
 use std::time::Duration;
 
@@ -104,6 +106,8 @@ impl Desktop {
                 }
                 Doing::Nobody => {}
             },
+            // The clients do not have a pointer that drags.
+            Gesture::PinchBegin if self.grab.window().is_some() => {}
             Gesture::PinchBegin => {
                 self.swipes.doing = Doing::Client { pinch: true };
                 self.order(Order::Gesture(gesture));
@@ -128,6 +132,10 @@ impl Desktop {
         let vertical = toward[1].abs() > toward[0].abs();
         self.swipes.pending = 0.0;
         self.swipes.doing = Doing::Nobody;
+        // Nothing moves under a window the pointer drags.
+        if self.grab.window().is_some() {
+            return;
+        }
         match fingers {
             // Nothing moves under a locked screen.
             3 if !self.locked => {

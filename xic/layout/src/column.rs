@@ -24,6 +24,9 @@ pub struct Column {
     pub(crate) pinned: bool,
     /// Covers the whole monitor. A fullscreen column holds one window.
     pub(crate) fullscreen: bool,
+    /// How the rows share the height, by window: empty, evenly. A window
+    /// with no share of its own has the others' average.
+    pub(crate) heights: Vec<(WindowId, f64)>,
 }
 
 impl Column {
@@ -34,6 +37,7 @@ impl Column {
             width: Width::Auto,
             pinned: false,
             fullscreen: false,
+            heights: Vec::new(),
         }
     }
 
@@ -47,6 +51,19 @@ impl Column {
 
     pub fn width(&self) -> Width {
         self.width
+    }
+
+    /// The window's share of the height, relative to the others'.
+    pub(crate) fn share(&self, window: WindowId) -> f64 {
+        let of = |w: WindowId| self.heights.iter().find(|h| h.0 == w).map(|h| h.1);
+        of(window).unwrap_or_else(|| {
+            let known = self.windows.iter().filter_map(|&w| of(w));
+            let (sum, count) = known.fold((0.0, 0), |(sum, n), h| (sum + h, n + 1));
+            match count {
+                0 => 1.0,
+                _ => sum / f64::from(count),
+            }
+        })
     }
 
     pub fn pinned(&self) -> bool {

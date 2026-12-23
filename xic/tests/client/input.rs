@@ -31,7 +31,13 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
                 surface_y,
                 ..
             } => Some(Seen::Motion(whole(surface_x), whole(surface_y))),
-            wl_pointer::Event::Button { button, state, .. } => Some(Seen::Button {
+            wl_pointer::Event::Button {
+                button,
+                state,
+                serial,
+                ..
+            } => Some(Seen::Button {
+                serial,
                 code: button,
                 pressed: state == wl_pointer::button_state::PRESSED,
             }),

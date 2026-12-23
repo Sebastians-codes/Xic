@@ -1,6 +1,8 @@
 //! The one `Action` enum and its dispatch. Each submodule holds one family of
 //! actions; afterwards views are refitted and changes reported.
 
+mod carry;
+mod drag;
 mod floating;
 mod focus;
 mod movement;
@@ -8,11 +10,13 @@ mod sizing;
 mod windows;
 mod workspaces;
 
+pub(crate) use carry::Carried;
+
 use std::time::Duration;
 
 use crate::config::Tune;
 use crate::effects::Effect;
-use crate::geom::{Rect, Size};
+use crate::geom::{Logical, Point, Rect, Size};
 use crate::gesture::Swipe;
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
@@ -70,6 +74,24 @@ pub enum Action {
         window: WindowId,
         rect: Rect,
     },
+    /// The pointer, at `at`, carries a tile: it floats as `rect`.
+    Carry {
+        window: WindowId,
+        rect: Rect,
+        at: Point,
+    },
+    /// Docks the carried window where the pointer is.
+    Drop {
+        window: WindowId,
+        at: Point,
+    },
+    /// Docks the carried window where it came from.
+    PutBack(WindowId),
+    /// The carried window stays floating.
+    KeepFloating(WindowId),
+    /// The strip under a carried window shows one column more at the side the
+    /// pointer is at.
+    ScrollCarried,
     /// A float goes above the others; the focus stays.
     Raise(WindowId),
     /// The focus goes from the strip to the floats, or back.
@@ -106,6 +128,25 @@ pub enum Action {
     ShrinkWidth,
     TogglePinFull,
     ToggleFullscreen,
+    /// The pointer drags the edges of a tiled window: its column becomes
+    /// `width` wide, the other side of `edge` staying where it is, and in a
+    /// stack it becomes `height` high at the cost of its neighbour that way.
+    /// The strip does not scroll for it and nothing glides.
+    ResizeTiled {
+        window: WindowId,
+        width: Option<(Horizontal, Logical)>,
+        height: Option<(Vertical, Logical)>,
+    },
+    /// The window's column goes back to the default width and even heights.
+    ResetSize(WindowId),
+    /// A float takes the size of `rect`, as far as its client's limits go.
+    /// The sides in `from` are those being dragged: the ones across from
+    /// them stay where `rect` has them.
+    SizeFloating {
+        window: WindowId,
+        rect: Rect,
+        from: (Option<Horizontal>, Option<Vertical>),
+    },
     /// A window asked to cover its monitor, or to stop.
     SetFullscreen {
         window: WindowId,
@@ -181,6 +222,13 @@ impl Layout {
             Action::TogglePinFull => self.toggle_pin_full(),
             Action::ToggleFullscreen => self.toggle_fullscreen(),
             Action::SetFullscreen { window, on } => self.set_fullscreen(window, on),
+            Action::ResizeTiled {
+                window,
+                width,
+                height,
+            } => self.resize_tiled(window, width, height),
+            Action::ResetSize(window) => self.reset_size(window),
+            Action::SizeFloating { window, rect, from } => self.size_floating(window, rect, from),
             Action::FocusWorkspace(ws) => self.focus_workspace(ws),
             Action::MoveColumnToWorkspace(ws) => self.move_column_to_workspace(ws),
             Action::MoveWorkspaceToMonitor { workspace, monitor } => {
@@ -206,6 +254,11 @@ impl Layout {
             Action::SetFloating { window, on } => self.set_floating(window, on),
             Action::PlaceFloating { window, rect } => self.place_floating(window, rect),
             Action::Raise(window) => self.raise(window),
+            Action::Carry { window, rect, at } => self.carry(window, rect, at),
+            Action::Drop { window, at } => self.drop_carried(window, at),
+            Action::PutBack(window) => self.put_back(window),
+            Action::KeepFloating(window) => self.keep_floating(window),
+            Action::ScrollCarried => self.scroll_carried(),
             Action::ToggleFloatingFocus => self.toggle_floating_focus(),
             Action::ClientResized { window, size } => self.client_resized(window, size),
             Action::SetLimits { window, min, max } => self.set_limits(window, min, max),

@@ -293,6 +293,7 @@ impl Cx<'_> {
         let format = match &buffer.memory {
             Memory::Pool(_) => layout.format == XRGB8888 && layout.stride % 4 == 0,
             Memory::Dmabuf(dmabuf) => dmabuf.fourcc == XRGB,
+            Memory::Pixel(_) => false,
         };
         format && (layout.width, layout.height) == size
     }

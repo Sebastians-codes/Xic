@@ -227,6 +227,22 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::DATA_CONTROL,
         bind: handlers::ext_data_control_manager_v1::bind,
     },
+    core(
+        Iface::WpSinglePixelBufferManagerV1,
+        1,
+        handlers::wp_single_pixel_buffer_manager_v1::bind,
+    ),
+    core(
+        Iface::WpAlphaModifierV1,
+        1,
+        handlers::wp_alpha_modifier_v1::bind,
+    ),
+    core(
+        Iface::WpContentTypeManagerV1,
+        1,
+        handlers::wp_content_type_manager_v1::bind,
+    ),
+    core(Iface::XdgWmDialogV1, 1, handlers::xdg_wm_dialog_v1::bind),
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

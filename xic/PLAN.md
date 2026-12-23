@@ -828,6 +828,46 @@ is some thousands of lines for those four. Ask again if games stop going
 through gamescope, or if one of the four hurts in use; the first and third
 could be fixed in the satellite sooner than by replacing it.
 
+**What the user's apps ask for and xic lacks** (2026-12-23, from the interface
+names in their binaries and toolkits: a name says a program can use it, not
+that it must). Chromium is Brave, Discord, Vesktop and Spotify; ghostty and
+the gtk portal's dialogs are GTK 4 and 3; Wine is Proton's Wayland driver. mpv
+is not installed.
+
+| Protocol | Who names it | What xic does |
+| --- | --- | --- |
+| single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
+| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
+| alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
+| content-type-v1 | Chromium, Wine | done: kept (`xic dump` shows it), steers nothing yet: see below |
+| xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | done: kept with the window; that a dialog floats is its parent's doing |
+| color-management-v1 | nearly all | with HDR (M9) |
+| pointer-gestures-v1 | Chromium, GTK, Qt, SDL, hyq | with the touchpad gestures |
+| text-input-v3 | nearly all | only for input methods; the user runs none |
+| tablet-v2 | nearly all | later (M9): the user has none |
+| xdg-toplevel-icon-v1 | Chromium, GTK 4, Qt, SDL, Wine, foot | none: xiq takes icons from the app id's desktop file |
+| pointer-warp-v1 | Qt, SDL, Wine | later: games that lock the pointer don't need it |
+| xdg-toplevel-drag-v1 | Chromium, Qt | later: a tab dragged out drops as a window without it |
+| xdg-session-management | Chromium, GTK 4, Qt | none: workspaces are declared |
+| xdg-system-bell-v1 | GTK 4, Qt, foot, hyq | none |
+| xdg-toplevel-tag-v1 | foot, Wine | with window rules, if they want it |
+| xwayland-shell-v1 | satellite | none: it is for a compositor's own Xwayland |
+| kde blur, appmenu, server-decoration; frog colour; eglstream | hyq, Qt, Chromium, GTK, NVIDIA | none: a standard one serves, or it is dead |
+
+**What a content type could steer** (a proposal: nothing is switched yet, and
+each needs a try on the panel):
+- *VRR.* `vrr on-demand` follows any fullscreen window. A photo gains nothing
+  from it, and a panel whose rate swings can flicker: leave it off for
+  `photo`. For `video` keep it on: 24 pictures a second then each stay equally
+  long; below the panel's lowest rate the driver repeats them. A surface that
+  says nothing must go on counting as a game: few games say so.
+- *Pacing.* For `game` alone, compose as late as the last frames allowed; for
+  `video`, the usual margin, since steadiness matters and latency doesn't.
+- *Tearing* stays the client's own wish (tearing-control), never implied.
+- *The monitor.* The connector's `content type` property (HDMI) can pass the
+  kind of the fullscreen surface on, which puts many screens in their game
+  mode. It takes a commit of its own as the kind changes, never per frame.
+
 ### M7: Real hardware
 DRM/KMS atomic modesetting and page flips, cursor plane, direct scanout,
 overlay planes, VRR, async (tearing) flips, late composite scheduling, our
@@ -1008,6 +1048,8 @@ boots into xic, niri stays installed as the fallback.
   the lock (10 s at most) before it takes anything back. A nested xic leaves the host's session alone;
   under a bus of its own (`dbus-run-session`, `XIC_NESTED_BUS=1`) it tells
   that. Portals: `xic-portals.conf`, gtk for file choosers and settings.
+  What only GNOME's portal has (background, clipboard, global shortcuts, input
+  capture, USB, wallpaper) is `none`: it needs GNOME's shell, so it never starts.
 - **Screen capture:** `ext-image-copy-capture-v1` with monitors as sources
   (no windows, no cursor on its own), for the portal xic starts itself on the
   tty: `xic portal` (`backend/screencast/`), our own process for ScreenCast

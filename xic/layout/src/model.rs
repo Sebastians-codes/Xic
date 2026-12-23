@@ -1,5 +1,6 @@
 //! The whole layout state and the questions the shell asks it.
 
+use crate::actions::Carried;
 use std::time::Duration;
 
 use crate::config::Config;
@@ -47,6 +48,11 @@ pub struct Layout {
     pub(crate) next_key: u32,
     /// What fingers hold.
     pub(crate) hold: Option<crate::gesture::Hold>,
+    /// Where a column's row heights are written while the pointer drags
+    /// them, kept so that a drag allocates nothing.
+    pub(crate) spare: Vec<(WindowId, f64)>,
+    /// The tile the pointer has lifted out of its strip.
+    pub(crate) carried: Option<Carried>,
 }
 
 impl Layout {
@@ -75,6 +81,8 @@ impl Layout {
             hold: None,
             reported_focus: None,
             next_key: 0,
+            spare: Vec::new(),
+            carried: None,
         }
     }
 

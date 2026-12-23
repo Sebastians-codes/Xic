@@ -45,7 +45,7 @@ impl Server {
         let (_, buffer) = shown_buffer(&self.clients, &self.shared.remains, key)?;
         match &buffer.memory {
             Memory::Dmabuf(dmabuf) => Some(dmabuf),
-            Memory::Pool(_) => None,
+            Memory::Pool(_) | Memory::Pixel(_) => None,
         }
     }
 
@@ -67,7 +67,7 @@ fn pooled<'a>(
     let (shm, buffer) = shown_buffer(clients, remains, key)?;
     match buffer.memory {
         Memory::Pool(pool) => Some((buffer.layout, shm.pool(pool)?)),
-        Memory::Dmabuf(_) => None,
+        Memory::Dmabuf(_) | Memory::Pixel(_) => None,
     }
 }
 

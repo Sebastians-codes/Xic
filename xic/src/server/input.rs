@@ -25,6 +25,8 @@ pub struct Seat {
     pub gesture: Option<(ClientId, u32)>,
     /// The latest button press a client was sent, and its serial.
     pub press: Option<(ClientId, u32)>,
+    /// The button of that press.
+    pub pressed: u32,
     /// The client of the latest press, until the keyboard is moved to
     /// another or the user types into one: the one the user clicked on and
     /// has not left since.
@@ -41,6 +43,7 @@ impl Default for Seat {
             buttons: Vec::with_capacity(MOST_HELD),
             gesture: None,
             press: None,
+            pressed: 0,
             clicked: None,
         }
     }
@@ -285,7 +288,9 @@ impl Server {
         self.shared.seat.pointer = now;
         let name = |u: Under| (u.hit.client, u.hit.surface);
         if before.map(name) != now.map(name) {
-            self.reset_cursor();
+            if !self.shared.paced {
+                self.reset_cursor();
+            }
             if let Some(old) = before {
                 self.on_client(old.hit.client, |cx| cx.pointer_crossed(old, false));
             }
@@ -342,6 +347,7 @@ impl Server {
             let serial = cx.input_serial();
             if pressed {
                 cx.shared.seat.press = Some((cx.client, serial));
+                cx.shared.seat.pressed = code;
                 cx.shared.seat.clicked = Some(cx.client);
             }
             cx.each_pointer(|cx, object| {

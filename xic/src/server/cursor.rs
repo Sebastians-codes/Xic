@@ -119,9 +119,15 @@ impl Cx<'_> {
     ) -> Option<(i32, i32)> {
         let current = &self.resources.surfaces.get(surface)?.current;
         let buffer = self.resources.shm.buffer(current.buffer?.buffer)?;
-        // One shared as a dmabuf can't be read: the host shows its own.
-        let Memory::Pool(pool) = buffer.memory else {
-            return None;
+        let pool = match buffer.memory {
+            Memory::Pool(pool) => pool,
+            Memory::Pixel(pixel) => {
+                into.clear();
+                into.push(pixel.argb());
+                return Some((1, 1));
+            }
+            // It can't be read: the host shows its own.
+            Memory::Dmabuf(_) => return None,
         };
         let (layout, turn) = (buffer.layout, current.turn());
         let upright = turn.turned((layout.width, layout.height));
@@ -185,6 +191,22 @@ impl Server {
             Ok(())
         });
         size
+    }
+
+    /// Our own cursor of the shape given, while the pointer drags a window,
+    /// and the usual one again after. Configures are paced for as long.
+    pub fn drag_cursor(&mut self, shape: Option<u32>) {
+        let dragged = shape.is_some();
+        match shape.map(Cursor::Shape) {
+            Some(cursor) if self.shared.cursor != cursor => {
+                self.reset_cursor();
+                self.shared.cursor = cursor;
+                self.shared.cursor_changed = true;
+            }
+            None if self.shared.paced => self.reset_cursor(),
+            _ => {}
+        }
+        self.shared.paced = dragged;
     }
 
     /// The pointer moved to another client's surface or none: until that one

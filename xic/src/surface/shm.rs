@@ -5,6 +5,7 @@ use crate::handles::Slots;
 
 use super::BufferId;
 use super::dmabuf::Dmabuf;
+use super::pixel::Pixel;
 
 /// The most pools one client may keep alive: each holds a mapping and a
 /// descriptor.
@@ -68,6 +69,8 @@ pub enum Memory {
     Pool(PoolId),
     /// Shared with the GPU; the CPU cannot read it.
     Dmabuf(Box<Dmabuf>),
+    /// Nowhere: it has one, of this colour.
+    Pixel(Pixel),
 }
 
 #[derive(Debug)]
@@ -174,6 +177,22 @@ impl<M> Shm<M> {
         self.buffers.insert(Buffer {
             layout,
             memory: Memory::Dmabuf(Box::new(dmabuf)),
+            object: Some(object),
+            uses: 0,
+        })
+    }
+
+    /// A buffer of one pixel, with no memory behind it.
+    pub fn add_pixel(&mut self, pixel: Pixel, object: u32) -> BufferId {
+        self.buffers.insert(Buffer {
+            layout: Layout {
+                offset: 0,
+                width: 1,
+                height: 1,
+                stride: PIXEL as i32,
+                format: ARGB8888,
+            },
+            memory: Memory::Pixel(pixel),
             object: Some(object),
             uses: 0,
         })

@@ -41,6 +41,11 @@ pub(crate) struct View {
 }
 
 impl View {
+    /// Whatever changes next is where it is to be at once.
+    pub fn stay(&mut self) {
+        self.shown = None;
+    }
+
     /// Scroll to the focused column again: the user is acting on the strip.
     pub fn follow(&mut self) {
         self.held = false;
