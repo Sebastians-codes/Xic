@@ -155,6 +155,18 @@ impl Desktop {
         }
     }
 
+    /// Ends a drag of the focused window where it is: what a bind then does
+    /// to it is not undone by the pointer's next motion.
+    pub(super) fn end_drag(&mut self) {
+        let Some(window) = self.layout.focus() else {
+            return;
+        };
+        self.drag_placed();
+        if let Some(action) = self.grab.end(window) {
+            self.apply(action);
+        }
+    }
+
     pub(super) fn cancel_drag(&mut self) {
         if let Some(action) = self.grab.cancel() {
             self.apply(action);

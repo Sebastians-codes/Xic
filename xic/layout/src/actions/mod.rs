@@ -101,6 +101,8 @@ pub enum Action {
     ClientResized {
         window: WindowId,
         size: Size,
+        /// It answers a size it was asked: the edges a drag held stay.
+        answer: bool,
     },
     /// A float's client drew a picture this large, whatever it was asked.
     ClientDrew {
@@ -275,7 +277,11 @@ impl Layout {
             Action::KeepFloating(window) => self.keep_floating(window),
             Action::ScrollCarried => self.scroll_carried(),
             Action::ToggleFloatingFocus => self.toggle_floating_focus(),
-            Action::ClientResized { window, size } => self.client_resized(window, size),
+            Action::ClientResized {
+                window,
+                size,
+                answer,
+            } => self.client_resized(window, size, answer),
             Action::ClientDrew { window, size } => self.client_drew(window, size),
             Action::SetLimits { window, min, max } => self.set_limits(window, min, max),
         }

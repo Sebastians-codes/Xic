@@ -315,6 +315,7 @@ fn floating_client_resizing_itself_is_not_told_so() {
     let effects = desk.act(Action::ClientResized {
         window,
         size: grown,
+        answer: false,
     });
     assert!(configures(effects, window).is_empty());
     assert_eq!(desk.rect(window), Rect::new(100, 200, 700, 500));
@@ -355,6 +356,7 @@ fn floating_stale_handles_do_nothing() {
         Action::ClientResized {
             window: b,
             size: rect.size,
+            answer: false,
         },
     ] {
         desk.act(action);

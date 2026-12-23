@@ -174,13 +174,21 @@ impl Desktop {
                 }
                 self.clients.settling.named(window, app);
             }
-            Wish::Resized { window, size } => {
+            Wish::Resized {
+                window,
+                size,
+                answer,
+            } => {
                 if let Some(window) = self.clients.window(window) {
                     let size = Size {
                         w: size.0,
                         h: size.1,
                     };
-                    self.apply(Action::ClientResized { window, size });
+                    self.apply(Action::ClientResized {
+                        window,
+                        size,
+                        answer,
+                    });
                 }
             }
             Wish::Drawn { window, size } => {
