@@ -310,7 +310,8 @@ xic/                     cargo workspace
   PLAN.md                this file
   Cargo.toml             workspace + the xic binary crate
   protocols/             vendored spec XML + README.md
-  scripts/               check.sh dev.sh smoke.sh e2e.sh mem.sh tty-run.sh
+  scripts/               check.sh dev.sh smoke.sh e2e.sh rehearse.sh mem.sh
+                         tty-run.sh
   pipewire/              crate: PipeWire's native protocol for a program with
                          one video stream (pure): pod/ (values), message.rs
                          (framing), event.rs, request.rs, parameter.rs
@@ -1063,6 +1064,11 @@ boots into xic, niri stays installed as the fallback.
   and the logs). The same step gives xic `CAP_SYS_NICE`
   (`scripts/xic-cap.sh`), and runs too when only that is missing. A running
   session keeps the old programs until it ends.
+- **Going back:** each install keeps the pair in use as `xic.before` and
+  `xiq.before`; `sh ~/.config/fedup/scripts/xic-back.sh`, also from a text
+  terminal, puts them back for the next login and keeps syncs from bringing
+  the same sources again. `xic/scripts/rehearse.sh` rehearses update, mixed
+  versions, the fall to niri and the way back.
 - **Switching:** the boot lock offers the other compositors; from xic it ends
   xic with `SIGTERM`, which a locked xic obeys.
 - **The desktop session:** once xic serves clients and X11 it runs

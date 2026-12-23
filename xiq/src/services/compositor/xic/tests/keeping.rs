@@ -49,8 +49,10 @@ fn a_name_xic_does_not_know_stays_saved_beside_the_rest() {
 fn a_missing_or_torn_file_means_the_defaults() {
     let store = Store::new("torn");
     assert!(store.start().sent.is_empty());
+    assert!(saved::read(&store.file()).is_ok(), "a first start is no fault");
     std::fs::create_dir_all(store.0.join("xiq")).unwrap();
     std::fs::write(store.file(), r#"{"gaps":"1"#).unwrap();
+    assert!(saved::read(&store.file()).is_err());
     let mut fake = store.start();
     assert!(fake.sent.is_empty());
     tells_gaps(&mut fake, "8");
