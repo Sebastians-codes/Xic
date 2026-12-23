@@ -3,6 +3,7 @@
 
 mod autofull;
 mod carry;
+mod centred;
 mod drag;
 mod effects;
 mod floating;

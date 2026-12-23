@@ -2,6 +2,7 @@
 //! actions; afterwards views are refitted and changes reported.
 
 mod carry;
+mod centre;
 mod drag;
 mod floating;
 mod focus;

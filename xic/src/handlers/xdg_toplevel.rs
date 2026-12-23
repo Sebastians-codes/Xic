@@ -60,7 +60,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             if let Some(t) = toplevel(cx, xdg) {
                 t.parent = named.map(Above::Own);
             }
-            Ok(())
+            expect_anew(cx, xdg)
         }
         Request::SetMaxSize { width, height } => limit(cx, id, xdg, (width, height), true),
         Request::SetMinSize { width, height } => limit(cx, id, xdg, (width, height), false),
@@ -82,6 +82,17 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         },
         Request::ShowWindowMenu { .. } | Request::SetMinimized => Ok(()),
     }
+}
+
+/// A window that named its parent only after its first commit, as GTK's do,
+/// was told a tile's size: it is told otherwise before it draws itself.
+pub(super) fn expect_anew(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
+    let waits = |x: &crate::shell::XSurface| x.configured && !x.mapped;
+    if !cx.resources.shell.get(xdg).is_some_and(waits) {
+        return Ok(());
+    }
+    expect_shape(cx, xdg);
+    cx.tell_toplevel(xdg)
 }
 
 /// Passes on a drag the client's own decorations begin, if it names the

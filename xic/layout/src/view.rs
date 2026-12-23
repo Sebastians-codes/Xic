@@ -154,6 +154,7 @@ impl Layout {
         let focused = ws.focused_column().and_then(|c| c.focused());
         ws.view.anchor = focused.and_then(|w| Some((w, column_x(&screen, ws, w)?)));
         let (rect, work) = (screen.monitor, screen.work);
+        self.centre_floats(id);
         self.slide_windows(id, (rect, work), shift, animate, now);
     }
 

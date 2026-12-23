@@ -89,7 +89,7 @@ pub(super) fn set_parent_of(
     if let Some(t) = super::xdg_toplevel::toplevel(cx, xdg) {
         t.parent = Some(Above::Foreign(number));
     }
-    Ok(())
+    super::xdg_toplevel::expect_anew(cx, xdg)
 }
 
 /// Tells an importer that what it imported is no more.

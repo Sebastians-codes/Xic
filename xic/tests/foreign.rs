@@ -5,6 +5,7 @@ mod client;
 
 use client::{Seen, Shell, TestClient, Window, screen};
 use layout::Rect;
+use wire::proto::xdg_toplevel::state;
 use wire::proto::{
     Iface, wl_display, xdg_surface, xdg_toplevel, zxdg_exported_v2, zxdg_exporter_v1,
     zxdg_exporter_v2, zxdg_imported_v1, zxdg_imported_v2, zxdg_importer_v1, zxdg_importer_v2,
@@ -139,6 +140,26 @@ fn accepts_a_dialog_floating_over_the_window_of_another_client() {
         assert_eq!((over.size.w, over.size.h), (400, 300));
         assert_eq!(over.loc.x, under.loc.x + (under.size.w - 400) / 2);
         assert!(!portal.is_told_gone(&mut server, imported));
+    }
+}
+
+/// As GTK does it: the first commit first, then the parent.
+#[test]
+fn accepts_a_parent_named_after_the_first_commit_and_takes_the_tiles_size_back() {
+    for version in [1, 2] {
+        let (mut server, _app, mut portal, _, [_, imported]) = setup(version);
+        let (c, s) = (&mut portal.c, portal.s);
+        let window = c.unmapped(s);
+        c.commit(window.surface);
+        c.pump(&mut server);
+        assert!(c.has_state(window, state::TILED_LEFT));
+        c.send(|out| match version {
+            1 => zxdg_imported_v1::req::set_parent_of(out, imported, window.surface),
+            _ => zxdg_imported_v2::req::set_parent_of(out, imported, window.surface),
+        });
+        c.pump(&mut server);
+        assert_eq!(c.told(window).0, (0, 0));
+        assert!(!c.has_state(window, state::TILED_LEFT));
     }
 }
 

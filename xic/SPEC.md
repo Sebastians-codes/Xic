@@ -51,8 +51,10 @@ the M2 layout spec and the default `config.rs`.
   clicking one raises it. It is not counted by auto-full or "no wasted space".
 - A window that names a parent, its own app's or one another app handed it as
   to a portal's file chooser, or takes only one size, floats by itself,
-  centred on its parent at its own size. Closed, it gives the parent the focus
-  back. A window asking for fullscreen never does.
+  centred on its parent at its own size, or the largest that fits the screen if
+  its app takes one. It stays centred when it, its parent or the screen changes
+  size, until it is moved or sized by hand. Closed, it gives the parent the
+  focus back. A window asking for fullscreen never does.
 - Mod+V puts a window back next to where it left the strip; floating again, it
   has its old place and size.
 - With a float focused, Mod+H/J/K/L go among floats by direction (on to the
