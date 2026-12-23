@@ -143,10 +143,11 @@ one above another: those with windows, the focused one and, if that has
 windows, one empty one to drop on (the next under the last, or else over the
 first). The rows keep to what xiq's bar and dock leave, centred in it, as
 they showed when it opened; a hidden one takes no room, and one that shows or
-hides meanwhile moves nothing. Each is drawn with its strip as it is, over the dimmed wallpaper;
-windows stay live and keep their sizes. How small depends on what there is
-to show: with one workspace in use and a narrow strip they are drawn large
-(at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
+hides meanwhile moves nothing. Each is drawn with its strip as it is, over
+the dimmed wallpaper; windows stay live and keep their sizes. How small
+depends on what there is to show: with one workspace in use and a narrow
+strip they are drawn large (a row at most 0.7 of the height the bar and dock
+leave), with more workspaces or wider strips smaller (at least 0.3 of it),
 and past that the rows scroll. Each lies on its own soft panel with a line
 around it, the current one's wider and in the focus ring's colour. As windows
 come and go a row and its panel glide to their new middle, and they stay
