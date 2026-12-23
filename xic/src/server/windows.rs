@@ -378,6 +378,13 @@ impl Server {
         self.client(id).is_some_and(|c| c.resources.hung)
     }
 
+    /// Whether a client the latest refresh of `monitor` told to draw has yet
+    /// to commit.
+    pub fn awaited(&self, monitor: Option<u32>) -> bool {
+        self.clients()
+            .any(|(_, c)| c.resources.surfaces.awaited(monitor))
+    }
+
     /// Whether some visible surface waits to draw its next frame, of those a
     /// refresh of `monitor`, by registry name, would answer: its own and
     /// those on no monitor in particular. With `None`, of all.
