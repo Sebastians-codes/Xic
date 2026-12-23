@@ -34,6 +34,7 @@ fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/lib.sh
+leave_live_session
 
 # Each name and its candidate commands: the first installed one is run.
 apps=(

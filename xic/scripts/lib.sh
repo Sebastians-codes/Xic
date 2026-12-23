@@ -1,6 +1,14 @@
-# Shared by dev.sh and smoke.sh: building, and running xic nested with a
-# runtime directory of its own, so that the only socket in it is xic's.
-# Sourced, not run.
+# Shared by the scripts: building, and running xic nested with a runtime
+# directory of its own, so that the only socket in it is xic's. Sourced, not
+# run.
+
+# A terminal of the live session hands down its xic's socket and what belongs
+# to its login: whatever starts an xic of its own calls this first, so that
+# nothing it runs can reach the live one. measure-game.sh and profile-game.sh
+# are meant for the live one and do not.
+leave_live_session() {
+    unset XIC_SOCKET XIC_LIVE XIC_READY_MARK XIC_LOCK_AT_START
+}
 
 target_dir() {
     cargo metadata --format-version 1 --no-deps |

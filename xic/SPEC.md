@@ -55,7 +55,8 @@ the M2 layout spec and the default `config.rs`.
 - Mod+V puts a window back next to where it left the strip; floating again, it
   has its old place and size.
 - With a float focused, Mod+H/J/K/L go among floats by direction (on to the
-  next monitor where there is none), Mod+Shift+H/J/K/L move it, Mod+R and
+  next monitor where there is none; floats on one spot are gone through one by
+  one), Mod+Shift+H/J/K/L move it, Mod+R and
   Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace.
 - A float stays in reach on its monitor; on a monitor of another size it is
   brought wholly inside.

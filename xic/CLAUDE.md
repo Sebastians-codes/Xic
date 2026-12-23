@@ -365,6 +365,12 @@ another live checkout's, and trims this checkout's own past 25 GB.
 A copy that is no worktree is unknown until its first sweep, and over the cap
 loses what it built if no cargo is building in it: the cost is a rebuild.
 
+A script that starts an xic of its own calls `leave_live_session`
+(`scripts/lib.sh`) first: a terminal of the live session has `XIC_SOCKET` set,
+and `xic set`, `dump` or `trace` under it would reach the live xic
+(`tests/session_vars_sh.rs`). xic itself hands its programs nothing of its own
+login but to the ready script (`config::SESSION_VARIABLES`).
+
 Keep the loop fast (details in PLAN.md → Development loop):
 - Put code in the smallest crate it belongs to (`wire`, `layout`, `xic`) so a
   change recompiles one crate. Pure layout work runs `cargo test -p layout`.

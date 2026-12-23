@@ -38,8 +38,8 @@ impl EventLoop {
             return None;
         }
         let windows = self.desktop.client_windows();
-        let hits = windows.filter_map(|(w, rect, _)| self.server.hit(w, rect, true, point));
-        hits.last()
+        let mut hits = windows.filter_map(|(w, rect, _)| self.server.hit(w, rect, true, point));
+        hits.next()
     }
 
     /// Whether a fullscreen window hides the top layer where `point` is.

@@ -140,6 +140,39 @@ fn what_is_to_run_once_xic_serves_is_told_where_it_does() {
     assert_eq!(value("XIC_ON_READY"), Some(None));
 }
 
+/// Run again by itself with the login's variables set, as no test may set
+/// them on its own process.
+#[test]
+fn the_ready_script_alone_is_told_how_the_session_is_taken_back() {
+    const NAME: &str = "the_ready_script_alone_is_told_how_the_session_is_taken_back";
+    if std::env::var_os("XIC_TEST_AGAIN").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("XIC_TEST_AGAIN", "1")
+            .env("XIC_LIVE", "/some/live")
+            .env("XIC_READY_MARK", "/some/mark")
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        return;
+    }
+    let mut server = screen();
+    let _dir = listen(&mut server, "taken");
+    server.announce_ready("/some/xic-environment.sh");
+    chord(&mut server, key::ENTER);
+    let [hook, terminal] = server.spawned() else {
+        panic!("{:?}", server.spawned());
+    };
+    for (name, value) in [("XIC_LIVE", "/some/live"), ("XIC_READY_MARK", "/some/mark")] {
+        let told = |c: &std::process::Command| {
+            let found = c.get_envs().find(|(k, _)| *k == OsStr::new(name));
+            found.map(|(_, v)| v.map(OsStr::to_owned))
+        };
+        assert_eq!(told(hook), Some(Some(value.into())), "{name}");
+        assert_eq!(told(terminal), Some(None), "{name}");
+    }
+}
+
 #[test]
 fn nothing_is_announced_without_a_socket_of_our_own() {
     let mut server = screen();

@@ -100,7 +100,8 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(monitor.active, ws, &rect, 0, &screen),
+                on_screen: visible(monitor.active, ws, &rect, 0, &screen)
+                    && !self.float_hidden(ws, window),
             });
         }
         let mut found = None;

@@ -40,6 +40,13 @@ struct Slot<T> {
     value: Option<T>,
 }
 
+impl<T> Handle<T> {
+    /// Its slot: no two live handles share one.
+    pub(crate) fn index(self) -> u32 {
+        self.index
+    }
+}
+
 pub struct Slots<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
