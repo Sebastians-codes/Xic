@@ -91,6 +91,10 @@ impl Desktop {
                         None => self.end_drag(),
                     }
                 }
+                self.shoved |= matches!(
+                    action,
+                    Action::MoveColumn { .. } | Action::MoveWindow(_) | Action::ConsumeOrExpel(_)
+                );
                 self.apply(action);
             }
             // The demo's windows are what a terminal would be.

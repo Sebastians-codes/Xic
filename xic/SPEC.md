@@ -244,13 +244,14 @@ leaving it covers the monitor as before.
   again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
 - When a key moves the focus (columns, stacked windows, floats, workspaces,
   monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
-  choice is made) the pointer goes to the middle of what will be on screen of
-  the window that got it, or of another monitor that has none. Not after the
-  mouse, nor when a window opens or closes by itself. The jump gives no focus,
-  scrolls nothing and shows no hidden pointer; no relative motion is sent. A
-  lock in the window left is let go first, one in the window reached holds as
-  ever, also where this same key had taken the pointer back. While windows
-  slide, moving the mouse gives no focus to one only passing under it. Nested, the host's own pointer stays where it is.
+  choice is made) or moves the focused window, the pointer goes to the middle
+  of what will be on screen of that window, or of another monitor that has
+  none. Not after the mouse, nor when a window opens or closes by itself. The
+  jump gives no focus, scrolls nothing and shows no hidden pointer; no
+  relative motion is sent. A lock in the window left is let go first, one in
+  the window reached holds as ever, also where this same key had taken the
+  pointer back. While windows slide, moving the mouse gives no focus to one
+  only passing under it. Nested, the host's own pointer stays where it is.
 
 ## Screenshots
 

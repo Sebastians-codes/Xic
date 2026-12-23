@@ -85,6 +85,8 @@ pub struct Desktop {
     hiding: hiding::Hiding,
     /// The pointer was taken to the focus, and nobody has heard of it yet.
     jumped: bool,
+    /// A key moved the focused window about, the pointer to follow.
+    shoved: bool,
     /// What draws the monitors can blur.
     blur_drawn: bool,
     /// The window the pointer is over.
@@ -168,6 +170,7 @@ impl Desktop {
             picking: Default::default(),
             hiding: Default::default(),
             jumped: false,
+            shoved: false,
             blur_drawn: false,
             hovered: None,
             numbers: Vec::new(),

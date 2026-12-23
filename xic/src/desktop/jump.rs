@@ -1,12 +1,12 @@
 //! The pointer goes where a key sent the focus: to the middle of what will be
-//! on screen of the window that got it, or of a monitor it went to that has no
+//! on screen of the window that got it or was moved with it, or of a monitor it went to that has no
 //! window. Not after the mouse, nor after what opened or closed by itself.
 //!
 //! The jump is no motion of the mouse: it gives no focus, scrolls nothing and
 //! shows no hidden pointer. The clients under it hear of it as of any other
 //! change of place.
 
-use layout::{Point, Rect, WindowId};
+use layout::{Point, Rect, WindowId, WorkspaceId};
 
 use super::Desktop;
 use crate::config;
@@ -15,6 +15,7 @@ use crate::config;
 #[derive(Clone, Copy)]
 struct Before {
     window: Option<WindowId>,
+    workspace: Option<WorkspaceId>,
     monitor: Option<u32>,
     overview: bool,
     spawns: usize,
@@ -25,13 +26,17 @@ impl Desktop {
     /// focus, if it moved it: once an Alt+Tab or an overview has ended.
     pub(super) fn by_key(&mut self, act: impl FnOnce(&mut Self)) {
         let before = self.focus_now();
+        self.shoved = false;
         act(self);
         let after = self.focus_now();
         // A window picked in the overview gets it though the keys before
         // had already given it the focus; not so one closed to start a
         // program.
         let picked = before.overview && !after.overview && after.spawns == before.spawns;
-        let moved = (before.window, before.monitor) != (after.window, after.monitor);
+        // Or the window itself went elsewhere, the focus with it.
+        let moved = self.shoved
+            || (before.window, before.workspace, before.monitor)
+                != (after.window, after.workspace, after.monitor);
         // Nothing left to focus on the same monitor is no place to go.
         let nowhere = after.window.is_none() && before.monitor == after.monitor;
         let choosing = self.switcher.active() || after.overview;
@@ -43,6 +48,10 @@ impl Desktop {
     fn focus_now(&self) -> Before {
         Before {
             window: self.layout.focus(),
+            workspace: self
+                .layout
+                .focus()
+                .and_then(|w| self.layout.workspace_of(w)),
             monitor: self.focused_monitor().map(super::Monitor::number),
             overview: self.layout.overview_open(),
             spawns: self.spawns.len(),

@@ -309,3 +309,91 @@ fn a_fullscreen_game_gets_its_lock_back_as_a_key_returns_to_it() {
         assert!(held, "waited {wait}: {:?}", game.c.seen);
     }
 }
+
+/// The middle of the focused window, on whichever monitor has it.
+fn resting_middle(server: &mut EventLoop) -> Option<(i32, i32)> {
+    let layout = server.desktop().layout();
+    let r = layout.resting(layout.focus()?)?;
+    Some((r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2))
+}
+
+/// Whether the focus is on a window of the monitor below.
+fn on_the_lower(server: &mut EventLoop) -> bool {
+    resting_middle(server).is_some_and(|(_, y)| y >= SCREEN.h)
+}
+
+/// Presses Super, with Shift if `shift`, and a key. A window it leaves the
+/// focus on has the pointer in its middle, which then leaves for a corner, so
+/// that the next key has to bring it.
+fn lands(server: &mut EventLoop, shift: bool, code: u32, what: &str) {
+    send(server, Event::Modifiers(LOGO | u32::from(shift)));
+    key(server, code);
+    send(server, Event::Modifiers(0));
+    let at = pointer(server);
+    settle(server);
+    if let Some(middle) = resting_middle(server) {
+        assert_eq!(at, middle, "{what}, shift {shift}");
+    }
+    // On the same monitor: on another the mouse would take the focus there.
+    let top = if at.1 < SCREEN.h { 0 } else { SCREEN.h };
+    send(server, Event::Pointer { x: 1, y: top + 1 });
+}
+
+/// Two windows stacked in one column, the lower one focused; one more on the
+/// next workspace and one on a monitor below.
+fn spread_out() -> (EventLoop, Vec<App>) {
+    let (mut server, apps) = apps(4);
+    server.plug_monitor(Plug {
+        number: 1,
+        connector: "HDMI-A-1".to_owned(),
+        id: MonitorId::new(ASUS.0, ASUS.1, ASUS.2),
+        window: SCREEN,
+        origin: Point { x: 0, y: SCREEN.h },
+        scale: 120,
+        refresh: 60_000,
+    });
+    settle(&mut server);
+    for _ in 0..12 {
+        if on_the_lower(&mut server) {
+            break;
+        }
+        lands(&mut server, true, key::J, "one is taken down");
+    }
+    for _ in 0..12 {
+        if resting_middle(&mut server).is_some_and(|(_, y)| y < SCREEN.h) {
+            break;
+        }
+        lands(&mut server, false, key::K, "and the focus goes back");
+    }
+    lands(&mut server, true, key::J, "one to the next workspace");
+    lands(&mut server, false, key::K, "and back");
+    send(&mut server, Event::Modifiers(LOGO | MOD1));
+    key(&mut server, key::H);
+    send(&mut server, Event::Modifiers(0));
+    settle(&mut server);
+    send(&mut server, Event::Pointer { x: 1, y: 1 });
+    (server, apps)
+}
+
+#[test]
+fn keys_through_the_workspaces_and_monitors_bring_the_pointer_to_the_focus() {
+    for shift in [false, true] {
+        let (mut server, _apps) = spread_out();
+        let start = server.desktop().layout().focus();
+        lands(&mut server, shift, key::K, "within the column");
+        lands(&mut server, shift, key::J, "and back");
+        lands(&mut server, shift, key::J, "to the next workspace");
+        assert_eq!(server.desktop().layout().focus() == start, shift);
+        lands(&mut server, shift, key::K, "and back up");
+        for _ in 0..12 {
+            if on_the_lower(&mut server) {
+                break;
+            }
+            lands(&mut server, shift, key::J, "on the way down");
+        }
+        assert!(on_the_lower(&mut server), "shift {shift}");
+        if shift {
+            assert_eq!(server.desktop().layout().focus(), start, "taken along");
+        }
+    }
+}
