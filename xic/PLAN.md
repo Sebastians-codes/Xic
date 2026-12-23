@@ -794,9 +794,9 @@ motions, in ms; three runs agree within 0.05:
 
 So the satellite adds about 0.08 ms each way (3% of a 165 Hz refresh together);
 with every core loaded at SCHED_IDLE its p99 to hear stayed within 0.2 ms of
-Xwayland's. In the 8 kHz flood a picture took a median 41.8 ms from motion to
-read, 33 ms of it after the X window had committed, the same without the
-satellite; the native window's 9.2 ms is no comparison, as it draws into shared
+Xwayland's (up to 0.25 ms in a second run of the same). In the 8 kHz flood a
+picture took a median 41.8 ms from motion to read, 33 ms of it after the X
+window had committed, the same without the satellite; the native window's 9.2 ms is no comparison, as it draws into shared
 memory and the X11 one is vsynced GL. The satellite's CPU, one thread: 11 µs a mouse report (9% of a core, 7700
 wakeups a second, at an 8 kHz flood, where Xwayland takes 8% and xic 15%),
 about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
@@ -804,7 +804,10 @@ about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
 when idle. With vsync, vkcube ran at 60 of 60 with none missed both native and
 through the satellite; the run on Xwayland alone, without it, had one stall of
 133 ms (59.1 fps, 7 refreshes missed). Commit → shown was 32.6 ms through the
-satellite, 32.5 on Xwayland alone, 32.8 native. Not measured: the tty, relative motion, a heavy
+satellite, 32.5 on Xwayland alone, 32.8 native; a second run of the same gave
+14.5 native, the other two as before. The native figures are one 60 Hz refresh
+apart and why is not established, so do not take 32.8 for what a native window
+costs. Not measured: the tty, relative motion, a heavy
 game.
 
 What the satellite does cost is behaviour, and only X11 programs outside
