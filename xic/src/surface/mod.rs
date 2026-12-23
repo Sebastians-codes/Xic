@@ -6,6 +6,7 @@
 mod commit;
 pub mod dmabuf;
 pub mod fifo;
+pub mod pixel;
 pub mod region;
 pub mod shm;
 pub mod state;
@@ -67,6 +68,16 @@ pub enum Role {
     Layer,
 }
 
+/// What kind of picture a surface shows, as its client says.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Unsaid,
+    Photo,
+    Video,
+    Game,
+}
+
 #[derive(Debug, Default)]
 pub struct Surface {
     /// Its `wl_surface` object.
@@ -84,6 +95,10 @@ pub struct Surface {
     pub fraction: bool,
     /// And an `ext_background_effect_surface_v1`.
     pub effect: bool,
+    /// And a `wp_alpha_modifier_surface_v1`.
+    pub alpha: bool,
+    /// And a `wp_content_type_v1`.
+    pub typed: bool,
     /// Its place under a parent surface.
     pub link: Option<Link>,
     /// Itself and its children, bottom first.

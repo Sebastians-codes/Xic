@@ -8,10 +8,26 @@ use crate::config;
 use crate::render::blur::Blur;
 use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
 use crate::shell::{Kind, Parent, Toplevel, XdgId};
+use crate::surface::shm::Memory;
 use crate::surface::{HISTORY, Surface, SurfaceId};
 
 /// A surface and where its top left corner is.
 type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
+
+/// What draws a surface at `place`: its buffer, or the colour a buffer of one
+/// pixel is, which needs no texture, as faint as the client asks; nothing of one that can't be seen.
+fn drawn(client: &Resources, shown: Shown, surface: &Surface, place: Rect) -> Option<Element> {
+    let attached = surface.current.buffer?;
+    let mut element = match client.shm.buffer(attached.buffer)?.memory {
+        Memory::Pixel(pixel) => Element {
+            opacity: pixel.opacity,
+            ..Element::new(Content::Fill, place, pixel.colour)
+        },
+        _ => Element::new(Content::Surface(shown), place, 0),
+    };
+    element.opacity *= surface.current.opacity;
+    (element.opacity > 0.0).then_some(element)
+}
 
 /// Its size on the monitor; `None` without content.
 fn extent(client: &Resources, surface: &Surface) -> Option<(i32, i32)> {
@@ -201,9 +217,8 @@ impl Server {
                 let place = Rect::new(origin.0, origin.1, w, h);
                 let clip = (!popup).then_some(rect);
                 self.behind(shown.key, surface, place, clip, out);
-                let mut element = Element::new(Content::Surface(shown), place, 0);
-                element.clip = clip;
-                out.push(element);
+                let element = drawn(&client.resources, shown, surface, place);
+                out.extend(element.map(|e| Element { clip, ..e }));
             },
         );
     }
@@ -228,7 +243,7 @@ impl Server {
                 let shown = shown(id, surface, state);
                 let place = Rect::new(origin.0, origin.1, w, h);
                 self.behind(shown.key, state, place, None, out);
-                out.push(Element::new(Content::Surface(shown), place, 0));
+                out.extend(drawn(&client.resources, shown, state, place));
             },
         );
     }
@@ -280,7 +295,7 @@ impl Server {
                     let shown = shown(id, surface, state);
                     let place = Rect::new(origin.0, origin.1, w, h);
                     self.behind(shown.key, state, place, None, out);
-                    out.push(Element::new(Content::Surface(shown), place, 0));
+                    out.extend(drawn(&client.resources, shown, state, place));
                 }
             },
         );
@@ -349,11 +364,8 @@ pub(super) fn window_elements(
     window(resources, xdg, (0, 0), &mut |id, surface, origin| {
         if let Some((w, h)) = extent(resources, surface) {
             let place = Rect::new(origin.0, origin.1, w, h);
-            out.push(Element::new(
-                Content::Surface(shown(client, id, surface)),
-                place,
-                0,
-            ));
+            let shown = shown(client, id, surface);
+            out.extend(drawn(resources, shown, surface, place));
         }
     });
 }

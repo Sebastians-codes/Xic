@@ -237,7 +237,7 @@ impl Cx<'_> {
         let layout = found.and_then(|b| self.resources.shm.buffer(b));
         let found = layout.and_then(|b| match b.memory {
             Memory::Pool(pool) => Some((b.layout, pool)),
-            Memory::Dmabuf(_) => None,
+            Memory::Dmabuf(_) | Memory::Pixel(_) => None,
         });
         let Some((layout, pool)) = found else {
             return Err(Fault::invalid_object(buffer, "not a shared memory buffer"));
