@@ -1,5 +1,6 @@
 //! Random action sequences with every invariant checked after each step.
 
+use crate::{Change, Dest, Opening, Place};
 use std::time::SystemTime;
 
 use super::*;
@@ -174,6 +175,42 @@ impl Run {
         Rect::new(at(9000) - 3000, at(4000) - 1000, at(5000), at(3000))
     }
 
+    fn opening(&mut self, size: Size) -> Opening {
+        Opening {
+            float: self.rng.below(2) == 0,
+            size,
+            place: self.place(),
+            parent: self.window().filter(|_| self.rng.below(2) == 0),
+            on: self.dest(),
+            focus: self.rng.below(2) == 0,
+        }
+    }
+
+    fn change(&mut self, size: Size) -> Change {
+        Change {
+            float: [None, Some(true), Some(false)][self.rng.below(3)],
+            size: (self.rng.below(2) == 0).then_some(size),
+            place: self.place(),
+            on: self.dest(),
+        }
+    }
+
+    fn place(&mut self) -> Option<Place> {
+        let at = (self.rng.below(101) as u8, self.rng.below(101) as u8);
+        (self.rng.below(2) == 0).then_some(at)
+    }
+
+    fn dest(&mut self) -> Option<Dest> {
+        let workspace = WorkspaceId(self.rng.below(12));
+        let monitor = [name_a(), name_b()][self.rng.below(2)].id.clone();
+        [
+            None,
+            Some(Dest::Workspace(workspace)),
+            Some(Dest::Monitor(monitor)),
+        ][self.rng.below(3)]
+        .clone()
+    }
+
     fn floating(&mut self) -> Action {
         let size = Size {
             w: 1 + self.rng.below(3000) as i32,
@@ -183,7 +220,7 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(15) {
+        match self.rng.below(20) {
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,
@@ -192,7 +229,12 @@ impl Run {
                 window,
                 on: self.rng.below(2) == 0,
             },
-            2 => Action::PlaceFloating { window, rect },
+            2 if self.rng.below(2) == 0 => Action::PlaceFloating { window, rect },
+            2 => Action::DragFloating {
+                window,
+                rect,
+                at: self.rect().loc,
+            },
             3 => Action::Raise(window),
             4 => Action::ToggleFloatingFocus,
             5 => Action::ClientResized { window, size },
@@ -217,7 +259,25 @@ impl Run {
             11 => Action::PutBack(window),
             12 => Action::KeepFloating(window),
             13 => Action::ScrollCarried,
+            14 if self.windows.len() < WINDOWS => Action::Open(self.opening(size)),
+            15 => Action::Change {
+                window,
+                to: self.change(size),
+            },
+            16 => Action::SendToScratchpad,
+            17 => Action::ToggleScratchpad,
+            18 => Action::ClientDrew { window, size },
             _ => Action::ToggleFloating,
+        }
+    }
+
+    fn overview(&mut self) -> Action {
+        match self.rng.below(5) {
+            0 => Action::Overview(self.rng.below(2) == 0),
+            1 => Action::OverviewAt(self.rng.below(5) as f64 / 4.0),
+            2 => Action::OverviewScroll(self.vertical()),
+            3 => Action::OverviewFocus(self.vertical()),
+            _ => Action::Tune(Tune::AnimateWindows(self.rng.below(2) == 0)),
         }
     }
 
@@ -233,6 +293,7 @@ impl Run {
             14 | 15 => self.window().map_or(Action::Tick, Action::PointerFocus),
             16 => Action::CloseFocused,
             17 if self.rng.below(4) == 0 => Action::Tune(self.tune()),
+            18 if self.rng.below(2) == 0 => self.overview(),
             _ => {
                 // Mostly a frame or two; now and then long enough to settle.
                 let most = [20, 400][usize::from(self.rng.below(8) == 0)];

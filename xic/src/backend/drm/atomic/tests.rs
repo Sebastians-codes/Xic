@@ -16,6 +16,7 @@ fn pipe() -> Pipe {
         },
         in_fence: Some(40),
         vrr: None,
+        colours: None,
         pointer: None,
         above: None,
     }
@@ -216,4 +217,30 @@ fn both_planes_beside_the_primary_one_go_dark_with_the_way() {
     assert_eq!(way.small_planes().collect::<Vec<_>>(), [9, 8]);
     let said = way.off().to_string();
     assert!(said.starts_with("9{50=0 51=0} 8{50=0 51=0}"), "{said}");
+}
+
+#[test]
+fn colours_are_told_and_taken_back_out_of_a_request() {
+    let mut pipe = pipe();
+    let mut request = pipe.flip(7, None);
+    pipe.tint(&mut request, 9);
+    assert_eq!(request, pipe.flip(7, None), "a CRTC without a table");
+    pipe.colours = Some(23);
+    pipe.tint(&mut request, 9);
+    assert_eq!(request.arrays().values, [7, 9]);
+    pipe.untinted(&mut request);
+    assert_eq!(request, pipe.flip(7, None));
+    let mut alone = Request::default();
+    pipe.tint(&mut alone, 0);
+    pipe.untinted(&mut alone);
+    assert!(alone.is_empty());
+}
+
+#[test]
+fn a_way_darkened_is_left_neutral() {
+    let mut pipe = pipe();
+    pipe.colours = Some(23);
+    let arrays = pipe.off().arrays();
+    let told = arrays.properties.iter().zip(&arrays.values);
+    assert!(told.into_iter().any(|t| t == (&23, &0)));
 }

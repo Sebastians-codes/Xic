@@ -49,9 +49,12 @@ the M2 layout spec and the default `config.rs`.
 
 - A float lies above the strip and does not scroll with it; focusing or
   clicking one raises it. It is not counted by auto-full or "no wasted space".
-- A window that names a parent, or takes only one size, floats by itself,
-  centred on its parent at its own size. Closed, it gives the parent the focus
-  back. A window asking for fullscreen never does.
+- A window that names a parent, its own app's or one another app handed it as
+  to a portal's file chooser, or takes only one size, floats by itself,
+  centred on its parent at its own size, or the largest that fits the screen if
+  its app takes one. It stays centred when it, its parent or the screen changes
+  size, until it is moved or sized by hand. Closed, it gives the parent the
+  focus back. A window asking for fullscreen never does.
 - Mod+V puts a window back next to where it left the strip; floating again, it
   has its old place and size.
 - With a float focused, Mod+H/J/K/L go among floats by direction (on to the
@@ -63,6 +66,37 @@ the M2 layout spec and the default `config.rs`.
 - Under the fullscreen window that has the focus floats are not seen, its own
   dialogs apart.
 
+## Window rules
+
+- A rule names windows by app id and title (the whole, or with `*` for any
+  text), whether they are dialogs and whether they are X11's. All it names must
+  hold. It sets: floating or tiled, a float's size and place, the workspace or
+  monitor, fullscreen, opacity, no focus on opening, and being kept from screen
+  shares. Of two that set the same, the later wins.
+- Rules are looked up as a window opens, and once more for an app id or title
+  that comes only after that. What is done with a window afterwards stands.
+- A float a rule gives no place is in the middle as a dialog is, and stays
+  there until it is moved or sized by hand.
+- A window opened on another workspace or monitor does not take the user there.
+  One opened without focus has it anyway where it is alone.
+- Kept from shares, a window is solid black in screen shares and screenshots,
+  and its popups are not in them: black shows the one sharing that something is
+  there, and gives away nothing of what lies beneath.
+- `xic windows` lists each window's app id and title and the rules that
+  matched, numbered from 1 as in `config/rules.rs`.
+- Shipped: picture-in-picture floats in the bottom right corner without focus;
+  file pickers and calculators float.
+
+## Scratchpad
+
+- A window sent to the scratchpad is on no workspace: unseen, suspended and
+  asked for no frames. Closing and asking for attention still reach it.
+- Mod+S brings the next one as a float in the middle of the focused monitor, at
+  the size it had as a float. With one in sight it turns to that one, and with
+  it focused sends it off again, to the back of the queue: several take turns.
+  With all of them in sight elsewhere, it brings one here.
+- Mod+V on one puts it on the strip, and it is the scratchpad's no more.
+
 ## Dragging with the mouse
 
 - **Mod+right drag on a tile resizes it:** its column's width by the side
@@ -72,26 +106,33 @@ the M2 layout spec and the default `config.rs`.
   there it moves, rather than leave a blank. A width so chosen is the
   user's, as with `Mod+-`; a stack keeps its rows' proportions.
 - **Mod+left drag on a tile carries it:** it lifts out of the strip, keeps
-  its size and follows the pointer, a little see-through, while a hint shows
-  where it would land: a column of its own between two, or, over the middle
-  half of a column, above or below a window in it. It lands there on release,
+  its size and follows the pointer, a touch see-through, while a hint under
+  it shows where it would land: a column of its own between two (a bar), or,
+  over the middle half of a column, above or below a window in it (the very
+  place it would have, tinted and outlined). It lands there on release,
   on whichever monitor, in a column as wide as the one it left. Mod+V during
   the drag keeps it floating instead. At a monitor's left or right side the
   strip shows one column more every half second.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
   monitor. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
-  within the client's limits.
+  within the client's limits; an app that takes less than asked, as a
+  terminal of whole cells does, leaves the far side put too. One that makes
+  itself another size meanwhile keeps it, but for a side being dragged, which
+  stays the pointer's.
 - An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
   pointer for as long, and does not hear the release.
+  What a floating window draws around itself and takes input on (GTK's
+  borders lie on its shadow) is the window's too; around a tile it is not.
 - A double Mod+right click gives the default size back: the default width and
   even rows for a tile, a float's first size about its middle.
 - A click without a drag only focuses. Nothing else scrolls the strip.
 - The client sees neither the press nor the motion, and is asked for one size
   at a time. Esc, the window closing or going fullscreen, and locking end a
-  drag; a carried window goes back where it was. It works through a game's pointer lock.
+  drag; a carried window goes back where it was, and the strip is scrolled as
+  it was. It works through a game's pointer lock.
 
 ## Keybindings (Mod = Super)
 
@@ -107,6 +148,8 @@ the M2 layout spec and the default `config.rs`.
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
+| Mod+Shift+S | send the focused window to the scratchpad |
+| Mod+S | bring a scratchpad window, or send it off again |
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |
@@ -142,6 +185,15 @@ the M2 layout spec and the default `config.rs`.
 - Mice are raw: flat, a device count is a logical pixel (`config::Profile`,
   per class), and every report of the device reaches the client. The
   touchpad is accelerated, tap to click.
+- Touchpad gestures follow the fingers. Three fingers sideways slide the strip
+  and settle on a column, up and down slide the workspaces, both 1:1 and by
+  where and how fast they let go (`xic set swipe-speed`, `swipe-throw`), with
+  a rubber band at the ends. Four fingers up is the overview's. Pinches, and
+  swipes xic has no use for, go to the app under the pointer
+  (`zwp_pointer_gestures_v1`); two fingers moving together scroll.
+- A mouse drag goes before the fingers: starting one ends the gesture under
+  way (what was held settles, an app is told its gesture was cancelled), and
+  fingers put down during it do nothing until they are lifted.
 - Cursor size 24, hidden while typing and after 3 s idle.
 
 ## Outputs (this laptop)
@@ -151,6 +203,20 @@ the M2 layout spec and the default `config.rs`.
 - ASUS VG278HV (HDMI): 1920×1080 @ 60, at (−214, −1100).
 - Scale 1 is deliberate: fractional 1.5 made XWayland pointer confinement
   snap and gamescope flicker.
+
+### Night light
+
+- Off until switched on. On, white is that of `night-temperature` (2500 to
+  6500 K, where 6500 is neutral), always or between two local times
+  (`night-hours`, as 21:00-07:00, over midnight too). No location is looked up.
+- Per monitor: `night-except` names the connectors left neutral. A fullscreen
+  window keeps it, unless `night-fullscreen` is off.
+- A change glides over about 3 s. A display that comes back (plugged in, the
+  terminal, sleep) has the right colours at once.
+- Screenshots, recordings and shares stay neutral; so does a display without
+  the hardware for it, and every display once xic ends.
+- xiq sets it, on its Display page and in the system panel, and keeps it: xic
+  forgets it as it ends. xiq starts `wlsunset` only on other compositors.
 
 ## Look (effects: the user's daily setup, so M8 is required before switching)
 

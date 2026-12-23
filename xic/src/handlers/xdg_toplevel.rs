@@ -2,12 +2,14 @@
 //! minimizing mean nothing on the strip; they are accepted and answered.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem::take;
 
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
+use crate::rules::{Facts, Matched};
 use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish};
-use crate::shell::{Kind, Parent, Shape, Toplevel, XdgId};
+use crate::shell::{Above, Kind, Parent, Shape, Toplevel, XdgId};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
     match cx.resources.data(id) {
@@ -40,7 +42,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 title.clone_into(&mut t.title);
                 cx.shared.ipc.touch();
             }
-            Ok(())
+            let came =
+                toplevel(cx, xdg).is_some_and(|t| !title.is_empty() && take(&mut t.missing.1));
+            renamed(cx, xdg, came)
         }
         Request::SetAppId { app_id } => {
             if cx.resources.shell.get(xdg).is_some_and(|x| x.mapped) {
@@ -57,7 +61,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 // Some apps are drawn otherwise.
                 cx.shared.changed = true;
             }
-            Ok(())
+            let came =
+                toplevel(cx, xdg).is_some_and(|t| !app_id.is_empty() && take(&mut t.missing.0));
+            renamed(cx, xdg, came)
         }
         Request::SetParent { parent } => {
             let named = match parent.map(|p| cx.resources.data(p)) {
@@ -68,9 +74,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 }
             };
             if let Some(t) = toplevel(cx, xdg) {
-                t.parent = named;
+                t.parent = named.map(Above::Own);
             }
-            Ok(())
+            expect_anew(cx, xdg)
         }
         Request::SetMaxSize { width, height } => limit(cx, id, xdg, (width, height), true),
         Request::SetMinSize { width, height } => limit(cx, id, xdg, (width, height), false),
@@ -92,6 +98,17 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         },
         Request::ShowWindowMenu { .. } | Request::SetMinimized => Ok(()),
     }
+}
+
+/// A window that named its parent only after its first commit, as GTK's do,
+/// was told a tile's size: it is told otherwise before it draws itself.
+pub(super) fn expect_anew(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
+    let waits = |x: &crate::shell::XSurface| x.configured && !x.mapped;
+    if !cx.resources.shell.get(xdg).is_some_and(waits) {
+        return Ok(());
+    }
+    expect_shape(cx, xdg);
+    cx.tell_toplevel(xdg)
 }
 
 /// Passes on a drag the client's own decorations begin, if it names the
@@ -119,14 +136,17 @@ fn grab(cx: &mut Cx<'_>, xdg: XdgId, serial: u32, edges: Option<u32>) {
 /// resolution, by what it is told here.
 pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
     let new = cx.shared.new_window;
+    parent(cx, xdg);
+    let set = matched(cx, xdg).set;
     if let Some(t) = toplevel(cx, xdg) {
-        let fullscreen = t.wants_fullscreen && new.fullscreen != (0, 0);
-        let floating = t.is_dialog();
+        let wants = set.fullscreen.unwrap_or(t.wants_fullscreen);
+        let fullscreen = wants && new.fullscreen != (0, 0);
+        let floating = !fullscreen && set.floats(t.is_dialog());
         t.shape = Shape {
             size: match (fullscreen, floating) {
                 (true, _) => new.fullscreen,
-                // A dialog knows its own size.
-                (false, true) => (0, 0),
+                // A dialog knows its own size, unless a rule does.
+                (false, true) => set.size.unwrap_or((0, 0)),
                 (false, false) => new.tiled,
             },
             fullscreen,
@@ -172,17 +192,21 @@ fn shown_size(cx: &Cx<'_>, xdg: XdgId) -> (i32, i32) {
 /// What a window that is mapping says of itself.
 pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     let size = shown_size(cx, xdg);
-    let client = cx.client;
+    let parent = parent(cx, xdg);
+    let ruled = matched(cx, xdg);
     let Some(t) = toplevel(cx, xdg) else {
         return About::default();
     };
     t.committed = size;
+    t.ruled = ruled;
+    t.missing = (t.app_id.is_empty(), t.title.is_empty());
     About {
         size,
         min: t.min,
         max: t.max,
         dialog: t.is_dialog(),
-        parent: t.parent.map(|xdg| WindowRef { client, xdg }),
+        parent,
+        set: ruled.set,
         app: app_hash(&t.app_id),
     }
 }
@@ -194,6 +218,63 @@ fn app_hash(app_id: &str) -> u64 {
     match app_id.is_empty() {
         true => 0,
         false => hasher.finish().max(1),
+    }
+}
+
+/// The window rules that match it as it is now.
+fn matched(cx: &mut Cx<'_>, xdg: XdgId) -> Matched {
+    let (rules, x11) = (cx.shared.rules, cx.shared.proxy == Some(cx.client));
+    let Some(t) = toplevel(cx, xdg) else {
+        return Matched::default();
+    };
+    let facts = Facts {
+        app_id: &t.app_id,
+        title: &t.title,
+        dialog: t.is_dialog(),
+        x11,
+    };
+    Matched::of(rules, &facts)
+}
+
+/// Looks the rules up once more as a name `came` that a window mapped without.
+fn renamed(cx: &mut Cx<'_>, xdg: XdgId, came: bool) -> Result<(), Fault> {
+    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
+    if !mapped {
+        return reshape(cx, xdg);
+    }
+    if !came {
+        return Ok(());
+    }
+    let now = matched(cx, xdg);
+    let rules = cx.shared.rules;
+    let window = WindowRef {
+        client: cx.client,
+        xdg,
+    };
+    let Some(t) = toplevel(cx, xdg) else {
+        return Ok(());
+    };
+    if let Some(set) = t.ruled.and(rules, now) {
+        cx.shared.wishes.push(Wish::Ruled { window, set });
+        cx.shared.changed = true;
+    }
+    Ok(())
+}
+
+/// A name before the first picture may change what was likely: a window told
+/// its shape already is told again, to draw at.
+fn reshape(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
+    let shape = |t: &mut Toplevel| {
+        let shape = &t.shape;
+        (shape.size, shape.fullscreen, shape.floating)
+    };
+    let Some(before) = toplevel(cx, xdg).filter(|t| t.told.is_some()).map(shape) else {
+        return Ok(());
+    };
+    expect_shape(cx, xdg);
+    match toplevel(cx, xdg).map(shape) == Some(before) {
+        true => Ok(()),
+        false => answer(cx, xdg),
     }
 }
 
@@ -219,19 +300,45 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     if !settled || untold {
         return;
     }
-    if size != t.shape.size && t.late.is_some_and(|late| late.contains(&size)) {
-        return;
+    // Also a size drawn before, as of an app that takes whole cells only.
+    let drew = t.shape.floating && (was != size || size != t.shape.size);
+    let resized = resized(t, was, size);
+    if drew {
+        cx.shared.wishes.push(Wish::Drawn { window, size });
+    }
+    if resized {
+        cx.shared.wishes.push(Wish::Resized { window, size });
+    }
+}
+
+/// More than a terminal's cell is, in logical pixels.
+const CELL: i32 = 64;
+
+/// Whether `size` is what was `asked`, rounded down to whole cells.
+fn whole_cells(asked: (i32, i32), size: (i32, i32)) -> bool {
+    let short = |asked: i32, size: i32| (0..CELL).contains(&asked.saturating_sub(size));
+    short(asked.0, size.0) && short(asked.1, size.1)
+}
+
+/// Whether a window that had heard all, and now commits `size` after `was`,
+/// has resized itself; it then counts as told that size. The size it had is
+/// its answer too, if that is what it was asked in whole cells.
+fn resized(t: &mut Toplevel, was: (i32, i32), size: (i32, i32)) -> bool {
+    let kept = was == size && whole_cells(t.shape.size, size);
+    let late = t.late.is_some_and(|late| late.contains(&size));
+    if size != t.shape.size && late && !kept {
+        return false;
     }
     t.late = None;
-    if !t.shape.floating || was == size || t.shape.size == size {
-        return;
+    if !t.shape.floating || (was == size && !kept) || t.shape.size == size {
+        return false;
     }
     // It has the size already: the next configure is not to take it back.
     t.shape.size = size;
     if let Some(told) = &mut t.told {
         told.size = size;
     }
-    cx.shared.wishes.push(Wish::Resized { window, size });
+    true
 }
 
 fn fullscreen(cx: &mut Cx<'_>, xdg: XdgId, on: bool) -> Result<(), Fault> {
@@ -252,6 +359,23 @@ fn fullscreen(cx: &mut Cx<'_>, xdg: XdgId, on: bool) -> Result<(), Fault> {
     answer(cx, xdg)
 }
 
+/// The window `xdg` named as its parent. One of another client's that is no
+/// longer to be had, or is `xdg` itself, is forgotten.
+fn parent(cx: &mut Cx<'_>, xdg: XdgId) -> Option<WindowRef> {
+    let client = cx.client;
+    let own = |xdg| WindowRef { client, xdg };
+    let number = match toplevel(cx, xdg)?.parent? {
+        Above::Own(parent) => return Some(own(parent)),
+        Above::Foreign(number) => number,
+    };
+    let found = cx.shared.foreign.window(number);
+    let found = found.filter(|&w| w != own(xdg));
+    if found.is_none() {
+        toplevel(cx, xdg)?.parent = None;
+    }
+    found
+}
+
 fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     if let Some(decoration) = toplevel(cx, xdg).and_then(|t| t.decoration) {
         return Err(Fault::protocol(
@@ -261,6 +385,8 @@ fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
         ));
     }
     unmap(cx, xdg)?;
+    let client = cx.client;
+    cx.shared.foreign.window_gone(WindowRef { client, xdg });
     if let Some(x) = cx.resources.shell.get_mut(xdg) {
         x.reset();
         x.kind = Kind::Bare;

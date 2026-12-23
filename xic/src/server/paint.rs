@@ -3,6 +3,7 @@
 
 use layout::{Point, Rect};
 
+use super::remains::Shownness;
 use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::config;
 use crate::render::blur::Blur;
@@ -10,6 +11,19 @@ use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, inters
 use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::shm::Memory;
 use crate::surface::{HISTORY, Surface, SurfaceId};
+
+impl Shownness {
+    pub(super) fn of(resources: &Resources, xdg: XdgId) -> Self {
+        let Some(Kind::Toplevel(t)) = resources.shell.get(xdg).map(|x| &x.kind) else {
+            return Shownness::default();
+        };
+        let ruled = t.ruled.set.opacity.map(|o| f32::from(o.min(100)) / 100.0);
+        Shownness {
+            opacity: ruled.or_else(|| config::always_opaque(&t.app_id).then_some(1.0)),
+            hidden_from_shares: t.ruled.set.hidden_from_shares == Some(true),
+        }
+    }
+}
 
 /// A surface and where its top left corner is.
 type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
@@ -148,7 +162,10 @@ impl Server {
         clip: Option<Rect>,
         out: &mut Vec<Element>,
     ) {
-        if !self.shared.effects.blur() || surface.current.blur.is_empty() {
+        let current = &surface.current;
+        // Faded out altogether, it has nothing to be behind of.
+        let seen = current.opacity > 0.0 && !current.blur.is_empty();
+        if !seen || !self.shared.effects.blur() {
             return;
         }
         let seen = clip.map_or(place, |clip| intersection(place, clip));
@@ -177,11 +194,24 @@ impl Server {
         }));
     }
 
-    /// Whether the window's app is one that is never seen through.
-    pub fn always_opaque(&self, at: WindowRef) -> bool {
-        let client = self.client(at.client);
-        let x = client.and_then(|c| c.resources.shell.get(at.xdg));
-        matches!(x.map(|x| &x.kind), Some(Kind::Toplevel(t)) if config::always_opaque(&t.app_id))
+    /// The strength the window is shown at whatever windows' is: a rule's,
+    /// else all for an app that is never seen through.
+    pub fn opacity(&self, at: WindowRef) -> Option<f32> {
+        self.shown_as(at).opacity
+    }
+
+    /// Whether screen shares and screenshots see black in its place.
+    pub fn hidden_from_shares(&self, at: WindowRef) -> bool {
+        self.shown_as(at).hidden_from_shares
+    }
+
+    /// Of a window that closed, what it was; else what its toplevel says.
+    fn shown_as(&self, at: WindowRef) -> Shownness {
+        let kept = self.shared.remains.shown_as(at);
+        kept.unwrap_or_else(|| match self.client(at.client) {
+            Some(client) => Shownness::of(&client.resources, at.xdg),
+            None => Shownness::default(),
+        })
     }
 
     /// Appends what a window placed at `rect` shows, or the popups on it.

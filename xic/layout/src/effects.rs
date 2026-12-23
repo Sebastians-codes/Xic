@@ -81,6 +81,7 @@ impl Layout {
         for index in 0..self.workspaces.len() {
             self.report_workspace(WorkspaceId(index), out);
         }
+        self.report_scratchpad(out);
         for index in 0..self.monitors.len() {
             if self.moving_on(index) {
                 let key = self.monitors[index].key;
@@ -95,7 +96,7 @@ impl Layout {
         let Some(host) = self.host_index(ws) else {
             return self.suspend_workspace(ws, out);
         };
-        let (key, active) = (self.monitors[host].key, self.monitors[host].active);
+        let (key, shows) = (self.monitors[host].key, self.monitors[host].shows(ws));
         // Borrows the fields apart: the screen reads the config and monitor
         // while the windows are updated.
         let info = &self.monitors[host].info;
@@ -107,6 +108,7 @@ impl Layout {
         // From a rectangle where the view is now to one where it will rest.
         let view = &self.workspaces[ws.0].view;
         let ahead = view.offset - view.target;
+        let zoom = self.zoom(ws);
         let windows = &mut self.windows;
         let shown = |window, placement: Placement, out: &mut Vec<Effect>| {
             if let Some(state) = windows.get_mut(window) {
@@ -123,7 +125,10 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: visible(active, ws, &rect, ahead, &screen),
+                    on_screen: match zoom {
+                        Some(zoom) => zoom.rect(rect).intersects(&screen.monitor),
+                        None => visible(shows, &rect, ahead, &screen),
+                    },
                 };
                 shown(window, placement, out);
             },
@@ -141,7 +146,10 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(active, ws, &rect, 0, &screen) && !self.float_hidden(ws, window),
+                on_screen: self
+                    .overview_sees(ws, rect)
+                    .unwrap_or_else(|| visible(shows, &rect, 0, &screen))
+                    && !self.float_hidden(ws, window),
             };
             if let Some(state) = self.windows.get_mut(window) {
                 tell(&mut state.reported, window, placement, out);

@@ -38,6 +38,10 @@ pub enum Data {
     Positioner(Positioner),
     /// A toplevel's decoration object.
     Decoration(XdgId),
+    /// A window exported to other clients, and one imported, by the numbers
+    /// `Foreign` has them under.
+    Exported(u64),
+    Foreign(u64),
     /// A toplevel's `xdg_dialog_v1`.
     Dialog(XdgId),
     Keyboard,
@@ -57,6 +61,8 @@ pub enum Data {
     /// A `zwp_locked_pointer_v1` or `zwp_confined_pointer_v1`.
     Constraint,
     RelativePointer,
+    SwipeGesture,
+    PinchGesture,
     /// A `zwp_keyboard_shortcuts_inhibitor_v1`.
     Inhibitor,
     /// A data or primary selection device.

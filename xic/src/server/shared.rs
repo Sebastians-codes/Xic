@@ -22,6 +22,8 @@ pub struct Shared {
     /// The client that stands for many programs, X11's satellite: it gets
     /// more of what is shared out, and its new windows wait a moment.
     pub proxy: Option<ClientId>,
+    /// What windows are looked up in as they map.
+    pub rules: &'static [crate::rules::Rule],
     pub effects: effects::Effects,
     pub(super) serial: u32,
     /// How many input events have had a serial.
@@ -75,6 +77,7 @@ pub struct Shared {
     /// How many dmabufs have been made: their serials.
     pub imports: u64,
     pub tokens: Tokens,
+    pub foreign: Foreign,
     /// What the pointer should look like, and whether that changed.
     pub cursor: Cursor,
     pub cursor_changed: bool,

@@ -112,6 +112,20 @@ the passed-in clock, never real time.
   the seed, the step and the `xic dump` of the bad state. Runtime budget:
   < 1 s total.
 
+## Scratchpad (`tests/scratch.rs`)
+
+- Sending takes the focused window off its workspace; the focus stays in the
+  strip or among floats, whichever it left.
+- Showing floats it centred on the current workspace; windows take turns; one in
+  sight is turned to first; docking or closing ends its membership.
+- Activation shows a hidden one; monitors coming and going leave it.
+
+## Opening as a rule says (`tests/opening.rs`)
+
+- A float goes where its share of the room says; a window opened elsewhere
+  leaves the user; a monitor means what it shows; without focus, the focus
+  stays; a late change moves and places an open window.
+
 ## Floating (`tests/floating.rs`)
 
 - Toggling floats the focused window centred at a sensible size, and puts it back
@@ -121,6 +135,9 @@ the passed-in clock, never real time.
   work area of another size it is brought wholly inside, and returns with it.
 - A dialog opens centred on its parent, on the parent's workspace; closing it
   gives the parent the focus again.
+- A dialog that grows, or whose parent or screen changes size, is centred anew
+  and told a size that fits; one placed, sized or moved by hand stays there, as
+  does one whose parent is gone.
 - Keys on a float: focus by direction, move and cross monitors, width steps;
   floats on one spot are all reached, entered from their near end.
   fullscreen and back; a move to a workspace takes it along.

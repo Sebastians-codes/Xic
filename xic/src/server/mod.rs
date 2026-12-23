@@ -17,7 +17,9 @@ mod dmabuf;
 mod drag;
 mod effects;
 mod error;
+mod foreign;
 pub mod frame_trace;
+mod gestures;
 mod grab;
 mod idle;
 mod input;
@@ -25,6 +27,7 @@ mod invariants;
 mod ipc;
 mod layers;
 mod lent;
+mod listing;
 mod lock;
 mod management;
 mod objects;
@@ -65,6 +68,7 @@ pub use cursor_pictures::CursorPictures;
 pub use dmabuf::Offer;
 pub use drag::{Actions, Dnd, DragIcon, HostDrag, Reply};
 pub use error::Fault;
+pub use foreign::{Foreign, MOST_FOREIGN};
 pub(crate) use frame_trace::wait_name;
 pub use grab::{Grabs, NotGrabbed};
 pub use idle::{Idle, Inhibition, Notification};
@@ -139,6 +143,7 @@ impl Server {
             shared: Shared {
                 globals,
                 proxy: None,
+                rules: &[],
                 effects: Default::default(),
                 serial: 0,
                 inputs: 0,
@@ -170,6 +175,7 @@ impl Server {
                 timelines: None,
                 imports: 0,
                 tokens: Tokens::default(),
+                foreign: Foreign::default(),
                 cursor: Cursor::Default,
                 cursor_changed: false,
                 paced: false,
@@ -356,6 +362,7 @@ impl Server {
         }
         self.shared.changed = true;
         self.shared.lock.gone(id);
+        self.shared.foreign.gone(id);
         self.shared.layers.gone(id);
         self.shared.ipc.remove(id, None);
         self.shared.keyboard = self.shared.keyboard.filter(|k| k.0 != id);

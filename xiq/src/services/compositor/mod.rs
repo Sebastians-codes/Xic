@@ -106,6 +106,11 @@ pub trait Backend {
     /// Drain pending events. `Ok(true)` if the state changed. An error means
     /// the connection is gone (the bar keeps running without live data).
     fn on_readable(&mut self) -> io::Result<bool>;
+    /// Whether the screen was unlocked since this was last asked, where the
+    /// compositor drops what it is asked for while locked.
+    fn unlocked(&mut self) -> bool {
+        false
+    }
     fn state(&self) -> &CompState;
     /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
     fn focus_workspace(&self, id: i64);
@@ -123,6 +128,16 @@ pub trait Backend {
         &[]
     }
     fn set_setting(&self, _name: &str, _value: &str) {}
+    /// Whether `name` was changed for good.
+    fn keeps(&self, _name: &str) -> bool {
+        false
+    }
+    /// Sets `name` and saves it, to be set again on every later connection.
+    fn keep_setting(&mut self, name: &str, value: &str) {
+        self.set_setting(name, value);
+    }
+    /// Forgets what was saved for `name` and puts it back to its default.
+    fn forget_setting(&mut self, _name: &str) {}
     /// Gives a compositor drawn over the shell's own protocol the theme's
     /// colours; the others read a file (`export_theme`).
     fn theme(&self, _accent: Rgba, _background: Rgba) {}
@@ -145,6 +160,10 @@ pub struct Setting {
     pub takes: String,
     /// How to offer it: "number LEAST MOST STEP", "choice A B", ...
     pub shape: String,
+    /// What it is when nobody has changed it, where the compositor says.
+    pub default: Option<String>,
+    /// Changed on xiq's page, and so saved: set on what the page is shown.
+    pub kept: bool,
 }
 
 /// What is asked of the session as a whole.

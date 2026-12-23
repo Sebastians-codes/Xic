@@ -3,18 +3,23 @@
 
 mod autofull;
 mod carry;
+mod centred;
 mod drag;
 mod effects;
 mod floating;
 mod focus;
 mod fullscreen;
+mod gesture;
 mod invariants;
 mod monitors;
 mod motion;
 mod movement;
+mod opening;
+mod overview;
 mod pin;
 mod placement;
 mod random;
+mod scratch;
 mod snapshot;
 mod view;
 mod widths;

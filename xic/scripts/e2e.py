@@ -43,6 +43,18 @@ def until(what, check, seconds=20.0):
         time.sleep(0.1)
 
 
+def pictures(folder):
+    """The PNGs in a folder that are written to their end: grim makes the file
+    before it has the whole picture."""
+    found = []
+    for path in glob.glob(f"{folder}/*.png"):
+        with open(path, "rb") as picture:
+            data = picture.read()
+        if data.endswith(b"IEND\xaeB`\x82"):
+            found.append(path)
+    return found
+
+
 class Input:
     """A Wayland client of KWin that only fakes input."""
 
@@ -348,17 +360,12 @@ class Session:
         self.keys.tap(PRINT)
         self.keys.key(SHIFT, 0)
 
-        def saved():
-            names = os.listdir(folder) if os.path.isdir(folder) else []
-            files = [f"{folder}/{n}" for n in names if n.endswith(".png")]
-            return [f for f in files if os.path.getsize(f) > 0]
-
-        until("a screenshot to be saved", saved)
-        with open(saved()[0], "rb") as shot:
+        file = until("a screenshot to be saved", lambda: pictures(folder))[0]
+        with open(file, "rb") as shot:
             if shot.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise Failed("the screenshot is no PNG")
         self.done("Shift+Print saved a screenshot")
-        self.copied(saved()[0])
+        self.copied(file)
 
     def copied(self, file):
         """The same picture is on the clipboard."""
@@ -425,6 +432,13 @@ class Session:
                 and re.findall(r"= ([\d.]+) FPS", open(path).read()),
                 20,
             )
+        except Failed:
+            # While they run: what did not show is gone with them.
+            try:
+                save(screenshot(), f"{self.keep}/{self.renderer}-gears-failed.ppm")
+            except Exception:
+                pass
+            raise
         finally:
             gears.terminate()
             gears.wait(5)

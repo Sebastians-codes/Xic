@@ -17,13 +17,17 @@
 use std::fmt::{self, Write as _};
 use std::io::Write as _;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::backend::cpu_time::{monotonic, scheduled};
 use crate::backend::log_writer;
 
-static ON: AtomicBool = AtomicBool::new(false);
+static ON: Switch = Switch::new(false);
+#[cfg(not(test))]
+type Switch = std::sync::atomic::AtomicBool;
+#[cfg(test)]
+type Switch = tests::Switch;
 /// Client commits read since the start, counted only while tracing.
 static COMMITS: AtomicU64 = AtomicU64::new(0);
 /// What was traced and not yet written. Only the loop's thread writes it.
@@ -234,6 +238,28 @@ fn take(into: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    /// The switch as tests have it: each thread's own. They run at once in one
+    /// process, and one tracing must not have the others' loops write, and so
+    /// take, what it traced.
+    pub(super) struct Switch;
+
+    thread_local!(static SWITCHED: Cell<bool> = const { Cell::new(false) });
+
+    impl Switch {
+        pub(super) const fn new(_off: bool) -> Self {
+            Self
+        }
+
+        pub(super) fn store(&self, on: bool, _: Ordering) {
+            SWITCHED.set(on);
+        }
+
+        pub(super) fn load(&self, _: Ordering) -> bool {
+            SWITCHED.get()
+        }
+    }
 
     #[test]
     fn accepts_latency_among_other_debug_words() {
@@ -248,7 +274,14 @@ mod tests {
         assert!(!requested(Some("latencyx,late")));
     }
 
-    // The only test that turns the global switch on, so others see it off.
+    #[test]
+    fn a_test_that_traces_leaves_the_others_untraced() {
+        set(true);
+        let elsewhere = std::thread::spawn(on).join().unwrap();
+        set(false);
+        assert!(!elsewhere);
+    }
+
     #[test]
     fn traces_a_turn_only_while_on() {
         let mut trace = Trace::default();

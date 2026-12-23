@@ -28,6 +28,8 @@ pub struct Window {
     pub(crate) from_float: bool,
     /// The window it was opened for, which gets the focus back.
     pub(crate) parent: Option<WindowId>,
+    /// It is of the scratchpad, hidden or in sight.
+    pub(crate) scratched: bool,
 }
 
 pub struct Layout {
@@ -36,6 +38,8 @@ pub struct Layout {
     /// One per configured workspace, same order.
     pub(crate) workspaces: Vec<Workspace>,
     pub(crate) monitors: Vec<Monitor>,
+    /// The windows the scratchpad hides, the next to be shown first.
+    pub(crate) scratch: Vec<WindowId>,
     /// Index of the monitor with keyboard focus.
     pub(crate) focused: usize,
     /// The focused workspace; still meaningful with no monitor connected.
@@ -46,11 +50,14 @@ pub struct Layout {
     pub(crate) wheel: [Option<Duration>; 2],
     pub(crate) reported_focus: Option<(WindowId, Option<MonitorKey>)>,
     pub(crate) next_key: u32,
+    /// What fingers hold.
+    pub(crate) hold: Option<crate::gesture::Hold>,
     /// Where a column's row heights are written while the pointer drags
     /// them, kept so that a drag allocates nothing.
     pub(crate) spare: Vec<(WindowId, f64)>,
     /// The tile the pointer has lifted out of its strip.
     pub(crate) carried: Option<Carried>,
+    pub(crate) overview: Option<crate::overview::Overview>,
 }
 
 impl Layout {
@@ -72,14 +79,17 @@ impl Layout {
             windows: Slots::default(),
             workspaces,
             monitors: Vec::new(),
+            scratch: Vec::new(),
             focused: 0,
             current: WorkspaceId(0),
             remembered: Vec::new(),
             wheel: [None; 2],
+            hold: None,
             reported_focus: None,
             next_key: 0,
             spare: Vec::new(),
             carried: None,
+            overview: None,
         }
     }
 

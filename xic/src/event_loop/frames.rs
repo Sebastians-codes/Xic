@@ -3,15 +3,24 @@
 
 use std::io;
 
+use layout::Rect;
+
 use super::{Backend, EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::{Desktop, OWN};
-use crate::render::scene::Scene;
+use crate::render::scene::{Content, Element, Scene};
 use crate::server::{self, Server, frame_trace};
 
-/// Writes what monitor `number` should show into `scene`.
-pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene: &mut Scene) {
+/// Writes what monitor `number` should show into `scene`; a `capture` sees
+/// black in place of the windows hidden from it.
+pub(super) fn compose(
+    desktop: &mut Desktop,
+    server: &Server,
+    number: u32,
+    scene: &mut Scene,
+    capture: bool,
+) {
     // Registry names start above 0: a monitor clients were not told of has
     // nothing of theirs on it.
     let connector = desktop.monitor(number).map(|m| m.connector());
@@ -23,11 +32,28 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene
         false => desktop.compose_with(
             number,
             scene,
-            |window, rect, popups, out| server.compose(window, rect, popups, out),
+            |window, rect, popups, out| match capture && server.hidden_from_shares(window) {
+                true => blank(rect, popups, out),
+                false => server.compose(window, rect, popups, out),
+            },
             |plane, out| server.compose_layers(plane, output, out),
-            |window| server.always_opaque(window),
-            |window, rect, out| server.compose_kept(window, rect, out),
+            // Solid where it is blanked, however see-through it is.
+            |window| match capture && server.hidden_from_shares(window) {
+                true => Some(1.0),
+                false => server.opacity(window),
+            },
+            |window, rect, out| match capture && server.hidden_from_shares(window) {
+                true => blank(rect, false, out),
+                false => server.compose_kept(window, rect, out),
+            },
         ),
+    }
+}
+
+/// A window kept from captures: black where it is, its popups nowhere.
+fn blank(rect: Rect, popups: bool, out: &mut Vec<Element>) {
+    if !popups {
+        out.push(Element::new(Content::Fill, rect, 0));
     }
 }
 
@@ -169,11 +195,14 @@ impl EventLoop {
         self.capture(&[]);
         self.latency.slow("present", 0, start);
         let start = self.latency.start();
+        // Ahead of the pictures, which take the displays' colours along.
+        self.follow_night();
         let done = self.show(&mut showed);
         self.latency.slow("present", 1, start);
         let start = self.latency.start();
         // After the pictures, which take the pointers along.
         let done = done.and_then(|()| self.backend.move_pointers());
+        let done = done.and_then(|()| self.backend.move_colours());
         // First, so that nothing a frame reads is given back meanwhile.
         self.tell_reading();
         self.hear_renderer();
@@ -275,14 +304,15 @@ impl EventLoop {
         // The clock is only read for the overlay.
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);
-        compose(&mut self.desktop, &self.server, number, &mut scene);
+        compose(&mut self.desktop, &self.server, number, &mut scene, false);
         // Taken out of the picture where a cursor plane shows the pointer.
         self.add_pointer_apart(number, &mut scene, |backend, pointer, pixels| {
             backend.point(number, pointer, pixels)
         });
         self.scene = scene;
         // And the next refresh is asked to be told while a locker waits.
-        let again = self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
+        let moving = self.desktop.animating() || self.desktop.holds_fingers();
+        let again = moving || waiting || self.server.shared.lock.unconfirmed();
         let direct = self.desktop.may_scan_out(number);
         let mut pixels = self.server.pixels();
         let presented = self

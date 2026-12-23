@@ -238,13 +238,15 @@ and focus ring, the debug overlay).
 
 `xic dump` and `xic set` reach a running xic over its **control socket**,
 `$XDG_RUNTIME_DIR/xic-<its wayland name>.sock`: mode 0600, only its own user
-(`SO_PEERCRED`), one request per connection, and nothing but the dump and the
-settings: no privileged global, no other action. xic puts its path in
+(`SO_PEERCRED`), one request per connection, and nothing but the dump, the
+list of windows (`xic windows`) and the settings: no privileged global, no other action. xic puts its path in
 `XIC_SOCKET` for everything it starts; without it the tools take the socket of
 the `WAYLAND_DISPLAY` they are on, else the only xic running.
 Per-machine settings (monitors, workspace pins) are per-host sections in
 `config.rs`, chosen by hostname at startup, so one binary serves every
-machine. xiq's settings panel does not manage xic.
+machine. xiq's settings panel changes xic's live settings over `xic_shell_v1`
+and keeps what was changed there (`$XDG_STATE_HOME/xiq/xic.json`), sending it
+again each time it connects; xic itself reads no file.
 
 ## Development loop
 
@@ -380,6 +382,7 @@ xic/                     cargo workspace
                          gives back in place of its stand-ins' own
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
+    night/               (pure) the night light: its hours, colours, settings
     session/             (pure) logind's calls and signals, and which of the
                          devices taken may be used (held.rs) and which calls
                          wait for a reply (asked.rs)
@@ -726,7 +729,7 @@ on xiq's xic page two clicks took the gaps from 4 to 8 and one the scale from
 desktop xic used 0.01 s of CPU and woke 135 times, xiq 0.01 s and 87; that
 run had no sound server, so xiq polled the volume.
 **Not on xic yet:** urgent windows, a second monitor, turning
-screens off when idle, the bar following xic's gaps and rounding, and ending
+screens off when idle (so xiq's settings don't offer it there), the bar following xic's gaps and rounding, and ending
 the session from the lock screen (refused while locked).
 
 ### M6: Apps and gaming protocols (nested)
@@ -797,9 +800,9 @@ motions, in ms; three runs agree within 0.05:
 
 So the satellite adds about 0.08 ms each way (3% of a 165 Hz refresh together);
 with every core loaded at SCHED_IDLE its p99 to hear stayed within 0.2 ms of
-Xwayland's. In the 8 kHz flood a picture took a median 41.8 ms from motion to
-read, 33 ms of it after the X window had committed, the same without the
-satellite; the native window's 9.2 ms is no comparison, as it draws into shared
+Xwayland's (up to 0.25 ms in a second run of the same). In the 8 kHz flood a
+picture took a median 41.8 ms from motion to read, 33 ms of it after the X
+window had committed, the same without the satellite; the native window's 9.2 ms is no comparison, as it draws into shared
 memory and the X11 one is vsynced GL. The satellite's CPU, one thread: 11 µs a mouse report (9% of a core, 7700
 wakeups a second, at an 8 kHz flood, where Xwayland takes 8% and xic 15%),
 about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
@@ -807,7 +810,10 @@ about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
 when idle. With vsync, vkcube ran at 60 of 60 with none missed both native and
 through the satellite; the run on Xwayland alone, without it, had one stall of
 133 ms (59.1 fps, 7 refreshes missed). Commit → shown was 32.6 ms through the
-satellite, 32.5 on Xwayland alone, 32.8 native. Not measured: the tty, relative motion, a heavy
+satellite, 32.5 on Xwayland alone, 32.8 native; a second run of the same gave
+14.5 native, the other two as before. The native figures are one 60 Hz refresh
+apart and why is not established, so do not take 32.8 for what a native window
+costs. Not measured: the tty, relative motion, a heavy
 game.
 
 What the satellite does cost is behaviour, and only X11 programs outside
@@ -837,7 +843,7 @@ is not installed.
 | Protocol | Who names it | What xic does |
 | --- | --- | --- |
 | single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
-| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
+| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | done: portal dialogs float over the app they belong to |
 | alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
 | content-type-v1 | Chromium, Wine | done: kept (`xic dump` shows it), steers nothing yet: see below |
 | xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | done: kept with the window; that a dialog floats is its parent's doing |
@@ -923,7 +929,14 @@ Mice are raw and touchpads accelerated, by `config::Profile` per class
 (`input/pointer.rs`); touchpads tap to click
 (one, two, three fingers: left, right, middle), scroll with two fingers, click
 by finger count when pressed, ignore touches begun while typing, palms and
-touches at the side edges (`input/touchpad.rs`). Recorded streams in
+touches at the side edges (`input/touchpad.rs`). Swipes and pinches are
+recognised beside them (`input/touchpad/gesture.rs`, pure, in millimetres);
+the desktop says what they are for (`desktop/gestures.rs`): it holds the
+strip or the workspaces (`layout/src/gesture.rs`) and moves them once a
+picture (every picture made while they are held asks for the next frame, and
+the fingers' way waits for it), or hands them on to the client that was under
+the pointer when they began (`server/gestures.rs`). A pad that is unplugged,
+paused or left with the screen ends its gesture as cancelled. Recorded streams in
 `input/devices/streams` are its golden tests. Not yet: tap and drag, a
 touchscreen, per-device settings. The pointer moves across the monitors and
 stays on one of them. Not there yet: the cursor plane, the CPU renderer as a
@@ -998,6 +1011,22 @@ refresh rate varies (VRR on) it also waits 33 ms after the last flip. The pointe
 is no plane or buffer, its picture is larger than the plane or in a dmabuf, or
 the kernel refuses a commit that it passes without the cursor; then until the
 display is ours anew. `config::CURSOR_PLANE` turns it off.
+
+The night light (`drm/tint.rs`; its hours and colours, pure, in `night/`): a
+table in the CRTC's `GAMMA_LUT`, so no picture is drawn for it and scanout goes
+on. It goes with the next picture's commit, or alone where none is coming. A
+glide takes a step of 8 mired each 100 ms, some 31 commits from neutral to the
+warmest, and then nothing is due. A tearing flip may take only the framebuffer,
+so a flip that carries a step waits for the refresh: tearing pauses for those
+only. A commit the kernel refuses is tried without the colours, so they never
+cost a frame, and they are tried again a few times, later each time. They are
+told anew after a mode set, the terminal's return and a jump of the clock,
+which is also how sleep shows. The hours are one `timerfd` on the wall clock
+(`backend/wall.rs`), there only while the light is on, set for the next of the
+two times. Leaving puts the colours back with the commit that lets the display
+go. A switch to another terminal by logind takes the card first, so what runs
+there may see them warm. Tested on the scripted card; not seen on hardware
+yet: `scripts/night-tty.sh`, on a spare terminal, shows it.
 
 Letting the card go (`drm/output/leaving.rs`): at the end nothing darkens a
 display or blocks in the kernel. Framebuffers on screen are closed
@@ -1223,8 +1252,8 @@ Use `cursor-shape` on the host for the pointer in nested mode.
   on xic: urgent windows, moving to another monitor, turning
   screens off when idle, and the gaps and corner rounding the bar follows
   elsewhere. xic's config stays Rust + recompile, so xiq's niri settings pages
-  get no xic equivalent: xic settings live only in `config.rs` (per-host
-  sections picked by hostname at startup), and xiq's settings panel only
-  manages xiq.
+  get no xic equivalent: xic's defaults live in `config.rs` (per-host sections
+  picked by hostname at startup), and xiq's xic page changes the live settings
+  and keeps those changes itself.
 - ~~Keymap~~: answered by SPEC.md: one precompiled keymap with two groups
   (us, se) and caps:escape; layout switching is a group change.

@@ -7,7 +7,7 @@ use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
 use super::Desktop;
 use super::settling::Settling;
-use crate::server::{About, ClientId, NewSizes, Order, WindowRef, Wish};
+use crate::server::{ClientId, NewSizes, Order, WindowRef, Wish};
 
 /// What an action means for the keyboard of a window waiting to be taken in.
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ pub(super) struct Clients {
     /// The layout's name for each client window, and its app id's hash.
     windows: Vec<(WindowId, WindowRef, u64)>,
     /// The window being opened for a client right now.
-    arriving: Option<(WindowRef, u64)>,
+    pub(super) arriving: Option<(WindowRef, u64)>,
     /// Nobody is to have the keyboard: Alt+Tab is choosing.
     held_back: bool,
     pub(super) settling: Settling,
@@ -48,7 +48,7 @@ impl Clients {
         found.map(|w| w.1)
     }
 
-    fn window(&self, client: WindowRef) -> Option<WindowId> {
+    pub(super) fn window(&self, client: WindowRef) -> Option<WindowId> {
         let found = self.windows.iter().find(|w| w.1 == client);
         found.map(|w| w.0)
     }
@@ -183,6 +183,17 @@ impl Desktop {
                     self.apply(Action::ClientResized { window, size });
                 }
             }
+            Wish::Drawn { window, size } => {
+                if let Some(window) = self.clients.window(window) {
+                    let size = Size {
+                        w: size.0,
+                        h: size.1,
+                    };
+                    if self.layout.drew_off(window, size) {
+                        self.apply(Action::ClientDrew { window, size });
+                    }
+                }
+            }
             Wish::Limits { window, min, max } => {
                 if let Some(window) = self.clients.window(window) {
                     self.limit(window, min, max);
@@ -205,6 +216,7 @@ impl Desktop {
                 self.numbers.retain(|&(w, _)| w != window);
                 self.apply(Action::CloseWindow(window));
             }
+            Wish::Ruled { window, set } => self.ruled(window, set),
             Wish::Activate(client) => {
                 if self.clients.settling.contains(client) {
                     self.clients.settling.keyboard = Some(client);
@@ -234,34 +246,6 @@ impl Desktop {
         }
     }
 
-    /// Takes a client's window into the layout.
-    fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) {
-        self.clients.arriving = Some((window, about.app));
-        let size = Size {
-            w: about.size.0,
-            h: about.size.1,
-        };
-        self.apply(match about.dialog && !fullscreen {
-            true => Action::OpenFloating {
-                parent: about.parent.and_then(|p| self.clients.window(p)),
-                size,
-            },
-            false => Action::OpenWindow,
-        });
-        if let Some(opened) = self.clients.window(window) {
-            self.limit(opened, about.min, about.max);
-        }
-        if fullscreen {
-            self.wish(Wish::Fullscreen { window, on: true }, self.now);
-        }
-    }
-
-    fn limit(&mut self, window: WindowId, min: (i32, i32), max: (i32, i32)) {
-        let size = |(w, h)| Size { w, h };
-        let (min, max) = (size(min), size(max));
-        self.apply(Action::SetLimits { window, min, max });
-    }
-
     /// Takes in the windows that have waited long enough. The keyboard stays
     /// where it is: arriving gives it to none.
     pub(super) fn take_in_settled(&mut self) {
@@ -271,10 +255,18 @@ impl Desktop {
         }
         let at = settling.keyboard.or(self.clients.focused);
         let told = self.clients.orders.len();
+        // A rule may send the one with the keyboard elsewhere.
+        let mut sent = false;
         while let Some(waited) = self.clients.settling.take_due(self.now) {
+            sent |= Some(waited.window) == at && waited.about.set.sends();
             self.arrive(waited.window, waited.fullscreen, waited.about);
         }
-        self.keep_keyboard(at);
+        let here = self.layout.current_workspace();
+        let window = at.and_then(|at| self.clients.window(at));
+        match sent && window.and_then(|w| self.layout.workspace_of(w)) != Some(here) {
+            true => self.clients.settling.keyboard = None,
+            false => self.keep_keyboard(at),
+        }
         // Where the layout's focus went on the way is nobody's business.
         self.clients.say_keyboard_once(told);
     }
@@ -312,16 +304,21 @@ impl Desktop {
     /// monitors and the monitor it is on: nothing of it shows or is hit
     /// outside that.
     pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
+        let windows = self.clients.windows.iter();
+        let tiles = windows.filter_map(|&(window, client, _)| self.in_sight(window, client));
+        self.client_floats()
+            .chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
+    }
+
+    /// The floating ones of those.
+    pub fn client_floats(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
         let shown = self.monitors().filter_map(|m| {
             let shown = self.layout.shown_on(m.name())?;
             self.layout.workspace(shown)
         });
         let floats = shown.flat_map(|ws| ws.floating().iter().rev());
         let floats = floats.filter_map(|&w| self.in_sight(w, self.clients.of(w)?));
-        let windows = self.clients.windows.iter();
-        let tiles = windows.filter_map(|&(window, client, _)| self.in_sight(window, client));
-        let floats = floats.map(|(_, on)| on);
-        floats.chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
+        floats.map(|(_, on)| on)
     }
 
     /// Whether a client's window in sight floats, and where it is.

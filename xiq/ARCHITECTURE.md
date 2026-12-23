@@ -14,9 +14,11 @@ Design choices locked in (2026-11-24):
 ## Where it lives
 
 The source is part of the fedup dotfiles repo (`~/.config/fedup/xiq`;
-`~/source/projects/xiq` is a symlink to it). Build output is redirected to
-`~/.cache/xiq/target` by `.cargo/config.toml` (fedup auto-pushes; the target
-dir is ~2 GB). fedup's shared `packages.toml` has a post hook that runs
+`~/source/projects/xiq` is a symlink to it). Each copy of it (a git worktree
+too) builds apart, by `.cargo/config.toml`: finished programs in its own
+git-ignored `target/`, the rest (~1.5 GB) under
+`~/.cache/xiq/build/<hash of the workspace path>`, outside the auto-pushed
+repo; xic's `scripts/sweep-builds.sh` deletes those of copies gone. fedup's shared `packages.toml` has a post hook that runs
 `cargo install --path . --root ~/.local --locked` when the source is newer
 than `~/.local/bin/xiq`; niri and Hyprland start and bind that binary.
 
@@ -105,9 +107,14 @@ are filled only on the rows being repainted, into memory kept between them
 (`path::fill_outline`): a turning record repaints the card behind it each time.
 `cargo test --release bench_vinyl -- --ignored --nocapture` times its steps.
 
-The night light (`services/nightlight.rs`) is one `wlsunset`
-that xiq owns: debounced restarts, with state in
-`$XDG_STATE_HOME/xiq/nightlight.json`. Only that one is ever ended: another's,
+The night light (`services/nightlight.rs`) has its state in
+`$XDG_STATE_HOME/xiq/nightlight.json`. On xic the compositor warms the displays
+itself: xiq has it take what was saved as they first meet, and from then on
+follows xic's `night-*` settings, whoever changes them. A locked xic drops what
+it is asked for, so only a value that xic told anew counts as someone's change,
+and after an unlock what xic does not have is asked for again. The hours and the
+switch per monitor are offered only there. On other compositors it is one
+`wlsunset` that xiq owns, with debounced restarts. Only that one is ever ended: another's,
 as a host desktop's under a nested xiq, is left alone.
 
 Helper processes that would stay on their own (`pactl subscribe`,
@@ -241,7 +248,9 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
   theme's accent and background set the colours of its ring and shadows
   (`xic/theme.rs`), sent again after a restart of either and after unlock. xic's
   live settings come over the same protocol and are the settings panel's xic
-  page (`app/settings/xic.rs`), which names none of them.
+  page (`app/settings/xic.rs`), which names none of them. What was changed
+  there is kept in `xic.json` (`xic/saved.rs`) and sent again like the theme,
+  over which it wins.
 - niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
   pushed up front, incremental events after. Actions (`FocusWorkspace` by id)
   use a short-lived second connection.

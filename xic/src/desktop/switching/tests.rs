@@ -5,6 +5,7 @@ use layout::{Action, Size, WindowId, WorkspaceId};
 use crate::backend::Event;
 use crate::desktop::{Desktop, Options};
 use crate::input::bindings::key;
+use crate::input::touchpad::Gesture;
 use crate::server::{About, ClientId, Order, WindowRef, Wish};
 use crate::shell::XdgId;
 
@@ -241,4 +242,29 @@ fn an_app_named_while_its_window_settles_is_known_when_it_arrives() {
     assert_ne!(focus(&desktop), Some(first));
     alt(&mut desktop, &[key::GRAVE]);
     assert_eq!(focus(&desktop), Some(first));
+}
+
+/// As after the wheel: going elsewhere with the fingers while choosing is
+/// where one then is, not the window the switcher had marked.
+#[test]
+fn a_swipe_to_another_workspace_while_choosing_stays_there() {
+    let mut desktop = desktop(2);
+    hold(&mut desktop, ALT);
+    tap(&mut desktop, key::TAB);
+    let toward = [0.0, -200.0];
+    let velocity = [0.0; 2];
+    for gesture in [
+        Gesture::SwipeBegin { fingers: 3, toward },
+        Gesture::SwipeUpdate(toward),
+        Gesture::SwipeEnd {
+            velocity,
+            cancelled: false,
+        },
+    ] {
+        desktop.handle(Event::Gesture(gesture), Duration::ZERO);
+    }
+    let there = desktop.layout().current_workspace();
+    assert_ne!(there, WorkspaceId(0), "the swipe moved");
+    hold(&mut desktop, 0);
+    assert_eq!(desktop.layout().current_workspace(), there);
 }

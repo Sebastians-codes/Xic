@@ -167,7 +167,10 @@ mod tests {
     fn a_server_that_hangs_up_is_an_error() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let mut theirs = Link::new(theirs).unwrap();
-        drop(ours);
+        // A program another test is starting holds a copy until its exec.
+        let _copy = ours.try_clone().unwrap();
+        // Not `drop`, which leaves the copy to hold the connection open.
+        ours.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(theirs.read().is_err());
     }
 }

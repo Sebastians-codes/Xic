@@ -5,7 +5,7 @@
 use layout::{Action, Placement, Point, WindowId};
 
 use super::Desktop;
-use super::grab::{Press, Target};
+use super::grab::{LEFT, Press, RIGHT, Target};
 use crate::input::bindings;
 use crate::server::Order;
 
@@ -42,6 +42,9 @@ impl Desktop {
         let Some((at, monitor)) = self.pointer.zip(self.over) else {
             return;
         };
+        if self.draggable(window).is_some() {
+            self.end_gesture();
+        }
         let Some(target) = self.target_of(window) else {
             return;
         };
@@ -65,6 +68,7 @@ impl Desktop {
     /// Whether a button event is a drag's, and so not the clients'.
     pub(super) fn drag_button(&mut self, code: u32, pressed: bool) -> bool {
         if !pressed {
+            self.drag_placed();
             let (kept, last) = self.grab.release(code, self.now);
             if let Some(action) = last {
                 self.apply(action);
@@ -81,6 +85,11 @@ impl Desktop {
         let Some((at, monitor)) = self.pointer.zip(self.over) else {
             return false;
         };
+        // What the fingers held settles first: the drag is of what is then
+        // under the pointer.
+        if matches!(code, LEFT | RIGHT) && self.target_at(at).is_some() {
+            self.end_gesture();
+        }
         let Some(target) = self.target_at(at) else {
             return false;
         };
@@ -102,10 +111,20 @@ impl Desktop {
         true
     }
 
+    /// Tells the grab where its window is: the client may have made it another
+    /// size since.
+    fn drag_placed(&mut self) {
+        let held = self.grab.window();
+        if let Some(placed) = held.and_then(|w| self.layout.placement(w)) {
+            self.grab.placed(placed.rect);
+        }
+    }
+
     pub(super) fn drag_motion(&mut self, at: Point) {
         let Some(monitor) = self.over else {
             return;
         };
+        self.drag_placed();
         if let Some(action) = self.grab.motion(at, monitor) {
             self.apply(action);
             self.drag_at_edge();
@@ -113,6 +132,7 @@ impl Desktop {
     }
 
     pub(super) fn drag_frame(&mut self, monitor: u32) {
+        self.drag_placed();
         if let Some(action) = self.grab.frame(monitor) {
             self.apply(action);
             self.drag_at_edge();

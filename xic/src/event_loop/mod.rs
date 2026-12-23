@@ -17,6 +17,7 @@ pub mod hardware;
 mod host;
 mod ipc;
 mod monitors;
+mod night;
 mod pointer_picture;
 mod portal;
 mod programs;
@@ -84,6 +85,8 @@ pub enum Input {
     /// The screen is covered from now on, until a locker takes it over and
     /// unlocks.
     Cover,
+    /// The window rules of the config are looked up from now on.
+    Rules,
     /// A frame was shown.
     Frame,
     /// The backend has a keymap, of this size, for our clients.
@@ -157,6 +160,7 @@ pub struct EventLoop {
     panic_at: Option<Duration>,
     programs: programs::Programs,
     portal: Option<PortalSocket>,
+    night: night::Clock,
     capturing: capture::Capturing,
     leaving: children::Leaving,
     /// The signals that end us, once taken.
@@ -241,6 +245,7 @@ impl EventLoop {
             panic_at: None,
             programs: Default::default(),
             portal: None,
+            night: Default::default(),
             capturing: Default::default(),
             leaving: Default::default(),
             signals: None,
@@ -400,6 +405,7 @@ impl EventLoop {
             Input::Plug(plug) => self.plug(&plug),
             Input::Unplug(number) => self.unplug(number),
             Input::Cover => self.server.cover(),
+            Input::Rules => self.use_rules(crate::config::RULES),
             Input::Frame => {
                 self.server.frame();
                 self.desktop.handle(Event::Frame, self.server.shared.now);

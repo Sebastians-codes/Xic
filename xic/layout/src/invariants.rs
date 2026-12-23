@@ -70,6 +70,14 @@ impl Layout {
                 seen.push(window);
             }
         }
+        for &window in &self.scratch {
+            ensure(
+                self.contains(window) && !seen.contains(&window),
+                NAME,
+                || format!("{window:?} of the scratchpad is gone or placed"),
+            )?;
+            seen.push(window);
+        }
         let live = self.windows.len();
         ensure(seen.len() == live, NAME, || {
             format!("{live} windows, {} placed", seen.len())
@@ -177,6 +185,10 @@ impl Layout {
             let Some(screen) = self.screen_of(WorkspaceId(i)) else {
                 continue;
             };
+            // A strip fingers hold is wherever they have it.
+            if self.holds(WorkspaceId(i)) {
+                continue;
+            }
             let view = &ws.view;
             let detail = || {
                 format!(

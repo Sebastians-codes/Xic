@@ -51,11 +51,14 @@ pub mod udev;
 #[allow(unsafe_code)]
 pub mod waiter;
 #[allow(unsafe_code)]
+pub mod wall;
+#[allow(unsafe_code)]
 pub mod x_display;
 pub mod xcursor;
 
 use std::time::Duration;
 
+use crate::input::touchpad::Gesture;
 use crate::server::Motion;
 use layout::Size;
 
@@ -67,7 +70,7 @@ fn forget_host(command: &mut std::process::Command) {
 }
 
 /// What a backend reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     /// The monitor's size, when first known and when it changes.
     Resized(Size),
@@ -116,6 +119,8 @@ pub enum Event {
         value: i32,
         v120: i32,
     },
+    /// A swipe or pinch of the touchpad.
+    Gesture(Gesture),
     /// The last frame was shown and the next one is wanted.
     Frame,
     /// The GPU is drawing a frame that reads clients' dmabufs, and nothing
@@ -163,6 +168,7 @@ impl Event {
                 | Event::Wheel { .. }
                 | Event::Axis { .. }
                 | Event::Relative(_)
+                | Event::Gesture(_)
         )
     }
 }

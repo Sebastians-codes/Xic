@@ -696,6 +696,7 @@ mod tests {
             page: PAGE_KEYBINDS,
             bar_look: 0,
             idle: Default::default(),
+            night: Default::default(),
             niri: true,
             xic: None,
             monitors: Default::default(),

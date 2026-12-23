@@ -51,6 +51,12 @@ impl View {
         self.held = false;
     }
 
+    /// Back to being scrolled to `target`, whatever the strip's columns have
+    /// done since: nothing is to stay where it is on screen.
+    pub fn restore(&mut self, target: Logical) {
+        (self.target, self.anchor) = (target, None);
+    }
+
     /// Moves toward the target from where it is, or jumps there.
     fn steer(&mut self, shift: Logical, animate: bool, stiffness: f64, now: Duration) {
         let to = f64::from(self.target);
@@ -115,6 +121,7 @@ impl Layout {
         for i in 0..self.workspaces.len() {
             self.update_view(WorkspaceId(i), now);
         }
+        self.update_overview(now);
         self.update_switches(now);
     }
 
@@ -136,7 +143,12 @@ impl Layout {
             monitor: monitor.info.rect,
             work: monitor.info.work,
         };
+        let held = self.held_offset(id, &screen);
         let ws = &mut self.workspaces[id.0];
+        if let Some(at) = held {
+            (ws.view.target, ws.view.offset, ws.view.motion) = (at, at, None);
+            (ws.view.held, ws.view.shown) = (false, shown);
+        }
         let anchor = ws.view.anchor;
         let shift = anchor.and_then(|(w, x)| Some(column_x(&screen, ws, w)? - x));
         let shift = shift.unwrap_or(0);
@@ -144,16 +156,18 @@ impl Layout {
         if shown.is_some() && ws.view.shown.is_some_and(|before| Some(before) != shown) {
             ws.view.held = false;
         }
-        ws.view.target += shift;
-        let (target, held) = screen.target_view(ws);
-        (ws.view.target, ws.view.held) = (target, held);
         let animate = shown.is_some() && ws.view.shown == shown;
-        ws.view
-            .steer(shift, animate, self.config.spring_stiffness, now);
-        ws.view.shown = shown;
+        if held.is_none() {
+            ws.view.target += shift;
+            (ws.view.target, ws.view.held) = screen.target_view(ws);
+            let stiffness = self.config.spring_stiffness;
+            ws.view.steer(shift, animate, stiffness, now);
+            ws.view.shown = shown;
+        }
         let focused = ws.focused_column().and_then(|c| c.focused());
         ws.view.anchor = focused.and_then(|w| Some((w, column_x(&screen, ws, w)?)));
         let (rect, work) = (screen.monitor, screen.work);
+        self.centre_floats(id);
         self.slide_windows(id, (rect, work), shift, animate, now);
     }
 

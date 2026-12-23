@@ -2,6 +2,7 @@
 
 use layout::Size;
 
+use super::gesture::{gesture, put_gesture};
 use super::{Bytes, put_time, put32};
 use crate::backend::Event;
 use crate::server::Motion;
@@ -21,6 +22,10 @@ pub(super) fn put_event(out: &mut Vec<u8>, event: Event) {
         Event::Key { code, pressed } => tagged(3, &[code, pressed.into()]),
         Event::Wheel { down } => tagged(4, &[down.into()]),
         Event::Frame => tagged(5, &[]),
+        Event::Gesture(g) => {
+            tagged(22, &[]);
+            put_gesture(out, g);
+        }
         Event::Closed => tagged(6, &[]),
         Event::Pointer { x, y } => tagged(7, &[x.cast_unsigned(), y.cast_unsigned()]),
         Event::PointerLeft => tagged(8, &[]),
@@ -133,6 +138,7 @@ pub(super) fn event(body: &mut Bytes<'_>) -> Option<Event> {
         },
         17 => Event::Covered,
         21 => Event::Darkened,
+        22 => Event::Gesture(gesture(body)?),
         18 => Event::Reading,
         19 => Event::Drawn,
         16 => Event::Relative(Motion {

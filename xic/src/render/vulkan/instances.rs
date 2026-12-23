@@ -20,6 +20,8 @@ pub const OPAQUE: u32 = 1 << 31;
 pub const SHADOW: u32 = 1 << 30;
 /// It runs to a second colour, `source[0]`, along the direction `source[1]`.
 pub const GRADIENT: u32 = 1 << 29;
+/// Set when a texture drawn small is averaged.
+pub const SMOOTH: u32 = 1 << 28;
 
 /// One rectangle, laid out as the vertex shader reads it.
 #[repr(C)]
@@ -232,7 +234,8 @@ fn surface(element: &Element, shown: Shown, seen: Rect, texture: Texture) -> Opt
     instance.step = sampling.step;
     instance.texture = texture.slot;
     let opaque = if texture.opaque { OPAQUE } else { 0 };
-    instance.mode = opaque | shown.transform.bits();
+    let smooth = if element.smooth { SMOOTH } else { 0 };
+    instance.mode = opaque | smooth | shown.transform.bits();
     Some(rounded(instance, element, 0))
 }
 

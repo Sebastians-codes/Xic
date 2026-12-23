@@ -6,6 +6,7 @@
 mod capture;
 mod events;
 mod extra;
+mod gestures;
 mod holds;
 mod idle;
 mod input;
@@ -147,6 +148,22 @@ pub enum Seen {
         horizontal: bool,
         value: i32,
     },
+    /// A swipe or a pinch of the touchpad began on a surface.
+    GestureBegin {
+        object: u32,
+        surface: u32,
+        fingers: u32,
+    },
+    /// Its next step; a swipe says nothing of scale or turning.
+    GestureUpdate {
+        object: u32,
+        by: (i32, i32),
+        scale: i32,
+    },
+    GestureEnd {
+        object: u32,
+        cancelled: bool,
+    },
     /// A wheel's turn in 120ths of a click, of the scroll that follows.
     Clicks(i32),
     /// A type the selection's offer has.
@@ -215,10 +232,18 @@ pub enum Seen {
         shape: String,
     },
     SetRefused(String),
+    /// What a setting is when nobody has changed it.
+    SettingDefault {
+        name: String,
+        value: String,
+    },
     /// The shell protocol said whether the screen is locked.
     ShellLocked(u32),
     Scale(u32),
     Token(String),
+    /// An exported window's handle, and an import whose window is gone.
+    Handle(String),
+    ForeignGone(u32),
     Cancelled(u32),
     /// What a screen capture's session or frame said.
     Capture(u32, Heard),

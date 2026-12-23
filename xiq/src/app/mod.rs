@@ -26,6 +26,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use crate::services::compositor::Backend;
+use crate::services::nightlight::Told;
 use crate::model::{BarModel, Change, Target};
 use crate::ui::render::fb::{Buf, Rect};
 use crate::ui::render::font::{Family, FontSet};
@@ -107,6 +108,8 @@ pub struct AppState {
     fading: Option<(usize, crate::ui::anim::Anim)>,
     /// Live workspace/title source (niri or Hyprland), if one was detected.
     pub backend: Option<Box<dyn Backend>>,
+    /// Where what is changed on the xic page is saved.
+    pub xic_store: Option<std::path::PathBuf>,
     pub pointer: Option<Ptr>,
     pub drag: Option<Drag>,
     scroll_acc: f64,
@@ -283,6 +286,7 @@ impl AppState {
             model: BarModel::default(),
             reveal: crate::ui::anim::Anim::spring(0.0, N::REVEAL_K, 1.0), // start collapsed
             runner: Some(crate::services::Runner::new()),
+            xic_store: crate::services::compositor::xic::saved::state_file(),
             backlight: crate::services::backlight_dir(),
             mpris: if N::NOW_PLAYING { crate::services::mpris::Mpris::connect() } else { None },
             vol_events: crate::services::VolumeEvents::spawn(),
@@ -538,9 +542,16 @@ impl AppState {
     /// change. A dead connection drops the backend; the bar keeps running.
     pub fn on_backend_readable(&mut self) {
         let Some(b) = self.backend.as_mut() else { return };
+        let first = b.settings().is_empty();
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
+                let how = match (first, b.unlocked()) {
+                    (true, _) => Told::First,
+                    (_, true) => Told::Unlocked,
+                    _ => Told::News,
+                };
+                self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
                 // (The xic page shows what only the backend holds.)
@@ -782,6 +793,7 @@ impl AppState {
             || self.drop_w.is_active()
             || self.np_ext.is_active()
             || self.cal_ext.is_active()
+            || self.tucking()
             || self.timers_pending()
             || self.looks_active()
             || self.launcher_active()
@@ -814,6 +826,7 @@ impl AppState {
             ("drop_w", self.drop_w.is_active()),
             ("np_ext", self.np_ext.is_active()),
             ("cal_ext", self.cal_ext.is_active()),
+            ("tuck", self.tucking()),
             ("timers", self.timers_pending()),
             ("looks", self.looks_active()),
             ("launcher", self.launcher_active()),

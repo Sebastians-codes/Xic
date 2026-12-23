@@ -126,6 +126,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         None => eprintln!("xiq: no supported compositor (xic/niri/Hyprland); workspaces disabled"),
     }
 
+    app.start_night();
+
     app.poll_services(); // real volume/brightness on the first frame
     match app.mpris.as_ref().map(|m| m.now_playing()) {
         Some(np) => {

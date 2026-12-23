@@ -177,7 +177,8 @@ fn the_left_button_moves_a_float_one_to_one() {
     let moved = grab.motion(at(250, 190), MONITOR);
     let rect = Rect::new(150, 90, 400, 300);
     let window = float.window;
-    assert_eq!(moved, Some(Action::PlaceFloating { window, rect }));
+    let at = at(250, 190);
+    assert_eq!(moved, Some(Action::DragFloating { window, rect, at }));
     assert_eq!(grab.release(RIGHT, T), (false, None), "another button");
     assert_eq!(grab.release(LEFT, T), (true, None));
     assert_eq!(grab.window(), None);
@@ -253,7 +254,7 @@ fn a_cancelled_lift_goes_back_and_a_kept_one_stays() {
     grab.frame(MONITOR);
     grab.frame(MONITOR);
     let moved = grab.motion(at(260, 190), MONITOR);
-    assert!(matches!(moved, Some(Action::PlaceFloating { .. })));
+    assert!(matches!(moved, Some(Action::DragFloating { .. })));
     assert_eq!(grab.cancel(), None, "a float stays where it is");
 }
 

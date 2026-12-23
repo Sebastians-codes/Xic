@@ -23,11 +23,14 @@ packages; their license headers must stay intact.
 | single-pixel-buffer-v1.xml | wp_single_pixel_buffer_manager_v1 1 | wayland-protocols staging | a colour as a buffer, drawn without a texture |
 | alpha-modifier-v1.xml | wp_alpha_modifier_v1 1 | wayland-protocols staging | surfaces shown fainter than their buffers |
 | content-type-v1.xml | wp_content_type_manager_v1 1 | wayland-protocols staging | whether a surface shows a photo, a video or a game; kept only |
+| xdg-foreign-unstable-v1.xml | zxdg_exporter_v1 1, zxdg_importer_v1 1 | wayland-protocols unstable | the same as v2, for GTK 3 |
+| xdg-foreign-unstable-v2.xml | zxdg_exporter_v2 1, zxdg_importer_v2 1 | wayland-protocols unstable | an app's window as the parent of a portal's dialog |
 | xdg-dialog-v1.xml | xdg_wm_dialog_v1 1 | wayland-protocols staging | windows that are dialogs, modal or not; kept only |
 | fractional-scale-v1.xml | wp_fractional_scale_manager_v1 1 | wayland-protocols staging | telling clients the scale (1 today) |
 | presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |
 | pointer-constraints-unstable-v1.xml | zwp_pointer_constraints_v1 1 | wayland-protocols unstable | pointer lock and confinement, asked of the host too |
 | relative-pointer-unstable-v1.xml | zwp_relative_pointer_manager_v1 1 | wayland-protocols unstable | motion without a position, for games |
+| pointer-gestures-unstable-v1.xml | zwp_pointer_gestures_v1 2 | wayland-protocols unstable | pinch and swipe for apps; no hold (version 3) |
 | ext-session-lock-v1.xml | ext_session_lock_manager_v1 1 | wayland-protocols staging | the lock screen, for programs xic starts |
 | ext-image-capture-source-v1.xml | ext_image_capture_source_v1 1, ext_output_image_capture_source_manager_v1 1 | wayland-protocols staging | what can be captured: monitors |
 | ext-image-copy-capture-v1.xml | ext_image_copy_capture_manager_v1 1 | wayland-protocols staging | screenshots and screen sharing, for the portal |

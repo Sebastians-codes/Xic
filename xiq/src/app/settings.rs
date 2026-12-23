@@ -184,11 +184,21 @@ pub enum Act {
     LayPresetAdd,
     /// Remove preset width `a`.
     LayPresetRemove(u8),
-    // ---- xic page (kind bytes 90–91) ----
+    // ---- The Display page's night light (kind bytes 26–29) ----
+    Night,
+    /// The warmth slider.
+    NightWarmth,
+    /// The schedule: `a` 0 on or off, 1 from, 2 until; `b` 0 earlier, 1 later.
+    NightHours(u8, u8),
+    /// This monitor has it.
+    NightHere,
+    // ---- xic page (kind bytes 90–92) ----
     /// Step setting `a` down (`b` 0) or up.
     XicStep(u8, u8),
     /// Give setting `a` its choice `b`.
     XicChoose(u8, u8),
+    /// Put setting `a` back to its default.
+    XicReset(u8),
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -239,6 +249,10 @@ impl Act {
             Act::Nav(k, p) => (24, k, p),
             Act::Snap => (25, 0, 0),
             Act::FrostOnBlur => (23, 0, 0),
+            Act::Night => (26, 0, 0),
+            Act::NightWarmth => (27, 0, 0),
+            Act::NightHours(a, b) => (28, a, b),
+            Act::NightHere => (29, 0, 0),
             Act::Frost(k) => (22, k, 0),
             Act::MonDrag(k) => (30, k, 0),
             Act::MonMode(c) => (32, c, 0),
@@ -274,6 +288,7 @@ impl Act {
             Act::LayPresetRemove(i) => (83, i, 0),
             Act::XicStep(i, up) => (90, i, up),
             Act::XicChoose(i, k) => (91, i, k),
+            Act::XicReset(i) => (92, i, 0),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -312,6 +327,10 @@ impl Act {
             24 => Act::Nav(a, b),
             25 => Act::Snap,
             23 => Act::FrostOnBlur,
+            26 => Act::Night,
+            27 => Act::NightWarmth,
+            28 => Act::NightHours(a, b),
+            29 => Act::NightHere,
             22 => Act::Frost(a),
             30 => Act::MonDrag(a),
             32 => Act::MonMode(a),
@@ -356,6 +375,7 @@ impl Act {
             83 => Act::LayPresetRemove(a),
             90 => Act::XicStep(a, b),
             91 => Act::XicChoose(a, b),
+            92 => Act::XicReset(a),
             _ => return None,
         })
     }
@@ -391,6 +411,7 @@ pub struct View {
     pub page: u8,
     pub bar_look: u8,
     pub idle: super::idle::IdlePrefs,
+    pub night: crate::services::nightlight::Kept,
     /// The niri backend is active: its section and pages show.
     pub niri: bool,
     /// xic's settings, while on xic: its section and page show.
@@ -897,8 +918,12 @@ impl AppState {
             page: self.settings_page_now(),
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
+            night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
             niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
-            xic: self.backend.as_ref().filter(|b| b.name() == "xic").map(|b| b.settings().to_vec()),
+            xic: self.backend.as_ref().filter(|b| b.name() == "xic").map(|b| {
+                let kept = |s: &crate::services::compositor::Setting| crate::services::compositor::Setting { kept: b.keeps(&s.name), ..s.clone() };
+                b.settings().iter().map(kept).collect()
+            }),
             monitors: self.settings_monitors.view(),
             kb: {
                 let mut kb = self.keybinds.clone();
@@ -1271,12 +1296,12 @@ mod tests {
     use super::*;
     use crate::launcher::Key;
 
-    fn fonts() -> FontSet {
+    pub(super) fn fonts() -> FontSet {
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS))
     }
 
-    fn view(n: usize) -> View {
+    pub(super) fn view(n: usize) -> View {
         View {
             mons: (0..n)
                 .map(|k| Mon {
@@ -1295,8 +1320,9 @@ mod tests {
             sel: 0,
             page: std::env::var("XIQ_PAGE").ok().and_then(|p| p.parse().ok()).unwrap_or(PAGE_BAR),
             bar_look: 0,
-            xic: None,
+            xic: std::env::var_os("XIQ_XIC").map(|_| Vec::new()),
             idle: Default::default(),
+            night: crate::services::nightlight::Kept { timed: true, ..Default::default() },
             niri: std::env::var_os("XIQ_NIRI").is_some(),
             monitors: Default::default(),
             kb: Default::default(),
@@ -1309,7 +1335,7 @@ mod tests {
 
     /// An app with one named monitor on an inert output object (a socket
     /// pair, no server) — enough for the panel's state machine.
-    fn one_monitor() -> AppState {
+    pub(super) fn one_monitor() -> AppState {
         let mut app = AppState { runner: None, ..Default::default() };
         let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
         std::mem::forget(peer);
@@ -1324,7 +1350,7 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
         // Autostart stays in 50–59 and Input in 60–69.
@@ -1396,13 +1422,14 @@ mod tests {
     #[test]
     fn on_xic_its_settings_have_a_section_a_page_and_controls_in_the_panel() {
         let f = fonts();
-        let setting = |name: &str, value: &str, shape: &str| crate::services::compositor::Setting { name: name.into(), value: value.into(), takes: "t".into(), shape: shape.into() };
+        let setting = |name: &str, value: &str, shape: &str| crate::services::compositor::Setting { name: name.into(), value: value.into(), takes: "t".into(), shape: shape.into(), default: Some("1".into()), kept: name == "n0" || name == "mode" };
         let settings: Vec<_> = (0..15).map(|i| setting(&format!("n{i}"), "4", "number 0 8 1")).chain([setting("mode", "snap", "choice snap center")]).collect();
         let plain = view(1);
         let v = View { page: PAGE_XIC, xic: Some(settings), ..plain.clone() };
         assert!(height(&v) > height(&plain));
         let mut scroll = 0;
         let (mut steps, mut choices) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        let mut resets = std::collections::BTreeSet::new();
         loop {
             let d = layout(&v, None, &f, &SetAnim::default(), scroll);
             for hit in &d.hits {
@@ -1413,6 +1440,11 @@ mod tests {
                         choices.insert((a, b));
                     }
                     24 => {}
+                    // The changed rows' reset button, clear of the label.
+                    92 => {
+                        resets.insert(a);
+                        assert!(hit.area.x > SIDE_W + PAD + 220, "{:?}", hit.area);
+                    }
                     _ => panic!("{k}"),
                 }
                 if k != 24 {
@@ -1427,6 +1459,16 @@ mod tests {
         }
         assert_eq!(steps.len(), 30, "down and up for every number");
         assert_eq!(choices.len(), 2);
+        assert_eq!(resets.into_iter().collect::<Vec<_>>(), [0, 15], "only what was changed");
+    }
+
+    #[test]
+    fn screens_off_is_not_offered_on_xic() {
+        let f = fonts();
+        let has = |v: &View| layout(v, None, &f, &SetAnim::default(), 0).items.iter().any(|it| matches!(it, Item::Text { text, .. } if text == "Screens off"));
+        let v = View { page: PAGE_LOCK, ..view(1) };
+        assert!(has(&v));
+        assert!(!has(&View { xic: Some(Vec::new()), ..v }));
     }
 
     #[test]
@@ -1549,6 +1591,7 @@ mod tests {
     /// `XIQ_PREVIEW=/tmp/s.ppm XIQ_SCALE=1.5 cargo test settings_preview -- --ignored`
     /// (also checks scaled drawing: the same layout, drawn larger).
     /// `XIQ_PAGE=n` picks a page, `XIQ_NIRI=1` shows the niri section,
+    /// `XIQ_XIC=1` xic's,
     /// `XIQ_SCROLL=n` scrolls the page's rows.
     #[test]
     #[ignore]

@@ -142,6 +142,11 @@ pub const GLOBALS: &[Global] = &[
         handlers::zwp_relative_pointer_manager_v1::bind,
     ),
     core(
+        Iface::ZwpPointerGesturesV1,
+        2,
+        handlers::zwp_pointer_gestures_v1::bind,
+    ),
+    core(
         Iface::ZwpKeyboardShortcutsInhibitManagerV1,
         1,
         handlers::zwp_keyboard_shortcuts_inhibit_manager_v1::bind,
@@ -174,7 +179,7 @@ pub const GLOBALS: &[Global] = &[
     // xic's shell's own.
     Global {
         iface: Iface::XicShellV1,
-        version: 4,
+        version: 5,
         privileged: true,
         enabled: config::SHELL_PROTOCOL,
         bind: handlers::xic_shell_v1::bind,
@@ -238,6 +243,10 @@ pub const GLOBALS: &[Global] = &[
         handlers::wp_content_type_manager_v1::bind,
     ),
     core(Iface::XdgWmDialogV1, 1, handlers::xdg_wm_dialog_v1::bind),
+    core(Iface::ZxdgExporterV1, 1, handlers::zxdg_exporter_v1::bind),
+    core(Iface::ZxdgImporterV1, 1, handlers::zxdg_importer_v1::bind),
+    core(Iface::ZxdgExporterV2, 1, handlers::zxdg_exporter_v2::bind),
+    core(Iface::ZxdgImporterV2, 1, handlers::zxdg_importer_v2::bind),
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so
