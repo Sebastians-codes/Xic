@@ -88,6 +88,27 @@ fn bit(button: u32) -> u8 {
 }
 
 impl Held {
+    /// The window is at `now`, by its client's doing maybe: that is what the
+    /// drag goes on from, but for what the pointer has already dragged.
+    fn placed(&mut self, now: Rect) {
+        let base = &mut self.target.rect;
+        let moving = self.dragged.0 || self.dragged.1;
+        match self.part {
+            Part::Whole if !moving => *base = now,
+            Part::Lift if !moving => {}
+            Part::Whole | Part::Lift => base.size = now.size,
+            Part::Tile(..) => {}
+            Part::Float(side, edge) => {
+                if side.is_none() || !self.dragged.0 {
+                    (base.loc.x, base.size.w) = (now.loc.x, now.size.w);
+                }
+                if edge.is_none() || !self.dragged.1 {
+                    (base.loc.y, base.size.h) = (now.loc.y, now.size.h);
+                }
+            }
+        }
+    }
+
     /// The layout action for where the pointer is, once it has gone far
     /// enough for one.
     fn wanted(&mut self) -> Option<Action> {
@@ -372,6 +393,14 @@ impl Grab {
             self.clicked = Some((held.target.window, now));
         }
         (kept, last)
+    }
+
+    /// Where the held window is now, told before each thing that may ask for
+    /// a change.
+    pub fn placed(&mut self, now: Rect) {
+        if let Some(held) = self.held.as_mut() {
+            held.placed(now);
+        }
     }
 
     /// The pointer moved, on monitor `monitor`.

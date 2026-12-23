@@ -84,7 +84,8 @@ the M2 layout spec and the default `config.rs`.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
   monitor. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
-  within the client's limits.
+  within the client's limits. One that makes itself another size meanwhile
+  keeps it, but for a side being dragged, which stays the pointer's.
 - An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
