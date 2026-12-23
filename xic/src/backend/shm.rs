@@ -51,6 +51,7 @@ pub fn length(fd: BorrowedFd<'_>) -> Option<u64> {
     }
 }
 
+#[derive(Debug)]
 pub struct Mapping {
     fd: OwnedFd,
     start: NonNull<u32>,
@@ -85,6 +86,17 @@ impl Mapping {
         Ok(Mapping { fd, start, pixels })
     }
 
+    /// Memory holding a copy of `words`. Written through the descriptor: the
+    /// kernel then neither clears each page first nor is trapped into for it,
+    /// which took most of the time for a picture of a monitor's size.
+    pub fn holding(words: &[u32]) -> io::Result<Self> {
+        let mapping = Self::new(words.len())?;
+        // SAFETY: the bytes of `words`, any of which are valid as `u8`.
+        let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 4) };
+        std::fs::File::from(mapping.share()?).write_all_at(bytes, 0)?;
+        Ok(mapping)
+    }
+
     /// A second descriptor of the memory, to hand to the other side.
     pub fn share(&self) -> io::Result<OwnedFd> {
         self.fd.try_clone()
@@ -93,6 +105,11 @@ impl Mapping {
     /// Size in bytes.
     pub fn bytes(&self) -> usize {
         self.pixels * 4
+    }
+
+    pub fn words(&self) -> &[u32] {
+        // SAFETY: as in `pixels`; nothing writes while this is borrowed.
+        unsafe { std::slice::from_raw_parts(self.start.as_ptr(), self.pixels) }
     }
 
     pub fn pixels(&mut self) -> &mut [u32] {
@@ -128,7 +145,19 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_is_held_both_mapped_and_through_the_descriptor() {
+        let words = [0x0102_0304, 5, 6];
+        let mapping = Mapping::holding(&words).unwrap();
+        assert_eq!(mapping.words(), words);
+        let mut bytes = [0; 4];
+        let file = std::fs::File::from(mapping.share().unwrap());
+        file.read_exact_at(&mut bytes, 4).unwrap();
+        assert_eq!(u32::from_ne_bytes(bytes), 5);
+    }
+
+    #[test]
     fn rejects_empty_and_absurd_sizes() {
+        assert!(Mapping::holding(&[]).is_err());
         assert!(Mapping::new(0).is_err());
         assert!(Mapping::new(usize::MAX / 2).is_err());
     }

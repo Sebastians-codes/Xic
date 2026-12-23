@@ -333,9 +333,7 @@ impl Nested {
             Painter::Cpu => capture::cpu(scene, picture, pixels),
             Painter::Awaiting(_) => Err("the renderer has not started".to_owned()),
             Painter::Gpu(window) => {
-                let drawn = window
-                    .renderer
-                    .capture_start(scene, picture.dmabuf(), pixels);
+                let drawn = window.renderer.picture_start(scene, &picture, pixels);
                 drawn.map_err(|e| e.to_string())
             }
         }

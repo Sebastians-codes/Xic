@@ -99,14 +99,16 @@ pub fn each(
     texture: impl Fn(SurfaceKey) -> Option<Texture>,
     emit: impl FnMut(Instance),
 ) {
-    each_below(scene, scene.elements.len(), areas, texture, |_| None, emit);
+    let all = scene.elements.len();
+    each_below(scene, (all, true), areas, texture, |_| None, emit);
 }
 
-/// The same of the first `count` elements only, with `blurred` saying which
-/// texture holds a surface's blurred picture.
+/// The same of the first `count` elements only, on `black` or on whatever is
+/// there, with `blurred` saying which texture holds a surface's blurred
+/// picture.
 pub fn each_below(
     scene: &Scene,
-    count: usize,
+    (count, black): (usize, bool),
     areas: &[Rect],
     texture: impl Fn(SurfaceKey) -> Option<Texture>,
     blurred: impl Fn(SurfaceKey) -> Option<u32>,
@@ -115,7 +117,8 @@ pub fn each_below(
     let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
     for &area in areas {
         let area = intersection(area, screen);
-        flat(area, [0, 0, 0, 255]).into_iter().for_each(&mut emit);
+        let under = flat(area, [0, 0, 0, 255]).filter(|_| black);
+        under.into_iter().for_each(&mut emit);
         for element in scene.elements.iter().take(count) {
             let seen = intersection(element.bounds(), area);
             if seen.size.w <= 0 || seen.size.h <= 0 {

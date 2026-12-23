@@ -1,4 +1,4 @@
-//! The clipboard for tools without a window, as the screenshot binds use it.
+//! The clipboard for tools without a window, as `xic shot` uses it.
 
 mod client;
 

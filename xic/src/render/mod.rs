@@ -6,6 +6,7 @@ pub mod blur;
 pub mod capture;
 pub mod choice;
 pub mod cpu;
+pub mod glyphs;
 pub mod overlay;
 pub mod round;
 pub mod scale;

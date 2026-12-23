@@ -15,6 +15,36 @@ pub fn monotonic() -> Duration {
     read(libc::CLOCK_MONOTONIC)
 }
 
+/// A time as a clock on the wall and a calendar tell it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Date {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+}
+
+/// Now, where the user is.
+pub fn local() -> Date {
+    // SAFETY: plain numbers and a pointer, for which zero is a value.
+    let mut told: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both are ours for the call; `told` stays zero if it fails.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        libc::localtime_r(&raw const now, &raw mut told);
+    }
+    Date {
+        year: told.tm_year + 1900,
+        month: told.tm_mon + 1,
+        day: told.tm_mday,
+        hour: told.tm_hour,
+        minute: told.tm_min,
+        second: told.tm_sec,
+    }
+}
+
 /// Notes in the frame trace (`server/frame_trace.rs`) that picture `picture`
 /// of `monitor` went to the display or the host just now, its GPU work done
 /// or handed along with it.

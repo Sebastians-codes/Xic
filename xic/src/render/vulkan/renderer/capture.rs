@@ -12,7 +12,7 @@ use super::super::Error;
 use super::super::buffer::Buffer;
 use super::super::image::Image;
 use super::{At, Renderer};
-use crate::render::capture::Progress;
+use crate::render::capture::{Picture, Progress};
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::surface::dmabuf::Dmabuf;
@@ -47,6 +47,20 @@ impl Taking {
 }
 
 impl Renderer {
+    /// Starts drawing `scene` into `picture`: see [`Renderer::capture_start`].
+    pub fn picture_start(
+        &mut self,
+        scene: &Scene,
+        picture: &Picture<'_>,
+        pixels: &mut impl Pixels,
+    ) -> Result<(), Error> {
+        match *picture {
+            Picture::Memory { .. } => self.capture_start(scene, None, pixels),
+            Picture::Dmabuf(dmabuf) => self.capture_start(scene, Some(dmabuf), pixels),
+            Picture::Kept { key, opaque } => self.keep_start(scene, (key, opaque), pixels),
+        }
+    }
+
     /// Starts drawing `scene` for a program that captures it, into its
     /// dmabuf `into` or to be read back. The GPU is to be idle: else this
     /// waits for it.
@@ -62,9 +76,21 @@ impl Renderer {
             None => self.own_capture(scene)?,
             Some(dmabuf) => self.imported_capture(scene, dmabuf)?,
         };
+        self.take_start(at, into.is_none(), scene, pixels)
+    }
+
+    /// Starts drawing a picture aside, `read` back or not.
+    pub(super) fn take_start(
+        &mut self,
+        at: At,
+        read: bool,
+        scene: &Scene,
+        pixels: &mut impl Pixels,
+    ) -> Result<(), Error> {
+        self.taking.started = None;
         let whole = [Rect::new(0, 0, scene.size.w, scene.size.h)];
         self.draw_at(at, scene, &whole, pixels)?;
-        self.taking.started = Some(into.is_none());
+        self.taking.started = Some(read);
         self.taking.done = false;
         self.taking.fence = self.commands.take_fence();
         if self.taking.fence.is_none() && self.commands.watched().is_none() {
@@ -118,6 +144,15 @@ impl Renderer {
         }
     }
 
+    /// Lets go of what captures read back were drawn into, a picture of a
+    /// monitor's size and more, unless one is on its way.
+    pub fn forget_captures(&mut self) {
+        if !self.flying() {
+            self.captures.retain(|c| c.of.is_some());
+            self.taking.words = None;
+        }
+    }
+
     fn own_capture(&mut self, scene: &Scene) -> Result<At, Error> {
         let length = scene.size.w.max(1) as usize * scene.size.h.max(1) as usize;
         if self.taking.words.as_ref().is_none_or(|b| b.words != length) {
@@ -129,7 +164,9 @@ impl Renderer {
             return Ok(At::Capture(index));
         }
         self.captures.retain(|c| c.of.is_some());
-        let image = Image::offscreen(&self.device, self.commands.pool, scene.size)?;
+        let mut image = Image::offscreen(&self.device, self.commands.pool, scene.size)?;
+        // A window alone doesn't cover all of it.
+        image.cleared = true;
         self.keep(Capture { of: None, image })
     }
 

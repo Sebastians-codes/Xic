@@ -128,6 +128,45 @@ fn losing_the_keyboard_releases_what_was_held() {
 }
 
 #[test]
+fn a_key_held_as_the_picker_opens_is_released_once() {
+    const PRINT: u32 = 99;
+    const ESC: u32 = 1;
+    for after_leaving in [false, true] {
+        let (mut server, mut c, _) = typing();
+        let held = |pressed| Event::Key { code: A, pressed };
+        send(&mut server, held(true));
+        tap(&mut server, PRINT);
+        assert!(server.desktop().picking());
+        if after_leaving {
+            tap(&mut server, ESC);
+        }
+        send(&mut server, held(false));
+        c.roundtrip(&mut server);
+        let key = |pressed| Seen::Key { key: A, pressed };
+        assert_eq!(keys(&c), [&key(true), &key(false)]);
+    }
+}
+
+#[test]
+fn a_key_past_the_most_held_is_neither_pressed_nor_released() {
+    let (mut server, mut c, _) = typing();
+    // Codes no keyboard has, so that no bind takes one.
+    let codes = 600..700;
+    for pressed in [true, false] {
+        for code in codes.clone() {
+            send(&mut server, Event::Key { code, pressed });
+        }
+    }
+    c.roundtrip(&mut server);
+    let count = |down| {
+        let same = |e: &&&Seen| matches!(e, Seen::Key { pressed, .. } if *pressed == down);
+        keys(&c).iter().filter(same).count()
+    };
+    assert!(count(true) < codes.len());
+    assert_eq!(count(true), count(false));
+}
+
+#[test]
 fn the_hosts_keymap_and_repeat_reach_keyboards_already_there() {
     let (mut server, mut c, _) = typing();
     server.input(Input::Keymap(pool_file(64), 64));
@@ -260,6 +299,25 @@ fn a_held_button_keeps_the_pointer_with_its_surface() {
     assert!(!c.seen.contains(&Seen::Unpointed(window.surface)));
     button(&mut server, &mut c, false);
     assert!(c.seen.contains(&Seen::Unpointed(window.surface)));
+}
+
+#[test]
+fn a_button_that_cancels_the_picker_or_is_held_as_it_leaves_is_not_released() {
+    const PRINT: u32 = 99;
+    for (code, esc) in [(LEFT_BUTTON + 1, false), (LEFT_BUTTON, true)] {
+        let (mut server, mut c, ..) = pointing(100, 100);
+        point(&mut server, &mut c, AT + 10, AT + 10);
+        tap(&mut server, PRINT);
+        for pressed in [true, false] {
+            send(&mut server, Event::Button { code, pressed });
+            if esc {
+                tap(&mut server, key::ESC);
+            }
+            assert!(!server.desktop().picking());
+        }
+        c.roundtrip(&mut server);
+        assert!(!c.seen.iter().any(|e| matches!(e, Seen::Button { .. })));
+    }
 }
 
 #[test]

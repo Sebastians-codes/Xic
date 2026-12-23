@@ -251,6 +251,76 @@ fn accepts_black_for_a_screen_share_where_the_monitor_shows_a_hidden_window() {
     assert_eq!(u32::from_ne_bytes(pixel) & 0x00ff_ffff, 0);
 }
 
+/// A trusted viewer, and a window hidden from shares that fills the 64x48
+/// screen in red, settled.
+fn secret() -> (EventLoop, TestClient, Shell) {
+    let mut server = EventLoop::headless(Settings::default());
+    server.input(Input::Backend(Event::Resized(Size { w: 64, h: 48 })));
+    server.use_rules(RULES);
+    let mut c = TestClient::connect_trusted(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let s = c.shell();
+    c.roundtrip(&mut server);
+    let window = c.unmapped(s);
+    app_id(&mut c, window, "secret");
+    c.commit(window.surface);
+    c.pump(&mut server);
+    c.acknowledge(window.xdg);
+    let (drawn, _) = c.picture(s.graphics, (64, 48), 0x00ff_0000);
+    c.attach(window.surface, Some(drawn));
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    settle(&mut server);
+    (server, c, s)
+}
+
+fn settle(server: &mut EventLoop) {
+    while server.desktop().animating() {
+        server.advance(Duration::from_millis(16));
+        server.frame();
+    }
+}
+
+/// The picker open, with the pointer beside the window, so that the monitor's
+/// picture shows, or on it, so that its own does.
+fn picking(server: &mut EventLoop, marked: bool) {
+    const PRINT: u32 = 99;
+    let at = if marked { 32 } else { 0 };
+    server.input(Input::Backend(Event::Pointer { x: at, y: at / 2 }));
+    for pressed in [true, false] {
+        let code = PRINT;
+        server.input(Input::Backend(Event::Key { code, pressed }));
+    }
+    server.turn(Some(Duration::ZERO)).unwrap();
+    assert!(server.desktop().picking());
+    settle(server);
+}
+
+fn middle(server: &mut EventLoop) -> u32 {
+    server.picture().1[64 * 24 + 32] & 0x00ff_ffff
+}
+
+/// The picker shows the very pictures that are saved.
+#[test]
+fn accepts_black_for_a_hidden_window_in_what_a_screenshot_saves() {
+    for marked in [false, true] {
+        let (mut server, _c, _) = secret();
+        assert_ne!(middle(&mut server), 0);
+        picking(&mut server, marked);
+        assert_eq!(middle(&mut server), 0, "marked: {marked}");
+    }
+}
+
+#[test]
+fn accepts_black_for_a_screen_share_while_a_screenshot_is_picked() {
+    for marked in [false, true] {
+        let (mut server, mut c, s) = secret();
+        picking(&mut server, marked);
+        assert_eq!(captured(&mut server, &mut c, s), 0, "marked: {marked}");
+    }
+}
+
 /// What a capture of the 64x48 screen has in its middle.
 fn captured(server: &mut EventLoop, c: &mut TestClient, s: Shell) -> u32 {
     let capture = c.capture_globals();
