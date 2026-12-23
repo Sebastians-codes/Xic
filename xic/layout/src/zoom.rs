@@ -10,9 +10,12 @@ pub struct Zoom {
 }
 
 impl Zoom {
-    /// Shrunk about `middle`, then `down` lower.
-    pub(crate) fn about(middle: (f64, f64), scale: f64, down: f64) -> Self {
-        let offset = (middle.0 * (1.0 - scale), middle.1 * (1.0 - scale) + down);
+    /// Shrunk about `middle`, then moved `by`.
+    pub(crate) fn about(middle: (f64, f64), scale: f64, by: (f64, f64)) -> Self {
+        let offset = (
+            middle.0 * (1.0 - scale) + by.0,
+            middle.1 * (1.0 - scale) + by.1,
+        );
         Zoom { scale, offset }
     }
 
@@ -91,7 +94,7 @@ mod tests {
 
     #[test]
     fn counted_from_elsewhere_it_draws_at_the_same_place() {
-        let zoom = Zoom::about((2000.0, 500.0), 0.25, 100.0);
+        let zoom = Zoom::about((2000.0, 500.0), 0.25, (0.0, 100.0));
         let origin = Point { x: 1600, y: 0 };
         let among_all = zoom.rect(Rect::new(1700, 40, 400, 400));
         let own = zoom.local(origin).rect(Rect::new(100, 40, 400, 400));

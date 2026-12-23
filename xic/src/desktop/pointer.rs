@@ -24,6 +24,7 @@ impl Desktop {
     pub(super) fn lose_pointer(&mut self) {
         self.cancel_drag();
         (self.pointer, self.over, self.hovered) = (None, None, None);
+        self.shown.forget_buttons();
     }
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) {

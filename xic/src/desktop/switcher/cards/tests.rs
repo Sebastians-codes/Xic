@@ -119,3 +119,25 @@ fn the_chosen_ones_ring_is_as_far_from_the_titles_as_the_others_and_touches_noth
         }
     }
 }
+
+#[test]
+fn marks_stand_where_there_are_more_windows_clear_of_the_cards() {
+    for n in [1, 3, 20] {
+        for size in [(1600, 1000), (500, 1000), (3000, 500)] {
+            let windows = windows(n, size);
+            for chosen in 0..n {
+                let cards = laid_out(&windows, chosen);
+                let (first, last) = (cards.shown[0], cards.shown[cards.shown.len() - 1]);
+                let [before, after] = cards.more;
+                assert_eq!(before.is_some(), first.window > 0);
+                assert_eq!(after.is_some(), last.window + 1 < n);
+                for mark in [before, after].into_iter().flatten() {
+                    assert!(inside(cards.panel, mark), "{mark:?} in {:?}", cards.panel);
+                }
+                let ring = AROUND;
+                assert!(before.is_none_or(|m| m.right() < first.picture.loc.x - ring));
+                assert!(after.is_none_or(|m| m.loc.x > last.picture.right() + ring));
+            }
+        }
+    }
+}

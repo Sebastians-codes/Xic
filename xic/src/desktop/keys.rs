@@ -26,7 +26,7 @@ impl Desktop {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
         // Esc ends a drag, and is no client's.
-        if code == key::ESC && self.drag_cursor().is_some() {
+        if code == key::ESC && self.drag_cursor().is_some() && !self.grab.pressed_small() {
             self.cancel_drag();
             self.swallow(code);
             return;
