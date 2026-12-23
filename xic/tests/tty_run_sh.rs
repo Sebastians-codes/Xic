@@ -93,8 +93,9 @@ fn rejects_a_terminal_that_is_no_virtual_one() {
     assert_eq!(read(&dir, "runs"), "");
 }
 
-/// An xic that stays, for two seconds at most: asked to end it does as
-/// `on_term` says.
+/// An xic that stays: asked to end it does as `on_term` says. It gives up after
+/// ten seconds or more, so that a broken script fails a test and does not hang
+/// it.
 fn staying(on_term: &str) -> String {
     format!(
         r#"#!/bin/sh
@@ -102,8 +103,9 @@ dir=$(dirname "$0")
 echo "$*" >>"$dir/runs"
 [ "$1" = vt-restore ] && exit 0
 trap {on_term} TERM
+: >"$dir/ready"
 tries=0
-while [ $tries -lt 80 ]; do sleep 0.02; tries=$((tries + 1)); done
+while [ $tries -lt 500 ]; do sleep 0.02; tries=$((tries + 1)); done
 exit 9
 "#
     )
@@ -115,11 +117,39 @@ fn watched(dir: &Path, xic: &str, timeout: &str) -> Output {
     start(dir, xic, "/dev/tty3", "", &envs)
 }
 
+/// Stands in for `sleep`, so that the watchdog's two waits end when something
+/// has happened, however loaded the machine is: its time (7) once xic can be
+/// asked to end, its grace (9) once xic has been asked and stayed, which the
+/// file `stayed` says. Any other sleep is a real one.
+const SLEEP: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+case $1 in
+    7) until [ -e "$dir/ready" ]; do /bin/sleep 0.02; done ;;
+    9) until [ -e "$dir/stayed" ]; do /bin/sleep 0.02; done ;;
+    *) exec /bin/sleep "$@" ;;
+esac
+"#;
+
+/// Runs `xic` under the script with a watchdog whose waits are `SLEEP`'s.
+fn asked_by_watchdog(dir: &Path, xic: &str) -> Output {
+    let sleep = dir.join("sleep");
+    fs::write(&sleep, SLEEP).unwrap();
+    fs::set_permissions(&sleep, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let envs = [
+        ("PATH", path.as_str()),
+        ("XIC_TTY_TIMEOUT", "7"),
+        ("XIC_TTY_GRACE", "9"),
+    ];
+    start(dir, xic, "/dev/tty3", "", &envs)
+}
+
 #[test]
 fn a_watchdog_asks_xic_to_end_after_its_time_and_the_terminal_comes_back() {
     let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-timeout");
+    // It ends when asked, so its grace never runs out.
     let xic = staying(r#"'echo asked >>"$dir/runs"; exit 0'"#);
-    let output = watched(&dir, &xic, "0.1");
+    let output = asked_by_watchdog(&dir, &xic);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(read(&dir, "runs"), "--backend tty\nasked\nvt-restore\n");
     assert!(read(&dir, "log").contains("asking xic to end"));
@@ -128,9 +158,10 @@ fn a_watchdog_asks_xic_to_end_after_its_time_and_the_terminal_comes_back() {
 #[test]
 fn a_watchdog_kills_an_xic_that_does_not_end_when_asked() {
     let dir = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "tty-hung");
-    let output = watched(&dir, &staying("''"), "0.1");
+    let xic = staying(r#"'echo asked >>"$dir/runs"; : >"$dir/stayed"'"#);
+    let output = asked_by_watchdog(&dir, &xic);
     assert_eq!(output.status.code(), Some(137), "{output:?}");
-    assert_eq!(read(&dir, "runs"), "--backend tty\nvt-restore\n");
+    assert_eq!(read(&dir, "runs"), "--backend tty\nasked\nvt-restore\n");
     assert!(read(&dir, "log").contains("killing it"));
 }
 
