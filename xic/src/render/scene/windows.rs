@@ -69,7 +69,8 @@ fn lit(stage: Stage<'_>, window: WindowId) -> f32 {
 /// Where a window of the stage's monitor is drawn, if `reach` of it shows:
 /// its rectangle, or all its shadow covers.
 fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Option<Rect> {
-    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let all = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let whole = stage.sight.unwrap_or(all);
     let rect = local(stage.layout.drawn(window)?, stage.origin);
     let seen = intersection(reach(rect), whole).size;
     (seen.w > 0 && seen.h > 0).then_some(rect)
@@ -144,7 +145,12 @@ pub(super) fn floats(
     ringed: bool,
     hint: &mut Option<[Element; 2]>,
 ) {
+    let small = stage.layout.carried_small().map(|c| c.0);
     for window in floating(stage, workspace) {
+        // Carried across the overview it goes over all the rows.
+        if small == Some(window) {
+            continue;
+        }
         let strength = stage.look.shadow.floating_at(lit(stage, window));
         if stage.layout.carried() == Some(window) {
             elements.extend(hint.take().into_iter().flatten());
@@ -158,7 +164,7 @@ pub(super) fn floats(
 }
 
 /// Appends one window where it is drawn.
-fn append(
+pub(super) fn append(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     window: WindowId,

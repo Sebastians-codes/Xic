@@ -60,6 +60,14 @@ pub(super) fn focus_ring(look: &Look, rect: Rect, around: bool, lit: f32) -> Opt
     Some(ring)
 }
 
+/// A ring in the focus ring's colours, just inside `rect`.
+pub fn ring(look: &Look, rect: Rect, radius: i32, width: i32) -> Element {
+    let mut ring = Element::new(ring_content(look, width), rect, look.focus_ring);
+    ring.opacity = look.ring_opacity;
+    ring.corner_radius = radius;
+    ring
+}
+
 /// A frame of this width in the ring's colours.
 pub(super) fn ring_content(look: &Look, width: i32) -> Content {
     match look.focus_ring_end == look.focus_ring {

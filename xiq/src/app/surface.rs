@@ -29,10 +29,12 @@ pub enum Kind {
     Dock,
     /// The settings panel.
     Settings,
+    /// The titles of the compositor's cards (Alt+Tab on xic).
+    Titles,
 }
 
 /// Number of distinct [`Kind`]s (`Kind::code` < this; 5 bits in `sid`).
-pub const KINDS: usize = 11 + W::ALL.len();
+pub const KINDS: usize = 12 + W::ALL.len();
 
 impl Kind {
     /// Dense code: 0 = bar, then the panels, then one per widget.
@@ -50,6 +52,7 @@ impl Kind {
             Kind::Carousel => 8 + W::ALL.len(),
             Kind::Dock => 9 + W::ALL.len(),
             Kind::Settings => 10 + W::ALL.len(),
+            Kind::Titles => 11 + W::ALL.len(),
         }
     }
 
@@ -66,6 +69,7 @@ impl Kind {
             c if c == 8 + W::ALL.len() => Kind::Carousel,
             c if c == 9 + W::ALL.len() => Kind::Dock,
             c if c == 10 + W::ALL.len() => Kind::Settings,
+            c if c == 11 + W::ALL.len() => Kind::Titles,
             _ => Kind::Bar,
         }
     }
@@ -118,6 +122,7 @@ pub struct Drop {
     pub hits: Vec<Hit>,
     /// Unrolled height of the last frame (skip redrawing 0 -> 0).
     pub(super) drawn_h: Option<u32>,
+    /// The cards' titles: their row's top and height last sent.
     /// Widgets: margins (left, top) last committed, and whether the surface
     /// is on the Top layer (while detaching) rather than Bottom.
     pub(super) pos: Option<(i32, i32)>,
@@ -775,5 +780,8 @@ mod tests {
         assert_eq!(unsid(sid(3, Kind::Np)), (3, Kind::Np));
         assert_eq!(unsid(sid(5, Kind::Cal)), (5, Kind::Cal));
         assert_eq!(unsid(sid(0, Kind::Bar)), (0, Kind::Bar));
+        assert_eq!(unsid(sid(2, Kind::Titles)), (2, Kind::Titles));
+        assert_eq!(Kind::Titles.code() + 1, KINDS);
+        assert!(KINDS <= 32, "5 bits");
     }
 }

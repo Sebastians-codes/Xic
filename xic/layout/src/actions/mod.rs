@@ -210,6 +210,8 @@ pub enum Action {
     },
     /// Opens or closes the overview of the focused monitor.
     Overview(bool),
+    /// Opens it, or closes the one that is open or opening.
+    ToggleOverview,
     /// Holds the overview this far open, 0 to 1, as a finger drags it.
     OverviewAt(f64),
     /// Another workspace comes to the middle of the overview.
@@ -284,6 +286,7 @@ impl Layout {
             Action::LetGo { velocity, throw } => self.let_go(velocity, throw, now),
             Action::Tick => {}
             Action::Overview(open) => self.set_overview(open, now),
+            Action::ToggleOverview => self.set_overview(!self.overview_open(), now),
             Action::OverviewAt(progress) => self.set_overview_progress(progress),
             Action::OverviewScroll(to) => {
                 let by = if to == Vertical::Up { -1 } else { 1 };

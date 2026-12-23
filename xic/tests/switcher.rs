@@ -3,8 +3,10 @@
 
 mod client;
 
+use std::time::Duration;
+
 use client::{Seen, Shell, TestClient, pool_file, screen};
-use wire::proto::xdg_toplevel;
+use wire::proto::{Iface, xdg_surface, xdg_toplevel};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -18,6 +20,8 @@ struct App {
     s: Shell,
     pointer: u32,
     surface: u32,
+    xdg: u32,
+    toplevel: u32,
 }
 
 fn open(server: &mut EventLoop) -> App {
@@ -53,6 +57,8 @@ fn open_named(server: &mut EventLoop, [before, after]: [Option<&str>; 2]) -> App
         s,
         pointer,
         surface: window.surface,
+        xdg: window.xdg,
+        toplevel: window.toplevel,
     }
 }
 
@@ -236,4 +242,96 @@ fn alt_grave_groups_by_the_app_id_said_before_or_after_mapping() {
     hear(&mut server, &mut a);
     assert_eq!(heard(&a[0]), [Heard::In]);
     assert_eq!(heard(&a[1]), []);
+}
+
+/// App `at` asks for a frame; whether the next refresh answers it.
+fn drew(server: &mut EventLoop, app: &mut App) -> bool {
+    app.c.seen.clear();
+    let callback = app.c.frame(app.surface);
+    app.c.commit(app.surface);
+    app.c.roundtrip(server);
+    server.frame();
+    app.c.roundtrip(server);
+    app.c.seen.contains(&Seen::Done(callback))
+}
+
+/// More apps than the monitor shows, the strip at rest: the first is off it.
+fn many() -> (EventLoop, Vec<App>) {
+    let (mut server, mut a) = apps(6);
+    server.advance(Duration::from_secs(2));
+    send(&mut server, Event::Frame);
+    hear(&mut server, &mut a);
+    forget(&mut a);
+    (server, a)
+}
+
+/// Alt+Tab held until the cards are there.
+fn cards(server: &mut EventLoop) {
+    press(server, ALT, true);
+    tap(server, TAB);
+    server.advance(Duration::from_millis(120));
+}
+
+#[test]
+fn a_hidden_window_on_a_card_draws_until_the_cards_go() {
+    let (mut server, mut a) = many();
+    assert!(!drew(&mut server, &mut a[0]), "it is off the monitor");
+    a[0].c.seen.clear();
+    cards(&mut server);
+    a[0].c.roundtrip(&mut server);
+    let told = |e: &Seen| matches!(e, Seen::Configured { .. } | Seen::Entered { .. });
+    assert!(!a[0].c.seen.iter().any(told), "{:?}", a[0].c.seen);
+    assert!(drew(&mut server, &mut a[0]));
+    tap(&mut server, key::ESC);
+    assert!(!drew(&mut server, &mut a[0]));
+    press(&mut server, ALT, false);
+}
+
+#[test]
+fn a_hidden_window_gone_to_goes_on_drawing() {
+    let (mut server, mut a) = many();
+    cards(&mut server);
+    for _ in 0..4 {
+        tap(&mut server, TAB);
+    }
+    press(&mut server, ALT, false);
+    hear(&mut server, &mut a);
+    assert!(heard(&a[0]).contains(&Heard::In));
+    assert!(drew(&mut server, &mut a[0]));
+}
+
+/// The app's window goes, and another is made of the same surface.
+fn reopen(server: &mut EventLoop, app: &mut App) {
+    let App { c, s, .. } = app;
+    let (surface, old, toplevel) = (app.surface, app.xdg, app.toplevel);
+    c.send(|out| xdg_toplevel::req::destroy(out, toplevel));
+    c.send(|out| xdg_surface::req::destroy(out, old));
+    c.attach(surface, None);
+    c.commit(surface);
+    let xdg = c.xdg_surface(*s, surface);
+    let toplevel = c.new_object(Iface::XdgToplevel);
+    c.send(|out| xdg_surface::req::get_toplevel(out, xdg, toplevel));
+    c.commit(surface);
+    c.pump(server);
+    c.acknowledge(xdg);
+    let buffer = c.buffer(s.graphics);
+    c.attach(surface, Some(buffer));
+    c.commit(surface);
+    c.roundtrip(server);
+}
+
+#[test]
+fn a_window_made_anew_while_its_card_showed_draws_only_when_seen() {
+    let (mut server, mut a) = many();
+    cards(&mut server);
+    assert!(drew(&mut server, &mut a[0]), "it is on a card");
+    reopen(&mut server, &mut a[0]);
+    tap(&mut server, key::ESC);
+    press(&mut server, ALT, false);
+    alt_tab(&mut server, 5);
+    server.advance(Duration::from_secs(2));
+    send(&mut server, Event::Frame);
+    hear(&mut server, &mut a);
+    assert!(heard(&a[1]).contains(&Heard::In));
+    assert!(!drew(&mut server, &mut a[0]), "it is off the monitor");
 }
