@@ -126,6 +126,9 @@ pub trait Backend {
     /// Gives a compositor drawn over the shell's own protocol the theme's
     /// colours; the others read a file (`export_theme`).
     fn theme(&self, _accent: Rgba, _background: Rgba) {}
+    /// The theme's colours were picked by hand: the next `theme` sends them
+    /// though they were sent before.
+    fn theme_again(&self) {}
     /// Lock or end the session, where the compositor itself is asked; false
     /// where a command does that.
     fn session(&self, _: SessionAct) -> bool {

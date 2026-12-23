@@ -270,6 +270,10 @@ fn the_theme_is_set_once_and_again_when_it_changes() {
     assert_eq!(fake.asked(), []);
     backend.theme(rose, ink);
     assert_eq!(fake.asked(), THEMED);
+    // Picked again by hand: over whatever was set on xic since.
+    backend.theme_again();
+    backend.theme(rose, ink);
+    assert_eq!(fake.asked(), THEMED);
 }
 
 #[test]
