@@ -22,7 +22,7 @@ fn size((w, h): (i32, i32)) -> Size {
 impl Desktop {
     /// Takes a client's window into the layout.
     pub(super) fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) {
-        self.clients.arriving = Some(window);
+        self.clients.arriving = Some((window, about.app));
         let set = about.set;
         let fullscreen = set.fullscreen.unwrap_or(fullscreen);
         let float = !fullscreen && set.floats(about.dialog);

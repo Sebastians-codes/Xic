@@ -37,6 +37,8 @@ pub struct About {
     pub parent: Option<WindowRef>,
     /// What the window rules set.
     pub set: Set,
+    /// A hash of its app id; 0 with none.
+    pub app: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +60,11 @@ pub enum Wish {
         window: WindowRef,
         min: (i32, i32),
         max: (i32, i32),
+    },
+    /// A mapped window has said anew which app it is of.
+    App {
+        window: WindowRef,
+        app: u64,
     },
     Unmapped(WindowRef),
     /// Rules match a mapped window that did not before.

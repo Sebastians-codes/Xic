@@ -7,7 +7,7 @@ use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
 use super::Desktop;
 use super::settling::Settling;
-use crate::server::{NewSizes, Order, WindowRef, Wish};
+use crate::server::{ClientId, NewSizes, Order, WindowRef, Wish};
 
 /// What an action means for the keyboard of a window waiting to be taken in.
 #[derive(Clone, Copy)]
@@ -30,10 +30,12 @@ impl Deed {
 
 #[derive(Default)]
 pub(super) struct Clients {
-    /// The layout's name for each client window.
-    windows: Vec<(WindowId, WindowRef)>,
+    /// The layout's name for each client window, and its app id's hash.
+    windows: Vec<(WindowId, WindowRef, u64)>,
     /// The window being opened for a client right now.
-    pub(super) arriving: Option<WindowRef>,
+    pub(super) arriving: Option<(WindowRef, u64)>,
+    /// Nobody is to have the keyboard: Alt+Tab is choosing.
+    held_back: bool,
     pub(super) settling: Settling,
     /// The client window the layout has focused.
     focused: Option<WindowRef>,
@@ -57,7 +59,7 @@ impl Clients {
         match effect {
             Effect::Opened(window) => {
                 let client = self.arriving.take();
-                self.windows.extend(client.map(|c| (window, c)));
+                self.windows.extend(client.map(|(c, app)| (window, c, app)));
             }
             Effect::Configure {
                 window,
@@ -94,7 +96,24 @@ impl Clients {
     /// where the layout's focus is.
     fn turn_keyboard(&mut self) {
         let to = self.settling.keyboard.or(self.focused);
-        self.orders.push(Order::Focus(to));
+        self.orders
+            .push(Order::Focus(to.filter(|_| !self.held_back)));
+    }
+
+    /// Takes the keyboard from every window, or lets it go back.
+    pub fn hold_keyboard(&mut self, held_back: bool) {
+        self.held_back = held_back;
+        self.turn_keyboard();
+    }
+
+    /// What tells one app's windows from another's: the app id, or with none
+    /// the client. xic's own are one app.
+    pub fn app(&self, window: WindowId) -> (u64, Option<ClientId>) {
+        match self.windows.iter().find(|w| w.0 == window) {
+            Some(&(_, client, 0)) => (0, Some(client.client)),
+            Some(&(_, _, app)) => (app, None),
+            None => (0, None),
+        }
     }
 
     /// Of the orders from `told` on, only the last word on the keyboard.
@@ -148,6 +167,13 @@ impl Desktop {
                 }
                 false => self.arrive(window, fullscreen, about),
             },
+            Wish::App { window, app } => {
+                let found = self.clients.windows.iter_mut().find(|w| w.1 == window);
+                if let Some(found) = found {
+                    found.2 = app;
+                }
+                self.clients.settling.named(window, app);
+            }
             Wish::Resized { window, size } => {
                 if let Some(window) = self.clients.window(window) {
                     let size = Size {
@@ -274,7 +300,7 @@ impl Desktop {
         let floats = shown.flat_map(|ws| ws.floating().iter().rev());
         let floats = floats.filter_map(|&w| self.in_sight(w, self.clients.of(w)?));
         let windows = self.clients.windows.iter();
-        let tiles = windows.filter_map(|&(window, client)| self.in_sight(window, client));
+        let tiles = windows.filter_map(|&(window, client, _)| self.in_sight(window, client));
         let floats = floats.map(|(_, on)| on);
         floats.chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
     }
