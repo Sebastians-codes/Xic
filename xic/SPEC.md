@@ -209,6 +209,9 @@ leaving it covers the monitor as before.
   Under each are its icon and title, drawn by the shell into a surface xic
   shows with the cards and at no other time (`titles_surface`); without the
   shell, or while it is late, the cards show without them.
+  The panel behind them is thin over a blur of what it covers; where nothing
+  blurs (the setting off, or the CPU renderer) it is nearly opaque, so the
+  titles read over a white window.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.
