@@ -185,6 +185,10 @@ impl Layout {
             let Some(screen) = self.screen_of(WorkspaceId(i)) else {
                 continue;
             };
+            // A strip fingers hold is wherever they have it.
+            if self.holds(WorkspaceId(i)) {
+                continue;
+            }
             let view = &ws.view;
             let detail = || {
                 format!(

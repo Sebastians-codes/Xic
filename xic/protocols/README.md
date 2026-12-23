@@ -30,6 +30,7 @@ packages; their license headers must stay intact.
 | presentation-time.xml | wp_presentation 3 | wayland-protocols stable | when a frame was shown |
 | pointer-constraints-unstable-v1.xml | zwp_pointer_constraints_v1 1 | wayland-protocols unstable | pointer lock and confinement, asked of the host too |
 | relative-pointer-unstable-v1.xml | zwp_relative_pointer_manager_v1 1 | wayland-protocols unstable | motion without a position, for games |
+| pointer-gestures-unstable-v1.xml | zwp_pointer_gestures_v1 2 | wayland-protocols unstable | pinch and swipe for apps; no hold (version 3) |
 | ext-session-lock-v1.xml | ext_session_lock_manager_v1 1 | wayland-protocols staging | the lock screen, for programs xic starts |
 | ext-image-capture-source-v1.xml | ext_image_capture_source_v1 1, ext_output_image_capture_source_manager_v1 1 | wayland-protocols staging | what can be captured: monitors |
 | ext-image-copy-capture-v1.xml | ext_image_copy_capture_manager_v1 1 | wayland-protocols staging | screenshots and screen sharing, for the portal |

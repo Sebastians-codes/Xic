@@ -11,6 +11,7 @@ use crate::render::scene::{self, Content, Element, Scene};
 impl Desktop {
     pub fn set_locked(&mut self, locked: bool) {
         if locked != self.locked {
+            self.end_gesture();
             self.locked = locked;
             self.repeat.stop();
             self.end_switch(false);
@@ -45,5 +46,6 @@ impl Desktop {
         scene::shift(&mut scene.elements[1..], monitor.origin());
         scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
+        self.held_drawn(number);
     }
 }
