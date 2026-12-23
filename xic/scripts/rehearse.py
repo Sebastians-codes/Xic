@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The driver of scripts/rehearse.sh; run through e2e.sh in its place."""
 
+import contextlib
 import glob
 import json
 import os
@@ -88,7 +89,12 @@ class Rehearsal:
         # A capability is a file beside; installing or copying loses it.
         self.program(f"{stubs}/sudo", f'[ "$1" = setcap ] && : >"{self.run}/cap"')
         self.program(f"{stubs}/getcap", f'[ ! -e "{self.run}/cap" ] || echo "$1 cap_sys_nice=ep"')
-        self.program(f"{stubs}/pgrep", f'[ -e "{self.run}/xic.pid" ]')
+        # The session's xic is nested here; its bar is looked for as it is.
+        self.program(
+            f"{stubs}/pgrep",
+            f'case $* in *" --backend tty"*) cat "{self.run}/xic.pid" 2>/dev/null ;;\n'
+            f'*) exec /usr/bin/pgrep "$@" ;; esac',
+        )
         given = " ".join(f'{n}) from="{p}" ;;' for n, p in self.new.items())
         self.program(
             f"{self.home}/.cargo/bin/cargo",
@@ -190,21 +196,37 @@ class Rehearsal:
     def lock(self):
         """Mod+Ctrl+L, which has xic start the installed xiq as its locker. xic
         covers itself from the start only on a terminal: not rehearsed."""
-        # With the line end before it.
-        since = len(self.text()) - 1
+        since = len(self.text())
         self.keys.key(CTRL, True)
         self.keys.bind(L)
         self.keys.key(CTRL, False)
-        self.said("\nlocked\n", since)
+        self.said("locked\n", since)
         time.sleep(1)
         after = self.text()[since:]
-        if "xiq lock:" in after or after.count("\nlocked\n") != 1:
+        if "xiq lock:" in after or after.count("locked\n") != 1:
             raise e2e.Failed(f"the lock did not hold: {after}")
         self.ok("it locks")
 
+    def bars(self):
+        """The bar's processes (a supervisor too, if it has one) with the version
+        its own binary says, replaced on disk or not. Not from the log: xic and
+        xiq both write to it, a line in pieces, so their lines can mix."""
+        found = {}
+        for entry in glob.glob("/proc/[0-9]*"):
+            try:
+                with open(f"{entry}/cmdline", "rb") as file:
+                    if file.read() != f"{self.bin}/xiq\0".encode():
+                        continue
+                found[int(entry[6:])] = version(f"{entry}/exe")
+            except OSError:
+                continue
+        return found
+
     def bar(self, since):
-        self.said(version(f"{self.bin}/xiq"), since)
-        self.said("compositor backend: xic", since)
+        wanted = version(f"{self.bin}/xiq")
+        e2e.until(f"a bar that is {wanted}", lambda: set(self.bars().values()) == {wanted})
+        # Without the name after it, which is a piece of its own.
+        self.said("compositor backend: ", since)
         e2e.until("the bar to answer", lambda: self.ask("xiq", "status").returncode == 0)
 
     def reach(self):
@@ -262,6 +284,8 @@ class Rehearsal:
         done = self.script(hook, name)
         if done.returncode or self.script(hook, name, "--check").returncode:
             raise e2e.Failed(f"installing {name}: {done.stderr}")
+        if "cannot tell" in done.stderr:
+            raise e2e.Failed(f"the session's programs are not known: {done.stderr}")
 
     def expect(self, pair, suffix=""):
         for name, wanted in pair.items():
@@ -281,14 +305,14 @@ class Rehearsal:
         # The update, while the old session runs.
         self.login()
         self.use("the old pair")
-        running, mark = self.pid(), self.ran()
+        running, bars, mark = self.pid(), self.bars(), self.ran()
         self.install("xiq")
         self.install("xic")
         self.expect(new)
         self.expect(self.old, ".before")
         time.sleep(1)
         os.kill(running, 0)
-        if self.pid() != running or new["xiq"] in self.text():
+        if self.pid() != running or self.bars() != bars:
             raise e2e.Failed("the install restarted xic or the bar")
         if self.ran() != mark:
             raise e2e.Failed(f"the install ran {self.ran()[len(mark):]!r}")
@@ -333,14 +357,10 @@ class Rehearsal:
         self.ok(f"the saved night light ({kelvin} K) reached xic")
 
     def end_bar(self):
-        for entry in glob.glob("/proc/[0-9]*"):
-            try:
-                with open(f"{entry}/cmdline", "rb") as file:
-                    command = file.read().split(b"\0")[0].decode()
-            except OSError:
-                continue
-            if command == f"{self.bin}/xiq":
-                os.kill(int(entry[6:]), signal.SIGTERM)
+        for pid in self.bars():
+            # A supervisor and its bar end each other.
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
 
     def way_back(self, new):
         self.place(self.new["xic"], self.new["xiq"])

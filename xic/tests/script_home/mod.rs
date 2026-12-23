@@ -9,6 +9,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod checkout;
 #[path = "../../src/scratch.rs"]
 mod scratch;
 
