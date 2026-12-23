@@ -133,9 +133,13 @@ impl EventLoop {
             self.server.tell();
             // A refresh, a window leaving sight or time passing may free
             // held commits.
-            self.server.release_waits();
+            let released = self.server.release_waits();
+            if released {
+                // What they mapped is yet to hear where it is.
+                self.rest.disturb();
+            }
             // Telling a client can fail it, and its windows then leave.
-            if self.server.shared.wishes.is_empty() {
+            if !released && self.server.shared.wishes.is_empty() {
                 break;
             }
         }

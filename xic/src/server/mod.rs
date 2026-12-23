@@ -294,8 +294,9 @@ impl Server {
     }
 
     /// Resumes the clients whose commits waited for a barrier that stands no
-    /// more, or for a time that has come.
-    pub fn release_waits(&mut self) {
+    /// more, or for a time that has come; whether there were any.
+    pub fn release_waits(&mut self) -> bool {
+        let mut any = false;
         for index in 0..self.clients.capacity() {
             let Some(id) = self.clients.handle_at(index) else {
                 continue;
@@ -314,8 +315,10 @@ impl Server {
             });
             if free {
                 self.resume(id);
+                any = true;
             }
         }
+        any
     }
 
     /// Whatever displays a client's surface says whether it is in sight.
