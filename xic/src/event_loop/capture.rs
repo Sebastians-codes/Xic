@@ -196,7 +196,7 @@ impl EventLoop {
         };
         let taken = &mut capturing.taken[at];
         taken.monitor = number;
-        let pointer = self.desktop.pointer().filter(|_| job.cursors);
+        let pointer = self.desktop.pointer().filter(|_| job.cursors && !self.hid);
         // A pointer a host draws damages nothing of ours.
         let moved = taken.pointer != pointer;
         if !taken.due && taken.shown.is_some() {

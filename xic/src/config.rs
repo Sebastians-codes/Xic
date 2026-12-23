@@ -368,6 +368,9 @@ pub const NIGHT_FULLSCREEN: bool = true;
 /// composed picture.
 pub const CURSOR_PLANE: bool = true;
 
+/// How long the mouse rests before the pointer's picture is taken away.
+pub const CURSOR_HIDES_AFTER: Duration = Duration::from_secs(3);
+
 /// On a terminal: whether small surfaces over a fullscreen client that is
 /// scanned out, as notifications are, go on the display's overlay plane,
 /// where it has one, without the blur behind them: composing them would cost
