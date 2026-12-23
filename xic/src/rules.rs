@@ -41,6 +41,8 @@ pub struct Set {
     pub hidden_from_shares: Option<bool>,
     /// A game, or not one, whatever the window says it shows.
     pub game: Option<bool>,
+    /// Not opened again after a restart if it says no.
+    pub reopen: Option<bool>,
 }
 
 impl Rule {
@@ -73,6 +75,7 @@ impl Set {
         focus: None,
         hidden_from_shares: None,
         game: None,
+        reopen: None,
     };
 
     /// Whether a window that is or is not a `dialog` floats.
@@ -107,6 +110,7 @@ impl Set {
             focus: later.focus.or(self.focus),
             hidden_from_shares: later.hidden_from_shares.or(self.hidden_from_shares),
             game: later.game.or(self.game),
+            reopen: later.reopen.or(self.reopen),
         }
     }
 }

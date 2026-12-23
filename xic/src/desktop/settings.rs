@@ -1,5 +1,5 @@
 //! The settings that can be changed while xic runs (`xic set`): their names,
-//! the values they take and what a value does. xic persists nothing:
+//! the values they take and what a value does. xic persists none:
 //! `config.rs` stays what it starts with, and xiq sends again what was
 //! changed on its settings page.
 

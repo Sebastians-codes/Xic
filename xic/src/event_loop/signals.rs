@@ -23,6 +23,7 @@ impl EventLoop {
         match signals.read() {
             Ok(Some(signal)) => {
                 crate::log!(Level::Info, "ending on signal {signal}");
+                self.keep_note();
                 self.input(Input::Backend(Event::Closed));
             }
             Ok(None) => {}

@@ -16,6 +16,7 @@ mod ipc;
 mod keys;
 mod locked;
 mod monitors;
+mod moved;
 mod overview;
 mod overview_titles;
 pub mod picker;
@@ -43,6 +44,7 @@ use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
 pub use monitors::{Monitor, OWN, Plug};
+pub use moved::Moved;
 pub use picking::{Shot, on_monitor};
 
 use repeat::Repeat;
@@ -101,6 +103,7 @@ pub struct Desktop {
     applied: u64,
     /// The layout may have changed since the shell was told of it.
     changed: bool,
+    moved: Moved,
     /// Whether a resting overview's titles are up.
     titled: bool,
     quit: bool,
@@ -177,6 +180,7 @@ impl Desktop {
             dirty: false,
             applied: 0,
             changed: false,
+            moved: Moved::default(),
             titled: false,
             quit: false,
             locked: false,
@@ -392,6 +396,7 @@ impl Desktop {
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.applied += 1;
+        self.moved.note(&action);
         if matches!(action, Action::Overview(_) | Action::ToggleOverview) {
             self.swipes.drop_overview();
         }

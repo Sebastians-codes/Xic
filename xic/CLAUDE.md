@@ -165,14 +165,15 @@ plugins, no scripting. Features are switched by `const` bools in
   not budgeted. Targets: **< 20 MiB of our own plus buffers** with a few
   windows open, 0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report
   measured numbers, never estimates.
-- Single-threaded, with three exceptions: on NVIDIA one waiter thread blocks on
+- Single-threaded, with four exceptions: on NVIDIA one waiter thread blocks on
   the in-flight frame's fence and wakes the loop through an `eventfd`; one
   thread of the renderer imports clients' dmabufs and frees textures
   (`render/vulkan/ahead.rs`), since NVIDIA's driver keeps whoever asks for
-  either waiting, up to 32 ms while another program starts on the GPU; and
+  either waiting, up to 32 ms while another program starts on the GPU;
   one thread writes the log (`backend/log_writer.rs`), since a write to the
   session's log file can block for hundreds of milliseconds on a busy ext4
-  journal. Any other thread needs a recorded decision and a measurement
+  journal; and one, alive for a single write, puts the note of the open windows
+  on the disk (`backend/state_file.rs`), whose sync took up to 1.3 s there. Any other thread needs a recorded decision and a measurement
   showing why.
 - The loop runs at nice -11 once started (`backend/priority.rs`, the waiter
   thread too), with reset-on-fork so that programs and the driver's threads

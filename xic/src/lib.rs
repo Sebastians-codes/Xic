@@ -20,6 +20,7 @@ pub mod pace;
 pub mod png;
 pub mod record;
 pub mod render;
+pub mod reopen;
 pub mod rules;
 #[cfg(test)]
 mod scratch;

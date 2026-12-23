@@ -72,8 +72,8 @@ the M2 layout spec and the default `config.rs`.
 - A rule names windows by app id and title (the whole, or with `*` for any
   text), whether they are dialogs and whether they are X11's. All it names must
   hold. It sets: floating or tiled, a float's size and place, the workspace or
-  monitor, fullscreen, opacity, no focus on opening, and being kept from screen
-  shares. Of two that set the same, the later wins.
+  monitor, fullscreen, opacity, no focus on opening, being kept from screen
+  shares, and not being remembered for the next start. Of two that set the same, the later wins.
 - Rules are looked up as a window opens, and once more for an app id or title
   that comes only after that. What is done with a window afterwards stands.
 - A float a rule gives no place is in the middle as a dialog is, and stays

@@ -16,6 +16,11 @@ pub const GPU_VARIABLE: &str = "XIC_GPU";
 /// toggles it).
 pub const OVERLAY_VARIABLE: &str = "XIC_OVERLAY";
 
+/// Names the file the open windows are remembered in, to be opened again
+/// after a restart. A nested xic has none unless this names one; the session
+/// uses its own (`reopen`).
+pub const REOPEN_VARIABLE: &str = "XIC_REOPEN_FILE";
+
 /// Set for what xic starts while it runs in a window of another compositor,
 /// whose session sleeps and locks: xiq leaves that to it.
 pub const NESTED_VARIABLE: &str = "XIC_NESTED";

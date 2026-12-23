@@ -12,6 +12,13 @@ const FLOAT: Set = Set {
 const CORNER: Set = Set {
     place: Some((100, 100)),
     focus: Some(false),
+    reopen: Some(false),
+    ..FLOAT
+};
+
+/// Opened by another program for one answer.
+const PICKER: Set = Set {
+    reopen: Some(false),
     ..FLOAT
 };
 
@@ -42,8 +49,8 @@ pub const RULES: &[Rule] = &[
     titled("Picture-in-Picture", CORNER),
     titled("Picture in picture", CORNER),
     // File pickers, which may come with no parent to float over.
-    app("xdg-desktop-portal-gtk", FLOAT),
-    app("org.freedesktop.impl.portal.desktop.*", FLOAT),
+    app("xdg-desktop-portal-gtk", PICKER),
+    app("org.freedesktop.impl.portal.desktop.*", PICKER),
     app("org.gnome.Calculator", FLOAT),
     app("org.kde.kcalc", FLOAT),
     // Games by their name alone: few say what they show. Proton's games are

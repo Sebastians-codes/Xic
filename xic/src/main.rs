@@ -19,6 +19,7 @@ use xic::backend::priority;
 use xic::backend::screencast;
 use xic::backend::shot;
 use xic::backend::signals::Signals;
+use xic::backend::state_file;
 use xic::backend::tty::{
     self,
     open::{self, Wanted},
@@ -95,6 +96,9 @@ fn nested(demo: u32) -> io::Result<()> {
     begin(&mut server)?;
     server.end_on(signals);
     server.use_system_randomness()?;
+    if let Some(file) = variable(config::REOPEN_VARIABLE).filter(|f| !f.is_empty()) {
+        server.remember_windows(file.into());
+    }
     server.wait_for_monitor()?;
     // The host draws the pointer; captures of the window need one of ours.
     let (themes, size) = cursors();
@@ -146,6 +150,12 @@ fn on_the_display() -> io::Result<()> {
     }
     server.end_on(signals);
     server.use_system_randomness()?;
+    let among = |name| variable(name).map(Into::into);
+    let file = among(config::REOPEN_VARIABLE)
+        .or_else(|| state_file::usual(among("XDG_STATE_HOME"), among("HOME")));
+    if let Some(file) = file {
+        server.remember_windows(file);
+    }
     server.start_output();
     if variable(config::PANIC_VARIABLE).is_some() {
         server.panic_after(config::PANIC_AFTER);

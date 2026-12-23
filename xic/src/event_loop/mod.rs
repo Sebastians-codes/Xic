@@ -22,6 +22,7 @@ mod pointer_picture;
 mod portal;
 mod programs;
 mod recording;
+mod reopen;
 mod restart;
 mod seat;
 mod shot;
@@ -163,6 +164,7 @@ pub struct EventLoop {
     programs: programs::Programs,
     portal: Option<PortalSocket>,
     night: night::Clock,
+    reopening: reopen::Reopening,
     capturing: capture::Capturing,
     shooting: shot::Shooting,
     leaving: children::Leaving,
@@ -252,6 +254,7 @@ impl EventLoop {
             programs: Default::default(),
             portal: None,
             night: Default::default(),
+            reopening: Default::default(),
             capturing: Default::default(),
             shooting: Default::default(),
             leaving: Default::default(),
@@ -467,6 +470,7 @@ impl EventLoop {
         while !self.desktop.wants_to_quit() {
             self.turn(None)?;
         }
+        self.last_note();
         self.outcome()
     }
 

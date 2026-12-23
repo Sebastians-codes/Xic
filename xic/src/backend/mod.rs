@@ -42,6 +42,7 @@ pub mod shot;
 #[allow(unsafe_code)]
 pub mod signals;
 pub mod spawn;
+pub mod state_file;
 #[allow(unsafe_code)]
 pub mod syncobj;
 #[allow(unsafe_code)]
