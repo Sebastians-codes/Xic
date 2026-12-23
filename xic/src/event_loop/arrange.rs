@@ -46,15 +46,31 @@ impl Rest {
         same
     }
 
-    /// Whether everything is where it was, now that the layout was given
+    /// What may be elsewhere than it was, now that the layout was given
     /// `applied` actions and the desktop or the server has `news`.
-    fn still(&mut self, applied: u64, news: bool) -> bool {
+    fn look(&mut self, applied: u64, news: bool) -> Look {
         if news || self.applied != applied {
             self.disturb();
             self.applied = applied;
+            return Look::All;
         }
-        self.rounds >= 2
+        match self.rounds {
+            0 | 1 => Look::Asked,
+            _ => Look::Nothing,
+        }
     }
+}
+
+/// What one arranging looks at again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Where the layout has the windows, and all that goes by it.
+    All,
+    /// The windows are where they were: only what clients that sent requests
+    /// made of their surfaces, and what the pointer is over.
+    Asked,
+    /// Only time passed, or the pointer moved.
+    Nothing,
 }
 
 /// Whether `input` is no more than time passing or the pointer moving: what
@@ -73,6 +89,13 @@ impl EventLoop {
     /// Says whether what draws the monitor can blur, as a backend does.
     pub fn renderer_blurs(&mut self, can: bool) {
         self.input(Input::RendererBlurs(can));
+    }
+
+    /// What draws the monitors can blur, or cannot: the clients and the
+    /// desktop's own panels go by it.
+    pub(super) fn heed_renderer(&mut self, can: bool) {
+        self.desktop.renderer_blurs(can);
+        self.server.renderer_blurs(can);
     }
 
     /// Passes what clients' windows asked on to the desktop, and its answers
@@ -121,21 +144,25 @@ impl EventLoop {
             }
             self.server.shared.new_window = self.desktop.new_window_sizes();
             self.server.set_blur(self.desktop.blurs());
-            let still = self.rest.still(self.desktop.applied(), news);
-            self.place_windows(still);
+            let look = self.rest.look(self.desktop.applied(), news);
+            self.place_windows(look);
             self.server.settle_seat();
             self.desktop.set_locked(self.server.locked());
             self.desktop.set_grabbed(self.server.grabbed());
             self.server.settle_idle();
             self.server.serve_clipboard();
             self.server.serve_foreign();
-            self.aim(still);
+            self.aim(look == Look::Nothing);
             self.server.tell();
             // A refresh, a window leaving sight or time passing may free
             // held commits.
-            self.server.release_waits();
+            let released = self.server.release_waits();
+            if released {
+                // What they mapped is yet to hear where it is.
+                self.rest.disturb();
+            }
             // Telling a client can fail it, and its windows then leave.
-            if self.server.shared.wishes.is_empty() {
+            if !released && self.server.shared.wishes.is_empty() {
                 break;
             }
         }
@@ -154,19 +181,20 @@ impl EventLoop {
     }
 
     /// Tells the server where each window is, and clients which monitor their
-    /// surfaces are on; nothing if all is `still` where it was.
-    fn place_windows(&mut self, still: bool) {
-        if still {
-            if cfg!(debug_assertions) {
-                self.server.check_places(self.desktop.client_windows());
+    /// surfaces are on, as far as `look` says either may have changed.
+    fn place_windows(&mut self, look: Look) {
+        if look == Look::All {
+            for (window, rect, screen) in self.desktop.client_windows() {
+                let at = (rect.loc.x, rect.loc.y);
+                self.server.set_window_at(window, at, screen);
             }
-            return;
         }
-        for (window, rect, screen) in self.desktop.client_windows() {
-            let at = (rect.loc.x, rect.loc.y);
-            self.server.set_window_at(window, at, screen);
+        if look != Look::Nothing {
+            self.server.settle_places(look == Look::All);
         }
-        self.server.settle_places();
+        if cfg!(debug_assertions) && look != Look::All {
+            self.server.check_places(self.desktop.client_windows());
+        }
     }
 
     /// Settles the pointer, unless it and all it may be over are `still`
@@ -206,26 +234,26 @@ mod tests {
     /// Arranged often enough that nothing is left to follow.
     fn settled() -> Rest {
         let mut rest = Rest::default();
-        for _ in 0..2 {
-            assert!(!rest.still(7, false));
-            rest.rounds += 1;
-        }
+        assert_eq!(rest.look(7, false), Look::All);
+        rest.rounds += 1;
+        assert_eq!(rest.look(7, false), Look::Asked);
+        rest.rounds += 1;
         rest
     }
 
     #[test]
     fn accepts_as_still_what_was_arranged_twice_with_nothing_new() {
         let mut rest = settled();
-        assert!(rest.still(7, false));
+        assert_eq!(rest.look(7, false), Look::Nothing);
     }
 
     #[test]
     fn rejects_as_still_a_changed_layout_news_and_a_disturbance() {
-        assert!(!settled().still(8, false));
-        assert!(!settled().still(7, true));
+        assert_eq!(settled().look(8, false), Look::All);
+        assert_eq!(settled().look(7, true), Look::All);
         let mut rest = settled();
         rest.disturb();
-        assert!(!rest.still(7, false));
+        assert_eq!(rest.look(7, false), Look::Asked);
     }
 
     #[test]

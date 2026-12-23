@@ -3,6 +3,7 @@
 
 mod pictures;
 mod rules;
+mod variables;
 
 use crate::input::bindings::Spawn;
 use crate::night::hours::Hours;
@@ -14,6 +15,11 @@ pub use pictures::{
     CAPTURER, CHOOSER, POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE, SCREENCAST, SHOT,
 };
 pub use rules::RULES;
+pub use variables::{
+    CONNECTOR_VARIABLE, DIRECT_VARIABLE, DRM_DEVICE_VARIABLE, GPU_VARIABLE, LOCK_VARIABLE,
+    NESTED_BUS_VARIABLE, NESTED_MOD_VARIABLE, NESTED_VARIABLE, OVERLAY_VARIABLE, PANIC_AFTER,
+    PANIC_VARIABLE, RENDERER_VARIABLE, SESSION_VARIABLES, SOCKET_VARIABLE,
+};
 
 /// A monitor's make, model and serial.
 pub type Home = (&'static str, &'static str, &'static str);
@@ -73,58 +79,12 @@ pub const PRIMARY: Home = PANEL;
 /// The nested window's size when the host leaves it to us.
 pub const NESTED_SIZE: (i32, i32) = (1280, 800);
 
-/// `XIC_NESTED_MOD=alt` makes Alt work as Mod in the nested window, since the
-/// host compositor takes most Super combinations for itself.
-pub const NESTED_MOD_VARIABLE: &str = "XIC_NESTED_MOD";
-
-/// `XIC_RENDERER=cpu` draws the window with the CPU renderer; the default is
-/// Vulkan, where it can be used.
-pub const RENDERER_VARIABLE: &str = "XIC_RENDERER";
-
-/// `XIC_GPU=/dev/dri/renderD128` names the GPU the Vulkan renderer uses,
-/// instead of the one the host compositor names.
-pub const GPU_VARIABLE: &str = "XIC_GPU";
-
-/// Any value switches the debug overlay on from the start (`Mod+Shift+O`
-/// toggles it).
-pub const OVERLAY_VARIABLE: &str = "XIC_OVERLAY";
 /// The overlay: outlines around what was redrawn, and a panel with the
 /// frame's CPU time in microseconds.
 pub const OVERLAY_DAMAGE: u32 = 0xff_00ff;
 pub const OVERLAY_OUTLINE: i32 = 2;
 pub const OVERLAY_PANEL: u32 = 0x00_0000;
 pub const OVERLAY_TEXT: u32 = 0x00_ff66;
-
-/// Set for what xic starts while it runs in a window of another compositor,
-/// whose session sleeps and locks: xiq leaves that to it.
-pub const NESTED_VARIABLE: &str = "XIC_NESTED";
-/// Says a nested xic has a D-Bus session bus of its own
-/// (`dbus-run-session`), where its portal may be started.
-pub const NESTED_BUS_VARIABLE: &str = "XIC_NESTED_BUS";
-
-/// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
-pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
-
-/// On a terminal: any value starts with the screen covered and the locker
-/// started, as the login session does, which is logged in without a password.
-pub const LOCK_VARIABLE: &str = "XIC_LOCK_AT_START";
-
-/// What `scripts/xic-session.sh` gives the session's ready script alone, to
-/// take the session back by.
-pub const SESSION_VARIABLES: [&str; 2] = ["XIC_LIVE", "XIC_READY_MARK"];
-
-/// On a terminal: any value opens the card ourselves and leaves the keyboard
-/// and the switching of terminals to the console, with no input read by xic;
-/// else logind gives the card and the input devices.
-pub const DIRECT_VARIABLE: &str = "XIC_TTY_DIRECT";
-/// On a terminal: the DRM card and the connector to show on, as
-/// `/dev/dri/card2` and `eDP-2`; else the best there is.
-pub const DRM_DEVICE_VARIABLE: &str = "XIC_DRM_DEVICE";
-pub const CONNECTOR_VARIABLE: &str = "XIC_CONNECTOR";
-/// Any value makes a tty xic panic after `PANIC_AFTER`, to prove that a
-/// crash gives the terminal back.
-pub const PANIC_VARIABLE: &str = "XIC_PANIC_TEST";
-pub const PANIC_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The nominal size of cursors at scale 1, unless `XCURSOR_SIZE` says.
 pub const CURSOR_SIZE: u32 = 24;
@@ -272,15 +232,16 @@ pub fn always_opaque(app_id: &str) -> bool {
     ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
 }
 /// The look a run of the xic binary starts with, as settings of `xic set`:
-/// the user's niri look, with gaps wide enough to show, corners of windows and
-/// layer surfaces rounded, blur for the surfaces that ask, nothing seen
+/// the user's niri look, with gaps wide enough to show, corners of windows
+/// rounded, those of layer surfaces as their programs draw them (xiq rounds its
+/// own, and a wallpaper has none), blur for the surfaces that ask, nothing seen
 /// through, and windows that grow in, shrink out and slide to new places. The
 /// library itself begins plain (the values above and the layout's own, no
 /// animations), so that tests and replays say what they want.
 pub const LOOK: [(&str, &str); 11] = [
     ("gaps", "8"),
     ("corner-radius", "20"),
-    ("layer-corner-radius", "20"),
+    ("layer-corner-radius", "0"),
     ("blur", "on"),
     ("active-opacity", "1"),
     ("inactive-opacity", "1"),
@@ -343,6 +304,9 @@ pub const X_ROOT: &str = "/tmp";
 pub const BACKGROUND_EFFECT: bool = true;
 pub const BLUR_PASSES: i32 = 3;
 pub const BLUR_OFFSET: i32 = 4;
+/// The brightest the blurred picture gets, in percent of white, so that light
+/// text on a dark panel over it reads (SPEC.md; xiq's test counts on it).
+pub const BLUR_CEILING: i32 = 42;
 /// What the blurred picture's colours are deepened by, and the grain put on
 /// it (SPEC.md).
 pub const BLUR_SATURATION: f32 = 1.2;

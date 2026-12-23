@@ -209,6 +209,9 @@ leaving it covers the monitor as before.
   Under each are its icon and title, drawn by the shell into a surface xic
   shows with the cards and at no other time (`titles_surface`); without the
   shell, or while it is late, the cards show without them.
+  The panel behind them is thin over a blur of what it covers; where nothing
+  blurs (the setting off, or the CPU renderer) it is nearly opaque, so the
+  titles read over a white window.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.
@@ -278,11 +281,18 @@ leaving it covers the monitor as before.
 
 ## Look (effects: the user's daily setup, so M8 is required before switching)
 
-- Rounded corners 20 on every window, content clipped to them.
+- Rounded corners 20 on every window, content clipped to them. Layer surfaces
+  (the wallpaper, xiq's bar and panels) keep the corners they draw;
+  `layer-corner-radius` rounds them all, the wallpaper too, and starts at 0.
 - Nothing seen through: opacity 1.0 focused and unfocused. Where set below
   that (`xic set`), ghostty, hyq, flow, Edge and Brave stay opaque.
 - Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,
   noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
+  The blurred picture is no brighter than 42% of white (`blur-ceiling`, a
+  setting; 100 lifts it): darker than 31% it is as it was, above that the
+  way to white is pressed into what's left, so light text on a panel tinted
+  dark reads over any window. xiq counts on the setting it is told and
+  covers more where the panel would not read without it.
 - Focus ring: a gradient of two colours along an angle, rounded with the
   window, which moves to the newly focused window over 150 ms. A soft shadow
   around windows, stronger under the focused one, and stronger again under a

@@ -16,7 +16,7 @@ fn has(server: &EventLoop, key: &str, value: &str) -> bool {
 const STARTS: [(&str, &str); 7] = [
     ("gaps", "8"),
     ("corner-radius", "20"),
-    ("layer-corner-radius", "20"),
+    ("layer-corner-radius", "0"),
     ("blur", "on"),
     ("active-opacity", "1"),
     ("inactive-opacity", "1"),

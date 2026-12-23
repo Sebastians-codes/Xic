@@ -25,7 +25,7 @@ pub fn build(body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>) {
     // (Lifted: big numerals sit low in their line box.)
     b.text(Rect::new(x, y - 16, w, 48), &c.day.to_string(), N::fg(), 54.0, Family::Mono, 0.0, HAlign::Left);
     let wd = WEEKDAYS[c.weekday as usize % 7];
-    b.text(Rect::new(x, y + 45, w, 20), wd, N::accent(), 14.0, Family::Sans, 0.0, HAlign::Left);
+    b.text(Rect::new(x, y + 45, w, 20), wd, N::quiet_ink(N::accent()), 14.0, Family::Sans, 0.0, HAlign::Left);
     let my = format!("{} {}", MONTHS[(c.month.max(1) - 1) as usize % 12], c.year);
     b.text(Rect::new(x, y + 65, w, 18), &my.to_uppercase(), N::dim(), 11.0, Family::Sans, 1.5, HAlign::Left);
     b.done()

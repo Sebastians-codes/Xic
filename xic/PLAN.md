@@ -1124,7 +1124,8 @@ Blur, part 1, exists: surfaces ask for it over `ext-background-effect-v1`
 carries the pieces under their surface, and `render/blur.rs` says which
 blurred pictures a frame must make anew: one per surface, only when its area
 or something under it within the blur's reach changed. `xic set` has `blur`,
-`blur-passes` and `blur-offset`. xiq already asks for blur wherever the
+`blur-passes`, `blur-offset` and `blur-ceiling` (the last step holds the
+picture no brighter than it). xiq already asks for blur wherever the
 protocol is offered and its theme is frosted. 
 Part 2, the Vulkan pass: dual-Kawase over what lies under an area, drawn
 again into scratch pictures from the frame's own rectangles, halved
@@ -1147,7 +1148,7 @@ GPU 38 µs against 5); a still screen draws nothing.
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
 `active-opacity` and `inactive-opacity` (`config.rs`, `xic set`). The library
 begins with them off; the xic binary starts with the user's look
-(`config::LOOK`: gaps 8, corners 20, opacity 1, blur, animations), put on as
+(`config::LOOK`: gaps 8, windows' corners 20, layer surfaces' 0, opacity 1, blur, animations), put on as
 recorded settings. Both renderers draw the same
 edge (`render/round.rs` and the fragment shader), in the one pass. A
 fullscreen window stays square and opaque, popups too, and only it has black

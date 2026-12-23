@@ -117,9 +117,13 @@ pub fn each_below(
     let screen = Rect::new(0, 0, scene.size.w, scene.size.h);
     for &area in areas {
         let area = intersection(area, screen);
-        let under = flat(area, [0, 0, 0, 255]).filter(|_| black);
+        let elements = &scene.elements[..count.min(scene.elements.len())];
+        // What lies under an element that hides the whole area would be
+        // shaded for nothing, a full screen of it under a game.
+        let covering = elements.iter().rposition(|e| hides(e, area, &texture));
+        let under = flat(area, [0, 0, 0, 255]).filter(|_| black && covering.is_none());
         under.into_iter().for_each(&mut emit);
-        for element in scene.elements.iter().take(count) {
+        for element in &elements[covering.unwrap_or(0)..] {
             let seen = intersection(element.bounds(), area);
             if seen.size.w <= 0 || seen.size.h <= 0 {
                 continue;
@@ -137,6 +141,19 @@ pub fn each_below(
             }
         }
     }
+}
+
+/// Whether nothing under `element` shows anywhere in `area`.
+fn hides(element: &Element, area: Rect, texture: impl Fn(SurfaceKey) -> Option<Texture>) -> bool {
+    alpha(element) == 255
+        && element.scale == 1.0
+        && element.corner_radius <= 0
+        && intersection(element.bounds(), area) == area
+        && match element.content {
+            Content::Fill => true,
+            Content::Surface(shown) => texture(shown.key).is_some_and(|t| t.opaque),
+            _ => false,
+        }
 }
 
 /// The part `seen` of a backdrop piece, from the picture in `slot`, which
