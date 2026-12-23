@@ -93,7 +93,11 @@ impl EventLoop {
     /// the surfaces beneath it.
     pub(super) fn follow_pointer(&mut self) {
         let point = self.desktop.pointer();
+        // A pointer that drags a window is over no client's surface.
+        let drag = self.desktop.drag_cursor();
+        let point = point.filter(|_| drag.is_none());
         let hit = point.and_then(|p| self.surface_at(p));
+        self.server.drag_cursor(drag);
         self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
     }
 

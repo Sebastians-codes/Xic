@@ -31,6 +31,9 @@ pub struct Toplevel {
     pub max: (i32, i32),
     /// The decoration object, if the client made one.
     pub decoration: Option<u32>,
+    /// Its `xdg_dialog_v1`, and whether that says it is modal.
+    pub dialog: Option<u32>,
+    pub modal: bool,
     /// What it asked for itself.
     pub wants_fullscreen: bool,
     /// The toplevel it named as its parent.
@@ -207,6 +210,7 @@ impl Shell {
             return Ok(Commit::Nothing);
         };
         let constructed = !matches!(x.kind, Kind::Bare);
+        x.serials.committed();
         if x.mapped {
             if content {
                 return Ok(Commit::Nothing);

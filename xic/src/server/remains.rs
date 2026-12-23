@@ -52,7 +52,7 @@ impl Remains {
                 held.push((shown.key, attached.buffer));
             }
         }
-        if !held.is_empty() {
+        if !elements.is_empty() {
             self.list.push(Remain {
                 window,
                 held,
