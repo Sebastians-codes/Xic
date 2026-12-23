@@ -134,9 +134,17 @@ impl Cx<'_> {
 }
 
 impl Server {
-    /// Tells every client where its surfaces are now.
-    pub fn settle_places(&mut self) {
-        self.every_client(|cx| cx.settle_places());
+    /// Tells clients where their surfaces are now: `all` of them after a
+    /// window or a monitor may have changed, else only those that sent
+    /// requests since they were last told.
+    pub fn settle_places(&mut self, all: bool) {
+        self.every_client(|cx| {
+            let asked = std::mem::take(&mut cx.resources.asked);
+            match all || asked {
+                true => cx.settle_places(),
+                false => Ok(()),
+            }
+        });
     }
 
     /// Panics unless `windows` and every surface are where they were last
