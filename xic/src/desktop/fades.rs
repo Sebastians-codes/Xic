@@ -6,7 +6,11 @@ use std::time::Duration;
 
 use layout::{MonitorKey, Rect, WindowId};
 
+use crate::render::scene::Look;
 use crate::server::WindowRef;
+
+mod tint;
+use tint::Tint;
 
 /// The size a window opens from and closes to, against its own.
 const SMALLEST: f32 = 0.9;
@@ -62,6 +66,8 @@ pub struct Fades {
     opening: Vec<(WindowId, Duration)>,
     closing: Vec<Closing>,
     glows: Vec<Glow>,
+    /// Colours on their way to new ones, over as long as the focus takes.
+    tint: Option<Tint>,
 }
 
 impl Default for Fades {
@@ -92,6 +98,7 @@ impl Fades {
             duration,
             focus: Duration::from_millis(crate::config::FOCUS_FADE_MS),
             glows: Vec::new(),
+            tint: None,
             opening: Vec::new(),
             closing: Vec::new(),
         }
@@ -100,6 +107,17 @@ impl Fades {
     pub fn open(&mut self, window: WindowId, now: Duration) {
         self.opening.retain(|o| o.0 != window);
         self.opening.push((window, now));
+    }
+
+    /// The colours of `to` were asked for while `shown` was drawn.
+    pub fn retint(&mut self, shown: &Look, to: &Look, now: Duration) {
+        self.tint = Tint::between(shown, to, now).filter(|_| !self.focus.is_zero());
+    }
+
+    /// `look` with its colours as they are drawn now.
+    pub fn tinted(&self, look: Look, now: Duration) -> Look {
+        self.tint
+            .map_or(look, |tint| tint.on(look, self.focus, now))
     }
 
     /// The focus went from one window to another.
@@ -180,6 +198,7 @@ impl Fades {
         self.opening.retain(|o| !over(o.1));
         let focus = self.focus;
         self.glows.retain(|g| now.saturating_sub(g.started) < focus);
+        self.tint = self.tint.filter(|t| now.saturating_sub(t.started) < focus);
         self.closing.retain(|c| match (over(c.started), c.gone) {
             (true, Gone::Client(window)) => {
                 done.push(window);
@@ -196,7 +215,8 @@ impl Fades {
 
     /// Whether anything fades.
     pub fn active(&self) -> bool {
-        !self.opening.is_empty() || !self.closing.is_empty() || !self.glows.is_empty()
+        let windows = !self.opening.is_empty() || !self.closing.is_empty();
+        windows || !self.glows.is_empty() || self.tint.is_some()
     }
 }
 

@@ -15,6 +15,7 @@ pub mod niri;
 pub mod niri_outputs;
 pub mod xic;
 
+use crate::config::Rgba;
 use std::io;
 use std::os::fd::RawFd;
 
@@ -132,6 +133,9 @@ pub trait Backend {
     }
     /// Forgets what was saved for `name` and puts it back to its default.
     fn forget_setting(&mut self, _name: &str) {}
+    /// Gives a compositor drawn over the shell's own protocol the theme's
+    /// colours; the others read a file (`export_theme`).
+    fn theme(&self, _accent: Rgba, _background: Rgba) {}
     /// Lock or end the session, where the compositor itself is asked; false
     /// where a command does that.
     fn session(&self, _: SessionAct) -> bool {

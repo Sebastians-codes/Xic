@@ -1,6 +1,6 @@
 //! What was changed on xiq's xic page, by name, in
 //! `$XDG_STATE_HOME/xiq/xic.json`: xic keeps nothing itself, so xiq sends it
-//! again to every xic it connects to.
+//! again to every xic it connects to, and after an unlock.
 
 use std::path::PathBuf;
 
@@ -17,6 +17,7 @@ pub struct Saved {
 /// The user's file.
 pub fn state_file() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
     Some(base.join("xiq/xic.json"))
@@ -39,6 +40,11 @@ impl Saved {
 
     pub fn all(&self) -> impl Iterator<Item = (&str, &str)> {
         self.values.iter().filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+    }
+
+    /// What `name` is to be sent as, if it was saved as something sendable.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.values.get(name)?.as_str()
     }
 
     pub fn has(&self, name: &str) -> bool {

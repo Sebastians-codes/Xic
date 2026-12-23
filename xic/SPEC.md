@@ -174,8 +174,11 @@ the M2 layout spec and the default `config.rs`.
   floating one, whose shadow falls on the windows beneath it (a tile's falls on
   no window). Both are settings, both can be off, and at rest neither wakes xic.
   A fullscreen window has neither.
-- No border. xiq's theme picker sets the ring's colours (today niri's through
-  `xiq.kdl`; xic's through `focus-ring` and `focus-ring-end`).
+- No border. xiq's theme sets the ring's colours and the shadow's (niri's
+  through `xiq.kdl`; xic's through `focus-ring`, `focus-ring-end` and
+  `shadow-colour`), from the accent and the background, light enough for the
+  ring to be seen on light and on dark wallpapers. A change of colours fades
+  over in the focus fade's time.
 - No client-side decorations (`prefer-no-csd`).
 
 ## Session

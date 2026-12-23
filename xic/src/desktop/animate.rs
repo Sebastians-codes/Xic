@@ -9,6 +9,7 @@ use layout::{Placement, Tune, WindowId};
 use super::Desktop;
 use super::fades::Gone;
 use crate::config;
+use crate::render::scene::Look;
 use crate::render::scene::Paint;
 use crate::server::{Order, WindowRef};
 
@@ -37,6 +38,15 @@ impl Desktop {
     /// Whether windows grow in, shrink out and slide.
     pub fn animations(&self) -> bool {
         self.animate
+    }
+
+    /// Colours that were set fade over from those `shown`, where one of
+    /// them is another than `before`.
+    pub(super) fn recoloured(&mut self, before: &Look, shown: &Look) {
+        let colours = |l: &Look| [l.focus_ring, l.focus_ring_end, l.shadow.colour];
+        if colours(before) != colours(&self.look) && self.animate && !self.locked {
+            self.fades.retint(shown, &self.look, self.now);
+        }
     }
 
     pub(super) fn fade_in(&mut self, window: WindowId) {

@@ -69,7 +69,7 @@ fn scene(layout: &Layout, fades: &Fades, now: Duration) -> Scene {
         monitor: &monitor,
         origin: MONITOR.loc,
         size: MONITOR.size,
-        look: &look,
+        look,
         fades,
         now,
     };
