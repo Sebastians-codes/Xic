@@ -241,7 +241,7 @@ pub(super) fn drop_hint(stage: Stage<'_>) -> Option<[Element; 2]> {
         return None;
     }
     // A faint tint with a line around it.
-    let look = stage.look;
+    let look = &stage.look;
     let part = |content, opacity| {
         let mut part = Element::new(content, rect, look.focus_ring);
         part.opacity = opacity;
