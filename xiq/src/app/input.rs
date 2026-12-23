@@ -634,6 +634,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pass_with_the_same_windows_looks_no_app_up_again() {
+        use crate::launcher::{desktop::App, MATCHED};
+        use crate::services::compositor::Window;
+        let mut app = two_monitors(STYLE_FULL, 0);
+        app.dock.enabled = true;
+        app.dock_apps = vec![App { id: "foot.desktop".into(), ..Default::default() }];
+        // Old enough that a window of no known app would have it scan again.
+        app.dock_scan = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(60));
+        app.model.comp.windows.push(Window { app_id: "foot".into(), floating: true, ..Default::default() });
+        app.step_dock(0.0);
+        let looked = MATCHED.get();
+        for x in 0..3 {
+            // As a drag does: only where the window is changes.
+            app.model.comp.windows[0].rect = Some([x, 0, 400, 300]);
+            app.step_dock(0.0);
+        }
+        assert_eq!(MATCHED.get(), looked);
+    }
+
+    #[test]
     pub(super) fn slider_frac_maps_and_clamps() {
         let t = Rect::new(100, 0, 56, 6);
         assert_eq!(slider_frac(t, 100.0), 0.0);
