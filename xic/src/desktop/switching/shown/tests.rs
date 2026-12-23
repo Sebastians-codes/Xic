@@ -249,7 +249,7 @@ fn every_card_has_a_faint_edge_right_around_its_picture() {
     wait(&mut desktop, ms(1300));
     desktop.handle(Event::Frame, ms(1300));
     let elements = elements(&mut desktop);
-    let line = Content::Border(OVERVIEW_BACKDROP_LINE);
+    let line = Content::Border(OVERVIEW_BACKDROP_LINE.0);
     let edges = elements
         .iter()
         .filter(|e| e.content == line && (e.colour, e.opacity) == OVERVIEW_BACKDROP_EDGE);

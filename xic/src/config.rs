@@ -269,14 +269,9 @@ pub const OVERVIEW_BACKDROP_RADIUS: i32 = 18;
 pub const OVERVIEW_BACKDROP_LINE: (i32, i32) = (2, 5);
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.
-const ALWAYS_OPAQUE: [&str; 3] = ["com.mitchellh.ghostty", "flow", "hyq"];
-const ALWAYS_OPAQUE_FAMILIES: [&str; 3] = ["microsoft-edge", "msedge-", "brave"];
+pub const ALWAYS_OPAQUE: [&str; 3] = ["com.mitchellh.ghostty", "flow", "hyq"];
+pub const ALWAYS_OPAQUE_FAMILIES: [&str; 3] = ["microsoft-edge", "msedge-", "brave"];
 
-/// Whether windows of this app are never seen through.
-pub fn always_opaque(app_id: &str) -> bool {
-    let family = |f: &&str| app_id.starts_with(f);
-    ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
-}
 /// The look a run of the xic binary starts with, as settings of `xic set`:
 /// the user's niri look, with gaps wide enough to show, corners of windows and
 /// layer surfaces rounded, blur for the surfaces that ask, nothing seen

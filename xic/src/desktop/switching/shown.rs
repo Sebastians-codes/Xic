@@ -326,7 +326,7 @@ impl Desktop {
 /// dark window stands out from the panel by it.
 fn edge(picture: Rect) -> Element {
     let (colour, opacity) = OVERVIEW_BACKDROP_EDGE;
-    let line = Content::Border(OVERVIEW_BACKDROP_LINE);
+    let line = Content::Border(OVERVIEW_BACKDROP_LINE.0);
     let mut edge = Element::new(line, picture, colour);
     (edge.opacity, edge.corner_radius) = (opacity, PICTURE_RADIUS);
     edge
