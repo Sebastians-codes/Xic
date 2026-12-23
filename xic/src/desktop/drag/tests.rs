@@ -227,6 +227,7 @@ fn a_carried_tile_goes_back_on_escape_and_stays_a_float_on_mod_v() {
 }
 
 mod grown;
+mod overview;
 
 #[test]
 fn mod_v_while_a_float_moves_ends_the_drag_and_docks_it() {

@@ -2,11 +2,11 @@
 //! with the one sliding away, or, in the overview, of all of them, each drawn
 //! small in its row.
 
-use layout::{Rect, WindowId, Workspace, WorkspaceId};
+use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
 
 use super::fading::{closing, closing_shadows};
-use super::windows::{drop_hint, floats, rings, shadows, tiles};
-use super::{Content, Element, Paint, Sources, Stage, windows, zoomed};
+use super::windows::{append as append_window, drop_hint, floats, rings, shadows, tiles};
+use super::{Content, Element, Paint, Sources, Stage, local, windows, zoomed};
 use crate::config;
 use crate::desktop::fades::Closing;
 use crate::server::WindowRef;
@@ -31,6 +31,7 @@ where
     let shown = layout.shown_on(stage.monitor).and_then(found);
     if let Some(progress) = layout.overview_progress(stage.monitor) {
         overview(elements, stage, progress, shown.map(|s| s.0), sources);
+        lifted(elements, stage, sources);
         return false;
     }
     // The workspace sliding away, while another takes its place.
@@ -48,6 +49,7 @@ where
         floats(elements, stage, leaving, paint, contents, false, &mut None);
     }
     current(elements, stage, shown, sources);
+    lifted(elements, stage, sources);
     fullscreen
 }
 
@@ -78,7 +80,9 @@ fn current<P, C, L, K, O>(
     // of the floats, and of a fullscreen window over them, lies above.
     let under = |c: &Closing| !c.floating && !c.fullscreen;
     closing(elements, stage, kept, opaque, under);
-    let mut hint = drop_hint(stage);
+    // The hint of what is carried across the overview goes with it, on top.
+    let in_row = stage.layout.carried_small().is_none();
+    let mut hint = in_row.then(|| drop_hint(stage)).flatten();
     if let Some(workspace) = workspace {
         rings(elements, stage, workspace.1, paint);
         floats(elements, stage, workspace, paint, contents, true, &mut hint);
@@ -143,4 +147,38 @@ fn overview<P, C, L, K, O>(
         }
         zoomed(elements, first, zoom);
     }
+}
+
+/// Appends the window the pointer carries across the overview, above all,
+/// with where it would land. On each monitor it reaches into.
+pub(super) fn lifted<P, C, L, K, O>(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    sources: &mut Sources<P, C, L, K, O>,
+) where
+    P: Fn(WindowId) -> Paint,
+    C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    K: FnMut(WindowRef, Rect, &mut Vec<Element>),
+    O: Fn(WindowRef) -> bool,
+{
+    let Some((window, full, drawn)) = stage.layout.carried_small() else {
+        return;
+    };
+    elements.extend(drop_hint(stage).into_iter().flatten());
+    // Built at full size where the layout has it, then drawn under the
+    // pointer. All of it, wherever that is.
+    let (full, drawn) = (local(full, stage.origin), local(drawn, stage.origin));
+    let stage = Stage {
+        sight: Some(full),
+        ..stage
+    };
+    let first = elements.len();
+    append_window(
+        elements,
+        stage,
+        window,
+        &sources.paint,
+        &mut sources.contents,
+    );
+    zoomed(elements, first, Zoom::fit(full, drawn));
 }

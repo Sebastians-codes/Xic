@@ -15,6 +15,30 @@ impl Desktop {
         self.target_of(self.window_at(at)?)
     }
 
+    fn target_of_small(&self, window: WindowId) -> Option<Target> {
+        let target = self.target_of(window)?;
+        let ws = self.layout.workspace_of(window)?;
+        Some(Target {
+            rect: self.layout.zoom(ws)?.rect(target.rect),
+            zoomed: true,
+            ..target
+        })
+    }
+
+    /// Takes hold of a window the overview draws under the pointer, to carry
+    /// it; false where there is none that may be.
+    pub(super) fn grab_small(&mut self, button: u32) -> bool {
+        let Some((at, monitor)) = self.pointer.zip(self.over) else {
+            return false;
+        };
+        let target = self.overview_window(at);
+        let Some(target) = target.and_then(|w| self.target_of_small(w)) else {
+            return false;
+        };
+        let now = self.now;
+        self.grab.press(button, target, at, monitor, now).is_some()
+    }
+
     fn target_of(&self, window: WindowId) -> Option<Target> {
         let placed = self.draggable(window)?;
         let workspace = self.layout.workspace(self.layout.workspace_of(window)?)?;
@@ -27,6 +51,7 @@ impl Desktop {
             window,
             rect: placed.rect,
             floating: placed.floating,
+            zoomed: false,
             row,
             rows,
         })
@@ -66,9 +91,13 @@ impl Desktop {
     pub(super) fn drag_button(&mut self, code: u32, pressed: bool) -> bool {
         if !pressed {
             self.drag_placed();
+            let click = self.grab.clicked_small(code);
             let (kept, last) = self.grab.release(code, self.now);
             if let Some(action) = last {
                 self.apply(action);
+            }
+            if click && self.layout.overview_open() {
+                self.overview_click();
             }
             return kept;
         }
@@ -150,7 +179,10 @@ impl Desktop {
             .grab
             .window()
             .is_some_and(|w| self.draggable(w).is_none());
-        if gone {
+        // What was taken from the overview goes back when that closes. A
+        // window that may cover the monitor is drawn small in it like any.
+        let closed = self.grab.holds_small() && !self.layout.overview_open();
+        if gone || closed {
             self.cancel_drag();
         }
     }

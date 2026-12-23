@@ -145,7 +145,12 @@ pub(super) fn floats(
     ringed: bool,
     hint: &mut Option<[Element; 2]>,
 ) {
+    let small = stage.layout.carried_small().map(|c| c.0);
     for window in floating(stage, workspace) {
+        // Carried across the overview it goes over all the rows.
+        if small == Some(window) {
+            continue;
+        }
         let strength = stage.look.shadow.floating_at(lit(stage, window));
         if stage.layout.carried() == Some(window) {
             elements.extend(hint.take().into_iter().flatten());
@@ -159,7 +164,7 @@ pub(super) fn floats(
 }
 
 /// Appends one window where it is drawn.
-fn append(
+pub(super) fn append(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     window: WindowId,

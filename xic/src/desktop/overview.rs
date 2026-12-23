@@ -84,17 +84,26 @@ impl Desktop {
         if !zoomed || self.on_popup || self.locked {
             return false;
         }
+        // A left press on a window may carry it off; anything else is a
+        // click or nothing.
+        if code == LEFT_BUTTON && self.layout.overview_open() && self.grab_small(code) {
+            return true;
+        }
         self.overview_pressed.push(code);
         true
     }
 
-    fn overview_click(&mut self) {
+    /// The window the overview draws under a point.
+    pub(super) fn overview_window(&self, at: Point) -> Option<layout::WindowId> {
+        let (ws, at) = self.layout.overview_hit(at)?;
+        self.window_on(ws, at, |window| self.layout.drawn(window))
+    }
+
+    pub(super) fn overview_click(&mut self) {
         let Some(at) = self.pointer.filter(|&at| self.zoomed_at(at)) else {
             return;
         };
-        let hit = self.layout.overview_hit(at);
-        let drawn = |window| self.layout.drawn(window);
-        if let Some(window) = hit.and_then(|(ws, at)| self.window_on(ws, at, drawn)) {
+        if let Some(window) = self.overview_window(at) {
             self.apply(Action::Activate(window));
         }
         self.apply(Action::Overview(false));

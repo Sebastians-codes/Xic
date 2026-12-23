@@ -128,10 +128,12 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: self
-                    .overview_sees(ws, rect)
-                    .unwrap_or_else(|| visible(monitor.active, ws, &rect, 0, &screen))
-                    && !self.float_hidden(ws, window),
+                // What the pointer carries is in sight wherever it was taken.
+                on_screen: self.carried_small_is(window)
+                    || self
+                        .overview_sees(ws, rect)
+                        .unwrap_or_else(|| visible(monitor.active, ws, &rect, 0, &screen))
+                        && !self.float_hidden(ws, window),
             });
         }
         let mut found = None;

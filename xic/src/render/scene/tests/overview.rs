@@ -105,3 +105,25 @@ fn a_strip_s_windows_off_the_monitor_are_drawn_once_small_enough_to_show() {
     let open = wide(&painted(&layout));
     assert!(closed < 3 && open.len() == 4, "{closed} {open:?}");
 }
+
+#[test]
+fn what_the_pointer_carries_is_drawn_once_small_and_above_all() {
+    let mut layout = two_workspaces();
+    act(&mut layout, Action::Overview(true));
+    let [_, shown] = wide(&painted(&layout))[..] else {
+        panic!("two windows");
+    };
+    // The lower row's window, up over the upper one.
+    let window = layout.focus().unwrap();
+    let rect = Rect::new(shown.loc.x, 0, shown.size.w, shown.size.h);
+    let at = layout::Point {
+        x: rect.loc.x,
+        y: rect.loc.y,
+    };
+    act(&mut layout, Action::Carry { window, rect, at });
+    let drawn = wide(&painted(&layout));
+    let [_, last] = drawn[..] else {
+        panic!("{drawn:?}");
+    };
+    assert_eq!(last, rect);
+}
