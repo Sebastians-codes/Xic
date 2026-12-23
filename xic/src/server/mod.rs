@@ -363,7 +363,11 @@ impl Server {
         if self.shared.focus.is_some_and(|f| f.client == id) {
             self.shared.focus = None;
         }
-        if self.shared.seat.pointer.is_some_and(|u| u.hit.client == id) {
+        // The pointer is over nothing now, so no later move off this client
+        // gives it its usual look again: whatever it asked for, none or a
+        // shape, ends here. Ours, as a window is dragged, stays.
+        let pointed = self.shared.seat.pointer.is_some_and(|u| u.hit.client == id);
+        if pointed {
             self.shared.seat.pointer = None;
         }
         self.shared.changed = true;
@@ -378,7 +382,8 @@ impl Server {
         if self.shared.held.is_some_and(|h| h.client == id) {
             self.shared.held = None;
         }
-        if matches!(self.shared.cursor, Cursor::Surface { client, .. } if client == id) {
+        let drawn = matches!(self.shared.cursor, Cursor::Surface { client, .. } if client == id);
+        if drawn || pointed && !self.shared.paced {
             self.reset_cursor();
         }
         self.selection_gone(id, None);

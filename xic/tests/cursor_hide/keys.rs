@@ -13,6 +13,7 @@ use crate::host::Host;
 
 const ALT: u32 = 0x8;
 const ALT_KEY: u32 = 56;
+const SHIFT_HELD: u32 = 0x1;
 
 /// Alt as a backend gives it: with the modifiers after it.
 fn alt(server: &mut EventLoop, pressed: bool) {
@@ -330,4 +331,122 @@ fn a_relative_motion_of_nothing_is_no_motion_of_the_mouse() {
     };
     send(&mut server, Event::Relative(nothing));
     assert!(!shown(&mut server));
+}
+
+/// The program is gone without a word to the compositor: it quit or crashed.
+fn exits(server: &mut EventLoop, one: One) {
+    drop(one);
+    let mut other = TestClient::connect(server);
+    other.roundtrip(server);
+    for _ in 0..100 {
+        server.advance(ms(20));
+        send(server, Event::Frame);
+    }
+    assert_eq!(server.server().clients().count(), 1, "it's gone");
+    assert!(
+        server.desktop().layout().focus().is_none(),
+        "and its window"
+    );
+}
+
+fn moved(server: &mut EventLoop) {
+    let at = server.desktop().pointer().expect("a pointer");
+    point(server, (at.x + 1, at.y));
+}
+
+/// The only window's program, showing no cursor in either way, is gone.
+#[test]
+fn a_program_with_no_cursor_that_crashes_leaves_the_mouse_one() {
+    for hides in [hides_its_own, hides_as_gtk] {
+        let mut server = drawing();
+        let mut game = large(&mut server);
+        hides(&mut server, &mut game);
+        exits(&mut server, game);
+        moved(&mut server);
+        assert!(shown(&mut server), "the mouse moved");
+    }
+}
+
+#[test]
+fn closing_the_only_window_by_key_as_its_program_exits_shows_it_at_the_mouse() {
+    let mut server = drawing();
+    let mut game = large(&mut server);
+    fullscreen(&mut server, &mut game);
+    hides_its_own(&mut server, &mut game);
+    with_super(&mut server, key::Q);
+    exits(&mut server, game);
+    stays_unseen(&mut server);
+}
+
+#[test]
+fn closing_the_only_window_by_key_shows_it_at_the_mouse_though_the_program_lives() {
+    let mut server = drawing();
+    let mut game = large(&mut server);
+    hides_its_own(&mut server, &mut game);
+    with_super(&mut server, key::Q);
+    let (toplevel, surface) = (game.toplevel, game.surface);
+    game.c.send(|out| xdg_toplevel::req::destroy(out, toplevel));
+    game.c.attach(surface, None);
+    game.c.commit(surface);
+    game.c.roundtrip(&mut server);
+    for _ in 0..100 {
+        server.advance(ms(20));
+        send(&mut server, Event::Frame);
+    }
+    stays_unseen(&mut server);
+}
+
+#[test]
+fn a_window_with_no_cursor_sent_away_by_key_leaves_the_mouse_one() {
+    // To the scratchpad, and to another workspace.
+    for to in [key::S, key::DIGIT_1 + 2] {
+        let mut server = drawing();
+        let mut game = large(&mut server);
+        hides_its_own(&mut server, &mut game);
+        send(&mut server, Event::Modifiers(LOGO | SHIFT_HELD));
+        press(&mut server, to);
+        send(&mut server, Event::Modifiers(0));
+        for _ in 0..100 {
+            server.advance(ms(20));
+            send(&mut server, Event::Frame);
+        }
+        // Where the view went with it, it is left for the workspace it was on.
+        if server.desktop().layout().focus().is_some() {
+            with_super(&mut server, key::DIGIT_1);
+            for _ in 0..100 {
+                server.advance(ms(20));
+                send(&mut server, Event::Frame);
+            }
+        }
+        assert!(server.desktop().layout().focus().is_none(), "{to}: away");
+        stays_unseen(&mut server);
+    }
+}
+
+#[test]
+fn a_host_is_told_of_its_own_cursor_again_when_a_program_with_a_shape_crashes() {
+    let options = Options {
+        demo: 0,
+        alt_is_mod: false,
+    };
+    let (mut host, mut server) = Host::start((640, 360), options);
+    host.pump(&mut server);
+    host.enter_pointer();
+    let mut one = pointed(&mut server);
+    let r = server.desktop().layout();
+    let r = r.resting(r.focus().expect("a focus")).expect("on it");
+    host.motion(r.loc.x + 3, r.loc.y + 3);
+    host.pump(&mut server);
+    one.c.roundtrip(&mut server);
+    let shapes = one.c.shape_device(one.pointer);
+    one.c.set_shape(shapes, one.c.pointer_serial, 9);
+    one.c.roundtrip(&mut server);
+    host.pump(&mut server);
+    assert_eq!(host.seen.cursor_shape, Some(9));
+    drop(one);
+    let mut other = TestClient::connect(&mut server);
+    other.roundtrip(&mut server);
+    host.motion(r.loc.x + 4, r.loc.y + 3);
+    host.pump(&mut server);
+    assert_eq!(host.seen.cursor_shape, Some(1));
 }
