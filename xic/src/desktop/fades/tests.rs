@@ -53,9 +53,9 @@ fn fades() -> Fades {
 const RECT: Rect = Rect::new(10, 20, 300, 200);
 
 /// Where a window closed: any monitor's key will do.
-fn place() -> (Rect, bool, MonitorKey) {
+fn place() -> (Rect, bool, bool, MonitorKey) {
     let (layout, id) = laid_out();
-    (RECT, false, layout.monitor_key(&id).unwrap())
+    (RECT, false, false, layout.monitor_key(&id).unwrap())
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn a_closing_window_shrinks_out_and_is_let_go_when_done() {
     let [w] = windows();
     let window = client_window();
     let mut fades = fades();
-    fades.close(w, Gone::Client(window), place(), ms(0));
+    fades.close(w, Gone::Client(window), place(), 0.0, ms(0));
     let shown = |fades: &Fades, at: u64| fades.closing(ms(at)).map(|c| c.1).next();
     assert_eq!(shown(&fades, 0), Some(1.0));
     let mid = shown(&fades, 100).unwrap();
@@ -110,6 +110,7 @@ fn closing_while_opening_goes_from_as_far_as_it_got() {
             number: 1,
         },
         place(),
+        0.0,
         ms(30),
     );
     assert_eq!(fades.opening(w, ms(30)), None);
@@ -136,7 +137,7 @@ fn clearing_ends_everything_and_lets_every_kept_window_go() {
     let window = client_window();
     let mut fades = fades();
     fades.open(a, ms(0));
-    fades.close(b, Gone::Client(window), place(), ms(0));
+    fades.close(b, Gone::Client(window), place(), 0.0, ms(0));
     let mut done = Vec::new();
     fades.clear(&mut done);
     assert_eq!(done, [window]);
@@ -156,4 +157,39 @@ fn the_look_grows_from_nine_tenths_and_from_clear() {
     assert_eq!(look(0.0), (0.9, 0.0));
     assert_eq!(look(1.0), (1.0, 1.0));
     assert_eq!(look(2.0), (1.0, 1.0));
+}
+
+#[test]
+fn the_focus_glides_from_a_window_to_another_and_leaves_nothing_behind() {
+    let [a, b] = windows();
+    let mut fades = fades();
+    // At rest all or nothing.
+    assert_eq!(
+        (fades.lit(a, true, ms(0)), fades.lit(b, false, ms(0))),
+        (1.0, 0.0)
+    );
+    fades.refocus(Some(a), Some(b), ms(1000));
+    assert!(fades.active());
+    let (left, come) = (fades.lit(a, false, ms(1000)), fades.lit(b, true, ms(1000)));
+    assert_eq!((left, come), (1.0, 0.0));
+    let (left, come) = (fades.lit(a, false, ms(1050)), fades.lit(b, true, ms(1050)));
+    assert!(left > 0.0 && left < 1.0 && (left + come - 1.0).abs() < 1e-6);
+    // Back before it arrived: from where it is.
+    fades.refocus(Some(b), Some(a), ms(1050));
+    assert_eq!(fades.lit(a, true, ms(1050)), left);
+    fades.settle(ms(1199), &mut Vec::new());
+    assert!(fades.active());
+    fades.settle(ms(1200), &mut Vec::new());
+    assert!(!fades.active());
+    assert_eq!(fades.lit(a, true, ms(1200)), 1.0);
+}
+
+#[test]
+fn the_focus_switches_at_once_where_it_takes_no_time() {
+    let [a, b] = windows();
+    let mut fades = fades();
+    fades.focus = Duration::ZERO;
+    fades.refocus(Some(a), Some(b), ms(10));
+    assert!(!fades.active());
+    assert_eq!(fades.lit(b, true, ms(10)), 1.0);
 }

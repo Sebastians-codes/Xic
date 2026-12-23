@@ -9,10 +9,16 @@ use layout::{Rect, Size};
 use super::scene::{Content, Element, Scene, Shown, SurfaceKey, intersection};
 use crate::server::ClientId;
 use crate::server::Lent;
-use crate::surface::HISTORY;
 use crate::surface::dmabuf::Dmabuf;
 
+mod damage;
 mod effects;
+
+pub(crate) use damage::add;
+pub use damage::damage_between;
+use damage::empty;
+#[cfg(test)]
+use damage::join;
 
 /// More damaged rectangles than this are joined into one.
 const MOST_RECTS: usize = 16;
@@ -122,90 +128,6 @@ pub fn damage(old: Option<&Scene>, new: &Scene, out: &mut Vec<Rect>) {
     damage_between(&old.elements, &new.elements, whole, out);
 }
 
-/// The same between two runs of elements of one monitor, `whole`.
-pub fn damage_between(old: &[Element], new: &[Element], whole: Rect, out: &mut Vec<Rect>) {
-    out.clear();
-    // Elements are compared place by place: a changed, added or removed one
-    // damages what it covered and covers.
-    for index in 0..old.len().max(new.len()) {
-        let (before, after) = (old.get(index), new.get(index));
-        if before == after {
-            continue;
-        }
-        if let (Some(before), Some(after)) = (before, after)
-            && let Some(drawn) = redrawn_content(before, after)
-        {
-            let changed = drawn.map(|r| intersection(r, after.bounds()));
-            changed.for_each(|r| add(out, intersection(r, whole)));
-            continue;
-        }
-        for element in [before, after].into_iter().flatten() {
-            add(out, intersection(element.bounds(), whole));
-        }
-    }
-}
-
-/// When a surface only changed its content, the areas that did; `None` if
-/// more differs or too many changes lie between.
-fn redrawn_content(before: &Element, after: &Element) -> Option<impl Iterator<Item = Rect>> {
-    let (Content::Surface(old), Content::Surface(new)) = (before.content, after.content) else {
-        return None;
-    };
-    // What a surface drawn small damaged is not where it says.
-    if after.smooth {
-        return None;
-    }
-    let same = Element {
-        content: after.content,
-        ..*before
-    } == *after;
-    let behind = new.version.checked_sub(old.version)?;
-    if !same || old.key != new.key || old.source != new.source || behind > HISTORY as u64 {
-        return None;
-    }
-    let at = after.rect.loc;
-    let changes = new.recent.into_iter().take(behind as usize);
-    Some(changes.map(move |r| {
-        let (x, y) = (at.x.saturating_add(r.loc.x), at.y.saturating_add(r.loc.y));
-        Rect::new(x, y, r.size.w, r.size.h)
-    }))
-}
-
-fn empty(rect: Rect) -> bool {
-    rect.size.w <= 0 || rect.size.h <= 0
-}
-
-fn join(a: Rect, b: Rect) -> Rect {
-    let x = a.loc.x.min(b.loc.x);
-    let y = a.loc.y.min(b.loc.y);
-    Rect::new(
-        x,
-        y,
-        a.right().max(b.right()) - x,
-        a.bottom().max(b.bottom()) - y,
-    )
-}
-
-/// Adds damage so that no two rectangles overlap: nothing is drawn twice.
-pub(crate) fn add(out: &mut Vec<Rect>, mut rect: Rect) {
-    if empty(rect) {
-        return;
-    }
-    while let Some(at) = out
-        .iter()
-        .position(|&have| !empty(intersection(have, rect)))
-    {
-        rect = join(rect, out.swap_remove(at));
-    }
-    if out.len() == MOST_RECTS {
-        let all = out.iter().fold(rect, |all, &have| join(all, have));
-        out.clear();
-        out.push(all);
-    } else {
-        out.push(rect);
-    }
-}
-
 impl Canvas<'_> {
     /// Redraws the given areas of the scene.
     pub fn draw(&mut self, scene: &Scene, areas: &[Rect], pixels: &mut impl Pixels) {
@@ -240,6 +162,10 @@ impl Canvas<'_> {
             Content::Number(value) => digits(rect, value, |block| {
                 self.fill(intersection(block, area), element.colour, element.opacity);
             }),
+            Content::Gradient { width, end, angle } => {
+                self.gradient(element, width, (end, angle), area);
+            }
+            Content::Shadow { blur, offset } => self.shadow(element, (blur, offset), area),
             // Drawn by `surface`, which fetches its pixels; and no blur.
             Content::Surface(_) | Content::Backdrop(_) => {}
         }

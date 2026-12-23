@@ -1,3 +1,5 @@
+mod shadows;
+
 use std::time::Duration;
 
 use layout::{
@@ -6,6 +8,8 @@ use layout::{
 };
 
 use super::*;
+use crate::desktop::fades::Gone;
+use crate::render::cpu::{Canvas, NoPixels, damage};
 
 const A: Rect = Rect::new(0, 0, 1000, 600);
 const B: Rect = Rect::new(1000, 200, 800, 600);

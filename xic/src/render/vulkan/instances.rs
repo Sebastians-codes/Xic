@@ -16,8 +16,12 @@ pub const NO_TEXTURE: u32 = u32::MAX;
 /// Set in `Instance::mode` when a texture's alpha does not count; its lowest
 /// bits are the buffer's transform (`Transform::bits`).
 pub const OPAQUE: u32 = 1 << 31;
-/// Set in `Instance::mode` when a texture drawn small is averaged.
-pub const SMOOTH: u32 = 1 << 30;
+/// Of a rectangle of one colour: it is a shadow, `step` its blur and offset.
+pub const SHADOW: u32 = 1 << 30;
+/// It runs to a second colour, `source[0]`, along the direction `source[1]`.
+pub const GRADIENT: u32 = 1 << 29;
+/// Set when a texture drawn small is averaged.
+pub const SMOOTH: u32 = 1 << 28;
 
 /// One rectangle, laid out as the vertex shader reads it.
 #[repr(C)]
@@ -72,7 +76,12 @@ fn flat(rect: Rect, colour: [u8; 4]) -> Option<Instance> {
 
 /// `instance` with the corners of `element`, around a border of `width`.
 fn rounded(mut instance: Instance, element: &Element, width: i32) -> Instance {
-    if element.corner_radius > 0 {
+    // A gradient and a shadow are measured from their shape, square or not.
+    let measured = matches!(
+        element.content,
+        Content::Gradient { .. } | Content::Shadow { .. }
+    );
+    if element.corner_radius > 0 || measured {
         let shape = element.shape();
         let radius = round::radius(shape, element.corner_radius);
         let low = |v: i32| u32::try_from(v.clamp(0, 0xffff)).unwrap_or(0);
@@ -151,25 +160,32 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
     }
     let rect = element.scaled();
     let around = match element.content {
-        Content::Border(width) => width,
+        Content::Border(width) | Content::Gradient { width, .. } => width,
         _ => 0,
     };
     let mut show = |rect: Rect| {
         flat(intersection(rect, seen), colour)
-            .map(|i| rounded(i, element, around))
+            .map(|i| painted(rounded(i, element, around), element))
             .into_iter()
             .for_each(&mut *emit);
     };
     match element.content {
         Content::Fill => show(rect),
         // Beyond these strips nothing of a rounded border lies.
-        Content::Border(width) if element.corner_radius > 0 => {
+        Content::Border(width) | Content::Gradient { width, .. } if element.corner_radius > 0 => {
             let shape = element.shape();
             let most = shape.size.w.min(shape.size.h) / 2;
             let wide = width.max(round::radius(shape, element.corner_radius));
             sides(shape, wide.min(most)).into_iter().for_each(show);
         }
-        Content::Border(width) => sides(rect, width).into_iter().for_each(show),
+        Content::Border(width) | Content::Gradient { width, .. } => {
+            sides(rect, width).into_iter().for_each(show);
+        }
+        Content::Shadow { .. } => {
+            let shape = element.shape();
+            let strips = round::around(element.bounds(), shape, element.corner_radius);
+            strips.into_iter().for_each(show);
+        }
         // Digits are blocks, never rounded.
         Content::Number(value) => digits(rect, value, |block| {
             flat(intersection(block, seen), colour)
@@ -179,6 +195,29 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
         // Both sample a texture.
         Content::Surface(_) | Content::Backdrop(_) => {}
     }
+}
+
+/// What the shader needs beyond a colour and corners.
+fn painted(mut instance: Instance, element: &Element) -> Instance {
+    match element.content {
+        Content::Gradient { end, angle, .. } => {
+            let [_, r, g, b] = end.to_be_bytes();
+            let (cos, sin) = round::direction(angle);
+            // As `packSnorm2x16` has them.
+            let part = |v: f32| u32::from((v * 32767.0).round() as i16 as u16);
+            instance.source = [
+                u32::from_le_bytes([r, g, b, 255]),
+                part(cos) | part(sin) << 16,
+            ];
+            instance.mode = GRADIENT;
+        }
+        Content::Shadow { blur, offset } => {
+            instance.step = [blur.max(0).cast_unsigned(), offset.cast_unsigned()];
+            instance.mode = SHADOW;
+        }
+        _ => {}
+    }
+    instance
 }
 
 /// The part `seen` of a surface element.

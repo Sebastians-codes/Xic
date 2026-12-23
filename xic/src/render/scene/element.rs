@@ -12,6 +12,19 @@ pub enum Content {
     Fill,
     /// A frame of this width inside the rectangle.
     Border(i32),
+    /// The same in two colours: the element's, running to `end` along `angle`
+    /// degrees.
+    Gradient {
+        width: i32,
+        end: u32,
+        angle: i32,
+    },
+    /// The soft shadow of the rectangle with its corners, `blur` wide on either
+    /// side of its edge and `offset` below it, drawn only outside the rectangle.
+    Shadow {
+        blur: i32,
+        offset: i32,
+    },
     /// A number in blocks, centred in the rectangle.
     Number(u32),
     /// A client's surface, whose pixels are fetched while drawing.
@@ -137,9 +150,18 @@ impl Element {
 
     /// The area it can draw on.
     pub fn bounds(&self) -> Rect {
+        let mut area = self.scaled();
+        if let Content::Shadow { blur, offset } = self.content {
+            area = Rect::new(
+                area.loc.x - blur,
+                area.loc.y + offset - blur,
+                area.size.w + 2 * blur,
+                area.size.h + 2 * blur,
+            );
+        }
         match self.clip {
-            Some(clip) => intersection(self.scaled(), clip),
-            None => self.scaled(),
+            Some(clip) => intersection(area, clip),
+            None => area,
         }
     }
 }

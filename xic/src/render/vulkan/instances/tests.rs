@@ -135,3 +135,41 @@ fn a_surface_seen_through_and_rounded_by_its_clip() {
     assert_eq!((found[0].shape, found[0].round), ([0, 0, 30, 20], 5));
     assert_eq!(found[0].colour[3], 230);
 }
+
+#[test]
+fn a_shadow_is_four_strips_around_its_shape_with_its_blur_and_offset() {
+    let mut cast = fill(20, 10, 40, 30);
+    cast.content = Content::Shadow {
+        blur: 5,
+        offset: -2,
+    };
+    cast.corner_radius = 8;
+    cast.opacity = 0.5;
+    let found = drawn(vec![cast]);
+    assert_eq!(found.len(), 4);
+    assert_eq!(found[0].rect, [15, 3, 50, 15]);
+    for i in &found {
+        assert_eq!((i.shape, i.round), ([20, 10, 40, 30], 8));
+        assert_eq!((i.mode, i.step), (SHADOW, [5, u32::MAX - 1]));
+        assert_eq!((i.texture, i.colour[3]), (NO_TEXTURE, 128));
+    }
+}
+
+#[test]
+fn a_gradient_carries_its_second_colour_and_its_direction() {
+    let mut ring = fill(0, 0, 40, 30);
+    ring.content = Content::Gradient {
+        width: 2,
+        end: 0x44_5566,
+        angle: 90,
+    };
+    let found = drawn(vec![ring]);
+    assert_eq!(found.len(), 4);
+    for i in &found {
+        assert_eq!(
+            (i.mode, i.shape, i.round),
+            (GRADIENT, [0, 0, 40, 30], 2 << 16)
+        );
+        assert_eq!(i.source, [0xff66_5544, 32767 << 16]);
+    }
+}

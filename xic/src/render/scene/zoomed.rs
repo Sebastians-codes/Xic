@@ -21,6 +21,10 @@ pub fn zoomed(elements: &mut Vec<Element>, from: usize, zoom: Zoom) {
         element.blur = false;
         match &mut element.content {
             Content::Border(width) if *width > 0 => *width = zoom.length(*width).max(1),
+            Content::Gradient { width, .. } if *width > 0 => *width = zoom.length(*width).max(1),
+            Content::Shadow { blur, offset } => {
+                (*blur, *offset) = (zoom.length(*blur), zoom.length(*offset));
+            }
             Content::Surface(_) => element.smooth = zoom.scale < 1.0,
             _ => {}
         }
