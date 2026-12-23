@@ -8,10 +8,12 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
+use crate::night::{self as light, Night};
 use crate::render::scale;
 use crate::render::scene::Look;
 use crate::server::{SettingInfo, Snapshot};
 
+mod night;
 mod shadow;
 
 /// The widest gap between windows, and ring around one, in pixels.
@@ -65,6 +67,7 @@ pub enum Change {
     DirectScanout(bool),
     /// Milliseconds a window takes to grow in or shrink out.
     FadeMs(u64),
+    Night(light::Tune),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
@@ -88,6 +91,7 @@ struct Now<'a> {
     direct: bool,
     fade: Duration,
     focus_fade: Duration,
+    night: &'a Night,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -98,7 +102,9 @@ const OPACITY: &str = "above 0 and at most 1";
 
 /// Every setting there is.
 fn keys() -> impl Iterator<Item = &'static Key> {
-    KEYS.iter().chain(shadow::KEYS.iter())
+    KEYS.iter()
+        .chain(shadow::KEYS.iter())
+        .chain(night::KEYS.iter())
 }
 
 const KEYS: [Key; 25] = [
@@ -408,6 +414,7 @@ impl Desktop {
             direct: self.direct.on,
             fade: self.fades.duration,
             focus_fade: self.fades.focus,
+            night: &self.night,
         }
     }
 
@@ -474,6 +481,8 @@ impl Desktop {
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),
             Change::DirectScanout(on) => self.direct.on = on,
+            // No picture shows it: the displays do.
+            Change::Night(tune) => return self.night.tune(tune),
         }
         self.dirty = true;
     }

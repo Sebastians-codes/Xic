@@ -105,9 +105,12 @@ are filled only on the rows being repainted, into memory kept between them
 (`path::fill_outline`): a turning record repaints the card behind it each time.
 `cargo test --release bench_vinyl -- --ignored --nocapture` times its steps.
 
-The night light (`services/nightlight.rs`) is one `wlsunset`
-that xiq owns: debounced restarts, with state in
-`$XDG_STATE_HOME/xiq/nightlight.json`. Only that one is ever ended: another's,
+The night light (`services/nightlight.rs`) has its state in
+`$XDG_STATE_HOME/xiq/nightlight.json`. On xic the compositor warms the displays
+itself: xiq has it take what was saved as they first meet, and from then on
+follows xic's `night-*` settings, whoever changes them; the hours and the
+switch per monitor are offered only there. On other compositors it is one
+`wlsunset` that xiq owns, with debounced restarts. Only that one is ever ended: another's,
 as a host desktop's under a nested xiq, is left alone.
 
 Helper processes that would stay on their own (`pactl subscribe`,

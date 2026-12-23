@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::bar::syspanel::{self, View};
+use crate::services::nightlight::NightLight;
 use crate::services::sys::{Pace, SysAction};
 
 /// The surface height is the panel height rounded up to this, so a list
@@ -258,19 +259,53 @@ impl AppState {
     }
 
     pub(super) fn toggle_night(&mut self) {
-        if let Some(n) = self.night.as_mut() {
-            n.toggle();
-        }
-        self.dirty();
-        self.dirty_drop(Kind::Sys);
+        self.change_night(|n| n.toggle());
     }
 
     pub(super) fn set_night_temp(&mut self, t: u32) {
+        self.change_night(|n| n.set_temp(t));
+    }
+
+    /// The compositor is known: xic warms the colours itself.
+    pub fn start_night(&mut self) {
+        let on_xic = self.backend.as_ref().is_some_and(|b| b.name() == "xic");
         if let Some(n) = self.night.as_mut() {
-            n.set_temp(t);
+            n.start(on_xic);
         }
+        // Told already, as the monitors came.
+        self.hear_night(true);
+    }
+
+    /// Changes the night light, and has xic follow.
+    pub(super) fn change_night(&mut self, how: impl FnOnce(&mut NightLight) -> Vec<(&'static str, String)>) {
+        let ask = self.night.as_mut().map(how).unwrap_or_default();
+        self.ask_night(&ask);
+        self.dirty_night();
+    }
+
+    /// xic told of its settings, `first` for the first time.
+    pub(super) fn hear_night(&mut self, first: bool) {
+        let (Some(b), Some(n)) = (self.backend.as_ref(), self.night.as_mut()) else { return };
+        let mut ask = Vec::new();
+        let changed = !b.settings().is_empty() && n.hear(b.settings(), first, &mut ask);
+        self.ask_night(&ask);
+        if changed {
+            self.dirty_night();
+        }
+    }
+
+    fn ask_night(&self, ask: &[(&'static str, String)]) {
+        let Some(b) = self.backend.as_ref() else { return };
+        for (name, value) in ask {
+            b.set_setting(name, value);
+        }
+    }
+
+    fn dirty_night(&mut self) {
         self.dirty();
         self.dirty_drop(Kind::Sys);
+        self.dirty_sys_widgets();
+        self.dirty_settings();
     }
 
     pub(super) fn render_sys(&mut self, i: usize, qh: &QueueHandle<AppState>) {

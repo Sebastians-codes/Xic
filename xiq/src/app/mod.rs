@@ -538,9 +538,11 @@ impl AppState {
     /// change. A dead connection drops the backend; the bar keeps running.
     pub fn on_backend_readable(&mut self) {
         let Some(b) = self.backend.as_mut() else { return };
+        let first = b.settings().is_empty();
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
+                self.hear_night(first);
                 // (The xic page shows what only the backend holds.)
                 self.dirty_settings();
                 if self.model.set_comp(&s) {

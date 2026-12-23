@@ -149,6 +149,20 @@ the M2 layout spec and the default `config.rs`.
 - Scale 1 is deliberate: fractional 1.5 made XWayland pointer confinement
   snap and gamescope flicker.
 
+### Night light
+
+- Off until switched on. On, white is that of `night-temperature` (2500 to
+  6500 K, where 6500 is neutral), always or between two local times
+  (`night-hours`, as 21:00-07:00, over midnight too). No location is looked up.
+- Per monitor: `night-except` names the connectors left neutral. A fullscreen
+  window keeps it, unless `night-fullscreen` is off.
+- A change glides over about 3 s. A display that comes back (plugged in, the
+  terminal, sleep) has the right colours at once.
+- Screenshots, recordings and shares stay neutral; so does a display without
+  the hardware for it, and every display once xic ends.
+- xiq sets it, on its Display page and in the system panel, and keeps it: xic
+  forgets it as it ends. xiq starts `wlsunset` only on other compositors.
+
 ## Look (effects: the user's daily setup, so M8 is required before switching)
 
 - Rounded corners 20 on every window, content clipped to them.

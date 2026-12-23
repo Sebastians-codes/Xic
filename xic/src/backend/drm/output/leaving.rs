@@ -63,8 +63,8 @@ impl Drm {
         crate::log!(Level::Info, "done with the terminal");
     }
 
-    /// Has each screen give up what the console would not: the cursor and a
-    /// varying refresh rate.
+    /// Has each screen give up what the console would not: the cursor, a
+    /// varying refresh rate and warm colours.
     pub(super) fn quiet(&mut self) {
         for screen in &mut self.screens {
             screen.quiet(&self.card);
@@ -138,7 +138,8 @@ impl Drm {
         let lit = Dumb::new(&self.card, whole, XRGB8888).and_then(|buffer| {
             let committed = self.card.create_blob(&plan.mode.bytes()).and_then(|mode| {
                 let way = &plan.pipe;
-                let request = way.modeset(mode, whole, buffer.framebuffer, None, &[]);
+                let mut request = way.modeset(mode, whole, buffer.framebuffer, None, &[]);
+                way.tint(&mut request, 0);
                 let committed = self.card.commit(&request, flags, LIT);
                 let _ = self.card.destroy_blob(mode);
                 committed

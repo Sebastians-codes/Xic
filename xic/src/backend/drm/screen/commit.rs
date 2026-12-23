@@ -66,11 +66,17 @@ impl Screen {
             }
         };
         let steps = self.tell_small(&mut request, setting);
+        let tinted = self.tell_tint(card, &mut request, (setting, framebuffer.is_some()));
         // Only a flip that changes nothing but the framebuffer may tear.
-        let alone =
-            !setting && self.vrr.change().is_none() && fence.is_none() && steps == [None; 2];
+        let alone = !setting
+            && self.vrr.change().is_none()
+            && fence.is_none()
+            && steps == [None; 2]
+            && !tinted;
         commit.tear &= self.tearing.flip(self.flips.front(), commit.source, alone);
-        match self.send(card, &request, flags, &mut commit) {
+        let sent = self.send(card, &request, flags, &mut commit);
+        self.tint.answered(card, sent.is_ok(), self.now);
+        match sent {
             Ok(()) => {
                 if commit.source != Source::Kept {
                     crate::backend::cpu_time::trace_sent(commit.picture, self.number);
@@ -96,7 +102,9 @@ impl Screen {
             }
             Err(e) => {
                 self.flips.done_with(Some(commit.source));
-                if self.small_at_fault(card, &request, steps, flags, &e) {
+                if tinted && self.tint_at_fault(card, &request, flags, &e)
+                    || self.small_at_fault(card, &request, steps, flags, &e)
+                {
                     return Ok(Presented::Later);
                 }
                 match commit.source {

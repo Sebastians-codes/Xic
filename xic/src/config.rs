@@ -4,6 +4,7 @@
 mod pictures;
 
 use crate::input::bindings::Spawn;
+use crate::night::hours::Hours;
 use std::time::Duration;
 
 use layout::{MonitorId, Point};
@@ -338,6 +339,16 @@ pub const BLUR_NOISE: f32 = 0.03;
 /// monitor's picture goes to the display as it is, composing nothing; `xic
 /// set direct-scanout` changes it while xic runs.
 pub const DIRECT_SCANOUT: bool = true;
+
+/// The night light as xic starts: whether it is on, its colour temperature
+/// in kelvin (2500 to 6500, which is neutral), the local times it is warm
+/// between (`None`: always), and whether a fullscreen window keeps it. xiq
+/// tells xic what was last chosen in its settings, `xic set night-...`
+/// changes them while xic runs.
+pub const NIGHT_LIGHT: bool = false;
+pub const NIGHT_KELVIN: u32 = 4500;
+pub const NIGHT_HOURS: Option<Hours> = None;
+pub const NIGHT_FULLSCREEN: bool = true;
 
 /// On a terminal: whether the pointer goes on the display's cursor plane,
 /// where it has one and the pointer's picture fits it, rather than into the

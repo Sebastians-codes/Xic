@@ -85,7 +85,7 @@ usage: xiq                      run the bar
        xiq media seek +S|-S|S   seek relative/absolute (seconds)
        xiq bar open|close|toggle   hold the bar open (e.g. a peek bind)
        xiq launcher toggle|open|close|power|windows   the app launcher
-       xiq night on|off|toggle  night light (wlsunset)
+       xiq night on|off|toggle  night light
        xiq accent #rrggbb       accent colour (fills, highlights)
        xiq wallpaper next|prev|picker|set PATH|auto on|off|toggle
        xiq backdrop             a new backdrop (group applets on it)
