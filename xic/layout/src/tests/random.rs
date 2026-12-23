@@ -52,6 +52,23 @@ impl Run {
         }
     }
 
+    /// Going over the windows once must find what asking for each does.
+    fn check_sight(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let mut once = Vec::new();
+        layout.each_in_sight(|w, rect, screen, floating| once.push((w, rect, screen, floating)));
+        let asked = |&window: &WindowId| {
+            let placed = layout.placement(window).filter(|p| p.on_screen)?;
+            let screen = layout.monitor_info(placed.monitor).expect("connected").rect;
+            Some((window, placed.rect, screen, placed.floating))
+        };
+        let asked: Vec<_> = self.windows.iter().filter_map(asked).collect();
+        assert_eq!(once.len(), asked.len(), "seed {seed}, step {step}");
+        for one in asked {
+            assert!(once.contains(&one), "seed {seed}, step {step}: {one:?}");
+        }
+    }
+
     fn window(&mut self) -> Option<WindowId> {
         let at = self.rng.below(self.windows.len());
         self.windows.get(at).copied()
@@ -319,6 +336,7 @@ fn run(seed: u64) {
                 run.layout.dump()
             );
         }
+        run.check_sight(seed, step);
     }
     run.now += Duration::from_secs(5);
     run.apply(Action::Tick);

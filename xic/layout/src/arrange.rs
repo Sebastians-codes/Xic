@@ -3,10 +3,11 @@
 
 use crate::column::{Column, FULL};
 use crate::geom::{Logical, Rect, Size};
-use crate::model::{Layout, WindowId};
+use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
 use crate::strip::Screen;
 use crate::workspace::Workspace;
+use crate::zoom::Zoom;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
@@ -121,6 +122,7 @@ impl Layout {
         let ws = self.workspace_of(window)?;
         let monitor = &self.monitors[self.host_index(ws)?];
         let screen = self.screen_of(ws)?;
+        let shown = monitor.shows(ws);
         if self.workspaces[ws.0].floating.contains(&window) {
             let rect = self.float_rect(ws, window)?;
             return Some(Placement {
@@ -128,10 +130,7 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: self
-                    .overview_sees(ws, rect)
-                    .unwrap_or_else(|| visible(monitor.shows(ws), &rect, 0, &screen))
-                    && !self.float_hidden(ws, window),
+                on_screen: self.float_in_sight(ws, window, rect, shown, &screen),
             });
         }
         let mut found = None;
@@ -145,14 +144,73 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: match zoom {
-                        Some(zoom) => zoom.rect(rect).intersects(&screen.monitor),
-                        None => visible(monitor.shows(ws), &rect, ahead, &screen),
-                    },
+                    on_screen: tile_in_sight(zoom, shown, &rect, ahead, &screen),
                 });
             }
         });
         found
+    }
+
+    /// Every window that is on screen, with where `placement` has it, its
+    /// monitor's rectangle and whether it floats, going over the windows
+    /// once. In the workspaces' order: not the order anything is drawn in.
+    pub fn each_in_sight(&self, mut each: impl FnMut(WindowId, Rect, Rect, bool)) {
+        for (index, strip) in self.workspaces.iter().enumerate() {
+            let ws = WorkspaceId(index);
+            if strip.floating.is_empty() && strip.columns.is_empty() {
+                continue;
+            }
+            let Some(host) = self.host_index(ws) else {
+                continue;
+            };
+            let monitor = &self.monitors[host];
+            let (shown, zoom) = (monitor.shows(ws), self.zoom(ws));
+            // Neither shown nor in an overview: nothing of it is on screen.
+            if !shown && zoom.is_none() {
+                continue;
+            }
+            let screen = self.screen(host);
+            for &window in &strip.floating {
+                let seen = |&rect: &Rect| self.float_in_sight(ws, window, rect, shown, &screen);
+                if let Some(rect) = self.float_rect(ws, window).filter(seen) {
+                    each(window, rect, screen.monitor, true);
+                }
+            }
+            let ahead = strip.view.offset - strip.view.target;
+            each_window(&screen, strip, |window, rect, _| {
+                if tile_in_sight(zoom, shown, &rect, ahead, &screen) {
+                    each(window, rect, screen.monitor, false);
+                }
+            });
+        }
+    }
+
+    /// Whether a float of `ws` lying at `rect` is on screen.
+    fn float_in_sight(
+        &self,
+        ws: WorkspaceId,
+        window: WindowId,
+        rect: Rect,
+        shown: bool,
+        screen: &Screen,
+    ) -> bool {
+        let seen = self.overview_sees(ws, rect);
+        seen.unwrap_or_else(|| visible(shown, &rect, 0, screen)) && !self.float_hidden(ws, window)
+    }
+}
+
+/// Whether a tile is on screen: in the overview's small picture of its
+/// workspace, or as `visible` has it.
+fn tile_in_sight(
+    zoom: Option<Zoom>,
+    shown: bool,
+    rect: &Rect,
+    ahead: Logical,
+    screen: &Screen,
+) -> bool {
+    match zoom {
+        Some(zoom) => zoom.rect(*rect).intersects(&screen.monitor),
+        None => visible(shown, rect, ahead, screen),
     }
 }
 
