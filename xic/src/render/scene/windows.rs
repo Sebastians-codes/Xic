@@ -250,6 +250,6 @@ pub(super) fn drop_hint(stage: Stage<'_>) -> Option<[Element; 2]> {
     };
     Some([
         part(Content::Fill, config::DROP_HINT_OPACITY),
-        part(ring_content(look, config::DROP_HINT_LINE), 1.0),
+        part(ring_content(&look, config::DROP_HINT_LINE), 1.0),
     ])
 }
