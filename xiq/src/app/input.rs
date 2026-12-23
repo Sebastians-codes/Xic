@@ -243,10 +243,18 @@ impl AppState {
         self.outs.get(out).map_or(1.0, |o| o.ui_scale() as f64)
     }
 
+    /// A surface position as the widget there has it: its surface starts left
+    /// of and above it, by the shadow's room.
+    fn on_widget(&self, out: usize, kind: Kind, x: f64, y: f64) -> (f64, f64) {
+        let drop = self.outs.get(out).filter(|_| matches!(kind, Kind::W(_))).map(|o| o.drop(kind));
+        let (dx, dy) = drop.and_then(|d| Some(d.room.inset(d.applied?))).unwrap_or_default();
+        (x - dx as f64, y - dy as f64)
+    }
+
     pub fn on_enter(&mut self, id: u32, x: f64, y: f64) {
         let (out, kind) = unsid(id);
         let s = self.ptr_scale(out, kind);
-        let (x, y) = (x / s, y / s);
+        let (x, y) = self.on_widget(out, kind, x / s, y / s);
         self.pointer = Some(Ptr { out, kind, x, y });
         self.hover[kind.code()] = true;
         if kind == Kind::Dock {
@@ -426,7 +434,10 @@ impl AppState {
             return self.settings_drag_motion(x, y);
         }
         let s = self.pointer.map_or(1.0, |p| self.ptr_scale(p.out, p.kind));
-        let (x, y) = (x / s, y / s);
+        let (mut x, mut y) = (x / s, y / s);
+        if let Some(p) = self.pointer {
+            (x, y) = self.on_widget(p.out, p.kind, x, y);
+        }
         if let Some(p) = self.pointer.as_mut() {
             p.x = x;
             p.y = y;

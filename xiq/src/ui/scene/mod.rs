@@ -139,24 +139,13 @@ pub fn damage(prev: &[Item], cur: &[Item], fonts: &FontSet) -> Option<Rect> {
 }
 
 /// The CPU backend: walks an [`Item`] list and rasterizes into a framebuffer.
-#[derive(Clone, Copy)]
 pub struct CpuRenderer<'a> {
     fonts: &'a FontSet,
-    shapes: &'a [Item],
 }
 
 impl<'a> CpuRenderer<'a> {
     pub fn new(fonts: &'a FontSet) -> Self {
-        Self { fonts, shapes: &[] }
-    }
-
-    /// With a shadow painted under `shapes`: each of them, as it is drawn,
-    /// takes the shadow's place where it covers.
-    pub fn over_shadow<'b>(self, shapes: &'b [Item]) -> CpuRenderer<'b>
-    where
-        'a: 'b,
-    {
-        CpuRenderer { fonts: self.fonts, shapes }
+        Self { fonts }
     }
 
     pub fn render(&self, items: &[Item], buf: &mut Buf) {
@@ -165,9 +154,7 @@ impl<'a> CpuRenderer<'a> {
             // at the real size, nothing stretched.
             let mut scaled = items.to_vec();
             scale_items(&mut scaled, buf.s);
-            let mut shapes = self.shapes.to_vec();
-            scale_items(&mut shapes, buf.s);
-            return CpuRenderer::new(self.fonts).over_shadow(&shapes).render(&scaled, &mut buf.unscaled());
+            return self.render(&scaled, &mut buf.unscaled());
         }
         for item in items {
             // Fully transparent shapes (a clear widget's card) cost a whole
@@ -175,9 +162,7 @@ impl<'a> CpuRenderer<'a> {
             let invisible = matches!(item,
                 Item::Card { color, .. } | Item::Droplet { color, .. } | Item::Arc { color, .. } | Item::Rays { color, .. }
                 if color[3] == 0);
-            // (A see-through card still ends the shadow at its edge.)
-            buf.replace = self.shapes.contains(item);
-            if invisible && !buf.replace {
+            if invisible {
                 continue;
             }
             match item {
@@ -231,12 +216,10 @@ impl<'a> CpuRenderer<'a> {
                 ),
             }
         }
-        buf.replace = false;
     }
 
     fn panel(&self, b: &mut Buf, r: Rect, s: &Style) {
-        // (A panel with no background that is a shadow's shape still ends it.)
-        if let Some(bg) = s.bg.or(b.replace.then_some([0; 4])) {
+        if let Some(bg) = s.bg {
             // Blend (source-over), never overwrite: translucent fills like the
             // workspace dots / level tracks must tint the opaque notch below,
             // not replace it with a see-through pixel.

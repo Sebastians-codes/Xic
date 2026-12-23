@@ -333,11 +333,13 @@ impl AppState {
             y += h + GAP;
         }
         let total_h = y - GAP + F;
-        // Shadows on: room left of and below the cards for their shadow (the
-        // surface hangs off the top-right corner, so it grows that way).
-        let m = if N::shadows() { 28 } else { 0 };
-        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: win_w + m, h: total_h + m, body_w: CARD_W };
-        self.place_notes(i, g, qh);
+        // Shadows on: room around the cards for their shadow (the surface
+        // hangs off the top-right corner, so it grows left and down), and
+        // above them as far as the screen goes (`e`, past the fillet's `F`).
+        let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
+        let e = m.saturating_sub(F).min(top_y().saturating_sub(F));
+        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: win_w + m, h: total_h + m + e, body_w: CARD_W };
+        self.place_notes(i, g, e, qh);
 
         // Per card: shape, content (card-relative -> surface), its clip.
         let bg = N::bar_bg();
@@ -395,19 +397,21 @@ impl AppState {
             }
             cards.push((shape, content, clip));
         }
-        // (Everything one margin right: the room for the shadow is on the left.)
+        // (Everything moved by the room for the shadow left of and above it.)
         if m > 0 {
             for (shape, content, clip) in &mut cards {
-                crate::ui::scene::translate_items(std::slice::from_mut(shape), m, 0);
-                crate::ui::scene::translate_items(content, m, 0);
+                crate::ui::scene::translate_items(std::slice::from_mut(shape), m, e);
+                crate::ui::scene::translate_items(content, m, e);
                 clip.x += m;
+                clip.y += e;
             }
             for r in &mut input {
                 r[0] += m as i32;
+                r[1] += e as i32;
             }
             for h in &mut hits {
-                h.area.x += m;
-                h.track.x += m;
+                (h.area.x, h.area.y) = (h.area.x + m, h.area.y + e);
+                (h.track.x, h.track.y) = (h.track.x + m, h.track.y + e);
             }
         }
         let animating = mine.iter().any(|&k| self.notes[k].ext.is_active());
@@ -440,7 +444,7 @@ impl AppState {
         // (Over the whole surface: the shapes sit one shadow margin right —
         // traced over the cards' width alone, their last `m` px along the
         // screen edge went unblurred.)
-        let frost = d.surf.frost(frosted, &shapes, win_w + m, total_h + m, fonts);
+        let frost = d.surf.frost(frosted, &shapes, g.w, g.h, fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline (Settings → Theme); the cards grow out of the screen's
         // right edge: none along it.
@@ -450,7 +454,7 @@ impl AppState {
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Notifs), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
-            let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&shapes);
+            let r = crate::ui::scene::CpuRenderer::new(fonts);
             for (shape, content, cclip) in &cards {
                 r.render(std::slice::from_ref(shape), &mut b.clipped(clip));
                 let c = Rect::intersect(*cclip, clip);
@@ -468,12 +472,13 @@ impl AppState {
     }
 
     /// Create / resize output `i`'s notification surface: an overlay pinned
-    /// to the top-right corner, flush with the right edge, under the bar.
-    fn place_notes(&mut self, i: usize, g: crate::bar::nowplaying::Geom, qh: &QueueHandle<AppState>) {
+    /// to the top-right corner, flush with the right edge, under the bar
+    /// (`above` px higher than the first card's fillet, for its shadow).
+    fn place_notes(&mut self, i: usize, g: crate::bar::nowplaying::Geom, above: u32, qh: &QueueHandle<AppState>) {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         // (Always at the screen edge under the bar; the surface widens over
         // a right dock so cards can climb onto it.)
-        let (right, top) = (0, (top_y() - F) as i32);
+        let (right, top) = (0, (top_y() - F - above) as i32);
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(Kind::Notifs);

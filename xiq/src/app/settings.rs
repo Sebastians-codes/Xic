@@ -63,8 +63,6 @@ const PAGE_XIC: u8 = 11;
 const PAGE_ROWS: u32 = 6;
 const ROW_H: u32 = 40;
 const SEG_H: u32 = 28;
-/// Room around the panel for its drop shadow (shadows on).
-const SHADOW_ROOM: u32 = 28;
 /// Row arithmetic in the pages' signed (scrolled) coordinates.
 const ROW_I: i32 = ROW_H as i32;
 
@@ -1055,7 +1053,7 @@ impl AppState {
             let page = self.settings_page_now();
             // (The surface carries the shadow margin; the page's layout
             // doesn't — hand the page panel-local coordinates.)
-            let m = if N::shadows() { SHADOW_ROOM } else { 0 } as f64;
+            let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 } as f64;
             if (PAGE_MODS[page as usize].drag)(self, hit.target, DragPhase::Start { x: x - m, y: y - m }) {
                 let scale = self.pointer.map_or(1.0, |p| self.outs.get(p.out).map_or(1.0, |o| o.ui_scale() as f64));
                 self.settings_drag = Some(SettingsDrag { target: hit.target, scale, margin: m, last: (x - m, y - m), acc: (0.0, 0.0), dragged: false });
@@ -1182,7 +1180,7 @@ impl AppState {
         let h = height(&view);
         // Shadows on: room around the panel for its shadow (it's centred,
         // so the margin just grows the surface evenly).
-        let m = if N::shadows() { SHADOW_ROOM } else { 0 };
+        let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
         let g = crate::bar::nowplaying::Geom { margin_left: 0, w: W + 2 * m, h: h + 2 * m, body_w: W };
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
@@ -1255,7 +1253,7 @@ impl AppState {
             // Shadow under, the panel, the outline over it.
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1.min(items.len())]);
+            let r = crate::ui::scene::CpuRenderer::new(fonts);
             r.render(&items[..page_start], &mut b.clipped(clip));
             r.render(&items[page_start..], &mut b.clipped(clip).clipped(page_clip));
             dc.over(&mut b.clipped(clip), deco);

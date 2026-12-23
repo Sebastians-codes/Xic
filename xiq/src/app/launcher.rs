@@ -335,7 +335,7 @@ impl AppState {
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Launcher), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
-            view::draw_content(b, &items, &items[..1.min(items.len())], &g, ext_h, clip, fonts);
+            view::draw_content(b, &items, &g, ext_h, clip, fonts);
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;

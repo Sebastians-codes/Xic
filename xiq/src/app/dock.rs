@@ -233,7 +233,7 @@ pub struct DockDrag {
 /// Where a dragged icon would land among `n`.
 /// Room (layout px) around the dock for its drop shadow, on the three sides
 /// away from its screen edge (Settings → Theme → Shadow).
-pub const DOCK_ROOM: u32 = 24;
+pub const DOCK_ROOM: u32 = crate::ui::render::deco::SHADOW_MARGIN;
 
 /// The room in force now.
 pub fn dock_room() -> u32 {
@@ -855,7 +855,7 @@ impl AppState {
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1], deco, open, fonts);
-            let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1]);
+            let r = crate::ui::scene::CpuRenderer::new(fonts);
             r.render(&items[..1], &mut b.clipped(clip));
             let v = Rect::intersect(clip, vis);
             if v.w > 0 && v.h > 0 {

@@ -447,7 +447,7 @@ impl AppState {
             // Transparent background; the notch silhouette is opaque.
             b.clipped(clip).fill(0);
             deco_c.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
-            crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&shapes).render(&items, &mut b.clipped(clip));
+            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
             deco_c.over(&mut b.clipped(clip), deco);
             // Animated slide in pixels (negative layer-shell margins are not
             // portable — niri clamps them to zero): reveal 0 -> the bar is

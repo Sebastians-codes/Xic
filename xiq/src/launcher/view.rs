@@ -219,13 +219,13 @@ pub fn items(
 
 /// Draw the launcher's content (its panel and rows), confined to what has
 /// risen (`ext_h`) — over whatever is already drawn (clear it first).
-pub fn draw_content(b: &mut Buf, items: &[Item], shapes: &[Item], g: &Geom, ext_h: u32, clip: Rect, fonts: &FontSet) {
+pub fn draw_content(b: &mut Buf, items: &[Item], g: &Geom, ext_h: u32, clip: Rect, fonts: &FontSet) {
     let visible_top = g.h.saturating_sub(ext_h);
     let r = Rect::intersect(clip, Rect::new(0, visible_top, g.w, ext_h));
     if r.w == 0 || r.h == 0 {
         return;
     }
-    crate::ui::scene::CpuRenderer::new(fonts).over_shadow(shapes).render(items, &mut b.clipped(r));
+    crate::ui::scene::CpuRenderer::new(fonts).render(items, &mut b.clipped(r));
 }
 
 #[cfg(test)]

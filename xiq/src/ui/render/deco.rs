@@ -6,11 +6,10 @@
 //! - outline: a ~1 px line just inside the silhouette's edge (the mask minus
 //!   its 1 px erosion), drawn over the content. Sides that sit on the
 //!   screen edge (`open`) get none: the shape continues off-screen.
-//! - shadow: the mask moved down and blurred, drawn under the content. The
-//!   shapes take its place as they are drawn over it
-//!   ([`CpuRenderer::over_shadow`](crate::ui::scene::CpuRenderer::over_shadow)),
-//!   so it ends exactly at their edges. The surface needs room for it
-//!   ([`SHADOW_MARGIN`]).
+//! - shadow: the mask moved down and blurred. It is put under the drawn
+//!   frame afterwards ([`Cache::over`]), by as much as each pixel's alpha
+//!   says the shapes leave of it, so it ends exactly at their edges. The
+//!   surface needs room for it ([`SHADOW_MARGIN`]).
 
 use super::fb::{premul, Buf};
 use super::font::FontSet;
@@ -82,6 +81,9 @@ pub struct Cache {
     /// Reused scratch: the shapes' render and their coverage.
     px: Vec<u32>,
     mask: Vec<u8>,
+    /// The shapes' coverage as read back from drawn frames, for the outline:
+    /// only what a frame redraws is read again.
+    cover: Vec<u8>,
     /// The outline still to be traced from the drawn frame (the shapes need
     /// no second render), and their background's alpha.
     edge_pending: bool,
@@ -92,18 +94,14 @@ pub struct Cache {
     text: Vec<(u32, u8)>,
 }
 
-/// The faintest background whose coverage is read back from a frame with a
-/// shadow in it: well above the shadow's own alpha.
-const FAINT: u8 = (SHADOW_A * 255.0) as u8 + 32;
-
 /// The shadow is worked out at 1/`Q` resolution (it's soft: nothing is
 /// lost) — 1/16 of the rendering and blurring while a shape animates.
 const Q: u32 = 4;
 
 impl Cache {
     /// Bring the cache up to date for `shapes` on buffer `b` (the whole
-    /// surface: its stride × rows), then draw the shadow — call after
-    /// clearing, before the content.
+    /// surface: its stride × rows) — call after clearing, before the content.
+    /// Nothing is drawn until [`Cache::over`].
     pub fn under(&mut self, b: &mut Buf, shapes: &[Item], deco: Deco, open: Open, fonts: &FontSet) {
         if deco.is_none() || shapes.is_empty() {
             // Nothing to decorate (now): forget what was, or `over` would
@@ -113,6 +111,7 @@ impl Cache {
             self.edge.clear();
             self.shade.clear();
             self.sheen.clear();
+            self.cover.clear();
             self.edge_pending = false;
             return;
         }
@@ -126,21 +125,21 @@ impl Cache {
             // a frame's worth.
             self.edge_pending = deco.outline.is_some() || deco.sheen;
             self.bg_alpha = shape_alpha(shapes);
-            // A background about as faint as the shadow can't be told from
-            // it in the frame: trace those shapes on their own.
-            if self.edge_pending && deco.shadow && self.bg_alpha < FAINT {
-                self.edge_pending = false;
-                if let Some(bb) = mask(shapes, w, h, b.s, fonts, &mut self.px, &mut self.mask) {
-                    let sheen = deco.sheen.then_some(&mut self.sheen);
-                    edge(&self.mask, w, h, open, bb, &mut self.edge, sheen);
-                }
-            }
             if deco.shadow {
-                // The shadow needs the shapes alone (it goes under them): a
-                // quarter-size render of them.
+                // The shadow needs the shapes alone: a quarter-size render of
+                // them.
                 let (w4, h4) = (w.div_ceil(Q), h.div_ceil(Q));
                 if let Some(bb) = mask(shapes, w4, h4, b.s / Q as f32, fonts, &mut self.px, &mut self.mask) {
                     shade_lowres(&self.mask, w4, h4, b.s, bb, w, h, &mut self.shade);
+                }
+                // A see-through shape leaves nothing in the frame to say where
+                // it is: take it out of the shadow now.
+                if self.bg_alpha == 0 && mask(shapes, w, h, b.s, fonts, &mut self.px, &mut self.mask).is_some() {
+                    let m = &self.mask;
+                    self.shade.retain_mut(|(i, v)| {
+                        *v = (*v as u32 * (255 - m[*i as usize] as u32) / 255) as u8;
+                        *v > 0
+                    });
                 }
             }
             self.key = shapes.to_vec();
@@ -148,9 +147,6 @@ impl Cache {
             self.scale = b.s;
             self.deco = deco;
             self.open = open;
-        }
-        if deco.shadow {
-            paint(b, &self.shade, premul([0, 0, 0, 255]));
         }
     }
 
@@ -167,19 +163,23 @@ impl Cache {
         std::mem::replace(self, Cache { deco, ..Default::default() })
     }
 
-    /// Draw the outline (over the content). After [`Cache::under`] and the
-    /// content: an outline still pending is traced from this frame.
+    /// Put the shadow under the frame and draw the outline over it. After
+    /// [`Cache::under`] and the content, on the same clip: an outline still
+    /// pending is traced from this frame.
     pub fn over(&mut self, b: &mut Buf, deco: Deco) {
-        if self.deco != deco || (deco.outline.is_none() && !deco.sheen) {
+        if self.deco != deco || deco.is_none() || self.key.is_empty() {
             return;
         }
         if self.edge_pending {
             self.edge_pending = false;
             let (w, h) = self.size;
-            if let Some(bb) = mask_from_frame(b.px, w, h, self.bg_alpha, &self.shade, &mut self.mask) {
+            if let Some(bb) = cover_from_frame(b, w, h, self.bg_alpha, &mut self.cover) {
                 let sheen = deco.sheen.then_some(&mut self.sheen);
-                edge(&self.mask, w, h, self.open, bb, &mut self.edge, sheen);
+                edge(&self.cover, w, h, self.open, bb, &mut self.edge, sheen);
             }
+        }
+        if deco.shadow {
+            shade_under(b, &self.shade, self.bg_alpha);
         }
         if deco.sheen {
             paint(b, &self.sheen, premul([255, 255, 255, 255]));
@@ -284,34 +284,49 @@ fn shape_alpha(shapes: &[Item]) -> u8 {
         .unwrap_or(0)
 }
 
-/// Coverage read back from a drawn frame: each pixel's alpha against the
-/// background's (content on the shapes only adds to it: clamped), with the
-/// shadow drawn under them (`shade`) taken back out; the box it covers.
-/// Nothing for a see-through background.
-fn mask_from_frame(px: &[u32], w: u32, h: u32, bg_a: u8, shade: &[(u32, u8)], m: &mut Vec<u8>) -> Option<BBox> {
-    if bg_a == 0 || px.len() < (w * h) as usize {
+/// How much of a pixel the shapes cover, by its alpha against their
+/// background's (content on them only adds to it). Within a few levels of it
+/// is fully inside: the fill's rounding wobbles a little.
+fn coverage(px: u32, bg_a: u32) -> u32 {
+    let a = px >> 24;
+    if a + 3 >= bg_a { 255 } else { a * 255 / bg_a }
+}
+
+/// The shadow (black, at each listed pixel's alpha) under what is drawn,
+/// inside the buffer's drawable bounds: where the shapes leave room.
+fn shade_under(b: &mut Buf, shade: &[(u32, u8)], bg_a: u8) {
+    let stride = b.stride.max(1);
+    let u = b.unscaled();
+    for &(i, v) in shade {
+        let (x, y) = (i % stride, i / stride);
+        if x < u.x0 || x >= u.w || y < u.y0 || y >= u.h {
+            continue;
+        }
+        let px = &mut u.px[i as usize];
+        // (A see-through shape was taken out of `shade` already.)
+        let free = 255 - if bg_a == 0 { *px >> 24 } else { coverage(*px, bg_a as u32) };
+        let a = ((*px >> 24) + v as u32 * free / 255).min(255);
+        *px = (*px & 0x00FF_FFFF) | a << 24;
+    }
+}
+
+/// The shapes' coverage read back from the part of a drawn frame that was
+/// just redrawn into `m` (`w`×`h`, the rest as earlier frames left it), and
+/// the box it covers. Call before anything is put around the shapes. Nothing
+/// for a see-through background.
+fn cover_from_frame(b: &mut Buf, w: u32, h: u32, bg_a: u8, m: &mut Vec<u8>) -> Option<BBox> {
+    let u = b.unscaled();
+    if bg_a == 0 || u.px.len() < (w * h) as usize {
         return None;
     }
-    // (Within a few levels of the background's alpha = fully inside: the
-    // fill's rounding wobbles a little, and solid runs are skipped fast.)
-    let (bg, k) = (bg_a as u32, (255u32 << 16) / bg_a as u32);
-    m.clear();
-    m.extend(px[..(w * h) as usize].iter().map(|p| {
-        let a = p >> 24;
-        if a + 3 >= bg { 255 } else { ((a * k) >> 16).min(255) as u8 }
-    }));
-    // Where the shadow is: the shape took its place by its coverage c —
-    // a = c·bg + (1 − c)·s — so c is (a − s) / (bg − s).
-    for &(i, s) in shade {
-        let (a, s) = ((px[i as usize] >> 24) as i32, s as i32);
-        let over = bg as i32 - s;
-        m[i as usize] = if a + 3 >= bg as i32 {
-            255
-        } else if a <= s + 1 || over <= 0 {
-            0
-        } else {
-            ((a - s) * 255 / over).min(255) as u8
-        };
+    m.resize((w * h) as usize, 0);
+    let (x0, x1) = (u.x0.min(w) as usize, u.w.min(w) as usize);
+    for y in u.y0..u.h.min(h) {
+        let at = (y * w) as usize;
+        let (from, to) = (&u.px[at + x0..at + x1.max(x0)], &mut m[at + x0..at + x1.max(x0)]);
+        for (c, &px) in to.iter_mut().zip(from) {
+            *c = coverage(px, bg_a as u32) as u8;
+        }
     }
     bbox_of(m, w, h)
 }
@@ -560,6 +575,7 @@ fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horiz: b
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::render::fb::Rect;
 
     /// The sparse list as a full w×h coverage map.
     fn dense(px: &[(u32, u8)], n: usize) -> Vec<u8> {
@@ -619,18 +635,26 @@ mod tests {
         assert!(s[22 * 40 + 20] > s[8 * 40 + 20], "falls below more than above");
     }
 
-    /// A translucent card drawn over its shadow, as a surface draws it: the
-    /// alpha down the column through its middle.
-    fn card_over_shadow() -> Vec<u8> {
+    /// A card drawn as a surface draws it, on a 200×110 buffer, redrawing
+    /// only `clip`.
+    fn draw_card(c: &mut Cache, px: &mut [u32], alpha: u8, deco: Deco, clip: Rect) {
         let fonts = fonts();
-        let card = [Item::Card { x: 50.0, y: 20.0, w: 100.0, h: 40.0, fillet: 0.0, top_radius: 12.0, radius: 12.0, color: [200, 200, 200, 179] }];
+        let card = [Item::Card { x: 50.0, y: 20.0, w: 100.0, h: 40.0, fillet: 0.0, top_radius: 12.0, radius: 12.0, color: [200, 200, 200, alpha] }];
+        let mut b = Buf::new(px, 200, 110, 200);
+        b.clipped(clip).fill(0);
+        c.under(&mut b.clipped(clip), &card, deco, Open::NONE, &fonts);
+        crate::ui::scene::CpuRenderer::new(&fonts).render(&card, &mut b.clipped(clip));
+        c.over(&mut b.clipped(clip), deco);
+    }
+
+    /// The alpha down the column through the card's middle.
+    fn column(alpha: u8, deco: Deco) -> Vec<u8> {
         let mut px = vec![0u32; 200 * 110];
-        let mut b = Buf::new(&mut px, 200, 110, 200);
-        let deco = Deco { shadow: true, ..Deco::default() };
-        Cache::default().under(&mut b, &card, deco, Open::NONE, &fonts);
-        crate::ui::scene::CpuRenderer::new(&fonts).over_shadow(&card).render(&card, &mut b);
+        draw_card(&mut Cache::default(), &mut px, alpha, deco, Rect::new(0, 0, 200, 110));
         (0..110).map(|y| (px[y * 200 + 100] >> 24) as u8).collect()
     }
+
+    const SHADOW: Deco = Deco { outline: None, shadow: true, sheen: false };
 
     fn fonts() -> FontSet {
         let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
@@ -639,10 +663,28 @@ mod tests {
 
     #[test]
     fn the_shadow_is_darkest_at_the_shapes_edge_and_none_is_inside() {
-        let a = card_over_shadow();
-        assert_eq!((a[40], a[59]), (179, 179), "the shape keeps its own alpha up to its edge");
-        assert!(a[60] >= 64, "shadow right at the edge: {}", a[60]);
-        assert!(a[60..].windows(2).all(|w| w[1] <= w[0]), "darker further off than at the edge: {:?}", &a[60..]);
-        assert_eq!(*a.last().unwrap(), 0, "and gone before the surface ends");
+        // (Fainter than the shadow itself too: no second render to fall back
+        // on.)
+        for alpha in [179, 80, 20, 0] {
+            let a = column(alpha, SHADOW);
+            assert_eq!((a[40], a[59]), (alpha, alpha), "the shape keeps its own alpha up to its edge");
+            assert!(a[60] >= 64, "shadow right at the edge, alpha {alpha}: {}", a[60]);
+            assert!(a[60..].windows(2).all(|w| w[1] <= w[0]), "darker further off than at the edge: {:?}", &a[60..]);
+            assert_eq!(*a.last().unwrap(), 0, "and gone before the surface ends");
+            let room = a[59 + SHADOW_MARGIN as usize];
+            assert!(room <= 4, "next to nothing where a surface with the usual room ends: {room}");
+        }
+    }
+
+    #[test]
+    fn redrawing_part_of_a_decorated_frame_gives_the_same_frame() {
+        let deco = Deco { outline: Some([255, 255, 255, 80]), shadow: true, sheen: true };
+        for alpha in [179, 80] {
+            let (mut c, mut px) = (Cache::default(), vec![0u32; 200 * 110]);
+            draw_card(&mut c, &mut px, alpha, deco, Rect::new(0, 0, 200, 110));
+            let whole = px.clone();
+            draw_card(&mut c, &mut px, alpha, deco, Rect::new(90, 30, 60, 60));
+            assert!(px == whole, "alpha {alpha}");
+        }
     }
 }

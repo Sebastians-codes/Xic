@@ -450,7 +450,7 @@ impl AppState {
         let (cx, cy) = match self.pointer.filter(|p| p.kind == Kind::Menu && p.out == m.out) {
             // (The menu's surface starts up-left of it by its shadow room.)
             Some(p) => {
-                let room = if N::shadows() { 20 } else { 0 };
+                let room = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN as i32 } else { 0 };
                 let (ox, oy) = ((m.x - room).max(0), (m.y - room).max(0));
                 (ox + p.x as i32, oy + p.y as i32)
             }

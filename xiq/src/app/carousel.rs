@@ -266,7 +266,7 @@ impl AppState {
         let bw = body_w(sw);
         // Shadows on: room above and beside the picker for its shadow (it
         // rises from the bottom edge, centred: the surface grows evenly).
-        let m = if N::shadows() { 28 } else { 0 };
+        let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
         let (w, h) = (bw + 2 * F + 2 * m, H + m);
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
@@ -366,7 +366,7 @@ impl AppState {
             } else {
                 b.clipped(clip).fill(0);
                 dc.under(&mut b.clipped(clip), &items[..1], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
-                r.over_shadow(&items[..1]).render(&items[..1], &mut b.clipped(clip));
+                r.render(&items[..1], &mut b.clipped(clip));
             }
             // Content: cut where the droplet hasn't risen yet, and at the
             // body's inner edges (cards slide under them).

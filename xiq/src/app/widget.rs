@@ -991,10 +991,13 @@ impl AppState {
         // Detaching happens in front (it peels off the bar), then it
         // settles onto its layer.
         // Outline / drop shadow (its right-click menu); the shadow needs room
-        // below the card.
+        // around the card.
         let deco = N::deco_for(w.outline, w.shadow, w.look == LOOK_FROST);
         let margin = if w.shadow { sz(crate::ui::render::deco::SHADOW_MARGIN) } else { 0 };
         let surf_g = crate::bar::nowplaying::Geom { h: gs.h + margin, ..gs };
+        let room = Room::of(gs.w, gs.h, sz(F), w.shadow);
+        let (dx, dy) = room.inset(pos);
+        self.outs[i].drop_mut(wk).room = room;
         self.place_widget(i, wk, surf_g, pos, p.is_some() || w.top, qh);
 
         // Hover belongs to the widget under the pointer — not its mirror on
@@ -1042,6 +1045,8 @@ impl AppState {
         let text_shadow = w.text_shadow.unwrap_or(crate::app::menu::text_shadow_auto(w_kind, &w));
         apply_look(&mut items, w.look, text_shadow);
         crate::ui::scene::scale_items(&mut items, sc);
+        crate::ui::scene::translate_items(&mut items, dx, dy);
+        // (Hits stay the widget's own: pointer positions are brought to it.)
         let scale_rect = |r: Rect| Rect::new(sz(r.x), sz(r.y), sz(r.w), sz(r.h));
         let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: scale_rect(h.area), track: scale_rect(h.track), target: h.target }).collect();
         let blur = self.blur();
@@ -1051,12 +1056,12 @@ impl AppState {
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let d = outs[i].drop_mut(wk);
         // Traced from the card itself (the detach morph's fillets too).
-        let frost = d.surf.frost(frosted, &items[..1.min(items.len())], gs.w, gs.h, fonts);
+        let frost = d.surf.frost(frosted, &items[..1.min(items.len())], room.w, room.h, fonts);
         if d.surf.request_map() {
             return;
         }
         d.hits = hits;
-        let input = vec![[sz(F) as i32, 0, gs.body_w as i32, gs.h as i32]];
+        let input = vec![[(sz(F) + dx) as i32, dy as i32, gs.body_w as i32, gs.h as i32]];
         // (A new outline / shadow redraws it all; a change under the shadow
         // redraws the shadow around it too.)
         let new_deco = d.surf.deco.deco() != deco;
@@ -1077,9 +1082,9 @@ impl AppState {
         let committed = d.surf.present(shm, comp, qh, sid(i, wk), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            let visible = Rect::new(clip.x, clip.y, clip.w, gs.h.saturating_sub(clip.y).min(clip.h));
+            let visible = Rect::new(clip.x, clip.y, clip.w, (gs.h + dy).saturating_sub(clip.y).min(clip.h));
             if visible.h > 0 {
-                let r = crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1.min(items.len())]);
+                let r = crate::ui::scene::CpuRenderer::new(fonts);
                 if text_shadow && !items.is_empty() {
                     // Card, then the soft text shadow, then the content.
                     r.render(&items[..1], &mut b.clipped(visible));
@@ -1164,6 +1169,8 @@ impl AppState {
             d.surf.layer = Some(layer);
         }
         let (Some(layer), Some(surface)) = (d.surf.layer.clone(), d.surf.surface.clone()) else { return };
+        let (room, (dx, dy)) = (d.room, d.room.inset(pos));
+        let (left, top) = (pos.0 - dx as i32, pos.1 - dy as i32);
         if d.geom != Some(g) {
             // Creation, resize, or after an unmap (which forgets everything).
             layer.set_layer(layer_for(on_top));
@@ -1171,8 +1178,8 @@ impl AppState {
             layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
             // On demand: a click focuses it, so xiq sees Ctrl (resize).
             layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
-            layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
-            layer.set_margin(crate::app::upi(pos.1, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(pos.0, d.surf.sc()));
+            layer.set_size(crate::app::up(room.w, d.surf.sc()), crate::app::up(room.h, d.surf.sc()));
+            layer.set_margin(crate::app::upi(top, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(left, d.surf.sc()));
             if d.drawn_h.is_none() {
                 surface.commit();
             }
@@ -1182,7 +1189,7 @@ impl AppState {
             d.on_top = on_top;
             d.surf.change = Change::Full;
         } else if d.pos != Some(pos) || d.on_top != on_top {
-            layer.set_margin(crate::app::upi(pos.1, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(pos.0, d.surf.sc()));
+            layer.set_margin(crate::app::upi(top, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(left, d.surf.sc()));
             layer.set_layer(layer_for(on_top));
             if d.drawn_h.is_some() {
                 surface.commit(); // keeps the current buffer, applies the move
@@ -1202,6 +1209,18 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_widgets_surface_has_shadow_room_around_it_as_far_as_the_screen_goes() {
+        // A 100×50 widget (card and fillets) with 12 px fillets.
+        let room = Room::of(100, 50, 12, true);
+        assert_eq!(room, Room { side: 16, top: 28, w: 132, h: 106 });
+        assert_eq!(room.inset((300, 200)), (16, 28));
+        assert_eq!(room.inset((5, 0)), (5, 0), "against the screen's edges it starts there");
+        assert_eq!(room.inset((-12, 3)), (0, 3), "its fillet off the screen: nothing added");
+        let bare = Room::of(100, 50, 12, false);
+        assert_eq!((bare.w, bare.h, bare.inset((300, 200))), (100, 50, (0, 0)));
+    }
 
     #[test]
     fn grouped_applets_move_as_one() {

@@ -825,7 +825,7 @@ impl AppState {
         // that much up-left (so the menu itself stays where it was asked
         // for) — except against the screen's top / left edge, where the
         // content moves in instead.
-        let room = if N::shadows() { 20 } else { 0 };
+        let room = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN as i32 } else { 0 };
         let (mx, my) = ((m.x - room).max(0), (m.y - room).max(0));
         let (dx, dy) = ((m.x - mx) as u32, (m.y - my) as u32);
         let (sw_, sh_) = (mw + dx + room as u32, mh + dy + room as u32);
@@ -884,7 +884,7 @@ impl AppState {
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Menu), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
             dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            crate::ui::scene::CpuRenderer::new(fonts).over_shadow(&items[..1.min(items.len())]).render(&items, &mut b.clipped(clip));
+            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;
