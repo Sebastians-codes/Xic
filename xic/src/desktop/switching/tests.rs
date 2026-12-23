@@ -181,3 +181,64 @@ fn locking_while_choosing_gives_the_keyboard_back_and_goes_nowhere() {
     assert!(orders.iter().any(back), "{orders:?}");
     assert_eq!(focus(&desktop), Some(second));
 }
+
+fn pointer(desktop: &mut Desktop, x: i32) {
+    desktop.handle(Event::Pointer { x, y: 300 }, Duration::ZERO);
+}
+
+#[test]
+fn a_pointer_moved_while_choosing_takes_no_focus_then_or_by_resting() {
+    let mut desktop = desktop(2);
+    pointer(&mut desktop, 800);
+    pointer(&mut desktop, 200);
+    let left = focus(&desktop);
+    hold(&mut desktop, ALT);
+    tap(&mut desktop, key::TAB);
+    pointer(&mut desktop, 800);
+    assert_eq!(focus(&desktop), left);
+    tap(&mut desktop, key::ESC);
+    hold(&mut desktop, 0);
+    pointer(&mut desktop, 801);
+    assert_eq!(focus(&desktop), left);
+}
+
+#[test]
+fn a_keyboard_lost_while_choosing_goes_nowhere_and_is_given_back() {
+    let mut desktop = desktop(0);
+    map(&mut desktop, 1, 0);
+    let second = map(&mut desktop, 2, 0);
+    hold(&mut desktop, ALT);
+    tap(&mut desktop, key::TAB);
+    let mut orders = Vec::new();
+    desktop.take_orders(&mut orders);
+    orders.clear();
+    desktop.handle(Event::FocusLost, Duration::ZERO);
+    desktop.take_orders(&mut orders);
+    let back = |o: &Order| matches!(o, Order::Focus(Some(w)) if w.client == ClientId::made(2));
+    assert!(orders.iter().any(back), "{orders:?}");
+    assert!(!desktop.switcher.active());
+    assert_eq!(focus(&desktop), Some(second));
+}
+
+#[test]
+fn an_app_named_while_its_window_settles_is_known_when_it_arrives() {
+    let mut desktop = desktop(0);
+    let first = map(&mut desktop, 1, 7);
+    let window = WindowRef {
+        client: ClientId::made(2),
+        xdg: XdgId::made(2),
+    };
+    let mapped = Wish::Mapped {
+        window,
+        fullscreen: false,
+        settle: true,
+        about: About::default(),
+    };
+    desktop.wish(mapped, Duration::ZERO);
+    desktop.wish(Wish::App { window, app: 7 }, Duration::ZERO);
+    desktop.set_time(Duration::from_secs(5));
+    desktop.timeout();
+    assert_ne!(focus(&desktop), Some(first));
+    alt(&mut desktop, &[key::GRAVE]);
+    assert_eq!(focus(&desktop), Some(first));
+}

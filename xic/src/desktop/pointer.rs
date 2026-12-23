@@ -41,14 +41,20 @@ impl Desktop {
         let on = self.monitors.at(at).map(super::Monitor::number);
         let entered = on != std::mem::replace(&mut self.over, on);
         self.pointer = Some(at);
-        // Nor while choosing with Alt+Tab, which is not to be overtaken.
-        let choosing = self.switcher.active();
-        if self.follows_mouse && !self.on_popup && !self.grabbed && !choosing {
-            if entered {
-                self.focus_under(at);
-            }
-            self.point(x, y);
+        if !self.follows_mouse || self.on_popup || self.grabbed {
+            return;
         }
+        // No focus is given while choosing with Alt+Tab, which is not to be
+        // overtaken; where the pointer got to is noted, so that resting
+        // there takes none afterwards either.
+        if self.switcher.active() {
+            self.hovered = self.window_at(at);
+            return;
+        }
+        if entered {
+            self.focus_under(at);
+        }
+        self.point(x, y);
     }
 
     /// A button going down where moving gave no focus, while it is held by a

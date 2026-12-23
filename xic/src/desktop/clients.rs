@@ -172,6 +172,7 @@ impl Desktop {
                 if let Some(found) = found {
                     found.2 = app;
                 }
+                self.clients.settling.named(window, app);
             }
             Wish::Resized { window, size } => {
                 if let Some(window) = self.clients.window(window) {

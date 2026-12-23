@@ -4,6 +4,7 @@
 mod client;
 
 use client::{Seen, Shell, TestClient, pool_file, screen};
+use wire::proto::xdg_toplevel;
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -20,6 +21,11 @@ struct App {
 }
 
 fn open(server: &mut EventLoop) -> App {
+    open_named(server, [None, None])
+}
+
+/// One that says its app id before mapping, or after, if at all.
+fn open_named(server: &mut EventLoop, [before, after]: [Option<&str>; 2]) -> App {
     let mut c = TestClient::connect(server);
     c.get_registry();
     c.roundtrip(server);
@@ -27,6 +33,9 @@ fn open(server: &mut EventLoop) -> App {
     c.keyboard(s);
     let pointer = c.pointer(s);
     let window = c.unmapped(s);
+    if let Some(id) = before {
+        c.send(|out| xdg_toplevel::req::set_app_id(out, window.toplevel, id));
+    }
     c.commit(window.surface);
     c.pump(server);
     c.acknowledge(window.xdg);
@@ -35,6 +44,10 @@ fn open(server: &mut EventLoop) -> App {
     c.attach(window.surface, Some(buffer));
     c.commit(window.surface);
     c.roundtrip(server);
+    if let Some(id) = after {
+        c.send(|out| xdg_toplevel::req::set_app_id(out, window.toplevel, id));
+        c.roundtrip(server);
+    }
     App {
         c,
         s,
@@ -191,4 +204,36 @@ fn a_window_inhibiting_shortcuts_does_not_keep_alt_tab() {
     alt_tab(&mut server, 1);
     hear(&mut server, &mut a);
     assert_eq!(heard(&a[0]).last(), Some(&Heard::In));
+}
+
+#[test]
+fn a_key_taken_while_choosing_reaches_no_client_even_let_go_after_alt() {
+    let (mut server, mut a) = apps(2);
+    press(&mut server, ALT, true);
+    tap(&mut server, TAB);
+    press(&mut server, 44, true);
+    press(&mut server, ALT, false);
+    press(&mut server, 44, false);
+    hear(&mut server, &mut a);
+    assert_eq!(heard(&a[0]), [Heard::In]);
+    assert_eq!(heard(&a[1]), [Heard::Key(ALT, true), Heard::Out]);
+}
+
+#[test]
+fn alt_grave_groups_by_the_app_id_said_before_or_after_mapping() {
+    let mut server = screen();
+    let ids = [
+        [Some("term"), None],
+        [Some("web"), None],
+        [None, Some("term")],
+    ];
+    let mut a: Vec<App> = ids.map(|id| open_named(&mut server, id)).into();
+    hear(&mut server, &mut a);
+    forget(&mut a);
+    press(&mut server, ALT, true);
+    tap(&mut server, key::GRAVE);
+    press(&mut server, ALT, false);
+    hear(&mut server, &mut a);
+    assert_eq!(heard(&a[0]), [Heard::In]);
+    assert_eq!(heard(&a[1]), []);
 }
