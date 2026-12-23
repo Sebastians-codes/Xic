@@ -397,3 +397,22 @@ fn keys_through_the_workspaces_and_monitors_bring_the_pointer_to_the_focus() {
         }
     }
 }
+
+#[test]
+fn a_move_key_with_nowhere_to_go_leaves_the_pointer_where_it_is() {
+    let (mut server, _apps) = apps(2);
+    let shifted = [key::H, key::K, key::COMMA];
+    for (focus, keys) in [(key::H, shifted), (key::L, [key::L, key::K, key::DOT])] {
+        with_super(&mut server, focus);
+        settle(&mut server);
+        let (x, y) = middle(&mut server);
+        send(&mut server, Event::Pointer { x: x + 7, y: y + 5 });
+        for code in keys {
+            send(&mut server, Event::Modifiers(LOGO | 1));
+            key(&mut server, code);
+            send(&mut server, Event::Modifiers(0));
+            settle(&mut server);
+            assert_eq!(pointer(&mut server), (x + 7, y + 5), "Shift and {code}");
+        }
+    }
+}

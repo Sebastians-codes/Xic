@@ -91,11 +91,16 @@ impl Desktop {
                         None => self.end_drag(),
                     }
                 }
-                self.shoved |= matches!(
+                // The window it closes may have hidden the cursor, which is
+                // then asked after before the next one is under it.
+                self.sought |= action == Action::CloseFocused;
+                let moves = matches!(
                     action,
                     Action::MoveColumn { .. } | Action::MoveWindow(_) | Action::ConsumeOrExpel(_)
                 );
+                let before = moves.then(|| self.place()).flatten();
                 self.apply(action);
+                self.shoved |= moves && self.place() != before;
             }
             // The demo's windows are what a terminal would be.
             Command::Spawn(Spawn::Terminal) if self.options.demo > 0 => {

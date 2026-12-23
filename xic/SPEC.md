@@ -269,12 +269,14 @@ hidden from them has one, as with Alt+Tab's cards.
   A key that moves the focus brings no pointer into sight: where none was
   before it, because of typing or rest, a game's or video player's own, or a
   lock, none shows after it, over whatever window, until the mouse itself
-  moves, clicks or scrolls; a host naming the place the pointer is at, as it
+  moves, presses a button or scrolls (letting one go is not enough), nor over
+  the next window after a key closed one; a host naming the place the pointer is at, as it
   does when nested xic lets a lock go, is no motion. One in sight stays so.
   A program asks for no cursor with none or with an empty surface, as GTK does.
 - When a key moves the focus (columns, stacked windows, floats, workspaces,
   monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
-  choice is made) or moves the focused window, the pointer goes to the middle
+  choice is made) or moves the focused window (not one with nowhere to go),
+  the pointer goes to the middle
   of what will be on screen of that window, or of another monitor that has
   none. Not after the mouse, nor when a window opens or closes by itself. The
   jump gives no focus, scrolls nothing and shows no hidden pointer; no

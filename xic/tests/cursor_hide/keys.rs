@@ -278,3 +278,38 @@ fn a_host_is_told_of_no_cursor_where_a_program_shows_an_empty_surface() {
     host.pump(&mut server);
     assert_eq!(host.sharing.cursor.map(|c| c.0), Some(None));
 }
+
+#[test]
+fn a_button_let_go_after_a_key_brings_no_cursor_into_sight_but_a_press_does() {
+    let mut server = drawing();
+    let (_first, mut second) = two(&mut server);
+    hides_its_own(&mut server, &mut second);
+    button(&mut server, true);
+    with_super(&mut server, key::H);
+    button(&mut server, false);
+    assert!(!shown(&mut server), "a release alone");
+    wait(&mut server, 5000);
+    assert!(!shown(&mut server), "later");
+    button(&mut server, true);
+    assert!(shown(&mut server), "a press");
+}
+
+#[test]
+fn closing_a_window_by_key_brings_no_cursor_into_sight_over_the_next() {
+    let mut server = drawing();
+    let (_first, mut player) = two(&mut server);
+    hides_its_own(&mut server, &mut player);
+    with_super(&mut server, key::Q);
+    let (toplevel, surface) = (player.toplevel, player.surface);
+    player
+        .c
+        .send(|out| xdg_toplevel::req::destroy(out, toplevel));
+    player.c.attach(surface, None);
+    player.c.commit(surface);
+    player.c.roundtrip(&mut server);
+    for _ in 0..100 {
+        server.advance(ms(20));
+        send(&mut server, Event::Frame);
+    }
+    stays_unseen(&mut server);
+}

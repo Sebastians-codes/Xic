@@ -21,6 +21,14 @@ struct Before {
     spawns: usize,
 }
 
+/// A window's workspace, its column, row and the number of each, or else
+/// where it floats.
+pub(super) type Place = (
+    WorkspaceId,
+    Option<(usize, usize, usize, usize)>,
+    Option<Rect>,
+);
+
 impl Desktop {
     /// Does what a key does, and takes the pointer to where that left the
     /// focus, if it moved it: once an Alt+Tab or an overview has ended.
@@ -62,6 +70,21 @@ impl Desktop {
             overview: self.layout.overview_open(),
             spawns: self.spawns.len(),
         }
+    }
+
+    /// Where the focused window is among the others, which a move key changes
+    /// if it has anywhere to go.
+    pub(super) fn place(&self) -> Option<Place> {
+        let window = self.layout.focus()?;
+        let workspace = self.layout.workspace_of(window)?;
+        let columns = self.layout.workspace(workspace)?.columns();
+        let tiled = columns.iter().enumerate().find_map(|(at, column)| {
+            let row = column.windows().iter().position(|&w| w == window)?;
+            Some((at, row, column.windows().len(), columns.len()))
+        });
+        let floating = self.layout.is_floating(window);
+        let float = floating.then(|| self.layout.resting(window)).flatten();
+        Some((workspace, tiled, float))
     }
 
     fn jump(&mut self) {

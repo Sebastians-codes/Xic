@@ -56,7 +56,9 @@ impl Hiding {
         // lock is let go, at the place we gave it.
         let used = match event {
             Event::Pointer { x, y } => at != Some(Point { x, y }),
-            Event::Button { .. } | Event::Axis { .. } | Event::Wheel { .. } => true,
+            // A release alone is the end of what was done before the key.
+            Event::Button { pressed, .. } => pressed,
+            Event::Axis { .. } | Event::Wheel { .. } => true,
             _ => false,
         };
         if used {
