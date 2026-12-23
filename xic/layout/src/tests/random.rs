@@ -192,7 +192,12 @@ impl Run {
                 window,
                 on: self.rng.below(2) == 0,
             },
-            2 => Action::PlaceFloating { window, rect },
+            2 if self.rng.below(2) == 0 => Action::PlaceFloating { window, rect },
+            2 => Action::DragFloating {
+                window,
+                rect,
+                at: self.rect().loc,
+            },
             3 => Action::Raise(window),
             4 => Action::ToggleFloatingFocus,
             5 => Action::ClientResized { window, size },

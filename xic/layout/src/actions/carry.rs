@@ -53,7 +53,7 @@ impl Layout {
                 (from, view, self.windows.get(window).and_then(|s| s.spot))
             }
         };
-        self.place_floating(window, rect);
+        self.place_floating(window, rect, Some(at));
         // With no monitor nothing lifts.
         if self.is_floating(window) {
             self.carried = Some(Carried {
