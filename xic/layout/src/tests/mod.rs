@@ -21,6 +21,7 @@ mod pin;
 mod placement;
 mod random;
 mod scratch;
+mod seat;
 mod snapshot;
 mod view;
 mod widths;

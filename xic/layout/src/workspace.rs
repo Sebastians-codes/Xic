@@ -95,6 +95,28 @@ impl Workspace {
         self.view.follow();
     }
 
+    /// Puts a column at `at` and leaves the focus on what had it.
+    pub(crate) fn slip_in(&mut self, at: usize, column: Column) {
+        if at <= self.focus {
+            self.view.follow();
+            if !self.columns.is_empty() {
+                self.focus += 1;
+            }
+        }
+        self.columns.insert(at, column);
+    }
+
+    /// Puts a window into a column at `row`, with its share of the height if
+    /// it has one, and leaves the focus on what had it.
+    pub(crate) fn join(&mut self, column: usize, row: usize, window: WindowId, share: Option<f64>) {
+        let column = &mut self.columns[column];
+        column.windows.insert(row, window);
+        if row <= column.focus {
+            column.focus += 1;
+        }
+        column.heights.extend(share.map(|s| (window, s)));
+    }
+
     /// Takes a column out. When it was focused, focus goes to its left
     /// neighbour, or the right one if it was first.
     pub(crate) fn take(&mut self, index: usize) -> Column {

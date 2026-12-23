@@ -30,6 +30,8 @@ pub struct Window {
     pub(crate) parent: Option<WindowId>,
     /// It is of the scratchpad, hidden or in sight.
     pub(crate) scratched: bool,
+    /// The place it was opened with, had before xic was started anew.
+    pub(crate) seat: Option<crate::seat::Seat>,
 }
 
 pub struct Layout {

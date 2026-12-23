@@ -8,6 +8,7 @@ mod floating;
 mod focus;
 mod movement;
 mod open;
+mod reopen;
 mod scratch;
 mod sizing;
 mod windows;
@@ -23,6 +24,7 @@ use crate::geom::{Logical, Point, Rect, Size};
 use crate::gesture::Swipe;
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
+use crate::seat::Seat;
 
 pub use open::{Change, Dest, Opening, Place};
 
@@ -68,6 +70,9 @@ pub enum Action {
     },
     /// A window opens as a rule says.
     Open(Opening),
+    /// A window opens where it was before; the focus stays unless the seat
+    /// has it.
+    Reopen(Seat),
     /// An open window is put as a rule that came late says.
     Change {
         window: WindowId,
@@ -300,6 +305,7 @@ impl Layout {
             Action::Tune(tune) => self.config.tune(tune),
             Action::OpenFloating { parent, size } => self.open_floating(parent, size, out),
             Action::Open(how) => self.open_as(&how, out),
+            Action::Reopen(seat) => self.reopen(seat, out),
             Action::Change { window, to } => self.change(window, &to),
             Action::ToggleFloating => self.toggle_floating(),
             Action::SetFloating { window, on } => self.set_floating(window, on),

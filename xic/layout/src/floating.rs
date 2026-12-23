@@ -87,11 +87,15 @@ impl Spot {
         let size = rect.size;
         let x = rect.loc.x.saturating_sub(work.loc.x);
         let y = rect.loc.y.saturating_sub(work.loc.y);
-        let at = in_reach(Point { x, y }, size, work.size);
+        Spot::on(Point { x, y }, size, work.size)
+    }
+
+    /// A place on a work area of size `area`, kept in reach.
+    pub fn on(at: Point, size: Size, area: Size) -> Spot {
         Spot {
-            at,
+            at: in_reach(at, size, area),
             size,
-            area: work.size,
+            area,
             centred: None,
             far: (None, None),
             asked: size,
