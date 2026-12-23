@@ -98,10 +98,33 @@ the M2 layout spec and the default `config.rs`.
 - A rule can say a window is a game, or that it is not, whatever it says.
 - Shipped as games: `gamescope`, and Steam's `steam_app_` ids.
 
+### Game mode
+
+- On while a game is fullscreen and has the focus. A game in a window, or a
+  fullscreen video or browser, changes nothing.
+- It stays on for 3 s after the focus left the game, so a glance elsewhere
+  switches nothing; it ends at once when the game is closed.
+- While on:
+  - The shell is told to keep notifications quiet: xiq holds them back and
+    afterwards shows a card with their number, whose button shows them;
+    critical ones still show.
+  - The night light is off, gliding there and back. A display that shows a
+    game takes the change in one step along with the game's own picture (by
+    itself only where the game draws nothing for half a second).
+  - No build is started beside another (the cargo wrapper in the repository's
+    dotfiles; without a game, four at once). A build that runs is neither
+    stopped nor slowed.
+- `game-mode` turns all of it off; `game-notifications`, `game-night-light`
+  and `game-builds` each their part. All four start on.
+- Nothing is kept: xic ending, by a crash too, leaves all as it was. xiq
+  ending loses the notifications it held.
+- Switching costs the game no frame.
+
 ## Scratchpad
 
 - A window sent to the scratchpad is on no workspace: unseen, suspended and
-  asked for no frames. Closing and asking for attention still reach it.
+  asked for no frames, unless the pinned preview shows it. Closing and
+  asking for attention still reach it.
 - Mod+S brings the next one as a float in the middle of the focused monitor, at
   the size it had as a float. With one in sight it turns to that one, and with
   it focused sends it off again, to the back of the queue: several take turns.
@@ -188,6 +211,33 @@ covers there, and none while anything moves. They lie under the bar, the other
 layers and what is carried. Shares and screenshots leave them out while a window
 hidden from them has one, as with Alt+Tab's cards.
 
+## Pinned preview
+
+Mod+P pins a small live picture of the focused window in a corner of the
+monitor, on every workspace; pressed again on that window, it lets it go. One
+at a time: on another window it takes that one instead. It stays with its
+window in the scratchpad, where a click on it brings the window.
+
+- It is the window's shape, in a box a fifth of the monitor's width and
+  height, 16 px in from a corner of what bar and dock leave; bottom right at
+  first. Over windows and the top layer, under the overlay layer (launcher,
+  notifications) and popups. Its title lies on it, as on the overview's rows,
+  where it is 60 px wide or more.
+- A click goes to the window. A drag takes it to the nearest corner of the
+  monitor it is let go on, and it keeps to that corner. No client hears its
+  buttons, and it takes no keyboard focus.
+- It hides, and the window stops drawing for it, while any of the window is
+  in sight on that monitor, while the monitor has a fullscreen window over
+  everything (so direct scanout and a game's frames are as without it), while
+  its overview is open, and while the session is locked.
+- While it shows, a window out of sight is told to draw at most 10 times a
+  second, and what it draws has its monitor shown again no more often, also
+  when it draws without waiting to be told. Timed by xic, not by a monitor's
+  refresh. A picture made for something else holds what the window drew last.
+  One that draws nothing wakes nothing.
+- A window kept from shares is black in it in every share and screenshot, and
+  its title is left out of them.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -200,6 +250,7 @@ hidden from them has one, as with Alt+Tab's cards.
 | Alt+` | the same among the focused app's windows |
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
 | Mod+Tab | the overview |
+| Mod+P | pin a live preview of the focused window, or let it go |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |

@@ -10,6 +10,7 @@ pub mod control;
 pub mod desktop;
 pub mod devices;
 pub mod event_loop;
+pub mod game;
 pub mod handlers;
 pub mod handles;
 pub mod input;

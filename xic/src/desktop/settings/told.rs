@@ -35,6 +35,7 @@ impl Desktop {
             focus_fade: self.fades.focus,
             night: &self.night,
             reopens: self.reopens,
+            game: &self.game.set,
         }
     }
 

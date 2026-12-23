@@ -23,7 +23,11 @@ impl Screen {
         (setting, picture): (bool, bool),
     ) -> bool {
         let pipe = &self.plan.pipe;
-        let told = self.tint.tell(card, pipe, request, self.now, setting);
+        if picture {
+            self.tint.pictured(self.now);
+        }
+        let how = (setting, picture);
+        let told = self.tint.tell(card, pipe, request, self.now, how);
         if told && !picture {
             // The one on screen, once more: a flip like any other, which
             // every driver tells the end of.

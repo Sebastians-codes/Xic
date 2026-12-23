@@ -115,6 +115,11 @@ impl Clients {
         self.orders.push(Order::Peek { window, on });
     }
 
+    /// Has a window draw for the pinned preview of it, or no longer.
+    pub fn pin(&mut self, window: WindowRef, on: bool) {
+        self.orders.push(Order::Pin { window, on });
+    }
+
     /// What tells one app's windows from another's: the app id, or with none
     /// the client. xic's own are one app.
     pub fn app(&self, window: WindowId) -> (u64, Option<ClientId>) {

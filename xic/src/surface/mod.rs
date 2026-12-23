@@ -111,6 +111,9 @@ pub struct Surface {
     pub told: bool,
     /// A small picture of it is in sight, whether or not it is itself.
     pub peeked: bool,
+    /// A pinned preview shows it. If nothing else does, it draws at the
+    /// preview's pace, not at any monitor's refresh.
+    pub pinned: bool,
     /// The monitor it is on, by the name whatever displays it gives; 0 if on
     /// none in particular. Only asked of tree roots.
     pub output: u32,
@@ -137,6 +140,9 @@ pub struct Surfaces {
     /// While one monitor's refresh is dealt with, that monitor: what is on
     /// others has no part in it.
     pub beat: Option<u32>,
+    /// What is dealt with is the pinned preview's pace instead: only what
+    /// draws for it alone has a part.
+    pub pin_beat: bool,
 }
 
 impl Surfaces {
@@ -205,7 +211,14 @@ impl Surfaces {
     pub fn visible(&self, id: SurfaceId) -> bool {
         let root = self.all.get(self.root(id));
         let behind = |r: &Surface| self.curtain && !matches!(r.role, Role::Lock | Role::Cursor);
-        root.is_some_and(|r| (r.shown || r.peeked) && !behind(r)) && self.mapped(id)
+        let seen = |r: &Surface| r.shown || r.peeked || r.pinned;
+        root.is_some_and(|r| seen(r) && !behind(r)) && self.mapped(id)
+    }
+
+    /// Whether only the pinned preview shows the surface's tree.
+    pub fn pinned_alone(&self, id: SurfaceId) -> bool {
+        let root = self.all.get(self.root(id));
+        root.is_some_and(|r| r.pinned && !r.shown && !r.peeked)
     }
 
     /// The monitor the surface's tree is on; 0 if none in particular.
@@ -215,7 +228,10 @@ impl Surfaces {
 
     /// Whether the refresh being dealt with is also this surface's.
     pub fn on_beat(&self, id: SurfaceId) -> bool {
-        self.answered_by(id, self.beat)
+        match self.pin_beat {
+            true => self.pinned_alone(id),
+            false => !self.pinned_alone(id) && self.answered_by(id, self.beat),
+        }
     }
 
     /// Whether a refresh of the monitor `beat`, or with `None` of all, is
@@ -231,7 +247,8 @@ impl Surfaces {
     /// `None` of all, told to draw has yet to commit.
     pub fn awaited(&self, beat: Option<u32>) -> bool {
         let mut all = self.iter();
-        all.any(|(id, s)| s.told && self.visible(id) && self.answered_by(id, beat))
+        let monitors = |id| !self.pinned_alone(id) && self.answered_by(id, beat);
+        all.any(|(id, s)| s.told && self.visible(id) && monitors(id))
     }
 
     /// The presentation feedbacks of what visible surfaces show now, which a

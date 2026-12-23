@@ -9,13 +9,16 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
+use crate::game as game_mode;
 use crate::night::Night;
 use crate::render::scale;
 use crate::render::scene::Look;
 
 mod change;
+mod game;
 mod night;
 mod reopen;
+mod scales;
 mod shadow;
 mod told;
 
@@ -57,6 +60,7 @@ struct Now<'a> {
     focus_fade: Duration,
     night: &'a Night,
     reopens: bool,
+    game: &'a game_mode::Settings,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -71,6 +75,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(shadow::KEYS.iter())
         .chain(night::KEYS.iter())
         .chain(reopen::KEYS.iter())
+        .chain(game::KEYS.iter())
 }
 
 const KEYS: [Key; 28] = [
@@ -85,7 +90,7 @@ const KEYS: [Key; 28] = [
         name: "scale",
         shape: "number 1 3 0.25",
         takes: "1 to 3, after a connector for that monitor alone",
-        read: read_scale,
+        read: scales::read_scale,
         show: |now| (f64::from(now.scale) / f64::from(scale::ONE)).to_string(),
     },
     Key {
@@ -328,25 +333,6 @@ fn opacity(value: &str) -> Option<f32> {
     value.parse().ok().filter(|&o| o > 0.0 && o <= 1.0)
 }
 
-/// A scale for every monitor, or a connector and the scale of its monitor.
-fn read_scale(value: &str) -> Option<Change> {
-    match value.split_once(' ') {
-        Some((connector, own)) => {
-            let own = monitor_scale(own.trim())?;
-            Some(Change::ScaleOf(connector.to_owned(), own))
-        }
-        None => monitor_scale(value).map(Change::Scale),
-    }
-}
-
-/// A scale to the nearest 120th.
-fn monitor_scale(value: &str) -> Option<u32> {
-    let asked: f64 = value.parse().ok()?;
-    let steps = (asked * f64::from(scale::ONE)).round();
-    let fits = (f64::from(scale::ONE)..=f64::from(scale::MOST)).contains(&steps);
-    fits.then_some(steps as u32)
-}
-
 fn presets(value: &str) -> Option<Vec<f64>> {
     let shares = value.split(',').map(|one| fraction(one.trim()));
     let shares: Vec<f64> = shares.collect::<Option<_>>()?;
@@ -450,6 +436,7 @@ impl Desktop {
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
             Change::Reopen(on) => return self.reopens = on,
+            Change::Game(tune) => return self.game.tune(tune),
         }
         self.recoloured(&before, &shown);
         self.dirty = true;

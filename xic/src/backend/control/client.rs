@@ -93,6 +93,8 @@ pub fn ask(socket: &Path, request: &Request) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Shutdown;
+    use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixListener;
 
     use super::*;
@@ -118,8 +120,12 @@ mod tests {
         assert!(none.contains("no running xic"), "{none}");
         let first = super::super::path(&dir, "wayland-2");
         let _first = UnixListener::bind(&first).unwrap();
-        // A dead one, left behind, is not running.
-        drop(UnixListener::bind(super::super::path(&dir, "wayland-3")).unwrap());
+        // A dead one, left behind, is not running. Shut down, not only closed:
+        // a program another test starts has a copy of it until its exec.
+        let dead = UnixListener::bind(super::super::path(&dir, "wayland-3")).unwrap();
+        let dead = UnixStream::from(OwnedFd::from(dead));
+        dead.shutdown(Shutdown::Both).unwrap();
+        drop(dead);
         assert_eq!(named(&dir, None, Some("wayland-1")), Ok(first.clone()));
         let second = super::super::path(&dir, "wayland-4");
         let _second = UnixListener::bind(&second).unwrap();

@@ -222,7 +222,11 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
     cx.settle_surfaces()?;
     cx.lock_committed(surface)?;
     cx.layer_committed(surface)?;
-    cx.shared.changed = true;
+    // What only the pinned preview shows waits for its pace.
+    match cx.resources.surfaces.pinned_alone(surface) {
+        true => cx.shared.pin.fresh = true,
+        false => cx.shared.changed = true,
+    }
     cx.cursor_committed(surface);
     cx.constraints_committed(surface);
     match role {

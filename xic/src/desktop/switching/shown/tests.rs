@@ -4,6 +4,7 @@ use layout::Size;
 
 use super::*;
 use crate::backend::Event;
+use crate::desktop::switcher::cards::Card;
 use crate::desktop::{OWN, Options};
 use crate::input::bindings::key;
 use crate::server::Order;

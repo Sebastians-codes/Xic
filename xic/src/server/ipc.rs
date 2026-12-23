@@ -20,6 +20,7 @@ const CARDS_SINCE: u32 = 6;
 const ROWS_SINCE: u32 = 7;
 /// And of where floating windows lie.
 const PLACE_SINCE: u32 = 8;
+const QUIET_SINCE: u32 = 9;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -89,6 +90,8 @@ pub struct Snapshot {
     pub focused_output: String,
     /// The screen is locked and has been seen to be.
     pub locked: bool,
+    /// A game is played: notifications are to stay quiet.
+    pub quiet: bool,
     pub cards: CardsInfo,
     pub settings: Vec<SettingInfo>,
     /// Counts the changes of the settings, as of when they were written.
@@ -317,6 +320,11 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
         news = true;
         let locked = u32::from(now.locked);
         cx.send(object, |out| ev::locked(out, object, locked))?;
+    }
+    if version >= QUIET_SINCE && old.map_or(now.quiet, |o| o.quiet != now.quiet) {
+        news = true;
+        let quiet = u32::from(now.quiet);
+        cx.send(object, |out| ev::quiet(out, object, quiet))?;
     }
     if version >= CARDS_SINCE {
         let rows = now.cards.overview && version < ROWS_SINCE;

@@ -2,7 +2,7 @@
 
 use layout::Tune;
 
-use crate::night as light;
+use crate::{game as game_mode, night as light};
 
 /// A setting with a value it can take.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +49,7 @@ pub enum Change {
     /// Milliseconds a flick carries on.
     SwipeThrow(u64),
     Night(light::Tune),
+    Game(game_mode::Tune),
     /// Windows are opened again after a restart.
     Reopen(bool),
 }

@@ -142,6 +142,11 @@ impl EventLoop {
             if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
                 self.desktop.set_overview_room(room);
             }
+            let wanting = self.desktop.pin_wants_room();
+            if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
+                self.desktop.set_pin_room(room);
+            }
+            self.desktop.follow_pin();
             self.desktop.take_orders(&mut self.orders);
             news |= !self.orders.is_empty();
             for order in self.orders.drain(..) {
@@ -178,6 +183,8 @@ impl EventLoop {
             self.desktop.take_session_asks(&mut Vec::new());
         }
         self.note_moves();
+        // Ahead of the shell, which is told of it.
+        self.follow_game();
         self.tell_shell();
         self.end_deaf_lockers();
         self.start_programs();

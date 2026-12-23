@@ -20,6 +20,14 @@ impl Drm {
         }
     }
 
+    /// Whether a game is shown on monitor `number`.
+    pub fn shows_game(&mut self, number: u32, game: bool) {
+        let screen = self.screens.iter_mut().find(|s| s.number == number);
+        if let Some(screen) = screen {
+            screen.tint.rides(game);
+        }
+    }
+
     /// The machine may have slept, and the displays lost their colours.
     pub fn doubt_colours(&mut self) {
         self.screens.iter_mut().for_each(|s| s.tint.doubt());

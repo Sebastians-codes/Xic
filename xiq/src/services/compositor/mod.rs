@@ -157,6 +157,10 @@ pub trait Backend {
     fn only_moved(&self) -> bool {
         false
     }
+    /// Whether notifications are to stay quiet: a game is played.
+    fn quiet(&self) -> bool {
+        false
+    }
     fn state(&self) -> &CompState;
     fn cards(&self) -> &Cards {
         static NONE: Cards = Cards { output: String::new(), titles: Vec::new() };

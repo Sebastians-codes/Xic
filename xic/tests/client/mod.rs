@@ -253,6 +253,8 @@ pub enum Seen {
     },
     /// The shell protocol said whether the screen is locked.
     ShellLocked(u32),
+    /// The shell protocol said whether notifications are to stay quiet.
+    ShellQuiet(u32),
     Scale(u32),
     Token(String),
     /// An exported window's handle, and an import whose window is gone.

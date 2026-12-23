@@ -30,6 +30,7 @@ use xic::backend::xcursor::Themes;
 use xic::control::Request;
 use xic::event_loop::EventLoop;
 use xic::event_loop::hardware::Hardware;
+use xic::game;
 use xic::log::{self, Level};
 use xic::render::choice::{self, Preference};
 use xic::server::Settings;
@@ -138,6 +139,9 @@ fn on_the_display() -> io::Result<()> {
         server.use_hardware(Hardware::new(Some(session), monitor.ok()));
     }
     draw_pointer(&mut server);
+    if let Some(runtime) = variable("XDG_RUNTIME_DIR") {
+        server.hold_games_at(Path::new(&runtime).join(game::LOCK_FILE));
+    }
     begin(&mut server)?;
     let locked = variable(config::LOCK_VARIABLE).is_some();
     if locked {

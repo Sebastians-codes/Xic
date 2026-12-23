@@ -85,6 +85,10 @@ impl EventLoop {
         let over = layer(Plane::Popups)
             .or_else(|| self.popup_at(point))
             .or_else(|| layer(Plane::Overlay));
+        // The pinned preview is over all the rest, and no client's.
+        if self.desktop.pin_at(point) {
+            return over;
+        }
         // A fullscreen window and what is behind it hide the rest.
         if self.covered_at(point) {
             return over.or_else(window);
@@ -99,6 +103,7 @@ impl EventLoop {
     pub(super) fn point(&mut self, event: Event) {
         if let Event::Pointer { x, y } = event {
             let above = self.above_windows(Point { x, y });
+            let above = above || self.desktop.pin_at(Point { x, y });
             self.desktop.set_on_popup(above);
         }
         self.desktop.handle(event, self.server.shared.now);
@@ -123,8 +128,10 @@ impl EventLoop {
         }
         // A pointer that drags a window is over no client's surface.
         let drag = self.desktop.drag_cursor();
-        let point = point.filter(|_| drag.is_none());
+        let point = point.filter(|_| drag.is_none() && !self.desktop.pin_held());
         let hit = point.and_then(|p| self.surface_at(p));
+        let on_pin = point.is_some_and(|p| hit.is_none() && self.desktop.pin_at(p));
+        self.desktop.set_on_pin(on_pin);
         self.server.drag_cursor(drag);
         self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
     }

@@ -248,6 +248,9 @@ window hides waits for nothing: the top layer at once, the background and
 bottom layers once the window rests over the whole monitor
 (`render::scene::cover`). Each such picture takes a refresh the window's next
 frame then misses.
+A window only the pinned preview shows is on no monitor's beat: a timer
+tells it to draw and has what it drew shown (`server/pinned.rs`), armed only
+while it waits to or has.
 
 A tty monitor takes one picture a refresh, so one made before every client the
 refresh told to draw has committed leaves the late ones at half the rate. The
@@ -331,6 +334,16 @@ starts with no rules, so tests say their own (`EventLoop::use_rules`);
 `start_look` takes the config's by an input, which recordings hold.
 Whether a window is a game is asked of `Server::is_game` (`server/game.rs`),
 and nowhere worked out a second time.
+
+Game mode is derived, never stored: `event_loop/game.rs` asks after every turn
+for the fullscreen game with the focus, `game.rs` holds it over `GRACE`, and
+the night light, the shell (`quiet`, from version 9) and the builds read that.
+A display that shows a game is told so (`Tint::rides`): a commit of colours
+alone there would be a flip of the old picture in the next one's way.
+Builds are told by a lock on `$XDG_RUNTIME_DIR/xic-game`, which only the tty
+backend takes (`hold_games_at`) and which goes with the process;
+`dotfiles/cargo/cargo` reads it, and `tests/cargo_wrapper.rs` runs a copy of
+it with a stand-in for cargo.
 
 ## Opening windows again
 

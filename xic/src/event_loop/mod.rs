@@ -1,9 +1,8 @@
 //! The one loop: it waits in `poll()` and turns what happened into inputs.
 //! Every input to the server and the desktop enters through
 //! `EventLoop::input`, so that recording and replay have a single place to
-//! hook. What it waits for is a fixed table of sources (`sources`).
-//! Single-threaded, and with nothing to do it sleeps: it limits a wait only
-//! while a source is due.
+//! hook. It waits for a fixed table of sources (`sources`), single-threaded,
+//! and sleeps with nothing to do: it limits a wait only while one is due.
 
 mod arrange;
 mod backend;
@@ -13,6 +12,7 @@ mod control;
 pub mod devices;
 mod ending;
 mod frames;
+mod game;
 pub mod hardware;
 mod host;
 mod ipc;
@@ -169,6 +169,7 @@ pub struct EventLoop {
     portal: Option<PortalSocket>,
     night: night::Clock,
     reopening: reopen::Reopening,
+    builds: game::Builds,
     capturing: capture::Capturing,
     shooting: shot::Shooting,
     leaving: children::Leaving,
@@ -259,6 +260,7 @@ impl EventLoop {
             portal: None,
             night: Default::default(),
             reopening: Default::default(),
+            builds: Default::default(),
             capturing: Default::default(),
             shooting: Default::default(),
             leaving: Default::default(),
@@ -406,6 +408,7 @@ impl EventLoop {
                 self.desktop.timeout();
                 self.server.check_pings();
                 self.server.check_idle();
+                self.server.pin_frames();
             }
             Input::Host => self.hear_host(),
             Input::Backend(event) => self.backend_event(desktop::OWN, event),

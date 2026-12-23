@@ -1,7 +1,8 @@
 //! How warm a display's white is: the table its CRTC puts every colour
 //! through (`GAMMA_LUT`), told with whatever is committed next or by a commit
-//! of its own. A change glides there in steps; then nothing is due. The
-//! kernel is reached through `Tables` alone, for tests to stand in for it.
+//! of its own. A change glides there in steps; then nothing is due. Where a
+//! game is shown a change goes in one step with the game's own picture: a
+//! commit of its own would be in the way of the next one. The kernel is reached through `Tables` alone, for tests to stand in for it.
 
 use std::io;
 use std::time::Duration;
@@ -13,6 +14,10 @@ use crate::night::colour::{self, Mired};
 
 /// The time between two steps of a glide: all the way takes some 3 s.
 const STEP: Duration = Duration::from_millis(100);
+
+/// How long a game that draws nothing is waited for, before its display is
+/// told by a commit of its own after all.
+const PATIENCE: Duration = Duration::from_millis(500);
 
 /// How long after each refusal the display is told again; after the last it
 /// is left as it is, until something else is wanted or the display is ours
@@ -62,6 +67,9 @@ pub struct Tint {
     /// Nothing is told before this.
     next: Duration,
     refusals: usize,
+    /// A game is shown, and when the display was last given a picture.
+    game: bool,
+    drawn: Duration,
     /// Reused.
     table: Vec<u8>,
 }
@@ -77,6 +85,8 @@ impl Tint {
             telling: None,
             next: Duration::ZERO,
             refusals: 0,
+            game: false,
+            drawn: Duration::ZERO,
             table: Vec::new(),
         }
     }
@@ -96,10 +106,29 @@ impl Tint {
         self.size > 0 && self.refusals < WAITS.len()
     }
 
-    /// When the display is to be told something, if it is.
-    pub fn due(&self) -> Option<Duration> {
+    /// Whether a game is shown on the display.
+    pub fn rides(&mut self, game: bool) {
+        self.game = game;
+    }
+
+    /// The display is given a picture at `now`.
+    pub(super) fn pictured(&mut self, now: Duration) {
+        self.drawn = now;
+    }
+
+    /// When a picture is to take the colours along, if one is.
+    fn behind(&self) -> Option<Duration> {
         let behind = !self.sure || self.told != self.goal;
         (self.tells() && behind).then_some(self.next)
+    }
+
+    /// When the display is to be told by a commit of its own, if it is.
+    pub fn due(&self) -> Option<Duration> {
+        let patient = |next: Duration| match self.game {
+            true => next.max(self.drawn.saturating_add(PATIENCE)),
+            false => next,
+        };
+        self.behind().map(patient)
     }
 
     /// Whether the display may show anything but its own white.
@@ -109,23 +138,25 @@ impl Tint {
 
     /// Adds to `request` what is due by `now`; true if there was anything. A
     /// mode set (`setting`) says all of it, and goes straight to the end of a
-    /// glide: the display is dark meanwhile.
+    /// glide: the display is dark meanwhile. `picture` says the request shows
+    /// one.
     pub(super) fn tell(
         &mut self,
         card: &impl Tables,
         pipe: &Pipe,
         request: &mut Request,
         now: Duration,
-        setting: bool,
+        (setting, picture): (bool, bool),
     ) -> bool {
-        let due = match setting {
-            true => self.tells().then_some(self.next),
-            false => self.due(),
+        let due = match (setting, picture) {
+            (true, _) => self.tells().then_some(self.next),
+            (false, true) => self.behind(),
+            (false, false) => self.due(),
         };
         if due.is_none_or(|due| due > now) {
             return false;
         }
-        let level = match setting {
+        let level = match setting || self.game {
             true => self.goal,
             false => self.told.toward(self.goal),
         };

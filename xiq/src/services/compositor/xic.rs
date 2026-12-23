@@ -49,16 +49,20 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
 /// 6 on where Alt+Tab's titles go, and from 8 on where floating windows lie.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 const CARDS_SINCE: u32 = 6;
 const LOCK_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
+
+/// A whole batch: the state, the settings, the cards, and whether a game is
+/// played.
+type News = (CompState, Vec<Setting>, Cards, bool);
 
 #[derive(Default)]
 struct Heard {
     model: Model,
     /// The state of the last whole batch, until the backend takes it.
-    news: Option<(CompState, Vec<Setting>, Cards)>,
+    news: Option<News>,
     locked: bool,
     /// The screen was unlocked: news for the backend, though no state changed.
     unlocked: bool,
@@ -90,7 +94,7 @@ impl Link {
         }
         let done = heard.model.apply(event);
         if done {
-            heard.news = Some((heard.model.state(), heard.model.settings.clone(), heard.model.cards()));
+            heard.news = Some((heard.model.state(), heard.model.settings.clone(), heard.model.cards(), heard.model.quiet));
         }
         done
     }
@@ -142,6 +146,7 @@ pub struct Xic {
     state: CompState,
     settings: Vec<Setting>,
     cards: Cards,
+    quiet: bool,
     saved: Saved,
     /// What was asked to be set that xic has not yet been seen to hold:
     /// sent again after an unlock. It drops what it is sent from when it
@@ -162,7 +167,7 @@ impl Xic {
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
         let untaken = saved.all().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         send_untaken(&shell, &untaken);
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), saved, untaken, unlocked: false, only_moved: false }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), quiet: false, saved, untaken, unlocked: false, only_moved: false }
     }
 }
 
@@ -204,7 +209,7 @@ impl Backend for Xic {
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
         self.unlocked |= unlocked;
-        if let Some((_, settings, _)) = &news {
+        if let Some((_, settings, ..)) = &news {
             // Once seen it has been taken, and is not sent again: what
             // `xic set` tries out after that holds.
             for s in settings {
@@ -216,20 +221,24 @@ impl Backend for Xic {
         if unlocked {
             send_untaken(&self.shell, &self.untaken);
         }
-        let Some((state, settings, cards)) = news else {
+        let Some((state, settings, cards, quiet)) = news else {
             // An unlock alone is not the news before it.
             self.only_moved = false;
             return Ok(unlocked);
         };
-        let same = settings == self.settings && cards == self.cards;
+        let same = settings == self.settings && cards == self.cards && quiet == self.quiet;
         let changed = state != self.state || !same;
         self.only_moved = changed && same && !unlocked && state.only_moved_from(&self.state);
-        (self.state, self.settings, self.cards) = (state, settings, cards);
+        (self.state, self.settings, self.cards, self.quiet) = (state, settings, cards, quiet);
         Ok(changed || unlocked)
     }
 
     fn only_moved(&self) -> bool {
         self.only_moved
+    }
+
+    fn quiet(&self) -> bool {
+        self.quiet
     }
 
     fn unlocked(&mut self) -> bool {
