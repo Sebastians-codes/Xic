@@ -91,11 +91,11 @@ fn one_change_per_picture_however_many_motions() {
         assert_eq!(grab.motion(at(x, 110), MONITOR), None);
     }
     assert!(grab.wants_frame());
-    assert_eq!(grab.frame(1), None, "another monitor's");
-    let asked = resized(grab.frame(MONITOR));
+    assert_eq!(grab.frame(1, T), None, "another monitor's");
+    let asked = resized(grab.frame(MONITOR, T));
     assert_eq!(asked.0, Some((Horizontal::Right, 509)));
     // Nothing new: the next motion goes at once.
-    assert_eq!(grab.frame(MONITOR), None);
+    assert_eq!(grab.frame(MONITOR, T), None);
     assert!(!grab.wants_frame());
     assert!(grab.motion(at(610, 110), MONITOR).is_some());
 }
@@ -156,10 +156,8 @@ fn other_buttons_are_kept_only_during_a_drag() {
 }
 
 #[test]
-fn the_left_button_moves_a_float_one_to_one_and_leaves_a_tile() {
+fn the_left_button_moves_a_float_one_to_one() {
     let mut grab = Grab::default();
-    assert_eq!(grab.press(LEFT, tile(0, 1), at(200, 200), MONITOR, T), None);
-    assert!(!grab.pressed(LEFT), "nothing is held");
     let float = float();
     grab.press(LEFT, float, at(200, 200), MONITOR, T);
     assert_eq!(grab.cursor(), Some(17));
@@ -197,4 +195,71 @@ fn a_floats_far_side_stays_put() {
         panic!("{asked:?}");
     };
     assert_eq!(rect, Rect::new(70, 120, 430, 280));
+}
+
+/// A tile taken with the left button and dragged past the threshold.
+fn lifted(grab: &mut Grab) -> WindowId {
+    let tile = tile(0, 1);
+    grab.press(LEFT, tile, at(200, 200), MONITOR, T);
+    let asked = grab.motion(at(250, 190), MONITOR);
+    let rect = Rect::new(150, 90, 400, 300);
+    let window = tile.window;
+    let at = at(250, 190);
+    assert_eq!(asked, Some(Action::Carry { window, rect, at }));
+    window
+}
+
+#[test]
+fn a_lifted_tile_is_dropped_where_the_pointer_lets_go() {
+    let mut grab = Grab::default();
+    let window = lifted(&mut grab);
+    assert_eq!(grab.motion(at(600, 190), MONITOR), None, "gated");
+    let at = at(600, 190);
+    let dropped = Some(Action::Drop { window, at });
+    assert_eq!(grab.release(LEFT, T), (true, dropped));
+}
+
+#[test]
+fn a_tile_only_clicked_is_not_lifted() {
+    let mut grab = Grab::default();
+    grab.press(LEFT, tile(0, 1), at(200, 200), MONITOR, T);
+    assert_eq!(grab.keep(), None);
+    assert_eq!(grab.release(LEFT, T), (true, None));
+    grab.press(LEFT, tile(0, 1), at(200, 200), MONITOR, T);
+    assert_eq!(grab.cancel(), None);
+}
+
+#[test]
+fn a_cancelled_lift_goes_back_and_a_kept_one_stays() {
+    let mut grab = Grab::default();
+    let window = lifted(&mut grab);
+    assert_eq!(grab.cancel(), Some(Action::PutBack(window)));
+    let window = lifted(&mut grab);
+    assert_eq!(grab.keep(), Some(Action::KeepFloating(window)));
+    assert_eq!(grab.keep(), None, "it is kept already");
+    // Where it is, asked again as a float's; then the next motion.
+    grab.frame(MONITOR, T);
+    grab.frame(MONITOR, T);
+    let moved = grab.motion(at(260, 190), MONITOR);
+    assert!(matches!(moved, Some(Action::PlaceFloating { .. })));
+    assert_eq!(grab.cancel(), None, "a float stays where it is");
+}
+
+#[test]
+fn the_strip_scrolls_a_column_at_a_time_while_the_pointer_stays_at_the_side() {
+    let mut grab = Grab::default();
+    lifted(&mut grab);
+    grab.frame(MONITOR, T);
+    assert!(!grab.wants_frame());
+    grab.at_edge(true, T);
+    assert!(grab.wants_frame(), "it looks at the time again");
+    assert_eq!(grab.frame(MONITOR, T + SCROLL / 2), None);
+    grab.at_edge(true, T + SCROLL / 2);
+    let scrolled = Some(Action::ScrollCarried);
+    assert_eq!(grab.frame(MONITOR, T + SCROLL), scrolled);
+    assert_eq!(grab.frame(MONITOR, T + SCROLL * 3 / 2), None);
+    assert_eq!(grab.frame(MONITOR, T + SCROLL * 2), scrolled);
+    grab.at_edge(false, T + SCROLL * 2);
+    grab.frame(MONITOR, T + SCROLL * 2);
+    assert!(!grab.wants_frame());
 }

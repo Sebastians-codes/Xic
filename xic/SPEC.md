@@ -70,16 +70,23 @@ the M2 layout spec and the default `config.rs`.
   last row). The other side stays where it is, except where the strip ends:
   there it moves, rather than leave a blank. A width so chosen is the
   user's, as with `Mod+-`; a stack keeps its rows' proportions.
+- **Mod+left drag on a tile carries it:** it lifts out of the strip, keeps
+  its size and follows the pointer, a little see-through, while a hint shows
+  where it would land: a column of its own between two, or, over the middle
+  half of a column, above or below a window in it. It lands there on release,
+  on whichever monitor, in a column as wide as the one it left. Mod+V during
+  the drag keeps it floating instead. At a monitor's left or right side the
+  strip shows one column more every half second.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
   monitor. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
   within the client's limits.
 - A double Mod+right click gives the default size back: the default width and
   even rows for a tile, a float's first size about its middle.
-- A click without a drag only focuses. The strip does not scroll.
+- A click without a drag only focuses. Nothing else scrolls the strip.
 - The client sees neither the press nor the motion, and is asked for one size
   at a time. Esc, the window closing or going fullscreen, and locking end a
-  drag. It works through a game's pointer lock.
+  drag; a carried window goes back where it was. It works through a game's pointer lock.
 
 ## Keybindings (Mod = Super)
 
@@ -108,7 +115,7 @@ the M2 layout spec and the default `config.rs`.
 | Mod+1..9, Mod+0 | focus workspace 1..10 |
 | Mod+Shift+1..0 | move column to workspace 1..10 |
 | Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |
-| Mod+left drag | move a float |
+| Mod+left drag | move a float, or a tile to another place |
 | Mod+right drag | resize; double click: the default size |
 | Print / Shift+Print | screenshot (region / screen) |
 | Volume, mute, brightness, media keys | `xiq volume/brightness/media …` (also work while locked) |

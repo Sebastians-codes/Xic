@@ -39,7 +39,11 @@ impl Desktop {
             self.order(Order::ReleaseHolds);
         }
         match command {
-            Command::Layout(action) => {
+            Command::Layout(mut action) => {
+                // A lifted tile is floating already: it is to stay so.
+                if action == Action::ToggleFloating {
+                    action = self.grab.keep().unwrap_or(action);
+                }
                 if bindings::repeats(&action) {
                     self.repeat.start(code, action.clone(), self.now);
                 }

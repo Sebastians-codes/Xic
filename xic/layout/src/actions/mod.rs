@@ -1,6 +1,7 @@
 //! The one `Action` enum and its dispatch. Each submodule holds one family of
 //! actions; afterwards views are refitted and changes reported.
 
+mod carry;
 mod drag;
 mod floating;
 mod focus;
@@ -9,11 +10,13 @@ mod sizing;
 mod windows;
 mod workspaces;
 
+pub(crate) use carry::Carried;
+
 use std::time::Duration;
 
 use crate::config::Tune;
 use crate::effects::Effect;
-use crate::geom::{Logical, Rect, Size};
+use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
 
@@ -53,6 +56,24 @@ pub enum Action {
         window: WindowId,
         rect: Rect,
     },
+    /// The pointer, at `at`, carries a tile: it floats as `rect`.
+    Carry {
+        window: WindowId,
+        rect: Rect,
+        at: Point,
+    },
+    /// Docks the carried window where the pointer is.
+    Drop {
+        window: WindowId,
+        at: Point,
+    },
+    /// Docks the carried window where it came from.
+    PutBack(WindowId),
+    /// The carried window stays floating.
+    KeepFloating(WindowId),
+    /// The strip under a carried window shows one column more at the side the
+    /// pointer is at.
+    ScrollCarried,
     /// A float goes above the others; the focus stays.
     Raise(WindowId),
     /// The focus goes from the strip to the floats, or back.
@@ -196,6 +217,11 @@ impl Layout {
             Action::SetFloating { window, on } => self.set_floating(window, on),
             Action::PlaceFloating { window, rect } => self.place_floating(window, rect),
             Action::Raise(window) => self.raise(window),
+            Action::Carry { window, rect, at } => self.carry(window, rect, at),
+            Action::Drop { window, at } => self.drop_carried(window, at),
+            Action::PutBack(window) => self.put_back(window),
+            Action::KeepFloating(window) => self.keep_floating(window),
+            Action::ScrollCarried => self.scroll_carried(),
             Action::ToggleFloatingFocus => self.toggle_floating_focus(),
             Action::ClientResized { window, size } => self.client_resized(window, size),
             Action::SetLimits { window, min, max } => self.set_limits(window, min, max),

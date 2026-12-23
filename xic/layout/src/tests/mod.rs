@@ -2,6 +2,7 @@
 //! (the laptop panel) with B (the ASUS) to its right, workspaces 1-10.
 
 mod autofull;
+mod carry;
 mod drag;
 mod effects;
 mod floating;

@@ -161,3 +161,52 @@ fn escape_locking_fullscreen_and_closing_end_a_drag() {
         assert!(!buttons, "{at}: {orders:?}");
     }
 }
+
+/// `Mod` held, the focused tile taken by the left button and dragged to `x`.
+fn carried(desktop: &mut Desktop, x: i32) -> WindowId {
+    let (window, r) = focused(desktop);
+    send(desktop, Event::Modifiers(LOGO));
+    pointer(desktop, r.loc.x + 10, r.loc.y + 10);
+    button(desktop, LEFT, true);
+    pointer(desktop, x, r.loc.y + 100);
+    send(desktop, Event::Frame);
+    assert_eq!(desktop.layout().carried(), Some(window));
+    window
+}
+
+#[test]
+fn mod_and_the_left_button_carry_a_tile_to_another_place() {
+    let mut desktop = desktop(2);
+    let tiles = windows(&desktop);
+    let window = carried(&mut desktop, tiles[0].loc.x + 2);
+    assert_eq!(windows(&desktop).len(), 1);
+    button(&mut desktop, LEFT, false);
+    assert_eq!(desktop.layout().carried(), None);
+    assert_eq!(windows(&desktop).len(), 2);
+    let layout = desktop.layout();
+    let current = layout.workspace(layout.current_workspace()).unwrap();
+    assert_eq!(current.columns()[0].windows(), [window]);
+}
+
+#[test]
+fn a_carried_tile_goes_back_on_escape_and_stays_a_float_on_mod_v() {
+    for keep in [false, true] {
+        let mut desktop = desktop(2);
+        let tiles = windows(&desktop);
+        let window = carried(&mut desktop, tiles[0].loc.x + 2);
+        let code = if keep { key::V } else { key::ESC };
+        send(
+            &mut desktop,
+            Event::Key {
+                code,
+                pressed: true,
+            },
+        );
+        assert_eq!(desktop.layout().carried(), None);
+        button(&mut desktop, LEFT, false);
+        assert_eq!(desktop.layout().is_floating(window), keep);
+        if !keep {
+            assert_eq!(windows(&desktop), tiles);
+        }
+    }
+}

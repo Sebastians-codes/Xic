@@ -35,6 +35,12 @@ impl Layout {
         self.workspaces_on_one_monitor()?;
         self.columns_are_sound()?;
         self.floats_are_sound()?;
+        let carried = self.carried();
+        ensure(
+            carried.is_none_or(|w| self.is_floating(w)),
+            "inv_carried_floats",
+            || format!("{carried:?}"),
+        )?;
         self.views_are_settled()
     }
 

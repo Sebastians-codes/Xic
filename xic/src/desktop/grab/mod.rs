@@ -13,6 +13,9 @@ pub const RIGHT: u32 = 0x111;
 
 /// How far the pointer goes, along an axis, before that axis is dragged.
 const THRESHOLD: i32 = 4;
+/// How long the pointer stays at a side before the strip shows a column more,
+/// and between one and the next.
+const SCROLL: Duration = Duration::from_millis(500);
 /// Two clicks within this time are a double click.
 const DOUBLE: Duration = Duration::from_millis(400);
 
@@ -32,6 +35,8 @@ pub struct Target {
 enum Part {
     /// All of a float.
     Whole,
+    /// A tile, lifted out of the strip to be dropped.
+    Lift,
     /// A tile's column edge, and its row edge where there is one.
     Tile(Horizontal, Option<Vertical>),
     /// A float's sides: one, or two that meet in a corner.
@@ -53,6 +58,8 @@ struct Held {
     asked: Option<Action>,
     /// A change went to the layout and no picture has been taken since.
     gated: bool,
+    /// Since when the pointer is where the strip scrolls from.
+    edge: Option<Duration>,
 }
 
 /// What a press means to whoever makes it.
@@ -97,14 +104,19 @@ impl Held {
             Vertical::Up => rect.size.h.saturating_sub(dy),
             Vertical::Down => rect.size.h.saturating_add(dy),
         };
+        let moved = {
+            let mut moved = rect;
+            moved.loc.x = rect.loc.x.saturating_add(dx);
+            moved.loc.y = rect.loc.y.saturating_add(dy);
+            (self.dragged.0 || self.dragged.1).then_some(moved)
+        };
         match self.part {
-            Part::Whole => {
-                let any = self.dragged.0 || self.dragged.1;
-                let mut rect = rect;
-                rect.loc.x = rect.loc.x.saturating_add(dx);
-                rect.loc.y = rect.loc.y.saturating_add(dy);
-                any.then_some(Action::PlaceFloating { window, rect })
-            }
+            Part::Whole => moved.map(|rect| Action::PlaceFloating { window, rect }),
+            Part::Lift => moved.map(|rect| Action::Carry {
+                window,
+                rect,
+                at: self.at,
+            }),
             Part::Tile(side, edge) => {
                 let width = self.dragged.0.then(|| (side, width(side)));
                 let edge = edge.filter(|_| self.dragged.1);
@@ -216,7 +228,7 @@ impl Grab {
         use Horizontal::{Left, Right};
         use Vertical::{Down, Up};
         let (side, edge) = match self.held.as_ref()?.part {
-            Part::Whole => return Some(17),
+            Part::Whole | Part::Lift => return Some(17),
             Part::Tile(side, edge) => (Some(side), edge),
             Part::Float(side, edge) => (side, edge),
         };
@@ -234,7 +246,8 @@ impl Grab {
     }
 
     /// A button went down on a window with `Mod` held: the left one moves a
-    /// float, the right one resizes. `None` where the button does nothing.
+    /// float or lifts a tile, the right one resizes. `None` where the button
+    /// does nothing.
     pub fn press(
         &mut self,
         button: u32,
@@ -245,6 +258,7 @@ impl Grab {
     ) -> Option<Press> {
         let part = match button {
             LEFT if target.floating => Part::Whole,
+            LEFT => Part::Lift,
             RIGHT if target.floating => float_sides(target.rect, at),
             RIGHT => tile_edges(&target, at),
             _ => return None,
@@ -268,6 +282,7 @@ impl Grab {
             dragged: (false, false),
             asked: None,
             gated: false,
+            edge: None,
         });
         Some(Press::Grabbed)
     }
@@ -292,7 +307,12 @@ impl Grab {
         let Some(mut held) = self.held.take_if(|h| h.button == button) else {
             return (kept, None);
         };
-        let last = held.change();
+        let mut last = held.change();
+        // A lifted tile lands where the pointer let go.
+        if held.part == Part::Lift && held.asked.is_some() {
+            let (window, at) = (held.target.window, held.at);
+            last = Some(Action::Drop { window, at });
+        }
         if button == RIGHT && held.dragged == (false, false) {
             self.clicked = Some((held.target.window, now));
         }
@@ -311,22 +331,50 @@ impl Grab {
 
     /// Monitor `monitor` is due a picture: the change held back since the
     /// last one.
-    pub fn frame(&mut self, monitor: u32) -> Option<Action> {
+    pub fn frame(&mut self, monitor: u32, now: Duration) -> Option<Action> {
         let held = self.held.as_mut().filter(|h| h.monitor == monitor)?;
         held.gated = false;
-        held.change()
+        let change = held.change();
+        if change.is_some() {
+            return change;
+        }
+        let since = held.edge.filter(|&t| now.saturating_sub(t) >= SCROLL);
+        since.map(|_| {
+            (held.edge, held.gated) = (Some(now), true);
+            Action::ScrollCarried
+        })
+    }
+
+    /// Whether the pointer is where the strip under it scrolls.
+    pub fn at_edge(&mut self, yes: bool, now: Duration) {
+        if let Some(held) = self.held.as_mut() {
+            held.edge = yes.then(|| held.edge.unwrap_or(now));
+        }
     }
 
     /// Whether a frame is needed to go on.
     pub fn wants_frame(&self) -> bool {
-        self.held.as_ref().is_some_and(|h| h.gated)
+        let held = self.held.as_ref();
+        held.is_some_and(|h| h.gated || h.edge.is_some())
     }
 
-    /// Ends the drag where it is. The button's release is still not the
-    /// clients'.
-    pub fn cancel(&mut self) {
-        self.held = None;
+    /// Ends the drag where it is, but a lifted tile goes back. The button's
+    /// release is still not the clients'.
+    pub fn cancel(&mut self) -> Option<Action> {
         self.clicked = None;
+        let held = self.held.take()?;
+        let lifted = held.part == Part::Lift && held.asked.is_some();
+        lifted.then_some(Action::PutBack(held.target.window))
+    }
+
+    /// Asks that a lifted tile stay floating; the drag goes on moving it.
+    pub fn keep(&mut self) -> Option<Action> {
+        let held = self.held.as_mut()?;
+        if held.part != Part::Lift || held.asked.is_none() {
+            return None;
+        }
+        (held.part, held.edge) = (Part::Whole, None);
+        Some(Action::KeepFloating(held.target.window))
     }
 }
 

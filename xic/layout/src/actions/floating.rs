@@ -6,6 +6,7 @@ use crate::effects::Effect;
 use crate::floating::{Limits, Spot, first_size};
 use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, Window, WindowId, WorkspaceId};
+use crate::monitor::Monitor;
 
 /// How far a key moves a float.
 const NUDGE: Logical = 50;
@@ -36,7 +37,8 @@ impl Layout {
         let Some(ws) = self.workspace(ws) else {
             return false;
         };
-        if ws.float_focus.is_some() || !ws.strip_fullscreen() {
+        let carried = self.carried() == Some(float);
+        if carried || ws.float_focus.is_some() || !ws.strip_fullscreen() {
             return false;
         }
         let over = ws.focused_window();
@@ -115,6 +117,7 @@ impl Layout {
         match on {
             true => self.lift(ws, window),
             false => {
+                self.forget_carry(window);
                 let home = self.windows.get(window).and_then(|s| s.home);
                 self.workspaces[ws.0].dock(window, home, false);
             }
@@ -152,6 +155,10 @@ impl Layout {
         };
         if on && floating {
             state.from_float = true;
+            self.forget_carry(window);
+            let Some(state) = self.windows.get_mut(window) else {
+                return;
+            };
             let home = state.home;
             return self.workspaces[ws.0].dock(window, home, true);
         }
@@ -160,6 +167,13 @@ impl Layout {
         if back {
             self.lift(ws, window);
         }
+    }
+
+    pub(super) fn monitor_over(&self, at: Point) -> Option<&Monitor> {
+        self.monitors.iter().find(|m| {
+            let r = m.info.rect;
+            (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y)
+        })
     }
 
     /// Floats a window at a place and size, on the monitor its centre is over.
@@ -172,10 +186,7 @@ impl Layout {
             x: rect.loc.x.saturating_add(rect.size.w / 2),
             y: rect.loc.y.saturating_add(rect.size.h / 2),
         };
-        let under = self.monitors.iter().find(|m| {
-            let r = m.info.rect;
-            (r.loc.x..r.right()).contains(&centre.x) && (r.loc.y..r.bottom()).contains(&centre.y)
-        });
+        let under = self.monitor_over(centre);
         if let Some(to) = under.and_then(|m| m.active)
             && self.host_index(to) != self.host_index(ws)
         {

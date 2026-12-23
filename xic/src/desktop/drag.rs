@@ -1,5 +1,5 @@
 //! `Mod` and a button on a window drag it: the right one resizes it, the left
-//! one moves a float. The presses, motions and frames go to the
+//! one moves a float or carries a tile elsewhere. The presses, motions and frames go to the
 //! [`Grab`](super::grab::Grab), and what it asks goes to the layout. The clients hear nothing of it.
 
 use layout::{Action, Placement, Point, WindowId};
@@ -81,13 +81,20 @@ impl Desktop {
         };
         if let Some(action) = self.grab.motion(at, monitor) {
             self.apply(action);
+            self.drag_at_edge();
         }
     }
 
     pub(super) fn drag_frame(&mut self, monitor: u32) {
-        if let Some(action) = self.grab.frame(monitor) {
+        if let Some(action) = self.grab.frame(monitor, self.now) {
             self.apply(action);
+            self.drag_at_edge();
         }
+    }
+
+    fn drag_at_edge(&mut self) {
+        let edge = self.layout.carry_edge().is_some();
+        self.grab.at_edge(edge, self.now);
     }
 
     /// Ends a drag whose window went, left the screen or covers it.
@@ -97,12 +104,14 @@ impl Desktop {
             .window()
             .is_some_and(|w| self.draggable(w).is_none());
         if gone {
-            self.grab.cancel();
+            self.cancel_drag();
         }
     }
 
     pub(super) fn cancel_drag(&mut self) {
-        self.grab.cancel();
+        if let Some(action) = self.grab.cancel() {
+            self.apply(action);
+        }
     }
 
     /// The pointer's shape while it drags something: the clients then do not

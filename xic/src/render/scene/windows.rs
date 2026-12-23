@@ -5,8 +5,9 @@ use layout::{Rect, WindowId, Workspace, WorkspaceId};
 
 use super::fading::fade;
 use super::{
-    Element, Paint, Stage, append_window, effects, focus_ring, intersection, local, shift,
+    Content, Element, Paint, Stage, append_window, effects, focus_ring, intersection, local, shift,
 };
+use crate::config;
 use crate::desktop::fades;
 
 /// Whether a client's fullscreen window of the workspace lies over all of the
@@ -96,6 +97,10 @@ pub(super) fn windows(
         if matches!(painted, Paint::Client { opaque: true }) {
             how.1 = 1.0;
         }
+        // What the pointer carries shows where it may land through it.
+        if layout.carried() == Some(window) {
+            how.1 *= config::CARRIED_OPACITY;
+        }
         let from = elements.len();
         append_window(elements, rect, painted, how, placement.fullscreen, |out| {
             let from = out.len();
@@ -114,4 +119,19 @@ pub(super) fn windows(
         }
     }
     ring
+}
+
+/// Where the window the pointer carries would land, if that is on the stage's
+/// monitor.
+pub(super) fn drop_hint(stage: Stage<'_>) -> Option<Element> {
+    let rect = local(stage.layout.drop_hint()?, stage.origin);
+    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let seen = intersection(rect, whole).size;
+    if seen.w == 0 || seen.h == 0 {
+        return None;
+    }
+    let mut hint = Element::new(Content::Fill, rect, stage.look.focus_ring);
+    hint.opacity = config::DROP_HINT_OPACITY;
+    hint.corner_radius = stage.look.corner_radius;
+    Some(hint)
 }
