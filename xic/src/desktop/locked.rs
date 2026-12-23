@@ -19,6 +19,7 @@ impl Desktop {
             self.hovered = None;
             self.dirty = true;
         }
+        self.check_picking();
     }
 
     /// Writes the covered picture of monitor `number` into `scene`; `cover`

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use layout::{Point, Rect, Size};
 
-use super::frames::{Showed, compose};
+use super::frames::Showed;
 use super::{Backend, EventLoop};
 use crate::log::Level;
 use crate::render::blur::Spread;
@@ -82,6 +82,11 @@ impl Capturing {
         self.wake
     }
 
+    /// Whether one is being drawn.
+    pub(super) fn flying(&self) -> bool {
+        self.flight.is_some()
+    }
+
     /// What was drawn of session `key` never reached its program: it is to be
     /// looked at again.
     fn missed(&mut self, key: u64) {
@@ -131,6 +136,10 @@ impl EventLoop {
             let on = self.capturing.taken.iter_mut();
             on.filter(|t| t.monitor == shown.monitor)
                 .for_each(|t| t.due = true);
+        }
+        // The renderer's one slot has a screenshot's picture in it.
+        if self.shooting.flying() {
+            return;
         }
         let mut capturing = std::mem::take(&mut self.capturing);
         capturing.wake = None;
@@ -260,9 +269,9 @@ impl EventLoop {
     /// Composes monitor `number`'s picture with nothing of the desktop taken
     /// as shown by it.
     fn compose_aside(&mut self, number: u32, cursors: bool, scene: &mut Scene) {
-        let server = &self.server;
-        self.desktop
-            .aside(|desktop| compose(desktop, server, number, scene, true));
+        let kept = self.desktop.look_aside();
+        self.compose_shown(number, scene, true);
+        self.desktop.look_back(kept);
         if cursors {
             self.add_pointer(number, scene);
         }

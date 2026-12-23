@@ -51,7 +51,7 @@ pub(super) fn compose(
 }
 
 /// A window kept from captures: black where it is, its popups nowhere.
-fn blank(rect: Rect, popups: bool, out: &mut Vec<Element>) {
+pub(super) fn blank(rect: Rect, popups: bool, out: &mut Vec<Element>) {
     if !popups {
         out.push(Element::new(Content::Fill, rect, 0));
     }
@@ -101,9 +101,11 @@ impl EventLoop {
         let on = self.beat(number);
         trace(self.server.shared.now, number, &event);
         match event {
+            Event::Flipped { at } => self.told.flipped(number, at),
             Event::Frame => {
                 self.server.lock_frame(Some(number));
                 self.server.frame_on(on);
+                self.await_told(number);
             }
             Event::Reading => self.server.set_reading(true),
             Event::Drawn => self.server.set_reading(false),
@@ -146,7 +148,7 @@ impl EventLoop {
 
     /// Whose surfaces a refresh of monitor `number` is, by registry name;
     /// `None` for all, as with one monitor there is nothing to tell apart.
-    fn beat(&self, number: u32) -> Option<u32> {
+    pub(super) fn beat(&self, number: u32) -> Option<u32> {
         let several = self.desktop.monitors().nth(1).is_some();
         let monitor = self.desktop.monitor(number).filter(|_| several);
         monitor.and_then(|m| self.server.output_global(m.connector()))
@@ -192,6 +194,7 @@ impl EventLoop {
         showed.clear();
         // A capture that is due goes ahead of the next frame, which would
         // otherwise leave the GPU no moment for it.
+        self.shoot();
         self.capture(&[]);
         self.latency.slow("present", 0, start);
         let start = self.latency.start();
@@ -217,6 +220,7 @@ impl EventLoop {
             }
         }
         if done.is_ok() {
+            self.shoot();
             self.capture(&showed);
         }
         self.showed = showed;
@@ -278,11 +282,13 @@ impl EventLoop {
         if new {
             self.backend.changed();
         }
+        self.told.look();
         for at in 0..self.numbers.len() {
             let number = self.numbers[at];
             let waiting = waiting && self.wants_frames(number);
             let due = self.backend.wanted(number, new) || waiting;
-            let (current, drawn) = match due && self.backend.ready(number) {
+            let go = due && self.backend.ready(number) && !self.holds_back(number);
+            let (current, drawn) = match go {
                 true => (self.draw(number, waiting)?, true),
                 false => (false, false),
             };
@@ -304,7 +310,7 @@ impl EventLoop {
         // The clock is only read for the overlay.
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);
-        compose(&mut self.desktop, &self.server, number, &mut scene, false);
+        self.compose_shown(number, &mut scene, false);
         // Taken out of the picture where a cursor plane shows the pointer.
         self.add_pointer_apart(number, &mut scene, |backend, pointer, pixels| {
             backend.point(number, pointer, pixels)

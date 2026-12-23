@@ -131,7 +131,7 @@ impl EventLoop {
     }
 
     /// What a privileged program finds around it.
-    fn surroundings(&self) -> impl Fn(&mut Command) {
+    pub(super) fn surroundings(&self) -> impl Fn(&mut Command) {
         let (listener, x11) = (self.listener.as_ref(), self.xwayland.display());
         move |command| {
             // What it starts finds xic by name, and so isn't trusted: only

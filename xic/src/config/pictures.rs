@@ -1,38 +1,6 @@
-//! What takes pictures of the screen: the portals and the programs they and
-//! the screenshot binds run.
+//! What takes pictures of the screen: the portals and the programs they run.
 
 use super::{Keep, Privileged, SCREEN_CAPTURE, Way};
-
-/// A screenshot into `~/Pictures/Screenshots`, `$f`, taken by `$take`, whose
-/// `c` runs a program on the capture socket, and put on the clipboard; told
-/// of if `notify-send` is there.
-macro_rules! screenshot {
-    ($take:literal) => {
-        [
-            "sh",
-            "-c",
-            concat!(
-                "c() { WAYLAND_DISPLAY=\"$XIC_CAPTURE_DISPLAY\" \"$@\"; }; ",
-                "d=\"${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots\"; mkdir -p \"$d\" || exit; ",
-                "f=\"$d/xic-$(date +%Y%m%d-%H%M%S).png\"; ",
-                $take,
-                " || exit; t=Screenshot; ",
-                "c wl-copy --type image/png <\"$f\" && t=\"Screenshot copied\"; ",
-                "command -v notify-send >/dev/null && notify-send -i \"$f\" \"$t\" \"$f\"; :"
-            ),
-        ]
-    };
-}
-
-/// Print: of what is dragged round.
-pub const AREA: [&str; 3] = screenshot!("g=$(c slurp) || exit; c grim -g \"$g\" \"$f\"");
-/// Shift+Print: of every monitor.
-pub const SCREEN: [&str; 3] = screenshot!("c grim \"$f\"");
-
-/// Set for the screenshot binds: the portal's socket, the one through which
-/// grim may capture the screen and slurp draw over it. `WAYLAND_DISPLAY`
-/// stays ours, so nothing else they run is privileged.
-pub const CAPTURE_VARIABLE: &str = "XIC_CAPTURE_DISPLAY";
 
 /// Started with a session that has a D-Bus session bus of its own, for the day
 /// ours fails: `xic-portals.conf` asks it for nothing. `-r` takes the bus name
@@ -56,6 +24,9 @@ pub const SCREENCAST: Privileged = Privileged {
     keep: Keep::Running,
     way: Way::Listening,
 };
+/// Saves a screenshot and puts it on the clipboard: this same program, told
+/// the picture's size and which part of it to take, the pixels its input.
+pub const SHOT: &[&str] = &["/proc/self/exe", "shot"];
 pub const PORTAL_VARIABLE: &str = "XIC_PORTAL";
 
 /// Has the user click the monitor to share, and prints its connector.

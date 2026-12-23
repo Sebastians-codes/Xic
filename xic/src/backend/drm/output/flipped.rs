@@ -32,6 +32,7 @@ impl Drm {
             // Nobody's picture: only a small plane changed.
             if commit.source == Source::Kept {
                 if commit.again {
+                    self.heard.push((number, Event::Flipped { at: flip.at }));
                     self.heard.push((number, Event::Frame));
                 }
                 continue;
@@ -62,6 +63,7 @@ impl Drm {
             };
             self.heard.push((number, presented));
             if commit.again {
+                self.heard.push((number, Event::Flipped { at }));
                 self.heard.push((number, Event::Frame));
             }
         }

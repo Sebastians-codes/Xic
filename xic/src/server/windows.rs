@@ -308,6 +308,7 @@ impl Server {
             Order::Forget(window) => self.forget(window),
             Order::Key { code, pressed } => self.key(code, pressed),
             Order::ReleaseKeys => self.release_keys(),
+            Order::ReleaseButtons => self.release_buttons(),
             Order::ReleaseHolds => self.release_holds(),
             Order::Modifiers {
                 depressed,
@@ -375,6 +376,13 @@ impl Server {
     /// Whether the client has stopped answering pings.
     pub fn hung(&self, id: ClientId) -> bool {
         self.client(id).is_some_and(|c| c.resources.hung)
+    }
+
+    /// Whether a client the latest refresh of `monitor` told to draw has yet
+    /// to commit.
+    pub fn awaited(&self, monitor: Option<u32>) -> bool {
+        self.clients()
+            .any(|(_, c)| c.resources.surfaces.awaited(monitor))
     }
 
     /// Whether some visible surface waits to draw its next frame, of those a

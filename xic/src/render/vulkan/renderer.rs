@@ -30,15 +30,18 @@ use crate::render::scene::Scene;
 use crate::surface::dmabuf::Offered;
 
 mod capture;
+mod kept;
 mod rects;
 
 use capture::{Capture, Taking};
+use kept::KeptImages;
 
 /// One of the images, by its index.
 #[derive(Clone, Copy)]
 enum At {
     Frame(usize),
     Capture(usize),
+    Kept(usize),
 }
 
 /// A frame that takes longer than this is a broken GPU.
@@ -49,6 +52,8 @@ pub struct Renderer {
     images: Vec<Image>,
     /// Those drawn into for programs that capture the screen.
     captures: Vec<Capture>,
+    /// And those drawn once to be shown.
+    kept: KeptImages,
     /// The capture on its way.
     taking: Taking,
     readback: Option<Buffer>,
@@ -104,6 +109,7 @@ impl Renderer {
         Ok(Renderer {
             images: Vec::new(),
             captures: Vec::new(),
+            kept: KeptImages::default(),
             taking: Taking::default(),
             readback: None,
             blur,
@@ -267,6 +273,7 @@ impl Renderer {
         match at {
             At::Frame(index) => self.images.get(index),
             At::Capture(index) => self.captures.get(index).map(|c| &c.image),
+            At::Kept(index) => self.kept.image(index),
         }
     }
 
@@ -321,7 +328,9 @@ impl Renderer {
             .blur
             .plan(&self.device, &self.textures, self.target, scene);
         self.checked(planned)?;
-        self.write(scene, areas)?;
+        self.lend_kept(scene);
+        let cleared = self.image(at).is_some_and(|i| i.cleared);
+        self.write(scene, areas, !cleared)?;
         let blurs = !self.blur.work.is_empty();
         if blurs {
             let with = (&self.pipeline, self.textures.set);
@@ -334,8 +343,14 @@ impl Renderer {
         let image = match at {
             At::Frame(index) => &mut self.images[index],
             At::Capture(index) => &mut self.captures[index].image,
+            At::Kept(index) => self.kept.image_mut(index).ok_or(Error::NoFrame)?,
         };
-        let aside = matches!(at, At::Capture(_)).then_some(!image.shared);
+        // Whether it is read back, of one drawn aside.
+        let aside = match at {
+            At::Frame(_) => None,
+            At::Capture(_) => Some(!image.shared),
+            At::Kept(_) => Some(false),
+        };
         if let Some(true) = aside {
             let into = self.taking.words.as_ref().ok_or(Error::NoFrame)?;
             let recorded = self.commands.record_copy(image, into);
@@ -424,23 +439,15 @@ impl Renderer {
         let waited = self.commands.wait(LIMIT);
         self.checked(waited)?;
         self.textures.trim();
+        self.kept.finished();
         let ns = self.commands.drawing_ns(&self.device)?;
         Ok(Some(Duration::from_nanos(ns)))
     }
 
     /// The pixels of the last offscreen frame, `0xAARRGGBB`.
     pub fn read_back(&mut self, pixels: &mut Vec<u32>) -> Result<(), Error> {
-        self.copy_out(At::Frame(0), pixels)
-    }
-
-    /// The pixels of an image of our own.
-    fn copy_out(&mut self, at: At, pixels: &mut Vec<u32>) -> Result<(), Error> {
         self.finish()?;
-        let image = match at {
-            At::Frame(index) => self.images.get(index),
-            At::Capture(index) => self.captures.get(index).map(|c| &c.image),
-        };
-        let Some(image) = image.filter(|i| !i.shared) else {
+        let Some(image) = self.images.first().filter(|i| !i.shared) else {
             return Err(Error::NoFrame);
         };
         let length = image.size.w.max(1) as usize * image.size.h.max(1) as usize;

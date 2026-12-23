@@ -54,11 +54,15 @@ impl Commands {
             min_depth: 0.0,
             max_depth: 1.0,
         };
-        // What is not redrawn stays.
+        // What is not redrawn stays; cleared, it is clear all through.
+        let load = match image.cleared {
+            true => vk::AttachmentLoadOp::CLEAR,
+            false => vk::AttachmentLoadOp::LOAD,
+        };
         let colour = [vk::RenderingAttachmentInfo::default()
             .image_view(image.view)
             .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::LOAD)
+            .load_op(load)
             .store_op(vk::AttachmentStoreOp::STORE)];
         let rendering = vk::RenderingInfo::default()
             .render_area(area)
@@ -155,7 +159,7 @@ impl Commands {
         let (wrote, reads) = match turn {
             Turn::First => (Access::empty(), Access::empty()),
             Turn::ToDraw => (Access::empty(), Access::COLOR_ATTACHMENT_READ | written),
-            Turn::ToRest => (written, Access::TRANSFER_READ),
+            Turn::ToRest => (written, Access::TRANSFER_READ | Access::SHADER_READ),
         };
         let barrier = vk::ImageMemoryBarrier::default()
             .old_layout(from)

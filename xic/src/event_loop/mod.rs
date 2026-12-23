@@ -24,8 +24,10 @@ mod programs;
 mod recording;
 mod restart;
 mod seat;
+mod shot;
 mod signals;
 mod sources;
+mod told;
 mod traced;
 mod tty;
 mod xwayland;
@@ -162,6 +164,7 @@ pub struct EventLoop {
     portal: Option<PortalSocket>,
     night: night::Clock,
     capturing: capture::Capturing,
+    shooting: shot::Shooting,
     leaving: children::Leaving,
     /// The signals that end us, once taken.
     signals: Option<Signals>,
@@ -169,6 +172,8 @@ pub struct EventLoop {
     failed: Option<io::Error>,
     /// Reused for what the shell is told.
     snapshot: Snapshot,
+    /// Pictures waiting for clients told to draw.
+    told: told::Told,
     /// Set while accepting fails, to the number of clients there were: the
     /// socket is not watched until something may have changed.
     refusing: Option<usize>,
@@ -247,10 +252,12 @@ impl EventLoop {
             portal: None,
             night: Default::default(),
             capturing: Default::default(),
+            shooting: Default::default(),
             leaving: Default::default(),
             signals: None,
             failed: None,
             snapshot: Default::default(),
+            told: Default::default(),
             refusing: None,
             settings,
             recorder: None,

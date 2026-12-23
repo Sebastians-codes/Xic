@@ -38,6 +38,7 @@ pub mod screencast;
 pub mod session;
 #[allow(unsafe_code)]
 pub mod shm;
+pub mod shot;
 #[allow(unsafe_code)]
 pub mod signals;
 pub mod spawn;
@@ -121,6 +122,11 @@ pub enum Event {
     },
     /// A swipe or pinch of the touchpad.
     Gesture(Gesture),
+    /// A flip was done at this time on `CLOCK_MONOTONIC`: what follows of it
+    /// may be heard later than that.
+    Flipped {
+        at: Duration,
+    },
     /// The last frame was shown and the next one is wanted.
     Frame,
     /// The GPU is drawing a frame that reads clients' dmabufs, and nothing

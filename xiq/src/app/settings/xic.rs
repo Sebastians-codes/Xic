@@ -44,6 +44,26 @@ fn stepped(value: &str, least: f64, most: f64, step: f64, up: bool) -> Option<St
     Some(((next * 10_000.0).round() / 10_000.0).to_string())
 }
 
+/// `value` as the page shows it: each number of a comma list with at most
+/// three decimals and no trailing zeros; anything else as it is. For display
+/// only: what is saved, sent and stepped keeps every digit.
+pub(super) fn shown(value: &str) -> String {
+    let short = |part: &str| {
+        let decimal = part.contains('.') && part.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b'-');
+        match part.parse::<f64>() {
+            Ok(n) if decimal => {
+                let text = format!("{n:.3}");
+                match text.trim_end_matches('0').trim_end_matches('.') {
+                    "-0" => "0".to_string(),
+                    text => text.to_string(),
+                }
+            }
+            _ => part.to_string(),
+        }
+    };
+    value.split(',').map(short).collect::<Vec<_>>().join(",")
+}
+
 /// The value setting `s` is to get from control `act`.
 fn wanted(s: &Setting, act: Act) -> Option<String> {
     match (control(&s.shape), act) {
@@ -61,7 +81,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     for (i, s) in v.xic.iter().flatten().enumerate().take(256) {
         let (y, row) = (c.y, i as u8);
         match (s.kept, &s.default) {
-            (true, Some(d)) => c.label(y, &s.name, &format!("changed, default {d} \u{b7} {}", s.takes)),
+            (true, Some(d)) => c.label(y, &s.name, &format!("changed, default {} \u{b7} {}", shown(d), s.takes)),
             (true, None) => c.label(y, &s.name, &format!("changed \u{b7} {}", s.takes)),
             (false, _) => c.label(y, &s.name, &s.takes),
         }
@@ -79,7 +99,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
             Control::Number { .. } => {
                 c.button(c.x1 - 150, c.mid(y), 32, SEG_H, "\u{2212}", Act::XicStep(row, 0));
                 if let Some(r) = c.vr(c.x1 - 116, c.mid(y), 80, SEG_H) {
-                    c.text(r, &s.value, N::fg(), 13.0, 0.0, HAlign::Center);
+                    c.text(r, &shown(&s.value), N::fg(), 13.0, 0.0, HAlign::Center);
                 }
                 c.button(c.x1 - 32, c.mid(y), 32, SEG_H, "+", Act::XicStep(row, 1));
             }
@@ -90,7 +110,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
             }
             Control::Shown => {
                 if let Some(r) = c.vr(c.x1 - 200, c.mid(y), 200, SEG_H) {
-                    c.text(r, &s.value, N::dim(), 12.0, 0.0, HAlign::Right);
+                    c.text(r, &shown(&s.value), N::dim(), 12.0, 0.0, HAlign::Right);
                 }
             }
         }
@@ -131,6 +151,20 @@ mod tests {
         assert_eq!(wanted(&s, Act::XicStep(0, 0)).as_deref(), Some("0.45"));
         let top = setting("3", "number 1 3 0.25");
         assert_eq!(wanted(&top, Act::XicStep(0, 1)).as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn long_numbers_are_shown_short_and_stepped_exact() {
+        assert_eq!(shown("0.3333333333333333,0.5,0.6666666666666666,1"), "0.333,0.5,0.667,1");
+        assert_eq!(shown("0.3333333333333333"), "0.333");
+        assert_eq!(shown("1.0000001"), "1");
+        assert_eq!(shown("-0.0001"), "0");
+        for as_is in ["", "on", "250", "1e1e1e", "#d8647e", "a.b,c", "foot -e nvim"] {
+            assert_eq!(shown(as_is), as_is);
+        }
+        let s = setting("0.3333333333333333", "number 0.1 1 0.05");
+        assert_eq!(wanted(&s, Act::XicStep(0, 1)).as_deref(), Some("0.3833"));
+        assert_eq!(s.value, "0.3333333333333333");
     }
 
     #[test]
