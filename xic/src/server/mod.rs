@@ -187,7 +187,7 @@ impl Server {
                 held: None,
                 dismissed: None,
                 warp: None,
-                pinned_at: None,
+                pin: Default::default(),
                 frames: 0,
                 reading: false,
                 composed: 0,

@@ -92,7 +92,8 @@ the M2 layout spec and the default `config.rs`.
 ## Scratchpad
 
 - A window sent to the scratchpad is on no workspace: unseen, suspended and
-  asked for no frames. Closing and asking for attention still reach it.
+  asked for no frames, unless the pinned preview shows it. Closing and
+  asking for attention still reach it.
 - Mod+S brings the next one as a float in the middle of the focused monitor, at
   the size it had as a float. With one in sight it turns to that one, and with
   it focused sends it off again, to the back of the queue: several take turns.
@@ -182,7 +183,8 @@ hidden from them has one, as with Alt+Tab's cards.
 
 Mod+P pins a small live picture of the focused window in a corner of the
 monitor, on every workspace; pressed again on that window, it lets it go. One
-at a time: on another window it takes that one instead.
+at a time: on another window it takes that one instead. It stays with its
+window in the scratchpad, where a click on it brings the window.
 
 - It is the window's shape, in a box a fifth of the monitor's width and
   height, 16 px in from a corner of what bar and dock leave; bottom right at
@@ -196,9 +198,11 @@ at a time: on another window it takes that one instead.
   in sight on that monitor, while the monitor has a fullscreen window over
   everything (so direct scanout and a game's frames are as without it), while
   its overview is open, and while the session is locked.
-- While it shows, a window out of sight draws at most 10 times a second,
-  timed by xic and not by a monitor's refresh. One that draws nothing wakes
-  nothing.
+- While it shows, a window out of sight is told to draw at most 10 times a
+  second, and what it draws has its monitor shown again no more often, also
+  when it draws without waiting to be told. Timed by xic, not by a monitor's
+  refresh. A picture made for something else holds what the window drew last.
+  One that draws nothing wakes nothing.
 - A window kept from shares is black in it in every share and screenshot, and
   its title is left out of them.
 

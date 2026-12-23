@@ -24,6 +24,9 @@ struct Pinned {
     window: WindowId,
     /// The number of the monitor it is on.
     monitor: u32,
+    /// The size it last had in the layout: in the scratchpad it has none,
+    /// and keeps drawing at this one.
+    size: Size,
 }
 
 #[derive(Debug)]
@@ -98,7 +101,15 @@ impl Desktop {
             return;
         };
         let again = self.pin.on.is_some_and(|p| p.window == window);
-        self.pin.on = (!again).then_some(Pinned { window, monitor });
+        let Some(placed) = self.layout.placement(window) else {
+            return;
+        };
+        let size = placed.rect.size;
+        self.pin.on = (!again).then_some(Pinned {
+            window,
+            monitor,
+            size,
+        });
         (self.dirty, self.changed) = (true, true);
     }
 
@@ -114,17 +125,20 @@ impl Desktop {
     /// monitors: none while its window is in sight there, or the monitor has
     /// an overview or a fullscreen window over everything, or is locked.
     pub fn pin_rect(&self) -> Option<(u32, Rect)> {
-        let window = self.pin.on?.window;
+        let Pinned {
+            window, size: had, ..
+        } = self.pin.on?;
         let monitor = self.pin_monitor().filter(|_| !self.locked)?;
         let name = monitor.name();
         let small = self.layout.overview_progress(name).is_some();
         if small || scene::covers_top(&self.layout, name) {
             return None;
         }
-        let placed = self.layout.placement(window)?;
+        // None for one in the scratchpad, which is nowhere in sight.
+        let placed = self.layout.placement(window);
         let shown = self.layout.shown_on(name);
         let here = shown.is_some() && self.layout.workspace_of(window) == shown;
-        if here && placed.on_screen {
+        if here && placed.is_some_and(|p| p.on_screen) {
             return None;
         }
         let (origin, size) = (monitor.origin(), monitor.size());
@@ -133,7 +147,7 @@ impl Desktop {
         let at = place(
             size,
             room.unwrap_or(whole),
-            placed.rect.size,
+            placed.map_or(had, |p| p.rect.size),
             self.pin.corner,
         );
         Some(self.pin.pointer.carried(monitor.number(), at))
@@ -152,6 +166,11 @@ impl Desktop {
     /// it is for the picture and the shell. For after anything that may have
     /// changed either.
     pub fn follow_pin(&mut self) {
+        if let Some(pinned) = &mut self.pin.on
+            && let Some(placed) = self.layout.placement(pinned.window)
+        {
+            pinned.size = placed.rect.size;
+        }
         let drawn = self.pin_rect();
         let window = drawn
             .and(self.pin.on)

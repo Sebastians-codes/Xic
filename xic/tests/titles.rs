@@ -469,3 +469,15 @@ fn a_share_has_neither_picture_nor_title_of_a_hidden_window_pinned() {
     assert_eq!(shared_at(&mut server, &mut viewer, picture), 0);
     assert_ne!(shared_at(&mut server, &mut viewer, title), YELLOW);
 }
+
+/// The titles of cards that have gone, which the shell has yet to take away,
+/// lie elsewhere than the preview's and are not drawn with it.
+#[test]
+fn a_pinned_preview_shows_only_its_own_strip_of_the_titles() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    let up = p.asked(&mut server, ask(layer::OVERLAY, CORNER, (40, 40), YELLOW));
+    p.c.send(|out| req::titles_surface(out, id, up.surface));
+    p.show(&mut server, up, YELLOW);
+    pinned(&mut server);
+    assert_ne!(pixel(&mut server, 20, 20), YELLOW);
+}

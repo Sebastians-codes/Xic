@@ -63,7 +63,7 @@ impl Desktop {
         (rect.loc.x, rect.loc.y) = (rect.loc.x - origin.x, rect.loc.y - origin.y);
         let from = out.len();
         out.extend(scene::shadow(&self.look, rect, 1.0));
-        let picture = self.draw_small(pinned.window, rect.size, rect, out, contents);
+        let picture = self.draw_small(pinned.window, pinned.size, rect, out, contents);
         out.push(edge(picture));
         if let Some((_, at)) = self.pin_strip() {
             let ground = out.len();
@@ -71,6 +71,7 @@ impl Desktop {
             let titles = out.len();
             layers(Plane::Titles, out);
             scene::shift(&mut out[titles..], origin);
+            keep_within(out, titles, at);
             // No ground where the shell shows nothing.
             if out.len() == titles {
                 out.truncate(ground);
@@ -79,4 +80,21 @@ impl Desktop {
         let added = out.len() - from;
         out[at.min(from)..].rotate_right(added);
     }
+}
+
+/// Cuts the elements from `from` on to `strip`, and drops those outside it:
+/// the shell's titles of cards or an overview that have gone, until it draws
+/// again, are not the preview's.
+fn keep_within(out: &mut Vec<Element>, from: usize, strip: Rect) {
+    let mut kept = from;
+    for i in from..out.len() {
+        let e = &mut out[i];
+        e.clip = Some(e.clip.map_or(strip, |c| scene::intersection(c, strip)));
+        let area = e.bounds();
+        if area.size.w > 0 && area.size.h > 0 {
+            out.swap(kept, i);
+            kept += 1;
+        }
+    }
+    out.truncate(kept);
 }

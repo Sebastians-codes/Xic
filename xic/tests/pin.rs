@@ -15,6 +15,7 @@ const SHIFT: u32 = 0x01;
 const LOGO: u32 = 0x40;
 const LEFT_BUTTON: u32 = 0x110;
 const P: u32 = 25;
+const S: u32 = 31;
 const F: u32 = 33;
 const DIGIT_1: u32 = 2;
 const DIGIT_2: u32 = 3;
@@ -224,6 +225,31 @@ fn a_drag_takes_the_preview_to_another_corner_and_it_stays() {
     assert_eq!(to.size, from.size);
 }
 
+/// On no workspace, it shows on every one, drawing and not told otherwise;
+/// a click brings it.
+#[test]
+fn a_pinned_window_sent_to_the_scratchpad_keeps_its_preview() {
+    let mut o = open();
+    chord(&mut o.server, P);
+    chord_with(&mut o.server, LOGO | SHIFT, S);
+    o.settle();
+    let at = o.preview();
+    let first = o.ask();
+    assert!(o.told(first));
+    chord(&mut o.server, DIGIT_2);
+    o.settle();
+    assert_eq!(o.preview(), at);
+    let second = o.ask();
+    o.wait(100);
+    assert!(o.told(second));
+    point(&mut o.server, at.loc.x + 10, at.loc.y + 10);
+    button(&mut o.server, true);
+    button(&mut o.server, false);
+    o.settle();
+    assert_eq!(o.server.desktop().pin_rect(), None, "brought into sight");
+    assert!(o.server.desktop().layout().focus().is_some());
+}
+
 #[test]
 fn a_window_closed_takes_its_preview_with_it() {
     let mut o = pinned();
@@ -233,4 +259,52 @@ fn a_window_closed_takes_its_preview_with_it() {
     o.c.roundtrip(&mut o.server);
     assert_eq!(o.server.desktop().pin_rect(), None);
     assert_eq!(o.server.server().pin_deadline(), None);
+}
+
+impl Open {
+    /// Has the window show one colour, asking to be told nothing.
+    fn show(&mut self, buffer: u32) {
+        self.c.attach(self.window.surface, Some(buffer));
+        self.c.commit(self.window.surface);
+        self.c.roundtrip(&mut self.server);
+    }
+
+    fn painted(&mut self, colour: u32) -> u32 {
+        self.c.painted(self.shell.graphics, (200, 200), colour)
+    }
+}
+
+/// One that commits without waiting to be told, as a game in mailbox mode.
+#[test]
+fn a_window_that_draws_freely_has_the_monitor_drawn_ten_times_a_second() {
+    let mut o = pinned();
+    let buffers = [0x00ff_0000, 0x0000_ff00].map(|c| o.painted(c));
+    o.show(buffers[0]);
+    o.wait(200);
+    o.server.picture();
+    o.server.take_changed();
+    let mut drawn = 0;
+    for n in 0..100 {
+        o.show(buffers[n % 2]);
+        o.wait(10);
+        drawn += u32::from(o.server.take_changed());
+        o.server.picture();
+    }
+    assert!((5..=11).contains(&drawn), "drawn {drawn} times in a second");
+}
+
+#[test]
+fn what_a_pinned_window_drew_last_is_drawn_within_the_pace() {
+    let mut o = pinned();
+    let [red, green] = [0x00ff_0000, 0x0000_ff00].map(|c| o.painted(c));
+    o.show(red);
+    o.wait(30);
+    o.server.picture();
+    o.server.take_changed();
+    o.show(green);
+    assert!(!o.server.take_changed(), "too soon after the last");
+    o.wait(70);
+    o.server.input(Input::Due);
+    assert!(o.server.take_changed());
+    assert_eq!(o.server.server().pin_deadline(), None, "then nothing");
 }

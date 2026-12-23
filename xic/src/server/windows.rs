@@ -327,10 +327,13 @@ impl Server {
                 cx.peek(window.xdg, on);
                 Ok(())
             }),
-            Order::Pin { window, on } => self.on_client(window.client, |cx| {
-                cx.pin(window.xdg, on);
-                Ok(())
-            }),
+            Order::Pin { window, on } => {
+                (self.shared.pin.on, self.shared.pin.fresh) = (on, false);
+                self.on_client(window.client, |cx| {
+                    cx.pin(window.xdg, on);
+                    Ok(())
+                })
+            }
             Order::Focus(window) => {
                 if self.arranged != window {
                     self.shared.seat.turned_to(window.map(|w| w.client));
