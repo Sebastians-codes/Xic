@@ -29,17 +29,37 @@ pub struct Closing {
     pub rect: Rect,
     pub on: MonitorKey,
     pub fullscreen: bool,
+    pub floating: bool,
     /// How much of it showed when it began closing.
     from: f32,
     started: Duration,
+}
+
+/// A window the focus is coming to or leaving: from how far it was lit to
+/// how far it will be.
+#[derive(Clone, Copy, Debug)]
+struct Glow {
+    window: WindowId,
+    from: f32,
+    to: f32,
+    started: Duration,
+}
+
+impl Glow {
+    fn at(&self, duration: Duration, now: Duration) -> f32 {
+        self.from + (self.to - self.from) * eased(self.started, duration, now)
+    }
 }
 
 #[derive(Debug)]
 pub struct Fades {
     /// Of a whole fade; zero turns them off.
     pub duration: Duration,
+    /// Of the focus moving from one window to another; zero switches at once.
+    pub focus: Duration,
     opening: Vec<(WindowId, Duration)>,
     closing: Vec<Closing>,
+    glows: Vec<Glow>,
 }
 
 impl Default for Fades {
@@ -68,6 +88,8 @@ impl Fades {
     pub fn new(duration: Duration) -> Self {
         Fades {
             duration,
+            focus: Duration::from_millis(crate::config::FOCUS_FADE_MS),
+            glows: Vec::new(),
             opening: Vec::new(),
             closing: Vec::new(),
         }
@@ -78,22 +100,51 @@ impl Fades {
         self.opening.push((window, now));
     }
 
+    /// The focus went from one window to another.
+    pub fn refocus(&mut self, from: Option<WindowId>, to: Option<WindowId>, now: Duration) {
+        if self.focus.is_zero() {
+            self.glows.clear();
+            return;
+        }
+        let moves = [(from, 0.0), (to, 1.0)];
+        for (window, goal) in moves.into_iter().filter_map(|(w, g)| Some((w?, g))) {
+            let lit = self.lit(window, goal == 0.0, now);
+            self.glows.retain(|g| g.window != window);
+            self.glows.push(Glow {
+                window,
+                from: lit,
+                to: goal,
+                started: now,
+            });
+        }
+    }
+
+    /// How far the focus is at a window, 0 to 1: all or nothing by whether it
+    /// is `focused`, unless it is on its way.
+    pub fn lit(&self, window: WindowId, focused: bool, now: Duration) -> f32 {
+        let glow = self.glows.iter().find(|g| g.window == window);
+        let rest = if focused { 1.0 } else { 0.0 };
+        glow.map_or(rest, |g| g.at(self.focus, now))
+    }
+
     /// Begins fading a window out from where it was drawn. One still
     /// opening goes from as far as it got.
     pub fn close(
         &mut self,
         window: WindowId,
         gone: Gone,
-        (rect, fullscreen, on): (Rect, bool, MonitorKey),
+        (rect, fullscreen, floating, on): (Rect, bool, bool, MonitorKey),
         now: Duration,
     ) {
         let from = self.opening(window, now).unwrap_or(1.0);
         self.opening.retain(|o| o.0 != window);
+        self.glows.retain(|g| g.window != window);
         self.closing.push(Closing {
             gone,
             rect,
             on,
             fullscreen,
+            floating,
             from,
             started: now,
         });
@@ -118,6 +169,8 @@ impl Fades {
         let duration = self.duration;
         let over = |started: Duration| now.saturating_sub(started) >= duration;
         self.opening.retain(|o| !over(o.1));
+        let focus = self.focus;
+        self.glows.retain(|g| now.saturating_sub(g.started) < focus);
         self.closing.retain(|c| match (over(c.started), c.gone) {
             (true, Gone::Client(window)) => {
                 done.push(window);
@@ -134,7 +187,7 @@ impl Fades {
 
     /// Whether anything fades.
     pub fn active(&self) -> bool {
-        !self.opening.is_empty() || !self.closing.is_empty()
+        !self.opening.is_empty() || !self.closing.is_empty() || !self.glows.is_empty()
     }
 }
 

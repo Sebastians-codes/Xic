@@ -5,7 +5,7 @@ use layout::{Rect, WindowId, Workspace, WorkspaceId};
 
 use super::fading::fade;
 use super::{
-    Element, Paint, Stage, append_window, effects, focus_ring, intersection, local, shift,
+    Element, Paint, Stage, append_window, effects, focus_ring, intersection, local, shadow, shift,
 };
 use crate::desktop::fades;
 
@@ -58,60 +58,155 @@ pub fn cover(stage: Stage<'_>, paint: impl Fn(WindowId) -> Paint) -> Cover {
     if all { Cover::All } else { Cover::Top }
 }
 
-/// Appends the windows of a workspace where they are drawn; returns the
-/// focus ring, if one of them has it.
-pub(super) fn windows(
-    elements: &mut Vec<Element>,
-    stage: Stage<'_>,
-    (id, workspace): (WorkspaceId, &Workspace),
-    paint: &impl Fn(WindowId) -> Paint,
-    contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
-) -> Option<Element> {
-    let (layout, look) = (stage.layout, stage.look);
+/// How far the focus has come to a window that is on its way to or from it.
+fn lit(stage: Stage<'_>, window: WindowId) -> f32 {
+    let focused = stage.layout.focus() == Some(window);
+    stage.fades.lit(window, focused, stage.now)
+}
+
+/// Where a window of the stage's monitor is drawn, if `reach` of it shows:
+/// its rectangle, or all its shadow covers.
+fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Option<Rect> {
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
-    let mut ring = None;
-    let tiled = workspace.columns().iter().flat_map(|c| c.windows());
-    let floats = workspace.floating().iter();
-    let floats = floats.filter(|&&w| !layout.float_hidden(id, w));
-    let above = workspace.floating().first();
-    for &window in tiled.chain(floats) {
-        // A tile's ring lies beneath the floats.
-        if Some(&window) == above {
-            elements.extend(ring.take());
+    let rect = local(stage.layout.drawn(window)?, stage.origin);
+    let seen = intersection(reach(rect), whole).size;
+    (seen.w > 0 && seen.h > 0).then_some(rect)
+}
+
+/// The shadows of a workspace's windows, under all of them: a shadow never
+/// darkens a neighbour.
+fn shadows(elements: &mut Vec<Element>, stage: Stage<'_>, workspace: &Workspace) {
+    let look = stage.look;
+    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+        let placement = stage.layout.placement(window);
+        if placement.is_none_or(|p| p.fullscreen) {
+            continue;
         }
-        // Whatever reaches into the monitor now, also what a scroll only
-        // passes over.
-        let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window))
-        else {
+        let strength = look.shadow.inactive
+            + (look.shadow.strength - look.shadow.inactive) * lit(stage, window);
+        let reach = |rect| shadow(look, rect, strength).map_or(rect, |s| s.bounds());
+        let Some(rect) = seen(stage, window, reach) else {
             continue;
         };
-        let rect = local(drawn, stage.origin);
-        let seen = intersection(rect, whole).size;
-        if seen.w == 0 || seen.h == 0 {
-            continue;
-        }
-        let painted = paint(window);
-        let focused = layout.focus() == Some(window);
-        let mut how = effects(look, focused, placement.fullscreen);
-        if matches!(painted, Paint::Client { opaque: true }) {
-            how.1 = 1.0;
-        }
         let from = elements.len();
-        append_window(elements, rect, painted, how, placement.fullscreen, |out| {
-            let from = out.len();
-            contents(window, drawn, false, out);
-            shift(&mut out[from..], stage.origin);
-        });
-        let shown = stage.fades.opening(window, stage.now).map(fades::look);
-        if let Some(shown) = shown {
-            fade(&mut elements[from..], rect, shown);
-        }
-        if focused && !placement.fullscreen {
-            ring = focus_ring(look, rect, matches!(painted, Paint::Client { .. }));
-            if let (Some(ring), Some(shown)) = (&mut ring, shown) {
-                fade(std::slice::from_mut(ring), rect, shown);
-            }
+        elements.extend(shadow(look, rect, strength));
+        if let Some(shown) = stage.fades.opening(window, stage.now) {
+            fade(&mut elements[from..], rect, fades::look(shown));
         }
     }
-    ring
+}
+
+/// The floating windows of a workspace that are in sight, bottom to top.
+fn floating<'a>(
+    stage: Stage<'a>,
+    (id, workspace): (WorkspaceId, &'a Workspace),
+) -> impl Iterator<Item = WindowId> + 'a {
+    let floats = workspace.floating().iter().copied();
+    floats.filter(move |&w| !stage.layout.float_hidden(id, w))
+}
+
+/// Appends the tiled windows of a workspace where they are drawn, over their
+/// shadows.
+pub(super) fn tiles(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    workspace: &Workspace,
+    paint: &impl Fn(WindowId) -> Paint,
+    contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+) {
+    if stage.look.shadow.on && !covering(stage, workspace, paint) {
+        shadows(elements, stage, workspace);
+    }
+    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+        append(elements, stage, window, paint, contents);
+    }
+}
+
+/// Appends the floating windows of a workspace where they are drawn, each with
+/// its focus ring if `ringed`: a float's ring lies beneath the floats above it.
+pub(super) fn floats(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    workspace: (WorkspaceId, &Workspace),
+    paint: &impl Fn(WindowId) -> Paint,
+    contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    ringed: bool,
+) {
+    for window in floating(stage, workspace) {
+        append(elements, stage, window, paint, contents);
+        if ringed {
+            ring(elements, stage, window, paint);
+        }
+    }
+}
+
+/// Appends one window where it is drawn.
+fn append(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    window: WindowId,
+    paint: &impl Fn(WindowId) -> Paint,
+    contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+) {
+    let (layout, look) = (stage.layout, stage.look);
+    // Whatever reaches into the monitor now, also what a scroll only
+    // passes over.
+    let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window))
+    else {
+        return;
+    };
+    let Some(rect) = seen(stage, window, |rect| rect) else {
+        return;
+    };
+    let painted = paint(window);
+    let focused = layout.focus() == Some(window);
+    let mut how = effects(look, focused, placement.fullscreen);
+    if matches!(painted, Paint::Client { opaque: true }) {
+        how.1 = 1.0;
+    }
+    let from = elements.len();
+    append_window(elements, rect, painted, how, placement.fullscreen, |out| {
+        let from = out.len();
+        contents(window, drawn, false, out);
+        shift(&mut out[from..], stage.origin);
+    });
+    if let Some(shown) = stage.fades.opening(window, stage.now) {
+        fade(&mut elements[from..], rect, fades::look(shown));
+    }
+}
+
+/// Appends the focus ring of the tiled window that has the focus, and of those
+/// it is still leaving.
+pub(super) fn rings(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    workspace: &Workspace,
+    paint: &impl Fn(WindowId) -> Paint,
+) {
+    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+        ring(elements, stage, window, paint);
+    }
+}
+
+/// Appends a window's focus ring, as far as the focus is at it.
+fn ring(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    window: WindowId,
+    paint: &impl Fn(WindowId) -> Paint,
+) {
+    let placement = stage.layout.placement(window);
+    let lit = lit(stage, window);
+    if lit <= 0.0 || placement.is_none_or(|p| p.fullscreen) {
+        return;
+    }
+    let Some(rect) = seen(stage, window, |rect| rect) else {
+        return;
+    };
+    let around = matches!(paint(window), Paint::Client { .. });
+    let from = elements.len();
+    elements.extend(focus_ring(stage.look, rect, around, lit));
+    if let Some(shown) = stage.fades.opening(window, stage.now) {
+        fade(&mut elements[from..], rect, fades::look(shown));
+    }
 }

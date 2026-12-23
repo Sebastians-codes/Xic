@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use layout::{Tune, WindowId};
+use layout::{Placement, Tune, WindowId};
 
 use super::Desktop;
 use super::fades::Gone;
@@ -45,6 +45,14 @@ impl Desktop {
         }
     }
 
+    /// Ring and shadow move to the newly focused window over a moment.
+    pub(super) fn glide_focus(&mut self, from: Option<WindowId>) {
+        let to = self.layout.focus();
+        if from != to && self.animate && !self.locked {
+            self.fades.refocus(from, to, self.now);
+        }
+    }
+
     /// A window is about to close: it shrinks out from where it is drawn, if
     /// it is in sight. Otherwise what was kept of a client's goes at once.
     pub(super) fn fade_out(&mut self, window: WindowId, client: Option<WindowRef>) {
@@ -57,7 +65,13 @@ impl Desktop {
         };
         match (placement, drawn) {
             (Some(placement), Some(drawn)) if self.animate && !self.locked => {
-                let place = (drawn, placement.fullscreen, placement.monitor);
+                let Placement {
+                    fullscreen,
+                    floating,
+                    monitor,
+                    ..
+                } = placement;
+                let place = (drawn, fullscreen, floating, monitor);
                 self.fades.close(window, gone, place, self.now);
             }
             _ => self.forget(gone),

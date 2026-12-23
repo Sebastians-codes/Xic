@@ -3,7 +3,7 @@
 
 use layout::Rect;
 
-use super::{Element, Paint, Stage, append_window, effects, local, shift};
+use super::{Element, Paint, Stage, append_window, effects, local, shadow, shift};
 use crate::desktop::fades::{self, Gone};
 use crate::server::WindowRef;
 
@@ -30,19 +30,20 @@ pub(super) fn fade(elements: &mut [Element], rect: Rect, (scale, opacity): (f32,
     }
 }
 
-/// Appends the windows shrinking out as they close.
+/// Appends those of the windows shrinking out as they close that `of` picks.
 pub(super) fn closing(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     kept: &mut impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     opaque: &impl Fn(WindowRef) -> bool,
+    of: impl Fn(&fades::Closing) -> bool,
 ) {
     let here = |on| {
         let info = stage.layout.monitor_info(on);
         info.is_some_and(|i| i.connector == stage.monitor.connector)
     };
     let fades = stage.fades.closing(stage.now);
-    for (closing, shown) in fades.filter(|(c, _)| here(c.on)) {
+    for (closing, shown) in fades.filter(|(c, _)| here(c.on) && of(c)) {
         let rect = local(closing.rect, stage.origin);
         let painted = match closing.gone {
             Gone::Client(window) => Paint::Client {
@@ -55,6 +56,10 @@ pub(super) fn closing(
             how.1 = 1.0;
         }
         let from = elements.len();
+        if !closing.fullscreen {
+            let strength = stage.look.shadow.inactive;
+            elements.extend(shadow(stage.look, rect, strength));
+        }
         append_window(elements, rect, painted, how, closing.fullscreen, |out| {
             if let Gone::Client(window) = closing.gone {
                 let from = out.len();

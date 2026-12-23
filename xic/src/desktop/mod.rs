@@ -344,7 +344,9 @@ impl Desktop {
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.applied += 1;
+        let focus = self.layout.focus();
         self.layout.apply(action, self.now, &mut effects);
+        self.glide_focus(focus);
         let mut closing = None;
         for &effect in &effects {
             match effect {

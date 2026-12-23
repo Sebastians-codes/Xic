@@ -330,3 +330,59 @@ fn rejects_the_layers_beneath_as_hidden_while_the_fullscreen_window_fades_in() {
     fades.open(window, now);
     assert_eq!(hidden(&layout, &fades, now), Cover::Top);
 }
+
+fn shadowed() -> Look {
+    let mut look = Look::default();
+    look.shadow.on = true;
+    look
+}
+
+fn is_shadow(element: &Element) -> bool {
+    matches!(element.content, Content::Shadow { .. })
+}
+
+#[test]
+fn shadows_lie_under_every_window_and_are_stronger_under_the_focused_one() {
+    let (mut layout, _) = on_a();
+    act(&mut layout, Action::OpenWindow);
+    let look = shadowed();
+    let scene = looked(&layout, &look);
+    let places: Vec<_> = (0..scene.elements.len())
+        .filter(|&i| is_shadow(&scene.elements[i]))
+        .collect();
+    let first_content = scene.elements.iter().position(|e| e.colour == 1);
+    assert_eq!(places.len(), 2, "{:?}", scene.elements);
+    assert!(places.iter().all(|&i| Some(i) < first_content));
+    let strengths: Vec<_> = places.iter().map(|&i| scene.elements[i].opacity).collect();
+    assert_eq!(strengths, [look.shadow.inactive, look.shadow.strength]);
+    // What it can draw on reaches past the window by its blur and offset.
+    let cast = scene.elements[places[0]];
+    let (blur, offset) = (look.shadow.radius, look.shadow.offset);
+    assert_eq!(cast.bounds().loc.y, cast.rect.loc.y + offset - blur);
+    assert_eq!(cast.bounds().size.w, cast.rect.size.w + 2 * blur);
+}
+
+#[test]
+fn a_fullscreen_window_has_neither_shadow_nor_ring() {
+    let (mut layout, window) = on_a();
+    let decor = |layout: &Layout| {
+        let scene = looked(layout, &shadowed());
+        let found = scene.elements.iter();
+        found
+            .filter(|e| is_shadow(e) || matches!(e.content, Content::Border(_)))
+            .count()
+    };
+    assert_eq!(decor(&layout), 2);
+    act(&mut layout, Action::SetFullscreen { window, on: true });
+    assert_eq!(decor(&layout), 0);
+}
+
+#[test]
+fn shadows_off_leave_the_picture_as_it_was() {
+    let (layout, _) = on_a();
+    let mut look = shadowed();
+    look.shadow.on = false;
+    let off = looked(&layout, &look);
+    assert_eq!(off.elements, looked(&layout, &Look::default()).elements);
+    assert!(!off.elements.iter().any(is_shadow));
+}

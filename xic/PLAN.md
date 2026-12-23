@@ -1014,6 +1014,16 @@ them already, and half as much again or more with them. On that busy machine
 (CPU means varying by about a third) the Vulkan differences are noise: they
 show no large cost, and a run on a quiet machine has yet to prove M8's.
 
+Shadows and the gradient ring exist (`shadow*`, `focus-ring-end`, `-angle`,
+`-opacity`, `focus-fade-ms`; `render/scene/decor.rs`, `render/round.rs`). A
+shadow is one analytic rounded box in the fragment shader, emitted as four
+strips around the window so its middle is never shaded; a workspace's shadows
+lie under all of its windows, so none darkens a neighbour. The fade is kept in
+`desktop/fades.rs` only while it runs. `xic-bench --vulkan --effects` with them
+against without (release, 2560x1600, RTX 4070): CPU 6-11 µs -> 7-13 µs, GPU
+37-116 -> 40-119 µs. The CPU renderer, far over budget with or without them,
+takes about 1-2 ms more a frame.
+
 Open, close and move animations exist, on by default (`config::LOOK`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,
 `spring-stiffness` for sliding). A window grows in from nine tenths and

@@ -236,6 +236,10 @@ impl Canvas<'_> {
             Content::Number(value) => digits(rect, value, |block| {
                 self.fill(intersection(block, area), element.colour, element.opacity);
             }),
+            Content::Gradient { width, end, angle } => {
+                self.gradient(element, width, (end, angle), area);
+            }
+            Content::Shadow { blur, offset } => self.shadow(element, (blur, offset), area),
             // Drawn by `surface`, which fetches its pixels; and no blur.
             Content::Surface(_) | Content::Backdrop(_) => {}
         }

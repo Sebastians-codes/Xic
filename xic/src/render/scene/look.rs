@@ -1,0 +1,73 @@
+//! The colours and sizes windows are drawn with.
+
+use crate::config;
+use crate::render::blur::Blur;
+
+/// The colours and sizes that can be changed while xic runs (`xic set`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub background: u32,
+    pub focus_ring: u32,
+    /// The ring's gradient runs to this one along `ring_angle` degrees.
+    pub focus_ring_end: u32,
+    pub ring_angle: i32,
+    pub ring_opacity: f32,
+    /// Of a demo window's ring, and of a client's; 0 for none.
+    pub focus_ring_width: i32,
+    pub client_ring_width: i32,
+    /// Behind the surfaces that ask for it.
+    pub blur: Blur,
+    /// Of windows' corners, and of layer surfaces'.
+    pub corner_radius: i32,
+    pub layer_corner_radius: i32,
+    /// Of the focused window, and of every other.
+    pub active_opacity: f32,
+    pub inactive_opacity: f32,
+    pub shadow: ShadowLook,
+}
+
+/// The soft shadow around windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowLook {
+    pub on: bool,
+    /// How far its edge is spread, and how far it hangs below.
+    pub radius: i32,
+    pub offset: i32,
+    pub colour: u32,
+    /// Under the focused window, and under the others.
+    pub strength: f32,
+    pub inactive: f32,
+}
+
+impl Default for ShadowLook {
+    fn default() -> Self {
+        ShadowLook {
+            on: config::SHADOW,
+            radius: config::SHADOW_RADIUS,
+            offset: config::SHADOW_OFFSET,
+            colour: config::SHADOW_COLOUR,
+            strength: config::SHADOW_STRENGTH,
+            inactive: config::SHADOW_INACTIVE,
+        }
+    }
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            background: config::BACKGROUND,
+            focus_ring: config::FOCUS_RING,
+            focus_ring_end: config::FOCUS_RING_END,
+            ring_angle: config::RING_ANGLE,
+            ring_opacity: config::RING_OPACITY,
+            focus_ring_width: config::FOCUS_RING_WIDTH,
+            client_ring_width: config::CLIENT_RING_WIDTH,
+            blur: Blur::default(),
+            corner_radius: config::CORNER_RADIUS,
+            layer_corner_radius: config::LAYER_CORNER_RADIUS,
+            active_opacity: config::ACTIVE_OPACITY,
+            inactive_opacity: config::INACTIVE_OPACITY,
+            shadow: ShadowLook::default(),
+        }
+    }
+}
