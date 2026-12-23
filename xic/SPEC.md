@@ -242,6 +242,10 @@ leaving it covers the monitor as before.
   confined nothing is hidden: games keep their own cursor.
   Caps Lock, Escape here, counts as typing. As a program lets the pointer go
   again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
+  A key that moves the focus brings no pointer into sight: where none was
+  before it, because of typing or rest, a game's or video player's own, or a
+  lock, none shows after it, over whatever window, until the mouse itself
+  moves, clicks or scrolls. One in sight stays so.
 - When a key moves the focus (columns, stacked windows, floats, workspaces,
   monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
   choice is made) or moves the focused window, the pointer goes to the middle

@@ -19,6 +19,7 @@ impl EventLoop {
         if let Event::Relative(motion) = event {
             self.server.user_active();
             self.server.relative_motion(motion);
+            self.desktop.mouse_stirred();
             return;
         }
         let event = self.desktop.in_logical(number, event);

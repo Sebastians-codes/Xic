@@ -40,8 +40,14 @@ impl Desktop {
         // Nothing left to focus on the same monitor is no place to go.
         let nowhere = after.window.is_none() && before.monitor == after.monitor;
         let choosing = self.switcher.active() || after.overview;
-        if config::CURSOR_FOLLOWS_FOCUS && (moved || picked) && !nowhere && !choosing {
-            self.jump();
+        // The overview or the cards may cover the pointer before any focus
+        // moves.
+        self.sought |= moved || picked || choosing;
+        if config::CURSOR_FOLLOWS_FOCUS && (moved || picked) && !choosing {
+            self.keyed = true;
+            if !nowhere {
+                self.jump();
+            }
         }
     }
 
@@ -78,12 +84,16 @@ impl Desktop {
         // too until the pointer leaves it and comes again.
         let over = self.window_at(to).filter(|&w| self.layout.is_floating(w));
         self.hovered = over.or(window);
-        self.jumped = true;
     }
 
-    /// Whether the pointer jumped since last asked.
-    pub fn take_jump(&mut self) -> bool {
-        std::mem::take(&mut self.jumped)
+    /// Whether a key moved the focus, or set out to, since last asked.
+    pub fn take_sought(&mut self) -> bool {
+        std::mem::take(&mut self.sought)
+    }
+
+    /// Whether a key moved the focus since last asked.
+    pub fn take_key_focus(&mut self) -> bool {
+        std::mem::take(&mut self.keyed)
     }
 }
 

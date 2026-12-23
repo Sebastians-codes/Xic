@@ -3,6 +3,8 @@
 
 mod client;
 mod host;
+#[path = "cursor_hide/keys.rs"]
+mod keys;
 
 use std::time::Duration;
 

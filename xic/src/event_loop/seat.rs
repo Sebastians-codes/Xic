@@ -11,7 +11,7 @@ use crate::config;
 use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::render::scene::Plane;
-use crate::server::Hit;
+use crate::server::{Cursor, Hit};
 
 fn within(r: Rect, at: Point) -> bool {
     (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y)
@@ -175,8 +175,13 @@ impl EventLoop {
         // A key that took the focus elsewhere: the window it reached holds
         // the pointer as ever, though the same key took it back just now.
         // None does without the keyboard, so none takes it early.
-        if self.desktop.take_jump() {
+        if self.desktop.take_key_focus() {
             self.server.readmit_all();
+        }
+        // Asked before what the pointer came to has its say: none was in
+        // sight, so none is to come into it.
+        if self.desktop.take_sought() && matches!(self.cursor(), Cursor::Hidden) {
+            self.desktop.keep_unseen();
         }
         self.drag_across_the_edge();
         self.follow_pointer();

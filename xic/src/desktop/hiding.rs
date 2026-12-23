@@ -21,6 +21,9 @@ pub(super) struct Hiding {
     /// When the mouse last did.
     stirred: Duration,
     due: Option<Duration>,
+    /// A key moved the focus while no pointer was in sight: none is to show
+    /// until the mouse does something.
+    unseen: bool,
     /// A program had the pointer to itself: it was not to be hidden.
     spared: bool,
     /// The buttons down, whoever they are for.
@@ -33,6 +36,7 @@ impl Default for Hiding {
             idle: false,
             stirred: Duration::ZERO,
             due: None,
+            unseen: false,
             spared: false,
             held: Vec::with_capacity(MOST_HELD),
         }
@@ -46,6 +50,12 @@ impl Hiding {
     }
 
     pub(super) fn heard(&mut self, event: Event, now: Duration) {
+        if matches!(
+            event,
+            Event::Pointer { .. } | Event::Button { .. } | Event::Axis { .. } | Event::Wheel { .. }
+        ) {
+            self.unseen = false;
+        }
         match event {
             Event::Pointer { .. } | Event::Axis { .. } | Event::Wheel { .. } => self.stir(now),
             Event::Button { code, pressed } => {
@@ -81,6 +91,17 @@ impl Hiding {
 }
 
 impl Desktop {
+    /// A key moved the focus with no pointer in sight: it stays so.
+    pub fn keep_unseen(&mut self) {
+        self.hiding.unseen = true;
+        self.hiding.due = None;
+    }
+
+    /// The mouse moved in a way that moves no pointer, as while one is locked.
+    pub fn mouse_stirred(&mut self) {
+        self.hiding.unseen = false;
+    }
+
     /// Whether the pointer's picture is to be left out: not while a button is
     /// held or something is dragged, not while a screenshot is picked, and
     /// not where a program keeps the pointer to itself, which one that
@@ -93,6 +114,6 @@ impl Desktop {
             self.hiding.stir(self.now);
         }
         let busy = !self.hiding.held.is_empty() || self.picking() || self.drag_cursor().is_some();
-        self.hiding.idle && !spared && !busy
+        self.hiding.unseen || (self.hiding.idle && !spared && !busy)
     }
 }

@@ -83,8 +83,10 @@ pub struct Desktop {
     grab: grab::Grab,
     picking: picking::Picking,
     hiding: hiding::Hiding,
-    /// The pointer was taken to the focus, and nobody has heard of it yet.
-    jumped: bool,
+    /// A key moved the focus, and nobody has heard of it yet.
+    keyed: bool,
+    /// A key moved the focus or set out to, the cursor not yet asked after.
+    sought: bool,
     /// A key moved the focused window about, the pointer to follow.
     shoved: bool,
     /// What draws the monitors can blur.
@@ -169,7 +171,8 @@ impl Desktop {
             grab: Default::default(),
             picking: Default::default(),
             hiding: Default::default(),
-            jumped: false,
+            keyed: false,
+            sought: false,
             shoved: false,
             blur_drawn: false,
             hovered: None,
