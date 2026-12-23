@@ -85,7 +85,7 @@ fn heard(server: &mut EventLoop, c: &mut TestClient) -> Vec<(String, u32, Vec<Ca
 
 #[test]
 fn the_shell_hears_where_the_titles_go_until_the_cards_go() {
-    let (mut server, _apps, mut p, _) = choosing(5);
+    let (mut server, _apps, mut p, _) = choosing(6);
     cards(&mut server);
     let told = heard(&mut server, &mut p.c);
     let [(output, chosen, titles)] = &told[..] else {
@@ -113,7 +113,7 @@ fn the_shell_hears_where_the_titles_go_until_the_cards_go() {
 
 #[test]
 fn a_quick_tap_tells_the_shell_of_no_cards() {
-    let (mut server, _apps, mut p, _) = choosing(5);
+    let (mut server, _apps, mut p, _) = choosing(6);
     alt(&mut server, true);
     tap(&mut server, TAB);
     alt(&mut server, false);
@@ -123,8 +123,8 @@ fn a_quick_tap_tells_the_shell_of_no_cards() {
 }
 
 #[test]
-fn a_shell_of_the_fourth_version_hears_nothing_of_cards() {
-    let (mut server, _apps, mut p, _) = choosing(4);
+fn a_shell_of_the_fifth_version_hears_nothing_of_cards() {
+    let (mut server, _apps, mut p, _) = choosing(5);
     cards(&mut server);
     assert_eq!(heard(&mut server, &mut p.c), []);
     alt(&mut server, false);
@@ -144,7 +144,7 @@ fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) {
 
 #[test]
 fn the_titles_show_over_the_cards_and_never_without_them() {
-    let (mut server, _apps, mut p, id) = choosing(5);
+    let (mut server, _apps, mut p, id) = choosing(6);
     over(&mut server, &mut p, Some(id));
     assert_ne!(pixel(&mut server, 200, 150), YELLOW, "no cards yet");
     cards(&mut server);
@@ -155,7 +155,7 @@ fn the_titles_show_over_the_cards_and_never_without_them() {
 
 #[test]
 fn the_cards_lie_over_the_shells_other_layers() {
-    let (mut server, _apps, mut p, _) = choosing(5);
+    let (mut server, _apps, mut p, _) = choosing(6);
     over(&mut server, &mut p, None);
     assert_eq!(pixel(&mut server, 200, 150), YELLOW);
     cards(&mut server);
@@ -164,7 +164,7 @@ fn the_cards_lie_over_the_shells_other_layers() {
 
 #[test]
 fn the_titles_never_take_the_pointer() {
-    let (mut server, mut apps, mut p, id) = choosing(5);
+    let (mut server, mut apps, mut p, id) = choosing(6);
     over(&mut server, &mut p, Some(id));
     p.c.seen.clear();
     apps[1].c.seen.clear();
@@ -181,7 +181,7 @@ fn the_titles_never_take_the_pointer() {
 
 #[test]
 fn a_surface_that_is_no_layer_cannot_hold_the_titles() {
-    let (mut server, _apps, mut p, id) = choosing(5);
+    let (mut server, _apps, mut p, id) = choosing(6);
     let surface = p.c.surface(p.s.graphics);
     p.c.send(|out| req::titles_surface(out, id, surface));
     p.c.pump(&mut server);

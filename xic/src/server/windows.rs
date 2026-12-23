@@ -328,6 +328,7 @@ impl Server {
                 group,
             } => self.modifiers([depressed, latched, locked, group]),
             Order::RepeatInfo { rate, delay } => self.repeat_info(rate, delay),
+            Order::Gesture(gesture) => self.gesture(gesture),
             Order::Button { code, pressed } => self.button(code, pressed),
             Order::Axis {
                 horizontal,

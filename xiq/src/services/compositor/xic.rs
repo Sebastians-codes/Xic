@@ -20,6 +20,9 @@ use super::{Backend, CardTitle, Cards, CompState, SessionAct, Setting, WinAction
 use crate::app::AppState;
 use crate::config::Rgba;
 use protocol::xic_shell_v1::{self, Event, WindowState, WorkspaceState, XicShellV1};
+use saved::Saved;
+
+pub mod saved;
 
 mod theme;
 
@@ -42,10 +45,12 @@ pub mod protocol {
 
 pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
-/// 3 on xic tells its settings, from 5 on where Alt+Tab's titles go.
-const VERSION: u32 = 5;
-const CARDS_SINCE: u32 = 5;
+/// 3 on xic tells its settings, from 5 on also what each is by default, and
+/// from 6 on where Alt+Tab's titles go.
+const VERSION: u32 = 6;
+const CARDS_SINCE: u32 = 6;
 const LOCK_SINCE: u32 = 2;
+const SETTINGS_SINCE: u32 = 3;
 
 struct Shown {
     name: String,
@@ -113,10 +118,15 @@ impl Model {
                 return true;
             }
             Event::Setting { name, value, takes, shape } => {
-                let new = Setting { name, value, takes, shape };
+                let new = Setting { name, value, takes, shape, default: None, kept: false };
                 match self.settings.iter_mut().find(|s| s.name == new.name) {
-                    Some(s) => *s = new,
+                    Some(s) => *s = Setting { default: s.default.take(), ..new },
                     None => self.settings.push(new),
+                }
+            }
+            Event::SettingDefault { name, value } => {
+                if let Some(s) = self.settings.iter_mut().find(|s| s.name == name) {
+                    s.default = Some(value);
                 }
             }
             Event::Cards { output, chosen } => {
@@ -264,16 +274,46 @@ pub struct Xic {
     state: CompState,
     settings: Vec<Setting>,
     cards: Cards,
+    saved: Saved,
+    /// What was asked to be set that xic has not yet been seen to hold:
+    /// sent again after an unlock. It drops what it is sent from when it
+    /// covers the screen, which it says only later.
+    untaken: BTreeMap<String, String>,
     unlocked: bool,
 }
 
 impl Xic {
-    /// Binds the shell global announced as `name`, at `version`.
-    pub fn bind(registry: &WlRegistry, name: u32, version: u32, qh: &QueueHandle<AppState>) -> Self {
+    /// Binds the shell global announced as `name`, at `version`, and sends
+    /// what `saved` holds at once: it goes out with the binding, so xic has
+    /// it before anything else is said.
+    pub fn bind(registry: &WlRegistry, name: u32, version: u32, qh: &QueueHandle<AppState>, saved: Saved) -> Self {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), unlocked: false }
+        let untaken = saved.all().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        send_untaken(&shell, &untaken);
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), saved, untaken, unlocked: false }
+    }
+}
+
+impl Xic {
+    /// Keeps `value` to be sent again until xic is seen to hold it. One it
+    /// is told to hold already, with nothing else on the way, needs no more.
+    fn await_taken(&mut self, name: &str, value: &str) {
+        let held = self.settings.iter().any(|s| s.name == name && s.value == value);
+        if saved::ours(name) && (!held || self.untaken.contains_key(name)) {
+            self.untaken.insert(name.to_string(), value.to_string());
+        }
+    }
+}
+
+/// Sets what xic has not taken. A name or value it has no use for it
+/// refuses, alone; while the screen is covered it drops them all.
+fn send_untaken(shell: &XicShellV1, untaken: &BTreeMap<String, String>) {
+    if shell.version() >= SETTINGS_SINCE {
+        for (name, value) in untaken {
+            shell.set(name.clone(), value.clone());
+        }
     }
 }
 
@@ -294,6 +334,18 @@ impl Backend for Xic {
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
         self.unlocked |= unlocked;
+        if let Some((_, settings, _)) = &news {
+            // Once seen it has been taken, and is not sent again: what
+            // `xic set` tries out after that holds.
+            for s in settings {
+                if self.untaken.get(&s.name) == Some(&s.value) {
+                    self.untaken.remove(&s.name);
+                }
+            }
+        }
+        if unlocked {
+            send_untaken(&self.shell, &self.untaken);
+        }
         let Some((state, settings, cards)) = news else { return Ok(unlocked) };
         let changed = state != self.state || settings != self.settings || cards != self.cards;
         (self.state, self.settings, self.cards) = (state, settings, cards);
@@ -355,6 +407,43 @@ impl Backend for Xic {
         }
     }
 
+    fn keeps(&self, name: &str) -> bool {
+        self.saved.has(name)
+    }
+
+    fn keep_setting(&mut self, name: &str, value: &str) {
+        self.set_setting(name, value);
+        self.await_taken(name, value);
+        // Back at its default it is not a change any more, so that a later
+        // default reaches it.
+        let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.as_deref());
+        match default == Some(value) {
+            true => self.saved.remove(name),
+            false => self.saved.insert(name, value),
+        }
+    }
+
+    fn forget_setting(&mut self, name: &str) {
+        let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.clone());
+        let themed = theme::NAMES.contains(&name);
+        match default {
+            Some(value) => {
+                self.set_setting(name, &value);
+                // The theme, not the default, is to stand for its colours.
+                match themed {
+                    true => drop(self.untaken.remove(name)),
+                    false => self.await_taken(name, &value),
+                }
+            }
+            None => drop(self.untaken.remove(name)),
+        }
+        self.saved.remove(name);
+        // The theme's colours take over again once xic has told of this.
+        if themed {
+            self.link.heard().themed = None;
+        }
+    }
+
     fn theme(&self, accent: Rgba, background: Rgba) {
         let mut heard = self.link.heard();
         // One that tells no ring cannot be set one, and a locked one drops
@@ -365,8 +454,15 @@ impl Backend for Xic {
         }
         heard.themed = Some((accent, background));
         let colours = theme::colours(accent, background);
-        for (name, colour) in ["focus-ring", "focus-ring-end", "shadow-colour"].into_iter().zip(colours) {
-            self.shell.set(name.to_string(), format!("{colour:06x}"));
+        // What the user saved wins over the theme. The ring's colour is both
+        // its ends on xic, so a saved one leaves the far end alone too.
+        for (name, colour) in theme::NAMES.into_iter().zip(colours) {
+            let value = match self.saved.get(name) {
+                Some(saved) => saved.to_string(),
+                None if name == "focus-ring-end" && self.saved.get("focus-ring").is_some() => continue,
+                None => format!("{colour:06x}"),
+            };
+            self.shell.set(name.to_string(), value);
         }
     }
 

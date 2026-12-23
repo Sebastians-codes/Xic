@@ -62,11 +62,11 @@ fn setting(name: &str, value: &str, shape: &str) -> Vec<u8> {
 }
 
 fn cards(output: &str, chosen: u32) -> Vec<u8> {
-    message(SHELL, 9, &[Text(output), Uint(chosen)])
+    message(SHELL, 10, &[Text(output), Uint(chosen)])
 }
 
 fn card(number: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
-    message(SHELL, 10, &[Uint(number), Uint(x), Uint(y), Uint(w), Uint(h)])
+    message(SHELL, 11, &[Uint(number), Uint(x), Uint(y), Uint(w), Uint(h)])
 }
 
 fn done() -> Vec<u8> {
@@ -82,6 +82,8 @@ struct Fake {
     conn: Connection,
     queue: EventQueue<AppState>,
     app: AppState,
+    /// What was asked of the shell on binding it.
+    sent: Vec<(u16, Option<u32>)>,
 }
 
 impl Fake {
@@ -92,6 +94,11 @@ impl Fake {
 
     /// The same with an xic that has the shell at `version`.
     fn offering(version: u32) -> Self {
+        Self::saving(version, None)
+    }
+
+    /// And by a xiq that saves what is changed on its xic page at `store`.
+    fn saving(version: u32, store: Option<std::path::PathBuf>) -> Self {
         let (ours, mut xic) = UnixStream::pair().unwrap();
         let mut hello = message(REGISTRY, 0, &[Uint(7), Text(GLOBAL), Uint(version)]);
         hello.extend(message(CALLBACK, 0, &[Uint(0)]));
@@ -100,12 +107,13 @@ impl Fake {
         let (globals, queue) = registry_queue_init::<AppState>(&conn).unwrap();
         let mut app = AppState::default();
         app.runner = None;
+        app.xic_store = store;
         for Global { name, interface, version } in globals.contents().clone_list() {
             app.on_global(globals.registry(), name, &interface, version, &queue.handle());
         }
         xic.set_nonblocking(true).unwrap();
-        let mut fake = Fake { xic, conn, queue, app };
-        fake.asked();
+        let mut fake = Fake { xic, conn, queue, app, sent: Vec::new() };
+        fake.sent = fake.asked();
         fake
     }
 
@@ -249,78 +257,37 @@ fn xics_settings_are_kept_as_told_and_set_over_the_shell() {
     assert_eq!(fake.asked(), [(9, Some(5))]);
 }
 
-#[test]
-fn accepts_a_focused_window_as_fullscreen_and_rejects_one_without_the_focus() {
-    let mut fake = two_windows();
-    fake.tell(&[window(1, 1, 3, "gamescope", "game"), done()]);
-    assert!(fake.app.model.comp.fullscreen);
-    fake.tell(&[window(1, 1, 2, "gamescope", "game"), window(2, 1, 1, "brave", "two"), done()]);
-    assert!(!fake.app.model.comp.fullscreen);
+/// A state folder of the test's own.
+struct Store(std::path::PathBuf);
+
+impl Store {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("xiq-xic-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Store(dir)
+    }
+
+    fn file(&self) -> std::path::PathBuf {
+        self.0.join("xiq/xic.json")
+    }
+
+    fn held(&self) -> String {
+        std::fs::read_to_string(self.file()).unwrap_or_default()
+    }
+
+    /// A xiq of this folder on an xic just started.
+    fn start(&self) -> Fake {
+        Fake::saving(VERSION, Some(self.file()))
+    }
 }
 
-/// The length of each name set, its NUL counted.
-const THEMED: [(u16, Option<u32>); 3] = [(9, Some(11)), (9, Some(15)), (9, Some(14))];
-
-#[test]
-fn the_theme_is_set_once_and_again_when_it_changes() {
-    let mut fake = two_windows();
-    let backend = fake.app.backend.take().unwrap();
-    let (ink, rose) = ([0x1c, 0x1c, 0x24, 0xff], [0xd8, 0x64, 0x7e, 0xff]);
-    backend.theme(rose, ink);
-    assert_eq!(fake.asked(), [], "before xic has told its settings");
-    fake.app.backend = Some(backend);
-    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done()]);
-    fake.asked();
-    let backend = fake.app.backend.take().unwrap();
-    backend.theme(ink, ink);
-    assert_eq!(fake.asked(), THEMED);
-    backend.theme(ink, ink);
-    assert_eq!(fake.asked(), []);
-    backend.theme(rose, ink);
-    assert_eq!(fake.asked(), THEMED);
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
-#[test]
-fn a_theme_changed_while_locked_is_set_once_unlocked() {
-    let mut fake = two_windows();
-    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done(), locked(1)]);
-    fake.asked();
-    let backend = fake.app.backend.take().unwrap();
-    let ink = [0x1c, 0x1c, 0x24, 0xff];
-    backend.theme(ink, ink);
-    assert_eq!(fake.asked(), [], "xic takes no settings while locked");
-    fake.app.backend = Some(backend);
-    fake.tell(&[locked(0)]);
-    fake.asked();
-    fake.app.backend.take().unwrap().theme(ink, ink);
-    assert_eq!(fake.asked(), THEMED);
-}
-
-#[test]
-fn the_backend_says_once_that_the_screen_was_unlocked() {
-    let mut fake = two_windows();
-    let mut backend = fake.app.backend.take().unwrap();
-    let mut heard = |backend: &mut dyn Backend, event| {
-        fake.tell(&[event]);
-        backend.on_readable().unwrap();
-        (backend.unlocked(), backend.unlocked())
-    };
-    assert_eq!(heard(backend.as_mut(), locked(1)), (false, false));
-    assert_eq!(heard(backend.as_mut(), locked(0)), (true, false));
-}
-
-/// xic drops a set as soon as the screen is covered, but says `locked` only
-/// once the locker's picture shows: what was sent in between is lost.
-#[test]
-fn a_theme_sent_before_xic_said_it_is_locked_is_sent_again_once_unlocked() {
-    let mut fake = two_windows();
-    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done()]);
-    assert_eq!(fake.asked(), THEMED, "as the bar starts, covered");
-    fake.tell(&[locked(1)]);
-    assert_eq!(fake.asked(), [], "nothing is set while locked");
-    fake.tell(&[locked(0)]);
-    assert_eq!(fake.asked(), THEMED, "at once, though nothing else changed");
-}
+const SET: u16 = 9;
 
 /// The titles the app is to draw: what they say, where, and if chosen.
 fn titles(fake: &Fake) -> Vec<(String, i32, bool)> {
@@ -344,3 +311,5 @@ fn alt_tabs_cards_have_their_windows_titles_until_they_go() {
     assert_eq!(titles(&fake), []);
     assert_eq!(fake.app.backend.as_ref().unwrap().cards().output, "");
 }
+
+mod keeping;

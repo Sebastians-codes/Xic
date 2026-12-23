@@ -10,10 +10,12 @@ use crate::shell::Kind;
 /// The versions of `xic_shell_v1` that tell of the lock, and of settings.
 const LOCKED_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
+/// And what each setting is when nobody has changed it.
+const DEFAULTS_SINCE: u32 = 5;
 /// And of floating windows.
 const FLOATING_SINCE: u32 = 4;
 /// And of Alt+Tab's cards.
-const CARDS_SINCE: u32 = 5;
+const CARDS_SINCE: u32 = 6;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -45,6 +47,7 @@ pub struct WindowInfo {
 pub struct SettingInfo {
     pub name: &'static str,
     pub value: String,
+    pub default: String,
     pub takes: &'static str,
     pub shape: &'static str,
 }
@@ -179,6 +182,10 @@ fn tell_settings(
     old: Option<&Snapshot>,
 ) -> Result<bool, Fault> {
     let mut news = false;
+    let tells_defaults = cx
+        .objects
+        .get(object)
+        .is_some_and(|o| o.version >= DEFAULTS_SINCE);
     for s in &now.settings {
         let before = old.and_then(|o| o.settings.iter().find(|b| b.name == s.name));
         if before != Some(s) {
@@ -186,6 +193,12 @@ fn tell_settings(
             cx.send(object, |out| {
                 ev::setting(out, object, s.name, &s.value, s.takes, s.shape)
             })?;
+            // It never changes: told once, with the first of its setting.
+            if before.is_none() && tells_defaults {
+                cx.send(object, |out| {
+                    ev::setting_default(out, object, s.name, &s.default)
+                })?;
+            }
         }
     }
     Ok(news)

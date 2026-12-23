@@ -1,5 +1,7 @@
 use super::*;
 
+mod gestures;
+
 /// 100 by 62.5 mm, 40 units to the mm.
 fn pad() -> Touchpad {
     Touchpad::new(Geometry {
@@ -56,7 +58,8 @@ impl Feed {
     }
 
     fn tool(&mut self, fingers: u16, on: bool) -> &mut Self {
-        let code = [BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP, BTN_TOOL_TRIPLETAP][fingers as usize - 1];
+        let codes = [BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP, BTN_TOOL_TRIPLETAP];
+        let code = codes[fingers as usize - 1];
         self.raw(EV_KEY, code, i32::from(on))
     }
 

@@ -244,7 +244,9 @@ list of windows (`xic windows`) and the settings: no privileged global, no other
 the `WAYLAND_DISPLAY` they are on, else the only xic running.
 Per-machine settings (monitors, workspace pins) are per-host sections in
 `config.rs`, chosen by hostname at startup, so one binary serves every
-machine. xiq's settings panel does not manage xic.
+machine. xiq's settings panel changes xic's live settings over `xic_shell_v1`
+and keeps what was changed there (`$XDG_STATE_HOME/xiq/xic.json`), sending it
+again each time it connects; xic itself reads no file.
 
 ## Development loop
 
@@ -734,7 +736,7 @@ on xiq's xic page two clicks took the gaps from 4 to 8 and one the scale from
 desktop xic used 0.01 s of CPU and woke 135 times, xiq 0.01 s and 87; that
 run had no sound server, so xiq polled the volume.
 **Not on xic yet:** urgent windows, a second monitor, turning
-screens off when idle, the bar following xic's gaps and rounding, and ending
+screens off when idle (so xiq's settings don't offer it there), the bar following xic's gaps and rounding, and ending
 the session from the lock screen (refused while locked).
 
 ### M6: Apps and gaming protocols (nested)
@@ -805,9 +807,9 @@ motions, in ms; three runs agree within 0.05:
 
 So the satellite adds about 0.08 ms each way (3% of a 165 Hz refresh together);
 with every core loaded at SCHED_IDLE its p99 to hear stayed within 0.2 ms of
-Xwayland's. In the 8 kHz flood a picture took a median 41.8 ms from motion to
-read, 33 ms of it after the X window had committed, the same without the
-satellite; the native window's 9.2 ms is no comparison, as it draws into shared
+Xwayland's (up to 0.25 ms in a second run of the same). In the 8 kHz flood a
+picture took a median 41.8 ms from motion to read, 33 ms of it after the X
+window had committed, the same without the satellite; the native window's 9.2 ms is no comparison, as it draws into shared
 memory and the X11 one is vsynced GL. The satellite's CPU, one thread: 11 µs a mouse report (9% of a core, 7700
 wakeups a second, at an 8 kHz flood, where Xwayland takes 8% and xic 15%),
 about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
@@ -815,7 +817,10 @@ about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
 when idle. With vsync, vkcube ran at 60 of 60 with none missed both native and
 through the satellite; the run on Xwayland alone, without it, had one stall of
 133 ms (59.1 fps, 7 refreshes missed). Commit → shown was 32.6 ms through the
-satellite, 32.5 on Xwayland alone, 32.8 native. Not measured: the tty, relative motion, a heavy
+satellite, 32.5 on Xwayland alone, 32.8 native; a second run of the same gave
+14.5 native, the other two as before. The native figures are one 60 Hz refresh
+apart and why is not established, so do not take 32.8 for what a native window
+costs. Not measured: the tty, relative motion, a heavy
 game.
 
 What the satellite does cost is behaviour, and only X11 programs outside
@@ -931,7 +936,14 @@ Mice are raw and touchpads accelerated, by `config::Profile` per class
 (`input/pointer.rs`); touchpads tap to click
 (one, two, three fingers: left, right, middle), scroll with two fingers, click
 by finger count when pressed, ignore touches begun while typing, palms and
-touches at the side edges (`input/touchpad.rs`). Recorded streams in
+touches at the side edges (`input/touchpad.rs`). Swipes and pinches are
+recognised beside them (`input/touchpad/gesture.rs`, pure, in millimetres);
+the desktop says what they are for (`desktop/gestures.rs`): it holds the
+strip or the workspaces (`layout/src/gesture.rs`) and moves them once a
+picture (every picture made while they are held asks for the next frame, and
+the fingers' way waits for it), or hands them on to the client that was under
+the pointer when they began (`server/gestures.rs`). A pad that is unplugged,
+paused or left with the screen ends its gesture as cancelled. Recorded streams in
 `input/devices/streams` are its golden tests. Not yet: tap and drag, a
 touchscreen, per-device settings. The pointer moves across the monitors and
 stays on one of them. Not there yet: the cursor plane, the CPU renderer as a
@@ -1247,8 +1259,8 @@ Use `cursor-shape` on the host for the pointer in nested mode.
   on xic: urgent windows, moving to another monitor, turning
   screens off when idle, and the gaps and corner rounding the bar follows
   elsewhere. xic's config stays Rust + recompile, so xiq's niri settings pages
-  get no xic equivalent: xic settings live only in `config.rs` (per-host
-  sections picked by hostname at startup), and xiq's settings panel only
-  manages xiq.
+  get no xic equivalent: xic's defaults live in `config.rs` (per-host sections
+  picked by hostname at startup), and xiq's xic page changes the live settings
+  and keeps those changes itself.
 - ~~Keymap~~: answered by SPEC.md: one precompiled keymap with two groups
   (us, se) and caps:escape; layout switching is a group change.

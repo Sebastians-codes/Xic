@@ -5,6 +5,7 @@ use layout::Size;
 
 use super::*;
 use crate::input::stream::{Line, parse_line};
+use crate::input::touchpad::{Geometry, Gesture};
 
 /// The backend events a stream comes to, one a line, on a 1000x600 monitor.
 fn run(stream: &str) -> String {
@@ -146,4 +147,74 @@ fn leaving_the_screen_lets_every_key_go_and_keeps_num_lock() {
         }),
         "{out:?}"
     );
+}
+
+/// A touchpad with three fingers part way through a swipe.
+fn swiping() -> (Inputs, Device) {
+    let pad = Device {
+        major: 13,
+        minor: 70,
+    };
+    let mut inputs = Inputs::default();
+    let what = What {
+        touchpad: true,
+        ..What::default()
+    };
+    let geometry = Geometry {
+        min: [0, 0],
+        max: [4000, 2500],
+        resolution: [40, 40],
+    };
+    inputs.add(pad, what, Some(geometry));
+    let mut out = Vec::new();
+    let mut say = |kind, code, value| {
+        let time = Duration::from_secs(1);
+        let raw = Raw {
+            time,
+            kind,
+            code,
+            value,
+        };
+        inputs.feed(pad, &raw, &mut out);
+    };
+    let (slot, id, x, y) = (0x2f, 0x39, 0x35, 0x36);
+    for finger in 0..3 {
+        say(EV_ABS, slot, finger);
+        say(EV_ABS, id, finger);
+        say(EV_ABS, x, 1000 + finger * 480);
+        say(EV_ABS, y, 1200);
+    }
+    say(EV_SYN, SYN_REPORT, 0);
+    for finger in 0..3 {
+        say(EV_ABS, slot, finger);
+        say(EV_ABS, x, 1400 + finger * 480);
+    }
+    say(EV_SYN, SYN_REPORT, 0);
+    let begun = |e: &Event| matches!(e, Event::Gesture(Gesture::SwipeBegin { .. }));
+    assert!(out.iter().any(begun), "{out:?}");
+    (inputs, pad)
+}
+
+const CANCELLED: Event = Event::Gesture(Gesture::SwipeEnd {
+    velocity: [0.0; 2],
+    cancelled: true,
+});
+
+#[test]
+fn a_touchpad_gone_mid_swipe_ends_it_cancelled() {
+    let (mut inputs, pad) = swiping();
+    let mut out = Vec::new();
+    inputs.remove(pad, &mut out);
+    assert_eq!(out, [CANCELLED]);
+}
+
+#[test]
+fn leaving_the_screen_mid_swipe_ends_it_cancelled_once() {
+    let (mut inputs, pad) = swiping();
+    let mut out = Vec::new();
+    inputs.release_all(&mut out);
+    assert_eq!(out, [CANCELLED]);
+    out.clear();
+    inputs.remove(pad, &mut out);
+    assert_eq!(out, []);
 }

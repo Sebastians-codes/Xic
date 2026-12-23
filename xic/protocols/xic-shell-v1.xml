@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="5">
+  <interface name="xic_shell_v1" version="6">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -106,14 +106,15 @@
 
     <request name="set" since="3">
       <description summary="change a setting until xic ends">
-        As `xic set` does; nothing is persisted. Answered by a refused event
+        As `xic set` does; xic persists nothing, a shell that means a value
+        to stay sends it again to the next xic. Answered by a refused event
         if it means nothing. Does nothing while the session is locked.
       </description>
       <arg name="name" type="string"/>
       <arg name="value" type="string"/>
     </request>
 
-    <request name="titles_surface" since="5">
+    <request name="titles_surface" since="6">
       <description summary="name the surface that has the cards' titles">
         A layer surface on which the shell draws the icons and titles of the
         cards told of by the cards event. From now on it is shown over the
@@ -192,7 +193,16 @@
       <arg name="size" type="uint"/>
     </event>
 
-    <event name="cards" since="5">
+    <event name="setting_default" since="5">
+      <description summary="what a setting is when nobody has changed it">
+        Follows the first setting event of each name, in the same batch: what
+        a normal run of xic starts with.
+      </description>
+      <arg name="name" type="string"/>
+      <arg name="value" type="string"/>
+    </event>
+
+    <event name="cards" since="6">
       <description summary="the windows shown to choose among">
         While the user holds Alt+Tab, xic shows a row of cards with pictures
         of the windows. This tells the output they are on and the window
@@ -205,7 +215,7 @@
       <arg name="chosen" type="uint" summary="a window, or 0"/>
     </event>
 
-    <event name="card" since="5">
+    <event name="card" since="6">
       <description summary="where a card's icon and title go">
         A place under the window's picture, in the output's logical
         coordinates, on a dark ground.

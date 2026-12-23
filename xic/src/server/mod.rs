@@ -19,6 +19,7 @@ mod effects;
 mod error;
 mod foreign;
 pub mod frame_trace;
+mod gestures;
 mod grab;
 mod idle;
 mod input;

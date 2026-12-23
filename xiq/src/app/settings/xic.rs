@@ -1,11 +1,16 @@
 //! The xic page: the settings xic tells its shell of, each stepped as its
-//! shape says. xic owns the list: nothing here names a setting. Changes hold
-//! until xic ends; to keep one, it goes into xic's `config.rs`.
+//! shape says. xic owns the list: nothing here names a setting. xic keeps
+//! nothing, so what is changed here xiq saves (`services::compositor::xic::
+//! saved`); such a row says so and can be put back.
 
 use super::*;
 use crate::services::compositor::Setting;
 
 pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
+
+/// A choice's width, and the reset button's.
+const CELL: u32 = 64;
+const RESET: u32 = 52;
 
 /// What a setting's control offers.
 #[derive(Debug, PartialEq)]
@@ -55,8 +60,22 @@ fn measure(v: &View, _m: &Mon) -> u32 {
 fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     for (i, s) in v.xic.iter().flatten().enumerate().take(256) {
         let (y, row) = (c.y, i as u8);
-        c.label(y, &s.name, &s.takes);
-        match control(&s.shape) {
+        match (s.kept, &s.default) {
+            (true, Some(d)) => c.label(y, &s.name, &format!("changed, default {d} \u{b7} {}", s.takes)),
+            (true, None) => c.label(y, &s.name, &format!("changed \u{b7} {}", s.takes)),
+            (false, _) => c.label(y, &s.name, &s.takes),
+        }
+        let control = control(&s.shape);
+        if s.kept && s.default.is_some() {
+            // Just before the control.
+            let width = match &control {
+                Control::Number { .. } => 150,
+                Control::Choice(choices) => CELL * choices.len() as u32,
+                Control::Shown => 200,
+            };
+            c.button(c.x1.saturating_sub(width + 8 + RESET), c.mid(y), RESET, SEG_H, "Reset", Act::XicReset(row));
+        }
+        match control {
             Control::Number { .. } => {
                 c.button(c.x1 - 150, c.mid(y), 32, SEG_H, "\u{2212}", Act::XicStep(row, 0));
                 if let Some(r) = c.vr(c.x1 - 116, c.mid(y), 80, SEG_H) {
@@ -67,8 +86,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
             Control::Choice(choices) => {
                 let labels: Vec<String> = choices.iter().map(|c| c.to_string()).collect();
                 let on = choices.iter().position(|c| *c == s.value);
-                let cell = 64;
-                c.seg(c.x1 - cell * labels.len() as u32, c.mid(y), cell, &labels, on, &|k| Act::XicChoose(row, k as u8));
+                c.seg(c.x1 - CELL * labels.len() as u32, c.mid(y), CELL, &labels, on, &|k| Act::XicChoose(row, k as u8));
             }
             Control::Shown => {
                 if let Some(r) = c.vr(c.x1 - 200, c.mid(y), 200, SEG_H) {
@@ -82,13 +100,18 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
 
 fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
     let row = match act {
-        Act::XicStep(row, _) | Act::XicChoose(row, _) => row as usize,
+        Act::XicStep(row, _) | Act::XicChoose(row, _) | Act::XicReset(row) => row as usize,
         _ => return false,
     };
-    let Some(backend) = app.backend.as_ref() else { return false };
-    let Some(s) = backend.settings().get(row) else { return false };
-    if let Some(value) = wanted(s, act) {
-        backend.set_setting(&s.name, &value);
+    let Some(backend) = app.backend.as_mut() else { return false };
+    let Some(s) = backend.settings().get(row).cloned() else { return false };
+    match act {
+        Act::XicReset(_) => backend.forget_setting(&s.name),
+        _ => {
+            if let Some(value) = wanted(&s, act) {
+                backend.keep_setting(&s.name, &value);
+            }
+        }
     }
     true
 }
@@ -98,7 +121,7 @@ mod tests {
     use super::*;
 
     fn setting(value: &str, shape: &str) -> Setting {
-        Setting { name: "n".into(), value: value.into(), takes: String::new(), shape: shape.into() }
+        Setting { name: "n".into(), value: value.into(), takes: String::new(), shape: shape.into(), default: None, kept: false }
     }
 
     #[test]

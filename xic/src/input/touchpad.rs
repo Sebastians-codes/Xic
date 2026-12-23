@@ -1,12 +1,17 @@
 //! A touchpad's touches turned into what they mean: one finger moves the
-//! pointer, two scroll, a quick touch is a click by how many fingers made
-//! it, and pressing the pad down clicks by the same count. Touches that
+//! pointer, two scroll or pinch, more swipe (`gesture.rs`), a quick touch is
+//! a click by how many fingers made it, and pressing the pad down clicks by
+//! the same count. Touches that
 //! began while typing, palms and touches at the side edges count for
 //! nothing. Pure: frames of evdev events in, motion in millimetres out.
 
 use std::time::Duration;
 
 use super::codes::*;
+use gesture::{Gestures, Touches};
+
+mod gesture;
+pub use gesture::Gesture;
 
 /// Longer than this and a touch is no tap.
 pub const TAP_TIME: Duration = Duration::from_millis(180);
@@ -17,6 +22,8 @@ const TAP_MOVE: f64 = 2.0;
 const EDGE: f64 = 5.0;
 /// What a pad without a resolution is taken to be wide, in millimetres.
 const ASSUMED_WIDTH: f64 = 100.0;
+/// Less than this a frame, in millimetres, is a resting finger's jitter.
+const JITTER: f64 = 0.05;
 /// The touches followed at once.
 const SLOTS: usize = 5;
 
@@ -40,6 +47,7 @@ pub enum Out {
         code: u16,
         pressed: bool,
     },
+    Gesture(Gesture),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -86,6 +94,7 @@ pub struct Touchpad {
     /// What the press of the pad was taken as, until released.
     clicked: Option<u16>,
     tap: Tap,
+    gestures: Gestures,
 }
 
 /// The button a click or tap by this many fingers is.
@@ -113,6 +122,7 @@ impl Touchpad {
             pressed: false,
             clicked: None,
             tap: Tap::default(),
+            gestures: Gestures::default(),
         }
     }
 
@@ -169,7 +179,14 @@ impl Touchpad {
         let fingers = self.fingers();
         self.follow_tap(time, fingers, out);
         self.follow_click(fingers, out);
-        self.follow_motion(out);
+        let touches = self.touches();
+        let taken = self
+            .gestures
+            .frame(time, &touches, &mut |g| out.push(Out::Gesture(g)));
+        // A pressed pad points, whatever its fingers did before.
+        if !taken || self.clicked.is_some() {
+            self.follow_motion(out);
+        }
         for slot in &mut self.slots {
             slot.last = slot.id.map(|_| slot.at);
         }
@@ -196,6 +213,40 @@ impl Touchpad {
                 slot.edge = false;
                 slot.last = None;
             }
+        }
+    }
+
+    /// The counting touches of this frame, as gestures see them.
+    fn touches(&self) -> Touches {
+        let scale = self.scale;
+        let mm = |at: [i32; 2]| [0, 1].map(|a| f64::from(at[a]) / scale[a]);
+        let touching = self.slots.iter().filter(|s| s.id.is_some()).count();
+        let (mut counted, mut moved) = (0, 0);
+        let (mut way, mut pair) = ([0.0; 2], [[0.0; 2]; 2]);
+        for slot in self.slots.iter().filter(|s| s.counts()) {
+            if let Some(at) = pair.get_mut(counted) {
+                *at = mm(slot.at);
+            }
+            counted += 1;
+            if let Some(last) = slot.last {
+                let (at, last) = (mm(slot.at), mm(last));
+                way = [way[0] + at[0] - last[0], way[1] + at[1] - last[1]];
+                moved += 1;
+            }
+        }
+        // Those the pad says touch beyond what it follows; a palm or an edge
+        // touch it follows is not one.
+        let unfollowed = self.tools.saturating_sub(touching);
+        Touches {
+            fingers: if counted == 0 {
+                0
+            } else {
+                counted + unfollowed
+            },
+            delta: way.map(|w| w / f64::from(moved.max(1))),
+            pair: (counted >= 2).then_some(pair),
+            pressed: self.pressed,
+            lifted: touching == 0,
         }
     }
 
@@ -269,6 +320,11 @@ impl Touchpad {
         }
     }
 
+    /// The pad is gone or unheard: its gesture, if any, ended as cancelled.
+    pub fn cancel(&mut self) -> Option<Gesture> {
+        self.gestures.cancel()
+    }
+
     /// One finger moving moves the pointer, two scroll. While the pad is
     /// pressed down, the finger that moves most moves the pointer.
     fn follow_motion(&mut self, out: &mut Vec<Out>) {
@@ -297,6 +353,12 @@ impl Touchpad {
         }
         match found {
             [one] if !still(one) => out.push(Out::Motion(*one)),
+            // Fingers moving against each other are no scroll, but one under
+            // way stays one, and a resting finger's jitter is no movement.
+            [a, b]
+                if !self.gestures.scrolling()
+                    && size(a).min(size(b)) > JITTER
+                    && a[0] * b[0] + a[1] * b[1] < 0.0 => {}
             [a, b] if !still(a) || !still(b) => {
                 out.push(Out::Scroll([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]));
             }
