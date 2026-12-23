@@ -11,6 +11,24 @@ const SYS_W: i32 = 440;
 /// The now-playing panel's body width (its art is this wide, less padding).
 const NP_W: i32 = 380;
 
+/// Where a classic bar takes the pointer, slid up by `shift`. One that can
+/// tuck (`tucks`) takes everything from the screen's top edge down to what
+/// shows of it: the strip that calls it out lies in the floating bar's gap, so
+/// the bar that comes out has to hold that too, or it would leave the pointer
+/// behind and tuck again. A click there does what the bar's edge does (the hit
+/// areas start at the screen edge).
+pub(super) fn classic_input(style: u8, w: u32, shift: u32, tucks: bool) -> [i32; 4] {
+    let (bar, _) = full::frame(style, w);
+    let vis = (bar.bottom() as i32 - shift as i32).max(0);
+    let top = (bar.y as i32 - shift as i32).max(0);
+    // (Tucked all the way, a thin strip along the screen edge peeks it out.)
+    if tucks || vis < 4 {
+        [0, 0, w as i32, vis.max(4)]
+    } else {
+        [bar.x as i32, top, bar.w as i32, vis - top]
+    }
+}
+
 impl AppState {
     /// Monitor `i`'s bar style.
     pub(super) fn bar_style(&self, i: usize) -> u8 {
@@ -186,15 +204,7 @@ impl AppState {
                 color: N::accent(),
             });
         }
-        let (bar, _) = full::frame(style, w);
-        // What shows of it (slid up by `shift`); tucked all the way, a thin
-        // strip along the screen edge peeks it out.
-        let vis = (bar.bottom() as i32 - shift as i32).max(0);
-        let input = if vis < 4 {
-            vec![[0, 0, w as i32, 4]]
-        } else {
-            vec![[bar.x as i32, (bar.y as i32 - shift as i32).max(0), bar.w as i32, vis - (bar.y as i32 - shift as i32).max(0)]]
-        };
+        let input = vec![classic_input(style, w, shift, prefs_mode != 0)];
         // Partial redraw: only what changed (a level, the clock, a hover).
         // A sliding bar moves every pixel: full frames.
         let changed = if shift == 0 && out.bar.prev_slide == Some(0) {
