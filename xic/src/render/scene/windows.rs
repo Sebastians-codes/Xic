@@ -1,7 +1,7 @@
 //! The windows of a workspace as they are drawn: where the layout has them
 //! now, growing in if they are opening, with their corners and opacity.
 
-use layout::{Rect, WindowId, Workspace, WorkspaceId};
+use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
 
 use super::fading::fade;
 use super::{
@@ -94,7 +94,7 @@ pub(super) fn shadows(
 }
 
 /// Appends a window's shadow of `strength`, if any of it shows.
-fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, window: WindowId, strength: f32) {
+pub(super) fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, window: WindowId, strength: f32) {
     let look = &stage.look;
     let placement = stage.layout.placement(window);
     if !look.shadow.on || placement.is_none_or(|p| p.fullscreen) {
@@ -108,6 +108,26 @@ fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, window: WindowId, strengt
     elements.extend(shadow(look, rect, strength));
     if let Some(shown) = stage.fades.opening(window, stage.now) {
         fade(&mut elements[from..], rect, fades::look(shown));
+    }
+    apart(elements, from, stage, window, rect);
+}
+
+/// Draws what was appended for a tile a little inside its place, where the
+/// overview draws it so small that its gaps would not show.
+fn apart(elements: &mut [Element], from: usize, stage: Stage<'_>, window: WindowId, rect: Rect) {
+    let by = stage.layout.overview_inset(window);
+    if by <= 0 || rect.size.w <= 4 * by || rect.size.h <= 4 * by {
+        return;
+    }
+    let (x, y) = (rect.loc.x + by, rect.loc.y + by);
+    let inside = Rect::new(x, y, rect.size.w - 2 * by, rect.size.h - 2 * by);
+    let to = Zoom::fit(rect, inside);
+    for element in &mut elements[from..] {
+        element.rect = to.rect(element.rect);
+        element.clip = element.clip.map(|c| to.rect(c));
+        if matches!(element.content, Content::Surface(_)) {
+            element.smooth = true;
+        }
     }
 }
 
@@ -199,6 +219,7 @@ pub(super) fn append(
     if let Some(shown) = stage.fades.opening(window, stage.now) {
         fade(&mut elements[from..], rect, fades::look(shown));
     }
+    apart(elements, from, stage, window, rect);
 }
 
 /// Appends the focus ring of the tiled window that has the focus, and of those
@@ -235,6 +256,7 @@ fn ring(
     if let Some(shown) = stage.fades.opening(window, stage.now) {
         fade(&mut elements[from..], rect, fades::look(shown));
     }
+    apart(elements, from, stage, window, rect);
 }
 
 /// Rebuilds `scene` with only a window in it, shown whole and at full

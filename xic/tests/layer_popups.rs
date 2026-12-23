@@ -102,3 +102,35 @@ fn a_fullscreen_window_covers_a_top_surfaces_popups_and_not_an_overlays() {
         }
     }
 }
+
+/// An applet, a bottom surface smaller than the screen, goes as the overview
+/// opens and takes no pointer while it shows; the wallpaper stays drawn.
+#[test]
+fn an_applet_fades_out_of_the_overview_and_the_wallpaper_stays() {
+    let mut server = server();
+    let mut p = panel(&mut server);
+    p.map(&mut server, ask(layer::BACKGROUND, ALL, (0, 0), BLUE));
+    let applet = p.map(&mut server, ask(layer::BOTTOM, CORNER, (100, 30), WHITE));
+    let surface = applet.surface;
+    let mut pointed = |server: &mut EventLoop| {
+        point(server, 300, 200);
+        p.c.roundtrip(server);
+        p.c.seen.clear();
+        point(server, 20, 10);
+        p.c.roundtrip(server);
+        let mut seen = p.c.seen.iter();
+        seen.any(|s| matches!(s, Seen::Pointed { surface: on, .. } if *on == surface))
+    };
+    assert_eq!(pixel(&mut server, 20, 10), WHITE);
+    assert!(pointed(&mut server));
+    keys(&mut server, LOGO, key::TAB);
+    assert!(server.desktop().layout().overview_open());
+    let dimmed = pixel(&mut server, 20, 10);
+    assert!(dimmed & 0xff0000 == 0 && dimmed != 0, "{dimmed:06x}");
+    assert!(!pointed(&mut server));
+    keys(&mut server, 0, key::ESC);
+    assert_eq!(pixel(&mut server, 20, 10), WHITE);
+    assert!(pointed(&mut server));
+}
+
+const LOGO: u32 = 0x40;

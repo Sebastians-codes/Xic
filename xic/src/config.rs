@@ -261,6 +261,13 @@ pub const DROP_HINT_OPACITY: f32 = 0.12;
 /// once all the way open.
 pub const OVERVIEW_DIM: (u32, f32) = (0x000000, 0.5);
 pub const DROP_HINT_LINE: i32 = 2;
+/// The panel each workspace lies on in the overview, a colour and how much of
+/// it, its corners, and the line around each, the current one's in the focus
+/// ring's colour and the others' in this one.
+pub const OVERVIEW_BACKDROP: (u32, f32) = (0xffffff, 0.12);
+pub const OVERVIEW_BACKDROP_EDGE: (u32, f32) = (0xffffff, 0.35);
+pub const OVERVIEW_BACKDROP_RADIUS: i32 = 18;
+pub const OVERVIEW_BACKDROP_LINE: i32 = 2;
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.
 const ALWAYS_OPAQUE: [&str; 3] = ["com.mitchellh.ghostty", "flow", "hyq"];

@@ -124,3 +124,19 @@ fn a_float_carried_to_another_workspace_stays_one() {
     assert!(desktop.layout().is_floating(w[0]));
     assert_eq!(rect(&desktop, w[0]).size, size);
 }
+
+#[test]
+fn locking_with_a_button_held_leaves_nothing_held() {
+    let (mut desktop, w) = open();
+    let from = middle(drawn(&desktop, w[0]));
+    pointer(&mut desktop, from.x, from.y);
+    button(&mut desktop, LEFT, true);
+    desktop.set_locked(true);
+    desktop.set_locked(false);
+    button(&mut desktop, LEFT, false);
+    assert_eq!(desktop.drag_cursor(), None);
+    assert!(!desktop.overview_button(LEFT, false));
+    // The next press and release are the clients' again.
+    assert!(!desktop.drag_button(LEFT, true));
+    assert!(!desktop.drag_button(LEFT, false));
+}

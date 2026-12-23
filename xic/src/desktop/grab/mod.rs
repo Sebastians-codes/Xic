@@ -347,6 +347,13 @@ impl Grab {
         self.held.as_ref().is_some_and(small)
     }
 
+    /// Whether what is held is a press on a window drawn small that has not
+    /// been dragged: nothing yet for Esc to end.
+    pub fn pressed_small(&self) -> bool {
+        let small = |h: &Held| h.target.zoomed && h.asked.is_none();
+        self.held.as_ref().is_some_and(small)
+    }
+
     /// Whether what is held was taken from the overview.
     pub fn holds_small(&self) -> bool {
         self.held.as_ref().is_some_and(|h| h.target.zoomed)
