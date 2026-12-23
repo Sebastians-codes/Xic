@@ -69,6 +69,50 @@ impl Run {
         }
     }
 
+    /// Going over a workspace once must draw each window where asking for it
+    /// does, at rest and on its way.
+    fn check_drawn(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let asked = |window| {
+            let fullscreen = layout.placement(window)?.fullscreen;
+            Some((window, layout.drawn(window)?, fullscreen))
+        };
+        for (index, strip) in layout.workspaces.iter().enumerate() {
+            let ws = WorkspaceId(index);
+            let mut once = Vec::new();
+            layout.each_tile_drawn(ws, |w, rect, full| once.push((w, rect, full)));
+            let tiled = strip.columns.iter().flat_map(|c| c.windows.iter());
+            let tiled: Vec<_> = tiled.filter_map(|&w| asked(w)).collect();
+            assert_eq!(once, tiled, "seed {seed}, step {step}");
+            for &w in &strip.floating {
+                let once = layout.float_drawn(ws, w);
+                assert_eq!(once, layout.drawn(w), "seed {seed}, step {step}");
+            }
+        }
+    }
+
+    /// The shares of a column's rows must be what looking each up and
+    /// averaging for it gives.
+    fn check_shares(&self, seed: u64, step: usize) {
+        let columns = self.layout.workspaces.iter().flat_map(|w| &w.columns);
+        for column in columns {
+            let of = |w: WindowId| column.heights.iter().find(|h| h.0 == w).map(|h| h.1);
+            let known: Vec<f64> = column.windows.iter().filter_map(|&w| of(w)).collect();
+            let other = match known.len() {
+                0 => 1.0,
+                n => known.iter().sum::<f64>() / n as f64,
+            };
+            let share = column.shares();
+            for (row, &w) in column.windows.iter().enumerate() {
+                assert_eq!(
+                    share(row, w),
+                    of(w).unwrap_or(other),
+                    "seed {seed}, step {step}"
+                );
+            }
+        }
+    }
+
     /// Finding the window at a point in one pass must find what asking for
     /// one window after another does: at random points, and at the corners
     /// of each window and just past them.
@@ -390,6 +434,8 @@ fn run(seed: u64) {
         }
         run.check_sight(seed, step);
         run.check_points(seed, step);
+        run.check_drawn(seed, step);
+        run.check_shares(seed, step);
     }
     run.now += Duration::from_secs(5);
     run.apply(Action::Tick);
