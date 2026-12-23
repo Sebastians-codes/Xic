@@ -205,3 +205,75 @@ fn a_shell_that_answers_late_is_asked_once_and_then_for_the_newest() {
     p.c.roundtrip(&mut server);
     assert_eq!(shared(&mut server, &mut viewer), YELLOW);
 }
+
+/// Shows the titles again on `up`, unmapped, as xiq does: it has a configure
+/// it read after the unmap for the one that lets it.
+fn again(server: &mut EventLoop, p: &mut Panel, up: Up) {
+    p.c.anchor(up.layered, ALL, (0, 0));
+    p.c.zone(up.layered, -1);
+    p.c.commit(up.surface);
+    let buffer = p.c.painted(p.s.graphics, SCREEN, YELLOW);
+    p.c.attach(up.surface, Some(buffer));
+    p.c.commit(up.surface);
+    p.c.roundtrip(server);
+    assert_eq!(p.c.error(), None);
+}
+
+#[test]
+fn a_shell_one_closing_behind_may_unmap_and_show_the_titles_again() {
+    let (mut server, _apps, mut p, id) = choosing(6);
+    server.use_rules(RULES);
+    let mut hidden = secret(&mut server);
+    let up = over(&mut server, &mut p, Some(id));
+    let mut viewer = panel(&mut server);
+    for _ in 0..2 {
+        cards(&mut server);
+        alt(&mut server, false);
+    }
+    p.c.roundtrip(&mut server);
+    answer(&mut p, up);
+    p.c.attach(up.surface, None);
+    p.c.commit(up.surface);
+    p.c.roundtrip(&mut server);
+    answer(&mut p, up);
+    p.c.roundtrip(&mut server);
+    assert_eq!(p.c.error(), None);
+
+    hidden.c.attach(hidden.window.surface, None);
+    hidden.c.commit(hidden.window.surface);
+    hidden.c.roundtrip(&mut server);
+    cards(&mut server);
+    again(&mut server, &mut p, up);
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW);
+    assert_eq!(shared(&mut server, &mut viewer), YELLOW);
+}
+
+#[test]
+fn an_unmap_on_its_way_as_the_cards_close_lets_no_old_title_back() {
+    let (mut server, _apps, mut p, id) = choosing(6);
+    server.use_rules(RULES);
+    let mut hidden = secret(&mut server);
+    let up = over(&mut server, &mut p, Some(id));
+    let mut viewer = panel(&mut server);
+    cards(&mut server);
+    p.c.attach(up.surface, None);
+    p.c.commit(up.surface);
+    alt(&mut server, false);
+    p.c.roundtrip(&mut server);
+    let (first, _) = p.c.cover(up.layered);
+    // The next cards have it too, then lose it before the shell has drawn
+    // them: what it draws is still of those with it.
+    cards(&mut server);
+    hidden.c.attach(hidden.window.surface, None);
+    hidden.c.commit(hidden.window.surface);
+    hidden.c.roundtrip(&mut server);
+    p.c.ack_layer(up.layered, first);
+    again(&mut server, &mut p, up);
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW, "the monitor has them");
+    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
+    answer(&mut p, up);
+    p.c.commit(up.surface);
+    p.c.roundtrip(&mut server);
+    assert_eq!(p.c.error(), None);
+    assert_eq!(shared(&mut server, &mut viewer), YELLOW);
+}
