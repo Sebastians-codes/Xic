@@ -47,6 +47,8 @@ pub(crate) struct Spot {
     /// The right and lower edge, on the work area, that a drag of the sides
     /// across from them left where they were.
     pub far: (Option<Logical>, Option<Logical>),
+    /// The largest that answers that drag.
+    pub asked: Size,
 }
 
 /// What a float that keeps to the middle was last put there by.
@@ -92,6 +94,7 @@ impl Spot {
             area: work.size,
             centred: None,
             far: (None, None),
+            asked: size,
         }
     }
 
