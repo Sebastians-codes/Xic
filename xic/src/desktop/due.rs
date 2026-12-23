@@ -29,7 +29,7 @@ impl Desktop {
             return;
         };
         match self.bound(code) {
-            Some(command) if self.repeat.is_of(&command) => self.run(command),
+            Some(command) if self.repeat.is_of(&command) => self.by_key(|d| d.run(command)),
             // The modifiers changed under the key: it means something else.
             _ => self.repeat.stop(),
         }
