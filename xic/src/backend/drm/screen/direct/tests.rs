@@ -44,6 +44,7 @@ fn buffer(serial: u64) -> Dmabuf {
             offset: 0,
             stride: 10240,
         }],
+        early: None,
     }
 }
 

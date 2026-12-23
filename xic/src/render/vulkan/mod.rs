@@ -7,14 +7,17 @@
 //! (`instances`, pure) that one recorded command buffer per image draws;
 //! clients' buffers are textures that only their damage is copied into
 //! (`cache`, pure, decides what), their dmabufs are
-//! sampled where they are. What the driver compiled is kept on disk
+//! sampled where they are, imported ahead on a thread (`ahead`). What the driver compiled is kept on disk
 //! (`store`). Images shared with a display or host are allocated through GBM
 //! (`gbm`). All `unsafe` of the renderer is in `loader`, `device`,
-//! `blur`, `buffer`, `image`, `export`, `import`, `gbm`, `hostmem`,
+//! `allocator`, `blur`, `buffer`, `image`, `export`, `import`, `gbm`, `hostmem`,
 //! `textures`, `pipeline`,
 //! `signal`,
 //! `commands`, `store` and `validation`.
 
+pub mod ahead;
+#[allow(unsafe_code)]
+mod allocator;
 #[allow(unsafe_code)]
 mod blur;
 #[allow(unsafe_code)]

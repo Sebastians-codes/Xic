@@ -36,6 +36,7 @@ fn duplicate(dmabuf: &Dmabuf) -> io::Result<Dmabuf> {
         fourcc: dmabuf.fourcc,
         modifier: dmabuf.modifier,
         planes: dmabuf.planes.iter().map(plane).collect::<io::Result<_>>()?,
+        early: None,
     })
 }
 

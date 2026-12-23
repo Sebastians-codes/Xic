@@ -2,9 +2,12 @@
 //! that bring shared memory up to date, and dmabufs sampled where they are. No pixel is kept on the CPU side: rows
 //! go straight from the client's memory into the staging buffer.
 
+use std::sync::Arc;
+
 use ash::vk;
 use layout::Size;
 
+use super::ahead::{Found, Handles, Import, Importer, Order};
 use super::buffer::Buffer;
 use super::cache::{SLOTS, Upload};
 use super::device::Device;
@@ -36,9 +39,9 @@ pub struct Recorded {
 struct Texture {
     /// A client's dmabuf, which it holds between our frames.
     imported: bool,
-    image: vk::Image,
-    memory: vk::DeviceMemory,
-    view: vk::ImageView,
+    handles: Handles,
+    /// Whose `handles` are, if they were made ahead.
+    ahead: Option<Arc<Import>>,
 }
 
 pub struct Textures {
@@ -49,6 +52,8 @@ pub struct Textures {
     sampler: vk::Sampler,
     slots: Vec<Texture>,
     staging: Option<Buffer>,
+    /// Frees what is let go, off the loop.
+    importer: Importer,
     /// Pools the GPU copies from where they are, and for each upload of the
     /// frame being recorded, where; reused.
     imports: Imports,
@@ -76,7 +81,7 @@ impl Drop for Textures {
 }
 
 impl Textures {
-    pub fn new(device: &Device) -> Result<Self, Error> {
+    pub fn new(device: &Device, importer: Importer) -> Result<Self, Error> {
         let family = device.family;
         let mut textures = Textures {
             device: device.raw.clone(),
@@ -86,6 +91,7 @@ impl Textures {
             sampler: vk::Sampler::null(),
             slots: (0..SLOTS).map(|_| Texture::default()).collect(),
             staging: None,
+            importer,
             imports: Imports::new(device),
             sources: Vec::new(),
             used: 0,
@@ -107,12 +113,13 @@ impl Textures {
             return;
         };
         let old = std::mem::take(texture);
-        // SAFETY: our own objects (null ones are ignored), unused: the last
-        // frame has been waited for.
-        unsafe {
-            self.device.destroy_image_view(old.view, None);
-            self.device.destroy_image(old.image, None);
-            self.device.free_memory(old.memory, None);
+        // One made ahead is freed with its buffer, or now if that is gone.
+        if old.ahead.is_some() || old.handles == Handles::default() {
+            return;
+        }
+        // Unused: the last frame has been waited for.
+        if let Err(handles) = self.importer.free(old.handles) {
+            import::destroy(&self.device, handles);
         }
     }
 
@@ -126,13 +133,13 @@ impl Textures {
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
             .usage(vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST);
-        let texture = &mut self.slots[slot as usize];
+        let texture = &mut self.slots[slot as usize].handles;
         // SAFETY: a live device; each object is kept in the slot, which
         // destroys it.
         unsafe {
             texture.image = call("vkCreateImage", self.device.create_image(&info, None))?;
             let needs = self.device.get_image_memory_requirements(texture.image);
-            texture.memory = device.allocate(
+            texture.memory = device.memory.allocate(
                 needs,
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
                 vk::MemoryPropertyFlags::empty(),
@@ -143,41 +150,32 @@ impl Textures {
                     .bind_image_memory(texture.image, texture.memory, 0),
             )?;
         }
-        self.show(slot, FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+        texture.view = import::view(&self.device, texture.image, FORMAT)?;
+        let view = texture.view;
+        self.point(slot, view, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        Ok(())
     }
 
-    /// Takes a client's dmabuf into a slot.
+    /// Takes a client's dmabuf into a slot: what was made of it ahead, or
+    /// made now if that could not be.
     fn import(&mut self, device: &Device, slot: u32, dmabuf: &Dmabuf) -> Result<(), Error> {
         self.discard(slot);
-        let made = import::create(device, dmabuf, vk::ImageUsageFlags::SAMPLED)?;
-        let texture = &mut self.slots[slot as usize];
-        (texture.image, texture.memory, texture.imported) = (made.image, made.memory, true);
-        let format = import::format(dmabuf.fourcc).ok_or(Error::NoFrame)?;
-        self.show(slot, format, vk::ImageLayout::GENERAL)
-    }
-
-    /// Views a slot's image and puts it in the shader's array.
-    fn show(
-        &mut self,
-        slot: u32,
-        format: vk::Format,
-        layout: vk::ImageLayout,
-    ) -> Result<(), Error> {
-        let texture = &mut self.slots[slot as usize];
-        let view = vk::ImageViewCreateInfo::default()
-            .image(texture.image)
-            .view_type(vk::ImageViewType::TYPE_2D)
-            .format(format)
-            .subresource_range(colour_range());
-        // SAFETY: the slot's bound image; the view is kept in the slot.
-        unsafe {
-            texture.view = call(
-                "vkCreateImageView",
-                self.device.create_image_view(&view, None),
-            )?;
-        }
-        let view = texture.view;
-        self.point(slot, view, layout);
+        let early = dmabuf.early.as_ref().map(|early| &early.import);
+        let found = early.map_or(Found::Nothing, |i| i.found(self.device.handle()));
+        let (handles, ahead) = match found {
+            Found::Made(handles) => (handles, early.cloned()),
+            Found::Refused => return Err(Error::NoFrame),
+            Found::Nothing => {
+                let order = Order::of(dmabuf).map_err(|_| Error::NoFrame)?;
+                (import::texture(&device.memory, &order)?, None)
+            }
+        };
+        self.slots[slot as usize] = Texture {
+            imported: true,
+            handles,
+            ahead,
+        };
+        self.point(slot, handles.view, vk::ImageLayout::GENERAL);
         Ok(())
     }
 
@@ -197,7 +195,7 @@ impl Textures {
             false => (read, vk::AccessFlags::empty()),
         };
         let barrier = vk::ImageMemoryBarrier::default()
-            .image(texture.image)
+            .image(texture.handles.image)
             .subresource_range(colour_range())
             .old_layout(vk::ImageLayout::GENERAL)
             .new_layout(vk::ImageLayout::GENERAL)
@@ -403,7 +401,7 @@ impl Textures {
             false => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         };
         let barrier = vk::ImageMemoryBarrier::default()
-            .image(texture.image)
+            .image(texture.handles.image)
             .subresource_range(colour_range());
         let to_copy = barrier
             .old_layout(before)
@@ -425,7 +423,7 @@ impl Textures {
             self.device.cmd_copy_buffer_to_image(
                 cmd,
                 source.buffer,
-                texture.image,
+                texture.handles.image,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &[region],
             );

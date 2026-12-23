@@ -87,6 +87,7 @@ impl Client {
                     fourcc: XRGB,
                     modifier: export.modifier,
                     planes: planes.collect(),
+                    early: None,
                 }
             })
             .collect();

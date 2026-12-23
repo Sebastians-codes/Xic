@@ -142,7 +142,7 @@ impl Backend {
     }
 
     /// The renderer that draws on a GPU, where one does.
-    fn renderer(&mut self) -> Option<&mut Renderer> {
+    pub(super) fn renderer(&mut self) -> Option<&mut Renderer> {
         match self {
             Backend::Headless(_) => None,
             Backend::Nested(nested) => nested.renderer(),

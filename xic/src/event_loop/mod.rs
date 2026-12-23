@@ -56,6 +56,7 @@ use crate::input::bindings::Spawn;
 use crate::log::Level;
 use crate::record::{Record, Recorder};
 use crate::render::scene::Scene;
+use crate::render::vulkan::ahead::Importer;
 use crate::server::{
     Answers, Board, ClientId, HostDrag, Order, Server, Settings, Snapshot, Trust, Wish,
 };
@@ -282,6 +283,12 @@ impl EventLoop {
             formats: formats.clone(),
         });
         self.server.offer_dmabuf(node, formats);
+    }
+
+    /// Has `importer` import clients' dmabufs from now on, ahead of the first
+    /// picture that shows them.
+    pub fn use_importer(&mut self, importer: Importer) {
+        self.server.shared.importer = Some(importer);
     }
 
     /// Stands `fake` in for the kernel: for whether clients' buffers are

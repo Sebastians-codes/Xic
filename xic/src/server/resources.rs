@@ -194,6 +194,8 @@ pub struct Resources {
     pub sync: Sync,
     /// Every dmabuf plane it has us hold keeps a clone.
     pub planes: Counted,
+    /// The same for every import made ahead.
+    pub early: Counted,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
     /// The serial of the last pointer `enter` it was sent: what it names to

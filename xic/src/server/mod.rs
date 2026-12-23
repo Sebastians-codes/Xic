@@ -175,6 +175,7 @@ impl Server {
                 answers: Answers::default(),
                 timelines: None,
                 imports: 0,
+                importer: None,
                 tokens: Tokens::default(),
                 foreign: Foreign::default(),
                 cursor: Cursor::Default,

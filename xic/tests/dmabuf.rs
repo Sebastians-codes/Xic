@@ -6,6 +6,7 @@ mod client;
 mod sharing;
 
 use std::os::fd::OwnedFd;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use client::{Scenario, Seen, pool_file, settle};
@@ -13,6 +14,7 @@ use sharing::{NODE, Sharing, TILED, sharing};
 use wire::proto::zwp_linux_buffer_params_v1::error;
 use wire::proto::{Iface, wl_buffer, zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
 use xic::backend::fence::Fake;
+use xic::render::vulkan::ahead::{Ahead, Driver, Handles, Order};
 use xic::surface::dmabuf::{ARGB, XRGB};
 
 #[test]
@@ -126,6 +128,40 @@ fn a_commit_waits_until_its_buffer_is_written() {
     fences.finish(&file).unwrap();
     s.client.pump(&mut s.server);
     assert!(answered(&s, after), "{:?}", s.client.seen);
+}
+
+/// A GPU's driver that makes an import when the test says so, or refuses it.
+struct Slow(Receiver<bool>);
+
+impl Driver for Slow {
+    fn make(&self, _: &Order) -> Option<Handles> {
+        let made = self.0.recv_timeout(Duration::from_secs(1));
+        made.unwrap_or(false).then(Handles::default)
+    }
+
+    fn free(&self, _: Handles) {}
+}
+
+/// Whatever comes of its import, a commit waits for it and for no longer.
+#[test]
+fn a_commit_waits_until_its_buffer_is_imported_or_refused() {
+    for made in [true, false] {
+        let (mut s, fences) = (sharing(4), Fake::default());
+        s.server.use_fences(fences.clone());
+        let (say, said) = channel();
+        let ahead = Ahead::start(Slow(said), Default::default());
+        s.server.use_importer(ahead.importer().clone());
+        let (file, after) = commit_unfinished(&mut s, &fences);
+        fences.finish(&file).unwrap();
+        s.client.pump(&mut s.server);
+        assert!(!answered(&s, after), "the driver is not done");
+        let idle = s.server.turn(Some(Duration::ZERO)).unwrap();
+        assert_eq!(idle, 0, "no spinning");
+        say.send(made).unwrap();
+        s.server.turn(Some(Duration::from_secs(1))).unwrap();
+        s.client.pump(&mut s.server);
+        assert!(answered(&s, after), "{:?}", s.client.seen);
+    }
 }
 
 #[test]

@@ -81,6 +81,7 @@ impl Client {
                     fourcc: XRGB,
                     modifier: export.modifier,
                     planes: planes.collect(),
+                    early: None,
                 }
             })
             .collect();
@@ -174,6 +175,7 @@ fn duplicate(dmabuf: &Dmabuf, serial: u64) -> Dmabuf {
         fourcc: dmabuf.fourcc,
         modifier: dmabuf.modifier,
         planes: planes.collect(),
+        early: None,
     }
 }
 

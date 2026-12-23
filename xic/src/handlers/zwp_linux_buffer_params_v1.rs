@@ -8,8 +8,9 @@ use wire::proto::zwp_linux_buffer_params_v1::{self, Request, error};
 use wire::proto::{Iface, wl_display};
 
 use crate::backend::shm;
+use crate::render::vulkan::ahead::MOST_AHEAD;
 use crate::server::{Cx, DISPLAY, Data, Fault, Object};
-use crate::surface::dmabuf::{Dmabuf, MAX_PLANES_HELD, Params, Plane, Refusal};
+use crate::surface::dmabuf::{Dmabuf, Early, MAX_PLANES_HELD, Params, Plane, Refusal};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<(), Fault> {
     match request {
@@ -115,7 +116,18 @@ fn create(
     cx.send(id, |out| ev::created(out, id, buffer))
 }
 
-fn hold(cx: &mut Cx<'_>, object: u32, dmabuf: Dmabuf) {
+/// Names the buffer `object`, and begins importing it: the driver may take
+/// far longer than a refresh.
+fn hold(cx: &mut Cx<'_>, object: u32, mut dmabuf: Dmabuf) {
+    // Our own count apart, each clone is an import made.
+    if Rc::strong_count(&cx.resources.early) <= MOST_AHEAD
+        && let Some(importer) = &cx.shared.importer
+    {
+        dmabuf.early = importer.begin(&dmabuf).map(|import| Early {
+            import,
+            counted: Rc::clone(&cx.resources.early),
+        });
+    }
     let buffer = cx.resources.shm.add_dmabuf(dmabuf, object);
     cx.resources.set(object, Data::Buffer(buffer));
 }
