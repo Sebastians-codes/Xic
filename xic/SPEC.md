@@ -139,7 +139,13 @@ the M2 layout spec and the default `config.rs`.
 
 Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
 one above another, each strip as it is, over the dimmed wallpaper; windows
-stay live. The same keys, Esc or a click on empty space leave. A click on a
+stay live and keep their sizes. How small depends on what there is to show:
+with one workspace in use and a narrow strip they are drawn large (at most
+0.7), with more workspaces or wider strips smaller (at least 0.3), and past
+that the rows scroll. Each workspace, empty ones too, lies on its own soft
+panel, the current one ringed in the focus ring's colour. Tiles stay visibly
+apart, and a window being carried is lifted a little with a shadow, its
+landing place marked. The same keys, Esc or a click on empty space leave. A click on a
 window focuses it and leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and
 down a column and on to the next workspace, Enter leaves where the focus is,
 and the wheel brings another workspace to the middle. Left drag (with or

@@ -14,6 +14,9 @@ fn told_visible(effects: &[Effect], window: WindowId) -> Option<bool> {
     })
 }
 
+/// A workspace drawn as large as it gets, in the middle of monitor A.
+const MIDDLE: Rect = Rect::new(384, 240, 1792, 1120);
+
 fn drawn(desk: &Desk, n: usize) -> Rect {
     let zoom = desk.layout.zoom(ws(n)).unwrap();
     zoom.rect(monitor_a().rect)
@@ -34,8 +37,9 @@ fn open_stacks_the_monitors_workspaces_around_the_focused_one() {
     open(&mut desk);
     let rows: Vec<_> = desk.layout.overview_rows(&name_a()).collect();
     assert_eq!(rows, [ws(1), ws(2), ws(3), ws(4), ws(5)]);
-    assert_eq!(drawn(&desk, 2), Rect::new(960, 600, 640, 400));
-    assert!(drawn(&desk, 1).bottom() < 600 && drawn(&desk, 3).loc.y > 1000);
+    // With nothing to show but the one, it is as large as they get.
+    assert_eq!(drawn(&desk, 2), MIDDLE);
+    assert!(drawn(&desk, 1).bottom() < MIDDLE.loc.y && drawn(&desk, 3).loc.y > MIDDLE.bottom());
     // The other monitor is as it was.
     assert_eq!(desk.layout.zoom(ws(6)), None);
     assert_eq!(desk.layout.overview_progress(&name_b()), None);
@@ -46,7 +50,7 @@ fn held_part_open_it_is_part_way_there() {
     let mut desk = Desk::new();
     desk.act(Action::OverviewAt(0.5));
     assert_eq!(desk.layout.overview_progress(&name_a()), Some(0.5));
-    assert_eq!(drawn(&desk, 1), Rect::new(480, 300, 1600, 1000));
+    assert_eq!(drawn(&desk, 1), Rect::new(192, 120, 2176, 1360));
     desk.act(Action::OverviewAt(0.0));
     assert_eq!(desk.layout.zoom(ws(1)), None);
 }
@@ -116,8 +120,14 @@ fn up_and_down_go_through_a_stack_and_on_to_the_next_workspace() {
         (desk.layout.current_workspace(), desk.focus()),
         (ws(2), None)
     );
-    // The one with the focus comes to the middle.
-    assert_eq!(drawn(&desk, 2), Rect::new(960, 600, 640, 400));
+    // Both that are to be seen are about the middle: the one with windows and
+    // the one with the focus.
+    let (upper, lower) = (drawn(&desk, 1), drawn(&desk, 2));
+    assert_eq!(
+        (upper.loc.y + lower.bottom()) / 2,
+        800,
+        "{upper:?} {lower:?}"
+    );
     desk.act(Action::OverviewFocus(Vertical::Up));
     assert_eq!(desk.focus(), Some(b));
     desk.act(Action::OverviewFocus(Vertical::Up));
@@ -129,12 +139,12 @@ fn scrolling_moves_the_rows_and_stops_at_the_ends() {
     let mut desk = Desk::new();
     open(&mut desk);
     desk.act(Action::OverviewScroll(Vertical::Down));
-    assert_eq!(drawn(&desk, 2), Rect::new(960, 600, 640, 400));
+    assert_eq!(drawn(&desk, 2), MIDDLE);
     assert_eq!(desk.layout.current_workspace(), ws(1));
     for _ in 0..9 {
         desk.act(Action::OverviewScroll(Vertical::Down));
     }
-    assert_eq!(drawn(&desk, 5), Rect::new(960, 600, 640, 400));
+    assert_eq!(drawn(&desk, 5), MIDDLE);
 }
 
 #[test]
@@ -144,4 +154,55 @@ fn it_goes_with_its_monitor() {
     desk.act(Action::DisconnectMonitor(name_a()));
     assert!(!desk.layout.overview_open());
     assert_eq!(desk.layout.zoom(ws(1)), None);
+}
+
+/// How wide the current workspace is drawn with windows on `rows` of them.
+fn width_with(rows: usize) -> i32 {
+    let mut desk = Desk::new();
+    for n in 1..=rows {
+        desk.go(n);
+        desk.open();
+    }
+    open(&mut desk);
+    drawn(&desk, rows).size.w
+}
+
+#[test]
+fn the_more_there_is_to_show_the_smaller_down_to_a_limit() {
+    let widths = [1, 2, 3, 5].map(width_with);
+    assert_eq!(widths[0], MIDDLE.size.w);
+    assert!(widths[0] > widths[1] && widths[1] > widths[2], "{widths:?}");
+    // Past the smallest they scroll.
+    assert_eq!(widths[3], 768, "{widths:?}");
+}
+
+#[test]
+fn a_strip_wider_than_the_monitor_is_shown_smaller_and_in_the_middle() {
+    let mut desk = Desk::new();
+    let _: [WindowId; 4] = desk.open_n();
+    open(&mut desk);
+    assert!(drawn(&desk, 1).size.w < MIDDLE.size.w);
+    let held = desk.layout.overview_backdrop(ws(1)).unwrap();
+    assert!(held.size.w > drawn(&desk, 1).size.w, "{held:?}");
+    let off = held.loc.x + held.size.w / 2 - 1280;
+    assert!(off.abs() <= 1, "{held:?}");
+}
+
+#[test]
+fn an_empty_workspace_has_a_place_to_drop_on() {
+    let mut desk = Desk::new();
+    open(&mut desk);
+    assert_eq!(desk.layout.overview_backdrop(ws(2)), Some(drawn(&desk, 2)));
+}
+
+#[test]
+fn tiles_are_drawn_apart_only_while_small() {
+    let mut desk = Desk::new();
+    let [a, _, _, b] = desk.open_n();
+    assert_eq!(desk.layout.overview_inset(a), 0);
+    open(&mut desk);
+    let gap = f64::from(desk.layout.overview_inset(b) * 2);
+    let scale = f64::from(drawn(&desk, 1).size.w) / 2560.0;
+    let gaps = f64::from(desk.layout.config().gaps);
+    assert!((gaps + gap) * scale >= 7.0, "{gaps} {gap} {scale}");
 }

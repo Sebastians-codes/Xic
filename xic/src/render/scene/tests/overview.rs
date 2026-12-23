@@ -88,7 +88,7 @@ fn a_fullscreen_window_is_drawn_small_and_covers_nothing() {
     act(&mut layout, Action::Overview(true));
     let scene = painted(&layout);
     assert!(!covers_top(&layout, &named("a")));
-    assert!(wide(&scene)[0].size.w <= A.size.w / 2, "{}", scene.dump());
+    assert!(wide(&scene)[0].size.w < A.size.w, "{}", scene.dump());
     act(&mut layout, Action::Overview(false));
     act(&mut layout, Action::Tick);
     assert!(covers_top(&layout, &named("a")));
@@ -125,5 +125,30 @@ fn what_the_pointer_carries_is_drawn_once_small_and_above_all() {
     let [_, last] = drawn[..] else {
         panic!("{drawn:?}");
     };
-    assert_eq!(last, rect);
+    // Lifted: a little larger, about the same middle.
+    let middle = |r: Rect| (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
+    assert!(
+        last.size.w > rect.size.w && last.size.h > rect.size.h,
+        "{last:?}"
+    );
+    assert_eq!(middle(last), middle(rect), "{last:?} {rect:?}");
+}
+
+#[test]
+fn every_workspace_lies_on_a_panel_and_the_current_one_is_ringed() {
+    let mut layout = two_workspaces();
+    act(&mut layout, Action::Overview(true));
+    let scene = painted(&layout);
+    let (colour, opacity) = config::OVERVIEW_BACKDROP;
+    let soft = |e: &&Element| e.colour == colour && e.opacity == opacity;
+    let panels: Vec<_> = scene.elements.iter().filter(soft).collect();
+    assert_eq!(panels.len(), 2, "{}", scene.dump());
+    let ring = |e: &&Element| {
+        e.corner_radius == config::OVERVIEW_BACKDROP_RADIUS && e.content != Content::Fill
+    };
+    let rings: Vec<_> = scene.elements.iter().filter(ring).collect();
+    let [ring] = rings[..] else {
+        panic!("{}", scene.dump());
+    };
+    assert_eq!(ring.rect, panels[1].rect);
 }
