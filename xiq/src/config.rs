@@ -461,6 +461,11 @@ pub fn dim_on(fills: &[Rgba]) -> Rgba {
     on(fills, dim(), readable::SECONDARY)
 }
 
+/// Small, thin secondary text on `fills`: a little more margin.
+pub fn small_on(fills: &[Rgba]) -> Rgba {
+    on(fills, dim(), readable::SMALL)
+}
+
 /// A coloured word of secondary text on `fills`.
 pub fn quiet_on(fills: &[Rgba], colour: Rgba) -> Rgba {
     on(fills, colour, readable::SECONDARY)

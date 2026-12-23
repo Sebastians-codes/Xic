@@ -35,6 +35,20 @@ fn text_reads_over_the_worst_backdrop() {
 }
 
 #[test]
+fn a_small_label_has_room_for_the_pictures_rounding() {
+    for (bg, fg) in &THEMES[..2] {
+        for alpha in alphas(bg[3]) {
+            let alpha = cover(*bg, alpha, *fg, 1.0);
+            let part = |share: f32| [fg[0], fg[1], fg[2], (f32::from(fg[3]) * share).round() as u8];
+            let side = part(0.08);
+            let ink = lift(*bg, alpha, *fg, &[&[side]], part(0.42), 1.0, SMALL);
+            let read = worst(*bg, alpha, &[&[side]], ink, 1.0);
+            assert!(read >= SECONDARY + 0.1, "{read} {bg:?} {alpha}");
+        }
+    }
+}
+
+#[test]
 fn under_the_ceiling_a_dark_theme_keeps_its_background() {
     for (bg, fg) in &THEMES[..2] {
         // The Frosted look's.
