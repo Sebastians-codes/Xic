@@ -95,7 +95,7 @@ pub use shared::{NewSizes, Shared};
 pub use sync::{Imported, MOST_TIMELINES, Synced};
 pub use visit::Visit;
 pub use windows::PING_TIMEOUT;
-pub use wishes::{About, Order, ShellWish, WindowRef, Wish};
+pub use wishes::{About, Order, ShellWish, WindowRef, Wish, app_hash};
 
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::Fences;
@@ -220,6 +220,13 @@ impl Server {
 
     pub fn client(&self, id: ClientId) -> Option<&Client> {
         self.clients.get(id)
+    }
+
+    /// The client came by this start of the windows opened again.
+    pub fn started(&mut self, id: ClientId, start: u32) {
+        if let Some(client) = self.clients.get_mut(id) {
+            client.resources.start = Some(start);
+        }
     }
 
     /// Reads once from a client's socket. A client that closed or cannot be

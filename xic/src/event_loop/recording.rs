@@ -96,6 +96,13 @@ impl EventLoop {
                     self.record(&Record::Proxy { number });
                 }
             }
+            Input::Reopen(ref session) => self.record(&Record::Reopen(session.clone())),
+            Input::Started(client, start) => {
+                if let Some(client) = self.server.client(client) {
+                    let number = client.number;
+                    self.record(&Record::Started { number, start });
+                }
+            }
             Input::Set { ref key, ref value } => self.record(&Record::Set {
                 key: key.clone(),
                 value: value.clone(),

@@ -1,14 +1,13 @@
 //! `xdg_toplevel`: a window. Interactive moving, resizing, maximizing and
 //! minimizing mean nothing on the strip; they are accepted and answered.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::take;
 
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
 use crate::rules::{Facts, Matched};
-use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish};
+use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish, app_hash};
 use crate::shell::{Above, Kind, Parent, Shape, Toplevel, XdgId};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
@@ -194,6 +193,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     let size = shown_size(cx, xdg);
     let parent = parent(cx, xdg);
     let ruled = matched(cx, xdg);
+    let start = cx.resources.start;
     let Some(t) = toplevel(cx, xdg) else {
         return About::default();
     };
@@ -208,16 +208,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
         parent,
         set: ruled.set,
         app: app_hash(&t.app_id),
-    }
-}
-
-/// An app id as a number that takes no allocation to pass on; 0 with none.
-fn app_hash(app_id: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    app_id.hash(&mut hasher);
-    match app_id.is_empty() {
-        true => 0,
-        false => hasher.finish().max(1),
+        start,
     }
 }
 

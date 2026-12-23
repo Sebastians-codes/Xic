@@ -16,6 +16,7 @@ use super::{EventLoop, Input};
 use crate::backend::control::peer;
 use crate::backend::satellite::Satellite;
 use crate::backend::x_display::XDisplay;
+use crate::config;
 use crate::log::Level;
 use crate::server::ClientId;
 
@@ -54,12 +55,17 @@ impl EventLoop {
     /// process being the one we run.
     pub(super) fn take_client(&mut self, socket: UnixStream) -> io::Result<()> {
         let running = self.xwayland.running.as_ref().map(Satellite::process);
-        let peer = || peer::process(socket.as_fd()).ok();
-        let satellite = running.is_some() && peer() == running;
+        let process = peer::process(socket.as_fd()).ok();
+        let satellite = running.is_some() && process == running;
         let client = self.connect(socket)?;
         if satellite {
             crate::log!(Level::Info, "X11's satellite has connected");
             self.stands_for_many(client);
+        } else if self.desktop.returning().is_some()
+            && let Some(process) = process
+            && let Some(start) = peer::number_given(process, config::REOPENED_VARIABLE)
+        {
+            self.input(Input::Started(client, start));
         }
         Ok(())
     }

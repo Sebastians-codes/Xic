@@ -20,11 +20,27 @@ fn size((w, h): (i32, i32)) -> Size {
 }
 
 impl Desktop {
-    /// Takes a client's window into the layout.
-    pub(super) fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) {
+    /// Takes a client's window into the layout; whether it came back to a
+    /// place it had before a restart, which goes before what rules say.
+    pub(super) fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) -> bool {
         self.clients.arriving = Some((window, about.app));
         let set = about.set;
         let fullscreen = set.fullscreen.unwrap_or(fullscreen);
+        let returned = self.come_back(window, &about);
+        if !returned {
+            self.open(&about, fullscreen);
+        }
+        if let Some(opened) = self.clients.window(window) {
+            self.limit(opened, about.min, about.max);
+        }
+        if fullscreen {
+            self.wish(Wish::Fullscreen { window, on: true }, self.now);
+        }
+        returned
+    }
+
+    fn open(&mut self, about: &About, fullscreen: bool) {
+        let set = &about.set;
         let float = !fullscreen && set.floats(about.dialog);
         let parent = about.parent.and_then(|p| self.clients.window(p));
         let asked = size(set.size.unwrap_or(about.size));
@@ -34,7 +50,7 @@ impl Desktop {
                 size: asked,
                 place: set.place,
                 parent: parent.filter(|_| float),
-                on: dest(&set),
+                on: dest(set),
                 focus: set.focus.unwrap_or(true),
             }),
             (false, true) => Action::OpenFloating {
@@ -43,12 +59,6 @@ impl Desktop {
             },
             (false, false) => Action::OpenWindow,
         });
-        if let Some(opened) = self.clients.window(window) {
-            self.limit(opened, about.min, about.max);
-        }
-        if fullscreen {
-            self.wish(Wish::Fullscreen { window, on: true }, self.now);
-        }
     }
 
     /// Rules match an open window late; it keeps the focus it has or lacks.

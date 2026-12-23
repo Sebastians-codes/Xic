@@ -128,6 +128,10 @@ impl Replayed {
             Record::Rules => Input::Rules,
             Record::Proxy { number } => Input::Proxy(self.peer(number).ok_or_else(damaged)?.id),
             Record::Ready { number } => Input::Ready(self.peer(number).ok_or_else(damaged)?.id),
+            Record::Reopen(session) => Input::Reopen(session),
+            Record::Started { number, start } => {
+                Input::Started(self.peer(number).ok_or_else(damaged)?.id, start)
+            }
             Record::Shown {
                 number,
                 surface,

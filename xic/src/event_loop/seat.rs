@@ -222,32 +222,36 @@ impl EventLoop {
                 self.run_privileged(&config::LOCKER);
                 continue;
             }
-            // Without a socket of our own they would open on the host.
-            let Some(listener) = &self.listener else {
-                crate::log!(Level::Warn, "{spawn:?}: no socket for it to connect to");
-                continue;
-            };
             // The user asked for it: it may take the focus.
             let shared = &mut self.server.shared;
             let token = shared.tokens.grant(shared.now);
-            let x11 = self.xwayland.display();
-            let started = self.spawner.start(config::command(spawn), |command| {
-                listener.child_environment(command);
-                command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
-                if let Some(display) = x11 {
-                    command.env("DISPLAY", format!(":{display}"));
-                }
-                match token {
-                    Some(token) => command.env("XDG_ACTIVATION_TOKEN", token),
-                    None => command.env_remove("XDG_ACTIVATION_TOKEN"),
-                };
-            });
-            match started {
-                Ok(Some(shell)) => self.leave("a bind's shell", shell),
-                Ok(None) => {}
-                Err(error) => crate::log!(Level::Warn, "{spawn:?} could not be started: {error}"),
-            }
+            let token = token.map(|token| ("XDG_ACTIVATION_TOKEN", token));
+            self.run_detached(config::command(spawn), token);
         }
         self.spawns = spawns;
+    }
+
+    /// Starts a program of the user's in the session's environment, and with
+    /// this variable.
+    pub(super) fn run_detached(&mut self, argv: &[&str], with: Option<(&str, String)>) {
+        // Without a socket of our own it would open on the host.
+        let Some(listener) = &self.listener else {
+            crate::log!(Level::Warn, "{argv:?}: no socket for it to connect to");
+            return;
+        };
+        let x11 = self.xwayland.display();
+        let started = self.spawner.start(argv, |command| {
+            listener.child_environment(command);
+            command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
+            if let Some(display) = x11 {
+                command.env("DISPLAY", format!(":{display}"));
+            }
+            command.env_remove("XDG_ACTIVATION_TOKEN").envs(with);
+        });
+        match started {
+            Ok(Some(shell)) => self.leave("a started program's shell", shell),
+            Ok(None) => {}
+            Err(error) => crate::log!(Level::Warn, "{argv:?} could not be started: {error}"),
+        }
     }
 }

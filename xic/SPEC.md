@@ -356,3 +356,22 @@ hidden from them has one, as with Alt+Tab's cards.
   the login screen), then `xiq` (the bar). xic starts it again when it ends,
   with a new connection, 0.1 s later the first time.
 - No hotkey overlay.
+
+### Opening the windows of before a restart again
+
+- Which windows are open, and where, is noted down a while after it changes
+  and at a quit in order. The next session starts their apps again once it is
+  unlocked (at once, if it starts with no lock), each window at its place and
+  size on its workspace and monitor. A monitor that is gone is as in a session
+  that loses it.
+- An app is started by its desktop entry, or by its program if that ran
+  without arguments; a window that has neither stays closed. Nothing is noted
+  of titles, contents, arguments or folders.
+- A terminal emulator (by its entry's categories) is started once for each
+  window, any other app once for each process: browsers bring their other
+  windows back themselves, and those find their places too.
+- Left out: games, dialogs and other windows with a parent, xic's own helpers,
+  and what a rule leaves out.
+- At most four starts are waited for at a time, the workspace in front first.
+  The focus is as it was, but once a key or button was pressed no returning
+  window takes it. Places nobody came for lapse after a minute.

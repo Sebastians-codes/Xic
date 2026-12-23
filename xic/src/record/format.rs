@@ -74,6 +74,13 @@ pub enum Record<'a> {
     Proxy {
         number: u64,
     },
+    /// The windows about to come back after a restart, as text.
+    Reopen(String),
+    /// The client came by this start of those.
+    Started {
+        number: u64,
+        start: u32,
+    },
     /// What a held commit waited for happened.
     Ready {
         number: u64,
@@ -222,6 +229,15 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         Record::Proxy { number } => {
             out.push(24);
             put64(out, *number);
+        }
+        Record::Reopen(session) => {
+            out.push(26);
+            put_text(out, session);
+        }
+        Record::Started { number, start } => {
+            out.push(27);
+            put64(out, *number);
+            put32(out, *start);
         }
         Record::Blurs(can) => {
             out.push(18);
@@ -389,6 +405,11 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         24 => Record::Proxy {
             number: body.u64()?,
         },
+        26 => Record::Reopen(text_of(body, crate::reopen::MOST_TEXT)?),
+        27 => Record::Started {
+            number: body.u64()?,
+            start: body.u32()?,
+        },
         18 => Record::Blurs(body.flag()?),
         17 => Record::Answer(sharing::answer(body)?),
         14 => Record::Set {
@@ -406,8 +427,12 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
 
 /// A string as the wire could carry it.
 fn text(body: &mut Bytes<'_>) -> Option<String> {
+    text_of(body, MOST_BYTES)
+}
+
+fn text_of(body: &mut Bytes<'_>, most: usize) -> Option<String> {
     let length = body.u32()? as usize;
-    let bytes = body.take(length).filter(|b| b.len() <= MOST_BYTES)?;
+    let bytes = body.take(length).filter(|b| b.len() <= most)?;
     String::from_utf8(bytes.to_vec()).ok()
 }
 

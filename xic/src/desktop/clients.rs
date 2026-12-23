@@ -168,13 +168,19 @@ impl Desktop {
                 window,
                 fullscreen,
                 settle,
-                about,
+                mut about,
             } => match settle {
                 true => {
+                    // One coming back takes the keyboard from nobody.
+                    if self.returns(&about) {
+                        about.set.focus = Some(false);
+                    }
                     self.clients.settling.wait(window, fullscreen, about, now);
                     self.clients.turn_keyboard();
                 }
-                false => self.arrive(window, fullscreen, about),
+                false => {
+                    self.arrive(window, fullscreen, about);
+                }
             },
             Wish::App { window, app } => {
                 let found = self.clients.windows.iter_mut().find(|w| w.1 == window);
@@ -217,6 +223,9 @@ impl Desktop {
                 }
             }
             Wish::Unmapped(client) => {
+                if let Some(returning) = &mut self.returning {
+                    returning.closed(client);
+                }
                 let had = self.clients.settling.keyboard == Some(client);
                 if self.clients.settling.forget(client) {
                     if had {
@@ -270,13 +279,14 @@ impl Desktop {
         if settling.due().is_none_or(|due| due > self.now) {
             return;
         }
-        let at = settling.keyboard.or(self.clients.focused);
+        let mut at = settling.keyboard.or(self.clients.focused);
         let told = self.clients.orders.len();
         // A rule may send the one with the keyboard elsewhere.
         let mut sent = false;
         while let Some(waited) = self.clients.settling.take_due(self.now) {
             sent |= Some(waited.window) == at && waited.about.set.sends();
-            self.arrive(waited.window, waited.fullscreen, waited.about);
+            let returned = self.arrive(waited.window, waited.fullscreen, waited.about);
+            at = at.filter(|&w| !returned || w != waited.window);
         }
         let here = self.layout.current_workspace();
         let window = at.and_then(|at| self.clients.window(at));

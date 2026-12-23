@@ -172,9 +172,11 @@ plugins, no scripting. Features are switched by `const` bools in
   either waiting, up to 32 ms while another program starts on the GPU;
   one thread writes the log (`backend/log_writer.rs`), since a write to the
   session's log file can block for hundreds of milliseconds on a busy ext4
-  journal; and one, alive for a single write, puts the note of the open windows
-  on the disk (`backend/state_file.rs`), whose sync took up to 1.3 s there. Any other thread needs a recorded decision and a measurement
-  showing why.
+  journal; and one, alive for a single read or write, takes the note of the
+  open windows
+  from the disk (and the desktop entries with it) or puts it there
+  (`backend/state_file.rs`), whose sync took up to 1.3 s there. Any other
+  thread needs a recorded decision and a measurement showing why.
 - The loop runs at nice -11 once started (`backend/priority.rs`, the waiter
   thread too), with reset-on-fork so that programs and the driver's threads
   stay at 0. **Never realtime:** with `SCHED_RR` xic hung at exit inside
@@ -329,6 +331,17 @@ starts with no rules, so tests say their own (`EventLoop::use_rules`);
 `start_look` takes the config's by an input, which recordings hold.
 Whether a window is a game is asked of `Server::is_game` (`server/game.rs`),
 and nowhere worked out a second time.
+
+## Opening windows again
+
+`reopen/` is pure: the note's text, which programs start (`plan.rs`), when
+(`starts.rs`) and whose place a window takes (`returning.rs`). The beginning
+is one input holding the note (`Input::Reopen`), and who came for which start
+another (`Input::Started`), so a recording replays without files or programs.
+A started program is known by `XIC_REOPENED` in its environment, read from
+`/proc` only while windows return and taken from all else xic starts. The note
+holds no titles and no arguments: keep it so. The old one is not written over
+until all are back.
 
 ## Drags
 

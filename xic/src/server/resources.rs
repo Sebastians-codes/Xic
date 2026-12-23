@@ -179,6 +179,8 @@ pub struct Hold {
 
 #[derive(Debug, Default)]
 pub struct Resources {
+    /// The start that brought this client back after a restart, if it said.
+    pub start: Option<u32>,
     pub hold: Option<Hold>,
     /// Requests ran since it was last told where its surfaces are, which
     /// they may have changed.

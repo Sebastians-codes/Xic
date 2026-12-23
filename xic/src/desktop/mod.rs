@@ -23,6 +23,7 @@ pub mod picker;
 mod picking;
 mod pointer;
 mod repeat;
+mod returning;
 mod ruled;
 pub mod settings;
 mod settling;
@@ -39,6 +40,7 @@ use crate::input::bindings::{self, Held, Spawn};
 use crate::night::Night;
 use crate::render::overlay::Overlay;
 use crate::render::scene::{self, Cover, Look, Stage};
+use crate::reopen::Returning;
 use crate::server::Order;
 use clients::{Clients, Deed};
 use fades::Fades;
@@ -104,6 +106,8 @@ pub struct Desktop {
     /// The layout may have changed since the shell was told of it.
     changed: bool,
     moved: Moved,
+    /// After a restart, for a while.
+    returning: Option<Returning>,
     /// Whether a resting overview's titles are up.
     titled: bool,
     quit: bool,
@@ -181,6 +185,7 @@ impl Desktop {
             applied: 0,
             changed: false,
             moved: Moved::default(),
+            returning: None,
             titled: false,
             quit: false,
             locked: false,
@@ -263,6 +268,7 @@ impl Desktop {
     pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
         self.hiding.heard(event, now);
+        self.returning_heard(event);
         if self.picked(event) {
             return;
         }

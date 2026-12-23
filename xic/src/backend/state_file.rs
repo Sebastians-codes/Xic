@@ -1,6 +1,6 @@
 //! The file the open windows are remembered in. It is the user's alone, and
-//! is written off the loop, by a thread that lives for one write: a sync
-//! waits for the disk, on a busy one for more than a second.
+//! is read and written off the loop, by a thread that lives for one of the
+//! two: a sync waits for the disk, on a busy one for more than a second.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
 use crate::log::Level;
-use crate::reopen;
+use crate::reopen::{self, MOST_TEXT, Plan};
+
+use super::desktop_entries;
 
 /// What is to be written.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -26,6 +28,32 @@ pub fn usual(state: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     let state = state.filter(|p| p.is_absolute());
     let state = state.or_else(|| Some(home?.join(".local/state")))?;
     Some(state.join("xic/reopen"))
+}
+
+/// Starts reading `path` and working out what to start for the windows in it,
+/// by the desktop entries in `folders`; nothing if none were remembered.
+pub fn start_reading(path: PathBuf, folders: Vec<PathBuf>) -> io::Result<JoinHandle<Option<Plan>>> {
+    std::thread::Builder::new()
+        .name("xic-reopen".into())
+        .spawn(move || match read(&path, &folders) {
+            Ok(plan) => Some(plan),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                crate::log!(Level::Warn, "no windows are opened again: {error}");
+                None
+            }
+        })
+}
+
+fn read(path: &Path, folders: &[PathBuf]) -> io::Result<Plan> {
+    let mut text = String::new();
+    // What is cut off lacks its end, and is refused.
+    let file = File::open(path)?.take(MOST_TEXT as u64);
+    { file }.read_to_string(&mut text)?;
+    let session = reopen::parse(&text).map_err(|e| io::Error::other(e.to_string()))?;
+    let entries = desktop_entries::scan(folders);
+    let there = |program: &str| Path::new(program).is_file();
+    Ok(reopen::plan(session, &entries, there))
 }
 
 /// Starts writing `note` to `path`.

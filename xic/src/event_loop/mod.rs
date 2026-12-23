@@ -122,6 +122,10 @@ pub enum Input {
     Gone(ClientId),
     /// The client stands for many programs: X11's satellite.
     Proxy(ClientId),
+    /// These windows, as text, are about to come back after a restart.
+    Reopen(String),
+    /// The client came by this start of those.
+    Started(ClientId, u32),
 }
 
 pub struct EventLoop {
@@ -385,6 +389,8 @@ impl EventLoop {
             Input::Bytes(id, bytes, fds) => self.server.feed(id, &bytes, fds),
             Input::Gone(id) => self.server.remove(id),
             Input::Proxy(id) => self.server.shared.proxy = Some(id),
+            Input::Reopen(session) => self.reopen(&session),
+            Input::Started(id, start) => self.server.started(id, start),
             Input::Readable(id) => self.readable(id),
             Input::Writable(id) => {
                 self.server.flush(id);

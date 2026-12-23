@@ -1,11 +1,16 @@
 //! Reopening after a restart: what is remembered of the open windows, as
-//! text, and when it is to be written. Pure: files, programs and clocks are
-//! others' (`backend/state_file.rs`, `event_loop/reopen.rs`).
+//! text, when it is to be written, what is started for it and which window
+//! gets which place. Pure: files, programs and clocks are others'
+//! (`backend/state_file.rs`, `event_loop/reopen.rs`).
 //!
 //! What is remembered never says what a window showed: no title, no contents,
 //! no arguments, folder or environment of a program.
 
 mod due;
+pub mod entries;
+mod plan;
+mod returning;
+mod starts;
 mod text;
 
 #[cfg(test)]
@@ -14,6 +19,9 @@ mod tests;
 use layout::{MonitorId, Stand};
 
 pub use due::Due;
+pub use plan::{Plan, plan};
+pub use returning::{LAPSE, Place, Returning, SETTLED};
+pub use starts::Starts;
 pub use text::{Damaged, MOST_TEXT, end, parse, program, write};
 
 /// The most windows remembered.

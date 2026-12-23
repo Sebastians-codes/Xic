@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use xic::args::{self, Command};
 use xic::backend::clock::Clock;
 use xic::backend::control::client::{self, Named};
+use xic::backend::desktop_entries;
 use xic::backend::drm::vt;
 use xic::backend::gpu_choice;
 use xic::backend::limits;
@@ -98,6 +99,7 @@ fn nested(demo: u32) -> io::Result<()> {
     server.use_system_randomness()?;
     if let Some(file) = variable(config::REOPEN_VARIABLE).filter(|f| !f.is_empty()) {
         server.remember_windows(file.into());
+        server.reopen_windows(entry_folders());
     }
     server.wait_for_monitor()?;
     // The host draws the pointer; captures of the window need one of ours.
@@ -155,12 +157,19 @@ fn on_the_display() -> io::Result<()> {
         .or_else(|| state_file::usual(among("XDG_STATE_HOME"), among("HOME")));
     if let Some(file) = file {
         server.remember_windows(file);
+        server.reopen_windows(entry_folders());
     }
     server.start_output();
     if variable(config::PANIC_VARIABLE).is_some() {
         server.panic_after(config::PANIC_AFTER);
     }
     serve(server, locked.then_some(&config::BOOT_LOCKER), true)
+}
+
+/// Where the desktop entries are that start apps again.
+fn entry_folders() -> Vec<std::path::PathBuf> {
+    let [data, home, others] = ["XDG_DATA_HOME", "HOME", "XDG_DATA_DIRS"].map(std::env::var_os);
+    desktop_entries::folders(data, home, others)
 }
 
 /// The pointer, with the user's cursor theme.

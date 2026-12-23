@@ -96,6 +96,8 @@ impl Listener {
         command.env_remove(config::ON_READY_VARIABLE);
         // What this xic's own login was started with is not theirs.
         command.env_remove(config::LOCK_VARIABLE);
+        // One start's alone.
+        command.env_remove(config::REOPENED_VARIABLE);
         for variable in config::SESSION_VARIABLES {
             command.env_remove(variable);
         }

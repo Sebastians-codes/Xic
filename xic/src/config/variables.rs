@@ -31,6 +31,10 @@ pub const NESTED_BUS_VARIABLE: &str = "XIC_NESTED_BUS";
 /// Set for what xic starts: where `xic dump` and `xic set` reach this xic.
 pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
 
+/// Tells a program started again after a restart of xic which start it is, to
+/// be read back from the process that then connects.
+pub const REOPENED_VARIABLE: &str = "XIC_REOPENED";
+
 /// On a terminal: any value starts with the screen covered and the locker
 /// started, as the login session does, which is logged in without a password.
 pub const LOCK_VARIABLE: &str = "XIC_LOCK_AT_START";

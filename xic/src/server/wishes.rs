@@ -1,6 +1,8 @@
 //! What passes between the clients' windows and whatever arranges them:
 //! wishes go out of the server, orders come in.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use crate::input::touchpad::Gesture;
 use crate::rules::Set;
 use crate::shell::XdgId;
@@ -40,6 +42,18 @@ pub struct About {
     pub set: Set,
     /// A hash of its app id; 0 with none.
     pub app: u64,
+    /// The start its program came by, after a restart of xic.
+    pub start: Option<u32>,
+}
+
+/// An app id as a number that takes no allocation to pass on; 0 with none.
+pub fn app_hash(app_id: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    app_id.hash(&mut hasher);
+    match app_id.is_empty() {
+        true => 0,
+        false => hasher.finish().max(1),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
