@@ -1,0 +1,150 @@
+//! Windows opened, or later put, as a rule says.
+
+use super::*;
+use crate::{Change, Dest, Opening, Size};
+
+fn how(float: bool) -> Opening {
+    Opening {
+        float,
+        size: Size { w: 300, h: 200 },
+        place: None,
+        parent: None,
+        on: None,
+        focus: true,
+    }
+}
+
+/// The window the last action opened.
+fn open(desk: &mut Desk, how: Opening) -> WindowId {
+    let opened = desk.act(Action::Open(how)).iter().find_map(|e| match *e {
+        Effect::Opened(window) => Some(window),
+        _ => None,
+    });
+    opened.unwrap()
+}
+
+#[test]
+fn opening_places_a_float_in_the_room_it_leaves() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let mut to = how(true);
+    to.place = Some((100, 0));
+    let window = open(&mut desk, to);
+    let r = desk.rect(window);
+    assert_eq!((r.size.w, r.size.h), (300, 200));
+    assert_eq!((r.right(), r.loc.y), (work.right(), work.loc.y));
+}
+
+#[test]
+fn opening_elsewhere_leaves_the_user_where_they_are() {
+    let mut desk = Desk::new();
+    let [a] = desk.open_n();
+    let mut to = how(false);
+    to.on = Some(Dest::Workspace(ws(2)));
+    let window = open(&mut desk, to);
+    assert_eq!(desk.layout.workspace_of(window), Some(ws(2)));
+    assert_eq!(desk.focus(), Some(a));
+    desk.go(2);
+    assert_eq!(desk.focus(), Some(window));
+}
+
+#[test]
+fn opening_on_a_monitor_takes_what_it_shows() {
+    let mut desk = Desk::new();
+    let shown = desk.layout.shown_on(&name_b()).unwrap();
+    let mut to = how(false);
+    to.on = Some(Dest::Monitor(name_b().id));
+    let window = open(&mut desk, to);
+    assert_eq!(desk.layout.workspace_of(window), Some(shown));
+}
+
+#[test]
+fn opening_without_focus_leaves_it_where_it_was() {
+    let mut desk = Desk::new();
+    let [a] = desk.open_n();
+    for float in [false, true] {
+        let mut to = how(float);
+        to.focus = false;
+        open(&mut desk, to);
+        assert_eq!(desk.focus(), Some(a), "float {float}");
+    }
+}
+
+#[test]
+fn changing_floats_moves_and_places_an_open_window() {
+    let mut desk = Desk::new();
+    let [a, b] = desk.open_n();
+    let to = Change {
+        float: Some(true),
+        size: Some(Size { w: 300, h: 200 }),
+        place: Some((0, 0)),
+        on: Some(Dest::Workspace(ws(3))),
+    };
+    desk.act(Action::Change { window: b, to });
+    assert_eq!(desk.layout.workspace_of(b), Some(ws(3)));
+    assert_eq!(desk.focus(), Some(a));
+    desk.go(3);
+    let work = desk.layout.focused_info().unwrap().work;
+    let r = desk.rect(b);
+    assert_eq!((r.loc, r.size.w, r.size.h), (work.loc, 300, 200));
+}
+
+#[test]
+fn a_float_opened_without_a_place_keeps_to_the_middle() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let size = Size { w: 500, h: 400 };
+    let window = open(&mut desk, how(true));
+    desk.act(Action::ClientResized {
+        window,
+        size,
+        answer: false,
+    });
+    let at = desk.rect(window).loc;
+    let middle = (
+        work.loc.x + (work.size.w - size.w) / 2,
+        work.loc.y + (work.size.h - size.h) / 2,
+    );
+    assert_eq!((at.x, at.y), middle);
+}
+
+#[test]
+fn a_float_opened_at_a_place_stays_there() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let mut to = how(true);
+    to.place = Some((0, 0));
+    let window = open(&mut desk, to);
+    let size = Size { w: 500, h: 400 };
+    desk.act(Action::ClientResized {
+        window,
+        size,
+        answer: false,
+    });
+    assert_eq!(desk.rect(window).loc, work.loc);
+}
+
+#[test]
+fn a_float_given_only_a_size_later_keeps_to_the_middle() {
+    let mut desk = Desk::new();
+    let work = desk.layout.focused_info().unwrap().work;
+    let window = open(&mut desk, how(true));
+    let size = Size { w: 500, h: 400 };
+    let to = Change {
+        size: Some(size),
+        ..Change::default()
+    };
+    desk.act(Action::Change { window, to });
+    let size = Size { w: 600, h: 300 };
+    desk.act(Action::ClientResized {
+        window,
+        size,
+        answer: false,
+    });
+    let at = desk.rect(window).loc;
+    let middle = (
+        work.loc.x + (work.size.w - size.w) / 2,
+        work.loc.y + (work.size.h - size.h) / 2,
+    );
+    assert_eq!((at.x, at.y), middle);
+}

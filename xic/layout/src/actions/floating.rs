@@ -106,6 +106,8 @@ impl Layout {
         }
         if let Some(state) = self.windows.get_mut(window) {
             state.from_float = false;
+            // Docked, it is the scratchpad's no more.
+            state.scratched &= on;
         }
         match on {
             true => self.lift(ws, window),

@@ -75,7 +75,7 @@ fn scene(layout: &Layout, fades: &Fades, now: Duration) -> Scene {
         now,
     };
     let sources = Sources {
-        paint: |_| Paint::Client { opaque: false },
+        paint: |_| Paint::Client { opacity: None },
         contents: |_, rect, popups: bool, out: &mut Vec<Element>| {
             if !popups {
                 out.push(Element::new(Content::Fill, rect, 1));
@@ -87,7 +87,7 @@ fn scene(layout: &Layout, fades: &Fades, now: Duration) -> Scene {
             kept.clip = Some(rect);
             out.push(kept);
         },
-        opaque: |_| false,
+        opacity: |_| None,
     };
     build(&mut scene, stage, sources);
     scene

@@ -61,6 +61,9 @@ impl Layout {
         for (i, ws) in self.workspaces.iter().enumerate() {
             self.write_workspace(out, WorkspaceId(i), ws)?;
         }
+        if !self.scratch.is_empty() {
+            writeln!(out, "scratchpad {:?}", self.scratch)?;
+        }
         Ok(())
     }
 

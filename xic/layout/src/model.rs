@@ -28,6 +28,8 @@ pub struct Window {
     pub(crate) from_float: bool,
     /// The window it was opened for, which gets the focus back.
     pub(crate) parent: Option<WindowId>,
+    /// It is of the scratchpad, hidden or in sight.
+    pub(crate) scratched: bool,
 }
 
 pub struct Layout {
@@ -36,6 +38,8 @@ pub struct Layout {
     /// One per configured workspace, same order.
     pub(crate) workspaces: Vec<Workspace>,
     pub(crate) monitors: Vec<Monitor>,
+    /// The windows the scratchpad hides, the next to be shown first.
+    pub(crate) scratch: Vec<WindowId>,
     /// Index of the monitor with keyboard focus.
     pub(crate) focused: usize,
     /// The focused workspace; still meaningful with no monitor connected.
@@ -73,6 +77,7 @@ impl Layout {
             windows: Slots::default(),
             workspaces,
             monitors: Vec::new(),
+            scratch: Vec::new(),
             focused: 0,
             current: WorkspaceId(0),
             remembered: Vec::new(),

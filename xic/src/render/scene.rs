@@ -93,9 +93,9 @@ pub enum Plane {
 pub enum Paint {
     /// A demo window.
     Demo { colour: u32, number: u32 },
-    /// A client's: what it shows is asked for. An `opaque` one is not seen
-    /// through, whatever windows' opacity is.
-    Client { opaque: bool },
+    /// A client's: what it shows is asked for. One with an `opacity` has that
+    /// whatever windows' is.
+    Client { opacity: Option<f32> },
 }
 
 /// Whether the window a monitor's workspace has focused is fullscreen, and so
@@ -202,8 +202,8 @@ pub struct Sources<P, C, L, K, O> {
     pub contents: C,
     pub layers: L,
     pub kept: K,
-    /// Whether a client window is never seen through.
-    pub opaque: O,
+    /// The strength a client window has of its own.
+    pub opacity: O,
 }
 
 /// Rebuilds `scene` with what the stage's monitor shows; popups and what is
@@ -214,7 +214,7 @@ where
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     L: FnMut(Plane, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let mut sources = sources;
     let Stage {

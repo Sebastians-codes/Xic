@@ -19,6 +19,7 @@ pub mod night;
 pub mod pace;
 pub mod record;
 pub mod render;
+pub mod rules;
 #[cfg(test)]
 mod scratch;
 #[cfg(test)]

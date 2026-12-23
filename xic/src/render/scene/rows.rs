@@ -24,7 +24,7 @@ where
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let layout = stage.layout;
     let found = |id| Some((id, layout.workspace(id)?));
@@ -64,13 +64,13 @@ fn current<P, C, L, K, O>(
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let Sources {
         paint,
         contents,
         kept,
-        opaque,
+        opacity,
         ..
     } = sources;
     if let Some((_, w)) = workspace {
@@ -79,7 +79,7 @@ fn current<P, C, L, K, O>(
     // Closing tiles and the tiles' rings lie beneath the floats; what closes
     // of the floats, and of a fullscreen window over them, lies above.
     let under = |c: &Closing| !c.floating && !c.fullscreen;
-    closing(elements, stage, kept, opaque, under);
+    closing(elements, stage, kept, opacity, under);
     // The hint of what is carried across the overview goes with it, on top.
     let in_row = stage.layout.carried_small().is_none();
     let mut hint = in_row.then(|| drop_hint(stage)).flatten();
@@ -87,7 +87,7 @@ fn current<P, C, L, K, O>(
         rings(elements, stage, workspace.1, paint);
         floats(elements, stage, workspace, paint, contents, true, &mut hint);
     }
-    closing(elements, stage, kept, opaque, |c| !under(c));
+    closing(elements, stage, kept, opacity, |c| !under(c));
     // A hint on a monitor the carried window is not of goes here.
     elements.extend(hint.into_iter().flatten());
 }
@@ -104,7 +104,7 @@ fn overview<P, C, L, K, O>(
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let layout = stage.layout;
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
@@ -159,7 +159,7 @@ pub(super) fn lifted<P, C, L, K, O>(
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let Some((window, full, drawn)) = stage.layout.carried_small() else {
         return;

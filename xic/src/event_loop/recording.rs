@@ -89,6 +89,7 @@ impl EventLoop {
             Input::Entropy(bytes) => self.record(&Record::Entropy(bytes)),
             Input::RendererBlurs(can) => self.record(&Record::Blurs(can)),
             Input::Cover => self.record(&Record::Cover),
+            Input::Rules => self.record(&Record::Rules),
             Input::Proxy(client) => {
                 if let Some(client) = self.server.client(client) {
                     let number = client.number;

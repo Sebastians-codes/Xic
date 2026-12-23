@@ -51,6 +51,9 @@ pub(super) fn step(at: usize, len: usize, forward: bool) -> Option<usize> {
 
 impl Layout {
     pub(super) fn activate(&mut self, window: WindowId) {
+        if self.scratch.contains(&window) {
+            return self.unstash(window);
+        }
         let Some(ws) = self.workspace_of(window) else {
             return;
         };

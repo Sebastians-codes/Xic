@@ -1,0 +1,44 @@
+//! Window rules (SPEC.md, Window rules). `xic windows` shows each open
+//! window's app id and title, to write one by.
+
+use crate::rules::{Rule, Set};
+
+const FLOAT: Set = Set {
+    float: Some(true),
+    ..Set::NONE
+};
+
+/// A video in a corner, over what is being done, which keeps the keys.
+const CORNER: Set = Set {
+    place: Some((100, 100)),
+    focus: Some(false),
+    ..FLOAT
+};
+
+const fn titled(title: &'static str, set: Set) -> Rule {
+    Rule {
+        title: Some(title),
+        set,
+        ..Rule::ANY
+    }
+}
+
+const fn app(app_id: &'static str, set: Set) -> Rule {
+    Rule {
+        app_id: Some(app_id),
+        set,
+        ..Rule::ANY
+    }
+}
+
+/// Of two that set the same, the later wins.
+pub const RULES: &[Rule] = &[
+    // Firefox's picture-in-picture, and Chromium's.
+    titled("Picture-in-Picture", CORNER),
+    titled("Picture in picture", CORNER),
+    // File pickers, which may come with no parent to float over.
+    app("xdg-desktop-portal-gtk", FLOAT),
+    app("org.freedesktop.impl.portal.desktop.*", FLOAT),
+    app("org.gnome.Calculator", FLOAT),
+    app("org.kde.kcalc", FLOAT),
+];
