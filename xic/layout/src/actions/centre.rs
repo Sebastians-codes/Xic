@@ -74,6 +74,19 @@ impl Layout {
         true
     }
 
+    /// Has a float that was just given a spot keep to the middle from now on.
+    pub(super) fn keep_centred(&mut self, window: WindowId) {
+        let spot = self.windows.get_mut(window).and_then(|s| s.spot.as_mut());
+        let Some(spot) = spot else {
+            return;
+        };
+        spot.centred = Some(Centred {
+            wanted: spot.size,
+            over: None,
+        });
+        self.centre_again(window, None);
+    }
+
     /// Follows a parent, or a screen, that is of another size than it was.
     pub(crate) fn centre_floats(&mut self, ws: WorkspaceId) {
         for at in 0..self.workspaces[ws.0].floating.len() {
