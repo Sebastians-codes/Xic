@@ -6,7 +6,7 @@
 //! registry is how xiq knows it runs on xic. There is no fd of its own to
 //! watch. xic sends what changed, each batch ending in `done`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::RawFd;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -251,9 +251,10 @@ pub struct Xic {
     state: CompState,
     settings: Vec<Setting>,
     saved: Saved,
-    /// Saved names xic has not yet been seen to hold at the saved value:
-    /// sent again after an unlock.
-    untaken: BTreeSet<String>,
+    /// What was asked to be set that xic has not yet been seen to hold:
+    /// sent again after an unlock. It drops what it is sent from when it
+    /// covers the screen, which it says only later.
+    untaken: BTreeMap<String, String>,
     unlocked: bool,
 }
 
@@ -265,18 +266,29 @@ impl Xic {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        let untaken: BTreeSet<String> = saved.all().map(|(name, _)| name.to_string()).collect();
-        send_saved(&shell, &saved, &untaken);
+        let untaken = saved.all().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        send_untaken(&shell, &untaken);
         Xic { shell, link, state: CompState::default(), settings: Vec::new(), saved, untaken, unlocked: false }
     }
 }
 
-/// Sets what is saved, of the names in `only`. A name or value xic has no
-/// use for it refuses, alone; while the screen is covered it drops them all.
-fn send_saved(shell: &XicShellV1, saved: &Saved, only: &BTreeSet<String>) {
+impl Xic {
+    /// Keeps `value` to be sent again until xic is seen to hold it. One it
+    /// is told to hold already, with nothing else on the way, needs no more.
+    fn await_taken(&mut self, name: &str, value: &str) {
+        let held = self.settings.iter().any(|s| s.name == name && s.value == value);
+        if saved::ours(name) && (!held || self.untaken.contains_key(name)) {
+            self.untaken.insert(name.to_string(), value.to_string());
+        }
+    }
+}
+
+/// Sets what xic has not taken. A name or value it has no use for it
+/// refuses, alone; while the screen is covered it drops them all.
+fn send_untaken(shell: &XicShellV1, untaken: &BTreeMap<String, String>) {
     if shell.version() >= SETTINGS_SINCE {
-        for (name, value) in saved.all().filter(|(name, _)| only.contains(*name)) {
-            shell.set(name.to_string(), value.to_string());
+        for (name, value) in untaken {
+            shell.set(name.clone(), value.clone());
         }
     }
 }
@@ -302,13 +314,13 @@ impl Backend for Xic {
             // Once seen it has been taken, and is not sent again: what
             // `xic set` tries out after that holds.
             for s in settings {
-                if self.saved.get(&s.name) == Some(s.value.as_str()) {
+                if self.untaken.get(&s.name) == Some(&s.value) {
                     self.untaken.remove(&s.name);
                 }
             }
         }
         if unlocked {
-            send_saved(&self.shell, &self.saved, &self.untaken);
+            send_untaken(&self.shell, &self.untaken);
         }
         let Some((state, settings)) = news else { return Ok(unlocked) };
         let changed = state != self.state || settings != self.settings;
@@ -367,8 +379,7 @@ impl Backend for Xic {
 
     fn keep_setting(&mut self, name: &str, value: &str) {
         self.set_setting(name, value);
-        // (Set from the page, so unlocked: there is nothing to send later.)
-        self.untaken.remove(name);
+        self.await_taken(name, value);
         // Back at its default it is not a change any more, so that a later
         // default reaches it.
         let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.as_deref());
@@ -380,12 +391,21 @@ impl Backend for Xic {
 
     fn forget_setting(&mut self, name: &str) {
         let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.clone());
-        if let Some(value) = default {
-            self.set_setting(name, &value);
+        let themed = theme::NAMES.contains(&name);
+        match default {
+            Some(value) => {
+                self.set_setting(name, &value);
+                // The theme, not the default, is to stand for its colours.
+                match themed {
+                    true => drop(self.untaken.remove(name)),
+                    false => self.await_taken(name, &value),
+                }
+            }
+            None => drop(self.untaken.remove(name)),
         }
         self.saved.remove(name);
         // The theme's colours take over again once xic has told of this.
-        if theme::NAMES.contains(&name) {
+        if themed {
             self.link.heard().themed = None;
         }
     }

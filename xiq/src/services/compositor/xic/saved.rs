@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 /// Whether `name` is kept here. The night light's are not: it saves its own
 /// (`nightlight.json`) and takes over what the page sets, and two owners would
 /// undo each other.
-fn ours(name: &str) -> bool {
+pub(super) fn ours(name: &str) -> bool {
     !name.starts_with("night-")
 }
 
