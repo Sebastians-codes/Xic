@@ -251,6 +251,18 @@ fn the_pair_in_use_is_kept_and_not_one_that_was_never_tried() {
 }
 
 #[test]
+fn a_failed_build_is_tried_again_at_the_next_sync() {
+    let (root, home) = updating("failed");
+    let cargo = home.join(".cargo/bin/cargo");
+    program(&cargo, "[ \"$1\" != install ]");
+    for _ in 0..2 {
+        assert!(!install(&root, &home, &["xic", "--check"]));
+        assert!(!install(&root, &home, &["xic"]));
+    }
+    assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
+}
+
+#[test]
 fn going_back_puts_both_back_until_the_sources_change() {
     let (root, home) = updating("back");
     let back = || {
@@ -268,15 +280,25 @@ fn going_back_puts_both_back_until_the_sources_change() {
     assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
     assert!(install(&root, &home, &["xic", "--check"]), "brought back");
     assert!(install(&root, &home, &["xiq", "--check"]), "brought back");
-    // Each is held by itself until it changes, also before going back, and
+    // A change to either is a new pair, also one made before going back, and
     // going back once more.
     write(&root.join("xiq/src/main.rs"), "two");
     for _ in 0..2 {
-        assert!(install(&root, &home, &["xic", "--check"]), "brought back");
+        assert!(!install(&root, &home, &["xic", "--check"]), "held");
         assert!(!install(&root, &home, &["xiq", "--check"]), "held");
         assert!(back());
     }
     assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
+    // A sync that got only xiq in, xic's turn never come: neither comes back.
+    write(&home.join("next"), "cccccccccccc");
+    assert!(install(&root, &home, &["xiq"]));
+    assert!(back());
+    assert!(install(&root, &home, &["xic", "--check"]), "brought back");
+    assert!(install(&root, &home, &["xiq", "--check"]), "brought back");
+    // Until xic alone has a fix.
+    write(&root.join("xic/src/main.rs"), "three");
+    assert!(!install(&root, &home, &["xic", "--check"]), "held");
+    assert!(!install(&root, &home, &["xiq", "--check"]), "held");
 }
 
 #[test]

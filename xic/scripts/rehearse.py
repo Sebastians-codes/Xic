@@ -373,26 +373,34 @@ class Rehearsal:
         self.half_installed()
 
     def half_installed(self):
-        """A sync that got only xiq in, gone back from: the next one builds xic
-        again and leaves xiq alone."""
-        for note in glob.glob(f"{self.state}/xic/installed-*"):
-            os.remove(note)
-        os.remove(f"{self.state}/xic/gone-back-from")
+        """A sync that got only xiq in, gone back from: the next one leaves both."""
+        for note in ("tried", "gone-back-from"):
+            os.remove(f"{self.state}/xic/{note}")
         failing = f"{self.run}/no-xic"
         open(failing, "w").close()
         self.install("xiq")
         if self.script("install-built.sh", "xic").returncode == 0:
             raise e2e.Failed("the build made to fail did not")
+        if self.script("install-built.sh", "xic", "--check").returncode == 0:
+            raise e2e.Failed("a sync would not try the failed build again")
         os.remove(failing)
         done = self.script("xic-back.sh")
         if done.returncode:
             raise e2e.Failed(f"xic-back.sh: {done.stderr}")
         self.expect(self.old)
-        if self.script("install-built.sh", "xiq", "--check").returncode:
-            raise e2e.Failed("a sync would bring back the xiq gone back from")
-        if self.script("install-built.sh", "xic", "--check").returncode == 0:
-            raise e2e.Failed("a sync would not build the xic that never was installed")
-        self.ok("gone back from half an install: a sync leaves xiq and builds xic")
+        for name in self.new:
+            if self.script("install-built.sh", name, "--check").returncode:
+                raise e2e.Failed(f"a sync would bring {name} back after half an install")
+        # What a fix to one of them comes to.
+        with open(f"{self.state}/xic/gone-back-from") as file:
+            held = file.read().splitlines()
+        with open(f"{self.state}/xic/gone-back-from", "w") as file:
+            file.write(f"xic 000000000000\n{held[1]}\n")
+        for name in self.new:
+            if self.script("install-built.sh", name, "--check").returncode == 0:
+                raise e2e.Failed(f"a fix to xic would not bring {name}")
+        self.ok("a failed build is tried again; gone back from half an install, a sync "
+                "leaves both; a fix to one brings both")
 
 
 def main():

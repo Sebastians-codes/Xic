@@ -6,26 +6,27 @@
 #   xic-back.sh --keep           keep the installed pair as xic.before and
 #       xiq.before, each if it is what the running session was started with:
 #       one installed over since, and never tried, is not worth going back to.
-#       install-built.sh asks for it before it installs either
-#   xic-back.sh --held xic|xiq   succeeds if its sources are the ones gone back
-#       from: those installed then, whatever they had become since. Each by
-#       itself, as a sync may have got only one of them in
+#       install-built.sh asks for it before it installs either. Notes the
+#       sources of both as tried: also if only one of them gets in
+#   xic-back.sh --held           succeeds if the sources, of both, are the ones
+#       gone back from: those last tried, whatever they had become since. A
+#       change to either lets both be installed again. A build that failed
+#       before going back is not tried again until then either
 set -eu
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 bin=$HOME/.local/bin
 state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 held=$state/gone-back-from
+tried=$state/tried
 
 version() {
     "$1" --version 2>/dev/null || true
 }
 
-# What the installed ones were built from, as install-built.sh noted: a broken
-# one cannot say, and the sources may have a fix by now. One installed before
-# there were notes says it itself.
-noted() {
+# What an install would build now.
+sources() {
     for name in xic xiq; do
-        echo "$name $(cat "$state/installed-$name" 2>/dev/null || version "$bin/$name" | cut -d ' ' -f 2)"
+        echo "$name $(sh "$scripts/source-version.sh" "$name")"
     done
 }
 
@@ -54,9 +55,11 @@ case ${1-} in
         fi
         put "$bin/$name" "$bin/$name.before"
     done
+    mkdir -p "$state"
+    sources >"$tried"
     ;;
 --held)
-    grep -qxF "$2 $(sh "$scripts/source-version.sh" "$2")" "$held" 2>/dev/null
+    [ -e "$held" ] && [ "$(sources)" = "$(cat "$held")" ]
     ;;
 '')
     for name in xic xiq; do
@@ -66,7 +69,8 @@ case ${1-} in
         }
     done
     mkdir -p "$state"
-    noted >"$held"
+    # A pair kept by hand was tried by no install.
+    [ ! -e "$tried" ] || cp "$tried" "$held"
     for name in xic xiq; do
         put "$bin/$name.before" "$bin/$name"
         echo "Back to $(version "$bin/$name")."
@@ -77,7 +81,7 @@ case ${1-} in
         echo "xic has no CAP_SYS_NICE, so games may stutter more; run this again to give it." >&2
     ;;
 *)
-    echo "usage: xic-back.sh [--keep | --held xic|xiq]" >&2
+    echo "usage: xic-back.sh [--keep | --held]" >&2
     exit 2
     ;;
 esac

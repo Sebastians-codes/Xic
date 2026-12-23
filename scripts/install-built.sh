@@ -26,19 +26,14 @@ installed=$HOME/.local/bin/$name
 if [ "${2-}" = --check ]; then
     cargo --version >/dev/null 2>&1 || exit 0
     [ -x "$installed" ] || exit 1
-    ! sh "$repo/scripts/xic-back.sh" --held "$name" || exit 0
+    ! sh "$repo/scripts/xic-back.sh" --held || exit 0
     wanted="$name $(sh "$repo/scripts/source-version.sh" "$name")"
     [ "$("$installed" --version 2>/dev/null)" = "$wanted" ] || exit 1
     [ "$name" != xic ] || sh "$repo/scripts/xic-cap.sh" --check
     exit
 fi
 sh "$repo/scripts/xic-back.sh" --keep
-version=$(sh "$repo/scripts/source-version.sh" "$name")
 # From its own directory, where its .cargo/config.toml says where to build.
 cd "$repo/$name"
 cargo install --path . --bin "$name" --root "$HOME/.local" --locked
-# For xic-back.sh, which goes back from it.
-state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
-mkdir -p "$state"
-echo "$version" >"$state/installed-$name"
 [ "$name" != xic ] || sh "$repo/scripts/xic-cap.sh"
