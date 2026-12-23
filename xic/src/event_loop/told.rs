@@ -22,11 +22,20 @@ fn patience(millihertz: i32) -> Duration {
 pub(super) struct Told {
     /// By monitor number, until when its clients are waited for.
     until: Vec<(u32, Duration)>,
+    /// By monitor number, when its flip was done, until the refresh it tells
+    /// of has been seen to.
+    flipped: Vec<(u32, Duration)>,
     /// The earliest of those a picture is being held back to.
     holding: Option<Duration>,
 }
 
 impl Told {
+    /// A flip of monitor `number` was done at `at`.
+    pub(super) fn flipped(&mut self, number: u32, at: Duration) {
+        self.flipped.retain(|&(n, _)| n != number);
+        self.flipped.push((number, at));
+    }
+
     /// Before the monitors are looked at anew.
     pub(super) fn look(&mut self) {
         self.holding = None;
@@ -47,8 +56,13 @@ impl EventLoop {
         let Some(monitor) = self.desktop.monitor(number) else {
             return;
         };
-        let until = now + patience(monitor.refresh());
-        if !matches!(self.backend, Backend::Nested(_)) && self.server.awaited(self.beat(number)) {
+        // Counted from the flip, as the next refresh is: heard of late, the
+        // picture has no more time for that.
+        let found = self.told.flipped.iter().position(|&(n, _)| n == number);
+        let flipped = found.map_or(now, |at| self.told.flipped.swap_remove(at).1);
+        let until = flipped + patience(monitor.refresh());
+        let waits = !matches!(self.backend, Backend::Nested(_)) && until > now;
+        if waits && self.server.awaited(self.beat(number)) {
             self.told.until.push((number, until));
         }
     }

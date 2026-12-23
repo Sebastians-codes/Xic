@@ -7,8 +7,10 @@ mod client;
 use std::time::Duration;
 
 use client::{Seen, TestClient, Window, screen};
+use layout::{MonitorId, Point, Size};
 use wire::proto::{wl_surface, xdg_toplevel};
 use xic::backend::Event;
+use xic::desktop::Plug;
 use xic::event_loop::{EventLoop, Input};
 
 const AT_60: Duration = Duration::from_micros(16_667);
@@ -24,6 +26,8 @@ struct Display {
     /// Something was committed that no picture holds.
     stale: bool,
     now: Duration,
+    /// How long after a flip it is heard of.
+    late: Duration,
 }
 
 impl Display {
@@ -35,6 +39,7 @@ impl Display {
             want: false,
             stale: false,
             now: Duration::ZERO,
+            late: Duration::ZERO,
         }
     }
 
@@ -69,9 +74,13 @@ impl Display {
 
     fn flip(&mut self, server: &mut EventLoop) {
         if let Some((picture, again)) = self.pending.take() {
+            let at = self.now;
+            self.now += self.late;
+            server.advance(self.late);
+            server.input(Input::Backend(Event::Flipped { at }));
             server.input(Input::Backend(Event::Presented {
                 picture,
-                at: self.now,
+                at,
                 refresh: self.refresh.as_nanos() as u32,
                 sequence: picture.into(),
                 flags: 1,
@@ -137,6 +146,24 @@ impl Drawer {
     }
 }
 
+/// Makes the screen's own monitor a 165 Hz one: what a flip says of its
+/// refresh does not.
+fn plug_at_165(server: &mut EventLoop) {
+    let window = Size { w: 2560, h: 1600 };
+    server.plug_monitor(Plug {
+        number: 0,
+        connector: "eDP-1".into(),
+        id: MonitorId::new("a", "b", "c"),
+        window,
+        origin: Point { x: 0, y: 0 },
+        scale: 120,
+        refresh: 165_000,
+    });
+    server.input(Input::Backend(Event::Resized(window)));
+    let monitors = server.desktop().monitors().map(|m| m.refresh());
+    assert_eq!(monitors.collect::<Vec<_>>(), [165_000]);
+}
+
 /// A screen whose clients each draw `after` so long past a refresh.
 struct Bench {
     server: EventLoop,
@@ -148,6 +175,9 @@ struct Bench {
 impl Bench {
     fn new(refresh: Duration, after: &[Duration]) -> Self {
         let mut server = screen();
+        if refresh == AT_165 {
+            plug_at_165(&mut server);
+        }
         let drawers = after.iter().map(|_| Drawer::new(&mut server)).collect();
         Bench {
             server,
@@ -219,6 +249,41 @@ fn a_client_told_that_stays_still_is_waited_for_only_until_the_picture_is_due() 
     let step = Duration::from_millis(12);
     bench.display.advance(&mut bench.server, step);
     assert!(due < bench.display.now + AT_60);
+    assert_eq!(bench.display.pictures, pictures + 1);
+    assert_eq!(bench.server.held_due(), None);
+}
+
+#[test]
+fn a_client_too_slow_at_165_hz_does_not_hold_the_others_up() {
+    let slow = Duration::from_millis(5);
+    let (drawn, pictures) = Bench::new(AT_165, &[SOON, slow]).count();
+    assert_eq!((drawn[0], pictures), (60, 60));
+}
+
+#[test]
+fn the_wait_is_counted_from_the_flip_however_late_it_is_heard_of() {
+    let mut bench = Bench::new(AT_60, &[SOON]);
+    bench.count();
+    let late = Duration::from_millis(3);
+    bench.display.late = late;
+    bench.refresh();
+    let flipped = bench.display.now - late;
+    bench.display.stale = true;
+    bench.display.look(&mut bench.server);
+    let due = bench.server.held_due().expect("a picture is held");
+    let left = flipped + AT_60 - due;
+    assert!(left >= Duration::from_millis(5), "{left:?}");
+}
+
+#[test]
+fn a_flip_heard_of_too_late_to_wait_has_its_picture_made_at_once() {
+    let mut bench = Bench::new(AT_60, &[SOON]);
+    bench.count();
+    bench.display.late = Duration::from_millis(12);
+    bench.refresh();
+    let pictures = bench.display.pictures;
+    bench.display.stale = true;
+    bench.display.look(&mut bench.server);
     assert_eq!(bench.display.pictures, pictures + 1);
     assert_eq!(bench.server.held_due(), None);
 }

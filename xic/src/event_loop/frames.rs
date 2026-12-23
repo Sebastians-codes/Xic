@@ -101,6 +101,7 @@ impl EventLoop {
         let on = self.beat(number);
         trace(self.server.shared.now, number, &event);
         match event {
+            Event::Flipped { at } => self.told.flipped(number, at),
             Event::Frame => {
                 self.server.lock_frame(Some(number));
                 self.server.frame_on(on);
