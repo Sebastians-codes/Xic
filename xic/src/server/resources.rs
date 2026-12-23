@@ -180,6 +180,9 @@ pub struct Hold {
 #[derive(Debug, Default)]
 pub struct Resources {
     pub hold: Option<Hold>,
+    /// Requests ran since it was last told where its surfaces are, which
+    /// they may have changed.
+    pub(super) asked: bool,
     /// Buffers let go while a frame still read them, with their release
     /// points.
     pub(super) deferred: Vec<(BufferId, Option<u32>)>,

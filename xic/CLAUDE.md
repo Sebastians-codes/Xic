@@ -180,8 +180,11 @@ plugins, no scripting. Features are switched by `const` bools in
   pointer that are where they were (`event_loop/arrange.rs`, `Rest`). What
   changes them another way than through an input calls `arrange`, not
   `arrange_again`, and a source that does says `inputs_only: false`. The layout
-  changes only through `Desktop::apply`, which counts. Debug builds check each
-  time that nothing had moved. Only devices the poll names are read.
+  changes only through `Desktop::apply`, which counts. Nor does a client's
+  commit move a window: where the windows are is looked up again only after an
+  action or news, and otherwise only the surfaces of clients that sent
+  requests are told their monitor (`Resources::asked`). Debug builds check
+  each time that nothing had moved. Only devices the poll names are read.
   What the loop waits for stays with the kernel between waits
   (`backend/poll/kept.rs`, `epoll`): fences (`watch_fleeting`) are asked about
   each time, the rest once a second and after a source that says `closes: true`

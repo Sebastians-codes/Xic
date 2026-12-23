@@ -4,10 +4,12 @@
 mod client;
 mod panel;
 
+use std::time::Duration;
+
 use client::{Seen, Shell, TestClient, Window, scratch};
 use layout::{MonitorId, Point, Size};
 use wire::proto::{
-    Iface, wl_output, wp_fractional_scale_manager_v1, zwlr_layer_shell_v1 as shell,
+    Iface, wl_output, wl_subsurface, wp_fractional_scale_manager_v1, zwlr_layer_shell_v1 as shell,
     zxdg_output_manager_v1,
 };
 use xic::backend::Event;
@@ -368,6 +370,33 @@ fn an_output_bound_late_hears_of_the_surfaces_already_on_it() {
     let window = painted(&mut server, &mut c, s);
     let [panel, _] = bound(&mut server, &mut c);
     assert_eq!(onto(&c, window.surface), [(panel, true)]);
+}
+
+/// Nothing moves when the held commit takes effect and no request follows
+/// it, and the client is told all the same.
+#[test]
+fn a_surface_mapped_by_a_held_commit_is_told_its_monitor() {
+    let mut server = two();
+    let (mut c, s) = app(&mut server);
+    let [panel, _] = bound(&mut server, &mut c);
+    let window = painted(&mut server, &mut c, s);
+    let child = c.surface(s.graphics);
+    let link = c.subsurface(s.graphics, child, window.surface);
+    c.send(|out| wl_subsurface::req::set_desync(out, link));
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    let manager = c.bound("wp_commit_timing_manager_v1");
+    let timer = c.timer(manager, child);
+    let buffer = c.buffer(s.graphics);
+    c.timestamp(timer, Duration::from_secs(5));
+    c.attach(child, Some(buffer));
+    c.commit(child);
+    c.pump(&mut server);
+    assert_eq!(onto(&c, child), []);
+    server.advance(Duration::from_secs(6));
+    server.turn(Some(Duration::ZERO)).unwrap();
+    c.roundtrip(&mut server);
+    assert_eq!(onto(&c, child), [(panel, true)]);
 }
 
 #[test]
