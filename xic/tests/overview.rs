@@ -3,8 +3,11 @@
 
 mod client;
 
-use client::{Seen, TestClient, Window, screen};
+use client::{Seen, Shell, TestClient, Window, screen};
+use layout::{MonitorId, Point, Size};
 use xic::backend::Event;
+use xic::config;
+use xic::desktop::Plug;
 use xic::event_loop::{EventLoop, Input};
 
 const LOGO: u32 = 0x40;
@@ -12,6 +15,7 @@ const LEFT_BUTTON: u32 = 0x110;
 const TAB: u32 = 15;
 const ESC: u32 = 1;
 const H: u32 = 35;
+const PRINT: u32 = 99;
 
 fn input(server: &mut EventLoop, event: Event) {
     server.input(Input::Backend(event));
@@ -35,6 +39,7 @@ fn click(server: &mut EventLoop, x: i32, y: i32) {
 
 struct Open {
     server: EventLoop,
+    shell: Shell,
     c: TestClient,
     windows: [Window; 2],
 }
@@ -57,7 +62,12 @@ fn open() -> Open {
     key(&mut server, TAB, LOGO);
     c.roundtrip(&mut server);
     c.seen.clear();
-    Open { server, c, windows }
+    Open {
+        server,
+        shell: s,
+        c,
+        windows,
+    }
 }
 
 impl Open {
@@ -119,4 +129,77 @@ fn the_pointer_is_over_no_window_while_it_is_drawn_small() {
     o.c.roundtrip(&mut o.server);
     let motion = |s: &Seen| matches!(s, Seen::Motion(..));
     assert!(!o.c.seen.iter().any(motion), "{:?}", o.c.seen);
+}
+
+/// A press whose release never came, as when the keyboard and the pointer
+/// were taken away meanwhile, holds nothing back afterwards.
+#[test]
+fn a_release_that_never_came_swallows_no_later_click() {
+    let mut o = open();
+    let buffer = o.c.painted(o.shell.graphics, (1272, 1592), 0xff);
+    o.c.attach(o.windows[1].surface, Some(buffer));
+    o.c.commit(o.windows[1].surface);
+    o.c.roundtrip(&mut o.server);
+    input(&mut o.server, Event::Pointer { x: 10, y: 800 });
+    let code = LEFT_BUTTON;
+    let pressed = true;
+    input(&mut o.server, Event::Button { code, pressed });
+    input(&mut o.server, Event::FocusLost);
+    input(&mut o.server, Event::PointerLeft);
+    key(&mut o.server, TAB, LOGO);
+    o.c.roundtrip(&mut o.server);
+    o.c.seen.clear();
+    click(&mut o.server, 1600, 400);
+    o.c.roundtrip(&mut o.server);
+    let button = |s: &&Seen| matches!(s, Seen::Button { .. });
+    assert_eq!(o.c.seen.iter().filter(button).count(), 2, "{:?}", o.c.seen);
+}
+
+/// The overview is one monitor's: keys and clicks on another are that one's
+/// apps'.
+#[test]
+fn another_monitors_keys_go_to_its_app() {
+    let mut server = screen();
+    let (make, model, serial) = config::ASUS;
+    server.plug_monitor(Plug {
+        number: 1,
+        connector: "HDMI-A-1".to_owned(),
+        id: MonitorId::new(make, model, serial),
+        window: Size { w: 600, h: 300 },
+        origin: Point { x: 2560, y: 0 },
+        scale: 120,
+        refresh: 144_000,
+    });
+    let mut c = TestClient::connect(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let s = c.shell();
+    c.keyboard(s);
+    c.pointer(s);
+    let over = Event::Pointer { x: 100, y: 100 };
+    server.input(Input::Monitor(1, over));
+    let window = c.open_window(&mut server, s);
+    c.acknowledge(window.xdg);
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    server.input(Input::Monitor(0, over));
+    key(&mut server, TAB, LOGO);
+    server.input(Input::Monitor(1, over));
+    c.roundtrip(&mut server);
+    c.seen.clear();
+    key(&mut server, H, 0);
+    c.roundtrip(&mut server);
+    let heard = c.seen.iter().any(|s| matches!(s, Seen::Key { .. }));
+    assert!(heard, "{:?}", c.seen);
+    assert!(server.desktop().layout().overview_open());
+}
+
+/// The screenshot picker over the overview marks a region or the monitor: no
+/// window is where the layout has it.
+#[test]
+fn the_picker_offers_no_window_that_is_drawn_small() {
+    let mut o = open();
+    key(&mut o.server, PRINT, 0);
+    assert!(o.server.desktop().picking());
+    assert_eq!(o.server.desktop().targets(), []);
 }

@@ -53,6 +53,11 @@ impl Desktop {
             }
             Some(_) => return false,
         };
+        // Another monitor's keys are its apps'.
+        let focused = self.focused_monitor();
+        if focused.is_none_or(|m| self.layout.overview_progress(m.name()).is_none()) {
+            return false;
+        }
         self.swallow(code);
         if let Some(action) = action {
             let command = Command::Layout(action);
@@ -79,6 +84,8 @@ impl Desktop {
             }
             return true;
         }
+        // A release that never came is waited for no longer.
+        self.overview_pressed.retain(|&c| c != code);
         let zoomed = self.pointer.is_some_and(|at| self.zoomed_at(at));
         // What lies over the windows is drawn as ever.
         if !zoomed || self.on_popup || self.locked {

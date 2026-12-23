@@ -56,6 +56,16 @@ impl Default for Swipes {
     }
 }
 
+impl Swipes {
+    /// The overview was opened or closed some other way: the fingers that
+    /// held it have no more say.
+    pub(super) fn drop_overview(&mut self) {
+        if matches!(self.doing, Doing::Overview(_)) {
+            (self.doing, self.pending) = (Doing::Nobody, 0.0);
+        }
+    }
+}
+
 /// The part of a pad's way or speed that moves what is held.
 fn along(what: Swipe, [x, y]: [f64; 2]) -> f64 {
     match what {
@@ -169,8 +179,16 @@ impl Desktop {
             // Four fingers up are the overview's: no client is told of them.
             4 if vertical && toward[1] < 0.0 => {
                 if !self.locked && !self.layout.overview_open() {
-                    self.swipes.doing = Doing::Overview(0.0);
+                    // One on its way shut is turned round where it is.
+                    let on_way = self.monitors();
+                    let from = on_way
+                        .filter_map(|m| self.layout.overview_progress(m.name()))
+                        .next();
+                    self.swipes.doing = Doing::Overview(from.unwrap_or(0.0));
                     self.hold_for_fingers();
+                    if let Some(from) = from {
+                        self.apply(Action::OverviewAt(from));
+                    }
                 }
             }
             _ => {

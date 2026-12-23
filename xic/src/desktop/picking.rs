@@ -224,6 +224,10 @@ impl Desktop {
     fn pickable(&self) -> (Vec<WindowId>, Vec<Target>) {
         let (mut windows, mut targets) = (Vec::new(), Vec::new());
         for monitor in self.monitors() {
+            // Drawn small in the overview, none is where the layout has it.
+            if self.layout.overview_progress(monitor.name()).is_some() {
+                continue;
+            }
             let shown = self.layout.shown_on(monitor.name());
             let workspace = shown.and_then(|on| Some((on, self.layout.workspace(on)?)));
             let Some((on, workspace)) = workspace else {

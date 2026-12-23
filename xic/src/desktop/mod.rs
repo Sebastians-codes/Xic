@@ -402,6 +402,9 @@ impl Desktop {
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.applied += 1;
+        if matches!(action, Action::Overview(_) | Action::ToggleOverview) {
+            self.swipes.drop_overview();
+        }
         if let Action::CloseWindow(window) = action {
             self.switcher.closed(window);
         }

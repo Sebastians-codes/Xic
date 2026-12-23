@@ -8,6 +8,10 @@ use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::touchpad::Gesture;
 
+const LOGO: u32 = 0x40;
+const TAB: u32 = 15;
+const ESC: u32 = 1;
+
 fn send(server: &mut EventLoop, gesture: Gesture) {
     server.input(Input::Backend(Event::Gesture(gesture)));
 }
@@ -190,6 +194,42 @@ fn four_fingers_up_open_the_overview_as_far_as_they_go() {
 fn four_fingers_let_go_early_leave_the_overview_shut() {
     let mut rig = rig(1);
     rig.swipe(4, [0.0, -5.0]);
+    rig.lift();
+    assert!(!rig.server.desktop().layout().overview_open());
+}
+
+fn key(server: &mut EventLoop, code: u32, held: u32) {
+    server.input(Input::Backend(Event::Modifiers(held)));
+    for pressed in [true, false] {
+        server.input(Input::Backend(Event::Key { code, pressed }));
+    }
+    server.input(Input::Backend(Event::Modifiers(0)));
+}
+
+#[test]
+fn four_fingers_up_turn_a_closing_overview_round_from_where_it_is() {
+    let mut rig = rig(1);
+    // With the springs, so that closing takes a while.
+    rig.server.start_look();
+    rig.swipe(4, [0.0, -80.0]);
+    rig.lift();
+    rig.server.input(Input::Backend(Event::Frame));
+    key(&mut rig.server, TAB, LOGO);
+    let closing = rig.overview().expect("still on its way");
+    rig.swipe(4, [0.0, -1.0]);
+    let turned = rig.overview().expect("held again");
+    assert!(turned >= closing, "{closing} {turned}");
+    assert!(rig.server.desktop().layout().overview_open());
+}
+
+#[test]
+fn an_overview_closed_under_the_fingers_stays_closed() {
+    let mut rig = rig(1);
+    rig.swipe(4, [0.0, -30.0]);
+    key(&mut rig.server, ESC, 0);
+    send(&mut rig.server, Gesture::SwipeUpdate([0.0, -1.0]));
+    rig.server.input(Input::Backend(Event::Frame));
+    assert!(!rig.server.desktop().layout().overview_open());
     rig.lift();
     assert!(!rig.server.desktop().layout().overview_open());
 }

@@ -145,8 +145,12 @@ down a column and on to the next workspace, Enter leaves where the focus is,
 and the wheel brings another workspace to the middle. Left drag (with or
 without Mod) carries a window, small, under the pointer to another place,
 strip or workspace; a float stays one. Dropped on no workspace it goes back,
-as it does if the overview closes first. Meanwhile no app gets
-keys, clicks or the pointer; bars and other layers work as ever. Opening a
+as it does if the overview closes first. Meanwhile no app on that monitor
+gets keys, clicks or the pointer; bars and other layers work as ever, and on
+another monitor, once the pointer or the focus is there, so do apps and keys.
+Four fingers up while it closes turn it round where it is, and closing it some
+other way ends their say. Print picks a region or the monitor over it, no
+window. Opening a
 terminal, the launcher or a picker, Alt+Tab and locking close it first; the
 overview never opens on a locked screen. A
 fullscreen window is drawn small like any other, with the bar shown; on
