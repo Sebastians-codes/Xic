@@ -13,12 +13,12 @@ use std::time::Duration;
 
 pub use decor::shadow;
 use decor::{effects, focus_ring};
-use fading::closing;
+use fading::{closing, closing_shadows};
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
 pub use windows::{Cover, cover};
-use windows::{floats, rings, tiles};
+use windows::{floats, rings, shadows, tiles};
 
 use super::blur::Blur;
 use crate::config;
@@ -409,12 +409,18 @@ where
     // The workspace sliding away, while another takes its place.
     let found = |id| Some((id, layout.workspace(id)?));
     let leaving = layout.leaving(monitor).and_then(found);
+    let workspace = shown.and_then(found);
+    scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
+    for (_, any) in [leaving, workspace].into_iter().flatten() {
+        shadows(elements, stage, any, &paint);
+    }
+    if !scene.fullscreen {
+        closing_shadows(elements, stage);
+    }
     if let Some(leaving) = leaving {
         tiles(elements, stage, leaving.1, &paint, &mut contents);
         floats(elements, stage, leaving, &paint, &mut contents, false);
     }
-    let workspace = shown.and_then(found);
-    scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
     if let Some((_, w)) = workspace {
         tiles(elements, stage, w, &paint, &mut contents);
     }

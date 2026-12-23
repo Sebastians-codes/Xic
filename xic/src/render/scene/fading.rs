@@ -30,6 +30,28 @@ pub(super) fn fade(elements: &mut [Element], rect: Rect, (scale, opacity): (f32,
     }
 }
 
+/// The closing windows of the stage's monitor, and how much of each shows.
+fn here<'a>(stage: Stage<'a>) -> impl Iterator<Item = (&'a fades::Closing, f32)> {
+    let here = move |on| {
+        let info = stage.layout.monitor_info(on);
+        info.is_some_and(|i| i.connector == stage.monitor.connector)
+    };
+    let fades = stage.fades.closing(stage.now);
+    fades.filter(move |(c, _)| here(c.on))
+}
+
+/// Appends the shadows of the windows shrinking out, which belong with the
+/// others under all windows.
+pub(super) fn closing_shadows(elements: &mut Vec<Element>, stage: Stage<'_>) {
+    for (closing, shown) in here(stage).filter(|(c, _)| !c.fullscreen && !c.floating) {
+        let rect = local(closing.rect, stage.origin);
+        let strength = stage.look.shadow.at(closing.lit);
+        let from = elements.len();
+        elements.extend(shadow(stage.look, rect, strength));
+        fade(&mut elements[from..], rect, fades::look(shown));
+    }
+}
+
 /// Appends those of the windows shrinking out as they close that `of` picks.
 pub(super) fn closing(
     elements: &mut Vec<Element>,
@@ -38,12 +60,7 @@ pub(super) fn closing(
     opaque: &impl Fn(WindowRef) -> bool,
     of: impl Fn(&fades::Closing) -> bool,
 ) {
-    let here = |on| {
-        let info = stage.layout.monitor_info(on);
-        info.is_some_and(|i| i.connector == stage.monitor.connector)
-    };
-    let fades = stage.fades.closing(stage.now);
-    for (closing, shown) in fades.filter(|(c, _)| here(c.on) && of(c)) {
+    for (closing, shown) in here(stage).filter(|(c, _)| of(c)) {
         let rect = local(closing.rect, stage.origin);
         let painted = match closing.gone {
             Gone::Client(window) => Paint::Client {
@@ -56,10 +73,6 @@ pub(super) fn closing(
             how.1 = 1.0;
         }
         let from = elements.len();
-        if !closing.fullscreen {
-            let strength = stage.look.shadow.inactive;
-            elements.extend(shadow(stage.look, rect, strength));
-        }
         append_window(elements, rect, painted, how, closing.fullscreen, |out| {
             if let Gone::Client(window) = closing.gone {
                 let from = out.len();

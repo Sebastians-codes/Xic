@@ -1018,8 +1018,11 @@ Shadows and the gradient ring exist (`shadow*`, `focus-ring-end`, `-angle`,
 `-opacity`, `focus-fade-ms`; `render/scene/decor.rs`, `render/round.rs`). A
 shadow is one analytic rounded box in the fragment shader, emitted as four
 strips around the window so its middle is never shaded; a workspace's shadows
-lie under all of its windows, so none darkens a neighbour. The fade is kept in
-`desktop/fades.rs` only while it runs. `xic-bench --vulkan --effects` with them
+lie under all of its windows, a closing one's too, so none darkens a neighbour.
+The fade is kept in `desktop/fades.rs` only while it runs, and only for a window
+that shows a ring or a shadow: with neither, the focus moving composes nothing
+more. A ring or shadow that only changed damages the frame it draws on, not its
+middle (`render/cpu/damage.rs`). `xic-bench --vulkan --effects` with them
 against without (release, 2560x1600, RTX 4070): CPU 6-11 µs -> 7-13 µs, GPU
 37-116 -> 40-119 µs. The CPU renderer, far over budget with or without them,
 takes about 1-2 ms more a frame.

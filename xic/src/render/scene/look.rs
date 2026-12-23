@@ -39,6 +39,13 @@ pub struct ShadowLook {
     pub inactive: f32,
 }
 
+impl ShadowLook {
+    /// How strong it is under a window the focus has come to as far as `lit`.
+    pub(super) fn at(&self, lit: f32) -> f32 {
+        self.inactive + (self.strength - self.inactive) * lit
+    }
+}
+
 impl Default for ShadowLook {
     fn default() -> Self {
         ShadowLook {

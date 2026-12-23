@@ -32,6 +32,8 @@ pub struct Closing {
     pub floating: bool,
     /// How much of it showed when it began closing.
     from: f32,
+    /// How far the focus was at it: its shadow keeps that strength.
+    pub lit: f32,
     started: Duration,
 }
 
@@ -119,6 +121,11 @@ impl Fades {
         }
     }
 
+    /// Whatever the focus was doing at a window, it is there at once.
+    pub fn forget_focus(&mut self, window: WindowId) {
+        self.glows.retain(|g| g.window != window);
+    }
+
     /// How far the focus is at a window, 0 to 1: all or nothing by whether it
     /// is `focused`, unless it is on its way.
     pub fn lit(&self, window: WindowId, focused: bool, now: Duration) -> f32 {
@@ -134,6 +141,7 @@ impl Fades {
         window: WindowId,
         gone: Gone,
         (rect, fullscreen, floating, on): (Rect, bool, bool, MonitorKey),
+        lit: f32,
         now: Duration,
     ) {
         let from = self.opening(window, now).unwrap_or(1.0);
@@ -146,6 +154,7 @@ impl Fades {
             fullscreen,
             floating,
             from,
+            lit,
             started: now,
         });
     }

@@ -5,8 +5,11 @@ use layout::Size;
 use super::*;
 use crate::backend::Event;
 use crate::desktop::Options;
+use crate::render::cpu;
+use crate::render::scene::{Content, Element, Scene};
 use crate::server::{ClientId, Wish};
 use crate::shell::XdgId;
+use layout::{Action, Horizontal};
 
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -155,4 +158,112 @@ fn turning_animations_off_lets_every_kept_window_go() {
     map(&mut desktop, client(2));
     assert!(!desktop.animating(), "no growing in");
     assert!(desktop.settings().contains("animations off "));
+}
+
+fn looks(desktop: &mut Desktop, look: &[(&str, &str)]) {
+    for (key, value) in look {
+        desktop.change(crate::desktop::settings::read(key, value).unwrap());
+    }
+    // Gaps move the windows.
+    let until = desktop.now + Duration::from_secs(1);
+    settle(desktop, until);
+}
+
+fn picture(desktop: &mut Desktop) -> Scene {
+    let mut scene = Scene::default();
+    desktop.compose(&mut scene, |_, _, _, _| {});
+    scene
+}
+
+const BOTH: [(&str, &str); 4] = [
+    ("gaps", "8"),
+    ("corner-radius", "20"),
+    ("shadow", "on"),
+    ("focus-ring-end", "c4a7e7"),
+];
+
+#[test]
+fn the_focus_moving_wakes_nothing_where_neither_ring_nor_shadow_is_drawn() {
+    let mut desktop = desktop(2);
+    let off = [("focus-ring-width", "0"), ("client-ring-width", "0")];
+    looks(&mut desktop, &off);
+    desktop.apply(Action::FocusColumn(Horizontal::Left));
+    assert!(!desktop.animating());
+}
+
+#[test]
+fn the_focus_moving_between_fullscreen_windows_wakes_nothing() {
+    let mut desktop = desktop(2);
+    looks(&mut desktop, &BOTH);
+    for direction in [Horizontal::Left, Horizontal::Right] {
+        desktop.apply(Action::ToggleFullscreen);
+        desktop.apply(Action::FocusColumn(direction));
+    }
+    let now = desktop.now + Duration::from_secs(5);
+    desktop.handle(Event::Frame, now);
+    settle(&mut desktop, now + Duration::from_secs(5));
+    desktop.apply(Action::FocusColumn(Horizontal::Left));
+    let glides = |d: &Desktop| d.fades.active();
+    assert!(!glides(&desktop));
+}
+
+#[test]
+fn a_closing_window_s_shadow_lies_under_every_window_and_keeps_its_strength() {
+    let mut desktop = desktop(2);
+    looks(&mut desktop, &BOTH);
+    let closing = desktop.layout.focus().unwrap();
+    desktop.fade_out(closing, None);
+    desktop.apply(Action::CloseWindow(closing));
+    let scene = picture(&mut desktop);
+    let shadow = |e: &Element| matches!(e.content, Content::Shadow { .. });
+    let first_window = scene
+        .elements
+        .iter()
+        .position(|e| matches!(e.content, Content::Number(_)) && e.corner_radius > 0);
+    let shadows: Vec<_> = (0..scene.elements.len())
+        .filter(|&i| shadow(&scene.elements[i]))
+        .collect();
+    assert_eq!(shadows.len(), 2, "{:?}", scene.elements);
+    assert!(shadows.iter().all(|&i| Some(i) < first_window));
+    // The focused one's was at full strength and has not begun to fade.
+    let strongest = shadows.iter().map(|&i| scene.elements[i].opacity);
+    assert_eq!(
+        strongest.fold(0.0, f32::max),
+        crate::config::SHADOW_STRENGTH
+    );
+}
+
+#[test]
+fn a_step_of_the_focus_fade_damages_no_window_s_middle() {
+    let mut desktop = desktop(2);
+    looks(&mut desktop, &BOTH);
+    let now = desktop.now;
+    let mut before = picture(&mut desktop);
+    desktop.apply(Action::FocusColumn(Horizontal::Left));
+    let middles: Vec<_> = before
+        .elements
+        .iter()
+        .filter(|e| matches!(e.content, Content::Number(_)) && e.corner_radius > 0)
+        .map(|e| {
+            (
+                e.rect.loc.x + e.rect.size.w / 2,
+                e.rect.loc.y + e.rect.size.h / 2,
+            )
+        })
+        .collect();
+    assert_eq!(middles.len(), 2);
+    // Its first step, one in between and the one it ends with.
+    for at in [1, 16, 60, 70, 200] {
+        desktop.handle(Event::Frame, now + Duration::from_millis(at));
+        let after = picture(&mut desktop);
+        let mut damage = Vec::new();
+        cpu::damage(Some(&before), &after, &mut damage);
+        for &(x, y) in &middles {
+            let hit = damage
+                .iter()
+                .any(|r| x >= r.loc.x && x < r.right() && y >= r.loc.y && y < r.bottom());
+            assert!(!hit, "at {at}: {damage:?}");
+        }
+        before = after;
+    }
 }

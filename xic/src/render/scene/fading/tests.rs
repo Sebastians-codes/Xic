@@ -136,6 +136,7 @@ fn a_closing_window_is_drawn_from_what_was_kept_until_it_has_faded() {
         id,
         Gone::Client(window),
         (MONITOR, false, false, on(&layout)),
+        0.0,
         Duration::ZERO,
     );
     let at = |ms| coloured(&scene(&layout, &fades, ms * MS), 2);
@@ -165,6 +166,7 @@ fn only_a_window_closed_fullscreen_takes_its_black_with_it() {
             id,
             Gone::Client(window),
             (MONITOR, fullscreen, false, on(&layout)),
+            0.0,
             Duration::ZERO,
         );
         let black = coloured(&scene(&layout, &fades, Duration::ZERO), WINDOW_BACKGROUND);

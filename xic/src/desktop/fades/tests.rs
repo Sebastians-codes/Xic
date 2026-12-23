@@ -84,7 +84,7 @@ fn a_closing_window_shrinks_out_and_is_let_go_when_done() {
     let [w] = windows();
     let window = client_window();
     let mut fades = fades();
-    fades.close(w, Gone::Client(window), place(), ms(0));
+    fades.close(w, Gone::Client(window), place(), 0.0, ms(0));
     let shown = |fades: &Fades, at: u64| fades.closing(ms(at)).map(|c| c.1).next();
     assert_eq!(shown(&fades, 0), Some(1.0));
     let mid = shown(&fades, 100).unwrap();
@@ -110,6 +110,7 @@ fn closing_while_opening_goes_from_as_far_as_it_got() {
             number: 1,
         },
         place(),
+        0.0,
         ms(30),
     );
     assert_eq!(fades.opening(w, ms(30)), None);
@@ -136,7 +137,7 @@ fn clearing_ends_everything_and_lets_every_kept_window_go() {
     let window = client_window();
     let mut fades = fades();
     fades.open(a, ms(0));
-    fades.close(b, Gone::Client(window), place(), ms(0));
+    fades.close(b, Gone::Client(window), place(), 0.0, ms(0));
     let mut done = Vec::new();
     fades.clear(&mut done);
     assert_eq!(done, [window]);

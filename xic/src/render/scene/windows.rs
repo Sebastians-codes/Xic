@@ -73,17 +73,24 @@ fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Opt
     (seen.w > 0 && seen.h > 0).then_some(rect)
 }
 
-/// The shadows of a workspace's windows, under all of them: a shadow never
-/// darkens a neighbour.
-fn shadows(elements: &mut Vec<Element>, stage: Stage<'_>, workspace: &Workspace) {
+/// The shadows of a workspace's windows, which belong under all windows: a
+/// shadow never darkens a neighbour.
+pub(super) fn shadows(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    workspace: &Workspace,
+    paint: &impl Fn(WindowId) -> Paint,
+) {
     let look = stage.look;
+    if !look.shadow.on || covering(stage, workspace, paint) {
+        return;
+    }
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
         let placement = stage.layout.placement(window);
         if placement.is_none_or(|p| p.fullscreen) {
             continue;
         }
-        let strength = look.shadow.inactive
-            + (look.shadow.strength - look.shadow.inactive) * lit(stage, window);
+        let strength = look.shadow.at(lit(stage, window));
         let reach = |rect| shadow(look, rect, strength).map_or(rect, |s| s.bounds());
         let Some(rect) = seen(stage, window, reach) else {
             continue;
@@ -105,8 +112,7 @@ fn floating<'a>(
     floats.filter(move |&w| !stage.layout.float_hidden(id, w))
 }
 
-/// Appends the tiled windows of a workspace where they are drawn, over their
-/// shadows.
+/// Appends the tiled windows of a workspace where they are drawn.
 pub(super) fn tiles(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
@@ -114,9 +120,6 @@ pub(super) fn tiles(
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
-    if stage.look.shadow.on && !covering(stage, workspace, paint) {
-        shadows(elements, stage, workspace);
-    }
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
         append(elements, stage, window, paint, contents);
     }
@@ -151,8 +154,7 @@ fn append(
     let (layout, look) = (stage.layout, stage.look);
     // Whatever reaches into the monitor now, also what a scroll only
     // passes over.
-    let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window))
-    else {
+    let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window)) else {
         return;
     };
     let Some(rect) = seen(stage, window, |rect| rect) else {
