@@ -17,7 +17,10 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
 use super::{Backend, CompState, SessionAct, Setting, WinAction, Window, Workspace};
 use crate::app::AppState;
+use crate::config::Rgba;
 use protocol::xic_shell_v1::{self, Event, WindowState, WorkspaceState, XicShellV1};
+
+mod theme;
 
 /// The client bindings, generated from xic's own copy of the protocol.
 pub mod protocol {
@@ -156,6 +159,8 @@ struct Heard {
     /// The state of the last whole batch, until the backend takes it.
     news: Option<(CompState, Vec<Setting>)>,
     locked: bool,
+    /// The accent and background xic was last given colours of.
+    themed: Option<(Rgba, Rgba)>,
 }
 
 /// What the shell object hears, shared with whoever asks: the backend, and
@@ -297,6 +302,21 @@ impl Backend for Xic {
         // Told of only by an xic that can be asked.
         if !self.settings.is_empty() {
             self.shell.set(name.to_string(), value.to_string());
+        }
+    }
+
+    fn theme(&self, accent: Rgba, background: Rgba) {
+        let mut heard = self.link.heard();
+        // One that tells no ring cannot be set one, and a locked one drops
+        // what is set: both are asked again later.
+        let ring = heard.model.settings.iter().any(|s| s.name == "focus-ring");
+        if !ring || heard.locked || heard.themed == Some((accent, background)) {
+            return;
+        }
+        heard.themed = Some((accent, background));
+        let colours = theme::colours(accent, background);
+        for (name, colour) in ["focus-ring", "focus-ring-end", "shadow-colour"].into_iter().zip(colours) {
+            self.shell.set(name.to_string(), format!("{colour:06x}"));
         }
     }
 

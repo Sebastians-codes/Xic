@@ -73,7 +73,7 @@ fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rec
         monitor: &monitor,
         origin: place.loc,
         size: place.size,
-        look: &look,
+        look,
         fades: &Fades::default(),
         now: Duration::ZERO,
     };
@@ -133,7 +133,7 @@ fn what_is_asked_for_among_the_monitors_is_brought_to_the_one_drawn() {
         monitor: &monitor,
         origin: B.loc,
         size: B.size,
-        look: &look,
+        look,
         fades: &Fades::default(),
         now: Duration::ZERO,
     };
@@ -173,7 +173,7 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
         monitor: &monitor,
         origin: A.loc,
         size: A.size,
-        look,
+        look: *look,
         fades: &Fades::default(),
         now: Duration::ZERO,
     };
@@ -304,7 +304,7 @@ fn hidden(layout: &Layout, fades: &Fades, now: Duration) -> Cover {
         monitor: &monitor,
         origin: A.loc,
         size: A.size,
-        look: &look,
+        look,
         fades,
         now,
     };

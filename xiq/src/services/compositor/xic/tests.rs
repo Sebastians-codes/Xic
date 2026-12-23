@@ -249,3 +249,41 @@ fn accepts_a_focused_window_as_fullscreen_and_rejects_one_without_the_focus() {
     fake.tell(&[window(1, 1, 2, "gamescope", "game"), window(2, 1, 1, "brave", "two"), done()]);
     assert!(!fake.app.model.comp.fullscreen);
 }
+
+/// The length of each name set, its NUL counted.
+const THEMED: [(u16, Option<u32>); 3] = [(9, Some(11)), (9, Some(15)), (9, Some(14))];
+
+#[test]
+fn the_theme_is_set_once_and_again_when_it_changes() {
+    let mut fake = two_windows();
+    let backend = fake.app.backend.take().unwrap();
+    let (ink, rose) = ([0x1c, 0x1c, 0x24, 0xff], [0xd8, 0x64, 0x7e, 0xff]);
+    backend.theme(rose, ink);
+    assert_eq!(fake.asked(), [], "before xic has told its settings");
+    fake.app.backend = Some(backend);
+    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done()]);
+    fake.asked();
+    let backend = fake.app.backend.take().unwrap();
+    backend.theme(ink, ink);
+    assert_eq!(fake.asked(), THEMED);
+    backend.theme(ink, ink);
+    assert_eq!(fake.asked(), []);
+    backend.theme(rose, ink);
+    assert_eq!(fake.asked(), THEMED);
+}
+
+#[test]
+fn a_theme_changed_while_locked_is_set_once_unlocked() {
+    let mut fake = two_windows();
+    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done(), locked(1)]);
+    fake.asked();
+    let backend = fake.app.backend.take().unwrap();
+    let ink = [0x1c, 0x1c, 0x24, 0xff];
+    backend.theme(ink, ink);
+    assert_eq!(fake.asked(), [], "xic takes no settings while locked");
+    fake.app.backend = Some(backend);
+    fake.tell(&[locked(0)]);
+    fake.asked();
+    fake.app.backend.take().unwrap().theme(ink, ink);
+    assert_eq!(fake.asked(), THEMED);
+}

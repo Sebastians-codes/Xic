@@ -1132,6 +1132,12 @@ switching workspaces: the rest cost 6-10 µs, which we take to be the pixels
 blended for the shadows and rings (not measured apart). The CPU renderer, far
 over budget with or without them, takes about 1-2 ms more a frame.
 
+Ring and shadow colours set while xic runs fade over in `focus-fade-ms`
+(`desktop/fades/tint.rs`): several set in one turn are one fade from what was
+shown, and the same colour set again starts none. xiq sets them as its theme
+changes and once xic has told it its settings (`xiq`'s
+`services/compositor/xic/theme.rs`), so nothing is written to `config.rs`.
+
 Open, close and move animations exist, on by default (`config::LOOK`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,
 `spring-stiffness` for sliding). A window grows in from nine tenths and
