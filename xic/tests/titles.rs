@@ -230,6 +230,10 @@ fn secret(server: &mut EventLoop) -> App {
 
 /// What a share of the screen has at (200, 150).
 fn shared(server: &mut EventLoop, viewer: &mut Panel) -> u32 {
+    shared_at(server, viewer, (200, 150))
+}
+
+fn shared_at(server: &mut EventLoop, viewer: &mut Panel, (x, y): (i32, i32)) -> u32 {
     let c = &mut viewer.c;
     let capture = c.capture_globals();
     c.roundtrip(server);
@@ -241,7 +245,7 @@ fn shared(server: &mut EventLoop, viewer: &mut Panel) -> u32 {
     c.take(frame);
     c.heard(server, frame);
     let mut pixel = [0; 4];
-    let at = (150 * SCREEN.0 + 200) as u64 * 4;
+    let at = (y * SCREEN.0 + x) as u64 * 4;
     file.read_exact_at(&mut pixel, at).unwrap();
     u32::from_ne_bytes(pixel) & 0x00ff_ffff
 }
@@ -408,4 +412,60 @@ fn the_titles_show_over_a_resting_overview_and_go_with_it() {
     assert_eq!(pixel(&mut server, 200, 150), YELLOW);
     keys(&mut server, 0, key::ESC);
     assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+}
+
+const P: u32 = 25;
+const F: u32 = 33;
+const DIGIT_2: u32 = 3;
+
+/// The focused window pinned, the other workspace shown, and where the
+/// preview's picture and title are.
+fn pinned(server: &mut EventLoop) -> [(i32, i32); 2] {
+    // Wide enough a window for its preview to have room for a title.
+    keys(server, LOGO, F);
+    server.advance(Duration::from_secs(2));
+    keys(server, LOGO, P);
+    keys(server, LOGO, DIGIT_2);
+    server.advance(Duration::from_secs(2));
+    server.input(Input::Backend(Event::Frame));
+    let (_, at) = server.desktop().pin_rect().expect("a preview");
+    let middle = at.loc.x + at.size.w / 2;
+    [
+        (middle, at.loc.y + at.size.h / 3),
+        (middle, at.bottom() - 9),
+    ]
+}
+
+#[test]
+fn a_pinned_preview_has_a_title_that_the_shell_draws() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    over(&mut server, &mut p, Some(id));
+    let [_, title] = pinned(&mut server);
+    let told = heard(&mut server, &mut p.c);
+    let (output, _, titles) = told.last().expect("told");
+    assert_eq!(
+        (output.as_str(), titles.len(), titles[0].0),
+        ("nested", 1, 2)
+    );
+    assert_eq!(pixel(&mut server, title.0, title.1), YELLOW);
+    let mut viewer = panel(&mut server);
+    assert_eq!(shared_at(&mut server, &mut viewer, title), YELLOW);
+}
+
+#[test]
+fn a_share_has_neither_picture_nor_title_of_a_hidden_window_pinned() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    server.use_rules(RULES);
+    let _hidden = secret(&mut server);
+    over(&mut server, &mut p, Some(id));
+    let [picture, title] = pinned(&mut server);
+    assert_eq!(
+        pixel(&mut server, title.0, title.1),
+        YELLOW,
+        "the monitor has it"
+    );
+    assert_ne!(pixel(&mut server, picture.0, picture.1), 0);
+    let mut viewer = panel(&mut server);
+    assert_eq!(shared_at(&mut server, &mut viewer, picture), 0);
+    assert_ne!(shared_at(&mut server, &mut viewer, title), YELLOW);
 }

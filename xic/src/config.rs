@@ -226,6 +226,11 @@ pub const DROP_HINT_LINE: i32 = 2;
 pub const OVERVIEW_BACKDROP: (u32, f32) = (0xffffff, 0.12);
 pub const OVERVIEW_BACKDROP_EDGE: (u32, f32) = (0xffffff, 0.22);
 pub const OVERVIEW_BACKDROP_RADIUS: i32 = 18;
+/// The pinned preview fits a box this share of its monitor's size.
+pub const PIN_SHARE: i32 = 5;
+pub const PIN_MARGIN: i32 = 16;
+/// How often a window that only the pinned preview shows is told to draw.
+pub const PIN_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 pub const OVERVIEW_BACKDROP_LINE: (i32, i32) = (2, 5);
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.

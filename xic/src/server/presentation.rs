@@ -29,9 +29,13 @@ fn apart(shown: Shown) -> u32 {
 impl Cx<'_> {
     /// Fires the frame callbacks of everything visible.
     pub fn fire_frames(&mut self) -> Result<(), Fault> {
-        let resources = &mut *self.resources;
         // A display that tells answers for feedback itself.
-        let untold = self.shared.composed == 0;
+        self.fire(self.shared.composed == 0)
+    }
+
+    /// The same, with `untold` where nobody else will answer for feedback.
+    pub(super) fn fire(&mut self, untold: bool) -> Result<(), Fault> {
+        let resources = &mut *self.resources;
         let shown = untold.then_some(&mut resources.shown);
         resources.surfaces.take_frames(&mut resources.due, shown);
         let mut due = std::mem::take(&mut resources.due);

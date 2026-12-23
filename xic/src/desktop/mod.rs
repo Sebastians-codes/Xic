@@ -20,6 +20,7 @@ mod overview;
 mod overview_titles;
 pub mod picker;
 mod picking;
+mod pin;
 mod pointer;
 mod repeat;
 mod ruled;
@@ -80,6 +81,7 @@ pub struct Desktop {
     swipes: gestures::Swipes,
     switcher: Switcher<WindowId>,
     shown: switching::shown::Shown,
+    pin: pin::Pin,
     grab: grab::Grab,
     picking: picking::Picking,
     hiding: hiding::Hiding,
@@ -164,6 +166,7 @@ impl Desktop {
             swipes: Default::default(),
             switcher: Switcher::default(),
             shown: Default::default(),
+            pin: Default::default(),
             grab: Default::default(),
             picking: Default::default(),
             hiding: Default::default(),
@@ -301,6 +304,7 @@ impl Desktop {
             Event::PointerLeft => {}
             Event::Button { code, pressed } => {
                 if self.card_button(code, pressed)
+                    || self.pin_button(code, pressed)
                     || self.overview_button(code, pressed)
                     || self.drag_button(code, pressed)
                 {
@@ -397,6 +401,7 @@ impl Desktop {
         }
         if let Action::CloseWindow(window) = action {
             self.switcher.closed(window);
+            self.pin.closed(window);
         }
         let focus = self.layout.focus();
         let shown = focus.is_some_and(|w| self.glows(w));

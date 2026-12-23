@@ -22,6 +22,7 @@ pub mod key {
     pub const S: u32 = 31;
     pub const R: u32 = 19;
     pub const O: u32 = 24;
+    pub const P: u32 = 25;
     pub const D: u32 = 32;
     pub const ENTER: u32 = 28;
     pub const F: u32 = 33;
@@ -93,6 +94,8 @@ pub enum Command {
     PickShot,
     /// A screenshot of the focused monitor.
     ShootMonitor,
+    /// Pin a live preview of the focused window, or let it go.
+    TogglePin,
     /// Choose among the windows: Alt+Tab.
     Switch(Switch),
     /// Leave xic (the emergency exit).
@@ -226,6 +229,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
         return Some(Command::Spawn(Spawn::Lock));
     }
     let chord = chord(held, alt_is_mod)?;
+    if code == key::P && !chord.shift && !chord.alt {
+        return Some(Command::TogglePin);
+    }
     if code == key::O && chord.shift && !chord.alt {
         return Some(Command::ToggleOverlay);
     }
@@ -267,6 +273,7 @@ pub fn while_locked(command: &Command) -> bool {
         | Command::ToggleOverlay
         | Command::ToggleDirectScanout
         | Command::PickShot
+        | Command::TogglePin
         | Command::ShootMonitor
         | Command::Switch(_) => false,
     }

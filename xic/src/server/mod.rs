@@ -34,6 +34,7 @@ mod management;
 mod objects;
 mod outputs;
 mod paint;
+mod pinned;
 mod pixels;
 mod places;
 mod presentation;
@@ -186,6 +187,7 @@ impl Server {
                 held: None,
                 dismissed: None,
                 warp: None,
+                pinned_at: None,
                 frames: 0,
                 reading: false,
                 composed: 0,

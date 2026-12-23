@@ -213,7 +213,8 @@
 
         From version 7 also while an overview is open and at rest: then the
         card events that follow are its windows, in several rows, each title
-        to be drawn at its own place.
+        to be drawn at its own place. And while a pinned preview shows and
+        neither of those has titles: then its one window follows.
       </description>
       <arg name="output" type="string"/>
       <arg name="chosen" type="uint" summary="a window, or 0"/>

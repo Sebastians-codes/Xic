@@ -35,6 +35,25 @@ impl Cx<'_> {
         self.show_popups(Parent::Xdg(id), shown);
     }
 
+    /// Has a window's surface draw for the pinned preview of it, or no
+    /// longer. While it does, its client is not told it is out of sight.
+    fn pin(&mut self, id: XdgId, on: bool) {
+        let surface = self.resources.shell.get(id).map(|x| x.surface);
+        let Some(s) = surface.and_then(|s| self.resources.surfaces.get_mut(s)) else {
+            return;
+        };
+        s.pinned = on;
+        let suspended = !on && !s.shown;
+        self.toplevel_shape(id, |s| s.suspended = suspended);
+    }
+
+    /// Whether the pinned preview shows a window.
+    fn is_pinned(&self, id: XdgId) -> bool {
+        let surface = self.resources.shell.get(id).map(|x| x.surface);
+        let surface = surface.and_then(|s| self.resources.surfaces.get(s));
+        surface.is_some_and(|s| s.pinned)
+    }
+
     /// Has a window's surface draw for a small picture of it, or no longer.
     fn peek(&mut self, id: XdgId, on: bool) {
         let surface = self.resources.shell.get(id).map(|x| x.surface);
@@ -299,12 +318,17 @@ impl Server {
                 Ok(())
             }),
             Order::Visible { window, visible } => self.on_client(window.client, |cx| {
-                cx.toplevel_shape(window.xdg, |s| s.suspended = !visible);
+                let suspended = !visible && !cx.is_pinned(window.xdg);
+                cx.toplevel_shape(window.xdg, |s| s.suspended = suspended);
                 cx.show(window.xdg, visible);
                 Ok(())
             }),
             Order::Peek { window, on } => self.on_client(window.client, |cx| {
                 cx.peek(window.xdg, on);
+                Ok(())
+            }),
+            Order::Pin { window, on } => self.on_client(window.client, |cx| {
+                cx.pin(window.xdg, on);
                 Ok(())
             }),
             Order::Focus(window) => {
@@ -407,7 +431,8 @@ impl Server {
                 let waiting = !s.current.frames.is_empty()
                     || !s.current.feedback.is_empty()
                     || s.current.barrier != Barrier::Clear;
-                waiting && surfaces.visible(id) && surfaces.answered_by(id, monitor)
+                let own = !surfaces.pinned_alone(id) && surfaces.answered_by(id, monitor);
+                waiting && surfaces.visible(id) && own
             })
         })
     }

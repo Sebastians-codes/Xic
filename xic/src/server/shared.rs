@@ -97,6 +97,8 @@ pub struct Shared {
     pub dismissed: Option<Dismissed>,
     /// Where the pointer is to be moved to: what an unlocked client hinted.
     pub warp: Option<(i32, i32)>,
+    /// When windows only the pinned preview shows were last told to draw.
+    pub pinned_at: Option<std::time::Duration>,
     /// Counts the frames shown.
     pub frames: u64,
     /// A frame is reading clients' dmabufs and nothing carries its fence to

@@ -9,7 +9,7 @@ use layout::{Rect, Size, WindowId, Zoom};
 use crate::config::{OVERVIEW_BACKDROP_EDGE, OVERVIEW_BACKDROP_LINE};
 use crate::desktop::Desktop;
 use crate::desktop::clients::Clients;
-use crate::desktop::switcher::cards::{APART, Card, Cards, DOT, DOTS, RING};
+use crate::desktop::switcher::cards::{APART, Cards, DOT, DOTS, RING};
 use crate::render::blur::{Blur, grown};
 use crate::render::scene::{self, Backdrop, Content, Element, Paint, Plane, Scene, SurfaceKey};
 use crate::server::{CardsInfo, ClientId, WindowRef};
@@ -67,6 +67,11 @@ impl Shown {
 
     pub fn coming(&self) -> bool {
         self.coming
+    }
+
+    /// Whether the cards are up, on any monitor.
+    pub fn any(&self) -> bool {
+        self.since.is_some()
     }
 
     pub fn on(&self, monitor: u32) -> bool {
@@ -165,7 +170,11 @@ impl Desktop {
         (into.chosen, into.overview) = (0, false);
         let monitor = self.monitors.get(self.shown.monitor);
         let Some(monitor) = monitor.filter(|m| self.shown.on(m.number())) else {
-            return self.write_overview_titles(into);
+            self.write_overview_titles(into);
+            if into.output.is_empty() {
+                self.write_pin_title(into);
+            }
+            return;
         };
         into.output.push_str(monitor.connector());
         let chosen = self.switcher.chosen();
@@ -180,8 +189,9 @@ impl Desktop {
     /// times.
     pub(crate) fn note_hidden_titles(&mut self, changes: u64, hidden: impl Fn(WindowRef) -> bool) {
         let carded = self.shown.peeked.iter().any(|&w| hidden(w));
+        let titled = self.overview_titles_any(&hidden) || self.pin_title_any(&hidden);
         self.shown.kept = match self.shown.kept {
-            _ if carded || self.overview_titles_any(&hidden) => Kept::Titled,
+            _ if carded || titled => Kept::Titled,
             Kept::Titled => Kept::Since(changes),
             Kept::Since(then) if then != changes => Kept::No,
             kept => kept,
@@ -260,7 +270,8 @@ impl Desktop {
         panel(out, self.shown.cards.panel, blur);
         let chosen = self.switcher.chosen();
         for card in &self.shown.cards.shown {
-            let picture = self.draw_picture(card, out, &mut contents);
+            let (window, size) = (card.window, card.picture.size);
+            let picture = self.draw_small(window, size, card.picture, out, &mut contents);
             out.push(edge(picture));
             if chosen == Some(card.window) {
                 let around = grown(picture, RING + APART);
@@ -284,21 +295,21 @@ impl Desktop {
         }
     }
 
-    /// Appends a window drawn into its card, and says where it is.
-    fn draw_picture(
+    /// Appends a window drawn small to fit `into`, and says where it is. One
+    /// with no place in the layout is taken to be `size` large.
+    pub(in crate::desktop) fn draw_small(
         &self,
-        card: &Card<WindowId>,
+        window: WindowId,
+        size: Size,
+        into: Rect,
         out: &mut Vec<Element>,
         contents: &mut impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) -> Rect {
-        let placed = self.layout.placement(card.window);
-        let size = placed.map_or(card.picture.size, |p| p.rect.size);
+        let placed = self.layout.placement(window);
+        let size = placed.map_or(size, |p| p.rect.size);
         let whole = Rect::new(0, 0, size.w, size.h);
         let from = out.len();
-        match (
-            self.paint(card.window, &|_| None),
-            self.clients.of(card.window),
-        ) {
+        match (self.paint(window, &|_| None), self.clients.of(window)) {
             (Paint::Client { .. }, Some(client)) => {
                 if placed.is_some_and(|p| p.fullscreen) {
                     let black = crate::config::WINDOW_BACKGROUND;
@@ -313,7 +324,7 @@ impl Desktop {
             }
             _ => {}
         }
-        let zoom = Zoom::fit(whole, card.picture);
+        let zoom = Zoom::fit(whole, into);
         scene::zoomed(out, from, zoom);
         let picture = zoom.rect(whole);
         for element in &mut out[from..] {
@@ -326,7 +337,7 @@ impl Desktop {
 
 /// The faint line just inside a picture, as around the overview's rows: a
 /// dark window stands out from the panel by it.
-fn edge(picture: Rect) -> Element {
+pub(in crate::desktop) fn edge(picture: Rect) -> Element {
     let (colour, opacity) = OVERVIEW_BACKDROP_EDGE;
     let line = Content::Border(OVERVIEW_BACKDROP_LINE.0);
     let mut edge = Element::new(line, picture, colour);
