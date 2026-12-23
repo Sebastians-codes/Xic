@@ -1,3 +1,5 @@
+use std::fs::File;
+
 use super::*;
 
 const TILED: u64 = 0x0300_0000_0000_0010;
@@ -24,14 +26,8 @@ const OFFERED: [Offered; 3] = [
 ];
 
 fn plane(offset: u32, stride: u32) -> Plane {
-    let fd = std::sync::Arc::new(std::fs::File::open("/dev/null").unwrap().into());
-    let counted = Default::default();
-    Plane {
-        fd,
-        offset,
-        stride,
-        counted,
-    }
+    let fd = Arc::new(OwnedFd::from(File::open("/dev/null").unwrap()).into());
+    Plane { fd, offset, stride }
 }
 
 fn params(planes: &[(u32, u32, u32, u64)]) -> Params {

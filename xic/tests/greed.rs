@@ -6,12 +6,12 @@ mod client;
 mod sharing;
 
 use std::os::fd::OwnedFd;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use client::{Seen, Shell, TestClient, pool_file, screen};
-use sharing::{TILED, sharing};
+use sharing::{Sharing, TILED, sharing};
 use wire::proto::wl_shm::format;
-use wire::proto::{wl_data_device, wl_data_offer};
+use wire::proto::{wl_buffer, wl_data_device, wl_data_offer};
 use xic::event_loop::EventLoop;
 use xic::render::cpu::Pixels;
 use xic::render::vulkan::ahead::{Ahead, Driver, Handles, MOST_AHEAD, Order};
@@ -116,6 +116,59 @@ fn ahead_of(count: usize) -> usize {
 fn accepts_imports_ahead_up_to_the_most_a_client_may_have_and_rejects_one_more() {
     assert_eq!(ahead_of(MOST_AHEAD), MOST_AHEAD);
     assert_eq!(ahead_of(MOST_AHEAD + 1), MOST_AHEAD);
+}
+
+/// Makes nothing until told to, or never told again.
+struct Stuck(Receiver<()>);
+
+impl Driver for Stuck {
+    fn make(&self, _: &Order) -> Option<Handles> {
+        let _ = self.0.recv();
+        None
+    }
+
+    fn free(&self, _: Handles) {}
+}
+
+/// A client that destroys each of `count` buffers but the first, whose import
+/// has the thread stuck, so that it holds the others' descriptors.
+fn destroyed_behind_a_stuck_import(count: usize) -> (Sharing, Ahead, Sender<()>) {
+    let mut s = sharing(4);
+    let (go, wait) = channel();
+    let ahead = Ahead::start(Stuck(wait), Default::default());
+    s.server.use_importer(ahead.importer().clone());
+    make(&mut s);
+    for _ in 1..count {
+        let buffer = make(&mut s);
+        s.client.send(|out| wl_buffer::req::destroy(out, buffer));
+        s.client.pump(&mut s.server);
+    }
+    (s, ahead, go)
+}
+
+fn make(s: &mut Sharing) -> u32 {
+    let params = s.params();
+    s.plane(params, 0, pool_file(16_384), 256, TILED);
+    let buffer = s.immediately(params, (64, 64), ARGB, 0);
+    s.client.pump(&mut s.server);
+    buffer
+}
+
+#[test]
+fn planes_of_destroyed_buffers_count_until_the_import_thread_closes_them() {
+    let (mut s, ahead, go) = destroyed_behind_a_stuck_import(MAX_PLANES_HELD);
+    assert_eq!((s.client.closed, s.client.error()), (false, None));
+    // The thread has closed all it was given once it is gone.
+    drop((go, ahead));
+    make(&mut s);
+    assert_eq!((s.client.closed, s.client.error()), (false, None));
+
+    let (mut s, ahead, go) = destroyed_behind_a_stuck_import(MAX_PLANES_HELD);
+    make(&mut s);
+    let code = wire::proto::wl_display::error::NO_MEMORY;
+    assert!(s.client.closed);
+    assert_eq!(s.client.error().map(|e| e.1), Some(code));
+    drop((go, ahead));
 }
 
 /// A client showing buffers of nothing, all but a sliver of what all
