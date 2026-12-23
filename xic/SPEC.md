@@ -208,6 +208,16 @@ leaving it covers the monitor as before.
   Alt+Tab is kept from them too. While it chooses no client has the keyboard,
   so the app being left never sees Alt let go alone (and a locked pointer is
   given back on return); the order of use changes only at the switch.
+- Held for 120 ms, the choice fades in on the focused monitor as a row of
+  cards: the windows' live pictures in their own proportions, most recently
+  used first, the chosen one larger with the focus ring. More windows make
+  smaller cards; past the smallest, only those around the chosen one show.
+  Under each are its icon and title, drawn by the shell into a surface xic
+  shows with the cards and at no other time (`titles_surface`); without the
+  shell, or while it is late, the cards show without them.
+  A quick tap draws nothing. A click on a card goes there; a click beside
+  one does nothing, and no client hears either. A window whose card shows
+  draws on as if it were on the monitor, and is told of nothing.
 - Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
   One precompiled keymap with **two groups** covers this; switching is a
   group change, with no runtime xkb compiler. (Answers the keymap question.)

@@ -207,6 +207,10 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
         });
         return Ok(());
     }
+    // It has drawn what it was told to; one still waiting for its GPU has not.
+    if let Some(surface) = cx.resources.surfaces.get_mut(surface) {
+        surface.told = false;
+    }
     cx.lock_commit(surface)?;
     cx.layer_commit(surface)?;
     let role = shell_commit(cx, surface)?;

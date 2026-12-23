@@ -19,6 +19,8 @@ use crate::config::Rgba;
 use std::io;
 use std::os::fd::RawFd;
 
+use wayland_client::protocol::wl_surface::WlSurface;
+
 /// A workspace in compositor-neutral form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
@@ -98,6 +100,25 @@ impl CompState {
     }
 }
 
+/// The windows a compositor shows as cards to choose among, whose icons and
+/// titles it leaves to us. Only xic does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cards {
+    /// Output (connector) name; empty while there are none.
+    pub output: String,
+    /// From left to right.
+    pub titles: Vec<CardTitle>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CardTitle {
+    pub title: String,
+    pub app_id: String,
+    /// Where it goes on the output, in the compositor's logical coordinates.
+    pub at: [i32; 4],
+    pub chosen: bool,
+}
+
 pub trait Backend {
     /// Short name for logs.
     fn name(&self) -> &'static str;
@@ -112,6 +133,12 @@ pub trait Backend {
         false
     }
     fn state(&self) -> &CompState;
+    fn cards(&self) -> &Cards {
+        static NONE: Cards = Cards { output: String::new(), titles: Vec::new() };
+        &NONE
+    }
+    /// Says that this layer surface is where the cards' titles are drawn.
+    fn titles_on(&self, _: &WlSurface) {}
     /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
     fn focus_workspace(&self, id: i64);
     /// Ask the compositor to focus a window (by [`Window::id`]).
@@ -141,6 +168,9 @@ pub trait Backend {
     /// Gives a compositor drawn over the shell's own protocol the theme's
     /// colours; the others read a file (`export_theme`).
     fn theme(&self, _accent: Rgba, _background: Rgba) {}
+    /// The theme's colours were picked by hand: the next `theme` sends them
+    /// though they were sent before.
+    fn theme_again(&self) {}
     /// Lock or end the session, where the compositor itself is asked; false
     /// where a command does that.
     fn session(&self, _: SessionAct) -> bool {

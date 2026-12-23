@@ -48,6 +48,7 @@ impl Desktop {
             || self.fades.active()
             || self.grab.wants_frame()
             || self.picking.animating()
+            || self.shown.coming()
     }
 
     /// Whether windows grow in, shrink out and slide.

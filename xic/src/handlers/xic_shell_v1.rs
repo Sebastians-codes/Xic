@@ -66,6 +66,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
             cx.shared.ipc.ask_set(cx.client, id, name, value);
             return Ok(());
         }
+        Request::TitlesSurface { surface } => return cx.show_titles_on(id, surface),
     };
     cx.shared.wishes.push(Wish::Shell(wish));
     Ok(())

@@ -103,7 +103,7 @@ impl Desktop {
     /// The window the overview draws under a point.
     pub(super) fn overview_window(&self, at: Point) -> Option<layout::WindowId> {
         let (ws, at) = self.layout.overview_hit(at)?;
-        self.window_on(ws, at, |window| self.layout.drawn(window))
+        self.layout.window_drawn_at(ws, at)
     }
 
     pub(super) fn overview_click(&mut self) {

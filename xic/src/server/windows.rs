@@ -35,6 +35,14 @@ impl Cx<'_> {
         self.show_popups(Parent::Xdg(id), shown);
     }
 
+    /// Has a window's surface draw for a small picture of it, or no longer.
+    fn peek(&mut self, id: XdgId, on: bool) {
+        let surface = self.resources.shell.get(id).map(|x| x.surface);
+        if let Some(s) = surface.and_then(|s| self.resources.surfaces.get_mut(s)) {
+            s.peeked = on;
+        }
+    }
+
     /// Shows or hides the popups on something, and theirs.
     pub(super) fn show_popups(&mut self, parent: Parent, shown: bool) {
         for index in 0..self.resources.shell.capacity() {
@@ -295,6 +303,10 @@ impl Server {
                 cx.show(window.xdg, visible);
                 Ok(())
             }),
+            Order::Peek { window, on } => self.on_client(window.client, |cx| {
+                cx.peek(window.xdg, on);
+                Ok(())
+            }),
             Order::Focus(window) => {
                 if self.arranged != window {
                     self.shared.seat.turned_to(window.map(|w| w.client));
@@ -376,6 +388,13 @@ impl Server {
     /// Whether the client has stopped answering pings.
     pub fn hung(&self, id: ClientId) -> bool {
         self.client(id).is_some_and(|c| c.resources.hung)
+    }
+
+    /// Whether a client the latest refresh of `monitor` told to draw has yet
+    /// to commit.
+    pub fn awaited(&self, monitor: Option<u32>) -> bool {
+        self.clients()
+            .any(|(_, c)| c.resources.surfaces.awaited(monitor))
     }
 
     /// Whether some visible surface waits to draw its next frame, of those a

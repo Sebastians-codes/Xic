@@ -415,11 +415,13 @@ impl AppState {
     pub(super) fn step_colours(&mut self, dt: f32) -> bool {
         let theme = (N::accent(), N::track()); // (no override outside drawing)
         let mut moved = false;
+        let mut turned = false;
         for i in 0..self.outs.len() {
             let target = self.wall_colours(i).unwrap_or(theme);
             let fading = self.outs[i].wall.fade.as_ref().is_some_and(|t| t.is_active());
             let o = &mut self.outs[i].wall;
             if o.col_to != Some(target) {
+                turned = true;
                 // Start from what's on screen now (mid-ease included).
                 o.col_from = Some(o.col_shown.unwrap_or(target));
                 o.col_to = Some(target);
@@ -442,6 +444,10 @@ impl AppState {
             if !self.outs[i].wall.col_t.as_ref().is_some_and(|t| t.is_active()) {
                 self.outs[i].wall.col_t = None;
             }
+        }
+        // (A compositor that is told hears of it now, not at the next tick.)
+        if turned {
+            self.theme_backend();
         }
         moved
     }
@@ -482,6 +488,7 @@ impl AppState {
             super::picker::save_theme();
             self.pick = super::picker::Pick::of(N::Role::Primary);
         }
+        self.theme_backend_by_hand();
         self.redraw_all();
     }
 

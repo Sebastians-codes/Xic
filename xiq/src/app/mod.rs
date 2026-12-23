@@ -63,6 +63,7 @@ mod session;
 mod notifs;
 mod wallpaper;
 mod carousel;
+mod titles;
 mod dock;
 pub mod scale;
 mod settings;
@@ -218,6 +219,8 @@ pub struct AppState {
     pub wall_loader: Option<crate::services::wallpaper::Loader>,
     wall_next_at: Option<Instant>,
     carousel: Option<carousel::Carousel>,
+    /// The windows the compositor shows as cards, whose titles we draw.
+    cards: crate::services::compositor::Cards,
     // ---- dock
     pub dock: dock::DockSettings,
     dock_apps: Vec<crate::launcher::desktop::App>,
@@ -546,11 +549,13 @@ impl AppState {
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
+                let cards = b.cards().clone();
                 let how = match (first, b.unlocked()) {
                     (true, _) => Told::First,
                     (_, true) => Told::Unlocked,
                     _ => Told::News,
                 };
+                self.set_cards(cards);
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
@@ -573,6 +578,7 @@ impl AppState {
             Err(e) => {
                 eprintln!("xiq: {} IPC closed: {e}", b.name());
                 self.backend = None;
+                self.set_cards(Default::default());
             }
         }
     }
