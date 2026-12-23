@@ -781,6 +781,6 @@ mod tests {
         assert_eq!(unsid(sid(0, Kind::Bar)), (0, Kind::Bar));
         assert_eq!(unsid(sid(2, Kind::Titles)), (2, Kind::Titles));
         assert_eq!(Kind::Titles.code() + 1, KINDS);
-        assert!(KINDS <= 32, "5 bits");
+        const { assert!(KINDS <= 32, "5 bits") };
     }
 }
