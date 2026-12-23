@@ -23,6 +23,8 @@ pub struct Workspace {
     /// The float that has the focus; `None` while the strip has it.
     pub(crate) float_focus: Option<WindowId>,
     pub(crate) view: View,
+    /// What its row of the overview covers, while one shows it.
+    pub(crate) held: Option<crate::held::Held>,
 }
 
 impl Workspace {
@@ -36,6 +38,7 @@ impl Workspace {
             floating: Vec::new(),
             float_focus: None,
             view: View::default(),
+            held: None,
         }
     }
 

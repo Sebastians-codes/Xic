@@ -145,7 +145,9 @@ windows stay live and keep their sizes. How small depends on what there is
 to show: with one workspace in use and a narrow strip they are drawn large
 (at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
 and past that the rows scroll. Each lies on its own soft panel with a line
-around it, the current one's in the focus ring's colour. Desktop applets,
+around it, the current one's wider and in the focus ring's colour. As windows
+come and go a row and its panel glide to their new middle, and they stay
+where they are while one is carried. Desktop applets,
 what the bottom and background layers hold short of the whole monitor, fade
 out as it opens and get no pointer while it shows; the wallpaper stays,
 dimmed. Tiles stay visibly apart, and a window being carried is lifted a
@@ -168,8 +170,9 @@ fullscreen window is drawn small like any other, with the bar shown; on
 leaving it covers the monitor as before. Once it
 rests, the focused monitor's windows carry their app's icon and title on a dark
 strip inside their lower edge, drawn by xiq (`xic_shell_v1` 7; an older shell
-draws none); no strip on a window under 68 px wide or one a float covers
-there, and none while anything moves.
+draws none); no strip on a window under 68 px wide or one a float above it
+covers there, and none while anything moves. They lie under the bar, the other
+layers and what is carried.
 
 ## Keybindings (Mod = Super)
 
