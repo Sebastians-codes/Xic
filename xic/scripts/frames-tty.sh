@@ -9,6 +9,9 @@
 # itself and the report is printed and kept beside the log. Takes about
 # XIC_FRAMES_SECONDS * 4 + 20 seconds (80 s by default); Ctrl+Alt+Backspace
 # ends it early, and tty-run.sh's watchdog ends a stuck one.
+# After each stretch the NVIDIA GPU's power state and clocks are noted and
+# printed with the report: composing waits longer for a GPU that has clocked
+# down.
 #   XIC_FRAMES_SECONDS=N   each stretch, default 15
 #   XIC_TTY_LOG=FILE       as tty-run.sh; the phases, each process's niceness
 #                          and class, and the report go beside it as
@@ -38,6 +41,7 @@ mkdir -p "$(dirname "$log")"
 rm -f "$log" "$log.report"
 : >"$log.phases"
 : >"$log.sched"
+: >"$log.clocks"
 
 # Run by tty-run.sh inside xic's session once it listens.
 cat >"$log.client" <<'CLIENT'
@@ -50,6 +54,10 @@ phase() {
     begun=$(now)
     sleep "$seconds"
     echo "$1 $begun $(now)" >>"$log.phases"
+    # Asked after the stretch, so that asking is not in its frames.
+    command -v nvidia-smi >/dev/null && echo "$1: $(nvidia-smi \
+        --query-gpu=pstate,clocks.gr,clocks.mem,utilization.gpu \
+        --format=csv,noheader 2>&1)" >>"$log.clocks"
     say "measured $1"
     # Niceness and class as they ended up: ananicy renices by name.
     { echo "== $1"; ps -e -o pid,ni,cls,rtprio,comm |
@@ -106,9 +114,13 @@ rm -f "$log.client"
 # tty-run.sh refused (no virtual terminal, a wrong time) before xic ran:
 # nothing to report on.
 if [[ ! -s $log ]]; then
-    rm -f "$log" "$log.phases" "$log.sched"
+    rm -f "$log" "$log.phases" "$log.sched" "$log.clocks"
     exit "$status"
 fi
 python3 -I "$here/frames_report.py" "$log" "$log.phases" | tee "$log.report"
+if [[ -s $log.clocks ]]; then
+    { echo "== GPU after each stretch: state, core, memory, busy"
+        cat "$log.clocks"; } | tee -a "$log.report"
+fi
 echo "frames-tty: the report is $log.report"
 exit "$status"

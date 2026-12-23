@@ -82,6 +82,8 @@ pub struct Desktop {
     grab: grab::Grab,
     picking: picking::Picking,
     hiding: hiding::Hiding,
+    /// What draws the monitors can blur.
+    blur_drawn: bool,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -162,6 +164,7 @@ impl Desktop {
             grab: Default::default(),
             picking: Default::default(),
             hiding: Default::default(),
+            blur_drawn: false,
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
