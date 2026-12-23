@@ -409,9 +409,12 @@ impl Desktop {
         if matches!(action, Action::Overview(_) | Action::ToggleOverview) {
             self.swipes.drop_overview();
         }
-        if let Action::CloseWindow(window) = action {
+        let closed = match action {
+            Action::CloseWindow(window) => Some(window),
+            _ => None,
+        };
+        if let Some(window) = closed {
             self.switcher.closed(window);
-            self.attention.closed(window);
         }
         let focus = self.layout.focus();
         let shown = focus.is_some_and(|w| self.glows(w));
@@ -436,8 +439,8 @@ impl Desktop {
         self.effects = effects;
         if let Some(focus) = self.layout.focus() {
             self.switcher.used(focus);
-            self.attention.seen(focus);
         }
+        self.attention.did(self.layout.focus(), closed);
         self.clients.acted(deed, held);
         self.dirty |= seen;
         self.changed |= action_is_news;

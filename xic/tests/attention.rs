@@ -22,6 +22,7 @@ struct Desk {
     s: Shell,
     activation: u32,
     windows: Vec<Window>,
+    closed: Vec<usize>,
 }
 
 fn desk(count: usize) -> Desk {
@@ -40,6 +41,7 @@ fn desk(count: usize) -> Desk {
         s,
         activation,
         windows,
+        closed: Vec::new(),
     }
 }
 
@@ -69,6 +71,12 @@ impl Desk {
         self.c.roundtrip(&mut self.server);
     }
 
+    fn close(&mut self, at: usize) {
+        self.c.destroy_toplevel(self.windows[at]);
+        self.c.roundtrip(&mut self.server);
+        self.closed.push(at);
+    }
+
     fn jump(&mut self) {
         self.chord(LOGO, key::U);
     }
@@ -76,7 +84,8 @@ impl Desk {
     /// Which windows are told they are the active one.
     fn active(&self) -> Vec<usize> {
         let windows = self.windows.iter().enumerate();
-        let active = windows.filter(|(_, w)| self.c.has_state(**w, state::ACTIVATED));
+        let open = windows.filter(|(at, _)| !self.closed.contains(at));
+        let active = open.filter(|(_, w)| self.c.has_state(**w, state::ACTIVATED));
         active.map(|(at, _)| at).collect()
     }
 }
@@ -175,4 +184,43 @@ fn accepts_the_cursor_going_along_there_and_back() {
             (area.loc.x + area.size.w / 2, area.loc.y + area.size.h / 2)
         );
     }
+}
+
+#[test]
+fn accepts_the_way_back_after_an_answered_window_closes() {
+    let mut desk = desk(5);
+    desk.asks(0);
+    desk.asks(2);
+    desk.jump();
+    desk.close(0);
+    for wanted in [2, 4] {
+        desk.jump();
+        assert_eq!(desk.active(), [wanted]);
+    }
+}
+
+#[test]
+fn rejects_taking_the_first_asker_for_the_start_where_there_was_none() {
+    let mut desk = desk(2);
+    desk.chord(LOGO, TWO);
+    desk.asks(0);
+    desk.asks(1);
+    for wanted in [0, 1, 1] {
+        desk.jump();
+        assert_eq!(desk.active(), [wanted]);
+    }
+}
+
+#[test]
+fn rejects_the_way_back_once_the_user_went_elsewhere() {
+    let mut desk = desk(4);
+    desk.asks(0);
+    desk.jump();
+    desk.chord(LOGO, key::L);
+    desk.jump();
+    assert_eq!(desk.active(), [1]);
+    // Nor after coming back to where the jump went.
+    desk.chord(LOGO, key::H);
+    desk.jump();
+    assert_eq!(desk.active(), [0]);
 }

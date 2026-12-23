@@ -107,8 +107,11 @@ the M2 layout spec and the default `config.rs`.
   one that has had the focus since.
 - Mod+U goes to the one asking longest, on any workspace or monitor or out of
   the scratchpad; again, to the next. With none left it goes back to the
-  window the first of those presses was made on; going elsewhere in between
-  makes that the window of the next press.
+  window the first of those presses was made on, if there was one and it is
+  still open.
+- That way back ends once the user goes elsewhere: the focus moving by
+  anything but Mod+U, or a window taking it as it opens. With nothing asking
+  Mod+U then does nothing. The closing of the window jumped to ends nothing.
 - X11 programs ask through `_NET_ACTIVE_WINDOW`, which the satellite turns
   into an activation. It passes on no urgency hint.
 
