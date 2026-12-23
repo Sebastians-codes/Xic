@@ -10,7 +10,9 @@
 # or sooner, the longest idle first, while all of them take more than
 # XIC_BUILD_CAP_GB (60). Nothing being built in is touched, and nothing of
 # another live checkout, however large. This checkout's own is trimmed past
-# XIC_BUILD_OWN_CAP_GB (25): its incremental caches, then its dev build.
+# XIC_BUILD_OWN_CAP_GB (10): its incremental caches, then its dev build. With
+# under XIC_BUILD_FREE_GB (30) free on the disk, its incremental caches go
+# whatever their size.
 set -euo pipefail
 
 dry=
@@ -24,7 +26,8 @@ case ${1:-} in
 esac
 idle_hours=${XIC_BUILD_IDLE_HOURS:-24}
 cap=$((${XIC_BUILD_CAP_GB:-60} * 1024 * 1024))
-own_cap=$((${XIC_BUILD_OWN_CAP_GB:-25} * 1024 * 1024))
+own_cap=$((${XIC_BUILD_OWN_CAP_GB:-10} * 1024 * 1024))
+free_floor=$((${XIC_BUILD_FREE_GB:-30} * 1024 * 1024))
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Where cargo puts what the checkout whose workspace is $1 builds.
@@ -55,10 +58,12 @@ name_it() {
 
 name_it "$own" "$here"
 declare -A live=(["$own"]=$here)
+owns=("$own")
 shell=${here%/*}/xiq
 if [[ -f $shell/Cargo.toml ]] && found=$(build_dir "$shell") && [[ $found == "$xiq_root"/??/* ]]; then
     name_it "$found" "$shell"
     live[$found]=$shell
+    owns+=("$found")
 fi
 unasked=
 while IFS= read -r tree; do
@@ -160,22 +165,37 @@ fi
 
 # This checkout's own, which nobody else builds in.
 trim() {
-    local what=$1 size before
+    local what=$1 why=$2 size
     [[ -d $what ]] || return 0
-    before=$(kib "$what")
-    remove "$what" "$before" "this checkout's own is over its cap"
-    own_size=$((own_size - before))
-    total=$((total - before))
+    size=$(kib "$what")
+    remove "$what" "$size" "$why"
+    own_size=$((own_size - size))
+    total=$((total - size))
 }
-if [[ -d $own ]]; then
-    own_size=$(kib "$own")
-    if ((own_size > own_cap)) && ! busy "$own"; then
-        for incremental in "$own"/*/incremental; do
-            trim "$incremental"
-        done
-        ((own_size <= own_cap)) || trim "$own/debug"
+
+# Whether the disk under $1 has less room left than it should.
+low_on_room() {
+    local free
+    free=$(df -Pk -- "$1" 2>/dev/null | awk 'NR == 2 { print $4 }') || return 1
+    [[ -n $free ]] && ((free < free_floor))
+}
+
+for dir in "${owns[@]}"; do
+    [[ -d $dir ]] || continue
+    own_size=$(kib "$dir")
+    if ((own_size > own_cap)); then
+        why="this checkout's own is over its cap"
+    elif low_on_room "$dir"; then
+        why="the disk is low on room"
+    else
+        continue
     fi
-fi
+    busy "$dir" && continue
+    for incremental in "$dir"/*/incremental; do
+        trim "$incremental" "$why"
+    done
+    ((own_size <= own_cap)) || trim "$dir/debug" "$why"
+done
 
 printf 'sweep: %s in %s and %s\n' "$(gib "$total")" "$root" "$xiq_root"
 if ((total > cap)); then
