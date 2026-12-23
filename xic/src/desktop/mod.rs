@@ -3,6 +3,7 @@
 //! layout into a scene. It draws nothing and talks to no one.
 
 mod animate;
+mod attention;
 mod clients;
 mod compose;
 mod direct;
@@ -39,6 +40,7 @@ use crate::night::Night;
 use crate::render::overlay::Overlay;
 use crate::render::scene::{self, Cover, Look, Stage};
 use crate::server::Order;
+use attention::Attention;
 use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
@@ -79,6 +81,7 @@ pub struct Desktop {
     repeat: Repeat,
     swipes: gestures::Swipes,
     switcher: Switcher<WindowId>,
+    attention: Attention<WindowId>,
     shown: switching::shown::Shown,
     grab: grab::Grab,
     picking: picking::Picking,
@@ -163,6 +166,7 @@ impl Desktop {
             repeat: Repeat::default(),
             swipes: Default::default(),
             switcher: Switcher::default(),
+            attention: Default::default(),
             shown: Default::default(),
             grab: Default::default(),
             picking: Default::default(),
@@ -397,6 +401,7 @@ impl Desktop {
         }
         if let Action::CloseWindow(window) = action {
             self.switcher.closed(window);
+            self.attention.closed(window);
         }
         let focus = self.layout.focus();
         let shown = focus.is_some_and(|w| self.glows(w));
@@ -421,6 +426,7 @@ impl Desktop {
         self.effects = effects;
         if let Some(focus) = self.layout.focus() {
             self.switcher.used(focus);
+            self.attention.seen(focus);
         }
         self.clients.acted(deed, held);
         self.dirty |= seen;
