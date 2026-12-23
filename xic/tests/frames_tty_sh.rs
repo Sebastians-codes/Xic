@@ -76,7 +76,7 @@ fn rejects_a_terminal_that_is_no_virtual_one_with_tty_runs_status_and_no_report(
         assert_eq!(output.status.code(), Some(1), "{said}");
         assert!(said.contains("virtual terminal"), "{said}");
         assert!(!said.contains("Traceback"), "{said}");
-        for name in ["log", "log.report", "log.phases", "log.sched"] {
+        for name in ["log", "log.report", "log.phases", "log.sched", "log.clocks"] {
             assert!(!dir.join(name).exists(), "{name} is left");
         }
     }

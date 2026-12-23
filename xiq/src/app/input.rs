@@ -796,6 +796,13 @@ mod tests {
             assert_eq!(at(&mut app, bottom), Some(0.0), "{bottom}");
         }
         assert_eq!(at(&mut app, top - 20), Some(1.0), "well clear");
+        // The launcher takes the dock's edge for a while: a float near it,
+        // which never reached it, does not keep it away afterwards.
+        assert_eq!(at(&mut app, top - 4), Some(1.0));
+        (app.l_out, app.launcher.open) = (Some(0), true);
+        assert_eq!(at(&mut app, top - 4), Some(0.0), "the launcher's");
+        app.launcher.open = false;
+        assert_eq!(at(&mut app, top - 4), Some(1.0), "back");
     }
 
     #[test]

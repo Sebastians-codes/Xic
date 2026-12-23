@@ -17,6 +17,7 @@ mod keys;
 mod locked;
 mod monitors;
 mod overview;
+mod overview_titles;
 pub mod picker;
 mod picking;
 mod pointer;
@@ -82,6 +83,8 @@ pub struct Desktop {
     grab: grab::Grab,
     picking: picking::Picking,
     hiding: hiding::Hiding,
+    /// What draws the monitors can blur.
+    blur_drawn: bool,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -98,6 +101,8 @@ pub struct Desktop {
     applied: u64,
     /// The layout may have changed since the shell was told of it.
     changed: bool,
+    /// Whether a resting overview's titles are up.
+    titled: bool,
     quit: bool,
     /// The session is locked.
     locked: bool,
@@ -162,6 +167,7 @@ impl Desktop {
             grab: Default::default(),
             picking: Default::default(),
             hiding: Default::default(),
+            blur_drawn: false,
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -171,6 +177,7 @@ impl Desktop {
             dirty: false,
             applied: 0,
             changed: false,
+            titled: false,
             quit: false,
             locked: false,
             look: Look::default(),
@@ -419,6 +426,7 @@ impl Desktop {
         self.dirty |= seen;
         self.changed |= action_is_news;
         self.drag_checked();
+        self.follow_titles();
         if self.switcher.active() {
             self.follow_choice();
         }

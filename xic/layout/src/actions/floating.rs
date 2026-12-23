@@ -327,15 +327,20 @@ impl Layout {
             Vertical::Down => (0, 1),
         };
         match *action {
-            Action::FocusColumn(to) => self.focus_float_toward(window, side(to), to.into()),
-            Action::FocusWindow(to) => self.focus_float_toward(window, upright(to), to.into()),
+            Action::FocusColumn(to) => {
+                if !self.focus_float_toward(window, side(to)) {
+                    self.cross_to(to.into());
+                }
+            }
             Action::MoveColumn { to, cross } => {
                 if !self.nudge(window, side(to)) && cross {
                     self.float_across(window, to.into());
                 }
             }
             Action::MoveWindow(to) => {
-                self.nudge(window, upright(to));
+                if !self.nudge(window, upright(to)) {
+                    self.float_on(window, to);
+                }
             }
             Action::CyclePresetWidth => self.cycle_float_width(window),
             Action::GrowWidth => self.step_float_width(window, self.config.width_step),
@@ -353,15 +358,11 @@ impl Layout {
         true
     }
 
-    fn focus_float_toward(
-        &mut self,
-        from: WindowId,
-        way: (Logical, Logical),
-        side: super::focus::Side,
-    ) {
+    /// Focuses the nearest float that way of `from`; false if there is none.
+    pub(super) fn focus_float_toward(&mut self, from: WindowId, way: (Logical, Logical)) -> bool {
         let ws = self.current;
         let Some(here) = self.float_rect(ws, from) else {
-            return;
+            return false;
         };
         let floats = self.workspaces[ws.0].floating.iter().copied();
         // Of floats equally far, the near end of their order comes first.
@@ -374,9 +375,17 @@ impl Layout {
                 Some((far, order * i64::from(w.index()), w))
             })
             .min_by_key(|&(far, rank, _)| (far, rank));
-        match nearest {
-            Some((.., window)) => self.workspaces[ws.0].focus_float(window),
-            None => self.cross_to(side),
+        if let Some((.., window)) = nearest {
+            self.workspaces[ws.0].focus_float(window);
+        }
+        nearest.is_some()
+    }
+
+    /// Takes a float on to the workspace beside this one, or the monitor past
+    /// the last, at the same place.
+    fn float_on(&mut self, window: WindowId, to: Vertical) {
+        if let Some(target) = self.workspace_on(to) {
+            self.move_float(window, self.current, target);
         }
     }
 

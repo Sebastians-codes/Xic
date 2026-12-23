@@ -371,9 +371,11 @@ fn a_float_is_where_xic_says_until_it_is_tiled() {
 
 #[test]
 fn a_float_of_an_older_xic_has_no_place() {
-    let mut fake = Fake::offering(7);
-    fake.tell(&[workspace(1, 3), window(1, 1, 5, "foot", "one"), output(), done()]);
-    assert_eq!(floats(&fake), [(true, None)]);
+    for version in [6, 7] {
+        let mut fake = Fake::offering(version);
+        fake.tell(&[workspace(1, 3), window(1, 1, 5, "foot", "one"), output(), done()]);
+        assert_eq!(floats(&fake), [(true, None)], "{version}");
+    }
 }
 
 /// A window dragged about moves every picture: that alone is no reason to

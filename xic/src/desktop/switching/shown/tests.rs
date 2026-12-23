@@ -89,6 +89,31 @@ fn click(desktop: &mut Desktop, x: i32, y: i32, now: Duration) {
     }
 }
 
+/// WCAG's contrast of the titles of the cards not chosen, on the panel over a
+/// white window that nothing blurred.
+fn titles_over_white(panel: f32) -> f32 {
+    let ground = |i: u32| {
+        let of = ((PANEL >> (16 - 8 * i)) & 0xff) as f32;
+        of * panel + 255.0 * (1.0 - panel)
+    };
+    let text = |i: u32| ground(i) + (255.0 - ground(i)) * 170.0 / 255.0;
+    let light = |c: &dyn Fn(u32) -> f32| {
+        let linear = |v: f32| ((v / 255.0 + 0.055) / 1.055).powf(2.4);
+        0.2126 * linear(c(0)) + 0.7152 * linear(c(1)) + 0.0722 * linear(c(2))
+    };
+    (light(&text) + 0.05) / (light(&ground) + 0.05)
+}
+
+#[test]
+fn the_panel_is_thin_only_where_what_is_behind_it_is_blurred() {
+    let mut desktop = choosing(2);
+    assert!(desktop.blurs(), "the setting is on");
+    let alone = panel(&mut desktop).expect("a panel");
+    assert!(titles_over_white(alone) >= 4.5, "{alone}");
+    desktop.renderer_blurs(true);
+    assert!(panel(&mut desktop).expect("a panel") < alone);
+}
+
 #[test]
 fn a_quick_tap_draws_nothing() {
     let mut desktop = desktop(3);
@@ -203,7 +228,10 @@ fn the_chosen_card_has_the_ring_around_its_picture() {
     let card = |c: &&Card<WindowId>| c.window == chosen;
     let picture = desktop.shown.cards.shown.iter().find(card).unwrap().picture;
     let elements = elements(&mut desktop);
-    let framed = |e: &&Element| matches!(e.content, Content::Border(_) | Content::Gradient { .. });
+    let framed = |e: &&Element| match e.content {
+        Content::Border(width) | Content::Gradient { width, .. } => width == RING,
+        _ => false,
+    };
     let ring = elements.iter().rfind(framed).unwrap();
     let r = ring.rect;
     // A picture's own shape may leave a pixel to its card's.
@@ -223,4 +251,37 @@ fn a_fullscreen_window_is_not_scanned_out_under_the_cards() {
     assert!(!desktop.may_scan_out(OWN));
     tap(&mut desktop, key::ESC, ms(1200));
     assert!(desktop.may_scan_out(OWN));
+}
+
+#[test]
+fn a_button_whose_release_never_comes_is_forgotten_with_the_pointer() {
+    let mut desktop = choosing(3);
+    desktop.handle(Event::Pointer { x: 5, y: 5 }, ms(1130));
+    let code = BTN_LEFT;
+    let pressed = true;
+    desktop.handle(Event::Button { code, pressed }, ms(1130));
+    assert_eq!(desktop.shown.taken, [code]);
+    desktop.lose_pointer();
+    assert!(
+        !desktop.card_button(code, false),
+        "a later one is no card's"
+    );
+}
+
+#[test]
+fn every_card_has_a_faint_edge_right_around_its_picture() {
+    let mut desktop = choosing(3);
+    wait(&mut desktop, ms(1300));
+    desktop.handle(Event::Frame, ms(1300));
+    let elements = elements(&mut desktop);
+    let line = Content::Border(OVERVIEW_BACKDROP_LINE.0);
+    let edges = elements
+        .iter()
+        .filter(|e| e.content == line && (e.colour, e.opacity) == OVERVIEW_BACKDROP_EDGE);
+    let edges: Vec<Rect> = edges.map(|e| e.rect).collect();
+    assert_eq!(edges.len(), 3);
+    for edge in edges {
+        let within = |e: &&Element| e.clip == Some(edge);
+        assert!(elements.iter().any(|e| within(&e)), "{edge:?}");
+    }
 }

@@ -281,7 +281,8 @@ pub fn modded(code: u32, command: &Command) -> bool {
 }
 
 /// Whether holding the keys of an action does it again and again: focusing,
-/// moving and resizing, not opening, closing, toggling or changing workspace.
+/// moving and resizing, not opening, closing, toggling or going to a workspace
+/// by its number.
 pub fn repeats(action: &Action) -> bool {
     matches!(
         action,

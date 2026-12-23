@@ -280,6 +280,8 @@ pub struct DockOut {
     pub ext: Option<Tween>,
     hover: bool,
     hold_until: Option<Instant>,
+    /// Windows were on the dock at the last look (dodge).
+    covered: bool,
     pub geom: Option<(u32, u32, Edge, bool)>,
 }
 
@@ -454,15 +456,17 @@ impl AppState {
             let held = hovered || menu || o.hold_until.is_some_and(|t| now < t);
             let blocked = self.dock_blocked(i);
             let mode = self.dock_mode(i);
-            let away = self.outs[i].dock.ext.as_ref().is_some_and(|t| t.target() == 0.0);
-            let covered = mode == Mode::Dodge && !held && self.dock_covered(i, rect, away);
+            // Kept whatever else holds the dock out or away, so that only
+            // windows count towards keeping clear of it.
+            let covered = mode == Mode::Dodge && self.dock_covered(i, rect, self.outs[i].dock.covered);
+            self.outs[i].dock.covered = covered;
             let show = entries > 0
                 && self.dock_on(i)
                 && !blocked
                 && match mode {
                     Mode::Always => true,
                     Mode::Autohide => held,
-                    Mode::Dodge => !covered,
+                    Mode::Dodge => held || !covered,
                 };
             let o = &mut self.outs[i].dock;
             let t = o.ext.get_or_insert_with(|| Tween::new(0.0, N::UNROLL_S));

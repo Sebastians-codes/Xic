@@ -172,14 +172,16 @@ fn a_shell_of_version_7_is_told_that_it_floats_and_no_place() {
     t.open();
     t.toggle_floating();
     t.heard();
-    let mut old = TestClient::connect_trusted(&mut t.server);
-    old.get_registry();
-    old.roundtrip(&mut t.server);
-    let (name, _) = old.global("xic_shell_v1").expect("offered");
-    old.bind(name, "xic_shell_v1", 7);
-    old.roundtrip(&mut t.server);
     let floats = |s: &Seen| matches!(s, Seen::Window { at, .. } if at.1 & FLOATING != 0);
-    assert!(old.seen.iter().any(floats), "{:?}", old.seen);
     let placed = |s: &Seen| matches!(s, Seen::Place { .. });
-    assert!(!old.seen.iter().any(placed), "{:?}", old.seen);
+    for version in [6, 7] {
+        let mut old = TestClient::connect_trusted(&mut t.server);
+        old.get_registry();
+        old.roundtrip(&mut t.server);
+        let (name, _) = old.global("xic_shell_v1").expect("offered");
+        old.bind(name, "xic_shell_v1", version);
+        old.roundtrip(&mut t.server);
+        assert!(old.seen.iter().any(floats), "{:?}", old.seen);
+        assert!(!old.seen.iter().any(placed), "{:?}", old.seen);
+    }
 }

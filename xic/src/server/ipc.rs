@@ -16,6 +16,9 @@ const DEFAULTS_SINCE: u32 = 5;
 const FLOATING_SINCE: u32 = 4;
 /// And of Alt+Tab's cards.
 const CARDS_SINCE: u32 = 6;
+/// And of the titles of an overview's windows, which go in several rows.
+const ROWS_SINCE: u32 = 7;
+/// And of where floating windows lie.
 const PLACE_SINCE: u32 = 8;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
@@ -67,6 +70,8 @@ pub struct Asked {
 /// Alt+Tab's cards as the shell is told of them.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CardsInfo {
+    /// They are the windows of a resting overview, in rows, not cards.
+    pub overview: bool,
     /// The connector of their monitor; empty while there are none.
     pub output: String,
     /// The number of the window chosen.
@@ -314,7 +319,10 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
         cx.send(object, |out| ev::locked(out, object, locked))?;
     }
     if version >= CARDS_SINCE {
-        news |= tell_cards(cx, object, &now.cards, old.map(|o| &o.cards))?;
+        let rows = now.cards.overview && version < ROWS_SINCE;
+        let none = CardsInfo::default();
+        let cards = if rows { &none } else { &now.cards };
+        news |= tell_cards(cx, object, cards, old.map(|o| &o.cards))?;
     }
     match news {
         true => cx.send(object, |out| ev::done(out, object)),

@@ -185,6 +185,7 @@ impl Cx<'_> {
         let Some(l) = self.resources.layer_of(surface).filter(|l| !l.closed) else {
             return Ok(());
         };
+        self.shared.layers.titles_changes += u64::from(l.titles);
         let mut gone = None;
         let mut news = std::mem::replace(&mut l.current, l.pending) != l.pending;
         match (content, l.mapped) {
@@ -216,6 +217,7 @@ impl Cx<'_> {
         if let Some(s) = self.resources.surfaces.get_mut(removed.surface) {
             s.shown = false;
         }
+        self.shared.layers.titles_changes += u64::from(removed.titles);
         self.shared.layers.dirty = true;
         self.shared.changed = true;
         dismiss_popups(self, Parent::Layer(removed.object))

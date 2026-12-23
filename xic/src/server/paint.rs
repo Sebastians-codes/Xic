@@ -19,10 +19,16 @@ impl Shownness {
         };
         let ruled = t.ruled.set.opacity.map(|o| f32::from(o.min(100)) / 100.0);
         Shownness {
-            opacity: ruled.or_else(|| config::always_opaque(&t.app_id).then_some(1.0)),
+            opacity: ruled.or_else(|| always_opaque(&t.app_id).then_some(1.0)),
             hidden_from_shares: t.ruled.set.hidden_from_shares == Some(true),
         }
     }
+}
+
+/// Whether windows of this app are never seen through.
+fn always_opaque(app_id: &str) -> bool {
+    let family = |f: &&str| app_id.starts_with(f);
+    config::ALWAYS_OPAQUE.contains(&app_id) || config::ALWAYS_OPAQUE_FAMILIES.iter().any(family)
 }
 
 /// A surface and where its top left corner is.

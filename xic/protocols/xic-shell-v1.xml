@@ -210,6 +210,10 @@
         are all there are now, whatever was told before. With an empty output
         the cards are gone. Told in the batches with the rest; a binding hears
         it only if there are cards.
+
+        From version 7 also while an overview is open and at rest: then the
+        card events that follow are its windows, in several rows, each title
+        to be drawn at its own place.
       </description>
       <arg name="output" type="string"/>
       <arg name="chosen" type="uint" summary="a window, or 0"/>
