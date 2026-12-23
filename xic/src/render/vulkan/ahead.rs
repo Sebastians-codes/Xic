@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use ash::vk;
 
 use crate::backend::{priority, waiter};
-use crate::surface::dmabuf::{Dmabuf, Plane};
+use crate::surface::dmabuf::{Descriptor, Dmabuf, Plane};
 
 /// The most of one client's buffers that are made ahead and kept so; those
 /// past it are imported when drawn, and let go when no longer shown.
@@ -38,7 +38,7 @@ pub struct Handles {
 #[derive(Debug)]
 pub struct Part {
     /// Shared with the buffer.
-    pub fd: Arc<OwnedFd>,
+    pub fd: Arc<Descriptor>,
     pub offset: u32,
     pub stride: u32,
 }
@@ -154,7 +154,8 @@ impl Import {
 impl Drop for Import {
     fn drop(&mut self) {
         if let Some((handles, order)) = self.settle(State::Gone) {
-            add(&self.orders, Job::Free(handles, Some(order)));
+            // Closed orders leave nothing made: the thread took it all.
+            let _ = add(&self.orders, Job::Free(handles, Some(order)));
         }
     }
 }
@@ -168,12 +169,20 @@ enum Job {
     End,
 }
 
-/// What the loop's turn has for the thread so far.
-type Orders = Arc<Mutex<Vec<Job>>>;
+/// What the loop's turn has for the thread so far; `None` without a thread.
+type Orders = Arc<Mutex<Option<Vec<Job>>>>;
 
-fn add(orders: &Orders, job: Job) {
-    let mut orders = orders.lock().unwrap_or_else(PoisonError::into_inner);
-    orders.push(job);
+fn locked(orders: &Orders) -> MutexGuard<'_, Option<Vec<Job>>> {
+    orders.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The job comes back if there is no thread.
+fn add(orders: &Orders, job: Job) -> Result<(), Job> {
+    match &mut *locked(orders) {
+        Some(orders) => orders.push(job),
+        None => return Err(job),
+    }
+    Ok(())
 }
 
 /// Hands the thread buffers to import.
@@ -193,17 +202,18 @@ impl Importer {
             orders: Arc::clone(&self.orders),
         });
         let job = Job::Make(Arc::downgrade(&import), Order::of(dmabuf));
-        add(&self.orders, job);
+        // With no thread it is imported when drawn.
+        if add(&self.orders, job).is_err() {
+            import.settle(State::Gone);
+        }
         import
     }
 
     /// Hands the thread what was ordered: at the end of a turn, after its
     /// picture.
     pub fn send(&self) {
-        let mut orders = self.orders.lock().unwrap_or_else(PoisonError::into_inner);
-        for job in orders.drain(..) {
-            // With no thread it is imported when drawn. There is nothing to
-            // free then: the thread ends only after taking all it made.
+        for job in locked(&self.orders).iter_mut().flat_map(|o| o.drain(..)) {
+            // Should the thread have died, nobody is to wait for it.
             if let Err(mpsc::SendError(Job::Make(import, _))) = self.jobs.send(job)
                 && let Some(import) = import.upgrade()
             {
@@ -212,12 +222,11 @@ impl Importer {
         }
     }
 
-    /// Has the thread free `handles` now; they come back if there is none.
+    /// Orders `handles` freed, at the turn's end too: another monitor's
+    /// picture may come after the one that let go of them. They come back if
+    /// there is no thread.
     pub fn free(&self, handles: Handles) -> Result<(), Handles> {
-        match self.jobs.send(Job::Free(handles, None)) {
-            Err(mpsc::SendError(Job::Free(handles, _))) => Err(handles),
-            _ => Ok(()),
-        }
+        add(&self.orders, Job::Free(handles, None)).map_err(|_| handles)
     }
 }
 
@@ -242,7 +251,7 @@ impl Ahead {
         Ahead {
             importer: Importer {
                 jobs,
-                orders: Orders::default(),
+                orders: Arc::new(Mutex::new(thread.is_ok().then(Vec::new))),
                 by: device,
             },
             thread: thread.ok(),
@@ -257,6 +266,7 @@ impl Ahead {
 impl Drop for Ahead {
     fn drop(&mut self) {
         self.importer.send();
+        *locked(&self.importer.orders) = None;
         let _ = self.importer.jobs.send(Job::End);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -291,6 +301,13 @@ fn work(driver: &impl Driver, asked: &Receiver<Job>) {
                     made.retain(|import| import.strong_count() > 0);
                 }
                 made.push(import);
+                // The buffer may have gone since: the last to hold it frees
+                // it, and an order from here might never be sent.
+                if let Some(last) = Arc::into_inner(found)
+                    && let Some((handles, _order)) = last.settle(State::Gone)
+                {
+                    driver.free(handles);
+                }
             }
             Job::Free(handles, _order) => driver.free(handles),
             Job::End => break,
