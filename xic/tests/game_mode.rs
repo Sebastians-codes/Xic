@@ -2,33 +2,34 @@
 
 mod client;
 
-use std::fs::{self, File};
-use std::path::PathBuf;
+use std::fs::File;
 use std::time::Duration;
 
-use client::{Seen, TestClient, Window, screen};
+use client::{Scratch, Seen, TestClient, Window, screen};
+use wire::codec::{Error, Out};
 use wire::proto::xdg_toplevel;
 use xic::desktop;
 use xic::event_loop::{EventLoop, Input};
 use xic::night::NEUTRAL;
+
+/// What an app asks of its window before it shows it.
+trait Ask: FnOnce(&mut Out, u32) -> Result<(), Error> {}
+impl<F: FnOnce(&mut Out, u32) -> Result<(), Error>> Ask for F {}
 
 struct Played {
     server: EventLoop,
     /// A bar, which hears the shell protocol.
     bar: TestClient,
     app: TestClient,
-    lock: PathBuf,
+    dir: Scratch,
 }
 
 /// A server with the night light on at all hours and a lock file to hold.
 fn played(name: &str) -> Played {
     let mut server = screen();
     server.start_look();
-    let dir = std::env::temp_dir().join(format!("xic-game-{}-{name}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let lock = dir.join("xic-game");
-    let _ = fs::remove_file(&lock);
-    server.hold_games_at(lock.clone());
+    let dir = client::scratch(name);
+    server.hold_games_at(dir.join("xic-game"));
     set(&mut server, "night-hours", "always");
     set(&mut server, "night-light", "on");
     let mut bar = TestClient::connect_trusted(&mut server);
@@ -43,7 +44,7 @@ fn played(name: &str) -> Played {
         server,
         bar,
         app,
-        lock,
+        dir,
     }
 }
 
@@ -54,16 +55,20 @@ fn set(server: &mut EventLoop, key: &str, value: &str) {
 
 impl Played {
     fn open(&mut self, app_id: &str, fullscreen: bool) -> Window {
+        self.open_as(app_id, |out, toplevel| match fullscreen {
+            true => xdg_toplevel::req::set_fullscreen(out, toplevel, None),
+            false => Ok(()),
+        })
+    }
+
+    fn open_as(&mut self, app_id: &str, ask: impl Ask) -> Window {
         let s = self.app.shell();
         self.app.roundtrip(&mut self.server);
         let window = self.app.unmapped(s);
         let toplevel = window.toplevel;
         self.app
             .send(|out| xdg_toplevel::req::set_app_id(out, toplevel, app_id));
-        if fullscreen {
-            self.app
-                .send(|out| xdg_toplevel::req::set_fullscreen(out, toplevel, None));
-        }
+        self.app.send(|out| ask(out, toplevel));
         self.app.commit(window.surface);
         self.app.pump(&mut self.server);
         self.app.acknowledge(window.xdg);
@@ -102,7 +107,7 @@ impl Played {
 
     /// Whether builds are told of a game: somebody holds the file's lock.
     fn held(&self) -> bool {
-        File::open(&self.lock).is_ok_and(|file| file.try_lock_shared().is_err())
+        File::open(self.dir.join("xic-game")).is_ok_and(|file| file.try_lock_shared().is_err())
     }
 }
 
@@ -126,6 +131,18 @@ fn a_game_in_a_window_and_a_fullscreen_video_change_nothing() {
         p.open(app, fullscreen);
         assert!(p.told().is_empty() && p.warm() && !p.held(), "{name}");
     }
+}
+
+#[test]
+fn a_game_in_a_window_over_a_fullscreen_browser_changes_nothing() {
+    let mut p = played("over");
+    p.open("brave-browser", true);
+    let fixed = |out: &mut Out, toplevel| {
+        xdg_toplevel::req::set_min_size(out, toplevel, 400, 300)?;
+        xdg_toplevel::req::set_max_size(out, toplevel, 400, 300)
+    };
+    p.open_as("gamescope", fixed);
+    assert!(p.told().is_empty() && p.warm() && !p.held());
 }
 
 #[test]
@@ -208,8 +225,8 @@ fn a_game_s_lock_goes_with_xic() {
     p.open("gamescope", true);
     p.told();
     assert!(p.held());
-    let lock = p.lock.clone();
-    drop(p);
-    let file = File::open(&lock).unwrap();
+    let Played { server, dir, .. } = p;
+    drop(server);
+    let file = File::open(dir.join("xic-game")).unwrap();
     assert!(file.try_lock_shared().is_ok());
 }

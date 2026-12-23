@@ -105,15 +105,19 @@ the M2 layout spec and the default `config.rs`.
 - It stays on for 3 s after the focus left the game, so a glance elsewhere
   switches nothing; it ends at once when the game is closed.
 - While on:
-  - The shell is told to keep notifications quiet: they are kept in its list
-    and shown as a count afterwards; critical ones still show.
-  - The night light is off, gliding there and back.
+  - The shell is told to keep notifications quiet: xiq holds them back and
+    afterwards shows a card with their number, whose button shows them;
+    critical ones still show.
+  - The night light is off, gliding there and back. A display that shows a
+    game takes the change in one step along with the game's own picture (by
+    itself only where the game draws nothing for half a second).
   - No build is started beside another (the cargo wrapper in the repository's
     dotfiles; without a game, four at once). A build that runs is neither
     stopped nor slowed.
 - `game-mode` turns all of it off; `game-notifications`, `game-night-light`
   and `game-builds` each their part. All four start on.
-- Nothing is kept: xic or xiq ending, by a crash too, leaves all as it was.
+- Nothing is kept: xic ending, by a crash too, leaves all as it was. xiq
+  ending loses the notifications it held.
 - Switching costs the game no frame.
 
 ## Scratchpad

@@ -2,9 +2,13 @@
 //! it starts no build beside another, and is as ever once none does. A copy of
 //! it is run, with locks of its own and a stand-in for cargo.
 
+#[path = "../src/scratch.rs"]
+mod scratch;
+
+use scratch::Scratch;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -16,15 +20,13 @@ while [ ! -e \"$STATE/go.$2\" ]; do sleep 0.05; done
 ";
 
 struct Machine {
-    state: PathBuf,
+    state: Scratch,
     builds: Vec<Child>,
 }
 
 impl Machine {
     fn new(name: &str) -> Machine {
-        let state = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wrapper-{name}"));
-        let _ = fs::remove_dir_all(&state);
-        fs::create_dir_all(&state).unwrap();
+        let state = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
         let wrapper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dotfiles/cargo/cargo");
         let mut text = fs::read_to_string(wrapper).unwrap();
         let ours = |name: &str| state.join(name).display().to_string();
@@ -51,8 +53,8 @@ impl Machine {
         let build = Command::new(self.state.join("cargo"))
             .args(["build", name])
             .env_remove("HYQ_CARGO_LOCKED")
-            .env("STATE", &self.state)
-            .env("XDG_RUNTIME_DIR", &self.state)
+            .env("STATE", self.state.as_os_str())
+            .env("XDG_RUNTIME_DIR", self.state.as_os_str())
             .spawn()
             .unwrap();
         self.builds.push(build);
@@ -66,7 +68,7 @@ impl Machine {
     }
 
     fn starts(&self, name: &str) -> bool {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(2);
         while Instant::now() < until {
             if self.state.join(format!("started.{name}")).exists() {
                 return true;

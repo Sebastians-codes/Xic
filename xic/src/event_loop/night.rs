@@ -75,8 +75,9 @@ impl EventLoop {
         }
         for at in 0..self.desktop.monitors().count() {
             let number = self.desktop.monitors().nth(at).map(|m| m.number());
-            let warm = number.map(|n| (n, self.kelvin(n)));
-            if let (Backend::Tty(drm), Some((number, kelvin))) = (&mut self.backend, warm) {
+            let warm = number.map(|n| (n, self.kelvin(n), self.shows_game(n)));
+            if let (Backend::Tty(drm), Some((number, kelvin, game))) = (&mut self.backend, warm) {
+                drm.shows_game(number, game);
                 drm.warm(number, kelvin);
             }
         }

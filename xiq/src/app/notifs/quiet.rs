@@ -33,10 +33,27 @@ fn count(held: usize) -> Note {
 
 impl AppState {
     pub(in crate::app) fn set_quiet(&mut self, on: bool) {
-        if std::mem::replace(&mut self.quiet.on, on) != on && !on && !self.quiet.held.is_empty() {
+        if std::mem::replace(&mut self.quiet.on, on) == on {
+            return;
+        }
+        if on {
+            self.take_count_away();
+        } else if !self.quiet.held.is_empty() {
             self.show_note(count(self.quiet.held.len()));
             self.dirty_notes();
         }
+    }
+
+    /// Nothing of ours is to lie over the game. Those held stay so, but for a
+    /// card that was dismissed and had not rolled up yet.
+    fn take_count_away(&mut self) {
+        let Some(at) = self.notes.iter().position(|c| c.note.id == COUNT) else { return };
+        let card = self.notes.remove(at);
+        if card.out {
+            self.card_gone(COUNT, card.reason);
+        }
+        self.collapse_notes();
+        self.dirty_notes();
     }
 
     /// A sender's notification came: held while quiet, unless it is critical
@@ -160,6 +177,29 @@ mod tests {
         assert_eq!(up(&a), ["n2", "2 notifications while you played"]);
         assert_eq!(up(&played(&[4])), ["1 notification while you played"]);
         assert!(up(&played(&[])).is_empty());
+    }
+
+    #[test]
+    fn the_count_is_taken_away_while_a_game_is_played_again_and_keeps_its_own() {
+        let mut a = played(&[1]);
+        a.set_quiet(true);
+        assert!(a.notes.is_empty(), "nothing over the game");
+        a.heard_note(note(2, false));
+        settle(&mut a);
+        assert!(a.notes.is_empty());
+        a.set_quiet(false);
+        assert_eq!(up(&a), ["2 notifications while you played"]);
+    }
+
+    #[test]
+    fn a_count_dismissed_just_before_a_game_takes_none_of_the_game_s() {
+        let mut a = played(&[1, 2]);
+        a.pop_note_named("", 0);
+        a.set_quiet(true);
+        a.heard_note(note(3, false));
+        settle(&mut a);
+        a.set_quiet(false);
+        assert_eq!(up(&a), ["1 notification while you played"]);
     }
 
     #[test]

@@ -1,18 +1,31 @@
 //! What game mode needs of the desktop.
 
-use layout::WindowId;
+use layout::{WindowId, WorkspaceId};
 
 use super::Desktop;
 use crate::game::Game;
 use crate::server::WindowRef;
 
 impl Desktop {
-    /// The fullscreen window with the focus, if it is a client's.
+    /// The window with the focus, if it is a fullscreen one of a client's: a
+    /// float over a fullscreen window is not.
     pub fn fullscreen_focus(&self) -> Option<(WindowId, WindowRef)> {
-        let shown = self.layout.workspace(self.layout.current_workspace());
-        shown.filter(|w| w.strip_fullscreen())?;
-        let window = self.layout.focus()?;
+        let focused = self.layout.focus()?;
+        let filling = self.filling(self.layout.current_workspace());
+        let window = filling.filter(|&window| window == focused)?;
         Some((window, self.clients.of(window)?))
+    }
+
+    /// The window of the fullscreen column `workspace` rests on.
+    fn filling(&self, workspace: WorkspaceId) -> Option<WindowId> {
+        let column = self.layout.workspace(workspace)?.focused_column();
+        column.filter(|c| c.fullscreen())?.focused()
+    }
+
+    /// The fullscreen window monitor `number` shows, if a client's.
+    pub fn fullscreen_shown(&self, number: u32) -> Option<WindowRef> {
+        let shown = self.layout.shown_on(self.monitor(number)?.name())?;
+        self.clients.of(self.filling(shown)?)
     }
 
     /// Takes in that `focused` is the fullscreen game with the focus.

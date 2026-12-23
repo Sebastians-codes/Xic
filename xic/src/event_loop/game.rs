@@ -57,6 +57,12 @@ impl EventLoop {
         self.builds.path = Some(path);
     }
 
+    /// Whether monitor `number` shows a game, played or not.
+    pub(super) fn shows_game(&self, number: u32) -> bool {
+        let shown = self.desktop.fullscreen_shown(number);
+        shown.is_some_and(|window| self.server.is_game(window))
+    }
+
     pub(super) fn follow_game(&mut self) {
         let focused = self.desktop.fullscreen_focus();
         let played = focused.filter(|&(_, client)| self.server.is_game(client));
