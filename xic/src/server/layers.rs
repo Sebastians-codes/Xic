@@ -45,6 +45,11 @@ pub struct LayerSurface {
     pub mapped: bool,
     /// It has the titles of Alt+Tab's cards: shown over those alone.
     pub titles: bool,
+    /// The configure sent after its cards last lost a hidden window: what it
+    /// commits before it acknowledges that may have the window's title.
+    fence: Option<u32>,
+    /// They did again since that was sent.
+    fence_again: bool,
     /// The size it was told last.
     pub told: Option<(i32, i32)>,
 }
@@ -59,7 +64,7 @@ impl LayerSurface {
         (self.pending, self.current) = (fresh, fresh);
         self.sent.clear();
         (self.acked, self.asked, self.mapped) = (false, false, false);
-        self.told = None;
+        (self.told, self.fence, self.fence_again) = (None, None, false);
     }
 }
 
@@ -91,6 +96,8 @@ impl Cx<'_> {
             asked: false,
             mapped: false,
             titles: false,
+            fence: None,
+            fence_again: false,
             told: None,
         };
         made.reset();
@@ -145,6 +152,45 @@ impl Cx<'_> {
         };
         l.sent.drain(..=at);
         l.acked = true;
+        if l.fence.is_none_or(|f| l.sent.contains(&f)) {
+            return Ok(());
+        }
+        l.fence = None;
+        match std::mem::take(&mut l.fence_again) {
+            true => self.fence_titles(object),
+            false => Ok(()),
+        }
+    }
+
+    /// Configures the titles' surface as it is, for the acknowledgement: what
+    /// it commits after that was drawn knowing all it was told before. One at
+    /// a time, so a shell that hangs is not sent more than are remembered.
+    fn fence_titles(&mut self, object: u32) -> Result<(), Fault> {
+        let Some(l) = self.resources.layer(object).filter(|l| !l.closed) else {
+            return Ok(());
+        };
+        let Some(size) = l.told else {
+            return Ok(());
+        };
+        if l.fence.is_some() {
+            l.fence_again = true;
+            return Ok(());
+        }
+        self.configure_layer(object, size)?;
+        if let Some(l) = self.resources.layer(object) {
+            l.fence = l.sent.last().copied();
+        }
+        Ok(())
+    }
+
+    /// Every surface of this client's that has the titles, likewise.
+    pub fn fence_all_titles(&mut self) -> Result<(), Fault> {
+        for at in 0..self.resources.layers.len() {
+            let found = self.resources.layers.get(at).filter(|l| l.titles);
+            if let Some(object) = found.map(|l| l.object) {
+                self.fence_titles(object)?;
+            }
+        }
         Ok(())
     }
 
@@ -185,7 +231,8 @@ impl Cx<'_> {
         let Some(l) = self.resources.layer_of(surface).filter(|l| !l.closed) else {
             return Ok(());
         };
-        self.shared.layers.titles_changes += u64::from(l.titles);
+        let anew = l.fence.is_none() || !content;
+        self.shared.layers.titles_changes += u64::from(l.titles && anew);
         let mut gone = None;
         let mut news = std::mem::replace(&mut l.current, l.pending) != l.pending;
         match (content, l.mapped) {

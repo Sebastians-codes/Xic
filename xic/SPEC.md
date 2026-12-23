@@ -236,7 +236,9 @@ hidden from them has one, as with Alt+Tab's cards.
   titles read over a white window.
   Shares and screenshots see a window hidden from them as a black card, and
   no icons or titles at all while it has a card, and after that until the
-  shell has changed or unmapped its surface, which may have its title still.
+  shell has unmapped its surface or drawn it anew, which may have its title
+  still: xic configures the surface again after the new cards, and only a
+  commit made after that configure's acknowledgement counts.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.
