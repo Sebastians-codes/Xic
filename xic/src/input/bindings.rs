@@ -21,6 +21,7 @@ pub mod key {
     pub const Q: u32 = 16;
     pub const S: u32 = 31;
     pub const R: u32 = 19;
+    pub const U: u32 = 22;
     pub const O: u32 = 24;
     pub const D: u32 = 32;
     pub const ENTER: u32 = 28;
@@ -97,6 +98,8 @@ pub enum Command {
     ShootMonitor,
     /// Choose among the windows: Alt+Tab.
     Switch(Switch),
+    /// To the window asking for attention longest, or back from there.
+    Attention,
     /// Leave xic (the emergency exit).
     Quit,
     /// Something of the session on hardware; nested, the host has it.
@@ -234,6 +237,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if code == key::D && chord.shift && !chord.alt {
         return Some(Command::ToggleDirectScanout);
     }
+    if code == key::U && !chord.shift && !chord.alt {
+        return Some(Command::Attention);
+    }
     if code == key::SPACE && !chord.shift && !chord.alt {
         return Some(Command::Session(Session::NextLayout));
     }
@@ -270,7 +276,8 @@ pub fn while_locked(command: &Command) -> bool {
         | Command::ToggleDirectScanout
         | Command::PickShot
         | Command::ShootMonitor
-        | Command::Switch(_) => false,
+        | Command::Switch(_)
+        | Command::Attention => false,
     }
 }
 

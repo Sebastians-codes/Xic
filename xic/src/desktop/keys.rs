@@ -110,6 +110,12 @@ impl Desktop {
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
             Command::Switch(ask) => self.switch(ask),
+            Command::Attention => {
+                self.switcher.stay();
+                if let Some(window) = self.attention.next(self.layout.focus()) {
+                    self.apply(Action::Activate(window));
+                }
+            }
             Command::Quit => self.quit = true,
             Command::PickShot => self.open_picker(),
             Command::ShootMonitor => self.shoot_monitor(),

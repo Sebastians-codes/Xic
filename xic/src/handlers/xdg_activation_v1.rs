@@ -21,16 +21,16 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         Request::Activate { token, surface } => {
             let found = cx.resources.surface(surface);
             let surface = found.ok_or(Fault::invalid_object(id, "not a surface"))?;
-            // A token that isn't good is ignored, as the protocol allows.
-            if cx.shared.tokens.spend(token, cx.shared.now) {
-                activate(cx, surface);
-            }
+            // A token that isn't good moves no focus: its window only asks
+            // for attention, which Mod+U answers.
+            let good = cx.shared.tokens.spend(token, cx.shared.now);
+            wish(cx, surface, good);
             Ok(())
         }
     }
 }
 
-fn activate(cx: &mut Cx<'_>, surface: crate::surface::SurfaceId) {
+fn wish(cx: &mut Cx<'_>, surface: crate::surface::SurfaceId, good: bool) {
     let shell = &cx.resources.shell;
     let found = shell.of_surface(surface).filter(|&xdg| {
         let x = shell.get(xdg);
@@ -41,6 +41,9 @@ fn activate(cx: &mut Cx<'_>, surface: crate::surface::SurfaceId) {
             client: cx.client,
             xdg,
         };
-        cx.shared.wishes.push(Wish::Activate(window));
+        cx.shared.wishes.push(match good {
+            true => Wish::Activate(window),
+            false => Wish::Attention(window),
+        });
     }
 }
