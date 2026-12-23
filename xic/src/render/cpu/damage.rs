@@ -149,6 +149,10 @@ fn redrawn_content(before: &Element, after: &Element) -> Option<impl Iterator<It
     let (Content::Surface(old), Content::Surface(new)) = (before.content, after.content) else {
         return None;
     };
+    // What a surface drawn small damaged is not where it says.
+    if after.smooth {
+        return None;
+    }
     let same = Element {
         content: after.content,
         ..*before

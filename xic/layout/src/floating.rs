@@ -17,6 +17,16 @@ const FIRST: (f64, f64) = (0.6, 0.7);
 /// enough that places and steps on it cannot overflow.
 const MOST: Logical = 1 << 16;
 
+/// A place on a work area of size `area`, near enough to be taken hold of.
+fn in_reach(at: Point, size: Size, area: Size) -> Point {
+    Point {
+        x: at
+            .x
+            .clamp(REACH.saturating_sub(size.w).min(0), (area.w - REACH).max(0)),
+        y: at.y.clamp(0, (area.h - REACH).max(0)),
+    }
+}
+
 /// A client's size, within bounds.
 pub(crate) fn bounded(size: Size) -> Size {
     Size {
@@ -34,6 +44,9 @@ pub(crate) struct Spot {
     pub area: Size,
     /// A dialog the user has not moved or sized keeps to the middle.
     pub centred: Option<Centred>,
+    /// The right and lower edge, on the work area, that a drag of the sides
+    /// across from them left where they were.
+    pub far: (Option<Logical>, Option<Logical>),
 }
 
 /// What a float that keeps to the middle was last put there by.
@@ -72,19 +85,29 @@ impl Spot {
         let size = rect.size;
         let x = rect.loc.x.saturating_sub(work.loc.x);
         let y = rect.loc.y.saturating_sub(work.loc.y);
-        let at = Point {
-            x: x.clamp(
-                REACH.saturating_sub(size.w).min(0),
-                (work.size.w - REACH).max(0),
-            ),
-            y: y.clamp(0, (work.size.h - REACH).max(0)),
-        };
+        let at = in_reach(Point { x, y }, size, work.size);
         Spot {
             at,
             size,
             area: work.size,
             centred: None,
+            far: (None, None),
         }
+    }
+
+    /// Where it lies when its client's picture is `drawn` large: a far edge
+    /// stays where it is however much less than asked that is.
+    pub fn lying(self, drawn: Size) -> Spot {
+        let along = |at, far: Option<Logical>, asked, had: Logical| {
+            far.map_or(at, |far| far.saturating_sub(had.min(asked)))
+        };
+        let at = Point {
+            x: along(self.at.x, self.far.0, self.size.w, drawn.w),
+            y: along(self.at.y, self.far.1, self.size.h, drawn.h),
+        };
+        // It stays in reach, as what it is asked to be.
+        let at = in_reach(at, self.size, self.area);
+        Spot { at, ..self }
     }
 
     pub fn centred(size: Size, over: Rect, work: Rect) -> Spot {

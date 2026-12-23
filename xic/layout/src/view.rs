@@ -51,6 +51,12 @@ impl View {
         self.held = false;
     }
 
+    /// Back to being scrolled to `target`, whatever the strip's columns have
+    /// done since: nothing is to stay where it is on screen.
+    pub fn restore(&mut self, target: Logical) {
+        (self.target, self.anchor) = (target, None);
+    }
+
     /// Moves toward the target from where it is, or jumps there.
     fn steer(&mut self, shift: Logical, animate: bool, stiffness: f64, now: Duration) {
         let to = f64::from(self.target);
@@ -115,6 +121,7 @@ impl Layout {
         for i in 0..self.workspaces.len() {
             self.update_view(WorkspaceId(i), now);
         }
+        self.update_overview(now);
         self.update_switches(now);
     }
 

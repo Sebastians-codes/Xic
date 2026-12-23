@@ -183,6 +183,17 @@ impl Desktop {
                     self.apply(Action::ClientResized { window, size });
                 }
             }
+            Wish::Drawn { window, size } => {
+                if let Some(window) = self.clients.window(window) {
+                    let size = Size {
+                        w: size.0,
+                        h: size.1,
+                    };
+                    if self.layout.drew_off(window, size) {
+                        self.apply(Action::ClientDrew { window, size });
+                    }
+                }
+            }
             Wish::Limits { window, min, max } => {
                 if let Some(window) = self.clients.window(window) {
                     self.limit(window, min, max);

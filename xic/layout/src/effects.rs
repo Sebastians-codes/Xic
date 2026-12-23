@@ -107,6 +107,7 @@ impl Layout {
         // From a rectangle where the view is now to one where it will rest.
         let view = &self.workspaces[ws.0].view;
         let ahead = view.offset - view.target;
+        let zoom = self.zoom(ws);
         let windows = &mut self.windows;
         let shown = |window, placement: Placement, out: &mut Vec<Effect>| {
             if let Some(state) = windows.get_mut(window) {
@@ -123,7 +124,10 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: visible(active, ws, &rect, ahead, &screen),
+                    on_screen: match zoom {
+                        Some(zoom) => zoom.rect(rect).intersects(&screen.monitor),
+                        None => visible(active, ws, &rect, ahead, &screen),
+                    },
                 };
                 shown(window, placement, out);
             },
@@ -141,7 +145,10 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(active, ws, &rect, 0, &screen) && !self.float_hidden(ws, window),
+                on_screen: self
+                    .overview_sees(ws, rect)
+                    .unwrap_or_else(|| visible(active, ws, &rect, 0, &screen))
+                    && !self.float_hidden(ws, window),
             };
             if let Some(state) = self.windows.get_mut(window) {
                 tell(&mut state.reported, window, placement, out);

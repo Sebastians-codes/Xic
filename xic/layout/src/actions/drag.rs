@@ -115,7 +115,13 @@ impl Layout {
         if from.1 == Some(Vertical::Up) {
             loc.y = rect.bottom().saturating_sub(size.h);
         }
-        state.spot = Some(Spot::of(Rect { loc, size }, work));
+        let mut spot = Spot::of(Rect { loc, size }, work);
+        let far = |held: bool, end: i32, start: i32| held.then_some(end.saturating_sub(start));
+        spot.far = (
+            far(from.0 == Some(Horizontal::Left), rect.right(), work.loc.x),
+            far(from.1 == Some(Vertical::Up), rect.bottom(), work.loc.y),
+        );
+        state.spot = Some(spot);
         // It is that at once: the pointer says each step.
         state.slide = Default::default();
     }
