@@ -194,11 +194,13 @@ pub enum Act {
     NightHours(u8, u8),
     /// This monitor has it.
     NightHere,
-    // ---- xic page (kind bytes 90–91) ----
+    // ---- xic page (kind bytes 90–92) ----
     /// Step setting `a` down (`b` 0) or up.
     XicStep(u8, u8),
     /// Give setting `a` its choice `b`.
     XicChoose(u8, u8),
+    /// Put setting `a` back to its default.
+    XicReset(u8),
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -288,6 +290,7 @@ impl Act {
             Act::LayPresetRemove(i) => (83, i, 0),
             Act::XicStep(i, up) => (90, i, up),
             Act::XicChoose(i, k) => (91, i, k),
+            Act::XicReset(i) => (92, i, 0),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -374,6 +377,7 @@ impl Act {
             83 => Act::LayPresetRemove(a),
             90 => Act::XicStep(a, b),
             91 => Act::XicChoose(a, b),
+            92 => Act::XicReset(a),
             _ => return None,
         })
     }
@@ -918,7 +922,10 @@ impl AppState {
             idle: self.idle_prefs,
             night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
             niri: self.backend.as_ref().is_some_and(|b| b.name() == "niri"),
-            xic: self.backend.as_ref().filter(|b| b.name() == "xic").map(|b| b.settings().to_vec()),
+            xic: self.backend.as_ref().filter(|b| b.name() == "xic").map(|b| {
+                let kept = |s: &crate::services::compositor::Setting| crate::services::compositor::Setting { kept: b.keeps(&s.name), ..s.clone() };
+                b.settings().iter().map(kept).collect()
+            }),
             monitors: self.settings_monitors.view(),
             kb: {
                 let mut kb = self.keybinds.clone();
@@ -1417,13 +1424,14 @@ mod tests {
     #[test]
     fn on_xic_its_settings_have_a_section_a_page_and_controls_in_the_panel() {
         let f = fonts();
-        let setting = |name: &str, value: &str, shape: &str| crate::services::compositor::Setting { name: name.into(), value: value.into(), takes: "t".into(), shape: shape.into() };
+        let setting = |name: &str, value: &str, shape: &str| crate::services::compositor::Setting { name: name.into(), value: value.into(), takes: "t".into(), shape: shape.into(), default: Some("1".into()), kept: name == "n0" || name == "mode" };
         let settings: Vec<_> = (0..15).map(|i| setting(&format!("n{i}"), "4", "number 0 8 1")).chain([setting("mode", "snap", "choice snap center")]).collect();
         let plain = view(1);
         let v = View { page: PAGE_XIC, xic: Some(settings), ..plain.clone() };
         assert!(height(&v) > height(&plain));
         let mut scroll = 0;
         let (mut steps, mut choices) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        let mut resets = std::collections::BTreeSet::new();
         loop {
             let d = layout(&v, None, &f, &SetAnim::default(), scroll);
             for hit in &d.hits {
@@ -1434,6 +1442,11 @@ mod tests {
                         choices.insert((a, b));
                     }
                     24 => {}
+                    // The changed rows' reset button, clear of the label.
+                    92 => {
+                        resets.insert(a);
+                        assert!(hit.area.x > SIDE_W + PAD + 220, "{:?}", hit.area);
+                    }
                     _ => panic!("{k}"),
                 }
                 if k != 24 {
@@ -1448,6 +1461,16 @@ mod tests {
         }
         assert_eq!(steps.len(), 30, "down and up for every number");
         assert_eq!(choices.len(), 2);
+        assert_eq!(resets.into_iter().collect::<Vec<_>>(), [0, 15], "only what was changed");
+    }
+
+    #[test]
+    fn screens_off_is_not_offered_on_xic() {
+        let f = fonts();
+        let has = |v: &View| layout(v, None, &f, &SetAnim::default(), 0).items.iter().any(|it| matches!(it, Item::Text { text, .. } if text == "Screens off"));
+        let v = View { page: PAGE_LOCK, ..view(1) };
+        assert!(has(&v));
+        assert!(!has(&View { xic: Some(Vec::new()), ..v }));
     }
 
     #[test]

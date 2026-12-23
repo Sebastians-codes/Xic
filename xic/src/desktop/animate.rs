@@ -18,7 +18,7 @@ use crate::server::{Order, WindowRef};
 const DRAWING: Duration = Duration::from_millis(100);
 
 /// What was still to be shown.
-pub struct Aside(bool, Option<Duration>);
+pub struct Aside(bool, Option<Duration>, bool);
 
 impl Desktop {
     /// How a window is painted: a client's shows what it drew, a demo
@@ -40,6 +40,14 @@ impl Desktop {
             colour: config::DEMO_COLOURS[index],
             number,
         }
+    }
+
+    /// Whether something is moving, so that frames are needed without input.
+    pub fn animating(&self) -> bool {
+        self.layout.animating()
+            || self.fades.active()
+            || self.grab.wants_frame()
+            || self.picking.animating()
     }
 
     /// Whether windows grow in, shrink out and slide.
@@ -155,14 +163,19 @@ impl Desktop {
         }
     }
 
+    /// Notes that the picture taken could not be shown after all.
+    pub fn redraw(&mut self) {
+        self.dirty = true;
+    }
+
     /// Before composing a picture no monitor is shown, which therefore shows
     /// nothing of what changed: what to hand to [`Self::look_back`] after.
     pub fn look_aside(&self) -> Aside {
-        Aside(self.dirty, self.frame_hold)
+        Aside(self.dirty, self.frame_hold, self.swipes.drawn)
     }
 
-    pub fn look_back(&mut self, Aside(dirty, hold): Aside) {
-        (self.dirty, self.frame_hold) = (dirty, hold);
+    pub fn look_back(&mut self, Aside(dirty, hold, drawn): Aside) {
+        (self.dirty, self.frame_hold, self.swipes.drawn) = (dirty, hold, drawn);
     }
 
     /// Clients wait to draw their next frames: they draw.

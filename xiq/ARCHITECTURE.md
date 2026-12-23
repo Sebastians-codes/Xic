@@ -248,7 +248,9 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
   theme's accent and background set the colours of its ring and shadows
   (`xic/theme.rs`), sent again after a restart of either and after unlock. xic's
   live settings come over the same protocol and are the settings panel's xic
-  page (`app/settings/xic.rs`), which names none of them.
+  page (`app/settings/xic.rs`), which names none of them. What was changed
+  there is kept in `xic.json` (`xic/saved.rs`) and sent again like the theme,
+  over which it wins.
 - niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
   pushed up front, incremental events after. Actions (`FocusWorkspace` by id)
   use a short-lived second connection.

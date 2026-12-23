@@ -43,6 +43,10 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
             value: value.to_owned(),
             shape: shape.to_owned(),
         },
+        Event::SettingDefault { name, value } => Seen::SettingDefault {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        },
         Event::Refused { name, why } => Seen::SetRefused(format!("{name}: {why}")),
         Event::Dumped { text, size } => {
             let mut bytes = vec![0; size as usize];

@@ -313,7 +313,8 @@ impl EventLoop {
         });
         self.scene = scene;
         // And the next refresh is asked to be told while a locker waits.
-        let again = self.desktop.animating() || waiting || self.server.shared.lock.unconfirmed();
+        let moving = self.desktop.animating() || self.desktop.holds_fingers();
+        let again = moving || waiting || self.server.shared.lock.unconfirmed();
         let direct = self.desktop.may_scan_out(number);
         let mut pixels = self.server.pixels();
         let presented = self

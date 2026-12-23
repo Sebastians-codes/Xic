@@ -79,9 +79,19 @@ impl Layout {
     /// The previous or next workspace on the focused monitor; no wrapping.
     fn workspace_beside(&self, to: Vertical) -> Option<WorkspaceId> {
         self.monitors.get(self.focused)?;
-        let mut at = self.current.0;
+        self.beside(self.focused, self.current, to)
+    }
+
+    /// The one before or after `ws` among those `monitor` hosts.
+    pub(crate) fn beside(
+        &self,
+        monitor: usize,
+        ws: WorkspaceId,
+        to: Vertical,
+    ) -> Option<WorkspaceId> {
+        let mut at = ws.0;
         while let Some(next) = step(at, self.workspaces.len(), to == Vertical::Down) {
-            if self.host_index(WorkspaceId(next)) == Some(self.focused) {
+            if self.host_index(WorkspaceId(next)) == Some(monitor) {
                 return Some(WorkspaceId(next));
             }
             at = next;

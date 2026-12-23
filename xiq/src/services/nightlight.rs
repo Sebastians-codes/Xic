@@ -434,6 +434,8 @@ mod tests {
             value: if name == with.0 { with.1.into() } else { value },
             takes: String::new(),
             shape: String::new(),
+            default: None,
+            kept: false,
         })
         .collect()
     }

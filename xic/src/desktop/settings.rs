@@ -1,6 +1,7 @@
 //! The settings that can be changed while xic runs (`xic set`): their names,
-//! the values they take and what a value does. Nothing is persisted:
-//! `config.rs` stays what xic starts with.
+//! the values they take and what a value does. xic persists nothing:
+//! `config.rs` stays what it starts with, and xiq sends again what was
+//! changed on its settings page.
 
 use std::fmt::Write;
 use std::time::Duration;
@@ -11,10 +12,10 @@ use super::Desktop;
 use crate::night::{self as light, Night};
 use crate::render::scale;
 use crate::render::scene::Look;
-use crate::server::{SettingInfo, Snapshot};
 
 mod night;
 mod shadow;
+mod told;
 
 /// The widest gap between windows, and ring around one, in pixels.
 const MOST_GAPS: i32 = 256;
@@ -67,6 +68,10 @@ pub enum Change {
     DirectScanout(bool),
     /// Milliseconds a window takes to grow in or shrink out.
     FadeMs(u64),
+    /// Pixels for a millimetre three fingers swipe.
+    SwipeSpeed(f64),
+    /// Milliseconds a flick carries on.
+    SwipeThrow(u64),
     Night(light::Tune),
 }
 
@@ -90,6 +95,7 @@ struct Now<'a> {
     animations: bool,
     direct: bool,
     fade: Duration,
+    swipe: (f64, Duration),
     focus_fade: Duration,
     night: &'a Night,
 }
@@ -107,7 +113,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(night::KEYS.iter())
 }
 
-const KEYS: [Key; 25] = [
+const KEYS: [Key; 27] = [
     Key {
         name: "focus-follows-mouse",
         shape: "choice off on",
@@ -309,6 +315,26 @@ const KEYS: [Key; 25] = [
         },
         show: |now| now.fade.as_millis().to_string(),
     },
+    Key {
+        name: "swipe-speed",
+        shape: "number 5 100 5",
+        takes: "pixels for a millimetre of finger, 1 to 200",
+        read: |v| {
+            let speed = v.parse().ok().filter(|s| (1.0..=200.0).contains(s));
+            speed.map(Change::SwipeSpeed)
+        },
+        show: |now| now.swipe.0.to_string(),
+    },
+    Key {
+        name: "swipe-throw",
+        shape: "number 0 1000 50",
+        takes: "milliseconds a flick carries on, 0 to 1000",
+        read: |v| {
+            let ms = v.parse().ok().filter(|&ms| ms <= 1000);
+            ms.map(Change::SwipeThrow)
+        },
+        show: |now| now.swipe.1.as_millis().to_string(),
+    },
 ];
 
 fn switch(value: &str) -> Option<bool> {
@@ -403,38 +429,6 @@ impl Desktop {
         self.look.blur.on
     }
 
-    fn settings_now(&self) -> Now<'_> {
-        Now {
-            layout: self.layout.config(),
-            look: &self.look,
-            overlay: self.overlay_shown(),
-            scale: self.scale_for_every(),
-            follows: self.follows_mouse,
-            animations: self.animations(),
-            direct: self.direct.on,
-            fade: self.fades.duration,
-            focus_fade: self.fades.focus,
-            night: &self.night,
-        }
-    }
-
-    /// Writes every setting into `into` for the shell, if any changed since
-    /// it was last written there.
-    pub(super) fn write_settings(&self, into: &mut Snapshot) {
-        if into.settings_version == self.settings_version && !into.settings.is_empty() {
-            return;
-        }
-        let now = self.settings_now();
-        into.settings.clear();
-        into.settings.extend(keys().map(|key| SettingInfo {
-            name: key.name,
-            value: (key.show)(&now),
-            takes: key.takes,
-            shape: key.shape,
-        }));
-        into.settings_version = self.settings_version;
-    }
-
     /// A setting changed: the shell is to hear.
     pub(super) fn settings_touched(&mut self) {
         self.settings_version += 1;
@@ -483,6 +477,8 @@ impl Desktop {
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),
             Change::DirectScanout(on) => self.direct.on = on,
+            Change::SwipeSpeed(speed) => self.swipes.speed = speed,
+            Change::SwipeThrow(ms) => self.swipes.throw = Duration::from_millis(ms),
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
         }

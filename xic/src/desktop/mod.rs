@@ -7,6 +7,7 @@ mod clients;
 mod direct;
 mod drag;
 pub mod fades;
+mod gestures;
 pub mod grab;
 mod ipc;
 mod keys;
@@ -70,6 +71,7 @@ pub struct Desktop {
     /// Some client holds a popup grab: the focus does not follow the pointer.
     grabbed: bool,
     repeat: Repeat,
+    swipes: gestures::Swipes,
     switcher: Switcher<WindowId>,
     grab: grab::Grab,
     picking: picking::Picking,
@@ -97,6 +99,8 @@ pub struct Desktop {
     follows_mouse: bool,
     /// Counts the changes of settings.
     settings_version: u64,
+    /// What each setting is when nobody has changed it, as the shell is told.
+    defaults: Vec<String>,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
     /// Windows grow in, shrink out and slide.
@@ -130,7 +134,8 @@ fn layout_config() -> Config {
 
 impl Desktop {
     pub fn new(options: Options) -> Self {
-        Desktop {
+        let mut desktop = Desktop {
+            defaults: Vec::new(),
             layout: Layout::new(layout_config()),
             monitors: Monitors::default(),
             options,
@@ -143,6 +148,7 @@ impl Desktop {
             on_popup: false,
             grabbed: false,
             repeat: Repeat::default(),
+            swipes: Default::default(),
             switcher: Switcher::default(),
             grab: Default::default(),
             picking: Default::default(),
@@ -168,7 +174,9 @@ impl Desktop {
             night: Night::default(),
             frame_hold: None,
             drawn_at: None,
-        }
+        };
+        desktop.defaults = desktop.default_settings();
+        desktop
     }
 
     pub fn options(&self) -> Options {
@@ -193,14 +201,6 @@ impl Desktop {
         self.applied
     }
 
-    /// Whether something is moving, so that frames are needed without input.
-    pub fn animating(&self) -> bool {
-        self.layout.animating()
-            || self.fades.active()
-            || self.grab.wants_frame()
-            || self.picking.animating()
-    }
-
     /// Puts the pointer somewhere, as an unlocked client asked.
     pub fn warp(&mut self, to: Point) {
         let on = self.monitors.at(to).map(monitors::Monitor::number);
@@ -221,8 +221,7 @@ impl Desktop {
         }
     }
 
-    /// What the last frame cost, for the overlay to show on the next one. It
-    /// asks for no frame of its own.
+    /// What the last frame cost, for the overlay on the next; it asks for none.
     pub fn frame_cost(&mut self, cost: Duration) {
         if let Some(overlay) = &mut self.overlay {
             overlay.cost = cost;
@@ -293,7 +292,10 @@ impl Desktop {
                     self.end_switch(true);
                 }
             }
-            Event::FocusLost => self.lose_keyboard(),
+            Event::FocusLost => {
+                self.end_gesture();
+                self.lose_keyboard();
+            }
             Event::RepeatInfo { rate, delay } => self.repeat_like_the_host(rate, delay),
             Event::Key {
                 code,
@@ -330,8 +332,10 @@ impl Desktop {
                 value,
                 v120,
             } => self.scroll(horizontal, value, v120),
-            // The next frame of whatever moves.
+            Event::Gesture(gesture) => self.gesture(gesture),
+            // The next frame of whatever moves, and of what is held.
             Event::Frame => {
+                self.held_frame(number);
                 self.drag_frame(number);
                 if self.layout.animating() || self.fades.active() || self.picking.animating() {
                     self.picking.settle(now);
@@ -347,8 +351,7 @@ impl Desktop {
         }
     }
 
-    /// Whether a fullscreen window is over the top layer of the monitor of
-    /// this connector.
+    /// Whether a fullscreen window is over the top layer of this connector's monitor.
     pub fn covers_top(&self, connector: &str) -> bool {
         let monitor = self.monitors.named(connector);
         monitor.is_some_and(|m| scene::covers_top(&self.layout, m.name()))
@@ -383,7 +386,9 @@ impl Desktop {
 
     fn apply(&mut self, action: Action) {
         // Frames of a motion change nothing anyone is told.
-        let action_is_news = action != Action::Tick;
+        let action_is_news = !matches!(action, Action::Tick | Action::Drag(_));
+        // Taking hold changes nothing to see.
+        let seen = !matches!(action, Action::Grab(_));
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
@@ -416,7 +421,7 @@ impl Desktop {
             self.switcher.used(focus);
         }
         self.clients.acted(deed, held);
-        self.dirty = true;
+        self.dirty |= seen;
         self.changed |= action_is_news;
         self.drag_checked();
         self.settle_fades();
@@ -478,11 +483,7 @@ impl Desktop {
         }
         scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
-    }
-
-    /// Notes that the picture taken could not be shown after all.
-    pub fn redraw(&mut self) {
-        self.dirty = true;
+        self.held_drawn(number);
     }
 }
 

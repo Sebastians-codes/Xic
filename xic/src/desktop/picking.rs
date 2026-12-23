@@ -259,6 +259,7 @@ impl Desktop {
             return;
         }
         self.cancel_drag();
+        self.end_gesture();
         let (windows, targets) = self.pickable();
         self.order(Order::ReleaseHolds);
         self.order(Order::ReleaseKeys);
@@ -385,7 +386,10 @@ impl Desktop {
                 self.cancel_picking();
                 return false;
             }
-            Event::ModifierState { .. } | Event::Wheel { .. } | Event::Axis { .. } => return true,
+            Event::ModifierState { .. }
+            | Event::Wheel { .. }
+            | Event::Axis { .. }
+            | Event::Gesture(_) => return true,
             _ => return false,
         };
         self.answer(answer);

@@ -56,6 +56,7 @@ impl EventLoop {
                 trace.input("key", format_args!("{}", u8::from(pressed)));
             }
             Event::Axis { value, .. } => trace.input("axis", format_args!("{value}")),
+            Event::Gesture(_) => trace.input("gesture", format_args!("")),
             _ => {}
         }
     }

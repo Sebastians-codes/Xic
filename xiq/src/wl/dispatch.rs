@@ -48,7 +48,7 @@ impl AppState {
         qh: &QueueHandle<Self>,
     ) {
         match iface {
-            xic::GLOBAL => self.backend = Some(Box::new(xic::Xic::bind(registry, name, version, qh))),
+            xic::GLOBAL => self.backend = Some(Box::new(xic::Xic::bind(registry, name, version, qh, xic::saved::Saved::load(self.xic_store.clone())))),
             "wl_compositor" => {
                 self.comp = Some(registry.bind(name, bindable_ver::<WlCompositor>(version), qh, ()));
             }

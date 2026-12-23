@@ -7,10 +7,12 @@ mod host;
 use std::time::Duration;
 
 use host::Host;
+use xic::backend::Event;
 use xic::config;
 use xic::desktop::Options;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
+use xic::input::touchpad::Gesture;
 
 const W: i32 = 400;
 const H: i32 = 300;
@@ -288,4 +290,26 @@ fn a_closing_window_shrinks_out_and_its_neighbour_slides_then_all_stops() {
     assert!(!server.desktop().animating() && host.seen.callbacks.is_empty());
     // The one left fills the strip.
     assert_eq!(host.pixel(W - 20, 20), config::DEMO_COLOURS[0]);
+}
+
+#[test]
+fn a_picture_made_mid_swipe_asks_for_the_frame_that_moves_it_on() {
+    let options = Options {
+        demo: 3,
+        alt_is_mod: false,
+    };
+    let (mut host, mut server) = Host::start((640, 480), options);
+    host.pump(&mut server);
+    let send = |server: &mut EventLoop, gesture| {
+        server.input(Input::Backend(Event::Gesture(gesture)));
+    };
+    let toward = [5.0, 0.0];
+    send(&mut server, Gesture::SwipeBegin { fingers: 3, toward });
+    send(&mut server, Gesture::SwipeUpdate([5.0, 0.0]));
+    server.turn(Some(Duration::ZERO)).unwrap();
+    let drawn = server.desktop().layout().dump();
+    send(&mut server, Gesture::SwipeUpdate([5.0, 0.0]));
+    assert_eq!(server.desktop().layout().dump(), drawn);
+    host.pump(&mut server);
+    assert_ne!(server.desktop().layout().dump(), drawn);
 }

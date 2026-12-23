@@ -4,6 +4,7 @@ use super::*;
 use crate::desktop::Options;
 use crate::desktop::picker::LEFT_BUTTON;
 use crate::input::bindings::key;
+use crate::input::touchpad::Gesture;
 
 const SHIFT: u32 = 0x01;
 const LOGO: u32 = 0x40;
@@ -266,4 +267,42 @@ fn print_ends_a_drag() {
     send(&mut desktop, Event::Modifiers(0));
     key(&mut desktop, key::PRINT, true);
     assert!(desktop.picking() && desktop.drag_cursor().is_none());
+}
+
+const PINCH_ENDS: Gesture = Gesture::PinchEnd { cancelled: true };
+
+/// Otherwise the client would never hear of its end.
+#[test]
+fn print_ends_a_gesture() {
+    let mut desktop = desktop();
+    send(&mut desktop, Event::Gesture(Gesture::PinchBegin));
+    let (_, orders) = key(&mut desktop, key::PRINT, true);
+    assert!(orders.contains(&Order::Gesture(PINCH_ENDS)), "{orders:?}");
+
+    let mut desktop = self::desktop();
+    let begin = |fingers| Gesture::SwipeBegin {
+        fingers,
+        toward: [1.0, 0.0],
+    };
+    send(&mut desktop, Event::Gesture(begin(3)));
+    assert!(desktop.holds_fingers());
+    key(&mut desktop, key::PRINT, true);
+    assert!(desktop.picking() && !desktop.holds_fingers());
+}
+
+#[test]
+fn a_gesture_moves_nothing_and_reaches_no_client_while_picking() {
+    for fingers in [2, 3] {
+        let mut desktop = open();
+        let begin = match fingers {
+            2 => Gesture::PinchBegin,
+            _ => Gesture::SwipeBegin {
+                fingers,
+                toward: [1.0, 0.0],
+            },
+        };
+        let (_, orders) = send(&mut desktop, Event::Gesture(begin));
+        assert_eq!(orders, [], "{fingers}");
+        assert!(!desktop.holds_fingers());
+    }
 }

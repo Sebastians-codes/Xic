@@ -1,6 +1,7 @@
 //! What passes between the clients' windows and whatever arranges them:
 //! wishes go out of the server, orders come in.
 
+use crate::input::touchpad::Gesture;
 use crate::rules::Set;
 use crate::shell::XdgId;
 
@@ -101,7 +102,7 @@ pub enum Wish {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Order {
     Configure {
         window: WindowRef,
@@ -142,6 +143,8 @@ pub enum Order {
         rate: i32,
         delay: i32,
     },
+    /// A swipe or pinch for the surface under the pointer, in its pixels.
+    Gesture(Gesture),
     /// A button of the pointer, for the surface under it.
     Button {
         code: u32,

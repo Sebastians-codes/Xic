@@ -5,7 +5,7 @@
 use layout::{Action, Placement, Point, WindowId};
 
 use super::Desktop;
-use super::grab::{Press, Target};
+use super::grab::{LEFT, Press, RIGHT, Target};
 use crate::input::bindings;
 use crate::server::Order;
 
@@ -42,6 +42,9 @@ impl Desktop {
         let Some((at, monitor)) = self.pointer.zip(self.over) else {
             return;
         };
+        if self.draggable(window).is_some() {
+            self.end_gesture();
+        }
         let Some(target) = self.target_of(window) else {
             return;
         };
@@ -82,6 +85,11 @@ impl Desktop {
         let Some((at, monitor)) = self.pointer.zip(self.over) else {
             return false;
         };
+        // What the fingers held settles first: the drag is of what is then
+        // under the pointer.
+        if matches!(code, LEFT | RIGHT) && self.target_at(at).is_some() {
+            self.end_gesture();
+        }
         let Some(target) = self.target_at(at) else {
             return false;
         };
