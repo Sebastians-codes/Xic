@@ -9,6 +9,7 @@ use xic::backend::Event;
 use xic::config;
 use xic::desktop::Plug;
 use xic::event_loop::{EventLoop, Input};
+use xic::input::touchpad::Gesture;
 
 const LOGO: u32 = 0x40;
 const LEFT_BUTTON: u32 = 0x110;
@@ -16,6 +17,8 @@ const TAB: u32 = 15;
 const ESC: u32 = 1;
 const H: u32 = 35;
 const PRINT: u32 = 99;
+const ALT: u32 = 56;
+const MOD1: u32 = 0x08;
 
 fn input(server: &mut EventLoop, event: Event) {
     server.input(Input::Backend(event));
@@ -202,4 +205,86 @@ fn the_picker_offers_no_window_that_is_drawn_small() {
     key(&mut o.server, PRINT, 0);
     assert!(o.server.desktop().picking());
     assert_eq!(o.server.desktop().targets(), []);
+}
+
+/// Alt held, Tab, Alt let go.
+fn alt_tab(server: &mut EventLoop) {
+    let alt = |server: &mut EventLoop, pressed: bool| {
+        let code = ALT;
+        input(server, Event::Key { code, pressed });
+        let depressed = if pressed { MOD1 } else { 0 };
+        input(server, Event::Modifiers(depressed));
+        input(
+            server,
+            Event::ModifierState {
+                depressed,
+                latched: 0,
+                locked: 0,
+                group: 0,
+            },
+        );
+    };
+    alt(server, true);
+    for pressed in [true, false] {
+        input(server, Event::Key { code: TAB, pressed });
+    }
+    alt(server, false);
+}
+
+#[test]
+fn alt_tab_closes_the_overview_and_goes_to_the_window_used_before() {
+    let mut o = open();
+    alt_tab(&mut o.server);
+    assert!(!o.server.desktop().layout().overview_open());
+    assert_eq!(o.focused(), Some(0), "{:?}", o.c.seen);
+}
+
+#[test]
+fn alt_tab_while_the_overview_closes_goes_there_too() {
+    let mut o = open();
+    // With the springs, so that closing takes a while.
+    o.server.start_look();
+    key(&mut o.server, ESC, 0);
+    let layout = o.server.desktop().layout();
+    assert!(layout.animating() && !layout.overview_open());
+    alt_tab(&mut o.server);
+    assert_eq!(o.focused(), Some(0), "{:?}", o.c.seen);
+}
+
+/// Fingers that turn a closing overview round hold the monitor it is on, so
+/// that it moves once a picture of that one, wherever the focus is.
+#[test]
+fn four_fingers_move_a_closing_overview_once_a_picture_of_its_monitor() {
+    let mut server = screen();
+    let (make, model, serial) = config::ASUS;
+    server.plug_monitor(Plug {
+        number: 1,
+        connector: "HDMI-A-1".to_owned(),
+        id: MonitorId::new(make, model, serial),
+        window: Size { w: 600, h: 300 },
+        origin: Point { x: 2560, y: 0 },
+        scale: 120,
+        refresh: 144_000,
+    });
+    let over = Event::Pointer { x: 100, y: 100 };
+    server.input(Input::Monitor(0, over));
+    key(&mut server, TAB, LOGO);
+    // With the springs from here, so that closing takes a while.
+    server.start_look();
+    key(&mut server, ESC, 0);
+    let layout = server.desktop().layout();
+    let name = layout.focused_info().expect("a monitor").name();
+    server.input(Input::Monitor(1, over));
+    let progress = |server: &EventLoop| server.desktop().layout().overview_progress(&name);
+    let gesture = |server: &mut EventLoop, gesture| {
+        input(server, Event::Gesture(gesture));
+    };
+    let toward = [0.0, -5.0];
+    gesture(&mut server, Gesture::SwipeBegin { fingers: 4, toward });
+    let held = progress(&server);
+    server.picture_of(0);
+    gesture(&mut server, Gesture::SwipeUpdate([0.0, 10.0]));
+    assert_eq!(progress(&server), held);
+    server.input(Input::Monitor(0, Event::Frame));
+    assert!(progress(&server) < held, "{held:?}");
 }

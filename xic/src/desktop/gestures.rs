@@ -200,7 +200,16 @@ impl Desktop {
 
     /// What is to be done as fingers take hold of what xic moves.
     fn hold_for_fingers(&mut self) {
-        let on = self.focused_monitor().map(|m| m.number());
+        // The overview may be on another monitor than the focus.
+        let overviewed = match self.swipes.doing {
+            Doing::Overview(_) => self
+                .monitors()
+                .find(|m| self.layout.overview_progress(m.name()).is_some()),
+            _ => None,
+        };
+        let on = overviewed
+            .or_else(|| self.focused_monitor())
+            .map(|m| m.number());
         (self.swipes.on, self.swipes.drawn) = (on.unwrap_or(OWN), false);
         // Alt let go after this is not to go back.
         self.switcher.stay();
