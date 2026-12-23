@@ -242,6 +242,11 @@ pub enum Seen {
         output: String,
         chosen: u32,
     },
+    /// The shell protocol said where a floating window lies.
+    Place {
+        window: u32,
+        at: (i32, i32, i32, i32),
+    },
     Card {
         window: u32,
         at: (i32, i32, i32, i32),

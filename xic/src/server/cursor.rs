@@ -152,6 +152,20 @@ impl Cx<'_> {
 }
 
 impl Server {
+    /// Whether the cursor is a surface showing nothing, which is how some
+    /// programs, GTK's among them, ask for none.
+    pub fn cursor_blank(&self) -> bool {
+        let Cursor::Surface {
+            client, surface, ..
+        } = self.shared.cursor
+        else {
+            return false;
+        };
+        let owner = self.client(client);
+        let surface = owner.and_then(|c| c.resources.surfaces.get(surface));
+        surface.is_some_and(|s| s.current.buffer.is_none())
+    }
+
     /// Appends the cursor surface with the pointer at `at`, in logical
     /// pixels: its hotspot, which its commits' offsets move, lies there.
     pub fn compose_cursor(&self, at: (i32, i32), out: &mut Vec<Element>) {

@@ -46,10 +46,25 @@ pub struct LayerSurface {
     pub mapped: bool,
     /// It has the titles of Alt+Tab's cards: shown over those alone.
     pub titles: bool,
+    fence: Fence,
     /// It is the shell's bar or dock: what of it shows is kept clear.
     pub room: bool,
     /// The size it was told last.
     pub told: Option<(i32, i32)>,
+}
+
+/// Whether what a titles' surface commits may have been drawn before the shell
+/// heard that its cards lost a hidden window: until it acknowledges a
+/// configure sent after that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fence {
+    No,
+    /// The next configure is the one: it is unmapped, and gets one to map.
+    Next,
+    /// The configure of this serial is.
+    Sent(u32),
+    /// That one was, but its cards lost another since: one more is to come.
+    Again(u32),
 }
 
 impl LayerSurface {
@@ -60,7 +75,7 @@ impl LayerSurface {
             ..Wanted::default()
         };
         (self.pending, self.current) = (fresh, fresh);
-        self.sent.clear();
+        // What was sent stays: a client may read it only after it unmapped.
         (self.acked, self.asked, self.mapped) = (false, false, false);
         self.told = None;
     }
@@ -94,6 +109,7 @@ impl Cx<'_> {
             asked: false,
             mapped: false,
             titles: false,
+            fence: Fence::No,
             room: room::takes_room(namespace),
             told: None,
         };
@@ -132,6 +148,9 @@ impl Cx<'_> {
             l.sent.remove(0);
         }
         l.sent.push(serial);
+        if l.fence == Fence::Next {
+            l.fence = Fence::Sent(serial);
+        }
         l.told = Some(size);
         let (width, height) = (size.0.max(0) as u32, size.1.max(0) as u32);
         self.send(object, |out| {
@@ -139,6 +158,8 @@ impl Cx<'_> {
         })
     }
 
+    /// One sent before an unmap serves as the first to map again: the client
+    /// that reads it late cannot tell.
     pub fn ack_layer(&mut self, object: u32, serial: u32) -> Result<(), Fault> {
         let Some(l) = self.resources.layer(object) else {
             return Ok(());
@@ -149,6 +170,42 @@ impl Cx<'_> {
         };
         l.sent.drain(..=at);
         l.acked = true;
+        match l.fence {
+            Fence::Sent(f) if !l.sent.contains(&f) => l.fence = Fence::No,
+            Fence::Again(f) if !l.sent.contains(&f) => {
+                l.fence = Fence::Next;
+                return self.fence_titles(object);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Configures the titles' surface as it is, for the acknowledgement: what
+    /// it commits after that was drawn knowing all it was told before. One at
+    /// a time, so a shell that hangs is not sent more than are remembered.
+    fn fence_titles(&mut self, object: u32) -> Result<(), Fault> {
+        let Some(l) = self.resources.layer(object).filter(|l| !l.closed) else {
+            return Ok(());
+        };
+        l.fence = match l.fence {
+            Fence::No | Fence::Next => Fence::Next,
+            Fence::Sent(f) | Fence::Again(f) => Fence::Again(f),
+        };
+        match l.told.filter(|_| l.fence == Fence::Next) {
+            Some(size) => self.configure_layer(object, size),
+            None => Ok(()),
+        }
+    }
+
+    /// Every surface of this client's that has the titles, likewise.
+    pub fn fence_all_titles(&mut self) -> Result<(), Fault> {
+        for at in 0..self.resources.layers.len() {
+            let found = self.resources.layers.get(at).filter(|l| l.titles);
+            if let Some(object) = found.map(|l| l.object) {
+                self.fence_titles(object)?;
+            }
+        }
         Ok(())
     }
 
@@ -189,7 +246,8 @@ impl Cx<'_> {
         let Some(l) = self.resources.layer_of(surface).filter(|l| !l.closed) else {
             return Ok(());
         };
-        self.shared.layers.titles_changes += u64::from(l.titles);
+        let anew = l.fence == Fence::No;
+        self.shared.layers.titles_changes += u64::from(l.titles && anew);
         let mut gone = None;
         let mut news = std::mem::replace(&mut l.current, l.pending) != l.pending;
         match (content, l.mapped) {

@@ -20,6 +20,8 @@ const PAD: u32 = 12;
 const F: u32 = 12;
 /// Thickness of the dock (across its edge).
 pub const THICK: u32 = ICON + 2 * 12;
+/// How far off what made way the windows are before it comes back.
+const CLEAR: i32 = 8;
 /// After the pointer leaves, a hiding dock waits this long.
 const HOLD: Duration = Duration::from_millis(650);
 /// Edge strip that brings a hidden dock back.
@@ -278,12 +280,31 @@ pub struct DockOut {
     pub ext: Option<Tween>,
     hover: bool,
     hold_until: Option<Instant>,
+    /// Windows were on the dock at the last look (dodge).
+    covered: bool,
     pub geom: Option<(u32, u32, Edge, bool)>,
 }
 
 impl DockOut {
     pub fn ext(&self) -> f32 {
         self.ext.as_ref().map_or(0.0, |t| t.value())
+    }
+}
+
+/// The app each app id was found to be, among the apps as last scanned. The
+/// dock is asked for on every pass of the loop, and looking an app up
+/// allocates for every app there is.
+#[derive(Default)]
+pub struct Found(Vec<(String, Option<usize>)>);
+
+impl Found {
+    fn app(&mut self, apps: &[App], app_id: &str) -> Option<usize> {
+        if let Some((_, found)) = self.0.iter().find(|(id, _)| id == app_id) {
+            return *found;
+        }
+        let found = crate::launcher::match_app(apps, app_id);
+        self.0.push((app_id.to_string(), found));
+        found
     }
 }
 
@@ -297,10 +318,12 @@ impl AppState {
     pub(super) fn dock_apps(&mut self) -> &[App] {
         // Rescan only when needed: the first time, or a window belongs to
         // no known app (just installed?) — at most every 30 s.
+        let (found, apps) = (&mut self.dock_found, &self.dock_apps);
         let stale = self.dock_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(30))
-            && self.model.comp.windows.iter().any(|w| crate::launcher::match_app(&self.dock_apps, &w.app_id).is_none());
+            && self.model.comp.windows.iter().any(|w| found.app(apps, &w.app_id).is_none());
         if self.dock_scan.is_none() || stale {
             self.dock_apps = crate::launcher::desktop::scan();
+            self.dock_found = Found::default();
             self.dock_scan = Some(Instant::now());
         }
         &self.dock_apps
@@ -316,6 +339,7 @@ impl AppState {
         // (Asked for on every pass of the loop: nothing is copied for it.)
         self.dock_apps();
         let (pinned, windows, apps) = (&self.dock.pinned, &self.model.comp.windows, &self.dock_apps);
+        let found = &mut self.dock_found;
         let mut out: Vec<Entry> = pinned
             .iter()
             .filter_map(|id| {
@@ -324,7 +348,7 @@ impl AppState {
             })
             .collect();
         for w in windows {
-            let app = crate::launcher::match_app(apps, &w.app_id);
+            let app = found.app(apps, &w.app_id);
             let key = app.map_or_else(|| format!("win:{}", w.app_id), |i| apps[i].id.clone());
             match out.iter_mut().find(|e| e.key == key) {
                 Some(e) => {
@@ -344,12 +368,17 @@ impl AppState {
         out
     }
 
-    /// Something covers where the dock sits on output `i` (dodge).
-    pub(super) fn dock_covered(&self, i: usize, rect: Rect) -> bool {
+    /// Something covers `rect`, where the dock or bar sits on output `i`
+    /// (dodge). What is `away` already stays so until windows are `CLEAR`
+    /// off it, so one shaking at its edge does not slide it to and fro.
+    pub(super) fn dock_covered(&self, i: usize, rect: Rect, away: bool) -> bool {
         let Some(o) = self.outs.get(i) else { return false };
         // Window rects come in compositor pixels; the dock's is in layout
         // units (UI scale).
         let s = o.ui_scale();
+        let near = if away { CLEAR } else { 0 };
+        let (left, right) = (rect.x as i32 - near, rect.right() as i32 + near);
+        let (top, bottom) = (rect.y as i32 - near, rect.bottom() as i32 + near);
         let active: Vec<i64> = self.model.comp.workspaces.iter().filter(|w| w.output == o.name && w.active).map(|w| w.id).collect();
         self.model.comp.windows.iter().filter(|w| w.ws_id.is_some_and(|id| active.contains(&id))).any(|w| {
             match (w.floating, w.rect) {
@@ -358,7 +387,7 @@ impl AppState {
                 (true, Some([x, y, ww, hh])) => {
                     let d = |v: i32| (v as f32 / s).round() as i32;
                     let (x, y, x1, y1) = (d(x), d(y), d(x + ww), d(y + hh));
-                    x < rect.right() as i32 && rect.x as i32 <= x1 && y < rect.bottom() as i32 && rect.y as i32 <= y1
+                    x < right && left < x1 && y < bottom && top < y1
                 }
             }
         })
@@ -447,14 +476,17 @@ impl AppState {
             let held = hovered || menu || o.hold_until.is_some_and(|t| now < t);
             let blocked = self.dock_blocked(i);
             let mode = self.dock_mode(i);
-            let covered = mode == Mode::Dodge && !held && self.dock_covered(i, rect);
+            // Kept whatever else holds the dock out or away, so that only
+            // windows count towards keeping clear of it.
+            let covered = mode == Mode::Dodge && self.dock_covered(i, rect, self.outs[i].dock.covered);
+            self.outs[i].dock.covered = covered;
             let show = entries > 0
                 && self.dock_on(i)
                 && !blocked
                 && match mode {
                     Mode::Always => true,
                     Mode::Autohide => held,
-                    Mode::Dodge => !covered,
+                    Mode::Dodge => held || !covered,
                 };
             let o = &mut self.outs[i].dock;
             let t = o.ext.get_or_insert_with(|| Tween::new(0.0, N::UNROLL_S));

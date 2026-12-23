@@ -4,7 +4,7 @@
 //! the pointer. While a popup grab is open it is held: the
 //! pointer may wander, and only a click outside the menu moves the focus.
 
-use layout::{Action, Point, WindowId};
+use layout::{Action, Point, Rect, WindowId};
 
 use super::Desktop;
 
@@ -53,7 +53,16 @@ impl Desktop {
         if entered {
             self.focus_under(at);
         }
-        self.point(x, y);
+        // Nor to a window only sliding past on its way elsewhere: a hand on
+        // the mouse must not take back what a key chose. It is asked again at
+        // the next motion.
+        let under = self.window_at(at);
+        let inside =
+            |r: Rect| (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y);
+        let passing = |w| !self.layout.resting(w).is_some_and(inside);
+        if under == self.hovered || !under.is_some_and(passing) {
+            self.point(under);
+        }
     }
 
     /// A button going down where moving gave no focus, while it is held by a
@@ -71,7 +80,7 @@ impl Desktop {
         if let Some(at) = outside {
             self.hovered = None;
             self.focus_under(at);
-            self.point(at.x, at.y);
+            self.point(self.window_at(at));
         }
     }
 
@@ -86,8 +95,8 @@ impl Desktop {
         }
     }
 
-    fn point(&mut self, x: i32, y: i32) {
-        let under = self.window_at(Point { x, y });
+    /// The pointer is over `under` now.
+    fn point(&mut self, under: Option<WindowId>) {
         if under == self.hovered {
             return;
         }

@@ -217,6 +217,11 @@ impl AppState {
         self.outs.get(i).and_then(|o| o.tuck.as_ref()).map_or(0.0, |t| t.value())
     }
 
+    /// The bar is away, or on its way there.
+    pub(super) fn tuck_wanted(&self, i: usize) -> bool {
+        self.outs.get(i).and_then(|o| o.tuck.as_ref()).is_some_and(|t| t.target() > 0.0)
+    }
+
     pub(super) fn clock_tucked(&self, i: usize) -> bool {
         if self.bar_style(i) != STYLE_NOTCH {
             return self.classic_tucked(i);
@@ -228,7 +233,7 @@ impl AppState {
             2 => {
                 let Some(o) = self.outs.get(i) else { return false };
                 let w = 200;
-                closed && self.dock_covered(i, Rect::new(o.screen_w.saturating_sub(w) / 2, 0, w, N::BAR_H))
+                closed && self.dock_covered(i, Rect::new(o.screen_w.saturating_sub(w) / 2, 0, w, N::BAR_H), self.tuck_wanted(i))
             }
             _ => false,
         }

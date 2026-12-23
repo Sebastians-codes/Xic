@@ -20,6 +20,12 @@ impl EventLoop {
             self.desktop.snapshot(&mut self.snapshot);
             self.server.publish(&mut self.snapshot);
         }
+        if self
+            .desktop
+            .titles_outdated(self.server.shared.layers.titles_changes)
+        {
+            self.server.outdate_titles();
+        }
         for asked in self.server.shared.ipc.take_dumps() {
             let text = self.dump();
             match file_of(&text) {

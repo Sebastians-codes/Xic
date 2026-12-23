@@ -55,8 +55,10 @@ enum Kept {
     No,
     /// Such a window has a title now.
     Titled,
-    /// None has any more, but what the shell drew may be from before: as many
-    /// changes of its titles had been seen then.
+    /// None has any more, which the shell is yet to be told.
+    Untold,
+    /// It was told, but what it drew may be from before: as many changes of
+    /// its titles had been seen then.
     Since(u64),
 }
 
@@ -192,10 +194,20 @@ impl Desktop {
         let titled = self.overview_titles_any(&hidden) || self.pin_title_any(&hidden);
         self.shown.kept = match self.shown.kept {
             _ if carded || titled => Kept::Titled,
-            Kept::Titled => Kept::Since(changes),
+            Kept::Titled => Kept::Untold,
             Kept::Since(then) if then != changes => Kept::No,
             kept => kept,
         };
+    }
+
+    /// Whether the shell, told of all by now, has yet to be asked for titles
+    /// without those of hidden windows; it is then, `changes` counted so far.
+    pub(crate) fn titles_outdated(&mut self, changes: u64) -> bool {
+        let untold = self.shown.kept == Kept::Untold;
+        if untold {
+            self.shown.kept = Kept::Since(changes);
+        }
+        untold
     }
 
     /// Whether the titles are to be kept from shares.

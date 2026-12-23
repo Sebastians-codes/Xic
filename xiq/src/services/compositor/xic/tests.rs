@@ -49,6 +49,12 @@ fn window(number: u32, at: u32, state: u32, app: &str, title: &str) -> Vec<u8> {
     message(SHELL, 1, &[Uint(number), Uint(at), Uint(state), Text(app), Text(title)])
 }
 
+fn place(number: u32, [x, y, w, h]: [i32; 4]) -> Vec<u8> {
+    let at = [x, y, w, h].map(|v| Uint(v.cast_unsigned()));
+    let [x, y, w, h] = at;
+    message(SHELL, 12, &[Uint(number), x, y, w, h])
+}
+
 fn closed(number: u32) -> Vec<u8> {
     message(SHELL, 2, &[Uint(number)])
 }
@@ -339,3 +345,63 @@ fn alt_tabs_cards_have_their_windows_titles_until_they_go() {
 }
 
 mod keeping;
+
+/// Whether each window floats, and where, in the order of their ids.
+fn floats(fake: &Fake) -> Vec<(bool, Option<[i32; 4]>)> {
+    let mut windows: Vec<_> = fake.app.model.comp.windows.iter().collect();
+    windows.sort_by(|a, b| a.id.cmp(&b.id));
+    windows.iter().map(|w| (w.floating, w.rect)).collect()
+}
+
+#[test]
+fn a_float_is_where_xic_says_until_it_is_tiled() {
+    let mut fake = two_windows();
+    let at = [-20, 300, 640, 480];
+    fake.tell(&[window(2, 1, 5, "brave", "two"), place(2, at), done()]);
+    assert_eq!(floats(&fake), [(false, None), (true, Some(at))]);
+    // A new title says nothing of the place, which stands.
+    fake.tell(&[window(2, 1, 5, "brave", "other"), done()]);
+    assert_eq!(floats(&fake)[1], (true, Some(at)));
+    fake.tell(&[window(2, 1, 1, "brave", "other"), done()]);
+    assert_eq!(floats(&fake)[1], (false, None));
+    // Afloat again, the old place is not taken for the new one.
+    fake.tell(&[window(2, 1, 5, "brave", "other"), done()]);
+    assert_eq!(floats(&fake)[1], (true, None));
+}
+
+#[test]
+fn a_float_of_an_older_xic_has_no_place() {
+    for version in [6, 7] {
+        let mut fake = Fake::offering(version);
+        fake.tell(&[workspace(1, 3), window(1, 1, 5, "foot", "one"), output(), done()]);
+        assert_eq!(floats(&fake), [(true, None)], "{version}");
+    }
+}
+
+/// A window dragged about moves every picture: that alone is no reason to
+/// redraw, as nothing xiq draws says where a window is.
+#[test]
+fn a_window_that_only_moved_is_told_as_that() {
+    let mut fake = two_windows();
+    let moved = |fake: &Fake| fake.app.backend.as_ref().is_some_and(|b| b.only_moved());
+    fake.tell(&[window(2, 1, 5, "brave", "two"), place(2, [0, 0, 10, 10]), done()]);
+    assert!(!moved(&fake), "it floats now");
+    fake.tell(&[place(2, [5, 0, 10, 10]), done()]);
+    assert!(moved(&fake));
+    assert_eq!(floats(&fake)[1], (true, Some([5, 0, 10, 10])));
+    fake.tell(&[window(2, 1, 5, "brave", "other"), place(2, [9, 0, 10, 10]), done()]);
+    assert!(!moved(&fake), "and its title");
+}
+
+/// An unlock holds nothing of where windows are, and is not to be passed over
+/// as the news before it was.
+#[test]
+fn an_unlock_after_a_window_only_moved_is_not_told_as_that() {
+    let mut fake = two_windows();
+    let moved = |fake: &Fake| fake.app.backend.as_ref().is_some_and(|b| b.only_moved());
+    fake.tell(&[window(2, 1, 5, "brave", "two"), place(2, [0, 0, 10, 10]), done()]);
+    fake.tell(&[place(2, [5, 0, 10, 10]), done()]);
+    assert!(moved(&fake));
+    fake.tell(&[locked(0)]);
+    assert!(!moved(&fake));
+}
