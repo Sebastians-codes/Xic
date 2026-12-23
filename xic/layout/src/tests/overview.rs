@@ -290,8 +290,8 @@ fn glides(desk: &mut Desk, window: WindowId, from: i32) {
 }
 
 #[test]
-fn a_row_moves_nothing_at_once_when_a_window_left_of_the_focus_closes() {
-    for gone in 0..3 {
+fn a_row_glides_to_its_place_when_a_window_of_it_closes() {
+    for gone in 0..4 {
         let (mut desk, windows) = open_moving();
         let kept = if gone == 0 { windows[1] } else { windows[0] };
         let from = seen(&desk, kept).loc.x;
@@ -339,4 +339,35 @@ fn a_strip_too_long_to_fit_still_shows_the_window_with_the_focus() {
         );
         desk.left();
     }
+}
+
+#[test]
+fn a_row_s_panel_goes_with_its_strip_as_the_view_scrolls() {
+    let mut desk = Desk::with(Config {
+        animate_windows: true,
+        default_width: 0.5,
+        ..config(5)
+    });
+    let windows: [WindowId; 12] = desk.open_n();
+    open(&mut desk);
+    // How far the first tile is from the panel's left edge.
+    let apart = |desk: &Desk| {
+        let panel = desk.layout.overview_backdrop(ws(1)).unwrap();
+        seen(desk, windows[0]).loc.x - panel.loc.x
+    };
+    let (from, at) = (seen(&desk, windows[0]).loc.x, apart(&desk));
+    desk.act_moving(Action::Activate(windows[5]));
+    let mut xs = vec![from, seen(&desk, windows[0]).loc.x];
+    while desk.layout.animating() {
+        desk.tick(Duration::from_millis(6));
+        xs.push(seen(&desk, windows[0]).loc.x);
+        assert!(
+            (apart(&desk) - at).abs() <= 2,
+            "{} {at} {xs:?}",
+            apart(&desk)
+        );
+        assert!(xs.len() < 200, "still moving: {xs:?}");
+    }
+    assert!(xs.windows(2).all(|w| w[0] <= w[1]), "{xs:?}");
+    assert_eq!(desk.focus(), Some(windows[5]));
 }
