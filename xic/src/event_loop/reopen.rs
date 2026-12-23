@@ -315,6 +315,7 @@ impl EventLoop {
     /// After every arranging: whether there is something to write down.
     pub(super) fn note_moves(&mut self) {
         let mut moved = self.desktop.take_moved();
+        moved.any |= std::mem::take(&mut self.server.shared.told_anew);
         if self.reopening.off == self.desktop.reopens() {
             self.switch_reopening();
         }

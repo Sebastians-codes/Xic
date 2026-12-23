@@ -65,6 +65,9 @@ pub struct Shared {
     pub boards: Boards,
     /// Some surface may show something new since the last picture.
     pub changed: bool,
+    /// A window there says something else of itself that decides whether, or as
+    /// what, it is remembered.
+    pub told_anew: bool,
     /// What clients may share as dmabufs; `None` without a renderer for it.
     pub dmabuf: Option<Offer>,
     /// What imports them ahead of being drawn; `None` without a GPU.

@@ -173,6 +173,7 @@ impl Server {
                 dnd_replies: Vec::new(),
                 gone_sources: Vec::new(),
                 changed: false,
+                told_anew: false,
                 dmabuf: None,
                 captures: Default::default(),
                 fences: Fences::default(),

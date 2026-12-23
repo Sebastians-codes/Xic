@@ -442,8 +442,8 @@ window in the scratchpad, where a click on it brings the window.
 - A terminal emulator (by its entry's categories) is started once for each
   window, any other app once for each process: browsers bring their other
   windows back themselves, and those find their places too.
-- Left out: games, dialogs and other windows with a parent, xic's own helpers,
-  and what a rule leaves out.
+- Left out: games, modal windows, windows whose parent is still open, xic's
+  own helpers, and what a rule leaves out.
 - At most four starts are waited for at a time, the workspace in front first.
   The focus is as it was, but once a key or button was pressed no returning
   window takes it. Places nobody came for lapse after a minute.

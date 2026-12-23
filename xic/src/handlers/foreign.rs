@@ -89,6 +89,7 @@ pub(super) fn set_parent_of(
     if let Some(t) = super::xdg_toplevel::toplevel(cx, xdg) {
         t.parent = Some(Above::Foreign(number));
     }
+    super::xdg_toplevel::told_anew(cx, xdg);
     super::xdg_toplevel::expect_anew(cx, xdg)
 }
 

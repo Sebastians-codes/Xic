@@ -24,6 +24,12 @@ pub(super) fn toplevel<'a>(cx: &'a mut Cx<'_>, xdg: XdgId) -> Option<&'a mut Top
     }
 }
 
+/// What is remembered of the window may be another now. One not mapped yet is
+/// looked at as it maps.
+pub(super) fn told_anew(cx: &mut Cx<'_>, xdg: XdgId) {
+    cx.shared.told_anew |= cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
+}
+
 /// Requests that must be answered with a configure even if nothing changes.
 pub(super) fn answer(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     if let Some(t) = toplevel(cx, xdg) {
@@ -60,6 +66,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 // Some apps are drawn otherwise.
                 cx.shared.changed = true;
             }
+            told_anew(cx, xdg);
             let came =
                 toplevel(cx, xdg).is_some_and(|t| !app_id.is_empty() && take(&mut t.missing.0));
             renamed(cx, xdg, came)
@@ -75,6 +82,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             if let Some(t) = toplevel(cx, xdg) {
                 t.parent = named.map(Above::Own);
             }
+            told_anew(cx, xdg);
             expect_anew(cx, xdg)
         }
         Request::SetMaxSize { width, height } => limit(cx, id, xdg, (width, height), true),
@@ -250,6 +258,7 @@ fn renamed(cx: &mut Cx<'_>, xdg: XdgId, came: bool) -> Result<(), Fault> {
     if let Some(set) = t.ruled.and(rules, now) {
         cx.shared.wishes.push(Wish::Ruled { window, set });
         cx.shared.changed = true;
+        told_anew(cx, xdg);
     }
     Ok(())
 }
