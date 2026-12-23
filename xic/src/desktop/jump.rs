@@ -1,0 +1,86 @@
+//! The pointer goes where a key sent the focus: to the middle of what will be
+//! on screen of the window that got it, or of a monitor it went to that has no
+//! window. Not after the mouse, nor after what opened or closed by itself.
+//!
+//! The jump is no motion of the mouse: it gives no focus, scrolls nothing and
+//! shows no hidden pointer. The clients under it hear of it as of any other
+//! change of place.
+
+use layout::{Point, Rect, WindowId};
+
+use super::Desktop;
+use crate::config;
+
+/// What had the focus before a key was acted on.
+#[derive(Clone, Copy)]
+struct Before {
+    window: Option<WindowId>,
+    monitor: Option<u32>,
+    overview: bool,
+    spawns: usize,
+}
+
+impl Desktop {
+    /// Does what a key does, and takes the pointer to where that left the
+    /// focus, if it moved it: once an Alt+Tab or an overview has ended.
+    pub(super) fn by_key(&mut self, act: impl FnOnce(&mut Self)) {
+        let before = self.focus_now();
+        act(self);
+        let after = self.focus_now();
+        // A window picked in the overview gets it though the keys before
+        // had already given it the focus; not so one closed to start a
+        // program.
+        let picked = before.overview && !after.overview && after.spawns == before.spawns;
+        let moved = (before.window, before.monitor) != (after.window, after.monitor);
+        // Nothing left to focus on the same monitor is no place to go.
+        let nowhere = after.window.is_none() && before.monitor == after.monitor;
+        let choosing = self.switcher.active() || after.overview;
+        if config::CURSOR_FOLLOWS_FOCUS && (moved || picked) && !nowhere && !choosing {
+            self.jump();
+        }
+    }
+
+    fn focus_now(&self) -> Before {
+        Before {
+            window: self.layout.focus(),
+            monitor: self.focused_monitor().map(super::Monitor::number),
+            overview: self.layout.overview_open(),
+            spawns: self.spawns.len(),
+        }
+    }
+
+    fn jump(&mut self) {
+        if self.locked || self.drag_cursor().is_some() {
+            return;
+        }
+        let window = self.layout.focus();
+        let area = match window {
+            Some(window) => self.layout.resting(window),
+            None => self.focused_monitor().map(super::Monitor::bounds),
+        };
+        let Some(area) = area else { return };
+        let to = middle(area);
+        self.warp(to);
+        if self.pointer != Some(to) {
+            return;
+        }
+        // As if the mouse had brought it here, so that the next motion within
+        // the window gives no focus. A float over the middle stays unfocused
+        // too until the pointer leaves it and comes again.
+        let over = self.window_at(to).filter(|&w| self.layout.is_floating(w));
+        self.hovered = over.or(window);
+        self.jumped = true;
+    }
+
+    /// Whether the pointer jumped since last asked.
+    pub fn take_jump(&mut self) -> bool {
+        std::mem::take(&mut self.jumped)
+    }
+}
+
+fn middle(area: Rect) -> Point {
+    Point {
+        x: area.loc.x + area.size.w / 2,
+        y: area.loc.y + area.size.h / 2,
+    }
+}

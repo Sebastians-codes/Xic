@@ -13,6 +13,7 @@ mod gestures;
 pub mod grab;
 mod hiding;
 mod ipc;
+mod jump;
 mod keys;
 mod locked;
 mod monitors;
@@ -82,6 +83,8 @@ pub struct Desktop {
     grab: grab::Grab,
     picking: picking::Picking,
     hiding: hiding::Hiding,
+    /// The pointer was taken to the focus, and nobody has heard of it yet.
+    jumped: bool,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -162,6 +165,7 @@ impl Desktop {
             grab: Default::default(),
             picking: Default::default(),
             hiding: Default::default(),
+            jumped: false,
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -272,7 +276,7 @@ impl Desktop {
                 });
                 // After it, so that who gets the keyboard hears of no Alt.
                 if !Held::from_xkb(depressed | latched).alt {
-                    self.end_switch(true);
+                    self.by_key(|desktop| desktop.end_switch(true));
                 }
             }
             Event::FocusLost => {
@@ -283,7 +287,7 @@ impl Desktop {
             Event::Key {
                 code,
                 pressed: true,
-            } => self.press(code),
+            } => self.by_key(|desktop| desktop.press(code)),
             Event::Key {
                 code,
                 pressed: false,

@@ -13,6 +13,7 @@ use wire::proto::ext_image_copy_capture_manager_v1::options;
 use wire::proto::xdg_toplevel;
 use xic::backend::Event;
 use xic::backend::xcursor::Themes;
+use xic::config::CURSOR_HIDES_AFTER;
 use xic::desktop::Options;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
@@ -296,4 +297,25 @@ fn a_host_is_told_to_show_no_cursor_and_then_its_own_again() {
     host.motion(21, 20);
     host.pump(&mut server);
     assert_eq!(host.seen.cursor_shape, Some(1));
+}
+
+#[test]
+fn a_pointer_taken_to_the_focus_by_a_key_stays_hidden() {
+    let mut server = drawing();
+    let mut first = pointed(&mut server);
+    let s = first.c.shell();
+    first.c.open_window(&mut server, s);
+    press(&mut server, key::Q);
+    let before = server.desktop().pointer();
+    send(&mut server, Event::Modifiers(LOGO));
+    press(&mut server, key::H);
+    send(&mut server, Event::Modifiers(0));
+    assert_ne!(server.desktop().pointer(), before, "it did jump");
+    assert!(!shown(&mut server));
+    // Whatever else it waits for, it is not to hide what already is.
+    assert!(
+        server
+            .sleep_limit()
+            .is_none_or(|left| left > CURSOR_HIDES_AFTER)
+    );
 }

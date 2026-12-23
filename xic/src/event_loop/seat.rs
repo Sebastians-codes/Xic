@@ -172,6 +172,10 @@ impl EventLoop {
         if let Some((x, y)) = self.server.shared.warp.take() {
             self.desktop.warp(Point { x, y });
         }
+        // Carried away from what the user took it back from.
+        if let (true, Some(at)) = (self.desktop.take_jump(), self.desktop.pointer()) {
+            self.user_moved(Event::Pointer { x: at.x, y: at.y });
+        }
         self.drag_across_the_edge();
         self.follow_pointer();
         self.server.update_constraint();

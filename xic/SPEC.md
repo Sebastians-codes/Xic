@@ -236,6 +236,14 @@ leaving it covers the monitor as before.
   show what is seen. It stays while a button is held, something is dragged or a
   screenshot is picked. Over a fullscreen window and with the pointer locked or
   confined nothing is hidden: games keep their own cursor.
+- When a key moves the focus (columns, stacked windows, floats, workspaces,
+  monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
+  choice is made) the pointer goes to the middle of what will be on screen of
+  the window that got it, or of another monitor that has none. Not after the
+  mouse, nor when a window opens or closes by itself. The jump gives no focus,
+  scrolls nothing and shows no hidden pointer; no relative motion is sent. A
+  lock in the window left is let go first, one in the window reached holds as
+  ever. Nested, the host's own pointer stays where it is.
 
 ## Screenshots
 
