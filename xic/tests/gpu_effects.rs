@@ -111,6 +111,22 @@ fn effects() -> Scene {
     add(surface, at, 0, 14, 0.8);
     // Their own size: `Gradient::row` does no scaling.
     add(surface, Rect::new(80, 130, SIDE, SIDE), 0, 18, 1.0);
+    let shadow = |blur, offset| Content::Shadow { blur, offset };
+    add(shadow(12, 5), Rect::new(150, 130, 70, 40), 0, 10, 0.7);
+    add(shadow(9, -3), Rect::new(20, 100, 40, 30), 0x60_0000, 0, 1.0);
+    let ring = |width, angle| Content::Gradient {
+        width,
+        end: 0xc4_a7e7,
+        angle,
+    };
+    add(
+        ring(4, 135),
+        Rect::new(150, 130, 70, 40),
+        0x8f_b0e8,
+        14,
+        0.9,
+    );
+    add(ring(3, 0), Rect::new(20, 100, 40, 30), 0x8f_b0e8, 0, 1.0);
     Scene {
         fullscreen: false,
         size: SIZE,

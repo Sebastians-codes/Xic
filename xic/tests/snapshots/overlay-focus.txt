@@ -6,7 +6,13 @@ Number(1) 4,4 494x592 #1d1f21
 Fill 502,4 494x592 #b5bd68
 Number(2) 502,4 494x592 #1d1f21
 Border(3) 4,4 494x592 #ffffff
-Border(2) 502,4 494x592 #ff00ff
-Border(2) 4,4 494x592 #ff00ff
+Border(2) 4,4 494x3 #ff00ff
+Border(2) 4,593 494x3 #ff00ff
+Border(2) 4,7 3x586 #ff00ff
+Border(2) 495,7 3x586 #ff00ff
+Border(2) 502,4 494x3 #ff00ff
+Border(2) 502,593 494x3 #ff00ff
+Border(2) 502,7 3x586 #ff00ff
+Border(2) 993,7 3x586 #ff00ff
 Fill 8,8 200x60 #000000
 Number(321) 8,8 200x60 #00ff66

@@ -3,7 +3,7 @@
 
 use layout::Rect;
 
-use super::{Element, Paint, Stage, append_window, effects, local, shift};
+use super::{Element, Paint, Stage, append_window, effects, local, shadow, shift};
 use crate::desktop::fades::{self, Gone};
 use crate::server::WindowRef;
 
@@ -30,19 +30,37 @@ pub(super) fn fade(elements: &mut [Element], rect: Rect, (scale, opacity): (f32,
     }
 }
 
-/// Appends the windows shrinking out as they close.
+/// The closing windows of the stage's monitor, and how much of each shows.
+fn here<'a>(stage: Stage<'a>) -> impl Iterator<Item = (&'a fades::Closing, f32)> {
+    let here = move |on| {
+        let info = stage.layout.monitor_info(on);
+        info.is_some_and(|i| i.connector == stage.monitor.connector)
+    };
+    let fades = stage.fades.closing(stage.now);
+    fades.filter(move |(c, _)| here(c.on))
+}
+
+/// Appends the shadows of the windows shrinking out, which belong with the
+/// others under all windows.
+pub(super) fn closing_shadows(elements: &mut Vec<Element>, stage: Stage<'_>) {
+    for (closing, shown) in here(stage).filter(|(c, _)| !c.fullscreen && !c.floating) {
+        let rect = local(closing.rect, stage.origin);
+        let strength = stage.look.shadow.at(closing.lit);
+        let from = elements.len();
+        elements.extend(shadow(stage.look, rect, strength));
+        fade(&mut elements[from..], rect, fades::look(shown));
+    }
+}
+
+/// Appends those of the windows shrinking out as they close that `of` picks.
 pub(super) fn closing(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     kept: &mut impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     opacity: &impl Fn(WindowRef) -> Option<f32>,
+    of: impl Fn(&fades::Closing) -> bool,
 ) {
-    let here = |on| {
-        let info = stage.layout.monitor_info(on);
-        info.is_some_and(|i| i.connector == stage.monitor.connector)
-    };
-    let fades = stage.fades.closing(stage.now);
-    for (closing, shown) in fades.filter(|(c, _)| here(c.on)) {
+    for (closing, shown) in here(stage).filter(|(c, _)| of(c)) {
         let rect = local(closing.rect, stage.origin);
         let painted = match closing.gone {
             Gone::Client(window) => Paint::Client {
@@ -55,6 +73,11 @@ pub(super) fn closing(
             how.1 = own;
         }
         let from = elements.len();
+        // A float's shadow falls on the windows beneath it.
+        if closing.floating && !closing.fullscreen {
+            let strength = stage.look.shadow.floating_at(closing.lit);
+            elements.extend(shadow(stage.look, rect, strength));
+        }
         append_window(elements, rect, painted, how, closing.fullscreen, |out| {
             if let Gone::Client(window) = closing.gone {
                 let from = out.len();

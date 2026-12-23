@@ -149,3 +149,46 @@ fn a_rounded_border_is_a_ring_with_its_inside_left_alone() {
     // On the curve, between the sides.
     assert!(red(at(&got, 6, 6)) > 0);
 }
+
+#[test]
+fn a_shadow_filled_in_runs_is_the_shadow_worked_out_pixel_by_pixel() {
+    const SIDE: i32 = 120;
+    let shape = Rect::new(20, 30, 70, 60);
+    let white = 0xff_ffff;
+    for (radius, blur, offset) in [(0, 6, 0), (10, 8, 5), (20, 3, -7)] {
+        let content = Content::Shadow { blur, offset };
+        let mut shadow = Element::new(content, shape, 0);
+        (shadow.corner_radius, shadow.opacity) = (radius, 0.8);
+        let paper = Element::new(Content::Fill, Rect::new(0, 0, SIDE, SIDE), white);
+        let size = Size { w: SIDE, h: SIDE };
+        let draw = |elements| {
+            let scene = Scene {
+                fullscreen: false,
+                size,
+                elements,
+            };
+            let mut pixels = vec![0; (SIDE * SIDE) as usize];
+            let mut canvas = Canvas {
+                pixels: &mut pixels,
+                size,
+            };
+            canvas.draw(&scene, &[Rect::new(0, 0, SIDE, SIDE)], &mut NoPixels);
+            pixels
+        };
+        let got = draw(vec![paper, shadow]);
+        // Each pixel on its own, as an area of one.
+        let mut wanted = draw(vec![paper]);
+        let mut canvas = Canvas {
+            pixels: &mut wanted,
+            size,
+        };
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let dark = round::shade(shape, radius, (blur, offset), x, y);
+                canvas.fill(Rect::new(x, y, 1, 1), 0, 0.8 * dark);
+            }
+        }
+        let off = (0..got.len()).find(|&i| got[i] != wanted[i]);
+        assert_eq!(off, None, "radius {radius}, blur {blur}, offset {offset}");
+    }
+}
