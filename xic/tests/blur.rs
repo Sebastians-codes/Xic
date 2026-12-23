@@ -7,7 +7,7 @@ mod panel;
 use client::{Scenario, Seen, Shell, TestClient, Window};
 use wire::proto::ext_background_effect_manager_v1::{self as manager, error};
 use wire::proto::ext_background_effect_surface_v1 as effect;
-use wire::proto::{Iface, wl_region};
+use wire::proto::{Iface, wl_region, wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::render::scene::Content;
@@ -116,6 +116,26 @@ fn the_region_asked_for_is_blurred_behind_from_the_next_commit_until_taken_back(
     assert_eq!(pieces(&mut s).len(), 1);
     let mut s = s.run(|c| c.commit(b.window.surface));
     assert_eq!(pieces(&mut s), NONE);
+    s.expect_alive();
+}
+
+#[test]
+fn a_surface_faded_out_blurs_nothing_until_it_is_seen_again() {
+    let (mut s, b) = started();
+    let faded = s.make(|_, c| {
+        let from = c.bound("wp_alpha_modifier_v1");
+        let id = c.new_object(Iface::WpAlphaModifierSurfaceV1);
+        c.send(|out| wp_alpha_modifier_v1::req::get_surface(out, from, id, b.window.surface));
+        ask(c, (b.s, b.effect), &[[0, 0, 4, 4]]);
+        id
+    });
+    for (factor, seen) in [(0, 0), (1 << 31, 1)] {
+        s = s.run(|c| {
+            c.send(|out| wp_alpha_modifier_surface_v1::req::set_multiplier(out, faded, factor));
+            c.commit(b.window.surface);
+        });
+        assert_eq!(pieces(&mut s).len(), seen, "{factor}");
+    }
     s.expect_alive();
 }
 

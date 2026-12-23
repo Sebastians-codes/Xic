@@ -121,6 +121,9 @@ the passed-in clock, never real time.
   work area of another size it is brought wholly inside, and returns with it.
 - A dialog opens centred on its parent, on the parent's workspace; closing it
   gives the parent the focus again.
+- A dialog that grows, or whose parent or screen changes size, is centred anew
+  and told a size that fits; one placed, sized or moved by hand stays there, as
+  does one whose parent is gone.
 - Keys on a float: focus by direction, move and cross monitors, width steps;
   floats on one spot are all reached, entered from their near end.
   fullscreen and back; a move to a workspace takes it along.

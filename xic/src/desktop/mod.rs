@@ -28,6 +28,7 @@ use layout::{Action, Config, Effect, Layout, MonitorId, Point, Rect, WindowId, W
 use crate::backend::Event;
 use crate::config;
 use crate::input::bindings::{self, Held, Spawn};
+use crate::night::Night;
 use crate::render::overlay::Overlay;
 use crate::render::scale;
 use crate::render::scene::{self, Cover, Element, Look, Plane, Scene, Stage};
@@ -47,9 +48,6 @@ pub struct Options {
     pub demo: u32,
     pub alt_is_mod: bool,
 }
-
-/// What was still to be shown.
-pub struct Aside(bool, Option<Duration>);
 
 pub struct Desktop {
     layout: Layout,
@@ -105,6 +103,7 @@ pub struct Desktop {
     fades: Fades,
     /// What may be shown straight from a client's buffer.
     direct: direct::Direct,
+    night: Night,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -165,6 +164,7 @@ impl Desktop {
             animate: false,
             fades: Fades::default(),
             direct: Default::default(),
+            night: Night::default(),
             frame_hold: None,
             drawn_at: None,
         }
@@ -353,6 +353,11 @@ impl Desktop {
         monitor.is_some_and(|m| scene::covers_top(&self.layout, m.name()))
     }
 
+    /// The night light, as the settings have it.
+    pub fn night(&self) -> &Night {
+        &self.night
+    }
+
     /// How much of the layer surfaces of the monitor of this connector its
     /// fullscreen window hides.
     pub fn cover(&self, connector: &str) -> Cover {
@@ -472,16 +477,6 @@ impl Desktop {
         }
         scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
-    }
-
-    /// Before composing a picture no monitor is shown, which therefore shows
-    /// nothing of what changed: what to hand to [`Self::look_back`] after.
-    pub fn look_aside(&self) -> Aside {
-        Aside(self.dirty, self.frame_hold)
-    }
-
-    pub fn look_back(&mut self, Aside(dirty, hold): Aside) {
-        (self.dirty, self.frame_hold) = (dirty, hold);
     }
 
     /// Notes that the picture taken could not be shown after all.

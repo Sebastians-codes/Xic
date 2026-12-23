@@ -106,6 +106,11 @@ pub trait Backend {
     /// Drain pending events. `Ok(true)` if the state changed. An error means
     /// the connection is gone (the bar keeps running without live data).
     fn on_readable(&mut self) -> io::Result<bool>;
+    /// Whether the screen was unlocked since this was last asked, where the
+    /// compositor drops what it is asked for while locked.
+    fn unlocked(&mut self) -> bool {
+        false
+    }
     fn state(&self) -> &CompState;
     /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
     fn focus_workspace(&self, id: i64);

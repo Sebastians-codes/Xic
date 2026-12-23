@@ -117,6 +117,14 @@ impl Backend {
         }
     }
 
+    /// Tells the displays the colours that are due by themselves.
+    pub(super) fn move_colours(&mut self) -> io::Result<()> {
+        match self {
+            Backend::Tty(drm) => drm.move_colours(),
+            Backend::Headless(_) | Backend::Nested(_) => Ok(()),
+        }
+    }
+
     /// Starts drawing `scene`, a picture of monitor `number`, for a program
     /// that captures it. The CPU's is drawn when this returns.
     pub(super) fn capture(

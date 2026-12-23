@@ -381,6 +381,7 @@ xic/                     cargo workspace
                          gives back in place of its stand-ins' own
     input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
                          pointer.rs touchpad.rs evdev.rs
+    night/               (pure) the night light: its hours, colours, settings
     session/             (pure) logind's calls and signals, and which of the
                          devices taken may be used (held.rs) and which calls
                          wait for a reply (asked.rs)
@@ -838,7 +839,7 @@ is not installed.
 | Protocol | Who names it | What xic does |
 | --- | --- | --- |
 | single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
-| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
+| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | done: portal dialogs float over the app they belong to |
 | alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
 | content-type-v1 | Chromium, Wine | done: kept (`xic dump` shows it), steers nothing yet: see below |
 | xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | done: kept with the window; that a dialog floats is its parent's doing |
@@ -999,6 +1000,22 @@ refresh rate varies (VRR on) it also waits 33 ms after the last flip. The pointe
 is no plane or buffer, its picture is larger than the plane or in a dmabuf, or
 the kernel refuses a commit that it passes without the cursor; then until the
 display is ours anew. `config::CURSOR_PLANE` turns it off.
+
+The night light (`drm/tint.rs`; its hours and colours, pure, in `night/`): a
+table in the CRTC's `GAMMA_LUT`, so no picture is drawn for it and scanout goes
+on. It goes with the next picture's commit, or alone where none is coming. A
+glide takes a step of 8 mired each 100 ms, some 31 commits from neutral to the
+warmest, and then nothing is due. A tearing flip may take only the framebuffer,
+so a flip that carries a step waits for the refresh: tearing pauses for those
+only. A commit the kernel refuses is tried without the colours, so they never
+cost a frame, and they are tried again a few times, later each time. They are
+told anew after a mode set, the terminal's return and a jump of the clock,
+which is also how sleep shows. The hours are one `timerfd` on the wall clock
+(`backend/wall.rs`), there only while the light is on, set for the next of the
+two times. Leaving puts the colours back with the commit that lets the display
+go. A switch to another terminal by logind takes the card first, so what runs
+there may see them warm. Tested on the scripted card; not seen on hardware
+yet: `scripts/night-tty.sh`, on a spare terminal, shows it.
 
 Letting the card go (`drm/output/leaving.rs`): at the end nothing darkens a
 display or blocks in the kernel. Framebuffers on screen are closed

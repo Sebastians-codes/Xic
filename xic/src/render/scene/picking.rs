@@ -102,7 +102,7 @@ pub fn build(
     );
     scene.elements.push(outer);
     let mut ring = frame(&bright, 0, line, (style.look.focus_ring, style.dimmed));
-    ring.content = decor::line(style.look, line);
+    ring.content = decor::ring_content(style.look, line);
     scene.elements.push(ring);
     if let Some(digits) = digits.filter(|_| bright.told) {
         size(scene, bright.rect, digits, style.scale);

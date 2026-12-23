@@ -14,6 +14,7 @@ use super::plan::Plan;
 use super::scanout::{self, Scanout};
 use super::screens::Key;
 use super::tearing::Tearing;
+use super::tint::Tint;
 use super::vrr::Vrr;
 use crate::backend::nested::Presented;
 use crate::config;
@@ -28,6 +29,7 @@ mod direct;
 mod leaving;
 mod pointer;
 mod refusal;
+mod tint;
 
 pub(super) use refusal::named;
 
@@ -65,12 +67,13 @@ pub struct Screen {
     over: Vec<Element>,
     /// A client over a scanned out one waits to hear of a refresh.
     awaited: bool,
-    /// When the picture being made was asked for.
+    /// When the picture being made was asked for, or the commit without one.
     pub now: Duration,
     /// When the last flip happened.
     pub vblank: Option<Duration>,
     pub flips: Flips,
     pub vrr: Vrr,
+    pub tint: Tint,
     pub tearing: Tearing,
     /// The number of the picture made, until taken.
     pub composed: Option<u32>,
@@ -101,6 +104,7 @@ impl Screen {
         let vrr = Vrr::of(plan.vrr_capable);
         let pointer = pointer::of(card, &plan);
         let tearing = Tearing::of(plan.tears);
+        let tint = Tint::of(plan.colours);
         Ok(Screen {
             number,
             plan,
@@ -118,6 +122,7 @@ impl Screen {
             vblank: None,
             flips: Flips::starting(base),
             vrr,
+            tint,
             tearing,
             composed: None,
             want: true,

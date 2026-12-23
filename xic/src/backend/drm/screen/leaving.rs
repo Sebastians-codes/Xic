@@ -8,8 +8,8 @@ use crate::backend::drm::uapi;
 use crate::log::Level;
 
 impl Screen {
-    /// Darkens the small planes and fixes the refresh rate, by a commit that
-    /// does not block.
+    /// Darkens the small planes, fixes the refresh rate and gives back the
+    /// display's own white, by a commit that does not block.
     pub(in crate::backend::drm) fn quiet(&mut self, card: &Card) {
         let request = self.quieting();
         if request.is_empty() {
@@ -22,6 +22,7 @@ impl Screen {
             Ok(()) => {
                 self.flips.committed(commit);
                 self.vrr.fixed();
+                self.tint.neutral();
             }
             Err(error) => {
                 crate::log!(Level::Debug, "{}: left as it is: {error}", self.plan.name);
@@ -41,6 +42,9 @@ impl Screen {
         }
         if self.vrr.on() {
             pipe.vary(&mut request, false);
+        }
+        if self.tint.warm() {
+            pipe.tint(&mut request, 0);
         }
         request
     }

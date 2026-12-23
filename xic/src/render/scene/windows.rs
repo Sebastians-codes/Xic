@@ -6,7 +6,7 @@ use layout::{Rect, WindowId, Workspace, WorkspaceId};
 use super::fading::fade;
 use super::{
     Content, Element, Paint, Scene, Stage, append_window, effects, focus_ring, intersection, local,
-    shadow, shift,
+    ring_content, shadow, shift,
 };
 use crate::config;
 use crate::desktop::fades;
@@ -134,7 +134,7 @@ pub(super) fn tiles(
 
 /// Appends the floating windows of a workspace where they are drawn, each over
 /// its own shadow, which falls on all beneath it, and under its focus ring if
-/// `ringed`.
+/// `ringed`; `hint` goes beneath the one the pointer carries.
 pub(super) fn floats(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
@@ -142,9 +142,13 @@ pub(super) fn floats(
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     ringed: bool,
+    hint: &mut Option<[Element; 2]>,
 ) {
     for window in floating(stage, workspace) {
         let strength = stage.look.shadow.floating_at(lit(stage, window));
+        if stage.layout.carried() == Some(window) {
+            elements.extend(hint.take().into_iter().flatten());
+        }
         cast(elements, stage, window, strength);
         append(elements, stage, window, paint, contents);
         if ringed {
@@ -256,15 +260,23 @@ pub fn alone(
 
 /// Where the window the pointer carries would land, if that is on the stage's
 /// monitor.
-pub(super) fn drop_hint(stage: Stage<'_>) -> Option<Element> {
+pub(super) fn drop_hint(stage: Stage<'_>) -> Option<[Element; 2]> {
     let rect = local(stage.layout.drop_hint()?, stage.origin);
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
     let seen = intersection(rect, whole).size;
     if seen.w == 0 || seen.h == 0 {
         return None;
     }
-    let mut hint = Element::new(Content::Fill, rect, stage.look.focus_ring);
-    hint.opacity = config::DROP_HINT_OPACITY;
-    hint.corner_radius = stage.look.corner_radius;
-    Some(hint)
+    // A faint tint with a line around it.
+    let look = &stage.look;
+    let part = |content, opacity| {
+        let mut part = Element::new(content, rect, look.focus_ring);
+        part.opacity = opacity;
+        part.corner_radius = look.corner_radius;
+        part
+    };
+    Some([
+        part(Content::Fill, config::DROP_HINT_OPACITY),
+        part(ring_content(look, config::DROP_HINT_LINE), 1.0),
+    ])
 }

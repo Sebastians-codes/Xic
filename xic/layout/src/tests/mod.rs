@@ -3,6 +3,7 @@
 
 mod autofull;
 mod carry;
+mod centred;
 mod drag;
 mod effects;
 mod floating;
@@ -12,6 +13,7 @@ mod invariants;
 mod monitors;
 mod motion;
 mod movement;
+mod overview;
 mod pin;
 mod placement;
 mod random;

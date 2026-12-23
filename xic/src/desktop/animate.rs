@@ -17,6 +17,9 @@ use crate::server::{Order, WindowRef};
 /// few frames at the slowest video rates.
 const DRAWING: Duration = Duration::from_millis(100);
 
+/// What was still to be shown.
+pub struct Aside(bool, Option<Duration>);
+
 impl Desktop {
     /// How a window is painted: a client's shows what it drew, a demo
     /// window its colour and number.
@@ -146,6 +149,16 @@ impl Desktop {
             let refresh = Duration::from_nanos(1_000_000_000_000 / millihertz);
             self.frame_hold = Some(self.now + refresh / 2);
         }
+    }
+
+    /// Before composing a picture no monitor is shown, which therefore shows
+    /// nothing of what changed: what to hand to [`Self::look_back`] after.
+    pub fn look_aside(&self) -> Aside {
+        Aside(self.dirty, self.frame_hold)
+    }
+
+    pub fn look_back(&mut self, Aside(dirty, hold): Aside) {
+        (self.dirty, self.frame_hold) = (dirty, hold);
     }
 
     /// Clients wait to draw their next frames: they draw.

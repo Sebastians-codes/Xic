@@ -52,6 +52,8 @@ pub mod udev;
 #[allow(unsafe_code)]
 pub mod waiter;
 #[allow(unsafe_code)]
+pub mod wall;
+#[allow(unsafe_code)]
 pub mod x_display;
 pub mod xcursor;
 

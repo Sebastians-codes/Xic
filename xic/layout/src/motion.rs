@@ -175,16 +175,22 @@ impl Layout {
     /// Starts, moves or ends each monitor's switch between workspaces.
     pub(crate) fn update_switches(&mut self, now: Duration) {
         let (animate, stiffness) = (self.config.animate_windows, self.config.spring_stiffness);
+        // The overview shows both workspaces: nothing slides past.
+        let zoomed = self.overview.map(|o| o.monitor);
         for monitor in &mut self.monitors {
             let before = std::mem::replace(&mut monitor.showing, monitor.active);
             if let Some(switch) = &mut monitor.switch
-                && (!animate || !switch.at(now) || Some(switch.from) == monitor.active)
+                && (!animate
+                    || zoomed == Some(monitor.key)
+                    || !switch.at(now)
+                    || Some(switch.from) == monitor.active)
             {
                 monitor.switch = None;
             }
             if let (Some(from), Some(to)) = (before, monitor.active)
                 && from != to
                 && animate
+                && zoomed != Some(monitor.key)
             {
                 let height = monitor.info.rect.size.h;
                 monitor.switch = Switch::new(from, to, height, stiffness, now);
@@ -220,6 +226,9 @@ impl Layout {
     /// Whether anything shown on monitor `index` moves.
     pub(crate) fn moving_on(&self, index: usize) -> bool {
         let monitor = &self.monitors[index];
+        if self.overview_moving(index) {
+            return true;
+        }
         let Some(active) = monitor.active else {
             return false;
         };
