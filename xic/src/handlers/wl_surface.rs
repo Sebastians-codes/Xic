@@ -211,6 +211,7 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
     if let Some(surface) = cx.resources.surfaces.get_mut(surface) {
         surface.told = false;
     }
+    let seen = cx.resources.surfaces.visible(surface);
     cx.lock_commit(surface)?;
     cx.layer_commit(surface)?;
     let role = shell_commit(cx, surface)?;
@@ -222,16 +223,26 @@ pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(),
     cx.settle_surfaces()?;
     cx.lock_committed(surface)?;
     cx.layer_committed(surface)?;
+    cx.cursor_committed(surface);
+    cx.constraints_committed(surface);
+    let followed = match role {
+        Some((xdg, happened)) => shell_follow(cx, xdg, happened),
+        None => Ok(()),
+    };
+    changed(cx, surface, seen);
+    followed
+}
+
+/// Has the screen drawn again for an applied commit, if it can show it: with
+/// the surface out of sight before and after, no picture does.
+fn changed(cx: &mut Cx<'_>, surface: SurfaceId, seen: bool) {
+    if !(seen || cx.resources.surfaces.visible(surface)) {
+        return;
+    }
     // What only the pinned preview shows waits for its pace.
     match cx.resources.surfaces.pinned_alone(surface) {
         true => cx.shared.pin.fresh = true,
         false => cx.shared.changed = true,
-    }
-    cx.cursor_committed(surface);
-    cx.constraints_committed(surface);
-    match role {
-        Some((xdg, happened)) => shell_follow(cx, xdg, happened),
-        None => Ok(()),
     }
 }
 
