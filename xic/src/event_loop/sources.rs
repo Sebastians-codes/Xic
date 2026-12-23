@@ -165,6 +165,7 @@ pub(super) const TIMERS: Source = Source {
     due: |event_loop| {
         let due = [
             event_loop.desktop.deadline(),
+            event_loop.held_due(),
             event_loop.server.ping_deadline(),
             event_loop.server.commit_deadline(),
             event_loop.server.idle_deadline(),
