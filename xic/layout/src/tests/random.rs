@@ -200,7 +200,11 @@ impl Run {
             },
             3 => Action::Raise(window),
             4 => Action::ToggleFloatingFocus,
-            5 => Action::ClientResized { window, size },
+            5 => Action::ClientResized {
+                window,
+                size,
+                answer: self.rng.below(2) == 0,
+            },
             6 => Action::SetLimits {
                 window,
                 min: rect.size,

@@ -79,6 +79,7 @@ impl Layout {
                     over: None,
                 }),
                 far: (None, None),
+                asked: size,
             }),
             ..Window::default()
         });
@@ -227,7 +228,7 @@ impl Layout {
     }
 
     /// The client has made itself this size.
-    pub(super) fn client_resized(&mut self, window: WindowId, size: Size) {
+    pub(super) fn client_resized(&mut self, window: WindowId, size: Size, answer: bool) {
         if !self.is_floating(window) || size.w <= 0 || size.h <= 0 {
             return;
         }
@@ -244,11 +245,12 @@ impl Layout {
                 let mut spot = Spot::of(Rect { size, ..shown }, work);
                 // Less than it was asked for keeps the edges a drag left still.
                 if let Some(had) = state.spot
+                    && answer
                     && had.area == work.size
-                    && size.w <= had.size.w
-                    && size.h <= had.size.h
+                    && size.w <= had.asked.w
+                    && size.h <= had.asked.h
                 {
-                    spot.far = had.far;
+                    (spot.far, spot.asked) = (had.far, had.asked);
                     spot = spot.lying(size);
                 }
                 state.spot = Some(spot);
