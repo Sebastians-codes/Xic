@@ -117,7 +117,13 @@ impl Layout {
 
     pub(super) fn change(&mut self, window: WindowId, to: &Change) {
         if let Some(float) = to.float {
+            // One that never floated has no place of the user's to go back to.
+            let spot = self.windows.get(window).and_then(|s| s.spot);
+            let new = float && spot.is_none();
             self.set_floating(window, float);
+            if new && to.place.is_none() {
+                self.keep_centred(window);
+            }
         }
         let dest = to.on.as_ref().and_then(|d| self.destination(d));
         if let (Some(from), Some(dest)) = (self.workspace_of(window), dest)

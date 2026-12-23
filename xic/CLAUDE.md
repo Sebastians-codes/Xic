@@ -382,7 +382,9 @@ Each of those grows to tens of GB, so `check.sh` first runs
 `scripts/sweep-builds.sh` (`--dry-run` lists): it deletes the directory of a
 checkout that is gone (a git worktree, or the path a checkout's own run wrote
 into it) and of nobody known once idle a day or when all take over 60 GB, never
-another live checkout's, and trims this checkout's own past 25 GB.
+another live checkout's. Of this checkout's own it trims what is past 10 GB
+(incremental caches, then the dev build), and with under 30 GB free on the disk
+the incremental caches whatever their size.
 A copy that is no worktree is unknown until its first sweep, and over the cap
 loses what it built if no cargo is building in it: the cost is a rebuild.
 

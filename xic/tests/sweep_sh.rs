@@ -28,7 +28,12 @@ impl Machine {
         let cargo = "#!/bin/sh\nread -r d <builddir || exit 1\n[ \"$d\" != fail ] || exit 1\n\
                      printf '{\"build_directory\":\"%s\"}\\n' \"$d\"\n";
         let git = "#!/bin/sh\ncat \"$FAKE_WORKTREES\"\n";
-        for (name, text) in [("cargo", cargo), ("git", git)] {
+        // A directory's size and the disk's free room, where a test says one.
+        let du = "#!/bin/sh\n[ -n \"$FAKE_KIB\" ] || exec /usr/bin/du \"$@\"\n\
+                  printf '%s\\t%s\\n' \"$FAKE_KIB\" \"$3\"\n";
+        let df =
+            "#!/bin/sh\nprintf 'head\\ndisk 0 0 %s 0%% /\\n' \"${FAKE_FREE_KIB:-1000000000}\"\n";
+        for (name, text) in [("cargo", cargo), ("git", git), ("du", du), ("df", df)] {
             fs::write(bin.join(name), text).unwrap();
             fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
@@ -263,4 +268,44 @@ fn every_checkout_of_xiq_builds_apart() {
     let rest = rest.split('"').next().unwrap();
     let apart = Path::new(rest).parent().unwrap().parent().unwrap();
     assert!(apart.ends_with(".cache/xiq/build"), "{rest}");
+}
+
+/// Kibibytes, as the stand-ins take them.
+fn gib(count: u64) -> String {
+    (count << 20).to_string()
+}
+
+#[test]
+fn its_own_may_take_ten_gigabytes_unless_said_otherwise() {
+    let m = Machine::new("sweep-default-cap");
+    m.built("00/own", None);
+    let said = m.sweep(&["--dry-run"], &[("FAKE_KIB", &gib(9))]);
+    assert!(!said.contains("would delete"), "{said}");
+    let said = m.sweep(&["--dry-run"], &[("FAKE_KIB", &gib(11))]);
+    assert!(said.contains("00/own/debug/incremental"), "{said}");
+}
+
+#[test]
+fn a_disk_low_on_room_costs_its_own_incremental_caches_and_no_more() {
+    let mut m = Machine::new("sweep-low-disk");
+    let other = m.worktree("other", "11/other");
+    let theirs = m.built("11/other", Some(&other));
+    let own = m.built("00/own", None);
+    let shell = m.shell(&m.at.join("own"), "00/own");
+
+    let said = m.sweep(&[], &[("FAKE_FREE_KIB", &gib(31))]);
+    assert!(own.join("debug/incremental").exists(), "{said}");
+
+    let low = [("FAKE_FREE_KIB", gib(29))];
+    let low: Vec<_> = low.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let said = m.sweep(&["--dry-run"], &low);
+    assert!(said.contains("would delete"), "{said}");
+    assert!(own.join("debug/incremental").exists(), "{said}");
+
+    let said = m.sweep(&[], &low);
+    for dir in [&own, &shell] {
+        assert!(!dir.join("debug/incremental").exists(), "{said}");
+        assert!(dir.join("debug/deps").exists(), "{said}");
+    }
+    assert!(theirs.join("debug/incremental").exists(), "{said}");
 }
