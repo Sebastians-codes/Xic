@@ -83,7 +83,7 @@ the M2 layout spec and the default `config.rs`.
   the drag keeps it floating instead. At a monitor's left or right side the
   strip shows one column more every half second.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
-  monitor. Mod+right drag sizes it by the side or corner nearest the pointer
+  monitor; Mod+V meanwhile ends the drag and puts it back in the strip. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
   within the client's limits; an app that takes less than asked, as a
   terminal of whole cells does, leaves the far side put too. One that makes
