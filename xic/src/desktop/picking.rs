@@ -162,7 +162,7 @@ impl Desktop {
         };
         let style = look::Style {
             dimmed: self.dimmed(),
-            line: self.look.focus_ring,
+            look: &self.look,
             scale,
         };
         look::build(scene, frozen, digits, bright, &style);

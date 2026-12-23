@@ -144,9 +144,10 @@ the M2 layout spec and the default `config.rs`.
   dims it. A drag takes a region of one monitor, with its size beside it; a
   click takes the window under the pointer, highlighted while hovered: its own
   content, whole, whatever lies over it, clear outside its corners. The line
-  around either is the focus ring's colour with one of the opposite lightness outside it, so
-  one of them is seen on any background. Enter takes the monitor. Esc, a
-  right click or Print again leaves with nothing.
+  around either is in the focus ring's colours (its gradient too) with one of
+  the opposite lightness outside it, so one of them is seen on any background.
+  Enter takes the monitor. Esc, a right click or Print again leaves with
+  nothing.
 - Shift+Print takes the focused monitor at once, with a short soft flash.
 - The picture goes on the clipboard as `image/png`, where it stays until
   something else is copied, and into `~/Pictures/Screenshots`.

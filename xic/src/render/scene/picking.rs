@@ -4,7 +4,7 @@
 
 use layout::{Rect, Size};
 
-use super::{Content, Element, Scene, Shown};
+use super::{Content, Element, Look, Scene, Shown, decor};
 use crate::render::glyphs;
 use crate::render::scale::physical;
 
@@ -50,10 +50,11 @@ pub struct Bright {
     pub told: bool,
 }
 
-pub struct Style {
+pub struct Style<'a> {
     /// How far the picture has dimmed, 0 to 1.
     pub dimmed: f32,
-    pub line: u32,
+    /// The line is in its focus ring's colours.
+    pub look: &'a Look,
     /// The monitor's, in 120ths.
     pub scale: u32,
 }
@@ -64,7 +65,7 @@ pub fn build(
     frozen: &Frozen,
     digits: Option<&Digits>,
     bright: Option<Bright>,
-    style: &Style,
+    style: &Style<'_>,
 ) {
     let whole = Rect::new(0, 0, frozen.size.w, frozen.size.h);
     (scene.size, scene.fullscreen) = (frozen.size, frozen.fullscreen);
@@ -97,26 +98,26 @@ pub fn build(
         &bright,
         line,
         edge,
-        (against(style.line), PANEL.1 * style.dimmed),
+        (against(style.look), PANEL.1 * style.dimmed),
     );
     scene.elements.push(outer);
-    let ring = frame(&bright, 0, line, (style.line, style.dimmed));
+    let mut ring = frame(&bright, 0, line, (style.look.focus_ring, style.dimmed));
+    ring.content = decor::line(style.look, line);
     scene.elements.push(ring);
     if let Some(digits) = digits.filter(|_| bright.told) {
         size(scene, bright.rect, digits, style.scale);
     }
 }
 
-/// Dark beside a light colour, white beside a dark one.
-fn against(colour: u32) -> u32 {
-    let light: u32 = colour.to_be_bytes()[1..]
-        .iter()
-        .map(|&c| u32::from(c))
-        .sum();
-    if light > 3 * 128 {
-        PANEL.0
-    } else {
-        0x00ff_ffff
+/// Dark beside a ring that is light on the whole, white beside a dark one.
+fn against(look: &Look) -> u32 {
+    let light = |colour: u32| -> u32 {
+        let [_, r, g, b] = colour.to_be_bytes();
+        u32::from(r) + u32::from(g) + u32::from(b)
+    };
+    match light(look.focus_ring) + light(look.focus_ring_end) > 6 * 128 {
+        true => PANEL.0,
+        false => 0x00ff_ffff,
     }
 }
 
@@ -182,6 +183,8 @@ fn size(scene: &mut Scene, region: Rect, digits: &Digits, scale: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::handles::Handle;
+    use crate::render::scene::SurfaceKey;
 
     const WHOLE: Size = Size { w: 1000, h: 600 };
     const PANEL: Size = Size { w: 100, h: 20 };
@@ -217,7 +220,60 @@ mod tests {
         assert_eq!(light.rect, Rect::new(98, 98, 54, 44));
         assert_eq!(dark.rect, Rect::new(97, 97, 56, 46));
         assert_eq!((light.corner_radius, dark.corner_radius), (10, 11));
-        assert_eq!(against(0x00ff_ffff), super::PANEL.0);
-        assert_eq!(against(0x0010_1010), 0x00ff_ffff);
+    }
+
+    #[test]
+    fn the_line_has_the_rings_colours_and_the_one_around_it_differs() {
+        let shown = Shown {
+            key: SurfaceKey {
+                client: Handle::made(1),
+                surface: Handle::made(1),
+            },
+            source: [0; 4],
+            transform: Default::default(),
+            version: 1,
+            recent: Default::default(),
+        };
+        let bright = Bright {
+            rect: Rect::new(100, 100, 50, 40),
+            corner_radius: 8,
+            own: None,
+            told: false,
+        };
+        let frozen = Frozen {
+            shown,
+            size: WHOLE,
+            fullscreen: false,
+        };
+        let lines = |from, to| {
+            let look = Look {
+                focus_ring: from,
+                focus_ring_end: to,
+                ..Look::default()
+            };
+            let mut scene = Scene::default();
+            let style = Style {
+                dimmed: 1.0,
+                look: &look,
+                scale: 120,
+            };
+            build(&mut scene, &frozen, None, Some(bright), &style);
+            let [.., outer, ring] = &scene.elements[..] else {
+                panic!("no lines");
+            };
+            (outer.colour, ring.colour, ring.content)
+        };
+        let (dark, white) = (super::PANEL.0, 0x00ff_ffff);
+        assert_eq!(lines(white, white), (dark, white, Content::Border(2)));
+        let blue = 0x0010_1040;
+        let (outer, first, content) = lines(blue, 0x0040_1010);
+        assert_eq!((outer, first), (white, blue));
+        assert!(matches!(
+            content,
+            Content::Gradient {
+                end: 0x0040_1010,
+                ..
+            }
+        ));
     }
 }

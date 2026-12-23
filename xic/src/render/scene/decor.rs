@@ -51,19 +51,23 @@ pub(super) fn focus_ring(look: &Look, rect: Rect, around: bool, lit: f32) -> Opt
         rect.size.w + 2 * out,
         rect.size.h + 2 * out,
     );
-    let content = match look.focus_ring_end == look.focus_ring {
-        true => Content::Border(width),
-        false => Content::Gradient {
-            width,
-            end: look.focus_ring_end,
-            angle: look.ring_angle,
-        },
-    };
-    let mut ring = Element::new(content, ring, look.focus_ring);
+    let mut ring = Element::new(line(look, width), ring, look.focus_ring);
     ring.opacity = look.ring_opacity * lit;
     if look.corner_radius > 0 {
         // Around the corners, as far from them as from the sides.
         ring.corner_radius = look.corner_radius + out;
     }
     Some(ring)
+}
+
+/// A line in the ring's colours; its element has the first of them.
+pub(super) fn line(look: &Look, width: i32) -> Content {
+    match look.focus_ring_end == look.focus_ring {
+        true => Content::Border(width),
+        false => Content::Gradient {
+            width,
+            end: look.focus_ring_end,
+            angle: look.ring_angle,
+        },
+    }
 }
