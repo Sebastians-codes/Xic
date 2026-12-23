@@ -181,7 +181,9 @@ impl AppState {
             if on_bar {
                 self.outs[i].tuck_hold = Some(now + PEEK_HOLD);
             }
-            let peek = on_bar || self.outs[i].tuck_hold.is_some_and(|t| now < t);
+            // (A hold that has run out goes: `tucking` waits for one.)
+            self.outs[i].tuck_hold = self.outs[i].tuck_hold.filter(|&t| now < t);
+            let peek = on_bar || self.outs[i].tuck_hold.is_some();
             let want = self.clock_tucked(i) && !peek;
             let t = self.outs[i].tuck.get_or_insert_with(|| crate::ui::anim::Tween::new(if want { 1.0 } else { 0.0 }, N::UNROLL_S));
             t.to(if want { 1.0 } else { 0.0 });
@@ -190,7 +192,16 @@ impl AppState {
                 moved = true;
             }
         }
-        moved || self.outs.iter().any(|o| o.tuck_hold.is_some_and(|t| now < t))
+        moved || self.outs.iter().any(|o| o.tuck_hold.is_some())
+    }
+
+    /// A pill is on its way in or out, or one the pointer left is still
+    /// peeking: the loop keeps stepping. (Under the pointer the next event
+    /// wakes it.)
+    pub(super) fn tucking(&self) -> bool {
+        let on_bar = |i| self.pointer.is_some_and(|p| p.kind == Kind::Bar && p.out == i);
+        let moving = |o: &Out| o.tuck.as_ref().is_some_and(|t| t.is_active());
+        self.outs.iter().enumerate().any(|(i, o)| moving(o) || o.tuck_hold.is_some() && !on_bar(i))
     }
 
     /// How far monitor `i`'s clock pill is tucked away (0 showing, 1 gone).

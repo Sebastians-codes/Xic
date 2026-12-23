@@ -780,6 +780,7 @@ impl AppState {
             || self.drop_w.is_active()
             || self.np_ext.is_active()
             || self.cal_ext.is_active()
+            || self.tucking()
             || self.timers_pending()
             || self.looks_active()
             || self.launcher_active()
@@ -812,6 +813,7 @@ impl AppState {
             ("drop_w", self.drop_w.is_active()),
             ("np_ext", self.np_ext.is_active()),
             ("cal_ext", self.cal_ext.is_active()),
+            ("tuck", self.tucking()),
             ("timers", self.timers_pending()),
             ("looks", self.looks_active()),
             ("launcher", self.launcher_active()),

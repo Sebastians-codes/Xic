@@ -729,6 +729,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pill_on_its_way_out_keeps_the_loop_stepping() {
+        let mut app = two_monitors(STYLE_FLOAT, 0);
+        app.step_tuck(0.0);
+        assert!(!app.any_active(), "showing: nothing to do");
+        // Autohide from now on, as a window covering it would with dodge:
+        // the wake-up that notices comes with no time passed.
+        app.bar_prefs.fallback.clock_mode = 1;
+        app.step_tuck(0.0);
+        assert!(app.any_active(), "under way");
+        for _ in 0..100 {
+            app.step_tuck(0.016);
+        }
+        assert_eq!(app.tuck_of(1), 1.0);
+        assert!(!app.any_active(), "away: idle again");
+        app.outs[1].tuck_hold = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(app.any_active(), "peeking after the pointer left: the hold has to end");
+        app.outs[1].tuck_hold = Some(std::time::Instant::now());
+        app.step_tuck(0.0);
+        assert!(app.outs[1].tuck_hold.is_none(), "run out");
+    }
+
+    #[test]
     fn classic_bar_is_open_and_its_dot_opens_the_sys_panel() {
         let mut app = two_monitors(STYLE_FULL, 0);
         assert_eq!(app.reveal_of(0), 1.0, "a classic bar is always there");
