@@ -299,6 +299,60 @@ fn a_share_has_no_titles_of_an_overview_with_a_hidden_window() {
     assert_ne!(shared(&mut server, &mut viewer), YELLOW);
 }
 
+#[test]
+fn a_shell_that_never_answers_leaves_no_title_of_a_hidden_window_in_a_share() {
+    let (mut server, _apps, mut p, id) = choosing(6);
+    server.use_rules(RULES);
+    let mut hidden = secret(&mut server);
+    over(&mut server, &mut p, Some(id));
+    let mut viewer = panel(&mut server);
+    cards(&mut server);
+    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
+    alt(&mut server, false);
+    hidden.c.attach(hidden.window.surface, None);
+    hidden.c.commit(hidden.window.surface);
+    hidden.c.roundtrip(&mut server);
+    for _ in 0..3 {
+        server.advance(Duration::from_secs(60));
+        cards(&mut server);
+        assert_eq!(pixel(&mut server, 200, 150), YELLOW, "the old ones");
+        assert_ne!(shared(&mut server, &mut viewer), YELLOW);
+        alt(&mut server, false);
+    }
+    // Its titles go with it.
+    drop(p);
+    server.advance(Duration::from_secs(1));
+    viewer.c.roundtrip(&mut server);
+    cards(&mut server);
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
+}
+
+#[test]
+fn a_share_has_no_old_titles_once_the_overview_is_without_the_hidden_window() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    server.use_rules(RULES);
+    let mut hidden = secret(&mut server);
+    let surface = over(&mut server, &mut p, Some(id));
+    let mut viewer = panel(&mut server);
+    let rest = |server: &mut EventLoop| {
+        server.advance(Duration::from_secs(2));
+        server.input(Input::Backend(Event::Frame));
+    };
+    keys(&mut server, LOGO, TAB);
+    rest(&mut server);
+    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
+    hidden.c.attach(hidden.window.surface, None);
+    hidden.c.commit(hidden.window.surface);
+    hidden.c.roundtrip(&mut server);
+    rest(&mut server);
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW, "still the old ones");
+    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
+    p.c.commit(surface);
+    p.c.roundtrip(&mut server);
+    assert_eq!(shared(&mut server, &mut viewer), YELLOW);
+}
+
 /// A second monitor like the first, `y` lower and to its right.
 fn beside(server: &mut EventLoop, y: i32) {
     let (make, model, serial) = config::ASUS;
