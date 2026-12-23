@@ -25,7 +25,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
         Request::GetPointer { id: new } => {
             cx.create(new, Iface::WlPointer, object.version)?;
             cx.resources.set(new, Data::Pointer);
-            Ok(())
+            cx.pointer_bound(new, object.version)
         }
         Request::GetKeyboard { id: new } => {
             cx.create(new, Iface::WlKeyboard, object.version)?;
