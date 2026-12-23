@@ -112,6 +112,14 @@ the passed-in clock, never real time.
   the seed, the step and the `xic dump` of the bad state. Runtime budget:
   < 1 s total.
 
+## Scratchpad (`tests/scratch.rs`)
+
+- Sending takes the focused window off its workspace; the focus stays in the
+  strip or among floats, whichever it left.
+- Showing floats it centred on the current workspace; windows take turns; one in
+  sight is turned to first; docking or closing ends its membership.
+- Activation shows a hidden one; monitors coming and going leave it.
+
 ## Floating (`tests/floating.rs`)
 
 - Toggling floats the focused window centred at a sensible size, and puts it back

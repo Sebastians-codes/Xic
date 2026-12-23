@@ -149,7 +149,9 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(10) {
+        match self.rng.below(12) {
+            10 => Action::SendToScratchpad,
+            11 => Action::ToggleScratchpad,
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,

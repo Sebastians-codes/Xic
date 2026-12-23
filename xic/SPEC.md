@@ -63,6 +63,16 @@ the M2 layout spec and the default `config.rs`.
 - Under the fullscreen window that has the focus floats are not seen, its own
   dialogs apart.
 
+## Scratchpad
+
+- A window sent to the scratchpad is on no workspace: unseen, suspended and
+  asked for no frames. Closing and asking for attention still reach it.
+- Mod+S brings the next one as a float in the middle of the focused monitor, at
+  the size it had as a float. With one in sight it turns to that one, and with
+  it focused sends it off again, to the back of the queue: several take turns.
+  With all of them in sight elsewhere, it brings one here.
+- Mod+V on one puts it on the strip, and it is the scratchpad's no more.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -74,6 +84,8 @@ the M2 layout spec and the default `config.rs`.
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
+| Mod+Shift+S | send the focused window to the scratchpad |
+| Mod+S | bring a scratchpad window, or send it off again |
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |

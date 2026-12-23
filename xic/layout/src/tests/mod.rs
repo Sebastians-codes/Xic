@@ -13,6 +13,7 @@ mod movement;
 mod pin;
 mod placement;
 mod random;
+mod scratch;
 mod snapshot;
 mod view;
 mod widths;

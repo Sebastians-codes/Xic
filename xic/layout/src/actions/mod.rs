@@ -4,6 +4,7 @@
 mod floating;
 mod focus;
 mod movement;
+mod scratch;
 mod sizing;
 mod windows;
 mod workspaces;
@@ -67,6 +68,11 @@ pub enum Action {
         min: Size,
         max: Size,
     },
+    /// The focused window leaves for the scratchpad.
+    SendToScratchpad,
+    /// Brings a window of the scratchpad as a centred float, or sends it off
+    /// again; several take turns.
+    ToggleScratchpad,
     /// The window is gone.
     CloseWindow(WindowId),
     /// Ask the focused window to close.
@@ -169,6 +175,8 @@ impl Layout {
             Action::SetFloating { window, on } => self.set_floating(window, on),
             Action::PlaceFloating { window, rect } => self.place_floating(window, rect),
             Action::Raise(window) => self.raise(window),
+            Action::SendToScratchpad => self.send_to_scratchpad(),
+            Action::ToggleScratchpad => self.toggle_scratchpad(),
             Action::ToggleFloatingFocus => self.toggle_floating_focus(),
             Action::ClientResized { window, size } => self.client_resized(window, size),
             Action::SetLimits { window, min, max } => self.set_limits(window, min, max),

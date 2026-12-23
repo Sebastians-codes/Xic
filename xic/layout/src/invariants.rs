@@ -64,6 +64,14 @@ impl Layout {
                 seen.push(window);
             }
         }
+        for &window in &self.scratch {
+            ensure(
+                self.contains(window) && !seen.contains(&window),
+                NAME,
+                || format!("{window:?} of the scratchpad is gone or placed"),
+            )?;
+            seen.push(window);
+        }
         let live = self.windows.len();
         ensure(seen.len() == live, NAME, || {
             format!("{live} windows, {} placed", seen.len())
