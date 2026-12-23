@@ -17,6 +17,7 @@ pub enum Effect {
         window: WindowId,
         size: Size,
         fullscreen: bool,
+        floating: bool,
     },
     /// Keyboard focus moved.
     Focus(Option<WindowId>),
@@ -32,7 +33,7 @@ pub enum Effect {
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Reported {
-    pub configure: Option<(Size, bool)>,
+    pub configure: Option<(Size, bool, bool)>,
     pub placement: Option<Placement>,
     pub visible: Option<bool>,
 }
@@ -53,12 +54,14 @@ fn show(reported: &mut Reported, window: WindowId, visible: bool, out: &mut Vec<
 /// Says what of a window's placement changed since it was last told.
 fn tell(reported: &mut Reported, window: WindowId, placement: Placement, out: &mut Vec<Effect>) {
     let (size, fullscreen) = (placement.rect.size, placement.fullscreen);
-    if reported.configure != Some((size, fullscreen)) {
-        reported.configure = Some((size, fullscreen));
+    let floating = placement.floating;
+    if reported.configure != Some((size, fullscreen, floating)) {
+        reported.configure = Some((size, fullscreen, floating));
         out.push(Effect::Configure {
             window,
             size,
             fullscreen,
+            floating,
         });
     }
     show(reported, window, placement.on_screen, out);

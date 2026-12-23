@@ -45,6 +45,23 @@ the M2 layout spec and the default `config.rs`.
 - View scrolling: a stiff spring (niri: damping 1.0, stiffness 2500), fast
   and without overshoot.
 
+## Floating windows
+
+- A float lies above the strip and does not scroll with it; focusing or
+  clicking one raises it. It is not counted by auto-full or "no wasted space".
+- A window that names a parent, or takes only one size, floats by itself,
+  centred on its parent at its own size. Closed, it gives the parent the focus
+  back. A window asking for fullscreen never does.
+- Mod+V puts a window back next to where it left the strip; floating again, it
+  has its old place and size.
+- With a float focused, Mod+H/J/K/L go among floats by direction (on to the
+  next monitor where there is none), Mod+Shift+H/J/K/L move it, Mod+R and
+  Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace.
+- A float stays in reach on its monitor; on a monitor of another size it is
+  brought wholly inside.
+- Under the fullscreen window that has the focus floats are not seen, its own
+  dialogs apart.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -54,7 +71,8 @@ the M2 layout spec and the default `config.rs`.
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
 | Mod+Q | close window |
-| Mod+V | toggle floating (floating is M9; until then a no-op) |
+| Mod+V | float the focused window, or put it back |
+| Mod+Shift+V | focus from the strip to the floating windows, or back |
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |

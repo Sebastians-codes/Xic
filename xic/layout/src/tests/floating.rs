@@ -291,6 +291,21 @@ fn floating_fullscreen_and_back() {
 }
 
 #[test]
+fn floating_beneath_a_fullscreen_window_is_hidden_but_its_dialog_is_not() {
+    let mut desk = Desk::new();
+    let [a, b] = desk.open_n();
+    desk.act(Action::ToggleFloating);
+    desk.act(Action::PointerFocus(a));
+    assert!(!desk.layout.float_hidden(ws(1), b));
+    desk.act(Action::ToggleFullscreen);
+    assert!(desk.layout.float_hidden(ws(1), b));
+    let dialog = open_floating(&mut desk, Some(a), size(400, 300));
+    desk.act(Action::PointerFocus(a));
+    assert!(!desk.layout.float_hidden(ws(1), dialog));
+    assert!(desk.layout.float_hidden(ws(1), b));
+}
+
+#[test]
 fn floating_client_resizing_itself_is_not_told_so() {
     let mut desk = Desk::new();
     let window = desk.open();
@@ -346,6 +361,6 @@ fn floating_stale_handles_do_nothing() {
     }
     assert_eq!(desk.layout.dump(), dump);
     let dialog = open_floating(&mut desk, Some(b), size(WORK.size.w * 2, 300));
-    assert_eq!(desk.rect(dialog).size.w, WORK.size.w * 2);
+    assert_eq!(desk.rect(dialog).size.w, WORK.size.w);
     assert!(desk.layout.contains(a));
 }

@@ -33,6 +33,8 @@ pub fn meant(number: u32) -> Option<Action> {
         action::TOGGLE_PIN_FULL => Action::TogglePinFull,
         action::TOGGLE_FULLSCREEN => Action::ToggleFullscreen,
         action::CLOSE_FOCUSED => Action::CloseFocused,
+        action::TOGGLE_FLOATING => Action::ToggleFloating,
+        action::TOGGLE_FLOATING_FOCUS => Action::ToggleFloatingFocus,
         _ => return None,
     })
 }

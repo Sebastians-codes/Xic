@@ -281,10 +281,12 @@ impl Server {
                 window,
                 size,
                 fullscreen,
+                floating,
             } => self.on_client(window.client, |cx| {
                 cx.toplevel_shape(window.xdg, |s| {
                     s.size = size;
                     s.fullscreen = fullscreen;
+                    s.floating = floating;
                 });
                 Ok(())
             }),

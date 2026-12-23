@@ -10,6 +10,7 @@ fn fullscreen_covers_monitor() {
         window: b,
         size: monitor_a().rect.size,
         fullscreen: true,
+        floating: false,
     }));
 }
 

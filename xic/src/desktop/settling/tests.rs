@@ -36,6 +36,7 @@ impl Seat {
             window: client(n),
             fullscreen: false,
             settle,
+            about: Default::default(),
         };
         self.wish(wish, at);
     }

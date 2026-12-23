@@ -301,7 +301,11 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
         _ => None,
     };
     match (happened, popup_parent) {
-        (Commit::Nothing, _) => Ok(()),
+        (Commit::Nothing, None) => {
+            super::xdg_toplevel::follow_size(cx, xdg);
+            Ok(())
+        }
+        (Commit::Nothing, Some(_)) => Ok(()),
         (Commit::Configure, Some(_)) => cx.tell_popup(xdg),
         (Commit::Configure, None) => first_configure(cx, xdg),
         (Commit::Map, Some(parent)) => {
@@ -312,11 +316,13 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
             cx.forget_window(xdg)?;
             let fullscreen =
                 super::xdg_toplevel::toplevel(cx, xdg).is_some_and(|t| t.wants_fullscreen);
+            let about = super::xdg_toplevel::about(cx, xdg);
             let settle = cx.shared.proxy == Some(cx.client);
             cx.shared.wishes.push(Wish::Mapped {
                 window,
                 fullscreen,
                 settle,
+                about,
             });
             Ok(())
         }

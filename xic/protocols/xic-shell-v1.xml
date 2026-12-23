@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="3">
+  <interface name="xic_shell_v1" version="4">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -31,6 +31,7 @@
     <enum name="window_state" bitfield="true">
       <entry name="focused" value="1"/>
       <entry name="fullscreen" value="2"/>
+      <entry name="floating" value="4" summary="since version 4"/>
     </enum>
 
     <enum name="action">
@@ -51,6 +52,8 @@
       <entry name="toggle_pin_full" value="14"/>
       <entry name="toggle_fullscreen" value="15"/>
       <entry name="close_focused" value="16"/>
+      <entry name="toggle_floating" value="17"/>
+      <entry name="toggle_floating_focus" value="18"/>
     </enum>
 
     <request name="destroy" type="destructor">

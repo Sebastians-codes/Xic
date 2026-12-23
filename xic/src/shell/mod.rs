@@ -33,6 +33,10 @@ pub struct Toplevel {
     pub decoration: Option<u32>,
     /// What it asked for itself.
     pub wants_fullscreen: bool,
+    /// The toplevel it named as its parent.
+    pub parent: Option<XdgId>,
+    /// The size of what it committed last, while floating.
+    pub committed: (i32, i32),
     /// Where it is among the monitors, once arranged.
     pub at: Option<(i32, i32)>,
     /// And the monitor it is on, `(x, y, width, height)`.
@@ -44,6 +48,13 @@ pub struct Toplevel {
 }
 
 impl Toplevel {
+    /// A window that floats by itself: a dialog of another, or one of a fixed
+    /// size. Never one asking for the screen.
+    pub fn is_dialog(&self) -> bool {
+        let fixed = self.min == self.max && self.min.0 > 0 && self.min.1 > 0;
+        (self.parent.is_some() || fixed) && !self.wants_fullscreen
+    }
+
     /// Limits that contradict each other.
     pub fn limits_clash(&self) -> bool {
         let clash = |min: i32, max: i32| min > 0 && max > 0 && min > max;

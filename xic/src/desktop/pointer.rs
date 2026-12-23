@@ -13,8 +13,11 @@ impl Desktop {
     fn window_at(&self, at: Point) -> Option<WindowId> {
         let monitor = self.monitors.at(at)?;
         let shown = self.layout.shown_on(monitor.name())?;
-        let columns = self.layout.workspace(shown)?.columns();
-        let mut windows = columns.iter().flat_map(|c| c.windows());
+        let workspace = self.layout.workspace(shown)?;
+        let floats = workspace.floating().iter().rev();
+        let floats = floats.filter(|&&w| !self.layout.float_hidden(shown, w));
+        let tiled = workspace.columns().iter().flat_map(|c| c.windows());
+        let mut windows = floats.chain(tiled);
         let found = windows.find(|&&window| {
             self.layout.placement(window).is_some_and(|p| {
                 let r = p.rect;
@@ -50,6 +53,12 @@ impl Desktop {
     /// grab or does not follow the mouse: the window it lands on gets it,
     /// which outside a menu also ends the grab.
     pub(super) fn pressed_to_focus(&mut self) {
+        let pointed = self.pointer.filter(|_| !self.on_popup);
+        if let Some(window) = pointed.and_then(|at| self.window_at(at))
+            && self.layout.is_floating(window)
+        {
+            self.apply(Action::Raise(window));
+        }
         let held = self.grabbed || !self.follows_mouse;
         let outside = self.pointer.filter(|_| held && !self.on_popup);
         if let Some(at) = outside {

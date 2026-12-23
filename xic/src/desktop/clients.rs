@@ -7,7 +7,7 @@ use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
 use super::Desktop;
 use super::settling::Settling;
-use crate::server::{NewSizes, Order, WindowRef, Wish};
+use crate::server::{About, NewSizes, Order, WindowRef, Wish};
 
 /// What an action means for the keyboard of a window waiting to be taken in.
 #[derive(Clone, Copy)]
@@ -63,11 +63,13 @@ impl Clients {
                 window,
                 size,
                 fullscreen,
+                floating,
             } => {
                 let order = self.of(window).map(|window| Order::Configure {
                     window,
                     size: (size.w, size.h),
                     fullscreen,
+                    floating,
                 });
                 self.orders.extend(order);
             }
@@ -138,13 +140,28 @@ impl Desktop {
                 window,
                 fullscreen,
                 settle,
+                about,
             } => match settle {
                 true => {
-                    self.clients.settling.wait(window, fullscreen, now);
+                    self.clients.settling.wait(window, fullscreen, about, now);
                     self.clients.turn_keyboard();
                 }
-                false => self.arrive(window, fullscreen),
+                false => self.arrive(window, fullscreen, about),
             },
+            Wish::Resized { window, size } => {
+                if let Some(window) = self.clients.window(window) {
+                    let size = Size {
+                        w: size.0,
+                        h: size.1,
+                    };
+                    self.apply(Action::ClientResized { window, size });
+                }
+            }
+            Wish::Limits { window, min, max } => {
+                if let Some(window) = self.clients.window(window) {
+                    self.limit(window, min, max);
+                }
+            }
             Wish::Unmapped(client) => {
                 let had = self.clients.settling.keyboard == Some(client);
                 if self.clients.settling.forget(client) {
@@ -183,12 +200,31 @@ impl Desktop {
     }
 
     /// Takes a client's window into the layout.
-    fn arrive(&mut self, window: WindowRef, fullscreen: bool) {
+    fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) {
         self.clients.arriving = Some(window);
-        self.apply(Action::OpenWindow);
+        let size = Size {
+            w: about.size.0,
+            h: about.size.1,
+        };
+        self.apply(match about.dialog && !fullscreen {
+            true => Action::OpenFloating {
+                parent: about.parent.and_then(|p| self.clients.window(p)),
+                size,
+            },
+            false => Action::OpenWindow,
+        });
+        if let Some(opened) = self.clients.window(window) {
+            self.limit(opened, about.min, about.max);
+        }
         if fullscreen {
             self.wish(Wish::Fullscreen { window, on: true }, self.now);
         }
+    }
+
+    fn limit(&mut self, window: WindowId, min: (i32, i32), max: (i32, i32)) {
+        let size = |(w, h)| Size { w, h };
+        let (min, max) = (size(min), size(max));
+        self.apply(Action::SetLimits { window, min, max });
     }
 
     /// Takes in the windows that have waited long enough. The keyboard stays
@@ -201,7 +237,7 @@ impl Desktop {
         let at = settling.keyboard.or(self.clients.focused);
         let told = self.clients.orders.len();
         while let Some(waited) = self.clients.settling.take_due(self.now) {
-            self.arrive(waited.window, waited.fullscreen);
+            self.arrive(waited.window, waited.fullscreen, waited.about);
         }
         self.keep_keyboard(at);
         // Where the layout's focus went on the way is nobody's business.

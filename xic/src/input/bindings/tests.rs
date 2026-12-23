@@ -52,11 +52,13 @@ fn accepts_the_other_layout_binds() {
         (key::EQUAL, GrowWidth),
         (key::F, TogglePinFull),
         (key::Q, CloseFocused),
+        (key::V, ToggleFloating),
     ];
     for (code, action) in plain {
         assert_eq!(layout(code, LOGO), Some(action));
     }
     assert_eq!(layout(key::F, SHIFT), Some(ToggleFullscreen));
+    assert_eq!(layout(key::V, SHIFT), Some(ToggleFloatingFocus));
     let stay = |to| MoveColumn { to, cross: false };
     assert_eq!(layout(key::COMMA, SHIFT), Some(stay(Horizontal::Left)));
     assert_eq!(layout(key::DOT, SHIFT), Some(stay(Horizontal::Right)));

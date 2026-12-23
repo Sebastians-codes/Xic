@@ -13,6 +13,7 @@ const ACTIVE: u32 = 1;
 const WS_FOCUSED: u32 = 2;
 const FOCUSED: u32 = 1;
 const FULLSCREEN: u32 = 2;
+const FLOATING: u32 = 4;
 
 impl Desktop {
     /// Whether the layout may have changed since this was last asked.
@@ -44,18 +45,20 @@ impl Desktop {
             if current == id {
                 info.state |= WS_FOCUSED;
             }
-            for column in workspace.columns() {
+            let tiled = workspace.columns().iter().flat_map(|column| {
                 let full = if column.fullscreen() { FULLSCREEN } else { 0 };
-                for &window in column.windows() {
-                    let focused = layout.focus() == Some(window);
-                    into.windows.push(WindowInfo {
-                        number: self.number_of(window),
-                        client: self.clients.of(window),
-                        workspace: at as u32 + 1,
-                        state: full | if focused { FOCUSED } else { 0 },
-                        ..WindowInfo::default()
-                    });
-                }
+                column.windows().iter().map(move |&w| (w, full))
+            });
+            let floats = workspace.floating().iter().map(|&w| (w, FLOATING));
+            for (window, state) in tiled.chain(floats) {
+                let focused = layout.focus() == Some(window);
+                into.windows.push(WindowInfo {
+                    number: self.number_of(window),
+                    client: self.clients.of(window),
+                    workspace: at as u32 + 1,
+                    state: state | if focused { FOCUSED } else { 0 },
+                    ..WindowInfo::default()
+                });
             }
         }
         into.windows.sort_unstable_by_key(|w| w.number);

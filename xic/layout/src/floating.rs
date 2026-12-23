@@ -201,6 +201,12 @@ impl Workspace {
         at
     }
 
+    /// Whether the strip has the focus on a fullscreen column: that lies over
+    /// the floats and the top layer.
+    pub fn strip_fullscreen(&self) -> bool {
+        self.focused_column().is_some_and(|c| c.fullscreen())
+    }
+
     /// Gives the focus to a window, if it is here.
     pub(crate) fn return_to(&mut self, window: WindowId) {
         if self.floating.contains(&window) {

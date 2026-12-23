@@ -9,6 +9,10 @@ use crate::shell::Kind;
 /// The versions of `xic_shell_v1` that tell of the lock, and of settings.
 const LOCKED_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
+/// And of floating windows.
+const FLOATING_SINCE: u32 = 4;
+/// The `floating` bit of its `window_state`.
+const FLOATING: u32 = 4;
 
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
@@ -183,6 +187,11 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
             })?;
         }
     }
+    let version = cx.objects.get(object).map_or(0, |o| o.version);
+    let known = match version < FLOATING_SINCE {
+        true => !FLOATING,
+        false => !0,
+    };
     for w in &now.windows {
         let before = old.and_then(|o| o.windows.iter().find(|b| b.number == w.number));
         if before != Some(w) {
@@ -193,7 +202,7 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
                     object,
                     w.number,
                     w.workspace,
-                    w.state,
+                    w.state & known,
                     &w.app_id,
                     &w.title,
                 )
@@ -212,7 +221,6 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
             ev::focused_output(out, object, &now.focused_output)
         })?;
     }
-    let version = cx.objects.get(object).map_or(0, |o| o.version);
     if version >= SETTINGS_SINCE {
         news |= tell_settings(cx, object, now, old)?;
     }

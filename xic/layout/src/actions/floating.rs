@@ -30,6 +30,19 @@ impl Layout {
         self.workspaces.iter().any(floats)
     }
 
+    /// Whether a float lies beneath the fullscreen window its workspace is
+    /// turned to, out of sight and reach. That window's own dialogs stay above.
+    pub fn float_hidden(&self, ws: WorkspaceId, float: WindowId) -> bool {
+        let Some(ws) = self.workspace(ws) else {
+            return false;
+        };
+        if ws.float_focus.is_some() || !ws.strip_fullscreen() {
+            return false;
+        }
+        let over = ws.focused_window();
+        self.windows.get(float).is_none_or(|s| s.parent != over)
+    }
+
     /// Where a floating window lies now.
     pub(crate) fn float_rect(&self, ws: WorkspaceId, window: WindowId) -> Option<Rect> {
         let state = self.windows.get(window)?;
@@ -51,6 +64,11 @@ impl Layout {
             ..Window::default()
         });
         if let Some(screen) = self.screen_of(ws) {
+            // Told nothing of its size, a client may ask for more than fits.
+            let size = Size {
+                w: size.w.min(screen.work.size.w),
+                h: size.h.min(screen.work.size.h),
+            };
             let over = parent.and_then(|p| self.placement(p)).map(|p| p.rect);
             let spot = Spot::centred(size, over.unwrap_or(screen.work), screen.work);
             self.set_spot(window, spot);
@@ -210,7 +228,7 @@ impl Layout {
         if let (Some(shown), Some(work)) = (shown, work) {
             state.spot = Some(Spot::of(Rect { size, ..shown }, work));
             // It has that size already: nothing to tell it.
-            state.reported.configure = Some((size, false));
+            state.reported.configure = Some((size, false, true));
         }
     }
 

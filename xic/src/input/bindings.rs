@@ -29,6 +29,7 @@ pub mod key {
     pub const DOWN: u32 = 108;
     pub const ESC: u32 = 1;
     pub const W: u32 = 17;
+    pub const V: u32 = 47;
     pub const MUTE: u32 = 113;
     pub const VOLUME_DOWN: u32 = 114;
     pub const VOLUME_UP: u32 = 115;
@@ -319,6 +320,7 @@ fn plain(code: u32) -> Option<Action> {
         key::EQUAL => Action::GrowWidth,
         key::F => Action::TogglePinFull,
         key::Q => Action::CloseFocused,
+        key::V => Action::ToggleFloating,
         _ => Action::FocusWorkspace(workspace(code)?),
     })
 }
@@ -335,6 +337,7 @@ fn shifted(code: u32) -> Option<Action> {
         key::COMMA => stay(Horizontal::Left),
         key::DOT => stay(Horizontal::Right),
         key::F => Action::ToggleFullscreen,
+        key::V => Action::ToggleFloatingFocus,
         _ => Action::MoveColumnToWorkspace(workspace(code)?),
     })
 }

@@ -31,6 +31,11 @@ impl Serials {
         true
     }
 
+    /// No configure is still to be acknowledged.
+    pub fn settled(&self) -> bool {
+        self.sent.is_empty()
+    }
+
     /// Some configure has been acknowledged.
     pub fn acknowledged(&self) -> bool {
         self.acknowledged

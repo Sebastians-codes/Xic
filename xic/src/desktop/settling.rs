@@ -12,13 +12,14 @@
 use std::time::Duration;
 
 use crate::config;
-use crate::server::WindowRef;
+use crate::server::{About, WindowRef};
 
 #[derive(Clone, Copy)]
 pub(super) struct Waiting {
     pub window: WindowRef,
     /// It has asked for the screen meanwhile.
     pub fullscreen: bool,
+    pub about: About,
     due: Duration,
 }
 
@@ -32,10 +33,11 @@ pub(super) struct Settling {
 }
 
 impl Settling {
-    pub fn wait(&mut self, window: WindowRef, fullscreen: bool, now: Duration) {
+    pub fn wait(&mut self, window: WindowRef, fullscreen: bool, about: About, now: Duration) {
         self.waiting.push(Waiting {
             window,
             fullscreen,
+            about,
             due: now.saturating_add(config::X11_SETTLE),
         });
         self.keyboard = Some(window);

@@ -298,9 +298,7 @@ fn focus_ring(look: &Look, rect: Rect, around: bool) -> Option<Element> {
 /// over its top layer.
 pub fn covers_top(layout: &Layout, monitor: &MonitorName) -> bool {
     let shown = layout.shown_on(monitor).and_then(|ws| layout.workspace(ws));
-    let focused = shown.and_then(|ws| ws.focused_window());
-    let placed = focused.and_then(|w| layout.placement(w));
-    placed.is_some_and(|p| p.fullscreen)
+    shown.is_some_and(|ws| ws.strip_fullscreen())
 }
 
 /// What a scene is built of.
@@ -451,12 +449,13 @@ where
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }
     // The workspace sliding away, while another takes its place.
-    let leaving = layout.leaving(monitor).and_then(|ws| layout.workspace(ws));
+    let found = |id| Some((id, layout.workspace(id)?));
+    let leaving = layout.leaving(monitor).and_then(found);
     if let Some(leaving) = leaving {
         windows(elements, stage, leaving, &paint, &mut contents);
     }
-    let workspace = shown.and_then(|ws| layout.workspace(ws));
-    scene.fullscreen = workspace.is_some_and(|w| windows::covering(stage, w, &paint));
+    let workspace = shown.and_then(found);
+    scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
     let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
     closing(elements, stage, &mut kept, &opaque);
     elements.extend(ring);
@@ -482,8 +481,14 @@ fn popups(
     elements: &mut Vec<Element>,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
-    for workspace in layout.shown().filter_map(|ws| layout.workspace(ws)) {
-        for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+    for id in layout.shown() {
+        let Some(workspace) = layout.workspace(id) else {
+            continue;
+        };
+        let tiled = workspace.columns().iter().flat_map(|c| c.windows());
+        let floats = workspace.floating().iter();
+        let floats = floats.filter(|&&w| !layout.float_hidden(id, w));
+        for &window in tiled.chain(floats) {
             if let Some(drawn) = layout.drawn(window) {
                 contents(window, drawn, true, elements);
             }

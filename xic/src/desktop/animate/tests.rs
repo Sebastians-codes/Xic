@@ -62,6 +62,7 @@ fn map(desktop: &mut Desktop, window: WindowRef) {
             window,
             fullscreen: false,
             settle: false,
+            about: Default::default(),
         },
         now,
     );

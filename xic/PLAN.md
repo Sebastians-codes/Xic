@@ -9,7 +9,7 @@ specified in `SPEC.md`.
 A Wayland compositor for daily use and gaming:
 
 - **Scrolling tiling** (niri-style) is the core and the reason xic exists.
-  Floating windows come last.
+  Floating windows lie above the strip.
 - **xiq is the shell** (bar, wallpaper, lock, idle, greeter, settings). xic
   only provides the protocols xiq needs, plus its own xic ↔ xiq IPC.
 - **Pure Rust, minimal crates** (`libc`, `ash`, plus our own). See `CLAUDE.md`.
@@ -437,8 +437,7 @@ The extension points, fixed from M1 on:
 6. **Output pipeline stages:** plane assignment → composite passes (effects
    are passes) → present. A new effect is a pass, not a renderer change.
 7. **Workspace contents:** a workspace holds the tiled strip *and* a
-   floating set from day one (floating empty until M9), so adding floating
-   never restructures workspaces.
+   floating set, its topmost last, so floating never restructured workspaces.
 8. **Event sources** (`event_loop/sources.rs`): one fixed table of what the
    loop waits for (the GPU's frame, the nested host, the clients, what their
    held commits wait for, timers armed only while needed, the programs xic
@@ -723,7 +722,7 @@ on xiq's xic page two clicks took the gaps from 4 to 8 and one the scale from
 1 to 1.25 (a 1280x800 window laid out as 1024x640). Over 30 s of an idle
 desktop xic used 0.01 s of CPU and woke 135 times, xiq 0.01 s and 87; that
 run had no sound server, so xiq polled the volume.
-**Not on xic yet:** urgent and floating windows, a second monitor, turning
+**Not on xic yet:** urgent windows, a second monitor, turning
 screens off when idle, the bar following xic's gaps and rounding, and ending
 the session from the lock screen (refused while locked).
 
@@ -1033,7 +1032,7 @@ where it was before. CPU per animated frame: to be measured (`xic-bench`, the
 scenarios "moving a column" and "opening and closing a window").
 
 ### M9: Later
-Floating windows, HDR, tablets, touch screens.
+HDR, tablets, touch screens. (Floating windows are done: SPEC.md.)
 
 ## Status and next step
 
@@ -1097,7 +1096,7 @@ Use `cursor-shape` on the host for the pointer in nested mode.
 - ~~xiq on xic~~: answered at M5: xiq stays a separate process with a third
   backend (`xiq/src/services/compositor/xic.rs`) over `xic_shell_v1`, our own
   Wayland protocol for trusted clients. Not yet offered there, and so missing
-  on xic: urgent windows, floating windows, moving to another monitor, turning
+  on xic: urgent windows, moving to another monitor, turning
   screens off when idle, and the gaps and corner rounding the bar follows
   elsewhere. xic's config stays Rust + recompile, so xiq's niri settings pages
   get no xic equivalent: xic settings live only in `config.rs` (per-host

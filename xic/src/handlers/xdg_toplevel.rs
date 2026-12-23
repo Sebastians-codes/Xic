@@ -4,7 +4,7 @@
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
-use crate::server::{Cx, Data, Fault, Object, WindowRef, Wish};
+use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish};
 use crate::shell::{Kind, Parent, Shape, Toplevel, XdgId};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
@@ -50,13 +50,17 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             Ok(())
         }
         Request::SetParent { parent } => {
-            let usable = parent.is_none_or(
-                |p| matches!(cx.resources.data(p), Data::Toplevel(other) if *other != xdg),
-            );
-            match usable {
-                true => Ok(()),
-                false => Err(Fault::protocol(id, error::INVALID_PARENT, "not a parent")),
+            let named = match parent.map(|p| cx.resources.data(p)) {
+                None => None,
+                Some(Data::Toplevel(other)) if *other != xdg => Some(*other),
+                Some(_) => {
+                    return Err(Fault::protocol(id, error::INVALID_PARENT, "not a parent"));
+                }
+            };
+            if let Some(t) = toplevel(cx, xdg) {
+                t.parent = named;
             }
+            Ok(())
         }
         Request::SetMaxSize { width, height } => limit(cx, id, xdg, (width, height), true),
         Request::SetMinSize { width, height } => limit(cx, id, xdg, (width, height), false),
@@ -77,13 +81,16 @@ pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
     let new = cx.shared.new_window;
     if let Some(t) = toplevel(cx, xdg) {
         let fullscreen = t.wants_fullscreen && new.fullscreen != (0, 0);
+        let floating = t.is_dialog();
         t.shape = Shape {
-            size: if fullscreen {
-                new.fullscreen
-            } else {
-                new.tiled
+            size: match (fullscreen, floating) {
+                (true, _) => new.fullscreen,
+                // A dialog knows its own size.
+                (false, true) => (0, 0),
+                (false, false) => new.tiled,
             },
             fullscreen,
+            floating,
             ..Shape::default()
         };
     }
@@ -93,13 +100,79 @@ fn limit(cx: &mut Cx<'_>, id: u32, xdg: XdgId, size: (i32, i32), max: bool) -> R
     if size.0 < 0 || size.1 < 0 {
         return Err(Fault::protocol(id, error::INVALID_SIZE, "negative limit"));
     }
+    let window = WindowRef {
+        client: cx.client,
+        xdg,
+    };
+    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
     if let Some(t) = toplevel(cx, xdg) {
+        let before = (t.min, t.max);
         match max {
             true => t.max = size,
             false => t.min = size,
         }
+        let (min, max) = (t.min, t.max);
+        if mapped && before != (min, max) {
+            cx.shared.wishes.push(Wish::Limits { window, min, max });
+        }
     }
     Ok(())
+}
+
+/// The size of what a window shows: its geometry's if it named one.
+fn shown_size(cx: &Cx<'_>, xdg: XdgId) -> (i32, i32) {
+    let Some(x) = cx.resources.shell.get(xdg) else {
+        return (0, 0);
+    };
+    let surface = || cx.resources.surfaces.get(x.surface)?.current.size();
+    let geometry = x.geometry.map(|g| (g.width, g.height));
+    geometry.or_else(surface).unwrap_or((0, 0))
+}
+
+/// What a window that is mapping says of itself.
+pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
+    let size = shown_size(cx, xdg);
+    let client = cx.client;
+    let Some(t) = toplevel(cx, xdg) else {
+        return About::default();
+    };
+    t.committed = size;
+    About {
+        size,
+        min: t.min,
+        max: t.max,
+        dialog: t.is_dialog(),
+        parent: t.parent.map(|xdg| WindowRef { client, xdg }),
+    }
+}
+
+/// A floating window that commits another size than before, with nothing of
+/// ours left to answer, has resized itself.
+pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
+    let x = cx.resources.shell.get(xdg);
+    let floats = x.is_some_and(|x| {
+        x.mapped && x.serials.settled() && matches!(&x.kind, Kind::Toplevel(t) if t.shape.floating)
+    });
+    if !floats {
+        return;
+    }
+    let size = shown_size(cx, xdg);
+    let window = WindowRef {
+        client: cx.client,
+        xdg,
+    };
+    let Some(t) = toplevel(cx, xdg) else {
+        return;
+    };
+    if std::mem::replace(&mut t.committed, size) == size || t.shape.size == size {
+        return;
+    }
+    // It has the size already: the next configure is not to take it back.
+    t.shape.size = size;
+    if let Some(told) = &mut t.told {
+        told.size = size;
+    }
+    cx.shared.wishes.push(Wish::Resized { window, size });
 }
 
 fn fullscreen(cx: &mut Cx<'_>, xdg: XdgId, on: bool) -> Result<(), Fault> {

@@ -14,7 +14,7 @@ const MOST_STATES: usize = 8;
 
 /// The state array for a shape, and how many bytes of it are used.
 fn states(shape: Shape, version: u32) -> ([u8; MOST_STATES * 4], usize) {
-    let tiled = !shape.fullscreen && version >= TILED_SINCE;
+    let tiled = !shape.fullscreen && !shape.floating && version >= TILED_SINCE;
     let wanted = [
         (shape.fullscreen, state::FULLSCREEN),
         (shape.activated, state::ACTIVATED),
@@ -125,6 +125,7 @@ mod tests {
         let all = Shape {
             size: (1, 1),
             fullscreen: false,
+            floating: false,
             activated: true,
             suspended: true,
         };
@@ -136,5 +137,10 @@ mod tests {
             ..Shape::default()
         };
         assert_eq!(listed(covering, 6), [2]);
+        let above = Shape {
+            floating: true,
+            ..all
+        };
+        assert_eq!(listed(above, 6), [4, 9]);
     }
 }

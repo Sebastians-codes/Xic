@@ -25,6 +25,17 @@ pub enum ShellWish {
     Lock,
 }
 
+/// What a window says of itself as it maps; `(0, 0)` limits are none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct About {
+    pub size: (i32, i32),
+    pub min: (i32, i32),
+    pub max: (i32, i32),
+    /// It floats by itself, centred on `parent` if it has one.
+    pub dialog: bool,
+    pub parent: Option<WindowRef>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wish {
     Mapped {
@@ -32,6 +43,18 @@ pub enum Wish {
         fullscreen: bool,
         /// An X11 one, taken in only once it has stayed a moment.
         settle: bool,
+        about: About,
+    },
+    /// A floating window has made itself this size.
+    Resized {
+        window: WindowRef,
+        size: (i32, i32),
+    },
+    /// A mapped window has said anew what sizes it takes.
+    Limits {
+        window: WindowRef,
+        min: (i32, i32),
+        max: (i32, i32),
     },
     Unmapped(WindowRef),
     /// A monitor, by its backend's number, is to be scaled, in 120ths.
@@ -55,6 +78,7 @@ pub enum Order {
         window: WindowRef,
         size: (i32, i32),
         fullscreen: bool,
+        floating: bool,
     },
     /// Keyboard focus is now here, or on no client window.
     Focus(Option<WindowRef>),

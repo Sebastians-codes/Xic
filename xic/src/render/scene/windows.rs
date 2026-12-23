@@ -1,7 +1,7 @@
 //! The windows of a workspace as they are drawn: where the layout has them
 //! now, growing in if they are opening, with their corners and opacity.
 
-use layout::{Rect, WindowId, Workspace};
+use layout::{Rect, WindowId, Workspace, WorkspaceId};
 
 use super::fading::fade;
 use super::{
@@ -63,14 +63,22 @@ pub fn cover(stage: Stage<'_>, paint: impl Fn(WindowId) -> Paint) -> Cover {
 pub(super) fn windows(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
-    workspace: &Workspace,
+    (id, workspace): (WorkspaceId, &Workspace),
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) -> Option<Element> {
     let (layout, look) = (stage.layout, stage.look);
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
     let mut ring = None;
-    for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
+    let tiled = workspace.columns().iter().flat_map(|c| c.windows());
+    let floats = workspace.floating().iter();
+    let floats = floats.filter(|&&w| !layout.float_hidden(id, w));
+    let above = workspace.floating().first();
+    for &window in tiled.chain(floats) {
+        // A tile's ring lies beneath the floats.
+        if Some(&window) == above {
+            elements.extend(ring.take());
+        }
         // Whatever reaches into the monitor now, also what a scroll only
         // passes over.
         let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window))

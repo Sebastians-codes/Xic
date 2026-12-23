@@ -87,7 +87,7 @@ pub use shared::{NewSizes, Shared};
 pub use sync::{Imported, MOST_TIMELINES, Synced};
 pub use visit::Visit;
 pub use windows::PING_TIMEOUT;
-pub use wishes::{Order, ShellWish, WindowRef, Wish};
+pub use wishes::{About, Order, ShellWish, WindowRef, Wish};
 
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::Fences;
