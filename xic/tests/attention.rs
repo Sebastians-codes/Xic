@@ -156,3 +156,23 @@ fn rejects_the_key_while_nothing_asked() {
     let keys = heard.filter(|e| matches!(e, client::Seen::Key { .. }));
     assert_eq!(keys.count(), 0, "the key is xic's");
 }
+
+#[test]
+fn accepts_the_cursor_going_along_there_and_back() {
+    let mut desk = desk(3);
+    desk.server
+        .input(Input::Backend(Event::Pointer { x: 1, y: 1 }));
+    desk.asks(0);
+    for wanted in [0, 2] {
+        desk.jump();
+        assert_eq!(desk.active(), [wanted]);
+        let shown = desk.server.desktop();
+        let focus = shown.layout().focus().expect("a focus");
+        let area = shown.layout().resting(focus).expect("in sight");
+        let at = shown.pointer().expect("a pointer");
+        assert_eq!(
+            (at.x, at.y),
+            (area.loc.x + area.size.w / 2, area.loc.y + area.size.h / 2)
+        );
+    }
+}
