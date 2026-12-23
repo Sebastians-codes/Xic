@@ -1,6 +1,7 @@
 use super::event::MOST_PIXELS;
 use super::*;
 use crate::desktop::Plug;
+use crate::input::touchpad::Gesture;
 use crate::server::HostDrag;
 use crate::server::{Answer, Motion};
 use crate::surface::dmabuf::Offered;
@@ -128,6 +129,7 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Answer(Answer::Busy(true)),
     ]);
     records.extend(events.map(Record::Event));
+    records.extend(gestures().map(|g| Record::Event(Event::Gesture(g))));
     records.extend([
         Record::Monitor {
             monitor: 3,
@@ -139,6 +141,28 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Proxy { number: 1 },
     ]);
     records
+}
+
+fn gestures() -> [Gesture; 6] {
+    let pair = [-1.5, 1000.25];
+    [
+        Gesture::SwipeBegin {
+            fingers: 3,
+            toward: pair,
+        },
+        Gesture::SwipeUpdate(pair),
+        Gesture::SwipeEnd {
+            velocity: pair,
+            cancelled: true,
+        },
+        Gesture::PinchBegin,
+        Gesture::PinchUpdate {
+            delta: pair,
+            scale: 1.25,
+            rotation: -3.0,
+        },
+        Gesture::PinchEnd { cancelled: false },
+    ]
 }
 
 fn file(records: &[Record<'_>]) -> Vec<u8> {
@@ -248,5 +272,14 @@ fn accepts_a_monitor_a_screen_could_be_and_rejects_others() {
         spoil(&mut plug);
         let bad = file(&[Record::Plug(Box::new(plug))]);
         assert_eq!(parse(&bad).err(), Some(Error::Corrupt(1)));
+    }
+}
+
+/// The other side: every gesture above reads back.
+#[test]
+fn rejects_a_gesture_of_impossible_numbers() {
+    for n in [f64::NAN, f64::INFINITY, 1e9] {
+        let event = Event::Gesture(Gesture::SwipeUpdate([n, 0.0]));
+        assert!(parse(&file(&[Record::Event(event)])).is_err(), "{n}");
     }
 }

@@ -50,6 +50,10 @@ pub enum Change {
     DirectScanout(bool),
     /// Milliseconds a window takes to grow in or shrink out.
     FadeMs(u64),
+    /// Pixels for a millimetre three fingers swipe.
+    SwipeSpeed(f64),
+    /// Milliseconds a flick carries on.
+    SwipeThrow(u64),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
@@ -72,6 +76,7 @@ struct Now<'a> {
     animations: bool,
     direct: bool,
     fade: Duration,
+    swipe: (f64, Duration),
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -80,7 +85,7 @@ const RING: &str = "pixels, 0 to 64";
 const RADIUS: &str = "pixels, 0 to 128";
 const OPACITY: &str = "above 0 and at most 1";
 
-const KEYS: [Key; 25] = [
+const KEYS: [Key; 27] = [
     Key {
         name: "focus-follows-mouse",
         shape: "choice off on",
@@ -282,6 +287,26 @@ const KEYS: [Key; 25] = [
         },
         show: |now| now.fade.as_millis().to_string(),
     },
+    Key {
+        name: "swipe-speed",
+        shape: "number 5 100 5",
+        takes: "pixels for a millimetre of finger, 1 to 200",
+        read: |v| {
+            let speed = v.parse().ok().filter(|s| (1.0..=200.0).contains(s));
+            speed.map(Change::SwipeSpeed)
+        },
+        show: |now| now.swipe.0.to_string(),
+    },
+    Key {
+        name: "swipe-throw",
+        shape: "number 0 1000 50",
+        takes: "milliseconds a flick carries on, 0 to 1000",
+        read: |v| {
+            let ms = v.parse().ok().filter(|&ms| ms <= 1000);
+            ms.map(Change::SwipeThrow)
+        },
+        show: |now| now.swipe.1.as_millis().to_string(),
+    },
 ];
 
 fn switch(value: &str) -> Option<bool> {
@@ -386,6 +411,7 @@ impl Desktop {
             animations: self.animations(),
             direct: self.direct.on,
             fade: self.fades.duration,
+            swipe: (self.swipes.speed, self.swipes.throw),
         }
     }
 
@@ -440,6 +466,8 @@ impl Desktop {
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),
             Change::DirectScanout(on) => self.direct.on = on,
+            Change::SwipeSpeed(speed) => self.swipes.speed = speed,
+            Change::SwipeThrow(ms) => self.swipes.throw = Duration::from_millis(ms),
         }
         self.dirty = true;
     }

@@ -55,6 +55,8 @@ pub enum Data {
     /// A `zwp_locked_pointer_v1` or `zwp_confined_pointer_v1`.
     Constraint,
     RelativePointer,
+    SwipeGesture,
+    PinchGesture,
     /// A `zwp_keyboard_shortcuts_inhibitor_v1`.
     Inhibitor,
     /// A data or primary selection device.

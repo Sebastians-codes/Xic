@@ -78,6 +78,9 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
         Iface::ExtImageCopyCaptureSessionV1 | Iface::ExtImageCopyCaptureFrameV1 => {
             super::capture::parse(iface, object, opcode, args)
         }
+        Iface::ZwpPointerGestureSwipeV1 | Iface::ZwpPointerGesturePinchV1 => {
+            super::gestures::parse(iface, object, opcode, args)
+        }
         _ => shell(iface, object, opcode, args),
     }
 }

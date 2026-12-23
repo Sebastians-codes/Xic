@@ -45,6 +45,8 @@ pub struct Layout {
     pub(crate) wheel: [Option<Duration>; 2],
     pub(crate) reported_focus: Option<(WindowId, Option<MonitorKey>)>,
     pub(crate) next_key: u32,
+    /// What fingers hold.
+    pub(crate) hold: Option<crate::gesture::Hold>,
 }
 
 impl Layout {
@@ -70,6 +72,7 @@ impl Layout {
             current: WorkspaceId(0),
             remembered: Vec::new(),
             wheel: [None; 2],
+            hold: None,
             reported_focus: None,
             next_key: 0,
         }

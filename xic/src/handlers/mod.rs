@@ -80,6 +80,10 @@ pub mod zwp_linux_dmabuf_feedback_v1;
 pub mod zwp_linux_dmabuf_v1;
 pub mod zwp_locked_pointer_v1;
 pub mod zwp_pointer_constraints_v1;
+pub mod zwp_pointer_gesture_hold_v1;
+pub mod zwp_pointer_gesture_pinch_v1;
+pub mod zwp_pointer_gesture_swipe_v1;
+pub mod zwp_pointer_gestures_v1;
 pub mod zwp_primary_selection_device_manager_v1;
 pub mod zwp_primary_selection_device_v1;
 pub mod zwp_primary_selection_offer_v1;
@@ -178,6 +182,10 @@ pub fn request(
         Iface::ZwpConfinedPointerV1 => route!(zwp_confined_pointer_v1),
         Iface::ZwpRelativePointerManagerV1 => route!(zwp_relative_pointer_manager_v1),
         Iface::ZwpRelativePointerV1 => route!(zwp_relative_pointer_v1),
+        Iface::ZwpPointerGesturesV1 => route!(zwp_pointer_gestures_v1),
+        Iface::ZwpPointerGestureSwipeV1 => route!(zwp_pointer_gesture_swipe_v1),
+        Iface::ZwpPointerGesturePinchV1 => route!(zwp_pointer_gesture_pinch_v1),
+        Iface::ZwpPointerGestureHoldV1 => route!(zwp_pointer_gesture_hold_v1),
         Iface::ZwpKeyboardShortcutsInhibitManagerV1 => {
             route!(zwp_keyboard_shortcuts_inhibit_manager_v1)
         }

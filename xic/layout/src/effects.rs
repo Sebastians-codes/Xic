@@ -95,7 +95,7 @@ impl Layout {
         let Some(host) = self.host_index(ws) else {
             return self.suspend_workspace(ws, out);
         };
-        let (key, active) = (self.monitors[host].key, self.monitors[host].active);
+        let (key, shows) = (self.monitors[host].key, self.monitors[host].shows(ws));
         // Borrows the fields apart: the screen reads the config and monitor
         // while the windows are updated.
         let info = &self.monitors[host].info;
@@ -123,7 +123,7 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: visible(active, ws, &rect, ahead, &screen),
+                    on_screen: visible(shows, &rect, ahead, &screen),
                 };
                 shown(window, placement, out);
             },
@@ -141,7 +141,7 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(active, ws, &rect, 0, &screen) && !self.float_hidden(ws, window),
+                on_screen: visible(shows, &rect, 0, &screen) && !self.float_hidden(ws, window),
             };
             if let Some(state) = self.windows.get_mut(window) {
                 tell(&mut state.reported, window, placement, out);

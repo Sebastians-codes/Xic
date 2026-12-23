@@ -280,6 +280,12 @@ pub const MOUSE_PROFILE: Profile = Profile::Flat(1.0);
 pub const TOUCHPAD_PROFILE: Profile = Profile::Adaptive(0.0);
 /// What a millimetre of a finger on the touchpad is worth before
 /// acceleration: in pixels of pointer motion, and of scrolling.
+/// Pixels the strip and the workspaces move for a millimetre three fingers
+/// swipe (`xic set swipe-speed`).
+pub const SWIPE_PIXELS_PER_MM: f64 = 25.0;
+/// How far a flick carries: this long at the speed the fingers let go with
+/// (`xic set swipe-throw`, in milliseconds).
+pub const SWIPE_THROW: std::time::Duration = std::time::Duration::from_millis(300);
 pub const TOUCHPAD_PIXELS_PER_MM: f64 = 8.0;
 pub const SCROLL_PIXELS_PER_MM: f64 = 5.0;
 /// Two fingers moving down move the content down, as on a phone.

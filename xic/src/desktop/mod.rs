@@ -6,6 +6,7 @@ mod animate;
 mod clients;
 mod direct;
 pub mod fades;
+mod gestures;
 mod ipc;
 mod keys;
 mod locked;
@@ -60,6 +61,7 @@ pub struct Desktop {
     /// Some client holds a popup grab: the focus does not follow the pointer.
     grabbed: bool,
     repeat: Repeat,
+    swipes: gestures::Swipes,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -129,6 +131,7 @@ impl Desktop {
             on_popup: false,
             grabbed: false,
             repeat: Repeat::default(),
+            swipes: Default::default(),
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -261,7 +264,10 @@ impl Desktop {
                 locked,
                 group,
             }),
-            Event::FocusLost => self.lose_keyboard(),
+            Event::FocusLost => {
+                self.end_gesture();
+                self.lose_keyboard();
+            }
             Event::RepeatInfo { rate, delay } => self.repeat_like_the_host(rate, delay),
             Event::Key {
                 code,
@@ -294,12 +300,15 @@ impl Desktop {
                 value,
                 v120,
             } => self.scroll(horizontal, value, v120),
-            // The next frame of whatever moves.
-            Event::Frame if self.animating() => {
-                self.apply(Action::Tick);
-                self.hold_frame();
+            Event::Gesture(gesture) => self.gesture(gesture),
+            // The next frame of whatever moves, and of what is held.
+            Event::Frame => {
+                self.move_held();
+                if self.animating() {
+                    self.apply(Action::Tick);
+                    self.hold_frame();
+                }
             }
-            Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(number, refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
             Event::Darkened => {}
@@ -339,7 +348,9 @@ impl Desktop {
 
     fn apply(&mut self, action: Action) {
         // Frames of a motion change nothing anyone is told.
-        let action_is_news = action != Action::Tick;
+        let action_is_news = !matches!(action, Action::Tick | Action::Drag(_));
+        // Taking hold changes nothing to see.
+        let seen = !matches!(action, Action::Grab(_));
         let mut effects = std::mem::take(&mut self.effects);
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
@@ -362,7 +373,7 @@ impl Desktop {
         }
         self.effects = effects;
         self.clients.acted(deed, held);
-        self.dirty = true;
+        self.dirty |= seen;
         self.changed |= action_is_news;
         self.settle_fades();
         // A demo window closes as soon as it is asked to.

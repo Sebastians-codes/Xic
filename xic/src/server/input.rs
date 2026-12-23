@@ -21,6 +21,8 @@ pub struct Seat {
     /// The surface under the pointer.
     pub pointer: Option<Under>,
     pub buttons: Vec<u32>,
+    /// Who heard the gesture under way begin, and on which surface.
+    pub gesture: Option<(ClientId, u32)>,
     /// The latest button press a client was sent, and its serial.
     pub press: Option<(ClientId, u32)>,
     /// The client of the latest press, until the keyboard is moved to
@@ -37,6 +39,7 @@ impl Default for Seat {
             repeat: REPEAT,
             pointer: None,
             buttons: Vec::with_capacity(MOST_HELD),
+            gesture: None,
             press: None,
             clicked: None,
         }

@@ -83,13 +83,15 @@ impl Slide {
 /// One workspace taking another's place on a monitor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Switch {
-    pub from: WorkspaceId,
+    /// The one leaving; none past the last workspace, while held.
+    pub from: Option<WorkspaceId>,
+    /// None while fingers hold it.
+    pub spring: Option<Spring>,
     /// How far down the shown workspace is drawn from where it rests; the
     /// one leaving is a monitor's height above or below it.
-    spring: Spring,
     pub away: Logical,
     /// The leaving one is above.
-    down: bool,
+    pub down: bool,
 }
 
 impl Switch {
@@ -104,8 +106,8 @@ impl Switch {
         let start = if down { height } else { -height };
         let spring = Spring::new(f64::from(start), 0.0, 0.0, stiffness, now);
         let mut switch = Switch {
-            from,
-            spring,
+            from: Some(from),
+            spring: Some(spring),
             away: start,
             down,
         };
@@ -114,7 +116,7 @@ impl Switch {
 
     /// Moves it to `now`; false once settled.
     fn at(&mut self, now: Duration) -> bool {
-        let Some((distance, _)) = self.spring.sample(now) else {
+        let Some((distance, _)) = self.spring.and_then(|s| s.sample(now)) else {
             return false;
         };
         self.away = distance.round() as Logical;
@@ -178,7 +180,8 @@ impl Layout {
         for monitor in &mut self.monitors {
             let before = std::mem::replace(&mut monitor.showing, monitor.active);
             if let Some(switch) = &mut monitor.switch
-                && (!animate || !switch.at(now) || Some(switch.from) == monitor.active)
+                && switch.spring.is_some()
+                && (!animate || !switch.at(now) || switch.from == monitor.active)
             {
                 monitor.switch = None;
             }
@@ -204,7 +207,7 @@ impl Layout {
             let height = monitor.info.rect.size.h;
             if monitor.active == Some(ws) {
                 rect.loc.y += switch.away;
-            } else if switch.from == ws {
+            } else if switch.from == Some(ws) {
                 rect.loc.y += switch.leaving_away(height);
             }
         }
@@ -214,7 +217,7 @@ impl Layout {
     /// The workspace sliding off a monitor while another takes its place.
     pub fn leaving(&self, monitor: &crate::MonitorName) -> Option<WorkspaceId> {
         let found = &self.monitors[self.monitor_named(monitor)?];
-        found.switch.map(|s| s.from)
+        found.switch.and_then(|s| s.from)
     }
 
     /// Whether anything shown on monitor `index` moves.
@@ -227,6 +230,8 @@ impl Layout {
         let slides = ws.columns.iter().flat_map(|c| &c.windows);
         let slides = slides.chain(&ws.floating);
         let sliding = |&w: &WindowId| self.windows.get(w).is_some_and(|s| s.slide.moving());
-        monitor.switch.is_some() || ws.view.motion.is_some() || slides.clone().any(sliding)
+        monitor.switch.is_some_and(|s| s.spring.is_some())
+            || ws.view.motion.is_some()
+            || slides.clone().any(sliding)
     }
 }

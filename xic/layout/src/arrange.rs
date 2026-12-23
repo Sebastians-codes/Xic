@@ -3,7 +3,7 @@
 
 use crate::column::{Column, FULL};
 use crate::geom::{Logical, Rect, Size};
-use crate::model::{Layout, WindowId, WorkspaceId};
+use crate::model::{Layout, WindowId};
 use crate::monitor::MonitorKey;
 use crate::strip::Screen;
 use crate::workspace::Workspace;
@@ -89,7 +89,7 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(monitor.active, ws, &rect, 0, &screen)
+                on_screen: visible(monitor.shows(ws), &rect, 0, &screen)
                     && !self.float_hidden(ws, window),
             });
         }
@@ -103,7 +103,7 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: visible(monitor.active, ws, &rect, ahead, &screen),
+                    on_screen: visible(monitor.shows(ws), &rect, ahead, &screen),
                 });
             }
         });
@@ -113,14 +113,8 @@ impl Layout {
 
 /// Shown, and reaching into the monitor either where it is now or, `ahead`
 /// pixels further, where the view will rest.
-pub(crate) fn visible(
-    active: Option<WorkspaceId>,
-    ws: WorkspaceId,
-    rect: &Rect,
-    ahead: Logical,
-    screen: &Screen,
-) -> bool {
+pub(crate) fn visible(shown: bool, rect: &Rect, ahead: Logical, screen: &Screen) -> bool {
     let mut resting = *rect;
     resting.loc.x += ahead;
-    active == Some(ws) && (rect.intersects(&screen.monitor) || resting.intersects(&screen.monitor))
+    shown && (rect.intersects(&screen.monitor) || resting.intersects(&screen.monitor))
 }

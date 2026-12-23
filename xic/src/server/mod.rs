@@ -18,6 +18,7 @@ mod drag;
 mod effects;
 mod error;
 pub mod frame_trace;
+mod gestures;
 mod grab;
 mod idle;
 mod input;

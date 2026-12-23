@@ -142,6 +142,11 @@ pub const GLOBALS: &[Global] = &[
         handlers::zwp_relative_pointer_manager_v1::bind,
     ),
     core(
+        Iface::ZwpPointerGesturesV1,
+        2,
+        handlers::zwp_pointer_gestures_v1::bind,
+    ),
+    core(
         Iface::ZwpKeyboardShortcutsInhibitManagerV1,
         1,
         handlers::zwp_keyboard_shortcuts_inhibit_manager_v1::bind,

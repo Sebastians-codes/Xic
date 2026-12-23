@@ -277,6 +277,7 @@ impl Inputs {
                     }
                 }
             }
+            touchpad::Out::Gesture(gesture) => out.push(Event::Gesture(gesture)),
             touchpad::Out::Button { code, pressed } => {
                 out.push(Event::Button {
                     code: u32::from(code),

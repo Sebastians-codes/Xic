@@ -11,6 +11,7 @@ use crate::render::scene::{self, Content, Element, Scene};
 impl Desktop {
     pub fn set_locked(&mut self, locked: bool) {
         if locked != self.locked {
+            self.end_gesture();
             self.locked = locked;
             self.repeat.stop();
             self.hovered = None;

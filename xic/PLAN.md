@@ -880,7 +880,12 @@ Mice are raw and touchpads accelerated, by `config::Profile` per class
 (`input/pointer.rs`); touchpads tap to click
 (one, two, three fingers: left, right, middle), scroll with two fingers, click
 by finger count when pressed, ignore touches begun while typing, palms and
-touches at the side edges (`input/touchpad.rs`). Recorded streams in
+touches at the side edges (`input/touchpad.rs`). Swipes and pinches are
+recognised beside them (`input/touchpad/gesture.rs`, pure, in millimetres);
+the desktop says what they are for (`desktop/gestures.rs`): it holds the
+strip or the workspaces (`layout/src/gesture.rs`) and moves them once a
+picture, or hands them on to the client that was under the pointer when they
+began (`server/gestures.rs`). Recorded streams in
 `input/devices/streams` are its golden tests. Not yet: tap and drag, a
 touchscreen, per-device settings. The pointer moves across the monitors and
 stays on one of them. Not there yet: the cursor plane, the CPU renderer as a
