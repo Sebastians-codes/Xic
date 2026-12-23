@@ -81,7 +81,13 @@ impl Layout {
             (left, right) = (left.min(rect.loc.x), right.max(rect.right()));
         };
         let strip = &self.workspaces[ws.0];
-        each_window(&screen, strip, |_, rect, _| take(rect));
+        // Where the view is going, not where it is on the way there: the row
+        // is sprung alongside it, and an aim that moves would be chased.
+        let to_come = strip.view.offset - strip.view.target;
+        each_window(&screen, strip, |_, mut rect, _| {
+            rect.loc.x += to_come;
+            take(rect);
+        });
         let resting = strip
             .floating
             .iter()
