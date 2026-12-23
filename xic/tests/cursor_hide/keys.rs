@@ -278,3 +278,21 @@ fn a_host_is_told_of_no_cursor_where_a_program_shows_an_empty_surface() {
     host.pump(&mut server);
     assert_eq!(host.sharing.cursor.map(|c| c.0), Some(None));
 }
+
+#[test]
+fn a_relative_motion_of_nothing_is_no_motion_of_the_mouse() {
+    // A host sends one along as it names the place of a lock it let go.
+    let mut server = drawing();
+    let (_first, mut game) = two(&mut server);
+    hides_its_own(&mut server, &mut game);
+    with_super(&mut server, key::H);
+    let at = server.desktop().pointer().expect("a pointer");
+    point(&mut server, (at.x, at.y));
+    let nothing = Motion {
+        time: 0,
+        by: [0, 0],
+        raw: [0, 0],
+    };
+    send(&mut server, Event::Relative(nothing));
+    assert!(!shown(&mut server));
+}
