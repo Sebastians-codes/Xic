@@ -2,22 +2,27 @@
 //! logical coordinates. Pure. Every element carries the effect parameters,
 //! neutral while effects are off, so that adding effects changes no caller.
 
+mod decor;
 mod fading;
+mod look;
 mod sole;
 mod windows;
 
 use std::fmt::Write;
 use std::time::Duration;
 
-use fading::closing;
+pub use decor::shadow;
+use decor::{effects, focus_ring};
+use fading::{closing, closing_shadows};
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
+pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
 pub use windows::{Cover, cover};
-use windows::{drop_hint, windows};
+use windows::{drop_hint, floats, rings, shadows, tiles};
 
 use super::blur::Blur;
 use crate::config;
-use crate::desktop::fades::Fades;
+use crate::desktop::fades::{Closing, Fades};
 use crate::server::{ClientId, WindowRef};
 use crate::surface::{HISTORY, SurfaceId, Transform};
 
@@ -26,6 +31,19 @@ pub enum Content {
     Fill,
     /// A frame of this width inside the rectangle.
     Border(i32),
+    /// The same in two colours: the element's, running to `end` along `angle`
+    /// degrees.
+    Gradient {
+        width: i32,
+        end: u32,
+        angle: i32,
+    },
+    /// The soft shadow of the rectangle with its corners, `blur` wide on either
+    /// side of its edge and `offset` below it, drawn only outside the rectangle.
+    Shadow {
+        blur: i32,
+        offset: i32,
+    },
     /// A number in blocks, centred in the rectangle.
     Number(u32),
     /// A client's surface, whose pixels are fetched while drawing.
@@ -148,9 +166,18 @@ impl Element {
 
     /// The area it can draw on.
     pub fn bounds(&self) -> Rect {
+        let mut area = self.scaled();
+        if let Content::Shadow { blur, offset } = self.content {
+            area = Rect::new(
+                area.loc.x - blur,
+                area.loc.y + offset - blur,
+                area.size.w + 2 * blur,
+                area.size.h + 2 * blur,
+            );
+        }
         match self.clip {
-            Some(clip) => intersection(self.scaled(), clip),
-            None => self.scaled(),
+            Some(clip) => intersection(area, clip),
+            None => area,
         }
     }
 }
@@ -235,65 +262,6 @@ pub enum Paint {
     Client { opaque: bool },
 }
 
-/// The colours and sizes that can be changed while xic runs (`xic set`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Look {
-    pub background: u32,
-    pub focus_ring: u32,
-    /// Of a demo window's ring, and of a client's; 0 for none.
-    pub focus_ring_width: i32,
-    pub client_ring_width: i32,
-    /// Behind the surfaces that ask for it.
-    pub blur: Blur,
-    /// Of windows' corners, and of layer surfaces'.
-    pub corner_radius: i32,
-    pub layer_corner_radius: i32,
-    /// Of the focused window, and of every other.
-    pub active_opacity: f32,
-    pub inactive_opacity: f32,
-}
-
-impl Default for Look {
-    fn default() -> Self {
-        Look {
-            background: config::BACKGROUND,
-            focus_ring: config::FOCUS_RING,
-            focus_ring_width: config::FOCUS_RING_WIDTH,
-            client_ring_width: config::CLIENT_RING_WIDTH,
-            blur: Blur::default(),
-            corner_radius: config::CORNER_RADIUS,
-            layer_corner_radius: config::LAYER_CORNER_RADIUS,
-            active_opacity: config::ACTIVE_OPACITY,
-            inactive_opacity: config::INACTIVE_OPACITY,
-        }
-    }
-}
-
-/// A ring inside a demo window; around a client's, where it covers nothing
-/// of what the client drew.
-fn focus_ring(look: &Look, rect: Rect, around: bool) -> Option<Element> {
-    let width = match around {
-        true => look.client_ring_width,
-        false => look.focus_ring_width,
-    };
-    if width == 0 {
-        return None;
-    }
-    let out = if around { width } else { 0 };
-    let ring = Rect::new(
-        rect.loc.x - out,
-        rect.loc.y - out,
-        rect.size.w + 2 * out,
-        rect.size.h + 2 * out,
-    );
-    let mut ring = Element::new(Content::Border(width), ring, look.focus_ring);
-    if look.corner_radius > 0 {
-        // Around the corners, as far from them as from the sides.
-        ring.corner_radius = look.corner_radius + out;
-    }
-    Some(ring)
-}
-
 /// Whether the window a monitor's workspace has focused is fullscreen, and so
 /// over its top layer.
 pub fn covers_top(layout: &Layout, monitor: &MonitorName) -> bool {
@@ -336,16 +304,6 @@ pub fn shift(elements: &mut [Element], origin: Point) {
         if let Content::Backdrop(backdrop) = &mut element.content {
             backdrop.area = local(backdrop.area, origin);
         }
-    }
-}
-
-/// The corner radius and opacity a window is drawn with. One that covers the
-/// monitor has neither: it hides all there is behind it.
-pub(super) fn effects(look: &Look, focused: bool, fullscreen: bool) -> (i32, f32) {
-    match (fullscreen, focused) {
-        (true, _) => (0, 1.0),
-        (false, true) => (look.corner_radius, look.active_opacity),
-        (false, false) => (look.corner_radius, look.inactive_opacity),
     }
 }
 
@@ -451,14 +409,31 @@ where
     // The workspace sliding away, while another takes its place.
     let found = |id| Some((id, layout.workspace(id)?));
     let leaving = layout.leaving(monitor).and_then(found);
-    if let Some(leaving) = leaving {
-        windows(elements, stage, leaving, &paint, &mut contents);
-    }
     let workspace = shown.and_then(found);
     scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
-    let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
-    closing(elements, stage, &mut kept, &opaque);
-    elements.extend(ring.into_iter().chain(drop_hint(stage)));
+    for (_, any) in [leaving, workspace].into_iter().flatten() {
+        shadows(elements, stage, any, &paint);
+    }
+    if !scene.fullscreen {
+        closing_shadows(elements, stage);
+    }
+    if let Some(leaving) = leaving {
+        tiles(elements, stage, leaving.1, &paint, &mut contents);
+        floats(elements, stage, leaving, &paint, &mut contents, false);
+    }
+    if let Some((_, w)) = workspace {
+        tiles(elements, stage, w, &paint, &mut contents);
+    }
+    // Closing tiles and the tiles' rings lie beneath the floats; what closes
+    // of the floats, and of a fullscreen window over them, lies above.
+    let under = |c: &Closing| !c.floating && !c.fullscreen;
+    closing(elements, stage, &mut kept, &opaque, under);
+    if let Some(workspace) = workspace {
+        rings(elements, stage, workspace.1, &paint);
+        floats(elements, stage, workspace, &paint, &mut contents, true);
+    }
+    closing(elements, stage, &mut kept, &opaque, |c| !under(c));
+    elements.extend(drop_hint(stage));
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }
