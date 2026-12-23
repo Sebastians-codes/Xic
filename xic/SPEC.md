@@ -165,7 +165,12 @@ it some other way ends their say. Print picks a region or the monitor over
 it, no window. Opening a terminal, the launcher or a picker, Alt+Tab and
 locking close it first; the overview never opens on a locked screen. A
 fullscreen window is drawn small like any other, with the bar shown; on
-leaving it covers the monitor as before.
+leaving it covers the monitor as before. Once it
+rests, the focused monitor's windows carry their app's icon and title on a dark
+strip inside their lower edge, drawn by xiq (`xic_shell_v1` 7; an older shell
+draws none); no strip on a window under 68 px wide or one a float covers
+there, and none while anything moves. Shares and screenshots leave them out
+while a window hidden from them has one, as with Alt+Tab's cards.
 
 ## Keybindings (Mod = Super)
 
@@ -223,7 +228,8 @@ leaving it covers the monitor as before.
   shows with the cards and at no other time (`titles_surface`); without the
   shell, or while it is late, the cards show without them.
   Shares and screenshots see a window hidden from them as a black card, and
-  no icons or titles at all from when it has a card until the cards go.
+  no icons or titles at all while it has a card, and after that until the
+  shell has changed or unmapped its surface, which may have its title still.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.

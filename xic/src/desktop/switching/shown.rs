@@ -43,11 +43,21 @@ pub(in crate::desktop) struct Shown {
     sizes: Vec<(WindowId, Size)>,
     /// The clients' windows told to draw for their cards.
     peeked: Vec<WindowRef>,
-    /// One of the windows that had a card since they came is hidden from
-    /// shares: the shell's titles may have its own until they go.
-    hidden: bool,
+    kept: Kept,
     /// Buttons pressed at the cards: their release is no client's either.
     taken: Vec<u32>,
+}
+
+/// Whether the shell's titles may have one of a window hidden from shares.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+enum Kept {
+    #[default]
+    No,
+    /// Such a window has a title now.
+    Titled,
+    /// None has any more, but what the shell drew may be from before: as many
+    /// changes of its titles had been seen then.
+    Since(u64),
 }
 
 impl Shown {
@@ -125,7 +135,6 @@ impl Desktop {
         self.shown.due = None;
         if self.shown.since.take().is_some() {
             self.shown.coming = false;
-            self.shown.hidden = false;
             self.shown.cards.shown.clear();
             self.peek_at_cards();
             (self.dirty, self.changed) = (true, true);
@@ -153,10 +162,10 @@ impl Desktop {
     pub(in crate::desktop) fn write_cards(&self, into: &mut CardsInfo) {
         into.output.clear();
         into.titles.clear();
-        into.chosen = 0;
+        (into.chosen, into.overview) = (0, false);
         let monitor = self.monitors.get(self.shown.monitor);
         let Some(monitor) = monitor.filter(|m| self.shown.on(m.number())) else {
-            return;
+            return self.write_overview_titles(into);
         };
         into.output.push_str(monitor.connector());
         let chosen = self.switcher.chosen();
@@ -166,15 +175,22 @@ impl Desktop {
         into.titles.extend(titles);
     }
 
-    /// Notes whether a window on a card is one `hidden` from shares.
-    pub(crate) fn note_hidden_cards(&mut self, hidden: impl Fn(WindowRef) -> bool) {
-        let shown = &mut self.shown;
-        shown.hidden |= shown.peeked.iter().any(|&w| hidden(w));
+    /// Notes whether a window with a title, on a card or in an overview, is
+    /// one `hidden` from shares. The shell has changed its titles `changes`
+    /// times.
+    pub(crate) fn note_hidden_titles(&mut self, changes: u64, hidden: impl Fn(WindowRef) -> bool) {
+        let carded = self.shown.peeked.iter().any(|&w| hidden(w));
+        self.shown.kept = match self.shown.kept {
+            _ if carded || self.overview_titles_any(&hidden) => Kept::Titled,
+            Kept::Titled => Kept::Since(changes),
+            Kept::Since(then) if then != changes => Kept::No,
+            kept => kept,
+        };
     }
 
-    /// Whether the cards' titles are to be kept from shares.
-    pub(crate) fn hidden_carded(&self) -> bool {
-        self.shown.hidden
+    /// Whether the titles are to be kept from shares.
+    pub(crate) fn titles_kept(&self) -> bool {
+        self.shown.kept != Kept::No
     }
 
     /// Has the windows on cards draw though hidden, and no others.

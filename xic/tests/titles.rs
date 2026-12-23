@@ -138,7 +138,7 @@ fn a_shell_of_the_fifth_version_hears_nothing_of_cards() {
 }
 
 /// A yellow surface over the whole monitor, on the overlay layer.
-fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) {
+fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) -> u32 {
     let mut a = ask(layer::OVERLAY, ALL, (0, 0), YELLOW);
     a.zone = -1;
     let up = p.asked(server, a);
@@ -146,6 +146,7 @@ fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) {
         p.c.send(|out| req::titles_surface(out, id, up.surface));
     }
     p.show(server, up, YELLOW);
+    up.surface
 }
 
 #[test]
@@ -259,7 +260,7 @@ fn a_share_has_no_titles_once_a_hidden_window_is_among_the_cards() {
     let (mut server, _apps, mut p, id) = choosing(6);
     server.use_rules(RULES);
     let mut hidden = secret(&mut server);
-    over(&mut server, &mut p, Some(id));
+    let surface = over(&mut server, &mut p, Some(id));
     cards(&mut server);
     let mut viewer = panel(&mut server);
     assert_eq!(pixel(&mut server, 200, 150), YELLOW, "the monitor has them");
@@ -273,7 +274,29 @@ fn a_share_has_no_titles_once_a_hidden_window_is_among_the_cards() {
     // The next cards are without it.
     alt(&mut server, false);
     cards(&mut server);
+    assert_ne!(
+        shared(&mut server, &mut viewer),
+        YELLOW,
+        "still the old ones"
+    );
+    p.c.commit(surface);
+    p.c.roundtrip(&mut server);
     assert_eq!(shared(&mut server, &mut viewer), YELLOW);
+}
+
+#[test]
+fn a_share_has_no_titles_of_an_overview_with_a_hidden_window() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    server.use_rules(RULES);
+    let _hidden = secret(&mut server);
+    over(&mut server, &mut p, Some(id));
+    let mut viewer = panel(&mut server);
+    keys(&mut server, LOGO, TAB);
+    // Until it is at rest.
+    server.advance(Duration::from_secs(2));
+    server.input(Input::Backend(Event::Frame));
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW, "the monitor has them");
+    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
 }
 
 /// A second monitor like the first, `y` lower and to its right.
@@ -341,4 +364,48 @@ fn on_a_second_monitor_the_cards_and_their_titles_are_where_the_first_has_them()
     cards(&mut server);
     let (_, _, titles) = heard(&mut server, &mut p.c).pop().unwrap();
     assert_eq!(titles[0].0, window, "in use now");
+}
+
+const LOGO: u32 = 0x40;
+
+#[test]
+fn the_shell_hears_where_the_titles_of_a_resting_overview_go() {
+    let (mut server, _apps, mut p, _) = choosing(7);
+    keys(&mut server, LOGO, TAB);
+    let told = heard(&mut server, &mut p.c);
+    let [(output, chosen, titles)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((output.as_str(), *chosen), ("nested", 2));
+    let mut windows: Vec<u32> = titles.iter().map(|t| t.0).collect();
+    windows.sort_unstable();
+    assert_eq!(windows, [1, 2]);
+    for (_, (x, y, w, h)) in titles {
+        assert!(*x >= 0 && *y >= 0 && x + w <= SCREEN.0 && y + h <= SCREEN.1);
+        assert!(*w >= 60 && *h > 0, "{titles:?}");
+    }
+    keys(&mut server, 0, key::ESC);
+    let gone = (String::new(), 0, Vec::new());
+    assert_eq!(heard(&mut server, &mut p.c), [gone]);
+}
+
+/// Its titles surface holds one row, so it would draw these wrongly.
+#[test]
+fn a_shell_of_the_sixth_version_hears_nothing_of_the_overviews_titles() {
+    let (mut server, _apps, mut p, _) = choosing(6);
+    keys(&mut server, LOGO, TAB);
+    let told = heard(&mut server, &mut p.c);
+    assert!(told.iter().all(|t| t.2.is_empty()), "{told:?}");
+}
+
+#[test]
+fn the_titles_show_over_a_resting_overview_and_go_with_it() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    over(&mut server, &mut p, Some(id));
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+    keys(&mut server, LOGO, TAB);
+    assert!(server.desktop().layout().overview_open());
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW);
+    keys(&mut server, 0, key::ESC);
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
 }

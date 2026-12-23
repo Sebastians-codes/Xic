@@ -42,6 +42,9 @@ pub struct Painter {
     others: OnceCell<Vec<Painter>>,
 }
 
+/// Glyphs a font keeps drawn: far more than the shell's own text has.
+const MOST_GLYPHS: usize = 2048;
+
 /// Scripts whose letters join, stack or run from the right: without shaping
 /// they'd be drawn wrong, so no other font is asked for them.
 fn needs_shaping(ch: char) -> bool {
@@ -87,7 +90,7 @@ impl Painter {
                 Some(p) => p.glyph(ch, size),
                 None => Arc::new(Glyph { w: 0, h: 0, xmin: 0, top: 0, adv: 0.0, cov: Arc::new(Vec::new()) }),
             };
-            self.cache.borrow_mut().insert(key, g.clone());
+            self.keep(key, &g);
             return g;
         }
         let adv = self.font.as_scaled(scale).h_advance(id);
@@ -112,8 +115,18 @@ impl Painter {
         };
 
         let g = Arc::new(Glyph { w, h, xmin, top, adv, cov: Arc::new(cov) });
-        self.cache.borrow_mut().insert(key, g.clone());
+        self.keep(key, &g);
         g
+    }
+
+    /// Caches a glyph; a full cache starts over, as titles can bring any
+    /// character there is.
+    fn keep(&self, key: (char, u16), glyph: &Arc<Glyph>) {
+        let mut cache = self.cache.borrow_mut();
+        if cache.len() >= MOST_GLYPHS {
+            cache.clear();
+        }
+        cache.insert(key, glyph.clone());
     }
 
     /// The first other font with a glyph of its own for `ch`.
@@ -374,6 +387,15 @@ mod tests {
         p.text(&mut fb.view(), 0, 18, "a", [255, 255, 255, 255], 14.0, 0.0, None);
         p.text(&mut fb.view(), 0, 18, "a", [255, 255, 255, 255], 14.0, 0.0, None);
         assert_eq!(p.cache.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_glyph_cache_has_a_limit() {
+        let p = painter();
+        for size in 0..MOST_GLYPHS + 10 {
+            p.glyph(' ', size as f32 / 10.0);
+        }
+        assert_eq!(p.cache.borrow().len(), 10);
     }
 }
 

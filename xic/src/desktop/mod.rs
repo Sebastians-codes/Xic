@@ -16,6 +16,7 @@ mod keys;
 mod locked;
 mod monitors;
 mod overview;
+mod overview_titles;
 pub mod picker;
 mod picking;
 mod pointer;
@@ -96,6 +97,8 @@ pub struct Desktop {
     applied: u64,
     /// The layout may have changed since the shell was told of it.
     changed: bool,
+    /// Whether a resting overview's titles are up.
+    titled: bool,
     quit: bool,
     /// The session is locked.
     locked: bool,
@@ -168,6 +171,7 @@ impl Desktop {
             dirty: false,
             applied: 0,
             changed: false,
+            titled: false,
             quit: false,
             locked: false,
             look: Look::default(),
@@ -415,6 +419,7 @@ impl Desktop {
         self.dirty |= seen;
         self.changed |= action_is_news;
         self.drag_checked();
+        self.follow_titles();
         if self.switcher.active() {
             self.follow_choice();
         }

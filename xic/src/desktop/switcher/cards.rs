@@ -12,7 +12,7 @@ const GAP: i32 = 28;
 /// Between the cards and their titles.
 const ABOVE_TITLE: i32 = 8;
 /// For their icons and titles.
-const TITLE: i32 = 28;
+pub(in crate::desktop) const TITLE: i32 = 28;
 /// Kept free on either side of a row that goes on beyond what is shown.
 const BEYOND: i32 = 20;
 /// The mark there: as many dots, so large and so far apart.

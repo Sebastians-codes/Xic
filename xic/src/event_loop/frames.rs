@@ -13,8 +13,8 @@ use crate::render::scene::{Content, Element, Plane, Scene};
 use crate::server::{self, Server, frame_trace};
 
 /// Writes what monitor `number` should show into `scene`; a `capture` sees
-/// black in place of the windows hidden from it, and no titles on the cards
-/// if one of them is there.
+/// black in place of the windows hidden from it, and no titles
+/// while the shell's may have one of theirs.
 pub(super) fn compose(
     desktop: &mut Desktop,
     server: &Server,
@@ -26,8 +26,9 @@ pub(super) fn compose(
     // nothing of theirs on it.
     let connector = desktop.monitor(number).map(|m| m.connector());
     let output = connector.and_then(|c| server.output_global(c)).unwrap_or(0);
-    desktop.note_hidden_cards(|window| server.hidden_from_shares(window));
-    let untitled = capture && desktop.hidden_carded();
+    let changes = server.shared.layers.titles_changes;
+    desktop.note_hidden_titles(changes, |window| server.hidden_from_shares(window));
+    let untitled = capture && desktop.titles_kept();
     match server.locked() {
         true => desktop.compose_locked(number, scene, |_, bounds, out| {
             server.compose_lock(output, bounds, out);
