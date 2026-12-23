@@ -7,7 +7,7 @@ use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::config;
 use crate::render::blur::Blur;
 use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
-use crate::shell::{Kind, Parent, XdgId};
+use crate::shell::{Kind, Parent, Toplevel, XdgId};
 use crate::surface::{HISTORY, Surface, SurfaceId};
 
 /// A surface and where its top left corner is.
@@ -161,11 +161,26 @@ impl Server {
         }));
     }
 
-    /// Whether the window's app is one that is never seen through.
-    pub fn always_opaque(&self, at: WindowRef) -> bool {
-        let client = self.client(at.client);
-        let x = client.and_then(|c| c.resources.shell.get(at.xdg));
-        matches!(x.map(|x| &x.kind), Some(Kind::Toplevel(t)) if config::always_opaque(&t.app_id))
+    /// The strength the window is shown at whatever windows' is: a rule's,
+    /// else all for an app that is never seen through.
+    pub fn opacity(&self, at: WindowRef) -> Option<f32> {
+        let t = self.toplevel(at)?;
+        let ruled = t.ruled.set.opacity.map(|o| f32::from(o.min(100)) / 100.0);
+        ruled.or_else(|| config::always_opaque(&t.app_id).then_some(1.0))
+    }
+
+    /// Whether screen shares and screenshots see black in its place.
+    pub fn hidden_from_shares(&self, at: WindowRef) -> bool {
+        let t = self.toplevel(at);
+        t.is_some_and(|t| t.ruled.set.hidden_from_shares == Some(true))
+    }
+
+    fn toplevel(&self, at: WindowRef) -> Option<&Toplevel> {
+        let x = self.client(at.client)?.resources.shell.get(at.xdg)?;
+        match &x.kind {
+            Kind::Toplevel(t) => Some(t),
+            _ => None,
+        }
     }
 
     /// Appends what a window placed at `rect` shows, or the popups on it.

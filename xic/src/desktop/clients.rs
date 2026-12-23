@@ -7,7 +7,7 @@ use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
 use super::Desktop;
 use super::settling::Settling;
-use crate::server::{About, NewSizes, Order, WindowRef, Wish};
+use crate::server::{NewSizes, Order, WindowRef, Wish};
 
 /// What an action means for the keyboard of a window waiting to be taken in.
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ pub(super) struct Clients {
     /// The layout's name for each client window.
     windows: Vec<(WindowId, WindowRef)>,
     /// The window being opened for a client right now.
-    arriving: Option<WindowRef>,
+    pub(super) arriving: Option<WindowRef>,
     pub(super) settling: Settling,
     /// The client window the layout has focused.
     focused: Option<WindowRef>,
@@ -46,7 +46,7 @@ impl Clients {
         found.map(|w| w.1)
     }
 
-    fn window(&self, client: WindowRef) -> Option<WindowId> {
+    pub(super) fn window(&self, client: WindowRef) -> Option<WindowId> {
         let found = self.windows.iter().find(|w| w.1 == client);
         found.map(|w| w.0)
     }
@@ -179,6 +179,7 @@ impl Desktop {
                 self.numbers.retain(|&(w, _)| w != window);
                 self.apply(Action::CloseWindow(window));
             }
+            Wish::Ruled { window, set } => self.ruled(window, set),
             Wish::Activate(client) => {
                 if self.clients.settling.contains(client) {
                     self.clients.settling.keyboard = Some(client);
@@ -197,34 +198,6 @@ impl Desktop {
                 }
             }
         }
-    }
-
-    /// Takes a client's window into the layout.
-    fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) {
-        self.clients.arriving = Some(window);
-        let size = Size {
-            w: about.size.0,
-            h: about.size.1,
-        };
-        self.apply(match about.dialog && !fullscreen {
-            true => Action::OpenFloating {
-                parent: about.parent.and_then(|p| self.clients.window(p)),
-                size,
-            },
-            false => Action::OpenWindow,
-        });
-        if let Some(opened) = self.clients.window(window) {
-            self.limit(opened, about.min, about.max);
-        }
-        if fullscreen {
-            self.wish(Wish::Fullscreen { window, on: true }, self.now);
-        }
-    }
-
-    fn limit(&mut self, window: WindowId, min: (i32, i32), max: (i32, i32)) {
-        let size = |(w, h)| Size { w, h };
-        let (min, max) = (size(min), size(max));
-        self.apply(Action::SetLimits { window, min, max });
     }
 
     /// Takes in the windows that have waited long enough. The keyboard stays

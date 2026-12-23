@@ -2,6 +2,7 @@
 //! `const` bools here.
 
 mod pictures;
+mod rules;
 
 use crate::input::bindings::Spawn;
 use std::time::Duration;
@@ -12,6 +13,7 @@ pub use pictures::{
     CAPTURE_VARIABLE, CAPTURER, CHOOSER, POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE,
     SCREENCAST,
 };
+pub use rules::RULES;
 
 /// A monitor's make, model and serial.
 pub type Home = (&'static str, &'static str, &'static str);

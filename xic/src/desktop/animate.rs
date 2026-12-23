@@ -19,10 +19,14 @@ const DRAWING: Duration = Duration::from_millis(100);
 impl Desktop {
     /// How a window is painted: a client's shows what it drew, a demo
     /// window its colour and number.
-    pub(super) fn paint(&self, window: WindowId, opaque: &impl Fn(WindowRef) -> bool) -> Paint {
+    pub(super) fn paint(
+        &self,
+        window: WindowId,
+        opacity: &impl Fn(WindowRef) -> Option<f32>,
+    ) -> Paint {
         if let Some(client) = self.clients.of(window) {
             return Paint::Client {
-                opaque: opaque(client),
+                opacity: opacity(client),
             };
         }
         let found = self.numbers.iter().find(|&&(w, _)| w == window);
@@ -50,7 +54,7 @@ impl Desktop {
     pub(super) fn fade_out(&mut self, window: WindowId, client: Option<WindowRef>) {
         let placement = self.layout.placement(window).filter(|p| p.on_screen);
         let drawn = self.layout.drawn(window);
-        let gone = match (client, self.paint(window, &|_| false)) {
+        let gone = match (client, self.paint(window, &|_| None)) {
             (Some(client), _) => Gone::Client(client),
             (None, Paint::Demo { colour, number }) => Gone::Demo { colour, number },
             (None, Paint::Client { .. }) => return,

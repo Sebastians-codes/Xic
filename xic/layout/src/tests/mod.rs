@@ -10,6 +10,7 @@ mod invariants;
 mod monitors;
 mod motion;
 mod movement;
+mod opening;
 mod pin;
 mod placement;
 mod random;

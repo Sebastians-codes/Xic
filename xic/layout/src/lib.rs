@@ -22,7 +22,7 @@ mod strip;
 mod view;
 mod workspace;
 
-pub use actions::{Action, Horizontal, Vertical};
+pub use actions::{Action, Change, Dest, Horizontal, Opening, Place, Vertical};
 pub use arrange::Placement;
 pub use column::{Column, Width};
 pub use config::{Config, Tune, WorkspaceDecl};

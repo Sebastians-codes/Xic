@@ -4,6 +4,7 @@
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
+use crate::rules::{Facts, Matched};
 use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish};
 use crate::shell::{Kind, Parent, Shape, Toplevel, XdgId};
 
@@ -38,6 +39,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 title.clone_into(&mut t.title);
                 cx.shared.ipc.touch();
             }
+            renamed(cx, xdg);
             Ok(())
         }
         Request::SetAppId { app_id } => {
@@ -47,6 +49,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 // Some apps are drawn otherwise.
                 cx.shared.changed = true;
             }
+            renamed(cx, xdg);
             Ok(())
         }
         Request::SetParent { parent } => {
@@ -79,14 +82,16 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
 /// resolution, by what it is told here.
 pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
     let new = cx.shared.new_window;
+    let set = matched(cx, xdg).set;
     if let Some(t) = toplevel(cx, xdg) {
-        let fullscreen = t.wants_fullscreen && new.fullscreen != (0, 0);
-        let floating = t.is_dialog();
+        let wants = set.fullscreen.unwrap_or(t.wants_fullscreen);
+        let fullscreen = wants && new.fullscreen != (0, 0);
+        let floating = !fullscreen && set.floats(t.is_dialog());
         t.shape = Shape {
             size: match (fullscreen, floating) {
                 (true, _) => new.fullscreen,
-                // A dialog knows its own size.
-                (false, true) => (0, 0),
+                // A dialog knows its own size, unless a rule does.
+                (false, true) => set.size.unwrap_or((0, 0)),
                 (false, false) => new.tiled,
             },
             fullscreen,
@@ -133,16 +138,57 @@ fn shown_size(cx: &Cx<'_>, xdg: XdgId) -> (i32, i32) {
 pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     let size = shown_size(cx, xdg);
     let client = cx.client;
+    let ruled = matched(cx, xdg);
     let Some(t) = toplevel(cx, xdg) else {
         return About::default();
     };
     t.committed = size;
+    t.ruled = ruled;
+    t.unnamed = t.app_id.is_empty() || t.title.is_empty();
     About {
         size,
         min: t.min,
         max: t.max,
         dialog: t.is_dialog(),
         parent: t.parent.map(|xdg| WindowRef { client, xdg }),
+        set: ruled.set,
+    }
+}
+
+/// The window rules that match it as it is now.
+fn matched(cx: &mut Cx<'_>, xdg: XdgId) -> Matched {
+    let (rules, x11) = (cx.shared.rules, cx.shared.proxy == Some(cx.client));
+    let Some(t) = toplevel(cx, xdg) else {
+        return Matched::default();
+    };
+    let facts = Facts {
+        app_id: &t.app_id,
+        title: &t.title,
+        dialog: t.is_dialog(),
+        x11,
+    };
+    Matched::of(rules, &facts)
+}
+
+/// Looks the rules up once more for a window that mapped without its names.
+fn renamed(cx: &mut Cx<'_>, xdg: XdgId) {
+    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
+    if !mapped || !toplevel(cx, xdg).is_some_and(|t| t.unnamed) {
+        return;
+    }
+    let now = matched(cx, xdg);
+    let rules = cx.shared.rules;
+    let window = WindowRef {
+        client: cx.client,
+        xdg,
+    };
+    let Some(t) = toplevel(cx, xdg) else {
+        return;
+    };
+    t.unnamed = t.app_id.is_empty() || t.title.is_empty();
+    if let Some(set) = t.ruled.and(rules, now) {
+        cx.shared.wishes.push(Wish::Ruled { window, set });
+        cx.shared.changed = true;
     }
 }
 

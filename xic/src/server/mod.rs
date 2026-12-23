@@ -25,6 +25,7 @@ mod invariants;
 mod ipc;
 mod layers;
 mod lent;
+mod listing;
 mod lock;
 mod management;
 mod objects;
@@ -139,6 +140,7 @@ impl Server {
             shared: Shared {
                 globals,
                 proxy: None,
+                rules: &[],
                 effects: Default::default(),
                 serial: 0,
                 inputs: 0,

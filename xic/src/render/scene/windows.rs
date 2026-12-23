@@ -93,8 +93,8 @@ pub(super) fn windows(
         let painted = paint(window);
         let focused = layout.focus() == Some(window);
         let mut how = effects(look, focused, placement.fullscreen);
-        if matches!(painted, Paint::Client { opaque: true }) {
-            how.1 = 1.0;
+        if let Paint::Client { opacity: Some(own) } = painted {
+            how.1 = own;
         }
         let from = elements.len();
         append_window(elements, rect, painted, how, placement.fullscreen, |out| {

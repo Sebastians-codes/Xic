@@ -230,9 +230,9 @@ pub enum Plane {
 pub enum Paint {
     /// A demo window.
     Demo { colour: u32, number: u32 },
-    /// A client's: what it shows is asked for. An `opaque` one is not seen
-    /// through, whatever windows' opacity is.
-    Client { opaque: bool },
+    /// A client's: what it shows is asked for. One with an `opacity` has that
+    /// whatever windows' is.
+    Client { opacity: Option<f32> },
 }
 
 /// The colours and sizes that can be changed while xic runs (`xic set`).
@@ -404,8 +404,8 @@ pub struct Sources<P, C, L, K, O> {
     pub contents: C,
     pub layers: L,
     pub kept: K,
-    /// Whether a client window is never seen through.
-    pub opaque: O,
+    /// The strength a client window has of its own.
+    pub opacity: O,
 }
 
 /// Rebuilds `scene` with what the stage's monitor shows; popups and what is
@@ -416,14 +416,14 @@ where
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     L: FnMut(Plane, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let Sources {
         paint,
         mut contents,
         mut layers,
         mut kept,
-        opaque,
+        opacity,
     } = sources;
     let Stage {
         layout,
@@ -457,7 +457,7 @@ where
     let workspace = shown.and_then(found);
     scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
     let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
-    closing(elements, stage, &mut kept, &opaque);
+    closing(elements, stage, &mut kept, &opacity);
     elements.extend(ring);
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);

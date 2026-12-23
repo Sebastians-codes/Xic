@@ -49,6 +49,10 @@ pub struct Toplevel {
     pub shape: Shape,
     /// What it was told last.
     pub told: Option<Shape>,
+    /// The window rules that matched it, once mapped.
+    pub ruled: crate::rules::Matched,
+    /// It mapped with no app id or title yet: they are looked up again.
+    pub unnamed: bool,
 }
 
 impl Toplevel {

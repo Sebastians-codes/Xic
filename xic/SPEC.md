@@ -63,6 +63,25 @@ the M2 layout spec and the default `config.rs`.
 - Under the fullscreen window that has the focus floats are not seen, its own
   dialogs apart.
 
+## Window rules
+
+- A rule names windows by app id and title (the whole, or with `*` for any
+  text), whether they are dialogs and whether they are X11's. All it names must
+  hold. It sets: floating or tiled, a float's size and place, the workspace or
+  monitor, fullscreen, opacity, no focus on opening, and being kept from screen
+  shares. Of two that set the same, the later wins.
+- Rules are looked up as a window opens, and once more if its app id or title
+  comes after that. What is done with a window afterwards stands.
+- A window opened on another workspace or monitor does not take the user there.
+  One opened without focus has it anyway where it is alone.
+- Kept from shares, a window is solid black in screen shares and screenshots,
+  and its popups are not in them: black shows the one sharing that something is
+  there, and gives away nothing of what lies beneath.
+- `xic windows` lists each window's app id and title and the rules that
+  matched, numbered from 1 as in `config/rules.rs`.
+- Shipped: picture-in-picture floats in the bottom right corner without focus;
+  file pickers and calculators float.
+
 ## Scratchpad
 
 - A window sent to the scratchpad is on no workspace: unseen, suspended and

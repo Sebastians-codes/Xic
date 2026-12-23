@@ -4,6 +4,7 @@
 mod floating;
 mod focus;
 mod movement;
+mod open;
 mod scratch;
 mod sizing;
 mod windows;
@@ -16,6 +17,8 @@ use crate::effects::Effect;
 use crate::geom::{Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
+
+pub use open::{Change, Dest, Opening, Place};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Horizontal {
@@ -40,6 +43,13 @@ pub enum Action {
     OpenFloating {
         parent: Option<WindowId>,
         size: Size,
+    },
+    /// A window opens as a rule says.
+    Open(Opening),
+    /// An open window is put as a rule that came late says.
+    Change {
+        window: WindowId,
+        to: Change,
     },
     /// The focused window leaves the strip to float, or goes back.
     ToggleFloating,
@@ -171,6 +181,8 @@ impl Layout {
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
             Action::Tune(tune) => self.config.tune(tune),
             Action::OpenFloating { parent, size } => self.open_floating(parent, size, out),
+            Action::Open(how) => self.open_as(&how, out),
+            Action::Change { window, to } => self.change(window, &to),
             Action::ToggleFloating => self.toggle_floating(),
             Action::SetFloating { window, on } => self.set_floating(window, on),
             Action::PlaceFloating { window, rect } => self.place_floating(window, rect),

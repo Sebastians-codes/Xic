@@ -1,5 +1,6 @@
 //! Random action sequences with every invariant checked after each step.
 
+use crate::{Change, Dest, Opening, Place};
 use std::time::SystemTime;
 
 use super::*;
@@ -140,6 +141,42 @@ impl Run {
         Rect::new(at(9000) - 3000, at(4000) - 1000, at(5000), at(3000))
     }
 
+    fn opening(&mut self, size: Size) -> Opening {
+        Opening {
+            float: self.rng.below(2) == 0,
+            size,
+            place: self.place(),
+            parent: self.window().filter(|_| self.rng.below(2) == 0),
+            on: self.dest(),
+            focus: self.rng.below(2) == 0,
+        }
+    }
+
+    fn change(&mut self, size: Size) -> Change {
+        Change {
+            float: [None, Some(true), Some(false)][self.rng.below(3)],
+            size: (self.rng.below(2) == 0).then_some(size),
+            place: self.place(),
+            on: self.dest(),
+        }
+    }
+
+    fn place(&mut self) -> Option<Place> {
+        let at = (self.rng.below(101) as u8, self.rng.below(101) as u8);
+        (self.rng.below(2) == 0).then_some(at)
+    }
+
+    fn dest(&mut self) -> Option<Dest> {
+        let workspace = WorkspaceId(self.rng.below(12));
+        let monitor = [name_a(), name_b()][self.rng.below(2)].id.clone();
+        [
+            None,
+            Some(Dest::Workspace(workspace)),
+            Some(Dest::Monitor(monitor)),
+        ][self.rng.below(3)]
+        .clone()
+    }
+
     fn floating(&mut self) -> Action {
         let size = Size {
             w: 1 + self.rng.below(3000) as i32,
@@ -149,7 +186,12 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(12) {
+        match self.rng.below(14) {
+            12 if self.windows.len() < WINDOWS => Action::Open(self.opening(size)),
+            13 => Action::Change {
+                window,
+                to: self.change(size),
+            },
             10 => Action::SendToScratchpad,
             11 => Action::ToggleScratchpad,
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {

@@ -120,6 +120,12 @@ the passed-in clock, never real time.
   sight is turned to first; docking or closing ends its membership.
 - Activation shows a hidden one; monitors coming and going leave it.
 
+## Opening as a rule says (`tests/opening.rs`)
+
+- A float goes where its share of the room says; a window opened elsewhere
+  leaves the user; a monitor means what it shows; without focus, the focus
+  stays; a late change moves and places an open window.
+
 ## Floating (`tests/floating.rs`)
 
 - Toggling floats the focused window centred at a sensible size, and puts it back

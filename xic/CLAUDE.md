@@ -280,6 +280,17 @@ first commit. For X11, `xwayland-satellite` 0.8.3 asks only for a window
 exactly an output's size as it creates it, or on a `_NET_WM_STATE` client
 message; the property a program sets before mapping it never reads.
 
+## Window rules
+
+`config/rules.rs`, matched in `rules.rs` as a window maps and once more if its
+app id or title was missing then; never per frame. The server keeps what
+matched on the toplevel: opacity and hiding from shares are read there as a
+picture is composed, the rest goes to the layout with the wish to be taken in
+(`desktop/ruled.rs`). A capture composes with `compose(.., capture: true)`,
+which puts black for hidden windows: a new path that shows a window to a
+capture has to do the same. The library starts with no rules, so tests say
+their own (`EventLoop::use_rules`).
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never
@@ -323,8 +334,9 @@ takes as the stream's start.
 
 ## Control socket
 
-`xic dump` and `xic set` talk to `$XDG_RUNTIME_DIR/xic-<wayland name>.sock`
-(owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump,
+`xic dump`, `xic windows` and `xic set` talk to
+`$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
+for what xic starts). It offers the dump, the windows' names and matched rules,
 live settings and `xic trace SECONDS frames|latency`, which has the running
 xic write that trace to its log and ends by itself (`event_loop/traced.rs`;
 60 s at most), and must never offer more: privileged things stay behind
