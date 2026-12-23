@@ -23,6 +23,16 @@ fn plain(code: u32) -> Option<Action> {
 }
 
 impl Desktop {
+    /// The connector of the monitor whose overview is to be told what of it
+    /// is free.
+    pub fn overview_wants_room(&self) -> Option<&str> {
+        self.layout.overview_wants_room()
+    }
+
+    pub fn set_overview_room(&mut self, room: layout::Rect) {
+        self.layout.set_overview_room(room);
+    }
+
     /// Whether what a point's monitor shows is drawn small, wholly or on the
     /// way there or back.
     pub fn zoomed_at(&self, at: Point) -> bool {

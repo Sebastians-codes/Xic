@@ -22,9 +22,19 @@ pub fn parse(object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> 
 
 impl TestClient {
     pub fn layer_surface(&mut self, shell_id: u32, surface: u32, layer: u32) -> u32 {
+        self.named_layer_surface(shell_id, surface, layer, "test")
+    }
+
+    pub fn named_layer_surface(
+        &mut self,
+        shell_id: u32,
+        surface: u32,
+        layer: u32,
+        namespace: &str,
+    ) -> u32 {
         let id = self.new_object(Iface::ZwlrLayerSurfaceV1);
         self.send(|out| {
-            shell::req::get_layer_surface(out, shell_id, id, surface, None, layer, "test")
+            shell::req::get_layer_surface(out, shell_id, id, surface, None, layer, namespace)
         });
         id
     }

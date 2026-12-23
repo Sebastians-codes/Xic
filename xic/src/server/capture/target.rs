@@ -23,11 +23,10 @@ pub enum Target {
 fn duplicate(dmabuf: &Dmabuf) -> io::Result<Dmabuf> {
     let plane = |p: &Plane| {
         Ok::<_, io::Error>(Plane {
-            fd: Arc::new(p.fd.try_clone()?),
+            // On the client's account while it is held.
+            fd: Arc::new(p.fd.duplicate()?),
             offset: p.offset,
             stride: p.stride,
-            // A descriptor of ours on the client's account while it is held.
-            counted: p.counted.clone(),
         })
     };
     Ok(Dmabuf {

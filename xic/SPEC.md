@@ -141,10 +141,13 @@ the M2 layout spec and the default `config.rs`.
 Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
 one above another: those with windows, the focused one and, if that has
 windows, one empty one to drop on (the next under the last, or else over the
-first). Each is drawn with its strip as it is, over the dimmed wallpaper;
-windows stay live and keep their sizes. How small depends on what there is
-to show: with one workspace in use and a narrow strip they are drawn large
-(at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
+first). The rows keep to what xiq's bar and dock leave, centred in it, as
+they showed when it opened; a hidden one takes no room, and one that shows or
+hides meanwhile moves nothing. Each is drawn with its strip as it is, over
+the dimmed wallpaper; windows stay live and keep their sizes. How small
+depends on what there is to show: with one workspace in use and a narrow
+strip they are drawn large (a row at most 0.7 of the height the bar and dock
+leave), with more workspaces or wider strips smaller (at least 0.3 of it),
 and past that the rows scroll. Each lies on its own soft panel with a line
 around it, the current one's wider and in the focus ring's colour. As windows
 come and go a row and its panel glide to their new middle, and they stay
@@ -236,7 +239,11 @@ hidden from them has one, as with Alt+Tab's cards.
   titles read over a white window.
   Shares and screenshots see a window hidden from them as a black card, and
   no icons or titles at all while it has a card, and after that until the
-  shell has changed or unmapped its surface, which may have its title still.
+  shell has unmapped its surface or drawn it anew, which may have its title
+  still: xic configures the surface again after the new cards, and only a
+  commit made after that configure's acknowledgement counts. It may cross an
+  unmap: a configure sent before one may be acknowledged after it, and lets
+  the surface map again.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.

@@ -16,6 +16,7 @@ mod motion;
 mod movement;
 mod opening;
 mod overview;
+mod overview_room;
 mod pin;
 mod placement;
 mod random;
