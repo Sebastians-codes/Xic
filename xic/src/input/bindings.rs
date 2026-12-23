@@ -19,6 +19,7 @@ pub mod key {
     /// The key above Tab, whatever a keymap prints on it.
     pub const GRAVE: u32 = 41;
     pub const Q: u32 = 16;
+    pub const S: u32 = 31;
     pub const R: u32 = 19;
     pub const O: u32 = 24;
     pub const D: u32 = 32;
@@ -344,6 +345,7 @@ fn plain(code: u32) -> Option<Action> {
         key::F => Action::TogglePinFull,
         key::Q => Action::CloseFocused,
         key::V => Action::ToggleFloating,
+        key::S => Action::ToggleScratchpad,
         _ => Action::FocusWorkspace(workspace(code)?),
     })
 }
@@ -361,6 +363,7 @@ fn shifted(code: u32) -> Option<Action> {
         key::DOT => stay(Horizontal::Right),
         key::F => Action::ToggleFullscreen,
         key::V => Action::ToggleFloatingFocus,
+        key::S => Action::SendToScratchpad,
         _ => Action::MoveColumnToWorkspace(workspace(code)?),
     })
 }

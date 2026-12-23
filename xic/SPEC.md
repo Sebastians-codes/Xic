@@ -66,6 +66,37 @@ the M2 layout spec and the default `config.rs`.
 - Under the fullscreen window that has the focus floats are not seen, its own
   dialogs apart.
 
+## Window rules
+
+- A rule names windows by app id and title (the whole, or with `*` for any
+  text), whether they are dialogs and whether they are X11's. All it names must
+  hold. It sets: floating or tiled, a float's size and place, the workspace or
+  monitor, fullscreen, opacity, no focus on opening, and being kept from screen
+  shares. Of two that set the same, the later wins.
+- Rules are looked up as a window opens, and once more for an app id or title
+  that comes only after that. What is done with a window afterwards stands.
+- A float a rule gives no place is in the middle as a dialog is, and stays
+  there until it is moved or sized by hand.
+- A window opened on another workspace or monitor does not take the user there.
+  One opened without focus has it anyway where it is alone.
+- Kept from shares, a window is solid black in screen shares and screenshots,
+  and its popups are not in them: black shows the one sharing that something is
+  there, and gives away nothing of what lies beneath.
+- `xic windows` lists each window's app id and title and the rules that
+  matched, numbered from 1 as in `config/rules.rs`.
+- Shipped: picture-in-picture floats in the bottom right corner without focus;
+  file pickers and calculators float.
+
+## Scratchpad
+
+- A window sent to the scratchpad is on no workspace: unseen, suspended and
+  asked for no frames. Closing and asking for attention still reach it.
+- Mod+S brings the next one as a float in the middle of the focused monitor, at
+  the size it had as a float. With one in sight it turns to that one, and with
+  it focused sends it off again, to the back of the queue: several take turns.
+  With all of them in sight elsewhere, it brings one here.
+- Mod+V on one puts it on the strip, and it is the scratchpad's no more.
+
 ## Dragging with the mouse
 
 - **Mod+right drag on a tile resizes it:** its column's width by the side
@@ -117,6 +148,8 @@ the M2 layout spec and the default `config.rs`.
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
+| Mod+Shift+S | send the focused window to the scratchpad |
+| Mod+S | bring a scratchpad window, or send it off again |
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |

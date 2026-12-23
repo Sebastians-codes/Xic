@@ -2,6 +2,7 @@
 //! wishes go out of the server, orders come in.
 
 use crate::input::touchpad::Gesture;
+use crate::rules::Set;
 use crate::shell::XdgId;
 
 use super::ClientId;
@@ -35,6 +36,8 @@ pub struct About {
     /// It floats by itself, centred on `parent` if it has one.
     pub dialog: bool,
     pub parent: Option<WindowRef>,
+    /// What the window rules set.
+    pub set: Set,
     /// A hash of its app id; 0 with none.
     pub app: u64,
 }
@@ -71,6 +74,11 @@ pub enum Wish {
         app: u64,
     },
     Unmapped(WindowRef),
+    /// Rules match a mapped window that did not before.
+    Ruled {
+        window: WindowRef,
+        set: Set,
+    },
     /// A monitor, by its backend's number, is to be scaled, in 120ths.
     Scale {
         monitor: u32,

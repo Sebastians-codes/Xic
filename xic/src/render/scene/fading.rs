@@ -57,20 +57,20 @@ pub(super) fn closing(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     kept: &mut impl FnMut(WindowRef, Rect, &mut Vec<Element>),
-    opaque: &impl Fn(WindowRef) -> bool,
+    opacity: &impl Fn(WindowRef) -> Option<f32>,
     of: impl Fn(&fades::Closing) -> bool,
 ) {
     for (closing, shown) in here(stage).filter(|(c, _)| of(c)) {
         let rect = local(closing.rect, stage.origin);
         let painted = match closing.gone {
             Gone::Client(window) => Paint::Client {
-                opaque: opaque(window),
+                opacity: opacity(window),
             },
             Gone::Demo { colour, number } => Paint::Demo { colour, number },
         };
         let mut how = effects(&stage.look, false, closing.fullscreen);
-        if matches!(painted, Paint::Client { opaque: true }) {
-            how.1 = 1.0;
+        if let Paint::Client { opacity: Some(own) } = painted {
+            how.1 = own;
         }
         let from = elements.len();
         // A float's shadow falls on the windows beneath it.

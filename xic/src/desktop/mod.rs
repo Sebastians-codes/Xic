@@ -15,6 +15,7 @@ mod locked;
 mod monitors;
 mod pointer;
 mod repeat;
+mod ruled;
 pub mod settings;
 mod settling;
 mod switcher;
@@ -346,8 +347,7 @@ impl Desktop {
         }
     }
 
-    /// Whether a fullscreen window is over the top layer of the monitor of
-    /// this connector.
+    /// Whether a fullscreen window is over the top layer of this connector's monitor.
     pub fn covers_top(&self, connector: &str) -> bool {
         let monitor = self.monitors.named(connector);
         monitor.is_some_and(|m| scene::covers_top(&self.layout, m.name()))
@@ -363,7 +363,7 @@ impl Desktop {
     pub fn cover(&self, connector: &str) -> Cover {
         let found = self.monitors.named(connector);
         found.map_or(Cover::Nothing, |m| {
-            scene::cover(self.stage(m), |window| self.paint(window, &|_| false))
+            scene::cover(self.stage(m), |window| self.paint(window, &|_| None))
         })
     }
 
@@ -437,11 +437,11 @@ impl Desktop {
         scene: &mut Scene,
         contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) {
-        self.compose_with(OWN, scene, contents, |_, _| {}, |_| false, |_, _, _| {});
+        self.compose_with(OWN, scene, contents, |_, _| {}, |_| None, |_, _, _| {});
     }
 
     /// The same with `layers` appending what lies on each plane, among the
-    /// monitors too, `opaque` naming the windows that are never seen through,
+    /// monitors too, `opacity` giving the windows that have their own strength,
     /// and `kept` appending what a closed client window last showed. A monitor
     /// that is not there has an empty scene.
     pub fn compose_with(
@@ -450,7 +450,7 @@ impl Desktop {
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
         layers: impl FnMut(Plane, &mut Vec<Element>),
-        opaque: impl Fn(WindowRef) -> bool,
+        opacity: impl Fn(WindowRef) -> Option<f32>,
         kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     ) {
         let clients = &self.clients;
@@ -462,7 +462,7 @@ impl Desktop {
         };
         let stage = self.stage(monitor);
         let sources = scene::Sources {
-            paint: |window| self.paint(window, &opaque),
+            paint: |window| self.paint(window, &opacity),
             contents: |window, rect, popups, out: &mut Vec<Element>| {
                 if let Some(client) = clients.of(window) {
                     contents(client, rect, popups, out);
@@ -470,7 +470,7 @@ impl Desktop {
             },
             layers,
             kept,
-            opaque: &opaque,
+            opacity: &opacity,
         };
         scene::build(scene, stage, sources);
         self.frame_hold = None;

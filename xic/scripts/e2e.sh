@@ -7,7 +7,8 @@
 #   e2e.sh [vulkan] [cpu]    which renderers (default both)
 # Needs kwin_wayland, dbus-run-session, ghostty, foot, xwayland-satellite,
 # glxgears, grim, wl-clipboard and python with gi.
-# Logs and screenshots stay in $XIC_E2E_DIR (default ~/.cache/xic/e2e).
+# Logs and screenshots stay in $XIC_E2E_DIR, or else in a folder of the run's
+# own under ~/.cache/xic/e2e, deleted after a day.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/lib.sh
@@ -22,9 +23,13 @@ python3 -I -c 'from gi.repository import Gio' 2>/dev/null ||
 cargo build --release --bin xic
 # XIC_E2E_XIC runs another build of xic, such as an older one to compare.
 xic=${XIC_E2E_XIC:-$(target_dir)/release/xic}
-keep=${XIC_E2E_DIR:-$HOME/.cache/xic/e2e}
-mkdir -p "$keep"
-rm -f "$keep"/*.log "$keep"/*.ppm
+keep=${XIC_E2E_DIR:-}
+if [[ -n $keep ]]; then
+    mkdir -p "$keep"
+    rm -f "$keep"/*.log "$keep"/*.ppm
+else
+    keep=$(run_folder "$HOME/.cache/xic/e2e")
+fi
 # Short, because socket paths are limited, and never on the current session.
 run=$(mktemp -d "${XDG_RUNTIME_DIR:?}/xic-e2e.XXXXXX")
 

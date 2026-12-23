@@ -78,11 +78,11 @@ fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rec
         now: Duration::ZERO,
     };
     let sources = Sources {
-        paint: |_| Paint::Client { opaque: false },
+        paint: |_| Paint::Client { opacity: None },
         contents: |window, rect, popups, _: &mut Vec<Element>| asked.push((window, rect, popups)),
         layers: |_, _: &mut Vec<Element>| {},
         kept: |_, _, _: &mut Vec<Element>| {},
-        opaque: |_| false,
+        opacity: |_| None,
     };
     build(&mut scene, stage, sources);
     (scene, asked)
@@ -140,7 +140,7 @@ fn what_is_asked_for_among_the_monitors_is_brought_to_the_one_drawn() {
     let mut scene = Scene::default();
     let global = layout.placement(windows[1]).expect("placed").rect;
     let sources = Sources {
-        paint: |_| Paint::Client { opaque: false },
+        paint: |_| Paint::Client { opacity: None },
         contents: |_, rect, popups: bool, out: &mut Vec<Element>| {
             if !popups {
                 out.push(Element::new(Content::Fill, rect, 7));
@@ -152,7 +152,7 @@ fn what_is_asked_for_among_the_monitors_is_brought_to_the_one_drawn() {
             }
         },
         kept: |_, _, _: &mut Vec<Element>| {},
-        opaque: |_| false,
+        opacity: |_| None,
     };
     build(&mut scene, stage, sources);
     let at = |colour| {
@@ -179,7 +179,7 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
     };
     let marked = |colour| Element::new(Content::Fill, Rect::new(1, 1, 2, 2), colour);
     let sources = Sources {
-        paint: |_| Paint::Client { opaque: false },
+        paint: |_| Paint::Client { opacity: None },
         contents: |_, _, popups, out: &mut Vec<Element>| {
             out.push(marked(if popups { 3 } else { 1 }));
         },
@@ -189,7 +189,7 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
             out.push(marked(if other { 4 } else { 2 }));
         },
         kept: |_, _, _: &mut Vec<Element>| {},
-        opaque: |_| false,
+        opacity: |_| None,
     };
     build(&mut scene, stage, sources);
     scene
@@ -308,7 +308,7 @@ fn hidden(layout: &Layout, fades: &Fades, now: Duration) -> Cover {
         fades,
         now,
     };
-    cover(stage, |_| Paint::Client { opaque: false })
+    cover(stage, |_| Paint::Client { opacity: None })
 }
 
 #[test]

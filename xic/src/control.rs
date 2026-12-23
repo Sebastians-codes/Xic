@@ -1,4 +1,4 @@
-//! What `xic dump`, `xic set` and `xic trace` say to a running xic over its control
+//! What `xic dump`, `xic windows`, `xic set` and `xic trace` say to a running xic over its control
 //! socket, and hear back. One request, a line, per connection; one reply, then
 //! the connection ends. Pure: text in, text out.
 
@@ -36,6 +36,8 @@ impl Trace {
 pub enum Request {
     /// The state as text.
     Dump,
+    /// The open windows, and the rules that matched each.
+    Windows,
     /// The settings and what they are.
     List,
     Set {
@@ -67,6 +69,7 @@ impl Request {
     pub fn line(&self) -> Option<String> {
         let line = match self {
             Request::Dump => "dump".to_owned(),
+            Request::Windows => "windows".to_owned(),
             Request::List => "set".to_owned(),
             Request::Set { key, value } => {
                 if key.is_empty() || key.contains(' ') || value.trim().is_empty() {
@@ -85,6 +88,7 @@ impl Request {
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
         match (verb, rest.split_once(' ')) {
             ("dump", None) if rest.is_empty() => Ok(Request::Dump),
+            ("windows", None) if rest.is_empty() => Ok(Request::Windows),
             ("set", None) if rest.is_empty() => Ok(Request::List),
             ("set", Some((key, value))) => Ok(Request::Set {
                 key: key.to_owned(),
@@ -92,7 +96,7 @@ impl Request {
             }),
             ("set", None) => Err(format!("{rest} needs a value")),
             ("trace", Some((seconds, what))) => Request::trace(seconds, what),
-            _ => Err("only dump, set and trace are offered here".to_owned()),
+            _ => Err("only dump, windows, set and trace are offered here".to_owned()),
         }
     }
 }

@@ -117,7 +117,7 @@ impl EventLoop {
         draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T,
     ) -> T {
         let mut scene = Scene::default();
-        compose(&mut self.desktop, &self.server, number, &mut scene);
+        compose(&mut self.desktop, &self.server, number, &mut scene, false);
         self.show_pointer(number, &mut scene);
         let mut pixels = self.server.pixels();
         let drawn = draw(&scene, &mut pixels);
@@ -133,7 +133,7 @@ impl EventLoop {
     pub fn scanned_out(&mut self, number: u32, plane: Option<&mut Sprite>) -> Option<SurfaceKey> {
         let may = self.desktop.may_scan_out(number);
         let mut scene = Scene::default();
-        compose(&mut self.desktop, &self.server, number, &mut scene);
+        compose(&mut self.desktop, &self.server, number, &mut scene, false);
         self.add_pointer_apart(number, &mut scene, |_, pointer, pixels| {
             plane.is_some_and(|p| pointer.is_empty() || p.draw(pointer, pixels).is_some())
         });
