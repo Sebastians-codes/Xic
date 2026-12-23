@@ -746,6 +746,66 @@ mod tests {
     }
 
     #[test]
+    fn a_dodging_bar_makes_way_only_for_a_float_that_reaches_it() {
+        use crate::services::compositor::{Window, Workspace};
+        for style in [STYLE_NOTCH, STYLE_FLOAT] {
+            let mut app = two_monitors(style, 2);
+            app.model.comp.workspaces.push(Workspace { id: 1, idx: 1, name: String::new(), output: "A".into(), active: true, urgent: false });
+            let float = Window { ws_id: Some(1), floating: true, rect: Some([760, 400, 400, 300]), ..Default::default() };
+            app.model.comp.windows.push(float);
+            assert!(!app.clock_tucked(0), "clear of it: {style}");
+            app.model.comp.windows[0].rect = Some([760, 10, 400, 300]);
+            assert!(app.clock_tucked(0), "under it: {style}");
+        }
+    }
+
+    /// A float shaken by a pixel at the edge of what made way for it leaves
+    /// it away: it comes back once the float is some way clear.
+    #[test]
+    fn a_float_shaking_at_the_edge_does_not_slide_bar_or_dock_to_and_fro() {
+        use crate::services::compositor::{Window, Workspace};
+        for style in [STYLE_NOTCH, STYLE_FLOAT] {
+            let mut app = two_monitors(style, 2);
+            app.model.comp.workspaces.push(Workspace { id: 1, idx: 1, name: String::new(), output: "A".into(), active: true, urgent: false });
+            app.model.comp.windows.push(Window { ws_id: Some(1), floating: true, ..Default::default() });
+            let at = |app: &mut AppState, y: u32| {
+                app.model.comp.windows[0].rect = Some([760, y as i32, 400, 300]);
+                app.step_tuck(0.0);
+                app.outs[0].tuck.as_ref().map(|t| t.target())
+            };
+            assert_eq!(at(&mut app, N::BAR_H), Some(0.0), "ending where it begins is clear: {style}");
+            for y in [N::BAR_H - 1, N::BAR_H, N::BAR_H - 1, N::BAR_H + 1] {
+                assert_eq!(at(&mut app, y), Some(1.0), "{y}: {style}");
+            }
+            assert_eq!(at(&mut app, N::BAR_H + 20), Some(0.0), "well clear: {style}");
+        }
+        let mut app = two_monitors(STYLE_FULL, 0);
+        (app.outs[0].geom_w, app.outs[0].geom_h) = (1920, 1080);
+        app.dock.enabled = true;
+        app.dock.mode = crate::app::dock::Mode::Dodge;
+        app.model.comp.workspaces.push(Workspace { id: 1, idx: 1, name: String::new(), output: "A".into(), active: true, urgent: false });
+        app.model.comp.windows.push(Window { ws_id: Some(1), app_id: "foot".into(), floating: true, ..Default::default() });
+        let at = |app: &mut AppState, bottom: i32| {
+            app.model.comp.windows[0].rect = Some([760, bottom - 300, 400, 300]);
+            app.step_dock(0.0);
+            app.outs[0].dock.ext.as_ref().map(|t| t.target())
+        };
+        let top = 1080 - crate::app::dock::THICK as i32;
+        assert_eq!(at(&mut app, top), Some(1.0), "ending where it begins is clear");
+        for bottom in [top + 1, top, top + 1, top - 1] {
+            assert_eq!(at(&mut app, bottom), Some(0.0), "{bottom}");
+        }
+        assert_eq!(at(&mut app, top - 20), Some(1.0), "well clear");
+        // The launcher takes the dock's edge for a while: a float near it,
+        // which never reached it, does not keep it away afterwards.
+        assert_eq!(at(&mut app, top - 4), Some(1.0));
+        (app.l_out, app.launcher.open) = (Some(0), true);
+        assert_eq!(at(&mut app, top - 4), Some(0.0), "the launcher's");
+        app.launcher.open = false;
+        assert_eq!(at(&mut app, top - 4), Some(1.0), "back");
+    }
+
+    #[test]
     fn a_pill_on_its_way_out_keeps_the_loop_stepping() {
         let mut app = two_monitors(STYLE_FLOAT, 0);
         app.step_tuck(0.0);

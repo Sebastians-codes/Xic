@@ -52,6 +52,16 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
             output: output.to_owned(),
             chosen,
         },
+        Event::Place {
+            window,
+            x,
+            y,
+            width,
+            height,
+        } => Seen::Place {
+            window,
+            at: (x, y, width, height),
+        },
         Event::Card {
             window,
             x,

@@ -72,6 +72,26 @@ pub struct CompState {
 }
 
 impl CompState {
+    /// Whether this differs from `was` in where windows lie, and in nothing
+    /// else.
+    pub fn only_moved_from(&self, was: &CompState) -> bool {
+        let but_place = |a: &Window, b: &Window| {
+            a.id == b.id
+                && a.title == b.title
+                && a.app_id == b.app_id
+                && a.workspace == b.workspace
+                && a.ws_id == b.ws_id
+                && a.focused == b.focused
+                && a.floating == b.floating
+        };
+        self.workspaces == was.workspaces
+            && self.title == was.title
+            && self.focused_output == was.focused_output
+            && self.fullscreen == was.fullscreen
+            && self.windows.len() == was.windows.len()
+            && self.windows.iter().zip(&was.windows).all(|(a, b)| but_place(a, b))
+    }
+
     /// The workspaces shown on one output's bar, in order.
     pub fn on_output<'a>(&'a self, output: &'a str) -> impl Iterator<Item = &'a Workspace> + 'a {
         self.workspaces.iter().filter(move |w| w.output == output)
@@ -130,6 +150,11 @@ pub trait Backend {
     /// Whether the screen was unlocked since this was last asked, where the
     /// compositor drops what it is asked for while locked.
     fn unlocked(&mut self) -> bool {
+        false
+    }
+    /// Whether the news [`Backend::on_readable`] last told of was of where
+    /// windows lie, and nothing else: nothing shows that by itself.
+    fn only_moved(&self) -> bool {
         false
     }
     fn state(&self) -> &CompState;

@@ -1,7 +1,7 @@
 //! The desktop's side of xic's shell protocol: what the layout shows it, and
 //! doing what it asks.
 
-use layout::{Action, WindowId, WorkspaceId};
+use layout::{Action, Rect, WindowId, WorkspaceId};
 
 use super::Desktop;
 use crate::handlers::xic_shell_v1;
@@ -57,6 +57,7 @@ impl Desktop {
                     client: self.clients.of(window),
                     workspace: at as u32 + 1,
                     state: state | if focused { FOCUSED } else { 0 },
+                    place: (state == FLOATING).then(|| self.place_of(window)).flatten(),
                     ..WindowInfo::default()
                 });
             }
@@ -68,6 +69,15 @@ impl Desktop {
             .push_str(focused.map_or("", |m| &m.connector));
         self.write_cards(&mut into.cards);
         self.write_settings(into);
+    }
+
+    /// Where a floating window rests, from its output's corner.
+    fn place_of(&self, window: WindowId) -> Option<Rect> {
+        let mut rect = self.layout.placement(window)?.rect;
+        let output = self.layout.host_info(self.layout.workspace_of(window)?)?;
+        rect.loc.x -= output.rect.loc.x;
+        rect.loc.y -= output.rect.loc.y;
+        Some(rect)
     }
 
     pub(super) fn number_of(&self, window: WindowId) -> u32 {
