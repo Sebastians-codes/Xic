@@ -371,3 +371,49 @@ fn a_row_s_panel_goes_with_its_strip_as_the_view_scrolls() {
     assert!(xs.windows(2).all(|w| w[0] <= w[1]), "{xs:?}");
     assert_eq!(desk.focus(), Some(windows[5]));
 }
+
+/// The panel reaches to where the monitor or the strip's ends are drawn,
+/// whichever is further out, to the pixel or two.
+fn hugs(desk: &Desk, first: WindowId, last: WindowId) {
+    let panel = desk.layout.overview_backdrop(ws(1)).unwrap();
+    let screen = drawn(desk, 1);
+    let left = screen.loc.x.min(seen(desk, first).loc.x);
+    let right = screen.right().max(seen(desk, last).right());
+    let off = (panel.loc.x - left, panel.right() - right);
+    assert!(off.0.abs() <= 2 && off.1.abs() <= 2, "{off:?} {panel:?}");
+}
+
+#[test]
+fn a_row_s_panel_goes_with_a_strip_the_fingers_slide_and_let_go() {
+    for count in [4, 12] {
+        for velocity in [0.0, 1500.0] {
+            let mut desk = Desk::with(Config {
+                animate_windows: true,
+                default_width: 0.5,
+                ..config(5)
+            });
+            let windows: Vec<WindowId> = (0..count).map(|_| desk.open()).collect();
+            open(&mut desk);
+            let (first, last) = (windows[0], windows[count - 1]);
+            desk.act_moving(Action::Grab(Swipe::Strip));
+            for _ in 0..50 {
+                desk.now += Duration::from_millis(6);
+                desk.act_moving(Action::Drag(12.0));
+                desk.act_moving(Action::Tick);
+                hugs(&desk, first, last);
+            }
+            desk.act_moving(Action::LetGo {
+                velocity,
+                throw: Duration::from_millis(100),
+            });
+            for _ in 0..200 {
+                hugs(&desk, first, last);
+                if !desk.layout.animating() {
+                    break;
+                }
+                desk.tick(Duration::from_millis(6));
+            }
+            assert!(!desk.layout.animating());
+        }
+    }
+}

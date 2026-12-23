@@ -35,19 +35,30 @@ impl Layout {
         let (Some(rect), Some(screen)) = (self.extent(ws), self.screen_of(ws)) else {
             return;
         };
-        let origin = screen.monitor.loc.x;
+        let (origin, width) = (screen.monitor.loc.x, screen.monitor.size.w);
+        // Under the fingers the strip goes where it is taken, and the row
+        // with it: a spring that started anew each tick would stand still.
+        let tied = self.holds(ws);
+        let view = self.workspaces[ws.0].view.motion;
+        let view = view.and_then(|m| m.sample(now)).map_or(0.0, |at| at.1);
         let aim = [rect.loc.x, rect.right()].map(|x| f64::from(x - origin));
         let mut held = self.workspaces[ws.0].held.unwrap_or(Held {
             at: aim,
             aim,
             springs: None,
         });
-        if held.aim != aim && !still {
+        if tied {
+            (held.at, held.aim, held.springs) = (aim, aim, None);
+        } else if held.aim != aim && !still {
             let speed = held.springs.and_then(|s| {
                 let at = s.map(|s| s.sample(now));
                 Some([at[0]?.1, at[1]?.1])
             });
-            let speed = speed.unwrap_or([0.0; 2]);
+            // Let go of with a flick, the view is moving as the row sets off:
+            // so are the row's ends that lie on the strip's.
+            let edge = [0.0, f64::from(width)];
+            let flung = [0, 1].map(|i| if aim[i] == edge[i] { 0.0 } else { -view });
+            let speed = speed.unwrap_or(flung);
             held.aim = aim;
             let stiffness = self.config.spring_stiffness;
             let toward = |i: usize| Spring::new(held.at[i], speed[i], aim[i], stiffness, now);
