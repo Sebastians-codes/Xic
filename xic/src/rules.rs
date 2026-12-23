@@ -80,6 +80,11 @@ impl Set {
 
     /// Whether it says anything of where a window opens or what of it has the
     /// focus.
+    /// Whether it names where the window goes, which may be out of sight.
+    pub fn sends(&self) -> bool {
+        self.workspace.is_some() || self.monitor.is_some()
+    }
+
     pub fn arranges(&self) -> bool {
         let at = self.workspace.is_some() || self.monitor.is_some() || self.focus.is_some();
         at || self.float.is_some() || self.size.is_some() || self.place.is_some()

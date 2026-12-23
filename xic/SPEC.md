@@ -70,8 +70,8 @@ the M2 layout spec and the default `config.rs`.
   hold. It sets: floating or tiled, a float's size and place, the workspace or
   monitor, fullscreen, opacity, no focus on opening, and being kept from screen
   shares. Of two that set the same, the later wins.
-- Rules are looked up as a window opens, and once more if its app id or title
-  comes after that. What is done with a window afterwards stands.
+- Rules are looked up as a window opens, and once more for an app id or title
+  that comes only after that. What is done with a window afterwards stands.
 - A window opened on another workspace or monitor does not take the user there.
   One opened without focus has it anyway where it is alone.
 - Kept from shares, a window is solid black in screen shares and screenshots,
@@ -91,6 +91,36 @@ the M2 layout spec and the default `config.rs`.
   it focused sends it off again, to the back of the queue: several take turns.
   With all of them in sight elsewhere, it brings one here.
 - Mod+V on one puts it on the strip, and it is the scratchpad's no more.
+
+## Dragging with the mouse
+
+- **Mod+right drag on a tile resizes it:** its column's width by the side
+  nearest the pointer, and in a stack its height by the edge nearest, taking
+  from the window beyond that edge (the only edge with one in the first and
+  last row). The other side stays where it is, except where the strip ends:
+  there it moves, rather than leave a blank. A width so chosen is the
+  user's, as with `Mod+-`; a stack keeps its rows' proportions.
+- **Mod+left drag on a tile carries it:** it lifts out of the strip, keeps
+  its size and follows the pointer, a little see-through, while a hint shows
+  where it would land: a column of its own between two, or, over the middle
+  half of a column, above or below a window in it. It lands there on release,
+  on whichever monitor, in a column as wide as the one it left. Mod+V during
+  the drag keeps it floating instead. At a monitor's left or right side the
+  strip shows one column more every half second.
+- **Floats:** Mod+left drag moves one with the pointer, also to another
+  monitor. Mod+right drag sizes it by the side or corner nearest the pointer
+  (by thirds; the nearest corner from the middle), the far side staying put,
+  within the client's limits.
+- An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
+  the same while the button they were pressed with is down: a move carries a
+  tile or moves a float, a border resizes by that edge. The app loses the
+  pointer for as long, and does not hear the release.
+- A double Mod+right click gives the default size back: the default width and
+  even rows for a tile, a float's first size about its middle.
+- A click without a drag only focuses. Nothing else scrolls the strip.
+- The client sees neither the press nor the motion, and is asked for one size
+  at a time. Esc, the window closing or going fullscreen, and locking end a
+  drag; a carried window goes back where it was. It works through a game's pointer lock.
 
 ## Keybindings (Mod = Super)
 
@@ -121,6 +151,8 @@ the M2 layout spec and the default `config.rs`.
 | Mod+1..9, Mod+0 | focus workspace 1..10 |
 | Mod+Shift+1..0 | move column to workspace 1..10 |
 | Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |
+| Mod+left drag | move a float, or a tile to another place |
+| Mod+right drag | resize; double click: the default size |
 | Print / Shift+Print | screenshot (region / screen) |
 | Volume, mute, brightness, media keys | `xiq volume/brightness/media …` (also work while locked) |
 | Mic mute | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` (also while locked) |

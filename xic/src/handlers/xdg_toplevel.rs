@@ -1,6 +1,8 @@
 //! `xdg_toplevel`: a window. Interactive moving, resizing, maximizing and
 //! minimizing mean nothing on the strip; they are accepted and answered.
 
+use std::mem::take;
+
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
@@ -39,7 +41,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 title.clone_into(&mut t.title);
                 cx.shared.ipc.touch();
             }
-            renamed(cx, xdg);
+            let came =
+                toplevel(cx, xdg).is_some_and(|t| !title.is_empty() && take(&mut t.missing.1));
+            renamed(cx, xdg, came);
             Ok(())
         }
         Request::SetAppId { app_id } => {
@@ -49,7 +53,9 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 // Some apps are drawn otherwise.
                 cx.shared.changed = true;
             }
-            renamed(cx, xdg);
+            let came =
+                toplevel(cx, xdg).is_some_and(|t| !app_id.is_empty() && take(&mut t.missing.0));
+            renamed(cx, xdg, came);
             Ok(())
         }
         Request::SetParent { parent } => {
@@ -70,10 +76,40 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         Request::SetFullscreen { .. } => fullscreen(cx, xdg, true),
         Request::UnsetFullscreen => fullscreen(cx, xdg, false),
         Request::SetMaximized | Request::UnsetMaximized => answer(cx, xdg),
-        Request::ShowWindowMenu { .. }
-        | Request::Move { .. }
-        | Request::Resize { .. }
-        | Request::SetMinimized => Ok(()),
+        Request::Move { serial, .. } => {
+            grab(cx, xdg, serial, None);
+            Ok(())
+        }
+        Request::Resize { serial, edges, .. } => match edges {
+            // Top or bottom and left or right, not both of a pair.
+            0 => Ok(()),
+            1 | 2 | 4..=6 | 8..=10 => {
+                grab(cx, xdg, serial, Some(edges));
+                Ok(())
+            }
+            _ => Err(Fault::protocol(id, error::INVALID_RESIZE_EDGE, "no edge")),
+        },
+        Request::ShowWindowMenu { .. } | Request::SetMinimized => Ok(()),
+    }
+}
+
+/// Passes on a drag the client's own decorations begin, if it names the
+/// press whose button is still down.
+fn grab(cx: &mut Cx<'_>, xdg: XdgId, serial: u32, edges: Option<u32>) {
+    let seat = &cx.shared.seat;
+    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
+    let pressed = seat.press == Some((cx.client, serial));
+    let button = seat.pressed;
+    if mapped && pressed && seat.buttons.contains(&button) {
+        let window = WindowRef {
+            client: cx.client,
+            xdg,
+        };
+        cx.shared.wishes.push(Wish::Grab {
+            window,
+            button,
+            edges,
+        });
     }
 }
 
@@ -144,7 +180,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     };
     t.committed = size;
     t.ruled = ruled;
-    t.unnamed = t.app_id.is_empty() || t.title.is_empty();
+    t.missing = (t.app_id.is_empty(), t.title.is_empty());
     About {
         size,
         min: t.min,
@@ -170,10 +206,10 @@ fn matched(cx: &mut Cx<'_>, xdg: XdgId) -> Matched {
     Matched::of(rules, &facts)
 }
 
-/// Looks the rules up once more for a window that mapped without its names.
-fn renamed(cx: &mut Cx<'_>, xdg: XdgId) {
+/// Looks the rules up once more as a name `came` that a window mapped without.
+fn renamed(cx: &mut Cx<'_>, xdg: XdgId, came: bool) {
     let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
-    if !mapped || !toplevel(cx, xdg).is_some_and(|t| t.unnamed) {
+    if !mapped || !came {
         return;
     }
     let now = matched(cx, xdg);
@@ -185,7 +221,6 @@ fn renamed(cx: &mut Cx<'_>, xdg: XdgId) {
     let Some(t) = toplevel(cx, xdg) else {
         return;
     };
-    t.unnamed = t.app_id.is_empty() || t.title.is_empty();
     if let Some(set) = t.ruled.and(rules, now) {
         cx.shared.wishes.push(Wish::Ruled { window, set });
         cx.shared.changed = true;
@@ -209,7 +244,9 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
         return;
     };
     let was = std::mem::replace(&mut t.committed, size);
-    if !settled {
+    // A size it has yet to hear of is on its way: what it draws is stale.
+    let untold = t.told.is_some_and(|told| told.size != t.shape.size);
+    if !settled || untold {
         return;
     }
     if size != t.shape.size && t.late.is_some_and(|late| late.contains(&size)) {

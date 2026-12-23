@@ -19,6 +19,8 @@ impl Layout {
         };
         let strip = &self.workspaces[ws.0];
         let (float, focus) = (self.is_floating(window), strip.float_focus);
+        // Out of a drag's hand, with the place it had before.
+        self.forget_carry(window);
         // Its size as a float is the one it comes back with.
         self.set_floating(window, true);
         let strip = &mut self.workspaces[ws.0];

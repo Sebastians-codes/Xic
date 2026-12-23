@@ -193,6 +193,22 @@ impl Server {
         size
     }
 
+    /// Our own cursor of the shape given, while the pointer drags a window,
+    /// and the usual one again after. Configures are paced for as long.
+    pub fn drag_cursor(&mut self, shape: Option<u32>) {
+        let dragged = shape.is_some();
+        match shape.map(Cursor::Shape) {
+            Some(cursor) if self.shared.cursor != cursor => {
+                self.reset_cursor();
+                self.shared.cursor = cursor;
+                self.shared.cursor_changed = true;
+            }
+            None if self.shared.paced => self.reset_cursor(),
+            _ => {}
+        }
+        self.shared.paced = dragged;
+    }
+
     /// The pointer moved to another client's surface or none: until that one
     /// says otherwise, it looks as usual.
     pub(super) fn reset_cursor(&mut self) {

@@ -84,6 +84,8 @@ pub enum Input {
     /// The screen is covered from now on, until a locker takes it over and
     /// unlocks.
     Cover,
+    /// The window rules of the config are looked up from now on.
+    Rules,
     /// A frame was shown.
     Frame,
     /// The backend has a keymap, of this size, for our clients.
@@ -400,6 +402,7 @@ impl EventLoop {
             Input::Plug(plug) => self.plug(&plug),
             Input::Unplug(number) => self.unplug(number),
             Input::Cover => self.server.cover(),
+            Input::Rules => self.use_rules(crate::config::RULES),
             Input::Frame => {
                 self.server.frame();
                 self.desktop.handle(Event::Frame, self.server.shared.now);

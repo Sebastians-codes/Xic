@@ -282,14 +282,27 @@ message; the property a program sets before mapping it never reads.
 
 ## Window rules
 
-`config/rules.rs`, matched in `rules.rs` as a window maps and once more if its
-app id or title was missing then; never per frame. The server keeps what
+`config/rules.rs`, matched in `rules.rs` as a window maps and once more for an
+app id or title it lacked then; never per frame. The server keeps what
 matched on the toplevel: opacity and hiding from shares are read there as a
 picture is composed, the rest goes to the layout with the wish to be taken in
 (`desktop/ruled.rs`). A capture composes with `compose(.., capture: true)`,
 which puts black for hidden windows: a new path that shows a window to a
-capture has to do the same. The library starts with no rules, so tests say
-their own (`EventLoop::use_rules`).
+capture has to do the same. A closed window that fades out has no toplevel:
+what it was to be shown as is kept with it (`server/remains.rs`). The library
+starts with no rules, so tests say their own (`EventLoop::use_rules`);
+`start_look` takes the config's by an input, which recordings hold.
+
+## Drags
+
+The grab (`desktop/grab/`, pure) asks the layout for one change per picture,
+and while it drags a configure waits for the one before (`shared.paced`,
+`Serials::outstanding`); so `follow_size` must not take a size drawn late for
+the client resizing itself. A Mod drag's press and release never reach the
+server; one an app starts (`xdg_toplevel.move`/`resize`) must let the release
+through, or the server holds the button as down (the app, its pointer gone,
+does not hear it). A lifted tile is a float the layout
+marks `carried` (`layout/src/actions/carry.rs`), which also gives the drop hint.
 
 ## Screen capture
 

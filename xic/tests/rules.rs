@@ -7,9 +7,12 @@ use std::os::unix::fs::FileExt;
 
 use client::{Shell, TestClient, Window, screen};
 use layout::{Placement, Size, WindowId, WorkspaceId};
+use std::time::Duration;
 use wire::proto::xdg_surface;
 use wire::proto::xdg_toplevel::{self, state};
+
 use xic::backend::Event;
+use xic::config;
 use xic::event_loop::{EventLoop, Input};
 use xic::render::scene::{Content, Element};
 use xic::rules::{Rule, Set};
@@ -215,7 +218,7 @@ fn accepts_black_for_a_screen_share_where_the_monitor_shows_a_hidden_window() {
     c.commit(window.surface);
     c.roundtrip(&mut server);
     while server.desktop().animating() {
-        server.advance(std::time::Duration::from_millis(16));
+        server.advance(Duration::from_millis(16));
         server.frame();
     }
 
@@ -238,4 +241,119 @@ fn accepts_black_for_a_screen_share_where_the_monitor_shows_a_hidden_window() {
     let mut pixel = [0; 4];
     file.read_exact_at(&mut pixel, middle as u64 * 4).unwrap();
     assert_eq!(u32::from_ne_bytes(pixel) & 0x00ff_ffff, 0);
+}
+
+/// What a capture of the 64x48 screen has in its middle.
+fn captured(server: &mut EventLoop, c: &mut TestClient, s: Shell) -> u32 {
+    let capture = c.capture_globals();
+    c.roundtrip(server);
+    let session = c.capture_session(capture, 0);
+    c.heard(server, session);
+    let (buffer, file) = c.picture(s.graphics, (64, 48), 0x00ab_cdef);
+    let frame = c.capture_frame(session);
+    c.attach_capture(frame, buffer);
+    c.take(frame);
+    c.heard(server, frame);
+    let mut pixel = [0; 4];
+    file.read_exact_at(&mut pixel, (64 * 24 + 32) * 4).unwrap();
+    u32::from_ne_bytes(pixel) & 0x00ff_ffff
+}
+
+#[test]
+fn accepts_black_for_a_screen_share_while_a_hidden_window_fades_out() {
+    for gone in [false, true] {
+        let mut server = EventLoop::headless(Settings::default());
+        server.input(Input::Backend(Event::Resized(Size { w: 64, h: 48 })));
+        server.use_rules(RULES);
+        let key = "animations".into();
+        server.input(Input::Set {
+            key,
+            value: "on".into(),
+        });
+        let mut viewer = TestClient::connect_trusted(&mut server);
+        viewer.get_registry();
+        viewer.roundtrip(&mut server);
+        let shell = viewer.shell();
+        viewer.roundtrip(&mut server);
+        let (mut server, mut c, s) = setup(server);
+        let window = c.unmapped(s);
+        app_id(&mut c, window, "secret");
+        c.commit(window.surface);
+        c.pump(&mut server);
+        c.acknowledge(window.xdg);
+        let (drawn, _) = c.picture(s.graphics, (64, 48), 0x00ff_0000);
+        c.attach(window.surface, Some(drawn));
+        c.commit(window.surface);
+        c.roundtrip(&mut server);
+        while server.desktop().animating() {
+            server.advance(Duration::from_millis(16));
+            server.frame();
+        }
+        if gone {
+            let id = c.id;
+            drop(c);
+            server.input(Input::Gone(id));
+        } else {
+            c.destroy_toplevel(window);
+            c.roundtrip(&mut server);
+        }
+        server.advance(Duration::from_millis(16));
+        server.frame();
+        assert!(server.desktop().animating());
+        // Half through on the monitor still, not at the strength of others.
+        let strength = server.with_pixels(|scene, _| {
+            let surface = |e: &&Element| matches!(e.content, Content::Surface(_));
+            scene.elements.iter().find(surface).map(|e| e.opacity)
+        });
+        assert!(strength.is_some_and(|o| o <= 0.5), "{gone}: {strength:?}");
+        // The black fades with the window; none of its red comes through.
+        let red = captured(&mut server, &mut viewer, shell) >> 16;
+        assert!(red <= 0x20, "gone: {gone}: {red:#x}");
+    }
+}
+
+#[test]
+fn accepts_an_x11_window_opened_elsewhere_leaving_the_user_where_they_are() {
+    let (mut server, mut c, s) = setup(screen());
+    named(&mut server, &mut c, s, "first");
+    let had = server.desktop().layout().focus();
+    let (mut server, mut x, s) = setup(server);
+    server.stands_for_many(x.id);
+    named(&mut server, &mut x, s, "Elsewhere");
+    server.advance(config::X11_SETTLE);
+    server.input(Input::Due);
+    assert_eq!(newest(&server).0, WorkspaceId(2));
+    assert_eq!(server.desktop().layout().focus(), had);
+}
+
+#[test]
+fn rejects_a_title_changed_again_on_a_window_with_no_app_id() {
+    let (mut server, mut c, s) = setup(screen());
+    let window = open(&mut server, &mut c, s, |_, _| {});
+    title(&mut c, window, "first");
+    c.roundtrip(&mut server);
+    title(&mut c, window, "Elsewhere");
+    c.roundtrip(&mut server);
+    assert_eq!(newest(&server).0, WorkspaceId(0));
+}
+
+#[test]
+fn accepts_a_replay_that_follows_the_rules_the_recording_had() {
+    let dir = client::scratch("rules-replay");
+    let path = dir.join("run.xicrec");
+    let mut server = EventLoop::headless(Settings::default());
+    server.record_to(&path).unwrap();
+    server.input(Input::Backend(Event::Resized(Size { w: 1000, h: 600 })));
+    server.start_look();
+    let mut c = TestClient::connect(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let s = c.shell();
+    c.roundtrip(&mut server);
+    named(&mut server, &mut c, s, "org.gnome.Calculator");
+    assert!(placed(&server).floating);
+    drop(server);
+    let recording = std::fs::read(&path).unwrap();
+    let replayed = xic::record::replay(&recording, Settings::default(), None).unwrap();
+    assert!(placed(&replayed.server).floating);
 }

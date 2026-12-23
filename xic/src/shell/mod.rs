@@ -54,8 +54,9 @@ pub struct Toplevel {
     pub told: Option<Shape>,
     /// The window rules that matched it, once mapped.
     pub ruled: crate::rules::Matched,
-    /// It mapped with no app id or title yet: they are looked up again.
-    pub unnamed: bool,
+    /// The names it mapped without, the app id and the title: rules are
+    /// looked up again as each comes.
+    pub missing: (bool, bool),
 }
 
 impl Toplevel {
@@ -214,6 +215,7 @@ impl Shell {
             return Ok(Commit::Nothing);
         };
         let constructed = !matches!(x.kind, Kind::Bare);
+        x.serials.committed();
         if x.mapped {
             if content {
                 return Ok(Commit::Nothing);

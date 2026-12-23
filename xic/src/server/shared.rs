@@ -80,6 +80,9 @@ pub struct Shared {
     /// What the pointer should look like, and whether that changed.
     pub cursor: Cursor,
     pub cursor_changed: bool,
+    /// The pointer drags a window: it is no client's, and configures wait
+    /// for the last to be answered.
+    pub paced: bool,
     /// The pictures of our own cursors read so far.
     pub cursor_pictures: CursorPictures,
     /// The pointer constraint in force.

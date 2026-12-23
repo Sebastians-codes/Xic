@@ -123,7 +123,7 @@ impl Layout {
         if let (Some(from), Some(dest)) = (self.workspace_of(window), dest)
             && from != dest
         {
-            self.carry(window, from, dest);
+            self.take_to(window, from, dest);
         }
         let Some(ws) = self.workspace_of(window) else {
             return;
@@ -142,7 +142,7 @@ impl Layout {
     }
 
     /// Takes a window to another workspace; the focus stays where the user is.
-    fn carry(&mut self, window: WindowId, from: WorkspaceId, to: WorkspaceId) {
+    fn take_to(&mut self, window: WindowId, from: WorkspaceId, to: WorkspaceId) {
         let float = self.is_floating(window);
         let source = &mut self.workspaces[from.0];
         let focused = source.float_focus == Some(window);

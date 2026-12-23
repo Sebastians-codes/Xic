@@ -12,8 +12,8 @@ use std::time::Duration;
 use fading::closing;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use sole::{Refused, beneath, sole, why_not};
-use windows::windows;
 pub use windows::{Cover, cover};
+use windows::{drop_hint, windows};
 
 use super::blur::Blur;
 use crate::config;
@@ -458,7 +458,7 @@ where
     scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
     let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
     closing(elements, stage, &mut kept, &opacity);
-    elements.extend(ring);
+    elements.extend(ring.into_iter().chain(drop_hint(stage)));
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }

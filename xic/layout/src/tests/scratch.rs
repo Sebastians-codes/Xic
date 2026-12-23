@@ -129,3 +129,29 @@ fn scratchpad_taking_a_tile_leaves_the_focus_in_the_strip() {
     assert_eq!(desk.focus(), Some(b));
     assert!(hidden(&desk, c));
 }
+
+#[test]
+fn scratchpad_takes_a_window_that_is_being_dragged() {
+    let mut desk = Desk::new();
+    let [_, b] = desk.open_n();
+    let rect = desk.rect(b);
+    desk.act(Action::Carry {
+        window: b,
+        rect,
+        at: rect.loc,
+    });
+    send(&mut desk);
+    assert!(hidden(&desk, b));
+    assert_eq!(desk.layout.carried(), None);
+    // What the drag still says of it is nothing.
+    desk.act(Action::Carry {
+        window: b,
+        rect,
+        at: rect.loc,
+    });
+    desk.act(Action::Drop {
+        window: b,
+        at: rect.loc,
+    });
+    assert!(hidden(&desk, b));
+}

@@ -68,6 +68,7 @@ pub enum Record<'a> {
     Unplug(u32),
     /// The screen was covered with no locker yet.
     Cover,
+    Rules,
     /// The client was found to stand for many programs.
     Proxy {
         number: u64,
@@ -216,6 +217,7 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         Record::Offer { device, formats } => sharing::put_offer(out, *device, formats),
         Record::Timelines => out.push(16),
         Record::Cover => out.push(23),
+        Record::Rules => out.push(25),
         Record::Proxy { number } => {
             out.push(24);
             put64(out, *number);
@@ -382,6 +384,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         19 => drag::drag(body)?,
         16 => Record::Timelines,
         23 => Record::Cover,
+        25 => Record::Rules,
         24 => Record::Proxy {
             number: body.u64()?,
         },

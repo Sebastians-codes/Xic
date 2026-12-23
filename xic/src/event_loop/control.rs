@@ -76,7 +76,7 @@ impl EventLoop {
     /// Puts on the look a run starts with, one input a setting, so that a
     /// recording holds it: call once recording, if at all, has begun.
     pub fn start_look(&mut self) {
-        self.use_rules(config::RULES);
+        self.input(Input::Rules);
         for (key, value) in config::LOOK {
             self.input(Input::Set {
                 key: key.to_owned(),

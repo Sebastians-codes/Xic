@@ -12,6 +12,7 @@ impl Layout {
     }
 
     pub(super) fn close_window(&mut self, window: WindowId, out: &mut Vec<Effect>) {
+        self.carried.take_if(|c| c.window == window);
         let Some(state) = self.windows.remove(window) else {
             return;
         };

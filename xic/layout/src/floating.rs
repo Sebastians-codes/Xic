@@ -122,7 +122,7 @@ pub(crate) struct Home {
     stacked: Option<(WindowId, usize)>,
     left: Option<WindowId>,
     right: Option<WindowId>,
-    width: Width,
+    pub(crate) width: Width,
     pinned: bool,
 }
 

@@ -141,6 +141,7 @@ pub enum Seen {
     Button {
         code: u32,
         pressed: bool,
+        serial: u32,
     },
     Axis {
         horizontal: bool,

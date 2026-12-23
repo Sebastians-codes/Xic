@@ -189,6 +189,15 @@ impl Desktop {
                     self.apply(Action::Activate(window));
                 }
             }
+            Wish::Grab {
+                window,
+                button,
+                edges,
+            } => {
+                if let Some(window) = self.clients.window(window) {
+                    self.client_grab(window, button, edges);
+                }
+            }
             Wish::Fullscreen { window, on } => {
                 if self.clients.settling.fullscreen(window, on) {
                     return;
@@ -209,10 +218,18 @@ impl Desktop {
         }
         let at = settling.keyboard.or(self.clients.focused);
         let told = self.clients.orders.len();
+        // A rule may send the one with the keyboard elsewhere.
+        let mut sent = false;
         while let Some(waited) = self.clients.settling.take_due(self.now) {
+            sent |= Some(waited.window) == at && waited.about.set.sends();
             self.arrive(waited.window, waited.fullscreen, waited.about);
         }
-        self.keep_keyboard(at);
+        let here = self.layout.current_workspace();
+        let window = at.and_then(|at| self.clients.window(at));
+        match sent && window.and_then(|w| self.layout.workspace_of(w)) != Some(here) {
+            true => self.clients.settling.keyboard = None,
+            false => self.keep_keyboard(at),
+        }
         // Where the layout's focus went on the way is nobody's business.
         self.clients.say_keyboard_once(told);
     }

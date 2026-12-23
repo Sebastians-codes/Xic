@@ -92,7 +92,13 @@ impl Run {
     }
 
     fn arrange(&mut self) -> Action {
-        match self.rng.below(9) {
+        match self.rng.below(12) {
+            11 => self.size_float(),
+            9 => self.resize(),
+            10 => match self.window() {
+                Some(window) => Action::ResetSize(window),
+                None => Action::OpenWindow,
+            },
             0 => Action::MoveColumn {
                 to: self.side(),
                 cross: self.rng.below(2) == 0,
@@ -104,6 +110,34 @@ impl Run {
             6 => Action::ShrinkWidth,
             7 => Action::TogglePinFull,
             _ => Action::ToggleFullscreen,
+        }
+    }
+
+    fn resize(&mut self) -> Action {
+        let Some(window) = self.window() else {
+            return Action::OpenWindow;
+        };
+        let width = (self.side(), self.rng.below(3000) as i32 - 200);
+        let height = (self.vertical(), self.rng.below(2000) as i32 - 200);
+        Action::ResizeTiled {
+            window,
+            width: (self.rng.below(3) > 0).then_some(width),
+            height: (self.rng.below(3) > 0).then_some(height),
+        }
+    }
+
+    fn size_float(&mut self) -> Action {
+        let Some(window) = self.window() else {
+            return Action::OpenWindow;
+        };
+        let mut at = || self.rng.below(5000) as i32 - 1000;
+        let rect = Rect::new(at(), at(), at(), at());
+        let side = (self.rng.below(2) == 0).then_some(self.side());
+        let edge = (self.rng.below(2) == 0).then_some(self.vertical());
+        Action::SizeFloating {
+            window,
+            rect,
+            from: (side, edge),
         }
     }
 
@@ -186,14 +220,7 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(14) {
-            12 if self.windows.len() < WINDOWS => Action::Open(self.opening(size)),
-            13 => Action::Change {
-                window,
-                to: self.change(size),
-            },
-            10 => Action::SendToScratchpad,
-            11 => Action::ToggleScratchpad,
+        match self.rng.below(19) {
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,
@@ -216,6 +243,24 @@ impl Run {
                 on: self.rng.below(2) == 0,
             },
             8 => Action::Activate(window),
+            9 => {
+                let at = rect.loc;
+                Action::Carry { window, rect, at }
+            }
+            10 => Action::Drop {
+                window,
+                at: rect.loc,
+            },
+            11 => Action::PutBack(window),
+            12 => Action::KeepFloating(window),
+            13 => Action::ScrollCarried,
+            14 if self.windows.len() < WINDOWS => Action::Open(self.opening(size)),
+            15 => Action::Change {
+                window,
+                to: self.change(size),
+            },
+            16 => Action::SendToScratchpad,
+            17 => Action::ToggleScratchpad,
             _ => Action::ToggleFloating,
         }
     }

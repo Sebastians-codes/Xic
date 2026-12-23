@@ -9,6 +9,8 @@ const MOST: usize = 128;
 pub struct Serials {
     sent: VecDeque<u32>,
     acknowledged: bool,
+    /// One was acknowledged and no commit has followed.
+    unapplied: bool,
 }
 
 impl Serials {
@@ -28,12 +30,24 @@ impl Serials {
         };
         self.sent.drain(..=at);
         self.acknowledged = true;
+        self.unapplied = true;
         true
     }
 
     /// No configure is still to be acknowledged.
     pub fn settled(&self) -> bool {
         self.sent.is_empty()
+    }
+
+    /// The surface committed: what was acknowledged is in effect.
+    pub fn committed(&mut self) {
+        self.unapplied = false;
+    }
+
+    /// Whether a configure is still on its way to the screen: not yet
+    /// acknowledged, or not yet committed.
+    pub fn outstanding(&self) -> bool {
+        !self.settled() || self.unapplied
     }
 
     /// Some configure has been acknowledged.
@@ -54,6 +68,19 @@ mod tests {
         assert!(serials.acknowledge(2));
         assert!(serials.acknowledge(3));
         assert!(serials.acknowledged());
+    }
+
+    #[test]
+    fn accepts_as_answered_only_what_was_acknowledged_and_committed() {
+        let mut serials = Serials::default();
+        assert!(!serials.outstanding());
+        serials.sent(1);
+        serials.committed();
+        assert!(serials.outstanding(), "not acknowledged");
+        assert!(serials.acknowledge(1));
+        assert!(serials.outstanding(), "not committed");
+        serials.committed();
+        assert!(!serials.outstanding());
     }
 
     #[test]
