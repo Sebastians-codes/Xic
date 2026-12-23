@@ -55,8 +55,9 @@ fn nested() -> Nested {
         pointer,
     };
     n.host.enter_pointer();
-    n.host.motion(5, 5);
     n.host.key(30);
+    // After the key: what was typed hides the pointer until the mouse stirs.
+    n.host.motion(5, 5);
     pump(&mut n);
     n
 }

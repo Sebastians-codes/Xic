@@ -41,6 +41,9 @@ impl Desktop {
         // A locked screen's keys are the locker's.
         let command = command.filter(|c| !self.locked || bindings::while_locked(c));
         let Some(command) = command else {
+            if !keyboard::is_modifier(code) && !self.switcher.active() {
+                self.hiding.typed();
+            }
             // While choosing, only the modifiers go on: nobody has the
             // keyboard, and its next holder is not to find a key down.
             match self.switcher.active() && !keyboard::is_modifier(code) {

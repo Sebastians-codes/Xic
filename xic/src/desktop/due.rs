@@ -7,11 +7,12 @@ use super::Desktop;
 impl Desktop {
     /// When something is due without any event: only while a repeating key is
     /// held, a picture waits for clients, a new window is to be taken in, the
-    /// strip is to scroll under a carried one, or Alt+Tab's cards are to come.
+    /// strip is to scroll under a carried one, Alt+Tab's cards are to come, or
+    /// the pointer may be at rest.
     pub fn deadline(&self) -> Option<Duration> {
         let settled = self.clients.settling.due();
         let ours = [self.repeat.due(), self.frame_hold, self.shown.due()];
-        let others = [settled, self.grab.due()];
+        let others = [settled, self.grab.due(), self.hiding.due()];
         ours.into_iter().chain(others).flatten().min()
     }
 
@@ -20,6 +21,7 @@ impl Desktop {
         self.take_in_settled();
         self.drag_due();
         self.cards_due();
+        self.hiding.timeout(self.now);
         if self.frame_hold.is_some_and(|until| until <= self.now) {
             (self.frame_hold, self.dirty) = (None, true);
         }
