@@ -43,8 +43,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             }
             let came =
                 toplevel(cx, xdg).is_some_and(|t| !title.is_empty() && take(&mut t.missing.1));
-            renamed(cx, xdg, came);
-            Ok(())
+            renamed(cx, xdg, came)
         }
         Request::SetAppId { app_id } => {
             if let Some(t) = toplevel(cx, xdg) {
@@ -55,8 +54,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             }
             let came =
                 toplevel(cx, xdg).is_some_and(|t| !app_id.is_empty() && take(&mut t.missing.0));
-            renamed(cx, xdg, came);
-            Ok(())
+            renamed(cx, xdg, came)
         }
         Request::SetParent { parent } => {
             let named = match parent.map(|p| cx.resources.data(p)) {
@@ -207,10 +205,13 @@ fn matched(cx: &mut Cx<'_>, xdg: XdgId) -> Matched {
 }
 
 /// Looks the rules up once more as a name `came` that a window mapped without.
-fn renamed(cx: &mut Cx<'_>, xdg: XdgId, came: bool) {
+fn renamed(cx: &mut Cx<'_>, xdg: XdgId, came: bool) -> Result<(), Fault> {
     let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
-    if !mapped || !came {
-        return;
+    if !mapped {
+        return reshape(cx, xdg);
+    }
+    if !came {
+        return Ok(());
     }
     let now = matched(cx, xdg);
     let rules = cx.shared.rules;
@@ -219,11 +220,29 @@ fn renamed(cx: &mut Cx<'_>, xdg: XdgId, came: bool) {
         xdg,
     };
     let Some(t) = toplevel(cx, xdg) else {
-        return;
+        return Ok(());
     };
     if let Some(set) = t.ruled.and(rules, now) {
         cx.shared.wishes.push(Wish::Ruled { window, set });
         cx.shared.changed = true;
+    }
+    Ok(())
+}
+
+/// A name before the first picture may change what was likely: a window told
+/// its shape already is told again, to draw at.
+fn reshape(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
+    let shape = |t: &mut Toplevel| {
+        let shape = &t.shape;
+        (shape.size, shape.fullscreen, shape.floating)
+    };
+    let Some(before) = toplevel(cx, xdg).filter(|t| t.told.is_some()).map(shape) else {
+        return Ok(());
+    };
+    expect_shape(cx, xdg);
+    match toplevel(cx, xdg).map(shape) == Some(before) {
+        true => Ok(()),
+        false => answer(cx, xdg),
     }
 }
 

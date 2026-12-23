@@ -5,7 +5,7 @@ mod client;
 
 use std::os::unix::fs::FileExt;
 
-use client::{Shell, TestClient, Window, screen};
+use client::{Seen, Shell, TestClient, Window, screen};
 use layout::{Placement, Size, WindowId, WorkspaceId};
 use std::time::Duration;
 use wire::proto::xdg_surface;
@@ -51,6 +51,14 @@ const RULES: &[Rule] = &[
         app_id: Some("tiler"),
         set: Set {
             float: Some(false),
+            ..Set::NONE
+        },
+        ..Rule::ANY
+    },
+    Rule {
+        title: Some("Small"),
+        set: Set {
+            float: Some(true),
             ..Set::NONE
         },
         ..Rule::ANY
@@ -356,4 +364,35 @@ fn accepts_a_replay_that_follows_the_rules_the_recording_had() {
     let recording = std::fs::read(&path).unwrap();
     let replayed = xic::record::replay(&recording, Settings::default(), None).unwrap();
     assert!(placed(&replayed.server).floating);
+}
+
+#[test]
+fn accepts_a_title_after_the_first_commit_by_telling_the_window_again() {
+    let (mut server, mut c, s) = setup(screen());
+    let window = c.unmapped(s);
+    app_id(&mut c, window, "term");
+    c.commit(window.surface);
+    c.pump(&mut server);
+    assert_ne!(c.told(window).0, (0, 0));
+    title(&mut c, window, "Small");
+    c.roundtrip(&mut server);
+    // A float's size is its own to choose.
+    assert_eq!(c.told(window).0, (0, 0));
+    assert!(!c.has_state(window, state::TILED_LEFT));
+}
+
+#[test]
+fn rejects_telling_again_for_a_title_that_changes_nothing() {
+    let (mut server, mut c, s) = setup(screen());
+    let window = c.unmapped(s);
+    c.commit(window.surface);
+    c.pump(&mut server);
+    let shapes = |c: &TestClient| {
+        let shape = |s: &&Seen| matches!(s, Seen::Shape { .. });
+        c.seen.iter().filter(shape).count()
+    };
+    let told = shapes(&c);
+    title(&mut c, window, "plain");
+    c.roundtrip(&mut server);
+    assert_eq!(shapes(&c), told);
 }
