@@ -15,6 +15,8 @@ mod keys;
 mod locked;
 mod monitors;
 mod overview;
+pub mod picker;
+mod picking;
 mod pointer;
 mod repeat;
 mod ruled;
@@ -38,6 +40,7 @@ use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
 pub use monitors::{Monitor, OWN, Plug};
+pub use picking::{Shot, on_monitor};
 
 use repeat::Repeat;
 use switcher::Switcher;
@@ -74,6 +77,7 @@ pub struct Desktop {
     swipes: gestures::Swipes,
     switcher: Switcher<WindowId>,
     grab: grab::Grab,
+    picking: picking::Picking,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -151,6 +155,7 @@ impl Desktop {
             swipes: Default::default(),
             switcher: Switcher::default(),
             grab: Default::default(),
+            picking: Default::default(),
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -198,11 +203,6 @@ impl Desktop {
     /// The same number as before: every window is where it was.
     pub fn applied(&self) -> u64 {
         self.applied
-    }
-
-    /// Whether something is moving, so that frames are needed without input.
-    pub fn animating(&self) -> bool {
-        self.layout.animating() || self.fades.active() || self.grab.wants_frame()
     }
 
     /// Puts the pointer somewhere, as an unlocked client asked.
@@ -273,6 +273,9 @@ impl Desktop {
     /// The same of monitor `number`.
     pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
+        if self.picked(event) {
+            return;
+        }
         match event {
             Event::Resized(size) => self.resize(number, size),
             Event::Modifiers(mask) => self.held = Held::from_xkb(mask),
@@ -342,7 +345,8 @@ impl Desktop {
             Event::Frame => {
                 self.held_frame(number);
                 self.drag_frame(number);
-                if self.layout.animating() || self.fades.active() {
+                if self.layout.animating() || self.fades.active() || self.picking.animating() {
+                    self.picking.settle(now);
                     self.apply(Action::Tick);
                     self.hold_frame();
                 }

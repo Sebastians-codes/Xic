@@ -319,5 +319,5 @@ fn the_default_shares_leave_another_client_room_beside_the_proxy() {
     assert!(limits.proxy.bytes + limits.texture <= limits.total);
     assert!(limits.client.bytes < limits.proxy.bytes);
     assert!(limits.client.places < limits.proxy.places);
-    assert!(limits.proxy.places < SLOTS - BLURRED);
+    assert!(limits.proxy.places < OWN);
 }

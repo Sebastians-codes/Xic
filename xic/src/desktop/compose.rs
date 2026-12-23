@@ -61,17 +61,4 @@ impl Desktop {
         self.dirty = false;
         self.held_drawn(number);
     }
-
-    /// Runs `compose` for a picture no monitor is shown, which therefore
-    /// shows nothing of what changed.
-    pub fn aside(&mut self, compose: impl FnOnce(&mut Self)) {
-        let kept = (self.dirty, self.frame_hold, self.swipes.drawn);
-        compose(self);
-        (self.dirty, self.frame_hold, self.swipes.drawn) = kept;
-    }
-
-    /// Notes that the picture taken could not be shown after all.
-    pub fn redraw(&mut self) {
-        self.dirty = true;
-    }
 }

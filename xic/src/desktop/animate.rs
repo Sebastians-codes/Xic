@@ -17,6 +17,9 @@ use crate::server::{Order, WindowRef};
 /// few frames at the slowest video rates.
 const DRAWING: Duration = Duration::from_millis(100);
 
+/// What was still to be shown.
+pub struct Aside(bool, Option<Duration>, bool);
+
 impl Desktop {
     /// How a window is painted: a client's shows what it drew, a demo
     /// window its colour and number.
@@ -37,6 +40,14 @@ impl Desktop {
             colour: config::DEMO_COLOURS[index],
             number,
         }
+    }
+
+    /// Whether something is moving, so that frames are needed without input.
+    pub fn animating(&self) -> bool {
+        self.layout.animating()
+            || self.fades.active()
+            || self.grab.wants_frame()
+            || self.picking.animating()
     }
 
     /// Whether windows grow in, shrink out and slide.
@@ -145,11 +156,26 @@ impl Desktop {
             .drawn_at
             .is_some_and(|at| self.now.saturating_sub(at) < DRAWING);
         let drawing = lately || self.clients.any();
-        if self.animating() && drawing {
+        if self.animating() && drawing && !self.picking() {
             let millihertz = u64::from(self.monitors.own().refresh().max(1).unsigned_abs());
             let refresh = Duration::from_nanos(1_000_000_000_000 / millihertz);
             self.frame_hold = Some(self.now + refresh / 2);
         }
+    }
+
+    /// Notes that the picture taken could not be shown after all.
+    pub fn redraw(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Before composing a picture no monitor is shown, which therefore shows
+    /// nothing of what changed: what to hand to [`Self::look_back`] after.
+    pub fn look_aside(&self) -> Aside {
+        Aside(self.dirty, self.frame_hold, self.swipes.drawn)
+    }
+
+    pub fn look_back(&mut self, Aside(dirty, hold, drawn): Aside) {
+        (self.dirty, self.frame_hold, self.swipes.drawn) = (dirty, hold, drawn);
     }
 
     /// Clients wait to draw their next frames: they draw.

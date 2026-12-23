@@ -97,6 +97,8 @@ impl Desktop {
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
             Command::Switch(ask) => self.switch(ask),
             Command::Quit => self.quit = true,
+            Command::PickShot => self.open_picker(),
+            Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),
         }
     }

@@ -117,6 +117,9 @@ impl EventLoop {
     /// the surfaces beneath it.
     pub(super) fn follow_pointer(&mut self) {
         let point = self.desktop.pointer();
+        if self.desktop.picking() {
+            return self.server.pointer_to(None, None);
+        }
         // A pointer that drags a window is over no client's surface.
         let drag = self.desktop.drag_cursor();
         let point = point.filter(|_| drag.is_none());
@@ -133,7 +136,7 @@ impl EventLoop {
             Event::PointerLeft => None,
             _ => return,
         };
-        if self.server.shared.dismissed.is_none() {
+        if self.server.shared.dismissed.is_none() || self.desktop.picking() {
             return;
         }
         let popup = point.and_then(|at| self.popup_at(at)).map(|hit| hit.client);
@@ -218,15 +221,6 @@ impl EventLoop {
                 self.run_privileged(&config::LOCKER);
                 continue;
             }
-            // grim and slurp capture and draw over the screen only through
-            // the portal's socket.
-            let capture = match spawn {
-                Spawn::Screenshot | Spawn::ScreenshotScreen => match self.capture_socket() {
-                    Some(path) => Some(path),
-                    None => continue,
-                },
-                _ => None,
-            };
             // Without a socket of our own they would open on the host.
             let Some(listener) = &self.listener else {
                 crate::log!(Level::Warn, "{spawn:?}: no socket for it to connect to");
@@ -239,10 +233,6 @@ impl EventLoop {
             let started = self.spawner.start(config::command(spawn), |command| {
                 listener.child_environment(command);
                 command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
-                match &capture {
-                    Some(path) => command.env(config::CAPTURE_VARIABLE, path),
-                    None => command.env_remove(config::CAPTURE_VARIABLE),
-                };
                 if let Some(display) = x11 {
                     command.env("DISPLAY", format!(":{display}"));
                 }

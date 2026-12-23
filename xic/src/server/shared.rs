@@ -86,6 +86,7 @@ pub struct Shared {
     pub paced: bool,
     /// The pictures of our own cursors read so far.
     pub cursor_pictures: CursorPictures,
+    pub kept_pictures: super::kept_pictures::KeptPictures,
     /// The pointer constraint in force.
     pub held: Option<Held>,
     /// The client the user took the pointer back from: nothing of it takes

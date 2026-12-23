@@ -5,7 +5,7 @@ use layout::{Rect, WindowId, Workspace, WorkspaceId};
 
 use super::fading::fade;
 use super::{
-    Content, Element, Paint, Stage, append_window, effects, focus_ring, intersection, local,
+    Content, Element, Paint, Scene, Stage, append_window, effects, focus_ring, intersection, local,
     ring_content, shadow, shift,
 };
 use crate::config;
@@ -235,6 +235,33 @@ fn ring(
     if let Some(shown) = stage.fades.opening(window, stage.now) {
         fade(&mut elements[from..], rect, fades::look(shown));
     }
+}
+
+/// Rebuilds `scene` with only a window in it, shown whole and at full
+/// strength, on nothing: clear outside its `radius` corners. `rect` is where
+/// `contents` appends what it shows.
+pub fn alone(
+    scene: &mut Scene,
+    rect: Rect,
+    painted: Paint,
+    (radius, fullscreen): (i32, bool),
+    contents: impl FnOnce(&mut Vec<Element>),
+) {
+    scene.elements.clear();
+    (scene.size, scene.fullscreen) = (rect.size, false);
+    let how = (radius, 1.0);
+    append_window(
+        &mut scene.elements,
+        rect,
+        painted,
+        how,
+        fullscreen,
+        contents,
+    );
+    // There is nothing behind it to blur.
+    let blurred = |e: &Element| matches!(e.content, Content::Backdrop(_));
+    scene.elements.retain(|e| !blurred(e));
+    shift(&mut scene.elements, rect.loc);
 }
 
 /// Where the window the pointer carries would land, if that is on the stage's

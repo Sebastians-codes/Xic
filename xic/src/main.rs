@@ -17,6 +17,7 @@ use xic::backend::log_writer;
 use xic::backend::nested::{Nested, host_socket};
 use xic::backend::priority;
 use xic::backend::screencast;
+use xic::backend::shot;
 use xic::backend::signals::Signals;
 use xic::backend::tty::{
     self,
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
         Command::Run { demo, .. } => nested(demo),
         Command::Tty { probe } => tty(probe),
         Command::Portal => screencast::run(),
+        Command::Shot(cut) => shot::run(&cut),
         Command::RestoreTerminal => vt::restore(),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
         Command::Version => say_version(),

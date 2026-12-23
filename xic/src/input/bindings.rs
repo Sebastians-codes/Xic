@@ -50,6 +50,7 @@ pub mod key {
     /// Print Screen, which evdev names SysRq.
     pub const PRINT: u32 = 99;
     pub const SPACE: u32 = 57;
+    pub const KEYPAD_ENTER: u32 = 96;
     pub const F1: u32 = 59;
     pub const F2: u32 = 60;
     pub const F10: u32 = 68;
@@ -88,6 +89,10 @@ pub enum Command {
     ToggleDirectScanout,
     /// Start a program.
     Spawn(Spawn),
+    /// Freeze the picture and have the user pick a screenshot from it.
+    PickShot,
+    /// A screenshot of the focused monitor.
+    ShootMonitor,
     /// Choose among the windows: Alt+Tab.
     Switch(Switch),
     /// Leave xic (the emergency exit).
@@ -133,10 +138,6 @@ pub enum Spawn {
     PlayPause,
     NextSong,
     PreviousSong,
-    /// Of a region the user picks.
-    Screenshot,
-    /// Of the whole screen.
-    ScreenshotScreen,
 }
 
 /// Keys of their own, bound whatever is held.
@@ -155,13 +156,13 @@ fn hardware(code: u32) -> Option<Spawn> {
     })
 }
 
-/// Print takes a screenshot of a region, Shift+Print of the screen; with
+/// Print has a screenshot picked, Shift+Print takes the monitor; with
 /// anything else held it is no bind.
-fn screenshot(code: u32, held: Held) -> Option<Spawn> {
+fn screenshot(code: u32, held: Held) -> Option<Command> {
     let alone = !held.ctrl && !held.alt && !held.logo;
     match (code == key::PRINT && alone, held.shift) {
-        (true, false) => Some(Spawn::Screenshot),
-        (true, true) => Some(Spawn::ScreenshotScreen),
+        (true, false) => Some(Command::PickShot),
+        (true, true) => Some(Command::ShootMonitor),
         (false, _) => None,
     }
 }
@@ -213,8 +214,8 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if let Some(spawn) = hardware(code) {
         return Some(Command::Spawn(spawn));
     }
-    if let Some(spawn) = screenshot(code, held) {
-        return Some(Command::Spawn(spawn));
+    if let Some(command) = screenshot(code, held) {
+        return Some(command);
     }
     if let Some(step) = switch::starting(code, held) {
         return Some(Command::Switch(step));
@@ -261,12 +262,12 @@ pub fn while_locked(command: &Command) -> bool {
                 | Spawn::PowerMenu
                 | Spawn::Wallpaper
                 | Spawn::WallpaperPicker
-                | Spawn::Screenshot
-                | Spawn::ScreenshotScreen
         ),
         Command::Layout(_)
         | Command::ToggleOverlay
         | Command::ToggleDirectScanout
+        | Command::PickShot
+        | Command::ShootMonitor
         | Command::Switch(_) => false,
     }
 }

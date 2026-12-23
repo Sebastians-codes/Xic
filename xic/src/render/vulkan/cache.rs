@@ -14,6 +14,10 @@ use crate::surface::{HISTORY, Rect as Area};
 pub const SLOTS: u32 = 256;
 /// The last of those places are for blurred pictures, not clients' buffers.
 pub const BLURRED: u32 = 16;
+/// Those before them are for pictures the renderer keeps (`kept.rs`), from
+/// `OWN` on: a monitor's and a window's. The ones ahead are the clients'.
+pub const KEPT: u32 = 2;
+pub const OWN: u32 = SLOTS - BLURRED - KEPT;
 
 /// What textures may cost. A client can claim a buffer of any size for
 /// nothing (a sparse file), so what does not fit is simply not drawn; and one
@@ -55,7 +59,7 @@ impl Default for Limits {
             // All but one largest texture's room, and 32 places.
             proxy: Share {
                 bytes: 384 << 20,
-                places: SLOTS - BLURRED - 32,
+                places: OWN - 32,
             },
         }
     }
@@ -254,7 +258,7 @@ impl Cache {
             return;
         }
         let taken = |slot: &u32| self.entries.iter().any(|e| e.slot == *slot);
-        let Some(slot) = (0..SLOTS - BLURRED).find(|s| !taken(s)) else {
+        let Some(slot) = (0..OWN).find(|s| !taken(s)) else {
             return;
         };
         upload(slot, whole, true);

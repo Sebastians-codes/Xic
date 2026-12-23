@@ -6,6 +6,7 @@ mod decor;
 mod element;
 mod fading;
 mod look;
+pub mod picking;
 mod rows;
 mod sole;
 mod windows;
@@ -20,7 +21,7 @@ pub use element::{Backdrop, Content, Element, Sampling, Shown, SurfaceKey, inter
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
-pub use windows::{Cover, cover};
+pub use windows::{Cover, alone, cover};
 pub use zoomed::zoomed;
 
 use crate::config;
