@@ -326,6 +326,8 @@ nothing more. A closed window that fades out has no toplevel:
 what it was to be shown as is kept with it (`server/remains.rs`). The library
 starts with no rules, so tests say their own (`EventLoop::use_rules`);
 `start_look` takes the config's by an input, which recordings hold.
+Whether a window is a game is asked of `Server::is_game` (`server/game.rs`),
+and nowhere worked out a second time.
 
 ## Drags
 

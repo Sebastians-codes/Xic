@@ -85,9 +85,18 @@ the M2 layout spec and the default `config.rs`.
   there, and gives away nothing of what lies beneath. The screenshot picker
   shows it black as well, as it will be saved.
 - `xic windows` lists each window's app id and title and the rules that
-  matched, numbered from 1 as in `config/rules.rs`.
+  matched, numbered from 1 as in `config/rules.rs`, and says which are
+  games.
 - Shipped: picture-in-picture floats in the bottom right corner without focus;
   file pickers and calculators float.
+
+## Games
+
+- A window is a game where a rule says so; where no rule says either way, where
+  it or one of its subsurfaces says it shows one (`content-type-v1`). A video
+  or a browser says neither.
+- A rule can say a window is a game, or that it is not, whatever it says.
+- Shipped as games: `gamescope`, and Steam's `steam_app_` ids.
 
 ## Scratchpad
 
