@@ -120,14 +120,17 @@ fn watched(dir: &Path, xic: &str, timeout: &str) -> Output {
 /// Stands in for `sleep`, so that the watchdog's two waits end when something
 /// has happened, however loaded the machine is: its time (7) once xic can be
 /// asked to end, its grace (9) once xic has been asked and stayed, which the
-/// file `stayed` says. Any other sleep is a real one.
+/// file `stayed` says. Any other sleep is a real one. Like `staying`, it gives
+/// up after ten seconds or more, so that none is left behind.
 const SLEEP: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 case $1 in
-    7) until [ -e "$dir/ready" ]; do /bin/sleep 0.02; done ;;
-    9) until [ -e "$dir/stayed" ]; do /bin/sleep 0.02; done ;;
+    7) awaited=ready ;;
+    9) awaited=stayed ;;
     *) exec /bin/sleep "$@" ;;
 esac
+tries=0
+while [ ! -e "$dir/$awaited" ] && [ $tries -lt 500 ]; do /bin/sleep 0.02; tries=$((tries + 1)); done
 "#;
 
 /// Runs `xic` under the script with a watchdog whose waits are `SLEEP`'s.
