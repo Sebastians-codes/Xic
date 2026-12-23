@@ -2,6 +2,7 @@
 //! `const` bools here.
 
 mod pictures;
+mod rules;
 
 use crate::input::bindings::Spawn;
 use crate::night::hours::Hours;
@@ -12,6 +13,7 @@ use layout::{MonitorId, Point};
 pub use pictures::{
     CAPTURER, CHOOSER, POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE, SCREENCAST, SHOT,
 };
+pub use rules::RULES;
 
 /// A monitor's make, model and serial.
 pub type Home = (&'static str, &'static str, &'static str);

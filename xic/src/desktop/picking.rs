@@ -171,7 +171,8 @@ impl Desktop {
     }
 
     /// Writes `window` alone into `scene`, in its monitor's pixels; `contents`
-    /// appends what a client's shows. Whether it is there still.
+    /// appends what a client's shows, all of it at full strength. Whether it is
+    /// there still.
     pub fn compose_alone(
         &self,
         window: WindowId,
@@ -185,7 +186,7 @@ impl Desktop {
         let Some(monitor) = on.and_then(|on| self.monitors.named(&on.connector)) else {
             return false;
         };
-        let painted = self.paint(window, &|_| true);
+        let painted = self.paint(window, &|_| Some(1.0));
         let how = self.corners(window);
         scene::alone(scene, placement.rect, painted, how, |out| {
             if let Some(client) = self.clients.of(window) {

@@ -66,6 +66,12 @@ plugins, no scripting. Features are switched by `const` bools in
 - **Tests share nothing across runs:** temporary files go in a
   `scratch::Scratch` directory (`src/scratch.rs`), which no other test or run
   is given and which goes with the test.
+  Nor do tests of one process: a descriptor left open to `exec`, as `dup2`
+  leaves one, reaches the programs other tests start (`dup3` with
+  `O_CLOEXEC`). Such a program holds a copy of every descriptor until its
+  `exec`, so a test of a hang-up shuts the socket down rather than drop it.
+  A process-wide switch a test turns on is each thread's own in test builds
+  (`latency.rs`).
 - **Everything is tested.** Every module with logic has unit tests. Every
   protocol handler has an integration test that drives it with the test client
   (`tests/`, headless backend, real sockets, no GPU, no screen).
@@ -280,6 +286,21 @@ first commit. For X11, `xwayland-satellite` 0.8.3 asks only for a window
 exactly an output's size as it creates it, or on a `_NET_WM_STATE` client
 message; the property a program sets before mapping it never reads.
 
+## Window rules
+
+`config/rules.rs`, matched in `rules.rs` as a window maps and once more for an
+app id or title it lacked then; never per frame. The server keeps what
+matched on the toplevel: opacity and hiding from shares are read there as a
+picture is composed, the rest goes to the layout with the wish to be taken in
+(`desktop/ruled.rs`). A capture composes with `compose(.., capture: true)`,
+which puts black for hidden windows: a new path that shows a window to a
+capture has to do the same. The screenshot picker's frozen pictures are
+taken so too, so the user sees there what is saved, and a share meanwhile
+nothing more. A closed window that fades out has no toplevel:
+what it was to be shown as is kept with it (`server/remains.rs`). The library
+starts with no rules, so tests say their own (`EventLoop::use_rules`);
+`start_look` takes the config's by an input, which recordings hold.
+
 ## Drags
 
 The grab (`desktop/grab/`, pure) asks the layout for one change per picture,
@@ -342,8 +363,9 @@ takes as the stream's start.
 
 ## Control socket
 
-`xic dump` and `xic set` talk to `$XDG_RUNTIME_DIR/xic-<wayland name>.sock`
-(owner only; `XIC_SOCKET` names it for what xic starts). It offers the dump,
+`xic dump`, `xic windows` and `xic set` talk to
+`$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
+for what xic starts). It offers the dump, the windows' names and matched rules,
 live settings and `xic trace SECONDS frames|latency`, which has the running
 xic write that trace to its log and ends by itself (`event_loop/traced.rs`;
 60 s at most), and must never offer more: privileged things stay behind
@@ -365,6 +387,7 @@ apart, through `.cargo/config.toml`: finished programs in its own `xic/target/`
 (git-ignored, as fedup auto-pushes and build output must never be committed),
 everything else under `~/.cache/xic/build/<hash of the workspace path>`. Don't
 point two copies at one `CARGO_TARGET_DIR`: one would run the other's binary.
+xiq builds the same way, under `~/.cache/xiq/build`, swept with xic's.
 Each of those grows to tens of GB, so `check.sh` first runs
 `scripts/sweep-builds.sh` (`--dry-run` lists): it deletes the directory of a
 checkout that is gone (a git worktree, or the path a checkout's own run wrote

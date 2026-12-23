@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use layout::{Point, Rect, Size, WindowId};
 
-use super::frames::compose;
+use super::frames::{blank, compose};
 use super::{Backend, EventLoop};
 use crate::backend::shm::Mapping;
 use crate::desktop::picker::Taken;
@@ -266,19 +266,25 @@ impl EventLoop {
         self.landed(shooting, of, landed)
     }
 
-    /// Writes what `of` shows into the shooting's scene; whether it can.
+    /// Writes what `of` shows into the shooting's scene; whether it can. As in
+    /// any capture, windows hidden from shares are black: what the user sees
+    /// while picking is what is saved, and what a share may have.
     fn compose_subject(&mut self, scene: &mut Scene, of: Subject) -> bool {
         match of {
             Subject::Monitor(number) => {
                 let kept = self.desktop.look_aside();
-                compose(&mut self.desktop, &self.server, number, scene);
+                compose(&mut self.desktop, &self.server, number, scene, true);
                 self.desktop.look_back(kept);
             }
             Subject::Window { window, .. } => {
                 let server = &self.server;
-                let there = self.desktop.compose_alone(window, scene, |at, rect, out| {
-                    server.compose(at, rect, false, out);
-                });
+                let there =
+                    self.desktop.compose_alone(window, scene, |at, rect, out| {
+                        match server.hidden_from_shares(at) {
+                            true => blank(rect, false, out),
+                            false => server.compose(at, rect, false, out),
+                        }
+                    });
                 if !there {
                     return false;
                 }
@@ -402,8 +408,9 @@ impl EventLoop {
         })
     }
 
-    /// Writes what monitor `number` should show into `scene`.
-    pub(super) fn compose_shown(&mut self, number: u32, scene: &mut Scene) {
+    /// Writes what monitor `number` should show into `scene`, for a `capture`
+    /// without the windows hidden from it.
+    pub(super) fn compose_shown(&mut self, number: u32, scene: &mut Scene, capture: bool) {
         let picking = self.desktop.picking() && !self.server.locked();
         let got = self.shooting.monitor(number).filter(|_| picking);
         match got {
@@ -413,7 +420,7 @@ impl EventLoop {
                 self.desktop
                     .compose_picking(number, scene, &got.frozen, digits, own);
             }
-            None => compose(&mut self.desktop, &self.server, number, scene),
+            None => compose(&mut self.desktop, &self.server, number, scene, capture),
         }
         self.desktop.compose_flash(number, scene);
     }

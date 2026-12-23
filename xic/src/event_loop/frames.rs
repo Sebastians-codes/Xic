@@ -3,15 +3,24 @@
 
 use std::io;
 
+use layout::Rect;
+
 use super::{Backend, EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::{Desktop, OWN};
-use crate::render::scene::Scene;
+use crate::render::scene::{Content, Element, Scene};
 use crate::server::{self, Server, frame_trace};
 
-/// Writes what monitor `number` should show into `scene`.
-pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene: &mut Scene) {
+/// Writes what monitor `number` should show into `scene`; a `capture` sees
+/// black in place of the windows hidden from it.
+pub(super) fn compose(
+    desktop: &mut Desktop,
+    server: &Server,
+    number: u32,
+    scene: &mut Scene,
+    capture: bool,
+) {
     // Registry names start above 0: a monitor clients were not told of has
     // nothing of theirs on it.
     let connector = desktop.monitor(number).map(|m| m.connector());
@@ -23,11 +32,28 @@ pub(super) fn compose(desktop: &mut Desktop, server: &Server, number: u32, scene
         false => desktop.compose_with(
             number,
             scene,
-            |window, rect, popups, out| server.compose(window, rect, popups, out),
+            |window, rect, popups, out| match capture && server.hidden_from_shares(window) {
+                true => blank(rect, popups, out),
+                false => server.compose(window, rect, popups, out),
+            },
             |plane, out| server.compose_layers(plane, output, out),
-            |window| server.always_opaque(window),
-            |window, rect, out| server.compose_kept(window, rect, out),
+            // Solid where it is blanked, however see-through it is.
+            |window| match capture && server.hidden_from_shares(window) {
+                true => Some(1.0),
+                false => server.opacity(window),
+            },
+            |window, rect, out| match capture && server.hidden_from_shares(window) {
+                true => blank(rect, false, out),
+                false => server.compose_kept(window, rect, out),
+            },
         ),
+    }
+}
+
+/// A window kept from captures: black where it is, its popups nowhere.
+pub(super) fn blank(rect: Rect, popups: bool, out: &mut Vec<Element>) {
+    if !popups {
+        out.push(Element::new(Content::Fill, rect, 0));
     }
 }
 
@@ -280,7 +306,7 @@ impl EventLoop {
         // The clock is only read for the overlay.
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);
-        self.compose_shown(number, &mut scene);
+        self.compose_shown(number, &mut scene, false);
         // Taken out of the picture where a cursor plane shows the pointer.
         self.add_pointer_apart(number, &mut scene, |backend, pointer, pixels| {
             backend.point(number, pointer, pixels)

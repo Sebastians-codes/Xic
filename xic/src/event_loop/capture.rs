@@ -270,7 +270,7 @@ impl EventLoop {
     /// as shown by it.
     fn compose_aside(&mut self, number: u32, cursors: bool, scene: &mut Scene) {
         let kept = self.desktop.look_aside();
-        self.compose_shown(number, scene);
+        self.compose_shown(number, scene, true);
         self.desktop.look_back(kept);
         if cursors {
             self.add_pointer(number, scene);

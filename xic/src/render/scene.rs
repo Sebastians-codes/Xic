@@ -95,9 +95,9 @@ pub enum Plane {
 pub enum Paint {
     /// A demo window.
     Demo { colour: u32, number: u32 },
-    /// A client's: what it shows is asked for. An `opaque` one is not seen
-    /// through, whatever windows' opacity is.
-    Client { opaque: bool },
+    /// A client's: what it shows is asked for. One with an `opacity` has that
+    /// whatever windows' is.
+    Client { opacity: Option<f32> },
 }
 
 /// Whether the window a monitor's workspace has focused is fullscreen, and so
@@ -200,8 +200,8 @@ pub struct Sources<P, C, L, K, O> {
     pub contents: C,
     pub layers: L,
     pub kept: K,
-    /// Whether a client window is never seen through.
-    pub opaque: O,
+    /// The strength a client window has of its own.
+    pub opacity: O,
 }
 
 /// Rebuilds `scene` with what the stage's monitor shows; popups and what is
@@ -212,14 +212,14 @@ where
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     L: FnMut(Plane, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> bool,
+    O: Fn(WindowRef) -> Option<f32>,
 {
     let Sources {
         paint,
         mut contents,
         mut layers,
         mut kept,
-        opaque,
+        opacity,
     } = sources;
     let Stage {
         layout,
@@ -273,7 +273,7 @@ where
     // Closing tiles and the tiles' rings lie beneath the floats; what closes
     // of the floats, and of a fullscreen window over them, lies above.
     let under = |c: &Closing| !c.floating && !c.fullscreen;
-    closing(elements, stage, &mut kept, &opaque, under);
+    closing(elements, stage, &mut kept, &opacity, under);
     let mut hint = drop_hint(stage);
     if let Some(workspace) = workspace {
         rings(elements, stage, workspace.1, &paint);
@@ -288,7 +288,7 @@ where
             above,
         );
     }
-    closing(elements, stage, &mut kept, &opaque, |c| !under(c));
+    closing(elements, stage, &mut kept, &opacity, |c| !under(c));
     // A hint on a monitor the carried window is not of goes here.
     elements.extend(hint.into_iter().flatten());
     if !covered {

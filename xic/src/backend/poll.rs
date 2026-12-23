@@ -210,6 +210,25 @@ mod tests {
         assert!(set.kept.is_some());
     }
 
+    /// Gives `number`, which keeps owning itself, to the file of `file`.
+    fn renumber(file: BorrowedFd<'_>, number: BorrowedFd<'_>) {
+        let (from, to) = (file.as_raw_fd(), number.as_raw_fd());
+        // SAFETY: both are open, and `number` still owns its number after.
+        assert!(unsafe { libc::dup3(from, to, libc::O_CLOEXEC) } >= 0);
+    }
+
+    /// Other tests of this process start programs, which would be given what
+    /// is left open to `exec`.
+    #[test]
+    fn a_number_given_to_another_file_still_closes_on_exec() {
+        let (_a, b) = UnixStream::pair().unwrap();
+        let (_c, d) = UnixStream::pair().unwrap();
+        renumber(d.as_fd(), b.as_fd());
+        // SAFETY: reads one flag of our own descriptor.
+        let flags = unsafe { libc::fcntl(b.as_raw_fd(), libc::F_GETFD) };
+        assert_eq!(flags, libc::FD_CLOEXEC);
+    }
+
     #[test]
     fn a_kept_set_follows_a_number_to_the_file_it_now_is() {
         let mut set = PollSet::keeping();
@@ -218,8 +237,7 @@ mod tests {
         let (mut c, d) = UnixStream::pair().unwrap();
         c.write_all(b"x").unwrap();
         // The same number, for another file.
-        // SAFETY: both are open, and `b` still owns its number after.
-        assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
+        renumber(d.as_fd(), b.as_fd());
         assert!(kept_ready(&mut set, b.as_fd(), false));
     }
 
@@ -236,7 +254,8 @@ mod tests {
         let number = 900;
         // SAFETY: `b` is open, and `number` is nobody's.
         let again = || unsafe {
-            assert_eq!(libc::dup2(b.as_raw_fd(), number), number);
+            let made = libc::dup3(b.as_raw_fd(), number, libc::O_CLOEXEC);
+            assert_eq!(made, number);
             OwnedFd::from_raw_fd(number)
         };
         let first = again();
@@ -282,8 +301,7 @@ mod tests {
         let elsewhere = b.try_clone().unwrap();
         assert!(!kept_ready(&mut set, b.as_fd(), false));
         let (_c, d) = UnixStream::pair().unwrap();
-        // SAFETY: both are open, and `b` still owns its number after.
-        assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
+        renumber(d.as_fd(), b.as_fd());
         // Ready is the file that had the number, not the one that has it.
         a.write_all(b"x").unwrap();
         for _ in 0..3 {
@@ -322,8 +340,7 @@ mod tests {
         assert!(!ready(b.as_fd()));
         let (mut c, d) = UnixStream::pair().unwrap();
         c.write_all(b"x").unwrap();
-        // SAFETY: both are open, and `b` still owns its number after.
-        assert!(unsafe { libc::dup2(d.as_raw_fd(), b.as_raw_fd()) } >= 0);
+        renumber(d.as_fd(), b.as_fd());
         assert!(ready(b.as_fd()));
     }
 }

@@ -25,6 +25,8 @@ pub const USAGE: &str =
                                       run a recording again, headless
        xic --version                  the version of the sources it was built from
        xic dump                       print a running xic's state
+       xic windows                    list its windows' app ids and titles,
+                                      and the rules that matched them
        xic set [KEY VALUE]            change a setting of a running xic until
                                       it ends; alone, list the settings
        xic set scale [CONNECTOR] N    scale one monitor, or all without one
@@ -80,6 +82,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             }
             "replay" if demo == 0 => return replay(args),
             "dump" if demo == 0 => return alone(args, Request::Dump),
+            "windows" if demo == 0 => return alone(args, Request::Windows),
             "set" if demo == 0 => return set(args),
             "trace" if demo == 0 => return trace(args),
             _ => return Err(format!("unknown argument {arg:?}")),
