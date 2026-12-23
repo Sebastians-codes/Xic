@@ -13,6 +13,18 @@ const REACH: Logical = 64;
 /// area, keeping the size it had if that is smaller.
 const FIRST: (f64, f64) = (0.6, 0.7);
 
+/// No size a client names counts for more: far past any screen, and small
+/// enough that places and steps on it cannot overflow.
+const MOST: Logical = 1 << 16;
+
+/// A client's size, within bounds.
+pub(crate) fn bounded(size: Size) -> Size {
+    Size {
+        w: size.w.min(MOST),
+        h: size.h.min(MOST),
+    }
+}
+
 /// Where a float was put: relative to the work area, whose size then tells
 /// whether it is still on the screen it was put on.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -5,7 +5,7 @@ mod client;
 
 use std::time::Duration;
 
-use client::{Shell, TestClient, Window, screen};
+use client::{Seen, Shell, TestClient, Window, screen};
 use layout::{Placement, Rect, Size, WindowId};
 use wire::proto::xdg_toplevel::state;
 use wire::proto::{xdg_surface, xdg_toplevel};
@@ -30,9 +30,13 @@ fn setup() -> (EventLoop, TestClient, Shell) {
 }
 
 fn chord(server: &mut EventLoop, code: u32) {
+    chord_with(server, LOGO, code);
+}
+
+fn chord_with(server: &mut EventLoop, held: u32, code: u32) {
     let pressed = |pressed| Event::Key { code, pressed };
     for event in [
-        Event::Modifiers(LOGO),
+        Event::Modifiers(held),
         pressed(true),
         pressed(false),
         Event::Modifiers(0),
@@ -225,4 +229,107 @@ fn accepts_a_float_drawn_over_the_tiles_and_their_focus_ring() {
         .position(|e| matches!(e.content, Content::Border(_)));
     let (under, over) = (at(under).unwrap(), at(over).unwrap());
     assert!(under < over && ring.unwrap() < over, "{}", scene.dump());
+}
+
+/// Draws `window` as large as `size`, so that it takes input all over.
+fn paint(server: &mut EventLoop, c: &mut TestClient, s: Shell, window: Window, size: (i32, i32)) {
+    let buffer = c.painted(s.graphics, size, 0xff);
+    c.attach(window.surface, Some(buffer));
+    c.commit(window.surface);
+    c.roundtrip(server);
+}
+
+/// The surface the pointer is on after moving just inside `rect`'s corner.
+fn pointed(server: &mut EventLoop, c: &mut TestClient, rect: Rect) -> Option<u32> {
+    let (x, y) = (rect.loc.x + 10, rect.loc.y + 10);
+    server.input(Input::Backend(Event::Pointer { x, y }));
+    c.roundtrip(server);
+    c.seen.iter().rev().find_map(|seen| match seen {
+        Seen::Pointed { surface, .. } => Some(*surface),
+        _ => None,
+    })
+}
+
+#[test]
+fn accepts_the_pointer_entering_the_float_on_top_and_not_what_is_under_it() {
+    let (mut server, mut c, s) = setup();
+    c.pointer(s);
+    let parent = open(&mut server, &mut c, s);
+    let under = placed(&server)[0].1.rect;
+    paint(&mut server, &mut c, s, parent, (under.size.w, under.size.h));
+    let large = dialog(&mut server, &mut c, s, parent);
+    paint(&mut server, &mut c, s, large, (400, 300));
+    let small = open_as(&mut server, &mut c, s, (200, 150), |c, w| {
+        c.send(|out| xdg_toplevel::req::set_parent(out, w.toplevel, Some(parent.toplevel)));
+    });
+    paint(&mut server, &mut c, s, small, (200, 150));
+    let [wide, narrow] = floats(&server)[..] else {
+        panic!("{}", server.desktop().layout().dump());
+    };
+    assert_eq!(pointed(&mut server, &mut c, narrow), Some(small.surface));
+    // Beside the small one, the large one is entered and comes on top.
+    assert_eq!(pointed(&mut server, &mut c, wide), Some(large.surface));
+    assert_eq!(pointed(&mut server, &mut c, narrow), Some(large.surface));
+}
+
+#[test]
+fn rejects_a_float_hidden_under_fullscreen_as_a_wait_for_a_frame() {
+    let (mut server, mut c, s) = setup();
+    open(&mut server, &mut c, s);
+    let second = open(&mut server, &mut c, s);
+    chord(&mut server, key::V);
+    chord_with(&mut server, LOGO | SHIFT, key::V);
+    chord_with(&mut server, LOGO | SHIFT, key::F);
+    c.roundtrip(&mut server);
+    c.frame(second.surface);
+    c.commit(second.surface);
+    c.roundtrip(&mut server);
+    assert!(!server.wants_frames(0));
+    // Back in sight, it is answered again.
+    chord_with(&mut server, LOGO | SHIFT, key::F);
+    assert!(server.wants_frames(0));
+}
+
+#[test]
+fn rejects_a_late_frame_of_the_tiled_size_as_a_float_resizing_itself() {
+    let (mut server, mut c, s) = setup();
+    open(&mut server, &mut c, s);
+    let window = open(&mut server, &mut c, s);
+    c.acknowledge(window.xdg);
+    let tiled = c.told(window).0;
+    geometry(&mut c, window, tiled);
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    chord(&mut server, key::V);
+    c.roundtrip(&mut server);
+    let float = c.told(window).0;
+    assert_ne!(float, tiled);
+    c.acknowledge(window.xdg);
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    let size = floats(&server)[0].size;
+    assert_eq!((size.w, size.h), float);
+    // Its answer, a little short as a terminal's cells make it, is its size.
+    geometry(&mut c, window, (float.0 - 4, float.1 - 7));
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    let size = floats(&server)[0].size;
+    assert_eq!((size.w, size.h), (float.0 - 4, float.1 - 7));
+}
+
+#[test]
+fn rejects_a_size_without_bounds_from_a_float() {
+    let (mut server, mut c, s) = setup();
+    let parent = open(&mut server, &mut c, s);
+    let window = dialog(&mut server, &mut c, s, parent);
+    c.acknowledge(window.xdg);
+    c.send(|out| xdg_toplevel::req::set_min_size(out, window.toplevel, i32::MAX, i32::MAX));
+    geometry(&mut c, window, (i32::MAX, i32::MAX));
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    for code in [key::EQUAL, key::R, key::MINUS] {
+        chord(&mut server, code);
+    }
+    c.roundtrip(&mut server);
+    assert!(floats(&server)[0].size.w <= 1 << 16);
 }

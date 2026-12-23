@@ -61,6 +61,10 @@ impl Cx<'_> {
         if !x.configured || t.told == Some(t.shape) {
             return Ok(());
         }
+        let before = t.told.map_or((0, 0), |told| told.size);
+        if before != t.shape.size {
+            t.late = Some([t.committed, before]);
+        }
         t.told = Some(t.shape);
         let (object, shape) = (t.object, t.shape);
         let version = self.objects.get(object).map_or(1, |o| o.version);

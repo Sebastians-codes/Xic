@@ -272,17 +272,33 @@ impl Desktop {
         self.on_popup = on_popup;
     }
 
-    /// The clients' windows that are in sight, where they are among the
-    /// monitors, and the monitor each is on: nothing of it shows or is hit
+    /// The clients' windows that are in sight, the one on top first: the
+    /// floats before the tiles under them. With each, where it is among the
+    /// monitors and the monitor it is on: nothing of it shows or is hit
     /// outside that.
     pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
-        self.clients.windows.iter().filter_map(|&(window, client)| {
-            let placement = self.layout.placement(window)?;
-            let on = self.layout.monitor_info(placement.monitor)?;
-            placement
-                .on_screen
-                .then_some((client, placement.rect, on.rect))
-        })
+        let shown = self.monitors().filter_map(|m| {
+            let shown = self.layout.shown_on(m.name())?;
+            self.layout.workspace(shown)
+        });
+        let floats = shown.flat_map(|ws| ws.floating().iter().rev());
+        let floats = floats.filter_map(|&w| self.in_sight(w, self.clients.of(w)?));
+        let windows = self.clients.windows.iter();
+        let tiles = windows.filter_map(|&(window, client)| self.in_sight(window, client));
+        let floats = floats.map(|(_, on)| on);
+        floats.chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
+    }
+
+    /// Whether a client's window in sight floats, and where it is.
+    fn in_sight(
+        &self,
+        window: WindowId,
+        client: WindowRef,
+    ) -> Option<(bool, (WindowRef, Rect, Rect))> {
+        let placement = self.layout.placement(window)?;
+        let on = self.layout.monitor_info(placement.monitor)?;
+        let at = (client, placement.rect, on.rect);
+        placement.on_screen.then_some((placement.floating, at))
     }
 
     /// Moves the orders gathered since the last call to the end of `into`.

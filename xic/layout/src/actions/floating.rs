@@ -3,7 +3,7 @@
 
 use super::{Action, Horizontal, Vertical};
 use crate::effects::Effect;
-use crate::floating::{Limits, Spot, first_size};
+use crate::floating::{Limits, Spot, bounded, first_size};
 use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, Window, WindowId, WorkspaceId};
 
@@ -147,9 +147,13 @@ impl Layout {
             return;
         };
         let floating = self.is_floating(window);
+        let covering = self.placement(window).is_some_and(|p| p.fullscreen);
         let Some(state) = self.windows.get_mut(window) else {
             return;
         };
+        if on && !floating && !covering {
+            state.from_float = false;
+        }
         if on && floating {
             state.from_float = true;
             let home = state.home;
@@ -219,6 +223,7 @@ impl Layout {
         if !self.is_floating(window) || size.w <= 0 || size.h <= 0 {
             return;
         }
+        let size = bounded(size);
         let shown = self.placement(window).map(|p| p.rect);
         let ws = self.workspace_of(window);
         let work = ws.and_then(|ws| self.screen_of(ws)).map(|s| s.work);
@@ -234,6 +239,7 @@ impl Layout {
 
     pub(super) fn set_limits(&mut self, window: WindowId, min: Size, max: Size) {
         if let Some(state) = self.windows.get_mut(window) {
+            let (min, max) = (bounded(min), bounded(max));
             state.limits = Limits { min, max };
         }
     }
@@ -394,7 +400,7 @@ impl Layout {
         };
         let least = screen.share_width(self.config.min_width);
         let step = (f64::from(screen.work.size.w) * by) as Logical;
-        self.widen(window, (rect.size.w + step).max(least));
+        self.widen(window, rect.size.w.saturating_add(step).max(least));
     }
 
     fn cycle_float_width(&mut self, window: WindowId) {

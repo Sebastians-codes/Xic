@@ -364,3 +364,30 @@ fn floating_stale_handles_do_nothing() {
     assert_eq!(desk.rect(dialog).size.w, WORK.size.w);
     assert!(desk.layout.contains(a));
 }
+
+#[test]
+fn floating_hidden_by_fullscreen_is_out_of_sight() {
+    let mut desk = Desk::new();
+    let [a, b] = desk.open_n();
+    desk.act(Action::ToggleFloating);
+    desk.act(Action::PointerFocus(a));
+    let effects = desk.act(Action::ToggleFullscreen).to_vec();
+    let hidden = Effect::Visibility {
+        window: b,
+        visible: false,
+    };
+    assert!(effects.contains(&hidden));
+    assert!(!desk.layout.placement(b).unwrap().on_screen);
+}
+
+#[test]
+fn floating_is_not_returned_to_after_its_fullscreen_ended_by_a_width() {
+    let mut desk = Desk::new();
+    let [_, b] = desk.open_n();
+    desk.act(Action::ToggleFloating);
+    desk.act(Action::ToggleFullscreen);
+    desk.act(Action::CyclePresetWidth);
+    desk.act(Action::ToggleFullscreen);
+    desk.act(Action::ToggleFullscreen);
+    assert!(!floating(&desk, b));
+}

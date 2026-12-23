@@ -35,8 +35,12 @@ pub struct Toplevel {
     pub wants_fullscreen: bool,
     /// The toplevel it named as its parent.
     pub parent: Option<XdgId>,
-    /// The size of what it committed last, while floating.
+    /// The size of what it committed last.
     pub committed: (i32, i32),
+    /// The sizes a frame drawn before the last new size may still have: what
+    /// it showed then and what it was told before. Nothing once it has
+    /// committed any other.
+    pub late: Option<[(i32, i32); 2]>,
     /// Where it is among the monitors, once arranged.
     pub at: Option<(i32, i32)>,
     /// And the monitor it is on, `(x, y, width, height)`.

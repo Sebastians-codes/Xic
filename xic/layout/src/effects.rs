@@ -141,7 +141,7 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(active, ws, &rect, 0, &screen),
+                on_screen: visible(active, ws, &rect, 0, &screen) && !self.float_hidden(ws, window),
             };
             if let Some(state) = self.windows.get_mut(window) {
                 tell(&mut state.reported, window, placement, out);

@@ -146,16 +146,14 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     }
 }
 
-/// A floating window that commits another size than before, with nothing of
-/// ours left to answer, has resized itself.
+/// Takes note of the size a mapped window committed. A floating one that
+/// commits another than before, with nothing of ours left to answer, has
+/// resized itself: not a frame it began before the last size it was told.
 pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     let x = cx.resources.shell.get(xdg);
-    let floats = x.is_some_and(|x| {
-        x.mapped && x.serials.settled() && matches!(&x.kind, Kind::Toplevel(t) if t.shape.floating)
-    });
-    if !floats {
+    let Some(settled) = x.filter(|x| x.mapped).map(|x| x.serials.settled()) else {
         return;
-    }
+    };
     let size = shown_size(cx, xdg);
     let window = WindowRef {
         client: cx.client,
@@ -164,7 +162,15 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     let Some(t) = toplevel(cx, xdg) else {
         return;
     };
-    if std::mem::replace(&mut t.committed, size) == size || t.shape.size == size {
+    let was = std::mem::replace(&mut t.committed, size);
+    if !settled {
+        return;
+    }
+    if size != t.shape.size && t.late.is_some_and(|late| late.contains(&size)) {
+        return;
+    }
+    t.late = None;
+    if !t.shape.floating || was == size || t.shape.size == size {
         return;
     }
     // It has the size already: the next configure is not to take it back.
