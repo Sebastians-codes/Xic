@@ -53,17 +53,28 @@ impl Column {
         self.width
     }
 
-    /// The window's share of the height, relative to the others'.
-    pub(crate) fn share(&self, window: WindowId) -> f64 {
-        let of = |w: WindowId| self.heights.iter().find(|h| h.0 == w).map(|h| h.1);
-        of(window).unwrap_or_else(|| {
-            let known = self.windows.iter().filter_map(|&w| of(w));
-            let (sum, count) = known.fold((0.0, 0), |(sum, n), h| (sum + h, n + 1));
-            match count {
-                0 => 1.0,
-                _ => sum / f64::from(count),
+    /// Each window's share of the height, relative to the others', asked by
+    /// the row it is in: the one set for it, else the average of those set.
+    pub(crate) fn shares(&self) -> impl Fn(usize, WindowId) -> f64 {
+        // Heights are set for all rows at once, so a window is mostly found
+        // at its row.
+        let of = |row: usize, window: WindowId| {
+            let here = self.heights.get(row).filter(|h| h.0 == window);
+            let found = here.or_else(|| self.heights.iter().find(|h| h.0 == window));
+            found.map(|h| h.1)
+        };
+        let (mut sum, mut count) = (0.0, 0);
+        if !self.heights.is_empty() {
+            let rows = self.windows.iter().enumerate();
+            for height in rows.filter_map(|(row, &w)| of(row, w)) {
+                (sum, count) = (sum + height, count + 1);
             }
-        })
+        }
+        let other = match count {
+            0 => 1.0,
+            _ => sum / f64::from(count),
+        };
+        move |row, window| of(row, window).unwrap_or(other)
     }
 
     pub fn pinned(&self) -> bool {

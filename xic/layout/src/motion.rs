@@ -203,11 +203,37 @@ impl Layout {
 
     /// Where a window is drawn now: where it rests, or on its way there.
     pub fn drawn(&self, window: WindowId) -> Option<Rect> {
-        let mut rect = self.placement(window)?.rect;
+        let rect = self.placement(window)?.rect;
+        self.slid(window, rect, self.switched_by(self.workspace_of(window)?))
+    }
+
+    /// Each tiled window of `ws` in its columns' order, with where `drawn`
+    /// has it and whether it is fullscreen, going over them once.
+    pub fn each_tile_drawn(&self, ws: WorkspaceId, mut each: impl FnMut(WindowId, Rect, bool)) {
+        let (Some(strip), Some(screen)) = (self.workspaces.get(ws.0), self.screen_of(ws)) else {
+            return;
+        };
+        let switch = self.switched_by(ws);
+        each_window(&screen, strip, |window, rect, fullscreen| {
+            if let Some(rect) = self.slid(window, rect, switch) {
+                each(window, rect, fullscreen);
+            }
+        });
+    }
+
+    /// Where `drawn` has `window`, which floats on `ws`, without looking for
+    /// its workspace.
+    pub fn float_drawn(&self, ws: WorkspaceId, window: WindowId) -> Option<Rect> {
+        let rect = self.float_rect(ws, window)?;
+        self.slid(window, rect, self.switched_by(ws))
+    }
+
+    /// A window resting at `rect`, on its way there, on a workspace drawn
+    /// `switch` pixels down.
+    fn slid(&self, window: WindowId, mut rect: Rect, switch: i32) -> Option<Rect> {
         let away = self.windows.get(window)?.slide.away;
         rect.loc.x += away.x;
-        rect.loc.y += away.y;
-        rect.loc.y += self.switched_by(self.workspace_of(window)?);
+        rect.loc.y += away.y + switch;
         Some(rect)
     }
 
