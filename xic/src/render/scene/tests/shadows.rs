@@ -77,7 +77,7 @@ fn painted(
         monitor: &monitor,
         origin: A.loc,
         size: A.size,
-        look,
+        look: *look,
         fades,
         now,
     };

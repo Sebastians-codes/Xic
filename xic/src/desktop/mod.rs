@@ -355,7 +355,7 @@ impl Desktop {
             monitor: monitor.name(),
             origin: monitor.origin(),
             size: monitor.size(),
-            look: &self.look,
+            look: self.fades.tinted(self.look, self.now),
             fades: &self.fades,
             now: self.now,
         }

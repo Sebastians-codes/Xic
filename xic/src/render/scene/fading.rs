@@ -47,7 +47,7 @@ pub(super) fn closing_shadows(elements: &mut Vec<Element>, stage: Stage<'_>) {
         let rect = local(closing.rect, stage.origin);
         let strength = stage.look.shadow.at(closing.lit);
         let from = elements.len();
-        elements.extend(shadow(stage.look, rect, strength));
+        elements.extend(shadow(&stage.look, rect, strength));
         fade(&mut elements[from..], rect, fades::look(shown));
     }
 }
@@ -68,7 +68,7 @@ pub(super) fn closing(
             },
             Gone::Demo { colour, number } => Paint::Demo { colour, number },
         };
-        let mut how = effects(stage.look, false, closing.fullscreen);
+        let mut how = effects(&stage.look, false, closing.fullscreen);
         if let Paint::Client { opacity: Some(own) } = painted {
             how.1 = own;
         }
@@ -76,7 +76,7 @@ pub(super) fn closing(
         // A float's shadow falls on the windows beneath it.
         if closing.floating && !closing.fullscreen {
             let strength = stage.look.shadow.floating_at(closing.lit);
-            elements.extend(shadow(stage.look, rect, strength));
+            elements.extend(shadow(&stage.look, rect, strength));
         }
         append_window(elements, rect, painted, how, closing.fullscreen, |out| {
             if let Gone::Client(window) = closing.gone {
