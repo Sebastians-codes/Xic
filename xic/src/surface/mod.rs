@@ -85,6 +85,8 @@ pub struct Surface {
     pub fraction: bool,
     /// And an `ext_background_effect_surface_v1`.
     pub effect: bool,
+    /// And a `wp_alpha_modifier_surface_v1`.
+    pub alpha: bool,
     /// Its place under a parent surface.
     pub link: Option<Link>,
     /// Itself and its children, bottom first.

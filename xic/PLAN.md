@@ -782,7 +782,7 @@ is not installed.
 | --- | --- | --- |
 | single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
 | xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
-| alpha-modifier-v1 | Wine, SDL | to do: the element's opacity |
+| alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
 | content-type-v1 | Chromium, Wine | to do: kept, steers nothing yet |
 | xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | to do: kept with the window |
 | color-management-v1 | nearly all | with HDR (M9) |

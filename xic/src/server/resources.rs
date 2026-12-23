@@ -80,6 +80,8 @@ pub enum Data {
     Timer(SurfaceId),
     /// A `wp_tearing_control_v1` of this surface.
     Tearing(SurfaceId),
+    /// A `wp_alpha_modifier_surface_v1` of this surface.
+    Alpha(SurfaceId),
     /// A bound `wl_output`, by its registry name.
     Output(u32),
     /// A `zxdg_output_v1` of the output of this registry name.

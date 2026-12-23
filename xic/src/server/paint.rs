@@ -15,16 +15,17 @@ use crate::surface::{HISTORY, Surface, SurfaceId};
 type Visit<'a> = dyn FnMut(SurfaceId, &Surface, (i32, i32)) + 'a;
 
 /// What draws a surface at `place`: its buffer, or the colour a buffer of one
-/// pixel is, which needs no texture; nothing of one that can't be seen.
+/// pixel is, which needs no texture, as faint as the client asks; nothing of one that can't be seen.
 fn drawn(client: &Resources, shown: Shown, surface: &Surface, place: Rect) -> Option<Element> {
     let attached = surface.current.buffer?;
-    let element = match client.shm.buffer(attached.buffer)?.memory {
+    let mut element = match client.shm.buffer(attached.buffer)?.memory {
         Memory::Pixel(pixel) => Element {
             opacity: pixel.opacity,
             ..Element::new(Content::Fill, place, pixel.colour)
         },
         _ => Element::new(Content::Surface(shown), place, 0),
     };
+    element.opacity *= surface.current.opacity;
     (element.opacity > 0.0).then_some(element)
 }
 

@@ -39,6 +39,8 @@ pub mod wl_shm_pool;
 pub mod wl_subcompositor;
 pub mod wl_subsurface;
 pub mod wl_surface;
+pub mod wp_alpha_modifier_surface_v1;
+pub mod wp_alpha_modifier_v1;
 pub mod wp_commit_timer_v1;
 pub mod wp_commit_timing_manager_v1;
 pub mod wp_cursor_shape_device_v1;
@@ -186,6 +188,8 @@ pub fn request(
         Iface::WpSinglePixelBufferManagerV1 => {
             route!(wp_single_pixel_buffer_manager_v1)
         }
+        Iface::WpAlphaModifierV1 => route!(wp_alpha_modifier_v1),
+        Iface::WpAlphaModifierSurfaceV1 => route!(wp_alpha_modifier_surface_v1),
         Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
         Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
         Iface::ZwpPrimarySelectionDeviceManagerV1 => {

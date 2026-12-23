@@ -227,6 +227,11 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::wp_single_pixel_buffer_manager_v1::bind,
     ),
+    core(
+        Iface::WpAlphaModifierV1,
+        1,
+        handlers::wp_alpha_modifier_v1::bind,
+    ),
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so
