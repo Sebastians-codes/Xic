@@ -176,6 +176,27 @@ impl Gestures {
         taken
     }
 
+    /// Whether two fingers are scrolling.
+    pub fn scrolling(&self) -> bool {
+        matches!(self.state, State::Scrolling)
+    }
+
+    /// The pad is gone or unheard: the gesture under way, ended as cancelled.
+    /// Fingers it still knows of count for nothing until all are up.
+    pub fn cancel(&mut self) -> Option<Gesture> {
+        let cancelled = true;
+        let end = match self.state {
+            State::Swiping { .. } => Gesture::SwipeEnd {
+                velocity: [0.0; 2],
+                cancelled,
+            },
+            State::Pinching { .. } => Gesture::PinchEnd { cancelled },
+            _ => return None,
+        };
+        self.state = State::Spent;
+        Some(end)
+    }
+
     fn step(&mut self, now: Duration, touches: &Touches, out: &mut impl FnMut(Gesture)) -> bool {
         match self.state {
             State::Swiping { fingers } => {

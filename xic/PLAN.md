@@ -887,8 +887,10 @@ touches at the side edges (`input/touchpad.rs`). Swipes and pinches are
 recognised beside them (`input/touchpad/gesture.rs`, pure, in millimetres);
 the desktop says what they are for (`desktop/gestures.rs`): it holds the
 strip or the workspaces (`layout/src/gesture.rs`) and moves them once a
-picture, or hands them on to the client that was under the pointer when they
-began (`server/gestures.rs`). Recorded streams in
+picture (every picture made while they are held asks for the next frame, and
+the fingers' way waits for it), or hands them on to the client that was under
+the pointer when they began (`server/gestures.rs`). A pad that is unplugged,
+paused or left with the screen ends its gesture as cancelled. Recorded streams in
 `input/devices/streams` are its golden tests. Not yet: tap and drag, a
 touchscreen, per-device settings. The pointer moves across the monitors and
 stays on one of them. Not there yet: the cursor plane, the CPU renderer as a

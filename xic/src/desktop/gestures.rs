@@ -1,13 +1,13 @@
 //! What swipes and pinches do: three fingers move the focused strip sideways
 //! and the workspaces up and down, four up are the overview's, and the rest
-//! is the client's under the pointer. What is held moves once a picture: the
-//! fingers' way since is applied when the next one is wanted.
+//! is the client's under the pointer. What is held moves once a picture: with
+//! one made, the fingers' way since waits until its frame.
 
 use std::time::Duration;
 
 use layout::{Action, Swipe};
 
-use super::Desktop;
+use super::{Desktop, OWN};
 use crate::config;
 use crate::input::touchpad::Gesture;
 use crate::server::Order;
@@ -33,6 +33,10 @@ pub(super) struct Swipes {
     doing: Doing,
     /// Pixels the fingers went that the layout has not heard of.
     pending: f64,
+    /// The monitor whose strip or workspaces are held.
+    on: u32,
+    /// A picture of it was made, and its frame has not come.
+    pub(super) drawn: bool,
 }
 
 impl Default for Swipes {
@@ -42,6 +46,8 @@ impl Default for Swipes {
             throw: config::SWIPE_THROW,
             doing: Doing::Nobody,
             pending: 0.0,
+            on: OWN,
+            drawn: false,
         }
     }
 }
@@ -66,9 +72,9 @@ impl Desktop {
             Gesture::SwipeUpdate(way) => match self.swipes.doing {
                 Doing::Layout(what) => {
                     self.swipes.pending += along(what, way) * self.swipes.speed;
-                    // With a picture still to be made, this waits for the
-                    // one after.
-                    if !self.dirty {
+                    // With a picture still to be made or shown, this
+                    // waits for the one after.
+                    if !self.dirty && !self.swipes.drawn {
                         self.move_held();
                     }
                 }
@@ -130,6 +136,8 @@ impl Desktop {
                     false => Swipe::Strip,
                 };
                 self.swipes.doing = Doing::Layout(what);
+                let on = self.focused_monitor().map(|m| m.number());
+                (self.swipes.on, self.swipes.drawn) = (on.unwrap_or(OWN), false);
                 self.apply(Action::Grab(what));
             }
             3 => {}
@@ -142,6 +150,25 @@ impl Desktop {
                 self.swipes.doing = Doing::Client { pinch: false };
                 self.order(Order::Gesture(Gesture::SwipeBegin { fingers, toward }));
             }
+        }
+    }
+
+    /// Whether fingers hold the strip or workspaces: each picture made is to
+    /// be followed by word of its frame, which lets them move again.
+    pub fn holds_fingers(&self) -> bool {
+        matches!(self.swipes.doing, Doing::Layout(_))
+    }
+
+    /// A picture of monitor `number` was made.
+    pub(super) fn held_drawn(&mut self, number: u32) {
+        self.swipes.drawn |= self.holds_fingers() && number == self.swipes.on;
+    }
+
+    /// Monitor `number`'s frame is due: what is held may move again.
+    pub(super) fn held_frame(&mut self, number: u32) {
+        self.swipes.drawn &= number != self.swipes.on;
+        if !self.swipes.drawn {
+            self.move_held();
         }
     }
 

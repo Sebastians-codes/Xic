@@ -263,3 +263,23 @@ fn a_quick_three_finger_touch_is_still_a_middle_click() {
     let out = lift(&mut feed, 3);
     assert_eq!(out, [button(BTN_MIDDLE, true), button(BTN_MIDDLE, false)]);
 }
+
+#[test]
+fn a_resting_fingers_jitter_does_not_stop_the_others_scroll() {
+    let mut feed = Feed::new();
+    hand(&mut feed, 2, [1000, 600]);
+    feed.frame();
+    let (mut frames, mut scrolled) = (0, 0.0);
+    for n in 1..=100 {
+        let jitter = n % 2;
+        feed.to(0, [1000, 600 + n * 10]).to(1, [1480, 600 - jitter]);
+        for out in feed.frame() {
+            if let Out::Scroll([_, y]) = out {
+                (frames, scrolled) = (frames + 1, scrolled + y);
+            }
+        }
+    }
+    // Half of 25 mm, give or take the jitter.
+    assert_eq!(frames, 100);
+    assert!((scrolled - 12.5).abs() < 0.1, "{scrolled}");
+}

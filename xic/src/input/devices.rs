@@ -107,7 +107,8 @@ impl Inputs {
         let Some(at) = self.plugged.iter().position(|p| p.device == device) else {
             return;
         };
-        let gone = self.plugged.remove(at);
+        let mut gone = self.plugged.remove(at);
+        cancel_gesture(gone.touchpad.as_mut(), out);
         for code in gone.held {
             self.release(code, out);
         }
@@ -117,6 +118,7 @@ impl Inputs {
     /// screen; the devices stay.
     pub fn release_all(&mut self, out: &mut Vec<Event>) {
         for at in 0..self.plugged.len() {
+            cancel_gesture(self.plugged[at].touchpad.as_mut(), out);
             for code in std::mem::take(&mut self.plugged[at].held) {
                 self.release(code, out);
             }
@@ -350,6 +352,11 @@ fn wheel(plugged: &mut Plugged, wheels: [i32; 2], out: &mut Vec<Event>) {
         }
         out.push(scroll);
     }
+}
+
+/// Tells of the gesture a pad that goes or is unheard was in the middle of.
+fn cancel_gesture(pad: Option<&mut Touchpad>, out: &mut Vec<Event>) {
+    out.extend(pad.and_then(Touchpad::cancel).map(Event::Gesture));
 }
 
 fn push_mods(mods: Mods, out: &mut Vec<Event>) {

@@ -43,5 +43,6 @@ impl Desktop {
         scene::shift(&mut scene.elements[1..], monitor.origin());
         scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
+        self.held_drawn(number);
     }
 }

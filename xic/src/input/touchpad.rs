@@ -22,6 +22,8 @@ const TAP_MOVE: f64 = 2.0;
 const EDGE: f64 = 5.0;
 /// What a pad without a resolution is taken to be wide, in millimetres.
 const ASSUMED_WIDTH: f64 = 100.0;
+/// Less than this a frame, in millimetres, is a resting finger's jitter.
+const JITTER: f64 = 0.05;
 /// The touches followed at once.
 const SLOTS: usize = 5;
 
@@ -318,6 +320,11 @@ impl Touchpad {
         }
     }
 
+    /// The pad is gone or unheard: its gesture, if any, ended as cancelled.
+    pub fn cancel(&mut self) -> Option<Gesture> {
+        self.gestures.cancel()
+    }
+
     /// One finger moving moves the pointer, two scroll. While the pad is
     /// pressed down, the finger that moves most moves the pointer.
     fn follow_motion(&mut self, out: &mut Vec<Out>) {
@@ -346,8 +353,12 @@ impl Touchpad {
         }
         match found {
             [one] if !still(one) => out.push(Out::Motion(*one)),
-            // Fingers moving against each other are no scroll.
-            [a, b] if a[0] * b[0] + a[1] * b[1] < 0.0 => {}
+            // Fingers moving against each other are no scroll, but one under
+            // way stays one, and a resting finger's jitter is no movement.
+            [a, b]
+                if !self.gestures.scrolling()
+                    && size(a).min(size(b)) > JITTER
+                    && a[0] * b[0] + a[1] * b[1] < 0.0 => {}
             [a, b] if !still(a) || !still(b) => {
                 out.push(Out::Scroll([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]));
             }

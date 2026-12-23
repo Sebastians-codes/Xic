@@ -173,3 +173,19 @@ fn the_first_workspace_has_nothing_above() {
     settle(&mut desk);
     assert_eq!((desk.active(&id_a()), y(&desk, a)), (Some(ws(1)), rest));
 }
+
+#[test]
+fn a_client_sizing_its_window_takes_nothing_from_the_fingers() {
+    let (mut desk, [a, ..]) = four();
+    drag(&mut desk, Swipe::Strip, -300.0);
+    let size = Size { w: 400, h: 300 };
+    desk.act_moving(Action::ClientResized { window: a, size });
+    let (min, max) = (size, size);
+    desk.act_moving(Action::SetLimits {
+        window: a,
+        min,
+        max,
+    });
+    desk.act_moving(Action::Drag(100.0));
+    assert_eq!(desk.offset(1), 200);
+}

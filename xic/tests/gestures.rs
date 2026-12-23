@@ -139,6 +139,18 @@ fn what_is_held_moves_once_a_picture() {
 }
 
 #[test]
+fn a_picture_made_holds_the_fingers_until_its_frame() {
+    let mut rig = rig(3);
+    rig.swipe(3, [10.0, 0.0]);
+    rig.server.picture();
+    let drawn = rig.view();
+    send(&mut rig.server, Gesture::SwipeUpdate([10.0, 0.0]));
+    assert_eq!(rig.view(), drawn);
+    rig.server.input(Input::Backend(Event::Frame));
+    assert_ne!(rig.view(), drawn);
+}
+
+#[test]
 fn a_locked_screen_moves_nothing() {
     let mut rig = rig(3);
     let mut locker = TestClient::connect_trusted(&mut rig.server);

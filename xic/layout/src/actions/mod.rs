@@ -38,6 +38,8 @@ fn leaves_hold(action: &Action) -> bool {
             | Action::Drag(_)
             | Action::LetGo { .. }
             | Action::Overview
+            | Action::ClientResized { .. }
+            | Action::SetLimits { .. }
             | Action::PointerFocus(_)
             | Action::FocusMonitor(_)
             | Action::Tune(_)
