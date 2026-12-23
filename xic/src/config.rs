@@ -107,6 +107,10 @@ pub const SOCKET_VARIABLE: &str = "XIC_SOCKET";
 /// started, as the login session does, which is logged in without a password.
 pub const LOCK_VARIABLE: &str = "XIC_LOCK_AT_START";
 
+/// What `scripts/xic-session.sh` gives the session's ready script alone, to
+/// take the session back by.
+pub const SESSION_VARIABLES: [&str; 2] = ["XIC_LIVE", "XIC_READY_MARK"];
+
 /// On a terminal: any value opens the card ourselves and leaves the keyboard
 /// and the switching of terminals to the console, with no input read by xic;
 /// else logind gives the card and the input devices.

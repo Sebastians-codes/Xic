@@ -25,6 +25,8 @@ name=${XIC_TTY_NAME:-$(tty || true)}
     echo "tty-run.sh: this is $name; log in on a virtual terminal (Ctrl+Alt+F3) and run it there" >&2
     exit 1
 }
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+leave_live_session
 timeout=${XIC_TTY_TIMEOUT:-120}
 [[ $timeout != 0 ]] || timeout=
 grace=${XIC_TTY_GRACE:-5}
@@ -37,7 +39,6 @@ done
 binary=${XIC_TTY_BINARY:-}
 if [[ -z $binary ]]; then
     cd "$(dirname "${BASH_SOURCE[0]}")/.."
-    source scripts/lib.sh
     cargo build --release --bin xic
     binary=$(target_dir)/release/xic
 fi

@@ -206,6 +206,19 @@ fn each_xic_has_its_own_and_tells_what_it_starts() {
 }
 
 #[test]
+fn what_it_starts_is_told_nothing_of_the_login_that_started_it() {
+    let dir = scratch("ct");
+    let mut server = screen();
+    server.listen(&dir).unwrap();
+    let mut command = Command::new("true");
+    server.child_environment(&mut command);
+    for name in ["XIC_LIVE", "XIC_READY_MARK", "XIC_LOCK_AT_START"] {
+        let told = command.get_envs().find(|(k, _)| *k == OsStr::new(name));
+        assert_eq!(told, Some((OsStr::new(name), None)), "{name}");
+    }
+}
+
+#[test]
 fn a_recorded_setting_is_replayed() {
     let dir = scratch("ct");
     let file = dir.join("set.xicrec");

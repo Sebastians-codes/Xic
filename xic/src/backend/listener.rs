@@ -94,6 +94,11 @@ impl Listener {
         command.env_remove("WAYLAND_SOCKET");
         // Only this xic is the session that announces itself.
         command.env_remove(config::ON_READY_VARIABLE);
+        // What this xic's own login was started with is not theirs.
+        command.env_remove(config::LOCK_VARIABLE);
+        for variable in config::SESSION_VARIABLES {
+            command.env_remove(variable);
+        }
         command.env("WAYLAND_DISPLAY", &self.name);
         command.env(config::SOCKET_VARIABLE, self.control.path());
         match self.nested {

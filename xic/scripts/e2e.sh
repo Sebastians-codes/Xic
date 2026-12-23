@@ -11,6 +11,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/lib.sh
+leave_live_session
 
 for tool in kwin_wayland dbus-run-session ghostty foot python3 xwayland-satellite glxgears grim wl-copy wl-paste; do
     command -v "$tool" >/dev/null || { echo "e2e: $tool is not installed" >&2; exit 2; }

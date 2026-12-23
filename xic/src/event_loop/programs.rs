@@ -54,6 +54,12 @@ impl EventLoop {
         let argv = ["sh", script, "ready"];
         let started = self.spawner.start(&argv, |command| {
             listener.child_environment(command);
+            // The ready script alone needs these.
+            for name in config::SESSION_VARIABLES {
+                if let Some(value) = std::env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
             command.env_remove("DISPLAY").envs(config::ENVIRONMENT);
             if let Some(display) = x11 {
                 command.env("DISPLAY", format!(":{display}"));
