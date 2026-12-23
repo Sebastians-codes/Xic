@@ -143,10 +143,11 @@ one above another: those with windows, the focused one and, if that has
 windows, one empty one to drop on (the next under the last, or else over the
 first). The rows keep to what xiq's bar and dock leave, centred in it, as
 they showed when it opened; a hidden one takes no room, and one that shows or
-hides meanwhile moves nothing. Each is drawn with its strip as it is, over the dimmed wallpaper;
-windows stay live and keep their sizes. How small depends on what there is
-to show: with one workspace in use and a narrow strip they are drawn large
-(at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
+hides meanwhile moves nothing. Each is drawn with its strip as it is, over
+the dimmed wallpaper; windows stay live and keep their sizes. How small
+depends on what there is to show: with one workspace in use and a narrow
+strip they are drawn large (a row at most 0.7 of the height the bar and dock
+leave), with more workspaces or wider strips smaller (at least 0.3 of it),
 and past that the rows scroll. Each lies on its own soft panel with a line
 around it, the current one's wider and in the focus ring's colour. As windows
 come and go a row and its panel glide to their new middle, and they stay
@@ -238,7 +239,11 @@ hidden from them has one, as with Alt+Tab's cards.
   titles read over a white window.
   Shares and screenshots see a window hidden from them as a black card, and
   no icons or titles at all while it has a card, and after that until the
-  shell has changed or unmapped its surface, which may have its title still.
+  shell has unmapped its surface or drawn it anew, which may have its title
+  still: xic configures the surface again after the new cards, and only a
+  commit made after that configure's acknowledgement counts. It may cross an
+  unmap: a configure sent before one may be acknowledged after it, and lets
+  the surface map again.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.
@@ -266,6 +271,27 @@ hidden from them has one, as with Alt+Tab's cards.
   show what is seen. It stays while a button is held, something is dragged or a
   screenshot is picked. Over a fullscreen window and with the pointer locked or
   confined nothing is hidden: games keep their own cursor.
+  Caps Lock, Escape here, counts as typing. As a program lets the pointer go
+  again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
+  A key that moves the focus brings no pointer into sight: where none was
+  before it, because of typing or rest, a game's or video player's own, or a
+  lock, none shows after it, over whatever window, until the mouse itself
+  moves, presses a button or scrolls (letting one go is not enough), nor over
+  the next window after a key closed one; a host naming the place the pointer
+  is at, as it does when nested xic lets a lock go, is no motion, and neither
+  is a relative motion of nothing. One in sight stays so.
+  A program asks for no cursor with none or with an empty surface, as GTK does.
+- When a key moves the focus (columns, stacked windows, floats, workspaces,
+  monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
+  choice is made) or moves the focused window (not one with nowhere to go),
+  the pointer goes to the middle
+  of what will be on screen of that window, or of another monitor that has
+  none. Not after the mouse, nor when a window opens or closes by itself. The
+  jump gives no focus, scrolls nothing and shows no hidden pointer; no
+  relative motion is sent. A lock in the window left is let go first, one in
+  the window reached holds as ever, also where this same key had taken the
+  pointer back. While windows slide, moving the mouse gives no focus to one
+  only passing under it. Nested, the host's own pointer stays where it is.
 
 ## Screenshots
 

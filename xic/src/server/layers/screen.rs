@@ -133,6 +133,12 @@ impl Server {
         true
     }
 
+    /// The titles drawn so far count as old until the shell, which has just
+    /// been told of its cards, has drawn them anew.
+    pub fn outdate_titles(&mut self) {
+        self.every_client(|cx| cx.fence_all_titles());
+    }
+
     /// What each monitor, by connector, leaves for its windows, among all
     /// monitors.
     pub fn work_areas(&self) -> impl Iterator<Item = (&str, Rect)> {

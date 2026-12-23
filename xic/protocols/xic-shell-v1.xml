@@ -120,6 +120,10 @@
         cards told of by the cards event. From now on it is shown over the
         cards, coming in with them, and only while they are there; it takes no
         input. A surface that is no layer surface is a not_a_layer error.
+
+        It may be configured again at the size it has, after cards events:
+        what is committed once that is acknowledged is taken to show the cards
+        told of before it, and until then captures may leave the titles out.
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>

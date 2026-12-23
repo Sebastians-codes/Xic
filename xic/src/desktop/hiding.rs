@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use layout::Point;
+
 use super::Desktop;
 use crate::backend::Event;
 use crate::config;
@@ -21,6 +23,11 @@ pub(super) struct Hiding {
     /// When the mouse last did.
     stirred: Duration,
     due: Option<Duration>,
+    /// A key moved the focus while no pointer was in sight: none is to show
+    /// until the mouse does something.
+    unseen: bool,
+    /// A program had the pointer to itself: it was not to be hidden.
+    spared: bool,
     /// The buttons down, whoever they are for.
     held: Vec<u32>,
 }
@@ -31,6 +38,8 @@ impl Default for Hiding {
             idle: false,
             stirred: Duration::ZERO,
             due: None,
+            unseen: false,
+            spared: false,
             held: Vec::with_capacity(MOST_HELD),
         }
     }
@@ -42,7 +51,19 @@ impl Hiding {
         self.due.get_or_insert(now + config::CURSOR_HIDES_AFTER);
     }
 
-    pub(super) fn heard(&mut self, event: Event, now: Duration) {
+    pub(super) fn heard(&mut self, event: Event, now: Duration, at: Option<Point>) {
+        // A pointer told where it is has not moved: a host says so as a
+        // lock is let go, at the place we gave it.
+        let used = match event {
+            Event::Pointer { x, y } => at != Some(Point { x, y }),
+            // A release alone is the end of what was done before the key.
+            Event::Button { pressed, .. } => pressed,
+            Event::Axis { .. } | Event::Wheel { .. } => true,
+            _ => false,
+        };
+        if used {
+            self.unseen = false;
+        }
         match event {
             Event::Pointer { .. } | Event::Axis { .. } | Event::Wheel { .. } => self.stir(now),
             Event::Button { code, pressed } => {
@@ -78,19 +99,29 @@ impl Hiding {
 }
 
 impl Desktop {
-    /// Whether the pointer's picture is to be left out, as far as the desktop
-    /// knows: not while a button is held or something is dragged, not while a
-    /// screenshot is picked, and not over a fullscreen window, which keeps
-    /// its own cursor. A locked or confined pointer is the server's to know.
-    pub fn cursor_idle(&self) -> bool {
-        let hiding = &self.hiding;
-        if !hiding.idle || !hiding.held.is_empty() {
-            return false;
-        }
-        if self.picking() || self.drag_cursor().is_some() {
-            return false;
-        }
+    /// A key moved the focus with no pointer in sight: it stays so.
+    pub fn keep_unseen(&mut self) {
+        self.hiding.unseen = true;
+        self.hiding.due = None;
+    }
+
+    /// The mouse moved in a way that moves no pointer, as while one is locked.
+    pub fn mouse_stirred(&mut self) {
+        self.hiding.unseen = false;
+    }
+
+    /// Whether the pointer's picture is to be left out: not while a button is
+    /// held or something is dragged, not while a screenshot is picked, and
+    /// not where a program keeps the pointer to itself, which one that
+    /// `holds` it does (as the server knows) and so does a fullscreen window.
+    /// As that ends, the pointer shows and has its time anew.
+    pub fn heed_cursor(&mut self, holds: bool) -> bool {
         let under = self.pointer.and_then(|at| self.monitors.at(at));
-        !under.is_some_and(|m| self.covers_top(m.connector()))
+        let spared = holds || under.is_some_and(|m| self.covers_top(m.connector()));
+        if std::mem::replace(&mut self.hiding.spared, spared) && !spared {
+            self.hiding.stir(self.now);
+        }
+        let busy = !self.hiding.held.is_empty() || self.picking() || self.drag_cursor().is_some();
+        self.hiding.unseen || (self.hiding.idle && !spared && !busy)
     }
 }

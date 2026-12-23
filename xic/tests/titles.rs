@@ -3,6 +3,8 @@
 
 mod client;
 mod panel;
+#[path = "titles/shares.rs"]
+mod shares;
 
 use std::os::unix::fs::FileExt;
 use std::time::Duration;
@@ -138,7 +140,7 @@ fn a_shell_of_the_fifth_version_hears_nothing_of_cards() {
 }
 
 /// A yellow surface over the whole monitor, on the overlay layer.
-fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) -> u32 {
+fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) -> Up {
     let mut a = ask(layer::OVERLAY, ALL, (0, 0), YELLOW);
     a.zone = -1;
     let up = p.asked(server, a);
@@ -146,7 +148,13 @@ fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) -> u32 {
         p.c.send(|out| req::titles_surface(out, id, up.surface));
     }
     p.show(server, up, YELLOW);
-    up.surface
+    up
+}
+
+/// Acknowledges the newest configure of `up`.
+fn answer(p: &mut Panel, up: Up) {
+    let (serial, _) = p.c.cover(up.layered);
+    p.c.ack_layer(up.layered, serial);
 }
 
 #[test]
@@ -193,110 +201,6 @@ fn a_surface_that_is_no_layer_cannot_hold_the_titles() {
     p.c.send(|out| req::titles_surface(out, id, surface));
     p.c.pump(&mut server);
     assert_eq!(p.c.error(), Some((id, error::NOT_A_LAYER)));
-}
-
-const RULES: &[Rule] = &[Rule {
-    app_id: Some("secret"),
-    set: Set {
-        hidden_from_shares: Some(true),
-        ..Set::NONE
-    },
-    ..Rule::ANY
-}];
-
-/// A window of an app hidden from shares.
-fn secret(server: &mut EventLoop) -> App {
-    let mut c = TestClient::connect(server);
-    c.get_registry();
-    c.roundtrip(server);
-    let s = c.shell();
-    let keyboard = c.keyboard(s);
-    let window = c.unmapped(s);
-    c.send(|out| xdg_toplevel::req::set_app_id(out, window.toplevel, "secret"));
-    c.commit(window.surface);
-    c.pump(server);
-    c.acknowledge(window.xdg);
-    let buffer = c.buffer(s.graphics);
-    c.attach(window.surface, Some(buffer));
-    c.commit(window.surface);
-    c.roundtrip(server);
-    App {
-        c,
-        s,
-        window,
-        keyboard,
-    }
-}
-
-/// What a share of the screen has at (200, 150).
-fn shared(server: &mut EventLoop, viewer: &mut Panel) -> u32 {
-    let c = &mut viewer.c;
-    let capture = c.capture_globals();
-    c.roundtrip(server);
-    let session = c.capture_session(capture, 0);
-    c.heard(server, session);
-    let (buffer, file) = c.picture(viewer.s.graphics, SCREEN, 0x00ab_cdef);
-    let frame = c.capture_frame(session);
-    c.attach_capture(frame, buffer);
-    c.take(frame);
-    c.heard(server, frame);
-    let mut pixel = [0; 4];
-    let at = (150 * SCREEN.0 + 200) as u64 * 4;
-    file.read_exact_at(&mut pixel, at).unwrap();
-    u32::from_ne_bytes(pixel) & 0x00ff_ffff
-}
-
-#[test]
-fn a_share_has_the_titles_of_windows_it_may_show() {
-    let (mut server, _apps, mut p, id) = choosing(6);
-    over(&mut server, &mut p, Some(id));
-    cards(&mut server);
-    let mut viewer = panel(&mut server);
-    assert_eq!(shared(&mut server, &mut viewer), YELLOW);
-}
-
-#[test]
-fn a_share_has_no_titles_once_a_hidden_window_is_among_the_cards() {
-    let (mut server, _apps, mut p, id) = choosing(6);
-    server.use_rules(RULES);
-    let mut hidden = secret(&mut server);
-    let surface = over(&mut server, &mut p, Some(id));
-    cards(&mut server);
-    let mut viewer = panel(&mut server);
-    assert_eq!(pixel(&mut server, 200, 150), YELLOW, "the monitor has them");
-    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
-    // It closes, and the shell has yet to draw the titles without its own.
-    hidden.c.attach(hidden.window.surface, None);
-    hidden.c.commit(hidden.window.surface);
-    hidden.c.roundtrip(&mut server);
-    assert_eq!(pixel(&mut server, 200, 150), YELLOW, "still the old ones");
-    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
-    // The next cards are without it.
-    alt(&mut server, false);
-    cards(&mut server);
-    assert_ne!(
-        shared(&mut server, &mut viewer),
-        YELLOW,
-        "still the old ones"
-    );
-    p.c.commit(surface);
-    p.c.roundtrip(&mut server);
-    assert_eq!(shared(&mut server, &mut viewer), YELLOW);
-}
-
-#[test]
-fn a_share_has_no_titles_of_an_overview_with_a_hidden_window() {
-    let (mut server, _apps, mut p, id) = choosing(7);
-    server.use_rules(RULES);
-    let _hidden = secret(&mut server);
-    over(&mut server, &mut p, Some(id));
-    let mut viewer = panel(&mut server);
-    keys(&mut server, LOGO, TAB);
-    // Until it is at rest.
-    server.advance(Duration::from_secs(2));
-    server.input(Input::Backend(Event::Frame));
-    assert_eq!(pixel(&mut server, 200, 150), YELLOW, "the monitor has them");
-    assert_ne!(shared(&mut server, &mut viewer), YELLOW);
 }
 
 /// A second monitor like the first, `y` lower and to its right.

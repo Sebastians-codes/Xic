@@ -153,6 +153,23 @@ impl Layout {
         found
     }
 
+    /// What will be on its monitor of `window` once its view is at rest.
+    pub fn resting(&self, window: WindowId) -> Option<Rect> {
+        let placed = self.placement(window)?;
+        let ws = self.workspace_of(window)?;
+        let mut rect = placed.rect;
+        if !placed.floating {
+            let view = &self.workspaces[ws.0].view;
+            rect.loc.x += view.offset - view.target;
+        }
+        let screen = self.screen_of(ws)?.monitor;
+        let left = rect.loc.x.max(screen.loc.x);
+        let top = rect.loc.y.max(screen.loc.y);
+        let width = rect.right().min(screen.right()) - left;
+        let height = rect.bottom().min(screen.bottom()) - top;
+        (width > 0 && height > 0).then(|| Rect::new(left, top, width, height))
+    }
+
     /// The window of `ws` lying at a point: floats over tiles, the top one
     /// first, passing over those a fullscreen window hides. Whether it is on
     /// screen is not asked. Goes over the workspace once, however many

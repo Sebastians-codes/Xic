@@ -196,7 +196,7 @@ fn a_held_focus_key_repeats_until_it_is_released() {
 }
 
 #[test]
-fn j_and_k_go_through_workspaces_placeevery_press_and_while_held() {
+fn j_and_k_go_through_workspaces_at_every_press_and_while_held() {
     let mut desktop = repeating(1);
     let current = |d: &Desktop| d.layout().current_workspace();
     // Closer together than the wheel's steps may be.
@@ -211,7 +211,7 @@ fn j_and_k_go_through_workspaces_placeevery_press_and_while_held() {
 }
 
 #[test]
-fn a_window_taken_on_with_shift_comes_back_placethe_opposite_key() {
+fn a_window_taken_on_with_shift_comes_back_at_the_opposite_key() {
     let mut desktop = repeating(2);
     let window = desktop.layout().focus();
     let place = |d: &Desktop| (d.layout().current_workspace(), d.layout().focus());
@@ -304,8 +304,9 @@ fn a_pointer_over_nothing_or_resting_leaves_focus_alone() {
     assert_eq!(focused(&desktop), 1);
     let first = over(&desktop, 0);
     send(&mut desktop, first);
-    // The keyboard moves on; moving within the same window changes nothing.
-    down(&mut desktop, key::L, 2000);
+    // The focus moves on by no key, so the pointer stays where it is; moving
+    // within the same window changes nothing.
+    desktop.apply(Action::FocusColumn(layout::Horizontal::Right));
     send(&mut desktop, first);
     assert_eq!(focused(&desktop), 1);
     // Leaving and coming back is entering it again.

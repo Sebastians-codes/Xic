@@ -716,6 +716,8 @@ fn is_subsequence(needle: &str, hay: &str) -> bool {
 /// The desktop app a window belongs to (by its app id / class): desktop id,
 /// then program name, then name, then a prefix match either way.
 pub fn match_app(apps: &[App], app_id: &str) -> Option<usize> {
+    #[cfg(test)]
+    MATCHED.with(|n| n.set(n.get() + 1));
     let id = app_id.to_lowercase();
     if id.is_empty() {
         return None;
@@ -727,6 +729,12 @@ pub fn match_app(apps: &[App], app_id: &str) -> Option<usize> {
         .or_else(|| pos(&|a| a.exec_name.to_lowercase() == id))
         .or_else(|| pos(&|a| a.name.to_lowercase() == id))
         .or_else(|| pos(&|a| base(a).starts_with(&id) || id.starts_with(&base(a))))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has looked an app up: it must not be every pass.
+    pub static MATCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
