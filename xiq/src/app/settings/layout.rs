@@ -59,7 +59,7 @@ fn width_label(w: &Width) -> String {
     match w {
         // Keep a decimal for whole proportions so 1.0 reads as "1.0", not "1".
         Width::Proportion(p) if *p == p.trunc() => format!("{p:.1}"),
-        Width::Proportion(p) => format!("{p}"),
+        Width::Proportion(p) => super::xic::shown(&p.to_string()),
         Width::Fixed(n) => format!("{n}px"),
     }
 }
@@ -231,7 +231,7 @@ mod tests {
     fn width_labels_keep_decimals() {
         assert_eq!(width_label(&Width::Proportion(1.0)), "1.0");
         assert_eq!(width_label(&Width::Proportion(0.5)), "0.5");
-        assert_eq!(width_label(&Width::Proportion(0.33333)), "0.33333");
+        assert_eq!(width_label(&Width::Proportion(1.0 / 3.0)), "0.333");
         assert_eq!(width_label(&Width::Fixed(1280)), "1280px");
     }
 
