@@ -751,6 +751,17 @@ mod tests {
     }
 
     #[test]
+    fn an_always_visible_bar_is_idle_once_the_pointer_has_left() {
+        let mut app = two_monitors(STYLE_FLOAT, 0);
+        app.step_tuck(0.0);
+        app.pointer = Some(Ptr { out: 0, kind: Kind::Bar, x: 960.0, y: 1.0 });
+        app.step_tuck(0.016);
+        app.pointer = None;
+        assert!(!app.step_tuck(0.016), "nothing to redraw");
+        assert!(!app.any_active(), "nothing to wait for");
+    }
+
+    #[test]
     fn classic_bar_is_open_and_its_dot_opens_the_sys_panel() {
         let mut app = two_monitors(STYLE_FULL, 0);
         assert_eq!(app.reveal_of(0), 1.0, "a classic bar is always there");

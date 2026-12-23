@@ -6,7 +6,7 @@
 //! registry is how xiq knows it runs on xic. There is no fd of its own to
 //! watch. xic sends what changed, each batch ending in `done`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::fd::RawFd;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -251,6 +251,9 @@ pub struct Xic {
     state: CompState,
     settings: Vec<Setting>,
     saved: Saved,
+    /// Saved names xic has not yet been seen to hold at the saved value:
+    /// sent again after an unlock.
+    untaken: BTreeSet<String>,
 }
 
 impl Xic {
@@ -261,17 +264,17 @@ impl Xic {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        send_saved(&shell, &saved);
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), saved }
+        let untaken: BTreeSet<String> = saved.all().map(|(name, _)| name.to_string()).collect();
+        send_saved(&shell, &saved, &untaken);
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), saved, untaken }
     }
 }
 
-/// Sets everything saved. A name or value xic has no use for it refuses,
-/// alone; while the screen is covered it drops them all, so they are sent
-/// again once it is unlocked.
-fn send_saved(shell: &XicShellV1, saved: &Saved) {
+/// Sets what is saved, of the names in `only`. A name or value xic has no
+/// use for it refuses, alone; while the screen is covered it drops them all.
+fn send_saved(shell: &XicShellV1, saved: &Saved, only: &BTreeSet<String>) {
     if shell.version() >= SETTINGS_SINCE {
-        for (name, value) in saved.all() {
+        for (name, value) in saved.all().filter(|(name, _)| only.contains(*name)) {
             shell.set(name.to_string(), value.to_string());
         }
     }
@@ -293,8 +296,17 @@ impl Backend for Xic {
             let mut heard = self.link.heard();
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
+        if let Some((_, settings)) = &news {
+            // Once seen it has been taken, and is not sent again: what
+            // `xic set` tries out after that holds.
+            for s in settings {
+                if self.saved.get(&s.name) == Some(s.value.as_str()) {
+                    self.untaken.remove(&s.name);
+                }
+            }
+        }
         if unlocked {
-            send_saved(&self.shell, &self.saved);
+            send_saved(&self.shell, &self.saved, &self.untaken);
         }
         let Some((state, settings)) = news else { return Ok(unlocked) };
         let changed = state != self.state || settings != self.settings;
@@ -349,6 +361,8 @@ impl Backend for Xic {
 
     fn keep_setting(&mut self, name: &str, value: &str) {
         self.set_setting(name, value);
+        // (Set from the page, so unlocked: there is nothing to send later.)
+        self.untaken.remove(name);
         // Back at its default it is not a change any more, so that a later
         // default reaches it.
         let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.as_deref());

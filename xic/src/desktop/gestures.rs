@@ -146,11 +146,14 @@ impl Desktop {
                 self.swipes.doing = Doing::Layout(what);
                 let on = self.focused_monitor().map(|m| m.number());
                 (self.swipes.on, self.swipes.drawn) = (on.unwrap_or(OWN), false);
+                // Alt let go after this is not to go back.
+                self.switcher.stay();
                 self.apply(Action::Grab(what));
             }
             3 => {}
             4 if vertical && toward[1] < 0.0 => {
                 if !self.locked {
+                    self.switcher.stay();
                     self.apply(Action::Overview);
                 }
             }

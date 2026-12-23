@@ -1,10 +1,18 @@
 //! What was changed on xiq's xic page, by name, in
 //! `$XDG_STATE_HOME/xiq/xic.json`: xic keeps nothing itself, so xiq sends it
-//! again to every xic it connects to, and after an unlock.
+//! again to every xic it connects to, and after an unlock what a locked one
+//! dropped.
 
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
+
+/// Whether `name` is kept here. The night light's are not: it saves its own
+/// (`nightlight.json`) and takes over what the page sets, and two owners would
+/// undo each other.
+fn ours(name: &str) -> bool {
+    !name.starts_with("night-")
+}
 
 /// The saved settings, and where. With no path nothing is read or written.
 #[derive(Default)]
@@ -39,21 +47,22 @@ impl Saved {
     }
 
     pub fn all(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.values.iter().filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+        let ours = self.values.iter().filter(|(name, _)| ours(name));
+        ours.filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
     }
 
     /// What `name` is to be sent as, if it was saved as something sendable.
     pub fn get(&self, name: &str) -> Option<&str> {
-        self.values.get(name)?.as_str()
+        self.values.get(name).filter(|_| ours(name))?.as_str()
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.values.contains_key(name)
+        ours(name) && self.values.contains_key(name)
     }
 
     pub fn insert(&mut self, name: &str, value: &str) {
         let value = Value::from(value);
-        if self.values.get(name) != Some(&value) {
+        if ours(name) && self.values.get(name) != Some(&value) {
             self.values.insert(name.to_string(), value);
             self.write();
         }

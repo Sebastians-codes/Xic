@@ -463,3 +463,30 @@ fn a_saved_colour_wins_over_the_theme_and_the_theme_is_never_saved() {
     assert_eq!(store.held(), "{}");
     assert!(fake.asked().ends_with(&THEMED), "the theme has the ring again");
 }
+
+/// Sent again it would undo what `xic set` tried out since.
+#[test]
+fn what_xic_has_taken_is_not_sent_again_at_a_later_unlock() {
+    let store = Store::new("taken");
+    std::fs::create_dir_all(store.0.join("xiq")).unwrap();
+    std::fs::write(store.file(), r#"{"gaps":"24"}"#).unwrap();
+    let mut fake = store.start();
+    fake.tell(&[setting("gaps", "24", "number 0 256 4"), done()]);
+    fake.tell(&[setting("gaps", "20", "number 0 256 4"), done(), locked(1)]);
+    fake.tell(&[locked(0)]);
+    assert_eq!(fake.asked(), []);
+}
+
+#[test]
+fn the_night_light_s_settings_are_left_to_it() {
+    let store = Store::new("night");
+    std::fs::create_dir_all(store.0.join("xiq")).unwrap();
+    std::fs::write(store.file(), r#"{"night-light":"on"}"#).unwrap();
+    let mut fake = store.start();
+    assert_eq!(fake.sent, [], "not sent from here");
+    fake.tell(&[setting("night-temperature", "3000", "number 2500 6500 100"), done()]);
+    let mut backend = fake.app.backend.take().unwrap();
+    backend.keep_setting("night-temperature", "3100");
+    assert!(!backend.keeps("night-temperature") && !backend.keeps("night-light"));
+    assert_eq!(store.held(), r#"{"night-light":"on"}"#, "not saved, nothing lost");
+}

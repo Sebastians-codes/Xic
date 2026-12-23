@@ -178,7 +178,10 @@ impl AppState {
         let mut moved = false;
         for i in 0..self.outs.len() {
             let on_bar = self.pointer.is_some_and(|p| p.kind == Kind::Bar && p.out == i);
-            if on_bar {
+            // (Only where it can tuck: an always visible bar has nothing to
+            // hold, and the loop would step for it.)
+            let name = self.outs[i].name.as_str();
+            if on_bar && self.bar_prefs.of(name).clock_mode != 0 {
                 self.outs[i].tuck_hold = Some(now + PEEK_HOLD);
             }
             // (A hold that has run out goes: `tucking` waits for one.)
