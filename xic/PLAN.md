@@ -1123,10 +1123,14 @@ beneath the floats, and a float's ring beneath the floats above it.
 The fade is kept in `desktop/fades.rs` only while it runs, and only for a window
 that shows a ring or a shadow: with neither, the focus moving composes nothing
 more. A ring or shadow that only changed damages the frame it draws on, not its
-middle (`render/cpu/damage.rs`). `xic-bench --vulkan --effects` with them
-against without (release, 2560x1600, RTX 4070): CPU 6-11 µs -> 7-13 µs, GPU
-37-116 -> 40-119 µs. The CPU renderer, far over budget with or without them,
-takes about 1-2 ms more a frame.
+middle (`render/cpu/damage.rs`). `xic-bench --vulkan --effects 2560 1600`
+against the same without `--effects` (release, RTX 4070, 3 runs, load 4.8),
+mean GPU µs per frame, off -> on: scrolling 80 -> 89, a column's width 94 -> 100,
+switching workspaces 37 -> 40, moving a column 64 -> 71, open and close
+108 -> 118; CPU 7-9 -> 9-14 µs. The aim of 5 µs more at most is met only for
+switching workspaces: the rest cost 6-10 µs, which we take to be the pixels
+blended for the shadows and rings (not measured apart). The CPU renderer, far
+over budget with or without them, takes about 1-2 ms more a frame.
 
 Open, close and move animations exist, on by default (`config::LOOK`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,
