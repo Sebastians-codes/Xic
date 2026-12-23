@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="5">
+  <interface name="xic_shell_v1" version="6">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -21,6 +21,7 @@
 
     <enum name="error">
       <entry name="invalid_action" value="0" summary="no such action"/>
+      <entry name="not_a_layer" value="1" summary="the surface is no layer surface"/>
     </enum>
 
     <enum name="workspace_state" bitfield="true">
@@ -113,6 +114,16 @@
       <arg name="value" type="string"/>
     </request>
 
+    <request name="titles_surface" since="6">
+      <description summary="name the surface that has the cards' titles">
+        A layer surface on which the shell draws the icons and titles of the
+        cards told of by the cards event. From now on it is shown over the
+        cards, coming in with them, and only while they are there; it takes no
+        input. A surface that is no layer surface is a not_a_layer error.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
     <event name="workspace">
       <description summary="a workspace, or how it changed"/>
       <arg name="workspace" type="uint"/>
@@ -189,6 +200,31 @@
       </description>
       <arg name="name" type="string"/>
       <arg name="value" type="string"/>
+    </event>
+
+    <event name="cards" since="6">
+      <description summary="the windows shown to choose among">
+        While the user holds Alt+Tab, xic shows a row of cards with pictures
+        of the windows. This tells the output they are on and the window
+        chosen, and a card event follows for each, from left to right: these
+        are all there are now, whatever was told before. With an empty output
+        the cards are gone. Told in the batches with the rest; a binding hears
+        it only if there are cards.
+      </description>
+      <arg name="output" type="string"/>
+      <arg name="chosen" type="uint" summary="a window, or 0"/>
+    </event>
+
+    <event name="card" since="6">
+      <description summary="where a card's icon and title go">
+        A place under the window's picture, in the output's logical
+        coordinates, on a dark ground.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </event>
   </interface>
 </protocol>

@@ -23,6 +23,7 @@ fn tile(row: usize, rows: usize) -> Target {
         window: window(),
         rect: Rect::new(100, 100, 400, 300),
         floating: false,
+        zoomed: false,
         row,
         rows,
     }

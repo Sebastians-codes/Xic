@@ -63,6 +63,7 @@ mod session;
 mod notifs;
 mod wallpaper;
 mod carousel;
+mod titles;
 mod dock;
 pub mod scale;
 mod settings;
@@ -218,6 +219,8 @@ pub struct AppState {
     pub wall_loader: Option<crate::services::wallpaper::Loader>,
     wall_next_at: Option<Instant>,
     carousel: Option<carousel::Carousel>,
+    /// The windows the compositor shows as cards, whose titles we draw.
+    cards: crate::services::compositor::Cards,
     // ---- dock
     pub dock: dock::DockSettings,
     dock_apps: Vec<crate::launcher::desktop::App>,
@@ -550,11 +553,13 @@ impl AppState {
                 let brighter = ceiling != N::blur_ceiling();
                 N::set_blur_ceiling(ceiling);
                 let s = b.state().clone();
+                let cards = b.cards().clone();
                 let how = match (first, b.unlocked()) {
                     (true, _) => Told::First,
                     (_, true) => Told::Unlocked,
                     _ => Told::News,
                 };
+                self.set_cards(cards);
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
@@ -580,6 +585,7 @@ impl AppState {
             Err(e) => {
                 eprintln!("xiq: {} IPC closed: {e}", b.name());
                 self.backend = None;
+                self.set_cards(Default::default());
             }
         }
     }
@@ -871,7 +877,7 @@ impl AppState {
             self.resync_pending = false;
             self.poll_services();
         }
-        if self.ticks % 2 == 0 {
+        if self.ticks.is_multiple_of(2) {
             if self.vol_events.is_none() {
                 self.read_volume();
             }
@@ -881,7 +887,7 @@ impl AppState {
         }
         self.sys_tick();
         // (A floating bar lines up with the compositor's gaps: they may change.)
-        if self.ticks % 10 == 0 && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
+        if self.ticks.is_multiple_of(10) && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
             self.dirty();
         }
         if (self.np_ext.target() > 0.0 || self.widget_needs().player) && self.model.np.playing {

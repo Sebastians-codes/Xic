@@ -13,7 +13,7 @@
 //! `xic-bench --capture [SECONDS]`: captures the first monitor of the
 //! compositor at `WAYLAND_DISPLAY`, a socket that may, frame after frame.
 //!
-//! `xic-bench [--vulkan [--blur]] [--effects] [WIDTH HEIGHT]`: the CPU time
+//! `xic-bench [--vulkan [--blur]] [--effects] [--demo N] [WIDTH HEIGHT]`: the CPU time
 //! of composed frames on the demo scene, drawn by the CPU renderer or the
 //! Vulkan one (then with the GPU's time too), with `--effects` rounded and
 //! seen through as SPEC.md has it, and with `--blur` under a blurred bar
@@ -125,7 +125,7 @@ fn size(args: &[String]) -> Option<Size> {
     }
 }
 
-fn report(size: Size, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result<()> {
+fn report(size: Size, demo: u32, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let build = if cfg!(debug_assertions) {
         "dev build"
@@ -140,7 +140,7 @@ fn report(size: Size, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result
     };
     writeln!(
         out,
-        "{}x{}, {DEMO} demo windows, {look}, {build}",
+        "{}x{}, {demo} demo windows, {look}, {build}",
         size.w, size.h
     )?;
     let found: Vec<Measured> = if vulkan {
@@ -154,11 +154,11 @@ fn report(size: Size, vulkan: bool, [effects, blurred]: [bool; 2]) -> io::Result
             spreading: Default::default(),
             blurred: blurred.then(Scene::default),
         };
-        bench::run(size, DEMO, effects, ROUNDS, &mut painter, cpu_time::thread)
+        bench::run(size, demo, effects, ROUNDS, &mut painter, cpu_time::thread)
     } else {
         writeln!(out, "CPU renderer")?;
         let mut painter = CpuPainter::default();
-        bench::run(size, DEMO, effects, ROUNDS, &mut painter, cpu_time::thread)
+        bench::run(size, demo, effects, ROUNDS, &mut painter, cpu_time::thread)
     };
     for measured in found {
         writeln!(out, "{measured}")?;
@@ -280,12 +280,17 @@ fn main() -> ExitCode {
     let vulkan = taken(&mut args, "--vulkan");
     let blurred = vulkan && taken(&mut args, "--blur");
     let effects = taken(&mut args, "--effects");
-    let Some(size) = size(&args) else {
-        let usage = "usage: xic-bench [--vulkan [--blur]] [--effects] [WIDTH HEIGHT]";
+    let demo = match taken(&mut args, "--demo") {
+        false => Some(DEMO),
+        true if !args.is_empty() => args.remove(0).parse().ok().filter(|&n| n <= 100),
+        true => None,
+    };
+    let (Some(demo), Some(size)) = (demo, size(&args)) else {
+        let usage = "usage: xic-bench [--vulkan [--blur]] [--effects] [--demo N] [WIDTH HEIGHT]";
         xic::log!(Level::Error, "{usage}");
         return ExitCode::from(2);
     };
-    ended(report(size, vulkan, [effects, blurred]))
+    ended(report(size, demo, vulkan, [effects, blurred]))
 }
 
 /// Whether `flag` leads what is left of the arguments; it is taken off.

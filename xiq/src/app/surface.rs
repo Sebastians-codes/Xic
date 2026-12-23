@@ -29,10 +29,12 @@ pub enum Kind {
     Dock,
     /// The settings panel.
     Settings,
+    /// The titles of the compositor's cards (Alt+Tab on xic).
+    Titles,
 }
 
 /// Number of distinct [`Kind`]s (`Kind::code` < this; 5 bits in `sid`).
-pub const KINDS: usize = 11 + W::ALL.len();
+pub const KINDS: usize = 12 + W::ALL.len();
 
 impl Kind {
     /// Dense code: 0 = bar, then the panels, then one per widget.
@@ -50,6 +52,7 @@ impl Kind {
             Kind::Carousel => 8 + W::ALL.len(),
             Kind::Dock => 9 + W::ALL.len(),
             Kind::Settings => 10 + W::ALL.len(),
+            Kind::Titles => 11 + W::ALL.len(),
         }
     }
 
@@ -66,6 +69,7 @@ impl Kind {
             c if c == 8 + W::ALL.len() => Kind::Carousel,
             c if c == 9 + W::ALL.len() => Kind::Dock,
             c if c == 10 + W::ALL.len() => Kind::Settings,
+            c if c == 11 + W::ALL.len() => Kind::Titles,
             _ => Kind::Bar,
         }
     }
@@ -118,6 +122,7 @@ pub struct Drop {
     pub hits: Vec<Hit>,
     /// Unrolled height of the last frame (skip redrawing 0 -> 0).
     pub(super) drawn_h: Option<u32>,
+    /// The cards' titles: their row's top and height last sent.
     /// Widgets: margins (left, top) last committed, and whether the surface
     /// is on the Top layer (while detaching) rather than Bottom.
     pub(super) pos: Option<(i32, i32)>,
@@ -126,6 +131,34 @@ pub struct Drop {
     /// a `wl_display.sync` after the move): pointer coordinates are
     /// relative to this, not to `pos`, until the sync comes back.
     pub applied: Option<(i32, i32)>,
+    /// Widgets: the surface's room around them.
+    pub(super) room: Room,
+}
+
+/// A widget surface's room for its shadow (layout px): up to `side` left of
+/// and `top` above the widget's place, and the whole surface's size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Room {
+    pub side: u32,
+    pub top: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Room {
+    /// The room a widget of body and fillets `w`×`h` wants: a shadow's
+    /// margin beyond its card, which has a fillet of `f` to each side.
+    pub fn of(w: u32, h: u32, f: u32, shadow: bool) -> Room {
+        let m = if shadow { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
+        let side = m.saturating_sub(f);
+        Room { side, top: m, w: w + 2 * side, h: h + 2 * m }
+    }
+
+    /// How far the surface of a widget at `pos` starts left of and above it:
+    /// as much of the room as the screen has there.
+    pub fn inset(&self, pos: (i32, i32)) -> (u32, u32) {
+        (pos.0.clamp(0, self.side as i32) as u32, pos.1.clamp(0, self.top as i32) as u32)
+    }
 }
 
 /// User data of the sync sent after moving a widget: its surface id and
@@ -747,5 +780,8 @@ mod tests {
         assert_eq!(unsid(sid(3, Kind::Np)), (3, Kind::Np));
         assert_eq!(unsid(sid(5, Kind::Cal)), (5, Kind::Cal));
         assert_eq!(unsid(sid(0, Kind::Bar)), (0, Kind::Bar));
+        assert_eq!(unsid(sid(2, Kind::Titles)), (2, Kind::Titles));
+        assert_eq!(Kind::Titles.code() + 1, KINDS);
+        const { assert!(KINDS <= 32, "5 bits") };
     }
 }

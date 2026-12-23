@@ -148,7 +148,7 @@ pub fn decode(data: &[u8]) -> Option<Image> {
         let mut d = zune_jpeg::JpegDecoder::new_with_options(data, opts);
         let px = d.decode().ok()?;
         let (w, h) = d.dimensions()?;
-        return (px.len() == w * h * 4).then(|| Image { w: w as u32, h: h as u32, rgba: px });
+        return (px.len() == w * h * 4).then_some(Image { w: w as u32, h: h as u32, rgba: px });
     }
     if data.starts_with(b"\x89PNG") {
         let opts = DecoderOptions::default().png_set_strip_to_8bit(true).png_set_add_alpha_channel(true);
@@ -157,12 +157,12 @@ pub fn decode(data: &[u8]) -> Option<Image> {
         let (w, h) = d.get_dimensions()?;
         let rgba = match d.get_colorspace()? {
             ColorSpace::RGBA => px,
-            ColorSpace::RGB => px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
-            ColorSpace::LumaA => px.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+            ColorSpace::RGB => px.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+            ColorSpace::LumaA => px.as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
             ColorSpace::Luma => px.iter().flat_map(|&l| [l, l, l, 255]).collect(),
             _ => return None,
         };
-        return (rgba.len() == w * h * 4).then(|| Image { w: w as u32, h: h as u32, rgba });
+        return (rgba.len() == w * h * 4).then_some(Image { w: w as u32, h: h as u32, rgba });
     }
     None
 }
@@ -186,8 +186,8 @@ pub fn cover_square(img: &Image, size: u32) -> Vec<u32> {
             for y in y0..y1.min(img.h) {
                 for x in x0..x1.min(img.w) {
                     let i = ((y * img.w + x) * 4) as usize;
-                    for c in 0..4 {
-                        acc[c] += img.rgba[i + c] as u32;
+                    for (c, sum) in acc.iter_mut().enumerate() {
+                        *sum += img.rgba[i + c] as u32;
                     }
                     n += 1;
                 }

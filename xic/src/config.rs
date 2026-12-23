@@ -257,6 +257,9 @@ pub const CARRIED_OPACITY: f32 = 0.95;
 /// The place it would land is tinted this strong in the focus ring's colour,
 /// with a line this wide around it.
 pub const DROP_HINT_OPACITY: f32 = 0.12;
+/// What the overview lays over the wallpaper, a colour and how much of it
+/// once all the way open.
+pub const OVERVIEW_DIM: (u32, f32) = (0x000000, 0.5);
 pub const DROP_HINT_LINE: i32 = 2;
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.
@@ -312,6 +315,8 @@ pub const TOUCHPAD_PROFILE: Profile = Profile::Adaptive(0.0);
 /// Pixels the strip and the workspaces move for a millimetre three fingers
 /// swipe (`xic set swipe-speed`).
 pub const SWIPE_PIXELS_PER_MM: f64 = 25.0;
+/// Millimetres four fingers go up to open the overview all the way.
+pub const OVERVIEW_SWIPE_MM: f64 = 40.0;
 /// How far a flick carries: this long at the speed the fingers let go with
 /// (`xic set swipe-throw`, in milliseconds).
 pub const SWIPE_THROW: std::time::Duration = std::time::Duration::from_millis(300);
@@ -366,6 +371,9 @@ pub const NIGHT_FULLSCREEN: bool = true;
 /// where it has one and the pointer's picture fits it, rather than into the
 /// composed picture.
 pub const CURSOR_PLANE: bool = true;
+
+/// How long the mouse rests before the pointer's picture is taken away.
+pub const CURSOR_HIDES_AFTER: Duration = Duration::from_secs(3);
 
 /// On a terminal: whether small surfaces over a fullscreen client that is
 /// scanned out, as notifications are, go on the display's overlay plane,

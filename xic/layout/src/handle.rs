@@ -42,7 +42,7 @@ struct Slot<T> {
 
 impl<T> Handle<T> {
     /// Its slot: no two live handles share one.
-    pub(crate) fn index(self) -> u32 {
+    pub fn index(self) -> u32 {
         self.index
     }
 }

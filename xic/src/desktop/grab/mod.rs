@@ -5,6 +5,9 @@
 
 use std::time::Duration;
 
+mod parts;
+use parts::{client_part, float_sides, tile_edges};
+
 use layout::{Action, Horizontal, Point, Rect, Vertical, WindowId};
 
 /// The pointer's left and right buttons, by evdev code.
@@ -25,6 +28,9 @@ pub struct Target {
     pub window: WindowId,
     pub rect: Rect,
     pub floating: bool,
+    /// Drawn small in the overview, `rect` being where: any window is then
+    /// carried, and only that.
+    pub zoomed: bool,
     /// A tile's place in its column, and how many share it.
     pub row: usize,
     pub rows: usize,
@@ -193,81 +199,6 @@ impl Held {
     }
 }
 
-/// The edges of a tile nearest the pointer. In a stack's first and last row,
-/// the only edge with a neighbour.
-fn tile_edges(target: &Target, at: Point) -> Part {
-    let r = target.rect;
-    let side = match at.x < r.loc.x.saturating_add(r.size.w / 2) {
-        true => Horizontal::Left,
-        false => Horizontal::Right,
-    };
-    let upper = at.y < r.loc.y.saturating_add(r.size.h / 2);
-    let above = target.row > 0;
-    let below = target.row + 1 < target.rows;
-    let edge = match (above, below) {
-        (true, true) if upper => Some(Vertical::Up),
-        (_, true) => Some(Vertical::Down),
-        (true, false) => Some(Vertical::Up),
-        (false, false) => None,
-    };
-    Part::Tile(Some(side), edge)
-}
-
-/// The part a client's border stands for, by `xdg_toplevel.resize_edge`'s
-/// bits. A tile has no edge where no neighbour is.
-fn client_part(target: &Target, edges: u32) -> Option<Part> {
-    let pick = |low: u32, high: u32| (edges & low != 0, edges & high != 0);
-    let side = match pick(4, 8) {
-        (true, _) => Some(Horizontal::Left),
-        (_, true) => Some(Horizontal::Right),
-        _ => None,
-    };
-    let edge = match pick(1, 2) {
-        (true, _) => Some(Vertical::Up),
-        (_, true) => Some(Vertical::Down),
-        _ => None,
-    };
-    if target.floating {
-        return Some(Part::Float(side, edge));
-    }
-    let edge = edge.filter(|&e| match e {
-        Vertical::Up => target.row > 0,
-        Vertical::Down => target.row + 1 < target.rows,
-    });
-    (side.is_some() || edge.is_some()).then_some(Part::Tile(side, edge))
-}
-
-/// The sides of a float the pointer is by: by thirds, and the nearest corner
-/// from the middle.
-fn float_sides(rect: Rect, at: Point) -> Part {
-    // Which third of a length: -1, 0 or 1.
-    let third = |p: i32, start: i32, len: i32| {
-        let along = i64::from(p) - i64::from(start);
-        match (along * 3 < i64::from(len), along * 3 >= i64::from(len) * 2) {
-            (true, _) => -1,
-            (_, true) => 1,
-            _ => 0,
-        }
-    };
-    let mut x = third(at.x, rect.loc.x, rect.size.w);
-    let mut y = third(at.y, rect.loc.y, rect.size.h);
-    if (x, y) == (0, 0) {
-        x = if at.x < rect.loc.x + rect.size.w / 2 {
-            -1
-        } else {
-            1
-        };
-        y = if at.y < rect.loc.y + rect.size.h / 2 {
-            -1
-        } else {
-            1
-        };
-    }
-    let side = [Some(Horizontal::Left), None, Some(Horizontal::Right)];
-    let edge = [Some(Vertical::Up), None, Some(Vertical::Down)];
-    Part::Float(side[(x + 1) as usize], edge[(y + 1) as usize])
-}
-
 impl Grab {
     /// The window being dragged.
     pub fn window(&self) -> Option<WindowId> {
@@ -308,6 +239,7 @@ impl Grab {
         now: Duration,
     ) -> Option<Press> {
         let part = match button {
+            LEFT if target.zoomed => Part::Lift,
             LEFT if target.floating => Part::Whole,
             LEFT => Part::Lift,
             RIGHT if target.floating => float_sides(target.rect, at),
@@ -402,9 +334,22 @@ impl Grab {
     /// Where the held window is now, told before each thing that may ask for
     /// a change.
     pub fn placed(&mut self, now: Rect) {
-        if let Some(held) = self.held.as_mut() {
+        // Drawn small, it is not where the layout has it.
+        if let Some(held) = self.held.as_mut().filter(|h| !h.target.zoomed) {
             held.placed(now);
         }
+    }
+
+    /// Whether what `button` holds was taken from the overview and not yet
+    /// dragged: its release is then a click.
+    pub fn clicked_small(&self, button: u32) -> bool {
+        let small = |h: &Held| h.button == button && h.target.zoomed && h.asked.is_none();
+        self.held.as_ref().is_some_and(small)
+    }
+
+    /// Whether what is held was taken from the overview.
+    pub fn holds_small(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| h.target.zoomed)
     }
 
     /// The pointer moved, on monitor `monitor`.
@@ -476,7 +421,7 @@ impl Grab {
     /// Asks that a lifted tile stay floating; the drag goes on moving it.
     pub fn keep(&mut self) -> Option<Action> {
         let held = self.held.as_mut()?;
-        if held.part != Part::Lift || held.asked.is_none() {
+        if held.part != Part::Lift || held.asked.is_none() || held.target.zoomed {
             return None;
         }
         (held.part, held.edge) = (Part::Whole, None);

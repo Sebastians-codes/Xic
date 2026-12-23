@@ -148,7 +148,7 @@ impl PeakReader {
                         self.carry = bytes.pop();
                     }
                     let mut p = 0.0f32;
-                    for c in bytes.chunks_exact(2) {
+                    for c in bytes.as_chunks::<2>().0 {
                         let v = i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0;
                         p = p.max(v.abs());
                         samples.push(v);

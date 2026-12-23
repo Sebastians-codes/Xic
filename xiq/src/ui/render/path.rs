@@ -671,7 +671,7 @@ mod tests {
     // The rasterizer samples pixel centers, so a fully-interior pixel lands at
     // coverage ~254, not exactly 255. "Filled" means high alpha + bright.
     fn filled(p: u32) -> bool {
-        p >> 24 > 250 && (p & 0x00FF_FFFF) > 0x00FA_FA_FA
+        p >> 24 > 250 && (p & 0x00FF_FFFF) > 0x00FA_FAFA
     }
 
     fn notch_fb(w: u32, h: u32) -> Framebuf {

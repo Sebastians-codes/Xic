@@ -2,6 +2,7 @@ use layout::{Size, WorkspaceId};
 
 use super::*;
 use crate::input::bindings::key;
+use crate::render::scene::Scene;
 
 const LOGO: u32 = 0x40;
 

@@ -25,6 +25,14 @@ zune-core = "0.4"
 dbus = "0.9"
 xkbcommon = { version = "0.8", default-features = false, features = ["wayland"] }
 
+[lints.clippy]
+# Drawing code passes a surface, its fonts, theme and place around.
+too_many_arguments = "allow"
+# A division already guarded by its own `if` reads well as it is.
+manual_checked_ops = "allow"
+# Tests set up the fields they are about, one by one.
+field_reassign_with_default = "allow"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

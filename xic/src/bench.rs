@@ -194,7 +194,7 @@ const SHIFT: u32 = 0x41;
 /// One kind of frame to measure: the keys pressed in turn, with the
 /// modifiers held. None comes back to the picture of two frames before,
 /// which the other buffer would still hold and nothing would need drawing.
-const SCENARIOS: [(&str, &[(u32, u32)]); 5] = [
+const SCENARIOS: [(&str, &[(u32, u32)]); 6] = [
     (
         "scrolling the strip",
         &[
@@ -221,6 +221,10 @@ const SCENARIOS: [(&str, &[(u32, u32)]); 5] = [
     (
         "opening and closing a window",
         &[(MOD, key::ENTER), (MOD, key::Q)],
+    ),
+    (
+        "opening and closing the overview",
+        &[(MOD, key::TAB), (MOD, key::TAB)],
     ),
 ];
 
@@ -341,7 +345,9 @@ mod tests {
                         && crate::config::DEMO_COLOURS.contains(&e.colour)
                 });
                 for window in windows {
-                    let seen = window.corner_radius == 20 && window.opacity < 1.0;
+                    // Rounded as asked, or less where drawn small.
+                    let rounded = (1..=20).contains(&window.corner_radius);
+                    let seen = rounded && window.opacity < 1.0;
                     self.0 += usize::from(seen);
                     self.1 += 1;
                 }

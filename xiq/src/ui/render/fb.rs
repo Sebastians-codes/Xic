@@ -289,11 +289,11 @@ impl<'a> Buf<'a> {
             let mut c = lerp(top, bot, wy);
             if keep < 256 {
                 // Darken the colour, keep the alpha.
-                let rb = ((c & 0x00ff00ff) * keep >> 8) & 0x00ff00ff;
-                let g = (((c >> 8) & 0xff) * keep >> 8) & 0xff;
+                let rb = (((c & 0x00ff00ff) * keep) >> 8) & 0x00ff00ff;
+                let g = ((((c >> 8) & 0xff) * keep) >> 8) & 0xff;
                 c = (c & 0xff00_0000) | rb | g << 8;
             }
-            b.blend_cov(r.x + x, r.y + y, c, (cov as u32 * a >> 8) as u8);
+            b.blend_cov(r.x + x, r.y + y, c, ((cov as u32 * a) >> 8) as u8);
         });
     }
 
@@ -338,7 +338,7 @@ impl<'a> Buf<'a> {
             (n, n)
         } else {
             let sw = ((px.len() as f64 * r.w as f64 / r.h as f64).sqrt()).round() as u32;
-            if sw == 0 || px.len() % sw as usize != 0 {
+            if sw == 0 || !px.len().is_multiple_of(sw as usize) {
                 return;
             }
             (sw, (px.len() / sw as usize) as u32)

@@ -233,11 +233,37 @@ pub struct DockDrag {
 /// Where a dragged icon would land among `n`.
 /// Room (layout px) around the dock for its drop shadow, on the three sides
 /// away from its screen edge (Settings → Theme → Shadow).
-pub const DOCK_ROOM: u32 = 24;
+pub const DOCK_ROOM: u32 = crate::ui::render::deco::SHADOW_MARGIN;
 
 /// The room in force now.
 pub fn dock_room() -> u32 {
     if N::shadows() { DOCK_ROOM } else { 0 }
+}
+
+/// Where the dock takes the pointer: what's uncovered of it (`vis`), or
+/// hidden, a thin strip at the screen edge to call it back. `w` x `h`: the
+/// dock, `len`: its body along the edge.
+fn dock_input(edge: Edge, ext: f32, vis: Rect, w: u32, h: u32, len: u32) -> [i32; 4] {
+    if ext > 0.05 {
+        return [vis.x as i32, vis.y as i32, vis.w as i32, vis.h as i32];
+    }
+    let t = TRIGGER as i32;
+    match edge {
+        Edge::Bottom => [F as i32, h as i32 - t, len as i32, t],
+        Edge::Top => [F as i32, 0, len as i32, t],
+        Edge::Left => [0, F as i32, t, len as i32],
+        Edge::Right => [w as i32 - t, F as i32, t, len as i32],
+    }
+}
+
+/// What shows of a dock `w` x `h` rolled out by `ext_px`.
+fn dock_shown(edge: Edge, ext_px: u32, w: u32, h: u32) -> Rect {
+    match edge {
+        Edge::Bottom => Rect::new(0, h - ext_px, w, ext_px),
+        Edge::Top => Rect::new(0, 0, w, ext_px),
+        Edge::Left => Rect::new(0, 0, ext_px, h),
+        Edge::Right => Rect::new(w - ext_px, 0, ext_px, h),
+    }
 }
 
 fn drop_slot(d: &DockDrag, n: usize) -> usize {
@@ -268,7 +294,7 @@ fn body_len(n: usize) -> u32 {
 
 impl AppState {
     /// Desktop apps for the dock (scanned at most every 30 s, on demand).
-    fn dock_apps(&mut self) -> &[App] {
+    pub(super) fn dock_apps(&mut self) -> &[App] {
         // Rescan only when needed: the first time, or a window belongs to
         // no known app (just installed?) — at most every 30 s.
         let stale = self.dock_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(30))
@@ -795,23 +821,8 @@ impl AppState {
         }
         // What's uncovered so far, and the input: the body, or (hidden) a
         // thin strip at the screen edge to call it back.
-        let vis = match edge {
-            Edge::Bottom => Rect::new(0, h - ext_px as u32, w, ext_px as u32),
-            Edge::Top => Rect::new(0, 0, w, ext_px as u32),
-            Edge::Left => Rect::new(0, 0, ext_px as u32, h),
-            Edge::Right => Rect::new(w - ext_px as u32, 0, ext_px as u32, h),
-        };
-        let input = if ext > 0.05 {
-            vec![[vis.x as i32, vis.y as i32, vis.w as i32, vis.h as i32]]
-        } else {
-            let t = TRIGGER as i32;
-            vec![match edge {
-                Edge::Bottom => [F as i32, h as i32 - t, len as i32, t],
-                Edge::Top => [F as i32, 0, len as i32, t],
-                Edge::Left => [0, F as i32, t, len as i32],
-                Edge::Right => [w as i32 - t, F as i32, t, len as i32],
-            }]
-        };
+        let vis = dock_shown(edge, ext_px as u32, w, h);
+        let input = vec![dock_input(edge, ext, vis, w, h, len)];
         // Everything into place in the surface (the shadow room around it).
         crate::ui::scene::translate_items(&mut items, sx, sy);
         let shift = |r: Rect| Rect::new(r.x + sx, r.y + sy, r.w, r.h);
@@ -903,6 +914,22 @@ mod tests {
         assert_eq!(drop_slot(&d(3, -(CELL as f64) * 2.0), 4), 1);
         assert_eq!(drop_slot(&d(1, 9999.0), 4), 3, "past the end: last");
         assert_eq!(drop_slot(&d(2, -9999.0), 4), 0);
+    }
+
+    /// The strip that calls a hidden dock back stays its own while it rolls
+    /// out: a pointer resting on it is not left behind.
+    #[test]
+    fn a_dock_coming_out_keeps_the_strip_that_called_it() {
+        let len = body_len(3);
+        for edge in Edge::ALL {
+            let (w, h) = if edge.vertical() { (THICK, len + 2 * F) } else { (len + 2 * F, THICK) };
+            let at = |ext: f32| dock_input(edge, ext, dock_shown(edge, (THICK as f32 * ext).round() as u32, w, h), w, h, len);
+            let [sx, sy, sw, sh] = at(0.0);
+            for k in 0..=1000 {
+                let [x, y, rw, rh] = at(k as f32 / 1000.0);
+                assert!(x <= sx && y <= sy && x + rw >= sx + sw && y + rh >= sy + sh, "{edge:?} at {k}");
+            }
+        }
     }
 
     #[test]

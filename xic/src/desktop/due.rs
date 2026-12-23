@@ -1,0 +1,37 @@
+//! What the desktop does when a time comes rather than an event.
+
+use std::time::Duration;
+
+use super::Desktop;
+
+impl Desktop {
+    /// When something is due without any event: only while a repeating key is
+    /// held, a picture waits for clients, a new window is to be taken in, the
+    /// strip is to scroll under a carried one, Alt+Tab's cards are to come, or
+    /// the pointer may be at rest.
+    pub fn deadline(&self) -> Option<Duration> {
+        let settled = self.clients.settling.due();
+        let ours = [self.repeat.due(), self.frame_hold, self.shown.due()];
+        let others = [settled, self.grab.due(), self.hiding.due()];
+        ours.into_iter().chain(others).flatten().min()
+    }
+
+    /// Does what is due by now.
+    pub fn timeout(&mut self) {
+        self.take_in_settled();
+        self.drag_due();
+        self.cards_due();
+        self.hiding.timeout(self.now);
+        if self.frame_hold.is_some_and(|until| until <= self.now) {
+            (self.frame_hold, self.dirty) = (None, true);
+        }
+        let Some(code) = self.repeat.fire(self.now) else {
+            return;
+        };
+        match self.bound(code) {
+            Some(command) if self.repeat.is_of(&command) => self.run(command),
+            // The modifiers changed under the key: it means something else.
+            _ => self.repeat.stop(),
+        }
+    }
+}

@@ -647,8 +647,8 @@ fn flatten(node: &dyn RefArg, depth: u8, out: &mut Vec<MenuEntry>) {
             };
             match k {
                 "label" => label = v.as_str().unwrap_or("").replace("__", "\u{0}").replace('_', "").replace('\u{0}', "_"),
-                "enabled" => enabled = v.as_i64().map_or(true, |b| b != 0),
-                "visible" => visible = v.as_i64().map_or(true, |b| b != 0),
+                "enabled" => enabled = v.as_i64() != Some(0),
+                "visible" => visible = v.as_i64() != Some(0),
                 "type" => sep = v.as_str() == Some("separator"),
                 "toggle-state" => check = Some(check.unwrap_or(false) || v.as_i64() == Some(1)),
                 "toggle-type" => {

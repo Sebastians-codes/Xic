@@ -243,10 +243,18 @@ impl AppState {
         self.outs.get(out).map_or(1.0, |o| o.ui_scale() as f64)
     }
 
+    /// A surface position as the widget there has it: its surface starts left
+    /// of and above it, by the shadow's room.
+    fn on_widget(&self, out: usize, kind: Kind, x: f64, y: f64) -> (f64, f64) {
+        let drop = self.outs.get(out).filter(|_| matches!(kind, Kind::W(_))).map(|o| o.drop(kind));
+        let (dx, dy) = drop.and_then(|d| Some(d.room.inset(d.applied?))).unwrap_or_default();
+        (x - dx as f64, y - dy as f64)
+    }
+
     pub fn on_enter(&mut self, id: u32, x: f64, y: f64) {
         let (out, kind) = unsid(id);
         let s = self.ptr_scale(out, kind);
-        let (x, y) = (x / s, y / s);
+        let (x, y) = self.on_widget(out, kind, x / s, y / s);
         self.pointer = Some(Ptr { out, kind, x, y });
         self.hover[kind.code()] = true;
         if kind == Kind::Dock {
@@ -314,7 +322,7 @@ impl AppState {
             Kind::Cal => self.cal_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
-            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings => 1.0,
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles => 1.0,
         } >= 0.99;
         if !open {
             return;
@@ -426,7 +434,10 @@ impl AppState {
             return self.settings_drag_motion(x, y);
         }
         let s = self.pointer.map_or(1.0, |p| self.ptr_scale(p.out, p.kind));
-        let (x, y) = (x / s, y / s);
+        let (mut x, mut y) = (x / s, y / s);
+        if let Some(p) = self.pointer {
+            (x, y) = self.on_widget(p.out, p.kind, x, y);
+        }
         if let Some(p) = self.pointer.as_mut() {
             p.x = x;
             p.y = y;
@@ -605,10 +616,16 @@ impl AppState {
     }
 }
 
-/// The closed bar's clock pill shows y ∈ [0, BUMP_H·(1 − tuck)); only its
+/// How far the clock pill has slid up at `tuck` (0..1): past its own height,
+/// so that its shadow is gone too.
+pub(super) fn pill_rise(tuck: f32) -> f32 {
+    tuck * crate::ui::render::deco::tucked_away(N::BUMP_H, N::shadows()) as f32
+}
+
+/// The closed bar's clock pill shows y ∈ [0, BUMP_H − its rise); only its
 /// tip — the last 30% — opens the bar (and not while it's mostly tucked).
 fn tip_opens(y: f64, tuck: f32) -> bool {
-    let shown = N::BUMP_H as f64 * (1.0 - tuck as f64);
+    let shown = N::BUMP_H as f64 - pill_rise(tuck) as f64;
     shown > N::BUMP_H as f64 * 0.5 && y >= shown * 0.7
 }
 
@@ -776,6 +793,55 @@ mod tests {
         app.step_tuck(0.016);
         assert_eq!(app.tuck_of(1), 0.0, "still held out");
         assert!(app.any_active(), "the hold has to end");
+    }
+
+    /// Once a resting pointer is on a floating bar that tucks (the strip at
+    /// the screen edge, its gap, itself), the bar it brings out keeps it: one
+    /// left behind would tuck it again, and so on without end.
+    #[test]
+    fn a_pointer_resting_by_a_floating_bar_is_never_left_behind() {
+        let w = 1920;
+        let mut app = two_monitors(STYLE_FLOAT, 1);
+        let away = crate::ui::render::deco::tucked_away(N::BAR_H, N::shadows());
+        let holds = |app: &AppState, x: i32, y: i32| {
+            let shift = (app.tuck_of(0) * away as f32).round() as u32;
+            let [rx, ry, rw, rh] = super::super::fullbar::classic_input(STYLE_FLOAT, w, shift, true);
+            x >= rx && x < rx + rw && y >= ry && y < ry + rh
+        };
+        for x in [0, 2, 40, 960, 1917, 1919] {
+            for y in 0..N::BAR_H as i32 + 4 {
+                (app.pointer, app.outs[0].tuck, app.outs[0].tuck_hold, app.outs[0].peeked) = (None, None, None, false);
+                app.step_tuck(0.0);
+                assert_eq!(app.tuck_of(0), 1.0, "autohide: away");
+                if !holds(&app, x, y) {
+                    continue; // below the strip: the pointer never gets there
+                }
+                app.pointer = Some(Ptr { out: 0, kind: Kind::Bar, x: x.into(), y: y.into() });
+                for _ in 0..100 {
+                    app.step_tuck(0.016);
+                    assert!(holds(&app, x, y), "dropped at {x},{y}, tuck {}", app.tuck_of(0));
+                }
+                assert_eq!(app.tuck_of(0), 0.0, "out");
+                assert!(!app.step_tuck(0.016), "settled at {x},{y}");
+            }
+        }
+    }
+
+    /// The same for the notch's clock pill: the strip is its bump's, which
+    /// comes out over it.
+    #[test]
+    fn a_pill_coming_out_keeps_the_strip_that_called_it() {
+        let (w, bar_w, bump_w) = (1920, 900, 220);
+        let at = |shift| super::super::render::notch_input(w, bar_w, bump_w, shift);
+        let most = N::BAR_H + pill_rise(1.0) as u32;
+        let [_, [sx, sy, sw, sh]] = at(most);
+        assert_eq!((sy, sh), (0, 4), "tucked away: the strip");
+        for shift in 0..=most {
+            for (x, y) in [(sx, sy), (sx + sw - 1, sy), (sx, sy + sh - 1), (sx + sw - 1, sy + sh - 1)] {
+                let held = at(shift).iter().any(|&[rx, ry, rw, rh]| x >= rx && x < rx + rw && y >= ry && y < ry + rh);
+                assert!(held, "dropped at {x},{y}, slid up {shift}");
+            }
+        }
     }
 
     #[test]

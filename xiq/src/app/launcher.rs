@@ -220,6 +220,7 @@ impl AppState {
                 o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full; // its app icons
             }
             self.dirty_dock();
+            self.dirty_titles();
         }
     }
 

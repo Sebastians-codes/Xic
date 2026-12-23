@@ -13,7 +13,7 @@ use crate::server::Order;
 const MOST_SWALLOWED: usize = 32;
 
 /// Whether holding the keys does it again and again.
-fn repeats(command: &Command) -> bool {
+pub(super) fn repeats(command: &Command) -> bool {
     match command {
         Command::Layout(action) => bindings::repeats(action),
         Command::Switch(ask) => matches!(ask, Switch::Step { .. }),
@@ -31,6 +31,9 @@ impl Desktop {
             self.swallow(code);
             return;
         }
+        if self.overview_key(code) {
+            return;
+        }
         // No client can keep a bind from us: an inhibitor covers only what
         // needs no Mod, and every bind we have needs it, is Alt+Tab or is a
         // key of its own.
@@ -38,6 +41,9 @@ impl Desktop {
         // A locked screen's keys are the locker's.
         let command = command.filter(|c| !self.locked || bindings::while_locked(c));
         let Some(command) = command else {
+            if !keyboard::is_modifier(code) && !self.switcher.active() {
+                self.hiding.typed();
+            }
             // While choosing, only the modifiers go on: nobody has the
             // keyboard, and its next holder is not to find a key down.
             match self.switcher.active() && !keyboard::is_modifier(code) {
@@ -74,6 +80,9 @@ impl Desktop {
                 // Another bind while choosing: what it does stands.
                 self.switcher.stay();
                 // A lifted tile is floating already: it is to stay so.
+                if action == Action::ToggleOverview {
+                    self.cancel_drag();
+                }
                 if action == Action::ToggleFloating {
                     match self.grab.keep() {
                         Some(keep) => action = keep,

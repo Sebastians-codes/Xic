@@ -3,6 +3,18 @@
 
 use super::*;
 
+/// Where the notch bar takes the pointer, slid up by `shift`: its body and
+/// the clock pill's bump.
+pub(super) fn notch_input(w: u32, bar_w: u32, bump_w: u32, shift: u32) -> [[i32; 4]; 2] {
+    let mut k = input_key(w, bar_w, bump_w, shift);
+    if k[7] < 4 {
+        // Tucked away: a thin strip at the screen edge peeks it out.
+        k[5] = 0;
+        k[7] = 4;
+    }
+    [[k[0], k[1], k[2], k[3]], [k[4], k[5], k[6], k[7]]]
+}
+
 impl AppState {
     /// Create the bar layer surface for every output once the needed
     /// globals exist. (Panels are created later, once the width is known.)
@@ -124,6 +136,9 @@ impl AppState {
             }
             if self.outs[i].drop(Kind::Carousel).surf.ready() {
                 self.render_carousel(i, qh);
+            }
+            if self.outs[i].drop(Kind::Titles).surf.ready() {
+                self.render_titles(i, qh);
             }
             if self.outs[i].drop(Kind::Settings).surf.ready() {
                 self.render_settings(i, qh);
@@ -309,7 +324,7 @@ impl AppState {
         let drop_w = self.drop_w.value();
         let slide = ((1.0 - reveal) * N::BAR_H as f32).round().max(0.0) as u32;
         // Everything shifts up by `shift`: the bar's slide plus the pill's tuck.
-        let shift = slide + (tuck * N::BUMP_H as f32).round() as u32;
+        let shift = slide + super::input::pill_rise(tuck).round() as u32;
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, model, shm, comp, ws_anim, ws_ind, vol_disp, bright_disp, mute_disp, night_disp, sys_dot_disp, .. } =
             self;
@@ -398,13 +413,7 @@ impl AppState {
         // body plus the bump. Without this the whole rectangular surface
         // (transparent area beside the bump, the hidden bar while collapsed)
         // catches the pointer and opens the bar.
-        let mut k = input_key(w, bar_w, bump_w, shift);
-        if k[7] < 4 {
-            // Tucked away: a thin strip at the screen edge peeks it out.
-            k[5] = 0;
-            k[7] = 4;
-        }
-        let input = vec![[k[0], k[1], k[2], k[3]], [k[4], k[5], k[6], k[7]]];
+        let input = notch_input(w, bar_w, bump_w, shift).to_vec();
         // Partial redraw: while the bar rests (no slide), only the region
         // whose items changed is redrawn — hover tints, the indicator, a
         // level, the clock. A sliding bar moves every pixel: full frame.

@@ -35,8 +35,10 @@ pub const MAX_ROWS: usize = 12;
 const MAX_FILES: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Mode {
     /// Apps (+ power actions, calculator, web search, `!run`, `/files`).
+    #[default]
     Apps,
     Windows,
     Power,
@@ -150,11 +152,6 @@ pub struct Launcher {
     files: Files,
 }
 
-impl Default for Mode {
-    fn default() -> Self {
-        Mode::Apps
-    }
-}
 
 /// Words separated by whitespace (each must match).
 fn terms(q: &str) -> Vec<&str> {
@@ -716,6 +713,22 @@ fn is_subsequence(needle: &str, hay: &str) -> bool {
     needle.chars().all(|c| it.any(|h| h == c))
 }
 
+/// The desktop app a window belongs to (by its app id / class): desktop id,
+/// then program name, then name, then a prefix match either way.
+pub fn match_app(apps: &[App], app_id: &str) -> Option<usize> {
+    let id = app_id.to_lowercase();
+    if id.is_empty() {
+        return None;
+    }
+    let base = |a: &App| a.id.trim_end_matches(".desktop").to_lowercase();
+    let pos = |f: &dyn Fn(&App) -> bool| apps.iter().position(f);
+    pos(&|a| base(a) == id)
+        .or_else(|| pos(&|a| base(a).rsplit('.').next() == Some(id.as_str())))
+        .or_else(|| pos(&|a| a.exec_name.to_lowercase() == id))
+        .or_else(|| pos(&|a| a.name.to_lowercase() == id))
+        .or_else(|| pos(&|a| base(a).starts_with(&id) || id.starts_with(&base(a))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,20 +922,4 @@ mod tests {
         assert_eq!(url_encode("rust & go?"), "rust+%26+go%3F");
         assert_eq!(url_encode("åäö"), "%C3%A5%C3%A4%C3%B6");
     }
-}
-
-/// The desktop app a window belongs to (by its app id / class): desktop id,
-/// then program name, then name, then a prefix match either way.
-pub fn match_app(apps: &[App], app_id: &str) -> Option<usize> {
-    let id = app_id.to_lowercase();
-    if id.is_empty() {
-        return None;
-    }
-    let base = |a: &App| a.id.trim_end_matches(".desktop").to_lowercase();
-    let pos = |f: &dyn Fn(&App) -> bool| apps.iter().position(f);
-    pos(&|a| base(a) == id)
-        .or_else(|| pos(&|a| base(a).rsplit('.').next() == Some(id.as_str())))
-        .or_else(|| pos(&|a| a.exec_name.to_lowercase() == id))
-        .or_else(|| pos(&|a| a.name.to_lowercase() == id))
-        .or_else(|| pos(&|a| base(a).starts_with(&id) || id.starts_with(&base(a))))
 }

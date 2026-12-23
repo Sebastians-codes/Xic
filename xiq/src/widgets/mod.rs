@@ -590,7 +590,7 @@ pub(crate) mod tests {
         let (tw, th) = (cw * cols as u32 + gap, row_h.iter().sum::<u32>() + gap);
         let mut px = vec![0x5a6a7au32; (tw * th) as usize];
         let mut y0 = gap;
-        for r in 0..rows {
+        for (r, rh) in row_h.iter().enumerate() {
             for (c, f) in frames.iter().skip(r * cols).take(cols).enumerate() {
                 let x0 = gap + c as u32 * cw;
                 for y in 0..f.h {
@@ -604,7 +604,7 @@ pub(crate) mod tests {
                     }
                 }
             }
-            y0 += row_h[r];
+            y0 += rh;
         }
         let mut out = format!("P6 {tw} {th} 255\n").into_bytes();
         for p in px {

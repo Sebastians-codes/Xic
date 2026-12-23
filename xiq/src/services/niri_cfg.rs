@@ -638,7 +638,7 @@ impl Mode {
         Some(ModeSetting::Mode(Mode { width, height, refresh }))
     }
     /// The config string for a specific mode (refresh at 3 decimals).
-    pub fn to_config(&self) -> String {
+    pub fn to_config(self) -> String {
         match self.refresh {
             Some(r) => format!("{}x{}@{:.3}", self.width, self.height, r),
             None => format!("{}x{}", self.width, self.height),
@@ -647,7 +647,7 @@ impl Mode {
 }
 
 impl ModeSetting {
-    pub fn to_config(&self) -> String {
+    pub fn to_config(self) -> String {
         match self {
             ModeSetting::Auto => "auto".to_string(),
             ModeSetting::Mode(m) => m.to_config(),

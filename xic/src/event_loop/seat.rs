@@ -39,6 +39,9 @@ impl EventLoop {
     /// its window: GTK has its resize handles there, on its shadow. A tile
     /// gets no such room, which is its neighbours' and the gaps'.
     fn float_at(&self, point: Point) -> Option<(Hit, bool)> {
+        if self.desktop.zoomed_at(point) {
+            return None;
+        }
         let floats = self.desktop.client_floats();
         let mut shown = floats.filter(|&(_, _, on)| within(on, point));
         shown.find_map(|(w, rect, _)| {
@@ -49,7 +52,7 @@ impl EventLoop {
 
     /// The popup under a point: they lie over every window.
     fn popup_at(&self, point: Point) -> Option<Hit> {
-        if self.server.locked() {
+        if self.server.locked() || self.desktop.zoomed_at(point) {
             return None;
         }
         let windows = self.desktop.client_windows();
@@ -69,6 +72,10 @@ impl EventLoop {
         }
         let layer = |plane| self.server.hit_layers(plane, point);
         let window = || {
+            // The overview draws them elsewhere: none is under the pointer.
+            if self.desktop.zoomed_at(point) {
+                return None;
+            }
             let shown = self.desktop.client_windows();
             let mut windows = shown.filter(|&(_, r, on)| within(r, point) && within(on, point));
             let float = self.float_at(point).map(|(hit, _)| hit);

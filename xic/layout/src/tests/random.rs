@@ -52,6 +52,118 @@ impl Run {
         }
     }
 
+    /// Going over the windows once must find what asking for each does.
+    fn check_sight(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let mut once = Vec::new();
+        layout.each_in_sight(|w, rect, screen, floating| once.push((w, rect, screen, floating)));
+        let asked = |&window: &WindowId| {
+            let placed = layout.placement(window).filter(|p| p.on_screen)?;
+            let screen = layout.monitor_info(placed.monitor).expect("connected").rect;
+            Some((window, placed.rect, screen, placed.floating))
+        };
+        let asked: Vec<_> = self.windows.iter().filter_map(asked).collect();
+        assert_eq!(once.len(), asked.len(), "seed {seed}, step {step}");
+        for one in asked {
+            assert!(once.contains(&one), "seed {seed}, step {step}: {one:?}");
+        }
+    }
+
+    /// Going over a workspace once must draw each window where asking for it
+    /// does, at rest and on its way.
+    fn check_drawn(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let asked = |window| {
+            let fullscreen = layout.placement(window)?.fullscreen;
+            Some((window, layout.drawn(window)?, fullscreen))
+        };
+        for (index, strip) in layout.workspaces.iter().enumerate() {
+            let ws = WorkspaceId(index);
+            let mut once = Vec::new();
+            layout.each_tile_drawn(ws, |w, rect, full| once.push((w, rect, full)));
+            let tiled = strip.columns.iter().flat_map(|c| c.windows.iter());
+            let tiled: Vec<_> = tiled.filter_map(|&w| asked(w)).collect();
+            assert_eq!(once, tiled, "seed {seed}, step {step}");
+            for &w in &strip.floating {
+                let once = layout.float_drawn(ws, w);
+                assert_eq!(once, layout.drawn(w), "seed {seed}, step {step}");
+            }
+        }
+    }
+
+    /// The shares of a column's rows must be what looking each up and
+    /// averaging for it gives.
+    fn check_shares(&self, seed: u64, step: usize) {
+        let columns = self.layout.workspaces.iter().flat_map(|w| &w.columns);
+        for column in columns {
+            let of = |w: WindowId| column.heights.iter().find(|h| h.0 == w).map(|h| h.1);
+            let known: Vec<f64> = column.windows.iter().filter_map(|&w| of(w)).collect();
+            let other = match known.len() {
+                0 => 1.0,
+                n => known.iter().sum::<f64>() / n as f64,
+            };
+            let share = column.shares();
+            for (row, &w) in column.windows.iter().enumerate() {
+                assert_eq!(
+                    share(row, w),
+                    of(w).unwrap_or(other),
+                    "seed {seed}, step {step}"
+                );
+            }
+        }
+    }
+
+    /// Finding the window at a point in one pass must find what asking for
+    /// one window after another does: at random points, and at the corners
+    /// of each window and just past them.
+    fn check_points(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let inside = |r: Rect, p: Point| {
+            (r.loc.x..r.right()).contains(&p.x) && (r.loc.y..r.bottom()).contains(&p.y)
+        };
+        let mut rng = Rng::new(seed << 32 | step as u64);
+        for index in 0..layout.workspaces.len() {
+            let ws = WorkspaceId(index);
+            let strip = &layout.workspaces[index];
+            let floats = strip.floating.iter().rev();
+            let floats = floats.filter(|&&w| !layout.float_hidden(ws, w));
+            let tiled = strip.columns.iter().flat_map(|c| c.windows.iter());
+            let order: Vec<WindowId> = floats.chain(tiled).copied().collect();
+            let rects = |w: &WindowId| layout.placement(*w).map(|p| p.rect);
+            let mut points: Vec<Point> = (0..8)
+                .map(|_| Point {
+                    x: rng.below(6000) as i32 - 2000,
+                    y: rng.below(3000) as i32 - 500,
+                })
+                .collect();
+            for r in order.iter().filter_map(rects) {
+                let (x, y) = (r.loc.x, r.loc.y);
+                let corners = [
+                    (x, y),
+                    (r.right() - 1, r.bottom() - 1),
+                    (r.right(), r.bottom()),
+                ];
+                points.extend(corners.map(|(x, y)| Point { x, y }));
+            }
+            for at in points {
+                let asked = order
+                    .iter()
+                    .find(|&w| rects(w).is_some_and(|r| inside(r, at)));
+                let once = layout.window_at(ws, at);
+                assert_eq!(once, asked.copied(), "seed {seed}, step {step}, {at:?}");
+                let asked = order
+                    .iter()
+                    .find(|&&w| layout.drawn(w).is_some_and(|r| inside(r, at)));
+                let once = layout.window_drawn_at(ws, at);
+                assert_eq!(
+                    once,
+                    asked.copied(),
+                    "drawn: seed {seed}, step {step}, {at:?}"
+                );
+            }
+        }
+    }
+
     fn window(&mut self) -> Option<WindowId> {
         let at = self.rng.below(self.windows.len());
         self.windows.get(at).copied()
@@ -276,11 +388,12 @@ impl Run {
     }
 
     fn overview(&mut self) -> Action {
-        match self.rng.below(5) {
+        match self.rng.below(6) {
             0 => Action::Overview(self.rng.below(2) == 0),
             1 => Action::OverviewAt(self.rng.below(5) as f64 / 4.0),
             2 => Action::OverviewScroll(self.vertical()),
             3 => Action::OverviewFocus(self.vertical()),
+            4 => Action::ToggleOverview,
             _ => Action::Tune(Tune::AnimateWindows(self.rng.below(2) == 0)),
         }
     }
@@ -319,6 +432,10 @@ fn run(seed: u64) {
                 run.layout.dump()
             );
         }
+        run.check_sight(seed, step);
+        run.check_points(seed, step);
+        run.check_drawn(seed, step);
+        run.check_shares(seed, step);
     }
     run.now += Duration::from_secs(5);
     run.apply(Action::Tick);

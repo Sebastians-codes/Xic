@@ -311,9 +311,9 @@ pub fn save_theme() {
     }
 }
 
-/// The compositors' window borders and shadows follow xiq's theme: xiq
-/// writes a small file each includes (`~/.config/niri/xiq.kdl`,
-/// `~/.config/hypr/xiq.lua`, both git-ignored), and has them reload it.
+// The compositors' window borders and shadows follow xiq's theme: xiq
+// writes a small file each includes (`~/.config/niri/xiq.kdl`,
+// `~/.config/hypr/xiq.lua`, both git-ignored), and has them reload it.
 
 /// The window border xiq's outline asks for: (active, inactive) colours as
 /// RRGGBBAA hex, or `None` for off. xiq's own outline (`deco_for`: the
@@ -400,11 +400,23 @@ impl AppState {
     }
 
     /// The same for a compositor that is told its colours (xic); nothing
-    /// is sent that it has already.
+    /// is sent that it has already. It gets where the colours are headed,
+    /// not a step of the way there: it fades to each colour it is sent.
     pub(super) fn theme_backend(&self) {
         if let Some(backend) = &self.backend {
-            backend.theme(self.theme_accent(), Role::Background.get());
+            let wall = self.wall_colours(self.focused_out());
+            let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
+            backend.theme(accent, Role::Background.get());
         }
+    }
+
+    /// For an accent picked by hand: sent even if it was sent before, over
+    /// whatever was set on the compositor since.
+    pub(super) fn theme_backend_by_hand(&self) {
+        if let Some(backend) = &self.backend {
+            backend.theme_again();
+        }
+        self.theme_backend();
     }
 
     /// Set a theme colour and redraw everything.
@@ -414,7 +426,10 @@ impl AppState {
             // Picked by hand: it stops following the wallpaper.
             N::set_secondary_manual(true);
         }
-        self.theme_backend();
+        match role {
+            Role::Primary => self.theme_backend_by_hand(),
+            _ => self.theme_backend(),
+        }
         self.dirty();
         for o in &mut self.outs {
             for d in o.drops.iter_mut() {
@@ -435,7 +450,7 @@ impl AppState {
         let (cx, cy) = match self.pointer.filter(|p| p.kind == Kind::Menu && p.out == m.out) {
             // (The menu's surface starts up-left of it by its shadow room.)
             Some(p) => {
-                let room = if N::shadows() { 20 } else { 0 };
+                let room = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN as i32 } else { 0 };
                 let (ox, oy) = ((m.x - room).max(0), (m.y - room).max(0));
                 (ox + p.x as i32, oy + p.y as i32)
             }
@@ -546,5 +561,84 @@ mod tests {
             }
         }
         std::fs::write(path, out).unwrap();
+    }
+
+    mod theme_sent {
+        use super::*;
+        use crate::services::compositor::{Backend, CompState, WinAction};
+        use crate::services::wallpaper::{HueChroma, Palette};
+        use std::sync::{Arc, Mutex};
+        use wayland_client::protocol::wl_output::WlOutput;
+
+        /// What the compositor was told: a colour, or `None` for "again".
+        type Told = Arc<Mutex<Vec<Option<Rgba>>>>;
+
+        #[derive(Default)]
+        struct Recorder(Told, CompState);
+
+        impl Backend for Recorder {
+            fn name(&self) -> &'static str {
+                "recorder"
+            }
+            fn fd(&self) -> std::os::fd::RawFd {
+                -1
+            }
+            fn on_readable(&mut self) -> std::io::Result<bool> {
+                Ok(false)
+            }
+            fn state(&self) -> &CompState {
+                &self.1
+            }
+            fn focus_workspace(&self, _: i64) {}
+            fn focus_window(&self, _: &str) {}
+            fn window_action(&self, _: &str, _: WinAction) {}
+            fn theme(&self, accent: Rgba, _: Rgba) {
+                self.0.lock().unwrap().push(Some(accent));
+            }
+            fn theme_again(&self) {
+                self.0.lock().unwrap().push(None);
+            }
+        }
+
+        /// One monitor on an inert output, colours matched to its wallpaper.
+        fn matched() -> (AppState, Told) {
+            let mut app = AppState { runner: None, ..Default::default() };
+            let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            std::mem::forget(peer);
+            let conn = wayland_client::backend::Backend::connect(sock).unwrap();
+            let mut out = Out::new(<WlOutput as wayland_client::Proxy>::inert(conn.downgrade()));
+            let hue = |h| HueChroma { h, c: 0.1 };
+            out.wall.colours = Some(Palette { accents: vec![hue(30.0), hue(200.0)], secondary: hue(90.0) });
+            app.outs.push(out);
+            app.wall.match_colours = true;
+            let told = Told::default();
+            app.backend = Some(Box::new(Recorder(told.clone(), CompState::default())));
+            (app, told)
+        }
+
+        #[test]
+        fn a_new_wallpaper_colour_is_sent_once_at_the_start_of_its_fade() {
+            let (mut app, told) = matched();
+            let end = app.wall_colours(0).unwrap().0;
+            app.outs[0].wall.col_shown = Some(([1, 2, 3, 255], [1, 2, 3, 255]));
+            app.step_colours(0.01);
+            app.theme_backend();
+            app.step_colours(10.0);
+            app.theme_backend();
+            let sent = told.lock().unwrap().clone();
+            assert!(sent.len() >= 2 && sent.iter().all(|c| *c == Some(end)), "{sent:?}, end {end:?}");
+            assert_eq!(sent.len(), 3, "once as the colours turn, without waiting for a tick");
+        }
+
+        #[test]
+        fn picking_an_accent_by_hand_sends_it_again() {
+            let (mut app, told) = matched();
+            app.pick_wall_accent(0, 1);
+            let second = app.wall_colours(0).unwrap().0;
+            assert_eq!(*told.lock().unwrap(), [None, Some(second)]);
+            told.lock().unwrap().clear();
+            app.apply_color(Role::Primary, Role::Primary.get());
+            assert_eq!(*told.lock().unwrap(), [None, Some(second)]);
+        }
     }
 }

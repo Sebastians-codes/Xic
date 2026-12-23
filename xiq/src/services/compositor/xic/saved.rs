@@ -3,7 +3,7 @@
 //! again to every xic it connects to, and after an unlock what a locked one
 //! dropped.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -31,14 +31,21 @@ pub fn state_file() -> Option<PathBuf> {
     Some(base.join("xiq/xic.json"))
 }
 
+/// What the file holds. None there is nothing changed yet, not a fault.
+pub(super) fn read(path: &Path) -> Result<Map<String, Value>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 impl Saved {
-    /// What `path` holds: nothing, said once, if it is not there or is not
-    /// what was written.
+    /// What `path` holds: nothing if it is not there, and nothing, said once,
+    /// if it is not what was written.
     pub fn load(path: Option<PathBuf>) -> Self {
         let values = path.as_ref().map_or_else(Map::new, |path| {
-            let read = std::fs::read(path).map_err(|e| e.to_string());
-            let parsed = read.and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()));
-            parsed.unwrap_or_else(|why| {
+            read(path).unwrap_or_else(|why| {
                 eprintln!("xiq: no saved xic settings, its defaults hold ({}: {why})", path.display());
                 Map::new()
             })

@@ -135,6 +135,27 @@ the M2 layout spec and the default `config.rs`.
   drag; a carried window goes back where it was, and the strip is scrolled as
   it was. It works through a game's pointer lock.
 
+## Overview
+
+Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
+one above another, each strip as it is, over the dimmed wallpaper; windows
+stay live. The same keys, Esc or a click on empty space leave. A click on a
+window focuses it and leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and
+down a column and on to the next workspace, Enter leaves where the focus is,
+and the wheel brings another workspace to the middle. Left drag (with or
+without Mod) carries a window, small, under the pointer to another place,
+strip or workspace; a float stays one. Dropped on no workspace it goes back,
+as it does if the overview closes first. Meanwhile no app on that monitor
+gets keys, clicks or the pointer; bars and other layers work as ever, and on
+another monitor, once the pointer or the focus is there, so do apps and keys.
+Four fingers up while it closes turn it round where it is, and closing it some
+other way ends their say. Print picks a region or the monitor over it, no
+window. Opening a
+terminal, the launcher or a picker, Alt+Tab and locking close it first; the
+overview never opens on a locked screen. A
+fullscreen window is drawn small like any other, with the bar shown; on
+leaving it covers the monitor as before.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -146,6 +167,7 @@ the M2 layout spec and the default `config.rs`.
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
 | Alt+` | the same among the focused app's windows |
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
+| Mod+Tab | the overview |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
@@ -180,6 +202,16 @@ the M2 layout spec and the default `config.rs`.
   Alt+Tab is kept from them too. While it chooses no client has the keyboard,
   so the app being left never sees Alt let go alone (and a locked pointer is
   given back on return); the order of use changes only at the switch.
+- Held for 120 ms, the choice fades in on the focused monitor as a row of
+  cards: the windows' live pictures in their own proportions, most recently
+  used first, the chosen one larger with the focus ring. More windows make
+  smaller cards; past the smallest, only those around the chosen one show.
+  Under each are its icon and title, drawn by the shell into a surface xic
+  shows with the cards and at no other time (`titles_surface`); without the
+  shell, or while it is late, the cards show without them.
+  A quick tap draws nothing. A click on a card goes there; a click beside
+  one does nothing, and no client hears either. A window whose card shows
+  draws on as if it were on the monitor, and is told of nothing.
 - Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
   One precompiled keymap with **two groups** covers this; switching is a
   group change, with no runtime xkb compiler. (Answers the keymap question.)
@@ -189,13 +221,21 @@ the M2 layout spec and the default `config.rs`.
 - Touchpad gestures follow the fingers. Three fingers sideways slide the strip
   and settle on a column, up and down slide the workspaces, both 1:1 and by
   where and how fast they let go (`xic set swipe-speed`, `swipe-throw`), with
-  a rubber band at the ends. Four fingers up is the overview's. Pinches, and
+  a rubber band at the ends. Four fingers up open the
+  overview as far as they go (40 mm all the way), and let go it opens or shuts
+  by where and how fast they were. Pinches, and
   swipes xic has no use for, go to the app under the pointer
   (`zwp_pointer_gestures_v1`); two fingers moving together scroll.
 - A mouse drag goes before the fingers: starting one ends the gesture under
   way (what was held settles, an app is told its gesture was cancelled), and
   fingers put down during it do nothing until they are lifted.
-- Cursor size 24, hidden while typing and after 3 s idle.
+- Cursor size 24, hidden while typing and after 3 s idle. Typing is a key that
+  goes to an app or the shell (modifiers alone and xic's own shortcuts are
+  none); any motion, button or scroll shows it at once. Only the picture goes:
+  focus and hover stay, apps hear of no leaving, and screenshots and shares
+  show what is seen. It stays while a button is held, something is dragged or a
+  screenshot is picked. Over a fullscreen window and with the pointer locked or
+  confined nothing is hidden: games keep their own cursor.
 
 ## Screenshots
 
