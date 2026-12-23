@@ -122,7 +122,6 @@ pub struct Drop {
     pub hits: Vec<Hit>,
     /// Unrolled height of the last frame (skip redrawing 0 -> 0).
     pub(super) drawn_h: Option<u32>,
-    /// The cards' titles: their row's top and height last sent.
     /// Widgets: margins (left, top) last committed, and whether the surface
     /// is on the Top layer (while detaching) rather than Bottom.
     pub(super) pos: Option<(i32, i32)>,

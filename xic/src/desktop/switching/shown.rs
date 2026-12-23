@@ -8,7 +8,7 @@ use layout::{Rect, Size, WindowId, Zoom};
 
 use crate::desktop::Desktop;
 use crate::desktop::clients::Clients;
-use crate::desktop::switcher::cards::{APART, Card, Cards, RING};
+use crate::desktop::switcher::cards::{APART, Card, Cards, DOT, DOTS, RING};
 use crate::render::blur::{Blur, grown};
 use crate::render::scene::{self, Backdrop, Content, Element, Paint, Plane, Scene, SurfaceKey};
 use crate::server::{CardsInfo, ClientId, WindowRef};
@@ -24,6 +24,8 @@ const OVER_BLUR: f32 = 0.6;
 const ALONE: f32 = 0.92;
 const PANEL_RADIUS: i32 = 20;
 const PICTURE_RADIUS: i32 = 10;
+/// The marks where there are more windows than cards.
+const MORE: (u32, f32) = (0xff_ffff, 0.7);
 
 #[derive(Debug, Default)]
 pub(in crate::desktop) struct Shown {
@@ -40,6 +42,9 @@ pub(in crate::desktop) struct Shown {
     sizes: Vec<(WindowId, Size)>,
     /// The clients' windows told to draw for their cards.
     peeked: Vec<WindowRef>,
+    /// One of the windows that had a card since they came is hidden from
+    /// shares: the shell's titles may have its own until they go.
+    hidden: bool,
     /// Buttons pressed at the cards: their release is no client's either.
     taken: Vec<u32>,
 }
@@ -55,6 +60,11 @@ impl Shown {
 
     pub fn on(&self, monitor: u32) -> bool {
         self.since.is_some() && self.monitor == monitor
+    }
+
+    /// Forgets the buttons held: their releases go elsewhere.
+    pub fn forget_buttons(&mut self) {
+        self.taken.clear();
     }
 
     /// How far they have come in, 0 to 1.
@@ -114,6 +124,7 @@ impl Desktop {
         self.shown.due = None;
         if self.shown.since.take().is_some() {
             self.shown.coming = false;
+            self.shown.hidden = false;
             self.shown.cards.shown.clear();
             self.peek_at_cards();
             (self.dirty, self.changed) = (true, true);
@@ -152,6 +163,17 @@ impl Desktop {
         let cards = self.shown.cards.shown.iter();
         let titles = cards.map(|c| (self.number_of(c.window), c.title));
         into.titles.extend(titles);
+    }
+
+    /// Notes whether a window on a card is one `hidden` from shares.
+    pub(crate) fn note_hidden_cards(&mut self, hidden: impl Fn(WindowRef) -> bool) {
+        let shown = &mut self.shown;
+        shown.hidden |= shown.peeked.iter().any(|&w| hidden(w));
+    }
+
+    /// Whether the cards' titles are to be kept from shares.
+    pub(crate) fn hidden_carded(&self) -> bool {
+        self.shown.hidden
     }
 
     /// Has the windows on cards draw though hidden, and no others.
@@ -230,6 +252,9 @@ impl Desktop {
                 ));
             }
         }
+        for mark in self.shown.cards.more.into_iter().flatten() {
+            dots(out, mark);
+        }
         let titles = out.len();
         layers(Plane::Titles, out);
         scene::shift(&mut out[titles..], monitor.origin());
@@ -276,6 +301,17 @@ impl Desktop {
             element.corner_radius = PICTURE_RADIUS;
         }
         picture
+    }
+}
+
+/// The mark that the row goes on where it is.
+fn dots(out: &mut Vec<Element>, mark: Rect) {
+    let (colour, opacity) = MORE;
+    for at in 0..DOTS {
+        let rect = Rect::new(mark.loc.x + 2 * DOT * at, mark.loc.y, DOT, DOT);
+        let mut dot = Element::new(Content::Fill, rect, colour);
+        (dot.opacity, dot.corner_radius) = (opacity, DOT / 2);
+        out.push(dot);
     }
 }
 

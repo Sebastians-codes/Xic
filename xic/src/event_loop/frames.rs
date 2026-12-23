@@ -9,11 +9,12 @@ use super::{Backend, EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::{Desktop, OWN};
-use crate::render::scene::{Content, Element, Scene};
+use crate::render::scene::{Content, Element, Plane, Scene};
 use crate::server::{self, Server, frame_trace};
 
 /// Writes what monitor `number` should show into `scene`; a `capture` sees
-/// black in place of the windows hidden from it.
+/// black in place of the windows hidden from it, and no titles on the cards
+/// if one of them is there.
 pub(super) fn compose(
     desktop: &mut Desktop,
     server: &Server,
@@ -25,6 +26,8 @@ pub(super) fn compose(
     // nothing of theirs on it.
     let connector = desktop.monitor(number).map(|m| m.connector());
     let output = connector.and_then(|c| server.output_global(c)).unwrap_or(0);
+    desktop.note_hidden_cards(|window| server.hidden_from_shares(window));
+    let untitled = capture && desktop.hidden_carded();
     match server.locked() {
         true => desktop.compose_locked(number, scene, |_, bounds, out| {
             server.compose_lock(output, bounds, out);
@@ -36,7 +39,10 @@ pub(super) fn compose(
                 true => blank(rect, popups, out),
                 false => server.compose(window, rect, popups, out),
             },
-            |plane, out| server.compose_layers(plane, output, out),
+            |plane, out| match untitled && plane == Plane::Titles {
+                true => {}
+                false => server.compose_layers(plane, output, out),
+            },
             // Solid where it is blanked, however see-through it is.
             |window| match capture && server.hidden_from_shares(window) {
                 true => Some(1.0),

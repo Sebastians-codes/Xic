@@ -13,6 +13,12 @@ const GAP: i32 = 28;
 const ABOVE_TITLE: i32 = 8;
 /// For their icons and titles.
 const TITLE: i32 = 28;
+/// Kept free on either side of a row that goes on beyond what is shown.
+const BEYOND: i32 = 20;
+/// The mark there: as many dots, so large and so far apart.
+pub const DOTS: i32 = 3;
+pub const DOT: i32 = 4;
+const MARK: i32 = (2 * DOTS - 1) * DOT;
 /// The chosen card's ring, and the gap between the two.
 pub const RING: i32 = 3;
 pub const APART: i32 = 3;
@@ -36,6 +42,9 @@ pub struct Card<W> {
 pub struct Cards<W> {
     pub panel: Rect,
     pub shown: Vec<Card<W>>,
+    /// Where the marks go that say there are more windows than shown, before
+    /// the first card and after the last.
+    pub more: [Option<Rect>; 2],
 }
 
 impl<W> Default for Cards<W> {
@@ -43,6 +52,7 @@ impl<W> Default for Cards<W> {
         Cards {
             panel: Rect::default(),
             shown: Vec::new(),
+            more: [None; 2],
         }
     }
 }
@@ -110,6 +120,7 @@ impl<W: Copy> Cards<W> {
     pub fn lay_out(&mut self, monitor: Size, windows: &[(W, Size)], chosen: usize) {
         self.shown.clear();
         self.panel = Rect::default();
+        self.more = [None; 2];
         if chosen >= windows.len() {
             return;
         }
@@ -121,16 +132,17 @@ impl<W: Copy> Cards<W> {
         let tall = fitting.unwrap_or(lowest);
         let range = match fitting {
             Some(_) => 0..windows.len(),
-            None => around(windows, chosen, tall, room),
+            None => around(windows, chosen, tall, room - 2 * BEYOND),
         };
         let first = range.start;
+        let beyond = [first > 0, range.end < windows.len()];
         let shown = &windows[range];
         let used = row(shown.iter().map(|w| w.1), tall);
         // A row that goes on beyond what is shown keeps one width.
         let wide = if fitting.is_some() {
             used
         } else {
-            room.max(used)
+            room.max(used + 2 * BEYOND)
         };
         // Above, room for the chosen one and its ring, whichever is chosen.
         let above = GAP / 2 + growth(tall) + 2 * AROUND;
@@ -154,6 +166,12 @@ impl<W: Copy> Cards<W> {
             });
             x += w + GAP;
         }
+        // In the middle of what the chosen card leaves free at its largest.
+        let free = (wide - used) / 2 + GAP - GAP / 2 - AROUND;
+        let mark = |x| Rect::new(x, y + above + (tall - DOT) / 2, MARK, DOT);
+        let inset = (free - MARK) / 2;
+        let sides = [self.panel.loc.x + inset, self.panel.right() - inset - MARK];
+        self.more = std::array::from_fn(|at| beyond[at].then(|| mark(sides[at])));
     }
 
     /// The window whose card is at a point.

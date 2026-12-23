@@ -13,6 +13,9 @@ impl EventLoop {
         let layout = self.desktop.take_changed();
         let server = self.server.shared.ipc.take_dirty() || self.server.lock_news();
         if (layout || server) && self.server.shared.ipc.listened() {
+            let server = &self.server;
+            self.desktop
+                .note_hidden_cards(|window| server.hidden_from_shares(window));
             self.desktop.snapshot(&mut self.snapshot);
             self.server.publish(&mut self.snapshot);
         }

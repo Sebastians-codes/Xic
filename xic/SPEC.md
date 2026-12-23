@@ -205,10 +205,13 @@ leaving it covers the monitor as before.
 - Held for 120 ms, the choice fades in on the focused monitor as a row of
   cards: the windows' live pictures in their own proportions, most recently
   used first, the chosen one larger with the focus ring. More windows make
-  smaller cards; past the smallest, only those around the chosen one show.
+  smaller cards; past the smallest, only those around the chosen one show,
+  with three dots on each side where there are more.
   Under each are its icon and title, drawn by the shell into a surface xic
   shows with the cards and at no other time (`titles_surface`); without the
   shell, or while it is late, the cards show without them.
+  Shares and screenshots see a window hidden from them as a black card, and
+  no icons or titles at all from when it has a card until the cards go.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.

@@ -224,3 +224,15 @@ fn a_fullscreen_window_is_not_scanned_out_under_the_cards() {
     tap(&mut desktop, key::ESC, ms(1200));
     assert!(desktop.may_scan_out(OWN));
 }
+
+#[test]
+fn a_button_whose_release_never_comes_is_forgotten_with_the_pointer() {
+    let mut desktop = choosing(3);
+    desktop.handle(Event::Pointer { x: 5, y: 5 }, ms(1130));
+    let code = BTN_LEFT;
+    let pressed = true;
+    desktop.handle(Event::Button { code, pressed }, ms(1130));
+    assert_eq!(desktop.shown.taken, [code]);
+    desktop.lose_pointer();
+    assert!(!desktop.card_button(code, false), "a later one is no card's");
+}

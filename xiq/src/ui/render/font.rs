@@ -7,7 +7,7 @@
 //! [`FontSet`] holds the two families the notch bar uses (mono for the clock,
 //! proportional for title/date) and dispatches by [`Family`].
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -38,6 +38,16 @@ pub struct Painter {
     /// Noto that made every size ~27% smaller than Quickshell's `pixelSize`.
     em_to_scale: f32,
     cache: RefCell<HashMap<(char, u16), Arc<Glyph>>>,
+    /// The fonts asked for a character this one lacks, once there is one.
+    others: OnceCell<Vec<Painter>>,
+}
+
+/// Scripts whose letters join, stack or run from the right: without shaping
+/// they'd be drawn wrong, so no other font is asked for them.
+fn needs_shaping(ch: char) -> bool {
+    matches!(ch as u32, 0x0590..=0x08FF | 0x0900..=0x0DFF | 0x0E00..=0x0FFF | 0x1000..=0x109F
+        | 0x1780..=0x18AF | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F
+        | 0xFB1D..=0xFDFF | 0xFE00..=0xFE0F | 0xFE70..=0xFEFF)
 }
 
 impl Painter {
@@ -50,7 +60,7 @@ impl Painter {
         let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{path}: {e}"))?;
         let bytes: &'static [u8] = &Box::leak(Box::new(map))[..];
-        let font = FontArc::new(ab_glyph::FontRef::try_from_slice(bytes).map_err(|e| format!("font parse: {e}"))?);
+        let font = FontArc::new(ab_glyph::FontRef::try_from_slice_and_index(bytes, 0).map_err(|e| format!("font parse: {e}"))?);
         let em_to_scale = match font.units_per_em() {
             Some(upem) if upem > 0.0 => font.height_unscaled() / upem,
             _ => 1.0,
@@ -59,6 +69,7 @@ impl Painter {
             font,
             em_to_scale,
             cache: RefCell::new(HashMap::new()),
+            others: OnceCell::new(),
         })
     }
 
@@ -70,8 +81,12 @@ impl Painter {
         let scale = self.scale(size);
         let id = self.font.glyph_id(ch);
         if id.0 == 0 && !ch.is_whitespace() {
-            // Not in the font: drawn as nothing (not the empty "tofu" box).
-            let g = Arc::new(Glyph { w: 0, h: 0, xmin: 0, top: 0, adv: 0.0, cov: Arc::new(Vec::new()) });
+            // Not in the font: from one that has it, else drawn as nothing
+            // (not the empty "tofu" box).
+            let g = match self.other(ch) {
+                Some(p) => p.glyph(ch, size),
+                None => Arc::new(Glyph { w: 0, h: 0, xmin: 0, top: 0, adv: 0.0, cov: Arc::new(Vec::new()) }),
+            };
             self.cache.borrow_mut().insert(key, g.clone());
             return g;
         }
@@ -101,9 +116,18 @@ impl Painter {
         g
     }
 
-    /// The font can draw `ch`.
+    /// The first other font with a glyph of its own for `ch`.
+    fn other(&self, ch: char) -> Option<&Painter> {
+        if needs_shaping(ch) {
+            return None;
+        }
+        let open = || crate::config::FALLBACK_FONTS.iter().filter_map(|p| Painter::new(p).ok()).collect();
+        self.others.get_or_init(open).iter().find(|p| p.font.glyph_id(ch).0 != 0)
+    }
+
+    /// `ch` can be drawn, by this font or one it falls back on.
     pub fn has(&self, ch: char) -> bool {
-        ch.is_whitespace() || self.font.glyph_id(ch).0 != 0
+        ch.is_whitespace() || self.font.glyph_id(ch).0 != 0 || self.other(ch).is_some()
     }
 
     /// `size` is an em size in px (like Qt `font.pixelSize`).
@@ -211,7 +235,7 @@ impl FontSet {
     /// `s` shortened with a trailing "…" so it fits `max_w` px (QML
     /// `elide: Text.ElideRight`). Returned unchanged if it already fits.
     pub fn elide(&self, f: Family, s: &str, size: f32, max_w: u32) -> String {
-        // Characters the font lacks are dropped (and the gap they leave).
+        // Characters no font has are dropped (and the gap they leave).
         let p = self.pick(f);
         let cleaned: String;
         let s = if s.chars().all(|c| p.has(c)) {
@@ -320,6 +344,27 @@ mod tests {
         assert!(e.ends_with('\u{2026}'), "{e}");
         assert!(f.measure(Family::Mono, &e, 13.0, 0.0) <= 100);
         assert_eq!(f.elide(Family::Mono, "short", 13.0, 100), "short");
+    }
+
+    #[test]
+    fn a_character_the_font_lacks_comes_from_another() {
+        let p = painter();
+        let has = |c: char| p.font.glyph_id(c).0 != 0;
+        // Whichever of these a font here has beyond the family's own.
+        let borrowed: Vec<char> = "\u{2713}\u{1F600}\u{4E2D}\u{D55C}\u{3042}".chars().filter(|&c| !has(c) && p.has(c)).collect();
+        for c in borrowed {
+            let mut fb = Framebuf::new(40, 30);
+            p.text(&mut fb.view(), 4, 22, &c.to_string(), [255; 4], 16.0, 0.0, None);
+            assert!(fb.count_where(|px| px != 0) > 10, "{c}");
+            assert!((8..=26).contains(&p.measure(&c.to_string(), 16.0, 0.0)), "{c}");
+        }
+    }
+
+    #[test]
+    fn what_no_font_draws_right_is_left_out_of_a_shortened_text() {
+        let f = FontSet::new(painter(), painter());
+        // A private-use character, and a mark that only picks an emoji's look.
+        assert_eq!(f.elide(Family::Sans, "a \u{F8FE} b\u{FE0F}", 13.0, 200), "a b");
     }
 
     #[test]
