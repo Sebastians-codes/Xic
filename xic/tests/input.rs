@@ -302,6 +302,25 @@ fn a_held_button_keeps_the_pointer_with_its_surface() {
 }
 
 #[test]
+fn a_button_that_cancels_the_picker_or_is_held_as_it_leaves_is_not_released() {
+    const PRINT: u32 = 99;
+    for (code, esc) in [(LEFT_BUTTON + 1, false), (LEFT_BUTTON, true)] {
+        let (mut server, mut c, ..) = pointing(100, 100);
+        point(&mut server, &mut c, AT + 10, AT + 10);
+        tap(&mut server, PRINT);
+        for pressed in [true, false] {
+            send(&mut server, Event::Button { code, pressed });
+            if esc {
+                tap(&mut server, key::ESC);
+            }
+            assert!(!server.desktop().picking());
+        }
+        c.roundtrip(&mut server);
+        assert!(!c.seen.iter().any(|e| matches!(e, Seen::Button { .. })));
+    }
+}
+
+#[test]
 fn an_input_region_lets_the_pointer_through() {
     let (mut server, mut c, s, window) = pointing(100, 100);
     let region = c.region(s.graphics);

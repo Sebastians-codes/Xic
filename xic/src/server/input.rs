@@ -326,7 +326,7 @@ impl Server {
     }
 
     pub(super) fn button(&mut self, code: u32, pressed: bool) {
-        hold(&mut self.shared.seat.buttons, code, pressed);
+        let changed = hold(&mut self.shared.seat.buttons, code, pressed);
         // The host keeps the release of a drag it took over: this one it
         // didn't take.
         if !pressed && self.abandon_export() {
@@ -336,6 +336,10 @@ impl Server {
             if self.shared.seat.buttons.is_empty() {
                 self.drag_release();
             }
+            return;
+        }
+        // One let go already, or whose press the picker took, is no client's.
+        if !changed {
             return;
         }
         if pressed {
