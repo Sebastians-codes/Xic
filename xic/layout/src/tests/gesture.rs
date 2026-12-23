@@ -179,7 +179,11 @@ fn a_client_sizing_its_window_takes_nothing_from_the_fingers() {
     let (mut desk, [a, ..]) = four();
     drag(&mut desk, Swipe::Strip, -300.0);
     let size = Size { w: 400, h: 300 };
-    desk.act_moving(Action::ClientResized { window: a, size });
+    desk.act_moving(Action::ClientResized {
+        window: a,
+        size,
+        answer: false,
+    });
     let (min, max) = (size, size);
     desk.act_moving(Action::SetLimits {
         window: a,
