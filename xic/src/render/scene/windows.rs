@@ -69,7 +69,8 @@ fn lit(stage: Stage<'_>, window: WindowId) -> f32 {
 /// Where a window of the stage's monitor is drawn, if `reach` of it shows:
 /// its rectangle, or all its shadow covers.
 fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Option<Rect> {
-    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let all = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let whole = stage.sight.unwrap_or(all);
     let rect = local(stage.layout.drawn(window)?, stage.origin);
     let seen = intersection(reach(rect), whole).size;
     (seen.w > 0 && seen.h > 0).then_some(rect)

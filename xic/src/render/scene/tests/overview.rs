@@ -1,0 +1,107 @@
+//! The overview: every workspace of the monitor, small, over the dimmed
+//! wallpaper.
+
+use super::*;
+
+/// Monitor "a" with two workspaces, a window on each, the second shown.
+fn two_workspaces() -> Layout {
+    let decl = |name: &str| WorkspaceDecl {
+        name: name.to_owned(),
+        monitor: Some(id("a")),
+    };
+    let mut layout = Layout::new(Config {
+        workspaces: vec![decl("1"), decl("2")],
+        ..Config::default()
+    });
+    let info = MonitorInfo {
+        id: id("a"),
+        connector: "a".to_owned(),
+        rect: A,
+        work: A,
+    };
+    act(&mut layout, Action::ConnectMonitor(info));
+    act(&mut layout, Action::OpenWindow);
+    act(&mut layout, Action::FocusWorkspace(WorkspaceId(1)));
+    act(&mut layout, Action::OpenWindow);
+    layout
+}
+
+/// Monitor "a" with every window painted the colour 1.
+fn painted(layout: &Layout) -> Scene {
+    let mut scene = Scene::default();
+    let monitor = named("a");
+    let stage = Stage {
+        layout,
+        monitor: &monitor,
+        origin: A.loc,
+        size: A.size,
+        sight: None,
+        look: Look::default(),
+        fades: &Fades::default(),
+        now: Duration::ZERO,
+    };
+    let sources = Sources {
+        paint: |_| Paint::Demo {
+            colour: 1,
+            number: 1,
+        },
+        contents: |_, _, _, _: &mut Vec<Element>| {},
+        layers: |_, _: &mut Vec<Element>| {},
+        kept: |_, _, _: &mut Vec<Element>| {},
+        opaque: |_| false,
+    };
+    build(&mut scene, stage, sources);
+    scene
+}
+
+fn wide(scene: &Scene) -> Vec<Rect> {
+    let windows = scene.elements.iter().filter(|e| e.colour == 1);
+    windows
+        .filter(|e| e.content == Content::Fill)
+        .map(|e| e.rect)
+        .collect()
+}
+
+#[test]
+fn every_workspace_is_drawn_small_over_the_dimmed_wallpaper() {
+    let mut layout = two_workspaces();
+    assert_eq!(wide(&painted(&layout)).len(), 1);
+    act(&mut layout, Action::Overview(true));
+    let scene = painted(&layout);
+    let [above, shown] = wide(&scene)[..] else {
+        panic!("{}", scene.dump());
+    };
+    assert!(above.bottom() <= shown.loc.y, "{above:?} {shown:?}");
+    assert!(shown.size.w <= A.size.w / 2, "{shown:?}");
+    let dim = scene
+        .elements
+        .iter()
+        .find(|e| e.opacity < 1.0 && e.colour == 0);
+    let dim = dim.unwrap_or_else(|| panic!("{}", scene.dump()));
+    assert_eq!(dim.rect, Rect::new(0, 0, A.size.w, A.size.h));
+}
+
+#[test]
+fn a_fullscreen_window_is_drawn_small_and_covers_nothing() {
+    let (mut layout, window) = on_a();
+    act(&mut layout, Action::SetFullscreen { window, on: true });
+    act(&mut layout, Action::Overview(true));
+    let scene = painted(&layout);
+    assert!(!covers_top(&layout, &named("a")));
+    assert!(wide(&scene)[0].size.w <= A.size.w / 2, "{}", scene.dump());
+    act(&mut layout, Action::Overview(false));
+    act(&mut layout, Action::Tick);
+    assert!(covers_top(&layout, &named("a")));
+}
+
+#[test]
+fn a_strip_s_windows_off_the_monitor_are_drawn_once_small_enough_to_show() {
+    let mut layout = two_workspaces();
+    act(&mut layout, Action::OpenWindow);
+    act(&mut layout, Action::OpenWindow);
+    let closed = wide(&painted(&layout)).len();
+    act(&mut layout, Action::Overview(true));
+    // The other workspace's one, and all three of the shown strip.
+    let open = wide(&painted(&layout));
+    assert!(closed < 3 && open.len() == 4, "{closed} {open:?}");
+}

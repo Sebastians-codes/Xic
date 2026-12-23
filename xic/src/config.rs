@@ -257,6 +257,9 @@ pub const CARRIED_OPACITY: f32 = 0.95;
 /// The place it would land is tinted this strong in the focus ring's colour,
 /// with a line this wide around it.
 pub const DROP_HINT_OPACITY: f32 = 0.12;
+/// What the overview lays over the wallpaper, a colour and how much of it
+/// once all the way open.
+pub const OVERVIEW_DIM: (u32, f32) = (0x000000, 0.5);
 pub const DROP_HINT_LINE: i32 = 2;
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.
