@@ -11,6 +11,7 @@ mod due;
 pub mod fades;
 mod gestures;
 pub mod grab;
+mod hiding;
 mod ipc;
 mod keys;
 mod locked;
@@ -80,6 +81,7 @@ pub struct Desktop {
     shown: switching::shown::Shown,
     grab: grab::Grab,
     picking: picking::Picking,
+    hiding: hiding::Hiding,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -159,6 +161,7 @@ impl Desktop {
             shown: Default::default(),
             grab: Default::default(),
             picking: Default::default(),
+            hiding: Default::default(),
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -248,6 +251,7 @@ impl Desktop {
     /// The same of monitor `number`.
     pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
+        self.hiding.heard(event, now);
         if self.picked(event) {
             return;
         }
