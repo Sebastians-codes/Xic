@@ -319,3 +319,46 @@ fn a_pointer_taken_to_the_focus_by_a_key_stays_hidden() {
             .is_none_or(|left| left > CURSOR_HIDES_AFTER)
     );
 }
+
+#[test]
+fn a_game_that_lets_the_pointer_go_shows_it_at_once_and_for_three_seconds() {
+    let mut server = drawing();
+    let mut one = pointed(&mut server);
+    let [_, lock] = one.c.constrain(true, one.surface, one.pointer, false);
+    one.c.roundtrip(&mut server);
+    press(&mut server, key::Q);
+    wait(&mut server, 5000);
+    // Its inventory or menu opens.
+    one.c.unconstrain(true, lock);
+    one.c.roundtrip(&mut server);
+    assert!(shown(&mut server));
+    wait(&mut server, 2999);
+    assert!(shown(&mut server));
+    wait(&mut server, 1);
+    assert!(!shown(&mut server));
+}
+
+#[test]
+fn leaving_fullscreen_with_the_mouse_long_at_rest_shows_it() {
+    let mut server = drawing();
+    let mut one = pointed(&mut server);
+    let toplevel = one.toplevel;
+    one.c
+        .send(|out| xdg_toplevel::req::set_fullscreen(out, toplevel, None));
+    one.c.roundtrip(&mut server);
+    wait(&mut server, 5000);
+    one.c
+        .send(|out| xdg_toplevel::req::unset_fullscreen(out, toplevel));
+    one.c.roundtrip(&mut server);
+    assert!(shown(&mut server));
+    wait(&mut server, 3000);
+    assert!(!shown(&mut server));
+}
+
+#[test]
+fn caps_lock_being_escape_here_hides_it_as_typing_does() {
+    let mut server = drawing();
+    point(&mut server, BARE);
+    press(&mut server, key::CAPSLOCK);
+    assert!(!shown(&mut server));
+}

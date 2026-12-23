@@ -21,6 +21,8 @@ pub(super) struct Hiding {
     /// When the mouse last did.
     stirred: Duration,
     due: Option<Duration>,
+    /// A program had the pointer to itself: it was not to be hidden.
+    spared: bool,
     /// The buttons down, whoever they are for.
     held: Vec<u32>,
 }
@@ -31,6 +33,7 @@ impl Default for Hiding {
             idle: false,
             stirred: Duration::ZERO,
             due: None,
+            spared: false,
             held: Vec::with_capacity(MOST_HELD),
         }
     }
@@ -78,19 +81,18 @@ impl Hiding {
 }
 
 impl Desktop {
-    /// Whether the pointer's picture is to be left out, as far as the desktop
-    /// knows: not while a button is held or something is dragged, not while a
-    /// screenshot is picked, and not over a fullscreen window, which keeps
-    /// its own cursor. A locked or confined pointer is the server's to know.
-    pub fn cursor_idle(&self) -> bool {
-        let hiding = &self.hiding;
-        if !hiding.idle || !hiding.held.is_empty() {
-            return false;
-        }
-        if self.picking() || self.drag_cursor().is_some() {
-            return false;
-        }
+    /// Whether the pointer's picture is to be left out: not while a button is
+    /// held or something is dragged, not while a screenshot is picked, and
+    /// not where a program keeps the pointer to itself, which one that
+    /// `holds` it does (as the server knows) and so does a fullscreen window.
+    /// As that ends, the pointer shows and has its time anew.
+    pub fn heed_cursor(&mut self, holds: bool) -> bool {
         let under = self.pointer.and_then(|at| self.monitors.at(at));
-        !under.is_some_and(|m| self.covers_top(m.connector()))
+        let spared = holds || under.is_some_and(|m| self.covers_top(m.connector()));
+        if std::mem::replace(&mut self.hiding.spared, spared) && !spared {
+            self.hiding.stir(self.now);
+        }
+        let busy = !self.hiding.held.is_empty() || self.picking() || self.drag_cursor().is_some();
+        self.hiding.idle && !spared && !busy
     }
 }

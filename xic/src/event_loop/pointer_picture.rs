@@ -124,7 +124,7 @@ impl EventLoop {
     /// Hides or shows the pointer as typing and resting have it: not where a
     /// client has locked or confined it, as games do.
     pub(super) fn heed_hiding(&mut self) {
-        let hid = self.server.shared.held.is_none() && self.desktop.cursor_idle();
+        let hid = self.desktop.heed_cursor(self.server.shared.held.is_some());
         if std::mem::replace(&mut self.hid, hid) != hid {
             self.server.shared.cursor_changed = true;
         }

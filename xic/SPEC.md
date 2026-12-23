@@ -236,6 +236,8 @@ leaving it covers the monitor as before.
   show what is seen. It stays while a button is held, something is dragged or a
   screenshot is picked. Over a fullscreen window and with the pointer locked or
   confined nothing is hidden: games keep their own cursor.
+  Caps Lock, Escape here, counts as typing. As a program lets the pointer go
+  again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
 - When a key moves the focus (columns, stacked windows, floats, workspaces,
   monitors, the scratchpad, a window picked in the overview, Alt+Tab once the
   choice is made) the pointer goes to the middle of what will be on screen of
