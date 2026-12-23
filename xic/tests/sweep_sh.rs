@@ -44,7 +44,25 @@ impl Machine {
     }
 
     fn build(&self, hash: &str) -> PathBuf {
-        self.at.join("cache/xic/build").join(hash)
+        self.build_of("xic", hash)
+    }
+
+    fn build_of(&self, workspace: &str, hash: &str) -> PathBuf {
+        self.at
+            .join("cache")
+            .join(workspace)
+            .join("build")
+            .join(hash)
+    }
+
+    /// The xiq workspace of `tree`, building in `hash`, with what it built.
+    fn shell(&self, tree: &Path, hash: &str) -> PathBuf {
+        let dir = self.build_of("xiq", hash);
+        fs::create_dir_all(tree.join("xiq")).unwrap();
+        fs::write(tree.join("xiq/Cargo.toml"), "").unwrap();
+        fs::write(tree.join("xiq/builddir"), format!("{}\n", dir.display())).unwrap();
+        fill(&dir, None);
+        dir
     }
 
     /// A checkout that says it builds in `hash`, or fails to say.
@@ -70,14 +88,7 @@ impl Machine {
     /// its programs, naming `owner` as the checkout that wrote it.
     fn built(&self, hash: &str, owner: Option<&Path>) -> PathBuf {
         let dir = self.build(hash);
-        for part in ["debug/incremental", "debug/deps"] {
-            fs::create_dir_all(dir.join(part)).unwrap();
-            fs::write(dir.join(part).join("data"), vec![1; 1 << 20]).unwrap();
-        }
-        if let Some(owner) = owner {
-            let named = owner.join("xic").display().to_string();
-            fs::write(dir.join("checkout"), named + "\n").unwrap();
-        }
+        fill(&dir, owner.map(|o| o.join("xic")));
         dir
     }
 
@@ -101,6 +112,19 @@ impl Machine {
         let said = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(output.status.success(), "{said}{output:?}");
         said
+    }
+}
+
+/// A megabyte in a build directory's incremental caches and one in its
+/// programs, naming `workspace` as the one that wrote it.
+fn fill(dir: &Path, workspace: Option<PathBuf>) {
+    for part in ["debug/incremental", "debug/deps"] {
+        fs::create_dir_all(dir.join(part)).unwrap();
+        fs::write(dir.join(part).join("data"), vec![1; 1 << 20]).unwrap();
+    }
+    if let Some(workspace) = workspace {
+        let named = workspace.display().to_string();
+        fs::write(dir.join("checkout"), named + "\n").unwrap();
     }
 }
 
@@ -192,4 +216,51 @@ fn trims_only_its_own_incremental_caches_first_then_its_dev_build() {
     let said = m.sweep(&[], &[("XIC_BUILD_OWN_CAP_GB", "0")]);
     assert!(!own.join("debug").exists() && own.exists(), "{said}");
     assert!(other.join("debug/incremental").exists(), "{said}");
+}
+
+#[test]
+fn sweeps_xiqs_directories_by_the_same_rules() {
+    let mut m = Machine::new("sweep-xiq");
+    let other = m.worktree("other", "11/other");
+    let gone = m.at.join("gone");
+    let own = m.shell(&m.at.join("own"), "00/own");
+    let live = m.shell(&other, "11/other");
+    let orphan = m.build_of("xiq", "33/gone");
+    fill(&orphan, Some(gone.join("xiq")));
+
+    let none = [("XIC_BUILD_IDLE_HOURS", "0"), ("XIC_BUILD_CAP_GB", "0")];
+    let said = m.sweep(&[], &none);
+    assert!(!orphan.exists(), "{said}");
+    assert!(live.exists() && own.exists(), "{said}");
+    let named = fs::read_to_string(own.join("checkout")).unwrap();
+    assert_eq!(named.trim(), m.at.join("own/xiq").display().to_string());
+}
+
+/// Copies of xiq must not run what another built.
+#[test]
+fn every_checkout_of_xiq_builds_apart() {
+    let xiq = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("xiq");
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .current_dir(&xiq)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    let programs = format!("\"target_directory\":\"{}\"", xiq.join("target").display());
+    assert!(said.contains(&programs), "{said}");
+    let rest = said.split("\"build_directory\":\"").nth(1).unwrap();
+    let rest = rest.split('"').next().unwrap();
+    let apart = Path::new(rest).parent().unwrap().parent().unwrap();
+    assert!(apart.ends_with(".cache/xiq/build"), "{rest}");
 }
