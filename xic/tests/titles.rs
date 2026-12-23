@@ -187,3 +187,47 @@ fn a_surface_that_is_no_layer_cannot_hold_the_titles() {
     p.c.pump(&mut server);
     assert_eq!(p.c.error(), Some((id, error::NOT_A_LAYER)));
 }
+
+const LOGO: u32 = 0x40;
+
+#[test]
+fn the_shell_hears_where_the_titles_of_a_resting_overview_go() {
+    let (mut server, _apps, mut p, _) = choosing(7);
+    keys(&mut server, LOGO, TAB);
+    let told = heard(&mut server, &mut p.c);
+    let [(output, chosen, titles)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((output.as_str(), *chosen), ("nested", 2));
+    let mut windows: Vec<u32> = titles.iter().map(|t| t.0).collect();
+    windows.sort_unstable();
+    assert_eq!(windows, [1, 2]);
+    for (_, (x, y, w, h)) in titles {
+        assert!(*x >= 0 && *y >= 0 && x + w <= SCREEN.0 && y + h <= SCREEN.1);
+        assert!(*w >= 60 && *h > 0, "{titles:?}");
+    }
+    keys(&mut server, 0, key::ESC);
+    let gone = (String::new(), 0, Vec::new());
+    assert_eq!(heard(&mut server, &mut p.c), [gone]);
+}
+
+/// Its titles surface holds one row, so it would draw these wrongly.
+#[test]
+fn a_shell_of_the_sixth_version_hears_nothing_of_the_overviews_titles() {
+    let (mut server, _apps, mut p, _) = choosing(6);
+    keys(&mut server, LOGO, TAB);
+    let told = heard(&mut server, &mut p.c);
+    assert!(told.iter().all(|t| t.2.is_empty()), "{told:?}");
+}
+
+#[test]
+fn the_titles_show_over_a_resting_overview_and_go_with_it() {
+    let (mut server, _apps, mut p, id) = choosing(7);
+    over(&mut server, &mut p, Some(id));
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+    keys(&mut server, LOGO, TAB);
+    assert!(server.desktop().layout().overview_open());
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW);
+    keys(&mut server, 0, key::ESC);
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+}

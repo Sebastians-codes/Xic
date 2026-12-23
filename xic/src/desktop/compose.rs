@@ -54,6 +54,7 @@ impl Desktop {
         };
         scene::build(scene, stage, sources);
         self.draw_cards(number, scene, &mut contents, &mut layers);
+        self.draw_overview_titles(number, &mut scene.elements, &mut layers);
         self.frame_hold = None;
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);

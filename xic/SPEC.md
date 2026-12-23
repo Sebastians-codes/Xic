@@ -165,7 +165,11 @@ it some other way ends their say. Print picks a region or the monitor over
 it, no window. Opening a terminal, the launcher or a picker, Alt+Tab and
 locking close it first; the overview never opens on a locked screen. A
 fullscreen window is drawn small like any other, with the bar shown; on
-leaving it covers the monitor as before.
+leaving it covers the monitor as before. Once it
+rests, the focused monitor's windows carry their app's icon and title on a dark
+strip inside their lower edge, drawn by xiq (`xic_shell_v1` 7; an older shell
+draws none); no strip on a window under 68 px wide or one a float covers
+there, and none while anything moves.
 
 ## Keybindings (Mod = Super)
 

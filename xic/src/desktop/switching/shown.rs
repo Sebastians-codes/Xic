@@ -141,10 +141,10 @@ impl Desktop {
     pub(in crate::desktop) fn write_cards(&self, into: &mut CardsInfo) {
         into.output.clear();
         into.titles.clear();
-        into.chosen = 0;
+        (into.chosen, into.overview) = (0, false);
         let monitor = self.monitors.get(self.shown.monitor);
         let Some(monitor) = monitor.filter(|m| self.shown.on(m.number())) else {
-            return;
+            return self.write_overview_titles(into);
         };
         into.output.push_str(monitor.connector());
         let chosen = self.switcher.chosen();
