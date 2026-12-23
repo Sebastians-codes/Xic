@@ -229,7 +229,13 @@ leaving it covers the monitor as before.
 - A mouse drag goes before the fingers: starting one ends the gesture under
   way (what was held settles, an app is told its gesture was cancelled), and
   fingers put down during it do nothing until they are lifted.
-- Cursor size 24, hidden while typing and after 3 s idle.
+- Cursor size 24, hidden while typing and after 3 s idle. Typing is a key that
+  goes to an app or the shell (modifiers alone and xic's own shortcuts are
+  none); any motion, button or scroll shows it at once. Only the picture goes:
+  focus and hover stay, apps hear of no leaving, and screenshots and shares
+  show what is seen. It stays while a button is held, something is dragged or a
+  screenshot is picked. Over a fullscreen window and with the pointer locked or
+  confined nothing is hidden: games keep their own cursor.
 
 ## Screenshots
 

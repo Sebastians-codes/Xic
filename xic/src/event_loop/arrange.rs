@@ -148,6 +148,7 @@ impl EventLoop {
         self.tell_shell();
         self.end_deaf_lockers();
         self.start_programs();
+        self.heed_hiding();
         self.tell_host();
         self.heed_pointer();
     }

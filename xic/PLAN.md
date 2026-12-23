@@ -961,6 +961,9 @@ none, or a shape from the XCursor theme (`XCURSOR_THEME`, `XCURSOR_PATH`,
 shown (`backend/xcursor.rs`, `render/xcursor.rs`), the theme's default for a
 shape it lacks and xic's own arrow (`render/arrow.rs`) where it has none.
 Nested, the host draws it.
+After a key typed or `CURSOR_HIDES_AFTER` without the mouse the picture is left
+out (`desktop/hiding.rs`, pure): one wake, set by the first motion and looking
+at the last when it runs out, never one set anew per report.
 Several monitors exist too. A backend plugs them in and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
 it reports of one; all recorded), each with its place, scale and rate. Each
 has its workspaces (the declared ones belong to SPEC.md's monitors, the panel

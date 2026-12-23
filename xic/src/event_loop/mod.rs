@@ -155,6 +155,8 @@ pub struct EventLoop {
     listener: Option<Listener>,
     /// How we draw the pointer; `None` where a host does, or nothing is.
     drawing: Option<pointer_picture::Drawing>,
+    /// The pointer's picture is taken away.
+    hid: bool,
     asked: control::Asked,
     traced: Option<traced::Traced>,
     xwayland: xwayland::Xwayland,
@@ -225,6 +227,7 @@ impl EventLoop {
         };
         EventLoop {
             drawing: None,
+            hid: false,
             spawns: Vec::new(),
             spawner,
             server: Server::new(settings.globals),
