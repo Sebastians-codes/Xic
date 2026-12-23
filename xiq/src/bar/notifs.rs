@@ -118,7 +118,7 @@ pub fn layout(n: &Note, icon: Option<std::sync::Arc<Vec<u32>>>, fonts: &FontSet)
             color: if n.critical { N::ERROR } else { N::dim() },
         }),
     }
-    let sc = if n.critical { N::ERROR } else { N::fg() };
+    let sc = if n.critical { N::error_ink() } else { N::fg() };
     items.push(text(Rect::new(TEXT_X, top, text_w, SUMMARY_H), &summary, sc, SUMMARY));
     for (i, line) in body.iter().enumerate() {
         let y = top + SUMMARY_H + 2 + i as u32 * LINE_H;

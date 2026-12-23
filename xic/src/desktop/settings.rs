@@ -58,6 +58,7 @@ pub enum Change {
     Blur(bool),
     BlurPasses(i32),
     BlurOffset(i32),
+    BlurCeiling(i32),
     /// Of every monitor with none of its own, in 120ths.
     Scale(u32),
     /// Of the monitor on this connector alone.
@@ -113,7 +114,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(night::KEYS.iter())
 }
 
-const KEYS: [Key; 27] = [
+const KEYS: [Key; 28] = [
     Key {
         name: "focus-follows-mouse",
         shape: "choice off on",
@@ -255,6 +256,13 @@ const KEYS: [Key; 27] = [
         takes: "pixels, 0 to 32",
         read: |v| whole(v, MOST_OFFSET).map(Change::BlurOffset),
         show: |now| now.look.blur.offset.to_string(),
+    },
+    Key {
+        name: "blur-ceiling",
+        shape: "number 0 100 1",
+        takes: "a percent of white, 0 to 100",
+        read: |v| whole(v, 100).map(Change::BlurCeiling),
+        show: |now| now.look.blur.ceiling.to_string(),
     },
     Key {
         name: "corner-radius",
@@ -461,6 +469,7 @@ impl Desktop {
             Change::Blur(on) => self.look.blur.on = on,
             Change::BlurPasses(passes) => self.look.blur.passes = passes,
             Change::BlurOffset(offset) => self.look.blur.offset = offset,
+            Change::BlurCeiling(ceiling) => self.look.blur.ceiling = ceiling,
             Change::CornerRadius(radius) => self.look.corner_radius = radius,
             Change::LayerCornerRadius(radius) => self.look.layer_corner_radius = radius,
             Change::ActiveOpacity(opacity) => self.look.active_opacity = opacity,

@@ -285,6 +285,11 @@ leaving it covers the monitor as before.
   that (`xic set`), ghostty, hyq, flow, Edge and Brave stay opaque.
 - Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,
   noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
+  The blurred picture is no brighter than 42% of white (`blur-ceiling`, a
+  setting; 100 lifts it): darker than 31% it is as it was, above that the
+  way to white is pressed into what's left, so light text on a panel tinted
+  dark reads over any window. xiq counts on the setting it is told and
+  covers more where the panel would not read without it.
 - Focus ring: a gradient of two colours along an angle, rounded with the
   window, which moves to the newly focused window over 150 ms. A soft shadow
   around windows, stronger under the focused one, and stronger again under a

@@ -136,7 +136,7 @@ pub fn items(
     out.push(Item::Panel { rect: field, style: Style::default().bg(N::field_tint()).radius(10.0), tag: None });
     let inner = Rect::new(field.x + 14, field.y, field.w.saturating_sub(28), field.h);
     if l.query.is_empty() {
-        out.push(text(inner, PLACEHOLDER.into(), N::dim(), QUERY_SIZE, HAlign::Left));
+        out.push(text(inner, PLACEHOLDER.into(), N::dim_on(&[N::field_tint()]), QUERY_SIZE, HAlign::Left));
     }
     let tw = fonts.measure(Family::Sans, &l.query, QUERY_SIZE, 0.0);
     // Long query: keep the end in view (right-aligned, clipped).
@@ -145,7 +145,7 @@ pub fn items(
         out.push(Item::Text {
             rect: inner,
             text: l.query.clone(),
-            color: N::fg(),
+            color: N::fg_on(&[N::field_tint()]),
             size: QUERY_SIZE,
             family: Family::Sans,
             tracking: 0.0,
@@ -166,7 +166,7 @@ pub fn items(
     // Mode label (reserved row so the list never shifts).
     let label = l.mode_label();
     if !label.is_empty() {
-        let color = if l.mode == Mode::Power { N::ERROR } else { N::dim() };
+        let color = if l.mode == Mode::Power { N::quiet_ink(N::ERROR) } else { N::dim() };
         out.push(Item::Text {
             rect: Rect::new(cx + 4, field.bottom() + GAP, cw, MODE_H),
             text: label.to_uppercase(),

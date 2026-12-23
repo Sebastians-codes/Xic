@@ -230,7 +230,7 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
             let t = format!("{} orphaned", f.orphaned);
             let tw = fonts.measure(Family::Mono, &t, SMALL, 0.0) + 14;
             b.rect(Rect::new(x + w - tw, y, tw, LABEL_H), N::track(), 9.0);
-            b.text(Rect::new(x + w - tw, y, tw, LABEL_H), &t, N::fg(), SMALL, Family::Mono, 0.0, HAlign::Center);
+            b.text(Rect::new(x + w - tw, y, tw, LABEL_H), &t, N::fg_on(&[N::track()]), SMALL, Family::Mono, 0.0, HAlign::Center);
         }
         let synced = f.managed == f.desired;
         let frac = if f.desired > 0 { f.managed as f32 / f.desired as f32 } else { 0.0 };
@@ -245,7 +245,7 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
         let pw = fonts.measure(Family::Sans, &t, 12.0, 0.0) + 24;
         let pill = Rect::new(x, y, pw, ROW);
         let hov = b.hover == Some(Target::SysUpdates);
-        let (bg, fg) = if f.updates > 0 { (N::accent(), N::on_accent()) } else if hov { (N::hover_tint(), N::dim()) } else { (N::track(), N::dim()) };
+        let (bg, fg) = if f.updates > 0 { (N::accent(), N::on_accent()) } else if hov { (N::hover_tint(), N::dim()) } else { (N::track(), N::dim_on(&[N::track()])) };
         b.rect(pill, bg, 12.0);
         b.text(pill, &t, fg, 12.0, Family::Sans, 0.0, HAlign::Center);
         b.hit(pill, pill, Target::SysUpdates);
@@ -385,7 +385,7 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
             let hov = b.hover == Some(Target::SysProfile(i as u8));
             let bg = if sel { N::accent() } else if hov { N::hover_tint() } else { N::track() };
             b.rect(pill, bg, 12.0);
-            b.text(pill, &t, if sel { N::on_accent() } else { N::fg() }, TEXT, Family::Sans, 1.2, HAlign::Center);
+            b.text(pill, &t, if sel { N::on_accent() } else { N::fg_on(&[bg]) }, TEXT, Family::Sans, 1.2, HAlign::Center);
             b.hit(pill, pill, Target::SysProfile(i as u8));
             px += pw + 4;
         }

@@ -20,6 +20,7 @@ const BLUR: Blur = Blur {
     on: true,
     passes: 3,
     offset: 4,
+    ceiling: 100,
 };
 /// Across the middle, and off the left edge.
 const AREA: Rect = Rect {
@@ -99,6 +100,32 @@ fn what_lies_under_is_blurred_in_its_place_and_nothing_else_changes() {
         assert_eq!((at(&got, 299, y), at(&got, 300, y)), (0, 255), "row {y}");
     }
     assert_eq!(renderer.blurred(), 1);
+}
+
+#[test]
+fn under_a_ceiling_white_is_dimmed_and_dark_is_left() {
+    let _validated = Validated::ask();
+    let mut renderer = renderer();
+    let under = |ceiling| {
+        let mut scene = scene(300, 0, 0);
+        // Grey below the knee left of the edge, white right of it.
+        scene.elements[0] = fill(Rect::new(0, 0, SIZE.w, SIZE.h), 0x3c_3c3c);
+        let Some(Content::Backdrop(of)) = scene.elements.last_mut().map(|e| &mut e.content) else {
+            panic!("no backdrop");
+        };
+        of.blur.ceiling = ceiling;
+        scene
+    };
+    let (low, free) = (under(40), under(100));
+    let (got, was) = (drawn(&mut renderer, &low), drawn(&mut renderer, &free));
+    for x in (320..440).step_by(7) {
+        for y in (110..170).step_by(7) {
+            let white = at(&got, x, y);
+            assert!((95..=103).contains(&white), "({x}, {y}): {white}");
+        }
+    }
+    assert_eq!(at(&got, 10, 140), at(&was, 10, 140), "dark as it was");
+    assert!(at(&was, 440, 140) >= 247);
 }
 
 #[test]
