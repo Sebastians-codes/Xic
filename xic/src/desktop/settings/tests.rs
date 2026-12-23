@@ -4,6 +4,7 @@ use super::*;
 use crate::backend::Event;
 use crate::desktop::Options;
 use crate::render::scene::{Content, Scene};
+use layout::{Action, Horizontal};
 
 /// With the windows still: their growing in is not what these look at.
 fn desktop() -> Desktop {
@@ -92,7 +93,7 @@ fn rejects_unknown_settings_and_values_out_of_range() {
 fn every_setting_listed_takes_the_value_shown() {
     let desktop = desktop();
     let list = desktop.settings();
-    assert_eq!(list.lines().count(), KEYS.len());
+    assert_eq!(list.lines().count(), keys().count());
     for line in list.lines() {
         let (key, rest) = line.split_once(' ').unwrap();
         let (value, takes) = rest.split_once("    (").unwrap();
@@ -171,4 +172,110 @@ fn corners_and_opacity_are_listed_and_seen_in_the_picture() {
     assert!(matches!(ring.content, Content::Border(_)), "{ring:?}");
     // Inside a demo window, so as round as the window.
     assert_eq!((ring.opacity, ring.corner_radius), (1.0, 12));
+}
+
+#[test]
+fn a_ring_colour_is_both_ends_until_the_other_is_given() {
+    let mut desktop = desktop();
+    let ring = |desktop: &mut Desktop| picture(desktop).elements.last().copied().unwrap();
+    let set = |desktop: &mut Desktop, key, value| {
+        desktop.change(read(key, value).unwrap());
+        assert!(desktop.settings().contains(&format!("{key} {value} ")));
+    };
+    set(&mut desktop, "focus-ring", "112233");
+    assert_eq!(ring(&mut desktop).content, Content::Border(3));
+    set(&mut desktop, "focus-ring-end", "445566");
+    set(&mut desktop, "focus-ring-angle", "90");
+    set(&mut desktop, "focus-ring-opacity", "0.5");
+    let found = ring(&mut desktop);
+    let gradient = Content::Gradient {
+        width: 3,
+        end: 0x445566,
+        angle: 90,
+    };
+    assert_eq!((found.content, found.colour), (gradient, 0x112233));
+    assert_eq!(found.opacity, 0.5);
+    // A theme that sends one colour gets a plain ring.
+    set(&mut desktop, "focus-ring", "778899");
+    assert_eq!(ring(&mut desktop).content, Content::Border(3));
+}
+
+#[test]
+fn a_shadow_is_drawn_as_its_settings_say() {
+    let mut desktop = desktop();
+    let shadows = |desktop: &mut Desktop| {
+        let scene = picture(desktop);
+        let shadows = scene.elements.into_iter();
+        shadows
+            .filter(|e| matches!(e.content, Content::Shadow { .. }))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shadows(&mut desktop), []);
+    for (key, value) in [
+        ("shadow", "on"),
+        ("shadow-radius", "10"),
+        ("shadow-offset", "-4"),
+        ("shadow-colour", "102030"),
+        ("shadow-strength", "0.5"),
+        ("shadow-inactive", "0"),
+    ] {
+        desktop.change(read(key, value).unwrap());
+        assert!(desktop.settings().contains(&format!("{key} {value} ")));
+    }
+    let found = shadows(&mut desktop);
+    let content = Content::Shadow {
+        blur: 10,
+        offset: -4,
+    };
+    assert_eq!(found.len(), 2);
+    assert!(
+        found
+            .iter()
+            .all(|e| e.content == content && e.colour == 0x102030)
+    );
+    assert_eq!(found.iter().filter(|e| e.opacity == 0.5).count(), 1);
+}
+
+#[test]
+fn rejects_shadow_and_gradient_values_out_of_range() {
+    for (key, value) in [
+        ("focus-ring-end", "red"),
+        ("focus-ring-angle", "361"),
+        ("focus-ring-opacity", "0"),
+        ("focus-fade-ms", "2001"),
+        ("shadow", "yes"),
+        ("shadow-radius", "129"),
+        ("shadow-offset", "-65"),
+        ("shadow-offset", "65"),
+        ("shadow-strength", "1.1"),
+        ("shadow-inactive", "-0.1"),
+    ] {
+        let said = read(key, value).expect_err(value);
+        assert!(said.starts_with(&format!("{key} takes ")), "{said}");
+    }
+}
+
+#[test]
+fn the_focus_moving_wakes_until_the_ring_has_arrived_and_no_longer() {
+    let mut desktop = desktop();
+    desktop.change(Change::Animations(true));
+    let rings = |desktop: &mut Desktop| {
+        let scene = picture(desktop);
+        let rings = scene.elements.iter();
+        let rings = rings.filter(|e| matches!(e.content, Content::Border(_)));
+        rings.map(|e| e.opacity).collect::<Vec<_>>()
+    };
+    let at = |ms| Duration::from_millis(ms);
+    desktop.handle(Event::Frame, at(10_000));
+    assert!(!desktop.animating());
+    assert_eq!(rings(&mut desktop), [1.0]);
+    desktop.apply(Action::FocusColumn(Horizontal::Left));
+    assert!(desktop.animating());
+    desktop.handle(Event::Frame, at(10_060));
+    let between = rings(&mut desktop);
+    assert_eq!(between.len(), 2, "{between:?}");
+    assert!(between.iter().all(|o| *o > 0.0 && *o < 1.0), "{between:?}");
+    desktop.handle(Event::Frame, at(11_000));
+    assert!(!desktop.animating());
+    assert_eq!(rings(&mut desktop), [1.0]);
 }

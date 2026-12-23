@@ -46,6 +46,31 @@ impl Canvas<'_> {
     /// A border of `width` around rounded corners: what the shape covers and
     /// the one inside it does not.
     pub(super) fn ring(&mut self, element: &Element, width: i32, area: Rect) {
+        self.bordered(element, width, area, |_, _| element.colour);
+    }
+
+    /// The same running from the element's colour to `end` along `angle`.
+    pub(super) fn gradient(
+        &mut self,
+        element: &Element,
+        width: i32,
+        (end, angle): (u32, i32),
+        area: Rect,
+    ) {
+        let (shape, along) = (element.shape(), round::direction(angle));
+        self.bordered(element, width, area, |x, y| {
+            let t = round::along(shape, along, x, y);
+            blend(element.colour, end, (t * 256.0).round() as u32)
+        });
+    }
+
+    fn bordered(
+        &mut self,
+        element: &Element,
+        width: i32,
+        area: Rect,
+        colour: impl Fn(i32, i32) -> u32,
+    ) {
         let shape = element.shape();
         let radius = round::radius(shape, element.corner_radius);
         let (inner, within) = round::inside(shape, radius, width);
@@ -64,8 +89,34 @@ impl Canvas<'_> {
                         _ => round::coverage(inner, within, x, y),
                     };
                     let covered = (round::coverage(shape, radius, x, y) - hole).max(0.0);
-                    self.fill(pixel, element.colour, element.opacity * covered);
+                    self.fill(pixel, colour(x, y), element.opacity * covered);
                 }
+            }
+        }
+    }
+
+    /// The part `area` of a shadow. Along a straight edge one value fills a
+    /// whole run; only the corners are worked out pixel by pixel.
+    pub(super) fn shadow(&mut self, element: &Element, cast: (i32, i32), area: Rect) {
+        let (shape, radius) = (element.shape(), element.corner_radius);
+        // Farther than this from two sides, the other two alone count.
+        let near = round::radius(shape, radius) + cast.0 + cast.1.abs() + 1;
+        let (left, top) = (shape.loc.x + near, shape.loc.y + near);
+        let (right, bottom) = (shape.right() - near, shape.bottom() - near);
+        for strip in round::around(element.bounds(), shape, radius) {
+            let piece = intersection(strip, area);
+            let mut y = piece.loc.y;
+            while y < piece.bottom() {
+                let mut x = piece.loc.x;
+                let tall = run(y, (top, bottom), piece.bottom());
+                while x < piece.right() {
+                    let wide = run(x, (left, right), piece.right());
+                    let dark = round::shade(shape, radius, cast, x, y);
+                    let alike = Rect::new(x, y, wide, tall);
+                    self.fill(alike, element.colour, element.opacity * dark);
+                    x += wide;
+                }
+                y += tall;
             }
         }
     }
@@ -139,6 +190,15 @@ impl Canvas<'_> {
             }
             x += chunk.len() as i32;
         }
+    }
+}
+
+/// How many pixels from `at` share a value: those of the `middle` stretch all
+/// at once, up to `end`.
+fn run(at: i32, (from, to): (i32, i32), end: i32) -> i32 {
+    match at >= from && at < to {
+        true => to.min(end) - at,
+        false => 1,
     }
 }
 

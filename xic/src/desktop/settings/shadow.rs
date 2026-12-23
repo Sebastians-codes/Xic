@@ -1,0 +1,96 @@
+//! The settings of shadows and of the focus ring's gradient and fade.
+
+use super::{
+    COLOUR, Change, Key, MOST_FADE_MS, MOST_RADIUS, colour, on_off, opacity, switch, whole,
+};
+
+/// The farthest a shadow may hang below or above its window, in pixels.
+const MOST_HANG: i32 = 64;
+
+/// 0 to 1: a shadow may be turned off for some windows alone.
+fn strength(value: &str) -> Option<f32> {
+    value.parse().ok().filter(|s| (0.0..=1.0).contains(s))
+}
+
+fn hang(value: &str) -> Option<i32> {
+    let found = value.parse().ok();
+    found.filter(|n| (-MOST_HANG..=MOST_HANG).contains(n))
+}
+
+const STRENGTH: &str = "0 to 1";
+
+pub(super) const KEYS: [Key; 10] = [
+    Key {
+        name: "focus-ring-end",
+        shape: "colour",
+        takes: COLOUR,
+        read: |v| colour(v).map(Change::FocusRingEnd),
+        show: |now| format!("{:06x}", now.look.focus_ring_end),
+    },
+    Key {
+        name: "focus-ring-angle",
+        shape: "number 0 360 15",
+        takes: "degrees, 0 to 360",
+        read: |v| whole(v, 360).map(Change::FocusRingAngle),
+        show: |now| now.look.ring_angle.to_string(),
+    },
+    Key {
+        name: "focus-ring-opacity",
+        shape: "number 0.1 1 0.05",
+        takes: "above 0 and at most 1",
+        read: |v| opacity(v).map(Change::FocusRingOpacity),
+        show: |now| now.look.ring_opacity.to_string(),
+    },
+    Key {
+        name: "focus-fade-ms",
+        shape: "number 0 500 25",
+        takes: "milliseconds the ring takes to move to another window, 0 to 2000",
+        read: |v| {
+            let ms = v.parse().ok().filter(|&ms| ms <= MOST_FADE_MS)?;
+            Some(Change::FocusFadeMs(ms))
+        },
+        show: |now| now.focus_fade.as_millis().to_string(),
+    },
+    Key {
+        name: "shadow",
+        shape: "choice off on",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::Shadow),
+        show: |now| on_off(now.look.shadow.on),
+    },
+    Key {
+        name: "shadow-radius",
+        shape: "number 0 64 2",
+        takes: "pixels, 0 to 128",
+        read: |v| whole(v, MOST_RADIUS).map(Change::ShadowRadius),
+        show: |now| now.look.shadow.radius.to_string(),
+    },
+    Key {
+        name: "shadow-offset",
+        shape: "number -16 32 1",
+        takes: "pixels it hangs below its window, -64 to 64",
+        read: |v| hang(v).map(Change::ShadowOffset),
+        show: |now| now.look.shadow.offset.to_string(),
+    },
+    Key {
+        name: "shadow-colour",
+        shape: "colour",
+        takes: COLOUR,
+        read: |v| colour(v).map(Change::ShadowColour),
+        show: |now| format!("{:06x}", now.look.shadow.colour),
+    },
+    Key {
+        name: "shadow-strength",
+        shape: "number 0 1 0.05",
+        takes: STRENGTH,
+        read: |v| strength(v).map(Change::ShadowStrength),
+        show: |now| now.look.shadow.strength.to_string(),
+    },
+    Key {
+        name: "shadow-inactive",
+        shape: "number 0 1 0.05",
+        takes: STRENGTH,
+        read: |v| strength(v).map(Change::ShadowInactive),
+        show: |now| now.look.shadow.inactive.to_string(),
+    },
+];

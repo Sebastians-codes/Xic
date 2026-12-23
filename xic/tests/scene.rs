@@ -93,7 +93,7 @@ fn the_overlay_adds_the_damage_and_the_frame_cost_on_top() {
     assert!(desktop.dirty());
     // The first frame with it counts everything as redrawn.
     matches(&mut desktop, "overlay-first");
-    // Moving focus redraws only the two windows and the ring.
+    // Moving focus redraws only the edges the two rings are on.
     chord(&mut desktop, LOGO, key::H);
     matches(&mut desktop, "overlay-focus");
     chord(&mut desktop, LOGO | SHIFT, key::O);

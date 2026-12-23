@@ -98,7 +98,12 @@ pub fn elements(elements: &mut [Element], scale: u32) {
         element.clip = element.clip.map(|clip| rect(clip, scale));
         element.corner_radius = physical(element.corner_radius, scale);
         match &mut element.content {
-            Content::Border(width) => *width = physical(*width, scale).max((*width).min(1)),
+            Content::Border(width) | Content::Gradient { width, .. } => {
+                *width = physical(*width, scale).max((*width).min(1));
+            }
+            Content::Shadow { blur, offset } => {
+                (*blur, *offset) = (physical(*blur, scale), physical(*offset, scale));
+            }
             Content::Surface(shown) => {
                 shown.recent = shown.recent.map(|r| match r.size.w > 0 && r.size.h > 0 {
                     true => damage(r, scale),

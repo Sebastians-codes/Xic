@@ -246,3 +246,32 @@ fn no_pixel_is_damaged_twice() {
         }
     }
 }
+
+#[test]
+fn a_shadow_that_moved_or_came_leaves_a_still_window_alone() {
+    let cast = |x| {
+        let content = Content::Shadow { blur: 4, offset: 0 };
+        Element::new(content, Rect::new(x, 10, 20, 20), 0)
+    };
+    let window = |x, colour| Element::new(Content::Fill, Rect::new(x, 10, 20, 20), colour);
+    let of = |shadows: &[i32], moving| {
+        let mut elements: Vec<_> = shadows.iter().map(|&x| cast(x)).collect();
+        elements.extend([window(moving, 1), window(100, 2)]);
+        Scene {
+            fullscreen: false,
+            size: Size { w: 200, h: 40 },
+            elements,
+        }
+    };
+    let touches_the_still_one = |old: &Scene, new: &Scene| {
+        let mut out = Vec::new();
+        damage(Some(old), new, &mut out);
+        let inside = Rect::new(100, 10, 20, 20);
+        out.iter().any(|&r| intersection(r, inside).size.w > 0)
+    };
+    let old = of(&[10, 100], 10);
+    assert!(!touches_the_still_one(&old, &of(&[14, 100], 14)));
+    let came = of(&[10, 40, 100], 10);
+    assert!(!touches_the_still_one(&old, &came));
+    assert!(!touches_the_still_one(&came, &old));
+}

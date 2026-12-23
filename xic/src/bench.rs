@@ -225,8 +225,11 @@ const SCENARIOS: [(&str, &[(u32, u32)]); 5] = [
 ];
 
 /// SPEC.md's look: what measuring with effects switches on.
-const EFFECTS: [Change; 3] = [
+const EFFECTS: [Change; 6] = [
     Change::CornerRadius(20),
+    Change::Shadow(true),
+    Change::FocusRing(0x8f_b0e8),
+    Change::FocusRingEnd(0xc4_a7e7),
     Change::ActiveOpacity(0.95),
     Change::InactiveOpacity(0.9),
 ];
