@@ -1,6 +1,7 @@
 //! The overview: a monitor's workspaces stacked and drawn small, each strip
 //! as it is. State and geometry only: windows keep their sizes and places,
-//! and whoever draws them or points at them goes through a [`Zoom`].
+//! and whoever draws them or points at them goes through a [`Zoom`]. The
+//! rows fit into what a bar and a dock leave of the monitor.
 
 use std::time::Duration;
 
@@ -43,6 +44,9 @@ pub(crate) struct Overview {
     fitting: Option<Spring>,
     /// The rows drawn and the one focused, when last looked.
     seen: Rows,
+    /// What of the monitor its rows are to fit into, told once: it holds
+    /// while the overview is there, whatever bars do meanwhile.
+    room: Option<Rect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +92,23 @@ fn spare(occupied: u64, drawn: u64, active: usize, all: usize) -> Option<usize> 
         .or_else(|| (0..above.min(all)).rev().find(empty))
 }
 
+/// The part of `monitor` for the rows: what was told of it, or all of it.
+fn free(monitor: Rect, room: Option<Rect>) -> Rect {
+    let part = room.filter(|r| r.intersects(&monitor)).map(|r| {
+        let (x, y) = (r.loc.x.max(monitor.loc.x), r.loc.y.max(monitor.loc.y));
+        let right = r.right().min(monitor.right());
+        let bottom = r.bottom().min(monitor.bottom());
+        Rect::new(x, y, right - x, bottom - y)
+    });
+    part.unwrap_or(monitor)
+}
+
+/// How high `free` is, as a part of the monitor's height: what a row and the
+/// space between rows are measured in.
+fn height_part(monitor: Rect, free: Rect) -> f64 {
+    f64::from(free.size.h) / f64::from(monitor.size.h.max(1))
+}
+
 /// A spring's value now, or its target once settled.
 fn run(spring: &mut Option<Spring>, rest: f64, now: Duration) -> (f64, f64) {
     let at = spring.and_then(|s| s.sample(now));
@@ -125,7 +146,7 @@ impl Layout {
 
     /// How small the rows of monitor `index` are to be, which rows those
     /// are, and the place among them to have in the middle.
-    fn fitting(&self, index: usize) -> Option<(f64, Rows, f64)> {
+    fn fitting(&self, index: usize, room: Option<Rect>) -> Option<(f64, Rows, f64)> {
         let monitor = &self.monitors[index];
         let active = self.row_of(index, monitor.active?)?;
         let (mut occupied, mut all) = (0u64, 0);
@@ -143,10 +164,14 @@ impl Layout {
         }
         let rows = Rows { drawn, active };
         let span = rows.count().max(1) as f64;
-        let across = FILLED * f64::from(monitor.info.rect.size.w) / f64::from(widest.max(1));
-        let small = (FILLED / span).min(across).clamp(SMALLEST, LARGEST);
+        let free = free(monitor.info.rect, room);
+        let h = height_part(monitor.info.rect, free);
+        let across = FILLED * f64::from(free.size.w) / f64::from(widest.max(1));
+        let small = (FILLED * h / span)
+            .min(across)
+            .clamp(SMALLEST * h, LARGEST * h);
         // All of them at once, or else the one shown in the middle.
-        let fits = span * small + (span - 1.0) * APART <= 1.0;
+        let fits = span * small + (span - 1.0) * APART * h <= h;
         let centre = match fits {
             true => (span - 1.0) / 2.0,
             false => rows.place(active) as f64,
@@ -185,7 +210,8 @@ impl Layout {
         let rect = monitor.info.rect;
         let height = f64::from(rect.size.h);
         let scale = 1.0 - p * (1.0 - overview.small);
-        let step = height * (scale + APART * p);
+        let free = free(rect, overview.room);
+        let step = height * (scale + APART * height_part(rect, free) * p);
         let row = self.row_of(index, ws)?;
         if !overview.seen.drawn(row) {
             return None;
@@ -202,10 +228,15 @@ impl Layout {
         let held = self.held(ws)?;
         let off = f64::from(held.loc.x) + f64::from(held.size.w) / 2.0 - middle.0;
         // A row too long to fit goes no further than leaves all of the
-        // monitor in sight: there its strip has scrolled to the focus.
-        let room = (FILLED / overview.small - 1.0).max(0.0) * f64::from(rect.size.w) / 2.0;
-        let off = off.clamp(-room, room);
-        Some(Zoom::about(middle, scale, (-off * scale * p, down)))
+        // room in sight: there its strip has scrolled to the focus.
+        let across = FILLED * f64::from(free.size.w) / overview.small;
+        let slack = (across - f64::from(rect.size.w)).max(0.0) / 2.0;
+        let off = off.clamp(-slack, slack);
+        // Open, the rows are about the middle of the room.
+        let right = f64::from(free.loc.x) + f64::from(free.size.w) / 2.0 - middle.0;
+        let lower = f64::from(free.loc.y) + f64::from(free.size.h) / 2.0 - middle.1;
+        let by = (p * right - off * scale * p, down + p * lower);
+        Some(Zoom::about(middle, scale, by))
     }
 
     /// Where the overview draws what a workspace's row covers.
@@ -247,6 +278,36 @@ impl Layout {
         })
     }
 
+    /// The connector of the monitor whose overview has yet to be told what
+    /// of it is free.
+    pub fn overview_wants_room(&self) -> Option<&str> {
+        let (overview, index) = self.overviewed()?;
+        let monitor = &self.monitors[index];
+        overview
+            .room
+            .is_none()
+            .then_some(monitor.info.connector.as_str())
+    }
+
+    /// Fits the rows into `room`, in the monitors' coordinates: at once, as
+    /// nothing has been drawn yet. Told again, it changes nothing.
+    pub fn set_overview_room(&mut self, room: Rect) {
+        let Some((mut overview, index)) = self.overviewed() else {
+            return;
+        };
+        if overview.room.is_some() {
+            return;
+        }
+        let Some((small, seen, centre)) = self.fitting(index, Some(room)) else {
+            return;
+        };
+        overview.room = Some(room);
+        (overview.small, overview.fit, overview.fitting) = (small, small, None);
+        (overview.centre, overview.aim, overview.scrolling) = (centre, centre, None);
+        overview.seen = seen;
+        self.overview = Some(overview);
+    }
+
     /// Opens or closes, on the focused monitor if none shows yet.
     pub(crate) fn set_overview(&mut self, open: bool, now: Duration) {
         let Some(mut overview) = self.overview.or_else(|| self.closed_overview()) else {
@@ -284,7 +345,7 @@ impl Layout {
 
     fn closed_overview(&self) -> Option<Overview> {
         let monitor = self.monitors.get(self.focused)?;
-        let (small, seen, centre) = self.fitting(self.focused)?;
+        let (small, seen, centre) = self.fitting(self.focused, None)?;
         Some(Overview {
             monitor: monitor.key,
             open: false,
@@ -297,6 +358,7 @@ impl Layout {
             fit: small,
             fitting: None,
             seen,
+            room: None,
         })
     }
 
@@ -347,7 +409,7 @@ impl Layout {
             self.drop_rows();
             return;
         };
-        let Some((fit, seen, centre)) = self.fitting(index) else {
+        let Some((fit, seen, centre)) = self.fitting(index, overview.room) else {
             self.overview = None;
             self.drop_rows();
             return;

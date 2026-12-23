@@ -2,8 +2,9 @@
 //! the checks before it becomes a buffer. Pure; the server measures the
 //! descriptors.
 
+use std::io;
+use std::ops::Deref;
 use std::os::fd::OwnedFd;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::render::vulkan::ahead::Import;
@@ -23,8 +24,45 @@ pub const MOST_PLANES: usize = 4;
 pub const MAX_PLANES_HELD: usize = 1024;
 
 /// What counts a client's planes, or its imports made ahead: each holds a
-/// clone of the client's.
-pub type Counted = Rc<()>;
+/// clone of the client's. The import thread may drop the last of a plane's.
+pub type Counted = Arc<()>;
+
+/// A plane's descriptor, on its client's account until it is closed, by
+/// whichever thread.
+#[derive(Debug)]
+pub struct Descriptor {
+    // Closed first: fields drop in order.
+    fd: OwnedFd,
+    counted: Counted,
+}
+
+impl Descriptor {
+    pub fn new(fd: OwnedFd, counted: &Counted) -> Self {
+        let counted = Arc::clone(counted);
+        Descriptor { fd, counted }
+    }
+
+    /// Another of the same dmabuf, on the same account.
+    pub fn duplicate(&self) -> io::Result<Self> {
+        Ok(Self::new(self.fd.try_clone()?, &self.counted))
+    }
+}
+
+/// One on nobody's account.
+impl From<OwnedFd> for Descriptor {
+    fn from(fd: OwnedFd) -> Self {
+        Self::new(fd, &Counted::default())
+    }
+}
+
+impl Deref for Descriptor {
+    type Target = OwnedFd;
+
+    fn deref(&self) -> &OwnedFd {
+        &self.fd
+    }
+}
+
 /// The widest or highest buffer taken.
 const MOST_SIDE: i32 = 1 << 16;
 
@@ -41,10 +79,9 @@ pub struct Offered {
 #[derive(Debug)]
 pub struct Plane {
     /// Shared with its import, which closes it last.
-    pub fd: Arc<OwnedFd>,
+    pub fd: Arc<Descriptor>,
     pub offset: u32,
     pub stride: u32,
-    pub counted: Counted,
 }
 
 /// An import begun with its buffer.
