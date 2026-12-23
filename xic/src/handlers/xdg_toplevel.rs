@@ -67,10 +67,42 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
         Request::SetFullscreen { .. } => fullscreen(cx, xdg, true),
         Request::UnsetFullscreen => fullscreen(cx, xdg, false),
         Request::SetMaximized | Request::UnsetMaximized => answer(cx, xdg),
-        Request::ShowWindowMenu { .. }
-        | Request::Move { .. }
-        | Request::Resize { .. }
-        | Request::SetMinimized => Ok(()),
+        Request::Move { serial, .. } => {
+            grab(cx, xdg, serial, None);
+            Ok(())
+        }
+        Request::Resize { serial, edges, .. } => match edges {
+            // Top or bottom and left or right, not both of a pair.
+            0 => Ok(()),
+            1 | 2 | 4..=6 | 8..=10 => {
+                grab(cx, xdg, serial, Some(edges));
+                Ok(())
+            }
+            _ => Err(Fault::protocol(id, error::INVALID_RESIZE_EDGE, "no edge")),
+        },
+        Request::ShowWindowMenu { .. } | Request::SetMinimized => Ok(()),
+    }
+}
+
+/// Passes on a drag the client's own decorations begin, if it names the
+/// press whose button is still down.
+fn grab(cx: &mut Cx<'_>, xdg: XdgId, serial: u32, edges: Option<u32>) {
+    let seat = &cx.shared.seat;
+    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
+    let pressed = seat.press == Some((cx.client, serial));
+    let Some(&button) = seat.buttons.last() else {
+        return;
+    };
+    if mapped && pressed {
+        let window = WindowRef {
+            client: cx.client,
+            xdg,
+        };
+        cx.shared.wishes.push(Wish::Grab {
+            window,
+            button,
+            edges,
+        });
     }
 }
 

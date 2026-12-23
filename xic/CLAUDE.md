@@ -280,6 +280,16 @@ first commit. For X11, `xwayland-satellite` 0.8.3 asks only for a window
 exactly an output's size as it creates it, or on a `_NET_WM_STATE` client
 message; the property a program sets before mapping it never reads.
 
+## Drags
+
+The grab (`desktop/grab/`, pure) asks the layout for one change per picture,
+and while it drags a configure waits for the one before (`shared.paced`,
+`Serials::outstanding`); so `follow_size` must not take a size drawn late for
+the client resizing itself. A Mod drag's press and release never reach the
+server; one an app starts (`xdg_toplevel.move`/`resize`) must let the release
+through, or the button stays held there. A lifted tile is a float the layout
+marks `carried` (`layout/src/actions/carry.rs`), which also gives the drop hint.
+
 ## Screen capture
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never

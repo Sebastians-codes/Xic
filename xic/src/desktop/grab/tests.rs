@@ -51,7 +51,7 @@ fn takes_the_nearest_side_and_the_edge_with_a_neighbour() {
     let top_left = at(110, 110);
     let bottom_right = at(490, 390);
     let edges_of = |row, rows, p| match tile_edges(&tile(row, rows), p) {
-        Part::Tile(side, edge) => (side, edge),
+        Part::Tile(Some(side), edge) => (side, edge),
         other => panic!("{other:?}"),
     };
     use Horizontal::{Left, Right};
@@ -262,4 +262,23 @@ fn the_strip_scrolls_a_column_at_a_time_while_the_pointer_stays_at_the_side() {
     grab.at_edge(false, T + SCROLL * 2);
     grab.frame(MONITOR, T + SCROLL * 2);
     assert!(!grab.wants_frame());
+}
+
+#[test]
+fn a_clients_border_takes_its_edges_and_the_release_stays_the_clients() {
+    let mut grab = Grab::default();
+    assert!(grab.take(LEFT, float(), Some(5), at(100, 100), MONITOR));
+    assert_eq!(grab.cursor(), Some(21));
+    assert!(grab.motion(at(80, 80), MONITOR).is_some());
+    assert!(!grab.release(LEFT, T).0);
+    assert_eq!(grab.window(), None);
+}
+
+#[test]
+fn accepts_a_tiles_edge_with_a_neighbour_and_rejects_one_without() {
+    let mut grab = Grab::default();
+    assert!(!grab.take(LEFT, tile(0, 2), Some(1), at(100, 100), MONITOR));
+    assert!(grab.take(LEFT, tile(0, 2), Some(2), at(100, 100), MONITOR));
+    let asked = resized(grab.motion(at(150, 130), MONITOR));
+    assert_eq!(asked, (None, Some((Vertical::Down, 330))));
 }

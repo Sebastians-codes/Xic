@@ -8,7 +8,7 @@ mod counting;
 use client::{Seen, TestClient, Window, screen};
 use counting::allocations;
 use layout::Rect;
-use wire::proto::xdg_surface;
+use wire::proto::{xdg_surface, xdg_toplevel};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 
@@ -36,6 +36,7 @@ struct Dragging {
     server: EventLoop,
     c: TestClient,
     window: Window,
+    seat: u32,
 }
 
 /// One window, held by its right side.
@@ -55,7 +56,12 @@ fn dragging() -> Dragging {
     input(&mut server, Event::Modifiers(LOGO));
     button(&mut server, true);
     c.roundtrip(&mut server);
-    Dragging { server, c, window }
+    Dragging {
+        server,
+        c,
+        window,
+        seat: s.seat,
+    }
 }
 
 impl Dragging {
@@ -222,4 +228,64 @@ fn a_size_drawn_late_does_not_undo_the_drag() {
     );
     let asked = drag.widths();
     assert_eq!(asked.last(), Some(&(before.size.w - 200)), "{asked:?}");
+}
+
+/// A press on the window that the client is told of, and its serial.
+fn pressed_on(drag: &mut Dragging) -> u32 {
+    button(&mut drag.server, false);
+    input(&mut drag.server, Event::Modifiers(0));
+    drag.to(HOLD.0 + 1);
+    drag.c.seen.clear();
+    button(&mut drag.server, true);
+    drag.c.roundtrip(&mut drag.server);
+    let serial = drag.c.seen.iter().find_map(|s| match s {
+        Seen::Button { serial, .. } => Some(*serial),
+        _ => None,
+    });
+    serial.expect("told of the press")
+}
+
+/// Asks, as a border would, to have the left side resized.
+fn resize_by_border(drag: &mut Dragging, serial: u32) {
+    let (toplevel, seat) = (drag.window.toplevel, drag.seat);
+    drag.c
+        .send(|out| xdg_toplevel::req::resize(out, toplevel, seat, serial, 4));
+    drag.c.roundtrip(&mut drag.server);
+}
+
+#[test]
+fn a_clients_border_resizes_and_the_release_is_the_clients() {
+    let mut drag = dragging();
+    let serial = pressed_on(&mut drag);
+    resize_by_border(&mut drag, serial);
+    assert!(drag.server.desktop().drag_cursor().is_some());
+    assert_eq!(drag.to(HOLD.0 + 101).len(), 1);
+    button(&mut drag.server, false);
+    drag.c.roundtrip(&mut drag.server);
+    assert_eq!(drag.server.desktop().drag_cursor(), None);
+    // No button is left held: the next press is a first one again.
+    pressed_on(&mut drag);
+}
+
+#[test]
+fn a_border_drag_with_another_serial_or_no_button_down_is_no_drag() {
+    let mut drag = dragging();
+    let serial = pressed_on(&mut drag);
+    resize_by_border(&mut drag, serial.wrapping_add(1));
+    assert_eq!(drag.server.desktop().drag_cursor(), None);
+    button(&mut drag.server, false);
+    resize_by_border(&mut drag, serial);
+    assert_eq!(drag.server.desktop().drag_cursor(), None);
+}
+
+#[test]
+fn an_edge_that_is_none_is_the_clients_error() {
+    let mut drag = dragging();
+    let (toplevel, seat) = (drag.window.toplevel, drag.seat);
+    // Top and bottom at once.
+    drag.c
+        .send(|out| xdg_toplevel::req::resize(out, toplevel, seat, 0, 3));
+    drag.c.pump(&mut drag.server);
+    let code = xdg_toplevel::error::INVALID_RESIZE_EDGE;
+    assert_eq!(drag.c.error(), Some((toplevel, code)));
 }

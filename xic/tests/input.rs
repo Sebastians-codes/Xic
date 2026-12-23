@@ -180,10 +180,17 @@ fn the_surface_under_the_pointer_gets_it_in_its_own_coordinates() {
     assert!(c.seen.contains(&Seen::Motion(11, 20)));
     button(&mut server, &mut c, true);
     button(&mut server, &mut c, false);
-    assert!(c.seen.contains(&Seen::Button {
-        code: LEFT_BUTTON,
-        pressed: true
-    }));
+    let pressed = |s: &Seen| {
+        matches!(
+            s,
+            Seen::Button {
+                code: LEFT_BUTTON,
+                pressed: true,
+                ..
+            }
+        )
+    };
+    assert!(c.seen.iter().any(pressed));
     point(&mut server, &mut c, AT + 500, AT + 500);
     assert!(c.seen.contains(&Seen::Unpointed(window.surface)));
 }

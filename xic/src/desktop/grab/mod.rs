@@ -37,8 +37,8 @@ enum Part {
     Whole,
     /// A tile, lifted out of the strip to be dropped.
     Lift,
-    /// A tile's column edge, and its row edge where there is one.
-    Tile(Horizontal, Option<Vertical>),
+    /// A tile's column edge and its row edge.
+    Tile(Option<Horizontal>, Option<Vertical>),
     /// A float's sides: one, or two that meet in a corner.
     Float(Option<Horizontal>, Option<Vertical>),
 }
@@ -118,7 +118,8 @@ impl Held {
                 at: self.at,
             }),
             Part::Tile(side, edge) => {
-                let width = self.dragged.0.then(|| (side, width(side)));
+                let side = side.filter(|_| self.dragged.0);
+                let width = side.map(|side| (side, width(side)));
                 let edge = edge.filter(|_| self.dragged.1);
                 let height = edge.map(|edge| (edge, height(edge)));
                 let any = width.is_some() || height.is_some();
@@ -183,7 +184,31 @@ fn tile_edges(target: &Target, at: Point) -> Part {
         (true, false) => Some(Vertical::Up),
         (false, false) => None,
     };
-    Part::Tile(side, edge)
+    Part::Tile(Some(side), edge)
+}
+
+/// The part a client's border stands for, by `xdg_toplevel.resize_edge`'s
+/// bits. A tile has no edge where no neighbour is.
+fn client_part(target: &Target, edges: u32) -> Option<Part> {
+    let pick = |low: u32, high: u32| (edges & low != 0, edges & high != 0);
+    let side = match pick(4, 8) {
+        (true, _) => Some(Horizontal::Left),
+        (_, true) => Some(Horizontal::Right),
+        _ => None,
+    };
+    let edge = match pick(1, 2) {
+        (true, _) => Some(Vertical::Up),
+        (_, true) => Some(Vertical::Down),
+        _ => None,
+    };
+    if target.floating {
+        return Some(Part::Float(side, edge));
+    }
+    let edge = edge.filter(|&e| match e {
+        Vertical::Up => target.row > 0,
+        Vertical::Down => target.row + 1 < target.rows,
+    });
+    (side.is_some() || edge.is_some()).then_some(Part::Tile(side, edge))
 }
 
 /// The sides of a float the pointer is by: by thirds, and the nearest corner
@@ -229,7 +254,7 @@ impl Grab {
         use Vertical::{Down, Up};
         let (side, edge) = match self.held.as_ref()?.part {
             Part::Whole | Part::Lift => return Some(17),
-            Part::Tile(side, edge) => (Some(side), edge),
+            Part::Tile(side, edge) => (side, edge),
             Part::Float(side, edge) => (side, edge),
         };
         Some(match (side, edge) {
@@ -272,6 +297,35 @@ impl Grab {
         if again {
             return Some(Press::Reset(Action::ResetSize(target.window)));
         }
+        self.hold(button, target, part, monitor, at);
+        Some(Press::Grabbed)
+    }
+
+    /// A client's own title bar or border, pressed with `button`: a move, or a
+    /// resize by `edges`. The press and its release stay the client's. False
+    /// where that drags nothing.
+    pub fn take(
+        &mut self,
+        button: u32,
+        target: Target,
+        edges: Option<u32>,
+        at: Point,
+        monitor: u32,
+    ) -> bool {
+        let part = match edges {
+            None if target.floating => Some(Part::Whole),
+            None => Some(Part::Lift),
+            Some(edges) => client_part(&target, edges),
+        };
+        let Some(part) = part else {
+            return false;
+        };
+        self.clicked = None;
+        self.hold(button, target, part, monitor, at);
+        true
+    }
+
+    fn hold(&mut self, button: u32, target: Target, part: Part, monitor: u32, at: Point) {
         self.held = Some(Held {
             target,
             button,
@@ -284,7 +338,6 @@ impl Grab {
             gated: false,
             edge: None,
         });
-        Some(Press::Grabbed)
     }
 
     /// Another button went down while something is held: whether it is kept
@@ -313,7 +366,8 @@ impl Grab {
             let (window, at) = (held.target.window, held.at);
             last = Some(Action::Drop { window, at });
         }
-        if button == RIGHT && held.dragged == (false, false) {
+        // Only clicks of ours count towards a double one.
+        if kept && button == RIGHT && held.dragged == (false, false) {
             self.clicked = Some((held.target.window, now));
         }
         (kept, last)

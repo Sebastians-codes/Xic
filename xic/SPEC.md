@@ -81,6 +81,10 @@ the M2 layout spec and the default `config.rs`.
   monitor. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
   within the client's limits.
+- An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
+  the same while the button they were pressed with is down: a move carries a
+  tile or moves a float, a border resizes by that edge. The app hears of the
+  release.
 - A double Mod+right click gives the default size back: the default width and
   even rows for a tile, a float's first size about its middle.
 - A click without a drag only focuses. Nothing else scrolls the strip.

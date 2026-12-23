@@ -12,7 +12,10 @@ use crate::server::Order;
 impl Desktop {
     /// The window a drag may be begun on at a point.
     fn target_at(&self, at: Point) -> Option<Target> {
-        let window = self.window_at(at)?;
+        self.target_of(self.window_at(at)?)
+    }
+
+    fn target_of(&self, window: WindowId) -> Option<Target> {
         let placed = self.draggable(window)?;
         let workspace = self.layout.workspace(self.layout.workspace_of(window)?)?;
         let stacked = workspace.columns().iter().find_map(|column| {
@@ -27,6 +30,29 @@ impl Desktop {
             row,
             rows,
         })
+    }
+
+    /// A client's title bar or border was taken hold of. It has seen the
+    /// press, so it is to hear of the release too.
+    pub(super) fn client_grab(&mut self, window: WindowId, button: u32, edges: Option<u32>) {
+        if self.locked || self.grab.window().is_some() {
+            return;
+        }
+        let Some((at, monitor)) = self.pointer.zip(self.over) else {
+            return;
+        };
+        let Some(target) = self.target_of(window) else {
+            return;
+        };
+        if !self.grab.take(button, target, edges, at, monitor) {
+            return;
+        }
+        if self.layout.focus() != Some(window) {
+            self.apply(Action::PointerFocus(window));
+        }
+        if target.floating {
+            self.apply(Action::Raise(window));
+        }
     }
 
     /// Where a window that may be dragged is: in sight and not fullscreen.
