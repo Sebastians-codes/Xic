@@ -321,7 +321,7 @@ where
         workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents, &mut hint));
     closing(elements, stage, &mut kept, &opaque);
     // A hint on a monitor the carried window is not of goes here.
-    elements.extend(ring.into_iter().chain(hint));
+    elements.extend(ring.into_iter().chain(hint.into_iter().flatten()));
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }

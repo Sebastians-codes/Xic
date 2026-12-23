@@ -231,10 +231,13 @@ pub const LAYER_CORNER_RADIUS: i32 = 0;
 /// Of the focused window and of the others, above 0 and at most 1.
 pub const ACTIVE_OPACITY: f32 = 1.0;
 pub const INACTIVE_OPACITY: f32 = 1.0;
-/// What the pointer carries to another place is this much of itself, and the
-/// place it would land is shown in the focus ring's colour this strong.
-pub const CARRIED_OPACITY: f32 = 0.7;
-pub const DROP_HINT_OPACITY: f32 = 0.35;
+/// What the pointer carries to another place is this much of itself: any
+/// clearer and its text runs into the text beneath.
+pub const CARRIED_OPACITY: f32 = 0.95;
+/// The place it would land is tinted this strong in the focus ring's colour,
+/// with a line this wide around it.
+pub const DROP_HINT_OPACITY: f32 = 0.12;
+pub const DROP_HINT_LINE: i32 = 2;
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.
 const ALWAYS_OPAQUE: [&str; 3] = ["com.mitchellh.ghostty", "flow", "hyq"];

@@ -3,6 +3,7 @@
 //! that shows where that is.
 
 use super::Horizontal;
+use crate::arrange::joined;
 use crate::column::{Column, Width};
 use crate::floating::Spot;
 use crate::geom::{Logical, Point, Rect};
@@ -18,6 +19,8 @@ pub(crate) struct Carried {
     pub window: WindowId,
     /// The workspace it was lifted from.
     from: WorkspaceId,
+    /// How far that strip was scrolled then.
+    view: Logical,
     /// Where the pointer is.
     at: Point,
     /// Where it floated before it was last docked, to float there again.
@@ -40,13 +43,14 @@ impl Layout {
     }
 
     pub(super) fn carry(&mut self, window: WindowId, rect: Rect, at: Point) {
-        let (from, before) = match self.carried.filter(|c| c.window == window) {
-            Some(carried) => (carried.from, carried.before),
+        let (from, view, before) = match self.carried.filter(|c| c.window == window) {
+            Some(carried) => (carried.from, carried.view, carried.before),
             None => {
                 let Some(from) = self.workspace_of(window) else {
                     return;
                 };
-                (from, self.windows.get(window).and_then(|s| s.spot))
+                let view = self.workspaces[from.0].view.target;
+                (from, view, self.windows.get(window).and_then(|s| s.spot))
             }
         };
         self.place_floating(window, rect);
@@ -55,6 +59,7 @@ impl Layout {
             self.carried = Some(Carried {
                 window,
                 from,
+                view,
                 at,
                 before,
             });
@@ -107,6 +112,10 @@ impl Layout {
         };
         self.send_back(window, carried.from);
         self.set_floating(window, false);
+        // The strip is scrolled as before: what kept the neighbours still
+        // while it was out would now scroll them by its width.
+        let view = &mut self.workspaces[carried.from.0].view;
+        view.restore(carried.view);
     }
 
     /// Takes a float that went to another monitor's workspace to `to` again,
@@ -173,7 +182,7 @@ impl Layout {
     }
 
     /// Where the carried window would land, to show it: a bar between two
-    /// columns, or the half of a window it would take.
+    /// columns, or the place it would have in one.
     pub fn drop_hint(&self) -> Option<Rect> {
         let carried = self.carried?;
         let (ws, slot) = self.slot_at(carried.at)?;
@@ -193,19 +202,7 @@ impl Layout {
                 let height = work.size.h - 2 * gaps;
                 Some(Rect::new(x, work.loc.y + gaps, BAR, height.max(1)))
             }
-            Slot::Stack(c, row) => {
-                let column = &strip.columns[c];
-                let (&window, lower) = match column.windows.get(row) {
-                    Some(window) => (window, false),
-                    None => (column.windows.last()?, true),
-                };
-                let mut rect = self.placement(window)?.rect;
-                rect.size.h /= 2;
-                if lower {
-                    rect.loc.y += rect.size.h;
-                }
-                Some(rect)
-            }
+            Slot::Stack(c, row) => joined(&screen, strip, c, row, carried.window),
         }
     }
 

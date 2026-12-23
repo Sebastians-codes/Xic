@@ -72,16 +72,18 @@ the M2 layout spec and the default `config.rs`.
   there it moves, rather than leave a blank. A width so chosen is the
   user's, as with `Mod+-`; a stack keeps its rows' proportions.
 - **Mod+left drag on a tile carries it:** it lifts out of the strip, keeps
-  its size and follows the pointer, a little see-through, while a hint shows
-  where it would land: a column of its own between two, or, over the middle
-  half of a column, above or below a window in it. It lands there on release,
+  its size and follows the pointer, a touch see-through, while a hint under
+  it shows where it would land: a column of its own between two (a bar), or,
+  over the middle half of a column, above or below a window in it (the very
+  place it would have, tinted and outlined). It lands there on release,
   on whichever monitor, in a column as wide as the one it left. Mod+V during
   the drag keeps it floating instead. At a monitor's left or right side the
   strip shows one column more every half second.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
   monitor. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
-  within the client's limits.
+  within the client's limits; an app that takes less than asked, as a
+  terminal of whole cells does, leaves the far side put too.
 - An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
@@ -91,7 +93,8 @@ the M2 layout spec and the default `config.rs`.
 - A click without a drag only focuses. Nothing else scrolls the strip.
 - The client sees neither the press nor the motion, and is asked for one size
   at a time. Esc, the window closing or going fullscreen, and locking end a
-  drag; a carried window goes back where it was. It works through a game's pointer lock.
+  drag; a carried window goes back where it was, and the strip is scrolled as
+  it was. It works through a game's pointer lock.
 
 ## Keybindings (Mod = Super)
 

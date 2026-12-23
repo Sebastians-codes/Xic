@@ -105,7 +105,7 @@ fn carrying_leaves_its_place_as_a_float_alone_unless_it_is_kept() {
 }
 
 #[test]
-fn the_hint_is_between_columns_or_half_of_a_window() {
+fn the_hint_is_between_columns_or_about_half_of_a_window() {
     let mut desk = Desk::new();
     let [a, b, c] = desk.open_n();
     carry(&mut desk, c, (1280, 500));
@@ -118,7 +118,8 @@ fn the_hint_is_between_columns_or_half_of_a_window() {
     let middle = under.loc.x + under.size.w / 2;
     carry(&mut desk, c, (middle, 100));
     let half = desk.layout.drop_hint().unwrap();
-    assert_eq!((half.loc.y, half.size.h), (under.loc.y, under.size.h / 2));
+    assert_eq!(half.loc.y, under.loc.y);
+    assert!((under.size.h / 3..=under.size.h / 2).contains(&half.size.h));
     desk.act(Action::PutBack(c));
     assert_eq!(desk.layout.drop_hint(), None);
 }
@@ -154,4 +155,36 @@ fn a_carried_window_that_closes_or_goes_fullscreen_is_carried_no_more() {
         });
         assert_eq!(desk.layout.carried(), None);
     }
+}
+
+#[test]
+fn the_hint_on_a_window_is_where_the_drop_puts_it() {
+    for (y, stacked) in [(200, 0), (1200, 0), (200, 1), (900, 1)] {
+        let mut desk = Desk::new();
+        let [_, b, c] = desk.open_n();
+        if stacked == 0 {
+            desk.act(Action::CloseWindow(c));
+        }
+        desk.left();
+        let x = desk.rect(b).loc.x.min(600) + 600;
+        carry(&mut desk, b, (x, y));
+        let hint = desk.layout.drop_hint().expect("hinted");
+        desk.act(Action::Drop {
+            window: b,
+            at: Point { x, y },
+        });
+        assert_eq!(desk.rect(b), hint, "{y} {stacked}");
+    }
+}
+
+#[test]
+fn put_back_the_strip_does_not_scroll_to_make_room() {
+    let mut desk = Desk::new();
+    let [a, b] = desk.open_n();
+    desk.left();
+    let before = [a, b].map(|w| desk.rect(w));
+    // `b` alone fills the monitor meanwhile.
+    carry(&mut desk, a, (100, 100));
+    desk.act_moving(Action::PutBack(a));
+    assert_eq!([a, b].map(|w| desk.rect(w)), before);
 }

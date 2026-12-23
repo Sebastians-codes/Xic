@@ -348,5 +348,6 @@ fn a_carried_window_is_seen_through_and_the_drop_hint_lies_under_it() {
     let hint = |e: &Element| e.opacity == config::DROP_HINT_OPACITY;
     let hint = scene.elements.iter().position(hint);
     assert!(hint < lifted && hint.is_some(), "{}", scene.dump());
-    assert_eq!(hints(&scene), [(0, config::DROP_HINT_OPACITY)]);
+    let parts = [(0, config::DROP_HINT_OPACITY), (0, 1.0)];
+    assert_eq!(hints(&scene), parts);
 }

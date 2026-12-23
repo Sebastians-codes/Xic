@@ -68,7 +68,7 @@ pub(super) fn windows(
     (id, workspace): (WorkspaceId, &Workspace),
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
-    hint: &mut Option<Element>,
+    hint: &mut Option<[Element; 2]>,
 ) -> Option<Element> {
     let (layout, look) = (stage.layout, stage.look);
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
@@ -83,7 +83,7 @@ pub(super) fn windows(
             elements.extend(ring.take());
         }
         if layout.carried() == Some(window) {
-            elements.extend(hint.take());
+            elements.extend(hint.take().into_iter().flatten());
         }
         // Whatever reaches into the monitor now, also what a scroll only
         // passes over.
@@ -128,15 +128,22 @@ pub(super) fn windows(
 
 /// Where the window the pointer carries would land, if that is on the stage's
 /// monitor.
-pub(super) fn drop_hint(stage: Stage<'_>) -> Option<Element> {
+pub(super) fn drop_hint(stage: Stage<'_>) -> Option<[Element; 2]> {
     let rect = local(stage.layout.drop_hint()?, stage.origin);
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
     let seen = intersection(rect, whole).size;
     if seen.w == 0 || seen.h == 0 {
         return None;
     }
-    let mut hint = Element::new(Content::Fill, rect, stage.look.focus_ring);
-    hint.opacity = config::DROP_HINT_OPACITY;
-    hint.corner_radius = stage.look.corner_radius;
-    Some(hint)
+    // A faint tint with a line around it.
+    let part = |content, opacity| {
+        let mut part = Element::new(content, rect, stage.look.focus_ring);
+        part.opacity = opacity;
+        part.corner_radius = stage.look.corner_radius;
+        part
+    };
+    Some([
+        part(Content::Fill, config::DROP_HINT_OPACITY),
+        part(Content::Border(config::DROP_HINT_LINE), 1.0),
+    ])
 }
