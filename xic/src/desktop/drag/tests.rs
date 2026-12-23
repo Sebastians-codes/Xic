@@ -334,6 +334,7 @@ fn a_clients_gesture_is_cancelled_by_a_drag_and_none_begins_during_one() {
     assert!(!orders.iter().any(begun), "{orders:?}");
 }
 mod grown;
+mod overview;
 
 #[test]
 fn mod_v_while_a_float_moves_ends_the_drag_and_docks_it() {

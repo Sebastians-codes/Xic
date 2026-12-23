@@ -1,6 +1,8 @@
 //! Alt+Tab's state: the windows in the order they were used and, while one
 //! is choosing, the row chosen among. Choosing changes no order. Pure.
 
+pub mod cards;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum State {
     #[default]
@@ -105,6 +107,21 @@ impl<W: Copy + PartialEq> Switcher<W> {
         if self.active() {
             self.state = State::Staying;
         }
+    }
+
+    /// Those being chosen among.
+    pub fn row(&self) -> &[W] {
+        &self.row
+    }
+
+    /// Chooses this one of the row; whether it is there to be chosen.
+    pub fn pick(&mut self, window: W) -> bool {
+        let at = self.row.iter().position(|&w| w == window);
+        let at = at.filter(|_| self.chosen().is_some());
+        if let Some(at) = at {
+            self.state = State::Choosing(at);
+        }
+        at.is_some()
     }
 
     pub fn chosen(&self) -> Option<W> {

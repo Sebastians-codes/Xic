@@ -66,10 +66,11 @@ impl Desktop {
         let focused = layout.focused_info();
         into.focused_output
             .push_str(focused.map_or("", |m| &m.connector));
+        self.write_cards(&mut into.cards);
         self.write_settings(into);
     }
 
-    fn number_of(&self, window: WindowId) -> u32 {
+    pub(super) fn number_of(&self, window: WindowId) -> u32 {
         let found = self.numbers.iter().find(|n| n.0 == window);
         found.map_or(0, |n| n.1)
     }

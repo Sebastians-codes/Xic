@@ -13,7 +13,7 @@ use crate::server::Order;
 const MOST_SWALLOWED: usize = 32;
 
 /// Whether holding the keys does it again and again.
-fn repeats(command: &Command) -> bool {
+pub(super) fn repeats(command: &Command) -> bool {
     match command {
         Command::Layout(action) => bindings::repeats(action),
         Command::Switch(ask) => matches!(ask, Switch::Step { .. }),
@@ -29,6 +29,9 @@ impl Desktop {
         if code == key::ESC && self.drag_cursor().is_some() {
             self.cancel_drag();
             self.swallow(code);
+            return;
+        }
+        if self.overview_key(code) {
             return;
         }
         // No client can keep a bind from us: an inhibitor covers only what
@@ -74,6 +77,9 @@ impl Desktop {
                 // Another bind while choosing: what it does stands.
                 self.switcher.stay();
                 // A lifted tile is floating already: it is to stay so.
+                if action == Action::ToggleOverview {
+                    self.cancel_drag();
+                }
                 if action == Action::ToggleFloating {
                     match self.grab.keep() {
                         Some(keep) => action = keep,

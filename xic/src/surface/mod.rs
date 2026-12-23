@@ -109,6 +109,8 @@ pub struct Surface {
     pub shown: bool,
     /// The last refresh told it to draw, and it has not committed since.
     pub told: bool,
+    /// A small picture of it is in sight, whether or not it is itself.
+    pub peeked: bool,
     /// The monitor it is on, by the name whatever displays it gives; 0 if on
     /// none in particular. Only asked of tree roots.
     pub output: u32,
@@ -203,7 +205,7 @@ impl Surfaces {
     pub fn visible(&self, id: SurfaceId) -> bool {
         let root = self.all.get(self.root(id));
         let behind = |r: &Surface| self.curtain && !matches!(r.role, Role::Lock | Role::Cursor);
-        root.is_some_and(|r| r.shown && !behind(r)) && self.mapped(id)
+        root.is_some_and(|r| (r.shown || r.peeked) && !behind(r)) && self.mapped(id)
     }
 
     /// The monitor the surface's tree is on; 0 if none in particular.

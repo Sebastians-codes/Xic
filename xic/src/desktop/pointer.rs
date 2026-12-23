@@ -13,18 +13,7 @@ impl Desktop {
     pub(super) fn window_at(&self, at: Point) -> Option<WindowId> {
         let monitor = self.monitors.at(at)?;
         let shown = self.layout.shown_on(monitor.name())?;
-        let workspace = self.layout.workspace(shown)?;
-        let floats = workspace.floating().iter().rev();
-        let floats = floats.filter(|&&w| !self.layout.float_hidden(shown, w));
-        let tiled = workspace.columns().iter().flat_map(|c| c.windows());
-        let mut windows = floats.chain(tiled);
-        let found = windows.find(|&&window| {
-            self.layout.placement(window).is_some_and(|p| {
-                let r = p.rect;
-                (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y)
-            })
-        });
-        found.copied()
+        self.layout.window_at(shown, at)
     }
 
     /// Whether some client holds a popup grab.
@@ -45,7 +34,8 @@ impl Desktop {
         if self.drag_cursor().is_some() {
             return self.drag_motion(at);
         }
-        if !self.follows_mouse || self.on_popup || self.grabbed {
+        // Drawn small, no window is where the layout has it.
+        if !self.follows_mouse || self.on_popup || self.grabbed || self.zoomed_at(at) {
             return;
         }
         // No focus is given while choosing with Alt+Tab, which is not to be

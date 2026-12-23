@@ -207,17 +207,21 @@ impl Layout {
         let away = self.windows.get(window)?.slide.away;
         rect.loc.x += away.x;
         rect.loc.y += away.y;
-        let ws = self.workspace_of(window)?;
-        let monitor = &self.monitors[self.host_index(ws)?];
-        if let Some(switch) = monitor.switch {
-            let height = monitor.info.rect.size.h;
-            if monitor.active == Some(ws) {
-                rect.loc.y += switch.away;
-            } else if switch.from == Some(ws) {
-                rect.loc.y += switch.leaving_away(height);
-            }
-        }
+        rect.loc.y += self.switched_by(self.workspace_of(window)?);
         Some(rect)
+    }
+
+    /// How far down a workspace is drawn while its monitor switches.
+    pub(crate) fn switched_by(&self, ws: WorkspaceId) -> i32 {
+        let Some(monitor) = self.host_index(ws).map(|i| &self.monitors[i]) else {
+            return 0;
+        };
+        let height = monitor.info.rect.size.h;
+        match monitor.switch {
+            Some(switch) if monitor.active == Some(ws) => switch.away,
+            Some(switch) if switch.from == Some(ws) => switch.leaving_away(height),
+            _ => 0,
+        }
     }
 
     /// The workspace sliding off a monitor while another takes its place.

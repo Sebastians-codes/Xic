@@ -2,6 +2,8 @@
 //! the clients while one chooses, so that the app being left never sees Alt
 //! come up alone, and the going there when Alt is let go.
 
+pub(super) mod shown;
+
 use layout::{Action, WindowId};
 
 use super::Desktop;
@@ -26,6 +28,7 @@ impl Desktop {
                 }
             }
         }
+        self.follow_choice();
     }
 
     fn step_switcher(&mut self, back: bool, same_app: bool) {
@@ -48,6 +51,7 @@ impl Desktop {
             return;
         }
         let chosen: Option<WindowId> = self.switcher.end().filter(|_| go);
+        self.follow_choice();
         if let Some(window) = chosen {
             self.apply(Action::Activate(window));
         }
