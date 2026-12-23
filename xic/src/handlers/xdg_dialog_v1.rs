@@ -12,9 +12,14 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
     // Its toplevel may be gone, and another in that one's place.
     let toplevel = super::xdg_toplevel::toplevel(cx, xdg);
     if let Some(t) = toplevel.filter(|t| t.dialog == Some(id)) {
+        let before = t.modal;
         t.modal = matches!(request, Request::SetModal);
+        let changed = t.modal != before;
         if matches!(request, Request::Destroy) {
             t.dialog = None;
+        }
+        if changed {
+            super::xdg_toplevel::told_anew(cx, xdg);
         }
     }
     Ok(())

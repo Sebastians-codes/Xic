@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use client::{Scratch, Seen, Shell, TestClient, Window, scratch, screen};
 use layout::Stand;
-use wire::proto::{xdg_toplevel, xdg_wm_base};
+use wire::proto::{Iface, xdg_dialog_v1, xdg_toplevel, xdg_wm_base, xdg_wm_dialog_v1};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 use xic::reopen::{LONGEST_APP, Session, parse};
@@ -47,7 +47,14 @@ impl Run {
     }
 
     fn open(&mut self, app: &str, parent: Option<Window>) -> Window {
-        let (c, server) = (&mut self.client, &mut self.server);
+        let window = self.named(app, parent);
+        self.show(window);
+        window
+    }
+
+    /// Not shown yet.
+    fn named(&mut self, app: &str, parent: Option<Window>) -> Window {
+        let c = &mut self.client;
         let window = c.unmapped(self.shell);
         c.send(|out| {
             xdg_toplevel::req::set_title(out, window.toplevel, "a private title")?;
@@ -56,6 +63,11 @@ impl Run {
             }
             xdg_toplevel::req::set_app_id(out, window.toplevel, app)
         });
+        window
+    }
+
+    fn show(&mut self, window: Window) {
+        let (c, server) = (&mut self.client, &mut self.server);
         c.commit(window.surface);
         c.pump(server);
         c.acknowledge(window.xdg);
@@ -65,7 +77,45 @@ impl Run {
         c.roundtrip(server);
         answer(c, self.shell);
         c.roundtrip(server);
-        window
+    }
+
+    /// The window's dialog object, saying whether it is modal as GTK 4 does
+    /// for every window it has.
+    fn dialog(&mut self, window: Window, modal: bool) -> u32 {
+        let from = self.client.bound("xdg_wm_dialog_v1");
+        let id = self.client.new_object(Iface::XdgDialogV1);
+        self.client
+            .send(|out| xdg_wm_dialog_v1::req::get_xdg_dialog(out, from, id, window.toplevel));
+        self.say_modal(id, modal);
+        id
+    }
+
+    fn say_modal(&mut self, dialog: u32, modal: bool) {
+        self.client.send(|out| match modal {
+            true => xdg_dialog_v1::req::set_modal(out, dialog),
+            false => xdg_dialog_v1::req::unset_modal(out, dialog),
+        });
+        self.client.roundtrip(&mut self.server);
+    }
+
+    /// What changed is written, and then these are the apps in the file.
+    #[track_caller]
+    fn writes(&mut self, expected: &[&str]) {
+        assert!(self.server.sleep_limit().is_some(), "something to write");
+        self.pass(5);
+        let mut found = Vec::new();
+        // By a thread, some moments later.
+        for _ in 0..400 {
+            let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+            found = parse(&text).map_or(Vec::new(), |s| {
+                s.windows.into_iter().map(|w| w.app).collect()
+            });
+            if found == expected {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{found:?} instead of {expected:?}");
     }
 
     /// Lets this much time pass, and the loop have its turn.
@@ -203,4 +253,69 @@ fn rejects_the_windows_of_programs_xic_starts_itself() {
     let mut run = Run::with(TestClient::connect_trusted);
     run.open("org.example.shell", None);
     assert_eq!(run.session().windows, []);
+}
+
+#[test]
+fn accepts_a_window_with_a_dialog_object_that_is_not_modal() {
+    let mut run = Run::new();
+    let one = run.named("org.example.gtk", None);
+    run.dialog(one, false);
+    run.show(one);
+    let two = run.named("org.example.modal", None);
+    run.dialog(two, true);
+    run.show(two);
+    let three = run.named("org.example.over", Some(one));
+    run.dialog(three, false);
+    run.show(three);
+    assert_eq!(apps(&run.session()), ["org.example.gtk"]);
+}
+
+#[test]
+fn a_window_modal_for_a_while_is_left_out_only_that_long() {
+    let mut run = Run::new();
+    let one = run.named("org.example.one", None);
+    let dialog = run.dialog(one, false);
+    run.show(one);
+    run.writes(&["org.example.one"]);
+    run.say_modal(dialog, true);
+    run.writes(&[]);
+    run.say_modal(dialog, false);
+    run.writes(&["org.example.one"]);
+    // Saying the same again is no change.
+    run.say_modal(dialog, false);
+    assert_eq!(run.server.sleep_limit(), None);
+}
+
+#[test]
+fn a_parent_and_an_app_id_named_late_are_written_down() {
+    let mut run = Run::new();
+    let one = run.open("org.example.one", None);
+    let two = run.open("", None);
+    run.writes(&["org.example.one"]);
+    let name = |run: &mut Run, app: &str| {
+        run.client
+            .send(|out| xdg_toplevel::req::set_app_id(out, two.toplevel, app));
+        run.client.roundtrip(&mut run.server);
+    };
+    name(&mut run, "org.example.two");
+    run.writes(&["org.example.one", "org.example.two"]);
+    let over = |run: &mut Run, parent: Option<u32>| {
+        run.client
+            .send(|out| xdg_toplevel::req::set_parent(out, two.toplevel, parent));
+        run.client.roundtrip(&mut run.server);
+    };
+    over(&mut run, Some(one.toplevel));
+    run.writes(&["org.example.one"]);
+    over(&mut run, None);
+    run.writes(&["org.example.one", "org.example.two"]);
+}
+
+#[test]
+fn accepts_a_window_whose_parent_is_gone() {
+    let mut run = Run::new();
+    let splash = run.open("org.example.splash", None);
+    run.open("org.example.main", Some(splash));
+    run.client.destroy_toplevel(splash);
+    run.client.roundtrip(&mut run.server);
+    assert_eq!(apps(&run.session()), ["org.example.main"]);
 }
