@@ -17,6 +17,7 @@ mod invariants;
 mod model;
 mod monitor;
 mod motion;
+mod overview;
 pub mod rng;
 mod strip;
 mod view;
@@ -32,6 +33,7 @@ pub use handle::{Handle, Slots};
 pub use invariants::Violation;
 pub use model::{Layout, WindowId, WorkspaceId};
 pub use monitor::{MonitorId, MonitorInfo, MonitorKey, MonitorName};
+pub use overview::Zoom;
 pub use view::ViewMode;
 pub use workspace::Workspace;
 

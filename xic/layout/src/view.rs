@@ -115,6 +115,7 @@ impl Layout {
         for i in 0..self.workspaces.len() {
             self.update_view(WorkspaceId(i), now);
         }
+        self.update_overview(now);
         self.update_switches(now);
     }
 

@@ -149,6 +149,15 @@ pub enum Action {
     /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
     /// Nothing for one that shows no workspace.
     FocusMonitor(MonitorName),
+    /// Opens or closes the overview of the focused monitor.
+    Overview(bool),
+    /// Holds the overview this far open, 0 to 1, as a finger drags it.
+    OverviewAt(f64),
+    /// Another workspace comes to the middle of the overview.
+    OverviewScroll(Vertical),
+    /// Up or down in the column, and past its end to the workspace drawn
+    /// above or below.
+    OverviewFocus(Vertical),
     /// A frame is due: move whatever is animating.
     Tick,
     /// A monitor appeared, or its geometry changed.
@@ -209,6 +218,13 @@ impl Layout {
             }
             Action::Activate(window) => self.activate(window),
             Action::Tick => {}
+            Action::Overview(open) => self.set_overview(open, now),
+            Action::OverviewAt(progress) => self.set_overview_progress(progress),
+            Action::OverviewScroll(to) => {
+                let by = if to == Vertical::Up { -1 } else { 1 };
+                self.scroll_overview(by, now);
+            }
+            Action::OverviewFocus(to) => self.overview_focus(to),
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
             Action::Tune(tune) => self.config.tune(tune),

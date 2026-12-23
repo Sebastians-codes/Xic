@@ -100,13 +100,16 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(monitor.active, ws, &rect, 0, &screen)
+                on_screen: self
+                    .overview_sees(ws, rect)
+                    .unwrap_or_else(|| visible(monitor.active, ws, &rect, 0, &screen))
                     && !self.float_hidden(ws, window),
             });
         }
         let mut found = None;
         let view = &self.workspaces[ws.0].view;
         let ahead = view.offset - view.target;
+        let zoom = self.zoom(ws);
         each_window(&screen, &self.workspaces[ws.0], |w, rect, fullscreen| {
             if w == window {
                 found = Some(Placement {
@@ -114,7 +117,10 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: visible(monitor.active, ws, &rect, ahead, &screen),
+                    on_screen: match zoom {
+                        Some(zoom) => zoom.rect(rect).intersects(&screen.monitor),
+                        None => visible(monitor.active, ws, &rect, ahead, &screen),
+                    },
                 });
             }
         });

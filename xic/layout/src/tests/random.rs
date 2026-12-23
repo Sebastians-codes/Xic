@@ -221,6 +221,16 @@ impl Run {
         }
     }
 
+    fn overview(&mut self) -> Action {
+        match self.rng.below(5) {
+            0 => Action::Overview(self.rng.below(2) == 0),
+            1 => Action::OverviewAt(self.rng.below(5) as f64 / 4.0),
+            2 => Action::OverviewScroll(self.vertical()),
+            3 => Action::OverviewFocus(self.vertical()),
+            _ => Action::Tune(Tune::AnimateWindows(self.rng.below(2) == 0)),
+        }
+    }
+
     fn next_action(&mut self) -> Action {
         match self.rng.below(24) {
             20..=23 => self.floating(),
@@ -233,6 +243,7 @@ impl Run {
             14 | 15 => self.window().map_or(Action::Tick, Action::PointerFocus),
             16 => Action::CloseFocused,
             17 if self.rng.below(4) == 0 => Action::Tune(self.tune()),
+            18 if self.rng.below(2) == 0 => self.overview(),
             _ => {
                 // Mostly a frame or two; now and then long enough to settle.
                 let most = [20, 400][usize::from(self.rng.below(8) == 0)];
