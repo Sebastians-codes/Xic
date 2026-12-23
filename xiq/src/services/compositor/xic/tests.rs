@@ -287,3 +287,16 @@ fn a_theme_changed_while_locked_is_set_once_unlocked() {
     fake.app.backend.take().unwrap().theme(ink, ink);
     assert_eq!(fake.asked(), THEMED);
 }
+
+/// xic drops a set as soon as the screen is covered, but says `locked` only
+/// once the locker's picture shows: what was sent in between is lost.
+#[test]
+fn a_theme_sent_before_xic_said_it_is_locked_is_sent_again_once_unlocked() {
+    let mut fake = two_windows();
+    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done()]);
+    assert_eq!(fake.asked(), THEMED, "as the bar starts, covered");
+    fake.tell(&[locked(1)]);
+    assert_eq!(fake.asked(), [], "nothing is set while locked");
+    fake.tell(&[locked(0)]);
+    assert_eq!(fake.asked(), THEMED, "at once, though nothing else changed");
+}

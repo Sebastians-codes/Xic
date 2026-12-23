@@ -159,6 +159,8 @@ struct Heard {
     /// The state of the last whole batch, until the backend takes it.
     news: Option<(CompState, Vec<Setting>)>,
     locked: bool,
+    /// The screen was unlocked: news for the backend, though no state changed.
+    unlocked: bool,
     /// The accent and background xic was last given colours of.
     themed: Option<(Rgba, Rgba)>,
 }
@@ -178,8 +180,12 @@ impl Link {
         let mut heard = self.heard();
         if let Event::Locked { locked } = event {
             heard.locked = locked != 0;
+            // What was sent since the screen was covered was dropped: xic
+            // says `locked` only later. The theme is given again.
+            heard.themed = None;
+            heard.unlocked = !heard.locked;
             self.0 .1.notify_all();
-            return false;
+            return heard.unlocked;
         }
         let done = heard.model.apply(event);
         if done {
@@ -258,10 +264,14 @@ impl Backend for Xic {
     }
 
     fn on_readable(&mut self) -> io::Result<bool> {
-        let Some((state, settings)) = self.link.heard().news.take() else { return Ok(false) };
+        let (news, unlocked) = {
+            let mut heard = self.link.heard();
+            (heard.news.take(), std::mem::take(&mut heard.unlocked))
+        };
+        let Some((state, settings)) = news else { return Ok(unlocked) };
         let changed = state != self.state || settings != self.settings;
         (self.state, self.settings) = (state, settings);
-        Ok(changed)
+        Ok(changed || unlocked)
     }
 
     fn state(&self) -> &CompState {
