@@ -2,11 +2,12 @@
 //! rectangles in global coordinates.
 
 use crate::column::{Column, FULL};
-use crate::geom::{Logical, Rect, Size};
-use crate::model::{Layout, WindowId};
+use crate::geom::{Logical, Point, Rect, Size};
+use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
 use crate::strip::Screen;
 use crate::workspace::Workspace;
+use crate::zoom::Zoom;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
@@ -121,6 +122,7 @@ impl Layout {
         let ws = self.workspace_of(window)?;
         let monitor = &self.monitors[self.host_index(ws)?];
         let screen = self.screen_of(ws)?;
+        let shown = monitor.shows(ws);
         if self.workspaces[ws.0].floating.contains(&window) {
             let rect = self.float_rect(ws, window)?;
             return Some(Placement {
@@ -128,12 +130,7 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                // What the pointer carries is in sight wherever it was taken.
-                on_screen: self.carried_small_is(window)
-                    || self
-                        .overview_sees(ws, rect)
-                        .unwrap_or_else(|| visible(monitor.shows(ws), &rect, 0, &screen))
-                        && !self.float_hidden(ws, window),
+                on_screen: self.float_in_sight(ws, window, rect, shown, &screen),
             });
         }
         let mut found = None;
@@ -147,14 +144,131 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: match zoom {
-                        Some(zoom) => zoom.rect(rect).intersects(&screen.monitor),
-                        None => visible(monitor.shows(ws), &rect, ahead, &screen),
-                    },
+                    on_screen: tile_in_sight(zoom, shown, &rect, ahead, &screen),
                 });
             }
         });
         found
+    }
+
+    /// The window of `ws` lying at a point: floats over tiles, the top one
+    /// first, passing over those a fullscreen window hides. Whether it is on
+    /// screen is not asked. Goes over the workspace once, however many
+    /// windows it has.
+    pub fn window_at(&self, ws: WorkspaceId, at: Point) -> Option<WindowId> {
+        self.window_where(ws, at, |_| Point::default())
+    }
+
+    /// The same with each window where it is `drawn`, on its way to where it
+    /// rests: what the overview's small picture of `ws` has at a point,
+    /// mapped back to the monitor's places.
+    pub fn window_drawn_at(&self, ws: WorkspaceId, at: Point) -> Option<WindowId> {
+        let switch = self.switched_by(ws);
+        self.window_where(ws, at, |window| {
+            let slide = self.windows.get(window).map(|w| w.slide.away);
+            let slide = slide.unwrap_or_default();
+            Point {
+                x: slide.x,
+                y: slide.y + switch,
+            }
+        })
+    }
+
+    /// `window_at`, with each window moved by what `moved` says of it.
+    fn window_where(
+        &self,
+        ws: WorkspaceId,
+        at: Point,
+        moved: impl Fn(WindowId) -> Point,
+    ) -> Option<WindowId> {
+        let strip = self.workspaces.get(ws.0)?;
+        let screen = self.screen_of(ws)?;
+        let under = |window: WindowId, r: Rect| {
+            let by = moved(window);
+            (r.loc.x + by.x..r.right() + by.x).contains(&at.x)
+                && (r.loc.y + by.y..r.bottom() + by.y).contains(&at.y)
+        };
+        let mut floats = strip.floating.iter().rev().copied();
+        let float = floats.find(|&w| {
+            !self.float_hidden(ws, w) && self.float_rect(ws, w).is_some_and(|r| under(w, r))
+        });
+        float.or_else(|| {
+            let mut found = None;
+            each_window(&screen, strip, |window, rect, _| {
+                if found.is_none() && under(window, rect) {
+                    found = Some(window);
+                }
+            });
+            found
+        })
+    }
+
+    /// Every window that is on screen, with where `placement` has it, its
+    /// monitor's rectangle and whether it floats, going over the windows
+    /// once. In the workspaces' order: not the order anything is drawn in.
+    pub fn each_in_sight(&self, mut each: impl FnMut(WindowId, Rect, Rect, bool)) {
+        for (index, strip) in self.workspaces.iter().enumerate() {
+            let ws = WorkspaceId(index);
+            if strip.floating.is_empty() && strip.columns.is_empty() {
+                continue;
+            }
+            let Some(host) = self.host_index(ws) else {
+                continue;
+            };
+            let monitor = &self.monitors[host];
+            let (shown, zoom) = (monitor.shows(ws), self.zoom(ws));
+            // Neither shown nor in an overview: nothing of it is on screen,
+            // unless the pointer carries one of its windows.
+            let carries = || strip.floating.iter().any(|&w| self.carried_small_is(w));
+            if !shown && zoom.is_none() && !carries() {
+                continue;
+            }
+            let screen = self.screen(host);
+            for &window in &strip.floating {
+                let seen = |&rect: &Rect| self.float_in_sight(ws, window, rect, shown, &screen);
+                if let Some(rect) = self.float_rect(ws, window).filter(seen) {
+                    each(window, rect, screen.monitor, true);
+                }
+            }
+            let ahead = strip.view.offset - strip.view.target;
+            each_window(&screen, strip, |window, rect, _| {
+                if tile_in_sight(zoom, shown, &rect, ahead, &screen) {
+                    each(window, rect, screen.monitor, false);
+                }
+            });
+        }
+    }
+
+    /// Whether a float of `ws` lying at `rect` is on screen.
+    fn float_in_sight(
+        &self,
+        ws: WorkspaceId,
+        window: WindowId,
+        rect: Rect,
+        shown: bool,
+        screen: &Screen,
+    ) -> bool {
+        // What the pointer carries is in sight wherever it was taken.
+        self.carried_small_is(window)
+            || self
+                .overview_sees(ws, rect)
+                .unwrap_or_else(|| visible(shown, &rect, 0, screen))
+                && !self.float_hidden(ws, window)
+    }
+}
+
+/// Whether a tile is on screen: in the overview's small picture of its
+/// workspace, or as `visible` has it.
+fn tile_in_sight(
+    zoom: Option<Zoom>,
+    shown: bool,
+    rect: &Rect,
+    ahead: Logical,
+    screen: &Screen,
+) -> bool {
+    match zoom {
+        Some(zoom) => zoom.rect(*rect).intersects(&screen.monitor),
+        None => visible(shown, rect, ahead, screen),
     }
 }
 

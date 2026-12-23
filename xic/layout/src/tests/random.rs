@@ -52,6 +52,74 @@ impl Run {
         }
     }
 
+    /// Going over the windows once must find what asking for each does.
+    fn check_sight(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let mut once = Vec::new();
+        layout.each_in_sight(|w, rect, screen, floating| once.push((w, rect, screen, floating)));
+        let asked = |&window: &WindowId| {
+            let placed = layout.placement(window).filter(|p| p.on_screen)?;
+            let screen = layout.monitor_info(placed.monitor).expect("connected").rect;
+            Some((window, placed.rect, screen, placed.floating))
+        };
+        let asked: Vec<_> = self.windows.iter().filter_map(asked).collect();
+        assert_eq!(once.len(), asked.len(), "seed {seed}, step {step}");
+        for one in asked {
+            assert!(once.contains(&one), "seed {seed}, step {step}: {one:?}");
+        }
+    }
+
+    /// Finding the window at a point in one pass must find what asking for
+    /// one window after another does: at random points, and at the corners
+    /// of each window and just past them.
+    fn check_points(&self, seed: u64, step: usize) {
+        let layout = &self.layout;
+        let inside = |r: Rect, p: Point| {
+            (r.loc.x..r.right()).contains(&p.x) && (r.loc.y..r.bottom()).contains(&p.y)
+        };
+        let mut rng = Rng::new(seed << 32 | step as u64);
+        for index in 0..layout.workspaces.len() {
+            let ws = WorkspaceId(index);
+            let strip = &layout.workspaces[index];
+            let floats = strip.floating.iter().rev();
+            let floats = floats.filter(|&&w| !layout.float_hidden(ws, w));
+            let tiled = strip.columns.iter().flat_map(|c| c.windows.iter());
+            let order: Vec<WindowId> = floats.chain(tiled).copied().collect();
+            let rects = |w: &WindowId| layout.placement(*w).map(|p| p.rect);
+            let mut points: Vec<Point> = (0..8)
+                .map(|_| Point {
+                    x: rng.below(6000) as i32 - 2000,
+                    y: rng.below(3000) as i32 - 500,
+                })
+                .collect();
+            for r in order.iter().filter_map(rects) {
+                let (x, y) = (r.loc.x, r.loc.y);
+                let corners = [
+                    (x, y),
+                    (r.right() - 1, r.bottom() - 1),
+                    (r.right(), r.bottom()),
+                ];
+                points.extend(corners.map(|(x, y)| Point { x, y }));
+            }
+            for at in points {
+                let asked = order
+                    .iter()
+                    .find(|&w| rects(w).is_some_and(|r| inside(r, at)));
+                let once = layout.window_at(ws, at);
+                assert_eq!(once, asked.copied(), "seed {seed}, step {step}, {at:?}");
+                let asked = order
+                    .iter()
+                    .find(|&&w| layout.drawn(w).is_some_and(|r| inside(r, at)));
+                let once = layout.window_drawn_at(ws, at);
+                assert_eq!(
+                    once,
+                    asked.copied(),
+                    "drawn: seed {seed}, step {step}, {at:?}"
+                );
+            }
+        }
+    }
+
     fn window(&mut self) -> Option<WindowId> {
         let at = self.rng.below(self.windows.len());
         self.windows.get(at).copied()
@@ -320,6 +388,8 @@ fn run(seed: u64) {
                 run.layout.dump()
             );
         }
+        run.check_sight(seed, step);
+        run.check_points(seed, step);
     }
     run.now += Duration::from_secs(5);
     run.apply(Action::Tick);

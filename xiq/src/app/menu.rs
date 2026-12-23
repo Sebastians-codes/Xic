@@ -825,7 +825,7 @@ impl AppState {
         // that much up-left (so the menu itself stays where it was asked
         // for) — except against the screen's top / left edge, where the
         // content moves in instead.
-        let room = if N::shadows() { 20 } else { 0 };
+        let room = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN as i32 } else { 0 };
         let (mx, my) = ((m.x - room).max(0), (m.y - room).max(0));
         let (dx, dy) = ((m.x - mx) as u32, (m.y - my) as u32);
         let (sw_, sh_) = (mw + dx + room as u32, mh + dy + room as u32);

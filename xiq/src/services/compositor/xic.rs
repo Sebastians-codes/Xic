@@ -466,6 +466,10 @@ impl Backend for Xic {
         }
     }
 
+    fn theme_again(&self) {
+        self.link.heard().themed = None;
+    }
+
     fn session(&self, act: SessionAct) -> bool {
         match act {
             SessionAct::Lock => ask_lock(&self.shell),
