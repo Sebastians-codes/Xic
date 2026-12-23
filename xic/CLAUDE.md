@@ -68,7 +68,10 @@ plugins, no scripting. Features are switched by `const` bools in
   is given and which goes with the test.
   Nor do tests of one process: a descriptor left open to `exec`, as `dup2`
   leaves one, reaches the programs other tests start (`dup3` with
-  `O_CLOEXEC`).
+  `O_CLOEXEC`). Such a program holds a copy of every descriptor until its
+  `exec`, so a test of a hang-up shuts the socket down rather than drop it.
+  A process-wide switch a test turns on is each thread's own in test builds
+  (`latency.rs`).
 - **Everything is tested.** Every module with logic has unit tests. Every
   protocol handler has an integration test that drives it with the test client
   (`tests/`, headless backend, real sockets, no GPU, no screen).
