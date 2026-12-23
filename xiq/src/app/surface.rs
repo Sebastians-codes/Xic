@@ -604,6 +604,9 @@ pub struct Out {
     /// and how long a peek holds it out after the pointer leaves.
     pub tuck: Option<crate::ui::anim::Tween>,
     pub tuck_hold: Option<Instant>,
+    /// The pointer is on the bar, peeking the pill out: the hold starts
+    /// when it leaves.
+    pub peeked: bool,
     /// The bar's exclusive zone last sent (space reserved for it).
     pub bar_zone: i32,
     pub dock: super::dock::DockOut,
@@ -641,6 +644,7 @@ impl Out {
             bar_req_h: 0,
             tuck: None,
             tuck_hold: None,
+            peeked: false,
             bar_zone: -1,
             dock: Default::default(),
             launcher_geom: None,
