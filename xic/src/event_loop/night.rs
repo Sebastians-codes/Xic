@@ -45,7 +45,8 @@ impl EventLoop {
     /// The colour temperature monitor `number` is to have, in kelvin.
     pub fn kelvin(&self, number: u32) -> u32 {
         let night = self.desktop.night();
-        let monitor = self.desktop.monitor(number).filter(|_| night.on);
+        let lit = night.on && !self.desktop.game().night_light();
+        let monitor = self.desktop.monitor(number).filter(|_| lit);
         monitor.map_or(NEUTRAL, |m| {
             let on = m.connector();
             let covered = !night.fullscreen && self.desktop.covers_top(on);

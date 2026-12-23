@@ -13,6 +13,7 @@ mod control;
 pub mod devices;
 mod ending;
 mod frames;
+mod game;
 pub mod hardware;
 mod host;
 mod ipc;
@@ -163,6 +164,7 @@ pub struct EventLoop {
     programs: programs::Programs,
     portal: Option<PortalSocket>,
     night: night::Clock,
+    builds: game::Builds,
     capturing: capture::Capturing,
     shooting: shot::Shooting,
     leaving: children::Leaving,
@@ -252,6 +254,7 @@ impl EventLoop {
             programs: Default::default(),
             portal: None,
             night: Default::default(),
+            builds: Default::default(),
             capturing: Default::default(),
             shooting: Default::default(),
             leaving: Default::default(),

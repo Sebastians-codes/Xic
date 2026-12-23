@@ -329,6 +329,14 @@ starts with no rules, so tests say their own (`EventLoop::use_rules`);
 Whether a window is a game is asked of `Server::is_game` (`server/game.rs`),
 and nowhere worked out a second time.
 
+Game mode is derived, never stored: `event_loop/game.rs` asks after every turn
+for the fullscreen game with the focus, `game.rs` holds it over `GRACE`, and
+the night light, the shell (`quiet`, from version 9) and the builds read that.
+Builds are told by a lock on `$XDG_RUNTIME_DIR/xic-game`, which only the tty
+backend takes (`hold_games_at`) and which goes with the process;
+`dotfiles/cargo/cargo` reads it, and `tests/cargo_wrapper.rs` runs a copy of
+it with a stand-in for cargo.
+
 ## Drags
 
 The grab (`desktop/grab/`, pure) asks the layout for one change per picture,

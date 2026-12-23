@@ -98,6 +98,24 @@ the M2 layout spec and the default `config.rs`.
 - A rule can say a window is a game, or that it is not, whatever it says.
 - Shipped as games: `gamescope`, and Steam's `steam_app_` ids.
 
+### Game mode
+
+- On while a game is fullscreen and has the focus. A game in a window, or a
+  fullscreen video or browser, changes nothing.
+- It stays on for 3 s after the focus left the game, so a glance elsewhere
+  switches nothing; it ends at once when the game is closed.
+- While on:
+  - The shell is told to keep notifications quiet: they are kept in its list
+    and shown as a count afterwards; critical ones still show.
+  - The night light is off, gliding there and back.
+  - No build is started beside another (the cargo wrapper in the repository's
+    dotfiles; without a game, four at once). A build that runs is neither
+    stopped nor slowed.
+- `game-mode` turns all of it off; `game-notifications`, `game-night-light`
+  and `game-builds` each their part. All four start on.
+- Nothing is kept: xic or xiq ending, by a crash too, leaves all as it was.
+- Switching costs the game no frame.
+
 ## Scratchpad
 
 - A window sent to the scratchpad is on no workspace: unseen, suspended and

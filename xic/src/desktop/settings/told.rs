@@ -34,6 +34,7 @@ impl Desktop {
             swipe: (self.swipes.speed, self.swipes.throw),
             focus_fade: self.fades.focus,
             night: &self.night,
+            game: &self.game.set,
         }
     }
 
