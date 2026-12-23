@@ -2,7 +2,7 @@
 //! rectangles in global coordinates.
 
 use crate::column::{Column, FULL};
-use crate::geom::{Logical, Rect, Size};
+use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
 use crate::strip::Screen;
@@ -149,6 +149,29 @@ impl Layout {
             }
         });
         found
+    }
+
+    /// The window of `ws` lying at a point: floats over tiles, the top one
+    /// first, passing over those a fullscreen window hides. Whether it is on
+    /// screen is not asked. Goes over the workspace once, however many
+    /// windows it has.
+    pub fn window_at(&self, ws: WorkspaceId, at: Point) -> Option<WindowId> {
+        let strip = self.workspaces.get(ws.0)?;
+        let screen = self.screen_of(ws)?;
+        let under =
+            |r: Rect| (r.loc.x..r.right()).contains(&at.x) && (r.loc.y..r.bottom()).contains(&at.y);
+        let mut floats = strip.floating.iter().rev().copied();
+        let float = floats
+            .find(|&w| !self.float_hidden(ws, w) && self.float_rect(ws, w).is_some_and(under));
+        float.or_else(|| {
+            let mut found = None;
+            each_window(&screen, strip, |window, rect, _| {
+                if found.is_none() && under(rect) {
+                    found = Some(window);
+                }
+            });
+            found
+        })
     }
 
     /// Every window that is on screen, with where `placement` has it, its
