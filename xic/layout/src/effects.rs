@@ -50,6 +50,29 @@ fn show(reported: &mut Reported, window: WindowId, visible: bool, out: &mut Vec<
     }
 }
 
+/// Says what of a window's placement changed since it was last told.
+fn tell(reported: &mut Reported, window: WindowId, placement: Placement, out: &mut Vec<Effect>) {
+    let (size, fullscreen) = (placement.rect.size, placement.fullscreen);
+    if reported.configure != Some((size, fullscreen)) {
+        reported.configure = Some((size, fullscreen));
+        out.push(Effect::Configure {
+            window,
+            size,
+            fullscreen,
+        });
+    }
+    show(reported, window, placement.on_screen, out);
+    let old = reported.placement.replace(placement);
+    if old != Some(placement) {
+        if let Some(old) = old.filter(|p| p.on_screen) {
+            redraw(out, old.monitor);
+        }
+        if placement.on_screen {
+            redraw(out, placement.monitor);
+        }
+    }
+}
+
 impl Layout {
     pub(crate) fn report(&mut self, out: &mut Vec<Effect>) {
         for index in 0..self.workspaces.len() {
@@ -82,50 +105,55 @@ impl Layout {
         let view = &self.workspaces[ws.0].view;
         let ahead = view.offset - view.target;
         let windows = &mut self.windows;
+        let shown = |window, placement: Placement, out: &mut Vec<Effect>| {
+            if let Some(state) = windows.get_mut(window) {
+                tell(&mut state.reported, window, placement, out);
+            }
+        };
+        let mut shown = shown;
         each_window(
             &screen,
             &self.workspaces[ws.0],
             |window, rect, fullscreen| {
-                let Some(state) = windows.get_mut(window) else {
-                    return;
-                };
-                let configure = (rect.size, fullscreen);
-                if state.reported.configure != Some(configure) {
-                    state.reported.configure = Some(configure);
-                    out.push(Effect::Configure {
-                        window,
-                        size: rect.size,
-                        fullscreen,
-                    });
-                }
                 let placement = Placement {
                     monitor: key,
                     rect,
                     fullscreen,
+                    floating: false,
                     on_screen: visible(active, ws, &rect, ahead, &screen),
                 };
-                show(&mut state.reported, window, placement.on_screen, out);
-                let old = state.reported.placement.replace(placement);
-                if old != Some(placement) {
-                    if let Some(old) = old.filter(|p| p.on_screen) {
-                        redraw(out, old.monitor);
-                    }
-                    if placement.on_screen {
-                        redraw(out, key);
-                    }
-                }
+                shown(window, placement, out);
             },
         );
+        for at in 0..self.workspaces[ws.0].floating.len() {
+            let window = self.workspaces[ws.0].floating[at];
+            let Some(rect) = self.float_rect(ws, window) else {
+                continue;
+            };
+            let Some(screen) = self.screen_of(ws) else {
+                continue;
+            };
+            let placement = Placement {
+                monitor: key,
+                rect,
+                fullscreen: false,
+                floating: true,
+                on_screen: visible(active, ws, &rect, 0, &screen),
+            };
+            if let Some(state) = self.windows.get_mut(window) {
+                tell(&mut state.reported, window, placement, out);
+            }
+        }
     }
 
     /// With no monitor at all, every window is out of sight.
     fn suspend_workspace(&mut self, ws: WorkspaceId, out: &mut Vec<Effect>) {
-        for column in &self.workspaces[ws.0].columns {
-            for &window in &column.windows {
-                if let Some(state) = self.windows.get_mut(window) {
-                    state.reported.placement = None;
-                    show(&mut state.reported, window, false, out);
-                }
+        let strip = &self.workspaces[ws.0];
+        let tiled = strip.columns.iter().flat_map(|c| &c.windows);
+        for &window in tiled.chain(&strip.floating) {
+            if let Some(state) = self.windows.get_mut(window) {
+                state.reported.placement = None;
+                show(&mut state.reported, window, false, out);
             }
         }
     }

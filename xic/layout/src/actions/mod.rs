@@ -1,6 +1,7 @@
 //! The one `Action` enum and its dispatch. Each submodule holds one family of
 //! actions; afterwards views are refitted and changes reported.
 
+mod floating;
 mod focus;
 mod movement;
 mod sizing;
@@ -11,6 +12,7 @@ use std::time::Duration;
 
 use crate::config::Tune;
 use crate::effects::Effect;
+use crate::geom::{Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
 
@@ -32,6 +34,39 @@ pub enum Vertical {
 pub enum Action {
     /// A new window, on the current workspace.
     OpenWindow,
+    /// A new floating window of its own size, centred over `parent` on its
+    /// workspace, else over the current one.
+    OpenFloating {
+        parent: Option<WindowId>,
+        size: Size,
+    },
+    /// The focused window leaves the strip to float, or goes back.
+    ToggleFloating,
+    SetFloating {
+        window: WindowId,
+        on: bool,
+    },
+    /// Floats it, if it isn't, at this place among the monitors: on the one
+    /// its middle is over, kept in reach and within the client's limits.
+    PlaceFloating {
+        window: WindowId,
+        rect: Rect,
+    },
+    /// A float goes above the others; the focus stays.
+    Raise(WindowId),
+    /// The focus goes from the strip to the floats, or back.
+    ToggleFloatingFocus,
+    /// A floating window's client has made it this size.
+    ClientResized {
+        window: WindowId,
+        size: Size,
+    },
+    /// The least and most a client's window will take; 0 is no limit.
+    SetLimits {
+        window: WindowId,
+        min: Size,
+        max: Size,
+    },
     /// The window is gone.
     CloseWindow(WindowId),
     /// Ask the focused window to close.
@@ -87,6 +122,16 @@ impl Layout {
     /// An action that doesn't apply (a stale handle, a strip's end) does
     /// nothing.
     pub fn apply(&mut self, action: Action, now: Duration, out: &mut Vec<Effect>) {
+        if !self.act_on_float(&action) {
+            self.dispatch(action, now, out);
+        }
+        self.workspaces.iter_mut().for_each(|w| w.settle_focus());
+        self.settle_monitors();
+        self.update_views(now);
+        self.report(out);
+    }
+
+    fn dispatch(&mut self, action: Action, now: Duration, out: &mut Vec<Effect>) {
         match action {
             Action::OpenWindow => self.open_window(out),
             Action::CloseWindow(window) => self.close_window(window, out),
@@ -119,10 +164,15 @@ impl Layout {
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
             Action::Tune(tune) => self.config.tune(tune),
+            Action::OpenFloating { parent, size } => self.open_floating(parent, size, out),
+            Action::ToggleFloating => self.toggle_floating(),
+            Action::SetFloating { window, on } => self.set_floating(window, on),
+            Action::PlaceFloating { window, rect } => self.place_floating(window, rect),
+            Action::Raise(window) => self.raise(window),
+            Action::ToggleFloatingFocus => self.toggle_floating_focus(),
+            Action::ClientResized { window, size } => self.client_resized(window, size),
+            Action::SetLimits { window, min, max } => self.set_limits(window, min, max),
         }
-        self.settle_monitors();
-        self.update_views(now);
-        self.report(out);
     }
 
     /// The strip that actions on "the focused column" work on.

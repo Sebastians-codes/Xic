@@ -92,9 +92,9 @@ fn autofull_two_stacked_are_not_alone() {
 fn autofull_floating_ignored() {
     let mut desk = Desk::new();
     let tiled = desk.open();
-    // Floating arrives in M9; place one by hand.
-    let floating = desk.layout.windows.insert(Default::default());
-    desk.layout.workspaces[0].floating.push(floating);
-    desk.act(Action::FocusWorkspace(ws(1)));
+    desk.act(Action::OpenFloating {
+        parent: None,
+        size: Size { w: 400, h: 300 },
+    });
     assert_eq!(desk.width(tiled), WHOLE);
 }

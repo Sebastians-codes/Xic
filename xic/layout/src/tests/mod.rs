@@ -3,6 +3,7 @@
 
 mod autofull;
 mod effects;
+mod floating;
 mod focus;
 mod fullscreen;
 mod invariants;

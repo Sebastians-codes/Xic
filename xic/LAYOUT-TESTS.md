@@ -47,7 +47,7 @@ the passed-in clock, never real time.
 - `autofull_back_to_full_when_alone`: closing the other window makes the remaining auto-full window full again.
 - `autofull_user_width_not_grown_when_alone` (must not): a user-set ⅔ window left alone stays ⅔.
 - `autofull_per_workspace`: a lone window on 2 stays full while 1 has three columns.
-- `autofull_floating_ignored`: a floating window (M9) doesn't count as a second window.
+- `autofull_floating_ignored`: a floating window doesn't count as a second window.
 
 ## Pin full width (Mod+F)
 
@@ -111,3 +111,16 @@ the passed-in clock, never real time.
   of day (printed). All invariants hold after every action. A failure prints
   the seed, the step and the `xic dump` of the bad state. Runtime budget:
   < 1 s total.
+
+## Floating (`tests/floating.rs`)
+
+- Toggling floats the focused window centred at a sensible size, and puts it back
+  next to where it came from, into its stack if it had one; place and size are
+  remembered.
+- A float is kept in reach of its work area and within its client's limits; on a
+  work area of another size it is brought wholly inside, and returns with it.
+- A dialog opens centred on its parent, on the parent's workspace; closing it
+  gives the parent the focus again.
+- Keys on a float: focus by direction, move and cross monitors, width steps;
+  fullscreen and back; a move to a workspace takes it along.
+- Focus or a click raises; toggling glides, placing jumps.

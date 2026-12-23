@@ -146,7 +146,7 @@ impl Layout {
         ws.view
             .steer(shift, animate, self.config.spring_stiffness, now);
         ws.view.shown = shown;
-        let focused = ws.focused_window();
+        let focused = ws.focused_column().and_then(|c| c.focused());
         ws.view.anchor = focused.and_then(|w| Some((w, column_x(&screen, ws, w)?)));
         let (rect, work) = (screen.monitor, screen.work);
         self.slide_windows(id, (rect, work), shift, animate, now);

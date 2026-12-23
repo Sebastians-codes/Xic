@@ -34,6 +34,7 @@ impl Layout {
         self.focus_is_live()?;
         self.workspaces_on_one_monitor()?;
         self.columns_are_sound()?;
+        self.floats_are_sound()?;
         self.views_are_settled()
     }
 
@@ -134,6 +135,29 @@ impl Layout {
                 let single = !column.fullscreen || column.windows.len() == 1;
                 ensure(single, "inv_fullscreen_column_is_single", || {
                     format!("workspace {}", ws.name)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn floats_are_sound(&self) -> Check {
+        for (i, ws) in self.workspaces.iter().enumerate() {
+            let here = ws.float_focus.is_none_or(|w| ws.floating.contains(&w));
+            let taken =
+                ws.float_focus.is_some() || !ws.columns.is_empty() || ws.floating.is_empty();
+            ensure(here && taken, "inv_float_focus", || {
+                format!("workspace {}: {:?}", ws.name, ws.float_focus)
+            })?;
+            let Some(screen) = self.screen_of(WorkspaceId(i)) else {
+                continue;
+            };
+            for &window in &ws.floating {
+                let rect = self.float_rect(WorkspaceId(i), window);
+                let reached = rect
+                    .is_some_and(|r| r.size.w > 0 && r.size.h > 0 && r.intersects(&screen.work));
+                ensure(reached, "inv_float_in_reach", || {
+                    format!("{window:?} on {} at {rect:?}", ws.name)
                 })?;
             }
         }

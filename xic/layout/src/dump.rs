@@ -97,8 +97,13 @@ impl Layout {
                 writeln!(out)?;
             }
         }
-        for window in &ws.floating {
-            writeln!(out, "  floating {window:?}")?;
+        for &window in &ws.floating {
+            let focused = ws.float_focus == Some(window);
+            write!(out, "  floating {window:?}{}", mark(focused))?;
+            if let Some(rect) = self.float_rect(id, window) {
+                write!(out, " {}", Area(rect))?;
+            }
+            writeln!(out)?;
         }
         Ok(())
     }

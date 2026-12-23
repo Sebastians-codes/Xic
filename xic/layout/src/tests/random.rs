@@ -135,8 +135,50 @@ impl Run {
         }
     }
 
+    fn rect(&mut self) -> Rect {
+        let mut at = |most: usize| self.rng.below(most) as i32;
+        Rect::new(at(9000) - 3000, at(4000) - 1000, at(5000), at(3000))
+    }
+
+    fn floating(&mut self) -> Action {
+        let size = Size {
+            w: 1 + self.rng.below(3000) as i32,
+            h: 1 + self.rng.below(2000) as i32,
+        };
+        let Some(window) = self.window() else {
+            return Action::OpenFloating { parent: None, size };
+        };
+        let rect = self.rect();
+        match self.rng.below(10) {
+            0 if self.windows.len() < WINDOWS => Action::OpenFloating {
+                parent: self.window().filter(|_| self.rng.below(2) == 0),
+                size,
+            },
+            1 => Action::SetFloating {
+                window,
+                on: self.rng.below(2) == 0,
+            },
+            2 => Action::PlaceFloating { window, rect },
+            3 => Action::Raise(window),
+            4 => Action::ToggleFloatingFocus,
+            5 => Action::ClientResized { window, size },
+            6 => Action::SetLimits {
+                window,
+                min: rect.size,
+                max: size,
+            },
+            7 => Action::SetFullscreen {
+                window,
+                on: self.rng.below(2) == 0,
+            },
+            8 => Action::Activate(window),
+            _ => Action::ToggleFloating,
+        }
+    }
+
     fn next_action(&mut self) -> Action {
-        match self.rng.below(20) {
+        match self.rng.below(24) {
+            20..=23 => self.floating(),
             0..=3 => self.open_or_close(),
             4 | 5 => Action::FocusColumn(self.side()),
             6 => Action::FocusWindow(self.vertical()),

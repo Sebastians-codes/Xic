@@ -13,6 +13,8 @@ pub struct Placement {
     pub monitor: MonitorKey,
     pub rect: Rect,
     pub fullscreen: bool,
+    /// It lies above the strip and doesn't scroll with it.
+    pub floating: bool,
     /// Its workspace is shown and the rectangle reaches into the monitor.
     pub on_screen: bool,
 }
@@ -75,11 +77,21 @@ impl Layout {
         Some(self.screen_of(self.current)?.monitor.size)
     }
 
-    /// `None` for unknown or floating windows, or with no monitor connected.
+    /// `None` for unknown windows, or with no monitor connected.
     pub fn placement(&self, window: WindowId) -> Option<Placement> {
         let ws = self.workspace_of(window)?;
         let monitor = &self.monitors[self.host_index(ws)?];
         let screen = self.screen_of(ws)?;
+        if self.workspaces[ws.0].floating.contains(&window) {
+            let rect = self.float_rect(ws, window)?;
+            return Some(Placement {
+                monitor: monitor.key,
+                rect,
+                fullscreen: false,
+                floating: true,
+                on_screen: visible(monitor.active, ws, &rect, 0, &screen),
+            });
+        }
         let mut found = None;
         let view = &self.workspaces[ws.0].view;
         let ahead = view.offset - view.target;
@@ -89,6 +101,7 @@ impl Layout {
                     monitor: monitor.key,
                     rect,
                     fullscreen,
+                    floating: false,
                     on_screen: visible(monitor.active, ws, &rect, ahead, &screen),
                 });
             }

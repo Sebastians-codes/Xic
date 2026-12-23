@@ -1,0 +1,244 @@
+//! Floating windows: where each one is relative to its work area, how that is
+//! kept in reach on whatever screen shows it, and moving one between a
+//! workspace's strip and the floats above it.
+
+use crate::column::{Column, Width};
+use crate::geom::{Logical, Point, Rect, Size};
+use crate::model::WindowId;
+use crate::workspace::Workspace;
+
+/// How much of a float stays on its work area, so it can be taken hold of.
+const REACH: Logical = 64;
+/// A window floated for the first time takes at most this share of the work
+/// area, keeping the size it had if that is smaller.
+const FIRST: (f64, f64) = (0.6, 0.7);
+
+/// Where a float was put: relative to the work area, whose size then tells
+/// whether it is still on the screen it was put on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Spot {
+    pub at: Point,
+    pub size: Size,
+    pub area: Size,
+}
+
+/// What a client will take for a size; 0 is no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Limits {
+    pub min: Size,
+    pub max: Size,
+}
+
+impl Limits {
+    /// The minimum wins over a maximum below it.
+    pub fn clamp(&self, size: Size) -> Size {
+        let axis = |v: Logical, min: Logical, max: Logical| {
+            let v = if max > 0 { v.min(max) } else { v };
+            v.max(min).max(1)
+        };
+        Size {
+            w: axis(size.w, self.min.w, self.max.w),
+            h: axis(size.h, self.min.h, self.max.h),
+        }
+    }
+}
+
+impl Spot {
+    /// A rectangle of the global space, kept in reach of `work`.
+    pub fn of(rect: Rect, work: Rect) -> Spot {
+        let size = rect.size;
+        let x = rect.loc.x.saturating_sub(work.loc.x);
+        let y = rect.loc.y.saturating_sub(work.loc.y);
+        let at = Point {
+            x: x.clamp(
+                REACH.saturating_sub(size.w).min(0),
+                (work.size.w - REACH).max(0),
+            ),
+            y: y.clamp(0, (work.size.h - REACH).max(0)),
+        };
+        Spot {
+            at,
+            size,
+            area: work.size,
+        }
+    }
+
+    pub fn centred(size: Size, over: Rect, work: Rect) -> Spot {
+        let x = over.loc.x + (over.size.w - size.w) / 2;
+        let y = over.loc.y + (over.size.h - size.h) / 2;
+        let inside = |v: Logical, len: Logical, start: Logical, room: Logical| {
+            v.min(start + room - len).max(start)
+        };
+        let rect = Rect::new(
+            inside(x, size.w, work.loc.x, work.size.w),
+            inside(y, size.h, work.loc.y, work.size.h),
+            size.w,
+            size.h,
+        );
+        Spot::of(rect, work)
+    }
+
+    /// Where it is shown on `work`. On a work area of another size than it was
+    /// put on, it is wholly inside, smaller if need be and the client allows.
+    pub fn rect(&self, work: Rect, limits: Limits) -> Rect {
+        let (mut at, mut size) = (self.at, self.size);
+        if self.area != work.size {
+            size = limits.clamp(Size {
+                w: size.w.min(work.size.w),
+                h: size.h.min(work.size.h),
+            });
+            at.x = at.x.min(work.size.w - size.w).max(0);
+            at.y = at.y.min(work.size.h - size.h).max(0);
+        }
+        Rect::new(work.loc.x + at.x, work.loc.y + at.y, size.w, size.h)
+    }
+}
+
+/// The size a tiled window of size `had` floats at the first time.
+pub(crate) fn first_size(had: Size, work: Rect) -> Size {
+    let most = |len: Logical, share: f64| (f64::from(len) * share) as Logical;
+    Size {
+        w: had.w.min(most(work.size.w, FIRST.0)),
+        h: had.h.min(most(work.size.h, FIRST.1)),
+    }
+}
+
+/// Where a floated window came from in the strip.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Home {
+    /// A window it shared its column with, and its row there.
+    stacked: Option<(WindowId, usize)>,
+    left: Option<WindowId>,
+    right: Option<WindowId>,
+    width: Width,
+    pinned: bool,
+}
+
+impl Workspace {
+    fn column_of(&self, window: WindowId) -> Option<usize> {
+        self.columns
+            .iter()
+            .position(|c| c.windows.contains(&window))
+    }
+
+    /// Lifts a tiled window out of the strip onto the floats. Had it the
+    /// focus, it keeps it.
+    pub(crate) fn lift(&mut self, window: WindowId) -> Option<Home> {
+        let c = self.column_of(window)?;
+        let focused = self.focused_window() == Some(window);
+        let beside = |at: Option<usize>| at.and_then(|at| self.columns.get(at)?.focused());
+        let column = &self.columns[c];
+        let row = column.windows.iter().position(|&w| w == window)?;
+        let sibling = column.windows.iter().find(|&&w| w != window);
+        let home = Home {
+            stacked: sibling.map(|&w| (w, row)),
+            left: beside(c.checked_sub(1)),
+            right: beside(Some(c + 1)),
+            width: column.width,
+            pinned: column.pinned,
+        };
+        if c == self.focus {
+            self.view.follow();
+        }
+        if self.columns[c].remove(row) {
+            self.take(c);
+        }
+        self.floating.push(window);
+        if focused {
+            self.float_focus = Some(window);
+        }
+        Some(home)
+    }
+
+    /// Puts a float back into the strip, next to where it came from if that is
+    /// still here, else right of the focused column. A float that had the
+    /// focus keeps it.
+    pub(crate) fn dock(&mut self, window: WindowId, home: Option<Home>, fullscreen: bool) {
+        let Some(at) = self.floating.iter().position(|&w| w == window) else {
+            return;
+        };
+        self.floating.remove(at);
+        let focused = self.float_focus == Some(window);
+        let stacked = home.and_then(|h| h.stacked);
+        let stack = stacked.and_then(|(w, row)| Some((self.column_of(w)?, row)));
+        let stack = stack.filter(|&(c, _)| !fullscreen && !self.columns[c].fullscreen);
+        let c = match stack {
+            Some((c, row)) => {
+                let column = &mut self.columns[c];
+                let row = row.min(column.windows.len());
+                column.windows.insert(row, window);
+                if focused {
+                    column.focus = row;
+                } else if column.focus >= row {
+                    column.focus += 1;
+                }
+                c
+            }
+            None => self.dock_column(window, home, fullscreen),
+        };
+        if focused {
+            self.focus = c;
+            self.float_focus = None;
+        }
+        self.view.follow();
+    }
+
+    /// A column of its own for a docked window; focus stays where it is.
+    fn dock_column(&mut self, window: WindowId, home: Option<Home>, fullscreen: bool) -> usize {
+        let after = home.and_then(|h| self.column_of(h.left?).map(|c| c + 1));
+        let before = home.and_then(|h| self.column_of(h.right?));
+        let next = (self.focus + 1).min(self.columns.len());
+        let at = after.or(before).unwrap_or(next);
+        let mut column = Column::new(window);
+        column.fullscreen = fullscreen;
+        if let Some(home) = home {
+            (column.width, column.pinned) = (home.width, home.pinned);
+        }
+        if at <= self.focus && !self.columns.is_empty() {
+            self.focus += 1;
+        }
+        self.columns.insert(at, column);
+        at
+    }
+
+    /// Gives the focus to a window, if it is here.
+    pub(crate) fn return_to(&mut self, window: WindowId) {
+        if self.floating.contains(&window) {
+            return self.focus_float(window);
+        }
+        if let Some(c) = self.column_of(window) {
+            let column = &mut self.columns[c];
+            let row = column.windows.iter().position(|&w| w == window);
+            column.focus = row.unwrap_or(column.focus);
+            (self.focus, self.float_focus) = (c, None);
+            self.view.follow();
+        }
+    }
+
+    /// The topmost last.
+    pub(crate) fn raise(&mut self, window: WindowId) {
+        if let Some(at) = self.floating.iter().position(|&w| w == window) {
+            self.floating.remove(at);
+            self.floating.push(window);
+        }
+    }
+
+    pub(crate) fn focus_float(&mut self, window: WindowId) {
+        self.raise(window);
+        self.float_focus = Some(window);
+    }
+
+    /// The focus is on a float that is here, and on one if there is nothing
+    /// else.
+    pub(crate) fn settle_focus(&mut self) {
+        if self
+            .float_focus
+            .is_some_and(|w| !self.floating.contains(&w))
+        {
+            self.float_focus = None;
+        }
+        if self.float_focus.is_none() && self.columns.is_empty() {
+            self.float_focus = self.floating.last().copied();
+        }
+    }
+}

@@ -10,6 +10,7 @@ mod column;
 mod config;
 mod dump;
 mod effects;
+mod floating;
 mod geom;
 mod handle;
 mod invariants;

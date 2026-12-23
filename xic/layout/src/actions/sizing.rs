@@ -2,7 +2,7 @@
 //! fullscreen.
 
 use crate::column::{FULL, Width};
-use crate::model::{Layout, WindowId};
+use crate::model::Layout;
 
 /// Presets closer than this to the current width count as current.
 const SAME: f64 = 1e-3;
@@ -71,16 +71,12 @@ impl Layout {
     }
 
     pub(super) fn toggle_fullscreen(&mut self) {
-        let focused = self.workspaces[self.current.0].focused_column();
-        let found = focused.and_then(|c| Some((c.focused()?, !c.fullscreen)));
-        if let Some((window, on)) = found {
-            self.set_fullscreen(window, on);
-        }
-    }
-
-    pub(super) fn set_fullscreen(&mut self, window: WindowId, on: bool) {
-        if let Some(ws) = self.workspace_of(window) {
-            self.workspaces[ws.0].set_fullscreen(window, on);
-        }
+        let ws = &self.workspaces[self.current.0];
+        let Some(window) = ws.focused_window() else {
+            return;
+        };
+        let holds = |c: &&crate::column::Column| c.windows.contains(&window);
+        let on = !ws.columns.iter().find(holds).is_some_and(|c| c.fullscreen);
+        self.set_fullscreen(window, on);
     }
 }

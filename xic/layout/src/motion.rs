@@ -15,7 +15,8 @@ use crate::strip::Screen;
 pub(crate) struct Slide {
     /// Its strip position at rest: the column's x in the work area, without
     /// the view, and its y.
-    rest: Option<(WorkspaceId, Point)>,
+    /// A float's is where it is, the view not moving it.
+    rest: Option<(WorkspaceId, Point, bool)>,
     /// Springs toward no distance, per axis.
     x: Option<Spring>,
     y: Option<Spring>,
@@ -45,14 +46,20 @@ impl Slide {
         &mut self,
         ws: WorkspaceId,
         at: Point,
-        shift: Logical,
+        (shift, offset, floating): (Logical, Logical, bool),
         animate: Option<f64>,
         now: Duration,
     ) {
-        let before = self.rest.replace((ws, at));
-        let jump = before.filter(|b| b.0 == ws).map(|(_, old)| Point {
-            x: old.x + shift - at.x,
-            y: old.y - at.y,
+        let before = self.rest.replace((ws, at, floating));
+        let jump = before.filter(|b| b.0 == ws).map(|(_, old, floated)| {
+            // Between the strip and the floats, in the places on screen.
+            let x = match (floated, floating) {
+                (false, false) => old.x + shift - at.x,
+                (false, true) => old.x + shift - offset - at.x,
+                (true, false) => old.x - (at.x - offset),
+                (true, true) => old.x - at.x,
+            };
+            Point { x, y: old.y - at.y }
         });
         match (jump, animate) {
             (Some(jump), Some(stiffness)) => {
@@ -149,9 +156,20 @@ impl Layout {
                     x: rect.loc.x + offset,
                     y: rect.loc.y,
                 };
-                state.slide.rest_at(ws, at, shift, stiffness, now);
+                let view = (shift, offset, false);
+                state.slide.rest_at(ws, at, view, stiffness, now);
             }
         });
+        for at in 0..self.workspaces[ws.0].floating.len() {
+            let window = self.workspaces[ws.0].floating[at];
+            let Some(rect) = self.float_rect(ws, window) else {
+                continue;
+            };
+            if let Some(state) = self.windows.get_mut(window) {
+                let view = (shift, offset, true);
+                state.slide.rest_at(ws, rect.loc, view, stiffness, now);
+            }
+        }
     }
 
     /// Starts, moves or ends each monitor's switch between workspaces.
@@ -207,6 +225,7 @@ impl Layout {
         };
         let ws = &self.workspaces[active.0];
         let slides = ws.columns.iter().flat_map(|c| &c.windows);
+        let slides = slides.chain(&ws.floating);
         let sliding = |&w: &WindowId| self.windows.get(w).is_some_and(|s| s.slide.moving());
         monitor.switch.is_some() || ws.view.motion.is_some() || slides.clone().any(sliding)
     }

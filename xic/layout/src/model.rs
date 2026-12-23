@@ -18,6 +18,15 @@ pub struct WorkspaceId(pub usize);
 pub struct Window {
     pub(crate) reported: crate::effects::Reported,
     pub(crate) slide: crate::motion::Slide,
+    pub(crate) limits: crate::floating::Limits,
+    /// Where it floats, or floated last.
+    pub(crate) spot: Option<crate::floating::Spot>,
+    /// Where in the strip it was lifted from.
+    pub(crate) home: Option<crate::floating::Home>,
+    /// It was floating before it went fullscreen.
+    pub(crate) from_float: bool,
+    /// The window it was opened for, which gets the focus back.
+    pub(crate) parent: Option<WindowId>,
 }
 
 pub struct Layout {

@@ -59,10 +59,11 @@ impl Layout {
             strip.columns.iter().enumerate().find_map(|(c, column)| {
                 Some((c, column.windows.iter().position(|&w| w == window)?))
             });
-        // A floating window has no place on the strip yet.
         let Some((column, row)) = found else {
-            return;
+            strip.focus_float(window);
+            return self.focus_workspace(ws);
         };
+        strip.float_focus = None;
         strip.focus = column;
         strip.columns[column].focus = row;
         strip.view.follow();
@@ -81,6 +82,10 @@ impl Layout {
         if self.monitors[host].active != Some(ws) {
             return;
         }
+        if self.workspaces[ws.0].floating.contains(&window) {
+            self.workspaces[ws.0].focus_float(window);
+            return self.focus_monitor(host);
+        }
         let screen = self.screen(host);
         let strip = &self.workspaces[ws.0];
         let found = strip.columns.iter().enumerate().find_map(|(c, column)| {
@@ -96,6 +101,7 @@ impl Layout {
             return;
         }
         let strip = &mut self.workspaces[ws.0];
+        strip.float_focus = None;
         strip.focus = column;
         strip.columns[column].focus = row;
         strip.view.held = true;
@@ -119,7 +125,7 @@ impl Layout {
         }
     }
 
-    fn cross_to(&mut self, side: Side) {
+    pub(super) fn cross_to(&mut self, side: Side) {
         if let Some(monitor) = self.neighbour_monitor(side) {
             self.focus_monitor(monitor);
         }

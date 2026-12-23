@@ -1,5 +1,5 @@
-//! One declared workspace: a strip of columns (and, from M9, floating windows),
-//! its focused column and its view. It doesn't know which monitor shows it.
+//! One declared workspace: a strip of columns (and floating windows above
+//! it), what has the focus and its view. It doesn't know which monitor shows it.
 
 use crate::column::Column;
 use crate::geom::Logical;
@@ -18,8 +18,10 @@ pub struct Workspace {
     pub(crate) columns: Vec<Column>,
     /// Index into `columns`; 0 when there are none.
     pub(crate) focus: usize,
-    /// Empty until M9.
+    /// The floating windows, the topmost last.
     pub(crate) floating: Vec<WindowId>,
+    /// The float that has the focus; `None` while the strip has it.
+    pub(crate) float_focus: Option<WindowId>,
     pub(crate) view: View,
 }
 
@@ -32,6 +34,7 @@ impl Workspace {
             columns: Vec::new(),
             focus: 0,
             floating: Vec::new(),
+            float_focus: None,
             view: View::default(),
         }
     }
@@ -48,8 +51,14 @@ impl Workspace {
         self.columns.get(self.focus)
     }
 
+    /// The floating windows, bottom to top.
+    pub fn floating(&self) -> &[WindowId] {
+        &self.floating
+    }
+
     pub fn focused_window(&self) -> Option<WindowId> {
-        self.focused_column()?.focused()
+        let tiled = || self.focused_column()?.focused();
+        self.float_focus.or_else(tiled)
     }
 
     /// The view offset it rests at.
@@ -79,6 +88,7 @@ impl Workspace {
         let at = at.min(self.columns.len());
         self.columns.insert(at, column);
         self.focus = at;
+        self.float_focus = None;
         self.view.follow();
     }
 

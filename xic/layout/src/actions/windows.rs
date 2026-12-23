@@ -15,7 +15,20 @@ impl Layout {
         let Some(state) = self.windows.remove(window) else {
             return;
         };
-        self.workspaces.iter_mut().any(|w| w.remove_window(window));
+        for ws in &mut self.workspaces {
+            let focused = ws.float_focus == Some(window);
+            if !ws.remove_window(window) {
+                continue;
+            }
+            if focused {
+                // Back to whatever it was opened for, else the next float.
+                ws.float_focus = ws.floating.last().copied();
+                if let Some(parent) = state.parent {
+                    ws.return_to(parent);
+                }
+            }
+            break;
+        }
         if let Some(placement) = state.reported.placement.filter(|p| p.on_screen) {
             redraw(out, placement.monitor);
         }
