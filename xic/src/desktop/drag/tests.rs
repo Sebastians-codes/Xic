@@ -8,6 +8,7 @@ use crate::backend::Event;
 use crate::desktop::Options;
 use crate::desktop::grab::{LEFT, RIGHT};
 use crate::input::bindings::key;
+use crate::input::touchpad::Gesture;
 
 const LOGO: u32 = 0x40;
 const SIZE: Size = Size { w: 1000, h: 600 };
@@ -226,6 +227,112 @@ fn a_carried_tile_goes_back_on_escape_and_stays_a_float_on_mod_v() {
     }
 }
 
+fn gesture(desktop: &mut Desktop, gesture: Gesture) {
+    send(desktop, Event::Gesture(gesture));
+}
+
+fn swipe(desktop: &mut Desktop, fingers: u32, toward: [f64; 2]) {
+    gesture(desktop, Gesture::SwipeBegin { fingers, toward });
+    gesture(desktop, Gesture::SwipeUpdate(toward));
+}
+
+fn lift(desktop: &mut Desktop) {
+    let (velocity, cancelled) = ([0.0; 2], false);
+    gesture(
+        desktop,
+        Gesture::SwipeEnd {
+            velocity,
+            cancelled,
+        },
+    );
+}
+
+#[test]
+fn fingers_do_nothing_while_the_pointer_drags_a_window() {
+    for toward in [[-200.0, 0.0], [0.0, -200.0]] {
+        let mut desktop = desktop(2);
+        desktop.handle(Event::Frame, Duration::from_secs(10));
+        let tiles = windows(&desktop);
+        let window = carried(&mut desktop, tiles[0].loc.x + 2);
+        let shown = desktop.layout().current_workspace();
+        let applied = desktop.applied();
+        swipe(&mut desktop, 3, toward);
+        assert!(!desktop.holds_fingers());
+        send(&mut desktop, Event::Frame);
+        lift(&mut desktop);
+        assert_eq!(desktop.applied(), applied, "{toward:?}");
+        assert_eq!(desktop.layout().carried(), Some(window));
+        button(&mut desktop, LEFT, false);
+        assert_eq!(desktop.drag_cursor(), None);
+        assert_eq!(desktop.layout().current_workspace(), shown);
+        assert_eq!(windows(&desktop).len(), 2);
+        // The next swipe, with nothing dragged, is followed again.
+        swipe(&mut desktop, 3, toward);
+        assert!(desktop.holds_fingers());
+    }
+}
+
+#[test]
+fn a_drag_ends_the_swipe_under_way() {
+    for toward in [[-4.0, 0.0], [0.0, -4.0]] {
+        let mut desktop = desktop(3);
+        desktop.handle(Event::Frame, Duration::from_secs(10));
+        let shown = desktop.layout().current_workspace();
+        swipe(&mut desktop, 3, toward);
+        assert!(desktop.holds_fingers());
+        // The picture shows the fingers' way.
+        send(&mut desktop, Event::Frame);
+        let (window, before) = grabbed(&mut desktop);
+        assert!(!desktop.holds_fingers(), "{toward:?}");
+        assert!(desktop.drag_cursor().is_some());
+        // The fingers go on, unheard.
+        let applied = desktop.applied();
+        gesture(&mut desktop, Gesture::SwipeUpdate(toward));
+        lift(&mut desktop);
+        assert_eq!(desktop.applied(), applied);
+        let at = before.loc.x + before.size.w - 10;
+        pointer(&mut desktop, at - 80, before.loc.y + 10);
+        send(&mut desktop, Event::Frame);
+        assert_eq!(rect(&desktop, window).size.w, before.size.w - 80);
+        button(&mut desktop, RIGHT, false);
+        assert_eq!(desktop.drag_cursor(), None);
+        assert_eq!(desktop.layout().current_workspace(), shown);
+        assert_eq!(windows(&desktop).len(), 3);
+    }
+}
+
+#[test]
+fn a_clients_gesture_is_cancelled_by_a_drag_and_none_begins_during_one() {
+    let mut desktop = desktop(1);
+    let mut orders = Vec::new();
+    swipe(&mut desktop, 4, [20.0, 0.0]);
+    desktop.take_orders(&mut orders);
+    orders.clear();
+    grabbed(&mut desktop);
+    desktop.take_orders(&mut orders);
+    let cancelled = |o: &Order| {
+        matches!(
+            o,
+            Order::Gesture(Gesture::SwipeEnd {
+                cancelled: true,
+                ..
+            })
+        )
+    };
+    assert!(orders.iter().any(cancelled), "{orders:?}");
+    orders.clear();
+    lift(&mut desktop);
+    swipe(&mut desktop, 4, [20.0, 0.0]);
+    gesture(&mut desktop, Gesture::PinchBegin);
+    desktop.take_orders(&mut orders);
+    let begun = |o: &Order| {
+        matches!(
+            o,
+            Order::Gesture(Gesture::SwipeBegin { .. } | Gesture::PinchBegin)
+        )
+    };
+    assert!(!orders.iter().any(begun), "{orders:?}");
+}
 mod grown;
 
 #[test]

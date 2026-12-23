@@ -49,6 +49,9 @@ fn legible(c: Rgba) -> u32 {
     packed(lin.map(encoded))
 }
 
+/// The settings the theme sets, in [`colours`]' order.
+pub const NAMES: [&str; 3] = ["focus-ring", "focus-ring-end", "shadow-colour"];
+
 /// The ring's two ends and the shadows' colour, each `0xRRGGBB`.
 pub fn colours(accent: Rgba, background: Rgba) -> [u32; 3] {
     let (h, s, v) = config::to_hsv(accent);

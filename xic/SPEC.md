@@ -185,6 +185,15 @@ the M2 layout spec and the default `config.rs`.
 - Mice are raw: flat, a device count is a logical pixel (`config::Profile`,
   per class), and every report of the device reaches the client. The
   touchpad is accelerated, tap to click.
+- Touchpad gestures follow the fingers. Three fingers sideways slide the strip
+  and settle on a column, up and down slide the workspaces, both 1:1 and by
+  where and how fast they let go (`xic set swipe-speed`, `swipe-throw`), with
+  a rubber band at the ends. Four fingers up is the overview's. Pinches, and
+  swipes xic has no use for, go to the app under the pointer
+  (`zwp_pointer_gestures_v1`); two fingers moving together scroll.
+- A mouse drag goes before the fingers: starting one ends the gesture under
+  way (what was held settles, an app is told its gesture was cancelled), and
+  fingers put down during it do nothing until they are lifted.
 - Cursor size 24, hidden while typing and after 3 s idle.
 
 ## Outputs (this laptop)

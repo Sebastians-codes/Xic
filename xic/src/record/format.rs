@@ -12,6 +12,7 @@ use crate::surface::dmabuf::Offered;
 
 mod drag;
 mod event;
+mod gesture;
 mod monitors;
 mod sharing;
 

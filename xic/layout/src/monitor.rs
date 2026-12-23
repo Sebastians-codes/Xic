@@ -75,6 +75,15 @@ pub(crate) struct Monitor {
     pub switch: Option<crate::motion::Switch>,
 }
 
+impl Monitor {
+    /// Whether it draws this workspace's windows as they should be: the one
+    /// it shows, or one fingers are dragging into sight.
+    pub fn shows(&self, ws: WorkspaceId) -> bool {
+        let dragged = |s: crate::motion::Switch| s.spring.is_none() && s.from == Some(ws);
+        self.active == Some(ws) || self.switch.is_some_and(dragged)
+    }
+}
+
 impl Layout {
     fn sharing<'a>(&'a self, id: &'a MonitorId) -> impl Iterator<Item = (usize, &'a str)> {
         let monitors = self.monitors.iter().enumerate();

@@ -20,6 +20,7 @@ use std::time::Duration;
 use crate::config::Tune;
 use crate::effects::Effect;
 use crate::geom::{Logical, Point, Rect, Size};
+use crate::gesture::Swipe;
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
 
@@ -35,6 +36,22 @@ pub enum Horizontal {
 pub enum Vertical {
     Up,
     Down,
+}
+
+/// Whether what fingers hold stays theirs after this.
+fn leaves_hold(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Tick
+            | Action::Grab(_)
+            | Action::Drag(_)
+            | Action::LetGo { .. }
+            | Action::ClientResized { .. }
+            | Action::SetLimits { .. }
+            | Action::PointerFocus(_)
+            | Action::FocusMonitor(_)
+            | Action::Tune(_)
+    )
 }
 
 /// Everything that changes the layout. Keybinds, IPC and the shell's events all
@@ -180,6 +197,17 @@ pub enum Action {
     /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
     /// Nothing for one that shows no workspace.
     FocusMonitor(MonitorName),
+    /// Fingers take hold of the focused strip, or of the focused monitor's
+    /// workspaces, to move them as they go.
+    Grab(Swipe),
+    /// What is held moves by this many pixels: right, or down.
+    Drag(f64),
+    /// What is held goes on at `velocity` pixels a second, settling where
+    /// that would carry it in `throw`.
+    LetGo {
+        velocity: f64,
+        throw: Duration,
+    },
     /// Opens or closes the overview of the focused monitor.
     Overview(bool),
     /// Holds the overview this far open, 0 to 1, as a finger drags it.
@@ -203,6 +231,9 @@ impl Layout {
     /// An action that doesn't apply (a stale handle, a strip's end) does
     /// nothing.
     pub fn apply(&mut self, action: Action, now: Duration, out: &mut Vec<Effect>) {
+        if !leaves_hold(&action) {
+            self.release_hold();
+        }
         if !self.act_on_float(&action) {
             self.dispatch(action, now, out);
         }
@@ -248,6 +279,9 @@ impl Layout {
                 }
             }
             Action::Activate(window) => self.activate(window),
+            Action::Grab(what) => self.grab(what),
+            Action::Drag(by) => self.drag(by),
+            Action::LetGo { velocity, throw } => self.let_go(velocity, throw, now),
             Action::Tick => {}
             Action::Overview(open) => self.set_overview(open, now),
             Action::OverviewAt(progress) => self.set_overview_progress(progress),
