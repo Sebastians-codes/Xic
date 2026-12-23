@@ -69,31 +69,31 @@ fn layout(c: &mut Ctx, _v: &View, m: &Mon) {
 fn press(app: &mut AppState, act: Act, _i: usize, name: &str) -> bool {
     match act {
         Act::BarNp => {
-            app.bar_prefs.edit(&name, |b| b.np = !b.np);
+            app.bar_prefs.edit(name, |b| b.np = !b.np);
             app.redraw_all();
         }
         Act::BarWs => {
-            app.bar_prefs.edit(&name, |b| b.ws_drop = !b.ws_drop);
-            if app.bar_prefs.of(&name).ws_drop {
+            app.bar_prefs.edit(name, |b| b.ws_drop = !b.ws_drop);
+            if app.bar_prefs.of(name).ws_drop {
                 app.ws_drop.set(0.0); // drop in fresh
                 app.ws_drop.to(1.0);
             }
             app.redraw_all();
         }
         Act::BarClock => {
-            app.bar_prefs.edit(&name, |b| b.clock = !b.clock);
+            app.bar_prefs.edit(name, |b| b.clock = !b.clock);
             app.redraw_all();
         }
         Act::ClockMode(m) => {
-            app.bar_prefs.edit(&name, |b| b.clock_mode = m.min(2));
+            app.bar_prefs.edit(name, |b| b.clock_mode = m.min(2));
             app.redraw_all();
         }
         Act::BarStyle(s) => {
-            app.bar_prefs.edit(&name, |b| b.style = s.min(STYLE_FLOAT));
+            app.bar_prefs.edit(name, |b| b.style = s.min(STYLE_FLOAT));
             app.redraw_all();
         }
         Act::Reserve => {
-            app.bar_prefs.edit(&name, |b| b.reserve = !b.reserve);
+            app.bar_prefs.edit(name, |b| b.reserve = !b.reserve);
             app.redraw_all();
         }
         _ => return false,

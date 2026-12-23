@@ -154,8 +154,8 @@ impl AppState {
     pub(super) fn sys_tick(&mut self) {
         let graphs = self.widget_needs().samples;
         // (A classic bar shows the battery and network: every 5 s.)
-        let bar = self.classic_bar_any() && self.ticks % 5 == 0;
-        if ((self.sys_ext.target() > 0.0 || graphs) && self.ticks % 2 == 0) || bar {
+        let bar = self.classic_bar_any() && self.ticks.is_multiple_of(5);
+        if ((self.sys_ext.target() > 0.0 || graphs) && self.ticks.is_multiple_of(2)) || bar {
             let s = self.sampler.sample();
             if s.battery != self.sys_stats.battery || s.route != self.sys_stats.route {
                 self.dirty();
