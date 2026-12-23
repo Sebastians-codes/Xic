@@ -108,7 +108,9 @@ are filled only on the rows being repainted, into memory kept between them
 The night light (`services/nightlight.rs`) has its state in
 `$XDG_STATE_HOME/xiq/nightlight.json`. On xic the compositor warms the displays
 itself: xiq has it take what was saved as they first meet, and from then on
-follows xic's `night-*` settings, whoever changes them; the hours and the
+follows xic's `night-*` settings, whoever changes them. A locked xic drops what
+it is asked for, so only a value that xic told anew counts as someone's change,
+and after an unlock what xic does not have is asked for again. The hours and the
 switch per monitor are offered only there. On other compositors it is one
 `wlsunset` that xiq owns, with debounced restarts. Only that one is ever ended: another's,
 as a host desktop's under a nested xiq, is left alone.

@@ -26,6 +26,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use crate::services::compositor::Backend;
+use crate::services::nightlight::Told;
 use crate::model::{BarModel, Change, Target};
 use crate::ui::render::fb::{Buf, Rect};
 use crate::ui::render::font::{Family, FontSet};
@@ -542,7 +543,12 @@ impl AppState {
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
-                self.hear_night(first);
+                let how = match (first, b.unlocked()) {
+                    (true, _) => Told::First,
+                    (_, true) => Told::Unlocked,
+                    _ => Told::News,
+                };
+                self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
                 // (The xic page shows what only the backend holds.)

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::bar::syspanel::{self, View};
-use crate::services::nightlight::NightLight;
+use crate::services::nightlight::{NightLight, Told};
 use crate::services::sys::{Pace, SysAction};
 
 /// The surface height is the panel height rounded up to this, so a list
@@ -273,7 +273,7 @@ impl AppState {
             n.start(on_xic);
         }
         // Told already, as the monitors came.
-        self.hear_night(true);
+        self.hear_night(Told::First);
     }
 
     /// Changes the night light, and has xic follow.
@@ -283,11 +283,11 @@ impl AppState {
         self.dirty_night();
     }
 
-    /// xic told of its settings, `first` for the first time.
-    pub(super) fn hear_night(&mut self, first: bool) {
+    /// xic told of its settings.
+    pub(super) fn hear_night(&mut self, how: Told) {
         let (Some(b), Some(n)) = (self.backend.as_ref(), self.night.as_mut()) else { return };
         let mut ask = Vec::new();
-        let changed = !b.settings().is_empty() && n.hear(b.settings(), first, &mut ask);
+        let changed = !b.settings().is_empty() && n.hear(b.settings(), how, &mut ask);
         self.ask_night(&ask);
         if changed {
             self.dirty_night();

@@ -67,6 +67,12 @@ impl Screen {
         };
         let steps = self.tell_small(&mut request, setting);
         let tinted = self.tell_tint(card, &mut request, (setting, framebuffer.is_some()));
+        // What it was to tell could not be made: the kernel would refuse an
+        // empty request, and that is no reason to set the mode.
+        if request.is_empty() {
+            self.flips.done_with(Some(commit.source));
+            return Ok(Presented::Later);
+        }
         // Only a flip that changes nothing but the framebuffer may tear.
         let alone = !setting
             && self.vrr.change().is_none()

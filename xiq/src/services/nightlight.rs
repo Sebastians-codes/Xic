@@ -50,8 +50,44 @@ enum By {
     #[default]
     Unknown,
     Wlsunset(Option<Child>),
-    /// xic; what it was asked for and has not told back, and since when.
-    Xic(Vec<(&'static str, String, Instant)>),
+    Xic(Xic),
+}
+
+#[derive(Default)]
+struct Xic {
+    /// What it was asked for and has not told back, and since when.
+    asked: Vec<(&'static str, String, Instant)>,
+    /// What it told last, but for what is older than our asking.
+    told: Vec<(&'static str, String)>,
+}
+
+impl Xic {
+    /// Notes what it tells; whether that is another value than before.
+    fn tells(&mut self, name: &'static str, value: &str) -> bool {
+        match self.told.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, last)) if last == value => false,
+            Some((_, last)) => {
+                *last = value.into();
+                true
+            }
+            None => {
+                self.told.push((name, value.into()));
+                false
+            }
+        }
+    }
+}
+
+/// On what occasion xic's settings are heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// For the first time: what was kept goes over them.
+    First,
+    /// Later: what others set there is taken over.
+    News,
+    /// The screen was unlocked. A locked xic drops what it is asked for, so
+    /// what it does not have is asked for again.
+    Unlocked,
 }
 
 #[derive(Default)]
@@ -164,32 +200,37 @@ impl NightLight {
     /// Which compositor this is, is known now. On xic, wait for its settings.
     pub fn start(&mut self, on_xic: bool) {
         if on_xic {
-            self.by = By::Xic(Vec::new());
+            self.by = By::Xic(Xic::default());
             return;
         }
         self.by = By::Wlsunset(None);
         self.apply();
     }
 
-    /// xic told its settings, `first` for the first time: what was kept goes
-    /// over them then, and later they over it. True when something is
+    /// xic told its settings: what was kept goes over them the first time,
+    /// and later what others set there over it. True when something is
     /// different now; what is to be asked for is added to `ask`.
-    pub fn hear(&mut self, told: &[Setting], first: bool, ask: &mut Vec<(&'static str, String)>) -> bool {
+    ///
+    /// Only a value that differs from what xic told before was set by
+    /// anyone: one it merely still has may be so for having dropped ours.
+    pub fn hear(&mut self, told: &[Setting], how: Told, ask: &mut Vec<(&'static str, String)>) -> bool {
         let now = Instant::now();
-        let By::Xic(asked) = &mut self.by else { return false };
+        let By::Xic(xic) = &mut self.by else { return false };
         let before = self.kept.clone();
         for (name, value) in before.settings() {
             let Some(s) = told.iter().find(|s| s.name == name) else { continue };
-            if first {
-                if s.value != value {
-                    asked.push((name, value.clone(), now));
-                    ask.push((name, value));
-                }
+            xic.asked.retain(|(n, v, at)| *n != name || (*v != s.value && now.duration_since(*at) < ANSWER));
+            let waiting = xic.asked.iter().any(|(n, ..)| *n == name);
+            let new = !waiting && xic.tells(name, &s.value);
+            if s.value == value {
                 continue;
             }
-            asked.retain(|(n, v, at)| *n != name || (*v != s.value && now.duration_since(*at) < ANSWER));
-            if s.value != value && !asked.iter().any(|(n, ..)| *n == name) {
+            if new {
                 self.kept.take(name, &s.value);
+            } else if how != Told::News {
+                xic.asked.retain(|(n, ..)| *n != name);
+                xic.asked.push((name, value.clone(), now));
+                ask.push((name, value));
             }
         }
         let changed = self.kept != before;
@@ -209,7 +250,7 @@ impl NightLight {
         }
         let now = Instant::now();
         self.apply_at = Some(now + after);
-        let By::Xic(asked) = &mut self.by else { return Vec::new() };
+        let By::Xic(Xic { asked, .. }) = &mut self.by else { return Vec::new() };
         let pairs = self.kept.settings().into_iter().zip(before.settings());
         let new: Vec<_> = pairs.filter(|(new, old)| new != old).map(|(new, _)| new).collect();
         for (name, value) in &new {
@@ -407,13 +448,13 @@ mod tests {
     fn what_was_kept_goes_to_xic_first_and_no_wlsunset_starts() {
         let mut n = on_xic(true, 3200);
         let mut ask = Vec::new();
-        assert!(!n.hear(&told(("", "")), true, &mut ask));
+        assert!(!n.hear(&told(("", "")), Told::First, &mut ask));
         assert_eq!(ask, [("night-temperature", "3200".to_string()), ("night-light", "on".to_string())]);
         n.apply();
         assert!(matches!(n.by, By::Xic(_)));
         // An xic without a night light is asked for nothing.
         ask.clear();
-        assert!(!on_xic(true, 3200).hear(&[], true, &mut ask));
+        assert!(!on_xic(true, 3200).hear(&[], Told::First, &mut ask));
         assert!(ask.is_empty());
     }
 
@@ -421,21 +462,59 @@ mod tests {
     fn accepts_what_others_set_in_xic_and_rejects_what_is_older_than_ours() {
         let mut n = on_xic(false, 4500);
         let mut ask = Vec::new();
-        n.hear(&told(("", "")), true, &mut ask);
-        assert!(n.hear(&told(("night-hours", "20:00-06:00")), false, &mut ask));
+        n.hear(&told(("", "")), Told::First, &mut ask);
+        assert!(n.hear(&told(("night-hours", "20:00-06:00")), Told::News, &mut ask));
         assert_eq!((n.timed, n.hours), (true, (1200, 360)));
-        assert!(n.hear(&told(("night-except", "DP-1")), false, &mut ask), "and always again");
+        assert!(n.hear(&told(("night-except", "DP-1")), Told::News, &mut ask), "and always again");
         assert_eq!((n.timed, n.except.len()), (false, 1));
-        n.hear(&told(("", "")), false, &mut ask);
+        n.hear(&told(("", "")), Told::News, &mut ask);
         // Dragged on while xic still tells of an earlier place.
         n.set_temp(4000);
         assert_eq!(n.set_temp(3000), [("night-temperature", "3000".to_string())]);
-        n.hear(&told(("night-temperature", "4000")), false, &mut ask);
+        n.hear(&told(("night-temperature", "4000")), Told::News, &mut ask);
         assert_eq!(n.temp, 3000);
-        n.hear(&told(("night-temperature", "3000")), false, &mut ask);
-        n.hear(&told(("night-temperature", "5000")), false, &mut ask);
+        n.hear(&told(("night-temperature", "3000")), Told::News, &mut ask);
+        n.hear(&told(("night-temperature", "5000")), Told::News, &mut ask);
         assert_eq!(n.temp, 5000, "answered: another's now");
         assert!(ask.is_empty());
+    }
+
+    /// The next news come after xic had long to answer.
+    fn long_after(n: &mut NightLight) {
+        let By::Xic(xic) = &mut n.by else { panic!("not on xic") };
+        for (.., at) in &mut xic.asked {
+            *at = at.checked_sub(2 * ANSWER).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_a_locked_xic_dropped_is_kept_and_asked_for_again_once_unlocked() {
+        let mut n = on_xic(true, 3200);
+        let mut ask = Vec::new();
+        n.hear(&told(("", "")), Told::First, &mut ask);
+        let wanted = std::mem::take(&mut ask);
+        long_after(&mut n);
+        // A window opens: xic still has its own values, nobody set them.
+        assert!(!n.hear(&told(("", "")), Told::News, &mut ask));
+        assert_eq!((n.enabled, n.temp, n.pending()), (true, 3200, false));
+        assert!(ask.is_empty());
+        assert!(!n.hear(&told(("", "")), Told::Unlocked, &mut ask));
+        assert_eq!(ask, wanted);
+    }
+
+    #[test]
+    fn a_change_made_while_locked_is_asked_for_again_and_another_s_is_taken() {
+        let mut n = on_xic(false, 4500);
+        let mut ask = Vec::new();
+        n.hear(&told(("", "")), Told::First, &mut ask);
+        n.toggle();
+        long_after(&mut n);
+        n.hear(&told(("", "")), Told::News, &mut ask);
+        assert!(n.enabled);
+        // `xic set` meanwhile: heard of only with the unlock.
+        assert!(n.hear(&told(("night-temperature", "5000")), Told::Unlocked, &mut ask));
+        assert_eq!((n.enabled, n.temp), (true, 5000));
+        assert_eq!(ask, [("night-light", "on".to_string())]);
     }
 
     #[test]
