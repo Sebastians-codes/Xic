@@ -400,6 +400,7 @@ impl EventLoop {
                 self.desktop.timeout();
                 self.server.check_pings();
                 self.server.check_idle();
+                self.server.pin_frames();
             }
             Input::Host => self.hear_host(),
             Input::Backend(event) => self.backend_event(desktop::OWN, event),

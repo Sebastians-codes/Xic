@@ -112,6 +112,7 @@ impl Desktop {
             Command::Switch(ask) => self.switch(ask),
             Command::Quit => self.quit = true,
             Command::PickShot => self.open_picker(),
+            Command::TogglePin => self.toggle_pin(),
             Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),
         }

@@ -30,7 +30,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             }
             let gone = cx.resources.shell.remove(xdg).map(|x| x.surface);
             if let Some(s) = gone.and_then(|s| cx.resources.surfaces.get_mut(s)) {
-                s.peeked = false;
+                (s.peeked, s.pinned) = (false, false);
             }
             Ok(())
         }

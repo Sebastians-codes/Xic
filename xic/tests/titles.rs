@@ -3,6 +3,8 @@
 
 mod client;
 mod panel;
+#[path = "titles/pinned.rs"]
+mod pinned;
 #[path = "titles/shares.rs"]
 mod shares;
 

@@ -94,6 +94,13 @@ impl EventLoop {
         self.arrange();
     }
 
+    /// Whether anything asked for the monitors to be drawn again since this
+    /// was last asked, on a backend that draws nothing.
+    pub fn take_changed(&mut self) -> bool {
+        let clients = std::mem::take(&mut self.server.shared.changed);
+        clients || self.desktop.dirty()
+    }
+
     /// What the backend's own monitor would show now, drawn whole: the
     /// picture without a backend to show it.
     pub fn picture(&mut self) -> (Size, Vec<u32>) {

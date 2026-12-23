@@ -3,7 +3,7 @@
 
 use super::*;
 
-const RULES: &[Rule] = &[Rule {
+pub(super) const RULES: &[Rule] = &[Rule {
     app_id: Some("secret"),
     set: Set {
         hidden_from_shares: Some(true),
@@ -13,7 +13,7 @@ const RULES: &[Rule] = &[Rule {
 }];
 
 /// A window of an app hidden from shares.
-fn secret(server: &mut EventLoop) -> App {
+pub(super) fn secret(server: &mut EventLoop) -> App {
     let mut c = TestClient::connect(server);
     c.get_registry();
     c.roundtrip(server);
@@ -38,6 +38,10 @@ fn secret(server: &mut EventLoop) -> App {
 
 /// What a share of the screen has at (200, 150).
 fn shared(server: &mut EventLoop, viewer: &mut Panel) -> u32 {
+    shared_at(server, viewer, (200, 150))
+}
+
+pub(super) fn shared_at(server: &mut EventLoop, viewer: &mut Panel, (x, y): (i32, i32)) -> u32 {
     let c = &mut viewer.c;
     let capture = c.capture_globals();
     c.roundtrip(server);
@@ -49,7 +53,7 @@ fn shared(server: &mut EventLoop, viewer: &mut Panel) -> u32 {
     c.take(frame);
     c.heard(server, frame);
     let mut pixel = [0; 4];
-    let at = (150 * SCREEN.0 + 200) as u64 * 4;
+    let at = (y * SCREEN.0 + x) as u64 * 4;
     file.read_exact_at(&mut pixel, at).unwrap();
     u32::from_ne_bytes(pixel) & 0x00ff_ffff
 }

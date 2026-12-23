@@ -25,6 +25,7 @@ impl Desktop {
         self.cancel_drag();
         (self.pointer, self.over, self.hovered) = (None, None, None);
         self.shown.forget_buttons();
+        self.forget_pin_buttons();
     }
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) {
@@ -32,6 +33,9 @@ impl Desktop {
         let on = self.monitors.at(at).map(super::Monitor::number);
         let entered = on != std::mem::replace(&mut self.over, on);
         self.pointer = Some(at);
+        if self.pin_held() {
+            return self.pin_motion(at);
+        }
         if self.drag_cursor().is_some() {
             return self.drag_motion(at);
         }

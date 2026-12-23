@@ -11,13 +11,20 @@ use crate::render::scene::{Content, Element, Plane};
 use crate::server::{CardsInfo, WindowRef};
 
 /// Between a strip and its window's edges.
-const INSET: i32 = 4;
+pub(super) const INSET: i32 = 4;
 /// Narrower, a strip holds no more than an icon.
-const NARROWEST: i32 = 60;
+pub(super) const NARROWEST: i32 = 60;
 /// The dark ground the titles are light on, whatever the window shows.
 const GROUND: u32 = 0x16_161e;
 const STRENGTH: f32 = 0.85;
 const RADIUS: i32 = 8;
+
+/// The strip a title stands on, over `at`.
+pub(super) fn strip(at: Rect) -> Element {
+    let mut strip = Element::new(Content::Fill, at, GROUND);
+    (strip.opacity, strip.corner_radius) = (STRENGTH, RADIUS);
+    strip
+}
 
 impl Desktop {
     /// The monitor whose overview is open and at rest.
@@ -97,6 +104,12 @@ impl Desktop {
         })
     }
 
+    /// Whether an overview has any title.
+    pub(super) fn overview_has_titles(&self) -> bool {
+        let monitor = self.titled_monitor();
+        monitor.is_some_and(|m| self.title_strips(m).next().is_some())
+    }
+
     /// Appends the titles of the overview of monitor `number` with their
     /// strips, among all monitors' places: none while the shell shows none.
     pub(super) fn append_overview_titles(
@@ -113,9 +126,7 @@ impl Desktop {
         for (_, mut at) in self.title_strips(monitor) {
             at.loc.x += origin.x;
             at.loc.y += origin.y;
-            let mut strip = Element::new(Content::Fill, at, GROUND);
-            (strip.opacity, strip.corner_radius) = (STRENGTH, RADIUS);
-            out.push(strip);
+            out.push(strip(at));
         }
         let titles = out.len();
         if titles > from {

@@ -125,6 +125,12 @@ pub enum Order {
         window: WindowRef,
         on: bool,
     },
+    /// The pinned preview shows a window, or no longer: while it does, it is
+    /// asked for frames at the preview's pace though it be hidden.
+    Pin {
+        window: WindowRef,
+        on: bool,
+    },
     Close(WindowRef),
     /// What was kept of a closed window to fade it out can go.
     Forget(WindowRef),

@@ -245,6 +245,9 @@ window hides waits for nothing: the top layer at once, the background and
 bottom layers once the window rests over the whole monitor
 (`render::scene::cover`). Each such picture takes a refresh the window's next
 frame then misses.
+A window only the pinned preview shows is on no monitor's beat: a timer
+tells it to draw and has what it drew shown (`server/pinned.rs`), armed only
+while it waits to or has.
 
 A tty monitor takes one picture a refresh, so one made before every client the
 refresh told to draw has committed leaves the late ones at half the rate. The
