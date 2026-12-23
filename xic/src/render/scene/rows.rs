@@ -5,8 +5,8 @@
 use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
 
 use super::fading::{closing, closing_shadows};
-use super::windows::{append as append_window, drop_hint, floats, rings, shadows, tiles};
-use super::{Content, Element, Paint, Sources, Stage, local, windows, zoomed};
+use super::windows::{append as append_window, cast, drop_hint, floats, rings, shadows, tiles};
+use super::{Content, Element, Paint, Sources, Stage, local, ring_content, windows, zoomed};
 use crate::config;
 use crate::desktop::fades::Closing;
 use crate::server::WindowRef;
@@ -127,6 +127,7 @@ fn overview<P, C, L, K, O>(
             sight: Some(sight),
             ..stage
         };
+        backdrop(elements, stage, id, progress as f32, shown == Some(id));
         let first = elements.len();
         shadows(elements, row, workspace, &sources.paint);
         if shown == Some(id) {
@@ -146,6 +147,34 @@ fn overview<P, C, L, K, O>(
             );
         }
         zoomed(elements, first, zoom);
+    }
+}
+
+/// Appends the panel a workspace lies on in the overview, there to drop on
+/// when empty too; the `current` one with a line around it.
+fn backdrop(
+    elements: &mut Vec<Element>,
+    stage: Stage<'_>,
+    id: WorkspaceId,
+    progress: f32,
+    current: bool,
+) {
+    let Some(rect) = stage.layout.overview_backdrop(id) else {
+        return;
+    };
+    let rect = local(rect, stage.origin);
+    let (colour, opacity) = config::OVERVIEW_BACKDROP;
+    let part = |content, colour, opacity| {
+        let mut part = Element::new(content, rect, colour);
+        part.opacity = opacity * progress;
+        part.corner_radius = config::OVERVIEW_BACKDROP_RADIUS;
+        part
+    };
+    elements.push(part(Content::Fill, colour, opacity));
+    if current {
+        let look = &stage.look;
+        let line = ring_content(look, config::OVERVIEW_BACKDROP_LINE);
+        elements.push(part(line, look.focus_ring, 1.0));
     }
 }
 
@@ -173,6 +202,9 @@ pub(super) fn lifted<P, C, L, K, O>(
         ..stage
     };
     let first = elements.len();
+    // It comes up off the others as it is taken.
+    let strength = stage.look.shadow.floating_at(1.0);
+    cast(elements, stage, window, strength);
     append_window(
         elements,
         stage,
@@ -180,5 +212,12 @@ pub(super) fn lifted<P, C, L, K, O>(
         &sources.paint,
         &mut sources.contents,
     );
-    zoomed(elements, first, Zoom::fit(full, drawn));
+    let more = (drawn.size.w / 40, drawn.size.h / 40);
+    let up = Rect::new(
+        drawn.loc.x - more.0 / 2,
+        drawn.loc.y - more.1 / 2,
+        drawn.size.w + more.0,
+        drawn.size.h + more.1,
+    );
+    zoomed(elements, first, Zoom::fit(full, up));
 }
