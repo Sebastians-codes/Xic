@@ -784,7 +784,7 @@ is not installed.
 | xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
 | alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
 | content-type-v1 | Chromium, Wine | done: kept (`xic dump` shows it), steers nothing yet: see below |
-| xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | to do: kept with the window |
+| xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | done: kept with the window; that a dialog floats is its parent's doing |
 | color-management-v1 | nearly all | with HDR (M9) |
 | pointer-gestures-v1 | Chromium, GTK, Qt, SDL, hyq | with the touchpad gestures |
 | text-input-v3 | nearly all | only for input methods; the user runs none |

@@ -237,6 +237,7 @@ pub const GLOBALS: &[Global] = &[
         1,
         handlers::wp_content_type_manager_v1::bind,
     ),
+    core(Iface::XdgWmDialogV1, 1, handlers::xdg_wm_dialog_v1::bind),
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

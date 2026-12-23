@@ -38,6 +38,8 @@ pub enum Data {
     Positioner(Positioner),
     /// A toplevel's decoration object.
     Decoration(XdgId),
+    /// A toplevel's `xdg_dialog_v1`.
+    Dialog(XdgId),
     Keyboard,
     /// An activation token being asked for.
     Token(Request),
