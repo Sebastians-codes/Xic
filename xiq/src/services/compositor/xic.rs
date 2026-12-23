@@ -13,9 +13,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
-use super::{Backend, CompState, SessionAct, Setting, WinAction, Window, Workspace};
+use super::{Backend, CardTitle, Cards, CompState, SessionAct, Setting, WinAction, Window, Workspace};
 use crate::app::AppState;
 use crate::config::Rgba;
 use protocol::xic_shell_v1::{self, Event, WindowState, WorkspaceState, XicShellV1};
@@ -25,8 +26,10 @@ mod theme;
 /// The client bindings, generated from xic's own copy of the protocol.
 pub mod protocol {
     use wayland_client;
+    use wayland_client::protocol::*;
 
     pub mod __interfaces {
+        use wayland_client::protocol::__interfaces::*;
         wayland_scanner::generate_interfaces!("../xic/protocols/xic-shell-v1.xml");
     }
     use self::__interfaces::*;
@@ -39,8 +42,9 @@ pub mod protocol {
 
 pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
-/// 3 on xic tells its settings.
-const VERSION: u32 = 3;
+/// 3 on xic tells its settings, from 5 on where Alt+Tab's titles go.
+const VERSION: u32 = 5;
+const CARDS_SINCE: u32 = 5;
 const LOCK_SINCE: u32 = 2;
 
 struct Shown {
@@ -67,6 +71,11 @@ pub struct Model {
     focused_output: String,
     /// In the order xic first told them.
     settings: Vec<Setting>,
+    /// Alt+Tab's cards: their output, the window chosen, and each window with
+    /// its title's place.
+    cards_on: String,
+    chosen: u32,
+    cards: Vec<(u32, [i32; 4])>,
 }
 
 fn has<T: Copy>(state: WEnum<T>, bit: T) -> bool
@@ -110,10 +119,24 @@ impl Model {
                     None => self.settings.push(new),
                 }
             }
+            Event::Cards { output, chosen } => {
+                (self.cards_on, self.chosen) = (output, chosen);
+                self.cards.clear();
+            }
+            Event::Card { window, x, y, width, height } => self.cards.push((window, [x, y, width, height])),
             Event::Refused { why, .. } => eprintln!("xiq: xic: {why}"),
             Event::Locked { .. } | Event::Dumped { .. } => {}
         }
         false
+    }
+
+    /// The cards, with what their windows are called now.
+    pub fn cards(&self) -> Cards {
+        let title = |&(window, at): &(u32, [i32; 4])| {
+            let w = self.windows.get(&window)?;
+            Some(CardTitle { title: w.title.clone(), app_id: w.app_id.clone(), at, chosen: window == self.chosen })
+        };
+        Cards { output: self.cards_on.clone(), titles: self.cards.iter().filter_map(title).collect() }
     }
 
     pub fn state(&self) -> CompState {
@@ -157,7 +180,7 @@ impl Model {
 struct Heard {
     model: Model,
     /// The state of the last whole batch, until the backend takes it.
-    news: Option<(CompState, Vec<Setting>)>,
+    news: Option<(CompState, Vec<Setting>, Cards)>,
     locked: bool,
     /// The screen was unlocked: news for the backend, though no state changed.
     unlocked: bool,
@@ -189,7 +212,7 @@ impl Link {
         }
         let done = heard.model.apply(event);
         if done {
-            heard.news = Some((heard.model.state(), heard.model.settings.clone()));
+            heard.news = Some((heard.model.state(), heard.model.settings.clone(), heard.model.cards()));
         }
         done
     }
@@ -240,6 +263,7 @@ pub struct Xic {
     link: Link,
     state: CompState,
     settings: Vec<Setting>,
+    cards: Cards,
     unlocked: bool,
 }
 
@@ -249,7 +273,7 @@ impl Xic {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), unlocked: false }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), unlocked: false }
     }
 }
 
@@ -270,9 +294,9 @@ impl Backend for Xic {
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
         self.unlocked |= unlocked;
-        let Some((state, settings)) = news else { return Ok(unlocked) };
-        let changed = state != self.state || settings != self.settings;
-        (self.state, self.settings) = (state, settings);
+        let Some((state, settings, cards)) = news else { return Ok(unlocked) };
+        let changed = state != self.state || settings != self.settings || cards != self.cards;
+        (self.state, self.settings, self.cards) = (state, settings, cards);
         Ok(changed || unlocked)
     }
 
@@ -282,6 +306,16 @@ impl Backend for Xic {
 
     fn state(&self) -> &CompState {
         &self.state
+    }
+
+    fn cards(&self) -> &Cards {
+        &self.cards
+    }
+
+    fn titles_on(&self, surface: &WlSurface) {
+        if self.shell.version() >= CARDS_SINCE {
+            self.shell.titles_surface(surface);
+        }
     }
 
     fn focus_workspace(&self, id: i64) {

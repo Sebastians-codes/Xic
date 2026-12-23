@@ -371,7 +371,9 @@ xic/                     cargo workspace
                          switching/shown.rs: when they show, and their
                          pictures, drawn small from the windows' own
                          buffers; hidden windows on them are `peeked` at:
-                         frame callbacks, no configure);
+                         frame callbacks, no configure; the shell is
+                         told where the titles go and draws them, the
+                         scene's `Plane::Titles`);
                          builds each monitor's scene; monitors.rs their
                          pixels, places, scales and logical sizes, settings.rs
                          the table behind `xic set` and the shell's settings.

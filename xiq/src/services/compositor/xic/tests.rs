@@ -61,6 +61,14 @@ fn setting(name: &str, value: &str, shape: &str) -> Vec<u8> {
     message(SHELL, 6, &[Text(name), Text(value), Text("anything"), Text(shape)])
 }
 
+fn cards(output: &str, chosen: u32) -> Vec<u8> {
+    message(SHELL, 9, &[Text(output), Uint(chosen)])
+}
+
+fn card(number: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
+    message(SHELL, 10, &[Uint(number), Uint(x), Uint(y), Uint(w), Uint(h)])
+}
+
 fn done() -> Vec<u8> {
     message(SHELL, 4, &[])
 }
@@ -312,4 +320,27 @@ fn a_theme_sent_before_xic_said_it_is_locked_is_sent_again_once_unlocked() {
     assert_eq!(fake.asked(), [], "nothing is set while locked");
     fake.tell(&[locked(0)]);
     assert_eq!(fake.asked(), THEMED, "at once, though nothing else changed");
+}
+
+/// The titles the app is to draw: what they say, where, and if chosen.
+fn titles(fake: &Fake) -> Vec<(String, i32, bool)> {
+    let cards = fake.app.backend.as_ref().unwrap().cards();
+    cards.titles.iter().map(|t| (t.title.clone(), t.at[0], t.chosen)).collect()
+}
+
+#[test]
+fn alt_tabs_cards_have_their_windows_titles_until_they_go() {
+    let mut fake = two_windows();
+    assert_eq!(titles(&fake), []);
+    let at = |x| [x, 300, 90, 36];
+    fake.tell(&[cards("nested", 1), card(2, at(10)), card(1, at(120)), done()]);
+    assert_eq!(titles(&fake), [("two".into(), 10, false), ("one".into(), 120, true)]);
+    // A title that changes meanwhile, and one of no window xic has told of.
+    fake.tell(&[window(1, 1, 0, "foot", "new"), done()]);
+    assert_eq!(titles(&fake)[1].0, "new");
+    fake.tell(&[cards("nested", 2), card(2, at(10)), card(9, at(120)), done()]);
+    assert_eq!(titles(&fake), [("two".into(), 10, true)]);
+    fake.tell(&[cards("", 0), done()]);
+    assert_eq!(titles(&fake), []);
+    assert_eq!(fake.app.backend.as_ref().unwrap().cards().output, "");
 }

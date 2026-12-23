@@ -9,9 +9,16 @@ use layout::{Rect, Size};
 
 /// Between two cards, and around the row: room for the chosen one to grow.
 const GAP: i32 = 28;
-/// Under a picture, for its icon and title.
-pub const TITLE: i32 = 36;
-/// How much larger the chosen one is, in hundredths.
+/// Between the cards and their titles.
+const ABOVE_TITLE: i32 = 8;
+/// For their icons and titles.
+const TITLE: i32 = 28;
+/// The chosen card's ring, and the gap between the two.
+pub const RING: i32 = 3;
+pub const APART: i32 = 3;
+const AROUND: i32 = RING + APART;
+/// How much larger the chosen one is, in hundredths, unless it is so wide
+/// that it would come near the next.
 const LARGER: i32 = 8;
 
 /// A window's card.
@@ -80,13 +87,21 @@ fn heights(monitor: i32) -> (i32, i32) {
     (monitor / 6, monitor * 3 / 10)
 }
 
+/// How much higher the chosen one gets at most.
+fn growth(tall: i32) -> i32 {
+    tall * LARGER / 100
+}
+
+/// The chosen one's picture: larger to both sides and upwards, so that its
+/// ring ends below where the other pictures do, as far from the titles.
 fn grown(r: Rect) -> Rect {
-    let (dx, dy) = (r.size.w * LARGER / 200, r.size.h * LARGER / 200);
+    let dx = (r.size.w * LARGER / 200).min(GAP / 2);
+    let dy = (2 * dx * r.size.h / r.size.w.max(1)).min(growth(r.size.h));
     Rect::new(
         r.loc.x - dx,
-        r.loc.y - dy,
+        r.loc.y - dy - AROUND,
         r.size.w + 2 * dx,
-        r.size.h + 2 * dy,
+        r.size.h + dy,
     )
 }
 
@@ -117,14 +132,17 @@ impl<W: Copy> Cards<W> {
         } else {
             room.max(used)
         };
-        let high = GAP + tall + TITLE + GAP / 2;
+        // Above, room for the chosen one and its ring, whichever is chosen.
+        let above = GAP / 2 + growth(tall) + 2 * AROUND;
+        let below = above + tall + ABOVE_TITLE;
+        let high = below + TITLE + GAP / 2;
         let (x, y) = ((monitor.w - wide) / 2, (monitor.h - high) / 2);
         self.panel = Rect::new(x, y, wide, high);
         let mut x = x + (wide - used) / 2 + GAP;
         for (at, &(window, size)) in shown.iter().enumerate() {
             let w = width(size, tall);
-            let picture = Rect::new(x, y + GAP, w, tall);
-            let title = Rect::new(x, picture.bottom(), w, TITLE);
+            let picture = Rect::new(x, y + above, w, tall);
+            let title = Rect::new(x, y + below, w, TITLE);
             let picture = match first + at == chosen {
                 true => grown(picture),
                 false => picture,
@@ -140,9 +158,11 @@ impl<W: Copy> Cards<W> {
 
     /// The window whose card is at a point.
     pub fn at(&self, x: i32, y: i32) -> Option<W> {
-        let over =
-            |r: Rect| (r.loc.x..r.right()).contains(&x) && (r.loc.y..r.bottom()).contains(&y);
-        let found = self.shown.iter().find(|c| over(c.picture) || over(c.title));
+        let over = |c: &&Card<W>| {
+            let (p, t) = (c.picture, c.title);
+            (p.loc.x..p.right()).contains(&x) && (p.loc.y..t.bottom()).contains(&y)
+        };
+        let found = self.shown.iter().find(over);
         found.map(|c| c.window)
     }
 }

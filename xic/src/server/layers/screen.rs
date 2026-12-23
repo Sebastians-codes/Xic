@@ -18,6 +18,8 @@ pub struct Key {
     pub output: u32,
     wl_surface: u32,
     made: u64,
+    /// It is shown over Alt+Tab's cards alone.
+    titles: bool,
 }
 
 fn name(item: &Item<Key>) -> (ClientId, u32) {
@@ -64,11 +66,15 @@ impl Layers {
             Plane::Overlay => layer == 3,
             // Their popups lie over every plane.
             Plane::Popups => true,
-            Plane::Drag => false,
+            Plane::Drag | Plane::Titles => false,
+        };
+        let of = move |i: &Item<Key>| match i.key.titles {
+            true => plane == Plane::Titles,
+            false => of(i.wanted.layer),
         };
         // Nothing of a covered one is drawn or hit, its popups neither.
         let all = self.list.iter();
-        all.filter(move |i| self.in_sight(i) && of(i.wanted.layer))
+        all.filter(move |i| self.in_sight(i) && of(i))
     }
 
     /// Whether it is where the user could see it. What is not is neither
@@ -164,6 +170,7 @@ impl Server {
                         output,
                         wl_surface: l.wl_surface,
                         made: l.made,
+                        titles: l.titles,
                     },
                     wanted: l.current,
                     mapped: l.mapped,

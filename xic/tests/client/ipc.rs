@@ -44,6 +44,20 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
             shape: shape.to_owned(),
         },
         Event::Refused { name, why } => Seen::SetRefused(format!("{name}: {why}")),
+        Event::Cards { output, chosen } => Seen::Cards {
+            output: output.to_owned(),
+            chosen,
+        },
+        Event::Card {
+            window,
+            x,
+            y,
+            width,
+            height,
+        } => Seen::Card {
+            window,
+            at: (x, y, width, height),
+        },
         Event::Dumped { text, size } => {
             let mut bytes = vec![0; size as usize];
             File::from(text).read_exact_at(&mut bytes, 0).unwrap();

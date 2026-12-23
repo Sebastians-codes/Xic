@@ -88,3 +88,34 @@ fn nothing_to_choose_shows_nothing() {
     assert_eq!(laid_out(&[], 0), Cards::default());
     assert_eq!(laid_out(&windows(2, (100, 100)), 2), Cards::default());
 }
+
+#[test]
+fn the_chosen_ones_ring_is_as_far_from_the_titles_as_the_others_and_touches_nothing() {
+    for (high, shape) in [300, 1080, 2160]
+        .into_iter()
+        .flat_map(|h| [(300, 900), (800, 600), (1600, 500)].map(|s| (h, s)))
+    {
+        let mut cards = Cards::default();
+        let monitor = Size {
+            w: high * 16 / 9,
+            h: high,
+        };
+        cards.lay_out(monitor, &windows(3, shape), 1);
+        let [before, chosen, after] = cards.shown[..] else {
+            panic!("three cards: {cards:?}");
+        };
+        let below = |c: Card<usize>, ring: i32| c.title.loc.y - c.picture.bottom() - ring;
+        assert_eq!(below(chosen, AROUND), below(before, 0), "{high} {shape:?}");
+        assert!(below(before, 0) > 0);
+        assert!(chosen.picture.size.h > before.picture.size.h);
+        assert!(chosen.picture.loc.y - AROUND > cards.panel.loc.y);
+        assert!(chosen.picture.loc.x - AROUND > before.picture.right());
+        assert!(chosen.picture.right() + AROUND < after.picture.loc.x);
+        assert!(chosen.title.bottom() <= cards.panel.bottom());
+        // Nor does a click fall through between a picture and its title.
+        for card in [before, chosen, after] {
+            let (x, y) = (card.title.loc.x + 1, card.title.loc.y - 1);
+            assert_eq!(cards.at(x, y), Some(card.window));
+        }
+    }
+}

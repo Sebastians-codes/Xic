@@ -8,10 +8,10 @@ use layout::{Rect, Size, WindowId, Zoom};
 
 use crate::desktop::Desktop;
 use crate::desktop::clients::Clients;
-use crate::desktop::switcher::cards::{Card, Cards};
+use crate::desktop::switcher::cards::{APART, Card, Cards, RING};
 use crate::render::blur::{Blur, grown};
-use crate::render::scene::{self, Backdrop, Content, Element, Paint, Scene, SurfaceKey};
-use crate::server::{ClientId, WindowRef};
+use crate::render::scene::{self, Backdrop, Content, Element, Paint, Plane, Scene, SurfaceKey};
+use crate::server::{CardsInfo, ClientId, WindowRef};
 use crate::surface::SurfaceId;
 
 /// A choice made sooner than this shows no cards.
@@ -24,9 +24,6 @@ const OVER_BLUR: f32 = 0.6;
 const ALONE: f32 = 0.92;
 const PANEL_RADIUS: i32 = 20;
 const PICTURE_RADIUS: i32 = 10;
-/// The chosen card's ring, and the gap between the two.
-const RING: i32 = 3;
-const APART: i32 = 3;
 
 #[derive(Debug, Default)]
 pub(in crate::desktop) struct Shown {
@@ -119,7 +116,7 @@ impl Desktop {
             self.shown.coming = false;
             self.shown.cards.shown.clear();
             self.peek_at_cards();
-            self.dirty = true;
+            (self.dirty, self.changed) = (true, true);
         }
     }
 
@@ -137,7 +134,24 @@ impl Desktop {
         let at = at.unwrap_or(usize::MAX);
         self.shown.cards.lay_out(size, &self.shown.sizes, at);
         self.peek_at_cards();
-        self.dirty = true;
+        (self.dirty, self.changed) = (true, true);
+    }
+
+    /// Writes for the shell where the cards' titles go.
+    pub(in crate::desktop) fn write_cards(&self, into: &mut CardsInfo) {
+        into.output.clear();
+        into.titles.clear();
+        into.chosen = 0;
+        let monitor = self.monitors.get(self.shown.monitor);
+        let Some(monitor) = monitor.filter(|m| self.shown.on(m.number())) else {
+            return;
+        };
+        into.output.push_str(monitor.connector());
+        let chosen = self.switcher.chosen();
+        into.chosen = chosen.map_or(0, |w| self.number_of(w));
+        let cards = self.shown.cards.shown.iter();
+        let titles = cards.map(|c| (self.number_of(c.window), c.title));
+        into.titles.extend(titles);
     }
 
     /// Has the windows on cards draw though hidden, and no others.
@@ -194,10 +208,12 @@ impl Desktop {
         number: u32,
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
+        mut layers: impl FnMut(Plane, &mut Vec<Element>),
     ) {
-        if !self.shown.on(number) {
+        let monitor = self.monitors.get(number).filter(|_| self.shown.on(number));
+        let Some(monitor) = monitor else {
             return;
-        }
+        };
         let from = scene.elements.len();
         let out = &mut scene.elements;
         panel(out, self.shown.cards.panel, self.look.blur);
@@ -214,6 +230,9 @@ impl Desktop {
                 ));
             }
         }
+        let titles = out.len();
+        layers(Plane::Titles, out);
+        scene::shift(&mut out[titles..], monitor.origin());
         let strength = self.shown.strength(self.now);
         for element in &mut out[from..] {
             element.opacity *= strength;
@@ -232,7 +251,7 @@ impl Desktop {
         let whole = Rect::new(0, 0, size.w, size.h);
         let from = out.len();
         match (
-            self.paint(card.window, &|_| false),
+            self.paint(card.window, &|_| None),
             self.clients.of(card.window),
         ) {
             (Paint::Client { .. }, Some(client)) => {

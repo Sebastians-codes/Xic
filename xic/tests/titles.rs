@@ -1,0 +1,189 @@
+//! The icons and titles of Alt+Tab's cards: xic tells its shell where they
+//! go, and shows over the cards what the shell draws there.
+
+mod client;
+mod panel;
+
+use std::time::Duration;
+
+use client::{Seen, TestClient};
+use wire::proto::xic_shell_v1::{error, req};
+use wire::proto::zwlr_layer_shell_v1::layer;
+use xic::backend::Event;
+use xic::event_loop::{EventLoop, Input};
+use xic::input::bindings::key;
+
+use panel::*;
+
+const TAB: u32 = 15;
+const ALT: u32 = 56;
+const MOD1: u32 = 0x08;
+
+fn alt(server: &mut EventLoop, down: bool) {
+    let mods = if down { MOD1 } else { 0 };
+    for event in [
+        Event::Key {
+            code: ALT,
+            pressed: down,
+        },
+        Event::Modifiers(mods),
+        Event::ModifierState {
+            depressed: mods,
+            latched: 0,
+            locked: 0,
+            group: 0,
+        },
+    ] {
+        server.input(Input::Backend(event));
+    }
+}
+
+fn tap(server: &mut EventLoop, code: u32) {
+    for pressed in [true, false] {
+        server.input(Input::Backend(Event::Key { code, pressed }));
+    }
+}
+
+/// Alt held after a Tab, until the cards have come in.
+fn cards(server: &mut EventLoop) {
+    alt(server, true);
+    tap(server, TAB);
+    for _ in 0..3 {
+        server.advance(Duration::from_millis(120));
+        server.input(Input::Due);
+        server.input(Input::Backend(Event::Frame));
+    }
+}
+
+/// Two windows, and a shell that spoke `version` of the protocol.
+fn choosing(version: u32) -> (EventLoop, Vec<App>, Panel, u32) {
+    let mut server = server();
+    let apps = vec![app(&mut server), app(&mut server)];
+    let mut p = panel(&mut server);
+    let (global, _) = p.c.global("xic_shell_v1").unwrap();
+    let id = p.c.bind(global, "xic_shell_v1", version);
+    p.c.roundtrip(&mut server);
+    p.c.seen.clear();
+    (server, apps, p, id)
+}
+
+type Card = (u32, (i32, i32, i32, i32));
+
+/// What the shell heard of the cards, each time: where, the chosen, and all.
+fn heard(server: &mut EventLoop, c: &mut TestClient) -> Vec<(String, u32, Vec<Card>)> {
+    c.roundtrip(server);
+    let mut told: Vec<(String, u32, Vec<Card>)> = Vec::new();
+    for seen in c.seen.drain(..) {
+        match seen {
+            Seen::Cards { output, chosen } => told.push((output, chosen, Vec::new())),
+            Seen::Card { window, at } => told.last_mut().unwrap().2.push((window, at)),
+            _ => {}
+        }
+    }
+    told
+}
+
+#[test]
+fn the_shell_hears_where_the_titles_go_until_the_cards_go() {
+    let (mut server, _apps, mut p, _) = choosing(5);
+    cards(&mut server);
+    let told = heard(&mut server, &mut p.c);
+    let [(output, chosen, titles)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((output.as_str(), *chosen), ("nested", 1));
+    let windows: Vec<u32> = titles.iter().map(|t| t.0).collect();
+    assert_eq!(windows, [2, 1], "the one in use first");
+    for (_, (x, y, w, h)) in titles {
+        assert!(
+            *x > 0 && *y > SCREEN.1 / 2 && *w > 0 && *h > 0,
+            "{titles:?}"
+        );
+        assert!(x + w < SCREEN.0 && y + h < SCREEN.1);
+    }
+    tap(&mut server, TAB);
+    let told = heard(&mut server, &mut p.c);
+    assert_eq!(told, [("nested".into(), 2, titles.clone())]);
+    alt(&mut server, false);
+    assert_eq!(
+        heard(&mut server, &mut p.c),
+        [(String::new(), 0, Vec::new())]
+    );
+}
+
+#[test]
+fn a_quick_tap_tells_the_shell_of_no_cards() {
+    let (mut server, _apps, mut p, _) = choosing(5);
+    alt(&mut server, true);
+    tap(&mut server, TAB);
+    alt(&mut server, false);
+    server.advance(Duration::from_millis(300));
+    server.input(Input::Due);
+    assert_eq!(heard(&mut server, &mut p.c), []);
+}
+
+#[test]
+fn a_shell_of_the_fourth_version_hears_nothing_of_cards() {
+    let (mut server, _apps, mut p, _) = choosing(4);
+    cards(&mut server);
+    assert_eq!(heard(&mut server, &mut p.c), []);
+    alt(&mut server, false);
+    assert_eq!(heard(&mut server, &mut p.c), []);
+}
+
+/// A yellow surface over the whole monitor, on the overlay layer.
+fn over(server: &mut EventLoop, p: &mut Panel, titles_of: Option<u32>) {
+    let mut a = ask(layer::OVERLAY, ALL, (0, 0), YELLOW);
+    a.zone = -1;
+    let up = p.asked(server, a);
+    if let Some(id) = titles_of {
+        p.c.send(|out| req::titles_surface(out, id, up.surface));
+    }
+    p.show(server, up, YELLOW);
+}
+
+#[test]
+fn the_titles_show_over_the_cards_and_never_without_them() {
+    let (mut server, _apps, mut p, id) = choosing(5);
+    over(&mut server, &mut p, Some(id));
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW, "no cards yet");
+    cards(&mut server);
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW);
+    tap(&mut server, key::ESC);
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+}
+
+#[test]
+fn the_cards_lie_over_the_shells_other_layers() {
+    let (mut server, _apps, mut p, _) = choosing(5);
+    over(&mut server, &mut p, None);
+    assert_eq!(pixel(&mut server, 200, 150), YELLOW);
+    cards(&mut server);
+    assert_ne!(pixel(&mut server, 200, 150), YELLOW);
+}
+
+#[test]
+fn the_titles_never_take_the_pointer() {
+    let (mut server, mut apps, mut p, id) = choosing(5);
+    over(&mut server, &mut p, Some(id));
+    p.c.seen.clear();
+    apps[1].c.seen.clear();
+    let at = window_at(&server);
+    click(&mut server, at.loc.x + 1, at.loc.y + 1);
+    cards(&mut server);
+    point(&mut server, 200, 150);
+    p.c.roundtrip(&mut server);
+    apps[1].c.roundtrip(&mut server);
+    let on = |e: &Seen| matches!(e, Seen::Pointed { .. });
+    assert!(!p.c.seen.iter().any(on), "{:?}", p.c.seen);
+    assert!(apps[1].c.seen.iter().any(on), "{:?}", apps[1].c.seen);
+}
+
+#[test]
+fn a_surface_that_is_no_layer_cannot_hold_the_titles() {
+    let (mut server, _apps, mut p, id) = choosing(5);
+    let surface = p.c.surface(p.s.graphics);
+    p.c.send(|out| req::titles_surface(out, id, surface));
+    p.c.pump(&mut server);
+    assert_eq!(p.c.error(), Some((id, error::NOT_A_LAYER)));
+}

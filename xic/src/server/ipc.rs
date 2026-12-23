@@ -1,6 +1,7 @@
 //! What xic's shell is told of the state, and what it asked that the loop
 //! must answer: the server's side of `xic_shell_v1`.
 
+use layout::Rect;
 use wire::proto::xic_shell_v1::ev;
 
 use super::{ClientId, Cx, Data, Fault, Server, WindowRef};
@@ -11,6 +12,8 @@ const LOCKED_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
 /// And of floating windows.
 const FLOATING_SINCE: u32 = 4;
+/// And of Alt+Tab's cards.
+const CARDS_SINCE: u32 = 5;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -55,6 +58,18 @@ pub struct Asked {
     pub value: String,
 }
 
+/// Alt+Tab's cards as the shell is told of them.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CardsInfo {
+    /// The connector of their monitor; empty while there are none.
+    pub output: String,
+    /// The number of the window chosen.
+    pub chosen: u32,
+    /// The windows, from left to right, and where on the monitor their icons
+    /// and titles go.
+    pub titles: Vec<(u32, Rect)>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub workspaces: Vec<WorkspaceInfo>,
@@ -63,6 +78,7 @@ pub struct Snapshot {
     pub focused_output: String,
     /// The screen is locked and has been seen to be.
     pub locked: bool,
+    pub cards: CardsInfo,
     pub settings: Vec<SettingInfo>,
     /// Counts the changes of the settings, as of when they were written.
     pub settings_version: u64,
@@ -175,6 +191,29 @@ fn tell_settings(
     Ok(news)
 }
 
+/// Sends the cards if they are not `old`'s, all of them; whether they were.
+fn tell_cards(
+    cx: &mut Cx<'_>,
+    object: u32,
+    now: &CardsInfo,
+    old: Option<&CardsInfo>,
+) -> Result<bool, Fault> {
+    let same = old.map_or(now.output.is_empty(), |old| old == now);
+    if !same {
+        cx.send(object, |out| {
+            ev::cards(out, object, &now.output, now.chosen)
+        })?;
+        for &(window, at) in &now.titles {
+            cx.send(object, |out| {
+                ev::card(
+                    out, object, window, at.loc.x, at.loc.y, at.size.w, at.size.h,
+                )
+            })?;
+        }
+    }
+    Ok(!same)
+}
+
 /// Sends what of `now` differs from `old`, or all of it.
 fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) -> Result<(), Fault> {
     let mut news = old.is_none();
@@ -228,6 +267,9 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
         news = true;
         let locked = u32::from(now.locked);
         cx.send(object, |out| ev::locked(out, object, locked))?;
+    }
+    if version >= CARDS_SINCE {
+        news |= tell_cards(cx, object, &now.cards, old.map(|o| &o.cards))?;
     }
     match news {
         true => cx.send(object, |out| ev::done(out, object)),

@@ -87,6 +87,8 @@ pub enum Plane {
     Popups,
     /// What is being dragged: over everything.
     Drag,
+    /// The titles of Alt+Tab's cards, which are over even that.
+    Titles,
 }
 
 /// How a window is to be painted.
