@@ -439,6 +439,15 @@ watches the same: a new input to the build goes into its list. Never try these
 hooks or the session on the real home or login; `tests/session_sh.rs` runs
 them with stand-ins.
 
+The install first keeps the pair the running session was started with, as
+`xic.before` and `xiq.before`; one never tried does not replace it.
+`scripts/xic-back.sh` puts them back, and syncs then leave them until the
+sources of either change. xic and xiq are swapped one after the other under a
+running session, so each must work with the other's last version.
+`scripts/rehearse.sh` goes through all of it nested, with copies of the user's
+settings: run it before a version that changes `xic_shell_v1`, the settings
+files or these scripts is given to the user.
+
 On the tty, a commit the kernel refuses is logged whole (display, flags,
 request), and tried again as a mode set after darkening whatever is not
 already set by us, 100 ms later and then 1 s later (`drm/flips.rs`); a display
