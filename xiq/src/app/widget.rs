@@ -70,7 +70,7 @@ pub const LOOKS: [&str; 4] = ["Card", "Glass", "Clear", "Frosted"];
 /// Apply a background look to a widget's display list (after `card`):
 /// glass makes the card translucent; clear removes it. (The text shadow is
 /// drawn separately, blurred, when the applet is rendered.)
-pub fn apply_look(items: &mut Vec<Item>, look: u8, text_shadow: bool) {
+pub fn apply_look(items: &mut [Item], look: u8, text_shadow: bool) {
     match look {
         LOOK_GLASS => {
             if let Some(Item::Card { color, .. }) = items.first_mut() {
@@ -1360,7 +1360,7 @@ mod tests {
         let frames = [0.0, 0.25, 0.5, 0.75, 1.0];
         let (fw, fh) = (g.w + 8, g.h + 40);
         let mut fb = crate::ui::render::fb::Framebuf::new(fw * frames.len() as u32, fh);
-        fb.view().fill(0xFF_3a_4a_5a);
+        fb.view().fill(0xFF_3A_4A_5A);
         for (k, p) in frames.iter().enumerate() {
             let mut items = crate::bar::calendar::items(&g, &month, g.h, None, &fonts);
             card(&mut items, *p);
@@ -1370,7 +1370,7 @@ mod tests {
             let v = fb.view();
             // the "bar edge" the droplet hangs from
             for x in 0..g.w {
-                v.px[(3 * fw * frames.len() as u32 + k as u32 * fw + x) as usize] = 0xFF_1c_1c_24;
+                v.px[(3 * fw * frames.len() as u32 + k as u32 * fw + x) as usize] = 0xFF_1C_1C_24;
             }
             for y in 0..g.h {
                 for x in 0..g.w {

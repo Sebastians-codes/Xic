@@ -104,7 +104,7 @@ impl Painter {
                 let top = (-b.min.y).ceil() as i32; // px above baseline to bitmap top
                 let mut cov = vec![0u8; (w as usize) * (h as usize)];
                 o.draw(|x, y, v| {
-                    if (x as u32) < w && (y as u32) < h {
+                    if x < w && y < h {
                         cov[(y as usize) * w as usize + x as usize] =
                             (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                     }
