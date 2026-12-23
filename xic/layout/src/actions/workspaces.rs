@@ -62,18 +62,38 @@ impl Layout {
         }
     }
 
-    pub(super) fn overview_focus(&mut self, to: Vertical) {
+    /// Focuses the window above or below: in the column or among the floats,
+    /// and from the last of them the workspace beside this one. False past
+    /// the monitor's last.
+    pub(super) fn focus_along(&mut self, to: Vertical) -> bool {
         let strip = &mut self.workspaces[self.current.0];
-        let at_end = strip.float_focus.is_some()
-            || strip.focused_column().is_none_or(|column| {
-                step(column.focus, column.windows.len(), to == Vertical::Down).is_none()
-            });
-        if !at_end {
-            return self.focus_window(to);
+        if let Some(float) = strip.float_focus {
+            let way = match to {
+                Vertical::Up => (0, -1),
+                Vertical::Down => (0, 1),
+            };
+            if self.focus_float_toward(float, way) {
+                return true;
+            }
+        } else if let Some(column) = strip.columns.get_mut(strip.focus)
+            && let Some(next) = step(column.focus, column.windows.len(), to == Vertical::Down)
+        {
+            column.focus = next;
+            strip.view.follow();
+            return true;
         }
-        if let Some(next) = self.workspace_beside(to) {
+        let beside = self.workspace_beside(to);
+        if let Some(next) = beside {
             self.focus_workspace(next);
         }
+        beside.is_some()
+    }
+
+    /// Where a window goes on to from this workspace: the one beside it, or
+    /// past the monitor's last, what the monitor that way shows.
+    pub(super) fn workspace_on(&self, to: Vertical) -> Option<WorkspaceId> {
+        let across = || self.monitors[self.neighbour_monitor(to.into())?].active;
+        self.workspace_beside(to).or_else(across)
     }
 
     /// The previous or next workspace on the focused monitor; no wrapping.

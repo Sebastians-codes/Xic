@@ -292,7 +292,9 @@ impl Layout {
                 let by = if to == Vertical::Up { -1 } else { 1 };
                 self.scroll_overview(by, now);
             }
-            Action::OverviewFocus(to) => self.overview_focus(to),
+            Action::OverviewFocus(to) => {
+                self.focus_along(to);
+            }
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
             Action::Tune(tune) => self.config.tune(tune),
