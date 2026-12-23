@@ -62,6 +62,20 @@ the M2 layout spec and the default `config.rs`.
 - Under the fullscreen window that has the focus floats are not seen, its own
   dialogs apart.
 
+## Dragging with the mouse
+
+- **Mod+right drag on a tile resizes it:** its column's width by the side
+  nearest the pointer, and in a stack its height by the edge nearest, taking
+  from the window beyond that edge (the only edge with one in the first and
+  last row). The other side stays where it is, except where the strip ends:
+  there it moves, rather than leave a blank. A width so chosen is the
+  user's, as with `Mod+-`; a stack keeps its rows' proportions.
+- A double Mod+right click gives the default width and even rows back.
+- A click without a drag only focuses. The strip does not scroll.
+- The client sees neither the press nor the motion, and is asked for one size
+  at a time. Esc, the window closing or going fullscreen, and locking end a
+  drag. It works through a game's pointer lock.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -89,6 +103,7 @@ the M2 layout spec and the default `config.rs`.
 | Mod+1..9, Mod+0 | focus workspace 1..10 |
 | Mod+Shift+1..0 | move column to workspace 1..10 |
 | Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |
+| Mod+right drag | resize a tile; double click: its default size |
 | Print / Shift+Print | screenshot (region / screen) |
 | Volume, mute, brightness, media keys | `xiq volume/brightness/media …` (also work while locked) |
 | Mic mute | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` (also while locked) |

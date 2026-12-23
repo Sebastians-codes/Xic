@@ -19,7 +19,8 @@ pub struct Placement {
     pub on_screen: bool,
 }
 
-/// Rows share the column's height; the first ones take the leftover pixels.
+/// Rows share the column's height by their shares; the first ones take the
+/// leftover pixels.
 fn rows(screen: &Screen, column: &Column, mut each: impl FnMut(WindowId, Logical, Logical)) {
     if column.fullscreen {
         let m = screen.monitor;
@@ -30,14 +31,24 @@ fn rows(screen: &Screen, column: &Column, mut each: impl FnMut(WindowId, Logical
         return;
     }
     let gaps = screen.config.gaps;
-    let count = column.windows.len() as Logical;
-    let free = (screen.work.size.h - gaps * (count + 1)).max(count);
+    let free = free_height(screen, column.windows.len());
+    let total: f64 = column.windows.iter().map(|&w| column.share(w)).sum();
+    let floor = |w| ((f64::from(free) * column.share(w) / total).floor() as Logical).max(1);
+    let mut left = free - column.windows.iter().map(|&w| floor(w)).sum::<Logical>();
     let mut y = screen.work.loc.y + gaps;
-    for (i, &window) in column.windows.iter().enumerate() {
-        let height = free / count + Logical::from((i as Logical) < free % count);
+    for &window in &column.windows {
+        let extra = Logical::from(left > 0);
+        left -= extra;
+        let height = floor(window) + extra;
         each(window, y, height);
         y += height + gaps;
     }
+}
+
+/// The height `rows` of a column have between them, gaps aside.
+fn free_height(screen: &Screen, rows: usize) -> Logical {
+    let count = rows as Logical;
+    (screen.work.size.h - screen.config.gaps * (count + 1)).max(count)
 }
 
 /// Every tiled window of a workspace with its rectangle and fullscreen state.

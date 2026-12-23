@@ -260,7 +260,9 @@ impl Server {
         self.shared.seat.pointer = now;
         let name = |u: Under| (u.hit.client, u.hit.surface);
         if before.map(name) != now.map(name) {
-            self.reset_cursor();
+            if !self.shared.paced {
+                self.reset_cursor();
+            }
             if let Some(old) = before {
                 self.on_client(old.hit.client, |cx| cx.pointer_crossed(old, false));
             }

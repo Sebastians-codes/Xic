@@ -5,7 +5,7 @@ use std::time::Duration;
 use layout::{Action, Vertical};
 
 use super::Desktop;
-use crate::input::bindings::{self, Command, Session, Spawn};
+use crate::input::bindings::{self, Command, Session, Spawn, key};
 use crate::server::Order;
 
 /// More keys than anyone holds; further binds are not remembered.
@@ -15,6 +15,12 @@ impl Desktop {
     pub(super) fn press(&mut self, code: u32) {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
+        // Esc ends a drag, and is no client's.
+        if code == key::ESC && self.drag_cursor().is_some() {
+            self.cancel_drag();
+            self.swallow(code);
+            return;
+        }
         // No client can keep a bind from us: an inhibitor covers only what
         // needs no Mod, and every bind we have needs it or is a key of its own.
         let command = bindings::press(code, self.held, self.options.alt_is_mod);
@@ -27,9 +33,7 @@ impl Desktop {
             });
             return;
         };
-        if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
-            self.swallowed.push(code);
-        }
+        self.swallow(code);
         // Reaching for Mod takes the pointer back from whoever holds it.
         if bindings::modded(code, &command) {
             self.order(Order::ReleaseHolds);
@@ -50,6 +54,13 @@ impl Desktop {
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
             Command::Quit => self.quit = true,
             Command::Session(ask) => self.asks.push(ask),
+        }
+    }
+
+    /// This key's release is not for the clients either.
+    fn swallow(&mut self, code: u32) {
+        if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
+            self.swallowed.push(code);
         }
     }
 

@@ -55,6 +55,11 @@ impl Cx<'_> {
         let Some(x) = self.resources.shell.get_mut(id) else {
             return Ok(());
         };
+        // While a window is dragged, a client is asked for one size at a
+        // time: the newest goes once it has drawn the last.
+        if self.shared.paced && x.serials.outstanding() {
+            return Ok(());
+        }
         let Kind::Toplevel(t) = &mut x.kind else {
             return Ok(());
         };

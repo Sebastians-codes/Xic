@@ -1,6 +1,7 @@
 //! The one `Action` enum and its dispatch. Each submodule holds one family of
 //! actions; afterwards views are refitted and changes reported.
 
+mod drag;
 mod floating;
 mod focus;
 mod movement;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 use crate::config::Tune;
 use crate::effects::Effect;
-use crate::geom::{Rect, Size};
+use crate::geom::{Logical, Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorInfo, MonitorName};
 
@@ -88,6 +89,17 @@ pub enum Action {
     ShrinkWidth,
     TogglePinFull,
     ToggleFullscreen,
+    /// The pointer drags the edges of a tiled window: its column becomes
+    /// `width` wide, the other side of `edge` staying where it is, and in a
+    /// stack it becomes `height` high at the cost of its neighbour that way.
+    /// The strip does not scroll for it and nothing glides.
+    ResizeTiled {
+        window: WindowId,
+        width: Option<(Horizontal, Logical)>,
+        height: Option<(Vertical, Logical)>,
+    },
+    /// The window's column goes back to the default width and even heights.
+    ResetSize(WindowId),
     /// A window asked to cover its monitor, or to stop.
     SetFullscreen {
         window: WindowId,
@@ -147,6 +159,12 @@ impl Layout {
             Action::TogglePinFull => self.toggle_pin_full(),
             Action::ToggleFullscreen => self.toggle_fullscreen(),
             Action::SetFullscreen { window, on } => self.set_fullscreen(window, on),
+            Action::ResizeTiled {
+                window,
+                width,
+                height,
+            } => self.resize_tiled(window, width, height),
+            Action::ResetSize(window) => self.reset_size(window),
             Action::FocusWorkspace(ws) => self.focus_workspace(ws),
             Action::MoveColumnToWorkspace(ws) => self.move_column_to_workspace(ws),
             Action::MoveWorkspaceToMonitor { workspace, monitor } => {

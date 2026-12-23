@@ -10,7 +10,7 @@ use super::Desktop;
 
 impl Desktop {
     /// The window drawn at a point among the monitors.
-    fn window_at(&self, at: Point) -> Option<WindowId> {
+    pub(super) fn window_at(&self, at: Point) -> Option<WindowId> {
         let monitor = self.monitors.at(at)?;
         let shown = self.layout.shown_on(monitor.name())?;
         let workspace = self.layout.workspace(shown)?;
@@ -33,6 +33,7 @@ impl Desktop {
     }
 
     pub(super) fn lose_pointer(&mut self) {
+        self.cancel_drag();
         (self.pointer, self.over, self.hovered) = (None, None, None);
     }
 
@@ -41,6 +42,9 @@ impl Desktop {
         let on = self.monitors.at(at).map(super::Monitor::number);
         let entered = on != std::mem::replace(&mut self.over, on);
         self.pointer = Some(at);
+        if self.drag_cursor().is_some() {
+            return self.drag_motion(at);
+        }
         if self.follows_mouse && !self.on_popup && !self.grabbed {
             if entered {
                 self.focus_under(at);

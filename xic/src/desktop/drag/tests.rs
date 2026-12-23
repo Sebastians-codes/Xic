@@ -1,0 +1,163 @@
+use std::time::Duration;
+
+use layout::{Rect, Size};
+
+use super::super::Desktop;
+use super::*;
+use crate::backend::Event;
+use crate::desktop::Options;
+use crate::desktop::grab::LEFT;
+use crate::input::bindings::key;
+
+const LOGO: u32 = 0x40;
+const SIZE: Size = Size { w: 1000, h: 600 };
+
+fn desktop(demo: u32) -> Desktop {
+    let mut desktop = Desktop::new(Options {
+        demo,
+        alt_is_mod: false,
+    });
+    send(&mut desktop, Event::Resized(SIZE));
+    desktop
+}
+
+fn send(desktop: &mut Desktop, event: Event) {
+    desktop.handle(event, Duration::from_secs(1));
+}
+
+fn pointer(desktop: &mut Desktop, x: i32, y: i32) {
+    send(desktop, Event::Pointer { x, y });
+}
+
+fn button(desktop: &mut Desktop, code: u32, pressed: bool) {
+    send(desktop, Event::Button { code, pressed });
+}
+
+fn focused(desktop: &Desktop) -> (WindowId, Rect) {
+    let window = desktop.layout().focus().expect("a window");
+    (window, rect(desktop, window))
+}
+
+fn rect(desktop: &Desktop, window: WindowId) -> Rect {
+    desktop.layout().placement(window).expect("placed").rect
+}
+
+/// `Mod` held, the pointer by the right side of the focused window, the
+/// button down: what was pressed.
+fn grabbed(desktop: &mut Desktop) -> (WindowId, Rect) {
+    let (window, r) = focused(desktop);
+    send(desktop, Event::Modifiers(LOGO));
+    pointer(desktop, r.loc.x + r.size.w - 10, r.loc.y + 10);
+    button(desktop, RIGHT, true);
+    (window, r)
+}
+
+#[test]
+fn mod_and_the_right_button_resize_the_tile_one_change_a_picture() {
+    let mut desktop = desktop(1);
+    let (window, before) = grabbed(&mut desktop);
+    assert!(desktop.drag_cursor().is_some());
+    let (x, y) = (before.loc.x + before.size.w - 10, before.loc.y + 10);
+    let applied = desktop.applied();
+    for dx in 1..=80 {
+        pointer(&mut desktop, x - dx, y);
+    }
+    // The first motion past the threshold, and nothing more until a frame.
+    assert_eq!(desktop.applied(), applied + 1);
+    assert!(desktop.animating(), "a frame is asked for");
+    send(&mut desktop, Event::Frame);
+    assert_eq!(rect(&desktop, window).size.w, before.size.w - 80);
+    button(&mut desktop, RIGHT, false);
+    assert_eq!(desktop.drag_cursor(), None);
+}
+
+#[test]
+fn a_click_without_motion_only_focuses() {
+    let mut desktop = desktop(2);
+    let (first, _) = focused(&desktop);
+    let sizes: Vec<_> = windows(&desktop);
+    grabbed(&mut desktop);
+    button(&mut desktop, RIGHT, false);
+    assert_eq!(windows(&desktop), sizes);
+    assert_eq!(focused(&desktop).0, first);
+}
+
+fn windows(desktop: &Desktop) -> Vec<Rect> {
+    let layout = desktop.layout();
+    let current = layout.workspace(layout.current_workspace()).unwrap();
+    let all = current.columns().iter().flat_map(|c| c.windows());
+    all.map(|&w| rect(desktop, w)).collect()
+}
+
+#[test]
+fn the_press_and_release_are_the_drags_alone() {
+    let mut desktop = desktop(1);
+    let mut orders = Vec::new();
+    desktop.take_orders(&mut orders);
+    orders.clear();
+    grabbed(&mut desktop);
+    button(&mut desktop, LEFT, true);
+    button(&mut desktop, LEFT, false);
+    button(&mut desktop, RIGHT, false);
+    desktop.take_orders(&mut orders);
+    let buttons = orders.iter().any(|o| matches!(o, Order::Button { .. }));
+    assert!(!buttons, "{orders:?}");
+}
+
+#[test]
+fn accepts_mod_alone_and_rejects_other_modifiers() {
+    for (mask, drags) in [(LOGO, true), (LOGO | 0x01, false), (0, false)] {
+        let mut desktop = desktop(1);
+        let (_, r) = focused(&desktop);
+        send(&mut desktop, Event::Modifiers(mask));
+        pointer(&mut desktop, r.loc.x + 10, r.loc.y + 10);
+        button(&mut desktop, RIGHT, true);
+        assert_eq!(desktop.drag_cursor().is_some(), drags, "{mask:#x}");
+    }
+}
+
+#[test]
+fn a_double_click_gives_the_default_width_back() {
+    let mut desktop = desktop(1);
+    let (window, before) = grabbed(&mut desktop);
+    pointer(&mut desktop, before.loc.x + 100, before.loc.y + 10);
+    button(&mut desktop, RIGHT, false);
+    assert!(rect(&desktop, window).size.w < before.size.w);
+    for _ in 0..2 {
+        grabbed(&mut desktop);
+        button(&mut desktop, RIGHT, false);
+    }
+    assert_eq!(rect(&desktop, window).size.w, before.size.w);
+}
+
+#[test]
+fn escape_locking_fullscreen_and_closing_end_a_drag() {
+    let ends: [fn(&mut Desktop, WindowId); 4] = [
+        |desktop, _| {
+            let pressed = true;
+            send(
+                desktop,
+                Event::Key {
+                    code: key::ESC,
+                    pressed,
+                },
+            );
+        },
+        |desktop, _| desktop.set_locked(true),
+        |desktop, window| desktop.apply(Action::SetFullscreen { window, on: true }),
+        |desktop, window| desktop.apply(Action::CloseWindow(window)),
+    ];
+    for (at, end) in ends.into_iter().enumerate() {
+        let mut desktop = desktop(2);
+        let (window, _) = grabbed(&mut desktop);
+        end(&mut desktop, window);
+        assert_eq!(desktop.drag_cursor(), None, "{at}");
+        let mut orders = Vec::new();
+        desktop.take_orders(&mut orders);
+        orders.clear();
+        button(&mut desktop, RIGHT, false);
+        desktop.take_orders(&mut orders);
+        let buttons = orders.iter().any(|o| matches!(o, Order::Button { .. }));
+        assert!(!buttons, "{at}: {orders:?}");
+    }
+}

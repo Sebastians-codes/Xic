@@ -5,7 +5,9 @@
 mod animate;
 mod clients;
 mod direct;
+mod drag;
 pub mod fades;
+pub mod grab;
 mod ipc;
 mod keys;
 mod locked;
@@ -60,6 +62,7 @@ pub struct Desktop {
     /// Some client holds a popup grab: the focus does not follow the pointer.
     grabbed: bool,
     repeat: Repeat,
+    grab: grab::Grab,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -129,6 +132,7 @@ impl Desktop {
             on_popup: false,
             grabbed: false,
             repeat: Repeat::default(),
+            grab: Default::default(),
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -177,7 +181,7 @@ impl Desktop {
 
     /// Whether something is moving, so that frames are needed without input.
     pub fn animating(&self) -> bool {
-        self.layout.animating() || self.fades.active()
+        self.layout.animating() || self.fades.active() || self.grab.wants_frame()
     }
 
     /// Puts the pointer somewhere, as an unlocked client asked.
@@ -276,6 +280,9 @@ impl Desktop {
             Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
             Event::PointerLeft => {}
             Event::Button { code, pressed } => {
+                if self.drag_button(code, pressed) {
+                    return;
+                }
                 if pressed {
                     self.pressed_to_focus();
                 }
@@ -295,11 +302,13 @@ impl Desktop {
                 v120,
             } => self.scroll(horizontal, value, v120),
             // The next frame of whatever moves.
-            Event::Frame if self.animating() => {
-                self.apply(Action::Tick);
-                self.hold_frame();
+            Event::Frame => {
+                self.drag_frame(number);
+                if self.layout.animating() || self.fades.active() {
+                    self.apply(Action::Tick);
+                    self.hold_frame();
+                }
             }
-            Event::Frame => {}
             Event::Presented { refresh, .. } => self.measured(number, refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
             Event::Darkened => {}
@@ -364,6 +373,7 @@ impl Desktop {
         self.clients.acted(deed, held);
         self.dirty = true;
         self.changed |= action_is_news;
+        self.drag_checked();
         self.settle_fades();
         // A demo window closes as soon as it is asked to.
         if let Some(window) = closing {

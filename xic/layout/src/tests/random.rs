@@ -91,7 +91,12 @@ impl Run {
     }
 
     fn arrange(&mut self) -> Action {
-        match self.rng.below(9) {
+        match self.rng.below(11) {
+            9 => self.resize(),
+            10 => match self.window() {
+                Some(window) => Action::ResetSize(window),
+                None => Action::OpenWindow,
+            },
             0 => Action::MoveColumn {
                 to: self.side(),
                 cross: self.rng.below(2) == 0,
@@ -103,6 +108,19 @@ impl Run {
             6 => Action::ShrinkWidth,
             7 => Action::TogglePinFull,
             _ => Action::ToggleFullscreen,
+        }
+    }
+
+    fn resize(&mut self) -> Action {
+        let Some(window) = self.window() else {
+            return Action::OpenWindow;
+        };
+        let width = (self.side(), self.rng.below(3000) as i32 - 200);
+        let height = (self.vertical(), self.rng.below(2000) as i32 - 200);
+        Action::ResizeTiled {
+            window,
+            width: (self.rng.below(3) > 0).then_some(width),
+            height: (self.rng.below(3) > 0).then_some(height),
         }
     }
 
