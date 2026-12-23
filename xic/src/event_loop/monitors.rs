@@ -19,6 +19,10 @@ impl EventLoop {
         if let Event::Relative(motion) = event {
             self.server.user_active();
             self.server.relative_motion(motion);
+            // A host sends one of nothing as it lets a lock go.
+            if motion.by != [0, 0] || motion.raw != [0, 0] {
+                self.desktop.mouse_stirred();
+            }
             return;
         }
         let event = self.desktop.in_logical(number, event);

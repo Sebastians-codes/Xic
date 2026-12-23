@@ -965,7 +965,9 @@ shape it lacks and xic's own arrow (`render/arrow.rs`) where it has none.
 Nested, the host draws it.
 After a key typed or `CURSOR_HIDES_AFTER` without the mouse the picture is left
 out (`desktop/hiding.rs`, pure): one wake, set by the first motion and looking
-at the last when it runs out, never one set anew per report.
+at the last when it runs out, never one set anew per report. A key that moves
+the focus takes the pointer to where that window comes to rest
+(`desktop/jump.rs`, `Layout::resting`), a warp like a client's unlock hint.
 Several monitors exist too. A backend plugs them in and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
 it reports of one; all recorded), each with its place, scale and rate. Each
 has its workspaces (the declared ones belong to SPEC.md's monitors, the panel
