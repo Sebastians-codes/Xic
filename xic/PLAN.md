@@ -37,9 +37,9 @@ A Wayland compositor for daily use and gaming:
   `cargo run --bin xic-gpu` shows all this.
 - Linux 7.3 (atomic async page flips are available).
 - Session starts from a TTY (shell profile autostart); no display manager.
-- Portals: gtk, gnome, kde, hyprland are installed. Screenshots and screen
-  sharing use `xdg-desktop-portal-wlr` on top of xic's screen-capture protocol;
-  file pickers use the gtk portal. xic ships `xic-portals.conf`.
+- Portals: gtk, gnome, kde, hyprland are installed. Screen sharing is xic's own
+  (`xic portal`), screenshots use `xdg-desktop-portal-wlr`, both on top of xic's
+  screen-capture protocol; file pickers use the gtk portal. xic ships `xic-portals.conf`.
 
 Layout works in logical coordinates from day one (scale 1 today), so
 fractional scaling later is a renderer change, not a layout rewrite.
@@ -196,8 +196,8 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   trusted, and trust is fixed when a client connects. Such a program also gets
   `WAYLAND_DISPLAY` naming the public socket, for what it launches. It must
   connect before it forks: libwayland closes and forgets its socket only then.
-  The one exception is the screen-share portal, which forks the programs that
-  take screenshots and choose a monitor: it gets as `WAYLAND_DISPLAY` a
+  The one exception is the portals, which start the programs that take
+  screenshots and choose a monitor: they get as `WAYLAND_DISPLAY` a
   listening socket of its own in an owner-only folder
   (`xic-<wayland name>-portal/`), whose clients see screen capture and the
   layer shell, no other privileged global. A process of the same user that
@@ -947,9 +947,13 @@ boots into xic, niri stays installed as the fallback.
   under a bus of its own (`dbus-run-session`, `XIC_NESTED_BUS=1`) it tells
   that. Portals: `xic-portals.conf`, gtk for file choosers and settings.
 - **Screen capture:** `ext-image-copy-capture-v1` with monitors as sources
-  (no windows, no cursor on its own), for `xdg-desktop-portal-wlr`, which xic
-  starts itself on the tty and in a nested xic with its own bus, and which
-  `xic-portals.conf` names for ScreenCast and Screenshot.
+  (no windows, no cursor on its own), for two portals xic starts itself on the
+  tty: `xic portal` (`backend/screencast/`), our own process for ScreenCast,
+  and `xdg-desktop-portal-wlr` for Screenshot. `xic-portals.conf` names both;
+  `ScreenCast=wlr` there goes back to the packaged one. A share is its own
+  connection to xic and to PipeWire, so one that fails ends alone; pictures go
+  from the GPU into the viewer's buffer without a copy, no more of them than
+  the viewer asks for.
 
 What was asked for before switching, still to be proven in daily use:
 - M0–M8 done with their proofs (M8 too: rounded corners, opacity and blur

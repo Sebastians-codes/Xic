@@ -20,7 +20,7 @@ use super::image::extent;
 use super::pipeline::FORMAT;
 use super::{Error, call, import};
 
-pub use library::{Gbm, LIBRARY};
+pub use library::{Buffer, Gbm, LIBRARY};
 
 /// Has the buffers allocated on `card`, the descriptor of the display that
 /// scans them out, rather than on the GPU's render node. To be said before the

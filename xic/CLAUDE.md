@@ -300,11 +300,17 @@ about 530 ms: `--pace` draws nothing for its last half second.
 Print and Shift+Print (`config::command`) run slurp and grim with
 `XIC_CAPTURE_DISPLAY` naming the portal's socket, the only way they may
 capture; `WAYLAND_DISPLAY` stays the public one, and neither works while locked.
-`xdg-desktop-portal-wlr` (`config::PORTAL`) gets `Trust::Portal` clients
-through a socket of its own (`backend/portal.rs`). A second frame made
+The portals get `Trust::Portal` clients through a socket made for them
+(`backend/portal.rs`): ours for screen sharing (`config::SCREENCAST`, `xic
+portal`, `backend/screencast/`), `xdg-desktop-portal-wlr` for screenshots
+(`config::PORTAL`). Ours draws into any buffer no viewer holds, whatever order
+they come back in: the packaged one tries only the next in line, which halved
+Discord's frame rate, and crashes when stopped with none free. A nested xic
+starts ours with `XIC_PORTAL=own`. PipeWire's records are shared memory whose
+layout belongs to its version: one of another version ends the share. A second frame made
 while one waits takes its place with nothing said of the first, against the
-protocol: that portal does it, and either an error or `failed` ends its share.
-A `gst-launch` consumer that shows one frame and stops is not xic's: the portal
+protocol: the packaged portal does it, and either an error or `failed` ends its share.
+A `gst-launch` consumer that shows one frame and stops is not xic's: the packaged portal
 queued its paused stream's first buffer with timestamp 0, which `pipewiresrc`
 takes as the stream's start.
 

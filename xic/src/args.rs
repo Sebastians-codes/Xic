@@ -15,6 +15,8 @@ pub const USAGE: &str =
                                       machine's display (scripts/tty-run.sh)
        xic --backend tty --probe      list its graphics cards, monitors and
                                       input devices
+       xic portal                     answer programs that want to share the
+                                      screen (xic starts this itself)
        xic vt-restore                 give this terminal back to the console
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
@@ -38,6 +40,8 @@ pub enum Command {
     Version,
     /// Run on this virtual terminal; `probe` to only list what is there.
     Tty { probe: bool },
+    /// Answer for screen sharing, beside a running xic.
+    Portal,
     /// Give the terminal back to the console, for an xic that could not.
     RestoreTerminal,
     Replay {
@@ -61,6 +65,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
                 _ => return Err("--backend takes nested or tty".to_owned()),
             },
             "--version" if demo == 0 && !chosen => return alone_as(args, Command::Version),
+            "portal" if demo == 0 && !chosen => return alone_as(args, Command::Portal),
             "vt-restore" if demo == 0 && !chosen => {
                 return alone_as(args, Command::RestoreTerminal);
             }
@@ -177,6 +182,8 @@ mod tests {
         let tty = |probe| Ok(Command::Tty { probe });
         assert_eq!(parsed(&["--backend", "tty"]), tty(false));
         assert_eq!(parsed(&["--backend", "tty", "--probe"]), tty(true));
+        assert_eq!(parsed(&["portal"]), Ok(Command::Portal));
+        assert!(parsed(&["portal", "now"]).is_err());
     }
 
     #[test]

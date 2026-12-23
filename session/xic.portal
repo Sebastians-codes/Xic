@@ -1,0 +1,5 @@
+# xic's own screen sharing (`xic portal`), which xic starts itself.
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.xic
+Interfaces=org.freedesktop.impl.portal.ScreenCast;
+UseIn=xic;

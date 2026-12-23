@@ -385,8 +385,8 @@ pub const SESSION: [Privileged; 1] = [Privileged {
     way: Way::Handed,
 }];
 
-/// Started with a session that has a D-Bus session bus of its own: screen
-/// sharing and screenshots. `-r` takes the bus name from one left over.
+/// Started with a session that has a D-Bus session bus of its own: screenshots,
+/// and screen sharing should ours fail. `-r` takes the bus name from one left over.
 pub const PORTAL: Privileged = Privileged {
     name: "the screen-share portal",
     argv: &["/usr/lib/xdg-desktop-portal-wlr", "-r"],
@@ -394,6 +394,22 @@ pub const PORTAL: Privileged = Privileged {
     keep: Keep::Running,
     way: Way::Listening,
 };
+
+/// Our own, for screen sharing: this same program, whatever has been installed
+/// since. The desktop's `xic-portals.conf` says which of the two is asked.
+/// Without a session bus of its own, xic starts it if [`PORTAL_VARIABLE`] says
+/// `own`.
+pub const SCREENCAST: Privileged = Privileged {
+    name: "xic's own screen-share portal",
+    argv: &["/proc/self/exe", "portal"],
+    enabled: SCREEN_CAPTURE,
+    keep: Keep::Running,
+    way: Way::Listening,
+};
+pub const PORTAL_VARIABLE: &str = "XIC_PORTAL";
+
+/// Has the user click the monitor to share, and prints its connector.
+pub const CHOOSER: [&str; 5] = ["slurp", "-o", "-r", "-f", "%o"];
 
 /// How programs reach the compositor xic itself runs under, taken from
 /// everything it starts: nothing in xic may drive the host.

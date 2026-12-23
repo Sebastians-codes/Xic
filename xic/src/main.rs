@@ -16,6 +16,7 @@ use xic::backend::limits;
 use xic::backend::log_writer;
 use xic::backend::nested::{Nested, host_socket};
 use xic::backend::priority;
+use xic::backend::screencast;
 use xic::backend::signals::Signals;
 use xic::backend::tty::{
     self,
@@ -50,6 +51,7 @@ fn main() -> ExitCode {
         Command::Run { demo, chosen } if demo == 0 && !chosen && on_a_terminal() => tty(false),
         Command::Run { demo, .. } => nested(demo),
         Command::Tty { probe } => tty(probe),
+        Command::Portal => screencast::run(),
         Command::RestoreTerminal => vt::restore(),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
         Command::Version => say_version(),
@@ -196,6 +198,10 @@ fn serve(
         server.start_session(&config::SESSION, x11);
         if own_bus && config::PORTAL.enabled {
             server.run_privileged(&config::PORTAL);
+        }
+        let asked = std::env::var(config::PORTAL_VARIABLE).is_ok_and(|v| v == "own");
+        if (own_bus || asked) && config::SCREENCAST.enabled {
+            server.run_privileged(&config::SCREENCAST);
         }
         let ready = std::env::var(config::ON_READY_VARIABLE).ok();
         if let Some(script) = ready.filter(|s| !s.is_empty()) {

@@ -39,7 +39,7 @@ fn signalled(fd: &File) -> bool {
 }
 
 /// The server's side: what it shares, and what it says.
-struct Server {
+pub(crate) struct Server {
     link: Link,
     speaker: Speaker,
     ours: OwnedFd,
@@ -76,13 +76,9 @@ fn record(id: u32, version: u32) -> OwnedFd {
 }
 
 impl Server {
-    fn new(version: u32) -> (Self, Feed) {
+    /// The server alone, and the socket to it.
+    pub(crate) fn alone(version: u32) -> (Self, UnixStream) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let names = Names {
-            application: "xic",
-            stream: "a screen",
-        };
-        let feed = Feed::new(ours, names, SCREEN, vec![7]).unwrap();
         let server = Server {
             link: Link::new(theirs).unwrap(),
             speaker: Speaker::default(),
@@ -92,7 +88,28 @@ impl Server {
             start: eventfd(),
             viewer: eventfd(),
         };
+        (server, ours)
+    }
+
+    fn new(version: u32) -> (Self, Feed) {
+        let (server, ours) = Server::alone(version);
+        let names = Names {
+            application: "xic",
+            stream: "a screen",
+        };
+        let feed = Feed::new(ours, names, SCREEN, vec![7]).unwrap();
         (server, feed)
+    }
+
+    /// Agrees on `picture` in shared memory.
+    pub(crate) fn agree(&mut self, picture: Picture) {
+        self.say((object::NODE, 7), Vec::new(), |w| {
+            w.int(1);
+            w.int(0);
+            w.id(parameter::id::FORMAT);
+            w.int(0);
+            parameter::offer(w, picture, Layouts::Plain);
+        });
     }
 
     fn say(&mut self, call: (u32, u8), fds: Vec<OwnedFd>, fill: impl FnOnce(&mut Writer)) {
@@ -111,7 +128,7 @@ impl Server {
     }
 
     /// All a stream hears until a viewer is linked.
-    fn begin(&mut self) {
+    pub(crate) fn begin(&mut self) {
         let ints = |w: &mut Writer, all: &[i32]| all.iter().for_each(|&v| w.int(v));
         let copy = |fd: &dyn AsFd| fd.as_fd().try_clone_to_owned().unwrap();
         let shared = [copy(&self.ours), copy(&self.theirs), copy(&self.buffers)];
@@ -142,7 +159,7 @@ impl Server {
     }
 
     /// Four buffers with a header and a counter, and where pictures go.
-    fn link(&mut self) {
+    pub(crate) fn link(&mut self) {
         let ints = |w: &mut Writer, all: &[i32]| all.iter().for_each(|&v| w.int(v));
         self.say((object::NODE, 8), Vec::new(), |w| {
             ints(w, &[1, 0, -1, 1, 4]);
@@ -166,7 +183,7 @@ impl Server {
         self.command(2);
     }
 
-    fn command(&mut self, number: u32) {
+    pub(crate) fn command(&mut self, number: u32) {
         self.say((object::NODE, 4), Vec::new(), |w| {
             w.object(0x30002, number, |_| {});
         });
@@ -174,7 +191,7 @@ impl Server {
 
     /// The viewer runs: takes what there is, and says so. Holds it if
     /// `hold`.
-    fn view(&self, hold: bool) -> Option<usize> {
+    pub(crate) fn view(&self, hold: bool) -> Option<usize> {
         assert!(signalled(&self.viewer), "the viewer was not signalled");
         let shared = whole(&self.buffers, 512);
         let words = shared.words();
@@ -275,13 +292,7 @@ fn buffers_are_described_before_the_server_hears_we_are_through() {
     let (mut server, mut feed) = Server::new(1);
     server.link.read().unwrap();
     while server.link.next().unwrap().is_some() {}
-    server.say((object::NODE, 7), Vec::new(), |w| {
-        w.int(1);
-        w.int(0);
-        w.id(parameter::id::FORMAT);
-        w.int(0);
-        parameter::offer(w, SCREEN, Layouts::Plain);
-    });
+    server.agree(SCREEN);
     server.say((object::CORE, 2), Vec::new(), |w| {
         w.int(2);
         w.int(9);

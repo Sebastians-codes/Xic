@@ -34,6 +34,7 @@ pub mod priority;
 pub mod random;
 #[allow(unsafe_code)]
 pub mod satellite;
+pub mod screencast;
 pub mod session;
 #[allow(unsafe_code)]
 pub mod shm;
