@@ -228,7 +228,10 @@ fn the_chosen_card_has_the_ring_around_its_picture() {
     let card = |c: &&Card<WindowId>| c.window == chosen;
     let picture = desktop.shown.cards.shown.iter().find(card).unwrap().picture;
     let elements = elements(&mut desktop);
-    let framed = |e: &&Element| matches!(e.content, Content::Border(_) | Content::Gradient { .. });
+    let framed = |e: &&Element| match e.content {
+        Content::Border(width) | Content::Gradient { width, .. } => width == RING,
+        _ => false,
+    };
     let ring = elements.iter().rfind(framed).unwrap();
     let r = ring.rect;
     // A picture's own shape may leave a pixel to its card's.
@@ -248,4 +251,37 @@ fn a_fullscreen_window_is_not_scanned_out_under_the_cards() {
     assert!(!desktop.may_scan_out(OWN));
     tap(&mut desktop, key::ESC, ms(1200));
     assert!(desktop.may_scan_out(OWN));
+}
+
+#[test]
+fn a_button_whose_release_never_comes_is_forgotten_with_the_pointer() {
+    let mut desktop = choosing(3);
+    desktop.handle(Event::Pointer { x: 5, y: 5 }, ms(1130));
+    let code = BTN_LEFT;
+    let pressed = true;
+    desktop.handle(Event::Button { code, pressed }, ms(1130));
+    assert_eq!(desktop.shown.taken, [code]);
+    desktop.lose_pointer();
+    assert!(
+        !desktop.card_button(code, false),
+        "a later one is no card's"
+    );
+}
+
+#[test]
+fn every_card_has_a_faint_edge_right_around_its_picture() {
+    let mut desktop = choosing(3);
+    wait(&mut desktop, ms(1300));
+    desktop.handle(Event::Frame, ms(1300));
+    let elements = elements(&mut desktop);
+    let line = Content::Border(OVERVIEW_BACKDROP_LINE.0);
+    let edges = elements
+        .iter()
+        .filter(|e| e.content == line && (e.colour, e.opacity) == OVERVIEW_BACKDROP_EDGE);
+    let edges: Vec<Rect> = edges.map(|e| e.rect).collect();
+    assert_eq!(edges.len(), 3);
+    for edge in edges {
+        let within = |e: &&Element| e.clip == Some(edge);
+        assert!(elements.iter().any(|e| within(&e)), "{edge:?}");
+    }
 }

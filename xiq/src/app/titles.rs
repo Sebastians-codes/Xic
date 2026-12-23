@@ -1,6 +1,6 @@
 //! The icons and titles of the windows a compositor shows as cards to choose
-//! among (Alt+Tab on xic, which draws everything else of them): one surface
-//! as wide as the monitor over the row the titles go in. The compositor is
+//! among (Alt+Tab and the overview on xic, which draws everything else of
+//! them): one surface as wide as the monitor over the rows the titles go in. The compositor is
 //! told which surface it is, and shows it over the cards and at no other
 //! time. No buffers are kept while there are no cards.
 
@@ -16,7 +16,8 @@ const ICON: u32 = 20;
 const TEXT: f32 = 13.0;
 const GAP: u32 = 8;
 
-/// The row the titles are in: its top and height, in the compositor's units.
+/// The rows the titles are in, from the first's top: top and height, in the
+/// compositor's units.
 fn row(cards: &Cards) -> Option<(i32, i32)> {
     let top = cards.titles.iter().map(|t| t.at[1]).min()?;
     let bottom = cards.titles.iter().map(|t| t.at[1].saturating_add(t.at[3])).max()?;
@@ -30,8 +31,9 @@ fn icon_size(h: u32) -> u32 {
 }
 
 /// A title in its place, with its icon if there is one: both in the middle
-/// of the card, cut to its width. `x` and `w` are layout units.
-fn title(t: &CardTitle, icon: Option<&crate::launcher::icons::Pixels>, (x, w, h): (u32, u32, u32), fonts: &FontSet, out: &mut Vec<Item>) {
+/// of the card, cut to its width. All in layout units, `y` from the surface's
+/// top.
+fn title(t: &CardTitle, icon: Option<&crate::launcher::icons::Pixels>, (x, y, w, h): (u32, u32, u32, u32), fonts: &FontSet, out: &mut Vec<Item>) {
     let side = icon_size(h);
     let beside = if icon.is_some() { side + GAP } else { 0 };
     let size = TEXT.min(h as f32 * 0.47);
@@ -40,10 +42,10 @@ fn title(t: &CardTitle, icon: Option<&crate::launcher::icons::Pixels>, (x, w, h)
     let long = fonts.measure(Family::Sans, &text, size, 0.0).min(w.saturating_sub(beside));
     let x = x + w.saturating_sub(beside + long) / 2;
     if let Some(px) = icon {
-        out.push(Item::Image { rect: Rect::new(x, h.saturating_sub(side) / 2, side, side), radius: 0.0, px: px.clone() });
+        out.push(Item::Image { rect: Rect::new(x, y + h.saturating_sub(side) / 2, side, side), radius: 0.0, px: px.clone() });
     }
     out.push(Item::Text {
-        rect: Rect::new(x + beside, 0, long, h),
+        rect: Rect::new(x + beside, y, long, h),
         text,
         color: if t.chosen { CHOSEN } else { OTHERS },
         size,
@@ -105,6 +107,12 @@ impl AppState {
             }
             (d.surf.surface, d.surf.layer, d.pos) = (Some(surface), Some(layer), None);
         }
+        // A mapped one is not resized: it is mapped anew.
+        if d.drawn_h.is_some() && d.pos.is_some_and(|p| p.1 != high) {
+            d.drawn_h = None;
+            d.surf.unmap();
+            d.pos = None;
+        }
         // Again after an unmap, which forgets it all.
         if d.pos != Some((top, high)) {
             if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
@@ -140,14 +148,16 @@ impl AppState {
             return;
         }
         let s = self.outs[i].ui_scale();
-        let h = (row.1 as f32 / s).round() as u32;
-        let icons = self.title_icons(up(icon_size(h), s));
+        let units = |v: i32| (v.max(0) as f32 / s).round() as u32;
+        // One title is as high as another.
+        let high = self.cards.titles.first().map_or(0, |t| units(t.at[3]));
+        let icons = self.title_icons(up(icon_size(high), s));
         let AppState { fonts, outs, shm, comp, cards, .. } = self;
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
-        let units = |v: i32| (v.max(0) as f32 / s).round() as u32;
         let mut items = Vec::new();
         for (t, icon) in cards.titles.iter().zip(&icons) {
-            title(t, icon.as_ref(), (units(t.at[0]), units(t.at[2]), h), fonts, &mut items);
+            let at = (units(t.at[0]), units(t.at[1] - row.0), units(t.at[2]), units(t.at[3]));
+            title(t, icon.as_ref(), at, fonts, &mut items);
         }
         let d = outs[i].drop_mut(Kind::Titles);
         let changed = crate::ui::scene::damage(&d.surf.prev_items, &items, fonts);
@@ -162,7 +172,7 @@ impl AppState {
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
         });
         if committed {
-            d.drawn_h = Some(h);
+            d.drawn_h = Some(units(row.1));
             d.surf.prev_items = items;
         }
     }
@@ -181,7 +191,7 @@ mod tests {
         let fonts = crate::ui::scene::test_fonts();
         let px = std::sync::Arc::new(vec![0u32; 400]);
         let mut out = Vec::new();
-        title(t, icon.then_some(&px), (50, 100, 28), &fonts, &mut out);
+        title(t, icon.then_some(&px), (50, 0, 100, 28), &fonts, &mut out);
         let mut said = String::new();
         let rects = out.iter().map(|i| match i {
             Item::Image { rect, .. } => *rect,
@@ -222,6 +232,16 @@ mod tests {
         cards.titles.truncate(1);
         assert_eq!(row(&cards), None, "no height");
         assert_eq!(row(&Cards::default()), None);
+    }
+
+    #[test]
+    fn titles_of_several_rows_each_stand_in_their_own() {
+        let cards = Cards { output: "nested".into(), titles: vec![card("a", [10, 100, 80, 28], false), card("b", [10, 400, 80, 28], false)] };
+        assert_eq!(row(&cards), Some((100, 328)));
+        let fonts = crate::ui::scene::test_fonts();
+        let mut out = Vec::new();
+        title(&cards.titles[1], None, (10, 300, 80, 28), &fonts, &mut out);
+        assert!(matches!(&out[..], [Item::Text { rect, .. }] if rect.y == 300 && rect.h == 28));
     }
 
     #[test]

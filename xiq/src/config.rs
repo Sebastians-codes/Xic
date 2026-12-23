@@ -59,6 +59,17 @@ pub const SANS_FONTS: [&str; 8] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 ];
+/// For what a family's own font has no glyph of: arrows and signs, Greek to
+/// Georgian, then Chinese, Japanese and Korean. Opened when first needed.
+pub const FALLBACK_FONTS: [&str; 7] = [
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
+];
 /// Sizes are em sizes in px, like Qt's `font.pixelSize`.
 pub const CLOCK_SIZE: f32 = 21.0;
 pub const DATE_SIZE: f32 = 11.0;

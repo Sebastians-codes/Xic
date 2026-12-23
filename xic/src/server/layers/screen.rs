@@ -30,6 +30,9 @@ fn name(item: &Item<Key>) -> (ClientId, u32) {
 #[derive(Debug, Default)]
 pub struct Layers {
     pub(super) made: u64,
+    /// Counts the commits of the surfaces that have the titles of Alt+Tab's
+    /// cards, and those that went.
+    pub titles_changes: u64,
     /// Something changed since they were arranged.
     pub dirty: bool,
     /// Bottom layer first, and within a layer the oldest. Reused.
@@ -54,6 +57,7 @@ impl Layers {
     /// A client is gone.
     pub fn gone(&mut self, client: ClientId) {
         if self.list.iter().any(|i| i.key.client == client) {
+            self.titles_changes += 1;
             self.list.retain(|i| i.key.client != client);
             self.dirty = true;
         }

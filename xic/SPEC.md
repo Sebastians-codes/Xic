@@ -139,23 +139,42 @@ the M2 layout spec and the default `config.rs`.
 ## Overview
 
 Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
-one above another, each strip as it is, over the dimmed wallpaper; windows
-stay live. The same keys, Esc or a click on empty space leave. A click on a
-window focuses it and leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and
-down a column and on to the next workspace, Enter leaves where the focus is,
-and the wheel brings another workspace to the middle. Left drag (with or
-without Mod) carries a window, small, under the pointer to another place,
-strip or workspace; a float stays one. Dropped on no workspace it goes back,
-as it does if the overview closes first. Meanwhile no app on that monitor
-gets keys, clicks or the pointer; bars and other layers work as ever, and on
-another monitor, once the pointer or the focus is there, so do apps and keys.
-Four fingers up while it closes turn it round where it is, and closing it some
-other way ends their say. Print picks a region or the monitor over it, no
-window. Opening a
-terminal, the launcher or a picker, Alt+Tab and locking close it first; the
-overview never opens on a locked screen. A
+one above another: those with windows, the focused one and, if that has
+windows, one empty one to drop on (the next under the last, or else over the
+first). Each is drawn with its strip as it is, over the dimmed wallpaper;
+windows stay live and keep their sizes. How small depends on what there is
+to show: with one workspace in use and a narrow strip they are drawn large
+(at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
+and past that the rows scroll. Each lies on its own soft panel with a line
+around it, the current one's wider and in the focus ring's colour. As windows
+come and go a row and its panel glide to their new middle, and they stay
+where they are while one is carried. Desktop applets,
+what the bottom and background layers hold short of the whole monitor, fade
+out as it opens and get no pointer while it shows; the wallpaper stays,
+dimmed. Tiles stay visibly apart, and a window being carried is lifted a
+little with a shadow, its landing place marked. The same keys, Esc or a
+click on empty space leave. So does Esc with a button held on a window that
+has not moved: nothing is carried yet. A click on a window focuses it and
+leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and down a column and
+on to the next workspace, Enter leaves where the focus is, and the wheel
+brings another workspace to the middle. Left drag (with or without Mod)
+carries a window, small, under the pointer to another place, strip or
+workspace; a float stays one. Dropped on no workspace it goes back, as it
+does if the overview closes first. Meanwhile no app on that monitor gets
+keys, clicks or the pointer; bars and other layers work as ever, and on
+another monitor, once the pointer or the focus is there, so do apps and
+keys. Four fingers up while it closes turn it round where it is, and closing
+it some other way ends their say. Print picks a region or the monitor over
+it, no window. Opening a terminal, the launcher or a picker, Alt+Tab and
+locking close it first; the overview never opens on a locked screen. A
 fullscreen window is drawn small like any other, with the bar shown; on
-leaving it covers the monitor as before.
+leaving it covers the monitor as before. Once it
+rests, the focused monitor's windows carry their app's icon and title on a dark
+strip inside their lower edge, drawn by xiq (`xic_shell_v1` 7; an older shell
+draws none); no strip on a window under 68 px wide or one a float above it
+covers there, and none while anything moves. They lie under the bar, the other
+layers and what is carried. Shares and screenshots leave them out while a window
+hidden from them has one, as with Alt+Tab's cards.
 
 ## Keybindings (Mod = Super)
 
@@ -205,14 +224,19 @@ leaving it covers the monitor as before.
   given back on return); the order of use changes only at the switch.
 - Held for 120 ms, the choice fades in on the focused monitor as a row of
   cards: the windows' live pictures in their own proportions, most recently
-  used first, the chosen one larger with the focus ring. More windows make
-  smaller cards; past the smallest, only those around the chosen one show.
+  used first, each with the faint line the overview's rows have, the chosen
+  one larger with the focus ring. More windows make
+  smaller cards; past the smallest, only those around the chosen one show,
+  with three dots on each side where there are more.
   Under each are its icon and title, drawn by the shell into a surface xic
   shows with the cards and at no other time (`titles_surface`); without the
   shell, or while it is late, the cards show without them.
   The panel behind them is thin over a blur of what it covers; where nothing
   blurs (the setting off, or the CPU renderer) it is nearly opaque, so the
   titles read over a white window.
+  Shares and screenshots see a window hidden from them as a black card, and
+  no icons or titles at all while it has a card, and after that until the
+  shell has changed or unmapped its surface, which may have its title still.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.

@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use layout::{Rect, Size, WindowId, Zoom};
 
+use crate::config::{OVERVIEW_BACKDROP_EDGE, OVERVIEW_BACKDROP_LINE};
 use crate::desktop::Desktop;
 use crate::desktop::clients::Clients;
-use crate::desktop::switcher::cards::{APART, Card, Cards, RING};
+use crate::desktop::switcher::cards::{APART, Card, Cards, DOT, DOTS, RING};
 use crate::render::blur::{Blur, grown};
 use crate::render::scene::{self, Backdrop, Content, Element, Paint, Plane, Scene, SurfaceKey};
 use crate::server::{CardsInfo, ClientId, WindowRef};
@@ -24,6 +25,8 @@ const OVER_BLUR: f32 = 0.6;
 const ALONE: f32 = 0.92;
 const PANEL_RADIUS: i32 = 20;
 const PICTURE_RADIUS: i32 = 10;
+/// The marks where there are more windows than cards.
+const MORE: (u32, f32) = (0xff_ffff, 0.7);
 
 #[derive(Debug, Default)]
 pub(in crate::desktop) struct Shown {
@@ -40,8 +43,21 @@ pub(in crate::desktop) struct Shown {
     sizes: Vec<(WindowId, Size)>,
     /// The clients' windows told to draw for their cards.
     peeked: Vec<WindowRef>,
+    kept: Kept,
     /// Buttons pressed at the cards: their release is no client's either.
     taken: Vec<u32>,
+}
+
+/// Whether the shell's titles may have one of a window hidden from shares.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+enum Kept {
+    #[default]
+    No,
+    /// Such a window has a title now.
+    Titled,
+    /// None has any more, but what the shell drew may be from before: as many
+    /// changes of its titles had been seen then.
+    Since(u64),
 }
 
 impl Shown {
@@ -55,6 +71,11 @@ impl Shown {
 
     pub fn on(&self, monitor: u32) -> bool {
         self.since.is_some() && self.monitor == monitor
+    }
+
+    /// Forgets the buttons held: their releases go elsewhere.
+    pub fn forget_buttons(&mut self) {
+        self.taken.clear();
     }
 
     /// How far they have come in, 0 to 1.
@@ -141,10 +162,10 @@ impl Desktop {
     pub(in crate::desktop) fn write_cards(&self, into: &mut CardsInfo) {
         into.output.clear();
         into.titles.clear();
-        into.chosen = 0;
+        (into.chosen, into.overview) = (0, false);
         let monitor = self.monitors.get(self.shown.monitor);
         let Some(monitor) = monitor.filter(|m| self.shown.on(m.number())) else {
-            return;
+            return self.write_overview_titles(into);
         };
         into.output.push_str(monitor.connector());
         let chosen = self.switcher.chosen();
@@ -152,6 +173,24 @@ impl Desktop {
         let cards = self.shown.cards.shown.iter();
         let titles = cards.map(|c| (self.number_of(c.window), c.title));
         into.titles.extend(titles);
+    }
+
+    /// Notes whether a window with a title, on a card or in an overview, is
+    /// one `hidden` from shares. The shell has changed its titles `changes`
+    /// times.
+    pub(crate) fn note_hidden_titles(&mut self, changes: u64, hidden: impl Fn(WindowRef) -> bool) {
+        let carded = self.shown.peeked.iter().any(|&w| hidden(w));
+        self.shown.kept = match self.shown.kept {
+            _ if carded || self.overview_titles_any(&hidden) => Kept::Titled,
+            Kept::Titled => Kept::Since(changes),
+            Kept::Since(then) if then != changes => Kept::No,
+            kept => kept,
+        };
+    }
+
+    /// Whether the titles are to be kept from shares.
+    pub(crate) fn titles_kept(&self) -> bool {
+        self.shown.kept != Kept::No
     }
 
     /// Has the windows on cards draw though hidden, and no others.
@@ -222,6 +261,7 @@ impl Desktop {
         let chosen = self.switcher.chosen();
         for card in &self.shown.cards.shown {
             let picture = self.draw_picture(card, out, &mut contents);
+            out.push(edge(picture));
             if chosen == Some(card.window) {
                 let around = grown(picture, RING + APART);
                 out.push(scene::ring(
@@ -231,6 +271,9 @@ impl Desktop {
                     RING,
                 ));
             }
+        }
+        for mark in self.shown.cards.more.into_iter().flatten() {
+            dots(out, mark);
         }
         let titles = out.len();
         layers(Plane::Titles, out);
@@ -278,6 +321,27 @@ impl Desktop {
             element.corner_radius = PICTURE_RADIUS;
         }
         picture
+    }
+}
+
+/// The faint line just inside a picture, as around the overview's rows: a
+/// dark window stands out from the panel by it.
+fn edge(picture: Rect) -> Element {
+    let (colour, opacity) = OVERVIEW_BACKDROP_EDGE;
+    let line = Content::Border(OVERVIEW_BACKDROP_LINE.0);
+    let mut edge = Element::new(line, picture, colour);
+    (edge.opacity, edge.corner_radius) = (opacity, PICTURE_RADIUS);
+    edge
+}
+
+/// The mark that the row goes on where it is.
+fn dots(out: &mut Vec<Element>, mark: Rect) {
+    let (colour, opacity) = MORE;
+    for at in 0..DOTS {
+        let rect = Rect::new(mark.loc.x + 2 * DOT * at, mark.loc.y, DOT, DOT);
+        let mut dot = Element::new(Content::Fill, rect, colour);
+        (dot.opacity, dot.corner_radius) = (opacity, DOT / 2);
+        out.push(dot);
     }
 }
 
