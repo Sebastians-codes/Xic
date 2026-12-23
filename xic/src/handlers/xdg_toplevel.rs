@@ -1,6 +1,8 @@
 //! `xdg_toplevel`: a window. Interactive moving, resizing, maximizing and
 //! minimizing mean nothing on the strip; they are accepted and answered.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
@@ -41,6 +43,14 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
             Ok(())
         }
         Request::SetAppId { app_id } => {
+            if cx.resources.shell.get(xdg).is_some_and(|x| x.mapped) {
+                let window = WindowRef {
+                    client: cx.client,
+                    xdg,
+                };
+                let app = app_hash(app_id);
+                cx.shared.wishes.push(Wish::App { window, app });
+            }
             if let Some(t) = toplevel(cx, xdg) {
                 app_id.clone_into(&mut t.app_id);
                 cx.shared.ipc.touch();
@@ -185,6 +195,17 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
         max: t.max,
         dialog: t.is_dialog(),
         parent,
+        app: app_hash(&t.app_id),
+    }
+}
+
+/// An app id as a number that takes no allocation to pass on; 0 with none.
+fn app_hash(app_id: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    app_id.hash(&mut hasher);
+    match app_id.is_empty() {
+        true => 0,
+        false => hasher.finish().max(1),
     }
 }
 
