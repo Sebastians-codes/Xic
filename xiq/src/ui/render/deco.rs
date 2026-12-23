@@ -706,4 +706,29 @@ mod tests {
         assert!(left(60) > 0, "its shadow still hangs below the edge");
         assert_eq!(left(tucked_away(60, true)), 0);
     }
+
+    #[test]
+    fn what_has_rolled_all_the_way_in_casts_no_shadow() {
+        let fonts = fonts();
+        let color = [30, 30, 30, 200];
+        // A hidden dock stays mapped, its shape rolled into its edge.
+        let at = |ext: f32| {
+            [
+                Item::Rise { x: 14.0, bottom: 56.0, w: 200.0, ext, fillet: 14.0, radius: 18.0, color },
+                Item::Droplet { x: 14.0, y: 0.0, w: 200.0, ext, fillet: 14.0, radius: 18.0, color },
+                Item::SideDrop { edge: 0.0, top: 14.0, h: 100.0, ext, fillet: 14.0, radius: 18.0, color, left: true },
+                Item::SideDrop { edge: 228.0, top: 14.0, h: 100.0, ext, fillet: 14.0, radius: 18.0, color, left: false },
+            ]
+        };
+        let painted = |shape: &Item| {
+            let mut px = vec![0u32; 260 * 140];
+            let mut cache = Cache::default();
+            let mut b = Buf::new(&mut px, 260, 140, 260);
+            cache.under(&mut b, std::slice::from_ref(shape), SHADOW, Open::TOP, &fonts);
+            cache.over(&mut b, SHADOW);
+            px.iter().any(|&p| p >> 24 != 0)
+        };
+        assert!(at(16.0).iter().all(painted), "out, each casts one");
+        assert!(!at(0.0).iter().any(painted));
+    }
 }
