@@ -746,6 +746,20 @@ mod tests {
     }
 
     #[test]
+    fn a_dodging_bar_makes_way_only_for_a_float_that_reaches_it() {
+        use crate::services::compositor::{Window, Workspace};
+        for style in [STYLE_NOTCH, STYLE_FLOAT] {
+            let mut app = two_monitors(style, 2);
+            app.model.comp.workspaces.push(Workspace { id: 1, idx: 1, name: String::new(), output: "A".into(), active: true, urgent: false });
+            let float = Window { ws_id: Some(1), floating: true, rect: Some([760, 400, 400, 300]), ..Default::default() };
+            app.model.comp.windows.push(float);
+            assert!(!app.clock_tucked(0), "clear of it: {style}");
+            app.model.comp.windows[0].rect = Some([760, 10, 400, 300]);
+            assert!(app.clock_tucked(0), "under it: {style}");
+        }
+    }
+
+    #[test]
     fn a_pill_on_its_way_out_keeps_the_loop_stepping() {
         let mut app = two_monitors(STYLE_FLOAT, 0);
         app.step_tuck(0.0);

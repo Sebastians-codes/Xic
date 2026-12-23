@@ -549,6 +549,12 @@ impl AppState {
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
+                // A window dragged about, at every picture: the dock and bar
+                // look where it is as they step, and redraw as that changes.
+                if b.only_moved() && !first {
+                    self.model.comp = s;
+                    return;
+                }
                 let cards = b.cards().clone();
                 let how = match (first, b.unlocked()) {
                     (true, _) => Told::First,

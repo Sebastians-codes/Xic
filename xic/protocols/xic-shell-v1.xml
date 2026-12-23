@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="6">
+  <interface name="xic_shell_v1" version="8">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -219,6 +219,22 @@
       <description summary="where a card's icon and title go">
         A place under the window's picture, in the output's logical
         coordinates, on a dark ground.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="place" since="8">
+      <description summary="where a floating window lies">
+        Sent when a window begins to float, after its window event, and
+        again, by itself, when it has moved or changed size; never for a
+        tiled one. It stands until a
+        window event says the window floats no more. x and y are from the
+        top left corner of the output its workspace is on, in compositor
+        (logical) pixels.
       </description>
       <arg name="window" type="uint"/>
       <arg name="x" type="int"/>

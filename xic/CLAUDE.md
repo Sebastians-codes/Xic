@@ -368,6 +368,15 @@ A `gst-launch` consumer that shows one frame and stops is not xic's: the package
 queued its paused stream's first buffer with timestamp 0, which `pipewiresrc`
 takes as the stream's start.
 
+## What the shell is told
+
+`xic_shell_v1` sends what changed since it last did (`server/ipc.rs`). A
+floating window's place (from version 8) is where it rests on its output in
+logical pixels, sent alone while it is dragged, so at most once a picture as
+the grab moves it. xiq redraws for none of those: its dock and bar look at the
+place as they step, and a window whose place it was never told counts as
+covering them.
+
 ## Control socket
 
 `xic dump`, `xic windows` and `xic set` talk to

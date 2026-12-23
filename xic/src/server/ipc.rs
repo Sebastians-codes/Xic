@@ -16,6 +16,7 @@ const DEFAULTS_SINCE: u32 = 5;
 const FLOATING_SINCE: u32 = 4;
 /// And of Alt+Tab's cards.
 const CARDS_SINCE: u32 = 6;
+const PLACE_SINCE: u32 = 8;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -40,6 +41,8 @@ pub struct WindowInfo {
     pub state: u32,
     pub app_id: String,
     pub title: String,
+    /// Where it lies on its output, if it floats.
+    pub place: Option<Rect>,
 }
 
 /// A setting as the shell is told of it.
@@ -228,25 +231,24 @@ fn tell_cards(
 }
 
 /// Sends what of `now` differs from `old`, or all of it.
-fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) -> Result<(), Fault> {
-    let mut news = old.is_none();
-    for (at, w) in now.workspaces.iter().enumerate() {
-        if old.and_then(|o| o.workspaces.get(at)) != Some(w) {
-            news = true;
-            let number = at as u32 + 1;
-            cx.send(object, |out| {
-                ev::workspace(out, object, number, &w.name, &w.output, w.state)
-            })?;
-        }
-    }
-    let version = cx.objects.get(object).map_or(0, |o| o.version);
+/// What changed of the windows: each one's event, its place if it floats,
+/// and those that are gone. A place that changed alone is told alone, as
+/// one is at every picture of a drag.
+fn tell_windows(
+    cx: &mut Cx<'_>,
+    (object, version): (u32, u32),
+    now: &[WindowInfo],
+    old: Option<&[WindowInfo]>,
+) -> Result<bool, Fault> {
+    let mut news = false;
     let known = match version < FLOATING_SINCE {
         true => !FLOATING,
         false => !0,
     };
-    for w in &now.windows {
-        let before = old.and_then(|o| o.windows.iter().find(|b| b.number == w.number));
-        if before != Some(w) {
+    let said = |w: &WindowInfo| (w.client, w.workspace, w.state & known);
+    for w in now {
+        let before = old.and_then(|o| o.iter().find(|b| b.number == w.number));
+        if before.is_none_or(|b| said(b) != said(w) || b.app_id != w.app_id || b.title != w.title) {
             news = true;
             cx.send(object, |out| {
                 ev::window(
@@ -260,13 +262,43 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
                 )
             })?;
         }
+        let moved = before.and_then(|b| b.place) != w.place;
+        if let Some(at) = w.place.filter(|_| moved && version >= PLACE_SINCE) {
+            news = true;
+            cx.send(object, |out| {
+                ev::place(
+                    out, object, w.number, at.loc.x, at.loc.y, at.size.w, at.size.h,
+                )
+            })?;
+        }
     }
-    for gone in old.iter().flat_map(|o| &o.windows) {
-        if !now.windows.iter().any(|w| w.number == gone.number) {
+    for gone in old.into_iter().flatten() {
+        if !now.iter().any(|w| w.number == gone.number) {
             news = true;
             cx.send(object, |out| ev::window_closed(out, object, gone.number))?;
         }
     }
+    Ok(news)
+}
+
+fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) -> Result<(), Fault> {
+    let mut news = old.is_none();
+    for (at, w) in now.workspaces.iter().enumerate() {
+        if old.and_then(|o| o.workspaces.get(at)) != Some(w) {
+            news = true;
+            let number = at as u32 + 1;
+            cx.send(object, |out| {
+                ev::workspace(out, object, number, &w.name, &w.output, w.state)
+            })?;
+        }
+    }
+    let version = cx.objects.get(object).map_or(0, |o| o.version);
+    news |= tell_windows(
+        cx,
+        (object, version),
+        &now.windows,
+        old.map(|o| &o.windows[..]),
+    )?;
     if old.map(|o| &o.focused_output) != Some(&now.focused_output) {
         news = true;
         cx.send(object, |out| {

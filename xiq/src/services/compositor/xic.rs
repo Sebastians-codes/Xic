@@ -14,17 +14,19 @@ use std::time::Duration;
 
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
-use super::{Backend, CardTitle, Cards, CompState, SessionAct, Setting, WinAction, Window, Workspace};
+use super::{Backend, Cards, CompState, SessionAct, Setting, WinAction};
 use crate::app::AppState;
 use crate::config::Rgba;
-use protocol::xic_shell_v1::{self, Event, WindowState, WorkspaceState, XicShellV1};
+use protocol::xic_shell_v1::{self, Event, XicShellV1};
 use saved::Saved;
 
+mod model;
 pub mod saved;
 
 mod theme;
+pub use model::Model;
 
 /// The client bindings, generated from xic's own copy of the protocol.
 pub mod protocol {
@@ -45,146 +47,12 @@ pub mod protocol {
 
 pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
-/// 3 on xic tells its settings, from 5 on also what each is by default, and
-/// from 6 on where Alt+Tab's titles go.
-const VERSION: u32 = 6;
+/// 3 on xic tells its settings, from 5 on also what each is by default, from
+/// 6 on where Alt+Tab's titles go, and from 8 on where floating windows lie.
+const VERSION: u32 = 8;
 const CARDS_SINCE: u32 = 6;
 const LOCK_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
-
-struct Shown {
-    name: String,
-    output: String,
-    active: bool,
-}
-
-struct Open {
-    workspace: u32,
-    focused: bool,
-    fullscreen: bool,
-    app_id: String,
-    title: String,
-}
-
-/// What xic has said, by its numbers. Pure.
-#[derive(Default)]
-pub struct Model {
-    workspaces: BTreeMap<u32, Shown>,
-    windows: BTreeMap<u32, Open>,
-    /// Windows that had the focus, the last first: xic tells no history.
-    recent: Vec<u32>,
-    focused_output: String,
-    /// In the order xic first told them.
-    settings: Vec<Setting>,
-    /// Alt+Tab's cards: their output, the window chosen, and each window with
-    /// its title's place.
-    cards_on: String,
-    chosen: u32,
-    cards: Vec<(u32, [i32; 4])>,
-}
-
-fn has<T>(state: WEnum<T>, bit: T) -> bool
-where
-    T: Copy + Into<u32>,
-    u32: From<WEnum<T>>,
-{
-    u32::from(state) & bit.into() != 0
-}
-
-impl Model {
-    /// Takes one event in; true when it ends a batch, so that the state is
-    /// consistent.
-    pub fn apply(&mut self, event: Event) -> bool {
-        match event {
-            Event::Workspace { workspace, name, output, state } => {
-                let active = has(state, WorkspaceState::Active);
-                self.workspaces.insert(workspace, Shown { name, output, active });
-            }
-            Event::Window { window, workspace, state, app_id, title } => {
-                let focused = has(state, WindowState::Focused);
-                let fullscreen = has(state, WindowState::Fullscreen);
-                self.windows.insert(window, Open { workspace, focused, fullscreen, app_id, title });
-            }
-            Event::WindowClosed { window } => {
-                self.windows.remove(&window);
-                self.recent.retain(|&w| w != window);
-            }
-            Event::FocusedOutput { output } => self.focused_output = output,
-            Event::Done => {
-                if let Some((&number, _)) = self.windows.iter().find(|(_, w)| w.focused) {
-                    self.recent.retain(|&w| w != number);
-                    self.recent.insert(0, number);
-                }
-                return true;
-            }
-            Event::Setting { name, value, takes, shape } => {
-                let new = Setting { name, value, takes, shape, default: None, kept: false };
-                match self.settings.iter_mut().find(|s| s.name == new.name) {
-                    Some(s) => *s = Setting { default: s.default.take(), ..new },
-                    None => self.settings.push(new),
-                }
-            }
-            Event::SettingDefault { name, value } => {
-                if let Some(s) = self.settings.iter_mut().find(|s| s.name == name) {
-                    s.default = Some(value);
-                }
-            }
-            Event::Cards { output, chosen } => {
-                (self.cards_on, self.chosen) = (output, chosen);
-                self.cards.clear();
-            }
-            Event::Card { window, x, y, width, height } => self.cards.push((window, [x, y, width, height])),
-            Event::Refused { why, .. } => eprintln!("xiq: xic: {why}"),
-            Event::Locked { .. } | Event::Dumped { .. } => {}
-        }
-        false
-    }
-
-    /// The cards, with what their windows are called now.
-    pub fn cards(&self) -> Cards {
-        let title = |&(window, at): &(u32, [i32; 4])| {
-            let w = self.windows.get(&window)?;
-            Some(CardTitle { title: w.title.clone(), app_id: w.app_id.clone(), at, chosen: window == self.chosen })
-        };
-        Cards { output: self.cards_on.clone(), titles: self.cards.iter().filter_map(title).collect() }
-    }
-
-    pub fn state(&self) -> CompState {
-        let workspace = |(&number, w): (&u32, &Shown)| Workspace {
-            id: number.into(),
-            idx: number.into(),
-            name: w.name.clone(),
-            output: w.output.clone(),
-            active: w.active,
-            urgent: false,
-        };
-        let window = |number: u32| {
-            let w = self.windows.get(&number)?;
-            Some(Window {
-                id: number.to_string(),
-                title: w.title.clone(),
-                app_id: w.app_id.clone(),
-                workspace: self.workspaces.get(&w.workspace).map_or_else(String::new, |s| s.name.clone()),
-                ws_id: Some(w.workspace.into()),
-                focused: w.focused,
-                floating: false,
-                rect: None,
-            })
-        };
-        // Most recently focused first; those never focused after, oldest first.
-        let unfocused = self.windows.keys().filter(|n| !self.recent.contains(n));
-        let order = self.recent.iter().chain(unfocused);
-        let mut state = CompState {
-            workspaces: self.workspaces.iter().map(workspace).collect(),
-            title: self.windows.values().find(|w| w.focused).map_or_else(String::new, |w| w.title.clone()),
-            windows: order.filter_map(|&n| window(n)).collect(),
-            focused_output: self.focused_output.clone(),
-            fullscreen: self.windows.values().any(|w| w.focused && w.fullscreen),
-        };
-        state.sort();
-        state
-    }
-}
 
 #[derive(Default)]
 struct Heard {
@@ -280,6 +148,8 @@ pub struct Xic {
     /// covers the screen, which it says only later.
     untaken: BTreeMap<String, String>,
     unlocked: bool,
+    /// The last news was of where windows lie, and nothing else.
+    only_moved: bool,
 }
 
 impl Xic {
@@ -292,7 +162,7 @@ impl Xic {
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
         let untaken = saved.all().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         send_untaken(&shell, &untaken);
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), saved, untaken, unlocked: false }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), saved, untaken, unlocked: false, only_moved: false }
     }
 }
 
@@ -347,9 +217,15 @@ impl Backend for Xic {
             send_untaken(&self.shell, &self.untaken);
         }
         let Some((state, settings, cards)) = news else { return Ok(unlocked) };
-        let changed = state != self.state || settings != self.settings || cards != self.cards;
+        let same = settings == self.settings && cards == self.cards;
+        let changed = state != self.state || !same;
+        self.only_moved = changed && same && !unlocked && state.only_moved_from(&self.state);
         (self.state, self.settings, self.cards) = (state, settings, cards);
         Ok(changed || unlocked)
+    }
+
+    fn only_moved(&self) -> bool {
+        self.only_moved
     }
 
     fn unlocked(&mut self) -> bool {
@@ -387,7 +263,7 @@ impl Backend for Xic {
         match a {
             WinAction::Close => self.shell.close_window(number),
             WinAction::Fullscreen => self.shell.toggle_window_fullscreen(number),
-            // xic has no floating windows yet, and one monitor.
+            // xic_shell_v1 has no request to float a window or move it.
             WinAction::ToggleFloating | WinAction::MoveToMonitor(_) => {}
         }
     }
