@@ -141,7 +141,9 @@ the M2 layout spec and the default `config.rs`.
 Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
 one above another: those with windows, the focused one and, if that has
 windows, one empty one to drop on (the next under the last, or else over the
-first). Each is drawn with its strip as it is, over the dimmed wallpaper;
+first). The rows keep to what xiq's bar and dock leave, centred in it, as
+they showed when it opened; a hidden one takes no room, and one that shows or
+hides meanwhile moves nothing. Each is drawn with its strip as it is, over the dimmed wallpaper;
 windows stay live and keep their sizes. How small depends on what there is
 to show: with one workspace in use and a narrow strip they are drawn large
 (at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
