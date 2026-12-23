@@ -6,7 +6,7 @@ use super::super::Desktop;
 use super::*;
 use crate::backend::Event;
 use crate::desktop::Options;
-use crate::desktop::grab::LEFT;
+use crate::desktop::grab::{LEFT, RIGHT};
 use crate::input::bindings::key;
 
 const LOGO: u32 = 0x40;

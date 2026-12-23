@@ -164,7 +164,9 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     let Some(t) = toplevel(cx, xdg) else {
         return;
     };
-    if std::mem::replace(&mut t.committed, size) == size || t.shape.size == size {
+    // A size it has yet to hear of is on its way: what it draws is stale.
+    let untold = t.told.is_some_and(|told| told.size != t.shape.size);
+    if std::mem::replace(&mut t.committed, size) == size || t.shape.size == size || untold {
         return;
     }
     // It has the size already: the next configure is not to take it back.

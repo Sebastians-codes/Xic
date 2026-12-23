@@ -100,6 +100,14 @@ pub enum Action {
     },
     /// The window's column goes back to the default width and even heights.
     ResetSize(WindowId),
+    /// A float takes the size of `rect`, as far as its client's limits go.
+    /// The sides in `from` are those being dragged: the ones across from
+    /// them stay where `rect` has them.
+    SizeFloating {
+        window: WindowId,
+        rect: Rect,
+        from: (Option<Horizontal>, Option<Vertical>),
+    },
     /// A window asked to cover its monitor, or to stop.
     SetFullscreen {
         window: WindowId,
@@ -165,6 +173,7 @@ impl Layout {
                 height,
             } => self.resize_tiled(window, width, height),
             Action::ResetSize(window) => self.reset_size(window),
+            Action::SizeFloating { window, rect, from } => self.size_floating(window, rect, from),
             Action::FocusWorkspace(ws) => self.focus_workspace(ws),
             Action::MoveColumnToWorkspace(ws) => self.move_column_to_workspace(ws),
             Action::MoveWorkspaceToMonitor { workspace, monitor } => {

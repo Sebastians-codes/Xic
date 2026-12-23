@@ -1,4 +1,4 @@
-//! `Mod` and the right button on a window: the client is asked for one size at
+//! `Mod` and a button on a window: the client is asked for one size at
 //! a time and hears nothing of the pointer.
 
 mod client;
@@ -7,10 +7,13 @@ mod counting;
 
 use client::{Seen, TestClient, Window, screen};
 use counting::allocations;
+use layout::Rect;
+use wire::proto::xdg_surface;
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
 
 const LOGO: u32 = 0x40;
+const LEFT_BUTTON: u32 = 0x110;
 const RIGHT_BUTTON: u32 = 0x111;
 /// Over the only window's 4x4 picture, by its left side: dragged right, it
 /// grows narrower.
@@ -140,4 +143,83 @@ fn motion_between_two_pictures_allocates_nothing() {
         }
     });
     assert_eq!(counted, 0);
+}
+
+const V: u32 = 47;
+
+/// The only window afloat, held again by the left button or the right.
+fn floating(button_code: u32) -> Dragging {
+    let mut drag = dragging();
+    // Dragged, so that the next press is not a double click.
+    drag.to(HOLD.0 + 10);
+    button(&mut drag.server, false);
+    for pressed in [true, false] {
+        input(&mut drag.server, Event::Key { code: V, pressed });
+    }
+    drag.c.roundtrip(&mut drag.server);
+    drag.answer();
+    let rect = drag.rect();
+    let (x, y) = (rect.loc.x + 2, rect.loc.y + 2);
+    input(&mut drag.server, Event::Pointer { x, y });
+    let code = button_code;
+    let pressed = true;
+    input(&mut drag.server, Event::Button { code, pressed });
+    drag.c.roundtrip(&mut drag.server);
+    drag
+}
+
+impl Dragging {
+    fn rect(&mut self) -> Rect {
+        let layout = self.server.desktop().layout();
+        let window = layout.focus().expect("focused");
+        layout.placement(window).expect("placed").rect
+    }
+
+    fn drag_by(&mut self, from: Rect, dx: i32, dy: i32) {
+        let (x, y) = (from.loc.x + 2 + dx, from.loc.y + 2 + dy);
+        input(&mut self.server, Event::Pointer { x, y });
+        input(&mut self.server, Event::Frame);
+        input(&mut self.server, Event::Frame);
+        self.c.roundtrip(&mut self.server);
+    }
+}
+
+#[test]
+fn mod_and_the_left_button_move_a_float_and_ask_nothing_of_it() {
+    let mut drag = floating(LEFT_BUTTON);
+    let before = drag.rect();
+    let asked = drag.widths().len();
+    drag.drag_by(before, 100, 50);
+    let after = drag.rect();
+    assert_eq!(
+        (after.loc.x, after.loc.y),
+        (before.loc.x + 100, before.loc.y + 50)
+    );
+    assert_eq!(after.size, before.size);
+    assert_eq!(drag.widths().len(), asked, "no configure");
+}
+
+#[test]
+fn a_size_drawn_late_does_not_undo_the_drag() {
+    let mut drag = floating(RIGHT_BUTTON);
+    let before = drag.rect();
+    // Held by its top left corner: it grows narrower and lower.
+    drag.drag_by(before, 100, 100);
+    let (w, h) = (before.size.w - 100, before.size.h - 100);
+    drag.drag_by(before, 200, 200);
+    // The client draws the first size only now.
+    let xdg = drag.window.xdg;
+    drag.c.acknowledge(xdg);
+    drag.c
+        .send(|out| xdg_surface::req::set_window_geometry(out, xdg, 0, 0, w, h));
+    drag.c.commit(drag.window.surface);
+    drag.c.roundtrip(&mut drag.server);
+    let now = drag.rect();
+    assert_eq!(now.size.w, before.size.w - 200);
+    assert_eq!(
+        (now.right(), now.bottom()),
+        (before.right(), before.bottom())
+    );
+    let asked = drag.widths();
+    assert_eq!(asked.last(), Some(&(before.size.w - 200)), "{asked:?}");
 }

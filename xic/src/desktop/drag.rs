@@ -1,35 +1,38 @@
-//! `Mod` and the right button on a tile resize it: the presses, motions and
-//! frames go to the [`Grab`](super::grab::Grab), and what it asks goes to the
-//! layout. The clients hear nothing of it.
+//! `Mod` and a button on a window drag it: the right one resizes it, the left
+//! one moves a float. The presses, motions and frames go to the
+//! [`Grab`](super::grab::Grab), and what it asks goes to the layout. The clients hear nothing of it.
 
-use layout::{Action, Point, WindowId};
+use layout::{Action, Placement, Point, WindowId};
 
 use super::Desktop;
-use super::grab::{Press, RIGHT, Tile};
+use super::grab::{Press, Target};
 use crate::input::bindings;
 use crate::server::Order;
 
 impl Desktop {
-    /// The tile a drag may be begun on at a point.
-    fn tile_at(&self, at: Point) -> Option<Tile> {
+    /// The window a drag may be begun on at a point.
+    fn target_at(&self, at: Point) -> Option<Target> {
         let window = self.window_at(at)?;
-        let rect = self.draggable(window)?;
+        let placed = self.draggable(window)?;
         let workspace = self.layout.workspace(self.layout.workspace_of(window)?)?;
-        workspace.columns().iter().find_map(|column| {
+        let stacked = workspace.columns().iter().find_map(|column| {
             let row = column.windows().iter().position(|&w| w == window)?;
-            Some(Tile {
-                window,
-                rect,
-                row,
-                rows: column.windows().len(),
-            })
+            Some((row, column.windows().len()))
+        });
+        let (row, rows) = stacked.unwrap_or((0, 1));
+        Some(Target {
+            window,
+            rect: placed.rect,
+            floating: placed.floating,
+            row,
+            rows,
         })
     }
 
     /// Where a window that may be dragged is: in sight and not fullscreen.
-    fn draggable(&self, window: WindowId) -> Option<layout::Rect> {
+    fn draggable(&self, window: WindowId) -> Option<Placement> {
         let placed = self.layout.placement(window)?;
-        (placed.on_screen && !placed.fullscreen).then_some(placed.rect)
+        (placed.on_screen && !placed.fullscreen).then_some(placed)
     }
 
     /// Whether a button event is a drag's, and so not the clients'.
@@ -45,28 +48,38 @@ impl Desktop {
             return true;
         }
         let held = bindings::drag(self.held, self.options.alt_is_mod);
-        if code != RIGHT || !held || self.locked || self.on_popup {
+        if !held || self.locked || self.on_popup {
             return false;
         }
         let Some((at, monitor)) = self.pointer.zip(self.over) else {
             return false;
         };
-        let Some(tile) = self.tile_at(at) else {
+        let Some(target) = self.target_at(at) else {
+            return false;
+        };
+        let now = self.now;
+        let Some(press) = self.grab.press(code, target, at, monitor, now) else {
             return false;
         };
         // As any Mod bind: a game that holds the pointer lets go.
         self.order(Order::ReleaseHolds);
-        if self.layout.focus() != Some(tile.window) {
-            self.apply(Action::PointerFocus(tile.window));
+        if self.layout.focus() != Some(target.window) {
+            self.apply(Action::PointerFocus(target.window));
         }
-        if let Press::Reset(action) = self.grab.press(tile, at, monitor, self.now) {
+        if target.floating {
+            self.apply(Action::Raise(target.window));
+        }
+        if let Press::Reset(action) = press {
             self.apply(action);
         }
         true
     }
 
     pub(super) fn drag_motion(&mut self, at: Point) {
-        if let Some(action) = self.grab.motion(at) {
+        let Some(monitor) = self.over else {
+            return;
+        };
+        if let Some(action) = self.grab.motion(at, monitor) {
             self.apply(action);
         }
     }

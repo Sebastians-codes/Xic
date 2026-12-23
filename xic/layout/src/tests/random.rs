@@ -91,7 +91,8 @@ impl Run {
     }
 
     fn arrange(&mut self) -> Action {
-        match self.rng.below(11) {
+        match self.rng.below(12) {
+            11 => self.size_float(),
             9 => self.resize(),
             10 => match self.window() {
                 Some(window) => Action::ResetSize(window),
@@ -121,6 +122,21 @@ impl Run {
             window,
             width: (self.rng.below(3) > 0).then_some(width),
             height: (self.rng.below(3) > 0).then_some(height),
+        }
+    }
+
+    fn size_float(&mut self) -> Action {
+        let Some(window) = self.window() else {
+            return Action::OpenWindow;
+        };
+        let mut at = || self.rng.below(5000) as i32 - 1000;
+        let rect = Rect::new(at(), at(), at(), at());
+        let side = (self.rng.below(2) == 0).then_some(self.side());
+        let edge = (self.rng.below(2) == 0).then_some(self.vertical());
+        Action::SizeFloating {
+            window,
+            rect,
+            from: (side, edge),
         }
     }
 

@@ -141,3 +141,39 @@ fn a_resize_jumps_without_gliding() {
     });
     assert!(!desk.layout.animating(), "{}", desk.layout.dump());
 }
+
+/// A float of `size` at (100, 100).
+fn float(desk: &mut Desk, size: (i32, i32)) -> WindowId {
+    let window = desk.open();
+    let rect = Rect::new(100, 100, size.0, size.1);
+    desk.act(Action::PlaceFloating { window, rect });
+    window
+}
+
+#[test]
+fn a_float_keeps_the_side_across_from_the_one_dragged_also_at_its_limits() {
+    let mut desk = Desk::new();
+    let window = float(&mut desk, (600, 400));
+    desk.act(Action::SetLimits {
+        window,
+        min: Size { w: 500, h: 300 },
+        max: Size::default(),
+    });
+    desk.act(Action::SizeFloating {
+        window,
+        rect: Rect::new(600, 450, 100, 50),
+        from: (Some(Horizontal::Left), Some(Vertical::Up)),
+    });
+    let rect = desk.rect(window);
+    assert_eq!((rect.size.w, rect.size.h), (500, 300));
+    assert_eq!((rect.right(), rect.bottom()), (700, 500));
+}
+
+#[test]
+fn reset_gives_a_float_its_default_size_about_its_middle() {
+    let mut desk = Desk::new();
+    let window = float(&mut desk, (600, 400));
+    desk.act(Action::ResetSize(window));
+    let rect = desk.rect(window);
+    assert_eq!(rect.size, Size { w: 1536, h: 1097 });
+}
