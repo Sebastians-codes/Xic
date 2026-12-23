@@ -173,3 +173,79 @@ fn a_gradient_carries_its_second_colour_and_its_direction() {
         assert_eq!(i.source, [0xff66_5544, 32767 << 16]);
     }
 }
+
+fn surface_over(x: i32, y: i32, w: i32, h: i32) -> Element {
+    let shown = Shown {
+        key: key(1),
+        source: [0, 0, w * 256, h * 256],
+        version: 1,
+        recent: [Rect::default(); HISTORY],
+        transform: Default::default(),
+    };
+    Element::new(Content::Surface(shown), Rect::new(x, y, w, h), 0)
+}
+
+#[test]
+fn what_an_opaque_element_covers_whole_is_not_drawn() {
+    let under = || fill(10, 10, 20, 20);
+    // A game's surface over the black of its fullscreen window: one rectangle.
+    let found = list(vec![under(), surface_over(0, 0, 100, 60)], &[WHOLE]);
+    assert_eq!((found.len(), found[0].texture), (1, 7));
+    // What lies over it is still drawn, and each area goes by itself.
+    let areas = [Rect::new(0, 0, 40, 60), Rect::new(40, 0, 60, 60)];
+    let found = list(vec![under(), fill(0, 0, 40, 60), fill(50, 0, 5, 5)], &areas);
+    let rects: Vec<_> = found.iter().map(|i| i.rect).collect();
+    assert_eq!(rects, [[0, 0, 40, 60], [40, 0, 60, 60], [50, 0, 5, 5]]);
+    assert_eq!(found[0].colour, [0x11, 0x22, 0x33, 255]);
+    assert_eq!(found[1].colour, [0, 0, 0, 255]);
+}
+
+#[test]
+fn what_shows_through_or_around_an_element_is_still_drawn() {
+    let covers = surface_over(0, 0, 100, 60);
+    let through = [
+        Element {
+            opacity: 0.9,
+            ..covers
+        },
+        Element {
+            corner_radius: 4,
+            ..covers
+        },
+        Element {
+            clip: Some(Rect::new(0, 0, 99, 60)),
+            ..covers
+        },
+        Element {
+            scale: 0.9,
+            ..covers
+        },
+        surface_over(1, 0, 100, 60),
+    ];
+    for top in through {
+        let found = list(vec![fill(0, 0, 100, 60), top], &[WHOLE]);
+        // The fill under it hides the black, and is drawn.
+        assert_eq!(found.len(), 2, "{top:?}");
+        assert_eq!(found[0].colour, [0x11, 0x22, 0x33, 255]);
+    }
+    // A buffer with alpha, or one that is not there yet.
+    let scene = Scene {
+        fullscreen: true,
+        size: Size { w: 100, h: 60 },
+        elements: vec![fill(0, 0, 100, 60), covers],
+    };
+    for (texture, drawn) in [
+        (
+            Some(Texture {
+                slot: 7,
+                opaque: false,
+            }),
+            2,
+        ),
+        (None, 1),
+    ] {
+        let mut count = 0;
+        each(&scene, &[WHOLE], |_| texture, |_| count += 1);
+        assert_eq!(count, drawn, "{texture:?}");
+    }
+}
