@@ -42,14 +42,38 @@ impl Layout {
 
     pub(super) fn move_window(&mut self, to: Vertical) {
         let ws = self.strip_mut();
-        let Some(column) = ws.columns.get_mut(ws.focus) else {
-            return;
-        };
-        if let Some(next) = step(column.focus, column.windows.len(), to == Vertical::Down) {
+        if let Some(column) = ws.columns.get_mut(ws.focus)
+            && let Some(next) = step(column.focus, column.windows.len(), to == Vertical::Down)
+        {
             column.windows.swap(column.focus, next);
             column.focus = next;
             ws.view.follow();
+            return;
         }
+        self.move_window_on(to);
+    }
+
+    /// The focused window leaves the end of its column for the next workspace,
+    /// and the focus with it. Alone in its column it goes as that is, out of a
+    /// stack as a column of the usual width.
+    fn move_window_on(&mut self, to: Vertical) {
+        let Some(target) = self.workspace_on(to) else {
+            return;
+        };
+        let strip = self.strip_mut();
+        let Some(column) = strip.columns.get_mut(strip.focus) else {
+            return;
+        };
+        let column = if column.windows.len() == 1 {
+            strip.take(strip.focus)
+        } else {
+            let window = column.windows[column.focus];
+            column.remove(column.focus);
+            strip.view.follow();
+            Column::new(window)
+        };
+        self.workspaces[target.0].insert_after_focus(column);
+        self.focus_workspace(target);
     }
 
     pub(super) fn consume_or_expel(&mut self, to: Horizontal) {

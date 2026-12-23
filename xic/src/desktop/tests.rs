@@ -196,6 +196,34 @@ fn a_held_focus_key_repeats_until_it_is_released() {
 }
 
 #[test]
+fn j_and_k_go_through_workspaces_placeevery_press_and_while_held() {
+    let mut desktop = repeating(1);
+    let current = |d: &Desktop| d.layout().current_workspace();
+    // Closer together than the wheel's steps may be.
+    down(&mut desktop, key::J, 1000);
+    down(&mut desktop, key::J, 1010);
+    assert_eq!(current(&desktop), WorkspaceId(2));
+    reach(&mut desktop, 1610);
+    reach(&mut desktop, 1650);
+    assert_eq!(current(&desktop), WorkspaceId(4), "held");
+    down(&mut desktop, key::K, 1660);
+    assert_eq!(current(&desktop), WorkspaceId(3));
+}
+
+#[test]
+fn a_window_taken_on_with_shift_comes_back_placethe_opposite_key() {
+    let mut desktop = repeating(2);
+    let window = desktop.layout().focus();
+    let place = |d: &Desktop| (d.layout().current_workspace(), d.layout().focus());
+    desktop.handle(Event::Modifiers(LOGO | 1), at(1000));
+    down(&mut desktop, key::J, 1000);
+    assert_eq!(place(&desktop), (WorkspaceId(1), window));
+    down(&mut desktop, key::K, 1010);
+    assert_eq!(place(&desktop), (WorkspaceId(0), window));
+    assert_eq!(focused(&desktop), 1, "where it was");
+}
+
+#[test]
 fn losing_the_keyboard_releases_the_key_and_the_modifiers() {
     let mut desktop = repeating(3);
     down(&mut desktop, key::H, 1000);
