@@ -67,6 +67,7 @@ impl Layout {
                 area: size,
                 centred,
                 far: (None, None),
+                asked: size,
             };
         };
         // Told nothing of its size, a client may ask for more than fits.
