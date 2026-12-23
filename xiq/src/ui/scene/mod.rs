@@ -259,12 +259,15 @@ impl<'a> CpuRenderer<'a> {
 }
 
 #[cfg(test)]
+pub use tests::fonts as test_fonts;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::render::fb::Framebuf;
     use crate::ui::render::font::Painter;
 
-    fn fonts() -> FontSet {
+    pub fn fonts() -> FontSet {
         let mk = || {
             for p in crate::config::MONO_FONTS {
                 if let Ok(f) = Painter::new(p) {

@@ -399,7 +399,7 @@ impl Surf {
     /// The blur region for `shapes` drawn on a `w`×`h` surface: traced from
     /// their real coverage (fillets and flares included), so the frost
     /// follows the silhouette exactly. Cached until the shapes change.
-    pub(super) fn trace_region(&mut self, shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
+    fn trace_region(&mut self, shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
         if self.blur_shapes.as_slice() != shapes {
             // Changing frame after frame (an unroll, a slide): a quick
             // quarter-size trace — a full one is a whole frame's work. The
@@ -414,6 +414,19 @@ impl Surf {
             self.blur_coarse = false;
         }
         self.blur_traced.clone()
+    }
+
+    /// The blur region for `shapes` while they frost, or none; without one
+    /// there is nothing left to refine either: a panel hidden as its coarse
+    /// region was out would else be drawn again at every refresh.
+    pub(super) fn frost(&mut self, on: bool, shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Option<Vec<[i32; 4]>> {
+        if on {
+            return Some(self.trace_region(shapes, w, h, fonts));
+        }
+        if std::mem::take(&mut self.blur_coarse) {
+            self.blur_shapes.clear();
+        }
+        None
     }
 
     /// Nothing left to refine (no coarse blur region on screen): a frame
@@ -678,6 +691,33 @@ mod tests {
         assert!(last[0] > 10 + 5 && last[1] == 59, "the bottom row is inset: {last:?}");
         assert!(v.iter().all(|r| r[0] >= 10 && r[0] + r[2] <= 110 && r[1] + r[3] <= 60));
         assert!(rounded_rects(0, 0, 0, 10, 4.0, 4.0).is_empty());
+    }
+
+    /// A dock halfway out, `ext` pixels of it.
+    fn rising(ext: f32) -> [crate::ui::scene::Item; 1] {
+        [crate::ui::scene::Item::Rise { x: 12.0, bottom: 68.0, w: 100.0, ext, fillet: 12.0, radius: 18.0, color: [0, 0, 0, 200] }]
+    }
+
+    #[test]
+    fn accepts_a_panel_hidden_while_its_blur_was_coarse_as_settled() {
+        let fonts = crate::ui::scene::test_fonts();
+        let mut s = Surf::default();
+        s.frost(true, &rising(40.0), 124, 68, &fonts);
+        s.frost(true, &rising(20.0), 124, 68, &fonts);
+        assert!(!s.settled(), "still moving");
+        assert_eq!(s.frost(false, &rising(0.0), 124, 68, &fonts), None);
+        assert!(s.settled(), "hidden: nothing to refine");
+    }
+
+    #[test]
+    fn rejects_a_panel_that_stopped_with_a_coarse_blur_as_settled() {
+        let fonts = crate::ui::scene::test_fonts();
+        let mut s = Surf::default();
+        s.frost(true, &rising(40.0), 124, 68, &fonts);
+        s.frost(true, &rising(68.0), 124, 68, &fonts);
+        assert!(!s.settled());
+        s.frost(true, &rising(68.0), 124, 68, &fonts);
+        assert!(s.settled(), "traced exactly");
     }
 
     #[test]

@@ -18,8 +18,10 @@ use crate::widgets::{Clock, Live, Series};
 
 /// The graphs' newest point eases in over this long.
 const SCROLL_S: f32 = 0.6;
-/// The spinning record and spectrum bars redraw at most this often (30
-/// fps looks smooth for both, at half the cost of every display frame).
+/// What moves by itself (record, spectrum bars, level meter, graphs, rings)
+/// redraws at most this often, all of it on one beat: 30 fps looks smooth,
+/// and on beats of their own each would have the compositor compose the
+/// monitor once more.
 const VIS_FRAME: Duration = Duration::from_millis(33);
 /// The vinyl record alone (no spectrum bars) at 20 fps: it turns once every
 /// 10 s, so that still reads as smooth, for two thirds of the redraws.
@@ -195,12 +197,14 @@ pub struct WData {
     spectrum: crate::services::spectrum::Spectrum,
     /// A wave player is out (only then is the spectrum fed and stepped).
     bands_on: bool,
-    /// Last visualizer redraw (record spin, bars): capped at `VIS_FRAME`.
-    vis_at: Option<Instant>,
-    /// The visualizer's frame interval right now (`VIS_FRAME` / `VINYL_FRAME`).
-    vis_frame: Duration,
-    /// Last level-meter-only redraw (same cap).
-    meter_at: Option<Instant>,
+    /// The last beat: when what moves by itself was last redrawn.
+    beat_at: Option<Instant>,
+    /// What moved by itself since, to be drawn on the next one.
+    owed: Vec<W>,
+    /// What a click or the clock's tick moved: drawn at once.
+    hurried: Vec<W>,
+    /// A level meter shows: only then is the level followed.
+    pub meter_on: bool,
     /// Vinyl spin: angle, angular velocity, and whether it should turn.
     spin: f32,
     spin_vel: f32,
@@ -234,9 +238,10 @@ impl Default for WData {
             capture_after: None,
             spectrum: Default::default(),
             bands_on: false,
-            vis_at: None,
-            vis_frame: VIS_FRAME,
-            meter_at: None,
+            beat_at: None,
+            owed: Vec::new(),
+            hurried: Vec::new(),
+            meter_on: false,
             spin: 0.0,
             spin_vel: 0.0,
             spin_on: false,
@@ -383,34 +388,68 @@ impl WData {
         self.spin_on = on;
     }
 
-    /// Advance; the widgets whose look moved.
+    /// What the capture heard: the level for a meter, samples for the bands.
+    fn heard(&mut self, level: f32, samples: &[f32]) {
+        if self.meter_on {
+            self.set_level(level);
+        }
+        if self.bands_on {
+            self.spectrum.push(samples);
+        }
+    }
+
+    /// Something other than the record and the bars moves by itself.
+    fn ambient(&self) -> bool {
+        [&self.scroll, &self.pulse].into_iter().chain(&self.rings).any(|t| t.is_active()) || self.level.is_active()
+    }
+
+    /// How far apart the beats are: slower for a record turning alone.
+    fn beat(&self) -> Duration {
+        if self.bands_on || self.ambient() {
+            VIS_FRAME
+        } else {
+            VINYL_FRAME
+        }
+    }
+
+    /// Until the next beat; nothing where the last is long past.
+    fn until_beat(&self, now: Instant) -> Duration {
+        self.beat_at.map_or(Duration::ZERO, |t| self.beat().saturating_sub(now.saturating_duration_since(t)))
+    }
+
+    /// The widgets to draw at `now`, of all that moved: what a click moved at
+    /// once, the rest on the beat, and none of it left out.
+    fn due(&mut self, now: Instant) -> Vec<W> {
+        let mut draw = std::mem::take(&mut self.hurried);
+        if !self.owed.is_empty() && self.until_beat(now).is_zero() {
+            self.beat_at = Some(now);
+            draw.append(&mut self.owed);
+        }
+        self.owed.retain(|w| !draw.contains(w));
+        draw
+    }
+
+    /// Advance; the widgets whose look moved (`due` says when to draw them).
     pub fn step(&mut self, dt: f32) -> Vec<W> {
+        let mut ambient = Vec::new();
+        for (moved, ws) in [
+            (self.scroll.step(dt), &[W::Stats, W::Net, W::Power][..]),
+            (self.pulse.step(dt), &[W::Stats]),
+            (self.level.step(dt), &[W::Audio]),
+            (self.rings.iter_mut().fold(std::mem::take(&mut self.stepped), |m, t| t.step(dt) | m), &[W::Stats]),
+        ] {
+            ambient.extend(ws.iter().filter(|_| moved));
+        }
         let mut moved = Vec::new();
-        let mut mark = |m: bool, ws: &[W]| {
-            if m {
-                for w in ws {
-                    if !moved.contains(w) {
-                        moved.push(*w);
-                    }
-                }
-            }
-        };
-        mark(self.scroll.step(dt), &[W::Stats, W::Net, W::Power]);
-        mark(self.pulse.step(dt), &[W::Stats]);
+        let mut mark = |m: bool, ws: &[W]| moved.extend(ws.iter().filter(|_| m));
         mark(self.lock.step(dt), &[W::Net]);
         mark(self.audio_sel.step(dt), &[W::Audio]);
         mark(self.power_sel.step(dt), &[W::Power]);
-        mark(self.level.step(dt), &[W::Audio]);
         let mut bt = false;
         for t in self.bt.values_mut() {
             bt |= t.step(dt);
         }
         mark(bt, &[W::Bt]);
-        let mut rings = std::mem::take(&mut self.stepped);
-        for t in &mut self.rings {
-            rings |= t.step(dt);
-        }
-        mark(rings, &[W::Stats]);
         let sec = self.clock_secs.then(|| second_hand(self.still));
         if let Some(s) = sec {
             if s != self.sec_drawn {
@@ -438,16 +477,20 @@ impl WData {
             art_prev: self.art_prev.clone(),
             art_fade: self.art_fade.value(),
         };
+        self.hurried.extend(&moved);
+        self.owed.extend(&ambient);
+        moved.extend(ambient);
         moved
     }
 
-    /// A glide that follows a click (highlight, lock, Bluetooth arc).
+    /// A glide that follows a click (highlight, lock, Bluetooth arc), a new
+    /// track or the clock's tick. New readings are none: what they move goes
+    /// by the beat.
     pub fn interactive_active(&self) -> bool {
         self.audio_sel.is_active()
             || self.power_sel.is_active()
             || self.lock.is_active()
             || self.bt.values().any(|t| t.is_active())
-            || self.rings.iter().any(|t| t.is_active())
             || self.art_fade.is_active()
             || (self.clock_secs && !self.still && tick_progress() < 1.0)
     }
@@ -469,12 +512,9 @@ impl WData {
     }
 
     pub fn active(&self) -> bool {
-        [&self.scroll, &self.pulse, &self.lock, &self.audio_sel, &self.power_sel].iter().any(|t| t.is_active())
-            || self.level.is_active()
-            || self.bt.values().any(|t| t.is_active())
-            || self.rings.iter().any(|t| t.is_active())
-            || self.art_fade.is_active()
-            || (self.clock_secs && !self.still && tick_progress() < 1.0)
+        self.interactive_active()
+            || self.ambient()
+            || !self.owed.is_empty()
             || self.spin_on
             || self.spin_vel > 0.0
             || (self.bands_on && self.peak.is_some() && self.spectrum.busy())
@@ -501,35 +541,23 @@ impl AppState {
         self.wdata.track_art(&url, cur.as_ref());
         self.wdata.clock_secs = needs.second_hand;
         self.wdata.still = self.model.comp.fullscreen;
+        self.wdata.meter_on = needs.meter;
+        if !needs.meter {
+            self.wdata.set_level(0.0);
+        }
         self.wdata.retarget(&self.sys_stats, &self.sys_snap, needs.stats);
         let moved_ws = self.wdata.step(dt);
-        // The level meter alone moves constantly while audio plays: hold it
-        // to the visualizer's frame rate.
-        // Ambient motion (graph scroll, charging pulse, level meter) runs at
-        // the visualizer's 30 fps; the interactive glides stay at full rate.
-        let level_only = !self.wdata.interactive_active();
-        let due = !level_only || self.wdata.meter_at.is_none_or(|t| t.elapsed() >= VIS_FRAME);
-        if due && !moved_ws.is_empty() {
-            if level_only {
-                self.wdata.meter_at = Some(Instant::now());
-            }
-            for o in &mut self.outs {
-                for w in &moved_ws {
-                    o.drop_mut(Kind::W(*w)).surf.change = Change::Full;
-                }
-            }
-        }
         let moved = !moved_ws.is_empty();
         let round = wave || needs.vinyl;
         self.wdata.set_spin(round && self.model.np.playing);
         let spun = self.wdata.step_spin(dt);
         self.wdata.bands_on = wave;
         let bars = wave && self.wdata.step_bands(dt);
-        self.wdata.vis_frame = if wave { VIS_FRAME } else { VINYL_FRAME };
-        let due = self.wdata.vis_at.is_none_or(|t| t.elapsed() >= self.wdata.vis_frame);
-        if (spun || bars) && due {
-            self.wdata.vis_at = Some(Instant::now());
-            self.outs.iter_mut().for_each(|o| o.drop_mut(Kind::W(W::Np)).surf.change = Change::Full);
+        if spun || bars {
+            self.wdata.owed.push(W::Np);
+        }
+        for w in self.wdata.due(Instant::now()) {
+            self.outs.iter_mut().for_each(|o| o.drop_mut(Kind::W(w)).surf.change = Change::Full);
         }
         moved || spun || bars
     }
@@ -539,19 +567,13 @@ impl AppState {
     /// frames is due — not every display frame. Never under 8 ms (a frame
     /// that comes due but has nothing new mustn't turn into a busy loop).
     pub fn ambient_wait_ms(&self) -> i32 {
-        let left = |at: Option<Instant>, frame: Duration| at.map_or(Duration::ZERO, |t| frame.saturating_sub(t.elapsed()));
         let d = &self.wdata;
         let vis = d.spin_on || d.spin_vel > 0.0 || (d.bands_on && d.peak.is_some() && d.spectrum.busy());
-        let ambient = [&d.scroll, &d.pulse].iter().any(|t| t.is_active()) || d.level.is_active();
-        let mut wait: Option<Duration> = None;
-        if vis {
-            wait = Some(left(d.vis_at, d.vis_frame));
+        if d.interactive_active() || !(vis || d.ambient() || !d.owed.is_empty()) {
+            return 16;
         }
-        if ambient {
-            let m = left(d.meter_at, VIS_FRAME);
-            wait = Some(wait.map_or(m, |w| w.min(m)));
-        }
-        wait.map_or(16, |w| (w.as_millis() as i32).clamp(8, 50))
+        // (Rounded up: woken just short of the beat, it would miss it.)
+        (d.until_beat(Instant::now()).as_micros().div_ceil(1000) as i32).clamp(8, 50)
     }
 
     /// An analog clock shows: wake when the next second starts (its tick).
@@ -577,10 +599,7 @@ impl AppState {
         let mut samples = Vec::new();
         match p.read(&mut samples) {
             Ok(Some(level)) => {
-                self.wdata.set_level(level);
-                if self.wdata.bands_on {
-                    self.wdata.spectrum.push(&samples);
-                }
+                self.wdata.heard(level, &samples);
             }
             Ok(None) => {}
             Err(()) => {
@@ -637,6 +656,61 @@ mod tests {
         assert!(d.active());
         assert!(d.step(0.01).contains(&W::Stats));
         assert!(d.live.rings.unwrap()[1] < 0.4, "still on its way");
+    }
+
+    /// How often stats and the clock are drawn in the second after a sample,
+    /// stepped at 160 Hz, a click's glide going on as well if `clicked`.
+    fn drawn(clicked: bool) -> (usize, usize) {
+        let (mut d, t0) = (sampled(false), Instant::now());
+        let (mut stats, mut power) = (0, 0);
+        for k in 0..160 {
+            if clicked && k % 40 == 0 {
+                d.power_sel.set(0.0);
+                d.power_sel.to(1.0);
+            }
+            d.step(1.0 / 160.0);
+            let due = d.due(t0 + Duration::from_micros(6250) * k);
+            stats += due.contains(&W::Stats) as usize;
+            power += due.contains(&W::Power) as usize;
+        }
+        (stats, power)
+    }
+
+    #[test]
+    fn accepts_new_readings_at_the_beat_even_as_something_clicked_glides() {
+        assert!((15..=31).contains(&drawn(false).0), "{:?}", drawn(false));
+        assert!(drawn(true).0 <= 31, "{:?}", drawn(true));
+    }
+
+    #[test]
+    fn rejects_a_click_from_waiting_for_the_beat() {
+        assert!(drawn(true).1 > 120, "every step while it glides: {:?}", drawn(true));
+    }
+
+    #[test]
+    fn the_last_of_a_glide_is_drawn_though_it_ends_between_beats() {
+        let (mut d, t0) = (WData::default(), Instant::now());
+        d.owed.push(W::Stats);
+        assert_eq!(d.due(t0), [W::Stats]);
+        d.owed.push(W::Stats);
+        assert!(d.due(t0 + Duration::from_millis(5)).is_empty());
+        assert!(d.active(), "still owed");
+        assert_eq!(d.due(t0 + Duration::from_millis(60)), [W::Stats]);
+        assert!(!d.active());
+    }
+
+    #[test]
+    fn accepts_the_level_for_a_meter_that_shows() {
+        let mut d = WData { meter_on: true, ..Default::default() };
+        d.heard(0.5, &[0.0; 8]);
+        assert!(d.active());
+    }
+
+    #[test]
+    fn rejects_the_level_with_no_meter_to_show_it() {
+        let mut d = WData::default();
+        d.heard(0.5, &[0.0; 8]);
+        assert!(!d.active(), "nothing moves");
     }
 
     #[test]

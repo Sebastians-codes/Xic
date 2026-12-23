@@ -350,7 +350,7 @@ impl AppState {
                 None => None,
             }
         };
-        let frost = frost_theme.then(|| d.surf.trace_region(&items[..1], w, h, fonts));
+        let frost = d.surf.frost(frost_theme, &items[..1], w, h, fonts);
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let inner = Rect::new(F + PAD + m, m, bw - 2 * PAD, H);
         let bg = crate::ui::render::fb::premul(N::bar_bg());

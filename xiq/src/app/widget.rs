@@ -1051,7 +1051,7 @@ impl AppState {
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let d = outs[i].drop_mut(wk);
         // Traced from the card itself (the detach morph's fillets too).
-        let frost = frosted.then(|| d.surf.trace_region(&items[..1.min(items.len())], gs.w, gs.h, fonts));
+        let frost = d.surf.frost(frosted, &items[..1.min(items.len())], gs.w, gs.h, fonts);
         if d.surf.request_map() {
             return;
         }

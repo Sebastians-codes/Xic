@@ -93,7 +93,16 @@ once when a sound device or the default changes. While a fullscreen window has
 the focus (`CompState::fullscreen`, told by xic only) widgets get none, no
 sound is captured, nothing moves for show (`Needs::resting`), and the second
 hand, rings and graphs step instead of gliding (`WData::still`). Its clicks go through that
-worker too. The night light (`services/nightlight.rs`) is one `wlsunset`
+worker too.
+
+What moves by itself on the widgets (record, bars, meter, graphs, rings) is
+redrawn on one shared beat of at most 30 a second (`WData::due`): each picture
+has the compositor compose its monitor. Only what a click, a new track or the
+clock's tick moves is drawn at the display's rate. A surface's blur region
+comes from `Surf::frost` alone, which also says when none is wanted: a hidden
+panel left waiting for an exact region is drawn again at every refresh.
+
+The night light (`services/nightlight.rs`) is one `wlsunset`
 that xiq owns: debounced restarts, with state in
 `$XDG_STATE_HOME/xiq/nightlight.json`. Only that one is ever ended: another's,
 as a host desktop's under a nested xiq, is left alone.

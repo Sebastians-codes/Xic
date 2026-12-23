@@ -440,7 +440,7 @@ impl AppState {
         // (Over the whole surface: the shapes sit one shadow margin right —
         // traced over the cards' width alone, their last `m` px along the
         // screen edge went unblurred.)
-        let frost = frosted.then(|| d.surf.trace_region(&shapes, win_w + m, total_h + m, fonts));
+        let frost = d.surf.frost(frosted, &shapes, win_w + m, total_h + m, fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline (Settings → Theme); the cards grow out of the screen's
         // right edge: none along it.

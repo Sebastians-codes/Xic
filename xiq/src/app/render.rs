@@ -428,8 +428,7 @@ impl AppState {
         // (Hidden bar: only the droplets, if any, to frost.)
         let shapes: Vec<crate::ui::scene::Item> =
             items.iter().filter(|it| matches!(it, crate::ui::scene::Item::Notch { .. } | crate::ui::scene::Item::Hang { .. } | crate::ui::scene::Item::Droplet { .. })).cloned().collect();
-        let frost = frost_theme.then(|| {
-            let traced = out.bar.trace_region(&shapes, w, h, fonts);
+        let frost = out.bar.frost(frost_theme, &shapes, w, h, fonts).map(|traced| {
             traced
                 .into_iter()
                 .filter_map(|[x, y, rw, rh]| {

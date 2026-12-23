@@ -210,9 +210,8 @@ impl AppState {
             None
         };
         // (Blur behind the shapes, slid up with them.)
-        let frost = frost_theme.then(|| {
-            out.bar
-                .trace_region(&shapes, w, h, fonts)
+        let frost = out.bar.frost(frost_theme, &shapes, w, h, fonts).map(|traced| {
+            traced
                 .into_iter()
                 .filter_map(|[x, y, rw, rh]| {
                     let (y0, y1) = ((y - shift as i32).max(0), y + rh - shift as i32);

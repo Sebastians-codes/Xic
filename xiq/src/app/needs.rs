@@ -13,6 +13,8 @@ pub(super) struct Needs {
     /// Live sound: the wave player and the audio meter.
     pub capture: bool,
     pub wave: bool,
+    /// The audio meter alone: the level it shows.
+    pub meter: bool,
     pub vinyl: bool,
     /// A now-playing widget: its position moves while a track plays.
     pub player: bool,
@@ -32,7 +34,9 @@ impl Needs {
         for ((kind, _), widget) in widgets.0.iter().filter(|((_, out), _)| there(out)) {
             let kind = *kind;
             let wave = kind == W::Np && widget.style == player::WAVE;
-            needs.capture |= wave || (kind == W::Audio && widget.style == audio::METER);
+            let meter = kind == W::Audio && widget.style == audio::METER;
+            needs.capture |= wave || meter;
+            needs.meter |= meter;
             needs.wave |= wave;
             needs.vinyl |= kind == W::Np && widget.style == player::VINYL;
             needs.player |= kind == W::Np;
@@ -49,7 +53,7 @@ impl Needs {
     /// CPU, the GPU and in the compositor from the game's. What tells
     /// something, as a clock or a track's position, goes on.
     fn resting(self) -> Self {
-        Self { capture: false, wave: false, vinyl: false, ..self }
+        Self { capture: false, wave: false, meter: false, vinyl: false, ..self }
     }
 }
 
@@ -125,7 +129,7 @@ mod tests {
         let needs = Needs::of(&widgets(), |out| out == "A");
         assert!(needs.capture && needs.wave && needs.player && needs.second_hand);
         assert!(needs.snapshot && needs.samples);
-        assert!(!needs.vinyl && !needs.stats);
+        assert!(!needs.vinyl && !needs.stats && !needs.meter);
     }
 
     #[test]

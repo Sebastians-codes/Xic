@@ -287,9 +287,9 @@ impl AppState {
 
     /// The icons: pinned apps in order, then running ones not pinned.
     pub(super) fn dock_entries(&mut self) -> Vec<Entry> {
-        let pinned = self.dock.pinned.clone();
-        let windows = self.model.comp.windows.clone();
-        let apps = self.dock_apps().to_vec();
+        // (Asked for on every pass of the loop: nothing is copied for it.)
+        self.dock_apps();
+        let (pinned, windows, apps) = (&self.dock.pinned, &self.model.comp.windows, &self.dock_apps);
         let mut out: Vec<Entry> = pinned
             .iter()
             .filter_map(|id| {
@@ -297,8 +297,8 @@ impl AppState {
                 Some(Entry { key: id.clone(), app: Some(i), icon: apps[i].icon.clone(), pinned: true, windows: Vec::new(), focused: false })
             })
             .collect();
-        for w in &windows {
-            let app = crate::launcher::match_app(&apps, &w.app_id);
+        for w in windows {
+            let app = crate::launcher::match_app(apps, &w.app_id);
             let key = app.map_or_else(|| format!("win:{}", w.app_id), |i| apps[i].id.clone());
             match out.iter_mut().find(|e| e.key == key) {
                 Some(e) => {
@@ -840,7 +840,7 @@ impl AppState {
                 None => None,
             }
         };
-        let frost = (frosted && ext > 0.01).then(|| d.surf.trace_region(&items[..1], sw2, sh2, fonts));
+        let frost = d.surf.frost(frosted && ext > 0.01, &items[..1], sw2, sh2, fonts);
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         // Outline / shadow (Settings → Theme); none along its screen edge.
         let deco = N::chrome_deco();

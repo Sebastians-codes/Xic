@@ -326,7 +326,7 @@ impl AppState {
             }
         };
         // Frosted with the bar's look: blur behind the risen body.
-        let frost = frost_theme.then(|| d.surf.trace_region(&items[..1.min(items.len())], g.w, g.h, fonts));
+        let frost = d.surf.frost(frost_theme, &items[..1.min(items.len())], g.w, g.h, fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline / shadow (Settings → Theme); it rises from the screen's
         // bottom edge (no line there). The shadow goes under the panel.
