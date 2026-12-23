@@ -1,0 +1,3 @@
+[build]
+# Here, where cost.py looks, not in xic's target/ as ../../.cargo has it.
+target-dir = "target"

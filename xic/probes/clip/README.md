@@ -12,15 +12,17 @@ Build it ourselves, as a process of its own (`xic clip`, started by xic as
 60 pictures a second**. It runs only while a game is fullscreen and the
 feature is on.
 
-- A game at 165 Hz with 4.8 ms of GPU work a frame takes about 0.1 to 0.2 ms
-  longer per frame, and in the middle one of six runs 4 % of its frames were
-  late, against 0.4 % alone. A game that already fills the GPU loses 4 to 5 % of
-  its frame rate.
-- **NVENC, which an outside program can use, cost a game less wherever
-  the runs were steady enough to tell**, most of all near the limit. The likely reason is ffmpeg's
-  separate conversion before its Vulkan encoders, which ours would not have, but
-  that is untested. So the first thing to build is that one step, measured
-  against NVENC. If the gap stays, this recommendation has to be looked at again.
+- A game at 165 Hz with 4.8 ms of GPU work a frame takes about 0.1 ms longer
+  per frame, with no steady cost in late frames. A game that already fills the
+  GPU loses 4 to 5 % of its frame rate.
+- **With under about 1 ms to spare each refresh, any way of recording is felt**,
+  xic's plain copy of the picture alone as much as an encoder.
+- NVENC, which an outside program can use, looks somewhat cheaper than Vulkan
+  Video here, but the runs are too few and too uneven to say by how much. If it
+  is, ffmpeg's separate conversion before its Vulkan encoders is a likely reason,
+  which ours would not have; that is untested. So the first thing to build is
+  that one step, measured against NVENC. If Vulkan stays clearly behind, this
+  recommendation has to be looked at again.
 - It ends nothing about direct scanout: xic's captures already copy the game's
   buffer aside while the display goes on reading it.
 - 30 seconds are 150 MB of memory.
@@ -37,8 +39,8 @@ off until switched on (I would), and whether clips have the game's sound only.
 | | Ours, Vulkan Video | gpu-screen-recorder / OBS | Nothing |
 |---|---|---|---|
 | Game that fills the GPU | -4 to -5 % fps | -1.5 to -2 % with NVENC, -4 to -5 % with its Vulkan encoders | 0 |
-| Game at 165 Hz, 4.8 ms a frame | +0.1 to 0.2 ms, about 4 % of frames late | NVENC: +0.1 ms, about 1 % late | about 0.4 % late |
-| Game at 165 Hz, 5.6 ms a frame | falls behind for good | NVENC: 39 % late | 18 to 29 % late |
+| Game at 165 Hz, 4.8 ms a frame | +0.1 ms, no steady cost in late frames | the same | now and then late by itself |
+| Game at 165 Hz, 5.6 ms a frame | 60 to 93 % late, may fall behind | NVENC: 34 to 64 % late, may fall behind | 11 to 36 % late |
 | Power at 165 Hz | +3 to 5 W | +3 to 5 W | 0 |
 | Memory for 30 s | 150 MB and a small process | 150 MB and the program | 0 |
 | Pictures | the game's surface alone | the whole monitor, through our portal | |
@@ -88,22 +90,26 @@ The spread is wide and nothing alone has bad runs too, so the middle run says
 more than the ends. One HEVC run over Vulkan is left out: its encoder made only
 7 pictures a second. `cost.py` now marks such a run.
 
-Near the limit, 5.6 ms of the 6.06 (`--load 52:165`, single runs of 5 s, three
-of nothing):
+Near the limit, 5.6 ms of the 6.06 (`--load 52:165`, runs of 5 s). The first
+column is one run each and three of nothing; the second a repeat by someone else
+with the CPU at most 25 % busy, two runs each and ten of nothing:
 
-| | median frame | late |
-|---|---|---|
-| nothing | 5.83 to 5.87 ms | 18 to 29 % |
-| the copy alone | 6.12 | 57 % |
-| HEVC, NVENC | 5.92 | 39 % |
-| H.264, Vulkan | 49 | 89 % |
-| HEVC, Vulkan | 46 | 93 % |
+| | late, median frame | repeat: late | repeat: median frame |
+|---|---|---|---|
+| nothing | 18 to 29 %, 5.8 to 5.9 ms | 11 to 36 %, middle 23 % | 5.8 ms |
+| the copy alone | 57 %, 6.1 ms | 53, 65 % | 6.5, 39.8 ms |
+| H.264, NVENC | not run | 64, 34 % | 21.5, 6.0 ms |
+| HEVC, NVENC | 39 %, 5.9 ms | 40, 59 % | 6.0, 6.6 ms |
+| H.264, Vulkan | 89 %, 49 ms | 84, 60 % | 32.8, 6.1 ms |
+| HEVC, Vulkan | 93 %, 46 ms | 80, 64 % | 33.4, 6.2 ms |
 
-Both Vulkan encoders make such a game fall behind for good; NVENC did not. Even
-xic's copy, which every way needs, shows here. Three more rounds on a busier
-machine settle nothing: nothing alone was 22 to 100 % late in them, NVENC 43 to
-100 %, Vulkan 85 to 100 %. **A game with under about 1 ms to spare each refresh
-will feel recording.** The stand-in never skips a frame, so once late it stays
+Every way hurts here, the copy as much as an encoder, and any may make the game
+fall behind (a median far over 6 ms). NVENC looks better than Vulkan, but this
+few runs do not settle by how much. Three more rounds on a busy machine are left
+out: nothing alone was 22 to 100 % late in them. In the repeat the 4.8 ms load
+was 0 to 10 % late with a recorder and 0 to 12 % with nothing, so no steady cost
+there. **A game with under about 1 ms to spare each refresh will feel
+recording.** The stand-in never skips a frame, so once late it stays
 late for a while; a real game would drop one.
 
 NVIDIA's driver is known to lower the memory clock for programs that use CUDA,
