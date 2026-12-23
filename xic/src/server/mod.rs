@@ -175,6 +175,7 @@ impl Server {
                 foreign: Foreign::default(),
                 cursor: Cursor::Default,
                 cursor_changed: false,
+                paced: false,
                 cursor_pictures: Default::default(),
                 held: None,
                 dismissed: None,
