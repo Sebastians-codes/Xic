@@ -57,9 +57,10 @@ the M2 layout spec and the default `config.rs`.
   focus back. A window asking for fullscreen never does.
 - Mod+V puts a window back next to where it left the strip; floating again, it
   has its old place and size.
-- With a float focused, Mod+H/J/K/L go among floats by direction (on to the
-  next monitor where there is none; floats on one spot are gone through one by
-  one), Mod+Shift+H/J/K/L move it, Mod+R and
+- With a float focused, Mod+H/J/K/L go among floats by direction (floats on one
+  spot are gone through one by one; where there is none, H/L go to the next
+  monitor and J/K to the next workspace), Mod+Shift+H/J/K/L move it (J/K at the
+  edge of the screen on to the next workspace, at the same place), Mod+R and
   Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace.
 - A float stays in reach on its monitor; on a monitor of another size it is
   brought wholly inside.
@@ -176,10 +177,10 @@ leaving it covers the monitor as before.
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |
-| Mod+J/K, Mod+↓/↑ | focus window down/up in the column, crossing monitors at the edge |
+| Mod+J/K, Mod+↓/↑ | focus window down/up in the column, then the next/previous workspace, past the last/first one the monitor below/above |
 | Mod+Shift+H/L | move column left/right, crossing monitors at the edge |
 | Mod+Alt+H/L | consume into / expel from the neighbouring column |
-| Mod+Shift+J/K | move window down/up in its column |
+| Mod+Shift+J/K, Mod+Shift+↓/↑ | move window down/up in its column, then alone to the next/previous workspace or monitor, the focus with it |
 | Mod+Shift+, / . | move column left/right (no monitor crossing) |
 | Mod+R | cycle width preset |
 | Mod+- / Mod+= | width −10% / +10% |
