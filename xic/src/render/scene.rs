@@ -275,11 +275,13 @@ fn popups(
         let Some(workspace) = layout.workspace(id).filter(|_| !zoomed) else {
             continue;
         };
-        let tiled = workspace.columns().iter().flat_map(|c| c.windows());
-        let floats = workspace.floating().iter();
-        let floats = floats.filter(|&&w| !layout.float_hidden(id, w));
-        for &window in tiled.chain(floats) {
-            if let Some(drawn) = layout.drawn(window) {
+        layout.each_tile_drawn(id, |window, drawn, _| {
+            contents(window, drawn, true, elements);
+        });
+        for &window in workspace.floating() {
+            if !layout.float_hidden(id, window)
+                && let Some(drawn) = layout.float_drawn(id, window)
+            {
                 contents(window, drawn, true, elements);
             }
         }
