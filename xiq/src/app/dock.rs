@@ -233,7 +233,7 @@ pub struct DockDrag {
 /// Where a dragged icon would land among `n`.
 /// Room (layout px) around the dock for its drop shadow, on the three sides
 /// away from its screen edge (Settings → Theme → Shadow).
-pub const DOCK_ROOM: u32 = 24;
+pub const DOCK_ROOM: u32 = crate::ui::render::deco::SHADOW_MARGIN;
 
 /// The room in force now.
 pub fn dock_room() -> u32 {
