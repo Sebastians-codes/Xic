@@ -18,6 +18,9 @@ use crate::services::notify::{Event, Icon as NIcon, Note, Reason};
 use crate::ui::anim::Tween;
 use crate::ui::scene::Item;
 
+mod quiet;
+pub(super) use quiet::Quiet;
+
 /// At most this many cards per monitor (the oldest is evicted).
 const MAX: usize = 10;
 /// Expiry when the sender doesn't say (ms).
@@ -52,8 +55,9 @@ impl AppState {
         let Some(n) = self.notifier.as_ref() else { return };
         for ev in n.take() {
             match ev {
-                Event::Show(note) => self.show_note(note),
+                Event::Show(note) => self.heard_note(note),
                 Event::Close(id) => {
+                    self.close_held(id);
                     // The sender closed it: it leaves like an expiry (bottom-first).
                     if let Some(c) = self.notes.iter_mut().find(|c| c.note.id == id && !c.out) {
                         c.expired = true;
@@ -112,11 +116,9 @@ impl AppState {
             .unwrap_or_default();
         // Hard cap per monitor: silently evict that monitor's oldest (top).
         if self.notes.iter().filter(|c| c.mon == mon).count() >= MAX {
-            if let Some(i) = self.notes.iter().position(|c| c.mon == mon) {
+            if let Some(i) = self.notes.iter().position(|c| c.mon == mon && c.note.id != quiet::COUNT) {
                 let gone = self.notes.remove(i);
-                if let Some(n) = self.notifier.as_ref() {
-                    n.closed(gone.note.id, Reason::Expired);
-                }
+                self.card_gone(gone.note.id, Reason::Expired);
             }
         }
         let mut ext = Tween::new(0.0, ROLL_S);
@@ -202,6 +204,10 @@ impl AppState {
             return;
         }
         let Some(key) = c.note.buttons().nth(b).map(|(k, _)| k.clone()) else { return };
+        // The count of those held has the one button.
+        if c.note.id == quiet::COUNT {
+            return self.show_held();
+        }
         if let Some(n) = self.notifier.as_ref() {
             n.invoke(c.note.id, &key);
         }
@@ -248,10 +254,8 @@ impl AppState {
             }
             !done
         });
-        if let Some(n) = self.notifier.as_ref() {
-            for (id, why) in closed {
-                n.closed(id, why);
-            }
+        for (id, why) in closed {
+            self.card_gone(id, why);
         }
         if self.notes.len() != before {
             self.collapse_notes();

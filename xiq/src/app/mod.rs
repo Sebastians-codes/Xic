@@ -269,6 +269,8 @@ pub struct AppState {
     // ---- notifications
     pub notifier: Option<crate::services::notify::Notifier>,
     notes: Vec<notifs::NCard>,
+    /// Those held back while a game is played.
+    quiet: notifs::Quiet,
     // ---- tray
     pub tray: Option<crate::services::tray::Tray>,
     /// `XIQ_DEBUG_ACTIVE`: step / render time and loop passes this second.
@@ -554,6 +556,7 @@ impl AppState {
                 let brighter = ceiling != N::blur_ceiling();
                 N::set_blur_ceiling(ceiling);
                 let s = b.state().clone();
+                let quiet = b.quiet();
                 // A window dragged about, at every picture: the dock and bar
                 // look where it is as they step, and redraw as that changes.
                 if b.only_moved() && !first {
@@ -566,6 +569,7 @@ impl AppState {
                     (_, true) => Told::Unlocked,
                     _ => Told::News,
                 };
+                self.set_quiet(quiet);
                 self.set_cards(cards);
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
@@ -592,6 +596,7 @@ impl AppState {
             Err(e) => {
                 eprintln!("xiq: {} IPC closed: {e}", b.name());
                 self.backend = None;
+                self.set_quiet(false);
                 self.set_cards(Default::default());
             }
         }

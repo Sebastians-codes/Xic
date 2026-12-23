@@ -272,6 +272,11 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
 Each bar shows the workspaces whose `output` equals its `wl_output.name`.
 Event parsing is pure and unit-tested against captured JSON.
 
+While a game is played (xic's `quiet` event, its game mode) notifications
+that are not critical are held (`app/notifs/quiet.rs`); afterwards one card
+says how many there are and shows them. They are held in memory only: xiq
+ending loses them.
+
 ## Configuration
 
 User configuration is Rust (`config.rs`, builder DSL + theme): type-checked,
