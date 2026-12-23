@@ -99,22 +99,6 @@ the M2 layout spec and the default `config.rs`.
   With all of them in sight elsewhere, it brings one here.
 - Mod+V on one puts it on the strip, and it is the scratchpad's no more.
 
-## Attention
-
-- A window asks for attention by activating itself (`xdg-activation`) with a
-  token xic did not give or no longer honours, as a program in the background
-  gets. That moves no focus. The focused window is not asking, and neither is
-  one that has had the focus since.
-- Mod+U goes to the one asking longest, on any workspace or monitor or out of
-  the scratchpad; again, to the next. With none left it goes back to the
-  window the first of those presses was made on, if there was one and it is
-  still open.
-- That way back ends once the user goes elsewhere: the focus moving by
-  anything but Mod+U, or a window taking it as it opens. With nothing asking
-  Mod+U then does nothing. The closing of the window jumped to ends nothing.
-- X11 programs ask through `_NET_ACTIVE_WINDOW`, which the satellite turns
-  into an activation. It passes on no urgency hint.
-
 ## Dragging with the mouse
 
 - **Mod+right drag on a tile resizes it:** its column's width by the side
@@ -212,7 +196,6 @@ hidden from them has one, as with Alt+Tab's cards.
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
 | Mod+Shift+S | send the focused window to the scratchpad |
 | Mod+S | bring a scratchpad window, or send it off again |
-| Mod+U | to the window asking for attention longest, then back |
 | Mod+Ctrl+L | `xiq lock` |
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |

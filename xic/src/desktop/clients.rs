@@ -243,11 +243,6 @@ impl Desktop {
                     self.apply(Action::Activate(window));
                 }
             }
-            Wish::Attention(client) => {
-                if let Some(window) = self.clients.window(client) {
-                    self.attention.asked(window, self.layout.focus());
-                }
-            }
             Wish::Grab {
                 window,
                 button,

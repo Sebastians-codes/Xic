@@ -91,8 +91,6 @@ pub enum Wish {
     Shell(ShellWish),
     /// A valid activation: bring the window to the user.
     Activate(WindowRef),
-    /// An activation with no good token: the window asks for attention.
-    Attention(WindowRef),
     Fullscreen {
         window: WindowRef,
         on: bool,
