@@ -169,11 +169,14 @@ impl EventLoop {
         self.capture(&[]);
         self.latency.slow("present", 0, start);
         let start = self.latency.start();
+        // Ahead of the pictures, which take the displays' colours along.
+        self.follow_night();
         let done = self.show(&mut showed);
         self.latency.slow("present", 1, start);
         let start = self.latency.start();
         // After the pictures, which take the pointers along.
         let done = done.and_then(|()| self.backend.move_pointers());
+        let done = done.and_then(|()| self.backend.move_colours());
         // First, so that nothing a frame reads is given back meanwhile.
         self.tell_reading();
         self.hear_renderer();

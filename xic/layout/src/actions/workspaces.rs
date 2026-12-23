@@ -62,6 +62,20 @@ impl Layout {
         }
     }
 
+    pub(super) fn overview_focus(&mut self, to: Vertical) {
+        let strip = &mut self.workspaces[self.current.0];
+        let at_end = strip.float_focus.is_some()
+            || strip.focused_column().is_none_or(|column| {
+                step(column.focus, column.windows.len(), to == Vertical::Down).is_none()
+            });
+        if !at_end {
+            return self.focus_window(to);
+        }
+        if let Some(next) = self.workspace_beside(to) {
+            self.focus_workspace(next);
+        }
+    }
+
     /// The previous or next workspace on the focused monitor; no wrapping.
     fn workspace_beside(&self, to: Vertical) -> Option<WorkspaceId> {
         self.monitors.get(self.focused)?;

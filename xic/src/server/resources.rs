@@ -38,6 +38,10 @@ pub enum Data {
     Positioner(Positioner),
     /// A toplevel's decoration object.
     Decoration(XdgId),
+    /// A window exported to other clients, and one imported, by the numbers
+    /// `Foreign` has them under.
+    Exported(u64),
+    Foreign(u64),
     /// A toplevel's `xdg_dialog_v1`.
     Dialog(XdgId),
     Keyboard,

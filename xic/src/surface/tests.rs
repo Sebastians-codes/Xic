@@ -297,6 +297,28 @@ fn each_change_of_content_counts_and_says_what_it_damaged() {
 }
 
 #[test]
+fn a_fade_counts_as_a_change_and_damages_no_content() {
+    let mut c = Client::new();
+    let id = c.window(1);
+    let first = c.surfaces.get(id).unwrap().current.version;
+    let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+    pending.feedback.push(9);
+    c.commit(id);
+    c.surfaces.get_mut(id).unwrap().pending.opacity = Some(0.5);
+    c.surfaces.commit(id, &mut c.out).unwrap();
+    assert!(matches!(c.out[..], [Effect::Unseen(9)]), "{:?}", c.out);
+    let current = &c.surfaces.get(id).unwrap().current;
+    assert_eq!((current.version, current.recent[0]), (first + 1, NOTHING));
+    // What is drawn along with it is damage as ever.
+    let pending = &mut c.surfaces.get_mut(id).unwrap().pending;
+    pending.opacity = Some(1.0);
+    pending.damage.push(Rect::new(1, 1, 2, 2));
+    c.commit(id);
+    let current = &c.surfaces.get(id).unwrap().current;
+    assert_eq!(current.recent[0], Rect::new(1, 1, 2, 2));
+}
+
+#[test]
 fn buffer_damage_under_a_viewport_damages_the_whole_surface() {
     let mut c = Client::new();
     let id = c.window(1);

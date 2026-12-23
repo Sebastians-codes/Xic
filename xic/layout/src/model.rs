@@ -53,6 +53,7 @@ pub struct Layout {
     pub(crate) spare: Vec<(WindowId, f64)>,
     /// The tile the pointer has lifted out of its strip.
     pub(crate) carried: Option<Carried>,
+    pub(crate) overview: Option<crate::overview::Overview>,
 }
 
 impl Layout {
@@ -83,6 +84,7 @@ impl Layout {
             next_key: 0,
             spare: Vec::new(),
             carried: None,
+            overview: None,
         }
     }
 

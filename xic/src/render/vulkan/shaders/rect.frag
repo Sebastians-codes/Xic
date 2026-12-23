@@ -25,6 +25,9 @@ const uint MIRROR_Y = 2u;
 const uint SWAP = 4u;
 const uint SHADOW = 0x40000000u;
 const uint GRADIENT = 0x20000000u;
+const uint SMOOTH = 0x10000000u;
+// The most taps a side averaged under a pixel.
+const uint TAPS = 4u;
 
 // Where on the monitor this pixel is.
 vec2 on_monitor() {
@@ -82,6 +85,25 @@ float coverage() {
     return whole;
 }
 
+// The texel at a 16.16 position of the buffer's upright picture: the
+// client's transform says where the buffer holds it.
+vec4 fetch(uvec2 at) {
+    ivec2 texel = ivec2(at >> 16);
+    ivec2 size = textureSize(textures[nonuniformEXT(how.x)], 0);
+    ivec2 upright = (how.y & SWAP) != 0u ? size.yx : size;
+    texel = min(texel, upright - 1);
+    if ((how.y & MIRROR_X) != 0u) {
+        texel.x = upright.x - 1 - texel.x;
+    }
+    if ((how.y & MIRROR_Y) != 0u) {
+        texel.y = upright.y - 1 - texel.y;
+    }
+    if ((how.y & SWAP) != 0u) {
+        texel = texel.yx;
+    }
+    return texelFetch(textures[nonuniformEXT(how.x)], texel, 0);
+}
+
 void main() {
     if (how.x == NONE && (how.y & SHADOW) != 0u) {
         float dark = paint.a * shade();
@@ -95,23 +117,20 @@ void main() {
         pixel = vec4(rgb * seen, seen);
         return;
     }
-    uvec2 within = uvec2(ivec2(on_monitor()) - first);
-    ivec2 texel = ivec2((from.xy + within * from.zw) >> 16);
-    // That is a pixel of the buffer's upright picture: the client's
-    // transform says where the buffer holds it.
-    ivec2 size = textureSize(textures[nonuniformEXT(how.x)], 0);
-    ivec2 upright = (how.y & SWAP) != 0u ? size.yx : size;
-    texel = min(texel, upright - 1);
-    if ((how.y & MIRROR_X) != 0u) {
-        texel.x = upright.x - 1 - texel.x;
+    uvec2 at = from.xy + uvec2(ivec2(on_monitor()) - first) * from.zw;
+    if ((how.y & SMOOTH) == 0u) {
+        pixel = fetch(at);
+    } else {
+        // Drawn small: the average of what lies under this pixel.
+        uvec2 taps = clamp((from.zw + 0xffffu) >> 16, uvec2(1u), uvec2(TAPS));
+        vec4 sum = vec4(0.0);
+        for (uint y = 0u; y < taps.y; y++) {
+            for (uint x = 0u; x < taps.x; x++) {
+                sum += fetch(at + from.zw * (2u * uvec2(x, y) + 1u) / (2u * taps));
+            }
+        }
+        pixel = sum / float(taps.x * taps.y);
     }
-    if ((how.y & MIRROR_Y) != 0u) {
-        texel.y = upright.y - 1 - texel.y;
-    }
-    if ((how.y & SWAP) != 0u) {
-        texel = texel.yx;
-    }
-    pixel = texelFetch(textures[nonuniformEXT(how.x)], texel, 0);
     if ((how.y & OPAQUE) != 0u) {
         pixel.a = 1.0;
     }

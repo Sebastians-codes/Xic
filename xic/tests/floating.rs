@@ -333,3 +333,47 @@ fn rejects_a_size_without_bounds_from_a_float() {
     c.roundtrip(&mut server);
     assert!(floats(&server)[0].size.w <= 1 << 16);
 }
+
+/// The surface the pointer is on after moving to `(x, y)`.
+fn on(server: &mut EventLoop, c: &mut TestClient, (x, y): (i32, i32)) -> Option<u32> {
+    server.input(Input::Backend(Event::Pointer { x, y }));
+    c.roundtrip(server);
+    let changes = c.seen.iter().rev().find_map(|seen| match seen {
+        Seen::Pointed { surface, .. } => Some(Some(*surface)),
+        Seen::Unpointed(_) => Some(None),
+        _ => None,
+    });
+    changes.flatten()
+}
+
+/// GTK draws its shadow and resize handles around the window.
+#[test]
+fn accepts_the_pointer_on_what_a_float_drew_around_its_window() {
+    let (mut server, mut c, s) = setup();
+    c.pointer(s);
+    let tile = open(&mut server, &mut c, s);
+    let under = placed(&server)[0].1.rect;
+    paint(&mut server, &mut c, s, tile, (under.size.w, under.size.h));
+    let float = dialog(&mut server, &mut c, s, tile);
+    c.send(|out| xdg_surface::req::set_window_geometry(out, float.xdg, 10, 10, 400, 300));
+    paint(&mut server, &mut c, s, float, (420, 320));
+    let rect = floats(&server)[0];
+    let beside = (rect.loc.x - 5, rect.loc.y + 50);
+    assert_eq!(on(&mut server, &mut c, beside), Some(float.surface));
+    let past = (rect.loc.x - 15, rect.loc.y + 50);
+    assert_eq!(on(&mut server, &mut c, past), Some(tile.surface));
+}
+
+/// A tile's neighbours and gaps are not its to take.
+#[test]
+fn rejects_the_pointer_on_what_a_tile_drew_around_its_window() {
+    let (mut server, mut c, s) = setup();
+    c.pointer(s);
+    let tile = open(&mut server, &mut c, s);
+    let rect = placed(&server)[0].1.rect;
+    let (w, h) = (rect.size.w, rect.size.h);
+    c.send(|out| xdg_surface::req::set_window_geometry(out, tile.xdg, 10, 10, w, h));
+    paint(&mut server, &mut c, s, tile, (w + 20, h + 20));
+    let beside = (rect.loc.x - 5, rect.loc.y + 50);
+    assert_eq!(on(&mut server, &mut c, beside), None);
+}

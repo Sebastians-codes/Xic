@@ -10,7 +10,7 @@ use wire::proto::{
     zwp_primary_selection_device_manager_v1 as primary_manager,
     zwp_primary_selection_device_v1 as primary_device,
     zwp_primary_selection_offer_v1 as primary_offer,
-    zwp_primary_selection_source_v1 as primary_source,
+    zwp_primary_selection_source_v1 as primary_source, zxdg_exported_v1, zxdg_exported_v2,
 };
 
 use super::{Seen, Shell, TestClient};
@@ -88,6 +88,17 @@ fn timing(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Op
                 wp_fractional_scale_v1::Event::parse(opcode, args).unwrap();
             Some(Seen::Scale(scale))
         }
+        Iface::ZxdgExportedV1 => {
+            let zxdg_exported_v1::Event::Handle { handle } =
+                zxdg_exported_v1::Event::parse(opcode, args).unwrap();
+            Some(Seen::Handle(handle.to_owned()))
+        }
+        Iface::ZxdgExportedV2 => {
+            let zxdg_exported_v2::Event::Handle { handle } =
+                zxdg_exported_v2::Event::parse(opcode, args).unwrap();
+            Some(Seen::Handle(handle.to_owned()))
+        }
+        Iface::ZxdgImportedV1 | Iface::ZxdgImportedV2 => Some(Seen::ForeignGone(object)),
         Iface::XdgActivationTokenV1 => {
             let xdg_activation_token_v1::Event::Done { token } =
                 xdg_activation_token_v1::Event::parse(opcode, args).unwrap();

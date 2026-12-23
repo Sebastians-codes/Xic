@@ -10,7 +10,7 @@ pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::n
 
 /// A choice's width, and the reset button's.
 const CELL: u32 = 64;
-const RESET: u32 = 28;
+const RESET: u32 = 52;
 
 /// What a setting's control offers.
 #[derive(Debug, PartialEq)]
@@ -73,7 +73,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
                 Control::Choice(choices) => CELL * choices.len() as u32,
                 Control::Shown => 200,
             };
-            c.button(c.x1.saturating_sub(width + 8 + RESET), c.mid(y), RESET, SEG_H, "\u{21ba}", Act::XicReset(row));
+            c.button(c.x1.saturating_sub(width + 8 + RESET), c.mid(y), RESET, SEG_H, "Reset", Act::XicReset(row));
         }
         match control {
             Control::Number { .. } => {

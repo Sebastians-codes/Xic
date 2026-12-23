@@ -21,22 +21,24 @@ pub struct Placement {
 
 /// Rows share the column's height by their shares; the first ones take the
 /// leftover pixels.
-fn rows(screen: &Screen, column: &Column, mut each: impl FnMut(WindowId, Logical, Logical)) {
+fn rows(
+    screen: &Screen,
+    column: &Column,
+    windows: impl Iterator<Item = WindowId> + Clone,
+    mut each: impl FnMut(WindowId, Logical, Logical),
+) {
     if column.fullscreen {
         let m = screen.monitor;
-        column
-            .windows
-            .iter()
-            .for_each(|&w| each(w, m.loc.y, m.size.h));
+        windows.for_each(|w| each(w, m.loc.y, m.size.h));
         return;
     }
     let gaps = screen.config.gaps;
-    let free = free_height(screen, column.windows.len());
-    let total: f64 = column.windows.iter().map(|&w| column.share(w)).sum();
+    let free = free_height(screen, windows.clone().count());
+    let total: f64 = windows.clone().map(|w| column.share(w)).sum();
     let floor = |w| ((f64::from(free) * column.share(w) / total).floor() as Logical).max(1);
-    let mut left = free - column.windows.iter().map(|&w| floor(w)).sum::<Logical>();
+    let mut left = free - windows.clone().map(floor).sum::<Logical>();
     let mut y = screen.work.loc.y + gaps;
-    for &window in &column.windows {
+    for window in windows {
         let extra = Logical::from(left > 0);
         left -= extra;
         let height = floor(window) + extra;
@@ -59,10 +61,36 @@ pub(crate) fn each_window(
 ) {
     for ((x, width), column) in screen.spans(ws).zip(&ws.columns) {
         let left = screen.work.loc.x + x - ws.view.offset;
-        rows(screen, column, |window, y, height| {
+        let windows = column.windows.iter().copied();
+        rows(screen, column, windows, |window, y, height| {
             each(window, Rect::new(left, y, width, height), column.fullscreen);
         });
     }
+}
+
+/// Where `window` would lie as row `row` of the column of this index, by the
+/// same rules `each_window` places it once it is there.
+pub(crate) fn joined(
+    screen: &Screen,
+    ws: &Workspace,
+    index: usize,
+    row: usize,
+    window: WindowId,
+) -> Option<Rect> {
+    let column = ws.columns.get(index)?;
+    // With two windows it is not alone on its workspace.
+    let width = screen.column_width(column, false);
+    let (x, _) = screen.spans(ws).nth(index)?;
+    let left = screen.work.loc.x + x - ws.view.offset;
+    let (above, below) = column.windows.split_at_checked(row)?;
+    let windows = above.iter().chain([&window]).chain(below).copied();
+    let mut found = None;
+    rows(screen, column, windows, |w, y, height| {
+        if w == window {
+            found = Some(Rect::new(left, y, width, height));
+        }
+    });
+    found
 }
 
 impl Layout {
@@ -100,13 +128,16 @@ impl Layout {
                 rect,
                 fullscreen: false,
                 floating: true,
-                on_screen: visible(monitor.shows(ws), &rect, 0, &screen)
+                on_screen: self
+                    .overview_sees(ws, rect)
+                    .unwrap_or_else(|| visible(monitor.shows(ws), &rect, 0, &screen))
                     && !self.float_hidden(ws, window),
             });
         }
         let mut found = None;
         let view = &self.workspaces[ws.0].view;
         let ahead = view.offset - view.target;
+        let zoom = self.zoom(ws);
         each_window(&screen, &self.workspaces[ws.0], |w, rect, fullscreen| {
             if w == window {
                 found = Some(Placement {
@@ -114,7 +145,10 @@ impl Layout {
                     rect,
                     fullscreen,
                     floating: false,
-                    on_screen: visible(monitor.shows(ws), &rect, ahead, &screen),
+                    on_screen: match zoom {
+                        Some(zoom) => zoom.rect(rect).intersects(&screen.monitor),
+                        None => visible(monitor.shows(ws), &rect, ahead, &screen),
+                    },
                 });
             }
         });

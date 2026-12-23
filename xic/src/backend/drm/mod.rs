@@ -23,6 +23,7 @@ pub mod scanout;
 pub mod screen;
 pub mod screens;
 pub mod tearing;
+pub mod tint;
 #[allow(unsafe_code)]
 pub mod uapi;
 pub mod vrr;

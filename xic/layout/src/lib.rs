@@ -18,10 +18,12 @@ mod invariants;
 mod model;
 mod monitor;
 mod motion;
+mod overview;
 pub mod rng;
 mod strip;
 mod view;
 mod workspace;
+mod zoom;
 
 pub use actions::{Action, Horizontal, Vertical};
 pub use arrange::Placement;
@@ -36,6 +38,7 @@ pub use model::{Layout, WindowId, WorkspaceId};
 pub use monitor::{MonitorId, MonitorInfo, MonitorKey, MonitorName};
 pub use view::ViewMode;
 pub use workspace::Workspace;
+pub use zoom::Zoom;
 
 #[cfg(test)]
 mod tests;

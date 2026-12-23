@@ -254,6 +254,7 @@ pub struct Xic {
     /// Saved names xic has not yet been seen to hold at the saved value:
     /// sent again after an unlock.
     untaken: BTreeSet<String>,
+    unlocked: bool,
 }
 
 impl Xic {
@@ -266,7 +267,7 @@ impl Xic {
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
         let untaken: BTreeSet<String> = saved.all().map(|(name, _)| name.to_string()).collect();
         send_saved(&shell, &saved, &untaken);
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), saved, untaken }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), saved, untaken, unlocked: false }
     }
 }
 
@@ -296,6 +297,7 @@ impl Backend for Xic {
             let mut heard = self.link.heard();
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
+        self.unlocked |= unlocked;
         if let Some((_, settings)) = &news {
             // Once seen it has been taken, and is not sent again: what
             // `xic set` tries out after that holds.
@@ -312,6 +314,10 @@ impl Backend for Xic {
         let changed = state != self.state || settings != self.settings;
         (self.state, self.settings) = (state, settings);
         Ok(changed || unlocked)
+    }
+
+    fn unlocked(&mut self) -> bool {
+        std::mem::take(&mut self.unlocked)
     }
 
     fn state(&self) -> &CompState {

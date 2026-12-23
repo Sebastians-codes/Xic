@@ -49,9 +49,12 @@ the M2 layout spec and the default `config.rs`.
 
 - A float lies above the strip and does not scroll with it; focusing or
   clicking one raises it. It is not counted by auto-full or "no wasted space".
-- A window that names a parent, or takes only one size, floats by itself,
-  centred on its parent at its own size. Closed, it gives the parent the focus
-  back. A window asking for fullscreen never does.
+- A window that names a parent, its own app's or one another app handed it as
+  to a portal's file chooser, or takes only one size, floats by itself,
+  centred on its parent at its own size, or the largest that fits the screen if
+  its app takes one. It stays centred when it, its parent or the screen changes
+  size, until it is moved or sized by hand. Closed, it gives the parent the
+  focus back. A window asking for fullscreen never does.
 - Mod+V puts a window back next to where it left the strip; floating again, it
   has its old place and size.
 - With a float focused, Mod+H/J/K/L go among floats by direction (on to the
@@ -72,26 +75,33 @@ the M2 layout spec and the default `config.rs`.
   there it moves, rather than leave a blank. A width so chosen is the
   user's, as with `Mod+-`; a stack keeps its rows' proportions.
 - **Mod+left drag on a tile carries it:** it lifts out of the strip, keeps
-  its size and follows the pointer, a little see-through, while a hint shows
-  where it would land: a column of its own between two, or, over the middle
-  half of a column, above or below a window in it. It lands there on release,
+  its size and follows the pointer, a touch see-through, while a hint under
+  it shows where it would land: a column of its own between two (a bar), or,
+  over the middle half of a column, above or below a window in it (the very
+  place it would have, tinted and outlined). It lands there on release,
   on whichever monitor, in a column as wide as the one it left. Mod+V during
   the drag keeps it floating instead. At a monitor's left or right side the
   strip shows one column more every half second.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
   monitor. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
-  within the client's limits.
+  within the client's limits; an app that takes less than asked, as a
+  terminal of whole cells does, leaves the far side put too. One that makes
+  itself another size meanwhile keeps it, but for a side being dragged, which
+  stays the pointer's.
 - An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
   pointer for as long, and does not hear the release.
+  What a floating window draws around itself and takes input on (GTK's
+  borders lie on its shadow) is the window's too; around a tile it is not.
 - A double Mod+right click gives the default size back: the default width and
   even rows for a tile, a float's first size about its middle.
 - A click without a drag only focuses. Nothing else scrolls the strip.
 - The client sees neither the press nor the motion, and is asked for one size
   at a time. Esc, the window closing or going fullscreen, and locking end a
-  drag; a carried window goes back where it was. It works through a game's pointer lock.
+  drag; a carried window goes back where it was, and the strip is scrolled as
+  it was. It works through a game's pointer lock.
 
 ## Keybindings (Mod = Super)
 
@@ -160,6 +170,20 @@ the M2 layout spec and the default `config.rs`.
 - ASUS VG278HV (HDMI): 1920×1080 @ 60, at (−214, −1100).
 - Scale 1 is deliberate: fractional 1.5 made XWayland pointer confinement
   snap and gamescope flicker.
+
+### Night light
+
+- Off until switched on. On, white is that of `night-temperature` (2500 to
+  6500 K, where 6500 is neutral), always or between two local times
+  (`night-hours`, as 21:00-07:00, over midnight too). No location is looked up.
+- Per monitor: `night-except` names the connectors left neutral. A fullscreen
+  window keeps it, unless `night-fullscreen` is off.
+- A change glides over about 3 s. A display that comes back (plugged in, the
+  terminal, sleep) has the right colours at once.
+- Screenshots, recordings and shares stay neutral; so does a display without
+  the hardware for it, and every display once xic ends.
+- xiq sets it, on its Display page and in the system panel, and keeps it: xic
+  forgets it as it ends. xiq starts `wlsunset` only on other compositors.
 
 ## Look (effects: the user's daily setup, so M8 is required before switching)
 

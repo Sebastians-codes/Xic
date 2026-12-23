@@ -243,6 +243,10 @@ pub const GLOBALS: &[Global] = &[
         handlers::wp_content_type_manager_v1::bind,
     ),
     core(Iface::XdgWmDialogV1, 1, handlers::xdg_wm_dialog_v1::bind),
+    core(Iface::ZxdgExporterV1, 1, handlers::zxdg_exporter_v1::bind),
+    core(Iface::ZxdgImporterV1, 1, handlers::zxdg_importer_v1::bind),
+    core(Iface::ZxdgExporterV2, 1, handlers::zxdg_exporter_v2::bind),
+    core(Iface::ZxdgImporterV2, 1, handlers::zxdg_importer_v2::bind),
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

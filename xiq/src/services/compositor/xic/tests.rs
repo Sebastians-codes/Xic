@@ -418,6 +418,19 @@ fn a_theme_changed_while_locked_is_set_once_unlocked() {
     assert_eq!(fake.asked(), THEMED);
 }
 
+#[test]
+fn the_backend_says_once_that_the_screen_was_unlocked() {
+    let mut fake = two_windows();
+    let mut backend = fake.app.backend.take().unwrap();
+    let mut heard = |backend: &mut dyn Backend, event| {
+        fake.tell(&[event]);
+        backend.on_readable().unwrap();
+        (backend.unlocked(), backend.unlocked())
+    };
+    assert_eq!(heard(backend.as_mut(), locked(1)), (false, false));
+    assert_eq!(heard(backend.as_mut(), locked(0)), (true, false));
+}
+
 /// xic drops a set as soon as the screen is covered, but says `locked` only
 /// once the locker's picture shows: what was sent in between is lost.
 #[test]

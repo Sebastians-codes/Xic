@@ -9,9 +9,11 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
+use crate::night::{self as light, Night};
 use crate::render::scale;
 use crate::render::scene::Look;
 
+mod night;
 mod shadow;
 mod told;
 
@@ -70,6 +72,7 @@ pub enum Change {
     SwipeSpeed(f64),
     /// Milliseconds a flick carries on.
     SwipeThrow(u64),
+    Night(light::Tune),
 }
 
 /// What a value of a setting looks like, for the list and for errors.
@@ -94,6 +97,7 @@ struct Now<'a> {
     fade: Duration,
     swipe: (f64, Duration),
     focus_fade: Duration,
+    night: &'a Night,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -104,7 +108,9 @@ const OPACITY: &str = "above 0 and at most 1";
 
 /// Every setting there is.
 fn keys() -> impl Iterator<Item = &'static Key> {
-    KEYS.iter().chain(shadow::KEYS.iter())
+    KEYS.iter()
+        .chain(shadow::KEYS.iter())
+        .chain(night::KEYS.iter())
 }
 
 const KEYS: [Key; 27] = [
@@ -473,6 +479,8 @@ impl Desktop {
             Change::DirectScanout(on) => self.direct.on = on,
             Change::SwipeSpeed(speed) => self.swipes.speed = speed,
             Change::SwipeThrow(ms) => self.swipes.throw = Duration::from_millis(ms),
+            // No picture shows it: the displays do.
+            Change::Night(tune) => return self.night.tune(tune),
         }
         self.recoloured(&before, &shown);
         self.dirty = true;

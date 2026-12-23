@@ -151,12 +151,8 @@ impl Desktop {
                 self.apply(Action::Grab(what));
             }
             3 => {}
-            4 if vertical && toward[1] < 0.0 => {
-                if !self.locked {
-                    self.switcher.stay();
-                    self.apply(Action::Overview);
-                }
-            }
+            // Four fingers up are the overview's: no client is told of them.
+            4 if vertical && toward[1] < 0.0 => {}
             _ => {
                 self.swipes.doing = Doing::Client { pinch: false };
                 self.order(Order::Gesture(Gesture::SwipeBegin { fingers, toward }));

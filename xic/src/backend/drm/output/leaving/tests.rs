@@ -23,6 +23,7 @@ fn display(connector: u32) -> Plan {
         cursor_size: None,
         tears: false,
         vrr_capable: false,
+        colours: None,
     }
 }
 
