@@ -23,6 +23,9 @@ fn every_record() -> Vec<Record<'static>> {
         },
         Event::Wheel { down: false },
         Event::Frame,
+        Event::Flipped {
+            at: Duration::from_micros(16_667),
+        },
         Event::Covered,
         Event::Darkened,
         Event::Closed,
