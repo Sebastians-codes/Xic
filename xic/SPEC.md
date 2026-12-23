@@ -98,6 +98,20 @@ the M2 layout spec and the default `config.rs`.
   drag; a carried window goes back where it was, and the strip is scrolled as
   it was. It works through a game's pointer lock.
 
+## Overview
+
+Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
+one above another, each strip as it is, over the dimmed wallpaper; windows
+stay live. The same keys, Esc or a click on empty space leave. A click on a
+window focuses it and leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and
+down a column and on to the next workspace, Enter leaves where the focus is,
+and the wheel brings another workspace to the middle. Meanwhile no app gets
+keys, clicks or the pointer; bars and other layers work as ever. Opening a
+terminal, the launcher or a picker, Alt+Tab and locking close it first; the
+overview never opens on a locked screen. A
+fullscreen window is drawn small like any other, with the bar shown; on
+leaving it covers the monitor as before.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -109,6 +123,7 @@ the M2 layout spec and the default `config.rs`.
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
 | Alt+` | the same among the focused app's windows |
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
+| Mod+Tab | the overview |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |

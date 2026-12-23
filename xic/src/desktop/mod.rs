@@ -12,6 +12,7 @@ mod ipc;
 mod keys;
 mod locked;
 mod monitors;
+mod overview;
 mod pointer;
 mod repeat;
 pub mod settings;
@@ -62,6 +63,8 @@ pub struct Desktop {
     over: Option<u32>,
     /// The pointer is on a popup: focus stays with the popup's window.
     on_popup: bool,
+    /// The buttons down that the overview took.
+    overview_pressed: Vec<u32>,
     /// Some client holds a popup grab: the focus does not follow the pointer.
     grabbed: bool,
     repeat: Repeat,
@@ -134,6 +137,7 @@ impl Desktop {
             pointer: None,
             over: None,
             on_popup: false,
+            overview_pressed: Vec::with_capacity(8),
             grabbed: false,
             repeat: Repeat::default(),
             switcher: Switcher::default(),
@@ -293,7 +297,7 @@ impl Desktop {
             Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
             Event::PointerLeft => {}
             Event::Button { code, pressed } => {
-                if self.drag_button(code, pressed) {
+                if self.overview_button(code, pressed) || self.drag_button(code, pressed) {
                     return;
                 }
                 if pressed {
@@ -304,7 +308,8 @@ impl Desktop {
             // The server hears this for itself.
             Event::Relative(_) => {}
             Event::Wheel { down } => {
-                if let Some(to) = self.wheel(down) {
+                if self.overview_wheel(down) {
+                } else if let Some(to) = self.wheel(down) {
                     self.order(Order::ReleaseHolds);
                     self.switcher.stay();
                     self.apply(Action::WheelWorkspace(to));
@@ -314,7 +319,10 @@ impl Desktop {
                 horizontal,
                 value,
                 v120,
-            } => self.scroll(horizontal, value, v120),
+            } if !self.pointer.is_some_and(|at| self.zoomed_at(at)) => {
+                self.scroll(horizontal, value, v120);
+            }
+            Event::Axis { .. } => {}
             // The next frame of whatever moves.
             Event::Frame => {
                 self.drag_frame(number);

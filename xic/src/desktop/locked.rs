@@ -15,6 +15,7 @@ impl Desktop {
             self.repeat.stop();
             self.end_switch(false);
             self.cancel_drag();
+            self.apply(layout::Action::Overview(false));
             self.hovered = None;
             self.dirty = true;
         }

@@ -228,11 +228,12 @@ impl Run {
     }
 
     fn overview(&mut self) -> Action {
-        match self.rng.below(5) {
+        match self.rng.below(6) {
             0 => Action::Overview(self.rng.below(2) == 0),
             1 => Action::OverviewAt(self.rng.below(5) as f64 / 4.0),
             2 => Action::OverviewScroll(self.vertical()),
             3 => Action::OverviewFocus(self.vertical()),
+            4 => Action::ToggleOverview,
             _ => Action::Tune(Tune::AnimateWindows(self.rng.below(2) == 0)),
         }
     }
