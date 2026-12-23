@@ -9,12 +9,11 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
-use crate::config;
 use crate::render::scale;
 use crate::render::scene::Look;
-use crate::server::{SettingInfo, Snapshot};
 
 mod shadow;
+mod told;
 
 /// The widest gap between windows, and ring around one, in pixels.
 const MOST_GAPS: i32 = 256;
@@ -422,53 +421,6 @@ impl Desktop {
     /// Whether surfaces that ask for blur behind them get it.
     pub fn blurs(&self) -> bool {
         self.look.blur.on
-    }
-
-    /// What each setting is in a normal run of xic, in the list's order: to
-    /// be asked of a desktop nothing has changed yet. A run starts from this
-    /// one with [`config::LOOK`] put on.
-    pub(super) fn default_settings(&self) -> Vec<String> {
-        let now = self.settings_now();
-        keys()
-            .map(|key| {
-                let looks = config::LOOK.iter().find(|l| l.0 == key.name);
-                looks.map_or_else(|| (key.show)(&now), |l| l.1.to_owned())
-            })
-            .collect()
-    }
-
-    fn settings_now(&self) -> Now<'_> {
-        Now {
-            layout: self.layout.config(),
-            look: &self.look,
-            overlay: self.overlay_shown(),
-            scale: self.scale_for_every(),
-            follows: self.follows_mouse,
-            animations: self.animations(),
-            direct: self.direct.on,
-            fade: self.fades.duration,
-            swipe: (self.swipes.speed, self.swipes.throw),
-            focus_fade: self.fades.focus,
-        }
-    }
-
-    /// Writes every setting into `into` for the shell, if any changed since
-    /// it was last written there.
-    pub(super) fn write_settings(&self, into: &mut Snapshot) {
-        if into.settings_version == self.settings_version && !into.settings.is_empty() {
-            return;
-        }
-        let now = self.settings_now();
-        into.settings.clear();
-        let each = keys().zip(&self.defaults);
-        into.settings.extend(each.map(|(key, default)| SettingInfo {
-            name: key.name,
-            value: (key.show)(&now),
-            default: default.clone(),
-            takes: key.takes,
-            shape: key.shape,
-        }));
-        into.settings_version = self.settings_version;
     }
 
     /// A setting changed: the shell is to hear.
