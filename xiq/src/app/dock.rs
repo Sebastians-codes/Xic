@@ -291,6 +291,23 @@ impl DockOut {
     }
 }
 
+/// The app each app id was found to be, among the apps as last scanned. The
+/// dock is asked for on every pass of the loop, and looking an app up
+/// allocates for every app there is.
+#[derive(Default)]
+pub struct Found(Vec<(String, Option<usize>)>);
+
+impl Found {
+    fn app(&mut self, apps: &[App], app_id: &str) -> Option<usize> {
+        if let Some((_, found)) = self.0.iter().find(|(id, _)| id == app_id) {
+            return *found;
+        }
+        let found = crate::launcher::match_app(apps, app_id);
+        self.0.push((app_id.to_string(), found));
+        found
+    }
+}
+
 /// Dock body length (along its edge) for `n` icons.
 fn body_len(n: usize) -> u32 {
     n.max(1) as u32 * CELL - (CELL - ICON) + 2 * PAD
@@ -301,10 +318,12 @@ impl AppState {
     pub(super) fn dock_apps(&mut self) -> &[App] {
         // Rescan only when needed: the first time, or a window belongs to
         // no known app (just installed?) — at most every 30 s.
+        let (found, apps) = (&mut self.dock_found, &self.dock_apps);
         let stale = self.dock_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(30))
-            && self.model.comp.windows.iter().any(|w| crate::launcher::match_app(&self.dock_apps, &w.app_id).is_none());
+            && self.model.comp.windows.iter().any(|w| found.app(apps, &w.app_id).is_none());
         if self.dock_scan.is_none() || stale {
             self.dock_apps = crate::launcher::desktop::scan();
+            self.dock_found = Found::default();
             self.dock_scan = Some(Instant::now());
         }
         &self.dock_apps
@@ -320,6 +339,7 @@ impl AppState {
         // (Asked for on every pass of the loop: nothing is copied for it.)
         self.dock_apps();
         let (pinned, windows, apps) = (&self.dock.pinned, &self.model.comp.windows, &self.dock_apps);
+        let found = &mut self.dock_found;
         let mut out: Vec<Entry> = pinned
             .iter()
             .filter_map(|id| {
@@ -328,7 +348,7 @@ impl AppState {
             })
             .collect();
         for w in windows {
-            let app = crate::launcher::match_app(apps, &w.app_id);
+            let app = found.app(apps, &w.app_id);
             let key = app.map_or_else(|| format!("win:{}", w.app_id), |i| apps[i].id.clone());
             match out.iter_mut().find(|e| e.key == key) {
                 Some(e) => {
