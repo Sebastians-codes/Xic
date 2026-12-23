@@ -235,6 +235,10 @@ impl EventLoop {
         // captures, presentation) goes out now: the loop may sleep next, and
         // a client waiting for it would wait with it.
         let done = done.map(|()| self.give_back());
+        // Only now: a picture's submit would wait for them.
+        if let Some(importer) = &self.server.shared.importer {
+            importer.send();
+        }
         self.server.flush_all();
         done?;
         let start = self.latency.start();

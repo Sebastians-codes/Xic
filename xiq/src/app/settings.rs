@@ -691,7 +691,7 @@ impl Ctx<'_> {
             let Some(r) = self.vr(x + k as u32 * cell, y, cell, SEG_H) else { continue };
             let t = act(k).target();
             let under = pos.map_or(0.0, |p| (1.0 - (p - k as f32).abs()).clamp(0.0, 1.0));
-            let rest = if self.hover == Some(t) { N::fg() } else { N::dim() };
+            let rest = if self.hover == Some(t) { N::fg_on(&[N::track(), N::hover_tint()]) } else { N::dim_on(&[N::track()]) };
             self.text(r, l, mix(rest, N::on_accent(), under), 12.0, 0.0, HAlign::Center);
         }
     }
@@ -822,10 +822,11 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
     // ---- the sidebar: each monitor and its pages, the shared ones, niri's.
     items.push(Item::Panel { rect: Rect::new(0, 0, SIDE_W, h), style: Style::default().bg(N::hover_tint()).radius(20.0), tag: None });
     let (sx, sw) = (SIDE_PAD, SIDE_W - 2 * SIDE_PAD);
+    let side = N::hover_tint();
     let side_head = |items: &mut Vec<Item>, y: u32, s: &str, right: &str| {
-        items.push(text(Rect::new(sx + 10, y, sw - 10, SIDE_HEAD), &s.to_uppercase(), N::dim(), 11.0, 1.5, HAlign::Left));
+        items.push(text(Rect::new(sx + 10, y, sw - 10, SIDE_HEAD), &s.to_uppercase(), N::small_on(&[side]), 11.0, 1.5, HAlign::Left));
         if !right.is_empty() {
-            items.push(text(Rect::new(sx, y, sw - 8, SIDE_HEAD), right, N::dim(), 10.0, 0.0, HAlign::Right));
+            items.push(text(Rect::new(sx, y, sw - 8, SIDE_HEAD), right, N::small_on(&[side]), 10.0, 0.0, HAlign::Right));
         }
     };
     let side_row = |items: &mut Vec<Item>, hits: &mut Vec<Hit>, y: u32, s: &str, act: Act, on: bool| {
@@ -836,7 +837,7 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
         if bg[3] > 0 {
             items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius(10.0), tag: None });
         }
-        items.push(text(Rect::new(r.x + 14, r.y, r.w - 18, r.h), s, mix(N::dim(), N::fg(), f.max((hover == Some(t)) as u8 as f32)), 13.0, 0.0, HAlign::Left));
+        items.push(text(Rect::new(r.x + 14, r.y, r.w - 18, r.h), s, mix(N::dim_on(&[side]), N::fg_on(&[side, bg]), f.max((hover == Some(t)) as u8 as f32)), 13.0, 0.0, HAlign::Left));
         hits.push(Hit { area: r, track: r, target: t });
     };
     let mut sy = PAD;

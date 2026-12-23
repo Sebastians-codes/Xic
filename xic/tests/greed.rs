@@ -6,6 +6,7 @@ mod client;
 mod sharing;
 
 use std::os::fd::OwnedFd;
+use std::sync::mpsc::{Sender, channel};
 
 use client::{Seen, Shell, TestClient, pool_file, screen};
 use sharing::{TILED, sharing};
@@ -13,6 +14,7 @@ use wire::proto::wl_shm::format;
 use wire::proto::{wl_data_device, wl_data_offer};
 use xic::event_loop::EventLoop;
 use xic::render::cpu::Pixels;
+use xic::render::vulkan::ahead::{Ahead, Driver, Handles, MOST_AHEAD, Order};
 use xic::render::vulkan::cache::Cache;
 use xic::surface::dmabuf::{ARGB, MAX_PLANES_HELD};
 
@@ -79,6 +81,41 @@ fn accepts_dmabufs_up_to_the_most_planes_a_client_may_hold_and_rejects_one_more(
     assert_eq!(left, 0);
     let code = wire::proto::wl_display::error::NO_MEMORY;
     assert_eq!(error.map(|e| e.1), Some(code));
+}
+
+/// Counts what it makes.
+struct Counting(Sender<()>);
+
+impl Driver for Counting {
+    fn make(&self, _: &Order) -> Option<Handles> {
+        let _ = self.0.send(());
+        None
+    }
+
+    fn free(&self, _: Handles) {}
+}
+
+/// How many of `count` buffers a client keeps are imported ahead.
+fn ahead_of(count: usize) -> usize {
+    let mut s = sharing(4);
+    let (made, makes) = channel();
+    let ahead = Ahead::start(Counting(made), Default::default());
+    s.server.use_importer(ahead.importer().clone());
+    for _ in 0..count {
+        let params = s.params();
+        s.plane(params, 0, pool_file(16_384), 256, TILED);
+        s.immediately(params, (64, 64), ARGB, 0);
+        s.client.pump(&mut s.server);
+    }
+    // The thread has done all it was given once it is gone.
+    drop(ahead);
+    makes.try_iter().count()
+}
+
+#[test]
+fn accepts_imports_ahead_up_to_the_most_a_client_may_have_and_rejects_one_more() {
+    assert_eq!(ahead_of(MOST_AHEAD), MOST_AHEAD);
+    assert_eq!(ahead_of(MOST_AHEAD + 1), MOST_AHEAD);
 }
 
 /// A client showing buffers of nothing, all but a sliver of what all

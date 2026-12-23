@@ -69,7 +69,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
                 };
                 // The fill fades across from the old tile to the new.
                 b.rect(rect, mix(rest, N::accent(), ws.act), 12.0);
-                let col = mix(N::fg(), N::on_accent(), ws.act);
+                let col = mix(N::fg_on(&[rest]), N::on_accent(), ws.act);
                 b.text(Rect::new(rect.x, rect.y, rect.w, rect.h - 4), &ws.label, col, 15.0, Family::Mono, 0.0, HAlign::Center);
                 if ws.windows > 0 && ws.act < 0.99 {
                     b.out.push(Item::Pill { x: (rect.x + rect.w / 2) as f32 - 2.5, y: (rect.bottom() - 9) as f32, w: 5.0, h: 5.0, color: with_alpha(N::dim(), 1.0 - ws.act) });
@@ -118,7 +118,11 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
                 let mid = (rect.y + rect.h / 2) as f32;
                 let c = if ws.urgent { N::ERROR } else if occupied { N::dim() } else { N::dot() };
                 b.out.push(Item::Pill { x: (rect.x + 8) as f32, y: mid - 2.0, w: 4.0, h: 4.0, color: mix(c, N::accent(), ws.act) });
-                let lc = mix(if occupied || hov { N::fg() } else { N::dim() }, N::accent(), ws.act);
+                // The text lies on the row's own fill or, chosen, on the highlight.
+                let under = [bg.unwrap_or([0; 4])];
+                let chosen = [with_alpha(N::accent(), 0.16)];
+                let base = if occupied || hov { N::fg_on(&under) } else { N::dim_on(&under) };
+                let lc = mix(base, N::quiet_on(&chosen, N::accent()), ws.act);
                 b.text(Rect::new(rect.x + 22, rect.y, 28, rect.h), &ws.label, lc, 14.0, Family::Sans, 0.0, HAlign::Left);
                 // "n windows" after the label, then as many icons as fit
                 // between it and the right edge (right to left; "+n" past
@@ -126,7 +130,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
                 let mut text_end = rect.x + 50;
                 if occupied {
                     let s = if ws.windows == 1 { "1 window".to_string() } else { format!("{} windows", ws.windows) };
-                    let sc = mix(N::dim(), N::accent(), 0.35 * ws.act);
+                    let sc = mix(N::dim_on(&under), N::quiet_on(&chosen, mix(N::dim(), N::accent(), 0.35)), ws.act);
                     let tw = ctx.fonts.measure(Family::Sans, &s, 11.0, 0.0);
                     b.text(Rect::new(rect.x + 50, rect.y, tw + 2, rect.h), &s, sc, 11.0, Family::Sans, 0.0, HAlign::Left);
                     text_end += tw + 12;

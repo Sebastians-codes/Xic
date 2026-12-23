@@ -8,6 +8,7 @@ mod validated;
 mod counting;
 
 use std::os::fd::{AsFd, BorrowedFd};
+use std::sync::Arc;
 use std::time::Duration;
 
 use counting::allocations;
@@ -22,7 +23,7 @@ use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
 use xic::render::vulkan::Renderer;
 use xic::server::Handle;
 use xic::surface::HISTORY;
-use xic::surface::dmabuf::{Dmabuf, Plane, XRGB};
+use xic::surface::dmabuf::{Dmabuf, Early, Plane, XRGB};
 
 const SIZE: Size = Size { w: 640, h: 360 };
 const INSIDE: Size = Size { w: 256, h: 192 };
@@ -76,7 +77,7 @@ impl Client {
                 gpu.finish().unwrap();
                 let planes = export.planes.iter().map(|&(offset, stride)| Plane {
                     counted: Default::default(),
-                    fd: export.fd.try_clone().unwrap(),
+                    fd: Arc::new(export.fd.try_clone().unwrap()),
                     offset,
                     stride,
                 });
@@ -87,6 +88,7 @@ impl Client {
                     fourcc: XRGB,
                     modifier: export.modifier,
                     planes: planes.collect(),
+                    early: None,
                 }
             })
             .collect();
@@ -181,6 +183,46 @@ fn an_imported_dmabuf_shows_what_its_owner_drew() {
             .count();
         assert_eq!(differ, 0, "round {round} at {left}");
     }
+}
+
+/// Has `gpu` import a buffer as the server does as it is made.
+fn order(gpu: &Renderer, buffer: &mut Dmabuf) {
+    let importer = gpu.importer();
+    buffer.early = Some(Early {
+        import: importer.order(buffer),
+        counted: Default::default(),
+    });
+    importer.send();
+    let import = &buffer.early.as_ref().unwrap().import;
+    if let Some(made) = import.unfinished() {
+        assert!(ready(made.as_fd(), Duration::from_secs(2)), "never made");
+    }
+}
+
+/// Shown, let go while shown, and left over once their renderer is gone.
+#[test]
+fn dmabufs_imported_ahead_show_the_same_and_go_cleanly() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client) = (renderer(), Client::new(2));
+    client.buffers.iter_mut().for_each(|b| order(&ours, b));
+    let mut got = Vec::new();
+    let mut show = |ours: &mut Renderer, client: &mut Client, round: usize, n: u64| {
+        client.shown = round;
+        ours.draw(&window(30, n), client).unwrap();
+        ours.read_back(&mut got).unwrap();
+        let wanted = reference(30, round as u32 * 0x40);
+        let same = got.iter().zip(&wanted).all(|(g, w)| g & 0x00ff_ffff == *w);
+        assert!(same, "buffer {round}");
+    };
+    show(&mut ours, &mut client, 0, 0);
+    show(&mut ours, &mut client, 1, 1);
+    // The texture still shows it: only the next picture lets it go.
+    client.buffers[1].early = None;
+    show(&mut ours, &mut client, 0, 2);
+    ours.importer().send();
+    drop(ours);
+    let mut next = renderer();
+    show(&mut next, &mut client, 0, 0);
 }
 
 #[test]

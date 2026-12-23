@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use ash::vk;
 
+use super::allocator::Allocator;
 use super::gbm::Gbm;
 use super::loader::{LIBRARY, Loader};
 use super::select::{self, Gpu, PriorityExtension};
@@ -170,8 +171,7 @@ pub struct Device {
     /// Nanoseconds per timestamp tick, and the bits the counter keeps.
     pub tick: f32,
     pub time_bits: u32,
-    /// The property bits of each memory type.
-    memory: Vec<u32>,
+    pub memory: Allocator,
     pub physical: vk::PhysicalDevice,
     /// What imported host memory must be aligned to; 0 when none can be.
     pub host_alignment: u64,
@@ -207,8 +207,8 @@ impl Device {
                 instance.raw.get_physical_device_memory_properties(physical),
             )
         };
-        let types = &memory.memory_types[..memory.memory_type_count as usize];
         Ok(Device {
+            memory: Allocator::new(&instance.raw, &raw, &memory),
             raw,
             queue,
             family,
@@ -219,7 +219,6 @@ impl Device {
             time_bits: families
                 .get(family as usize)
                 .map_or(0, |f| f.timestamp_valid_bits),
-            memory: types.iter().map(|t| t.property_flags.as_raw()).collect(),
             host_alignment: if imports_host {
                 instance.host_alignment(physical)
             } else {
@@ -233,50 +232,6 @@ impl Device {
 
     pub fn instance(&self) -> &ash::Instance {
         &self.instance.raw
-    }
-
-    /// Memory for `needs`, with the wanted properties.
-    pub fn allocate(
-        &self,
-        needs: vk::MemoryRequirements,
-        wanted: vk::MemoryPropertyFlags,
-        preferred: vk::MemoryPropertyFlags,
-    ) -> Result<vk::DeviceMemory, Error> {
-        let index = self.memory_type(needs, wanted, preferred)?;
-        self.allocate_with(needs, index, vk::MemoryAllocateInfo::default())
-    }
-
-    /// The memory type for `needs` with the wanted properties.
-    pub fn memory_type(
-        &self,
-        needs: vk::MemoryRequirements,
-        wanted: vk::MemoryPropertyFlags,
-        preferred: vk::MemoryPropertyFlags,
-    ) -> Result<u32, Error> {
-        let found = select::memory_type(
-            &self.memory,
-            needs.memory_type_bits,
-            wanted.as_raw(),
-            preferred.as_raw(),
-        );
-        found.ok_or(Error::Call(
-            "choosing memory",
-            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
-        ))
-    }
-
-    /// Allocates for `needs` from type `index`, with whatever `info` chains.
-    pub fn allocate_with(
-        &self,
-        needs: vk::MemoryRequirements,
-        index: u32,
-        info: vk::MemoryAllocateInfo<'_>,
-    ) -> Result<vk::DeviceMemory, Error> {
-        let info = info.allocation_size(needs.size).memory_type_index(index);
-        // SAFETY: a live device and a type it reported.
-        call("vkAllocateMemory", unsafe {
-            self.raw.allocate_memory(&info, None)
-        })
     }
 }
 
@@ -296,7 +251,7 @@ impl Device {
     /// Waits until the GPU runs nothing of ours, however long its driver
     /// takes to say so.
     pub fn wait_idle(&self) {
-        // SAFETY: a live device, used from this thread only. Nothing useful
+        // SAFETY: a live device, whose queue is used from this thread only. Nothing useful
         // to do if it fails: the device is lost, and runs nothing.
         unsafe {
             let _ = self.raw.device_wait_idle();

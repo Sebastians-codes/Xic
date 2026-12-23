@@ -527,7 +527,7 @@ fn layout(c: &Carousel, wall: &WallSettings, bw: u32, ext_h: u32, hover: Option<
         if on {
             items.push(Item::Pill { x: r.x as f32 + 2.0, y: r.y as f32 + 2.0, w: r.w as f32 - 4.0, h: r.h as f32 - 4.0, color: N::accent() });
         }
-        let col = if on { N::on_accent() } else if hover == Some(t) { N::fg() } else { N::dim() };
+        let col = if on { N::on_accent() } else if hover == Some(t) { N::fg_on(&[N::track()]) } else { N::dim_on(&[N::track()]) };
         items.push(text(r, &format!("{m}m"), col, 12.0, 0.0, HAlign::Center));
         hits.push(Hit { area: r, track: r, target: t });
     }

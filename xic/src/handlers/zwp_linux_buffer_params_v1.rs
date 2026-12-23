@@ -3,13 +3,15 @@
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use wire::proto::zwp_linux_buffer_params_v1::{self, Request, error};
 use wire::proto::{Iface, wl_display};
 
 use crate::backend::shm;
+use crate::render::vulkan::ahead::MOST_AHEAD;
 use crate::server::{Cx, DISPLAY, Data, Fault, Object};
-use crate::surface::dmabuf::{Dmabuf, MAX_PLANES_HELD, Params, Plane, Refusal};
+use crate::surface::dmabuf::{Dmabuf, Early, MAX_PLANES_HELD, Params, Plane, Refusal};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<(), Fault> {
     match request {
@@ -31,7 +33,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
                 return Err(Fault::protocol(DISPLAY, wl_display::error::NO_MEMORY, why));
             }
             let plane = Plane {
-                fd,
+                fd: Arc::new(fd),
                 offset,
                 stride,
                 counted: Rc::clone(&cx.resources.planes),
@@ -115,7 +117,18 @@ fn create(
     cx.send(id, |out| ev::created(out, id, buffer))
 }
 
-fn hold(cx: &mut Cx<'_>, object: u32, dmabuf: Dmabuf) {
+/// Names the buffer `object`, and orders its import: the driver may take
+/// far longer than a refresh.
+fn hold(cx: &mut Cx<'_>, object: u32, mut dmabuf: Dmabuf) {
+    // Our own count apart, each clone is an import made.
+    if Rc::strong_count(&cx.resources.early) <= MOST_AHEAD
+        && let Some(importer) = &cx.shared.importer
+    {
+        dmabuf.early = Some(Early {
+            import: importer.order(&dmabuf),
+            counted: Rc::clone(&cx.resources.early),
+        });
+    }
     let buffer = cx.resources.shm.add_dmabuf(dmabuf, object);
     cx.resources.set(object, Data::Buffer(buffer));
 }

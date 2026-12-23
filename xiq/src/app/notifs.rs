@@ -375,10 +375,10 @@ impl AppState {
             if let Some(r) = hovered.filter(|h| h.0 == j).and_then(|h| c.buttons.get(h.1)) {
                 let r = Rect::new(r.x + edge - WIN_W, r.y + top, r.w, r.h);
                 for it in &mut content {
-                    if let Item::Panel { rect, style, .. } = it {
-                        if *rect == r {
-                            style.bg = Some(N::press_tint());
-                        }
+                    match it {
+                        Item::Panel { rect, style, .. } if *rect == r => style.bg = Some(N::press_tint()),
+                        Item::Text { rect, color, .. } if *rect == r => *color = N::fg_on(&[N::press_tint()]),
+                        _ => {}
                     }
                 }
             }

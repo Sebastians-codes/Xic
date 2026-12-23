@@ -8,6 +8,8 @@
 //! Colors are plain (non-premultiplied) RGBA; the framebuffer premultiplies
 //! them at draw time.
 
+use crate::readable;
+
 /// Plain RGBA (not premultiplied).
 pub type Rgba = [u8; 4];
 
@@ -307,10 +309,21 @@ impl ThemeFrostOff {
         FROST_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         ThemeFrostOff
     }
+
+    /// The card the applet's secondary text lies on, as [`card_alpha`] has
+    /// it.
+    pub fn on_card(&self, alpha: u8, blurred: bool) {
+        APPLET_CARD.store(u16::from(alpha) << 1 | u16::from(blurred), std::sync::atomic::Ordering::Relaxed);
+    }
 }
+
+/// The card of the applet being drawn: its alpha, and in the lowest bit
+/// whether it asks for blur.
+static APPLET_CARD: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
 impl Drop for ThemeFrostOff {
     fn drop(&mut self) {
+        APPLET_CARD.store(0, std::sync::atomic::Ordering::Relaxed);
         FROST_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -408,9 +421,65 @@ fn fg_alpha(f: f32) -> Rgba {
 pub const MUTED: f32 = 0.42;
 pub const MUTED_FROSTED: f32 = 0.62;
 
-/// Secondary text (labels, values, inactive items): the text colour, dimmed.
+/// Secondary text (labels, values, inactive items): the text colour, dimmed,
+/// but no more than leaves it readable on a see-through background.
 pub fn dim() -> Rgba {
-    frost_if(fg_alpha(if blur_thins() { MUTED_FROSTED } else { MUTED }))
+    let base = if blur_thins() { MUTED_FROSTED } else { MUTED };
+    let (alpha, blurred) = text_ground();
+    frost_if(fg_alpha(readable::dim_share(bg(), alpha, fg(), brightest(blurred), base)))
+}
+
+/// What text is being drawn on: its alpha, and whether it asks for blur. An
+/// applet's card while one is drawn, else the bar family's background.
+fn text_ground() -> (u8, bool) {
+    if FROST_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+        let card = APPLET_CARD.load(std::sync::atomic::Ordering::Relaxed);
+        ((card >> 1) as u8, card & 1 == 1)
+    } else {
+        (menu_bg()[3], shell_blurred())
+    }
+}
+
+fn ink(colour: Rgba, least: f32) -> Rgba {
+    let (alpha, blurred) = text_ground();
+    readable::ink(bg(), alpha, fg(), colour, brightest(blurred), least)
+}
+
+/// [`ERROR`] as main text: a destructive choice, a critical notification.
+pub fn error_ink() -> Rgba {
+    ink(ERROR, readable::MAIN)
+}
+
+/// A coloured word of secondary text, readable where it lies.
+pub fn quiet_ink(colour: Rgba) -> Rgba {
+    ink(colour, readable::SECONDARY)
+}
+
+/// `colour` as text on `fills` lying on the panel, bottom first: a track, a
+/// field, a tint on a tint.
+fn on(fills: &[Rgba], colour: Rgba, least: f32) -> Rgba {
+    let (alpha, blurred) = text_ground();
+    readable::lift(bg(), alpha, fg(), &[fills], colour, brightest(blurred), least)
+}
+
+/// Main text on `fills` ([`on`]).
+pub fn fg_on(fills: &[Rgba]) -> Rgba {
+    on(fills, fg(), readable::MAIN)
+}
+
+/// Secondary text on `fills`.
+pub fn dim_on(fills: &[Rgba]) -> Rgba {
+    on(fills, dim(), readable::SECONDARY)
+}
+
+/// Small, thin secondary text on `fills`: a little more margin.
+pub fn small_on(fills: &[Rgba]) -> Rgba {
+    on(fills, dim(), readable::SMALL)
+}
+
+/// A coloured word of secondary text on `fills`.
+pub fn quiet_on(fills: &[Rgba], colour: Rgba) -> Rgba {
+    on(fills, colour, readable::SECONDARY)
 }
 
 /// Inactive dots (unselected rows, idle workspaces).
@@ -627,6 +696,30 @@ pub fn set_blur_offered(offered: bool) {
     BLUR_OFFERED.set(offered);
 }
 
+thread_local! {
+    /// The brightest xic lets its blurred backdrop get (1 is white, and what
+    /// any other compositor does).
+    static BLUR_CEILING: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub fn blur_ceiling() -> f32 {
+    BLUR_CEILING.get()
+}
+pub fn set_blur_ceiling(ceiling: f32) {
+    BLUR_CEILING.set(ceiling);
+}
+
+/// The brightest that can lie behind a surface which asks for blur or not.
+fn brightest(blurred: bool) -> f32 {
+    if blurred && BLUR_OFFERED.get() { BLUR_CEILING.get() } else { 1.0 }
+}
+
+/// The bar family asks for blur behind it: its background is see-through, by
+/// the theme, by the Frosted look or for the blur.
+pub fn shell_blurred() -> bool {
+    bg()[3] < 250 || bar_look() == 3 || blur_frosting()
+}
+
 /// The most a background that is frosted for the blur covers of what is
 /// behind it (its alpha): see-through enough for the blur to show, and dark
 /// (or light) enough for the theme's text.
@@ -646,11 +739,22 @@ pub fn blur_frosting() -> bool {
 
 /// The theme background's alpha through the bar's look.
 fn look_alpha() -> u8 {
-    let alpha = bg()[3];
-    match bar_look() {
-        1 => (alpha as f32 * 0.62) as u8,
-        2 => 0,
-        3 => (alpha as f32 * 0.45) as u8,
+    through_look(bar_look(), bg()[3])
+}
+
+/// The background looks that thin the theme's background (Card, 0, does not).
+pub const LOOK_GLASS: u8 = 1;
+pub const LOOK_CLEAR: u8 = 2;
+/// Translucent card with the compositor blurring what's behind it.
+pub const LOOK_FROST: u8 = 3;
+
+/// A background's `alpha` through a look: glass thins it, the Frosted look
+/// more (the blur does the work), clear takes it away.
+fn through_look(look: u8, alpha: u8) -> u8 {
+    match look {
+        LOOK_GLASS => (f32::from(alpha) * 0.62) as u8,
+        LOOK_CLEAR => 0,
+        LOOK_FROST => (f32::from(alpha) * 0.45) as u8,
         _ => alpha,
     }
 }
@@ -662,11 +766,17 @@ fn blur_thins() -> bool {
 }
 
 /// The background the bar family is drawn with: the theme background
-/// through the bar's look, see-through where the compositor blurs.
+/// through the bar's look, see-through where the compositor blurs, and never
+/// so much that its text can't be read ([`readable::cover`]).
 pub fn bar_bg() -> Rgba {
     let mut c = bg();
-    c[3] = blurred_alpha(bar_look(), look_alpha(), blur_frosting());
+    c[3] = readable::cover(c, blurred_alpha(bar_look(), look_alpha(), blur_frosting()), fg(), brightest(shell_blurred()));
     c
+}
+
+/// The alpha of an applet's card of this look, `alpha` being the theme's.
+pub fn card_alpha(look: u8, alpha: u8, blurred: bool) -> u8 {
+    readable::cover(bg(), through_look(look, alpha), fg(), brightest(blurred))
 }
 
 /// Menus (tray, bar, widget, picker) wear the bar's look — but a menu with
@@ -674,7 +784,7 @@ pub fn bar_bg() -> Rgba {
 pub fn menu_bg() -> Rgba {
     let mut c = bar_bg();
     if bar_look() == 2 {
-        c[3] = (bg()[3] as f32 * 0.75) as u8;
+        c[3] = readable::cover(c, (bg()[3] as f32 * 0.75) as u8, fg(), brightest(shell_blurred()));
     }
     c
 }

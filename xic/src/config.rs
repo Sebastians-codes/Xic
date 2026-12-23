@@ -273,15 +273,16 @@ pub const ALWAYS_OPAQUE: [&str; 3] = ["com.mitchellh.ghostty", "flow", "hyq"];
 pub const ALWAYS_OPAQUE_FAMILIES: [&str; 3] = ["microsoft-edge", "msedge-", "brave"];
 
 /// The look a run of the xic binary starts with, as settings of `xic set`:
-/// the user's niri look, with gaps wide enough to show, corners of windows and
-/// layer surfaces rounded, blur for the surfaces that ask, nothing seen
+/// the user's niri look, with gaps wide enough to show, corners of windows
+/// rounded, those of layer surfaces as their programs draw them (xiq rounds its
+/// own, and a wallpaper has none), blur for the surfaces that ask, nothing seen
 /// through, and windows that grow in, shrink out and slide to new places. The
 /// library itself begins plain (the values above and the layout's own, no
 /// animations), so that tests and replays say what they want.
 pub const LOOK: [(&str, &str); 11] = [
     ("gaps", "8"),
     ("corner-radius", "20"),
-    ("layer-corner-radius", "20"),
+    ("layer-corner-radius", "0"),
     ("blur", "on"),
     ("active-opacity", "1"),
     ("inactive-opacity", "1"),
@@ -344,6 +345,9 @@ pub const X_ROOT: &str = "/tmp";
 pub const BACKGROUND_EFFECT: bool = true;
 pub const BLUR_PASSES: i32 = 3;
 pub const BLUR_OFFSET: i32 = 4;
+/// The brightest the blurred picture gets, in percent of white, so that light
+/// text on a dark panel over it reads (SPEC.md; xiq's test counts on it).
+pub const BLUR_CEILING: i32 = 42;
 /// What the blurred picture's colours are deepened by, and the grain put on
 /// it (SPEC.md).
 pub const BLUR_SATURATION: f32 = 1.2;

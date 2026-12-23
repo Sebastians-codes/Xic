@@ -29,6 +29,7 @@ const BLUR: Blur = Blur {
     on: true,
     passes: 1,
     offset: 5,
+    ceiling: 100,
 };
 /// What asks for blur: a bar across the top.
 const BAR: Rect = rect(0, 0, 400, 40);

@@ -86,7 +86,7 @@ pub fn create(device: &Device, size: Size, modifiers: &[u64]) -> Result<(Made, E
         device.raw.create_image(&info, None)
     })?;
     // Bound with the rest of the image, as the caller finishes it.
-    match import::memory(device, image, &fd) {
+    match import::memory(&device.memory, image, &fd) {
         Ok(memory) => {
             let export = Export {
                 fd,

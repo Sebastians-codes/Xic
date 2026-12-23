@@ -30,6 +30,10 @@ impl EventLoop {
         let mut drags = nested.take_drags().into_iter().peekable();
         if let Some((node, formats)) = offer {
             self.offer_dmabuf(node, formats);
+            if let Some(renderer) = self.backend.renderer() {
+                let importer = renderer.importer();
+                self.use_importer(importer);
+            }
             match syncobj::Device::open(node) {
                 Ok(device) => self.use_timelines(Timelines::Kernel(device)),
                 Err(error) => crate::log!(Level::Info, "no explicit sync for clients: {error}"),

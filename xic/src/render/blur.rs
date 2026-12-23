@@ -18,6 +18,8 @@ pub struct Blur {
     pub passes: i32,
     /// How far apart each pass samples, in pixels of its picture.
     pub offset: i32,
+    /// The brightest the blurred picture gets, in percent; 100 leaves it.
+    pub ceiling: i32,
 }
 
 impl Default for Blur {
@@ -26,6 +28,7 @@ impl Default for Blur {
             on: true,
             passes: config::BLUR_PASSES,
             offset: config::BLUR_OFFSET,
+            ceiling: config::BLUR_CEILING,
         }
     }
 }
