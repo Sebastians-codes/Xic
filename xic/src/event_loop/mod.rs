@@ -24,6 +24,7 @@ mod programs;
 mod recording;
 mod restart;
 mod seat;
+mod shot;
 mod signals;
 mod sources;
 mod told;
@@ -163,6 +164,7 @@ pub struct EventLoop {
     portal: Option<PortalSocket>,
     night: night::Clock,
     capturing: capture::Capturing,
+    shooting: shot::Shooting,
     leaving: children::Leaving,
     /// The signals that end us, once taken.
     signals: Option<Signals>,
@@ -250,6 +252,7 @@ impl EventLoop {
             portal: None,
             night: Default::default(),
             capturing: Default::default(),
+            shooting: Default::default(),
             leaving: Default::default(),
             signals: None,
             failed: None,

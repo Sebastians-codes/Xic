@@ -10,7 +10,7 @@ use layout::{Rect, Size};
 use validated::Validated;
 use xic::backend::gpu_choice;
 use xic::backend::poll::PollSet;
-use xic::render::capture::Progress;
+use xic::render::capture::{Picture, Progress};
 use xic::render::cpu::{self, Canvas, Image, NoPixels, Pixels};
 use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
 use xic::render::vulkan::Renderer;
@@ -277,4 +277,127 @@ fn starting_a_capture_waits_for_nothing_and_its_end_is_watched() {
     };
     assert_eq!(differing(words, &reference(30, 0)), 0);
     assert!(matches!(ours.captured(), Progress::Lost), "told once");
+}
+
+/// A picture kept is shown as a surface, all of it or a part at another
+/// place, with nothing read back or copied into a texture between.
+#[test]
+fn a_kept_picture_is_shown_and_cut_until_it_is_let_go() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client) = (renderer(), Client::new(1));
+    let key = SurfaceKey {
+        client: Handle::made(9),
+        surface: Handle::made(4),
+    };
+    let kept = Picture::Kept { key, opaque: true };
+    ours.picture_start(&window(100, 0), &kept, &mut client)
+        .unwrap();
+    ours.finish().unwrap();
+    assert!(matches!(ours.captured(), Progress::Done(None)));
+    assert!(ours.keeps(key));
+    let mut shown = window(0, 0);
+    let Content::Surface(of) = &mut shown.elements[1].content else {
+        unreachable!();
+    };
+    (of.key, of.source) = (key, [0, 0, SIZE.w * 256, SIZE.h * 256]);
+    shown.elements[1].rect = Rect::new(0, 0, SIZE.w, SIZE.h);
+    let wanted = reference(100, 0);
+    let got = read(&mut ours, &shown, &mut NoPixels);
+    assert_eq!(differing(&got, &wanted), 0, "all of it");
+    // A part, as what is picked is read.
+    let part = Rect::new(90, 30, 200, 150);
+    shown.size = part.size;
+    shown.elements.remove(0);
+    shown.elements[0].rect.loc = layout::Point { x: -90, y: -30 };
+    let got = read(&mut ours, &shown, &mut NoPixels);
+    let rows = (part.loc.y..part.bottom()).map(|y| (y * SIZE.w + part.loc.x) as usize);
+    let cut: Vec<u32> = rows
+        .flat_map(|at| wanted[at..at + part.size.w as usize].to_vec())
+        .collect();
+    assert_eq!(differing(&got, &cut), 0, "a part of it");
+    // Let go while a frame shows it: gone once that is done.
+    ours.draw(&shown, &mut NoPixels).unwrap();
+    ours.forget_kept();
+    ours.finish().unwrap();
+    assert!(!ours.keeps(key));
+}
+
+/// A window alone, its corners rounded, is clear outside them: as captured,
+/// and as cut from a picture that was kept.
+#[test]
+fn what_a_rounded_window_leaves_free_is_clear() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client) = (renderer(), Client::new(1));
+    let whole = Rect::new(0, 0, INSIDE.w, INSIDE.h);
+    let mut alone = window(0, 0);
+    alone.size = INSIDE;
+    alone.elements.remove(0);
+    (alone.elements[0].rect, alone.elements[0].corner_radius) = (whole, 20);
+    let alphas = |words: &[u32]| {
+        let middle = words.len() / 2 + INSIDE.w as usize / 2;
+        [words[0], words[middle], words[words.len() - 1]].map(|w| w >> 24)
+    };
+    let got = read(&mut ours, &alone, &mut client);
+    assert_eq!(alphas(&got), [0, 255, 0], "captured");
+    let key = SurfaceKey {
+        client: Handle::made(9),
+        surface: Handle::made(5),
+    };
+    let kept = Picture::Kept { key, opaque: false };
+    ours.picture_start(&alone, &kept, &mut client).unwrap();
+    ours.finish().unwrap();
+    let Content::Surface(of) = &mut alone.elements[0].content else {
+        unreachable!();
+    };
+    of.key = key;
+    alone.elements[0].corner_radius = 0;
+    let cut = read(&mut ours, &alone, &mut NoPixels);
+    assert!(cut == got, "cut from the one kept");
+}
+
+/// While a window is marked, its own picture lies over the monitor's.
+#[test]
+fn two_kept_pictures_are_shown_at_once() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client) = (renderer(), Client::new(1));
+    let key = |n| SurfaceKey {
+        client: Handle::made(9),
+        surface: Handle::made(n),
+    };
+    let mut both = window(0, 0);
+    both.elements.remove(0);
+    let shown = both.elements[0];
+    for (n, left) in [(6, 100), (7, 0)] {
+        let kept = Picture::Kept {
+            key: key(n),
+            opaque: true,
+        };
+        ours.picture_start(&window(left, 0), &kept, &mut client)
+            .unwrap();
+        ours.finish().unwrap();
+    }
+    let whole = Rect::new(0, 0, SIZE.w, SIZE.h);
+    both.elements = [6, 7]
+        .map(|n| {
+            let mut element = shown;
+            let Content::Surface(of) = &mut element.content else {
+                unreachable!();
+            };
+            (of.key, of.source) = (key(n), [0, 0, SIZE.w * 256, SIZE.h * 256]);
+            element.rect = whole;
+            element
+        })
+        .into();
+    // The upper one over the left half only.
+    let half = SIZE.w / 2;
+    both.elements[1].clip = Some(Rect::new(0, 0, half, SIZE.h));
+    let got = read(&mut ours, &both, &mut NoPixels);
+    let (under, over) = (reference(100, 0), reference(0, 0));
+    let wanted: Vec<u32> = (0..got.len())
+        .map(|at| match (at as i32 % SIZE.w) < half {
+            true => over[at],
+            false => under[at],
+        })
+        .collect();
+    assert_eq!(differing(&got, &wanted), 0);
 }

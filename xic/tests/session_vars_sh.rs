@@ -66,8 +66,7 @@ fn run(dir: &Scratch, script: &str, args: &[&str], envs: &[(&str, &str)]) {
 #[test]
 fn the_end_to_end_check_drops_the_live_session() {
     let dir = fresh("vars-e2e");
-    let tools =
-        "kwin_wayland ghostty foot python3 xwayland-satellite glxgears grim wl-copy wl-paste";
+    let tools = "kwin_wayland ghostty foot python3 xwayland-satellite glxgears wl-paste";
     stubs(&dir, &tools.split(' ').collect::<Vec<_>>());
     program(&dir.join("bin/dbus-run-session"), &noting(&dir));
     run(&dir, "e2e.sh", &[], &[]);

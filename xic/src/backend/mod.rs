@@ -38,6 +38,7 @@ pub mod screencast;
 pub mod session;
 #[allow(unsafe_code)]
 pub mod shm;
+pub mod shot;
 #[allow(unsafe_code)]
 pub mod signals;
 pub mod spawn;

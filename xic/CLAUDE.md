@@ -301,7 +301,9 @@ matched on the toplevel: opacity and hiding from shares are read there as a
 picture is composed, the rest goes to the layout with the wish to be taken in
 (`desktop/ruled.rs`). A capture composes with `compose(.., capture: true)`,
 which puts black for hidden windows: a new path that shows a window to a
-capture has to do the same. A closed window that fades out has no toplevel:
+capture has to do the same. The screenshot picker's frozen pictures are
+taken so too, so the user sees there what is saved, and a share meanwhile
+nothing more. A closed window that fades out has no toplevel:
 what it was to be shown as is kept with it (`server/remains.rs`). The library
 starts with no rules, so tests say their own (`EventLoop::use_rules`);
 `start_look` takes the config's by an input, which recordings hold.
@@ -334,18 +336,26 @@ composed meanwhile is made after it, a client's buffer is still scanned out.
 `xic-bench --capture` against the portal's socket beside `--pace` measures
 what capturing costs others' pacing. Started before `--pace`, its widest gap is
 about 530 ms: `--pace` draws nothing for its last half second.
-Print and Shift+Print (`config::command`) run slurp and grim with
-`XIC_CAPTURE_DISPLAY` naming the portal's socket, the only way they may
-capture; `WAYLAND_DISPLAY` stays the public one, and neither works while locked.
-Both put the picture on the clipboard with `wl-copy` on that same socket, which
-offers `ext-data-control-v1` (`server/selection/control.rs`): on the public one
-`wl-copy` opens a window to get the focus. Never offer it there: whoever has it
-reads all that is copied. Our portal's streams have three buffers: with two, a
-viewer that keeps pictures for 20 to 45 ms got 44 to 20 of 60 a second, and a
+Screenshots (Print, Shift+Print) are xic's own. `desktop/picker.rs` is the pure
+state machine, `desktop/picking.rs` what it means for the desktop, and
+`event_loop/shot.rs` takes the pictures through the same one slot, ahead of what
+programs ask for: at the press, since a menu may close once its client loses
+the pointer. With Vulkan they stay images of the renderer's
+(`renderer/kept.rs`, two reserved places in the shader's array: a monitor's
+and the marked window's own), so showing one
+uploads nothing, and only the part picked is read back
+(`event_loop/shot/save.rs`); the CPU renderer keeps them in memory. All go when
+the picker closes. A picture not wholly covered, as a window alone, is drawn on
+an image cleared to nothing instead of on black. Encoding is never the loop's:
+`xic shot` (`backend/shot/`, `png/`) gets the pixels as its input and a trusted
+connection, saves the PNG and offers it over `ext-data-control-v1`
+(`server/selection/control.rs`) until something else is copied. Never offer that
+protocol on the public socket: whoever has it reads all that is copied.
+Our portal's streams have three buffers: with two, a viewer that keeps pictures for 20 to 45 ms got 44 to 20 of 60 a second, and a
 fourth added nothing.
 The portals get `Trust::Portal` clients through a socket made for them
-(`backend/portal.rs`): ours for screen sharing and apps' screenshots
-(`config::SCREENCAST`, `xic portal`, `backend/screencast/`), and
+(`backend/portal.rs`): ours for screen sharing and apps' screenshots, those with
+slurp and grim (`config::SCREENCAST`, `xic portal`, `backend/screencast/`), and
 `xdg-desktop-portal-wlr` (`config::PORTAL`), the way back that
 `xic-portals.conf` asks for nothing. Ours draws into any buffer no viewer holds, whatever order
 they come back in: the packaged one tries only the next in line, which halved

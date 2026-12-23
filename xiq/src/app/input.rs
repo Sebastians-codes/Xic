@@ -750,6 +750,34 @@ mod tests {
         assert!(app.outs[1].tuck_hold.is_none(), "run out");
     }
 
+    /// A pointer resting on the bar holds the pill out without one redraw,
+    /// and the hold after it counts from when it leaves.
+    #[test]
+    fn a_resting_pointer_costs_nothing_and_the_hold_starts_as_it_leaves() {
+        let mut app = two_monitors(STYLE_FLOAT, 0);
+        app.bar_prefs.fallback.clock_mode = 1;
+        app.step_tuck(0.0);
+        for _ in 0..100 {
+            app.step_tuck(0.016);
+        }
+        assert_eq!(app.tuck_of(1), 1.0, "autohide: away");
+        app.pointer = Some(Ptr { out: 1, kind: Kind::Bar, x: 960.0, y: 1.0 });
+        app.step_tuck(0.0);
+        for _ in 0..100 {
+            app.step_tuck(0.016);
+        }
+        assert_eq!(app.tuck_of(1), 0.0, "peeked out");
+        assert!(!app.step_tuck(0.016), "settled: nothing to redraw");
+        assert!(!app.any_active(), "settled: nothing to wake for");
+        // It rests far longer than the hold, asleep, and then leaves.
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        app.pointer = None;
+        app.step_tuck(0.0);
+        app.step_tuck(0.016);
+        assert_eq!(app.tuck_of(1), 0.0, "still held out");
+        assert!(app.any_active(), "the hold has to end");
+    }
+
     #[test]
     fn an_always_visible_bar_is_idle_once_the_pointer_has_left() {
         let mut app = two_monitors(STYLE_FLOAT, 0);

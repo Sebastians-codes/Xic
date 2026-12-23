@@ -25,6 +25,22 @@ pub fn ready(fd: BorrowedFd<'_>) -> io::Result<bool> {
     }
 }
 
+/// Has writing to `fd`, or reading, fail rather than wait.
+pub fn never_wait(fd: BorrowedFd<'_>) -> io::Result<()> {
+    let raw = fd.as_raw_fd();
+    // SAFETY: reads and sets the flags of an open descriptor.
+    let done = unsafe {
+        match libc::fcntl(raw, libc::F_GETFL) {
+            -1 => -1,
+            flags => libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK),
+        }
+    };
+    match done {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
 /// `timeout` as the kernel takes it, never less.
 fn milliseconds(timeout: Option<Duration>) -> libc::c_int {
     timeout.map_or(-1, |t| {

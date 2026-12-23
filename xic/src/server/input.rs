@@ -79,13 +79,19 @@ fn fixed(whole: i32) -> Fixed {
     Fixed(whole.saturating_mul(256))
 }
 
-fn hold(held: &mut Vec<u32>, code: u32, pressed: bool) {
+/// Whether that changed what is held: not for one let go already, nor for one
+/// past the most.
+fn hold(held: &mut Vec<u32>, code: u32, pressed: bool) -> bool {
     match held.iter().position(|&c| c == code) {
         Some(at) if !pressed => {
             held.remove(at);
+            true
         }
-        None if pressed && held.len() < MOST_HELD => held.push(code),
-        _ => {}
+        None if pressed && held.len() < MOST_HELD => {
+            held.push(code);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -225,7 +231,10 @@ impl Server {
     }
 
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
-        hold(&mut self.shared.seat.keys, code, pressed);
+        // Let go for its client already, as when a picker or the lock opened.
+        if !hold(&mut self.shared.seat.keys, code, pressed) {
+            return;
+        }
         // A key let go may have been held since before a click.
         if pressed {
             self.shared.seat.turned_to(self.typing());
@@ -240,6 +249,15 @@ impl Server {
             self.key(code, false);
         }
         self.modifiers([0; 4]);
+    }
+
+    pub(super) fn release_buttons(&mut self) {
+        while !self.dragging() {
+            let Some(&code) = self.shared.seat.buttons.last() else {
+                return;
+            };
+            self.button(code, false);
+        }
     }
 
     pub(super) fn modifiers(&mut self, state: [u32; 4]) {
@@ -311,7 +329,7 @@ impl Server {
     }
 
     pub(super) fn button(&mut self, code: u32, pressed: bool) {
-        hold(&mut self.shared.seat.buttons, code, pressed);
+        let changed = hold(&mut self.shared.seat.buttons, code, pressed);
         // The host keeps the release of a drag it took over: this one it
         // didn't take.
         if !pressed && self.abandon_export() {
@@ -321,6 +339,10 @@ impl Server {
             if self.shared.seat.buttons.is_empty() {
                 self.drag_release();
             }
+            return;
+        }
+        // One let go already, or whose press the picker took, is no client's.
+        if !changed {
             return;
         }
         if pressed {

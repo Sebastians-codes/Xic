@@ -26,10 +26,7 @@ impl Drm {
         pixels: &mut impl Pixels,
     ) -> Result<(), String> {
         self.gpu.renderer.on(number);
-        let drawn = self
-            .gpu
-            .renderer
-            .capture_start(scene, picture.dmabuf(), pixels);
+        let drawn = self.gpu.renderer.picture_start(scene, &picture, pixels);
         drawn.map_err(|e| e.to_string())
     }
 }

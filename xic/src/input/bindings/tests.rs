@@ -288,25 +288,22 @@ const PLAIN_SHIFT: Held = Held {
 #[test]
 fn accepts_print_as_a_screenshot_of_a_region_and_shift_print_of_the_screen() {
     let shot = |held| press(key::PRINT, held, false);
-    let region = Some(Command::Spawn(Spawn::Screenshot));
-    let screen = Some(Command::Spawn(Spawn::ScreenshotScreen));
+    let region = Some(Command::PickShot);
+    let screen = Some(Command::ShootMonitor);
     assert_eq!(shot(Held::default()), region);
     assert_eq!(shot(PLAIN_SHIFT), screen);
     // Not a Mod bind: a locked pointer stays locked.
-    assert!(!modded(key::PRINT, &Command::Spawn(Spawn::Screenshot)));
+    assert!(!modded(key::PRINT, &Command::PickShot));
 }
 
 #[test]
 fn rejects_screenshots_while_locked_and_print_with_other_modifiers() {
-    assert!(!while_locked(&Command::Spawn(Spawn::Screenshot)));
-    assert!(!while_locked(&Command::Spawn(Spawn::ScreenshotScreen)));
+    assert!(!while_locked(&Command::PickShot));
+    assert!(!while_locked(&Command::ShootMonitor));
     for held in [CTRL_ALT, ALT] {
         let command = press(key::PRINT, held, false);
         assert!(
-            !matches!(
-                command,
-                Some(Command::Spawn(Spawn::Screenshot | Spawn::ScreenshotScreen))
-            ),
+            !matches!(command, Some(Command::PickShot | Command::ShootMonitor)),
             "{held:?}"
         );
     }
