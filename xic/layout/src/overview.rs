@@ -12,7 +12,7 @@ use crate::monitor::{MonitorKey, MonitorName};
 use crate::zoom::Zoom;
 
 /// The smallest and largest a workspace is drawn, and what of the monitor
-/// those with windows are to take together: with more than fit at the
+/// those drawn are to take together: with more than fit at the
 /// smallest, the rows scroll.
 const SMALLEST: f64 = 0.3;
 const LARGEST: f64 = 0.7;
@@ -42,15 +42,51 @@ pub(crate) struct Overview {
     small: f64,
     fit: f64,
     fitting: Option<Spring>,
-    /// The rows with windows and the one shown, when last looked.
+    /// The rows drawn and the one focused, when last looked.
     seen: Rows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Rows {
-    first: usize,
-    last: usize,
+    /// A bit for each of the monitor's workspaces, from the top, that the
+    /// overview draws: those with windows, the focused one and, if that has
+    /// windows, one empty one to drop on.
+    drawn: u64,
     active: usize,
+}
+
+/// More of a monitor's workspaces than this are not drawn.
+const MOST: usize = u64::BITS as usize;
+
+impl Rows {
+    fn drawn(&self, row: usize) -> bool {
+        row < MOST && self.drawn & (1 << row) != 0
+    }
+
+    /// Where a row comes among those drawn.
+    fn place(&self, row: usize) -> usize {
+        let above = (1u64 << row.min(MOST - 1)) - 1;
+        (self.drawn & above).count_ones() as usize
+    }
+
+    fn count(&self) -> usize {
+        self.drawn.count_ones() as usize
+    }
+}
+
+/// The empty row to drop on: the next under the last one drawn, or else over
+/// the first. `None` if the focused row is empty, and is that one itself.
+fn spare(occupied: u64, drawn: u64, active: usize, all: usize) -> Option<usize> {
+    if active >= MOST || occupied & (1 << active) == 0 {
+        return None;
+    }
+    let empty = |&row: &usize| drawn & (1 << row) == 0;
+    let below = MOST - drawn.leading_zeros() as usize;
+    let above = drawn.trailing_zeros() as usize;
+    let all = all.min(MOST);
+    (below..all)
+        .find(empty)
+        .or_else(|| (0..above.min(all)).rev().find(empty))
 }
 
 /// A spring's value now, or its target once settled.
@@ -109,32 +145,33 @@ impl Layout {
         Some(Rect::new(left, loc.y, right - left, size.h))
     }
 
-    /// How small the rows of monitor `index` are to be, which rows that is
-    /// for, and the row to have in the middle.
+    /// How small the rows of monitor `index` are to be, which rows those
+    /// are, and the place among them to have in the middle.
     fn fitting(&self, index: usize) -> Option<(f64, Rows, f64)> {
         let monitor = &self.monitors[index];
         let active = self.row_of(index, monitor.active?)?;
-        let (mut first, mut last) = (active, active);
+        let (mut occupied, mut all) = (0u64, 0);
         let mut widest = monitor.info.rect.size.w;
-        for (row, ws) in self.rows(index).enumerate() {
+        for (row, ws) in self.rows(index).enumerate().take(MOST) {
+            all += 1;
             if self.occupied(ws) {
-                (first, last) = (first.min(row), last.max(row));
+                occupied |= 1 << row;
                 widest = widest.max(self.extent(ws)?.size.w);
             }
         }
-        let span = (last - first + 1) as f64;
+        let mut drawn = occupied | 1u64.checked_shl(active as u32).unwrap_or(0);
+        if let Some(row) = spare(occupied, drawn, active, all) {
+            drawn |= 1 << row;
+        }
+        let rows = Rows { drawn, active };
+        let span = rows.count().max(1) as f64;
         let across = FILLED * f64::from(monitor.info.rect.size.w) / f64::from(widest.max(1));
         let small = (FILLED / span).min(across).clamp(SMALLEST, LARGEST);
         // All of them at once, or else the one shown in the middle.
         let fits = span * small + (span - 1.0) * APART <= 1.0;
         let centre = match fits {
-            true => (first + last) as f64 / 2.0,
-            false => active as f64,
-        };
-        let rows = Rows {
-            first,
-            last,
-            active,
+            true => (span - 1.0) / 2.0,
+            false => rows.place(active) as f64,
         };
         Some((small, rows, centre))
     }
@@ -171,8 +208,13 @@ impl Layout {
         let height = f64::from(rect.size.h);
         let scale = 1.0 - p * (1.0 - overview.small);
         let step = height * (scale + APART * p);
-        let row = self.row_of(index, ws)? as f64;
-        let active = monitor.active.and_then(|a| self.row_of(index, a))? as f64;
+        let row = self.row_of(index, ws)?;
+        if !overview.seen.drawn(row) {
+            return None;
+        }
+        let row = overview.seen.place(row) as f64;
+        let active = monitor.active.and_then(|a| self.row_of(index, a))?;
+        let active = overview.seen.place(active) as f64;
         let down = ((row - active) - p * (overview.centre - active)) * step;
         let middle = (
             f64::from(rect.loc.x) + f64::from(rect.size.w) / 2.0,
@@ -278,10 +320,10 @@ impl Layout {
 
     /// Brings another row to the middle.
     pub(crate) fn scroll_overview(&mut self, rows: i32, now: Duration) {
-        let Some((mut overview, index)) = self.overviewed() else {
+        let Some((mut overview, _)) = self.overviewed() else {
             return;
         };
-        let last = self.rows(index).count().saturating_sub(1) as f64;
+        let last = overview.seen.count().saturating_sub(1) as f64;
         let aim = (overview.aim + f64::from(rows)).clamp(0.0, last);
         self.aim_overview(&mut overview, aim, now);
         self.overview = Some(overview);
@@ -329,6 +371,12 @@ impl Layout {
         // Nothing moves under what the pointer carries.
         if self.carried_small().is_none() {
             if seen != overview.seen {
+                // The focused row stays where it is as others come and go.
+                let before = overview.seen.place(seen.active);
+                let by = seen.place(seen.active) as f64 - before as f64;
+                overview.centre += by;
+                overview.aim += by;
+                overview.scrolling = None;
                 overview.seen = seen;
                 self.aim_overview(&mut overview, centre, now);
             }

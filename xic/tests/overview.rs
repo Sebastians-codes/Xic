@@ -105,7 +105,7 @@ fn the_overview_takes_the_keys_and_esc_leaves() {
 fn a_click_on_a_window_drawn_small_focuses_it_and_leaves() {
     let mut o = open();
     // Left of the monitor's middle lies the first column, drawn small.
-    click(&mut o.server, 1180, 800);
+    click(&mut o.server, 1180, 408);
     assert_eq!(o.focused(), Some(0), "{:?}", o.c.seen);
     let button = |s: &Seen| matches!(s, Seen::Button { .. });
     assert!(!o.c.seen.iter().any(button), "{:?}", o.c.seen);

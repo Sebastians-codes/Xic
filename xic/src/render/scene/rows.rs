@@ -171,11 +171,39 @@ fn backdrop(
         part
     };
     elements.push(part(Content::Fill, colour, opacity));
-    if current {
-        let look = &stage.look;
-        let line = ring_content(look, config::OVERVIEW_BACKDROP_LINE);
-        elements.push(part(line, look.focus_ring, 1.0));
+    let look = &stage.look;
+    let line = ring_content(look, config::OVERVIEW_BACKDROP_LINE);
+    let (colour, opacity) = match current {
+        true => (look.focus_ring, 1.0),
+        false => config::OVERVIEW_BACKDROP_EDGE,
+    };
+    elements.push(part(line, colour, opacity));
+}
+
+/// Fades the applets among `elements[from..]`, what lies beneath the windows,
+/// as the overview opens: all but what covers the monitor, the wallpaper.
+pub(super) fn fade_applets(elements: &mut Vec<Element>, stage: Stage<'_>, from: usize) {
+    let Some(progress) = stage.layout.overview_progress(stage.monitor) else {
+        return;
+    };
+    let strength = 1.0 - progress as f32;
+    let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
+    let mut kept = from;
+    for at in from..elements.len() {
+        let rect = elements[at].rect;
+        let covers = rect.loc.x <= 0
+            && rect.loc.y <= 0
+            && rect.right() >= whole.right()
+            && rect.bottom() >= whole.bottom();
+        if !covers {
+            elements[at].opacity *= strength;
+        }
+        if covers || strength > 0.0 {
+            elements.swap(kept, at);
+            kept += 1;
+        }
     }
+    elements.truncate(kept);
 }
 
 /// Appends the window the pointer carries across the overview, above all,

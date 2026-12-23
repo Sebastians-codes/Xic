@@ -2,6 +2,12 @@
 
 use super::*;
 
+fn rows(desk: &Desk) -> Vec<WorkspaceId> {
+    let name = name_a();
+    let all = desk.layout.overview_rows(&name);
+    all.filter(|&w| desk.layout.zoom(w).is_some()).collect()
+}
+
 fn open(desk: &mut Desk) {
     desk.act(Action::Overview(true));
 }
@@ -31,15 +37,12 @@ fn closed_nothing_is_zoomed() {
 }
 
 #[test]
-fn open_stacks_the_monitors_workspaces_around_the_focused_one() {
+fn open_draws_an_empty_focused_workspace_large_and_alone() {
     let mut desk = Desk::new();
     desk.act(Action::FocusWorkspace(ws(2)));
     open(&mut desk);
-    let rows: Vec<_> = desk.layout.overview_rows(&name_a()).collect();
-    assert_eq!(rows, [ws(1), ws(2), ws(3), ws(4), ws(5)]);
-    // With nothing to show but the one, it is as large as they get.
+    assert_eq!(rows(&desk), [ws(2)]);
     assert_eq!(drawn(&desk, 2), MIDDLE);
-    assert!(drawn(&desk, 1).bottom() < MIDDLE.loc.y && drawn(&desk, 3).loc.y > MIDDLE.bottom());
     // The other monitor is as it was.
     assert_eq!(desk.layout.zoom(ws(6)), None);
     assert_eq!(desk.layout.overview_progress(&name_b()), None);
@@ -66,6 +69,7 @@ fn a_progress_that_is_no_number_closes() {
 #[test]
 fn a_point_leads_back_to_its_workspace() {
     let mut desk = Desk::new();
+    desk.open();
     open(&mut desk);
     let zoom = desk.layout.zoom(ws(2)).unwrap();
     let inside = Point { x: 400, y: 600 };
@@ -137,14 +141,20 @@ fn up_and_down_go_through_a_stack_and_on_to_the_next_workspace() {
 #[test]
 fn scrolling_moves_the_rows_and_stops_at_the_ends() {
     let mut desk = Desk::new();
+    for n in 1..=5 {
+        desk.go(n);
+        desk.open();
+    }
+    desk.go(1);
     open(&mut desk);
+    let middle = |desk: &Desk, n| drawn(desk, n).loc.y + drawn(desk, n).size.h / 2;
     desk.act(Action::OverviewScroll(Vertical::Down));
-    assert_eq!(drawn(&desk, 2), MIDDLE);
+    assert_eq!(middle(&desk, 2), 800);
     assert_eq!(desk.layout.current_workspace(), ws(1));
     for _ in 0..9 {
         desk.act(Action::OverviewScroll(Vertical::Down));
     }
-    assert_eq!(drawn(&desk, 5), MIDDLE);
+    assert_eq!(middle(&desk, 5), 800);
 }
 
 #[test]
@@ -164,12 +174,12 @@ fn width_with(rows: usize) -> i32 {
         desk.open();
     }
     open(&mut desk);
-    drawn(&desk, rows).size.w
+    drawn(&desk, rows.max(1)).size.w
 }
 
 #[test]
 fn the_more_there_is_to_show_the_smaller_down_to_a_limit() {
-    let widths = [1, 2, 3, 5].map(width_with);
+    let widths = [0, 1, 2, 5].map(width_with);
     assert_eq!(widths[0], MIDDLE.size.w);
     assert!(widths[0] > widths[1] && widths[1] > widths[2], "{widths:?}");
     // Past the smallest they scroll.
@@ -191,6 +201,7 @@ fn a_strip_wider_than_the_monitor_is_shown_smaller_and_in_the_middle() {
 #[test]
 fn an_empty_workspace_has_a_place_to_drop_on() {
     let mut desk = Desk::new();
+    desk.open();
     open(&mut desk);
     assert_eq!(desk.layout.overview_backdrop(ws(2)), Some(drawn(&desk, 2)));
 }
@@ -205,4 +216,38 @@ fn tiles_are_drawn_apart_only_while_small() {
     let scale = f64::from(drawn(&desk, 1).size.w) / 2560.0;
     let gaps = f64::from(desk.layout.config().gaps);
     assert!((gaps + gap) * scale >= 7.0, "{gaps} {gap} {scale}");
+}
+
+#[test]
+fn rows_are_the_workspaces_with_windows_and_one_empty_one_under_them() {
+    let mut desk = Desk::new();
+    desk.go(3);
+    desk.open();
+    desk.go(1);
+    desk.open();
+    open(&mut desk);
+    assert_eq!(rows(&desk), [ws(1), ws(3), ws(4)]);
+    assert_eq!(desk.layout.zoom(ws(2)), None);
+}
+
+#[test]
+fn with_no_empty_one_under_them_the_spare_is_over_them() {
+    let mut desk = Desk::new();
+    desk.go(5);
+    desk.open();
+    open(&mut desk);
+    assert_eq!(rows(&desk), [ws(4), ws(5)]);
+}
+
+#[test]
+fn a_workspace_left_empty_goes_and_the_focused_row_stays_put() {
+    let mut desk = Desk::new();
+    desk.go(1);
+    let a = desk.open();
+    desk.go(3);
+    desk.open();
+    open(&mut desk);
+    assert_eq!(rows(&desk), [ws(1), ws(3), ws(4)]);
+    desk.act(Action::CloseWindow(a));
+    assert_eq!(rows(&desk), [ws(3), ws(4)]);
 }

@@ -138,29 +138,33 @@ the M2 layout spec and the default `config.rs`.
 ## Overview
 
 Mod+Tab (and four fingers up) draws the focused monitor's workspaces small,
-one above another, each strip as it is, over the dimmed wallpaper; windows
-stay live and keep their sizes. How small depends on what there is to show:
-with one workspace in use and a narrow strip they are drawn large (at most
-0.7), with more workspaces or wider strips smaller (at least 0.3), and past
-that the rows scroll. Each workspace, empty ones too, lies on its own soft
-panel, the current one ringed in the focus ring's colour. Tiles stay visibly
-apart, and a window being carried is lifted a little with a shadow, its
-landing place marked. The same keys, Esc or a click on empty space leave. A click on a
-window focuses it and leaves. H/L and ←/→ focus columns, J/K and ↓/↑ go up and
-down a column and on to the next workspace, Enter leaves where the focus is,
-and the wheel brings another workspace to the middle. Left drag (with or
-without Mod) carries a window, small, under the pointer to another place,
-strip or workspace; a float stays one. Dropped on no workspace it goes back,
-as it does if the overview closes first. Meanwhile no app on that monitor
-gets keys, clicks or the pointer; bars and other layers work as ever, and on
-another monitor, once the pointer or the focus is there, so do apps and keys.
-Four fingers up while it closes turn it round where it is, and closing it some
-other way ends their say. Print picks a region or the monitor over it, no
-window. Opening a
-terminal, the launcher or a picker, Alt+Tab and locking close it first; the
-overview never opens on a locked screen. A
-fullscreen window is drawn small like any other, with the bar shown; on
-leaving it covers the monitor as before.
+one above another: those with windows, the focused one and, if that has
+windows, one empty one to drop on (the next under the last, or else over the
+first). Each is drawn with its strip as it is, over the dimmed wallpaper;
+windows stay live and keep their sizes. How small depends on what there is
+to show: with one workspace in use and a narrow strip they are drawn large
+(at most 0.7), with more workspaces or wider strips smaller (at least 0.3),
+and past that the rows scroll. Each lies on its own soft panel with a line
+around it, the current one's in the focus ring's colour. Desktop applets,
+what the bottom and background layers hold short of the whole monitor, fade
+out as it opens and get no pointer while it shows; the wallpaper stays,
+dimmed. Tiles stay visibly apart, and a window being carried is lifted a
+little with a shadow, its landing place marked. The same keys, Esc or a
+click on empty space leave. A click on a window focuses it and leaves. H/L
+and ←/→ focus columns, J/K and ↓/↑ go up and down a column and on to the
+next workspace, Enter leaves where the focus is, and the wheel brings
+another workspace to the middle. Left drag (with or without Mod) carries a
+window, small, under the pointer to another place, strip or workspace; a
+float stays one. Dropped on no workspace it goes back, as it does if the
+overview closes first. Meanwhile no app on that monitor gets keys, clicks or
+the pointer; bars and other layers work as ever, and on another monitor,
+once the pointer or the focus is there, so do apps and keys. Four fingers up
+while it closes turn it round where it is, and closing it some other way
+ends their say. Print picks a region or the monitor over it, no window.
+Opening a terminal, the launcher or a picker, Alt+Tab and locking close it
+first; the overview never opens on a locked screen. A fullscreen window is
+drawn small like any other, with the bar shown; on leaving it covers the
+monitor as before.
 
 ## Keybindings (Mod = Super)
 

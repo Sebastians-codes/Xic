@@ -239,7 +239,9 @@ where
         elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
     }
     let layers = &mut sources.layers;
+    let from = elements.len();
     plane(elements, &look, (Plane::Beneath, origin), layers);
+    rows::fade_applets(elements, stage, from);
     let covered = covers_top(layout, monitor);
     if covered {
         plane(elements, &look, (Plane::Top, origin), layers);
