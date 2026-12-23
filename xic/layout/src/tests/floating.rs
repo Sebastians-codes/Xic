@@ -391,3 +391,50 @@ fn floating_is_not_returned_to_after_its_fullscreen_ended_by_a_width() {
     desk.act(Action::ToggleFullscreen);
     assert!(!floating(&desk, b));
 }
+
+#[test]
+fn floating_on_one_spot_are_all_reached_by_keys() {
+    let mut desk = Desk::new();
+    let [a] = desk.open_n();
+    // Dialogs of one parent: one centre, give or take the rounding of odd sizes.
+    let pile = [size(600, 400), size(501, 301), size(400, 200)]
+        .map(|s| open_floating(&mut desk, Some(a), s));
+    desk.act(Action::Activate(pile[0]));
+    for next in [pile[1], pile[2]] {
+        desk.right();
+        assert_eq!(desk.focus(), Some(next));
+        assert_eq!(floats(&desk, 1).last(), Some(&next), "raised");
+    }
+    for next in [pile[1], pile[0]] {
+        desk.left();
+        assert_eq!(desk.focus(), Some(next));
+    }
+    desk.act(Action::FocusWindow(Vertical::Down));
+    assert_eq!(desk.focus(), Some(pile[1]));
+    desk.act(Action::FocusWindow(Vertical::Up));
+    assert_eq!(desk.focus(), Some(pile[0]));
+}
+
+#[test]
+fn floating_on_one_spot_are_entered_at_their_near_end() {
+    let mut desk = Desk::new();
+    let [a, b, c] = desk.open_n();
+    let rect = Rect::new(1500, 300, 600, 400);
+    for window in [a, b] {
+        desk.act(Action::PlaceFloating { window, rect });
+    }
+    desk.act(Action::PlaceFloating {
+        window: c,
+        rect: Rect::new(100, 300, 600, 400),
+    });
+    // Whatever was raised last.
+    desk.act(Action::Activate(a));
+    desk.act(Action::Activate(c));
+    desk.right();
+    assert_eq!(desk.focus(), Some(a));
+    desk.right();
+    assert_eq!(desk.focus(), Some(b));
+    desk.left();
+    desk.left();
+    assert_eq!(desk.focus(), Some(c));
+}

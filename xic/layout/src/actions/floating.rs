@@ -11,14 +11,20 @@ use crate::model::{Layout, Window, WindowId, WorkspaceId};
 const NUDGE: Logical = 50;
 
 /// How far `to` lies from `from` in a direction, sideways distance counting
-/// double; `None` if it is not that way.
-fn toward(from: Rect, to: Rect, (dx, dy): (Logical, Logical)) -> Option<i64> {
+/// double; `None` if it is not that way. Floats on one spot (as the dialogs of
+/// a window open) have no way between them: `newer`, whether `to`'s handle is
+/// the later, puts it right of and below the others, at no distance.
+fn toward(from: Rect, to: Rect, (dx, dy): (Logical, Logical), newer: bool) -> Option<i64> {
     let centre = |r: Rect| {
         let x = i64::from(r.loc.x) + i64::from(r.size.w / 2);
         (x, i64::from(r.loc.y) + i64::from(r.size.h / 2))
     };
     let ((fx, fy), (tx, ty)) = (centre(from), centre(to));
     let (x, y) = (tx - fx, ty - fy);
+    // Centres a step apart are one spot: odd sizes round that far.
+    if x.abs() <= 1 && y.abs() <= 1 {
+        return (newer == (dx + dy > 0)).then_some(0);
+    }
     let along = x * i64::from(dx) + y * i64::from(dy);
     let across = (x * i64::from(dy)).abs() + (y * i64::from(dx)).abs();
     (along > 0).then_some(along + 2 * across)
@@ -314,11 +320,18 @@ impl Layout {
             return;
         };
         let floats = self.workspaces[ws.0].floating.iter().copied();
+        // Of floats equally far, the near end of their order comes first.
+        let order = i64::from(way.0 + way.1);
         let nearest = floats
-            .filter_map(|w| Some((toward(here, self.float_rect(ws, w)?, way)?, w)))
-            .min_by_key(|&(far, _)| far);
+            .filter(|&w| w != from)
+            .filter_map(|w| {
+                let newer = w.index() > from.index();
+                let far = toward(here, self.float_rect(ws, w)?, way, newer)?;
+                Some((far, order * i64::from(w.index()), w))
+            })
+            .min_by_key(|&(far, rank, _)| (far, rank));
         match nearest {
-            Some((_, window)) => self.workspaces[ws.0].focus_float(window),
+            Some((.., window)) => self.workspaces[ws.0].focus_float(window),
             None => self.cross_to(side),
         }
     }

@@ -122,5 +122,6 @@ the passed-in clock, never real time.
 - A dialog opens centred on its parent, on the parent's workspace; closing it
   gives the parent the focus again.
 - Keys on a float: focus by direction, move and cross monitors, width steps;
+  floats on one spot are all reached, entered from their near end.
   fullscreen and back; a move to a workspace takes it along.
 - Focus or a click raises; toggling glides, placing jumps.
