@@ -23,6 +23,21 @@ pub fn damage_between(old: &[Element], new: &[Element], whole: Rect, out: &mut V
             (Some(a), Some(b)) if frames(a) && frames(b) && same_place(a, b) => {
                 decor(out, b, whole);
             }
+            // One that only went: without this, the next would be damaged
+            // for it.
+            (Some(a), Some(_)) if frames(a) && old.get(at_old + 1) == after => {
+                decor(out, a, whole);
+                at_old += 1;
+                continue;
+            }
+            // One that moved: paired with where it was, what follows stays
+            // in step. Not where one only came before the other.
+            (Some(a), Some(b))
+                if frames(a) && frames(b) && same_kind(a, b) && new.get(at_new + 1) != before =>
+            {
+                decor(out, b, whole);
+                decor(out, a, whole);
+            }
             (_, Some(b)) if frames(b) => {
                 decor(out, b, whole);
                 at_new += 1;
@@ -76,6 +91,10 @@ fn same_place(a: &Element, b: &Element) -> bool {
             }
             _ => false,
         }
+}
+
+fn same_kind(a: &Element, b: &Element) -> bool {
+    std::mem::discriminant(&a.content) == std::mem::discriminant(&b.content)
 }
 
 /// Damages the frame a ring or a shadow draws on, leaving out what other
