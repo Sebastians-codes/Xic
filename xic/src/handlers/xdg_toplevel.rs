@@ -230,14 +230,26 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     }
 }
 
+/// More than a terminal's cell is, in logical pixels.
+const CELL: i32 = 64;
+
+/// Whether `size` is what was `asked`, rounded down to whole cells.
+fn whole_cells(asked: (i32, i32), size: (i32, i32)) -> bool {
+    let short = |asked: i32, size: i32| (0..CELL).contains(&asked.saturating_sub(size));
+    short(asked.0, size.0) && short(asked.1, size.1)
+}
+
 /// Whether a window that had heard all, and now commits `size` after `was`,
-/// has resized itself; it then counts as told that size.
+/// has resized itself; it then counts as told that size. The size it had is
+/// its answer too, if that is what it was asked in whole cells.
 fn resized(t: &mut Toplevel, was: (i32, i32), size: (i32, i32)) -> bool {
-    if size != t.shape.size && t.late.is_some_and(|late| late.contains(&size)) {
+    let kept = was == size && whole_cells(t.shape.size, size);
+    let late = t.late.is_some_and(|late| late.contains(&size));
+    if size != t.shape.size && late && !kept {
         return false;
     }
     t.late = None;
-    if !t.shape.floating || was == size || t.shape.size == size {
+    if !t.shape.floating || (was == size && !kept) || t.shape.size == size {
         return false;
     }
     // It has the size already: the next configure is not to take it back.
