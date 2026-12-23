@@ -198,19 +198,33 @@ pub(super) fn follow_size(cx: &mut Cx<'_>, xdg: XdgId) {
     if !settled || untold {
         return;
     }
+    // Also a size drawn before, as of an app that takes whole cells only.
+    let drew = t.shape.floating && (was != size || size != t.shape.size);
+    let resized = resized(t, was, size);
+    if drew {
+        cx.shared.wishes.push(Wish::Drawn { window, size });
+    }
+    if resized {
+        cx.shared.wishes.push(Wish::Resized { window, size });
+    }
+}
+
+/// Whether a window that had heard all, and now commits `size` after `was`,
+/// has resized itself; it then counts as told that size.
+fn resized(t: &mut Toplevel, was: (i32, i32), size: (i32, i32)) -> bool {
     if size != t.shape.size && t.late.is_some_and(|late| late.contains(&size)) {
-        return;
+        return false;
     }
     t.late = None;
     if !t.shape.floating || was == size || t.shape.size == size {
-        return;
+        return false;
     }
     // It has the size already: the next configure is not to take it back.
     t.shape.size = size;
     if let Some(told) = &mut t.told {
         told.size = size;
     }
-    cx.shared.wishes.push(Wish::Resized { window, size });
+    true
 }
 
 fn fullscreen(cx: &mut Cx<'_>, xdg: XdgId, on: bool) -> Result<(), Fault> {

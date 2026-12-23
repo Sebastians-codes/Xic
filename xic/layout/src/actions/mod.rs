@@ -83,6 +83,11 @@ pub enum Action {
         window: WindowId,
         size: Size,
     },
+    /// A float's client drew a picture this large, whatever it was asked.
+    ClientDrew {
+        window: WindowId,
+        size: Size,
+    },
     /// The least and most a client's window will take; 0 is no limit.
     SetLimits {
         window: WindowId,
@@ -240,6 +245,7 @@ impl Layout {
             Action::ScrollCarried => self.scroll_carried(),
             Action::ToggleFloatingFocus => self.toggle_floating_focus(),
             Action::ClientResized { window, size } => self.client_resized(window, size),
+            Action::ClientDrew { window, size } => self.client_drew(window, size),
             Action::SetLimits { window, min, max } => self.set_limits(window, min, max),
         }
     }

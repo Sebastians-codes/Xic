@@ -312,13 +312,16 @@ where
     let found = |id| Some((id, layout.workspace(id)?));
     let leaving = layout.leaving(monitor).and_then(found);
     if let Some(leaving) = leaving {
-        windows(elements, stage, leaving, &paint, &mut contents);
+        windows(elements, stage, leaving, &paint, &mut contents, &mut None);
     }
     let workspace = shown.and_then(found);
     scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
-    let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
+    let mut hint = drop_hint(stage);
+    let ring =
+        workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents, &mut hint));
     closing(elements, stage, &mut kept, &opaque);
-    elements.extend(ring.into_iter().chain(drop_hint(stage)));
+    // A hint on a monitor the carried window is not of goes here.
+    elements.extend(ring.into_iter().chain(hint));
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }

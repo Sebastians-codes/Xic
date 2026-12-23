@@ -59,14 +59,16 @@ pub fn cover(stage: Stage<'_>, paint: impl Fn(WindowId) -> Paint) -> Cover {
     if all { Cover::All } else { Cover::Top }
 }
 
-/// Appends the windows of a workspace where they are drawn; returns the
-/// focus ring, if one of them has it.
+/// Appends the windows of a workspace where they are drawn, `hint` beneath
+/// the one the pointer carries; returns the focus ring, if one of them has
+/// it.
 pub(super) fn windows(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     (id, workspace): (WorkspaceId, &Workspace),
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    hint: &mut Option<Element>,
 ) -> Option<Element> {
     let (layout, look) = (stage.layout, stage.look);
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
@@ -79,6 +81,9 @@ pub(super) fn windows(
         // A tile's ring lies beneath the floats.
         if Some(&window) == above {
             elements.extend(ring.take());
+        }
+        if layout.carried() == Some(window) {
+            elements.extend(hint.take());
         }
         // Whatever reaches into the monitor now, also what a scroll only
         // passes over.

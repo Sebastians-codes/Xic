@@ -183,7 +183,7 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(15) {
+        match self.rng.below(16) {
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,
@@ -217,6 +217,7 @@ impl Run {
             11 => Action::PutBack(window),
             12 => Action::KeepFloating(window),
             13 => Action::ScrollCarried,
+            14 => Action::ClientDrew { window, size },
             _ => Action::ToggleFloating,
         }
     }

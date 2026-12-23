@@ -177,3 +177,46 @@ fn reset_gives_a_float_its_default_size_about_its_middle() {
     let rect = desk.rect(window);
     assert_eq!(rect.size, Size { w: 1536, h: 1097 });
 }
+
+#[test]
+fn a_float_pulled_from_the_top_left_keeps_the_far_corner_when_its_app_takes_less() {
+    let mut desk = Desk::new();
+    let window = float(&mut desk, (600, 400));
+    desk.act(Action::SizeFloating {
+        window,
+        rect: Rect::new(150, 150, 550, 350),
+        from: (Some(Horizontal::Left), Some(Vertical::Up)),
+    });
+    let size = Size { w: 540, h: 341 };
+    desk.act(Action::ClientDrew { window, size });
+    let rect = desk.rect(window);
+    // It is still asked for the whole, and lies where the less of it ends.
+    assert_eq!(rect, Rect::new(160, 159, 550, 350));
+    let whole = Size { w: 550, h: 350 };
+    desk.act(Action::ClientDrew {
+        window,
+        size: whole,
+    });
+    assert_eq!(desk.rect(window).loc, Point { x: 150, y: 150 });
+}
+
+#[test]
+fn a_float_pulled_from_the_bottom_right_or_since_moved_stays_where_it_is() {
+    let mut desk = Desk::new();
+    let window = float(&mut desk, (600, 400));
+    desk.act(Action::SizeFloating {
+        window,
+        rect: Rect::new(100, 100, 550, 350),
+        from: (Some(Horizontal::Right), Some(Vertical::Down)),
+    });
+    let size = Size { w: 540, h: 341 };
+    assert!(!desk.layout.drew_off(window, size));
+    desk.act(Action::SizeFloating {
+        window,
+        rect: Rect::new(150, 150, 500, 300),
+        from: (Some(Horizontal::Left), Some(Vertical::Up)),
+    });
+    let rect = Rect::new(300, 300, 500, 300);
+    desk.act(Action::PlaceFloating { window, rect });
+    assert!(!desk.layout.drew_off(window, size));
+}

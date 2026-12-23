@@ -88,6 +88,7 @@ impl Layout {
                     at,
                     size,
                     area: size,
+                    far: (None, None),
                 },
             );
         }
@@ -248,9 +249,43 @@ impl Layout {
             return;
         };
         if let (Some(shown), Some(work)) = (shown, work) {
-            state.spot = Some(Spot::of(Rect { size, ..shown }, work));
+            let mut spot = Spot::of(Rect { size, ..shown }, work);
+            // Less than it was asked for keeps the edges a drag left still.
+            if let Some(had) = state.spot
+                && had.area == work.size
+                && size.w <= had.size.w
+                && size.h <= had.size.h
+            {
+                spot.far = had.far;
+                spot = spot.lying(size);
+            }
+            state.spot = Some(spot);
             // It has that size already: nothing to tell it.
             state.reported.configure = Some((size, false, true));
+        }
+    }
+
+    /// Where a float would move to, its client's picture being `size`.
+    fn drawn_at(&self, window: WindowId, size: Size) -> Option<crate::floating::Spot> {
+        let spot = self.windows.get(window)?.spot?;
+        let ws = self.workspace_of(window)?;
+        // Put on a screen of another size, its far edges mean nothing.
+        let here = self.screen_of(ws)?.work.size == spot.area;
+        let lying = spot.lying(size);
+        let moves = here && lying != spot && size.w > 0 && size.h > 0;
+        (moves && self.is_floating(window)).then_some(lying)
+    }
+
+    /// Whether the size a float's client drew moves it.
+    pub fn drew_off(&self, window: WindowId, size: Size) -> bool {
+        self.drawn_at(window, size).is_some()
+    }
+
+    pub(super) fn client_drew(&mut self, window: WindowId, size: Size) {
+        let lying = self.drawn_at(window, size);
+        if let (Some(spot), Some(state)) = (lying, self.windows.get_mut(window)) {
+            state.spot = Some(spot);
+            state.slide = Default::default();
         }
     }
 
