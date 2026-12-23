@@ -251,3 +251,92 @@ fn a_workspace_left_empty_goes_and_the_focused_row_stays_put() {
     desk.act(Action::CloseWindow(a));
     assert_eq!(rows(&desk), [ws(3), ws(4)]);
 }
+
+/// Where the overview draws a window now.
+fn seen(desk: &Desk, window: WindowId) -> Rect {
+    let ws = desk.layout.workspace_of(window).unwrap();
+    let zoom = desk.layout.zoom(ws).unwrap();
+    zoom.rect(desk.layout.drawn(window).unwrap())
+}
+
+/// Four half-width windows, the last focused, the overview open and at rest.
+fn open_moving() -> (Desk, [WindowId; 4]) {
+    let mut desk = Desk::with(Config {
+        animate_windows: true,
+        default_width: 0.5,
+        ..config(5)
+    });
+    let windows = desk.open_n();
+    open(&mut desk);
+    (desk, windows)
+}
+
+/// The x of a window on every frame until all rests, from `from`: it goes one
+/// way only.
+fn glides(desk: &mut Desk, window: WindowId, from: i32) {
+    let mut xs = vec![from, seen(desk, window).loc.x];
+    assert!((xs[1] - from).abs() <= 1, "moved at once: {xs:?}");
+    for _ in 0..200 {
+        if !desk.layout.animating() {
+            let up = xs.windows(2).all(|w| w[0] <= w[1]);
+            let down = xs.windows(2).all(|w| w[0] >= w[1]);
+            assert!(up || down, "{xs:?}");
+            return;
+        }
+        desk.tick(Duration::from_millis(6));
+        xs.push(seen(desk, window).loc.x);
+    }
+    panic!("still moving: {xs:?}");
+}
+
+#[test]
+fn a_row_moves_nothing_at_once_when_a_window_left_of_the_focus_closes() {
+    for gone in 0..3 {
+        let (mut desk, windows) = open_moving();
+        let kept = if gone == 0 { windows[1] } else { windows[0] };
+        let from = seen(&desk, kept).loc.x;
+        let panel = desk.layout.overview_backdrop(ws(1)).unwrap();
+        desk.act_moving(Action::CloseWindow(windows[gone]));
+        assert_eq!(desk.layout.overview_backdrop(ws(1)), Some(panel));
+        glides(&mut desk, kept, from);
+        let rest = desk.layout.overview_backdrop(ws(1)).unwrap();
+        assert!(rest.size.w < panel.size.w, "{rest:?} {panel:?}");
+    }
+}
+
+#[test]
+fn a_row_stays_where_it_is_while_a_window_of_it_is_carried() {
+    let (mut desk, [a, b, _, d]) = open_moving();
+    let panel = desk.layout.overview_backdrop(ws(1)).unwrap();
+    let from = seen(&desk, d);
+    let rect = desk.layout.placement(b).unwrap().rect;
+    let at = Point { x: 10, y: 10 };
+    desk.act(Action::Carry {
+        window: b,
+        rect,
+        at,
+    });
+    assert_eq!(desk.layout.overview_backdrop(ws(1)), Some(panel));
+    assert_eq!(seen(&desk, d).size, from.size);
+    let _ = a;
+}
+
+#[test]
+fn a_strip_too_long_to_fit_still_shows_the_window_with_the_focus() {
+    let mut desk = Desk::with(Config {
+        default_width: 0.5,
+        ..config(5)
+    });
+    let windows: [WindowId; 12] = desk.open_n();
+    open(&mut desk);
+    let screen = monitor_a().rect;
+    for &window in windows.iter().rev() {
+        assert_eq!(desk.focus(), Some(window));
+        let at = seen(&desk, window);
+        assert!(
+            at.loc.x >= screen.loc.x && at.right() <= screen.right(),
+            "{at:?}"
+        );
+        desk.left();
+    }
+}

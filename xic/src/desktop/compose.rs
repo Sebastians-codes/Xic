@@ -41,6 +41,12 @@ impl Desktop {
             return;
         };
         let stage = self.stage(monitor);
+        // The overview's titles are asked for among its rows' planes, beneath
+        // what is carried and the layers over the windows.
+        let mut planes = |plane, out: &mut Vec<Element>| match plane {
+            Plane::Titles => self.append_overview_titles(number, out, &mut layers),
+            _ => layers(plane, out),
+        };
         let sources = scene::Sources {
             paint: |window| self.paint(window, &opacity),
             contents: |window, rect, popups, out: &mut Vec<Element>| {
@@ -48,13 +54,12 @@ impl Desktop {
                     contents(client, rect, popups, out);
                 }
             },
-            layers: &mut layers,
+            layers: &mut planes,
             kept,
             opacity: &opacity,
         };
         scene::build(scene, stage, sources);
         self.draw_cards(number, scene, &mut contents, &mut layers);
-        self.draw_overview_titles(number, &mut scene.elements, &mut layers);
         self.frame_hold = None;
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);

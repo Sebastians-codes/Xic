@@ -153,7 +153,13 @@ fn every_workspace_lies_on_a_panel_and_the_current_one_is_ringed() {
         panic!("{}", scene.dump());
     };
     assert_eq!((above.rect, current.rect), (panels[0].rect, panels[1].rect));
+    // By its width too: the ring's colour may be as dull as the others'.
+    let width = |e: &Element| match e.content {
+        Content::Border(width) | Content::Gradient { width, .. } => width,
+        _ => 0,
+    };
     assert!(above.opacity < current.opacity);
+    assert!(width(current) >= 2 * width(above), "{}", scene.dump());
 }
 
 /// What lies beneath the windows: the wallpaper, marked 5, and an applet, 6.

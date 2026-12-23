@@ -6,7 +6,9 @@ use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
 
 use super::fading::{closing, closing_shadows};
 use super::windows::{append as append_window, cast, drop_hint, floats, rings, shadows, tiles};
-use super::{Content, Element, Paint, Sources, Stage, local, ring_content, windows, zoomed};
+use super::{
+    Content, Element, Paint, Plane, Sources, Stage, local, ring_content, shift, windows, zoomed,
+};
 use crate::config;
 use crate::desktop::fades::Closing;
 use crate::server::WindowRef;
@@ -23,6 +25,7 @@ pub(super) fn append<P, C, L, K, O>(
 where
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
+    L: FnMut(Plane, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
     O: Fn(WindowRef) -> Option<f32>,
 {
@@ -31,6 +34,9 @@ where
     let shown = layout.shown_on(stage.monitor).and_then(found);
     if let Some(progress) = layout.overview_progress(stage.monitor) {
         overview(elements, stage, progress, shown.map(|s| s.0), sources);
+        let from = elements.len();
+        (sources.layers)(Plane::Titles, elements);
+        shift(&mut elements[from..], stage.origin);
         lifted(elements, stage, sources);
         return false;
     }
@@ -172,12 +178,12 @@ fn backdrop(
     };
     elements.push(part(Content::Fill, colour, opacity));
     let look = &stage.look;
-    let line = ring_content(look, config::OVERVIEW_BACKDROP_LINE);
-    let (colour, opacity) = match current {
-        true => (look.focus_ring, 1.0),
-        false => config::OVERVIEW_BACKDROP_EDGE,
+    let (others, marked) = config::OVERVIEW_BACKDROP_LINE;
+    let (width, (colour, opacity)) = match current {
+        true => (marked, (look.focus_ring, 1.0)),
+        false => (others, config::OVERVIEW_BACKDROP_EDGE),
     };
-    elements.push(part(line, colour, opacity));
+    elements.push(part(ring_content(look, width), colour, opacity));
 }
 
 /// Fades the applets among `elements[from..]`, what lies beneath the windows,

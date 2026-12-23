@@ -7,7 +7,7 @@ use layout::{Rect, WindowId, WorkspaceId, Zoom};
 use super::Desktop;
 use super::monitors::Monitor;
 use super::switcher::cards::TITLE;
-use crate::render::scene::{self, Content, Element, Plane};
+use crate::render::scene::{Content, Element, Plane};
 use crate::server::{CardsInfo, WindowRef};
 
 /// Between a strip and its window's edges.
@@ -45,9 +45,11 @@ impl Desktop {
         let rows = rows.filter_map(|(at, ws)| Some((self.layout.zoom(WorkspaceId(at))?, ws)));
         rows.flat_map(move |(zoom, ws)| {
             let tiled = ws.columns().iter().flat_map(|c| c.windows());
-            let tiled = tiled.map(|&w| (w, false));
-            let floats = ws.floating().iter().map(|&w| (w, true));
-            tiled.chain(floats).filter_map(move |(window, floating)| {
+            let tiled = tiled.map(|&w| (w, 0));
+            // With how many floats lie beneath it or are it.
+            let floats = ws.floating().iter().enumerate();
+            let floats = floats.map(|(at, &w)| (w, at + 1));
+            tiled.chain(floats).filter_map(move |(window, below)| {
                 let r = drawn(zoom, window).filter(|_| carried != Some(window))?;
                 let strip = Rect::new(
                     r.loc.x + INSET,
@@ -56,7 +58,9 @@ impl Desktop {
                     TITLE,
                 );
                 let under = |&f: &WindowId| drawn(zoom, f).is_some_and(|f| f.intersects(&strip));
-                let hidden = !floating && ws.floating().iter().any(under);
+                // What is carried is drawn elsewhere and covers nothing here.
+                let mut over = ws.floating()[below..].iter();
+                let hidden = over.any(|f| carried != Some(*f) && under(f));
                 let at = Rect::new(
                     strip.loc.x - origin.x,
                     strip.loc.y - origin.y,
@@ -93,9 +97,9 @@ impl Desktop {
         })
     }
 
-    /// Appends the titles to the picture of monitor `number`, with their
-    /// strips: none while the shell shows none.
-    pub(super) fn draw_overview_titles(
+    /// Appends the titles of the overview of monitor `number` with their
+    /// strips, among all monitors' places: none while the shell shows none.
+    pub(super) fn append_overview_titles(
         &self,
         number: u32,
         out: &mut Vec<Element>,
@@ -105,8 +109,10 @@ impl Desktop {
         let Some(monitor) = monitor else {
             return;
         };
-        let from = out.len();
-        for (_, at) in self.title_strips(monitor) {
+        let (from, origin) = (out.len(), monitor.origin());
+        for (_, mut at) in self.title_strips(monitor) {
+            at.loc.x += origin.x;
+            at.loc.y += origin.y;
             let mut strip = Element::new(Content::Fill, at, GROUND);
             (strip.opacity, strip.corner_radius) = (STRENGTH, RADIUS);
             out.push(strip);
@@ -114,7 +120,6 @@ impl Desktop {
         let titles = out.len();
         if titles > from {
             layers(Plane::Titles, out);
-            scene::shift(&mut out[titles..], monitor.origin());
         }
         if out.len() == titles {
             out.truncate(from);

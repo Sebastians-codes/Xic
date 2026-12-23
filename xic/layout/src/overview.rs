@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use crate::anim::Spring;
-use crate::arrange::each_window;
 use crate::geom::{Point, Rect};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::monitor::{MonitorKey, MonitorName};
@@ -124,27 +123,6 @@ impl Layout {
         !strip.columns.is_empty() || !strip.floating.is_empty()
     }
 
-    /// What a workspace's row covers at full size: its monitor, and sideways
-    /// what of its strip and floats lies beyond.
-    fn extent(&self, ws: WorkspaceId) -> Option<Rect> {
-        let screen = self.screen_of(ws)?;
-        let (mut left, mut right) = (screen.monitor.loc.x, screen.monitor.right());
-        let mut take = |rect: Rect| {
-            (left, right) = (left.min(rect.loc.x), right.max(rect.right()));
-        };
-        let strip = &self.workspaces[ws.0];
-        each_window(&screen, strip, |_, rect, _| take(rect));
-        let resting = strip
-            .floating
-            .iter()
-            .filter(|&&w| !self.carried_small_is(w));
-        resting
-            .filter_map(|&w| self.float_rect(ws, w))
-            .for_each(take);
-        let Rect { loc, size } = screen.monitor;
-        Some(Rect::new(left, loc.y, right - left, size.h))
-    }
-
     /// How small the rows of monitor `index` are to be, which rows those
     /// are, and the place among them to have in the middle.
     fn fitting(&self, index: usize) -> Option<(f64, Rows, f64)> {
@@ -221,14 +199,18 @@ impl Layout {
             f64::from(rect.loc.y) + height / 2.0,
         );
         // Each row with what it holds in the middle.
-        let held = self.extent(ws)?;
+        let held = self.held(ws)?;
         let off = f64::from(held.loc.x) + f64::from(held.size.w) / 2.0 - middle.0;
+        // A row too long to fit goes no further than leaves all of the
+        // monitor in sight: there its strip has scrolled to the focus.
+        let room = (FILLED / overview.small - 1.0).max(0.0) * f64::from(rect.size.w) / 2.0;
+        let off = off.clamp(-room, room);
         Some(Zoom::about(middle, scale, (-off * scale * p, down)))
     }
 
     /// Where the overview draws what a workspace's row covers.
     pub fn overview_backdrop(&self, ws: WorkspaceId) -> Option<Rect> {
-        Some(self.zoom(ws)?.rect(self.extent(ws)?))
+        Some(self.zoom(ws)?.rect(self.held(ws)?))
     }
 
     /// How far inside its place a tile is drawn, so that the gaps still read
@@ -362,10 +344,12 @@ impl Layout {
     pub(crate) fn update_overview(&mut self, now: Duration) {
         let Some((mut overview, index)) = self.overviewed() else {
             self.overview = None;
+            self.drop_rows();
             return;
         };
         let Some((fit, seen, centre)) = self.fitting(index) else {
             self.overview = None;
+            self.drop_rows();
             return;
         };
         // Nothing moves under what the pointer carries.
@@ -396,13 +380,29 @@ impl Layout {
         }
         let gone = !overview.open && overview.opening.is_none() && overview.progress <= 0.0;
         self.overview = (!gone).then_some(overview);
+        if gone {
+            self.drop_rows();
+            return;
+        }
+        let still = self.carried_small().is_some();
+        for ws in (0..self.workspaces.len()).map(WorkspaceId) {
+            if self.host_index(ws) == Some(index) {
+                self.hold_row(ws, still, now);
+            }
+        }
     }
 
     /// Whether the overview on monitor `index` is on its way somewhere.
     pub(crate) fn overview_moving(&self, index: usize) -> bool {
         self.overview.is_some_and(|o| {
             o.monitor == self.monitors[index].key
-                && (o.opening.is_some() || o.scrolling.is_some() || o.fitting.is_some())
+                && (o.opening.is_some()
+                    || o.scrolling.is_some()
+                    || o.fitting.is_some()
+                    || self.rows(index).any(|ws| {
+                        let held = self.workspaces[ws.0].held;
+                        held.is_some_and(|h| h.springs.is_some())
+                    }))
         })
     }
 
