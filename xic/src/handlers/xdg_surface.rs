@@ -28,7 +28,10 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             if constructed(cx, xdg) {
                 return Err(Fault::protocol(id, error::DEFUNCT_ROLE_OBJECT, "role left"));
             }
-            cx.resources.shell.remove(xdg);
+            let gone = cx.resources.shell.remove(xdg).map(|x| x.surface);
+            if let Some(s) = gone.and_then(|s| cx.resources.surfaces.get_mut(s)) {
+                s.peeked = false;
+            }
             Ok(())
         }
         Request::GetToplevel { id: new } => {

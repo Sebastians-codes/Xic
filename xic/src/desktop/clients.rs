@@ -106,6 +106,11 @@ impl Clients {
         self.turn_keyboard();
     }
 
+    /// Has a window draw for a small picture of it, or no longer.
+    pub fn peek(&mut self, window: WindowRef, on: bool) {
+        self.orders.push(Order::Peek { window, on });
+    }
+
     /// What tells one app's windows from another's: the app id, or with none
     /// the client. xic's own are one app.
     pub fn app(&self, window: WindowId) -> (u64, Option<ClientId>) {

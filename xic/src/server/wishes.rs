@@ -107,6 +107,12 @@ pub enum Order {
         window: WindowRef,
         visible: bool,
     },
+    /// A window is drawn small somewhere, or no longer: while it is, it is
+    /// asked for frames though it be hidden, and hears nothing else of it.
+    Peek {
+        window: WindowRef,
+        on: bool,
+    },
     Close(WindowRef),
     /// What was kept of a closed window to fade it out can go.
     Forget(WindowRef),

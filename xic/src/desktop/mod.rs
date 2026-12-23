@@ -67,6 +67,7 @@ pub struct Desktop {
     grabbed: bool,
     repeat: Repeat,
     switcher: Switcher<WindowId>,
+    shown: switching::shown::Shown,
     grab: grab::Grab,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
@@ -139,6 +140,7 @@ impl Desktop {
             grabbed: false,
             repeat: Repeat::default(),
             switcher: Switcher::default(),
+            shown: Default::default(),
             grab: Default::default(),
             hovered: None,
             numbers: Vec::new(),
@@ -189,7 +191,8 @@ impl Desktop {
 
     /// Whether something is moving, so that frames are needed without input.
     pub fn animating(&self) -> bool {
-        self.layout.animating() || self.fades.active() || self.grab.wants_frame()
+        let fading = self.fades.active() || self.shown.coming();
+        self.layout.animating() || fading || self.grab.wants_frame()
     }
 
     /// Puts the pointer somewhere, as an unlocked client asked.
@@ -226,20 +229,20 @@ impl Desktop {
     }
 
     /// When something is due without any event: only while a repeating key is
-    /// held, a picture waits for clients, a new window is to be taken in, or the
-    /// strip is to scroll under a carried one.
+    /// held, a picture waits for clients, a new window is to be taken in, the
+    /// strip is to scroll under a carried one, or Alt+Tab's cards are to come.
     pub fn deadline(&self) -> Option<Duration> {
         let settled = self.clients.settling.due();
-        [self.repeat.due(), self.frame_hold, settled, self.grab.due()]
-            .into_iter()
-            .flatten()
-            .min()
+        let ours = [self.repeat.due(), self.frame_hold, self.shown.due()];
+        let others = [settled, self.grab.due()];
+        ours.into_iter().chain(others).flatten().min()
     }
 
     /// Does what is due by now.
     pub fn timeout(&mut self) {
         self.take_in_settled();
         self.drag_due();
+        self.cards_due();
         if self.frame_hold.is_some_and(|until| until <= self.now) {
             (self.frame_hold, self.dirty) = (None, true);
         }
@@ -296,7 +299,7 @@ impl Desktop {
             Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
             Event::PointerLeft => {}
             Event::Button { code, pressed } => {
-                if self.drag_button(code, pressed) {
+                if self.card_button(code, pressed) || self.drag_button(code, pressed) {
                     return;
                 }
                 if pressed {
@@ -321,6 +324,7 @@ impl Desktop {
             // The next frame of whatever moves.
             Event::Frame => {
                 self.drag_frame(number);
+                self.cards_frame();
                 if self.layout.animating() || self.fades.active() {
                     self.apply(Action::Tick);
                     self.hold_frame();
@@ -406,6 +410,9 @@ impl Desktop {
         self.dirty = true;
         self.changed |= action_is_news;
         self.drag_checked();
+        if self.switcher.active() {
+            self.follow_choice();
+        }
         self.settle_fades();
         // A demo window closes as soon as it is asked to.
         if let Some(window) = closing {
@@ -459,6 +466,7 @@ impl Desktop {
             opaque: &opaque,
         };
         scene::build(scene, stage, sources);
+        self.draw_cards(number, scene, &mut contents);
         self.frame_hold = None;
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);

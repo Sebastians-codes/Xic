@@ -13,8 +13,8 @@ mod zoomed;
 use std::fmt::Write;
 use std::time::Duration;
 
-pub use decor::shadow;
 use decor::{effects, focus_ring, ring_content};
+pub use decor::{ring, shadow};
 pub use element::{Backdrop, Content, Element, Sampling, Shown, SurfaceKey, intersection};
 use fading::{closing, closing_shadows};
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};

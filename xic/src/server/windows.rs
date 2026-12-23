@@ -35,6 +35,14 @@ impl Cx<'_> {
         self.show_popups(Parent::Xdg(id), shown);
     }
 
+    /// Has a window's surface draw for a small picture of it, or no longer.
+    fn peek(&mut self, id: XdgId, on: bool) {
+        let surface = self.resources.shell.get(id).map(|x| x.surface);
+        if let Some(s) = surface.and_then(|s| self.resources.surfaces.get_mut(s)) {
+            s.peeked = on;
+        }
+    }
+
     /// Shows or hides the popups on something, and theirs.
     pub(super) fn show_popups(&mut self, parent: Parent, shown: bool) {
         for index in 0..self.resources.shell.capacity() {
@@ -293,6 +301,10 @@ impl Server {
             Order::Visible { window, visible } => self.on_client(window.client, |cx| {
                 cx.toplevel_shape(window.xdg, |s| s.suspended = !visible);
                 cx.show(window.xdg, visible);
+                Ok(())
+            }),
+            Order::Peek { window, on } => self.on_client(window.client, |cx| {
+                cx.peek(window.xdg, on);
                 Ok(())
             }),
             Order::Focus(window) => {
