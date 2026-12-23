@@ -12,6 +12,8 @@ use crate::render::scale;
 use crate::render::scene::Look;
 use crate::server::{SettingInfo, Snapshot};
 
+mod shadow;
+
 /// The widest gap between windows, and ring around one, in pixels.
 const MOST_GAPS: i32 = 256;
 const MOST_RING: i32 = 64;
@@ -29,7 +31,20 @@ const STIFFNESS: std::ops::RangeInclusive<f64> = 100.0..=100_000.0;
 pub enum Change {
     Layout(Tune),
     Background(u32),
+    /// The ring's colour, both ends of its gradient.
     FocusRing(u32),
+    /// Then the end it runs to, if not the same.
+    FocusRingEnd(u32),
+    FocusRingAngle(i32),
+    FocusRingOpacity(f32),
+    FocusFadeMs(u64),
+    Shadow(bool),
+    ShadowRadius(i32),
+    ShadowOffset(i32),
+    ShadowColour(u32),
+    /// Under the focused window, and under the others.
+    ShadowStrength(f32),
+    ShadowInactive(f32),
     FocusRingWidth(i32),
     ClientRingWidth(i32),
     CornerRadius(i32),
@@ -72,6 +87,7 @@ struct Now<'a> {
     animations: bool,
     direct: bool,
     fade: Duration,
+    focus_fade: Duration,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -79,6 +95,11 @@ const COLOUR: &str = "a colour as RRGGBB";
 const RING: &str = "pixels, 0 to 64";
 const RADIUS: &str = "pixels, 0 to 128";
 const OPACITY: &str = "above 0 and at most 1";
+
+/// Every setting there is.
+fn keys() -> impl Iterator<Item = &'static Key> {
+    KEYS.iter().chain(shadow::KEYS.iter())
+}
 
 const KEYS: [Key; 25] = [
     Key {
@@ -342,7 +363,7 @@ fn colour(value: &str) -> Option<u32> {
 
 /// What setting `key` to `value` means, or why it means nothing.
 pub fn read(key: &str, value: &str) -> Result<Change, String> {
-    let found = KEYS.iter().find(|k| k.name == key);
+    let found = keys().find(|k| k.name == key);
     let found = found.ok_or_else(|| format!("unknown setting {key:?}; `xic set` lists them"))?;
     (found.read)(value).ok_or_else(|| format!("{key} takes {}, not {value:?}", found.takes))
 }
@@ -363,7 +384,7 @@ impl Desktop {
     pub fn settings(&self) -> String {
         let now = self.settings_now();
         let mut text = String::new();
-        for key in &KEYS {
+        for key in keys() {
             let value = (key.show)(&now);
             // Writing to a String cannot fail.
             let _ = writeln!(text, "{} {value}    ({})", key.name, key.takes);
@@ -386,6 +407,7 @@ impl Desktop {
             animations: self.animations(),
             direct: self.direct.on,
             fade: self.fades.duration,
+            focus_fade: self.fades.focus,
         }
     }
 
@@ -397,7 +419,7 @@ impl Desktop {
         }
         let now = self.settings_now();
         into.settings.clear();
-        into.settings.extend(KEYS.iter().map(|key| SettingInfo {
+        into.settings.extend(keys().map(|key| SettingInfo {
             name: key.name,
             value: (key.show)(&now),
             takes: key.takes,
@@ -418,7 +440,19 @@ impl Desktop {
         match change {
             Change::Layout(tune) => return self.apply(Action::Tune(tune)),
             Change::Background(colour) => self.look.background = colour,
-            Change::FocusRing(colour) => self.look.focus_ring = colour,
+            Change::FocusRing(colour) => {
+                (self.look.focus_ring, self.look.focus_ring_end) = (colour, colour);
+            }
+            Change::FocusRingEnd(colour) => self.look.focus_ring_end = colour,
+            Change::FocusRingAngle(angle) => self.look.ring_angle = angle,
+            Change::FocusRingOpacity(opacity) => self.look.ring_opacity = opacity,
+            Change::FocusFadeMs(ms) => self.fades.focus = Duration::from_millis(ms),
+            Change::Shadow(on) => self.look.shadow.on = on,
+            Change::ShadowRadius(radius) => self.look.shadow.radius = radius,
+            Change::ShadowOffset(offset) => self.look.shadow.offset = offset,
+            Change::ShadowColour(colour) => self.look.shadow.colour = colour,
+            Change::ShadowStrength(strength) => self.look.shadow.strength = strength,
+            Change::ShadowInactive(strength) => self.look.shadow.inactive = strength,
             Change::FocusRingWidth(width) => self.look.focus_ring_width = width,
             Change::ClientRingWidth(width) => self.look.client_ring_width = width,
             Change::Blur(on) => self.look.blur.on = on,

@@ -23,19 +23,47 @@ const uint OPAQUE = 0x80000000u;
 const uint MIRROR_X = 1u;
 const uint MIRROR_Y = 2u;
 const uint SWAP = 4u;
+const uint SHADOW = 0x40000000u;
+const uint GRADIENT = 0x20000000u;
 
 // Where on the monitor this pixel is.
 vec2 on_monitor() {
     return gl_FragCoord.xy + screen.origin;
 }
 
+// How far the middle of a pixel is outside a rectangle with corners of radius
+// r: as render/round.rs has it.
+float outside(vec2 at, vec4 box, float r) {
+    vec2 half_size = box.zw * 0.5;
+    vec2 q = abs(at - (box.xy + half_size)) - (half_size - r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 // How much of this pixel a rectangle with corners of radius r covers, by the
 // distance of its middle from the rounded edge: as render/round.rs has it.
 float covered(vec4 box, float r) {
-    vec2 half_size = box.zw * 0.5;
-    vec2 q = abs(on_monitor() - (box.xy + half_size)) - (half_size - r);
-    float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-    return clamp(0.5 - outside, 0.0, 1.0);
+    return clamp(0.5 - outside(on_monitor(), box, r), 0.0, 1.0);
+}
+
+// The soft shadow of the shape, its edge spread `blur` to either side and
+// hanging `offset` lower, with nothing where the shape itself covers.
+float shade() {
+    float r = float(corners & 0xffffu);
+    float blur = max(float(from.z), 0.5);
+    float offset = float(int(from.w));
+    vec4 box = vec4(outline);
+    float below = outside(on_monitor() - vec2(0.0, offset), box, r);
+    float spread = 1.0 - smoothstep(-blur, blur, below);
+    return spread * (1.0 - covered(box, r));
+}
+
+// The colour of a gradient here: from the paint's to its second one.
+vec3 gradient() {
+    vec2 along = unpackSnorm2x16(from.y);
+    vec4 box = vec4(outline);
+    float reach = max(dot(abs(along), box.zw), 1.0);
+    float t = dot(along, on_monitor() - (box.xy + box.zw * 0.5)) / reach;
+    return mix(paint.rgb, unpackUnorm4x8(from.x).rgb, clamp(t + 0.5, 0.0, 1.0));
 }
 
 // What of this pixel the shape covers, less what the one inside a border does.
@@ -55,10 +83,16 @@ float coverage() {
 }
 
 void main() {
+    if (how.x == NONE && (how.y & SHADOW) != 0u) {
+        float dark = paint.a * shade();
+        pixel = vec4(paint.rgb * dark, dark);
+        return;
+    }
     // The element's opacity, and what its corners leave of this pixel.
     float seen = corners == 0u ? paint.a : paint.a * coverage();
     if (how.x == NONE) {
-        pixel = vec4(paint.rgb * seen, seen);
+        vec3 rgb = (how.y & GRADIENT) != 0u ? gradient() : paint.rgb;
+        pixel = vec4(rgb * seen, seen);
         return;
     }
     uvec2 within = uvec2(ivec2(on_monitor()) - first);

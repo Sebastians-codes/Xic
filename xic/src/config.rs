@@ -221,6 +221,26 @@ pub const FOCUS_RING: u32 = 0xff_ffff;
 pub const FOCUS_RING_WIDTH: i32 = 3;
 /// Around a client's window, in the gap.
 pub const CLIENT_RING_WIDTH: i32 = 2;
+/// The ring's second colour: the gradient runs from `FOCUS_RING` to it, along
+/// `RING_ANGLE` degrees (0 is left to right, 90 top to bottom). The same colour
+/// twice is a flat ring.
+pub const FOCUS_RING_END: u32 = FOCUS_RING;
+pub const RING_ANGLE: i32 = 135;
+/// Above 0 and at most 1.
+pub const RING_OPACITY: f32 = 1.0;
+/// How long a ring and a shadow take to move to the newly focused window.
+pub const FOCUS_FADE_MS: u64 = 150;
+/// The soft shadow around windows: how far its edge is spread, how far it
+/// hangs below them, and how dark it is under the focused window and others.
+pub const SHADOW: bool = false;
+pub const SHADOW_RADIUS: i32 = 24;
+pub const SHADOW_OFFSET: i32 = 6;
+pub const SHADOW_COLOUR: u32 = 0x00_0000;
+pub const SHADOW_STRENGTH: f32 = 0.45;
+pub const SHADOW_INACTIVE: f32 = 0.25;
+/// How much darker a floating window's shadow is than a tile's: it lies on
+/// other windows, which it has to stand out from.
+pub const SHADOW_FLOAT: f32 = 1.5;
 /// Of a window's corners, its ring following them, and of a layer surface's;
 /// 0 for square ones.
 pub const CORNER_RADIUS: i32 = 0;
@@ -248,7 +268,7 @@ pub fn always_opaque(app_id: &str) -> bool {
 /// through, and windows that grow in, shrink out and slide to new places. The
 /// library itself begins plain (the values above and the layout's own, no
 /// animations), so that tests and replays say what they want.
-pub const LOOK: [(&str, &str); 7] = [
+pub const LOOK: [(&str, &str); 11] = [
     ("gaps", "8"),
     ("corner-radius", "20"),
     ("layer-corner-radius", "20"),
@@ -256,6 +276,10 @@ pub const LOOK: [(&str, &str); 7] = [
     ("active-opacity", "1"),
     ("inactive-opacity", "1"),
     ("animations", "on"),
+    ("shadow", "on"),
+    ("focus-ring", "8fb0e8"),
+    ("focus-ring-end", "c4a7e7"),
+    ("focus-ring-opacity", "0.9"),
 ];
 /// How long a window takes to grow in or shrink out, in milliseconds.
 pub const FADE_MS: u64 = 200;

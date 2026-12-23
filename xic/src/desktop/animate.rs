@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use layout::{Tune, WindowId};
+use layout::{Placement, Tune, WindowId};
 
 use super::Desktop;
 use super::fades::Gone;
@@ -45,6 +45,39 @@ impl Desktop {
         }
     }
 
+    /// Whether the focus being at a window or not changes anything seen: it
+    /// is in sight, not fullscreen, and has a ring or a shadow that differs.
+    pub(super) fn glows(&self, window: WindowId) -> bool {
+        let placement = self.layout.placement(window);
+        if !placement.is_some_and(|p| p.on_screen && !p.fullscreen) {
+            return false;
+        }
+        let look = &self.look;
+        let ring = match self.paint(window, &|_| false) {
+            Paint::Client { .. } => look.client_ring_width,
+            Paint::Demo { .. } => look.focus_ring_width,
+        };
+        let shadow = look.shadow;
+        ring > 0 || shadow.on && shadow.strength != shadow.inactive
+    }
+
+    /// Ring and shadow move to the newly focused window over a moment. `from`
+    /// had the focus, and `shown` says whether that could be seen then.
+    pub(super) fn glide_focus(&mut self, from: Option<WindowId>, shown: bool) {
+        let to = self.layout.focus();
+        if from == to || !self.animate || self.locked {
+            return;
+        }
+        let left = from.filter(|&w| shown && self.layout.placement(w).is_some());
+        let come = to.filter(|&w| self.glows(w));
+        for window in [from, to].into_iter().flatten() {
+            if Some(window) != left && Some(window) != come {
+                self.fades.forget_focus(window);
+            }
+        }
+        self.fades.refocus(left, come, self.now);
+    }
+
     /// A window is about to close: it shrinks out from where it is drawn, if
     /// it is in sight. Otherwise what was kept of a client's goes at once.
     pub(super) fn fade_out(&mut self, window: WindowId, client: Option<WindowRef>) {
@@ -57,8 +90,16 @@ impl Desktop {
         };
         match (placement, drawn) {
             (Some(placement), Some(drawn)) if self.animate && !self.locked => {
-                let place = (drawn, placement.fullscreen, placement.monitor);
-                self.fades.close(window, gone, place, self.now);
+                let Placement {
+                    fullscreen,
+                    floating,
+                    monitor,
+                    ..
+                } = placement;
+                let place = (drawn, fullscreen, floating, monitor);
+                let focused = self.layout.focus() == Some(window);
+                let lit = self.fades.lit(window, focused, self.now);
+                self.fades.close(window, gone, place, lit, self.now);
             }
             _ => self.forget(gone),
         }
