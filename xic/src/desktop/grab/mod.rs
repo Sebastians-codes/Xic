@@ -88,6 +88,27 @@ fn bit(button: u32) -> u8 {
 }
 
 impl Held {
+    /// The window is at `now`, by its client's doing maybe: that is what the
+    /// drag goes on from, but for what the pointer has already dragged.
+    fn placed(&mut self, now: Rect) {
+        let base = &mut self.target.rect;
+        let moving = self.dragged.0 || self.dragged.1;
+        match self.part {
+            Part::Whole if !moving => *base = now,
+            Part::Lift if !moving => {}
+            Part::Whole | Part::Lift => base.size = now.size,
+            Part::Tile(..) => {}
+            Part::Float(side, edge) => {
+                if side.is_none() || !self.dragged.0 {
+                    (base.loc.x, base.size.w) = (now.loc.x, now.size.w);
+                }
+                if edge.is_none() || !self.dragged.1 {
+                    (base.loc.y, base.size.h) = (now.loc.y, now.size.h);
+                }
+            }
+        }
+    }
+
     /// The layout action for where the pointer is, once it has gone far
     /// enough for one.
     fn wanted(&mut self) -> Option<Action> {
@@ -378,6 +399,14 @@ impl Grab {
         (kept, last)
     }
 
+    /// Where the held window is now, told before each thing that may ask for
+    /// a change.
+    pub fn placed(&mut self, now: Rect) {
+        if let Some(held) = self.held.as_mut() {
+            held.placed(now);
+        }
+    }
+
     /// The pointer moved, on monitor `monitor`.
     pub fn motion(&mut self, at: Point, monitor: u32) -> Option<Action> {
         let held = self.held.as_mut()?;
@@ -434,6 +463,14 @@ impl Grab {
         let held = self.held.take()?;
         let lifted = held.part == Part::Lift && held.asked.is_some();
         lifted.then_some(Action::PutBack(held.target.window))
+    }
+
+    /// Ends a drag of this window here and now, as a release does, with the
+    /// button still down and not the clients': the last change. None of a
+    /// lifted tile, which [`Grab::keep`] takes.
+    pub fn end(&mut self, window: WindowId) -> Option<Action> {
+        let ends = |h: &mut Held| h.target.window == window;
+        self.held.take_if(ends).and_then(|mut held| held.change())
     }
 
     /// Asks that a lifted tile stay floating; the drag goes on moving it.

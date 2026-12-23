@@ -204,7 +204,7 @@ pub const POWER: [PowerAction; 5] = [
 
 // ------------------------------------------------------------ sys panel --
 
-/// Night light (wlsunset): your location, for its sunrise/sunset schedule.
+/// Night light: your location, for the night widget's sun and wlsunset's schedule.
 pub const NIGHT_LAT: &str = "57.72";
 pub const NIGHT_LON: &str = "12.94";
 /// The brightness fill while the night light is on (click the brightness

@@ -128,6 +128,7 @@ impl EventLoop {
             self.desktop.set_grabbed(self.server.grabbed());
             self.server.settle_idle();
             self.server.serve_clipboard();
+            self.server.serve_foreign();
             self.aim(still);
             self.server.tell();
             // A refresh, a window leaving sight or time passing may free

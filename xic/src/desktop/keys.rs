@@ -81,7 +81,10 @@ impl Desktop {
                     self.cancel_drag();
                 }
                 if action == Action::ToggleFloating {
-                    action = self.grab.keep().unwrap_or(action);
+                    match self.grab.keep() {
+                        Some(keep) => action = keep,
+                        None => self.end_drag(),
+                    }
                 }
                 self.apply(action);
             }

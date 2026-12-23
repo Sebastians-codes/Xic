@@ -33,6 +33,11 @@ impl Tokens {
         }
     }
 
+    /// Randomness for whatever else nobody may guess.
+    pub fn entropy(&mut self) -> Option<Entropy> {
+        self.stock.pop()
+    }
+
     /// A new token, good from `now`; none without randomness to make it of.
     pub fn grant(&mut self, now: Duration) -> Option<String> {
         let bits = u128::from_be_bytes(self.stock.pop()?);

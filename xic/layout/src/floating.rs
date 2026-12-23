@@ -42,9 +42,22 @@ pub(crate) struct Spot {
     pub at: Point,
     pub size: Size,
     pub area: Size,
+    /// A dialog the user has not moved or sized keeps to the middle.
+    pub centred: Option<Centred>,
     /// The right and lower edge, on the work area, that a drag of the sides
     /// across from them left where they were.
     pub far: (Option<Logical>, Option<Logical>),
+    /// The largest that answers that drag.
+    pub asked: Size,
+}
+
+/// What a float that keeps to the middle was last put there by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Centred {
+    /// The size its client made it, which may not fit.
+    pub wanted: Size,
+    /// The size its parent had, where they were together.
+    pub over: Option<Size>,
 }
 
 /// What a client will take for a size; 0 is no limit.
@@ -79,7 +92,9 @@ impl Spot {
             at,
             size,
             area: work.size,
+            centred: None,
             far: (None, None),
+            asked: size,
         }
     }
 

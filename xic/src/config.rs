@@ -4,6 +4,7 @@
 mod pictures;
 
 use crate::input::bindings::Spawn;
+use crate::night::hours::Hours;
 use std::time::Duration;
 
 use layout::{MonitorId, Point};
@@ -345,6 +346,16 @@ pub const BLUR_NOISE: f32 = 0.03;
 /// set direct-scanout` changes it while xic runs.
 pub const DIRECT_SCANOUT: bool = true;
 
+/// The night light as xic starts: whether it is on, its colour temperature
+/// in kelvin (2500 to 6500, which is neutral), the local times it is warm
+/// between (`None`: always), and whether a fullscreen window keeps it. xiq
+/// tells xic what was last chosen in its settings, `xic set night-...`
+/// changes them while xic runs.
+pub const NIGHT_LIGHT: bool = false;
+pub const NIGHT_KELVIN: u32 = 4500;
+pub const NIGHT_HOURS: Option<Hours> = None;
+pub const NIGHT_FULLSCREEN: bool = true;
+
 /// On a terminal: whether the pointer goes on the display's cursor plane,
 /// where it has one and the pointer's picture fits it, rather than into the
 /// composed picture.
@@ -473,21 +484,4 @@ pub const BOOT_LOCKER: Privileged = Privileged {
 pub const OUTGOING_CAP: usize = 4 * 1024 * 1024;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::render::scale;
-
-    #[test]
-    fn accepts_the_configured_monitors_by_their_identity() {
-        for ((make, model, serial), given) in SCALES {
-            let id = MonitorId::new(make, model, serial);
-            assert!((scale::ONE..=scale::MOST).contains(&given), "{model}");
-            assert_eq!(super::scale(&id), Some(given));
-        }
-    }
-
-    #[test]
-    fn rejects_a_scale_for_a_monitor_the_config_does_not_name() {
-        assert_eq!(super::scale(&MonitorId::new("a", "b", "c")), None);
-    }
-}
+mod tests;

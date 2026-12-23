@@ -33,6 +33,7 @@ mod flipped;
 mod leaving;
 mod pointer;
 mod recovery;
+mod tint;
 
 /// How soon a refused commit is tried again, should nothing else wake us.
 const RETRY: Duration = Duration::from_millis(2);
@@ -290,12 +291,13 @@ impl Drm {
         screen.composed.take()
     }
 
-    /// When a refused commit or a cursor's own is due; at once while a display
-    /// is to be let go.
+    /// When a refused commit, a cursor's own or one of colours is due; at once
+    /// while a display is to be let go.
     pub fn due(&self) -> Option<Duration> {
         let now = self.replug.then_some(Duration::ZERO);
         let cursors = self.screens.iter().filter_map(Screen::small_due);
-        now.or_else(|| self.retry.into_iter().chain(cursors).min())
+        let colours = self.screens.iter().filter_map(Screen::tint_due);
+        now.or_else(|| self.retry.into_iter().chain(cursors).chain(colours).min())
     }
 
     /// Moves the loans of clients' buffers that are over into `into`.
@@ -398,7 +400,8 @@ impl Drm {
 
     /// Stops drawing and gives up the display.
     pub fn pause(&mut self) {
-        // Whoever shows next is given no cursor of ours and a fixed rate.
+        // Whoever shows next is given no cursor of ours, a fixed rate and neutral
+        // colours.
         // Under logind the display is another's by the time we hear of it.
         if self.terminal.is_some() && !self.paused() {
             self.hear(0);
@@ -429,6 +432,7 @@ impl Drm {
         for screen in &mut self.screens {
             screen.flips.resume();
             screen.vrr.resume();
+            screen.tint.doubt();
             screen.resume_small();
             screen.tearing.resume();
             screen.want = true;

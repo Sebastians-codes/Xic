@@ -3,7 +3,7 @@
 
 use super::{Action, Horizontal, Vertical};
 use crate::effects::Effect;
-use crate::floating::{Limits, Spot, bounded, first_size};
+use crate::floating::{Centred, Limits, Spot, bounded, first_size};
 use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, Window, WindowId, WorkspaceId};
 use crate::monitor::Monitor;
@@ -69,39 +69,25 @@ impl Layout {
         let ws = ws.unwrap_or(self.current);
         let window = self.windows.insert(Window {
             parent,
+            // Until it is centred, below or once there is a monitor.
+            spot: Some(Spot {
+                at: Point::default(),
+                size,
+                area: size,
+                centred: Some(Centred {
+                    wanted: size,
+                    over: None,
+                }),
+                far: (None, None),
+                asked: size,
+            }),
             ..Window::default()
         });
-        if let Some(screen) = self.screen_of(ws) {
-            // Told nothing of its size, a client may ask for more than fits.
-            let size = Size {
-                w: size.w.min(screen.work.size.w),
-                h: size.h.min(screen.work.size.h),
-            };
-            let over = parent.and_then(|p| self.placement(p)).map(|p| p.rect);
-            let spot = Spot::centred(size, over.unwrap_or(screen.work), screen.work);
-            self.set_spot(window, spot);
-        } else {
-            let at = Point::default();
-            self.set_spot(
-                window,
-                Spot {
-                    at,
-                    size,
-                    area: size,
-                    far: (None, None),
-                },
-            );
-        }
         let strip = &mut self.workspaces[ws.0];
         strip.floating.push(window);
         strip.focus_float(window);
+        self.centre_again(window, Some(size));
         out.push(Effect::Opened(window));
-    }
-
-    fn set_spot(&mut self, window: WindowId, spot: Spot) {
-        if let Some(state) = self.windows.get_mut(window) {
-            state.spot = Some(spot);
-        }
     }
 
     pub(super) fn toggle_floating(&mut self) {
@@ -126,6 +112,9 @@ impl Layout {
             false => {
                 self.forget_carry(window);
                 let home = self.windows.get(window).and_then(|s| s.home);
+                if let Some(spot) = self.windows.get_mut(window).and_then(|s| s.spot.as_mut()) {
+                    spot.centred = None;
+                }
                 self.workspaces[ws.0].dock(window, home, false);
             }
         }
@@ -239,11 +228,12 @@ impl Layout {
     }
 
     /// The client has made itself this size.
-    pub(super) fn client_resized(&mut self, window: WindowId, size: Size) {
+    pub(super) fn client_resized(&mut self, window: WindowId, size: Size, answer: bool) {
         if !self.is_floating(window) || size.w <= 0 || size.h <= 0 {
             return;
         }
         let size = bounded(size);
+        let centred = self.centre_again(window, Some(size));
         let shown = self.placement(window).map(|p| p.rect);
         let ws = self.workspace_of(window);
         let work = ws.and_then(|ws| self.screen_of(ws)).map(|s| s.work);
@@ -251,18 +241,21 @@ impl Layout {
             return;
         };
         if let (Some(shown), Some(work)) = (shown, work) {
-            let mut spot = Spot::of(Rect { size, ..shown }, work);
-            // Less than it was asked for keeps the edges a drag left still.
-            if let Some(had) = state.spot
-                && had.area == work.size
-                && size.w <= had.size.w
-                && size.h <= had.size.h
-            {
-                spot.far = had.far;
-                spot = spot.lying(size);
+            if !centred {
+                let mut spot = Spot::of(Rect { size, ..shown }, work);
+                // Less than it was asked for keeps the edges a drag left still.
+                if let Some(had) = state.spot
+                    && answer
+                    && had.area == work.size
+                    && size.w <= had.asked.w
+                    && size.h <= had.asked.h
+                {
+                    (spot.far, spot.asked) = (had.far, had.asked);
+                    spot = spot.lying(size);
+                }
+                state.spot = Some(spot);
             }
-            state.spot = Some(spot);
-            // It has that size already: nothing to tell it.
+            // It has that size already: nothing to tell it, if it may keep it.
             state.reported.configure = Some((size, false, true));
         }
     }
@@ -296,6 +289,7 @@ impl Layout {
             let (min, max) = (bounded(min), bounded(max));
             state.limits = Limits { min, max };
         }
+        self.centre_again(window, None);
     }
 
     /// From the strip to the top float, and back.

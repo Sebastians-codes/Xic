@@ -99,6 +99,14 @@ pub const EVERYTHING: Rect = Rect {
     height: i32::MAX,
 };
 
+/// The damage of a change to how the content is drawn, not to itself.
+pub const NOTHING: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+};
+
 /// A whole pixel in 24.8 fixed point.
 const ONE: i32 = 256;
 
@@ -236,7 +244,7 @@ impl Delta {
     /// Moves this delta into effect. `held`: its buffer is already counted
     /// as kept, as a cached delta's is.
     pub(crate) fn apply(&mut self, held: bool, to: &mut Current, out: &mut Vec<Effect>) {
-        let changes = self.changes();
+        let (changes, redraws) = (self.changes(), self.redraws());
         if let Some(attach) = self.attach.take() {
             if !held {
                 out.extend(attach.map(|a| Effect::Hold(a.buffer)));
@@ -271,9 +279,12 @@ impl Delta {
         if changes {
             // Under a viewport, buffer damage doesn't say where it shows.
             let viewed = to.source.is_some() || to.destination.is_some();
-            let damage = match resized || (viewed && !self.buffer_damage.is_empty()) {
-                true => EVERYTHING,
-                false => covering(&self.damage, &self.buffer_damage, to),
+            let unclear = resized || (viewed && !self.buffer_damage.is_empty());
+            let damage = match (redraws, unclear) {
+                // Only fainter or less so: no pixel has to be taken in again.
+                (false, _) => NOTHING,
+                (true, true) => EVERYTHING,
+                (true, false) => covering(&self.damage, &self.buffer_damage, to),
             };
             to.changed(damage);
             out.extend(to.feedback.drain(..).map(Effect::Unseen));
@@ -286,6 +297,11 @@ impl Delta {
 
     /// Whether applying it changes what the surface shows.
     fn changes(&self) -> bool {
+        self.opacity.is_some() || self.redraws()
+    }
+
+    /// Whether applying it changes the content itself, or where that shows.
+    fn redraws(&self) -> bool {
         self.attach.is_some()
             || self.source.is_some()
             || self.destination.is_some()

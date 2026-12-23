@@ -65,6 +65,7 @@ impl Desktop {
     /// Whether a button event is a drag's, and so not the clients'.
     pub(super) fn drag_button(&mut self, code: u32, pressed: bool) -> bool {
         if !pressed {
+            self.drag_placed();
             let (kept, last) = self.grab.release(code, self.now);
             if let Some(action) = last {
                 self.apply(action);
@@ -102,10 +103,20 @@ impl Desktop {
         true
     }
 
+    /// Tells the grab where its window is: the client may have made it another
+    /// size since.
+    fn drag_placed(&mut self) {
+        let held = self.grab.window();
+        if let Some(placed) = held.and_then(|w| self.layout.placement(w)) {
+            self.grab.placed(placed.rect);
+        }
+    }
+
     pub(super) fn drag_motion(&mut self, at: Point) {
         let Some(monitor) = self.over else {
             return;
         };
+        self.drag_placed();
         if let Some(action) = self.grab.motion(at, monitor) {
             self.apply(action);
             self.drag_at_edge();
@@ -113,6 +124,7 @@ impl Desktop {
     }
 
     pub(super) fn drag_frame(&mut self, monitor: u32) {
+        self.drag_placed();
         if let Some(action) = self.grab.frame(monitor) {
             self.apply(action);
             self.drag_at_edge();
@@ -140,6 +152,18 @@ impl Desktop {
             .is_some_and(|w| self.draggable(w).is_none());
         if gone {
             self.cancel_drag();
+        }
+    }
+
+    /// Ends a drag of the focused window where it is: what a bind then does
+    /// to it is not undone by the pointer's next motion.
+    pub(super) fn end_drag(&mut self) {
+        let Some(window) = self.layout.focus() else {
+            return;
+        };
+        self.drag_placed();
+        if let Some(action) = self.grab.end(window) {
+            self.apply(action);
         }
     }
 

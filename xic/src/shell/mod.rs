@@ -36,8 +36,8 @@ pub struct Toplevel {
     pub modal: bool,
     /// What it asked for itself.
     pub wants_fullscreen: bool,
-    /// The toplevel it named as its parent.
-    pub parent: Option<XdgId>,
+    /// The window it named as its parent.
+    pub parent: Option<Above>,
     /// The size of what it committed last.
     pub committed: (i32, i32),
     /// The sizes a frame drawn before the last new size may still have: what
@@ -67,6 +67,15 @@ impl Toplevel {
         let clash = |min: i32, max: i32| min > 0 && max > 0 && min > max;
         clash(self.min.0, self.max.0) || clash(self.min.1, self.max.1)
     }
+}
+
+/// The parent of a toplevel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Above {
+    /// Another of its client's.
+    Own(XdgId),
+    /// Another client's, by the number of its import.
+    Foreign(u64),
 }
 
 /// What a popup is placed against.

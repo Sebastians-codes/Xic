@@ -17,6 +17,9 @@ use super::uapi::{self, ModeInfo};
 use crate::devices::edid;
 use crate::log::Level;
 
+/// The sizes a table of colours is believed to have.
+const COLOURS: std::ops::RangeInclusive<usize> = 2..=65_536;
+
 #[derive(Debug, Clone)]
 pub struct Plan {
     /// The connector's name, `eDP-2`.
@@ -33,6 +36,8 @@ pub struct Plan {
     pub cursor_size: Option<(u32, u32)>,
     /// The display's refresh rate can follow the pictures shown (VRR).
     pub vrr_capable: bool,
+    /// How many entries the CRTC's table of colours has, where it has one.
+    pub colours: Option<usize>,
     /// The card takes atomic flips that tear.
     pub tears: bool,
 }
@@ -152,10 +157,12 @@ fn plan(
         plane_props: plane_props(&of_plane)?,
         in_fence: property(&of_plane, "IN_FENCE_FD").map(|p| p.0),
         vrr: property(&of_crtc, "VRR_ENABLED").map(|p| p.0),
+        colours: property(&of_crtc, "GAMMA_LUT").map(|p| p.0),
         pointer: None,
         above: None,
     };
     let capable = property(&of_connector, "vrr_capable").is_some_and(|p| p.1 != 0);
+    let entries = property(&of_crtc, "GAMMA_LUT_SIZE").map(|p| p.1 as usize);
     let name = connector.name();
     Ok(Plan {
         id: identity(card, &of_connector, &name, makers),
@@ -167,6 +174,7 @@ fn plan(
         modifiers,
         cursor_size: None,
         vrr_capable: capable && pipe.vrr.is_some(),
+        colours: entries.filter(|n| pipe.colours.is_some() && COLOURS.contains(n)),
         tears: card.has(uapi::CAP_ATOMIC_ASYNC_PAGE_FLIP),
     })
 }
