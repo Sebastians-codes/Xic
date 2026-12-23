@@ -407,7 +407,7 @@ fn gather(fedup: &mut (Option<Instant>, Option<Fedup>)) -> Snapshot {
             BtDevice { mac, name, connected, battery }
         })
         .collect();
-    bt.sort_by(|a, b| b.connected.cmp(&a.connected));
+    bt.sort_by_key(|d| std::cmp::Reverse(d.connected));
     bt.truncate(MAX_BT);
     if fedup.0.is_none_or(|t| t.elapsed() >= FEDUP_PERIOD) {
         let info = run(&["curl", "-sm", "3", "http://localhost:8641/v1/info"]);

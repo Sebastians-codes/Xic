@@ -84,7 +84,7 @@ impl ShmBuffers {
         let mem = Arc::new(mmap);
         let mut slots = vec![Slot { wl: mk(0, 0), mem: mem.clone(), off_px: 0, free: true }];
         if n == 2 {
-            slots.push(Slot { wl: mk(half as i32, 1), mem, off_px: (half / 4) as usize, free: true });
+            slots.push(Slot { wl: mk(half as i32, 1), mem, off_px: (half / 4), free: true });
         }
         Ok(Self { _memfd: memfd, pool, slots, w, h })
     }

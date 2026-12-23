@@ -351,8 +351,8 @@ fn date_string() -> String {
         let t = tick::now();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        let wd = WD[tm.tm_wday.max(0).min(6) as usize];
-        let mo = MO[tm.tm_mon.max(0).min(11) as usize];
+        let wd = WD[tm.tm_wday.clamp(0, 6) as usize];
+        let mo = MO[tm.tm_mon.clamp(0, 11) as usize];
         format!("{wd} · {mo} {}", tm.tm_mday)
     }
 }

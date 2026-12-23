@@ -864,7 +864,7 @@ impl AppState {
             self.resync_pending = false;
             self.poll_services();
         }
-        if self.ticks % 2 == 0 {
+        if self.ticks.is_multiple_of(2) {
             if self.vol_events.is_none() {
                 self.read_volume();
             }
@@ -874,7 +874,7 @@ impl AppState {
         }
         self.sys_tick();
         // (A floating bar lines up with the compositor's gaps: they may change.)
-        if self.ticks % 10 == 0 && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
+        if self.ticks.is_multiple_of(10) && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
             self.dirty();
         }
         if (self.np_ext.target() > 0.0 || self.widget_needs().player) && self.model.np.playing {

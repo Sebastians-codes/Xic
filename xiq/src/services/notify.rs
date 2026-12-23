@@ -250,7 +250,7 @@ fn hint<'a>(hints: &'a PropMap, keys: &[&str]) -> Option<&'a dyn RefArg> {
 /// The `actions` array's (key, label) pairs; a dangling key is dropped, an
 /// empty label shows the key.
 fn pairs(flat: Vec<String>) -> Vec<(String, String)> {
-    flat.chunks_exact(2)
+    flat.as_chunks::<2>().0.iter()
         .map(|p| {
             let label = plain(&p[1]);
             (p[0].clone(), if label.is_empty() { p[0].clone() } else { label })

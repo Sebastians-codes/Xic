@@ -28,8 +28,6 @@ const QUERY_SIZE: f32 = 14.0;
 const TITLE_SIZE: f32 = 13.0;
 const SUB_SIZE: f32 = 11.0;
 const PLACEHOLDER: &str = "Search apps, windows, !run, /files…";
-/// rgba(1,1,1,0.10): search field; rgba(1,1,1,0.08): selected row.
-
 /// Surface + body placement for one output.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Geom {

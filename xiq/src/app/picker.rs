@@ -311,9 +311,9 @@ pub fn save_theme() {
     }
 }
 
-/// The compositors' window borders and shadows follow xiq's theme: xiq
-/// writes a small file each includes (`~/.config/niri/xiq.kdl`,
-/// `~/.config/hypr/xiq.lua`, both git-ignored), and has them reload it.
+// The compositors' window borders and shadows follow xiq's theme: xiq
+// writes a small file each includes (`~/.config/niri/xiq.kdl`,
+// `~/.config/hypr/xiq.lua`, both git-ignored), and has them reload it.
 
 /// The window border xiq's outline asks for: (active, inactive) colours as
 /// RRGGBBAA hex, or `None` for off. xiq's own outline (`deco_for`: the

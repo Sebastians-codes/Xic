@@ -74,9 +74,9 @@ pub struct Model {
     settings: Vec<Setting>,
 }
 
-fn has<T: Copy>(state: WEnum<T>, bit: T) -> bool
+fn has<T>(state: WEnum<T>, bit: T) -> bool
 where
-    T: Into<u32>,
+    T: Copy + Into<u32>,
     u32: From<WEnum<T>>,
 {
     u32::from(state) & bit.into() != 0

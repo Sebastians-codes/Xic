@@ -47,14 +47,14 @@ fn press(app: &mut AppState, act: Act, i: usize, name: &str) -> bool {
         Act::DockEdge(e) => {
             let edge = Edge::ALL[e as usize % 4];
             app.dock_set(|s| {
-                s.set_edge(&name, edge);
-                s.set_on(&name, true);
+                s.set_edge(name, edge);
+                s.set_on(name, true);
             });
         }
-        Act::DockMode(m) => app.dock_set(|s| s.set_mode(&name, Mode::ALL[m as usize % 3])),
+        Act::DockMode(m) => app.dock_set(|s| s.set_mode(name, Mode::ALL[m as usize % 3])),
         Act::DockReserve => {
-            let r = !app.dock.reserve_of(&name);
-            app.dock_set(|s| s.set_reserve(&name, r));
+            let r = !app.dock.reserve_of(name);
+            app.dock_set(|s| s.set_reserve(name, r));
         }
         _ => return false,
     }
