@@ -73,33 +73,38 @@ fn seen(stage: Stage<'_>, window: WindowId, reach: impl Fn(Rect) -> Rect) -> Opt
     (seen.w > 0 && seen.h > 0).then_some(rect)
 }
 
-/// The shadows of a workspace's windows, which belong under all windows: a
-/// shadow never darkens a neighbour.
+/// The shadows of a workspace's tiles, which belong under all windows: a
+/// tile's shadow never darkens a neighbour.
 pub(super) fn shadows(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     workspace: &Workspace,
     paint: &impl Fn(WindowId) -> Paint,
 ) {
-    let look = stage.look;
-    if !look.shadow.on || covering(stage, workspace, paint) {
+    if covering(stage, workspace, paint) {
         return;
     }
     for &window in workspace.columns().iter().flat_map(|c| c.windows()) {
-        let placement = stage.layout.placement(window);
-        if placement.is_none_or(|p| p.fullscreen) {
-            continue;
-        }
-        let strength = look.shadow.at(lit(stage, window));
-        let reach = |rect| shadow(look, rect, strength).map_or(rect, |s| s.bounds());
-        let Some(rect) = seen(stage, window, reach) else {
-            continue;
-        };
-        let from = elements.len();
-        elements.extend(shadow(look, rect, strength));
-        if let Some(shown) = stage.fades.opening(window, stage.now) {
-            fade(&mut elements[from..], rect, fades::look(shown));
-        }
+        let strength = stage.look.shadow.at(lit(stage, window));
+        cast(elements, stage, window, strength);
+    }
+}
+
+/// Appends a window's shadow of `strength`, if any of it shows.
+fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, window: WindowId, strength: f32) {
+    let look = stage.look;
+    let placement = stage.layout.placement(window);
+    if !look.shadow.on || placement.is_none_or(|p| p.fullscreen) {
+        return;
+    }
+    let reach = |rect| shadow(look, rect, strength).map_or(rect, |s| s.bounds());
+    let Some(rect) = seen(stage, window, reach) else {
+        return;
+    };
+    let from = elements.len();
+    elements.extend(shadow(look, rect, strength));
+    if let Some(shown) = stage.fades.opening(window, stage.now) {
+        fade(&mut elements[from..], rect, fades::look(shown));
     }
 }
 
@@ -125,8 +130,9 @@ pub(super) fn tiles(
     }
 }
 
-/// Appends the floating windows of a workspace where they are drawn, each with
-/// its focus ring if `ringed`: a float's ring lies beneath the floats above it.
+/// Appends the floating windows of a workspace where they are drawn, each over
+/// its own shadow, which falls on all beneath it, and under its focus ring if
+/// `ringed`.
 pub(super) fn floats(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
@@ -136,6 +142,8 @@ pub(super) fn floats(
     ringed: bool,
 ) {
     for window in floating(stage, workspace) {
+        let strength = stage.look.shadow.floating_at(lit(stage, window));
+        cast(elements, stage, window, strength);
         append(elements, stage, window, paint, contents);
         if ringed {
             ring(elements, stage, window, paint);

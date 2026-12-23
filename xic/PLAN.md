@@ -1017,8 +1017,11 @@ show no large cost, and a run on a quiet machine has yet to prove M8's.
 Shadows and the gradient ring exist (`shadow*`, `focus-ring-end`, `-angle`,
 `-opacity`, `focus-fade-ms`; `render/scene/decor.rs`, `render/round.rs`). A
 shadow is one analytic rounded box in the fragment shader, emitted as four
-strips around the window so its middle is never shaded; a workspace's shadows
-lie under all of its windows, a closing one's too, so none darkens a neighbour.
+strips around the window so its middle is never shaded; a workspace's tiles'
+shadows lie under all of its windows, a closing one's too, so none darkens a
+neighbour. A float's lies just beneath the float, on everything below it, half
+as strong again as a tile's (`config::SHADOW_FLOAT`); the tiles' rings lie
+beneath the floats, and a float's ring beneath the floats above it.
 The fade is kept in `desktop/fades.rs` only while it runs, and only for a window
 that shows a ring or a shadow: with neither, the focus moving composes nothing
 more. A ring or shadow that only changed damages the frame it draws on, not its

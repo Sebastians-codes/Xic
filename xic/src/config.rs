@@ -241,6 +241,9 @@ pub const SHADOW_OFFSET: i32 = 6;
 pub const SHADOW_COLOUR: u32 = 0x00_0000;
 pub const SHADOW_STRENGTH: f32 = 0.45;
 pub const SHADOW_INACTIVE: f32 = 0.25;
+/// How much darker a floating window's shadow is than a tile's: it lies on
+/// other windows, which it has to stand out from.
+pub const SHADOW_FLOAT: f32 = 1.5;
 /// Of a window's corners, its ring following them, and of a layer surface's;
 /// 0 for square ones.
 pub const CORNER_RADIUS: i32 = 0;

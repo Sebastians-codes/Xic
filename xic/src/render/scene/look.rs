@@ -44,6 +44,11 @@ impl ShadowLook {
     pub(super) fn at(&self, lit: f32) -> f32 {
         self.inactive + (self.strength - self.inactive) * lit
     }
+
+    /// The same under a floating window.
+    pub(super) fn floating_at(&self, lit: f32) -> f32 {
+        (self.at(lit) * config::SHADOW_FLOAT).min(1.0)
+    }
 }
 
 impl Default for ShadowLook {

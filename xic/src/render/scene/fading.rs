@@ -73,6 +73,11 @@ pub(super) fn closing(
             how.1 = 1.0;
         }
         let from = elements.len();
+        // A float's shadow falls on the windows beneath it.
+        if closing.floating && !closing.fullscreen {
+            let strength = stage.look.shadow.floating_at(closing.lit);
+            elements.extend(shadow(stage.look, rect, strength));
+        }
         append_window(elements, rect, painted, how, closing.fullscreen, |out| {
             if let Gone::Client(window) = closing.gone {
                 let from = out.len();

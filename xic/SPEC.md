@@ -123,8 +123,10 @@ the M2 layout spec and the default `config.rs`.
   noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
 - Focus ring: a gradient of two colours along an angle, rounded with the
   window, which moves to the newly focused window over 150 ms. A soft shadow
-  around windows, stronger under the focused one. Both are settings, both can be
-  off, and at rest neither wakes xic. A fullscreen window has neither.
+  around windows, stronger under the focused one, and stronger again under a
+  floating one, whose shadow falls on the windows beneath it (a tile's falls on
+  no window). Both are settings, both can be off, and at rest neither wakes xic.
+  A fullscreen window has neither.
 - No border. xiq's theme picker sets the ring's colours (today niri's through
   `xiq.kdl`; xic's through `focus-ring` and `focus-ring-end`).
 - No client-side decorations (`prefer-no-csd`).
