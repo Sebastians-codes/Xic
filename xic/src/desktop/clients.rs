@@ -323,16 +323,21 @@ impl Desktop {
     /// monitors and the monitor it is on: nothing of it shows or is hit
     /// outside that.
     pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
+        let windows = self.clients.windows.iter();
+        let tiles = windows.filter_map(|&(window, client, _)| self.in_sight(window, client));
+        self.client_floats()
+            .chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
+    }
+
+    /// The floating ones of those.
+    pub fn client_floats(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
         let shown = self.monitors().filter_map(|m| {
             let shown = self.layout.shown_on(m.name())?;
             self.layout.workspace(shown)
         });
         let floats = shown.flat_map(|ws| ws.floating().iter().rev());
         let floats = floats.filter_map(|&w| self.in_sight(w, self.clients.of(w)?));
-        let windows = self.clients.windows.iter();
-        let tiles = windows.filter_map(|&(window, client, _)| self.in_sight(window, client));
-        let floats = floats.map(|(_, on)| on);
-        floats.chain(tiles.filter(|t| !t.0).map(|(_, on)| on))
+        floats.map(|(_, on)| on)
     }
 
     /// Whether a client's window in sight floats, and where it is.
