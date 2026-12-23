@@ -272,8 +272,9 @@ hidden from them has one, as with Alt+Tab's cards.
   before it, because of typing or rest, a game's or video player's own, or a
   lock, none shows after it, over whatever window, until the mouse itself
   moves, presses a button or scrolls (letting one go is not enough), nor over
-  the next window after a key closed one; a host naming the place the pointer is at, as it
-  does when nested xic lets a lock go, is no motion. One in sight stays so.
+  the next window after a key closed one; a host naming the place the pointer
+  is at, as it does when nested xic lets a lock go, is no motion, and neither
+  is a relative motion of nothing. One in sight stays so.
   A program asks for no cursor with none or with an empty surface, as GTK does.
 - When a key moves the focus (columns, stacked windows, floats, workspaces,
   monitors, the scratchpad, a window picked in the overview, Alt+Tab once the

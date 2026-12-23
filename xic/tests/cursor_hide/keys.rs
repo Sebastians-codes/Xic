@@ -313,3 +313,21 @@ fn closing_a_window_by_key_brings_no_cursor_into_sight_over_the_next() {
     }
     stays_unseen(&mut server);
 }
+
+#[test]
+fn a_relative_motion_of_nothing_is_no_motion_of_the_mouse() {
+    // A host sends one along as it names the place of a lock it let go.
+    let mut server = drawing();
+    let (_first, mut game) = two(&mut server);
+    hides_its_own(&mut server, &mut game);
+    with_super(&mut server, key::H);
+    let at = server.desktop().pointer().expect("a pointer");
+    point(&mut server, (at.x, at.y));
+    let nothing = Motion {
+        time: 0,
+        by: [0, 0],
+        raw: [0, 0],
+    };
+    send(&mut server, Event::Relative(nothing));
+    assert!(!shown(&mut server));
+}
