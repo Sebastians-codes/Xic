@@ -7,50 +7,8 @@ use std::process::Command;
 
 mod script_home;
 
+use script_home::checkout::*;
 use script_home::*;
-
-fn git(repo: &Path, arguments: &[&str]) {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(repo);
-    command.args([
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "-c",
-        "commit.gpgsign=false",
-    ]);
-    let (_, done) = said(command.args(arguments));
-    assert!(done, "git {arguments:?}");
-}
-
-/// A repo of its own with our scripts and something for each program.
-fn checkout(name: &str) -> Scratch {
-    let root = fresh(name);
-    for script in [
-        "source-version.sh",
-        "install-built.sh",
-        "xic-back.sh",
-        "xic-cap.sh",
-    ] {
-        let text = fs::read_to_string(repo().join("scripts").join(script)).unwrap();
-        write(&root.join("scripts").join(script), &text);
-    }
-    write(&root.join("xic/src/main.rs"), "one");
-    write(&root.join("xic/protocols/a.xml"), "one");
-    write(&root.join("xiq/src/main.rs"), "one");
-    git(&root, &["init", "-q"]);
-    git(&root, &["add", "-A"]);
-    git(&root, &["commit", "-qm", "one"]);
-    root
-}
-
-fn version(root: &Path, of: &str) -> String {
-    let script = root.join("scripts/source-version.sh");
-    let (text, done) = said(Command::new("sh").arg(script).arg(of));
-    assert!(done, "{text}");
-    text
-}
 
 #[test]
 fn a_version_names_the_last_commit_of_the_sources_and_how_they_differ_from_it() {
@@ -75,16 +33,6 @@ fn a_version_names_the_last_commit_of_the_sources_and_how_they_differ_from_it() 
     git(&root, &["commit", "-qm", "two"]);
     let after = version(&root, "xic");
     assert!(after != xic && !after.contains("dirty"), "{after}");
-}
-
-/// `scripts/install-built.sh` of `root` in `home`, whose stand-ins are all it
-/// finds of `getcap` and `sudo`: whether it succeeded.
-fn install(root: &Path, home: &Path, arguments: &[&str]) -> bool {
-    let path = format!("{}:/usr/bin:/bin", home.join("stubs").display());
-    let mut command = Command::new("sh");
-    command.arg(root.join("scripts/install-built.sh"));
-    command.args(arguments).env("HOME", home).env("PATH", path);
-    said(&mut command).1
 }
 
 #[test]
@@ -187,118 +135,6 @@ fn installing_xic_gives_it_its_capability_in_the_same_step() {
     assert!(!run(&["xic", "--check"]));
     // xiq needs none.
     assert!(run(&["xiq"]));
-}
-
-/// A home whose session runs `a`, and a cargo that installs what `next` says.
-fn updating(name: &str) -> (Scratch, Scratch) {
-    let root = checkout(name);
-    let home = fresh(&format!("{name}-home"));
-    let bin = home.join(".local/bin");
-    for program_name in ["xic", "xiq"] {
-        let says = format!("echo '{program_name} aaaaaaaaaaaa'");
-        program(&bin.join(program_name), &says);
-    }
-    let log = home.join(".local/state/xic/session-20260101-000000.log");
-    write(&log, "[info] xic: xic aaaaaaaaaaaa\nxiq aaaaaaaaaaaa\n");
-    let cargo = format!(
-        "[ \"$1\" = install ] || exit 0\n\
-         printf '#!/bin/sh\\necho \"%s\"\\n' \"$5 $(cat {next})\" >{bin}/$5",
-        next = home.join("next").display(),
-        bin = bin.display(),
-    );
-    program(&home.join(".cargo/bin/cargo"), &cargo);
-    program(&home.join("stubs/getcap"), "echo \"$1 cap_sys_nice=ep\"");
-    program(&home.join("stubs/sudo"), "true");
-    program(&home.join("stubs/pgrep"), "true");
-    (root, home)
-}
-
-fn update(root: &Path, home: &Path, to: &str) {
-    write(&home.join("next"), to);
-    for name in ["xiq", "xic"] {
-        assert!(install(root, home, &[name]), "{name}");
-    }
-}
-
-/// What xic and xiq in `~/.local/bin` say they are, with `suffix`.
-fn installed(home: &Path, suffix: &str) -> [String; 2] {
-    ["xic", "xiq"].map(|name| {
-        let file = home.join(".local/bin").join(format!("{name}{suffix}"));
-        let (text, _) = said(Command::new("sh").arg(file));
-        text.split(' ').next_back().unwrap().to_owned()
-    })
-}
-
-#[test]
-fn the_pair_in_use_is_kept_and_not_one_that_was_never_tried() {
-    let (root, home) = updating("kept");
-    update(&root, &home, "bbbbbbbbbbbb");
-    assert_eq!(installed(&home, ""), ["bbbbbbbbbbbb"; 2]);
-    assert_eq!(installed(&home, ".before"), ["aaaaaaaaaaaa"; 2]);
-    // Another before the session was started again.
-    update(&root, &home, "cccccccccccc");
-    assert_eq!(installed(&home, ".before"), ["aaaaaaaaaaaa"; 2]);
-    // It failed, and niri runs: still what worked.
-    program(&home.join("stubs/pgrep"), "exit 1");
-    update(&root, &home, "dddddddddddd");
-    assert_eq!(installed(&home, ".before"), ["aaaaaaaaaaaa"; 2]);
-    // That one is used now.
-    program(&home.join("stubs/pgrep"), "true");
-    let log = home.join(".local/state/xic/session-20260102-000000.log");
-    write(&log, "[info] xic: xic dddddddddddd\nxiq dddddddddddd\n");
-    update(&root, &home, "eeeeeeeeeeee");
-    assert_eq!(installed(&home, ".before"), ["dddddddddddd"; 2]);
-}
-
-#[test]
-fn a_failed_build_is_tried_again_at_the_next_sync() {
-    let (root, home) = updating("failed");
-    let cargo = home.join(".cargo/bin/cargo");
-    program(&cargo, "[ \"$1\" != install ]");
-    for _ in 0..2 {
-        assert!(!install(&root, &home, &["xic", "--check"]));
-        assert!(!install(&root, &home, &["xic"]));
-    }
-    assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
-}
-
-#[test]
-fn going_back_puts_both_back_until_the_sources_change() {
-    let (root, home) = updating("back");
-    let back = || {
-        let path = format!("{}:/usr/bin:/bin", home.join("stubs").display());
-        let mut command = Command::new("sh");
-        command.arg(root.join("scripts/xic-back.sh"));
-        said(command.env_clear().env("HOME", &*home).env("PATH", path)).1
-    };
-    assert!(!back(), "nothing kept");
-    assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
-    update(&root, &home, "bbbbbbbbbbbb");
-    // Without the right to give the capability too.
-    program(&home.join("stubs/sudo"), "exit 1");
-    assert!(back());
-    assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
-    assert!(install(&root, &home, &["xic", "--check"]), "brought back");
-    assert!(install(&root, &home, &["xiq", "--check"]), "brought back");
-    // A change to either is a new pair, also one made before going back, and
-    // going back once more.
-    write(&root.join("xiq/src/main.rs"), "two");
-    for _ in 0..2 {
-        assert!(!install(&root, &home, &["xic", "--check"]), "held");
-        assert!(!install(&root, &home, &["xiq", "--check"]), "held");
-        assert!(back());
-    }
-    assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
-    // A sync that got only xiq in, xic's turn never come: neither comes back.
-    write(&home.join("next"), "cccccccccccc");
-    assert!(install(&root, &home, &["xiq"]));
-    assert!(back());
-    assert!(install(&root, &home, &["xic", "--check"]), "brought back");
-    assert!(install(&root, &home, &["xiq", "--check"]), "brought back");
-    // Until xic alone has a fix.
-    write(&root.join("xic/src/main.rs"), "three");
-    assert!(!install(&root, &home, &["xic", "--check"]), "held");
-    assert!(!install(&root, &home, &["xiq", "--check"]), "held");
 }
 
 #[test]

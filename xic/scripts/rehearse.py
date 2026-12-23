@@ -89,7 +89,12 @@ class Rehearsal:
         # A capability is a file beside; installing or copying loses it.
         self.program(f"{stubs}/sudo", f'[ "$1" = setcap ] && : >"{self.run}/cap"')
         self.program(f"{stubs}/getcap", f'[ ! -e "{self.run}/cap" ] || echo "$1 cap_sys_nice=ep"')
-        self.program(f"{stubs}/pgrep", f'[ -e "{self.run}/xic.pid" ]')
+        # The session's xic is nested here; its bar is looked for as it is.
+        self.program(
+            f"{stubs}/pgrep",
+            f'case $* in *" --backend tty"*) cat "{self.run}/xic.pid" 2>/dev/null ;;\n'
+            f'*) exec /usr/bin/pgrep "$@" ;; esac',
+        )
         given = " ".join(f'{n}) from="{p}" ;;' for n, p in self.new.items())
         self.program(
             f"{self.home}/.cargo/bin/cargo",
@@ -279,6 +284,8 @@ class Rehearsal:
         done = self.script(hook, name)
         if done.returncode or self.script(hook, name, "--check").returncode:
             raise e2e.Failed(f"installing {name}: {done.stderr}")
+        if "cannot tell" in done.stderr:
+            raise e2e.Failed(f"the session's programs are not known: {done.stderr}")
 
     def expect(self, pair, suffix=""):
         for name, wanted in pair.items():

@@ -4,8 +4,10 @@
 #   xic-back.sh                  put the kept pair back into ~/.local/bin; fedup
 #       sync then leaves them alone until their sources change again
 #   xic-back.sh --keep           keep the installed pair as xic.before and
-#       xiq.before, each if it is what the running session was started with:
-#       one installed over since, and never tried, is not worth going back to.
+#       xiq.before, if both are what the running session runs: one installed
+#       over since, and never tried, is not worth going back to. With no
+#       session, or if what it runs cannot be told (which is said), a pair
+#       kept before stays, and only without one is the installed pair kept.
 #       install-built.sh asks for it before it installs either. Notes the
 #       sources of both as tried: also if only one of them gets in
 #   xic-back.sh --held           succeeds if the sources, of both, are the ones
@@ -36,25 +38,61 @@ put() {
     mv -f "$2.new" "$2"
 }
 
-# What the session's log says NAME was as it started; nothing if none runs.
-started() {
-    pgrep -u "$(id -u)" -f "^$bin/xic --backend tty" >/dev/null || return 0
+# The user's session: not a xic nested in it, nor one from elsewhere.
+session() {
+    pgrep -u "$(id -u)" -f "^$bin/xic --backend tty\$" || true
+}
+
+# What the xic with this PID is. A binary with a capability is not shown to its
+# user; then what the session's log says. That line is whole: xic writes it
+# before it starts any program that writes there too.
+xic_running() {
+    says=$(version "/proc/$1/exe")
     log=$(ls -1 "$state"/session-*.log 2>/dev/null | tail -n 1)
-    [ -z "$log" ] || sed -n "s/^\(\[info\] xic: \)\{0,1\}\($1 [0-9a-f]\{12\}[^ ]*\)\$/\2/p" "$log" | head -n 1
+    if [ -z "$says" ] && [ -n "$log" ]; then
+        says=$(sed -n 's/^\[info\] xic: \(xic [0-9a-f]\{12\}[^ ]*\)$/\1/p' "$log" | head -n 1)
+    fi
+    echo "$says"
+}
+
+# What the bar of that xic is, from its own binary, replaced since or not. Not
+# from the log: xiq writes a line in pieces, and xic's can come between.
+xiq_running() {
+    version "/proc/$(pgrep -P "$1" -f "^$bin/xiq\$")/exe"
 }
 
 case ${1-} in
 --keep)
-    for name in xic xiq; do
-        [ -x "$bin/$name" ] || continue
-        running=$(started "$name")
-        if [ -n "$running" ]; then
-            [ "$(version "$bin/$name")" = "$running" ] || continue
-        elif [ -e "$bin/$name.before" ]; then
-            continue
-        fi
-        put "$bin/$name" "$bin/$name.before"
-    done
+    kept=
+    [ ! -x "$bin/xic.before" ] || [ ! -x "$bin/xiq.before" ] || kept=yes
+    session=$(session)
+    xic='' xiq='' unknown=''
+    case $session in
+    '') ;;
+    *[!0-9]*) unknown='xic and xiq' ;;
+    *)
+        xic=$(xic_running "$session")
+        xiq=$(xiq_running "$session")
+        [ -n "$xiq" ] || unknown=xiq
+        [ -n "$xic" ] || unknown="xic${unknown:+ and xiq}"
+        ;;
+    esac
+    if [ -n "$session" ] && [ -z "$unknown" ]; then
+        keep=
+        [ "$(version "$bin/xic")" != "$xic" ] || [ "$(version "$bin/xiq")" != "$xiq" ] || keep=yes
+    else
+        keep=yes
+        [ -z "$kept" ] || keep=
+    fi
+    if [ -n "$keep" ]; then
+        for name in xic xiq; do
+            [ ! -x "$bin/$name" ] || put "$bin/$name" "$bin/$name.before"
+        done
+    fi
+    [ -z "$unknown" ] || {
+        echo "xic-back.sh: cannot tell which $unknown the session runs; going back would give" \
+            "$(version "$bin/xic.before") and $(version "$bin/xiq.before")" >&2
+    }
     mkdir -p "$state"
     sources >"$tried"
     ;;

@@ -509,11 +509,15 @@ that ends the login. Logs are in `~/.local/state/xic/`.
 installed `--version` differs from `scripts/source-version.sh`, and gives xic
 `CAP_SYS_NICE`. That script lists what each is built from, and `build.rs`
 watches the same: a new input to the build goes into its list. Never try these
-hooks or the session on the real home or login; `tests/session_sh.rs` runs
-them with stand-ins.
+hooks or the session on the real home or login; `tests/session_sh.rs` and
+`tests/going_back_sh.rs` run them with stand-ins.
 
-The install first keeps the pair the running session was started with, as
-`xic.before` and `xiq.before`; one never tried does not replace it.
+The install first keeps the pair the running session runs, as `xic.before` and
+`xiq.before`, both or neither; one never tried does not replace it. The bar is
+asked through `/proc/PID/exe`, not looked up in the session's log, where xic's
+and xiq's lines can mix; xic's binary has a capability and is not readable
+there, so for it the log is used (its version is written before any program
+that shares the log is started).
 `scripts/xic-back.sh` puts them back, and syncs then leave both until the
 sources of either change. xic and xiq are swapped one after the other under a
 running session, so each must work with the other's last version.
