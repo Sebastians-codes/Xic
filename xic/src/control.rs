@@ -1,4 +1,4 @@
-//! What `xic dump`, `xic windows`, `xic set` and `xic trace` say to a running xic over its control
+//! What `xic dump`, `windows`, `set`, `trace` and `reopen` say to a running xic over its control
 //! socket, and hear back. One request, a line, per connection; one reply, then
 //! the connection ends. Pure: text in, text out.
 
@@ -49,6 +49,10 @@ pub enum Request {
         seconds: u32,
         what: Trace,
     },
+    /// To open the windows an earlier start did not.
+    Reopen,
+    /// To open none at the next start.
+    ReopenSkip,
 }
 
 impl Request {
@@ -71,6 +75,8 @@ impl Request {
             Request::Dump => "dump".to_owned(),
             Request::Windows => "windows".to_owned(),
             Request::List => "set".to_owned(),
+            Request::Reopen => "reopen".to_owned(),
+            Request::ReopenSkip => "reopen skip".to_owned(),
             Request::Set { key, value } => {
                 if key.is_empty() || key.contains(' ') || value.trim().is_empty() {
                     return None;
@@ -89,6 +95,8 @@ impl Request {
         match (verb, rest.split_once(' ')) {
             ("dump", None) if rest.is_empty() => Ok(Request::Dump),
             ("windows", None) if rest.is_empty() => Ok(Request::Windows),
+            ("reopen", None) if rest.is_empty() => Ok(Request::Reopen),
+            ("reopen", None) if rest == "skip" => Ok(Request::ReopenSkip),
             ("set", None) if rest.is_empty() => Ok(Request::List),
             ("set", Some((key, value))) => Ok(Request::Set {
                 key: key.to_owned(),
@@ -96,7 +104,7 @@ impl Request {
             }),
             ("set", None) => Err(format!("{rest} needs a value")),
             ("trace", Some((seconds, what))) => Request::trace(seconds, what),
-            _ => Err("only dump, windows, set and trace are offered here".to_owned()),
+            _ => Err("only dump, windows, set, trace and reopen are offered here".to_owned()),
         }
     }
 }
@@ -142,7 +150,9 @@ mod tests {
             what: Trace::Latency,
         };
         let set = set("presets", "0.5, 1");
-        for request in [Request::Dump, Request::List, set, trace] {
+        let reopen = [Request::Reopen, Request::ReopenSkip];
+        let others = [Request::Dump, Request::List, set, trace];
+        for request in others.into_iter().chain(reopen) {
             let line = request.line().unwrap();
             assert_eq!(Request::parse(line.trim_end_matches('\n')), Ok(request));
         }
@@ -154,6 +164,8 @@ mod tests {
             "",
             "quit",
             "dump all",
+            "reopen now",
+            "reopen skip it",
             "set gaps",
             "lock now please",
             "Dump",

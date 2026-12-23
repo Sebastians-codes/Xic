@@ -4,6 +4,7 @@
 //! here, so it is no input. While windows still come back the old one stays:
 //! it says more than the few that are there.
 
+use std::io;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use crate::backend::control::peer;
 use crate::backend::state_file::{self, Note};
 use crate::config;
 use crate::log::Level;
-use crate::reopen::{self, Due, MOST_WINDOWS, Plan, Session, Starts, Window};
+use crate::reopen::{self, Due, MOST_WINDOWS, Plan, Session, Starts, TRIAL, Window};
 use crate::server::Whose;
 
 #[derive(Default)]
@@ -28,14 +29,28 @@ pub(super) struct Reopening {
     written: Option<Note>,
     writer: Option<JoinHandle<()>>,
     phase: Phase,
+    /// The setting is off, and what was noted is gone.
+    off: bool,
+    /// Ending on a signal.
+    ending: bool,
+    /// The desktop entries' folders.
+    folders: Vec<PathBuf>,
 }
 
 /// How far the windows of before are back.
 #[derive(Default)]
 enum Phase {
     /// Being read; they come once the screen shows the session.
-    Waiting(JoinHandle<Option<Plan>>),
-    Coming(Starts),
+    Waiting {
+        reader: JoinHandle<Option<Plan>>,
+        /// Asked for by the user, not by a start.
+        asked: bool,
+    },
+    /// `trial` until then the note is marked as being tried.
+    Coming {
+        starts: Starts,
+        trial: Option<Duration>,
+    },
     #[default]
     Over,
 }
@@ -62,52 +77,180 @@ impl EventLoop {
         let Some(file) = self.reopening.file.clone() else {
             return;
         };
-        match state_file::start_reading(file, folders) {
-            Ok(reader) => self.reopening.phase = Phase::Waiting(reader),
+        self.reopening.folders.clone_from(&folders);
+        self.await_plan(state_file::start_reading(file, folders), false);
+    }
+
+    fn await_plan(&mut self, reader: io::Result<JoinHandle<Option<Plan>>>, asked: bool) {
+        match reader {
+            Ok(reader) => self.reopening.phase = Phase::Waiting { reader, asked },
             Err(error) => {
                 crate::log!(Level::Warn, "no windows are opened again: {error}");
             }
         }
     }
 
+    /// `xic reopen`: the windows that an earlier start left closed.
+    pub(super) fn reopen_kept(&mut self) -> Result<String, String> {
+        let file = self.reopening_file()?.clone();
+        if !matches!(self.reopening.phase, Phase::Over) {
+            return Err("windows are still being opened again".into());
+        }
+        if !state_file::kept(&file).exists() {
+            return Err("there are no windows a start left closed".into());
+        }
+        let folders = self.reopening.folders.clone();
+        self.await_plan(state_file::start_reading_kept(file, folders), true);
+        Ok(String::new())
+    }
+
+    /// `xic reopen skip`: this session is not remembered.
+    pub(super) fn skip_reopening(&mut self) -> Result<String, String> {
+        self.reopening_file()?;
+        self.forget_windows();
+        self.reopening.file = None;
+        Ok(String::new())
+    }
+
+    fn reopening_file(&self) -> Result<&PathBuf, String> {
+        if self.server.shared.lock.covered() {
+            return Err("the screen is locked".into());
+        }
+        if self.reopening.off {
+            return Err("the setting reopen is off".into());
+        }
+        let file = self.reopening.file.as_ref();
+        file.ok_or_else(|| "this session's windows are not remembered".into())
+    }
+
+    /// Removes every note and opens no more windows.
+    fn forget_windows(&mut self) {
+        self.reopening.due.done();
+        self.reopening.written = None;
+        let phase = std::mem::take(&mut self.reopening.phase);
+        let Some(file) = self.reopening.file.clone() else {
+            return;
+        };
+        self.on_the_disk(move || {
+            // It renames notes itself.
+            if let Phase::Waiting { reader, .. } = phase {
+                let _ = reader.join();
+            }
+            state_file::forget(&file);
+        });
+    }
+
+    /// Has a thread do `job` once the one before is done.
+    fn on_the_disk(&mut self, job: impl FnOnce() + Send + 'static) {
+        let before = self.reopening.writer.take();
+        let started = state_file::off_the_loop(move || {
+            let _ = before.map(JoinHandle::join);
+            job();
+        });
+        match started {
+            Ok(writer) => self.reopening.writer = Some(writer),
+            Err(error) => crate::log!(Level::Warn, "the open windows' note stays: {error}"),
+        }
+    }
+
+    /// The setting was changed.
+    fn switch_reopening(&mut self) {
+        self.reopening.off = !self.desktop.reopens();
+        match self.reopening.off {
+            true => self.forget_windows(),
+            false if self.reopening.file.is_some() => {
+                self.reopening.due.changed(self.now(), false);
+            }
+            false => {}
+        }
+    }
+
     fn reopening_due(&self) -> Option<Duration> {
         match &self.reopening.phase {
-            Phase::Waiting(_) => {
+            Phase::Waiting { .. } => {
                 let ready = !self.server.shared.lock.covered()
                     && self.listener.is_some()
                     && self.desktop.monitors().next().is_some();
                 ready.then_some(Duration::ZERO)
             }
-            Phase::Coming(starts) => starts.due(self.now(), |start| self.came(start)),
+            Phase::Coming { starts, trial } => {
+                let next = starts.due(self.now(), |start| self.came(start));
+                next.into_iter().chain(*trial).min()
+            }
             Phase::Over => self.reopening.due.at(),
         }
     }
 
     fn reopening_ready(&mut self) {
         match std::mem::take(&mut self.reopening.phase) {
-            Phase::Waiting(reader) => {
+            Phase::Waiting { reader, asked } => {
                 // Long done, but for a session with no lock at its start,
                 // which shows nothing yet that could stand still.
                 let Some(plan) = reader.join().ok().flatten() else {
                     return self.reopening.due.changed(self.now(), false);
                 };
+                if !asked && self.desktop.mod_held() {
+                    return self.leave_closed();
+                }
+                self.mark_tried(asked);
                 crate::log!(Level::Info, "{} programs start again", plan.starts.len());
-                self.reopening.phase = Phase::Coming(Starts::new(plan.starts));
+                self.reopening.phase = Phase::Coming {
+                    starts: Starts::new(plan.starts),
+                    trial: Some(self.now() + TRIAL),
+                };
                 let mut text = String::new();
                 reopen::write(&plan.session, &mut text);
                 reopen::end(&mut text);
                 self.input(Input::Reopen(text));
             }
-            Phase::Coming(mut starts) => {
+            Phase::Coming { mut starts, trial } => {
                 let now = self.now();
                 while let Some((start, argv)) = starts.next(now, |start| self.came(start)) {
                     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
                     let mark = (config::REOPENED_VARIABLE, start.to_string());
                     self.run_detached(&argv, Some(mark));
                 }
-                self.reopening.phase = Phase::Coming(starts);
+                let over = trial.is_some_and(|until| until <= now);
+                let trial = trial.filter(|_| !over);
+                self.reopening.phase = Phase::Coming { starts, trial };
+                if over {
+                    self.end_trial();
+                }
             }
             Phase::Over => self.write_note(),
+        }
+    }
+
+    /// Mod held as the session began: this once nothing is opened again.
+    fn leave_closed(&mut self) {
+        crate::log!(Level::Info, "Mod is held: no windows are opened again");
+        self.reopening.due.changed(self.now(), false);
+        if let Some(file) = self.reopening.file.clone() {
+            self.on_the_disk(move || state_file::rename(&file, &state_file::kept(&file)));
+        }
+    }
+
+    fn mark_tried(&mut self, asked: bool) {
+        if let Some(file) = self.reopening.file.clone() {
+            self.on_the_disk(move || {
+                let from = if asked {
+                    state_file::kept(&file)
+                } else {
+                    file.clone()
+                };
+                state_file::rename(&from, &state_file::trying(&file));
+            });
+        }
+    }
+
+    /// xic has not failed over the windows: their note is as any.
+    fn end_trial(&mut self) {
+        if let Some(file) = self.reopening.file.clone() {
+            self.on_the_disk(move || state_file::rename(&state_file::trying(&file), &file));
+        }
+        if self.desktop.returning().is_none() {
+            self.reopening.phase = Phase::Over;
+            self.reopening.due.changed(self.now(), false);
         }
     }
 
@@ -126,9 +269,15 @@ impl EventLoop {
     /// After every arranging: whether there is something to write down.
     pub(super) fn note_moves(&mut self) {
         let mut moved = self.desktop.take_moved();
+        if self.reopening.off == self.desktop.reopens() {
+            self.switch_reopening();
+        }
+        if self.reopening.off {
+            return;
+        }
         if !matches!(self.reopening.phase, Phase::Over) {
-            let coming = matches!(self.reopening.phase, Phase::Coming(_));
-            if !coming || self.desktop.returning().is_some() {
+            let done = matches!(self.reopening.phase, Phase::Coming { trial: None, .. });
+            if !done || self.desktop.returning().is_some() {
                 return;
             }
             self.reopening.phase = Phase::Over;
@@ -143,7 +292,7 @@ impl EventLoop {
     /// Asked to end by a signal, as at a shutdown: apps may be ending too, so
     /// what was written before is kept.
     pub(super) fn keep_note(&mut self) {
-        self.reopening.file = None;
+        self.reopening.ending = true;
         self.reopening.due.done();
     }
 
@@ -155,8 +304,20 @@ impl EventLoop {
         let Some(file) = self.reopening.file.take() else {
             return;
         };
-        let coming = !matches!(self.reopening.phase, Phase::Over);
-        if coming || self.failed.is_some() || self.reopening.due.at().is_none() {
+        if self.failed.is_some() || self.reopening.off {
+            return;
+        }
+        let changed = match self.reopening.phase {
+            Phase::Waiting { .. } => false,
+            Phase::Coming { trial, .. } => {
+                if trial.is_some() {
+                    state_file::rename(&state_file::trying(&file), &file);
+                }
+                self.desktop.returning().is_none()
+            }
+            Phase::Over => self.reopening.due.at().is_some(),
+        };
+        if self.reopening.ending || !changed {
             return;
         }
         if let Err(error) = state_file::write(&file, self.note()) {
@@ -297,5 +458,36 @@ mod tests {
         failed.fail(std::io::Error::other("a test"));
         failed.last_note();
         assert!(!dir.join("note").exists());
+    }
+
+    /// Its windows are being opened again.
+    fn trying(file: &std::path::Path) -> EventLoop {
+        std::fs::write(state_file::trying(file), "before").unwrap();
+        let mut event_loop = changed(file.to_owned());
+        event_loop.reopening.phase = Phase::Coming {
+            starts: Starts::default(),
+            trial: Some(TRIAL),
+        };
+        event_loop
+    }
+
+    #[test]
+    fn accepts_a_signal_during_the_trial_as_no_failure() {
+        let dir = Scratch::beside_the_tests("reopen");
+        let file = dir.join("note");
+        let mut signalled = trying(&file);
+        signalled.keep_note();
+        signalled.last_note();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+    }
+
+    #[test]
+    fn rejects_an_error_during_the_trial_as_a_quit() {
+        let dir = Scratch::beside_the_tests("reopen");
+        let file = dir.join("note");
+        let mut failed = trying(&file);
+        failed.fail(std::io::Error::other("a test"));
+        failed.last_note();
+        assert!(!file.exists() && state_file::trying(&file).exists());
     }
 }

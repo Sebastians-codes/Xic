@@ -57,6 +57,16 @@ impl Desktop {
         self.returning.as_ref()
     }
 
+    /// Whether windows are opened again after a restart at all.
+    pub fn reopens(&self) -> bool {
+        self.reopens
+    }
+
+    /// Whether Mod is held.
+    pub fn mod_held(&self) -> bool {
+        self.held.logo
+    }
+
     /// Whether a window like this may be one that comes back: not one over
     /// another, nor what is never remembered.
     fn may_return(about: &About) -> bool {

@@ -30,19 +30,111 @@ pub fn usual(state: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     Some(state.join("xic/reopen"))
 }
 
+/// The note while a start opens its windows: found by the next start, that one
+/// failed meanwhile.
+pub fn trying(path: &Path) -> PathBuf {
+    beside(path, ".trying")
+}
+
+/// The note of a start that failed or was told to open nothing, for `xic
+/// reopen`; the next start drops it.
+pub fn kept(path: &Path) -> PathBuf {
+    beside(path, ".kept")
+}
+
 /// Starts reading `path` and working out what to start for the windows in it,
-/// by the desktop entries in `folders`; nothing if none were remembered.
+/// by the desktop entries in `folders`; nothing if none were remembered, or if
+/// the last start failed over them.
 pub fn start_reading(path: PathBuf, folders: Vec<PathBuf>) -> io::Result<JoinHandle<Option<Plan>>> {
+    off_the_loop(move || {
+        if failed(&path) {
+            crate::log!(
+                Level::Warn,
+                "no windows are opened again: xic failed when it last did; `xic reopen` opens them"
+            );
+            return None;
+        }
+        plan_of(&path, &folders)
+    })
+}
+
+/// The same of the note kept beside `path`.
+pub fn start_reading_kept(
+    path: PathBuf,
+    folders: Vec<PathBuf>,
+) -> io::Result<JoinHandle<Option<Plan>>> {
+    off_the_loop(move || plan_of(&kept(&path), &folders))
+}
+
+/// Whether the last start failed while it opened windows. Its note is kept,
+/// and an older one kept is dropped either way.
+fn failed(path: &Path) -> bool {
+    match fs::rename(trying(path), kept(path)) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            remove(&kept(path));
+            false
+        }
+        // Not to fail over them for ever.
+        Err(error) => {
+            crate::log!(
+                Level::Warn,
+                "the last start's windows are not kept: {error}"
+            );
+            true
+        }
+    }
+}
+
+fn plan_of(path: &Path, folders: &[PathBuf]) -> Option<Plan> {
+    match read(path, folders) {
+        Ok(plan) => Some(plan),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            crate::log!(Level::Warn, "no windows are opened again: {error}");
+            None
+        }
+    }
+}
+
+/// Gives a note another name, in the place of what had it.
+pub fn rename(from: &Path, to: &Path) {
+    if let Err(error) = fs::rename(from, to) {
+        crate::log!(
+            Level::Warn,
+            "the open windows' note stays at {from:?}: {error}"
+        );
+    }
+}
+
+/// Forgets every note there is of `path`.
+pub fn forget(path: &Path) {
+    for one in [
+        path.to_owned(),
+        trying(path),
+        kept(path),
+        beside(path, ".new"),
+    ] {
+        remove(&one);
+    }
+}
+
+fn remove(path: &Path) {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            crate::log!(Level::Warn, "{path:?} is not removed: {error}");
+        }
+        _ => {}
+    }
+}
+
+/// Runs `job` on a thread that ends with it.
+pub fn off_the_loop<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<JoinHandle<T>> {
     std::thread::Builder::new()
         .name("xic-reopen".into())
-        .spawn(move || match read(&path, &folders) {
-            Ok(plan) => Some(plan),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                crate::log!(Level::Warn, "no windows are opened again: {error}");
-                None
-            }
-        })
+        .spawn(job)
 }
 
 fn read(path: &Path, folders: &[PathBuf]) -> io::Result<Plan> {
@@ -58,13 +150,11 @@ fn read(path: &Path, folders: &[PathBuf]) -> io::Result<Plan> {
 
 /// Starts writing `note` to `path`.
 pub fn start(path: PathBuf, note: Note) -> io::Result<JoinHandle<()>> {
-    std::thread::Builder::new()
-        .name("xic-reopen".into())
-        .spawn(move || {
-            if let Err(error) = write(&path, note) {
-                crate::log!(Level::Warn, "the open windows are not remembered: {error}");
-            }
-        })
+    off_the_loop(move || {
+        if let Err(error) = write(&path, note) {
+            crate::log!(Level::Warn, "the open windows are not remembered: {error}");
+        }
+    })
 }
 
 /// Writes `note` in the place of what `path` held: whoever reads it finds one
@@ -81,7 +171,7 @@ pub fn write(path: &Path, note: Note) -> io::Result<()> {
         let mut make = DirBuilder::new();
         make.recursive(true).mode(0o700).create(directory)?;
     }
-    let beside = beside(path);
+    let beside = beside(path, ".new");
     match fs::remove_file(&beside) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
@@ -98,9 +188,9 @@ pub fn write(path: &Path, note: Note) -> io::Result<()> {
     fs::rename(&beside, path)
 }
 
-fn beside(path: &Path) -> PathBuf {
+fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
-    name.push(".new");
+    name.push(end);
     name.into()
 }
 
@@ -155,7 +245,7 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
-        assert!(!beside(&path).exists());
+        assert!(!beside(&path, ".new").exists());
     }
 
     #[test]
@@ -163,9 +253,45 @@ mod tests {
         let dir = Scratch::beside_the_tests("reopen");
         let (path, other) = (dir.join("reopen"), dir.join("other"));
         fs::write(&other, "mine").unwrap();
-        symlink(&other, beside(&path)).unwrap();
+        symlink(&other, beside(&path, ".new")).unwrap();
         write(&path, note("")).unwrap();
         assert_eq!(fs::read_to_string(&other).unwrap(), "mine");
+    }
+
+    #[test]
+    fn accepts_a_last_start_that_went_well_and_drops_what_was_kept() {
+        let dir = Scratch::beside_the_tests("reopen");
+        let path = dir.join("reopen");
+        fs::write(&path, "now").unwrap();
+        fs::write(kept(&path), "long ago").unwrap();
+        assert!(!failed(&path));
+        assert!(path.exists() && !kept(&path).exists());
+    }
+
+    #[test]
+    fn rejects_a_note_the_last_start_failed_over_once_and_keeps_it() {
+        let dir = Scratch::beside_the_tests("reopen");
+        let path = dir.join("reopen");
+        fs::write(trying(&path), "then").unwrap();
+        assert!(failed(&path));
+        assert_eq!(fs::read_to_string(kept(&path)).unwrap(), "then");
+        assert!(!failed(&path));
+    }
+
+    #[test]
+    fn nothing_is_left_of_a_forgotten_note() {
+        let dir = Scratch::beside_the_tests("reopen");
+        let path = dir.join("reopen");
+        for one in [
+            path.clone(),
+            trying(&path),
+            kept(&path),
+            beside(&path, ".new"),
+        ] {
+            fs::write(one, "").unwrap();
+        }
+        forget(&path);
+        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 0);
     }
 
     #[test]

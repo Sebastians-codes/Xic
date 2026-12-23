@@ -9,13 +9,17 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
-use crate::night::{self as light, Night};
+use crate::night::Night;
 use crate::render::scale;
 use crate::render::scene::Look;
 
+mod change;
 mod night;
+mod reopen;
 mod shadow;
 mod told;
+
+pub use change::Change;
 
 /// The widest gap between windows, and ring around one, in pixels.
 const MOST_GAPS: i32 = 256;
@@ -28,53 +32,6 @@ const MOST_COOLDOWN_MS: u64 = 10_000;
 const MOST_FADE_MS: u64 = 2000;
 /// Softer than this and a scroll takes seconds to arrive.
 const STIFFNESS: std::ops::RangeInclusive<f64> = 100.0..=100_000.0;
-
-/// A setting with a value it can take.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Change {
-    Layout(Tune),
-    Background(u32),
-    /// The ring's colour, both ends of its gradient.
-    FocusRing(u32),
-    /// Then the end it runs to, if not the same.
-    FocusRingEnd(u32),
-    FocusRingAngle(i32),
-    FocusRingOpacity(f32),
-    FocusFadeMs(u64),
-    Shadow(bool),
-    ShadowRadius(i32),
-    ShadowOffset(i32),
-    ShadowColour(u32),
-    /// Under the focused window, and under the others.
-    ShadowStrength(f32),
-    ShadowInactive(f32),
-    FocusRingWidth(i32),
-    ClientRingWidth(i32),
-    CornerRadius(i32),
-    LayerCornerRadius(i32),
-    ActiveOpacity(f32),
-    InactiveOpacity(f32),
-    Overlay(bool),
-    Blur(bool),
-    BlurPasses(i32),
-    BlurOffset(i32),
-    BlurCeiling(i32),
-    /// Of every monitor with none of its own, in 120ths.
-    Scale(u32),
-    /// Of the monitor on this connector alone.
-    ScaleOf(String, u32),
-    FocusFollowsMouse(bool),
-    Animations(bool),
-    /// Fullscreen clients' buffers go to the display as they are.
-    DirectScanout(bool),
-    /// Milliseconds a window takes to grow in or shrink out.
-    FadeMs(u64),
-    /// Pixels for a millimetre three fingers swipe.
-    SwipeSpeed(f64),
-    /// Milliseconds a flick carries on.
-    SwipeThrow(u64),
-    Night(light::Tune),
-}
 
 /// What a value of a setting looks like, for the list and for errors.
 struct Key {
@@ -99,6 +56,7 @@ struct Now<'a> {
     swipe: (f64, Duration),
     focus_fade: Duration,
     night: &'a Night,
+    reopens: bool,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -112,6 +70,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
     KEYS.iter()
         .chain(shadow::KEYS.iter())
         .chain(night::KEYS.iter())
+        .chain(reopen::KEYS.iter())
 }
 
 const KEYS: [Key; 28] = [
@@ -490,6 +449,7 @@ impl Desktop {
             Change::SwipeThrow(ms) => self.swipes.throw = Duration::from_millis(ms),
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
+            Change::Reopen(on) => return self.reopens = on,
         }
         self.recoloured(&before, &shown);
         self.dirty = true;

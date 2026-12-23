@@ -16,6 +16,8 @@ mod text;
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 use layout::{MonitorId, Stand};
 
 pub use due::Due;
@@ -30,6 +32,10 @@ pub const MOST_WINDOWS: usize = 200;
 /// The longest app id remembered, in bytes; a window with a longer one is
 /// left out.
 pub const LONGEST_APP: usize = 256;
+
+/// xic failing this soon after it began to open windows again may have failed
+/// over them: the next start opens none.
+pub const TRIAL: Duration = Duration::from_secs(60);
 
 /// Everything remembered of a session.
 #[derive(Debug, Clone, PartialEq, Default)]

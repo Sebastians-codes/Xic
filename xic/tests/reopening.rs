@@ -1,216 +1,25 @@
 //! Opening the windows of before a restart again (SPEC.md, Session): what is
-//! started, when, and where each window goes. Every app here is made up.
+//! started, when, and where each window goes.
 
+mod before;
 mod client;
 
-use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use client::{Scratch, Seen, Shell, TestClient, Window, scratch, screen};
+use before::{Run, TERM, WEB, Was, start, value};
+use client::TestClient;
 use layout::{Stand, Width};
-use wire::proto::{xdg_toplevel, xdg_wm_base};
 use xic::backend::Event;
+use xic::backend::state_file::trying;
 use xic::config::X11_SETTLE;
 use xic::event_loop::{EventLoop, Input};
 use xic::input::bindings::key;
-use xic::reopen::{LAPSE, SETTLED, Session, end, parse, program, write};
+use xic::reopen::{LAPSE, SETTLED, Session, TRIAL};
 use xic::rules::{Rule, Set};
-
-const WEB: &str = "org.example.web";
-const TERM: &str = "org.example.term";
-
-/// A window remembered: its app, process, workspace and column.
-type Was<'a> = (&'a str, u32, usize, usize);
-
-struct Run {
-    server: EventLoop,
-    dir: Scratch,
-    clients: Vec<(TestClient, Shell)>,
-}
-
-fn tiled(column: usize) -> Stand {
-    Stand::Tiled {
-        column,
-        row: 0,
-        width: Width::User(0.25),
-        pinned: false,
-        share: None,
-    }
-}
-
-impl Run {
-    /// A start of xic with these remembered, the last of each workspace with
-    /// its focus and the first's workspace in front; nothing has run yet.
-    fn new(windows: &[Was<'_>]) -> Self {
-        let run = Run {
-            server: screen(),
-            dir: scratch("ro"),
-            clients: Vec::new(),
-        };
-        let names: Vec<String> = {
-            let layout = run.server.desktop().layout();
-            layout
-                .workspaces()
-                .iter()
-                .map(|w| w.name().into())
-                .collect()
-        };
-        let last = |at: usize| !windows[at + 1..].iter().any(|w| w.2 == windows[at].2);
-        let session = Session {
-            focus: windows.first().map(|w| names[w.2].clone()),
-            windows: (0..windows.len())
-                .map(|at| xic::reopen::Window {
-                    app: windows[at].0.into(),
-                    process: windows[at].1,
-                    workspace: names[windows[at].2].clone(),
-                    stand: tiled(windows[at].3),
-                    fullscreen: false,
-                    focused: last(at),
-                })
-                .collect(),
-            ..Session::default()
-        };
-        let mut text = String::new();
-        write(&session, &mut text);
-        program(99, b"/bin/sh", &mut text);
-        end(&mut text);
-        std::fs::write(run.file(), text).unwrap();
-        run.entry(WEB, "web --new", "Network");
-        run.entry(TERM, "term", "System;TerminalEmulator");
-        run
-    }
-
-    fn file(&self) -> PathBuf {
-        self.dir.join("reopen")
-    }
-
-    fn entry(&self, id: &str, exec: &str, categories: &str) {
-        let text = format!(
-            "[Desktop Entry]\nType=Application\nName=x\nExec={exec}\nCategories={categories};\n"
-        );
-        let folder = self.dir.join("applications");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join(format!("{id}.desktop")), text).unwrap();
-    }
-
-    /// The session begins.
-    fn begin(&mut self) {
-        self.server.listen(&self.dir).unwrap();
-        self.server.remember_windows(self.file());
-        let folders = vec![self.dir.join("applications")];
-        self.server.reopen_windows(folders);
-        self.turns();
-    }
-
-    fn started(windows: &[Was<'_>]) -> Self {
-        let mut run = Self::new(windows);
-        run.begin();
-        run
-    }
-
-    fn turns(&mut self) {
-        for _ in 0..3 {
-            self.server.turn(Some(Duration::ZERO)).unwrap();
-        }
-    }
-
-    fn pass(&mut self, time: Duration) {
-        self.server.advance(time);
-        self.turns();
-    }
-
-    /// What was started, with the start each was told it is.
-    fn starts(&self) -> Vec<(String, Option<String>)> {
-        let said = |c: &Command| {
-            let words = c.get_args().skip(3).map(OsStr::to_string_lossy);
-            let words: Vec<_> = words.collect();
-            (words.join(" "), value(c, "XIC_REOPENED"))
-        };
-        self.server.spawned().iter().map(said).collect()
-    }
-
-    /// A program connects, by this start if one is given.
-    fn connect(&mut self, start: Option<u32>) -> usize {
-        let mut c = TestClient::connect(&mut self.server);
-        if let Some(start) = start {
-            self.server.input(Input::Started(c.id, start));
-        }
-        c.get_registry();
-        c.roundtrip(&mut self.server);
-        let shell = c.shell();
-        c.roundtrip(&mut self.server);
-        self.clients.push((c, shell));
-        self.clients.len() - 1
-    }
-
-    fn open(&mut self, client: usize, app: &str, parent: Option<Window>) -> Window {
-        let (c, shell) = &mut self.clients[client];
-        let (shell, server) = (*shell, &mut self.server);
-        let window = c.unmapped(shell);
-        c.send(|out| {
-            if let Some(parent) = parent {
-                xdg_toplevel::req::set_parent(out, window.toplevel, Some(parent.toplevel))?;
-            }
-            xdg_toplevel::req::set_app_id(out, window.toplevel, app)
-        });
-        c.commit(window.surface);
-        c.pump(server);
-        c.acknowledge(window.xdg);
-        let buffer = c.buffer(shell.graphics);
-        c.attach(window.surface, Some(buffer));
-        c.commit(window.surface);
-        c.roundtrip(server);
-        answer(c, shell);
-        c.roundtrip(server);
-        window
-    }
-
-    /// Each window's workspace and column, in the order of the workspaces.
-    fn places(&self) -> Vec<(usize, usize)> {
-        let seats = self.server.desktop().layout().seats();
-        let places = seats.filter_map(|(_, seat)| match seat.stand {
-            Stand::Tiled { column, .. } => Some((seat.workspace.0, column)),
-            _ => None,
-        });
-        places.collect()
-    }
-
-    fn in_front(&self) -> usize {
-        self.server.desktop().layout().current_workspace().0
-    }
-
-    fn coming(&self) -> bool {
-        self.server.desktop().returning().is_some()
-    }
-
-    fn remembered(&self) -> Session {
-        parse(&std::fs::read_to_string(self.file()).unwrap()).unwrap()
-    }
-}
-
-fn value(command: &Command, name: &str) -> Option<String> {
-    let mut all = command.get_envs();
-    let (_, value) = all.find(|(k, _)| *k == OsStr::new(name))?;
-    Some(value?.to_string_lossy().into_owned())
-}
-
-fn answer(c: &mut TestClient, shell: Shell) {
-    let pings = c.seen.iter().filter_map(|s| match s {
-        Seen::Ping(serial) => Some(*serial),
-        _ => None,
-    });
-    for serial in pings.collect::<Vec<_>>() {
-        c.send(|out| xdg_wm_base::req::pong(out, shell.base, serial));
-    }
-}
-
-fn start(command: &str, number: u32) -> (String, Option<String>) {
-    (command.to_owned(), Some(number.to_string()))
-}
 
 #[test]
 fn accepts_a_session_without_a_lock_at_its_first_turn() {
@@ -365,15 +174,16 @@ fn the_old_file_stays_until_all_are_back_and_is_then_kept_up() {
     let web = run.connect(Some(0));
     run.open(web, WEB, None);
     run.pass(Duration::from_secs(20));
-    assert_eq!(run.remembered().windows.len(), 2);
+    let two = |s: Session| s.windows.len() == 2;
+    run.until(|run| run.noted(&trying(&run.file())).is_some_and(two));
     run.open(web, WEB, None);
     run.pass(SETTLED);
     assert!(!run.coming());
+    run.pass(TRIAL);
     run.open(web, "org.example.new", None);
     run.pass(Duration::from_secs(5));
     // What is being written is waited for.
-    run.server.input(Input::Backend(Event::Closed));
-    run.server.run().unwrap();
+    run.quit();
     assert_eq!(run.remembered().windows.len(), 3);
 }
 
@@ -384,8 +194,7 @@ fn places_nobody_comes_for_lapse_and_nothing_wakes_the_loop_after() {
     assert!(run.coming());
     run.pass(Duration::from_secs(1));
     assert!(!run.coming());
-    run.pass(Duration::from_secs(5));
-    assert_eq!(run.server.sleep_limit(), None);
+    run.until_later(|run| run.server.sleep_limit().is_none());
     let c = run.connect(Some(0));
     run.open(c, WEB, None);
     assert_eq!(run.places(), [(0, 0)].map(|_| (run.in_front(), 0)));
@@ -396,8 +205,7 @@ fn a_quit_while_they_come_leaves_the_file_as_it_was() {
     let mut run = Run::started(&[(WEB, 1, 0, 0), (TERM, 2, 1, 0)]);
     let c = run.connect(Some(0));
     run.open(c, WEB, None);
-    run.server.input(Input::Backend(Event::Closed));
-    run.server.run().unwrap();
+    run.quit();
     assert_eq!(run.remembered().windows.len(), 2);
 }
 

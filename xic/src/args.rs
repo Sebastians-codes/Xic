@@ -32,6 +32,8 @@ pub const USAGE: &str =
        xic set scale [CONNECTOR] N    scale one monitor, or all without one
        xic trace SECONDS WHAT         have a running xic write frames or latency
                                       to its log for a while
+       xic reopen [skip]              open the windows a start that failed did
+                                      not, or open none at the next start
 XIC_RECORD=FILE records every input of a run.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,6 +85,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             "replay" if demo == 0 => return replay(args),
             "dump" if demo == 0 => return alone(args, Request::Dump),
             "windows" if demo == 0 => return alone(args, Request::Windows),
+            "reopen" if demo == 0 => return reopen(args),
             "set" if demo == 0 => return set(args),
             "trace" if demo == 0 => return trace(args),
             _ => return Err(format!("unknown argument {arg:?}")),
@@ -115,6 +118,14 @@ fn alone_as(mut args: impl Iterator<Item = String>, command: Command) -> Result<
     match args.next() {
         Some(more) => Err(format!("unknown argument {more:?}")),
         None => Ok(command),
+    }
+}
+
+fn reopen(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    match args.next().as_deref() {
+        None => Ok(Command::Ask(Request::Reopen)),
+        Some("skip") => alone(args, Request::ReopenSkip),
+        Some(more) => Err(format!("reopen takes skip or nothing, not {more:?}")),
     }
 }
 
@@ -182,6 +193,15 @@ mod tests {
         assert_eq!(parsed(&[]), run(0));
         assert_eq!(parsed(&["--demo", "5"]), run(5));
         assert_eq!(parsed(&["--demo", "100"]), run(100));
+    }
+
+    #[test]
+    fn accepts_reopen_and_skip_and_nothing_more() {
+        let ask = |request| Ok(Command::Ask(request));
+        assert_eq!(parsed(&["reopen"]), ask(Request::Reopen));
+        assert_eq!(parsed(&["reopen", "skip"]), ask(Request::ReopenSkip));
+        assert!(parsed(&["reopen", "all"]).is_err());
+        assert!(parsed(&["reopen", "skip", "it"]).is_err());
     }
 
     #[test]

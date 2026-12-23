@@ -113,6 +113,8 @@ pub struct Desktop {
     quit: bool,
     /// The session is locked.
     locked: bool,
+    /// Windows are opened again after a restart.
+    reopens: bool,
     look: Look,
     /// The window under the pointer takes the focus.
     follows_mouse: bool,
@@ -189,6 +191,7 @@ impl Desktop {
             titled: false,
             quit: false,
             locked: false,
+            reopens: true,
             look: Look::default(),
             follows_mouse: true,
             settings_version: 0,

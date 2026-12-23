@@ -109,6 +109,8 @@ impl EventLoop {
                 self.trace(seconds, what);
                 Ok(String::new())
             }
+            Request::Reopen => self.reopen_kept(),
+            Request::ReopenSkip => self.skip_reopening(),
             Request::Set { key, value } => {
                 self.desktop.read_setting(&key, &value)?;
                 self.input(Input::Set { key, value });

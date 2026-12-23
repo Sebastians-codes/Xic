@@ -375,3 +375,11 @@ hidden from them has one, as with Alt+Tab's cards.
 - At most four starts are waited for at a time, the workspace in front first.
   The focus is as it was, but once a key or button was pressed no returning
   window takes it. Places nobody came for lapse after a minute.
+- Should xic fail within a minute of beginning this, the next start opens
+  nothing, and the one after is as any; later than that a failure is as a
+  restart. `xic reopen` opens what such a start left closed.
+- The setting `reopen` (on xiq's xic page) turns all of it off, and removes
+  what was noted. For one start without: Mod held while the screen is unlocked
+  (`xic reopen` still opens them), or `xic reopen skip` before the end, which
+  forgets this session.
+- A nested xic remembers nothing unless `XIC_REOPEN_FILE` names a file.

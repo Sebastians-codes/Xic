@@ -1,0 +1,54 @@
+//! What the settings change, each with a value it can take.
+
+use layout::Tune;
+
+use crate::night as light;
+
+/// A setting with a value it can take.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Layout(Tune),
+    Background(u32),
+    /// The ring's colour, both ends of its gradient.
+    FocusRing(u32),
+    /// Then the end it runs to, if not the same.
+    FocusRingEnd(u32),
+    FocusRingAngle(i32),
+    FocusRingOpacity(f32),
+    FocusFadeMs(u64),
+    Shadow(bool),
+    ShadowRadius(i32),
+    ShadowOffset(i32),
+    ShadowColour(u32),
+    /// Under the focused window, and under the others.
+    ShadowStrength(f32),
+    ShadowInactive(f32),
+    FocusRingWidth(i32),
+    ClientRingWidth(i32),
+    CornerRadius(i32),
+    LayerCornerRadius(i32),
+    ActiveOpacity(f32),
+    InactiveOpacity(f32),
+    Overlay(bool),
+    Blur(bool),
+    BlurPasses(i32),
+    BlurOffset(i32),
+    BlurCeiling(i32),
+    /// Of every monitor with none of its own, in 120ths.
+    Scale(u32),
+    /// Of the monitor on this connector alone.
+    ScaleOf(String, u32),
+    FocusFollowsMouse(bool),
+    Animations(bool),
+    /// Fullscreen clients' buffers go to the display as they are.
+    DirectScanout(bool),
+    /// Milliseconds a window takes to grow in or shrink out.
+    FadeMs(u64),
+    /// Pixels for a millimetre three fingers swipe.
+    SwipeSpeed(f64),
+    /// Milliseconds a flick carries on.
+    SwipeThrow(u64),
+    Night(light::Tune),
+    /// Windows are opened again after a restart.
+    Reopen(bool),
+}

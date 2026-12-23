@@ -341,7 +341,11 @@ another (`Input::Started`), so a recording replays without files or programs.
 A started program is known by `XIC_REOPENED` in its environment, read from
 `/proc` only while windows return and taken from all else xic starts. The note
 holds no titles and no arguments: keep it so. The old one is not written over
-until all are back.
+until all are back. While they come, and for `reopen::TRIAL` at least, it is
+named `reopen.trying`: a start that finds that name follows one that failed,
+opens nothing and names it `reopen.kept`, for `xic reopen`. What touches these
+files goes through `on_the_disk`, one after the other, never on the loop but
+at the very end.
 
 ## Drags
 
@@ -405,12 +409,13 @@ takes as the stream's start.
 
 ## Control socket
 
-`xic dump`, `xic windows` and `xic set` talk to
+`xic dump`, `xic windows`, `xic set` and `xic reopen` talk to
 `$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
 for what xic starts). It offers the dump, the windows' names and matched rules,
-live settings and `xic trace SECONDS frames|latency`, which has the running
+live settings, `xic trace SECONDS frames|latency`, which has the running
 xic write that trace to its log and ends by itself (`event_loop/traced.rs`;
-60 s at most), and must never offer more: privileged things stay behind
+60 s at most), and `xic reopen [skip]`, which starts only what xic itself
+noted and is refused while locked. It must never offer more: privileged things stay behind
 the trust of the sockets xic makes for its own children.
 
 While the session is locked, nothing asked of xic ends it but the emergency
