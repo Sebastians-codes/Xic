@@ -56,6 +56,13 @@ pub enum Action {
         window: WindowId,
         rect: Rect,
     },
+    /// The same for a float the pointer, at `at`, drags: it goes to the
+    /// monitor the pointer is on, whichever its middle is over.
+    DragFloating {
+        window: WindowId,
+        rect: Rect,
+        at: Point,
+    },
     /// The pointer, at `at`, carries a tile: it floats as `rect`.
     Carry {
         window: WindowId,
@@ -236,7 +243,10 @@ impl Layout {
             Action::OpenFloating { parent, size } => self.open_floating(parent, size, out),
             Action::ToggleFloating => self.toggle_floating(),
             Action::SetFloating { window, on } => self.set_floating(window, on),
-            Action::PlaceFloating { window, rect } => self.place_floating(window, rect),
+            Action::PlaceFloating { window, rect } => self.place_floating(window, rect, None),
+            Action::DragFloating { window, rect, at } => {
+                self.place_floating(window, rect, Some(at));
+            }
             Action::Raise(window) => self.raise(window),
             Action::Carry { window, rect, at } => self.carry(window, rect, at),
             Action::Drop { window, at } => self.drop_carried(window, at),

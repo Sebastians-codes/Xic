@@ -187,8 +187,9 @@ impl Layout {
         })
     }
 
-    /// Floats a window at a place and size, on the monitor its centre is over.
-    pub(super) fn place_floating(&mut self, window: WindowId, rect: Rect) {
+    /// Floats a window at a place and size, on the monitor `over` is on, else
+    /// the one its centre is over.
+    pub(super) fn place_floating(&mut self, window: WindowId, rect: Rect, over: Option<Point>) {
         let Some(mut ws) = self.workspace_of(window) else {
             return;
         };
@@ -197,7 +198,8 @@ impl Layout {
             x: rect.loc.x.saturating_add(rect.size.w / 2),
             y: rect.loc.y.saturating_add(rect.size.h / 2),
         };
-        let under = self.monitor_over(centre);
+        let under = over.and_then(|at| self.monitor_over(at));
+        let under = under.or_else(|| self.monitor_over(centre));
         if let Some(to) = under.and_then(|m| m.active)
             && self.host_index(to) != self.host_index(ws)
         {

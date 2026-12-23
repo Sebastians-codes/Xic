@@ -112,7 +112,11 @@ impl Held {
             (self.dragged.0 || self.dragged.1).then_some(moved)
         };
         match self.part {
-            Part::Whole => moved.map(|rect| Action::PlaceFloating { window, rect }),
+            Part::Whole => moved.map(|rect| Action::DragFloating {
+                window,
+                rect,
+                at: self.at,
+            }),
             Part::Lift => moved.map(|rect| Action::Carry {
                 window,
                 rect,
