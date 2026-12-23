@@ -35,6 +35,8 @@ pub struct About {
     /// It floats by itself, centred on `parent` if it has one.
     pub dialog: bool,
     pub parent: Option<WindowRef>,
+    /// A hash of its app id; 0 with none.
+    pub app: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,11 @@ pub enum Wish {
         window: WindowRef,
         min: (i32, i32),
         max: (i32, i32),
+    },
+    /// A mapped window has said anew which app it is of.
+    App {
+        window: WindowRef,
+        app: u64,
     },
     Unmapped(WindowRef),
     /// A monitor, by its backend's number, is to be scaled, in 120ths.

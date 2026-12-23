@@ -96,7 +96,7 @@ impl Desktop {
     }
 
     /// Asks a client's window to close; one of xic's own closes at once.
-    fn close_numbered(&mut self, window: WindowId) {
+    pub(super) fn close_window(&mut self, window: WindowId) {
         match self.clients.of(window) {
             Some(client) => self.order(Order::Close(client)),
             None => {
@@ -131,7 +131,7 @@ impl Desktop {
             }
             ShellWish::CloseWindow(number) => {
                 if let Some(window) = self.numbered(number) {
-                    self.close_numbered(window);
+                    self.close_window(window);
                 }
             }
             ShellWish::ToggleFullscreen(number) => {

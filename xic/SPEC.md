@@ -101,6 +101,9 @@ the M2 layout spec and the default `config.rs`.
 | Mod+BackSpace | `xiq launcher toggle` |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
+| Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
+| Alt+` | the same among the focused app's windows |
+| while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |
 | Mod+Shift+V | focus from the strip to the floating windows, or back |
@@ -130,6 +133,9 @@ the M2 layout spec and the default `config.rs`.
 
 - No client keeps a `Mod` combination or a media key from xic, whatever it
   inhibits, and running a `Mod` bind frees a locked or confined pointer.
+  Alt+Tab is kept from them too. While it chooses no client has the keyboard,
+  so the app being left never sees Alt let go alone (and a locked pointer is
+  given back on return); the order of use changes only at the switch.
 - Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
   One precompiled keymap with **two groups** covers this; switching is a
   group change, with no runtime xkb compiler. (Answers the keymap question.)
