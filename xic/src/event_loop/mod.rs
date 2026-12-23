@@ -416,7 +416,7 @@ impl EventLoop {
             Input::HostDrag(said) => self.host_drag(said),
             Input::Entropy(bytes) => self.server.shared.tokens.add_entropy(bytes),
             Input::Set { key, value } => self.set(&key, &value),
-            Input::RendererBlurs(can) => self.server.renderer_blurs(can),
+            Input::RendererBlurs(can) => self.heed_renderer(can),
             Input::Shown {
                 client,
                 surface,

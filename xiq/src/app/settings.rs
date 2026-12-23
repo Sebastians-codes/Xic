@@ -837,7 +837,7 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
         if bg[3] > 0 {
             items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius(10.0), tag: None });
         }
-        items.push(text(Rect::new(r.x + 14, r.y, r.w - 18, r.h), s, mix(N::dim_on(&[side]), N::fg_on(&[side, bg]), f.max((hover == Some(t)) as u8 as f32)), 13.0, 0.0, HAlign::Left));
+        items.push(text(Rect::new(r.x + 14, r.y, r.w - 18, r.h), s, mix(N::small_on(&[side]), N::small_fg_on(&[side, bg]), f.max((hover == Some(t)) as u8 as f32)), 13.0, 0.0, HAlign::Left));
         hits.push(Hit { area: r, track: r, target: t });
     };
     let mut sy = PAD;

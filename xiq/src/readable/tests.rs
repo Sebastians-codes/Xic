@@ -44,6 +44,11 @@ fn a_small_label_has_room_for_the_pictures_rounding() {
             let ink = lift(*bg, alpha, *fg, &[&[side]], part(0.42), 1.0, SMALL);
             let read = worst(*bg, alpha, &[&[side]], ink, 1.0);
             assert!(read >= SECONDARY + 0.1, "{read} {bg:?} {alpha}");
+            // The chosen entry, on its own tint over the sidebar's.
+            let chosen = [side, part(0.06)];
+            let ink = lift(*bg, alpha, *fg, &[&chosen], *fg, 1.0, SMALL_MAIN);
+            let read = worst(*bg, alpha, &[&chosen], ink, 1.0);
+            assert!(read >= MAIN + 0.1, "{read} {bg:?} {alpha}");
         }
     }
 }
