@@ -268,11 +268,11 @@ fn going_back_puts_both_back_until_the_sources_change() {
     assert_eq!(installed(&home, ""), ["aaaaaaaaaaaa"; 2]);
     assert!(install(&root, &home, &["xic", "--check"]), "brought back");
     assert!(install(&root, &home, &["xiq", "--check"]), "brought back");
-    // A change to either is a new pair, also one made before going back, and
+    // Each is held by itself until it changes, also before going back, and
     // going back once more.
     write(&root.join("xiq/src/main.rs"), "two");
     for _ in 0..2 {
-        assert!(!install(&root, &home, &["xic", "--check"]), "held");
+        assert!(install(&root, &home, &["xic", "--check"]), "brought back");
         assert!(!install(&root, &home, &["xiq", "--check"]), "held");
         assert!(back());
     }

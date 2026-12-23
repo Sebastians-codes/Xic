@@ -7,8 +7,9 @@
 #       xiq.before, each if it is what the running session was started with:
 #       one installed over since, and never tried, is not worth going back to.
 #       install-built.sh asks for it before it installs either
-#   xic-back.sh --held           succeeds if these sources, of both, are the ones
-#       gone back from: those installed then, whatever they had become since
+#   xic-back.sh --held xic|xiq   succeeds if its sources are the ones gone back
+#       from: those installed then, whatever they had become since. Each by
+#       itself, as a sync may have got only one of them in
 set -eu
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 bin=$HOME/.local/bin
@@ -17,13 +18,6 @@ held=$state/gone-back-from
 
 version() {
     "$1" --version 2>/dev/null || true
-}
-
-# What an install would build now.
-sources() {
-    for name in xic xiq; do
-        echo "$name $(sh "$scripts/source-version.sh" "$name")"
-    done
 }
 
 # What the installed ones were built from, as install-built.sh noted: a broken
@@ -62,7 +56,7 @@ case ${1-} in
     done
     ;;
 --held)
-    [ -e "$held" ] && [ "$(sources)" = "$(cat "$held")" ]
+    grep -qxF "$2 $(sh "$scripts/source-version.sh" "$2")" "$held" 2>/dev/null
     ;;
 '')
     for name in xic xiq; do
@@ -83,7 +77,7 @@ case ${1-} in
         echo "xic has no CAP_SYS_NICE, so games may stutter more; run this again to give it." >&2
     ;;
 *)
-    echo "usage: xic-back.sh [--keep | --held]" >&2
+    echo "usage: xic-back.sh [--keep | --held xic|xiq]" >&2
     exit 2
     ;;
 esac

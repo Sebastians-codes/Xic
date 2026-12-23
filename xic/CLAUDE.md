@@ -448,8 +448,8 @@ them with stand-ins.
 
 The install first keeps the pair the running session was started with, as
 `xic.before` and `xiq.before`; one never tried does not replace it.
-`scripts/xic-back.sh` puts them back, and syncs then leave them until the
-sources of either change. xic and xiq are swapped one after the other under a
+`scripts/xic-back.sh` puts them back, and syncs then leave each until its
+own sources change. xic and xiq are swapped one after the other under a
 running session, so each must work with the other's last version.
 `scripts/rehearse.sh` goes through all of it nested, with copies of the user's
 settings: run it before a version that changes `xic_shell_v1`, the settings

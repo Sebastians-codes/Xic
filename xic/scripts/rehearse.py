@@ -92,7 +92,7 @@ class Rehearsal:
         given = " ".join(f'{n}) from="{p}" ;;' for n, p in self.new.items())
         self.program(
             f"{self.home}/.cargo/bin/cargo",
-            f'[ "$1" = install ] || exit 0\ncase $5 in {given} esac\n'
+            f'[ "$1" = install ] || exit 0\n[ ! -e "{self.run}/no-$5" ] || exit 1\ncase $5 in {given} esac\n'
             f'cp "$from" "$7/bin/.$5.tmp" && mv -f "$7/bin/.$5.tmp" "$7/bin/$5"\n'
             f'[ "$5" != xic ] || rm -f "{self.run}/cap"',
         )
@@ -370,6 +370,29 @@ class Rehearsal:
         self.use("the old pair after the new one")
         self.lock()
         self.end()
+        self.half_installed()
+
+    def half_installed(self):
+        """A sync that got only xiq in, gone back from: the next one builds xic
+        again and leaves xiq alone."""
+        for note in glob.glob(f"{self.state}/xic/installed-*"):
+            os.remove(note)
+        os.remove(f"{self.state}/xic/gone-back-from")
+        failing = f"{self.run}/no-xic"
+        open(failing, "w").close()
+        self.install("xiq")
+        if self.script("install-built.sh", "xic").returncode == 0:
+            raise e2e.Failed("the build made to fail did not")
+        os.remove(failing)
+        done = self.script("xic-back.sh")
+        if done.returncode:
+            raise e2e.Failed(f"xic-back.sh: {done.stderr}")
+        self.expect(self.old)
+        if self.script("install-built.sh", "xiq", "--check").returncode:
+            raise e2e.Failed("a sync would bring back the xiq gone back from")
+        if self.script("install-built.sh", "xic", "--check").returncode == 0:
+            raise e2e.Failed("a sync would not build the xic that never was installed")
+        self.ok("gone back from half an install: a sync leaves xiq and builds xic")
 
 
 def main():
