@@ -274,7 +274,8 @@ fn main() -> Res<()> {
             .query_count(4);
         let stamps = vk.create_query_pool(&info, None)?;
 
-        // Something to read, so that no block of it is compressed to a colour.
+        // Something to read: one colour, which the driver may keep compressed, so
+        // the reads may cost less memory traffic than a game's.
         let once = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
         vk.begin_command_buffer(buffers[0], &once)?;

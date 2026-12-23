@@ -12,16 +12,21 @@ Build it ourselves, as a process of its own (`xic clip`, started by xic as
 60 pictures a second**. It runs only while a game is fullscreen and the
 feature is on.
 
-- A game at 165 Hz with 4.8 ms of GPU work a frame takes about 0.1 ms longer
-  per frame. In two of three rounds it had about as few late frames as alone,
-  in the third, on a busy machine, more. A game that already fills
-  the GPU loses 4 to 5 % of its frame rate.
+- A game at 165 Hz with 4.8 ms of GPU work a frame takes about 0.1 to 0.2 ms
+  longer per frame, and in the middle one of six runs 4 % of its frames were
+  late, against 0.4 % alone. A game that already fills the GPU loses 4 to 5 % of
+  its frame rate.
+- **NVENC, which an outside program can use, cost a game less wherever
+  the runs were steady enough to tell**, most of all near the limit. The likely reason is ffmpeg's
+  separate conversion before its Vulkan encoders, which ours would not have, but
+  that is untested. So the first thing to build is that one step, measured
+  against NVENC. If the gap stays, this recommendation has to be looked at again.
 - It ends nothing about direct scanout: xic's captures already copy the game's
   buffer aside while the display goes on reading it.
 - 30 seconds are 150 MB of memory.
-- An outside program costs a game about the same, so it saves work, not frames.
-  It would be a dependency the user installs, it asks which screen to share at
-  every start, and it records the whole monitor, notifications included.
+- What speaks against an outside program is not its cost: it would be a
+  dependency the user installs, it asks which screen to share at every start, and
+  it records the whole monitor, notifications included.
 
 If the feature is wanted sooner, gpu-screen-recorder through our portal is the
 stopgap. Before anything is built, two choices are the user's: whether it is
@@ -32,7 +37,8 @@ off until switched on (I would), and whether clips have the game's sound only.
 | | Ours, Vulkan Video | gpu-screen-recorder / OBS | Nothing |
 |---|---|---|---|
 | Game that fills the GPU | -4 to -5 % fps | -1.5 to -2 % with NVENC, -4 to -5 % with its Vulkan encoders | 0 |
-| Game at 165 Hz, 4.8 ms a frame | +0.1 ms, late frames mostly as alone | about the same | 0 |
+| Game at 165 Hz, 4.8 ms a frame | +0.1 to 0.2 ms, about 4 % of frames late | NVENC: +0.1 ms, about 1 % late | about 0.4 % late |
+| Game at 165 Hz, 5.6 ms a frame | falls behind for good | NVENC: 39 % late | 18 to 29 % late |
 | Power at 165 Hz | +3 to 5 W | +3 to 5 W | 0 |
 | Memory for 30 s | 150 MB and a small process | 150 MB and the program | 0 |
 | Pictures | the game's surface alone | the whole monitor, through our portal | |
@@ -67,22 +73,38 @@ likely reason Vulkan costs more is ffmpeg's separate conversion to NV12 (a
 libplacebo pass); one small shader from the game's buffer straight to NV12
 would do both jobs, but that is untested.
 
-A game held to 165 Hz, 4.8 ms of its 6.06 ms used (three rounds of 4 s):
+A game held to 165 Hz, 4.8 ms of its 6.06 ms used (six rounds of 4 s, others
+building on the machine meanwhile):
 
-| | median frame | p99 of each round | frames over 6.06 ms |
-|---|---|---|---|
-| nothing (6 runs) | 4.92 to 5.02 ms | 5.0 to 6.5 ms | 0 to 3.2 % |
-| H.264, Vulkan | 5.00 to 5.05 | 5.6 to 12.1 | 0.2 to 7.9 % |
-| HEVC, Vulkan | 5.06 to 5.11 | 5.6 to 7.1 | 0 to 14.9 % |
-| H.264, NVENC | 5.01 to 5.13 | 5.5 to 13.8 | 0 to 11.4 % |
-| HEVC, NVENC | 4.99 to 5.02 | 5.3 to 5.5 | 0 to 0.2 % |
+| | median frame | p99 of each run | late (over 6.06 ms), lowest to highest | middle run |
+|---|---|---|---|---|
+| nothing (12 runs) | 4.92 to 5.10 ms | 5.0 to 24.2 ms | 0 to 14.9 % | 0.4 % |
+| H.264, Vulkan (6) | 5.00 to 5.22 | 5.6 to 15.5 | 0.2 to 8.9 % | 3.9 % |
+| HEVC, Vulkan (5) | 5.06 to 7.38 | 5.6 to 53.9 | 0 to 64.4 % | 8.2 % |
+| H.264, NVENC (6) | 5.01 to 5.13 | 5.5 to 13.8 | 0 to 11.4 % | 1.3 % |
+| HEVC, NVENC (6) | 4.99 to 6.10 | 5.3 to 23.0 | 0 to 51.2 % | 0.1 % |
 
-Most of the bad ends are from the first round, on a machine others were using;
-nothing alone had 3.2 % late there, the recorders up to 14.9 %. With 5.2 ms a frame, HEVC
-over Vulkan once fell behind by up to 65 ms, and at 5.6 ms the stand-in is late
-without any recorder: **a game with under about 1 ms to spare each refresh will
-feel recording.** The stand-in never skips a frame, so once late it stays late
-for a while; a real game would drop one.
+The spread is wide and nothing alone has bad runs too, so the middle run says
+more than the ends. One HEVC run over Vulkan is left out: its encoder made only
+7 pictures a second. `cost.py` now marks such a run.
+
+Near the limit, 5.6 ms of the 6.06 (`--load 52:165`, single runs of 5 s, three
+of nothing):
+
+| | median frame | late |
+|---|---|---|
+| nothing | 5.83 to 5.87 ms | 18 to 29 % |
+| the copy alone | 6.12 | 57 % |
+| HEVC, NVENC | 5.92 | 39 % |
+| H.264, Vulkan | 49 | 89 % |
+| HEVC, Vulkan | 46 | 93 % |
+
+Both Vulkan encoders make such a game fall behind for good; NVENC did not. Even
+xic's copy, which every way needs, shows here. Three more rounds on a busier
+machine settle nothing: nothing alone was 22 to 100 % late in them, NVENC 43 to
+100 %, Vulkan 85 to 100 %. **A game with under about 1 ms to spare each refresh
+will feel recording.** The stand-in never skips a frame, so once late it stays
+late for a while; a real game would drop one.
 
 NVIDIA's driver is known to lower the memory clock for programs that use CUDA,
 as NVENC does (gpu-screen-recorder ships a profile against it). Not seen here:
@@ -91,8 +113,9 @@ as NVENC does (gpu-screen-recorder ships a profile against it). Not seen here:
 `nested.py`: vkcube and gamescope fullscreen in nested xic, captured by
 `xic-bench --capture` at every picture (60 a second, through shared memory, so
 with a read back a recorder would not need). Shown frames stayed at 60.0 fps
-with no missed refresh in the last run; the p99 from commit to picture in
-gamescope went from 2.6 to 4.7 ms. An earlier run had stalls of 100 to 183 ms, in the
+with no missed refresh in the last run. From commit to picture, gamescope's p99
+was 2.6 ms alone, 4.7 captured and 12.3 alone again (median 2.1, 2.1 and 9.9):
+that figure moves by itself, and shows no cost of capturing either way. An earlier run had stalls of 100 to 183 ms, in the
 stretches *without* a capture.
 
 `quality.sh`, PSNR of the average picture against what the encoder was given
@@ -159,7 +182,8 @@ stretches *without* a capture.
 
 The libc and ash rule allows all of it: Vulkan Video is in ash (H.264 and HEVC),
 the rest is protocol and file format we write. NVENC directly would need NVIDIA's
-own library loaded as well, so a decision against the rule, for 2 to 3 % at most.
+own library loaded as well, so it takes a decision against the rule. It would be
+worth asking for if our Vulkan way stays as far behind it as ffmpeg's is here.
 
 ## The outside programs
 
@@ -180,10 +204,14 @@ own library loaded as well, so a decision against the rule, for 2 to 3 % at most
   without the right, so the copies here ran at normal priority.
 - Real games, their dips and their heat; runs were 4 to 8 seconds.
 - gpu-screen-recorder and OBS themselves.
+- The memory traffic of a game: the stand-in reads a texture of one colour, which
+  the driver may keep compressed, so it and the copy may cost less than real
+  ones, and NVENC's and Vulkan's effect on memory may be understated.
 - An encoder of our own: only the driver's limits were asked through ash.
 - Whether chat programs play the sound codecs above.
 
 So the first step of building should be pictures only, one codec, and
+compared with NVENC in `cost.py` and then
 `scripts/measure-game.sh` in a real game with it on and off, before sound and
 files. If that costs a real game more than here, stop there.
 

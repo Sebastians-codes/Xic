@@ -4,8 +4,9 @@
     cost.py WORK [--load ROUNDS:HZ ...] [--seconds N] [WAY ...]
 
 `load` (cargo build --release here first; CLIP_LOAD names the binary) draws as
-a game does; beside it runs one WAY of recording, or nothing. Each WAY is run
-between two runs of nothing. ffmpeg's encoders stand in for ours: pictures
+a game does; beside it runs one WAY of recording, or nothing. Nothing is run
+once more at the end. A run whose encoder made well under 60 pictures a second
+is marked NOT VALID: it says nothing of what recording costs. ffmpeg's encoders stand in for ours: pictures
 that stay on the GPU are turned into NV12 there and encoded at 40 Mbit/s,
 which is the work a recorder of ours or an outside one would ask for. Every
 way but `nothing` also has the plain copy xic makes for a capture. Nothing is
@@ -85,6 +86,9 @@ def run(load, way, rounds, hz, seconds, work):
         out, err = recorder.communicate()
         speeds = [l.split("=")[1] for l in out.splitlines() if l.startswith("fps=")]
         more += f" encoded {speeds[-1] if speeds else 'nothing'} fps {err.strip()[:200]}"
+        # The rate is an average from ffmpeg's start, so a little under 60.
+        if not speeds or float(speeds[-1]) < 0.95 * FPS:
+            more += " NOT VALID: the encoder did not keep up"
     for one in beside:
         one.terminate()
         one.wait()
