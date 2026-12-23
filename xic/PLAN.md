@@ -781,7 +781,7 @@ is not installed.
 | Protocol | Who names it | What xic does |
 | --- | --- | --- |
 | single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
-| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
+| xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | done: portal dialogs float over the app they belong to |
 | alpha-modifier-v1 | Wine, SDL | done: multiplied into what its element is drawn with |
 | content-type-v1 | Chromium, Wine | done: kept (`xic dump` shows it), steers nothing yet: see below |
 | xdg-dialog-v1 | GTK 4, Qt, SDL, hyq | done: kept with the window; that a dialog floats is its parent's doing |

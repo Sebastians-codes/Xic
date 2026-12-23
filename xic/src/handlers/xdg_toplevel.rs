@@ -5,7 +5,7 @@ use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
 use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish};
-use crate::shell::{Kind, Parent, Shape, Toplevel, XdgId};
+use crate::shell::{Above, Kind, Parent, Shape, Toplevel, XdgId};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
     match cx.resources.data(id) {
@@ -58,7 +58,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
                 }
             };
             if let Some(t) = toplevel(cx, xdg) {
-                t.parent = named;
+                t.parent = named.map(Above::Own);
             }
             Ok(())
         }
@@ -79,6 +79,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Res
 /// resolution, by what it is told here.
 pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
     let new = cx.shared.new_window;
+    parent(cx, xdg);
     if let Some(t) = toplevel(cx, xdg) {
         let fullscreen = t.wants_fullscreen && new.fullscreen != (0, 0);
         let floating = t.is_dialog();
@@ -132,7 +133,7 @@ fn shown_size(cx: &Cx<'_>, xdg: XdgId) -> (i32, i32) {
 /// What a window that is mapping says of itself.
 pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     let size = shown_size(cx, xdg);
-    let client = cx.client;
+    let parent = parent(cx, xdg);
     let Some(t) = toplevel(cx, xdg) else {
         return About::default();
     };
@@ -142,7 +143,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
         min: t.min,
         max: t.max,
         dialog: t.is_dialog(),
-        parent: t.parent.map(|xdg| WindowRef { client, xdg }),
+        parent,
     }
 }
 
@@ -199,6 +200,23 @@ fn fullscreen(cx: &mut Cx<'_>, xdg: XdgId, on: bool) -> Result<(), Fault> {
     answer(cx, xdg)
 }
 
+/// The window `xdg` named as its parent. One of another client's that is no
+/// longer to be had, or is `xdg` itself, is forgotten.
+fn parent(cx: &mut Cx<'_>, xdg: XdgId) -> Option<WindowRef> {
+    let client = cx.client;
+    let own = |xdg| WindowRef { client, xdg };
+    let number = match toplevel(cx, xdg)?.parent? {
+        Above::Own(parent) => return Some(own(parent)),
+        Above::Foreign(number) => number,
+    };
+    let found = cx.shared.foreign.window(number);
+    let found = found.filter(|&w| w != own(xdg));
+    if found.is_none() {
+        toplevel(cx, xdg)?.parent = None;
+    }
+    found
+}
+
 fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     if let Some(decoration) = toplevel(cx, xdg).and_then(|t| t.decoration) {
         return Err(Fault::protocol(
@@ -208,6 +226,8 @@ fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
         ));
     }
     unmap(cx, xdg)?;
+    let client = cx.client;
+    cx.shared.foreign.window_gone(WindowRef { client, xdg });
     if let Some(x) = cx.resources.shell.get_mut(xdg) {
         x.reset();
         x.kind = Kind::Bare;

@@ -75,6 +75,7 @@ pub struct Shared {
     /// How many dmabufs have been made: their serials.
     pub imports: u64,
     pub tokens: Tokens,
+    pub foreign: Foreign,
     /// What the pointer should look like, and whether that changed.
     pub cursor: Cursor,
     pub cursor_changed: bool,

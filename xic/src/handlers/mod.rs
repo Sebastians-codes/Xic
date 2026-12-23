@@ -19,6 +19,7 @@ pub mod ext_output_image_capture_source_manager_v1;
 pub mod ext_session_lock_manager_v1;
 pub mod ext_session_lock_surface_v1;
 pub mod ext_session_lock_v1;
+pub(crate) mod foreign;
 pub mod wl_buffer;
 pub mod wl_callback;
 pub mod wl_compositor;
@@ -94,6 +95,14 @@ pub mod zwp_primary_selection_source_v1;
 pub mod zwp_relative_pointer_manager_v1;
 pub mod zwp_relative_pointer_v1;
 pub mod zxdg_decoration_manager_v1;
+pub mod zxdg_exported_v1;
+pub mod zxdg_exported_v2;
+pub mod zxdg_exporter_v1;
+pub mod zxdg_exporter_v2;
+pub mod zxdg_imported_v1;
+pub mod zxdg_imported_v2;
+pub mod zxdg_importer_v1;
+pub mod zxdg_importer_v2;
 pub mod zxdg_output_manager_v1;
 pub mod zxdg_output_v1;
 pub mod zxdg_toplevel_decoration_v1;
@@ -198,6 +207,14 @@ pub fn request(
         Iface::WpContentTypeV1 => route!(wp_content_type_v1),
         Iface::XdgWmDialogV1 => route!(xdg_wm_dialog_v1),
         Iface::XdgDialogV1 => route!(xdg_dialog_v1),
+        Iface::ZxdgExporterV1 => route!(zxdg_exporter_v1),
+        Iface::ZxdgImporterV1 => route!(zxdg_importer_v1),
+        Iface::ZxdgExportedV1 => route!(zxdg_exported_v1),
+        Iface::ZxdgImportedV1 => route!(zxdg_imported_v1),
+        Iface::ZxdgExporterV2 => route!(zxdg_exporter_v2),
+        Iface::ZxdgImporterV2 => route!(zxdg_importer_v2),
+        Iface::ZxdgExportedV2 => route!(zxdg_exported_v2),
+        Iface::ZxdgImportedV2 => route!(zxdg_imported_v2),
         Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
         Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
         Iface::ZwpPrimarySelectionDeviceManagerV1 => {

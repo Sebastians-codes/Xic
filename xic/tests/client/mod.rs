@@ -218,6 +218,9 @@ pub enum Seen {
     ShellLocked(u32),
     Scale(u32),
     Token(String),
+    /// An exported window's handle, and an import whose window is gone.
+    Handle(String),
+    ForeignGone(u32),
     Cancelled(u32),
     /// What a screen capture's session or frame said.
     Capture(u32, Heard),

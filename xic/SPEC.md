@@ -49,7 +49,8 @@ the M2 layout spec and the default `config.rs`.
 
 - A float lies above the strip and does not scroll with it; focusing or
   clicking one raises it. It is not counted by auto-full or "no wasted space".
-- A window that names a parent, or takes only one size, floats by itself,
+- A window that names a parent, its own app's or one another app handed it as
+  to a portal's file chooser, or takes only one size, floats by itself,
   centred on its parent at its own size. Closed, it gives the parent the focus
   back. A window asking for fullscreen never does.
 - Mod+V puts a window back next to where it left the strip; floating again, it
