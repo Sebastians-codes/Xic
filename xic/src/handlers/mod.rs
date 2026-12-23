@@ -4,6 +4,10 @@
 
 pub mod ext_background_effect_manager_v1;
 pub mod ext_background_effect_surface_v1;
+pub mod ext_data_control_device_v1;
+pub mod ext_data_control_manager_v1;
+pub mod ext_data_control_offer_v1;
+pub mod ext_data_control_source_v1;
 pub mod ext_idle_notification_v1;
 pub mod ext_idle_notifier_v1;
 pub mod ext_image_capture_source_v1;
@@ -141,6 +145,10 @@ pub fn request(
         Iface::ExtImageCopyCaptureFrameV1 => {
             route!(ext_image_copy_capture_frame_v1)
         }
+        Iface::ExtDataControlManagerV1 => route!(ext_data_control_manager_v1),
+        Iface::ExtDataControlDeviceV1 => route!(ext_data_control_device_v1),
+        Iface::ExtDataControlSourceV1 => route!(ext_data_control_source_v1),
+        Iface::ExtDataControlOfferV1 => route!(ext_data_control_offer_v1),
         Iface::ExtImageCopyCaptureManagerV1 => {
             route!(ext_image_copy_capture_manager_v1)
         }

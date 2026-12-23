@@ -399,6 +399,11 @@ impl TestClient {
             }
             let seen = match iface {
                 Iface::WlDataSource => input::source(object, &mut message, &mut self.fds),
+                Iface::ExtDataControlDeviceV1
+                | Iface::ExtDataControlSourceV1
+                | Iface::ExtDataControlOfferV1 => {
+                    input::control(iface, object, &mut message, &mut self.fds)
+                }
                 _ => events::parse(iface, object, message.opcode, &mut message.args),
             };
             if let Some(Seen::Deleted(id)) = seen {

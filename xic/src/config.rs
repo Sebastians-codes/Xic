@@ -1,10 +1,17 @@
 //! All settings, as Rust: change and recompile. Features are switched by the
 //! `const` bools here.
 
+mod pictures;
+
 use crate::input::bindings::Spawn;
 use std::time::Duration;
 
 use layout::{MonitorId, Point};
+
+pub use pictures::{
+    CAPTURE_VARIABLE, CAPTURER, CHOOSER, POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE,
+    SCREENCAST,
+};
 
 /// A monitor's make, model and serial.
 pub type Home = (&'static str, &'static str, &'static str);
@@ -140,25 +147,6 @@ macro_rules! xiq {
     };
 }
 
-/// A screenshot into `~/Pictures/Screenshots`, `$f`, taken by `$take`, whose
-/// `c` runs a program on the capture socket; told of if `notify-send` is
-/// there.
-macro_rules! screenshot {
-    ($take:literal) => {
-        &[
-            "sh",
-            "-c",
-            concat!(
-                "c() { WAYLAND_DISPLAY=\"$XIC_CAPTURE_DISPLAY\" \"$@\"; }; ",
-                "d=\"${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots\"; mkdir -p \"$d\" || exit; ",
-                "f=\"$d/xic-$(date +%Y%m%d-%H%M%S).png\"; ",
-                $take,
-                " || exit; command -v notify-send >/dev/null && notify-send -i \"$f\" Screenshot \"$f\"; :"
-            ),
-        ]
-    };
-}
-
 /// What the program binds of SPEC.md run.
 pub fn command(spawn: Spawn) -> &'static [&'static str] {
     match spawn {
@@ -188,15 +176,10 @@ pub fn command(spawn: Spawn) -> &'static [&'static str] {
         Spawn::PlayPause => xiq!("media play-pause"),
         Spawn::NextSong => xiq!("media next"),
         Spawn::PreviousSong => xiq!("media previous"),
-        Spawn::Screenshot => screenshot!("g=$(c slurp) || exit; c grim -g \"$g\" \"$f\""),
-        Spawn::ScreenshotScreen => screenshot!("c grim \"$f\""),
+        Spawn::Screenshot => &pictures::AREA,
+        Spawn::ScreenshotScreen => &pictures::SCREEN,
     }
 }
-
-/// Set for the screenshot binds: the portal's socket, the one through which
-/// grim may capture the screen and slurp draw over it. `WAYLAND_DISPLAY`
-/// stays ours, so nothing else they run is privileged.
-pub const CAPTURE_VARIABLE: &str = "XIC_CAPTURE_DISPLAY";
 
 /// A script xic runs, as `sh FILE ready`, once it serves clients and X11: how
 /// the session's environment reaches systemd and D-Bus
@@ -385,32 +368,6 @@ pub const SESSION: [Privileged; 1] = [Privileged {
     way: Way::Handed,
 }];
 
-/// Started with a session that has a D-Bus session bus of its own: screenshots,
-/// and screen sharing should ours fail. `-r` takes the bus name from one left over.
-pub const PORTAL: Privileged = Privileged {
-    name: "the screen-share portal",
-    argv: &["/usr/lib/xdg-desktop-portal-wlr", "-r"],
-    enabled: SCREEN_CAPTURE,
-    keep: Keep::Running,
-    way: Way::Listening,
-};
-
-/// Our own, for screen sharing: this same program, whatever has been installed
-/// since. The desktop's `xic-portals.conf` says which of the two is asked.
-/// Without a session bus of its own, xic starts it if [`PORTAL_VARIABLE`] says
-/// `own`.
-pub const SCREENCAST: Privileged = Privileged {
-    name: "xic's own screen-share portal",
-    argv: &["/proc/self/exe", "portal"],
-    enabled: SCREEN_CAPTURE,
-    keep: Keep::Running,
-    way: Way::Listening,
-};
-pub const PORTAL_VARIABLE: &str = "XIC_PORTAL";
-
-/// Has the user click the monitor to share, and prints its connector.
-pub const CHOOSER: [&str; 5] = ["slurp", "-o", "-r", "-f", "%o"];
-
 /// How programs reach the compositor xic itself runs under, taken from
 /// everything it starts: nothing in xic may drive the host.
 pub const HOST_VARIABLES: [&str; 6] = [
@@ -433,6 +390,9 @@ pub const SHELL_PROTOCOL: bool = true;
 /// Whether programs xic trusts may capture the screen
 /// (`ext-image-copy-capture-v1`), and the portal for it is started.
 pub const SCREEN_CAPTURE: bool = true;
+
+/// The clipboard for tools without a window, on trusted sockets only.
+pub const DATA_CONTROL: bool = true;
 
 /// Whether xic locks the screen (`ext-session-lock-v1`).
 pub const SESSION_LOCK: bool = true;

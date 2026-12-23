@@ -27,6 +27,7 @@ packages; their license headers must stay intact.
 | ext-session-lock-v1.xml | ext_session_lock_manager_v1 1 | wayland-protocols staging | the lock screen, for programs xic starts |
 | ext-image-capture-source-v1.xml | ext_image_capture_source_v1 1, ext_output_image_capture_source_manager_v1 1 | wayland-protocols staging | what can be captured: monitors |
 | ext-image-copy-capture-v1.xml | ext_image_copy_capture_manager_v1 1 | wayland-protocols staging | screenshots and screen sharing, for the portal |
+| ext-data-control-v1.xml | ext_data_control_manager_v1 1 | wayland-protocols staging | the clipboard without a window, for the screenshot binds |
 | ext-idle-notify-v1.xml | ext_idle_notifier_v1 2 | wayland-protocols staging | hearing that the user does nothing |
 | idle-inhibit-unstable-v1.xml | zwp_idle_inhibit_manager_v1 1 | wayland-protocols unstable | a surface in sight keeping the user from counting as idle |
 | xdg-output-unstable-v1.xml | zxdg_output_manager_v1 3 | wayland-protocols unstable | where each monitor lies and its logical size |

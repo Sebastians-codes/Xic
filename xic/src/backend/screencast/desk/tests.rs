@@ -210,3 +210,83 @@ fn it_says_what_it_can_do() {
     let acts = hear(&mut desk, &all);
     assert!(matches!(&acts[..], [Act::Say(m)] if m.signature == "a{sv}"));
 }
+
+fn shot(member: &str, options: impl FnOnce(&mut Writer)) -> Message {
+    call(PATH, SHOT, member).with("ossa{sv}", |w| {
+        ["/request/one", "app", ""].iter().for_each(|s| w.string(s));
+        w.array(8, options);
+    })
+}
+
+fn target(target: u32) -> Message {
+    shot("Screenshot", |w| {
+        entry(w, "target", "u", |w| w.uint(target))
+    })
+}
+
+fn take(shot: u64, want: Want) -> [Act; 1] {
+    [Act::Take { shot, want }]
+}
+
+#[test]
+fn a_screenshot_is_of_the_screen_or_of_an_area_and_told_by_its_file() {
+    let mut desk = Desk::default();
+    let plain = shot("Screenshot", |_| {});
+    assert_eq!(hear(&mut desk, &plain), take(1, Want::Screen));
+    let asks = |w: &mut Writer| entry(w, "interactive", "b", |w| w.boolean(true));
+    let interactive = shot("Screenshot", asks);
+    assert_eq!(hear(&mut desk, &interactive), take(2, Want::Area));
+    assert_eq!(hear(&mut desk, &target(1)), take(3, Want::Screen));
+    assert_eq!(hear(&mut desk, &target(4)), take(4, Want::Area));
+    let mut acts = Vec::new();
+    desk.took(1, Ok(Taken::Picture("file:///a.png".into())), &mut acts);
+    assert_eq!(response(&acts), 0);
+    let [Act::Say(said)] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    let mut read = said.arguments();
+    read.uint().unwrap();
+    let mut results = read.array(b'{').unwrap();
+    results.pad(8).unwrap();
+    let told = [results.string(), results.variant(), results.string()];
+    assert_eq!(told.map(Result::unwrap), ["uri", "s", "file:///a.png"]);
+}
+
+#[test]
+fn a_colour_is_told_as_three_numbers() {
+    let mut desk = Desk::default();
+    let pick = shot("PickColor", |_| {});
+    assert_eq!(hear(&mut desk, &pick), take(1, Want::Colour));
+    let mut acts = Vec::new();
+    desk.took(1, Ok(Taken::Colour([1.0, 0.0, 0.5])), &mut acts);
+    let [Act::Say(said)] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    let numbers = [1.0_f64, 0.0, 0.5].map(f64::to_le_bytes).concat();
+    assert!(said.body.ends_with(&numbers));
+    let mut whole = said.arguments();
+    whole.uint().unwrap();
+    whole.skip("a{sv}").unwrap();
+    assert!(whole.is_empty());
+}
+
+#[test]
+fn a_shot_taken_back_ends_and_a_late_one_is_not_told() {
+    let mut desk = Desk::default();
+    hear(&mut desk, &target(4));
+    let acts = hear(&mut desk, &call("/request/one", REQUEST, "Close"));
+    assert_eq!((response(&acts), &acts[0]), (1, &Act::End(1)));
+    let mut late = Vec::new();
+    desk.took(1, Err(Response::Failed), &mut late);
+    assert_eq!(late, []);
+}
+
+#[test]
+fn rejects_shots_of_windows_and_more_than_anyone_needs() {
+    let mut desk = Desk::default();
+    assert_eq!(response(&hear(&mut desk, &target(2))), 2);
+    for number in 1..=4 {
+        assert_eq!(hear(&mut desk, &target(1)), take(number, Want::Screen));
+    }
+    assert_eq!(response(&hear(&mut desk, &target(1))), 2);
+}

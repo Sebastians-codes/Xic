@@ -26,6 +26,11 @@ impl Writer {
         self.uint(value.cast_unsigned());
     }
 
+    pub fn double(&mut self, value: f64) {
+        self.pad(8);
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
     pub fn boolean(&mut self, value: bool) {
         self.uint(u32::from(value));
     }

@@ -150,6 +150,10 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         ext_image_copy_capture_session_v1,
         ext_image_copy_capture_frame_v1,
         ext_image_copy_capture_cursor_session_v1,
+        ext_data_control_manager_v1,
+        ext_data_control_device_v1,
+        ext_data_control_source_v1,
+        ext_data_control_offer_v1,
     );
     assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
     let mut random = Random(0x9e37_79b9_7f4a_7c15);

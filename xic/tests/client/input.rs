@@ -118,3 +118,43 @@ impl TestClient {
         id
     }
 }
+
+/// What a clipboard tool hears.
+pub fn control(
+    iface: Iface,
+    object: u32,
+    message: &mut Message<'_>,
+    fds: &mut Vec<OwnedFd>,
+) -> Option<Seen> {
+    use wire::proto::{
+        ext_data_control_device_v1 as device, ext_data_control_offer_v1 as offer,
+        ext_data_control_source_v1 as source,
+    };
+    let (opcode, args) = (message.opcode, &mut message.args);
+    match iface {
+        Iface::ExtDataControlSourceV1 => match source::Event::parse(opcode, args).unwrap() {
+            source::Event::Send { mime_type, fd } => {
+                fds.push(fd);
+                Some(Seen::Send {
+                    source: object,
+                    kind: mime_type.to_owned(),
+                })
+            }
+            source::Event::Cancelled => Some(Seen::Cancelled(object)),
+        },
+        Iface::ExtDataControlOfferV1 => match offer::Event::parse(opcode, args).unwrap() {
+            offer::Event::Offer { mime_type } => Some(Seen::Offered {
+                offer: object,
+                kind: mime_type.to_owned(),
+            }),
+        },
+        _ => match device::Event::parse(opcode, args).unwrap() {
+            device::Event::DataOffer { id } => {
+                Some(Seen::Introduced(id, Iface::ExtDataControlOfferV1))
+            }
+            device::Event::Selection { id } => Some(Seen::Selection(id)),
+            device::Event::PrimarySelection { id } => Some(Seen::Primary(id)),
+            _ => None,
+        },
+    }
+}

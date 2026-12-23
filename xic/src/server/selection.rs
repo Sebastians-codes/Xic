@@ -2,9 +2,12 @@
 //! between xic's clients, and shared with the host. Contents are never kept;
 //! the one who asks hands a descriptor to the one who has them.
 
+mod control;
+
 use std::os::fd::OwnedFd;
 
 use wire::conn::FDS_PER_SEND;
+use wire::proto::ext_data_control_source_v1 as control_source;
 use wire::proto::zwp_primary_selection_device_v1 as primary_device;
 use wire::proto::zwp_primary_selection_offer_v1 as primary_offer;
 use wire::proto::zwp_primary_selection_source_v1 as primary_source;
@@ -62,6 +65,9 @@ pub enum Origin {
     Gone,
 }
 
+/// What a selection offers, and whence.
+type Offered = (Origin, Vec<String>);
+
 /// Something asked of a selection that involves someone else.
 #[derive(Debug)]
 pub enum Clipboard {
@@ -70,6 +76,10 @@ pub enum Clipboard {
         board: Board,
         replaced: Option<Selection>,
     },
+    /// Who has the keyboard now is to be told of what is there.
+    Show(Board),
+    /// A clipboard tool is new.
+    Greet,
     /// Write the contents of this type into the descriptor.
     Paste {
         board: Board,
@@ -197,11 +207,7 @@ impl Cx<'_> {
     pub fn offer_selections(&mut self) -> Result<(), Fault> {
         if self.focused() && !self.shared.lock.covered() {
             for board in [Board::Clipboard, Board::Primary] {
-                let asked = &mut self.shared.boards.asked;
-                asked.push(Clipboard::Changed {
-                    board,
-                    replaced: None,
-                });
+                self.shared.boards.asked.push(Clipboard::Show(board));
             }
         }
         Ok(())
@@ -229,7 +235,9 @@ impl Cx<'_> {
     }
 
     pub fn cancel(&mut self, board: Board, source: u32) -> Result<(), Fault> {
+        let tool = matches!(self.resources.data(source), Data::ControlSource(..));
         self.send(source, |out| match board {
+            _ if tool => control_source::ev::cancelled(out, source),
             Board::Clipboard => wl_data_source::ev::cancelled(out, source),
             Board::Primary => primary_source::ev::cancelled(out, source),
         })
@@ -269,7 +277,9 @@ impl Cx<'_> {
         kind: &str,
         into: OwnedFd,
     ) -> Result<(), Fault> {
+        let tool = matches!(self.resources.data(source), Data::ControlSource(..));
         self.send(source, |out| match board {
+            _ if tool => control_source::ev::send(out, source, kind, into),
             Board::Clipboard => wl_data_source::ev::send(out, source, kind, into),
             Board::Primary => primary_source::ev::send(out, source, kind, into),
         })
@@ -278,11 +288,13 @@ impl Cx<'_> {
 
 impl Server {
     /// The types the selection offers, if its owner still has it.
-    fn offered(&self, board: Board) -> Option<(Origin, Vec<String>)> {
+    fn offered(&self, board: Board) -> Option<Offered> {
         match self.shared.boards.owner(board)? {
             Owner::Host(types) => Some((Origin::Host, types.clone())),
             Owner::Client(s) => match self.client(s.client)?.resources.data(s.source) {
-                Data::Source(_, types) => Some((Origin::Client(*s), types.clone())),
+                Data::Source(_, types) | Data::ControlSource(_, types) => {
+                    Some((Origin::Client(*s), types.clone()))
+                }
                 _ => None,
             },
         }
@@ -330,7 +342,16 @@ impl Server {
         self.serve_drag();
         while let Some(asked) = self.shared.boards.asked.pop() {
             match asked {
-                Clipboard::Changed { board, replaced } => self.announce(board, replaced),
+                Clipboard::Changed { board, replaced } => {
+                    self.announce(board, replaced);
+                    self.tell_tools(board);
+                }
+                Clipboard::Show(board) => {
+                    self.show(board);
+                    // Those who missed one while the screen was locked.
+                    self.greet_tools();
+                }
+                Clipboard::Greet => self.greet_tools(),
                 Clipboard::Paste {
                     board,
                     from,
@@ -368,10 +389,17 @@ impl Server {
     fn announce(&mut self, board: Board, replaced: Option<Selection>) {
         if let Some(old) = replaced {
             self.on_client(old.client, |cx| match cx.resources.data(old.source) {
-                Data::Source(of, _) if *of == board => cx.cancel(board, old.source),
+                Data::Source(of, _) | Data::ControlSource(Some(of), _) if *of == board => {
+                    cx.cancel(board, old.source)
+                }
                 _ => Ok(()),
             });
         }
+        self.show(board);
+    }
+
+    /// Tells who has the keyboard.
+    fn show(&mut self, board: Board) {
         // The lock screen hears of none; see `offer_selections`.
         let Some(client) = self.typing().filter(|_| !self.locked()) else {
             return;

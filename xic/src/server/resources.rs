@@ -61,6 +61,11 @@ pub enum Data {
     Device(Board),
     /// A data or primary source and the types it offers.
     Source(Board, Vec<String>),
+    /// An `ext_data_control_device_v1`, and whether it was told of the
+    /// selections; a source of one, the selection it was used for and the
+    /// types it offers.
+    ControlDevice(bool),
+    ControlSource(Option<Board>, Vec<String>),
     /// An offer made to this client.
     Offer(Board, Origin),
     /// A `zwp_linux_buffer_params_v1` and the planes it has.

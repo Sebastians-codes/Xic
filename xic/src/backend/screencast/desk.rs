@@ -1,10 +1,15 @@
 //! The desk the desktop portal comes to: what it asks over the message bus
-//! about sharing screens, and what it is answered. Pure: messages in, what
+//! about sharing screens and taking pictures of them, and what it is answered. Pure: messages in, what
 //! is to be done out.
+
+mod shots;
 
 use dbus::message::NO_REPLY;
 use dbus::write::Writer;
 use dbus::{Kind, Malformed, Message};
+
+use shots::{SHOT, Shot};
+pub use shots::{Taken, Want};
 
 pub const NAME: &str = "org.freedesktop.impl.portal.desktop.xic";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -57,7 +62,12 @@ pub enum Act {
         session: u64,
         pointer: bool,
     },
-    /// Nobody watches this one any more.
+    /// Take a still picture, then [`Desk::took`].
+    Take {
+        shot: u64,
+        want: Want,
+    },
+    /// Nobody watches or waits for this one any more.
     End(u64),
 }
 
@@ -69,6 +79,31 @@ struct Pending {
     /// Where the asker may take it back.
     request: String,
     quiet: bool,
+}
+
+impl Pending {
+    fn of(call: &Message, request: String) -> Self {
+        Pending {
+            serial: call.serial,
+            sender: call.sender.clone(),
+            request,
+            quiet: call.flags & NO_REPLY != 0,
+        }
+    }
+
+    fn answer(self, response: Response, acts: &mut Vec<Act>, results: impl FnOnce(&mut Writer)) {
+        if self.quiet {
+            return;
+        }
+        let to = Message {
+            kind: Kind::Return,
+            flags: NO_REPLY,
+            reply_serial: Some(self.serial),
+            destination: self.sender,
+            ..Message::default()
+        };
+        acts.push(Act::Say(Box::new(respond(to, response, results))));
+    }
 }
 
 #[derive(Debug)]
@@ -85,6 +120,8 @@ struct Session {
 #[derive(Debug, Default)]
 pub struct Desk {
     sessions: Vec<Session>,
+    shots: Vec<Shot>,
+    /// Sessions and shots so far, which number them.
     made: u64,
 }
 
@@ -189,12 +226,15 @@ impl Desk {
             (CAST, "CreateSession") if own => self.create(call)?,
             (CAST, "SelectSources") if own => self.select(call, acts)?,
             (CAST, "Start") if own => return self.start(call, acts),
+            (SHOT, "Screenshot" | "PickColor") if own && call.signature == "ossa{sv}" => {
+                return self.take(call, acts);
+            }
             (PROPERTIES, "Get") if own && call.signature == "ss" => property(call)?,
             (PROPERTIES, "GetAll") if own && call.signature == "s" => {
-                let known = call.arguments().string()? == CAST;
+                let facts = facts(call.arguments().string()?);
                 answer(call).with("a{sv}", |w| {
                     w.array(8, |w| {
-                        for (name, value) in FACTS.iter().filter(|_| known) {
+                        for (name, value) in facts {
                             entry(w, name, "u", |w| w.uint(*value));
                         }
                     });
@@ -260,12 +300,7 @@ impl Desk {
             return Ok(Some(respond(answer(call), Response::Failed, |_| {})));
         };
         session.started = true;
-        session.starting = Some(Pending {
-            serial: call.serial,
-            sender: call.sender.clone(),
-            request,
-            quiet: call.flags & NO_REPLY != 0,
-        });
+        session.starting = Some(Pending::of(call, request));
         acts.push(Act::Share {
             session: session.number,
             pointer: session.pointer,
@@ -286,10 +321,11 @@ impl Desk {
 
     /// The asker no longer waits for a start.
     fn take_back(&mut self, call: &Message, acts: &mut Vec<Act>) -> Message {
-        let waits = |s: &&Session| {
-            let pending = s.starting.as_ref();
-            pending.is_some_and(|p| p.request == call.path && p.sender == call.sender)
-        };
+        let theirs = |p: &Pending| p.request == call.path && p.sender == call.sender;
+        if self.untake(theirs, acts) {
+            return answer(call);
+        }
+        let waits = |s: &&Session| s.starting.as_ref().is_some_and(theirs);
         let Some(number) = self.sessions.iter().find(waits).map(|s| s.number) else {
             return fault(call, "UnknownObject", "no such request");
         };
@@ -310,23 +346,13 @@ impl Desk {
         let Some(pending) = session.and_then(|s| s.starting.take()) else {
             return;
         };
-        if pending.quiet {
-            return;
-        }
-        let to = Message {
-            kind: Kind::Return,
-            flags: NO_REPLY,
-            reply_serial: Some(pending.serial),
-            destination: pending.sender,
-            ..Message::default()
-        };
-        acts.push(Act::Say(Box::new(respond(to, response, |w| {
+        pending.answer(response, acts, |w| {
             if let Some(stream) = stream {
                 entry(w, "streams", "a(ua{sv})", |w| streams(w, stream));
                 // Asked again each time: nothing is kept.
                 entry(w, "persist_mode", "u", |w| w.uint(0));
             }
-        }))));
+        });
     }
 
     /// The session's monitor is shared.
@@ -368,6 +394,7 @@ impl Desk {
             return;
         }
         let Ok(Some(name)) = read() else { return };
+        self.untake(|p| p.sender == name, acts);
         self.sessions.retain(|session| {
             let gone = session.owner == name;
             if gone {
@@ -397,11 +424,19 @@ fn streams(w: &mut Writer, stream: Stream) {
     });
 }
 
+fn facts(interface: &str) -> &'static [(&'static str, u32)] {
+    match interface {
+        CAST => &FACTS,
+        SHOT => &shots::FACTS,
+        _ => &[],
+    }
+}
+
 fn property(call: &Message) -> Result<Message, Malformed> {
     let mut read = call.arguments();
     let (interface, name) = (read.string()?, read.string()?);
-    let found = FACTS.iter().find(|(known, _)| *known == name);
-    Ok(match found.filter(|_| interface == CAST) {
+    let found = facts(interface).iter().find(|(known, _)| *known == name);
+    Ok(match found {
         Some((_, value)) => answer(call).with("v", |w| w.variant("u", |w| w.uint(*value))),
         None => fault(call, "UnknownProperty", "no such property"),
     })

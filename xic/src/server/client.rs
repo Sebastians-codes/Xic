@@ -23,6 +23,12 @@ pub struct Client {
 }
 
 impl Client {
+    /// Whether it may have clipboard tools' devices: nobody's objects are
+    /// looked through for one who may not.
+    pub(super) fn controls(&self) -> bool {
+        self.trust != Trust::Untrusted
+    }
+
     pub(super) fn new(number: u64, conn: Conn, trust: Trust) -> Self {
         Client {
             number,

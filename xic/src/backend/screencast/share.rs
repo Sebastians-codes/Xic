@@ -233,7 +233,9 @@ impl Share {
         };
         let most = MOST_BUFFERS.min(MOST_DESCRIPTORS / planes);
         let count = Count {
-            usual: 4,
+            // One a viewer keeps, one on its way there and one being drawn:
+            // with two the rate falls to a third, a fourth adds nothing.
+            usual: 3,
             least: 3,
             most,
         };

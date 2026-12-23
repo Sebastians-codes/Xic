@@ -12,8 +12,9 @@ pub enum Trust {
     Untrusted,
     Trusted,
     /// Reached over the socket made for the screen-share portal, which the
-    /// programs it starts use too: they may capture the screen and place the
-    /// surfaces one chooses a part of it with, no more.
+    /// programs it starts use too, as those of the screenshot binds: they may
+    /// capture the screen, place the surfaces one chooses a part of it with
+    /// and put the picture on the clipboard, no more.
     Portal,
 }
 
@@ -44,10 +45,11 @@ impl Global {
 }
 
 /// The privileged globals the screen-share portal's socket offers.
-const PORTAL: [Iface; 3] = [
+const PORTAL: [Iface; 4] = [
     Iface::ExtOutputImageCaptureSourceManagerV1,
     Iface::ExtImageCopyCaptureManagerV1,
     Iface::ZwlrLayerShellV1,
+    Iface::ExtDataControlManagerV1,
 ];
 
 const fn core(iface: Iface, version: u32, bind: Bind) -> Global {
@@ -212,6 +214,14 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::SCREEN_CAPTURE,
         bind: handlers::ext_image_copy_capture_manager_v1::bind,
     },
+    // And these whatever is copied.
+    Global {
+        iface: Iface::ExtDataControlManagerV1,
+        version: 1,
+        privileged: true,
+        enabled: config::DATA_CONTROL,
+        bind: handlers::ext_data_control_manager_v1::bind,
+    },
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so
@@ -260,6 +270,16 @@ mod tests {
         assert_eq!(names(Trust::Untrusted), [3]);
         // A privileged global the portal has no use for.
         assert_eq!(names(Trust::Portal), [3]);
+    }
+
+    #[test]
+    fn the_clipboard_is_for_tools_on_a_trusted_socket_only() {
+        let sees = |trust| {
+            let mut all = visible(GLOBALS, trust);
+            all.any(|(_, g)| g.iface == Iface::ExtDataControlManagerV1)
+        };
+        assert!(sees(Trust::Trusted) && sees(Trust::Portal));
+        assert!(!sees(Trust::Untrusted));
     }
 
     #[test]

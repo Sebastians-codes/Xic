@@ -2,11 +2,13 @@
 """The driver of scripts/e2e.sh; run by it, inside a session bus of its own."""
 
 import fcntl
+import glob
 import os
 import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -356,6 +358,26 @@ class Session:
             if shot.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise Failed("the screenshot is no PNG")
         self.done("Shift+Print saved a screenshot")
+        self.copied(saved()[0])
+
+    def copied(self, file):
+        """The same picture is on the clipboard."""
+        runtime = os.environ["XDG_RUNTIME_DIR"]
+        sockets = glob.glob(f"{runtime}/xic-*-portal/*")
+        sockets = [s for s in sockets if stat.S_ISSOCK(os.stat(s).st_mode)]
+        if len(sockets) != 1:
+            raise Failed(f"not one capture socket: {sockets}")
+        env = dict(os.environ, WAYLAND_DISPLAY=sockets[0])
+        paste = ["wl-paste", "--no-newline", "--type", "image/png"]
+        with open(file, "rb") as shot:
+            picture = shot.read()
+
+        def pasted():
+            got = subprocess.run(paste, env=env, capture_output=True, timeout=5)
+            return got.stdout == picture
+
+        until("the screenshot to be on the clipboard", pasted)
+        self.done("and put it on the clipboard")
 
     def x11(self):
         """glxgears through xic's satellite, and through one connected to

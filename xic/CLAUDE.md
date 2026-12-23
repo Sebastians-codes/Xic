@@ -300,10 +300,17 @@ about 530 ms: `--pace` draws nothing for its last half second.
 Print and Shift+Print (`config::command`) run slurp and grim with
 `XIC_CAPTURE_DISPLAY` naming the portal's socket, the only way they may
 capture; `WAYLAND_DISPLAY` stays the public one, and neither works while locked.
+Both put the picture on the clipboard with `wl-copy` on that same socket, which
+offers `ext-data-control-v1` (`server/selection/control.rs`): on the public one
+`wl-copy` opens a window to get the focus. Never offer it there: whoever has it
+reads all that is copied. Our portal's streams have three buffers: with two, a
+viewer that keeps pictures for 20 to 45 ms got 44 to 20 of 60 a second, and a
+fourth added nothing.
 The portals get `Trust::Portal` clients through a socket made for them
-(`backend/portal.rs`): ours for screen sharing (`config::SCREENCAST`, `xic
-portal`, `backend/screencast/`), `xdg-desktop-portal-wlr` for screenshots
-(`config::PORTAL`). Ours draws into any buffer no viewer holds, whatever order
+(`backend/portal.rs`): ours for screen sharing and apps' screenshots
+(`config::SCREENCAST`, `xic portal`, `backend/screencast/`), and
+`xdg-desktop-portal-wlr` (`config::PORTAL`), the way back that
+`xic-portals.conf` asks for nothing. Ours draws into any buffer no viewer holds, whatever order
 they come back in: the packaged one tries only the next in line, which halved
 Discord's frame rate, and crashes when stopped with none free. A nested xic
 starts ours with `XIC_PORTAL=own`. PipeWire's records are shared memory whose

@@ -1,13 +1,12 @@
-//! `xic portal`: the process that answers the desktop portal, has the user
-//! choose a monitor and shares it. xic starts it with a socket that may
+//! `xic portal`: the process that answers the desktop portal: it has the user
+//! choose a monitor and shares it, and takes screenshots. xic starts it with a socket that may
 //! capture as its `WAYLAND_DISPLAY`. A share that goes wrong ends alone.
 
-use std::io::{self, Read};
-use std::os::fd::{AsFd, OwnedFd};
+use std::io;
+use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use dbus::{Kind, Message};
@@ -15,6 +14,8 @@ use dbus::{Kind, Message};
 use super::desk::{Act, Desk, NAME, Response, Stream};
 use super::screen::{Heard, Monitor, Screen};
 use super::share::{Said, Share};
+use super::shot::{Shot, Turned};
+use super::tools;
 use crate::backend::child::Child;
 use crate::backend::cpu_time::monotonic;
 use crate::backend::dbus::Bus;
@@ -26,8 +27,6 @@ use crate::log::Level;
 const BUS: &str = "org.freedesktop.DBus";
 /// Take the name from who has it, let others take it, and do not wait for it.
 const NAME_FLAGS: u32 = 1 | 2 | 4;
-/// The most a chooser's answer is read of.
-const LONGEST_ANSWER: u64 = 256;
 
 /// How far a session has come.
 enum Stage {
@@ -56,6 +55,7 @@ struct Service {
     bus: Bus,
     desk: Desk,
     sessions: Vec<Session>,
+    shots: Vec<Shot>,
 }
 
 fn variable(name: &str) -> Option<String> {
@@ -120,8 +120,9 @@ pub fn run() -> io::Result<()> {
         bus,
         desk: Desk::default(),
         sessions: Vec::new(),
+        shots: Vec::new(),
     };
-    crate::log!(Level::Info, "answering for screen sharing");
+    crate::log!(Level::Info, "answering for screen sharing and screenshots");
     let mut polled = PollSet::default();
     loop {
         polled.clear();
@@ -131,6 +132,7 @@ pub fn run() -> io::Result<()> {
             .sessions
             .iter()
             .for_each(|s| s.stage.watch(&mut polled));
+        service.shots.iter().for_each(|s| s.watch(&mut polled));
         let now = monotonic();
         let due = service.sessions.iter().filter_map(|s| s.stage.due(now));
         let wait = due.min().map(|due| due.saturating_sub(now));
@@ -167,25 +169,9 @@ impl Stage {
     }
 }
 
-/// Has the user choose a monitor.
-fn choose() -> io::Result<(Child, UnixStream)> {
-    let (ours, theirs) = UnixStream::pair()?;
-    let [program, arguments @ ..] = &CHOOSER;
-    let mut command = Command::new(program);
-    command.args(arguments).stdin(Stdio::null());
-    command.stdout(Stdio::from(OwnedFd::from(theirs)));
-    Ok((Child::spawn(command)?, ours))
-}
-
 /// The monitor an ended chooser named, if the user chose one.
-fn chosen(mut answer: UnixStream, monitors: &[Monitor]) -> io::Result<Option<Monitor>> {
-    // It has ended, but what it started may still hold the other end.
-    answer.set_nonblocking(true)?;
-    let mut said = Vec::new();
-    match (&mut answer).take(LONGEST_ANSWER).read_to_end(&mut said) {
-        Err(e) if e.kind() != io::ErrorKind::WouldBlock => return Err(e),
-        _ => {}
-    }
+fn chosen(answer: UnixStream, monitors: &[Monitor]) -> io::Result<Option<Monitor>> {
+    let said = tools::answer(answer, tools::LONGEST)?;
     let said = String::from_utf8_lossy(&said);
     let found = monitors.iter().find(|m| m.name == said.trim());
     Ok(found.cloned())
@@ -230,7 +216,25 @@ impl Service {
             }
             self.act(acts)?;
         }
+        self.shoot()?;
         Ok(true)
+    }
+
+    /// Goes on with the still pictures.
+    fn shoot(&mut self) -> io::Result<()> {
+        let mut acts = Vec::new();
+        for shot in std::mem::take(&mut self.shots) {
+            let number = shot.number;
+            match shot.turn() {
+                Ok(Turned::On(shot)) => self.shots.push(shot),
+                Ok(Turned::Over(got)) => self.desk.took(number, got, &mut acts),
+                Err(error) => {
+                    crate::log!(Level::Warn, "no picture: {error}");
+                    self.desk.took(number, Err(Response::Failed), &mut acts);
+                }
+            }
+        }
+        self.act(acts)
     }
 
     fn act(&mut self, acts: Vec<Act>) -> io::Result<()> {
@@ -238,7 +242,17 @@ impl Service {
         for act in acts {
             match act {
                 Act::Say(message) => drop(self.bus.send(*message)?),
-                Act::End(number) => self.sessions.retain(|s| s.number != number),
+                Act::End(number) => {
+                    self.sessions.retain(|s| s.number != number);
+                    self.shots.retain(|s| s.number != number);
+                }
+                Act::Take { shot, want } => match Shot::new(shot, want, std::env::temp_dir()) {
+                    Ok(taking) => self.shots.push(taking),
+                    Err(error) => {
+                        crate::log!(Level::Warn, "no picture: {error}");
+                        self.desk.took(shot, Err(Response::Failed), &mut failed);
+                    }
+                },
                 Act::Share { session, pointer } => {
                     let opened = UnixStream::connect(&self.places.wayland).and_then(Screen::new);
                     match opened {
@@ -271,7 +285,7 @@ impl Service {
                 if screen.hear() != Some(Heard::Monitors) {
                     return Ok(on(Stage::Looking(screen)));
                 }
-                let (child, answer) = choose()?;
+                let (child, answer) = tools::ask(&CHOOSER)?;
                 Stage::Choosing(screen, child, answer)
             }
             Stage::Choosing(mut screen, mut child, answer) => {

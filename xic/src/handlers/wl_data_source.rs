@@ -7,7 +7,8 @@ use wire::proto::wl_display;
 use crate::server::{Board, Cx, DISPLAY, Data, Fault, MOST_TYPES, Object, Selection};
 
 pub(super) fn offer(cx: &mut Cx<'_>, id: u32, kind: &str) -> Result<(), Fault> {
-    let Some(Data::Source(_, types)) = cx.resources.data_mut(id) else {
+    let data = cx.resources.data_mut(id);
+    let Some(Data::Source(_, types) | Data::ControlSource(_, types)) = data else {
         return Err(Fault::invalid_object(id, "not a source"));
     };
     if types.len() >= MOST_TYPES {
