@@ -24,6 +24,9 @@ struct App {
     c: TestClient,
     pointer: u32,
     surface: u32,
+    toplevel: u32,
+    /// A buffer as large as the screen.
+    full: u32,
 }
 
 fn screen() -> EventLoop {
@@ -45,8 +48,9 @@ fn open(server: &mut EventLoop) -> App {
     c.pump(server);
     c.acknowledge(window.xdg);
     let (w, h) = (360, 560);
-    let bytes = (w * h * 4) as usize;
-    let pool = c.pool(s.graphics, pool_file(bytes as u64), bytes as i32);
+    let bytes = SCREEN.w * SCREEN.h * 4;
+    let pool = c.pool(s.graphics, pool_file(bytes as u64), bytes);
+    let full = c.buffer_in(pool, [0, SCREEN.w, SCREEN.h, SCREEN.w * 4], 1);
     let buffer = c.buffer_in(pool, [0, w, h, w * 4], 1);
     c.attach(window.surface, Some(buffer));
     c.commit(window.surface);
@@ -55,6 +59,8 @@ fn open(server: &mut EventLoop) -> App {
         c,
         pointer,
         surface: window.surface,
+        toplevel: window.toplevel,
+        full,
     }
 }
 
@@ -250,4 +256,56 @@ fn a_lock_is_let_go_as_the_focus_leaves_and_holds_again_as_it_comes_back() {
         "{:?}",
         game.c.seen
     );
+}
+
+#[test]
+fn a_hand_on_the_mouse_gives_no_window_the_focus_as_it_slides_past() {
+    let (mut server, _apps) = apps(5);
+    for _ in 0..4 {
+        with_super(&mut server, key::H);
+    }
+    settle(&mut server);
+    for _ in 0..3 {
+        with_super(&mut server, key::L);
+    }
+    let focus = server.desktop().layout().focus();
+    server.advance(Duration::from_millis(50));
+    send(&mut server, Event::Frame);
+    let (x, y) = pointer(&mut server);
+    send(&mut server, Event::Pointer { x: x + 1, y });
+    assert_eq!(server.desktop().layout().focus(), focus, "mid-slide");
+    settle(&mut server);
+    send(&mut server, Event::Pointer { x, y });
+    assert_eq!(server.desktop().layout().focus(), focus, "at rest");
+}
+
+#[test]
+fn a_fullscreen_game_gets_its_lock_back_as_a_key_returns_to_it() {
+    let (mut server, mut apps) = apps(2);
+    let game = &mut apps[1];
+    let toplevel = game.toplevel;
+    game.c
+        .send(|out| wire::proto::xdg_toplevel::req::set_fullscreen(out, toplevel, None));
+    game.c.roundtrip(&mut server);
+    game.c.attach(game.surface, Some(game.full));
+    game.c.commit(game.surface);
+    game.c.roundtrip(&mut server);
+    settle(&mut server);
+    let [_, lock] = game.c.constrain(true, game.surface, game.pointer, false);
+    game.c.roundtrip(&mut server);
+    assert!(game.c.seen.contains(&Seen::Hold(lock, true)));
+    for wait in [true, false] {
+        game.c.seen.clear();
+        with_super(&mut server, key::H);
+        if wait {
+            settle(&mut server);
+        }
+        game.c.roundtrip(&mut server);
+        assert!(game.c.seen.contains(&Seen::Hold(lock, false)));
+        with_super(&mut server, key::L);
+        settle(&mut server);
+        game.c.roundtrip(&mut server);
+        let held = game.c.seen.contains(&Seen::Hold(lock, true));
+        assert!(held, "waited {wait}: {:?}", game.c.seen);
+    }
 }

@@ -245,7 +245,8 @@ leaving it covers the monitor as before.
   mouse, nor when a window opens or closes by itself. The jump gives no focus,
   scrolls nothing and shows no hidden pointer; no relative motion is sent. A
   lock in the window left is let go first, one in the window reached holds as
-  ever. Nested, the host's own pointer stays where it is.
+  ever, also where this same key had taken the pointer back. While windows
+  slide, moving the mouse gives no focus to one only passing under it. Nested, the host's own pointer stays where it is.
 
 ## Screenshots
 

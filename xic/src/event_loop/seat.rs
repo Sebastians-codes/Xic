@@ -172,9 +172,11 @@ impl EventLoop {
         if let Some((x, y)) = self.server.shared.warp.take() {
             self.desktop.warp(Point { x, y });
         }
-        // Carried away from what the user took it back from.
-        if let (true, Some(at)) = (self.desktop.take_jump(), self.desktop.pointer()) {
-            self.user_moved(Event::Pointer { x: at.x, y: at.y });
+        // A key that took the focus elsewhere: the window it reached holds
+        // the pointer as ever, though the same key took it back just now.
+        // None does without the keyboard, so none takes it early.
+        if self.desktop.take_jump() {
+            self.server.readmit_all();
         }
         self.drag_across_the_edge();
         self.follow_pointer();
