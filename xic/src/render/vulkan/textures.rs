@@ -51,6 +51,8 @@ pub struct Textures {
     pub set: vk::DescriptorSet,
     sampler: vk::Sampler,
     slots: Vec<Texture>,
+    /// Let go while the frame was recorded, and freed once it is submitted.
+    parted: Vec<Texture>,
     staging: Option<Buffer>,
     /// Frees what is let go, off the loop.
     importer: Importer,
@@ -70,6 +72,7 @@ impl Drop for Textures {
         for slot in 0..self.slots.len() as u32 {
             self.discard(slot);
         }
+        self.free_discarded();
         // SAFETY: our own objects (null ones are ignored); destroying the pool
         // frees the set.
         unsafe {
@@ -90,6 +93,7 @@ impl Textures {
             set: vk::DescriptorSet::null(),
             sampler: vk::Sampler::null(),
             slots: (0..SLOTS).map(|_| Texture::default()).collect(),
+            parted: Vec::with_capacity(SLOTS as usize),
             staging: None,
             importer,
             imports: Imports::new(device),
@@ -107,19 +111,30 @@ impl Textures {
         self.imports.available()
     }
 
-    /// Destroys the texture in a slot. Nothing may be drawing.
+    /// Empties a slot; `free_discarded` destroys what was in it. Nothing may
+    /// be drawing.
     pub fn discard(&mut self, slot: u32) {
         let Some(texture) = self.slots.get_mut(slot as usize) else {
             return;
         };
         let old = std::mem::take(texture);
-        // One made ahead is freed with its buffer, or now if that is gone.
-        if old.ahead.is_some() || old.handles == Handles::default() {
-            return;
+        if old.handles != Handles::default() {
+            self.parted.push(old);
         }
-        // Unused: the last frame has been waited for.
-        if let Err(handles) = self.importer.free(old.handles) {
-            import::destroy(&self.device, handles);
+    }
+
+    /// Has what was discarded destroyed. Only once the frame is submitted:
+    /// the driver would keep the submit waiting for as long as it frees.
+    pub fn free_discarded(&mut self) {
+        for old in self.parted.drain(..) {
+            // One made ahead is freed with its buffer, or now if that is gone.
+            if old.ahead.is_some() {
+                continue;
+            }
+            // Unused: discarded with nothing drawing, and in no frame since.
+            if let Err(handles) = self.importer.free(old.handles) {
+                import::destroy(&self.device, handles);
+            }
         }
     }
 
@@ -166,7 +181,7 @@ impl Textures {
             Found::Made(handles) => (handles, early.cloned()),
             Found::Refused => return Err(Error::NoFrame),
             Found::Nothing => {
-                let order = Order::of(dmabuf).map_err(|_| Error::NoFrame)?;
+                let order = Order::of(dmabuf);
                 (import::texture(&device.memory, &order)?, None)
             }
         };

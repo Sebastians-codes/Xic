@@ -31,7 +31,7 @@ impl Primary for Fake {
 }
 
 fn buffer(serial: u64) -> Dmabuf {
-    let fd = File::open("/dev/null").unwrap().into();
+    let fd = std::sync::Arc::new(File::open("/dev/null").unwrap().into());
     Dmabuf {
         serial,
         width: 2560,

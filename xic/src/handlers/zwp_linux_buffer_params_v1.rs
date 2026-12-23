@@ -3,6 +3,7 @@
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use wire::proto::zwp_linux_buffer_params_v1::{self, Request, error};
 use wire::proto::{Iface, wl_display};
@@ -32,7 +33,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
                 return Err(Fault::protocol(DISPLAY, wl_display::error::NO_MEMORY, why));
             }
             let plane = Plane {
-                fd,
+                fd: Arc::new(fd),
                 offset,
                 stride,
                 counted: Rc::clone(&cx.resources.planes),
@@ -116,15 +117,15 @@ fn create(
     cx.send(id, |out| ev::created(out, id, buffer))
 }
 
-/// Names the buffer `object`, and begins importing it: the driver may take
+/// Names the buffer `object`, and orders its import: the driver may take
 /// far longer than a refresh.
 fn hold(cx: &mut Cx<'_>, object: u32, mut dmabuf: Dmabuf) {
     // Our own count apart, each clone is an import made.
     if Rc::strong_count(&cx.resources.early) <= MOST_AHEAD
         && let Some(importer) = &cx.shared.importer
     {
-        dmabuf.early = importer.begin(&dmabuf).map(|import| Early {
-            import,
+        dmabuf.early = Some(Early {
+            import: importer.order(&dmabuf),
             counted: Rc::clone(&cx.resources.early),
         });
     }

@@ -166,7 +166,7 @@ impl Image {
             h: dmabuf.height,
         };
         let mut image = Self::empty(device, pool, size, true);
-        let order = Order::of(dmabuf).map_err(|_| Error::NoFrame)?;
+        let order = Order::of(dmabuf);
         let made = import::create(
             &device.memory,
             &order,

@@ -44,7 +44,7 @@ fn started() -> (Ahead, Sender<u64>, Receiver<u64>) {
 }
 
 fn buffer() -> Dmabuf {
-    let fd = File::open("/dev/null").unwrap().into();
+    let fd = Arc::new(File::open("/dev/null").unwrap().into());
     Dmabuf {
         serial: 1,
         width: 16,
@@ -61,6 +61,13 @@ fn buffer() -> Dmabuf {
     }
 }
 
+/// The import of a buffer, in a turn that ends with it.
+fn begun(importer: &Importer, buffer: &Dmabuf) -> Arc<Import> {
+    let import = importer.order(buffer);
+    importer.send();
+    import
+}
+
 fn wait(import: &Import) {
     if let Some(fd) = import.unfinished() {
         let mut polled = PollSet::default();
@@ -72,7 +79,7 @@ fn wait(import: &Import) {
 #[test]
 fn an_import_is_waited_for_until_it_is_made_and_not_after() {
     let (ahead, make, _) = started();
-    let import = ahead.importer().begin(&buffer()).unwrap();
+    let import = begun(ahead.importer(), &buffer());
     let told = import.unfinished().expect("not made yet");
     assert!(!poll::ready(told.as_fd()).unwrap());
     assert_eq!(import.found(device()), Found::Nothing);
@@ -87,7 +94,7 @@ fn an_import_is_waited_for_until_it_is_made_and_not_after() {
 #[test]
 fn a_refused_import_ends_the_wait_too() {
     let (ahead, make, _) = started();
-    let import = ahead.importer().begin(&buffer()).unwrap();
+    let import = begun(ahead.importer(), &buffer());
     make.send(0).unwrap();
     wait(&import);
     assert_eq!(import.found(device()), Found::Refused);
@@ -96,7 +103,7 @@ fn a_refused_import_ends_the_wait_too() {
 #[test]
 fn an_import_is_freed_once_the_last_that_shares_it_lets_go() {
     let (ahead, make, frees) = started();
-    let import = ahead.importer().begin(&buffer()).unwrap();
+    let import = begun(ahead.importer(), &buffer());
     make.send(3).unwrap();
     wait(&import);
     let shown = Arc::clone(&import);
@@ -105,17 +112,18 @@ fn an_import_is_freed_once_the_last_that_shares_it_lets_go() {
     ahead.importer().free(handles(9)).unwrap();
     assert_eq!(frees.recv_timeout(LIMIT), Ok(9));
     drop(shown);
+    ahead.importer().send();
     assert_eq!(frees.recv_timeout(LIMIT), Ok(3));
 }
 
 #[test]
 fn a_buffer_gone_before_its_import_is_made_leaves_nothing() {
     let (ahead, make, frees) = started();
-    let first = ahead.importer().begin(&buffer()).unwrap();
-    drop(ahead.importer().begin(&buffer()).unwrap());
+    let first = begun(ahead.importer(), &buffer());
+    drop(begun(ahead.importer(), &buffer()));
     make.send(3).unwrap();
     wait(&first);
-    let last = ahead.importer().begin(&buffer()).unwrap();
+    let last = begun(ahead.importer(), &buffer());
     make.send(4).unwrap();
     wait(&last);
     assert_eq!(last.found(device()), Found::Made(handles(4)), "one skipped");
@@ -129,12 +137,50 @@ fn a_buffer_gone_before_its_import_is_made_leaves_nothing() {
 fn a_renderer_takes_what_it_made_with_it_though_buffers_stay() {
     let (ahead, make, frees) = started();
     let importer = ahead.importer().clone();
-    let import = importer.begin(&buffer()).unwrap();
+    let import = begun(&importer, &buffer());
     make.send(3).unwrap();
     wait(&import);
     drop(ahead);
     assert_eq!(frees.try_iter().collect::<Vec<_>>(), [3]);
     assert_eq!(import.found(device()), Found::Nothing);
-    assert!(importer.begin(&buffer()).is_none(), "nobody to make it");
+    let late = begun(&importer, &buffer());
+    assert!(late.unfinished().is_none(), "nobody to make it");
+    assert_eq!(late.found(device()), Found::Nothing);
     assert_eq!(importer.free(handles(5)), Err(handles(5)));
+}
+
+/// A submit waits for what the thread has the driver do, so a turn's picture
+/// goes first.
+#[test]
+fn the_thread_gets_a_turns_orders_only_at_its_end() {
+    let (ahead, make, frees) = started();
+    let import = ahead.importer().order(&buffer());
+    make.send(3).unwrap();
+    // Straight to the thread: an order sent earlier would be done by then.
+    ahead.importer().free(handles(9)).unwrap();
+    assert_eq!(frees.recv_timeout(LIMIT), Ok(9));
+    assert!(import.unfinished().is_some(), "made during the turn");
+    ahead.importer().send();
+    wait(&import);
+    assert_eq!(import.found(device()), Found::Made(handles(3)));
+    drop(import);
+    ahead.importer().free(handles(9)).unwrap();
+    assert_eq!(frees.recv_timeout(LIMIT), Ok(9), "freed during the turn");
+    ahead.importer().send();
+    assert_eq!(frees.recv_timeout(LIMIT), Ok(3));
+}
+
+/// Closing the last descriptor of a dmabuf frees it, in the driver.
+#[test]
+fn a_buffers_descriptors_are_closed_by_the_thread() {
+    let (ahead, make, _frees) = started();
+    let buffer = buffer();
+    let fd = Arc::downgrade(&buffer.planes[0].fd);
+    let import = begun(ahead.importer(), &buffer);
+    make.send(3).unwrap();
+    wait(&import);
+    drop((buffer, import));
+    assert!(fd.strong_count() > 0, "closed by the loop");
+    drop(ahead);
+    assert_eq!(fd.strong_count(), 0);
 }

@@ -5,9 +5,13 @@
 //! to it; a commit that attaches one not yet made waits for it as for a
 //! fence. What the driver is asked is `Driver`'s, so all else runs without a
 //! GPU. The thread sleeps while there is nothing to make or free.
+//!
+//! NVIDIA's driver serves one call of a device at a time: a frame's submit
+//! waits for an import or a free under way. So what a turn of the loop orders
+//! goes to the thread at its end (`Importer::send`), once its picture is
+//! submitted, and has until the next one.
 
 use std::fs::File;
-use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -16,7 +20,7 @@ use std::thread::JoinHandle;
 use ash::vk;
 
 use crate::backend::{priority, waiter};
-use crate::surface::dmabuf::Dmabuf;
+use crate::surface::dmabuf::{Dmabuf, Plane};
 
 /// The most of one client's buffers that are made ahead and kept so; those
 /// past it are imported when drawn, and let go when no longer shown.
@@ -33,12 +37,14 @@ pub struct Handles {
 /// A plane of an [`Order`].
 #[derive(Debug)]
 pub struct Part {
-    pub fd: OwnedFd,
+    /// Shared with the buffer.
+    pub fd: Arc<OwnedFd>,
     pub offset: u32,
     pub stride: u32,
 }
 
-/// What an import is made from: a dmabuf, with descriptors of its own.
+/// What an import is made from: a dmabuf. Its import keeps it, so that the
+/// thread closes its descriptors last: that can take the driver as long.
 #[derive(Debug)]
 pub struct Order {
     pub width: i32,
@@ -49,21 +55,19 @@ pub struct Order {
 }
 
 impl Order {
-    pub fn of(dmabuf: &Dmabuf) -> io::Result<Self> {
-        let part = |p: &crate::surface::dmabuf::Plane| {
-            Ok::<_, io::Error>(Part {
-                fd: p.fd.try_clone()?,
-                offset: p.offset,
-                stride: p.stride,
-            })
+    pub fn of(dmabuf: &Dmabuf) -> Self {
+        let part = |p: &Plane| Part {
+            fd: Arc::clone(&p.fd),
+            offset: p.offset,
+            stride: p.stride,
         };
-        Ok(Order {
+        Order {
             width: dmabuf.width,
             height: dmabuf.height,
             fourcc: dmabuf.fourcc,
             modifier: dmabuf.modifier,
-            planes: dmabuf.planes.iter().map(part).collect::<io::Result<_>>()?,
-        })
+            planes: dmabuf.planes.iter().map(part).collect(),
+        }
     }
 }
 
@@ -79,7 +83,7 @@ pub trait Driver: Send + 'static {
 enum State {
     /// Not made yet; what is told once it is, if somebody waits.
     Making(Option<File>),
-    Made(Handles),
+    Made(Handles, Order),
     Refused,
     /// The renderer it was made for is gone.
     Gone,
@@ -101,7 +105,7 @@ pub struct Import {
     state: Mutex<State>,
     /// Which renderer it is for.
     by: vk::Device,
-    jobs: Sender<Job>,
+    orders: Orders,
 }
 
 impl Import {
@@ -127,21 +131,21 @@ impl Import {
     pub fn found(&self, device: vk::Device) -> Found {
         match &*self.state() {
             _ if self.by != device => Found::Nothing,
-            State::Made(handles) => Found::Made(*handles),
+            State::Made(handles, _) => Found::Made(*handles),
             State::Refused => Found::Refused,
             State::Making(_) | State::Gone => Found::Nothing,
         }
     }
 
     /// Settles it, telling who waits; what there was to free.
-    fn settle(&self, now: State) -> Option<Handles> {
+    fn settle(&self, now: State) -> Option<(Handles, Order)> {
         match std::mem::replace(&mut *self.state(), now) {
             State::Making(told) => {
                 // One that cannot be told has a full count: it is readable.
                 told.inspect(|told| drop(waiter::tell(told)));
                 None
             }
-            State::Made(handles) => Some(handles),
+            State::Made(handles, order) => Some((handles, order)),
             State::Refused | State::Gone => None,
         }
     }
@@ -149,9 +153,8 @@ impl Import {
 
 impl Drop for Import {
     fn drop(&mut self) {
-        if let Some(handles) = self.settle(State::Gone) {
-            // The thread ends only after taking what was made.
-            let _ = self.jobs.send(Job::Free(handles));
+        if let Some((handles, order)) = self.settle(State::Gone) {
+            add(&self.orders, Job::Free(handles, Some(order)));
         }
     }
 }
@@ -160,35 +163,59 @@ impl Drop for Import {
 enum Job {
     /// Skipped if the buffer is gone by then.
     Make(Weak<Import>, Order),
-    Free(Handles),
+    /// And closes what they were made from.
+    Free(Handles, Option<Order>),
     End,
+}
+
+/// What the loop's turn has for the thread so far.
+type Orders = Arc<Mutex<Vec<Job>>>;
+
+fn add(orders: &Orders, job: Job) {
+    let mut orders = orders.lock().unwrap_or_else(PoisonError::into_inner);
+    orders.push(job);
 }
 
 /// Hands the thread buffers to import.
 #[derive(Clone, Debug)]
 pub struct Importer {
     jobs: Sender<Job>,
+    orders: Orders,
     by: vk::Device,
 }
 
 impl Importer {
-    /// Begins importing `dmabuf`; `None` if it cannot be done ahead.
-    pub fn begin(&self, dmabuf: &Dmabuf) -> Option<Arc<Import>> {
-        let order = Order::of(dmabuf).ok()?;
+    /// Orders the import of `dmabuf`; `send` begins it.
+    pub fn order(&self, dmabuf: &Dmabuf) -> Arc<Import> {
         let import = Arc::new(Import {
             state: Mutex::new(State::Making(None)),
             by: self.by,
-            jobs: self.jobs.clone(),
+            orders: Arc::clone(&self.orders),
         });
-        let job = Job::Make(Arc::downgrade(&import), order);
-        self.jobs.send(job).ok()?;
-        Some(import)
+        let job = Job::Make(Arc::downgrade(&import), Order::of(dmabuf));
+        add(&self.orders, job);
+        import
     }
 
-    /// Has the thread free `handles`; they come back if there is none.
+    /// Hands the thread what was ordered: at the end of a turn, after its
+    /// picture.
+    pub fn send(&self) {
+        let mut orders = self.orders.lock().unwrap_or_else(PoisonError::into_inner);
+        for job in orders.drain(..) {
+            // With no thread it is imported when drawn. There is nothing to
+            // free then: the thread ends only after taking all it made.
+            if let Err(mpsc::SendError(Job::Make(import, _))) = self.jobs.send(job)
+                && let Some(import) = import.upgrade()
+            {
+                import.settle(State::Gone);
+            }
+        }
+    }
+
+    /// Has the thread free `handles` now; they come back if there is none.
     pub fn free(&self, handles: Handles) -> Result<(), Handles> {
-        match self.jobs.send(Job::Free(handles)) {
-            Err(mpsc::SendError(Job::Free(handles))) => Err(handles),
+        match self.jobs.send(Job::Free(handles, None)) {
+            Err(mpsc::SendError(Job::Free(handles, _))) => Err(handles),
             _ => Ok(()),
         }
     }
@@ -213,7 +240,11 @@ impl Ahead {
             crate::log!(crate::log::Level::Warn, "no imports ahead: {error}");
         });
         Ahead {
-            importer: Importer { jobs, by: device },
+            importer: Importer {
+                jobs,
+                orders: Orders::default(),
+                by: device,
+            },
             thread: thread.ok(),
         }
     }
@@ -225,6 +256,7 @@ impl Ahead {
 
 impl Drop for Ahead {
     fn drop(&mut self) {
+        self.importer.send();
         let _ = self.importer.jobs.send(Job::End);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -243,10 +275,13 @@ fn work(driver: &impl Driver, asked: &Receiver<Job>) {
                 if import.strong_count() == 0 {
                     continue;
                 }
-                let now = driver.make(&order).map_or(State::Refused, State::Made);
+                let now = match driver.make(&order) {
+                    Some(handles) => State::Made(handles, order),
+                    None => State::Refused,
+                };
                 let Some(found) = import.upgrade() else {
                     // Its buffer went meanwhile.
-                    if let State::Made(handles) = now {
+                    if let State::Made(handles, _) = now {
                         driver.free(handles);
                     }
                     continue;
@@ -257,19 +292,19 @@ fn work(driver: &impl Driver, asked: &Receiver<Job>) {
                 }
                 made.push(import);
             }
-            Job::Free(handles) => driver.free(handles),
+            Job::Free(handles, _order) => driver.free(handles),
             Job::End => break,
         }
     }
     // Buffers may outlive the renderer; what it made of them may not.
     for import in made.iter().filter_map(Weak::upgrade) {
-        if let Some(handles) = import.settle(State::Gone) {
+        if let Some((handles, _)) = import.settle(State::Gone) {
             driver.free(handles);
         }
     }
     // What was let go while the last of them were taken.
     for job in asked.try_iter() {
-        if let Job::Free(handles) = job {
+        if let Job::Free(handles, _) = job {
             driver.free(handles);
         }
     }

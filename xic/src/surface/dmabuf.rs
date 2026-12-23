@@ -40,7 +40,8 @@ pub struct Offered {
 
 #[derive(Debug)]
 pub struct Plane {
-    pub fd: OwnedFd,
+    /// Shared with its import, which closes it last.
+    pub fd: Arc<OwnedFd>,
     pub offset: u32,
     pub stride: u32,
     pub counted: Counted,

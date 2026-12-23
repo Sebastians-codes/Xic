@@ -294,6 +294,18 @@ impl Renderer {
         areas: &[Rect],
         pixels: &mut impl Pixels,
     ) -> Result<(), Error> {
+        let drawn = self.submit(at, scene, areas, pixels);
+        self.textures.free_discarded();
+        drawn
+    }
+
+    fn submit(
+        &mut self,
+        at: At,
+        scene: &Scene,
+        areas: &[Rect],
+        pixels: &mut impl Pixels,
+    ) -> Result<(), Error> {
         self.finish()?;
         self.taking.overtaken();
         // Whatever earlier frames copied from, they are done with.
