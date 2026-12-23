@@ -36,8 +36,8 @@ where
     }
     // The workspace sliding away, while another takes its place.
     let leaving = layout.leaving(stage.monitor).and_then(found);
-    let fullscreen = shown.is_some_and(|(_, w)| windows::covering(stage, w, &sources.paint));
-    for (_, any) in [leaving, shown].into_iter().flatten() {
+    let fullscreen = shown.is_some_and(|(id, _)| windows::covering(stage, id, &sources.paint));
+    for (any, _) in [leaving, shown].into_iter().flatten() {
         shadows(elements, stage, any, &sources.paint);
     }
     if !fullscreen {
@@ -45,7 +45,7 @@ where
     }
     if let Some(leaving) = leaving {
         let (paint, contents) = (&sources.paint, &mut sources.contents);
-        tiles(elements, stage, leaving.1, paint, contents);
+        tiles(elements, stage, leaving.0, paint, contents);
         floats(elements, stage, leaving, paint, contents, false, &mut None);
     }
     current(elements, stage, shown, sources);
@@ -73,8 +73,8 @@ fn current<P, C, L, K, O>(
         opacity,
         ..
     } = sources;
-    if let Some((_, w)) = workspace {
-        tiles(elements, stage, w, paint, contents);
+    if let Some((id, _)) = workspace {
+        tiles(elements, stage, id, paint, contents);
     }
     // Closing tiles and the tiles' rings lie beneath the floats; what closes
     // of the floats, and of a fullscreen window over them, lies above.
@@ -84,7 +84,7 @@ fn current<P, C, L, K, O>(
     let in_row = stage.layout.carried_small().is_none();
     let mut hint = in_row.then(|| drop_hint(stage)).flatten();
     if let Some(workspace) = workspace {
-        rings(elements, stage, workspace.1, paint);
+        rings(elements, stage, workspace.0, paint);
         floats(elements, stage, workspace, paint, contents, true, &mut hint);
     }
     closing(elements, stage, kept, opacity, |c| !under(c));
@@ -128,13 +128,13 @@ fn overview<P, C, L, K, O>(
             ..stage
         };
         let first = elements.len();
-        shadows(elements, row, workspace, &sources.paint);
+        shadows(elements, row, id, &sources.paint);
         if shown == Some(id) {
             closing_shadows(elements, row);
             current(elements, row, Some((id, workspace)), sources);
         } else {
             let (paint, contents) = (&sources.paint, &mut sources.contents);
-            tiles(elements, row, workspace, paint, contents);
+            tiles(elements, row, id, paint, contents);
             floats(
                 elements,
                 row,
@@ -172,11 +172,15 @@ pub(super) fn lifted<P, C, L, K, O>(
         sight: Some(full),
         ..stage
     };
+    let (Some(placement), Some(at)) = (stage.layout.placement(window), stage.layout.drawn(window))
+    else {
+        return;
+    };
     let first = elements.len();
     append_window(
         elements,
         stage,
-        window,
+        (window, at, placement.fullscreen),
         &sources.paint,
         &mut sources.contents,
     );

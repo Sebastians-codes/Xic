@@ -35,14 +35,16 @@ fn rows(
     }
     let gaps = screen.config.gaps;
     let free = free_height(screen, windows.clone().count());
-    let total: f64 = windows.clone().map(|w| column.share(w)).sum();
-    let floor = |w| ((f64::from(free) * column.share(w) / total).floor() as Logical).max(1);
-    let mut left = free - windows.clone().map(floor).sum::<Logical>();
+    let share = column.shares();
+    let shared = || windows.clone().enumerate().map(|(row, w)| share(row, w));
+    let total: f64 = shared().sum();
+    let floor = |share: f64| ((f64::from(free) * share / total).floor() as Logical).max(1);
+    let mut left = free - shared().map(floor).sum::<Logical>();
     let mut y = screen.work.loc.y + gaps;
-    for window in windows {
+    for (row, window) in windows.enumerate() {
         let extra = Logical::from(left > 0);
         left -= extra;
-        let height = floor(window) + extra;
+        let height = floor(share(row, window)) + extra;
         each(window, y, height);
         y += height + gaps;
     }
