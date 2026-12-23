@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::backend::shot::Cut;
 use crate::control::Request;
 
 /// The most demo windows asked for at once.
@@ -17,6 +18,8 @@ pub const USAGE: &str =
                                       input devices
        xic portal                     answer programs that want to share the
                                       screen (xic starts this itself)
+       xic shot ...                   save a screenshot and put it on the
+                                      clipboard (xic starts this itself)
        xic vt-restore                 give this terminal back to the console
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
@@ -42,6 +45,8 @@ pub enum Command {
     Tty { probe: bool },
     /// Answer for screen sharing, beside a running xic.
     Portal,
+    /// Save the screenshot on standard input, and offer it to paste.
+    Shot(Cut),
     /// Give the terminal back to the console, for an xic that could not.
     RestoreTerminal,
     Replay {
@@ -66,6 +71,10 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             },
             "--version" if demo == 0 && !chosen => return alone_as(args, Command::Version),
             "portal" if demo == 0 && !chosen => return alone_as(args, Command::Portal),
+            "shot" if demo == 0 && !chosen => {
+                let args: Vec<_> = args.collect();
+                return Cut::parse(&args).map(Command::Shot);
+            }
             "vt-restore" if demo == 0 && !chosen => {
                 return alone_as(args, Command::RestoreTerminal);
             }
@@ -184,6 +193,13 @@ mod tests {
         assert_eq!(parsed(&["--backend", "tty", "--probe"]), tty(true));
         assert_eq!(parsed(&["portal"]), Ok(Command::Portal));
         assert!(parsed(&["portal", "now"]).is_err());
+    }
+
+    #[test]
+    fn accepts_a_screenshot_with_its_size_and_rejects_one_without() {
+        let args = ["shot", "40", "30", "10", "0", "30", "30", "clear"];
+        assert!(matches!(parsed(&args), Ok(Command::Shot(_))));
+        assert!(parsed(&["shot"]).is_err());
     }
 
     #[test]

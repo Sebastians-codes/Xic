@@ -122,7 +122,7 @@ the M2 layout spec and the default `config.rs`.
 | Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |
 | Mod+left drag | move a float, or a tile to another place |
 | Mod+right drag | resize; double click: the default size |
-| Print / Shift+Print | screenshot (region / screen) |
+| Print / Shift+Print | screenshot: picked on a frozen picture / the focused monitor at once (see Screenshots) |
 | Volume, mute, brightness, media keys | `xiq volume/brightness/media …` (also work while locked) |
 | Mic mute | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` (also while locked) |
 
@@ -137,6 +137,22 @@ the M2 layout spec and the default `config.rs`.
   per class), and every report of the device reaches the client. The
   touchpad is accelerated, tap to click.
 - Cursor size 24, hidden while typing and after 3 s idle.
+
+## Screenshots
+
+- Print freezes what every monitor shows at that moment, open menus too, and
+  dims it. A drag takes a region of one monitor, with its size beside it; a
+  click takes the window under the pointer, highlighted while hovered: its own
+  content, whole, whatever lies over it, clear outside its corners. The line
+  around either is the focus ring's colour with one of the opposite lightness outside it, so
+  one of them is seen on any background. Enter takes the monitor. Esc, a
+  right click or Print again leaves with nothing.
+- Shift+Print takes the focused monitor at once, with a short soft flash.
+- The picture goes on the clipboard as `image/png`, where it stays until
+  something else is copied, and into `~/Pictures/Screenshots`.
+- Clients get neither keys nor pointer meanwhile, and what they had held down
+  is released first. Never while locked; locking, a monitor coming or going, or
+  losing the keyboard ends the picking.
 
 ## Outputs (this laptop)
 

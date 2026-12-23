@@ -3,6 +3,7 @@
 //! neutral while effects are off, so that adding effects changes no caller.
 
 mod fading;
+pub mod picking;
 mod sole;
 mod windows;
 
@@ -12,8 +13,7 @@ use std::time::Duration;
 use fading::closing;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use sole::{Refused, beneath, sole, why_not};
-pub use windows::{Cover, cover};
-use windows::{drop_hint, windows};
+pub use windows::{Cover, alone, cover};
 
 use super::blur::Blur;
 use crate::config;
@@ -452,13 +452,13 @@ where
     let found = |id| Some((id, layout.workspace(id)?));
     let leaving = layout.leaving(monitor).and_then(found);
     if let Some(leaving) = leaving {
-        windows(elements, stage, leaving, &paint, &mut contents);
+        windows::windows(elements, stage, leaving, &paint, &mut contents);
     }
     let workspace = shown.and_then(found);
     scene.fullscreen = workspace.is_some_and(|(_, w)| windows::covering(stage, w, &paint));
-    let ring = workspace.and_then(|w| windows(elements, stage, w, &paint, &mut contents));
+    let ring = workspace.and_then(|w| windows::windows(elements, stage, w, &paint, &mut contents));
     closing(elements, stage, &mut kept, &opaque);
-    elements.extend(ring.into_iter().chain(drop_hint(stage)));
+    elements.extend(ring.into_iter().chain(windows::drop_hint(stage)));
     if !covered {
         plane(elements, look, (Plane::Top, origin), &mut layers);
     }

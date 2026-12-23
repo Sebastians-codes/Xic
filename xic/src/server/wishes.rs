@@ -104,6 +104,9 @@ pub enum Order {
     },
     /// The keyboard went elsewhere: let go of every key.
     ReleaseKeys,
+    /// The pointer is taken from the clients: let go of every button, but one
+    /// that drags something, which stays theirs.
+    ReleaseButtons,
     /// The user reached for Mod: whoever holds the pointer lets go.
     ReleaseHolds,
     Modifiers {

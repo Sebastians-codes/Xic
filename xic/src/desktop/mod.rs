@@ -12,6 +12,8 @@ mod ipc;
 mod keys;
 mod locked;
 mod monitors;
+pub mod picker;
+mod picking;
 mod pointer;
 mod repeat;
 pub mod settings;
@@ -32,6 +34,7 @@ use clients::{Clients, Deed};
 use fades::Fades;
 use monitors::Monitors;
 pub use monitors::{Monitor, OWN, Plug};
+pub use picking::{Shot, on_monitor};
 
 use repeat::Repeat;
 
@@ -41,6 +44,9 @@ pub struct Options {
     pub demo: u32,
     pub alt_is_mod: bool,
 }
+
+/// What was still to be shown.
+pub struct Aside(bool, Option<Duration>);
 
 pub struct Desktop {
     layout: Layout,
@@ -63,6 +69,7 @@ pub struct Desktop {
     grabbed: bool,
     repeat: Repeat,
     grab: grab::Grab,
+    picking: picking::Picking,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -133,6 +140,7 @@ impl Desktop {
             grabbed: false,
             repeat: Repeat::default(),
             grab: Default::default(),
+            picking: Default::default(),
             hovered: None,
             numbers: Vec::new(),
             opened: 0,
@@ -181,7 +189,10 @@ impl Desktop {
 
     /// Whether something is moving, so that frames are needed without input.
     pub fn animating(&self) -> bool {
-        self.layout.animating() || self.fades.active() || self.grab.wants_frame()
+        self.layout.animating()
+            || self.fades.active()
+            || self.grab.wants_frame()
+            || self.picking.animating()
     }
 
     /// Puts the pointer somewhere, as an unlocked client asked.
@@ -253,6 +264,9 @@ impl Desktop {
     /// The same of monitor `number`.
     pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
+        if self.picked(event) {
+            return;
+        }
         match event {
             Event::Resized(size) => self.resize(number, size),
             Event::Modifiers(mask) => self.held = Held::from_xkb(mask),
@@ -306,7 +320,8 @@ impl Desktop {
             // The next frame of whatever moves.
             Event::Frame => {
                 self.drag_frame(number);
-                if self.layout.animating() || self.fades.active() {
+                if self.layout.animating() || self.fades.active() || self.picking.animating() {
+                    self.picking.settle(now);
                     self.apply(Action::Tick);
                     self.hold_frame();
                 }
@@ -437,12 +452,14 @@ impl Desktop {
         self.dirty = false;
     }
 
-    /// Runs `compose` for a picture no monitor is shown, which therefore
-    /// shows nothing of what changed.
-    pub fn aside(&mut self, compose: impl FnOnce(&mut Self)) {
-        let kept = (self.dirty, self.frame_hold);
-        compose(self);
-        (self.dirty, self.frame_hold) = kept;
+    /// Before composing a picture no monitor is shown, which therefore shows
+    /// nothing of what changed: what to hand to [`Self::look_back`] after.
+    pub fn look_aside(&self) -> Aside {
+        Aside(self.dirty, self.frame_hold)
+    }
+
+    pub fn look_back(&mut self, Aside(dirty, hold): Aside) {
+        (self.dirty, self.frame_hold) = (dirty, hold);
     }
 
     /// Notes that the picture taken could not be shown after all.

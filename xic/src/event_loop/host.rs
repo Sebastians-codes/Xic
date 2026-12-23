@@ -91,6 +91,7 @@ impl EventLoop {
     /// Passes on to the host what our clients did with the selections and
     /// the pointer's looks. Without a host the selection orders are kept.
     pub(super) fn tell_host(&mut self) {
+        let cursor = self.cursor();
         let Backend::Nested(nested) = &mut self.backend else {
             return;
         };
@@ -100,7 +101,7 @@ impl EventLoop {
         }
         if std::mem::take(&mut self.server.shared.cursor_changed) {
             let image = self.server.cursor_image(&mut self.cursor_pixels);
-            let cursor = match (self.server.shared.cursor, image) {
+            let cursor = match (cursor, image) {
                 (Cursor::Hidden, _) => HostCursor::Hidden,
                 (Cursor::Shape(shape), _) => HostCursor::Shape(shape),
                 (Cursor::Surface { hotspot, .. }, Some(size)) => HostCursor::Image {

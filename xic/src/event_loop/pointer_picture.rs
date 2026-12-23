@@ -15,6 +15,9 @@ use crate::render::scene::{Content, Element, Scene, intersection};
 use crate::render::xcursor::{self, Picture};
 use crate::server::{ClientPixels, Cursor, shape_name};
 
+/// `wp_cursor_shape_device_v1`'s number of it.
+const CROSSHAIR: u32 = 8;
+
 /// Where cursors are looked for, and their nominal size at scale 1.
 pub(super) struct Drawing {
     themes: Themes,
@@ -95,7 +98,7 @@ impl EventLoop {
             y: at.y.saturating_sub(origin.y),
         };
         let from = scene.elements.len();
-        match self.server.shared.cursor {
+        match self.cursor() {
             Cursor::Hidden => {}
             Cursor::Default => self.add_shape(1, local, factor, scene),
             Cursor::Shape(shape) => self.add_shape(shape, local, factor, scene),
@@ -106,6 +109,15 @@ impl EventLoop {
             }
         }
         keep_those_on(scene, from);
+    }
+
+    /// How the pointer looks: a crosshair while the user picks a screenshot,
+    /// whatever the program under it wants.
+    pub(super) fn cursor(&self) -> Cursor {
+        match self.desktop.picking() {
+            true => Cursor::Shape(CROSSHAIR),
+            false => self.server.shared.cursor,
+        }
     }
 
     /// Appends the pointer to `scene` as [`Self::add_pointer`] does, unless

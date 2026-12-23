@@ -166,6 +166,7 @@ impl EventLoop {
         showed.clear();
         // A capture that is due goes ahead of the next frame, which would
         // otherwise leave the GPU no moment for it.
+        self.shoot();
         self.capture(&[]);
         self.latency.slow("present", 0, start);
         let start = self.latency.start();
@@ -188,6 +189,7 @@ impl EventLoop {
             }
         }
         if done.is_ok() {
+            self.shoot();
             self.capture(&showed);
         }
         self.showed = showed;
@@ -275,7 +277,7 @@ impl EventLoop {
         // The clock is only read for the overlay.
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);
-        compose(&mut self.desktop, &self.server, number, &mut scene);
+        self.compose_shown(number, &mut scene);
         // Taken out of the picture where a cursor plane shows the pointer.
         self.add_pointer_apart(number, &mut scene, |backend, pointer, pixels| {
             backend.point(number, pointer, pixels)

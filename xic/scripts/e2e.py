@@ -261,6 +261,8 @@ class Session:
                 os.remove(f"{runtime}/{name}")
         self.log = f"{keep}/xic-{renderer}.log"
         env = dict(os.environ, WAYLAND_DISPLAY="kwin", XIC_LOG="info")
+        # Its socket is how the clipboard is read; a bus of our own is no session's.
+        env["XIC_PORTAL"] = "own"
         env["PATH"] = f"{run}/bin:{env['PATH']}"
         env["XIC_RENDERER"] = renderer
         env["XIC_XIQ"] = f"{run}/bin/xiq"
@@ -322,11 +324,8 @@ class Session:
             raise Failed("Mod+H did not move the focus to ghostty")
         self.done("Mod+H moved the focus")
         self.screenshot()
-        shot = screenshot()
-        save(shot, f"{self.keep}/{self.renderer}-both.ppm")
-        for terminal in COLOURS:
-            if count(shot, COLOURS[terminal]) < WINDOW:
-                raise Failed(f"{terminal} is not in the picture of both")
+        until("the flash to end", lambda: all(self.shows(t) for t in COLOURS))
+        save(screenshot(), f"{self.keep}/{self.renderer}-both.ppm")
         self.keys.bind(Q)
         until("the closed shell to end", lambda: not os.path.exists(f"/proc/{first}"))
         until(
@@ -342,7 +341,7 @@ class Session:
             raise Failed("xic did not draw with Vulkan")
 
     def screenshot(self):
-        """Shift+Print saves the screen through the portal's socket."""
+        """Shift+Print saves the screen."""
         folder = f"{os.environ['HOME']}/Pictures/Screenshots"
         self.keys.key(SHIFT, 1)
         self.keys.tap(PRINT)

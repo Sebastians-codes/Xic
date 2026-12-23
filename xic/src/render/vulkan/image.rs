@@ -27,6 +27,10 @@ pub struct Image {
     pub fresh: bool,
     /// It belongs to the host between frames.
     pub shared: bool,
+    /// Every draw starts from nothing, rather than from what it held.
+    pub cleared: bool,
+    /// It rests ready to be sampled, rather than copied from.
+    sampled: bool,
 }
 
 impl Drop for Image {
@@ -76,6 +80,8 @@ impl Image {
             first: vk::CommandBuffer::null(),
             fresh: true,
             shared,
+            cleared: false,
+            sampled: false,
         }
     }
 
@@ -90,15 +96,28 @@ impl Image {
 
     /// An image of our own, which pixels can be copied out of.
     pub fn offscreen(device: &Device, pool: vk::CommandPool, size: Size) -> Result<Self, Error> {
+        let image = Self::empty(device, pool, size, false);
+        image.allocated(device, vk::ImageUsageFlags::TRANSFER_SRC)
+    }
+
+    /// An image of our own, which the shader can sample.
+    pub fn sampled(device: &Device, pool: vk::CommandPool, size: Size) -> Result<Self, Error> {
         let mut image = Self::empty(device, pool, size, false);
+        image.sampled = true;
+        image.allocated(device, vk::ImageUsageFlags::SAMPLED)
+    }
+
+    /// With memory of the GPU's, to be drawn into and used as `then` says.
+    fn allocated(mut self, device: &Device, then: vk::ImageUsageFlags) -> Result<Self, Error> {
+        let image = &mut self;
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(FORMAT)
-            .extent(extent(size))
+            .extent(extent(image.size))
             .mip_levels(1)
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
-            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC);
+            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | then);
         // SAFETY: a live device; each object is kept in `image`, which
         // destroys it.
         unsafe {
@@ -111,7 +130,7 @@ impl Image {
             )?;
         }
         image.finish(device)?;
-        Ok(image)
+        Ok(self)
     }
 
     /// An image in one of the `modifiers` the display or the host takes, in
@@ -190,9 +209,10 @@ impl Image {
 
     /// The layout the image rests in between frames.
     pub fn rest(&self) -> vk::ImageLayout {
-        match self.shared {
-            true => vk::ImageLayout::GENERAL,
-            false => vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        match (self.shared, self.sampled) {
+            (true, _) => vk::ImageLayout::GENERAL,
+            (false, true) => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            (false, false) => vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
         }
     }
 }

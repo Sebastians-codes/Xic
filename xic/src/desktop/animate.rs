@@ -90,7 +90,7 @@ impl Desktop {
             .drawn_at
             .is_some_and(|at| self.now.saturating_sub(at) < DRAWING);
         let drawing = lately || self.clients.any();
-        if self.animating() && drawing {
+        if self.animating() && drawing && !self.picking() {
             let millihertz = u64::from(self.monitors.own().refresh().max(1).unsigned_abs());
             let refresh = Duration::from_nanos(1_000_000_000_000 / millihertz);
             self.frame_hold = Some(self.now + refresh / 2);

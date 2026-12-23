@@ -23,6 +23,7 @@ mod idle;
 mod input;
 mod invariants;
 mod ipc;
+pub mod kept_pictures;
 mod layers;
 mod lent;
 mod lock;
@@ -174,6 +175,7 @@ impl Server {
                 cursor_changed: false,
                 paced: false,
                 cursor_pictures: Default::default(),
+                kept_pictures: Default::default(),
                 held: None,
                 dismissed: None,
                 warp: None,

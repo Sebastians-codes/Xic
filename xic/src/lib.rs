@@ -16,6 +16,7 @@ pub mod input;
 pub mod latency;
 pub mod log;
 pub mod pace;
+pub mod png;
 pub mod record;
 pub mod render;
 #[cfg(test)]

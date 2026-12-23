@@ -57,12 +57,14 @@ impl Desktop {
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
             Command::Quit => self.quit = true,
+            Command::PickShot => self.open_picker(),
+            Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),
         }
     }
 
-    /// This key's release is not for the clients either.
-    fn swallow(&mut self, code: u32) {
+    /// The release of this key is not for the clients.
+    pub(super) fn swallow(&mut self, code: u32) {
         if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
             self.swallowed.push(code);
         }

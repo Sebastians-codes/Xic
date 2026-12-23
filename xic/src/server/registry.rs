@@ -12,9 +12,8 @@ pub enum Trust {
     Untrusted,
     Trusted,
     /// Reached over the socket made for the screen-share portal, which the
-    /// programs it starts use too, as those of the screenshot binds: they may
-    /// capture the screen, place the surfaces one chooses a part of it with
-    /// and put the picture on the clipboard, no more.
+    /// programs it starts use too: they may capture the screen, place the
+    /// surfaces one chooses a part of it with and use the clipboard, no more.
     Portal,
 }
 

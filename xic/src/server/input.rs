@@ -239,6 +239,15 @@ impl Server {
         self.modifiers([0; 4]);
     }
 
+    pub(super) fn release_buttons(&mut self) {
+        while !self.dragging() {
+            let Some(&code) = self.shared.seat.buttons.last() else {
+                return;
+            };
+            self.button(code, false);
+        }
+    }
+
     pub(super) fn modifiers(&mut self, state: [u32; 4]) {
         self.shared.seat.modifiers = state;
         if let Some(client) = self.typing() {

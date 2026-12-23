@@ -9,8 +9,7 @@ use std::time::Duration;
 use layout::{MonitorId, Point};
 
 pub use pictures::{
-    CAPTURE_VARIABLE, CAPTURER, CHOOSER, POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE,
-    SCREENCAST,
+    CAPTURER, CHOOSER, POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE, SCREENCAST, SHOT,
 };
 
 /// A monitor's make, model and serial.
@@ -180,8 +179,6 @@ pub fn command(spawn: Spawn) -> &'static [&'static str] {
         Spawn::PlayPause => xiq!("media play-pause"),
         Spawn::NextSong => xiq!("media next"),
         Spawn::PreviousSong => xiq!("media previous"),
-        Spawn::Screenshot => &pictures::AREA,
-        Spawn::ScreenshotScreen => &pictures::SCREEN,
     }
 }
 

@@ -116,7 +116,7 @@ impl EventLoop {
         draw: impl FnOnce(&Scene, &mut ClientPixels<'_>) -> T,
     ) -> T {
         let mut scene = Scene::default();
-        compose(&mut self.desktop, &self.server, number, &mut scene);
+        self.compose_shown(number, &mut scene);
         self.show_pointer(number, &mut scene);
         let mut pixels = self.server.pixels();
         let drawn = draw(&scene, &mut pixels);
