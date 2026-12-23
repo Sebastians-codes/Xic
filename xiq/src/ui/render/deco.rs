@@ -266,6 +266,12 @@ struct BBox {
     y1: u32,
 }
 
+/// How far something `height` tall at the screen edge slides out to be gone,
+/// its shadow with it.
+pub fn tucked_away(height: u32, shadow: bool) -> u32 {
+    height + if shadow { SHADOW_REACH } else { 0 }
+}
+
 /// The background shapes' alpha (what full coverage reads as in a frame).
 fn shape_alpha(shapes: &[Item]) -> u8 {
     shapes
@@ -686,5 +692,18 @@ mod tests {
             draw_card(&mut c, &mut px, alpha, deco, Rect::new(90, 30, 60, 60));
             assert!(px == whole, "alpha {alpha}");
         }
+    }
+
+    #[test]
+    fn what_has_tucked_away_leaves_no_shadow_behind() {
+        let left = |away: u32| {
+            let mut px = vec![0u32; 200 * 110];
+            draw_card(&mut Cache::default(), &mut px, 200, SHADOW, Rect::new(0, 0, 200, 110));
+            Buf::new(&mut px, 200, 110, 200).shift_up(away);
+            px.iter().filter(|&&p| p >> 24 != 0).count()
+        };
+        // The card ends 60 down from the edge.
+        assert!(left(60) > 0, "its shadow still hangs below the edge");
+        assert_eq!(left(tucked_away(60, true)), 0);
     }
 }

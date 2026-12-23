@@ -616,10 +616,16 @@ impl AppState {
     }
 }
 
-/// The closed bar's clock pill shows y ∈ [0, BUMP_H·(1 − tuck)); only its
+/// How far the clock pill has slid up at `tuck` (0..1): past its own height,
+/// so that its shadow is gone too.
+pub(super) fn pill_rise(tuck: f32) -> f32 {
+    tuck * crate::ui::render::deco::tucked_away(N::BUMP_H, N::shadows()) as f32
+}
+
+/// The closed bar's clock pill shows y ∈ [0, BUMP_H − its rise); only its
 /// tip — the last 30% — opens the bar (and not while it's mostly tucked).
 fn tip_opens(y: f64, tuck: f32) -> bool {
-    let shown = N::BUMP_H as f64 * (1.0 - tuck as f64);
+    let shown = N::BUMP_H as f64 - pill_rise(tuck) as f64;
     shown > N::BUMP_H as f64 * 0.5 && y >= shown * 0.7
 }
 

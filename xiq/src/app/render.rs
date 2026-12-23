@@ -309,7 +309,7 @@ impl AppState {
         let drop_w = self.drop_w.value();
         let slide = ((1.0 - reveal) * N::BAR_H as f32).round().max(0.0) as u32;
         // Everything shifts up by `shift`: the bar's slide plus the pill's tuck.
-        let shift = slide + (tuck * N::BUMP_H as f32).round() as u32;
+        let shift = slide + super::input::pill_rise(tuck).round() as u32;
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, model, shm, comp, ws_anim, ws_ind, vol_disp, bright_disp, mute_disp, night_disp, sys_dot_disp, .. } =
             self;
