@@ -543,6 +543,8 @@ impl AppState {
             Ok(true) => {
                 let s = b.state().clone();
                 self.hear_night(first);
+                // (What it has just told may be that it can be themed.)
+                self.theme_backend();
                 // (The xic page shows what only the backend holds.)
                 self.dirty_settings();
                 if self.model.set_comp(&s) {

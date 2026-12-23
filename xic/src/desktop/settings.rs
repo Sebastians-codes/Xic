@@ -444,6 +444,8 @@ impl Desktop {
     /// Changes a setting until xic ends.
     pub fn change(&mut self, change: Change) {
         self.settings_touched();
+        let shown = self.fades.tinted(self.look, self.now);
+        let before = self.look;
         match change {
             Change::Layout(tune) => return self.apply(Action::Tune(tune)),
             Change::Background(colour) => self.look.background = colour,
@@ -484,6 +486,7 @@ impl Desktop {
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
         }
+        self.recoloured(&before, &shown);
         self.dirty = true;
     }
 }

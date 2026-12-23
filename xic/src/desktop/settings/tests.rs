@@ -279,3 +279,48 @@ fn the_focus_moving_wakes_until_the_ring_has_arrived_and_no_longer() {
     assert!(!desktop.animating());
     assert_eq!(rings(&mut desktop), [1.0]);
 }
+
+/// The colour of the ring in the picture as it is `ms` after the start.
+fn ring_at(desktop: &mut Desktop, ms: u64) -> (u32, u32) {
+    desktop.handle(Event::Frame, Duration::from_millis(ms));
+    let scene = picture(desktop);
+    let ring = scene.elements.iter().find_map(|e| match e.content {
+        Content::Gradient { end, .. } => Some((e.colour, end)),
+        Content::Border(_) => Some((e.colour, e.colour)),
+        _ => None,
+    });
+    ring.expect("a ring")
+}
+
+/// A ring of one colour, black, on a desktop that animates, at rest.
+fn black_ring() -> Desktop {
+    let mut desktop = desktop();
+    desktop.change(Change::FocusFadeMs(100));
+    desktop.change(Change::FocusRing(0));
+    desktop.change(Change::Animations(true));
+    desktop.handle(Event::Frame, Duration::from_secs(10));
+    desktop
+}
+
+#[test]
+fn colours_fade_to_the_new_ones_once_and_then_nothing() {
+    let mut desktop = black_ring();
+    desktop.set_time(Duration::from_secs(10));
+    desktop.change(Change::FocusRing(0xffffff));
+    desktop.change(Change::FocusRingEnd(0x0000ff));
+    assert!(desktop.animating());
+    assert_eq!(ring_at(&mut desktop, 10_000), (0, 0), "not yet gone");
+    let (start, end) = ring_at(&mut desktop, 10_050);
+    assert!(start > 0 && start < 0xffffff, "{start:06x}");
+    assert!(end > 0 && end < 0x0000ff, "{end:06x}");
+    assert_eq!(ring_at(&mut desktop, 10_100), (0xffffff, 0x0000ff));
+    assert!(!desktop.animating());
+}
+
+#[test]
+fn a_colour_set_again_fades_nothing() {
+    let mut desktop = black_ring();
+    desktop.change(Change::FocusRing(0));
+    desktop.change(Change::ShadowColour(0));
+    assert!(!desktop.animating());
+}
