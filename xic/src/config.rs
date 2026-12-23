@@ -272,15 +272,16 @@ pub fn always_opaque(app_id: &str) -> bool {
     ALWAYS_OPAQUE.contains(&app_id) || ALWAYS_OPAQUE_FAMILIES.iter().any(family)
 }
 /// The look a run of the xic binary starts with, as settings of `xic set`:
-/// the user's niri look, with gaps wide enough to show, corners of windows and
-/// layer surfaces rounded, blur for the surfaces that ask, nothing seen
+/// the user's niri look, with gaps wide enough to show, corners of windows
+/// rounded, those of layer surfaces as their programs draw them (xiq rounds its
+/// own, and a wallpaper has none), blur for the surfaces that ask, nothing seen
 /// through, and windows that grow in, shrink out and slide to new places. The
 /// library itself begins plain (the values above and the layout's own, no
 /// animations), so that tests and replays say what they want.
 pub const LOOK: [(&str, &str); 11] = [
     ("gaps", "8"),
     ("corner-radius", "20"),
-    ("layer-corner-radius", "20"),
+    ("layer-corner-radius", "0"),
     ("blur", "on"),
     ("active-opacity", "1"),
     ("inactive-opacity", "1"),
