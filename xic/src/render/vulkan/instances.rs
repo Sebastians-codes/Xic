@@ -16,6 +16,8 @@ pub const NO_TEXTURE: u32 = u32::MAX;
 /// Set in `Instance::mode` when a texture's alpha does not count; its lowest
 /// bits are the buffer's transform (`Transform::bits`).
 pub const OPAQUE: u32 = 1 << 31;
+/// Set in `Instance::mode` when a texture drawn small is averaged.
+pub const SMOOTH: u32 = 1 << 30;
 
 /// One rectangle, laid out as the vertex shader reads it.
 #[repr(C)]
@@ -193,7 +195,8 @@ fn surface(element: &Element, shown: Shown, seen: Rect, texture: Texture) -> Opt
     instance.step = sampling.step;
     instance.texture = texture.slot;
     let opaque = if texture.opaque { OPAQUE } else { 0 };
-    instance.mode = opaque | shown.transform.bits();
+    let smooth = if element.smooth { SMOOTH } else { 0 };
+    instance.mode = opaque | smooth | shown.transform.bits();
     Some(rounded(instance, element, 0))
 }
 

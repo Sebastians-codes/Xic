@@ -5,9 +5,10 @@
 use std::time::Duration;
 
 use crate::anim::Spring;
-use crate::geom::{Logical, Point, Rect};
+use crate::geom::{Point, Rect};
 use crate::model::{Layout, WorkspaceId};
 use crate::monitor::{MonitorKey, MonitorName};
+use crate::zoom::Zoom;
 
 /// The smallest and largest a workspace is drawn, and what of the monitor's
 /// height they are to take together.
@@ -34,43 +35,6 @@ pub(crate) struct Overview {
     scrolling: Option<Spring>,
     /// The row shown when last looked, to follow the focus to another.
     active: usize,
-}
-
-/// How one workspace is drawn: shrunk about its monitor's middle and moved
-/// down by its row.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Zoom {
-    pub scale: f64,
-    middle: (f64, f64),
-    down: f64,
-}
-
-impl Zoom {
-    fn x(&self, x: Logical) -> Logical {
-        (self.middle.0 + self.scale * (f64::from(x) - self.middle.0)).round() as Logical
-    }
-
-    fn y(&self, y: Logical) -> Logical {
-        let y = self.middle.1 + self.scale * (f64::from(y) - self.middle.1);
-        (y + self.down).round() as Logical
-    }
-
-    /// Where a rectangle of the workspace is drawn. Edges are rounded, so
-    /// that what touched still does.
-    pub fn rect(&self, r: Rect) -> Rect {
-        let (left, top) = (self.x(r.loc.x), self.y(r.loc.y));
-        let size = (self.x(r.right()) - left, self.y(r.bottom()) - top);
-        Rect::new(left, top, size.0, size.1)
-    }
-
-    /// The point of the workspace drawn at `at`.
-    pub fn back(&self, at: Point) -> Point {
-        let back = |v: f64, middle: f64| (middle + (v - middle) / self.scale).round() as Logical;
-        Point {
-            x: back(f64::from(at.x), self.middle.0),
-            y: back(f64::from(at.y) - self.down, self.middle.1),
-        }
-    }
 }
 
 /// A spring's value now, or its target once settled.
@@ -139,14 +103,12 @@ impl Layout {
         let step = height * (scale + APART * p);
         let row = self.row_of(index, ws)? as f64;
         let active = monitor.active.and_then(|a| self.row_of(index, a))? as f64;
-        Some(Zoom {
-            scale,
-            middle: (
-                f64::from(rect.loc.x) + f64::from(rect.size.w) / 2.0,
-                f64::from(rect.loc.y) + height / 2.0,
-            ),
-            down: ((row - active) - p * (overview.centre - active)) * step,
-        })
+        let down = ((row - active) - p * (overview.centre - active)) * step;
+        let middle = (
+            f64::from(rect.loc.x) + f64::from(rect.size.w) / 2.0,
+            f64::from(rect.loc.y) + height / 2.0,
+        );
+        Some(Zoom::about(middle, scale, down))
     }
 
     /// The workspaces a monitor's overview draws, top to bottom.

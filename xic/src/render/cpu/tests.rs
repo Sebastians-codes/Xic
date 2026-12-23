@@ -246,3 +246,14 @@ fn no_pixel_is_damaged_twice() {
         }
     }
 }
+
+#[test]
+fn a_surface_drawn_small_is_redrawn_whole() {
+    let mut small = surface(Rect::new(1, 1, 6, 4), 12, 4);
+    small.smooth = true;
+    let mut next = surface(Rect::new(1, 1, 6, 4), 12, 5);
+    next.smooth = true;
+    let mut areas = Vec::new();
+    damage(Some(&scene(vec![small])), &scene(vec![next]), &mut areas);
+    assert_eq!(areas, [Rect::new(1, 1, 6, 4)]);
+}

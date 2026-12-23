@@ -85,6 +85,11 @@ fn a_surface_samples_from_where_its_visible_part_begins() {
     assert_eq!(found[0].source, [6 << 16, 0]);
     assert_eq!(found[0].step, [2 << 16, 2 << 16]);
     assert_eq!((found[0].texture, found[0].mode), (7, OPAQUE));
+    let smooth = Element {
+        smooth: true,
+        ..element
+    };
+    assert_eq!(drawn(vec![smooth])[0].mode, OPAQUE | SMOOTH);
 }
 
 #[test]

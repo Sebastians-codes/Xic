@@ -23,6 +23,9 @@ const uint OPAQUE = 0x80000000u;
 const uint MIRROR_X = 1u;
 const uint MIRROR_Y = 2u;
 const uint SWAP = 4u;
+const uint SMOOTH = 0x40000000u;
+// The most taps a side averaged under a pixel.
+const uint TAPS = 4u;
 
 // Where on the monitor this pixel is.
 vec2 on_monitor() {
@@ -54,17 +57,10 @@ float coverage() {
     return whole;
 }
 
-void main() {
-    // The element's opacity, and what its corners leave of this pixel.
-    float seen = corners == 0u ? paint.a : paint.a * coverage();
-    if (how.x == NONE) {
-        pixel = vec4(paint.rgb * seen, seen);
-        return;
-    }
-    uvec2 within = uvec2(ivec2(on_monitor()) - first);
-    ivec2 texel = ivec2((from.xy + within * from.zw) >> 16);
-    // That is a pixel of the buffer's upright picture: the client's
-    // transform says where the buffer holds it.
+// The texel at a 16.16 position of the buffer's upright picture: the
+// client's transform says where the buffer holds it.
+vec4 fetch(uvec2 at) {
+    ivec2 texel = ivec2(at >> 16);
     ivec2 size = textureSize(textures[nonuniformEXT(how.x)], 0);
     ivec2 upright = (how.y & SWAP) != 0u ? size.yx : size;
     texel = min(texel, upright - 1);
@@ -77,7 +73,30 @@ void main() {
     if ((how.y & SWAP) != 0u) {
         texel = texel.yx;
     }
-    pixel = texelFetch(textures[nonuniformEXT(how.x)], texel, 0);
+    return texelFetch(textures[nonuniformEXT(how.x)], texel, 0);
+}
+
+void main() {
+    // The element's opacity, and what its corners leave of this pixel.
+    float seen = corners == 0u ? paint.a : paint.a * coverage();
+    if (how.x == NONE) {
+        pixel = vec4(paint.rgb * seen, seen);
+        return;
+    }
+    uvec2 at = from.xy + uvec2(ivec2(on_monitor()) - first) * from.zw;
+    if ((how.y & SMOOTH) == 0u) {
+        pixel = fetch(at);
+    } else {
+        // Drawn small: the average of what lies under this pixel.
+        uvec2 taps = clamp((from.zw + 0xffffu) >> 16, uvec2(1u), uvec2(TAPS));
+        vec4 sum = vec4(0.0);
+        for (uint y = 0u; y < taps.y; y++) {
+            for (uint x = 0u; x < taps.x; x++) {
+                sum += fetch(at + from.zw * (2u * uvec2(x, y) + 1u) / (2u * taps));
+            }
+        }
+        pixel = sum / float(taps.x * taps.y);
+    }
     if ((how.y & OPAQUE) != 0u) {
         pixel.a = 1.0;
     }
