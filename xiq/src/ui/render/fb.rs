@@ -185,9 +185,7 @@ impl<'a> Buf<'a> {
         let (sin, cos) = angle.sin_cos();
         let k = size as f32 / (2.0 * r); // source px per screen px
         let half = size as f32 / 2.0;
-        let x0 = ((cx - r - 1.0).floor().max(self.x0 as f32)) as u32;
         let y0 = ((cy - r - 1.0).floor().max(self.y0 as f32)) as u32;
-        let x1 = ((cx + r + 1.0).ceil() as u32).min(self.w);
         let y1 = ((cy + r + 1.0).ceil() as u32).min(self.h);
         let last = size as i32 - 1;
         // Packed fixed-point lerp of two premultiplied pixels (two channels
@@ -197,28 +195,42 @@ impl<'a> Buf<'a> {
             let ag = (((a >> 8) & 0x00ff00ff) * (256 - w) + ((b >> 8) & 0x00ff00ff) * w) & 0xff00ff00;
             rb | ag
         };
+        // Drawn thirty times a second as a record turns: along a row the
+        // place in the image moves by the same step (16.16 fixed point), and
+        // only the rim's pixels need their distance.
+        const ONE: f32 = 65536.0;
+        let (step_x, step_y) = ((cos * k * ONE) as i32, (-sin * k * ONE) as i32);
+        let whole = (alpha.min(1.0) * 255.0) as u8;
         for y in y0..y1 {
             let dy = y as f32 + 0.5 - cy;
-            for x in x0..x1 {
+            // How far the disc reaches on this row, and its inside, where it
+            // covers pixels whole.
+            let across = |rad: f32| (rad * rad - dy * dy).max(0.0).sqrt();
+            let (reach, inside) = (across(r + 0.5), across((r - 0.5).max(0.0)));
+            let xa = (cx - reach - 0.5).max(self.x0 as f32) as u32;
+            let xb = ((cx + reach + 0.5).max(0.0) as u32).min(self.w);
+            let dx = xa as f32 + 0.5 - cx;
+            let mut sx = (((cos * dx + sin * dy) * k + half - 0.5) * ONE) as i32;
+            let mut sy = (((-sin * dx + cos * dy) * k + half - 0.5) * ONE) as i32;
+            for x in xa..xb {
                 let dx = x as f32 + 0.5 - cx;
-                let d2 = dx * dx + dy * dy;
-                let rr = r + 0.5;
-                if d2 >= rr * rr {
-                    continue;
+                let cov = if dx.abs() < inside {
+                    whole
+                } else {
+                    // A 1 px ramp at the rim.
+                    ((r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0) * alpha.min(1.0) * 255.0) as u8
+                };
+                if cov > 0 {
+                    let (wx, wy) = ((sx >> 8 & 0xff) as u32, (sy >> 8 & 0xff) as u32);
+                    let (ix, iy) = (sx >> 16, sy >> 16);
+                    let (x0i, x1i) = (ix.clamp(0, last) as usize, (ix + 1).clamp(0, last) as usize);
+                    let (y0i, y1i) = (iy.clamp(0, last) as usize * size as usize, (iy + 1).clamp(0, last) as usize * size as usize);
+                    let top = lerp(px[y0i + x0i], px[y0i + x1i], wx);
+                    let bot = lerp(px[y1i + x0i], px[y1i + x1i], wx);
+                    self.blend_cov(x, y, lerp(top, bot, wy), cov);
                 }
-                // Coverage: full inside, a 1 px ramp at the rim.
-                let cov = if d2 <= (r - 0.5).max(0.0).powi(2) { 1.0 } else { (rr - d2.sqrt()).clamp(0.0, 1.0) };
-                // Rotate back into the image, then sample bilinearly.
-                let sx = (cos * dx + sin * dy) * k + half - 0.5;
-                let sy = (-sin * dx + cos * dy) * k + half - 0.5;
-                let (fx, fy) = (sx.floor(), sy.floor());
-                let (wx, wy) = (((sx - fx) * 256.0) as u32, ((sy - fy) * 256.0) as u32);
-                let (ix, iy) = (fx as i32, fy as i32);
-                let (x0i, x1i) = (ix.clamp(0, last) as usize, (ix + 1).clamp(0, last) as usize);
-                let (y0i, y1i) = (iy.clamp(0, last) as usize * size as usize, (iy + 1).clamp(0, last) as usize * size as usize);
-                let top = lerp(px[y0i + x0i], px[y0i + x1i], wx);
-                let bot = lerp(px[y1i + x0i], px[y1i + x1i], wx);
-                self.blend_cov(x, y, lerp(top, bot, wy), (cov * alpha.min(1.0) * 255.0) as u8);
+                sx = sx.wrapping_add(step_x);
+                sy = sy.wrapping_add(step_y);
             }
         }
     }
@@ -448,6 +460,11 @@ impl<'a> Buf<'a> {
         }
         let Some(i) = self.idx(x, y) else { return };
         let d = self.px[i];
+        // (A see-through card on a cleared frame: most of what is drawn.)
+        if d == 0 && cov == 255 {
+            self.px[i] = src;
+            return;
+        }
         let inv = 255 - sa;
         let da = d >> 24;
         let oa = sa + da * inv / 255;
@@ -493,6 +510,74 @@ impl Framebuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The disc as it is defined, every pixel worked out on its own: what
+    /// `blit_disc` must look like.
+    #[allow(clippy::too_many_arguments)]
+    fn plain_disc(b: &mut Buf, cx: f32, cy: f32, r: f32, angle: f32, px: &[u32], size: u32, alpha: f32) {
+        let (sin, cos) = angle.sin_cos();
+        let k = size as f32 / (2.0 * r); // source px per screen px
+        let half = size as f32 / 2.0;
+        let x0 = ((cx - r - 1.0).floor().max(b.x0 as f32)) as u32;
+        let y0 = ((cy - r - 1.0).floor().max(b.y0 as f32)) as u32;
+        let x1 = ((cx + r + 1.0).ceil() as u32).min(b.w);
+        let y1 = ((cy + r + 1.0).ceil() as u32).min(b.h);
+        let last = size as i32 - 1;
+        // Packed fixed-point lerp of two premultiplied pixels (two channels
+        // per 32-bit multiply), weight 0..=256.
+        let lerp = |a: u32, b: u32, w: u32| -> u32 {
+            let rb = ((a & 0x00ff00ff) * (256 - w) + (b & 0x00ff00ff) * w) >> 8 & 0x00ff00ff;
+            let ag = (((a >> 8) & 0x00ff00ff) * (256 - w) + ((b >> 8) & 0x00ff00ff) * w) & 0xff00ff00;
+            rb | ag
+        };
+        for y in y0..y1 {
+            let dy = y as f32 + 0.5 - cy;
+            for x in x0..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let d2 = dx * dx + dy * dy;
+                let rr = r + 0.5;
+                if d2 >= rr * rr {
+                    continue;
+                }
+                // Coverage: full inside, a 1 px ramp at the rim.
+                let cov = if d2 <= (r - 0.5).max(0.0).powi(2) { 1.0 } else { (rr - d2.sqrt()).clamp(0.0, 1.0) };
+                // Rotate back into the image, then sample bilinearly.
+                let sx = (cos * dx + sin * dy) * k + half - 0.5;
+                let sy = (-sin * dx + cos * dy) * k + half - 0.5;
+                let (fx, fy) = (sx.floor(), sy.floor());
+                let (wx, wy) = (((sx - fx) * 256.0) as u32, ((sy - fy) * 256.0) as u32);
+                let (ix, iy) = (fx as i32, fy as i32);
+                let (x0i, x1i) = (ix.clamp(0, last) as usize, (ix + 1).clamp(0, last) as usize);
+                let (y0i, y1i) = (iy.clamp(0, last) as usize * size as usize, (iy + 1).clamp(0, last) as usize * size as usize);
+                let top = lerp(px[y0i + x0i], px[y0i + x1i], wx);
+                let bot = lerp(px[y1i + x0i], px[y1i + x1i], wx);
+                b.blend_cov(x, y, lerp(top, bot, wy), (cov * alpha.min(1.0) * 255.0) as u8);
+            }
+        }
+    }
+
+    /// A picture of coloured stripes, its alpha uneven if `clear`.
+    fn stripes(size: u32, clear: bool) -> Vec<u32> {
+        let at = |x: u32, y: u32| premul([(x * 5) as u8, (y * 3) as u8, ((x + y) * 2) as u8, if clear { 90 + (x % 120) as u8 } else { 255 }]);
+        (0..size * size).map(|i| at(i % size, i / size)).collect()
+    }
+
+    #[test]
+    fn a_turned_disc_is_what_its_definition_draws() {
+        for (r, angle, alpha, clear, cx) in [(30.0, 0.0, 1.0, false, 40.0), (31.3, 0.7, 1.0, false, 40.4), (33.0, 2.9, 0.4, true, 38.7), (30.0, 5.1, 1.0, true, 8.0)] {
+            let px = stripes(128, clear);
+            let (mut a, mut b) = (Framebuf::new(80, 80), Framebuf::new(80, 80));
+            a.view().fill(0xFF_20_40_60);
+            b.view().fill(0xFF_20_40_60);
+            a.view().blit_disc(cx, 40.5, r, angle, &px, 128, alpha);
+            plain_disc(&mut b.view(), cx, 40.5, r, angle, &px, 128, alpha);
+            for i in 0..80 * 80 {
+                let (p, q) = (a.pixel(i % 80, i / 80), b.pixel(i % 80, i / 80));
+                let off = (0..4).map(|c| (p >> (8 * c) & 0xff).abs_diff(q >> (8 * c) & 0xff)).max().unwrap();
+                assert!(off <= 3, "r {r} angle {angle} at {},{}: {p:08x} for {q:08x}", i % 80, i / 80);
+            }
+        }
+    }
 
     #[test]
     fn premul_scales_channels_by_alpha() {

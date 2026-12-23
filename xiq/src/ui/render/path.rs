@@ -376,23 +376,51 @@ fn fill_outline(buf: &mut Buf, outline: &[P], color: [u8; 4]) {
         return;
     }
     const M: f32 = 2.0;
+    // Only the rows to be drawn: most redraws are a small part of a shape
+    // (the card behind a turning record). The columns left of them count.
     let ox = (x0 - M).floor();
-    let oy = (y0 - M).floor();
+    let oy = (y0 - M).floor().max(buf.y0 as f32);
     let w = ((x1 + M).ceil() - ox) as usize;
-    let h = ((y1 + M).ceil() - oy) as usize;
-    let mut rz = Rasterizer::new(w, h);
-    for i in 0..outline.len() {
-        let (ax, ay) = outline[i];
-        let (bx, by) = outline[(i + 1) % outline.len()];
-        rz.draw_line(point(ax - ox, ay - oy), point(bx - ox, by - oy));
-    }
-    let src = premul(color);
-    let (ox, oy) = (ox as i64, oy as i64);
-    rz.for_each_pixel_2d(|px, py, v| {
-        let cov = (v.clamp(0.0, 1.0) * 255.0) as u32;
-        let (x, y) = (ox + px as i64, oy + py as i64);
-        if cov != 0 && x >= 0 && y >= 0 {
-            buf.blend_cov(x as u32, y as u32, src, cov as u8);
+    let h = ((y1 + M).ceil().min(buf.h as f32) - oy).max(0.0) as usize;
+    COVERAGE.with_borrow_mut(|rz| {
+        rz.reset(w, h);
+        for i in 0..outline.len() {
+            let (ax, ay) = outline[i];
+            let (bx, by) = outline[(i + 1) % outline.len()];
+            rz.draw_line(point(ax - ox, ay - oy), point(bx - ox, by - oy));
+        }
+        cover(buf, rz, w, (ox as i64, oy as u32), premul(color));
+        if w * h > KEPT {
+            *rz = Rasterizer::new(0, 0);
+        }
+    });
+}
+
+/// How large a shape's coverage may be to have its memory kept for the next.
+const KEPT: usize = 256 * 1024;
+
+thread_local! {
+    /// Where shapes' coverage is worked out: memory of its own for each cost
+    /// more, in page faults, than drawing it.
+    static COVERAGE: std::cell::RefCell<Rasterizer> = std::cell::RefCell::new(Rasterizer::new(0, 0));
+}
+
+/// Blend `src` by the coverage in `rz`, `w` wide, whose first pixel is at
+/// (`ox`, `oy`) of the frame.
+fn cover(buf: &mut Buf, rz: &Rasterizer, w: usize, (ox, oy): (i64, u32), src: u32) {
+    let (left, right) = (buf.x0 as i64, buf.w as i64);
+    let (mut col, mut y) = (0, oy);
+    rz.for_each_pixel(|_, v| {
+        let x = ox + col as i64;
+        col += 1;
+        // (To the nearest: summed up in floats, whole comes out a hair under
+        // one, by how much hangs on the rows before.)
+        let cov = (v * 255.0 + 0.5) as u8;
+        if cov > 0 && x >= left && x < right {
+            buf.blend_cov(x as u32, y, src, cov);
+        }
+        if col == w {
+            (col, y) = (0, y + 1);
         }
     });
 }
@@ -612,6 +640,32 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A card and a ring around it, in the part of a frame `clip` leaves.
+    fn card_and_ring(fb: &mut crate::ui::render::fb::Framebuf, clip: Rect) {
+        let mut whole = fb.view();
+        let mut b = whole.clipped(clip);
+        fill_card(&mut b, 4.3, 6.6, 90.0, 80.0, 0.0, 14.0, 14.0, [40, 80, 120, 115]);
+        fill_arc(&mut b, 50.2, 45.7, 30.0, 2.5, 0.4, 4.8, [255, 200, 90, 230]);
+    }
+
+    #[test]
+    fn a_shape_drawn_in_part_is_the_same_there_as_whole() {
+        let mut whole = crate::ui::render::fb::Framebuf::new(100, 100);
+        card_and_ring(&mut whole, Rect::new(0, 0, 100, 100));
+        assert!(whole.count_where(|p| p != 0) > 6000);
+        for clip in [Rect::new(20, 15, 60, 61), Rect::new(0, 80, 100, 20), Rect::new(70, 0, 9, 100), Rect::new(0, 0, 5, 8)] {
+            let mut part = crate::ui::render::fb::Framebuf::new(100, 100);
+            card_and_ring(&mut part, clip);
+            for i in 0..100 * 100 {
+                let (x, y) = (i % 100, i / 100);
+                let inside = x >= clip.x && x < clip.right() && y >= clip.y && y < clip.bottom();
+                let want = if inside { whole.pixel(x, y) } else { 0 };
+                let off = (0..4).map(|c| (part.pixel(x, y) >> (8 * c) & 0xff).abs_diff(want >> (8 * c) & 0xff)).max().unwrap();
+                assert!(off <= 1, "{clip:?} at {x},{y}: {:08x} for {want:08x}", part.pixel(x, y));
+            }
+        }
+    }
     use crate::ui::render::fb::Framebuf;
 
     // The rasterizer samples pixel centers, so a fully-interior pixel lands at

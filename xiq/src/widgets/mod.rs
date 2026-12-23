@@ -626,7 +626,8 @@ mod bench {
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let (stats, snap, series) = (Stats::default(), Snapshot::default(), Series::default());
         let np = NowPlaying { player: "p".into(), playing: true, title: "Song".into(), artist: "Artist".into(), length_us: 1, ..Default::default() };
-        let n = player::art_size(player::VINYL);
+        // (Twice its size, as the turning record has it.)
+        let n = player::art_size(player::VINYL) * 2;
         let art = Arc::new(vec![0xff336699u32; (n * n) as usize]);
         let mut live = Live::default();
         let mut t = std::time::Duration::ZERO;
@@ -648,6 +649,48 @@ mod bench {
             }
         }
         eprintln!("vinyl frame: {:?} avg; disc {:?}, arcs {:?}, rest {:?}", t / 100, parts[0] / 100, parts[1] / 100, parts[2] / 100);
+        // As the desktop draws it: larger, frosted and with an outline, and
+        // only around what turned.
+        use crate::ui::render::deco::{Cache, Open};
+        const S: f32 = 1.45;
+        let deco = N::deco_for(1, false, true);
+        let (mut dc, mut prev) = (Cache::default(), Vec::new());
+        let mut steps = [std::time::Duration::ZERO; 7];
+        let (w, h) = (354u32, 365u32);
+        let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
+        for k in 0..100 {
+            live.spin = k as f32 * 0.02;
+            let ctx = Ctx { fonts: &fonts, hover: None, stats: &stats, snap: &snap, night: None, series: &series, live: &live, clock: Clock::default(), np: &np, np_pos: 0.0, art: Some(&art), ws: &SAMPLE_WS };
+            let mut at = std::time::Instant::now();
+            let mut lap = |n: usize, at: &mut std::time::Instant| {
+                steps[n] += at.elapsed();
+                *at = std::time::Instant::now();
+            };
+            let (bw, bh) = body_size(W::Np, player::VINYL, &ctx);
+            let (mut items, _) = build(W::Np, player::VINYL, bw, bh, &ctx);
+            crate::ui::scene::scale_items(&mut items, S);
+            lap(0, &mut at);
+            let clip = crate::ui::scene::damage(&prev, &items, &fonts).unwrap_or(Rect::new(0, 0, w, h));
+            lap(1, &mut at);
+            let mut whole = fb.view();
+            let mut v = whole.clipped(clip);
+            v.fill(0);
+            dc.under(&mut v, &items[..1], deco, Open::NONE, &fonts);
+            lap(2, &mut at);
+            let r = crate::ui::scene::CpuRenderer::new(&fonts);
+            r.render(&items[..1], &mut v);
+            lap(3, &mut at);
+            let texts: Vec<Item> = items.iter().filter(|it| matches!(it, Item::Text { .. })).cloned().collect();
+            dc.text_shadow(&mut v, &texts, &fonts);
+            lap(4, &mut at);
+            r.render(&items[1..], &mut v);
+            lap(5, &mut at);
+            dc.over(&mut v, deco);
+            lap(6, &mut at);
+            prev = items;
+            if k == 99 { eprintln!("clip {clip:?} of {w}x{h}"); }
+        }
+        eprintln!("as drawn: build, damage, under, card, text shadow, content, over: {:?}", steps.map(|s| s / 100));
     }
 }
 

@@ -100,7 +100,10 @@ redrawn on one shared beat of at most 30 a second (`WData::due`): each picture
 has the compositor compose its monitor. Only what a click, a new track or the
 clock's tick moves is drawn at the display's rate. A surface's blur region
 comes from `Surf::frost` alone, which also says when none is wanted: a hidden
-panel left waiting for an exact region is drawn again at every refresh.
+panel left waiting for an exact region is drawn again at every refresh. Shapes
+are filled only on the rows being repainted, into memory kept between them
+(`path::fill_outline`): a turning record repaints the card behind it each time.
+`cargo test --release bench_vinyl -- --ignored --nocapture` times its steps.
 
 The night light (`services/nightlight.rs`) is one `wlsunset`
 that xiq owns: debounced restarts, with state in
