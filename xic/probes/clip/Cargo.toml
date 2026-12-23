@@ -1,0 +1,23 @@
+# Measures what recording costs a game (README.md). Not part of xic: a
+# workspace of its own, so no check, build or lint of xic's sees it.
+[package]
+name = "clip-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "load"
+path = "src/load.rs"
+
+[[bin]]
+name = "caps"
+path = "src/caps.rs"
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["linked", "std"] }
+
+[profile.release]
+debug = false
+
+[workspace]
