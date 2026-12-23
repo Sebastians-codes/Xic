@@ -232,7 +232,7 @@ refresh told to draw has committed leaves the late ones at half the rate. The
 picture waits for them (`event_loop/told.rs`), at most until a third of the
 refresh, and 4 ms or more, is left to make it in, counted from the flip's own
 time (`Event::Flipped`) however late it is heard of; never under a fullscreen
-window, and nested not at all. `tests/flip_pacing.rs` plays such a display.
+window, nor while a screenshot is picked, and nested not at all. `tests/flip_pacing.rs` plays such a display.
 
 ## X11
 

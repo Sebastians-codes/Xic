@@ -289,6 +289,27 @@ fn a_flip_heard_of_too_late_to_wait_has_its_picture_made_at_once() {
 }
 
 #[test]
+fn the_picture_frozen_for_a_screenshot_does_not_wait_for_clients() {
+    const PRINT: u32 = 99;
+    let mut bench = Bench::new(AT_60, &[SOON]);
+    bench.count();
+    // Told to draw, and yet to, as the key is pressed.
+    let pictures = bench.display.pictures;
+    for pressed in [true, false] {
+        let key = Event::Key {
+            code: PRINT,
+            pressed,
+        };
+        bench.server.input(Input::Backend(key));
+    }
+    assert!(bench.server.desktop().picking());
+    bench.display.stale = true;
+    bench.display.look(&mut bench.server);
+    assert_eq!(bench.display.pictures, pictures + 1);
+    assert_eq!(bench.server.held_due(), None);
+}
+
+#[test]
 fn a_fullscreen_window_is_not_waited_for() {
     let mut bench = Bench::new(AT_60, &[SOON]);
     let drawer = &mut bench.drawers[0];

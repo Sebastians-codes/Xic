@@ -69,7 +69,8 @@ impl EventLoop {
 
     /// Whether a picture of monitor `number` waits for those it told to draw.
     /// Never under a fullscreen window: a game's picture goes out as ever,
-    /// torn or at a rate of its own too.
+    /// torn or at a rate of its own too. Nor while a screenshot is picked:
+    /// the frozen picture holds nothing a client draws.
     pub fn holds_back(&mut self, number: u32) -> bool {
         let now = self.server.shared.now;
         let found = self.told.until.iter().find(|&&(n, _)| n == number);
@@ -78,7 +79,7 @@ impl EventLoop {
         };
         let monitor = self.desktop.monitor(number);
         let covered = monitor.is_some_and(|m| self.desktop.covers_top(m.connector()));
-        let held = !covered && self.server.awaited(self.beat(number));
+        let held = !covered && !self.desktop.picking() && self.server.awaited(self.beat(number));
         if held {
             self.told.holding = Some(self.told.holding.map_or(until, |at| at.min(until)));
         }
