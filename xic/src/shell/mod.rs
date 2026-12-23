@@ -210,6 +210,7 @@ impl Shell {
             return Ok(Commit::Nothing);
         };
         let constructed = !matches!(x.kind, Kind::Bare);
+        x.serials.committed();
         if x.mapped {
             if content {
                 return Ok(Commit::Nothing);

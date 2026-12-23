@@ -172,6 +172,7 @@ impl Server {
                 tokens: Tokens::default(),
                 cursor: Cursor::Default,
                 cursor_changed: false,
+                paced: false,
                 cursor_pictures: Default::default(),
                 held: None,
                 dismissed: None,
