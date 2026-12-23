@@ -8,6 +8,7 @@ use super::{EventLoop, Input};
 use crate::log::Level;
 use crate::record::Record;
 use crate::server::{Answer, Answers, ClientId, Trust};
+use crate::surface::Kind;
 
 impl EventLoop {
     pub(super) fn record(&mut self, record: &Record<'_>) {
@@ -155,6 +156,10 @@ impl EventLoop {
             let surfaces = client.resources.surfaces.iter();
             for (_, surface) in surfaces.filter(|(_, s)| s.current.asynchronous) {
                 let _ = write!(text, " tearing:{}", surface.object);
+            }
+            let surfaces = client.resources.surfaces.iter();
+            for (_, surface) in surfaces.filter(|(_, s)| s.current.kind != Kind::Unsaid) {
+                let _ = write!(text, " {:?}:{}", surface.current.kind, surface.object);
             }
             text.push('\n');
         }

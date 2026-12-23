@@ -119,9 +119,15 @@ impl Cx<'_> {
     ) -> Option<(i32, i32)> {
         let current = &self.resources.surfaces.get(surface)?.current;
         let buffer = self.resources.shm.buffer(current.buffer?.buffer)?;
-        // One shared as a dmabuf can't be read: the host shows its own.
-        let Memory::Pool(pool) = buffer.memory else {
-            return None;
+        let pool = match buffer.memory {
+            Memory::Pool(pool) => pool,
+            Memory::Pixel(pixel) => {
+                into.clear();
+                into.push(pixel.argb());
+                return Some((1, 1));
+            }
+            // It can't be read: the host shows its own.
+            Memory::Dmabuf(_) => return None,
         };
         let (layout, turn) = (buffer.layout, current.turn());
         let upright = turn.turned((layout.width, layout.height));

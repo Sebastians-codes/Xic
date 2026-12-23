@@ -190,6 +190,28 @@ impl Cx<'_> {
             })
         })
     }
+
+    /// A pointer bound while the pointer is over a surface of the client
+    /// joins that visit: it would hear no motion without its `enter`.
+    pub fn pointer_bound(&mut self, object: u32, version: u32) -> Result<(), Fault> {
+        let over = self.shared.seat.pointer;
+        let Some(under) = over.filter(|u| u.hit.client == self.client) else {
+            return Ok(());
+        };
+        let surface = under.hit.surface;
+        let entered = self.resources.entered;
+        let Some(serial) = entered.filter(|_| self.resources.surface(surface).is_some()) else {
+            return Ok(());
+        };
+        let (x, y) = under.at;
+        self.send(object, |out| {
+            wl_pointer::ev::enter(out, object, serial, surface, fixed(x), fixed(y))
+        })?;
+        match version {
+            ..5 => Ok(()),
+            _ => self.send(object, |out| wl_pointer::ev::frame(out, object)),
+        }
+    }
 }
 
 impl Server {
