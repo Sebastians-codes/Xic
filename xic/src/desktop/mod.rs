@@ -85,6 +85,8 @@ pub struct Desktop {
     hiding: hiding::Hiding,
     /// The pointer was taken to the focus, and nobody has heard of it yet.
     jumped: bool,
+    /// What draws the monitors can blur.
+    blur_drawn: bool,
     /// The window the pointer is over.
     hovered: Option<WindowId>,
     /// Each window's number, which also picks its colour.
@@ -166,6 +168,7 @@ impl Desktop {
             picking: Default::default(),
             hiding: Default::default(),
             jumped: false,
+            blur_drawn: false,
             hovered: None,
             numbers: Vec::new(),
             opened: 0,

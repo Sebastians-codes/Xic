@@ -146,15 +146,8 @@ impl Layout {
     }
 
     pub(super) fn focus_window(&mut self, to: Vertical) {
-        let ws = self.strip_mut();
-        let column = ws.columns.get_mut(ws.focus);
-        let next = column.and_then(|c| {
-            c.focus = step(c.focus, c.windows.len(), to == Vertical::Down)?;
-            Some(())
-        });
-        match next {
-            Some(()) => ws.view.follow(),
-            None => self.cross_to(to.into()),
+        if !self.focus_along(to) {
+            self.cross_to(to.into());
         }
     }
 }

@@ -91,6 +91,13 @@ impl EventLoop {
         self.input(Input::RendererBlurs(can));
     }
 
+    /// What draws the monitors can blur, or cannot: the clients and the
+    /// desktop's own panels go by it.
+    pub(super) fn heed_renderer(&mut self, can: bool) {
+        self.desktop.renderer_blurs(can);
+        self.server.renderer_blurs(can);
+    }
+
     /// Passes what clients' windows asked on to the desktop, and its answers
     /// back, until neither has more to say.
     pub(super) fn arrange(&mut self) {
