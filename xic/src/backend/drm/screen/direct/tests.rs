@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::fs::File;
+use std::os::fd::OwnedFd;
 
 use super::*;
 use crate::surface::dmabuf::Plane;
@@ -31,7 +32,7 @@ impl Primary for Fake {
 }
 
 fn buffer(serial: u64) -> Dmabuf {
-    let fd = std::sync::Arc::new(File::open("/dev/null").unwrap().into());
+    let fd = std::sync::Arc::new(OwnedFd::from(File::open("/dev/null").unwrap()).into());
     Dmabuf {
         serial,
         width: 2560,
@@ -39,7 +40,6 @@ fn buffer(serial: u64) -> Dmabuf {
         fourcc: ARGB,
         modifier: 0x0300_0000_0060_6014,
         planes: vec![Plane {
-            counted: Default::default(),
             fd,
             offset: 0,
             stride: 10240,

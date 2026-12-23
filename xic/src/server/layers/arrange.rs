@@ -35,7 +35,7 @@ impl Wanted {
 
     /// The edge its exclusive zone is kept from: the one it is anchored to,
     /// alone or with both beside it.
-    fn edge(&self) -> Option<u32> {
+    pub(super) fn edge(&self) -> Option<u32> {
         [
             (TOP, LEFT | RIGHT),
             (BOTTOM, LEFT | RIGHT),

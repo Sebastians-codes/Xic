@@ -70,8 +70,7 @@ impl Client {
                 gpu.draw_image(n, &drawn, &whole, &mut NoPixels).unwrap();
                 gpu.finish().unwrap();
                 let planes = export.planes.iter().map(|&(offset, stride)| Plane {
-                    counted: Default::default(),
-                    fd: Arc::new(export.fd.try_clone().unwrap()),
+                    fd: Arc::new(export.fd.try_clone().unwrap().into()),
                     offset,
                     stride,
                 });
@@ -164,8 +163,7 @@ fn reference(left: i32, shade: u32) -> Vec<u32> {
 
 fn duplicate(dmabuf: &Dmabuf, serial: u64) -> Dmabuf {
     let planes = dmabuf.planes.iter().map(|p| Plane {
-        counted: Default::default(),
-        fd: Arc::new(p.fd.try_clone().unwrap()),
+        fd: Arc::new(p.fd.try_clone().unwrap().into()),
         offset: p.offset,
         stride: p.stride,
     });

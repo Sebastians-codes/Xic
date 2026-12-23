@@ -3,6 +3,7 @@
 //! means for the monitor.
 
 pub mod arrange;
+mod room;
 mod screen;
 
 use wire::proto::xic_shell_v1;
@@ -46,6 +47,8 @@ pub struct LayerSurface {
     /// It has the titles of Alt+Tab's cards: shown over those alone.
     pub titles: bool,
     fence: Fence,
+    /// It is the shell's bar or dock: what of it shows is kept clear.
+    pub room: bool,
     /// The size it was told last.
     pub told: Option<(i32, i32)>,
 }
@@ -84,7 +87,7 @@ impl Cx<'_> {
         object: u32,
         surface: SurfaceId,
         wl_surface: u32,
-        layer: u32,
+        (layer, namespace): (u32, &str),
         output: Option<u32>,
     ) -> Result<(), Fault> {
         if self.resources.layers.len() >= MOST_LAYERS {
@@ -107,6 +110,7 @@ impl Cx<'_> {
             mapped: false,
             titles: false,
             fence: Fence::No,
+            room: room::takes_room(namespace),
             told: None,
         };
         made.reset();
