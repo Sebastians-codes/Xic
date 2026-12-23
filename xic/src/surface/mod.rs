@@ -6,6 +6,7 @@
 mod commit;
 pub mod dmabuf;
 pub mod fifo;
+pub mod pixel;
 pub mod region;
 pub mod shm;
 pub mod state;

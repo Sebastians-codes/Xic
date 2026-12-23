@@ -780,7 +780,7 @@ is not installed.
 
 | Protocol | Who names it | What xic does |
 | --- | --- | --- |
-| single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | to do: a colour, no texture |
+| single-pixel-buffer-v1 | Chromium, GTK 4, gamescope, foot | done: drawn as a colour, no texture; black behind a fullscreen picture leaves it scanned out |
 | xdg-foreign v1, v2 | Chromium, GTK 3/4, Qt, SDL, hyq export; GTK imports | to do: portal dialogs belong to their app |
 | alpha-modifier-v1 | Wine, SDL | to do: the element's opacity |
 | content-type-v1 | Chromium, Wine | to do: kept, steers nothing yet |

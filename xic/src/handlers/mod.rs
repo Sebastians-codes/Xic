@@ -51,6 +51,7 @@ pub mod wp_linux_drm_syncobj_manager_v1;
 pub mod wp_linux_drm_syncobj_surface_v1;
 pub mod wp_linux_drm_syncobj_timeline_v1;
 pub mod wp_presentation;
+pub mod wp_single_pixel_buffer_manager_v1;
 pub mod wp_tearing_control_manager_v1;
 pub mod wp_tearing_control_v1;
 pub mod wp_viewport;
@@ -182,6 +183,9 @@ pub fn request(
             route!(zwp_keyboard_shortcuts_inhibit_manager_v1)
         }
         Iface::ZwpKeyboardShortcutsInhibitorV1 => route!(zwp_keyboard_shortcuts_inhibitor_v1),
+        Iface::WpSinglePixelBufferManagerV1 => {
+            route!(wp_single_pixel_buffer_manager_v1)
+        }
         Iface::WpCursorShapeManagerV1 => route!(wp_cursor_shape_manager_v1),
         Iface::WpCursorShapeDeviceV1 => route!(wp_cursor_shape_device_v1),
         Iface::ZwpPrimarySelectionDeviceManagerV1 => {

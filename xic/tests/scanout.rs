@@ -15,9 +15,10 @@ use layout::Size;
 use sharing::{Sharing, TILED, sharing};
 use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
+use wire::proto::wp_single_pixel_buffer_manager_v1 as pixels;
 use wire::proto::wp_tearing_control_v1::{self as tearing, presentation_hint};
 use wire::proto::zwlr_layer_shell_v1::layer;
-use wire::proto::{Iface, wl_pointer, xdg_toplevel};
+use wire::proto::{Iface, wl_pointer, wl_subsurface, wp_viewport, xdg_toplevel};
 use xic::backend::Event;
 use xic::backend::drm::cursor::Sprite;
 use xic::backend::fence::Fake;
@@ -389,4 +390,32 @@ fn a_notification_over_a_game_fits_the_overlay_plane_and_leaves_the_game_whole()
     shell.unmap(&mut game.s.server, up);
     game.arrive();
     assert_eq!(game.found(), Some(alone));
+}
+
+/// The game's picture, which has alpha, lies over a surface of its own of one
+/// pixel, stretched to `(w, h)`.
+fn over_a_colour(blue: u32, (w, h): (i32, i32)) -> bool {
+    let mut game = Game::new();
+    game.fullscreen();
+    let (c, surface) = (&mut game.s.client, game.window.surface);
+    let below = c.surface(game.shell.graphics);
+    let sub = c.subsurface(game.shell.graphics, below, surface);
+    c.send(|out| wl_subsurface::req::place_below(out, sub, surface));
+    let viewporter = c.bound("wp_viewporter");
+    let viewport = c.viewport(viewporter, below);
+    c.send(|out| wp_viewport::req::set_destination(out, viewport, w, h));
+    let maker = c.bound("wp_single_pixel_buffer_manager_v1");
+    let black = c.new_object(Iface::WlBuffer);
+    c.send(|out| pixels::req::create_u32_rgba_buffer(out, maker, black, 0, 0, blue, !0));
+    c.attach(below, Some(black));
+    c.commit(below);
+    c.commit(surface);
+    game.s.roundtrip();
+    game.found().is_some()
+}
+
+#[test]
+fn accepts_black_of_one_pixel_behind_the_picture_and_rejects_a_colour() {
+    assert!(over_a_colour(0, (SCREEN.w, SCREEN.h)));
+    assert!(!over_a_colour(!0, (SCREEN.w, SCREEN.h)));
 }
