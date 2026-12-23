@@ -772,6 +772,59 @@ commit-timing-v1, xwayland-satellite, screen capture via
 and explicit sync; Discord screen sharing works; Steam's own window works
 through satellite; the smoke list is all green.
 
+### X11: the satellite stays (measured 2026-12-23)
+Asked: should xic manage X11 itself, so that Xwayland talks to xic directly,
+rather than through `xwayland-satellite`? **No.** It would not make games
+faster: the plan's rule is that they run in gamescope (under What it is), a
+native Wayland client of xic, and then the satellite is not on their path at
+all; a game started without it does pass through. And for an X11 program it
+costs little.
+
+Nested in a headless KWin on the laptop (NVIDIA, release build, niced, other
+builds running at times), one fullscreen X11 window that answers each motion
+with a GL picture, through the satellite and on `Xwayland -fullscreen` run as an
+ordinary client of xic (Xwayland's cost without a satellite); a native window
+(`xic-bench --latency`, shared memory) for scale. Medians of 300 to 600 single
+motions, in ms; three runs agree within 0.05:
+
+| | native | Xwayland | Xwayland + satellite |
+|---|---|---|---|
+| xic sent the motion → window heard it | 0.02 | 0.10 | 0.18 |
+| window commits → xic read it | 0.02 | 0.20 | 0.28 |
+
+So the satellite adds about 0.08 ms each way (3% of a 165 Hz refresh together);
+with every core loaded at SCHED_IDLE its p99 to hear stayed within 0.2 ms of
+Xwayland's. In the 8 kHz flood a picture took a median 41.8 ms from motion to
+read, 33 ms of it after the X window had committed, the same without the
+satellite; the native window's 9.2 ms is no comparison, as it draws into shared
+memory and the X11 one is vsynced GL. The satellite's CPU, one thread: 11 µs a mouse report (9% of a core, 7700
+wakeups a second, at an 8 kHz flood, where Xwayland takes 8% and xic 15%),
+about 21 µs a frame (its CPU over 20000 and 60000 uncapped vkcube frames,
+12000 to 13000 a second, two runs; 0.35% of a core at 165), and nothing at all
+when idle. With vsync, vkcube ran at 60 of 60 with none missed both native and
+through the satellite; the run on Xwayland alone, without it, had one stall of
+133 ms (59.1 fps, 7 refreshes missed). Commit → shown was 32.6 ms through the
+satellite, 32.5 on Xwayland alone, 32.8 native. Not measured: the tty, relative motion, a heavy
+game.
+
+What the satellite does cost is behaviour, and only X11 programs outside
+gamescope pay it:
+
+- it offers its Xwayland 10 globals, `wp_tearing_control_manager_v1` not among
+  them, so none of them can tear (Xwayland binds it where it is connected to
+  xic itself; `wp_presentation` and fifo it does not bind either way);
+- every new X11 window waits `X11_SETTLE` (200 ms);
+- fullscreen asked before mapping is not passed on unless the window is exactly
+  an output's size;
+- all X11 programs are one client to xic's limits, and a broken connection
+  ends it by a panic, every X11 program with it.
+
+A window manager of our own (an X11 protocol crate, ICCCM and EWMH,
+override-redirect windows, selections and drag and drop, `xwayland_shell_v1`)
+is some thousands of lines for those four. Ask again if games stop going
+through gamescope, or if one of the four hurts in use; the first and third
+could be fixed in the satellite sooner than by replacing it.
+
 **What the user's apps ask for and xic lacks** (2026-12-23, from the interface
 names in their binaries and toolkits: a name says a program can use it, not
 that it must). Chromium is Brave, Discord, Vesktop and Spotify; ghostty and
