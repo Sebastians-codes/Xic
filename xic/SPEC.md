@@ -272,7 +272,9 @@ leaving it covers the monitor as before.
 
 ## Look (effects: the user's daily setup, so M8 is required before switching)
 
-- Rounded corners 20 on every window, content clipped to them.
+- Rounded corners 20 on every window, content clipped to them. Layer surfaces
+  (the wallpaper, xiq's bar and panels) keep the corners they draw;
+  `layer-corner-radius` rounds them all, the wallpaper too, and starts at 0.
 - Nothing seen through: opacity 1.0 focused and unfocused. Where set below
   that (`xic set`), ghostty, hyq, flow, Edge and Brave stay opaque.
 - Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,

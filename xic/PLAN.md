@@ -1142,7 +1142,7 @@ GPU 38 µs against 5); a still screen draws nothing.
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
 `active-opacity` and `inactive-opacity` (`config.rs`, `xic set`). The library
 begins with them off; the xic binary starts with the user's look
-(`config::LOOK`: gaps 8, corners 20, opacity 1, blur, animations), put on as
+(`config::LOOK`: gaps 8, windows' corners 20, layer surfaces' 0, opacity 1, blur, animations), put on as
 recorded settings. Both renderers draw the same
 edge (`render/round.rs` and the fragment shader), in the one pass. A
 fullscreen window stays square and opaque, popups too, and only it has black
