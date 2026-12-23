@@ -39,6 +39,8 @@ pub struct Set {
     pub focus: Option<bool>,
     /// Black in what screen shares and screenshots see.
     pub hidden_from_shares: Option<bool>,
+    /// A game, or not one, whatever the window says it shows.
+    pub game: Option<bool>,
 }
 
 impl Rule {
@@ -70,6 +72,7 @@ impl Set {
         opacity: None,
         focus: None,
         hidden_from_shares: None,
+        game: None,
     };
 
     /// Whether a window that is or is not a `dialog` floats.
@@ -103,6 +106,7 @@ impl Set {
             opacity: later.opacity.or(self.opacity),
             focus: later.focus.or(self.focus),
             hidden_from_shares: later.hidden_from_shares.or(self.hidden_from_shares),
+            game: later.game.or(self.game),
         }
     }
 }

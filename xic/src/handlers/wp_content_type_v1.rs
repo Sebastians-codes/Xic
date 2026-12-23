@@ -1,5 +1,5 @@
-//! `wp_content_type_v1`: the kind is kept with the surface and steers nothing
-//! yet (PLAN.md says what it could).
+//! `wp_content_type_v1`: the kind is kept with the surface. "Game" makes its
+//! window one (`server/game.rs`); PLAN.md says what more it could steer.
 
 use wire::proto::wp_content_type_v1::{Request, type_ as kind};
 
