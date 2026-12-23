@@ -52,7 +52,7 @@ impl AppState {
         }
         match self.bar_prefs.of(&o.name).clock_mode {
             1 => true,
-            2 => self.dock_covered(i, Rect::new(0, 0, o.screen_w.max(1), N::BAR_H)),
+            2 => self.dock_covered(i, Rect::new(0, 0, o.screen_w.max(1), N::BAR_H), self.tuck_wanted(i)),
             _ => false,
         }
     }

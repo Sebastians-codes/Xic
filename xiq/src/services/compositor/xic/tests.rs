@@ -390,3 +390,16 @@ fn a_window_that_only_moved_is_told_as_that() {
     fake.tell(&[window(2, 1, 5, "brave", "other"), place(2, [9, 0, 10, 10]), done()]);
     assert!(!moved(&fake), "and its title");
 }
+
+/// An unlock holds nothing of where windows are, and is not to be passed over
+/// as the news before it was.
+#[test]
+fn an_unlock_after_a_window_only_moved_is_not_told_as_that() {
+    let mut fake = two_windows();
+    let moved = |fake: &Fake| fake.app.backend.as_ref().is_some_and(|b| b.only_moved());
+    fake.tell(&[window(2, 1, 5, "brave", "two"), place(2, [0, 0, 10, 10]), done()]);
+    fake.tell(&[place(2, [5, 0, 10, 10]), done()]);
+    assert!(moved(&fake));
+    fake.tell(&[locked(0)]);
+    assert!(!moved(&fake));
+}

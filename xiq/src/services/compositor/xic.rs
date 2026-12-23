@@ -216,7 +216,11 @@ impl Backend for Xic {
         if unlocked {
             send_untaken(&self.shell, &self.untaken);
         }
-        let Some((state, settings, cards)) = news else { return Ok(unlocked) };
+        let Some((state, settings, cards)) = news else {
+            // An unlock alone is not the news before it.
+            self.only_moved = false;
+            return Ok(unlocked);
+        };
         let same = settings == self.settings && cards == self.cards;
         let changed = state != self.state || !same;
         self.only_moved = changed && same && !unlocked && state.only_moved_from(&self.state);

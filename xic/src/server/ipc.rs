@@ -230,7 +230,6 @@ fn tell_cards(
     Ok(!same)
 }
 
-/// Sends what of `now` differs from `old`, or all of it.
 /// What changed of the windows: each one's event, its place if it floats,
 /// and those that are gone. A place that changed alone is told alone, as
 /// one is at every picture of a drag.
@@ -281,6 +280,7 @@ fn tell_windows(
     Ok(news)
 }
 
+/// Sends what of `now` differs from `old`, or all of it.
 fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) -> Result<(), Fault> {
     let mut news = old.is_none();
     for (at, w) in now.workspaces.iter().enumerate() {
