@@ -331,5 +331,8 @@ fn an_app_taking_less_than_asked_leaves_the_far_corner_still() {
         drag.c.roundtrip(&mut drag.server);
         let at = drag.rect().loc;
         assert_eq!((at.x + w, at.y + h), (before.right(), before.bottom()));
+        // Also where it answers with the size it had.
+        let size = drag.rect().size;
+        assert_eq!((size.w, size.h), (w, h), "step {step}");
     }
 }

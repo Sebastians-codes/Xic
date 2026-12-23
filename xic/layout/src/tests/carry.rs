@@ -65,6 +65,27 @@ fn a_drop_on_the_other_monitor_lands_there() {
 }
 
 #[test]
+fn held_by_its_top_it_is_on_the_monitor_the_pointer_is_on() {
+    let mut desk = Desk::new();
+    let [_, b] = desk.open_n();
+    let other = desk.active(&id_b()).unwrap();
+    // As tall as the monitor, so its middle is below all of them.
+    carry(&mut desk, b, (3500, 900));
+    assert_eq!(desk.layout.workspace_of(b), Some(other));
+    assert_eq!(desk.rect(b).loc, Point { x: 3490, y: 890 });
+    // A float the same, its middle still over the monitor it comes from.
+    desk.act(Action::PutBack(b));
+    let at = Point { x: 2570, y: 500 };
+    let rect = Rect::new(at.x - 1500, at.y - 10, 1600, 1000);
+    desk.act(Action::DragFloating {
+        window: b,
+        rect,
+        at,
+    });
+    assert_eq!(desk.layout.workspace_of(b), Some(other));
+}
+
+#[test]
 fn a_dropped_column_has_the_width_it_had() {
     let mut desk = Desk::new();
     let [_, b] = desk.open_n();

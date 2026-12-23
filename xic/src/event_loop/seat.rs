@@ -18,8 +18,9 @@ fn within(r: Rect, at: Point) -> bool {
 }
 
 impl EventLoop {
-    /// Whether something over the windows is under a point: a popup or a
-    /// layer surface.
+    /// Whether something over the windows is under a point: a popup, a layer
+    /// surface or what a float drew around its window. The desktop takes the
+    /// pointer there for over no window.
     pub(super) fn above_windows(&self, point: Point) -> bool {
         let over = || {
             let popup = self.server.hit_layers(Plane::Popups, point);
@@ -29,7 +30,21 @@ impl EventLoop {
             let seen = !self.covered_at(point);
             seen.then(|| self.server.hit_layers(Plane::Top, point))?
         };
-        !self.server.locked() && (self.popup_at(point).or_else(over).or_else(top)).is_some()
+        let around = || self.float_at(point).is_some_and(|(_, around)| around);
+        let locked = self.server.locked();
+        !locked && (self.popup_at(point).or_else(over).or_else(top).is_some() || around())
+    }
+
+    /// The float taking input at a point, and whether the point is outside
+    /// its window: GTK has its resize handles there, on its shadow. A tile
+    /// gets no such room, which is its neighbours' and the gaps'.
+    fn float_at(&self, point: Point) -> Option<(Hit, bool)> {
+        let floats = self.desktop.client_floats();
+        let mut shown = floats.filter(|&(_, _, on)| within(on, point));
+        shown.find_map(|(w, rect, _)| {
+            let hit = self.server.hit(w, rect, false, point)?;
+            Some((hit, !within(rect, point)))
+        })
     }
 
     /// The popup under a point: they lie over every window.
@@ -56,7 +71,9 @@ impl EventLoop {
         let window = || {
             let shown = self.desktop.client_windows();
             let mut windows = shown.filter(|&(_, r, on)| within(r, point) && within(on, point));
-            windows.find_map(|(w, rect, _)| self.server.hit(w, rect, false, point))
+            let float = self.float_at(point).map(|(hit, _)| hit);
+            float
+                .or_else(|| windows.find_map(|(w, rect, _)| self.server.hit(w, rect, false, point)))
         };
         let over = layer(Plane::Popups)
             .or_else(|| self.popup_at(point))

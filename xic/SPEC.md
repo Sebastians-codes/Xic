@@ -93,6 +93,8 @@ the M2 layout spec and the default `config.rs`.
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
   pointer for as long, and does not hear the release.
+  What a floating window draws around itself and takes input on (GTK's
+  borders lie on its shadow) is the window's too; around a tile it is not.
 - A double Mod+right click gives the default size back: the default width and
   even rows for a tile, a float's first size about its middle.
 - A click without a drag only focuses. Nothing else scrolls the strip.
