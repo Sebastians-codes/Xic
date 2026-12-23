@@ -13,6 +13,7 @@ mod gestures;
 pub mod grab;
 mod hiding;
 mod ipc;
+mod jump;
 mod keys;
 mod locked;
 mod monitors;
@@ -83,6 +84,12 @@ pub struct Desktop {
     grab: grab::Grab,
     picking: picking::Picking,
     hiding: hiding::Hiding,
+    /// A key moved the focus, and nobody has heard of it yet.
+    keyed: bool,
+    /// A key moved the focus or set out to, the cursor not yet asked after.
+    sought: bool,
+    /// A key moved the focused window about, the pointer to follow.
+    shoved: bool,
     /// What draws the monitors can blur.
     blur_drawn: bool,
     /// The window the pointer is over.
@@ -167,6 +174,9 @@ impl Desktop {
             grab: Default::default(),
             picking: Default::default(),
             hiding: Default::default(),
+            keyed: false,
+            sought: false,
+            shoved: false,
             blur_drawn: false,
             hovered: None,
             numbers: Vec::new(),
@@ -258,7 +268,7 @@ impl Desktop {
     /// The same of monitor `number`.
     pub fn handle_on(&mut self, number: u32, event: Event, now: Duration) {
         self.now = now;
-        self.hiding.heard(event, now);
+        self.hiding.heard(event, now, self.pointer);
         if self.picked(event) {
             return;
         }
@@ -279,7 +289,7 @@ impl Desktop {
                 });
                 // After it, so that who gets the keyboard hears of no Alt.
                 if !Held::from_xkb(depressed | latched).alt {
-                    self.end_switch(true);
+                    self.by_key(|desktop| desktop.end_switch(true));
                 }
             }
             Event::FocusLost => {
@@ -290,7 +300,7 @@ impl Desktop {
             Event::Key {
                 code,
                 pressed: true,
-            } => self.press(code),
+            } => self.by_key(|desktop| desktop.press(code)),
             Event::Key {
                 code,
                 pressed: false,
