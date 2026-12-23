@@ -171,7 +171,11 @@ fn moving_past_the_columns_end_takes_only_that_window_on() {
     let [a, b] = stacked(&mut desk);
     move_down(&mut desk);
     assert_eq!(desk.strip(1), [[a]]);
-    assert_eq!(desk.strip(2), [[c], [b], [d]], "beside the one with the focus");
+    assert_eq!(
+        desk.strip(2),
+        [[c], [b], [d]],
+        "beside the one with the focus"
+    );
     assert_eq!(at(&desk), (ws(2), Some(b)));
     move_up(&mut desk);
     assert_eq!(desk.strip(1), [[a], [b]]);
