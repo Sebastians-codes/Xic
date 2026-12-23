@@ -5,40 +5,67 @@ use std::time::Duration;
 use layout::{Action, Vertical};
 
 use super::Desktop;
-use crate::input::bindings::{self, Command, Session, Spawn};
+use crate::input::bindings::{self, Command, Session, Spawn, Switch};
+use crate::input::keyboard;
 use crate::server::Order;
 
 /// More keys than anyone holds; further binds are not remembered.
 const MOST_SWALLOWED: usize = 32;
+
+/// Whether holding the keys does it again and again.
+fn repeats(command: &Command) -> bool {
+    match command {
+        Command::Layout(action) => bindings::repeats(action),
+        Command::Switch(ask) => matches!(ask, Switch::Step { .. }),
+        _ => false,
+    }
+}
 
 impl Desktop {
     pub(super) fn press(&mut self, code: u32) {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
         // No client can keep a bind from us: an inhibitor covers only what
-        // needs no Mod, and every bind we have needs it or is a key of its own.
-        let command = bindings::press(code, self.held, self.options.alt_is_mod);
+        // needs no Mod, and every bind we have needs it, is Alt+Tab or is a
+        // key of its own.
+        let command = self.bound(code);
         // A locked screen's keys are the locker's.
         let command = command.filter(|c| !self.locked || bindings::while_locked(c));
         let Some(command) = command else {
-            self.order(Order::Key {
-                code,
-                pressed: true,
-            });
+            // While choosing, only the modifiers go on: nobody has the
+            // keyboard, and its next holder is not to find a key down.
+            match self.switcher.active() && !keyboard::is_modifier(code) {
+                true => self.swallow(code),
+                false => self.order(Order::Key {
+                    code,
+                    pressed: true,
+                }),
+            }
             return;
         };
-        if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
-            self.swallowed.push(code);
-        }
+        self.swallow(code);
         // Reaching for Mod takes the pointer back from whoever holds it.
         if bindings::modded(code, &command) {
             self.order(Order::ReleaseHolds);
         }
+        if repeats(&command) {
+            self.repeat.start(code, command.clone(), self.now);
+        }
+        self.run(command);
+    }
+
+    fn swallow(&mut self, code: u32) {
+        if self.swallowed.len() < MOST_SWALLOWED && !self.swallowed.contains(&code) {
+            self.swallowed.push(code);
+        }
+    }
+
+    /// Does what a key is bound to, on its press and each repeat.
+    pub(super) fn run(&mut self, command: Command) {
         match command {
             Command::Layout(action) => {
-                if bindings::repeats(&action) {
-                    self.repeat.start(code, action.clone(), self.now);
-                }
+                // Another bind while choosing: what it does stands.
+                self.switcher.stay();
                 self.apply(action);
             }
             // The demo's windows are what a terminal would be.
@@ -48,6 +75,7 @@ impl Desktop {
             Command::Spawn(spawn) => self.spawns.push(spawn),
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
+            Command::Switch(ask) => self.switch(ask),
             Command::Quit => self.quit = true,
             Command::Session(ask) => self.asks.push(ask),
         }
@@ -77,6 +105,7 @@ impl Desktop {
         self.repeat.stop();
         self.swallowed.clear();
         self.order(Order::ReleaseKeys);
+        self.end_switch(false);
     }
 
     pub(super) fn repeat_like_the_host(&mut self, rate: u32, delay: Duration) {

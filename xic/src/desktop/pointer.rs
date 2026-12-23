@@ -41,7 +41,9 @@ impl Desktop {
         let on = self.monitors.at(at).map(super::Monitor::number);
         let entered = on != std::mem::replace(&mut self.over, on);
         self.pointer = Some(at);
-        if self.follows_mouse && !self.on_popup && !self.grabbed {
+        // Nor while choosing with Alt+Tab, which is not to be overtaken.
+        let choosing = self.switcher.active();
+        if self.follows_mouse && !self.on_popup && !self.grabbed && !choosing {
             if entered {
                 self.focus_under(at);
             }

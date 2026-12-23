@@ -363,7 +363,10 @@ xic/                     cargo workspace
                          tree.rs (subsurfaces), region.rs, shm.rs (pools, buffers)
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
-                         windows (clients.rs), keys.rs (binds or clients);
+                         windows (clients.rs), keys.rs (binds or clients),
+                         Alt+Tab (switcher.rs: the order of use and the
+                         choice; switching.rs: its keys, and the keyboard
+                         held back from every client while it chooses);
                          builds each monitor's scene; monitors.rs their
                          pixels, places, scales and logical sizes, settings.rs
                          the table behind `xic set` and the shell's settings.

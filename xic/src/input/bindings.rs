@@ -4,6 +4,10 @@
 
 use layout::{Action, Horizontal, Vertical, WorkspaceId};
 
+mod switch;
+
+pub use switch::{Switch, switching};
+
 pub mod key {
     //! The evdev codes we bind.
     pub const DIGIT_1: u32 = 2;
@@ -11,6 +15,9 @@ pub mod key {
     pub const MINUS: u32 = 12;
     pub const EQUAL: u32 = 13;
     pub const BACKSPACE: u32 = 14;
+    pub const TAB: u32 = 15;
+    /// The key above Tab, whatever a keymap prints on it.
+    pub const GRAVE: u32 = 41;
     pub const Q: u32 = 16;
     pub const R: u32 = 19;
     pub const O: u32 = 24;
@@ -80,6 +87,8 @@ pub enum Command {
     ToggleDirectScanout,
     /// Start a program.
     Spawn(Spawn),
+    /// Choose among the windows: Alt+Tab.
+    Switch(Switch),
     /// Leave xic (the emergency exit).
     Quit,
     /// Something of the session on hardware; nested, the host has it.
@@ -206,6 +215,9 @@ pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
     if let Some(spawn) = screenshot(code, held) {
         return Some(Command::Spawn(spawn));
     }
+    if let Some(step) = switch::starting(code, held) {
+        return Some(Command::Switch(step));
+    }
     // `Mod+Ctrl+L`: only with Super, since with `alt_is_mod` it means
     // something else.
     if code == key::L && held.logo && held.ctrl && !held.alt && !held.shift {
@@ -251,14 +263,19 @@ pub fn while_locked(command: &Command) -> bool {
                 | Spawn::Screenshot
                 | Spawn::ScreenshotScreen
         ),
-        Command::Layout(_) | Command::ToggleOverlay | Command::ToggleDirectScanout => false,
+        Command::Layout(_)
+        | Command::ToggleOverlay
+        | Command::ToggleDirectScanout
+        | Command::Switch(_) => false,
     }
 }
 
 /// Whether the command of this key is a `Mod` bind: not a key of its own, as
-/// the media keys are, and not the emergency exit.
+/// the media keys are, not Alt+Tab, which takes the keyboard and with it any
+/// hold on the pointer only while it lasts, and not the emergency exit.
 pub fn modded(code: u32, command: &Command) -> bool {
-    hardware(code).is_none() && code != key::PRINT && *command != Command::Quit
+    let own = hardware(code).is_some() || code == key::PRINT;
+    !own && !matches!(command, Command::Quit | Command::Switch(_))
 }
 
 /// Whether holding the keys of an action does it again and again: focusing,
