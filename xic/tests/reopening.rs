@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use before::{Run, TERM, WEB, Was, start, value};
 use client::TestClient;
-use layout::{Stand, Width};
+use layout::{Size, Stand, Width};
 use xic::backend::Event;
 use xic::backend::state_file::trying;
 use xic::config::X11_SETTLE;
@@ -259,6 +259,24 @@ fn a_recording_brings_the_windows_back_the_same() {
     let again = xic::record::replay(&file, xic::server::Settings::default(), None).unwrap();
     let (was, is) = (run.server.desktop(), again.server.desktop());
     assert_eq!(is.layout().dump(), was.layout().dump());
+}
+
+/// The clock moves between two readings of it, as it does in a session.
+#[test]
+fn they_start_in_real_time_and_nothing_spins_while_they_are_waited_for() {
+    let windows: Vec<Was<'_>> = (0..5).map(|n| (TERM, n, 0, n as usize)).collect();
+    let mut run = Run::new(&windows);
+    run.server = EventLoop::headless_in_real_time();
+    let size = Size { w: 2560, h: 1600 };
+    run.server.input(Input::Backend(Event::Resized(size)));
+    run.begin();
+    assert_eq!(run.starts().len(), 4);
+    let sleeps = run.server.sleep_limit().unwrap();
+    assert!(sleeps > Duration::from_secs(1), "wakes after {sleeps:?}");
+    let first = run.connect(Some(0));
+    run.open(first, TERM, None);
+    run.turns();
+    assert_eq!(run.starts().len(), 5);
 }
 
 /// Not a test of its own but the program the next one starts: it connects as

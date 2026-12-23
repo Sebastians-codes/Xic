@@ -30,6 +30,17 @@ pub struct Run {
     pub clients: Vec<(TestClient, Shell)>,
 }
 
+/// The notes are synced and renamed, which takes seconds on a disk that others
+/// keep busy: they go where there is none, if there is such a place.
+fn in_memory() -> Scratch {
+    let memory = Path::new("/dev/shm");
+    if memory.is_dir() {
+        Scratch::under(memory, "xic-ro")
+    } else {
+        scratch("ro")
+    }
+}
+
 pub fn tiled(column: usize) -> Stand {
     Stand::Tiled {
         column,
@@ -46,7 +57,7 @@ impl Run {
     pub fn new(windows: &[Was<'_>]) -> Self {
         let run = Run {
             server: screen(),
-            dir: scratch("ro"),
+            dir: in_memory(),
             clients: Vec::new(),
         };
         let names: Vec<String> = {

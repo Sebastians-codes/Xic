@@ -11,6 +11,14 @@ pub struct Headless {
 }
 
 impl Headless {
+    /// On the system's clock instead: between two readings of it time passes,
+    /// which the other one hides.
+    pub fn on_real_time() -> Self {
+        Headless {
+            clock: Clock::real(),
+        }
+    }
+
     /// Time since the backend started.
     pub fn now(&self) -> Duration {
         self.clock.now()

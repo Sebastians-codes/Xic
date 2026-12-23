@@ -32,7 +32,9 @@ impl Starts {
     }
 
     /// When the next one is to be started, while any is left; `came` says
-    /// whether a start has brought a window.
+    /// whether a start has brought a window. Zero is at once: `now` itself
+    /// would never be reached, as the loop compares what it is told with a
+    /// time it read before it asked.
     pub fn due(&self, now: Duration, came: impl Fn(u32) -> bool) -> Option<Duration> {
         self.left.front()?;
         let waited = self.waited.iter();
@@ -44,7 +46,7 @@ impl Starts {
             )
         });
         match count < AT_ONCE {
-            true => Some(now),
+            true => Some(Duration::ZERO),
             false => first,
         }
     }
@@ -87,7 +89,7 @@ mod tests {
         assert_eq!(started(&mut starts, Duration::ZERO, NONE), [0, 1, 2, 3]);
         assert_eq!(starts.due(Duration::ZERO, NONE), Some(PATIENCE));
         let second = Duration::from_secs(1);
-        assert_eq!(starts.due(second, |s| s == 2), Some(second));
+        assert_eq!(starts.due(second, |s| s == 2), Some(Duration::ZERO));
         assert_eq!(started(&mut starts, second, |s| s == 2), [4]);
     }
 
@@ -105,7 +107,7 @@ mod tests {
             let mut starts = starts(count);
             let (mut now, mut last) = (Duration::ZERO, Duration::ZERO);
             while let Some(due) = starts.due(now, NONE) {
-                now = due;
+                now = now.max(due);
                 assert!(!started(&mut starts, now, NONE).is_empty());
                 last = now;
             }

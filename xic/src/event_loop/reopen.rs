@@ -39,6 +39,14 @@ pub(super) struct Reopening {
     folders: Vec<PathBuf>,
 }
 
+/// No write outlives the loop it is of: it would make its folder again after
+/// whoever ran the loop removed it.
+impl Drop for Reopening {
+    fn drop(&mut self) {
+        let _ = self.writer.take().map(JoinHandle::join);
+    }
+}
+
 /// How far the windows of before are back.
 #[derive(Default)]
 enum Phase {

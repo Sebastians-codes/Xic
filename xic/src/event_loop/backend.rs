@@ -11,17 +11,24 @@ use crate::backend::drm::Drm;
 use crate::backend::drm_node::DrmNode;
 use crate::backend::headless::Headless;
 use crate::backend::nested::{Nested, Presented};
-use crate::desktop::Desktop;
+use crate::desktop::{Desktop, Options};
 use crate::record::Record;
 use crate::render::capture::{self, Picture, Progress};
 use crate::render::cpu::Pixels;
 use crate::render::scene::{Element, Scene, SurfaceKey};
 use crate::render::vulkan::Renderer;
 use crate::render::vulkan::ahead::Importer;
-use crate::server::Lent;
+use crate::server::{Lent, Settings};
 use crate::surface::dmabuf::Offered;
 
 impl EventLoop {
+    /// Headless on the system's clock, for tests of what the clock of the
+    /// others hides by standing still.
+    pub fn headless_in_real_time() -> Self {
+        let backend = Backend::Headless(Headless::on_real_time());
+        Self::new(Settings::default(), backend, Options::default())
+    }
+
     /// Offers clients dmabufs, as a renderer that samples them does.
     pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
         self.record(&Record::Offer {
