@@ -261,148 +261,6 @@ impl<'a> CpuRenderer<'a> {
 #[cfg(test)]
 pub use tests::fonts as test_fonts;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::render::fb::Framebuf;
-    use crate::ui::render::font::Painter;
-
-    pub fn fonts() -> FontSet {
-        let mk = || {
-            for p in crate::config::MONO_FONTS {
-                if let Ok(f) = Painter::new(p) {
-                    return f;
-                }
-            }
-            panic!("no font");
-        };
-        FontSet::new(mk(), mk())
-    }
-
-    /// Draw `prev` fully, then update to `cur` with a partial redraw of
-    /// `damage(prev, cur)`; it must equal drawing `cur` from scratch.
-    fn assert_partial_matches_full(prev: &[Item], cur: &[Item], f: &FontSet, w: u32, h: u32) {
-        let render_full = |items: &[Item]| {
-            let mut fb = Framebuf::new(w, h);
-            CpuRenderer::new(f).render(items, &mut fb.view());
-            fb
-        };
-        let expected = render_full(cur);
-        let mut fb = render_full(prev);
-        if let Some(clip) = damage(prev, cur, f) {
-            let mut v = fb.view();
-            v.clipped(clip).fill(0);
-            CpuRenderer::new(f).render(cur, &mut v.clipped(clip));
-        }
-        let mut diff = 0;
-        for y in 0..h {
-            for x in 0..w {
-                diff += (fb.pixel(x, y) != expected.pixel(x, y)) as u32;
-            }
-        }
-        assert_eq!(diff, 0, "{diff} pixels differ after the partial redraw");
-    }
-
-    #[test]
-    fn translate_moves_every_kind() {
-        let mut v = vec![
-            Item::Panel { rect: Rect::new(1, 2, 3, 4), style: Style::default(), tag: None },
-            Item::Pill { x: 1.0, y: 2.0, w: 3.0, h: 4.0, color: [0; 4] },
-            Item::Rise { x: 1.0, bottom: 10.0, w: 3.0, ext: 4.0, fillet: 1.0, radius: 1.0, color: [0; 4] },
-        ];
-        translate_items(&mut v, 5, 7);
-        assert!(matches!(v[0], Item::Panel { rect, .. } if rect == Rect::new(6, 9, 3, 4)));
-        assert!(matches!(v[1], Item::Pill { x, y, .. } if x == 6.0 && y == 9.0));
-        assert!(matches!(v[2], Item::Rise { x, bottom, .. } if x == 6.0 && bottom == 17.0));
-    }
-
-    #[test]
-    fn partial_redraw_equals_full_redraw() {
-        let f = fonts();
-        // Calendar: hover moves between days, then the month changes.
-        let g = crate::bar::calendar::geom(1920, 103).unwrap();
-        let m = crate::bar::calendar::Month::new((2026, 11, 24), 0);
-        let a = crate::bar::calendar::items(&g, &m, g.h, None, &f);
-        let b = crate::bar::calendar::items(&g, &m, g.h, Some(crate::model::Target::CalDay(10)), &f);
-        let c = crate::bar::calendar::items(&g, &m, g.h, Some(crate::model::Target::CalDay(30)), &f);
-        let n = crate::bar::calendar::items(&g, &crate::bar::calendar::Month::new((2026, 11, 24), 1), g.h, None, &f);
-        assert_partial_matches_full(&a, &b, &f, g.w, g.h);
-        assert_partial_matches_full(&b, &c, &f, g.w, g.h);
-        assert_partial_matches_full(&c, &n, &f, g.w, g.h);
-
-        // Bar-like: an opaque base, a sliding indicator pill, text that
-        // changes (incl. a left-aligned run wider than its rect), and an item
-        // that appears/disappears.
-        let base = Item::Panel { rect: Rect::new(0, 0, 400, 44), style: Style::default().bg([28, 28, 36, 255]), tag: None };
-        let pill = |x| Item::Pill { x, y: 19.0, w: 22.0, h: 6.0, color: [205, 205, 205, 255] };
-        let text = |s: &str| Item::Text {
-            rect: Rect::new(200, 10, 40, 24),
-            text: s.into(),
-            color: [205, 205, 205, 255],
-            size: 13.0,
-            family: crate::ui::render::font::Family::Mono,
-            tracking: 0.0,
-            halign: HAlign::Left,
-            valign: Align::Center,
-            clip: false,
-            tag: None,
-        };
-        let one = vec![base.clone(), pill(10.0), text("18:41")];
-        let two = vec![base.clone(), pill(37.6), text("a much longer run of text")];
-        let three = vec![base.clone(), pill(37.6)];
-        assert_partial_matches_full(&one, &two, &f, 400, 44);
-        assert_partial_matches_full(&two, &three, &f, 400, 44);
-        assert_partial_matches_full(&three, &one, &f, 400, 44);
-        assert_eq!(damage(&one, &one, &f), None, "identical frames need no redraw");
-    }
-
-    #[test]
-    fn spacers_center_the_middle_child() {
-        let f = fonts();
-        let root: Node = Row::new()
-            .child(Panel::new().size(10, 10).bg([1, 1, 1, 255]))
-            .spacer()
-            .child(Panel::new().size(20, 10).bg([2, 2, 2, 255]))
-            .spacer()
-            .child(Panel::new().size(10, 10).bg([3, 3, 3, 255]))
-            .into();
-        let items = layout(&root, 100, 10, &f);
-        let rects: Vec<_> = items
-            .iter()
-            .filter_map(|it| match it {
-                Item::Panel { rect, .. } => Some(*rect),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(rects.len(), 3);
-        // leftover 100-40=60 split across 2 spacers -> middle starts at 40.
-        assert_eq!(rects[1].x, 40);
-        assert_eq!(rects[1].w, 20);
-    }
-
-    #[test]
-    fn rounded_panel_leaves_corners_clear() {
-        let f = fonts();
-        let root: Node = Panel::new().size(20, 20).bg([255, 255, 255, 255]).radius(10.0).into();
-        let items = layout(&root, 20, 20, &f);
-        let mut fb = Framebuf::new(20, 20);
-        CpuRenderer::new(&f).render(&items, &mut fb.view());
-        assert_ne!(fb.pixel(10, 10), 0, "center of a radius-10 disc must be filled");
-        assert_eq!(fb.pixel(0, 0), 0, "corner must stay clear");
-    }
-
-    #[test]
-    fn text_item_paints_ink_in_its_rect() {
-        let f = fonts();
-        let root: Node = Text::new("xiq").size(14.0).color([255, 255, 255, 255]).into();
-        let items = layout(&root, 60, 24, &f);
-        let mut fb = Framebuf::new(60, 24);
-        CpuRenderer::new(&f).render(&items, &mut fb.view());
-        let lit = fb.count_where(|px| px != 0);
-        assert!(lit > 20, "text should produce ink, got {lit}");
-    }
-}
-
 /// Re-colour a display list's marks (text, strokes, fills, icons — not the
 /// background shapes) through `f`.
 pub fn map_colors(items: &mut [Item], f: impl Fn([u8; 4]) -> [u8; 4]) {
@@ -585,5 +443,147 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::render::fb::Framebuf;
+    use crate::ui::render::font::Painter;
+
+    pub fn fonts() -> FontSet {
+        let mk = || {
+            for p in crate::config::MONO_FONTS {
+                if let Ok(f) = Painter::new(p) {
+                    return f;
+                }
+            }
+            panic!("no font");
+        };
+        FontSet::new(mk(), mk())
+    }
+
+    /// Draw `prev` fully, then update to `cur` with a partial redraw of
+    /// `damage(prev, cur)`; it must equal drawing `cur` from scratch.
+    fn assert_partial_matches_full(prev: &[Item], cur: &[Item], f: &FontSet, w: u32, h: u32) {
+        let render_full = |items: &[Item]| {
+            let mut fb = Framebuf::new(w, h);
+            CpuRenderer::new(f).render(items, &mut fb.view());
+            fb
+        };
+        let expected = render_full(cur);
+        let mut fb = render_full(prev);
+        if let Some(clip) = damage(prev, cur, f) {
+            let mut v = fb.view();
+            v.clipped(clip).fill(0);
+            CpuRenderer::new(f).render(cur, &mut v.clipped(clip));
+        }
+        let mut diff = 0;
+        for y in 0..h {
+            for x in 0..w {
+                diff += (fb.pixel(x, y) != expected.pixel(x, y)) as u32;
+            }
+        }
+        assert_eq!(diff, 0, "{diff} pixels differ after the partial redraw");
+    }
+
+    #[test]
+    fn translate_moves_every_kind() {
+        let mut v = vec![
+            Item::Panel { rect: Rect::new(1, 2, 3, 4), style: Style::default(), tag: None },
+            Item::Pill { x: 1.0, y: 2.0, w: 3.0, h: 4.0, color: [0; 4] },
+            Item::Rise { x: 1.0, bottom: 10.0, w: 3.0, ext: 4.0, fillet: 1.0, radius: 1.0, color: [0; 4] },
+        ];
+        translate_items(&mut v, 5, 7);
+        assert!(matches!(v[0], Item::Panel { rect, .. } if rect == Rect::new(6, 9, 3, 4)));
+        assert!(matches!(v[1], Item::Pill { x, y, .. } if x == 6.0 && y == 9.0));
+        assert!(matches!(v[2], Item::Rise { x, bottom, .. } if x == 6.0 && bottom == 17.0));
+    }
+
+    #[test]
+    fn partial_redraw_equals_full_redraw() {
+        let f = fonts();
+        // Calendar: hover moves between days, then the month changes.
+        let g = crate::bar::calendar::geom(1920, 103).unwrap();
+        let m = crate::bar::calendar::Month::new((2026, 11, 24), 0);
+        let a = crate::bar::calendar::items(&g, &m, g.h, None, &f);
+        let b = crate::bar::calendar::items(&g, &m, g.h, Some(crate::model::Target::CalDay(10)), &f);
+        let c = crate::bar::calendar::items(&g, &m, g.h, Some(crate::model::Target::CalDay(30)), &f);
+        let n = crate::bar::calendar::items(&g, &crate::bar::calendar::Month::new((2026, 11, 24), 1), g.h, None, &f);
+        assert_partial_matches_full(&a, &b, &f, g.w, g.h);
+        assert_partial_matches_full(&b, &c, &f, g.w, g.h);
+        assert_partial_matches_full(&c, &n, &f, g.w, g.h);
+
+        // Bar-like: an opaque base, a sliding indicator pill, text that
+        // changes (incl. a left-aligned run wider than its rect), and an item
+        // that appears/disappears.
+        let base = Item::Panel { rect: Rect::new(0, 0, 400, 44), style: Style::default().bg([28, 28, 36, 255]), tag: None };
+        let pill = |x| Item::Pill { x, y: 19.0, w: 22.0, h: 6.0, color: [205, 205, 205, 255] };
+        let text = |s: &str| Item::Text {
+            rect: Rect::new(200, 10, 40, 24),
+            text: s.into(),
+            color: [205, 205, 205, 255],
+            size: 13.0,
+            family: crate::ui::render::font::Family::Mono,
+            tracking: 0.0,
+            halign: HAlign::Left,
+            valign: Align::Center,
+            clip: false,
+            tag: None,
+        };
+        let one = vec![base.clone(), pill(10.0), text("18:41")];
+        let two = vec![base.clone(), pill(37.6), text("a much longer run of text")];
+        let three = vec![base.clone(), pill(37.6)];
+        assert_partial_matches_full(&one, &two, &f, 400, 44);
+        assert_partial_matches_full(&two, &three, &f, 400, 44);
+        assert_partial_matches_full(&three, &one, &f, 400, 44);
+        assert_eq!(damage(&one, &one, &f), None, "identical frames need no redraw");
+    }
+
+    #[test]
+    fn spacers_center_the_middle_child() {
+        let f = fonts();
+        let root: Node = Row::new()
+            .child(Panel::new().size(10, 10).bg([1, 1, 1, 255]))
+            .spacer()
+            .child(Panel::new().size(20, 10).bg([2, 2, 2, 255]))
+            .spacer()
+            .child(Panel::new().size(10, 10).bg([3, 3, 3, 255]))
+            .into();
+        let items = layout(&root, 100, 10, &f);
+        let rects: Vec<_> = items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Panel { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rects.len(), 3);
+        // leftover 100-40=60 split across 2 spacers -> middle starts at 40.
+        assert_eq!(rects[1].x, 40);
+        assert_eq!(rects[1].w, 20);
+    }
+
+    #[test]
+    fn rounded_panel_leaves_corners_clear() {
+        let f = fonts();
+        let root: Node = Panel::new().size(20, 20).bg([255, 255, 255, 255]).radius(10.0).into();
+        let items = layout(&root, 20, 20, &f);
+        let mut fb = Framebuf::new(20, 20);
+        CpuRenderer::new(&f).render(&items, &mut fb.view());
+        assert_ne!(fb.pixel(10, 10), 0, "center of a radius-10 disc must be filled");
+        assert_eq!(fb.pixel(0, 0), 0, "corner must stay clear");
+    }
+
+    #[test]
+    fn text_item_paints_ink_in_its_rect() {
+        let f = fonts();
+        let root: Node = Text::new("xiq").size(14.0).color([255, 255, 255, 255]).into();
+        let items = layout(&root, 60, 24, &f);
+        let mut fb = Framebuf::new(60, 24);
+        CpuRenderer::new(&f).render(&items, &mut fb.view());
+        let lit = fb.count_where(|px| px != 0);
+        assert!(lit > 20, "text should produce ink, got {lit}");
     }
 }

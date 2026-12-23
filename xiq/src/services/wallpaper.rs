@@ -274,7 +274,7 @@ fn thumb(path: &Path) -> Option<Arc<Vec<u32>>> {
     let cache = thumb_cache(path);
     if let Some(bytes) = cache.as_ref().and_then(|c| std::fs::read(c).ok()) {
         if bytes.len() == (THUMB_W * THUMB_H * 4) as usize {
-            return Some(Arc::new(bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()));
+            return Some(Arc::new(bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()));
         }
     }
     let img = decode(path)?;

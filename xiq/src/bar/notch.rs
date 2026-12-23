@@ -211,6 +211,7 @@ pub fn ws_droplet_w(dots: &[WsDot]) -> f32 {
 
 /// Where a droplet hangs off the bar's bottom edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)] // each is a place by the clock
 pub enum DropAt {
     /// Left of the clock pill (the song).
     LeftOfClock,
