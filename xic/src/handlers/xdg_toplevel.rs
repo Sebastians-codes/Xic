@@ -194,6 +194,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     let parent = parent(cx, xdg);
     let ruled = matched(cx, xdg);
     let start = cx.resources.start;
+    let x11 = cx.shared.proxy == Some(cx.client);
     let Some(t) = toplevel(cx, xdg) else {
         return About::default();
     };
@@ -209,6 +210,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
         set: ruled.set,
         app: app_hash(&t.app_id),
         start,
+        x11,
     }
 }
 

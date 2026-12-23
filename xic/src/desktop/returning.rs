@@ -8,7 +8,7 @@ use layout::{Action, MonitorId, MonitorName, WorkspaceId};
 
 use super::Desktop;
 use crate::backend::Event;
-use crate::reopen::{Place, Returning, Session};
+use crate::reopen::{By, Place, Returning, Session};
 use crate::server::{About, WindowRef, app_hash};
 
 impl Desktop {
@@ -73,10 +73,20 @@ impl Desktop {
         about.parent.is_none() && about.set.reopen != Some(false)
     }
 
+    fn by(about: &About) -> By {
+        match about.start {
+            Some(start) => By::Start(start),
+            None if about.x11 => By::Unknown,
+            None => By::None,
+        }
+    }
+
     /// Whether this window is to have a place kept for it.
     pub(super) fn returns(&self, about: &About) -> bool {
         let returning = self.returning.as_ref();
-        returning.is_some_and(|r| Self::may_return(about) && r.expects(about.app))
+        returning.is_some_and(|r| {
+            Self::may_return(about) && r.expects(about.app, Self::by(about), self.now)
+        })
     }
 
     /// Opens a window in the place kept for it, if one is.
@@ -85,7 +95,7 @@ impl Desktop {
             return false;
         }
         let returning = self.returning.as_mut();
-        let seat = returning.and_then(|r| r.take(window, about.app, about.start, self.now));
+        let seat = returning.and_then(|r| r.take(window, about.app, Self::by(about), self.now));
         seat.map(|seat| self.apply(Action::Reopen(seat))).is_some()
     }
 

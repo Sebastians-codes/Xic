@@ -96,6 +96,8 @@ impl Listener {
         command.env_remove(config::ON_READY_VARIABLE);
         // What this xic's own login was started with is not theirs.
         command.env_remove(config::LOCK_VARIABLE);
+        // Nor the note of our windows, for another xic to write over.
+        command.env_remove(config::REOPEN_VARIABLE);
         // One start's alone.
         command.env_remove(config::REOPENED_VARIABLE);
         for variable in config::SESSION_VARIABLES {
@@ -142,6 +144,17 @@ impl Drop for Listener {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+
+    #[test]
+    fn the_file_of_our_windows_is_named_to_nobody() {
+        let dir = Scratch::beside_the_tests("reopen-env");
+        let listener = Listener::bind(&dir).unwrap();
+        let mut command = Command::new("true");
+        command.env(config::REOPEN_VARIABLE, "ours");
+        listener.child_environment(&mut command);
+        let mut all = command.get_envs();
+        assert!(all.any(|(name, value)| *name == *config::REOPEN_VARIABLE && value.is_none()));
+    }
 
     #[test]
     fn what_a_nested_xic_starts_is_told_so_and_nothing_else_is() {

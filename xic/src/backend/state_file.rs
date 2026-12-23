@@ -2,6 +2,7 @@
 //! is read and written off the loop, by a thread that lives for one of the
 //! two: a sync waits for the disk, on a busy one for more than a second.
 
+use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -23,8 +24,20 @@ pub struct Note {
     pub processes: Vec<(u32, u32)>,
 }
 
+/// The file `given` by name, and none if that is empty; else the usual one.
+pub fn chosen(
+    given: Option<OsString>,
+    state: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match given {
+        Some(given) => (!given.is_empty()).then(|| given.into()),
+        None => usual(state, home),
+    }
+}
+
 /// Where the session keeps it: `xic/reopen` among the user's state.
-pub fn usual(state: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+fn usual(state: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     let state = state.filter(|p| p.is_absolute());
     let state = state.or_else(|| Some(home?.join(".local/state")))?;
     Some(state.join("xic/reopen"))
@@ -312,6 +325,15 @@ mod tests {
             assert_eq!(lone_program(&dir, 7), None);
             assert_eq!(lone_program(&dir, 8), None);
         }
+    }
+
+    #[test]
+    fn an_empty_name_is_no_file_and_none_the_usual() {
+        let home = || Some(PathBuf::from("/h"));
+        let chosen = |given: Option<&str>| chosen(given.map(Into::into), None, home());
+        assert_eq!(chosen(Some("")), None);
+        assert_eq!(chosen(Some("/own")), Some("/own".into()));
+        assert_eq!(chosen(None), Some("/h/.local/state/xic/reopen".into()));
     }
 
     #[test]

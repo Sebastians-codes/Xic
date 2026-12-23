@@ -17,8 +17,8 @@ pub const GPU_VARIABLE: &str = "XIC_GPU";
 pub const OVERLAY_VARIABLE: &str = "XIC_OVERLAY";
 
 /// Names the file the open windows are remembered in, to be opened again
-/// after a restart. A nested xic has none unless this names one; the session
-/// uses its own (`reopen`).
+/// after a restart. A nested xic has none unless this names one; one on a
+/// terminal uses the user's (`state_file::chosen`), or none if this is empty.
 pub const REOPEN_VARIABLE: &str = "XIC_REOPEN_FILE";
 
 /// Set for what xic starts while it runs in a window of another compositor,

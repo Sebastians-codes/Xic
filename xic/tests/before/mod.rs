@@ -110,7 +110,13 @@ impl Run {
         run
     }
 
+    /// A few turns, after as many as a beginning waits for the disk.
     pub fn turns(&mut self) {
+        let since = Instant::now();
+        while self.server.awaits_note() {
+            assert!(since.elapsed() < LIMIT, "the note is never read");
+            self.server.turn(Some(Duration::ZERO)).unwrap();
+        }
         for _ in 0..3 {
             self.server.turn(Some(Duration::ZERO)).unwrap();
         }

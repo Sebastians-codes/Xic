@@ -22,7 +22,7 @@ use layout::{MonitorId, Stand};
 
 pub use due::Due;
 pub use plan::{Plan, plan};
-pub use returning::{LAPSE, Place, Returning, SETTLED};
+pub use returning::{By, LAPSE, Place, Returning, SETTLED};
 pub use starts::Starts;
 pub use text::{Damaged, MOST_TEXT, end, parse, program, write};
 

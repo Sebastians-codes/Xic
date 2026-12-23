@@ -4,21 +4,23 @@
 //! here, so it is no input. While windows still come back the old one stays:
 //! it says more than the few that are there.
 
+mod note;
+
 use std::io;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use layout::WindowId;
-
 use super::sources::Source;
 use super::{EventLoop, Input};
-use crate::backend::control::peer;
 use crate::backend::state_file::{self, Note};
 use crate::config;
 use crate::log::Level;
-use crate::reopen::{self, Due, MOST_WINDOWS, Plan, Session, Starts, TRIAL, Window};
-use crate::server::Whose;
+use crate::reopen::{self, Due, Plan, Starts, TRIAL};
+
+/// How often it is asked whether the thread is done that a beginning waits
+/// for: only while one is at work, for some milliseconds.
+const ASKED: Duration = Duration::from_millis(5);
 
 #[derive(Default)]
 pub(super) struct Reopening {
@@ -46,6 +48,9 @@ enum Phase {
         /// Asked for by the user, not by a start.
         asked: bool,
     },
+    /// Read, and being marked as tried: nothing starts before that is done,
+    /// or a failure over it would not be known.
+    Marking(Plan),
     /// `trial` until then the note is marked as being tried.
     Coming {
         starts: Starts,
@@ -55,14 +60,8 @@ enum Phase {
     Over,
 }
 
-/// Tells processes apart while a note is made.
-#[derive(PartialEq)]
-enum Process<'a> {
-    Known(u32),
-    /// Which of the X11 programs it is only the app id tells.
-    X11(&'a str),
-    /// Not told of by the kernel: each window counts alone.
-    Unknown(WindowId),
+fn is_read(phase: &Phase) -> bool {
+    matches!(phase, Phase::Waiting { reader, .. } if reader.is_finished())
 }
 
 impl EventLoop {
@@ -171,8 +170,9 @@ impl EventLoop {
                 let ready = !self.server.shared.lock.covered()
                     && self.listener.is_some()
                     && self.desktop.monitors().next().is_some();
-                ready.then_some(Duration::ZERO)
+                ready.then(|| self.once_done())
             }
+            Phase::Marking(_) => Some(self.once_done()),
             Phase::Coming { starts, trial } => {
                 let next = starts.due(self.now(), |start| self.came(start));
                 next.into_iter().chain(*trial).min()
@@ -181,11 +181,43 @@ impl EventLoop {
         }
     }
 
+    /// Whether windows are to come and only the disk is waited for.
+    pub fn awaits_note(&self) -> bool {
+        let coming = matches!(
+            self.reopening.phase,
+            Phase::Waiting { .. } | Phase::Marking(_)
+        );
+        coming && self.reopening_due().is_some()
+    }
+
+    /// Now, if the thread waited for is done, else in a moment.
+    fn once_done(&self) -> Duration {
+        let done = match &self.reopening.phase {
+            Phase::Waiting { reader, .. } => reader.is_finished(),
+            _ => self.disk_is_free(),
+        };
+        if done {
+            Duration::ZERO
+        } else {
+            self.now() + ASKED
+        }
+    }
+
+    fn disk_is_free(&self) -> bool {
+        let writer = self.reopening.writer.as_ref();
+        writer.is_none_or(JoinHandle::is_finished)
+    }
+
     fn reopening_ready(&mut self) {
         match std::mem::take(&mut self.reopening.phase) {
+            // The time it was asked for came first.
+            waiting @ Phase::Waiting { .. } if !is_read(&waiting) => {
+                self.reopening.phase = waiting;
+            }
+            marking @ Phase::Marking(_) if !self.disk_is_free() => {
+                self.reopening.phase = marking;
+            }
             Phase::Waiting { reader, asked } => {
-                // Long done, but for a session with no lock at its start,
-                // which shows nothing yet that could stand still.
                 let Some(plan) = reader.join().ok().flatten() else {
                     return self.reopening.due.changed(self.now(), false);
                 };
@@ -193,6 +225,9 @@ impl EventLoop {
                     return self.leave_closed();
                 }
                 self.mark_tried(asked);
+                self.reopening.phase = Phase::Marking(plan);
+            }
+            Phase::Marking(plan) => {
                 crate::log!(Level::Info, "{} programs start again", plan.starts.len());
                 self.reopening.phase = Phase::Coming {
                     starts: Starts::new(plan.starts),
@@ -230,6 +265,7 @@ impl EventLoop {
         }
     }
 
+    /// The note's new name, given on a thread.
     fn mark_tried(&mut self, asked: bool) {
         if let Some(file) = self.reopening.file.clone() {
             self.on_the_disk(move || {
@@ -248,6 +284,8 @@ impl EventLoop {
         if let Some(file) = self.reopening.file.clone() {
             self.on_the_disk(move || state_file::rename(&state_file::trying(&file), &file));
         }
+        // Which is not the last we wrote, if there is one.
+        self.reopening.written = None;
         if self.desktop.returning().is_none() {
             self.reopening.phase = Phase::Over;
             self.reopening.due.changed(self.now(), false);
@@ -309,6 +347,10 @@ impl EventLoop {
         }
         let changed = match self.reopening.phase {
             Phase::Waiting { .. } => false,
+            Phase::Marking(_) => {
+                state_file::rename(&state_file::trying(&file), &file);
+                false
+            }
             Phase::Coming { trial, .. } => {
                 if trial.is_some() {
                     state_file::rename(&state_file::trying(&file), &file);
@@ -330,12 +372,7 @@ impl EventLoop {
             return self.reopening.due.done();
         };
         let now = self.now();
-        if self
-            .reopening
-            .writer
-            .as_ref()
-            .is_some_and(|w| !w.is_finished())
-        {
+        if !self.disk_is_free() {
             return self.reopening.due.again(now);
         }
         self.reopening.due.done();
@@ -351,68 +388,6 @@ impl EventLoop {
             Err(error) => {
                 crate::log!(Level::Warn, "the open windows are not remembered: {error}");
             }
-        }
-    }
-
-    /// The open windows as they are now.
-    fn note(&self) -> Note {
-        let mut session = self.arrangement();
-        let layout = self.desktop.layout();
-        let mut processes: Vec<Process<'_>> = Vec::new();
-        for (window, seat) in layout.seats() {
-            let client = self.desktop.client_of(window);
-            let Some((app, whose)) = client.and_then(|c| self.server.remembered(c)) else {
-                continue;
-            };
-            let process = match whose {
-                Whose::X11 => Process::X11(app),
-                Whose::Process(socket) => {
-                    peer::process(socket).map_or(Process::Unknown(window), Process::Known)
-                }
-            };
-            let number = processes.iter().position(|p| *p == process);
-            let number = number.unwrap_or_else(|| {
-                processes.push(process);
-                processes.len() - 1
-            });
-            let workspace = layout.workspace(seat.workspace);
-            session.windows.push(Window {
-                app: app.to_owned(),
-                process: number as u32,
-                workspace: workspace.map_or("", |w| w.name()).to_owned(),
-                stand: seat.stand,
-                fullscreen: seat.fullscreen,
-                focused: seat.focused,
-            });
-            if session.windows.len() == MOST_WINDOWS {
-                break;
-            }
-        }
-        let mut text = String::new();
-        reopen::write(&session, &mut text);
-        let known = processes.iter().zip(0..).filter_map(|(p, number)| match p {
-            Process::Known(process) => Some((number, *process)),
-            _ => None,
-        });
-        Note {
-            text,
-            processes: known.collect(),
-        }
-    }
-
-    /// The monitors and workspaces as they are now, with no window yet.
-    fn arrangement(&self) -> Session {
-        let layout = self.desktop.layout();
-        let name = |ws| layout.workspace(ws).map(|w| w.name().to_owned());
-        let shown = layout.shown();
-        let shown = shown.filter_map(|ws| Some((layout.workspace_monitor(ws)?.clone(), name(ws)?)));
-        let homes = (0..layout.workspaces().len()).map(layout::WorkspaceId);
-        let homes = homes.filter_map(|ws| Some((name(ws)?, layout.workspace_monitor(ws)?.clone())));
-        Session {
-            shown: shown.collect(),
-            homes: homes.collect(),
-            focus: name(layout.current_workspace()),
-            ..Session::default()
         }
     }
 }

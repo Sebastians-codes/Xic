@@ -90,6 +90,31 @@ fn what_a_failed_start_left_closed_opens_when_asked_for() {
 }
 
 #[test]
+fn nothing_starts_before_a_failure_over_it_would_be_known() {
+    let mut run = Run::new(&[(WEB, 1, 0, 0)]);
+    run.begin();
+    assert_eq!(run.starts().len(), 1);
+    assert!(trying(&run.file()).exists() && !run.file().exists());
+}
+
+#[test]
+fn the_note_is_of_the_windows_now_after_those_asked_for_never_came() {
+    let mut run = failed();
+    let c = run.connect(None);
+    run.open(c, "org.example.now", None);
+    let now = |run: &Run| {
+        let noted = run.noted(&run.file());
+        noted.is_some_and(|s| s.windows.len() == 1 && s.windows[0].app == "org.example.now")
+    };
+    run.until_later(now);
+    run.ask(&Request::Reopen).unwrap();
+    run.turns();
+    run.pass(TRIAL * 3);
+    run.until(|run| !trying(&run.file()).exists());
+    run.until_later(now);
+}
+
+#[test]
 fn rejects_being_asked_with_nothing_kept_and_while_locked() {
     let mut run = Run::started(&[]);
     run.pass(TRIAL * 3);

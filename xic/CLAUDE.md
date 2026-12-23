@@ -343,7 +343,11 @@ A started program is known by `XIC_REOPENED` in its environment, read from
 holds no titles and no arguments: keep it so. The old one is not written over
 until all are back. While they come, and for `reopen::TRIAL` at least, it is
 named `reopen.trying`: a start that finds that name follows one that failed,
-opens nothing and names it `reopen.kept`, for `xic reopen`. What touches these
+opens nothing and names it `reopen.kept`, for `xic reopen`. Nothing starts
+before it has that name (`Phase::Marking`). An empty `XIC_REOPEN_FILE` is no
+note at all: `leave_live_session` sets that, as a script's xic on a terminal
+would open the user's own apps. Once the user has pressed something, a window
+that may be their own takes no kept place (`Returning::meant`). What touches these
 files goes through `on_the_disk`, one after the other, never on the loop but
 at the very end.
 

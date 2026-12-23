@@ -61,6 +61,8 @@ fn run(dir: &Scratch, script: &str, args: &[&str], envs: &[(&str, &str)]) {
         let line = format!("{name}=the-live-session");
         assert!(!seen.contains(&line), "{line} was passed on");
     }
+    let none = seen.lines().any(|line| line == "XIC_REOPEN_FILE=");
+    assert!(none, "it may take the note of the user's windows");
 }
 
 #[test]

@@ -44,6 +44,8 @@ pub struct About {
     pub app: u64,
     /// The start its program came by, after a restart of xic.
     pub start: Option<u32>,
+    /// One of the X11 programs, whose starts are not known.
+    pub x11: bool,
 }
 
 /// An app id as a number that takes no allocation to pass on; 0 with none.

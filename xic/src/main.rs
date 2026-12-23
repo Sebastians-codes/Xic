@@ -153,9 +153,8 @@ fn on_the_display() -> io::Result<()> {
     server.end_on(signals);
     server.use_system_randomness()?;
     let among = |name| variable(name).map(Into::into);
-    let file = among(config::REOPEN_VARIABLE)
-        .or_else(|| state_file::usual(among("XDG_STATE_HOME"), among("HOME")));
-    if let Some(file) = file {
+    let given = std::env::var_os(config::REOPEN_VARIABLE);
+    if let Some(file) = state_file::chosen(given, among("XDG_STATE_HOME"), among("HOME")) {
         server.remember_windows(file);
         server.reopen_windows(entry_folders());
     }

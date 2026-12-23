@@ -115,6 +115,25 @@ fn a_user_who_has_pressed_something_keeps_the_focus() {
 }
 
 #[test]
+fn a_window_the_user_opens_themself_comes_up_in_front_of_them() {
+    let mut run = Run::started(&[(TERM, 1, 0, 0), (TERM, 2, 3, 0)]);
+    let first = run.connect(Some(0));
+    run.open(first, TERM, None);
+    for pressed in [true, false] {
+        let code = key::H;
+        run.server
+            .input(Input::Backend(Event::Key { code, pressed }));
+    }
+    let own = run.connect(None);
+    run.open(own, TERM, None);
+    assert_eq!(run.places(), [(0, 0), (0, 1)]);
+    let late = run.connect(Some(1));
+    run.open(late, TERM, None);
+    assert_eq!(run.places(), [(0, 0), (0, 1), (3, 0)]);
+    assert_eq!(run.in_front(), 0);
+}
+
+#[test]
 fn rejects_places_for_dialogs_other_apps_and_what_a_rule_leaves_out() {
     const RULES: &[Rule] = &[Rule {
         app_id: Some(TERM),

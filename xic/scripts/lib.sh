@@ -8,6 +8,9 @@
 # are meant for the live one and do not.
 leave_live_session() {
     unset XIC_SOCKET XIC_LIVE XIC_READY_MARK XIC_LOCK_AT_START
+    # Empty: no note of open windows. On a terminal xic would else open the
+    # user's own again, and write over their session's note.
+    export XIC_REOPEN_FILE=
 }
 
 target_dir() {
