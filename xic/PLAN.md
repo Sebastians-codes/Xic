@@ -157,9 +157,10 @@ NVIDIA, whose driver stalls submissions that export one.
 
 ## CPU strategy
 
-- Single-threaded: one loop, no locks, waiting with `epoll` (`backend/poll/kept.rs`). The one exception is the
-  thread that waits for xic's frame on NVIDIA; it sleeps unless a frame is in
-  flight.
+- Single-threaded: one loop, no locks, waiting with `epoll` (`backend/poll/kept.rs`). The exceptions are
+  threads for what would block the loop, asleep otherwise: one waits for xic's
+  frame on NVIDIA, one imports clients' dmabufs and frees textures (the
+  driver), one writes the log (the disk).
 - Wake only for work: a client message, an input event, a page flip, or an
   animation that is still moving. Never a timer that ticks "just in case".
 - Per input event: decode, hit-test, forward. Microseconds, zero allocations.
@@ -636,7 +637,8 @@ linux-dmabuf v4 with format/modifier feedback, explicit sync
 Part 3a exists: clients share dmabufs over `zwp_linux_dmabuf_v1` 4 (only
 while Vulkan draws), with default feedback naming the renderer's render node
 and the 8888 formats and modifiers it samples; params are checked by pure
-rules, and buffers are imported and sampled where they are. alacritty and
+rules, and buffers are imported and sampled where they are. The import is
+begun with the buffer, on a thread, and a commit waits for it (T39). alacritty and
 ghostty use it nested on NVIDIA. The nested window's frames are not waited
 for: their fence goes with the shared image's dmabuf (implicit fencing, for
 the host) and with the client dmabufs they sample, and a frame wanted while

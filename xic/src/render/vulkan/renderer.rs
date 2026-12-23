@@ -12,6 +12,7 @@ use ash::vk;
 use layout::{Rect, Size};
 
 use super::Error;
+use super::ahead::{Ahead, Importer};
 use super::blur::Blurring;
 use super::buffer::{Buffer, Frame};
 use super::cache::{Cache, Limits, Upload};
@@ -61,6 +62,8 @@ pub struct Renderer {
     frame: Frame,
     pipeline: Pipeline,
     textures: Textures,
+    /// After all that is drawn with what it made, before the device.
+    ahead: Ahead,
     commands: Commands,
     device: Device,
     cache: Cache,
@@ -100,7 +103,8 @@ impl Renderer {
         let device = Device::open(wanted)?;
         let mut limits = Limits::default();
         limits.side = limits.side.min(device.largest_side);
-        let textures = Textures::new(&device)?;
+        let ahead = Ahead::start(device.memory.clone(), device.raw.handle());
+        let textures = Textures::new(&device, ahead.importer().clone())?;
         let file = kept.map(|dir| device.cache_file(dir));
         let (pipeline, blur) = store::with(&device.raw, file.as_deref(), |cache| {
             let pipeline = Pipeline::new(&device.raw, textures.layout, cache)?;
@@ -116,6 +120,7 @@ impl Renderer {
             frame: Frame::new(&device)?,
             pipeline,
             textures,
+            ahead,
             commands: Commands::new(&device)?,
             device,
             cache: Cache::new(limits),
@@ -169,6 +174,11 @@ impl Renderer {
             false => Vec::new(),
         };
         (!formats.is_empty()).then_some((node, formats))
+    }
+
+    /// What imports clients' dmabufs before they are drawn.
+    pub fn importer(&self) -> Importer {
+        self.ahead.importer().clone()
     }
 
     /// Forgets all images, to make new ones of another size or kind.
@@ -278,6 +288,18 @@ impl Renderer {
     }
 
     fn draw_at(
+        &mut self,
+        at: At,
+        scene: &Scene,
+        areas: &[Rect],
+        pixels: &mut impl Pixels,
+    ) -> Result<(), Error> {
+        let drawn = self.submit(at, scene, areas, pixels);
+        self.textures.free_discarded();
+        drawn
+    }
+
+    fn submit(
         &mut self,
         at: At,
         scene: &Scene,

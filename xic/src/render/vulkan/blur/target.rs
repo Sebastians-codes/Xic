@@ -50,7 +50,7 @@ impl Target {
         unsafe {
             target.raw = call("vkCreateImage", device.raw.create_image(&info, None))?;
             let needs = device.raw.get_image_memory_requirements(target.raw);
-            target.memory = device.allocate(
+            target.memory = device.memory.allocate(
                 needs,
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
                 vk::MemoryPropertyFlags::empty(),

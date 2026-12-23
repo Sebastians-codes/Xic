@@ -62,6 +62,10 @@ impl EventLoop {
         let (shown, offer): (Vec<Shown>, _) = (drm.shown().collect(), drm.offer());
         if let Some((node, formats)) = offer {
             self.offer_dmabuf(node, formats);
+            if let Some(renderer) = self.backend.renderer() {
+                let importer = renderer.importer();
+                self.use_importer(importer);
+            }
             match syncobj::Device::open(node) {
                 Ok(device) => self.use_timelines(Timelines::Kernel(device)),
                 Err(error) => crate::log!(Level::Info, "no explicit sync for clients: {error}"),

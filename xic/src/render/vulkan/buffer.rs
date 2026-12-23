@@ -58,7 +58,7 @@ impl Buffer {
             true => vk::MemoryPropertyFlags::HOST_CACHED,
             false => vk::MemoryPropertyFlags::empty(),
         };
-        buffer.memory = device.allocate(needs, seen, cached)?;
+        buffer.memory = device.memory.allocate(needs, seen, cached)?;
         // SAFETY: memory allocated for this buffer, mapped once, whole.
         let mapped = unsafe {
             call(

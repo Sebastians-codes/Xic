@@ -1,6 +1,7 @@
 //! The buffer a capture is to be put in.
 
 use std::io;
+use std::sync::Arc;
 
 use layout::{Rect, Size};
 
@@ -22,7 +23,7 @@ pub enum Target {
 fn duplicate(dmabuf: &Dmabuf) -> io::Result<Dmabuf> {
     let plane = |p: &Plane| {
         Ok::<_, io::Error>(Plane {
-            fd: p.fd.try_clone()?,
+            fd: Arc::new(p.fd.try_clone()?),
             offset: p.offset,
             stride: p.stride,
             // A descriptor of ours on the client's account while it is held.
@@ -36,6 +37,7 @@ fn duplicate(dmabuf: &Dmabuf) -> io::Result<Dmabuf> {
         fourcc: dmabuf.fourcc,
         modifier: dmabuf.modifier,
         planes: dmabuf.planes.iter().map(plane).collect::<io::Result<_>>()?,
+        early: None,
     })
 }
 
