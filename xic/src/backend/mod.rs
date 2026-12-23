@@ -25,6 +25,7 @@ pub mod log_writer;
 #[allow(unsafe_code)]
 pub mod mapping;
 pub mod nested;
+pub mod pipewire;
 #[allow(unsafe_code)]
 pub mod poll;
 pub mod portal;

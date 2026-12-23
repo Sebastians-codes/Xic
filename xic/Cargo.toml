@@ -24,6 +24,7 @@ ash = { version = "0.38", default-features = false }
 dbus = { path = "dbus" }
 layout = { path = "layout" }
 libc = "0.2"
+pipewire = { path = "pipewire" }
 wire = { path = "wire" }
 
 # A compositor must hit frame deadlines even in `cargo run`: our code is

@@ -162,6 +162,11 @@ impl<'a> Value<'a> {
 }
 
 impl<'a> Object<'a> {
+    /// All of them, as they came.
+    pub(super) fn properties(&self) -> &'a [u8] {
+        self.properties
+    }
+
     /// The value of property `key` and its flags, if it is there.
     pub fn property(&self, key: u32) -> Result<Option<(u32, Value<'a>)>, Malformed> {
         let mut left = Reader::new(self.properties);

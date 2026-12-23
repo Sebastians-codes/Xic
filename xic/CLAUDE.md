@@ -19,14 +19,17 @@ project `fedup`) and update this file in the same change.
   brings no dependencies of its own (`cargo tree` must show only ash + libc
   + our crates).
 - **One other library is loaded at runtime: `libgbm.so.1`**, `dlopen`ed the
-  same way, and only to allocate buffers a display scans out
+  same way, and only to allocate buffers: those a display scans out
   (`GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING`), imported into Vulkan with an
   explicit modifier: the TTY backend's scanout images and nested xic's
   buffers a host may scan out. On NVIDIA, images Vulkan makes and exports
   flicker as garbage when scanned out, and only the driver's allocator can
   make them right (xidian: "xic loads libgbm at runtime, only to allocate
-  buffers the display scans out"). Nothing else goes through it.
-- Write it ourselves: XML parsing, the wire protocol, D-Bus, udev (netlink),
+  buffers the display scans out"). The screen-share portal, a process that
+  draws nothing, also allocates with it the pictures it hands to viewers,
+  rather than load the Vulkan driver for that. Nothing else goes through it.
+- Write it ourselves: XML parsing, the wire protocol, D-Bus, PipeWire's
+  protocol (`pipewire/`, never `libpipewire`), udev (netlink),
   evdev, touchpad handling, keymaps, logging. If std has it, use std.
 - The protocol XML in `protocols/` is the spec we implement, not a dependency.
   It's vendored as-is with its license headers intact. Add a protocol by copying

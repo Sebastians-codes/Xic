@@ -138,6 +138,13 @@ impl Writer {
         });
     }
 
+    /// An object read elsewhere, as the parameter `id`.
+    pub fn object_as(&mut self, object: &super::Object<'_>, id: u32) {
+        self.object(object.of, id, |w| {
+            w.bytes.extend_from_slice(object.properties())
+        });
+    }
+
     /// Values already written, as they are.
     pub fn raw(&mut self, values: &[u8]) {
         debug_assert!(values.len().is_multiple_of(8));

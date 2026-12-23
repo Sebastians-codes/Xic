@@ -9,7 +9,11 @@ pub mod event;
 pub mod message;
 pub mod parameter;
 pub mod pod;
+pub mod pool;
+pub mod record;
 pub mod request;
+pub mod stream;
+pub mod words;
 
 /// Bytes that are no valid PipeWire message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

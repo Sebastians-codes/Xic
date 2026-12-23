@@ -27,7 +27,7 @@ mod device;
 #[allow(unsafe_code)]
 mod export;
 #[allow(unsafe_code)]
-mod gbm;
+pub mod gbm;
 #[allow(unsafe_code)]
 mod hostmem;
 #[allow(unsafe_code)]

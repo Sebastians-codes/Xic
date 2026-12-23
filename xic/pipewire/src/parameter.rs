@@ -46,6 +46,8 @@ pub const HEADER: (u32, u32) = (1, 32);
 /// The areas a viewer hands pictures back in, by the number they go by.
 pub const EXCHANGE: u32 = 1;
 pub const ASYNC_EXCHANGE: u32 = 10;
+/// The driver's record, from its clock on: whose turns we follow.
+pub const POSITION: u32 = 7;
 
 /// What is shared: a picture's size and how many a second there can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,9 +164,22 @@ pub struct Count {
     pub most: i32,
 }
 
+/// What the buffers of a stream are like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Buffers {
+    pub count: Count,
+    pub planes: i32,
+    /// For shared memory its size and stride; none for dmabufs.
+    pub plain: Option<(i32, i32)>,
+}
+
 /// What the buffers are: how many, of how many planes, in what memory.
-/// `size` and `stride` are for shared memory, which others lay out by them.
-pub fn buffers(w: &mut Writer, count: Count, planes: i32, plain: Option<(i32, i32)>) {
+pub fn buffers(w: &mut Writer, like: Buffers) {
+    let Buffers {
+        count,
+        planes,
+        plain,
+    } = like;
     let kind = match plain {
         Some(_) => memory::FILE,
         None => memory::DMABUF,
@@ -185,9 +200,9 @@ pub fn buffers(w: &mut Writer, count: Count, planes: i32, plain: Option<(i32, i3
     });
 }
 
-/// Asks for room for each picture's time and number.
-pub fn header(w: &mut Writer) {
-    pair(w, META, id::META, HEADER);
+/// Asks for room for metadata of this type and size with each buffer.
+pub fn meta(w: &mut Writer, meta: (u32, u32)) {
+    pair(w, META, id::META, meta);
 }
 
 /// An area for handing pictures over, of the kind `area` and its size.
@@ -245,7 +260,7 @@ mod tests {
         let value = Reader::new(writer.bytes()).value().unwrap();
         assert!(agreed(value).is_err());
         let mut writer = Writer::default();
-        header(&mut writer);
+        meta(&mut writer, HEADER);
         let value = Reader::new(writer.bytes()).value().unwrap();
         assert!(agreed(value).is_err());
     }
@@ -259,7 +274,12 @@ mod tests {
         };
         let read = |plain, planes| {
             let mut writer = Writer::default();
-            buffers(&mut writer, count, planes, plain);
+            let like = Buffers {
+                count,
+                planes,
+                plain,
+            };
+            buffers(&mut writer, like);
             let bytes = writer.into_bytes();
             let object = Reader::new(&bytes).value().unwrap().object().unwrap();
             let number = |key| {

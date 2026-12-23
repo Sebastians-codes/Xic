@@ -129,6 +129,11 @@ pub enum Node<'a> {
         done: usize,
         area: Option<Area>,
     },
+    /// A place the server and we both use, of the kind `id`.
+    Area {
+        id: u32,
+        area: Option<Area>,
+    },
     /// The command's number: `Suspend`, `Pause`, `Start` and others.
     Command(u32),
     PortParameter {
@@ -167,6 +172,10 @@ impl<'a> Node<'a> {
             0 => Node::Transport {
                 start: descriptor(from)?,
                 done: descriptor(from)?,
+                area: Area::read(from)?,
+            },
+            2 => Node::Area {
+                id: from.id()?,
                 area: Area::read(from)?,
             },
             4 => {
