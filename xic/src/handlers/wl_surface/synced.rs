@@ -9,6 +9,7 @@ use wire::proto::wp_linux_drm_syncobj_surface_v1::error;
 use crate::log::Level;
 use crate::server::{Cx, Fault};
 use crate::surface::SurfaceId;
+use crate::surface::dmabuf::Dmabuf;
 use crate::surface::shm::Memory;
 use crate::surface::sync::{self, Content, Violation};
 
@@ -36,7 +37,7 @@ fn content(cx: &Cx<'_>, surface: SurfaceId) -> Content {
 
 /// What a commit has to wait for before it may take effect: its acquire
 /// point, or for a surface without explicit synchronization the writers of
-/// the dmabuf it attaches. Refuses a commit with the wrong points.
+/// the dmabuf it attaches; and until that is imported. Refuses a commit with the wrong points.
 pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<OwnedFd>, Fault> {
     let content = content(cx, surface);
     let waited = match cx.resources.sync.of(surface) {
@@ -60,16 +61,30 @@ pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<OwnedFd>
     // If readiness cannot be asked, the buffer is shown as it is.
     let failed = waited.as_ref().err();
     failed.inspect(|e| crate::log!(Level::Debug, "a buffer's readiness is unknown: {e}"));
-    Ok(cx.shared.answers.busy(|| waited.ok().flatten()))
+    let importing = importing(cx, surface);
+    let answers = &mut cx.shared.answers;
+    Ok(answers.busy(|| importing.or_else(|| waited.ok().flatten())))
+}
+
+/// The dmabuf a commit attaches, if it attaches one.
+fn attached<'a>(cx: &'a Cx<'_>, surface: SurfaceId) -> Option<&'a Dmabuf> {
+    let resources = &cx.resources;
+    let attached = resources.surfaces.get(surface)?.pending.attach??;
+    match &resources.shm.buffer(attached.buffer)?.memory {
+        Memory::Dmabuf(dmabuf) => Some(dmabuf),
+        _ => None,
+    }
+}
+
+/// The import of the dmabuf a commit attaches, while it is being made: shown
+/// before that, the picture would wait for the driver, and with it all.
+fn importing(cx: &Cx<'_>, surface: SurfaceId) -> Option<OwnedFd> {
+    attached(cx, surface)?.early.as_ref()?.import.unfinished()
 }
 
 /// The writers of the dmabuf a commit attaches, if it attaches one.
 fn written(cx: &Cx<'_>, surface: SurfaceId) -> Option<std::io::Result<Option<OwnedFd>>> {
-    let resources = &cx.resources;
-    let attached = resources.surfaces.get(surface)?.pending.attach??;
-    let Memory::Dmabuf(dmabuf) = &resources.shm.buffer(attached.buffer)?.memory else {
-        return None;
-    };
+    let dmabuf = attached(cx, surface)?;
     Some(cx.shared.fences.written(&dmabuf.planes.first()?.fd))
 }
 

@@ -105,7 +105,7 @@ plugins, no scripting. Features are switched by `const` bools in
   that client and a disconnect. No `unwrap`/`expect`/indexing panics on
   anything a client controls. `unwrap` is fine in tests and at startup only.
 - Nor may one client use up what all share: whatever it can make xic hold is
-  capped per client (shm pools, dmabuf planes, timelines, unsent bytes and
+  capped per client (shm pools, dmabuf planes, imports made ahead, timelines, unsent bytes and
   descriptors, and its share of the renderer's textures: `Limits` in
   `render/vulkan/cache.rs`; X11 programs are all one client,
   `xwayland-satellite`, known by its process, which gets a larger share:
@@ -141,6 +141,13 @@ plugins, no scripting. Features are switched by `const` bools in
   and building a frame reuse buffers allocated up front. Tests enforce it with
   a counting `#[global_allocator]` (ours, in `tests/`): steady-state message
   dispatch and frame building must allocate zero times.
+- **A dmabuf is imported when its buffer is made, not when it is drawn**, and
+  the import belongs to the buffer. A commit attaching one not yet imported is
+  held like one whose fence is unsignalled (`wl_surface/synced.rs`), so the
+  picture before stays. NVIDIA's driver serves one call of a process at a
+  time, so a submit waits for an import or a free under way: a turn's orders
+  go to the thread after its picture (`Importer::send`), never before. A new
+  call that makes or frees GPU memory while clients run goes there too.
 - **No copies we don't need:** dmabufs are imported, never copied; shm
   contents go straight to the GPU texture with no CPU-side copy kept around.
 - **Redraw only damage**, and skip compositing entirely when one fullscreen
@@ -152,8 +159,11 @@ plugins, no scripting. Features are switched by `const` bools in
   not budgeted. Targets: **< 20 MiB of our own plus buffers** with a few
   windows open, 0% CPU idle, **≤ 0.5 ms CPU per composed frame**. Report
   measured numbers, never estimates.
-- Single-threaded, with two exceptions: on NVIDIA one waiter thread blocks on
-  the in-flight frame's fence and wakes the loop through an `eventfd`; and
+- Single-threaded, with three exceptions: on NVIDIA one waiter thread blocks on
+  the in-flight frame's fence and wakes the loop through an `eventfd`; one
+  thread of the renderer imports clients' dmabufs and frees textures
+  (`render/vulkan/ahead.rs`), since NVIDIA's driver keeps whoever asks for
+  either waiting, up to 32 ms while another program starts on the GPU; and
   one thread writes the log (`backend/log_writer.rs`), since a write to the
   session's log file can block for hundreds of milliseconds on a busy ext4
   journal. Any other thread needs a recorded decision and a measurement
@@ -170,8 +180,11 @@ plugins, no scripting. Features are switched by `const` bools in
   pointer that are where they were (`event_loop/arrange.rs`, `Rest`). What
   changes them another way than through an input calls `arrange`, not
   `arrange_again`, and a source that does says `inputs_only: false`. The layout
-  changes only through `Desktop::apply`, which counts. Debug builds check each
-  time that nothing had moved. Only devices the poll names are read.
+  changes only through `Desktop::apply`, which counts. Nor does a client's
+  commit move a window: where the windows are is looked up again only after an
+  action or news, and otherwise only the surfaces of clients that sent
+  requests are told their monitor (`Resources::asked`). Debug builds check
+  each time that nothing had moved. Only devices the poll names are read.
   What the loop waits for stays with the kernel between waits
   (`backend/poll/kept.rs`, `epoll`): fences (`watch_fleeting`) are asked about
   each time, the rest once a second and after a source that says `closes: true`

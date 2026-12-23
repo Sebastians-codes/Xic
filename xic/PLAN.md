@@ -157,9 +157,10 @@ NVIDIA, whose driver stalls submissions that export one.
 
 ## CPU strategy
 
-- Single-threaded: one loop, no locks, waiting with `epoll` (`backend/poll/kept.rs`). The one exception is the
-  thread that waits for xic's frame on NVIDIA; it sleeps unless a frame is in
-  flight.
+- Single-threaded: one loop, no locks, waiting with `epoll` (`backend/poll/kept.rs`). The exceptions are
+  threads for what would block the loop, asleep otherwise: one waits for xic's
+  frame on NVIDIA, one imports clients' dmabufs and frees textures (the
+  driver), one writes the log (the disk).
 - Wake only for work: a client message, an input event, a page flip, or an
   animation that is still moving. Never a timer that ticks "just in case".
 - Per input event: decode, hit-test, forward. Microseconds, zero allocations.
@@ -636,7 +637,8 @@ linux-dmabuf v4 with format/modifier feedback, explicit sync
 Part 3a exists: clients share dmabufs over `zwp_linux_dmabuf_v1` 4 (only
 while Vulkan draws), with default feedback naming the renderer's render node
 and the 8888 formats and modifiers it samples; params are checked by pure
-rules, and buffers are imported and sampled where they are. alacritty and
+rules, and buffers are imported and sampled where they are. The import is
+begun with the buffer, on a thread, and a commit waits for it (T39). alacritty and
 ghostty use it nested on NVIDIA. The nested window's frames are not waited
 for: their fence goes with the shared image's dmabuf (implicit fencing, for
 the host) and with the client dmabufs they sample, and a frame wanted while
@@ -1124,7 +1126,8 @@ Blur, part 1, exists: surfaces ask for it over `ext-background-effect-v1`
 carries the pieces under their surface, and `render/blur.rs` says which
 blurred pictures a frame must make anew: one per surface, only when its area
 or something under it within the blur's reach changed. `xic set` has `blur`,
-`blur-passes` and `blur-offset`. xiq already asks for blur wherever the
+`blur-passes`, `blur-offset` and `blur-ceiling` (the last step holds the
+picture no brighter than it). xiq already asks for blur wherever the
 protocol is offered and its theme is frosted. 
 Part 2, the Vulkan pass: dual-Kawase over what lies under an area, drawn
 again into scratch pictures from the frame's own rectangles, halved
@@ -1147,7 +1150,7 @@ GPU 38 µs against 5); a still screen draws nothing.
 Rounded corners and opacity exist: `corner-radius`, `layer-corner-radius`,
 `active-opacity` and `inactive-opacity` (`config.rs`, `xic set`). The library
 begins with them off; the xic binary starts with the user's look
-(`config::LOOK`: gaps 8, corners 20, opacity 1, blur, animations), put on as
+(`config::LOOK`: gaps 8, windows' corners 20, layer surfaces' 0, opacity 1, blur, animations), put on as
 recorded settings. Both renderers draw the same
 edge (`render/round.rs` and the fragment shader), in the one pass. A
 fullscreen window stays square and opaque, popups too, and only it has black

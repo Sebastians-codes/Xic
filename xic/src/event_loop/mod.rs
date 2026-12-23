@@ -42,7 +42,6 @@ use std::time::Duration;
 use wire::conn::Conn;
 
 use crate::backend::Event;
-use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::{Fake, Fences, Timelines};
 use crate::backend::headless::Headless;
 use crate::backend::listener::Listener;
@@ -60,7 +59,6 @@ use crate::render::scene::Scene;
 use crate::server::{
     Answers, Board, ClientId, HostDrag, Order, Server, Settings, Snapshot, Trust, Wish,
 };
-use crate::surface::dmabuf::Offered;
 use crate::wakeups::Wakeups;
 use backend::Backend;
 
@@ -280,15 +278,6 @@ impl EventLoop {
 
     pub fn desktop(&self) -> &Desktop {
         &self.desktop
-    }
-
-    /// Offers clients dmabufs, as a renderer that samples them does.
-    pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
-        self.record(&Record::Offer {
-            device: node.device(),
-            formats: formats.clone(),
-        });
-        self.server.offer_dmabuf(node, formats);
     }
 
     /// Stands `fake` in for the kernel: for whether clients' buffers are

@@ -35,11 +35,11 @@ impl OutputMode {
         self.refresh_rate as f64 / 1000.0
     }
     /// The config mode string `WxH@Hz` (3 decimals).
-    pub fn to_config(&self) -> String {
+    pub fn to_config(self) -> String {
         format!("{}x{}@{:.3}", self.width, self.height, self.refresh_hz())
     }
     /// As a config [`Mode`].
-    pub fn to_mode(&self) -> Mode {
+    pub fn to_mode(self) -> Mode {
         Mode { width: self.width, height: self.height, refresh: Some(self.refresh_hz()) }
     }
 }

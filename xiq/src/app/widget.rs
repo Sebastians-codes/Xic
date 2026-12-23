@@ -61,36 +61,17 @@ impl Widget {
 }
 
 pub const LOOK_CARD: u8 = 0;
-pub const LOOK_GLASS: u8 = 1;
-pub const LOOK_CLEAR: u8 = 2;
-/// Translucent card with the compositor blurring what's behind it.
-pub const LOOK_FROST: u8 = 3;
+pub use crate::config::{LOOK_CLEAR, LOOK_FROST};
 pub const LOOKS: [&str; 4] = ["Card", "Glass", "Clear", "Frosted"];
 
-/// Apply a background look to a widget's display list (after `card`):
-/// glass makes the card translucent; clear removes it. (The text shadow is
-/// drawn separately, blurred, when the applet is rendered.)
-pub fn apply_look(items: &mut Vec<Item>, look: u8, text_shadow: bool) {
-    match look {
-        LOOK_GLASS => {
-            if let Some(Item::Card { color, .. }) = items.first_mut() {
-                color[3] = (color[3] as f32 * 0.62) as u8;
-            }
-        }
-        LOOK_FROST => {
-            // Lighter than glass: the blur behind does the work.
-            if let Some(Item::Card { color, .. }) = items.first_mut() {
-                color[3] = (color[3] as f32 * 0.45) as u8;
-            }
-        }
-        LOOK_CLEAR => {
-            if let Some(Item::Card { color, .. }) = items.first_mut() {
-                color[3] = 0;
-            }
-        }
-        _ => {}
+/// Apply a background look to a widget's display list (after `card`): the
+/// card gets the look's alpha ([`N::card_alpha`]), which clear makes none.
+/// (The text shadow is drawn separately, blurred, when the applet is
+/// rendered.)
+pub fn apply_look(items: &mut [Item], look: u8, blurred: bool) {
+    if let Some(Item::Card { color, .. }) = items.first_mut() {
+        color[3] = N::card_alpha(look, color[3], blurred);
     }
-    let _ = text_shadow; // (drawn soft at render time: `deco::Cache::text_shadow`)
 }
 
 /// How close (px) a dragged card's edge must come to a snap line to land on it.
@@ -915,7 +896,7 @@ impl AppState {
         let Kind::W(w_kind) = wk else { return };
         // (Settings → Theme's frosting is for xiq's shell, not applets: they
         // frost by their own menu options only.)
-        let _frost_off = N::ThemeFrostOff::new();
+        let frost_off = N::ThemeFrostOff::new();
         // This monitor's own widget of this kind (a monitor that's gone
         // keeps its widgets for when it's back).
         let w = self.widgets.get(wk, &self.outs[i].name).cloned();
@@ -986,6 +967,10 @@ impl AppState {
                 w
             }
         };
+        // (A see-through card of any look can have the blur too.)
+        let frosted = w.blurred() && w.look != LOOK_CLEAR;
+        // What its secondary text is made to read on.
+        frost_off.on_card(N::card_alpha(w.look, N::bg()[3], frosted), frosted);
         let p = self.w_anim.as_ref().filter(|(k, o, _)| *k == wk && *o == i).map(|(_, _, t)| t.value());
         let pos = (w.x, w.y - detach_lift(p.unwrap_or(1.0)));
         // Detaching happens in front (it peels off the bar), then it
@@ -1043,15 +1028,13 @@ impl AppState {
         card(&mut items, p.unwrap_or(1.0));
         // Text shadow: as set, else wherever no card sits behind the text.
         let text_shadow = w.text_shadow.unwrap_or(crate::app::menu::text_shadow_auto(w_kind, &w));
-        apply_look(&mut items, w.look, text_shadow);
+        apply_look(&mut items, w.look, frosted);
         crate::ui::scene::scale_items(&mut items, sc);
         crate::ui::scene::translate_items(&mut items, dx, dy);
         // (Hits stay the widget's own: pointer positions are brought to it.)
         let scale_rect = |r: Rect| Rect::new(sz(r.x), sz(r.y), sz(r.w), sz(r.h));
         let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: scale_rect(h.area), track: scale_rect(h.track), target: h.target }).collect();
         let blur = self.blur();
-        // (A see-through card of any look can have the blur too.)
-        let frosted = w.blurred() && w.look != LOOK_CLEAR;
         let AppState { fonts, outs, shm, comp, .. } = self;
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let d = outs[i].drop_mut(wk);
@@ -1360,7 +1343,7 @@ mod tests {
         let frames = [0.0, 0.25, 0.5, 0.75, 1.0];
         let (fw, fh) = (g.w + 8, g.h + 40);
         let mut fb = crate::ui::render::fb::Framebuf::new(fw * frames.len() as u32, fh);
-        fb.view().fill(0xFF_3a_4a_5a);
+        fb.view().fill(0xFF_3A_4A_5A);
         for (k, p) in frames.iter().enumerate() {
             let mut items = crate::bar::calendar::items(&g, &month, g.h, None, &fonts);
             card(&mut items, *p);
@@ -1370,7 +1353,7 @@ mod tests {
             let v = fb.view();
             // the "bar edge" the droplet hangs from
             for x in 0..g.w {
-                v.px[(3 * fw * frames.len() as u32 + k as u32 * fw + x) as usize] = 0xFF_1c_1c_24;
+                v.px[(3 * fw * frames.len() as u32 + k as u32 * fw + x) as usize] = 0xFF_1C_1C_24;
             }
             for y in 0..g.h {
                 for x in 0..g.w {

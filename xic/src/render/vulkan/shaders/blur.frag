@@ -1,6 +1,7 @@
 #version 450
 // One pass of a dual-Kawase blur: down to a picture half as large, back up,
-// and at the last step up with the colours deepened and a little grain.
+// and at the last step up with the colours deepened, a little grain, and held
+// no brighter than a ceiling.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 
@@ -15,6 +16,7 @@ layout(push_constant) uniform Pass {
     uint kind;
     float saturation;
     float noise;
+    float ceiling;
 } pass;
 
 layout(location = 0) out vec4 pixel;
@@ -45,6 +47,15 @@ void main() {
         // The same grain on the same pixel every time.
         float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         sum += (grain - 0.5) * pass.noise;
+        // So that light text reads over any window: the brightest channel
+        // never passes the ceiling. Below three quarters of it all is left,
+        // above, the way to white is pressed into the rest.
+        sum = clamp(sum, 0.0, 1.0);
+        float top = max(sum.r, max(sum.g, sum.b));
+        float knee = pass.ceiling * 0.75;
+        if (top > knee) {
+            sum *= (knee + (pass.ceiling - knee) * (top - knee) / (1.0 - knee)) / top;
+        }
     }
     pixel = vec4(clamp(sum, 0.0, 1.0), 1.0);
 }

@@ -548,6 +548,10 @@ impl AppState {
         let first = b.settings().is_empty();
         match b.on_readable() {
             Ok(true) => {
+                let ceiling = b.settings().iter().find(|s| s.name == "blur-ceiling");
+                let ceiling = ceiling.and_then(|s| s.value.parse::<f32>().ok()).map_or(1.0, |percent| percent / 100.0);
+                let brighter = ceiling != N::blur_ceiling();
+                N::set_blur_ceiling(ceiling);
                 let s = b.state().clone();
                 let cards = b.cards().clone();
                 let how = match (first, b.unlocked()) {
@@ -559,6 +563,9 @@ impl AppState {
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
+                if brighter {
+                    self.rebackground();
+                }
                 // (The xic page shows what only the backend holds.)
                 self.dirty_settings();
                 if self.model.set_comp(&s) {
@@ -738,7 +745,7 @@ impl AppState {
     /// The bar family's background is see-through, by the theme or because
     /// the compositor blurs: ask for blur behind the bar, panels and menus.
     pub(super) fn frost_theme() -> bool {
-        N::bg()[3] < 250 || N::bar_look() == widget::LOOK_FROST || N::blur_frosting()
+        N::shell_blurred()
     }
 
     /// Draws every surface of the bar family anew: its background changed.
@@ -870,7 +877,7 @@ impl AppState {
             self.resync_pending = false;
             self.poll_services();
         }
-        if self.ticks % 2 == 0 {
+        if self.ticks.is_multiple_of(2) {
             if self.vol_events.is_none() {
                 self.read_volume();
             }
@@ -880,7 +887,7 @@ impl AppState {
         }
         self.sys_tick();
         // (A floating bar lines up with the compositor's gaps: they may change.)
-        if self.ticks % 10 == 0 && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
+        if self.ticks.is_multiple_of(10) && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
             self.dirty();
         }
         if (self.np_ext.target() > 0.0 || self.widget_needs().player) && self.model.np.playing {

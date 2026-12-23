@@ -4,6 +4,9 @@
 
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::render::vulkan::ahead::Import;
 
 /// DRM fourccs offered: the shm formats and their red-first twins.
 pub const ARGB: u32 = 0x3432_5241;
@@ -19,7 +22,8 @@ pub const MOST_PLANES: usize = 4;
 /// each is a descriptor of ours, which every client shares.
 pub const MAX_PLANES_HELD: usize = 1024;
 
-/// What counts a client's planes: each holds a clone of the client's.
+/// What counts a client's planes, or its imports made ahead: each holds a
+/// clone of the client's.
 pub type Counted = Rc<()>;
 /// The widest or highest buffer taken.
 const MOST_SIDE: i32 = 1 << 16;
@@ -36,9 +40,17 @@ pub struct Offered {
 
 #[derive(Debug)]
 pub struct Plane {
-    pub fd: OwnedFd,
+    /// Shared with its import, which closes it last.
+    pub fd: Arc<OwnedFd>,
     pub offset: u32,
     pub stride: u32,
+    pub counted: Counted,
+}
+
+/// An import begun with its buffer.
+#[derive(Debug)]
+pub struct Early {
+    pub import: Arc<Import>,
     pub counted: Counted,
 }
 
@@ -52,6 +64,8 @@ pub struct Dmabuf {
     pub fourcc: u32,
     pub modifier: u64,
     pub planes: Vec<Plane>,
+    /// Its import, if that was begun with it.
+    pub early: Option<Early>,
 }
 
 impl Dmabuf {
@@ -141,6 +155,7 @@ impl Params {
             fourcc,
             modifier,
             planes,
+            early: None,
         })
     }
 }

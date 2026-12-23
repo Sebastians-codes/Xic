@@ -135,7 +135,7 @@ fn layout_list(c: &mut Ctx, kb: &State) {
     let y = c.y;
     if let Some(msg) = &kb.message {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, msg, N::accent(), 11.0, 0.0, HAlign::Left);
+            c.text(r, msg, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;
@@ -207,7 +207,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     let y = c.y;
     if let Some(note) = conflict_note(kb, e) {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, &note, N::accent(), 11.0, 0.0, HAlign::Left);
+            c.text(r, &note, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;
@@ -222,7 +222,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     let y = c.y;
     if let Some(msg) = &kb.message {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, msg, N::accent(), 11.0, 0.0, HAlign::Left);
+            c.text(r, msg, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;

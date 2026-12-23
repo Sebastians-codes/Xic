@@ -272,13 +272,13 @@ impl Blurring {
         places: Places,
         picture: &Picture,
     ) {
-        let (under, offset) = (places.under.size, of.blur.offset);
+        let (under, blur) = (places.under.size, of.blur);
         let count = passes(of);
         let level = |n: usize| (&self.scratch.levels[n], plan::halved(under, n as u32));
         let ratio = |a: Size, b: Size| (a.w as f32 / b.w as f32, a.h as f32 / b.h as f32);
         let step = |from: usize, to: usize, kind: u32| {
             let ((source, used), (target, size)) = (level(from), level(to));
-            let how = plan::constants(kind, (used, source.size), ratio(used, size), (0, 0), offset);
+            let how = plan::constants(kind, (used, source.size), ratio(used, size), (0, 0), blur);
             // SAFETY: the caller's.
             unsafe { self.pass(device, cmd, from, (target, size), how) };
         };
@@ -291,7 +291,7 @@ impl Blurring {
             places.shown.loc.x - places.under.loc.x,
             places.shown.loc.y - places.under.loc.y,
         );
-        let how = plan::constants(LAST, (used, source.size), ratio(used, under), from, offset);
+        let how = plan::constants(LAST, (used, source.size), ratio(used, under), from, blur);
         let size = places.shown.size;
         // SAFETY: the caller's.
         unsafe { self.pass(device, cmd, 1, (&picture.target, size), how) };
@@ -305,7 +305,7 @@ impl Blurring {
         cmd: vk::CommandBuffer,
         source: usize,
         (target, size): (&Target, Size),
-        constants: [u32; 13],
+        constants: [u32; 14],
     ) {
         let mut bytes = [0; pipeline::PASS as usize];
         for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(constants) {

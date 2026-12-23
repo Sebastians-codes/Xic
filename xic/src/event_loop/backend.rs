@@ -1,19 +1,42 @@
 //! Where the picture goes and time comes from: what the loop asks of any
-//! backend that shows frames. Headless, nothing is drawn.
+//! backend that shows frames, and what its renderer offers clients. Headless,
+//! nothing is drawn.
 
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
+use super::EventLoop;
 use crate::backend::drm::Drm;
+use crate::backend::drm_node::DrmNode;
 use crate::backend::headless::Headless;
 use crate::backend::nested::{Nested, Presented};
 use crate::desktop::Desktop;
+use crate::record::Record;
 use crate::render::capture::{self, Picture, Progress};
 use crate::render::cpu::Pixels;
 use crate::render::scene::{Element, Scene, SurfaceKey};
 use crate::render::vulkan::Renderer;
+use crate::render::vulkan::ahead::Importer;
 use crate::server::Lent;
+use crate::surface::dmabuf::Offered;
+
+impl EventLoop {
+    /// Offers clients dmabufs, as a renderer that samples them does.
+    pub fn offer_dmabuf(&mut self, node: DrmNode, formats: Vec<Offered>) {
+        self.record(&Record::Offer {
+            device: node.device(),
+            formats: formats.clone(),
+        });
+        self.server.offer_dmabuf(node, formats);
+    }
+
+    /// Has `importer` import clients' dmabufs from now on, ahead of the first
+    /// picture that shows them.
+    pub fn use_importer(&mut self, importer: Importer) {
+        self.server.shared.importer = Some(importer);
+    }
+}
 
 pub(super) enum Backend {
     Headless(Headless),
@@ -142,7 +165,7 @@ impl Backend {
     }
 
     /// The renderer that draws on a GPU, where one does.
-    fn renderer(&mut self) -> Option<&mut Renderer> {
+    pub(super) fn renderer(&mut self) -> Option<&mut Renderer> {
         match self {
             Backend::Headless(_) => None,
             Backend::Nested(nested) => nested.renderer(),

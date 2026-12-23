@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::backend::fence::Timelines;
+use crate::render::vulkan::ahead::Importer;
 
 /// What a window opened now would be told: its size in the layout, and
 /// covering the monitor. `(0, 0)` if unknown.
@@ -66,6 +67,8 @@ pub struct Shared {
     pub changed: bool,
     /// What clients may share as dmabufs; `None` without a renderer for it.
     pub dmabuf: Option<Offer>,
+    /// What imports them ahead of being drawn; `None` without a GPU.
+    pub importer: Option<Importer>,
     /// What programs capture of the monitors.
     pub captures: super::capture::Captures,
     /// Whether clients' buffers are ready.

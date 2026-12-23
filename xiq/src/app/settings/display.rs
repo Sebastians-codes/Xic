@@ -111,7 +111,7 @@ fn press(app: &mut AppState, act: Act, i: usize, name: &str) -> bool {
             }
         }
         Act::BarLook(l) => {
-            app.bar_prefs.edit(&name, |b| b.look = Some(l));
+            app.bar_prefs.edit(name, |b| b.look = Some(l));
             app.redraw_all();
         }
         Act::Night => app.toggle_night(),

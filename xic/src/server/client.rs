@@ -55,6 +55,8 @@ impl Client {
     /// Runs every complete request, stopping at the first fault or a commit
     /// that has to wait.
     pub(super) fn dispatch(&mut self, id: ClientId, shared: &mut Shared) -> Result<(), Fault> {
+        // Also after a held commit took effect, with no request left to run.
+        self.resources.asked = true;
         let (incoming, outgoing) = self.conn.split();
         while self.resources.hold.is_none()
             && let Some(mut message) = incoming.next_message()?

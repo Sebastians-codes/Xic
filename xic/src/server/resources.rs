@@ -180,6 +180,9 @@ pub struct Hold {
 #[derive(Debug, Default)]
 pub struct Resources {
     pub hold: Option<Hold>,
+    /// Requests ran since it was last told where its surfaces are, which
+    /// they may have changed.
+    pub(super) asked: bool,
     /// Buffers let go while a frame still read them, with their release
     /// points.
     pub(super) deferred: Vec<(BufferId, Option<u32>)>,
@@ -194,6 +197,8 @@ pub struct Resources {
     pub sync: Sync,
     /// Every dmabuf plane it has us hold keeps a clone.
     pub planes: Counted,
+    /// The same for every import made ahead.
+    pub early: Counted,
     /// Serials of the input this client was sent lately.
     pub input: Serials,
     /// The serial of the last pointer `enter` it was sent: what it names to
