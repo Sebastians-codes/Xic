@@ -64,6 +64,14 @@ impl Settling {
         found.map(|w| w.fullscreen = on).is_some()
     }
 
+    /// The window says which app it is of; nothing for one not waiting.
+    pub fn named(&mut self, window: WindowRef, app: u64) {
+        let found = self.waiting.iter_mut().find(|w| w.window == window);
+        if let Some(found) = found {
+            found.about.app = app;
+        }
+    }
+
     /// When the next one has waited long enough.
     pub fn due(&self) -> Option<Duration> {
         self.waiting.first().map(|w| w.due)

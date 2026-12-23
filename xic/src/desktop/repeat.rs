@@ -3,12 +3,12 @@
 
 use std::time::Duration;
 
-use layout::Action;
+use crate::input::bindings::Command;
 
 #[derive(Debug)]
 struct Held {
     code: u32,
-    action: Action,
+    command: Command,
     due: Duration,
 }
 
@@ -31,10 +31,10 @@ impl Repeat {
     }
 
     /// A key that repeats went down.
-    pub fn start(&mut self, code: u32, action: Action, now: Duration) {
+    pub fn start(&mut self, code: u32, command: Command, now: Duration) {
         self.held = self.interval.map(|_| Held {
             code,
-            action,
+            command,
             due: now.saturating_add(self.delay),
         });
     }
@@ -67,8 +67,8 @@ impl Repeat {
     }
 
     /// Whether the repeating key still means this.
-    pub fn is_of(&self, action: &Action) -> bool {
-        self.held.as_ref().is_some_and(|h| &h.action == action)
+    pub fn is_of(&self, command: &Command) -> bool {
+        self.held.as_ref().is_some_and(|h| &h.command == command)
     }
 }
 
@@ -78,6 +78,8 @@ mod tests {
 
     use super::*;
 
+    const GROW: Command = Command::Layout(Action::GrowWidth);
+
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
     }
@@ -85,7 +87,7 @@ mod tests {
     fn started() -> Repeat {
         let mut repeat = Repeat::default();
         repeat.configure(25, ms(600));
-        repeat.start(35, Action::GrowWidth, ms(1000));
+        repeat.start(35, GROW, ms(1000));
         repeat
     }
 
@@ -96,8 +98,8 @@ mod tests {
         assert_eq!(repeat.fire(ms(1599)), None);
         assert_eq!(repeat.fire(ms(1600)), Some(35));
         assert_eq!(repeat.due(), Some(ms(1640)));
-        assert!(repeat.is_of(&Action::GrowWidth));
-        assert!(!repeat.is_of(&Action::ShrinkWidth));
+        assert!(repeat.is_of(&GROW));
+        assert!(!repeat.is_of(&Command::Layout(Action::ShrinkWidth)));
     }
 
     #[test]
@@ -120,7 +122,7 @@ mod tests {
     #[test]
     fn nothing_is_armed_when_the_host_says_not_to_repeat() {
         let mut repeat = Repeat::default();
-        repeat.start(35, Action::GrowWidth, ms(0));
+        repeat.start(35, GROW, ms(0));
         assert_eq!(repeat.due(), None);
         let mut repeat = started();
         repeat.configure(0, ms(600));
