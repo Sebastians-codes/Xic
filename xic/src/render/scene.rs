@@ -15,8 +15,8 @@ mod zoomed;
 use std::fmt::Write;
 use std::time::Duration;
 
-pub use decor::shadow;
 use decor::{effects, focus_ring, ring_content};
+pub use decor::{ring, shadow};
 pub use element::{Backdrop, Content, Element, Sampling, Shown, SurfaceKey, intersection};
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
@@ -87,6 +87,8 @@ pub enum Plane {
     Popups,
     /// What is being dragged: over everything.
     Drag,
+    /// The titles of Alt+Tab's cards, which are over even that.
+    Titles,
 }
 
 /// How a window is to be painted.

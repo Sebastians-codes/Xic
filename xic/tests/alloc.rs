@@ -75,6 +75,48 @@ fn building_and_showing_a_frame_allocates_nothing() {
     assert_eq!(counted, 0);
 }
 
+/// Alt+Tab's cards, twenty windows of them: a step along the row, its picture
+/// and one more of the cards as they are.
+#[test]
+fn stepping_through_and_drawing_the_cards_allocates_nothing() {
+    use layout::Size;
+    use xic::backend::Event;
+    use xic::desktop::{Desktop, Options};
+    use xic::input::bindings::key;
+    use xic::render::scene::Scene;
+
+    let mut desktop = Desktop::new(Options {
+        demo: 20,
+        alt_is_mod: false,
+    });
+    let (start, shown) = (Duration::from_secs(1), Duration::from_secs(2));
+    desktop.handle(Event::Resized(Size { w: 2560, h: 1600 }), start);
+    desktop.handle(Event::Modifiers(0x08), start);
+    let mut scene = Scene::default();
+    let mut step = |now| {
+        for pressed in [true, false] {
+            let code = key::TAB;
+            desktop.handle(Event::Key { code, pressed }, now);
+        }
+        desktop.set_time(now);
+        desktop.timeout();
+        for _ in 0..2 {
+            desktop.compose(&mut scene, |_, _, _, _| {});
+        }
+        scene.elements.len()
+    };
+    let without = step(start);
+    for _ in 0..40 {
+        step(shown);
+    }
+    let counted = allocations(|| {
+        for _ in 0..40 {
+            assert!(step(shown) > without, "the cards are drawn");
+        }
+    });
+    assert_eq!(counted, 0);
+}
+
 /// Counts the server's work for one drawn frame: attach, damage, ask for a
 /// callback, commit, and the callback being fired.
 fn draw(server: &mut EventLoop, client: &mut TestClient, surface: u32, buffer: u32) -> usize {

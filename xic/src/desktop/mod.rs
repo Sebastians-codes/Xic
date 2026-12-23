@@ -7,6 +7,7 @@ mod clients;
 mod compose;
 mod direct;
 mod drag;
+mod due;
 pub mod fades;
 mod gestures;
 pub mod grab;
@@ -76,6 +77,7 @@ pub struct Desktop {
     repeat: Repeat,
     swipes: gestures::Swipes,
     switcher: Switcher<WindowId>,
+    shown: switching::shown::Shown,
     grab: grab::Grab,
     picking: picking::Picking,
     /// The window the pointer is over.
@@ -154,6 +156,7 @@ impl Desktop {
             repeat: Repeat::default(),
             swipes: Default::default(),
             switcher: Switcher::default(),
+            shown: Default::default(),
             grab: Default::default(),
             picking: Default::default(),
             hovered: None,
@@ -237,34 +240,6 @@ impl Desktop {
         self.now = now;
     }
 
-    /// When something is due without any event: only while a repeating key is
-    /// held, a picture waits for clients, a new window is to be taken in, or the
-    /// strip is to scroll under a carried one.
-    pub fn deadline(&self) -> Option<Duration> {
-        let settled = self.clients.settling.due();
-        [self.repeat.due(), self.frame_hold, settled, self.grab.due()]
-            .into_iter()
-            .flatten()
-            .min()
-    }
-
-    /// Does what is due by now.
-    pub fn timeout(&mut self) {
-        self.take_in_settled();
-        self.drag_due();
-        if self.frame_hold.is_some_and(|until| until <= self.now) {
-            (self.frame_hold, self.dirty) = (None, true);
-        }
-        let Some(code) = self.repeat.fire(self.now) else {
-            return;
-        };
-        match self.bound(code) {
-            Some(command) if self.repeat.is_of(&command) => self.run(command),
-            // The modifiers changed under the key: it means something else.
-            _ => self.repeat.stop(),
-        }
-    }
-
     /// An event of the backend's own monitor, or of none.
     pub fn handle(&mut self, event: Event, now: Duration) {
         self.handle_on(OWN, event, now);
@@ -314,7 +289,10 @@ impl Desktop {
             Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
             Event::PointerLeft => {}
             Event::Button { code, pressed } => {
-                if self.overview_button(code, pressed) || self.drag_button(code, pressed) {
+                if self.card_button(code, pressed)
+                    || self.overview_button(code, pressed)
+                    || self.drag_button(code, pressed)
+                {
                     return;
                 }
                 if pressed {
@@ -345,6 +323,7 @@ impl Desktop {
             Event::Frame => {
                 self.held_frame(number);
                 self.drag_frame(number);
+                self.cards_frame();
                 if self.layout.animating() || self.fades.active() || self.picking.animating() {
                     self.picking.settle(now);
                     self.apply(Action::Tick);
@@ -436,6 +415,9 @@ impl Desktop {
         self.dirty |= seen;
         self.changed |= action_is_news;
         self.drag_checked();
+        if self.switcher.active() {
+            self.follow_choice();
+        }
         self.settle_fades();
         // A demo window closes as soon as it is asked to.
         if let Some(window) = closing {

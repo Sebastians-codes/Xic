@@ -29,7 +29,7 @@ impl Desktop {
         number: u32,
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
-        layers: impl FnMut(Plane, &mut Vec<Element>),
+        mut layers: impl FnMut(Plane, &mut Vec<Element>),
         opacity: impl Fn(WindowRef) -> Option<f32>,
         kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     ) {
@@ -48,11 +48,12 @@ impl Desktop {
                     contents(client, rect, popups, out);
                 }
             },
-            layers,
+            layers: &mut layers,
             kept,
             opacity: &opacity,
         };
         scene::build(scene, stage, sources);
+        self.draw_cards(number, scene, &mut contents, &mut layers);
         self.frame_hold = None;
         if let Some(overlay) = &mut self.overlay {
             overlay.decorate(scene);
