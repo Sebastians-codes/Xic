@@ -288,3 +288,54 @@ fn four_fingers_move_a_closing_overview_once_a_picture_of_its_monitor() {
     server.input(Input::Monitor(0, Event::Frame));
     assert!(progress(&server) < held, "{held:?}");
 }
+
+/// What the clients hear of buttons for one click on the focused window.
+fn buttons_of_a_click(o: &mut Open) -> usize {
+    o.c.roundtrip(&mut o.server);
+    o.c.seen.clear();
+    let layout = o.server.desktop().layout();
+    let placed = layout.focus().and_then(|w| layout.placement(w));
+    let at = placed.expect("focused").rect.loc;
+    click(&mut o.server, at.x + 2, at.y + 2);
+    o.c.roundtrip(&mut o.server);
+    let button = |s: &&Seen| matches!(s, Seen::Button { .. });
+    o.c.seen.iter().filter(button).count()
+}
+
+type Close = (&'static str, fn(&mut EventLoop));
+
+/// A press that has not moved is no drag yet: the keys that leave the
+/// overview still do, and the next click is the app's.
+#[test]
+fn a_button_held_on_a_window_while_the_overview_closes_loses_no_later_click() {
+    let esc = |server: &mut EventLoop| key(server, ESC, 0);
+    let mod_tab = |server: &mut EventLoop| key(server, TAB, LOGO);
+    let closes: [Close; 3] = [("Esc", esc), ("Mod+Tab", mod_tab), ("Alt+Tab", alt_tab)];
+    for (name, close) in closes {
+        let mut o = open();
+        let code = LEFT_BUTTON;
+        input(&mut o.server, Event::Pointer { x: 1180, y: 408 });
+        input(
+            &mut o.server,
+            Event::Button {
+                code,
+                pressed: true,
+            },
+        );
+        close(&mut o.server);
+        let open = o.server.desktop().layout().overview_open();
+        assert!(!open, "{name}");
+        for _ in 0..3 {
+            o.server.advance(std::time::Duration::from_secs(2));
+            input(&mut o.server, Event::Frame);
+        }
+        input(
+            &mut o.server,
+            Event::Button {
+                code,
+                pressed: false,
+            },
+        );
+        assert_eq!(buttons_of_a_click(&mut o), 2, "{name}");
+    }
+}
