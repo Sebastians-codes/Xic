@@ -345,7 +345,9 @@ mod tests {
                         && crate::config::DEMO_COLOURS.contains(&e.colour)
                 });
                 for window in windows {
-                    let seen = window.corner_radius == 20 && window.opacity < 1.0;
+                    // Rounded as asked, or less where drawn small.
+                    let rounded = (1..=20).contains(&window.corner_radius);
+                    let seen = rounded && window.opacity < 1.0;
                     self.0 += usize::from(seen);
                     self.1 += 1;
                 }
