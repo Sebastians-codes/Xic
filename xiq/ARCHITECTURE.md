@@ -227,7 +227,9 @@ for main text, 3:1 for secondary (`readable`). xic holds its blurred backdrop
 to `blur-ceiling` of white (42 %), and xiq, told that setting, covers more or
 strengthens secondary text only where the worst backdrop would still hide it;
 without blur, or under a compositor with no such setting, the worst is white.
-Draw text in a colour of its own (`ERROR`, the accent) through `error_ink` or
+Text on a fill of its own (a track, a field, a tint on a tint) takes `fg_on`,
+`dim_on` or `quiet_on` with those fills, which moves it towards white only as far
+as it takes. Draw text in a colour of its own (`ERROR`, the accent) through `error_ink` or
 `quiet_ink`. The clear look has no background and is left: its bar, dock and
 applet text lies on whatever is there (its menus keep 75 % and do read).
 

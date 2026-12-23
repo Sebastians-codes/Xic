@@ -67,10 +67,42 @@ fn coloured_text_is_lifted_only_as_far_as_it_takes() {
     let alpha = (f32::from(bg[3]) * 0.45) as u8;
     for least in [SECONDARY, MAIN] {
         let lifted = ink(bg, alpha, fg, red, CEILING, least);
-        let got = worst(bg, alpha, fg, lifted, 1.0, CEILING);
+        let got = worst(bg, alpha, &[&[], &[tint(fg)]], lifted, CEILING);
         assert!((least..least + 0.3).contains(&got), "{least}: {got} {lifted:?}");
         assert!(lifted[0] > lifted[1], "still red: {lifted:?}");
     }
     assert_eq!(ink(bg, 255, fg, red, CEILING, MAIN), red, "opaque: as it is");
     assert_eq!(ink(bg, alpha, fg, fg, CEILING, MAIN), fg, "reads already");
+}
+
+/// What text lies on in xiq besides the panel and one row's tint.
+fn grounds(fg: Rgba) -> [(&'static str, Vec<Rgba>); 6] {
+    let of = |a: f32| [fg[0], fg[1], fg[2], (255.0 * a) as u8];
+    let track = crate::config::TRACK;
+    [
+        ("track", vec![track]),
+        ("hovered track", vec![track, of(0.08)]),
+        ("chosen row in the sidebar", vec![of(0.08), of(0.08)]),
+        ("field", vec![of(0.10)]),
+        ("pressed button", vec![of(0.16)]),
+        ("urgent tile", vec![[0xd8, 0x64, 0x7e, 102]]),
+    ]
+}
+
+#[test]
+fn text_reads_on_the_fills_it_lies_on() {
+    let (bg, fg) = THEMES[0];
+    let dim = [fg[0], fg[1], fg[2], (255.0 * 0.62) as u8];
+    for alpha in alphas(bg[3]) {
+        for brightest in [CEILING, 1.0] {
+            let alpha = cover(bg, alpha, fg, brightest);
+            for (name, fills) in grounds(fg) {
+                for (colour, least) in [(fg, MAIN), (dim, SECONDARY)] {
+                    let lifted = lift(bg, alpha, fg, &[&fills], colour, brightest, least);
+                    let got = worst(bg, alpha, &[&fills], lifted, brightest);
+                    assert!(got >= least, "{name} {alpha} {brightest}: {got} < {least} {lifted:?}");
+                }
+            }
+        }
+    }
 }

@@ -444,6 +444,28 @@ pub fn quiet_ink(colour: Rgba) -> Rgba {
     ink(colour, readable::SECONDARY)
 }
 
+/// `colour` as text on `fills` lying on the panel, bottom first: a track, a
+/// field, a tint on a tint.
+fn on(fills: &[Rgba], colour: Rgba, least: f32) -> Rgba {
+    let (alpha, blurred) = text_ground();
+    readable::lift(bg(), alpha, fg(), &[fills], colour, brightest(blurred), least)
+}
+
+/// Main text on `fills` ([`on`]).
+pub fn fg_on(fills: &[Rgba]) -> Rgba {
+    on(fills, fg(), readable::MAIN)
+}
+
+/// Secondary text on `fills`.
+pub fn dim_on(fills: &[Rgba]) -> Rgba {
+    on(fills, dim(), readable::SECONDARY)
+}
+
+/// A coloured word of secondary text on `fills`.
+pub fn quiet_on(fills: &[Rgba], colour: Rgba) -> Rgba {
+    on(fills, colour, readable::SECONDARY)
+}
+
 /// Inactive dots (unselected rows, idle workspaces).
 pub fn dot() -> Rgba {
     frost_if(fg_alpha(0.25))

@@ -221,13 +221,14 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
         }
         c.items.push(Item::Panel { rect: dr, style: Style::default().bg(bg).radius(6.0), tag: None });
         let name = pv.outs.get(i).map(|o| o.name.as_str()).unwrap_or("");
-        let col = if on { N::fg() } else { N::dim() };
+        let under = [N::track(), bg];
+        let col = if on { N::fg_on(&under) } else { N::dim_on(&under) };
         c.text(Rect::new(dr.x, dr.y, dr.w, dr.h / 2), name, col, 12.0, 0.0, HAlign::Center);
         if let Some(o) = pv.outs.get(i) {
             let mode = pv.draft.get(i).and_then(|d| d.mode).and_then(|mi| o.modes.get(mi)).or_else(|| o.current());
             if let Some(m) = mode {
                 let label = format!("{}\u{00d7}{}", m.width, m.height);
-                c.text(Rect::new(dr.x, dr.y + dr.h / 2, dr.w, dr.h / 2), &label, N::dim(), 10.0, 0.0, HAlign::Center);
+                c.text(Rect::new(dr.x, dr.y + dr.h / 2, dr.w, dr.h / 2), &label, N::dim_on(&under), 10.0, 0.0, HAlign::Center);
             }
         }
         let hr = c.hr(dr);

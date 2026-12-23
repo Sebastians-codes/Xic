@@ -391,8 +391,8 @@ pub fn segmented(b: &mut B, r: Rect, labels: &[&str], sel: f32, active: bool, ta
     for (i, label) in labels.iter().enumerate() {
         let sr = Rect::new(r.x + seg * i as u32, r.y, seg, r.h);
         let under = (1.0 - (sel - i as f32).abs()).clamp(0.0, 1.0);
-        let base = if b.hovered(targets[i]) { N::fg() } else { mix(N::dim(), N::fg(), 0.6) };
-        let c = if active { mix(base, N::on_accent(), under) } else { N::dim() };
+        let base = if b.hovered(targets[i]) { N::fg_on(&[N::track()]) } else { N::quiet_on(&[N::track()], mix(N::dim(), N::fg(), 0.6)) };
+        let c = if active { mix(base, N::on_accent(), under) } else { N::dim_on(&[N::track()]) };
         b.text(sr, &label.to_uppercase(), c, 12.0, Family::Sans, 1.2, HAlign::Center);
         b.hit(sr, targets[i]);
     }

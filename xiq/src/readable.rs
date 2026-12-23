@@ -59,22 +59,28 @@ pub fn dim_share(bg: Rgba, alpha: u8, fg: Rgba, brightest: f32, base: f32) -> f3
     high
 }
 
-/// `colour` as text (a warning, a notice): as it is where it reads at `least`
-/// to 1, else moved towards the text colour only as far as it takes. An opaque
-/// background and none at all leave it.
+/// `colour` as text on the panel, plain or tinted: [`lift`].
 pub fn ink(bg: Rgba, alpha: u8, fg: Rgba, colour: Rgba, brightest: f32, least: f32) -> Rgba {
-    let towards = |t: f32| {
-        let mix = |i: usize| (f32::from(colour[i]) * (1.0 - t) + f32::from(fg[i]) * t).round() as u8;
-        [mix(0), mix(1), mix(2), colour[3]]
-    };
-    let reads = |t: f32| worst(bg, alpha, fg, towards(t), f32::from(colour[3]) / 255.0, brightest) >= least;
-    if alpha == 0 || alpha == 255 || reads(0.0) || !reads(1.0) {
+    lift(bg, alpha, fg, &[&[], &[tint(fg)]], colour, brightest, least)
+}
+
+/// `colour` as text on any of `grounds` (each the fills lying on the panel,
+/// bottom first): as it is where it reads at `least` to 1, else moved towards
+/// the text colour, and past it towards white (black, for dark text), only as
+/// far as it takes. An opaque background and none at all leave it.
+pub fn lift(bg: Rgba, alpha: u8, fg: Rgba, grounds: &[&[Rgba]], colour: Rgba, brightest: f32, least: f32) -> Rgba {
+    let reads = |c: Rgba| worst(bg, alpha, grounds, c, brightest) >= least;
+    if alpha == 0 || alpha == 255 || reads(colour) {
         return colour;
     }
+    let lighter = luminance(rgb(fg)) > luminance(rgb(bg));
+    let end = if lighter { [255; 4] } else { [0, 0, 0, 255] };
+    let (from, to) = if reads(fg) { (colour, fg) } else { (fg, end) };
+    let towards = |t: f32| [0, 1, 2, 3].map(|i| (f32::from(from[i]) * (1.0 - t) + f32::from(to[i]) * t).round() as u8);
     let (mut low, mut high) = (0.0f32, 1.0f32);
     for _ in 0..8 {
         let mid = (low + high) / 2.0;
-        if reads(mid) {
+        if reads(towards(mid)) {
             high = mid;
         } else {
             low = mid;
@@ -83,25 +89,38 @@ pub fn ink(bg: Rgba, alpha: u8, fg: Rgba, colour: Rgba, brightest: f32, least: f
     towards(high)
 }
 
-/// The worst contrast of `share` of the text colour ([`worst`]).
-pub fn contrast(bg: Rgba, alpha: u8, fg: Rgba, share: f32, brightest: f32) -> f32 {
-    worst(bg, alpha, fg, fg, f32::from(fg[3]) / 255.0 * share, brightest)
+/// The tint of a hovered or chosen row.
+fn tint(fg: Rgba) -> Rgba {
+    [fg[0], fg[1], fg[2], (f32::from(fg[3]) * TINT).round() as u8]
 }
 
-/// The worst contrast of `text`, this `strong`, on `bg` at `alpha`: over black
-/// or the brightest backdrop, plain or tinted with the text colour. 0 where the text is lighter than the
-/// background over one and darker over the other (between them it vanishes).
-fn worst(bg: Rgba, alpha: u8, fg: Rgba, text: Rgba, strong: f32, brightest: f32) -> f32 {
-    let mix = |over: [f32; 3], a: f32, under: [f32; 3]| [0, 1, 2].map(|i| over[i] * a + under[i] * (1.0 - a));
-    let rgb = |c: Rgba| [c[0], c[1], c[2]].map(f32::from);
-    let strength = f32::from(fg[3]) / 255.0;
+/// The worst contrast of `share` of the text colour on the panel, plain or
+/// tinted.
+pub fn contrast(bg: Rgba, alpha: u8, fg: Rgba, share: f32, brightest: f32) -> f32 {
+    let text = [fg[0], fg[1], fg[2], (f32::from(fg[3]) * share).round() as u8];
+    worst(bg, alpha, &[&[], &[tint(fg)]], text, brightest)
+}
+
+fn rgb(c: Rgba) -> [f32; 3] {
+    [c[0], c[1], c[2]].map(f32::from)
+}
+
+/// `over`, this strong, on `under`.
+fn mix(over: Rgba, under: [f32; 3]) -> [f32; 3] {
+    let a = f32::from(over[3]) / 255.0;
+    [0, 1, 2].map(|i| f32::from(over[i]) * a + under[i] * (1.0 - a))
+}
+
+/// The worst contrast of `text` on any of `grounds`, over black or the
+/// brightest backdrop. 0 where the text is lighter than its ground over one
+/// and darker over the other (between them it vanishes).
+pub fn worst(bg: Rgba, alpha: u8, grounds: &[&[Rgba]], text: Rgba, brightest: f32) -> f32 {
     let (mut worst, mut sides) = (f32::MAX, [false; 2]);
     for behind in [0.0, brightest * 255.0] {
-        let panel = mix(rgb(bg), f32::from(alpha) / 255.0, [behind; 3]);
-        for tint in [0.0, TINT * strength] {
-            let ground = mix(rgb(fg), tint, panel);
-            let text = mix(rgb(text), strong, ground);
-            let (t, g) = (luminance(text), luminance(ground));
+        let panel = mix([bg[0], bg[1], bg[2], alpha], [behind; 3]);
+        for fills in grounds {
+            let ground = fills.iter().fold(panel, |under, &f| mix(f, under));
+            let (t, g) = (luminance(mix(text, ground)), luminance(ground));
             sides[usize::from(t < g)] = true;
             worst = worst.min((t.max(g) + 0.05) / (t.min(g) + 0.05));
         }
