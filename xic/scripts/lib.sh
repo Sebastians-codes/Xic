@@ -15,6 +15,15 @@ target_dir() {
         sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p'
 }
 
+# run_folder BASE: a new folder under BASE for one run's logs, printed, so that
+# runs beside each other keep apart. Those over a day old are deleted.
+run_folder() {
+    mkdir -p "$1"
+    find "$1" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 \
+        -exec rm -rf {} + 2>/dev/null || true
+    mktemp -d "$1/run.XXXXXX"
+}
+
 # The host compositor's socket as an absolute path.
 host_display() {
     local display=${WAYLAND_DISPLAY:?"no host compositor: WAYLAND_DISPLAY is not set"}
