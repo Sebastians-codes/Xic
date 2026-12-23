@@ -374,9 +374,9 @@ impl AppState {
     /// nothing changed: a compare). With the wallpaper's colours matched,
     /// the focused monitor's are the ones shown.
     pub(super) fn export_theme(&mut self) {
+        self.theme_backend();
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
-        let wall = if self.wall.match_colours { self.outs.get(self.focused_out()).and_then(|o| o.wall.col_shown) } else { None };
-        let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
+        let accent = self.theme_accent();
         // As xiq draws it: frosted with Settings → Theme's frosted accents.
         let accent = if N::frost_accents() || N::frost_contents() { N::frosted(accent) } else { accent };
         let fg = Role::Text.get();
@@ -392,6 +392,21 @@ impl AppState {
         }
     }
 
+    /// The accent the theme goes by: with the wallpaper's colours matched,
+    /// the focused monitor's.
+    fn theme_accent(&self) -> Rgba {
+        let wall = if self.wall.match_colours { self.outs.get(self.focused_out()).and_then(|o| o.wall.col_shown) } else { None };
+        wall.map_or(N::accent_solid(), |(a, _)| a)
+    }
+
+    /// The same for a compositor that is told its colours (xic); nothing
+    /// is sent that it has already.
+    pub(super) fn theme_backend(&self) {
+        if let Some(backend) = &self.backend {
+            backend.theme(self.theme_accent(), Role::Background.get());
+        }
+    }
+
     /// Set a theme colour and redraw everything.
     pub(super) fn apply_color(&mut self, role: Role, c: Rgba) {
         role.set(c);
@@ -399,6 +414,7 @@ impl AppState {
             // Picked by hand: it stops following the wallpaper.
             N::set_secondary_manual(true);
         }
+        self.theme_backend();
         self.dirty();
         for o in &mut self.outs {
             for d in o.drops.iter_mut() {

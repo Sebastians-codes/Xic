@@ -541,6 +541,8 @@ impl AppState {
         match b.on_readable() {
             Ok(true) => {
                 let s = b.state().clone();
+                // (What it has just told may be that it can be themed.)
+                self.theme_backend();
                 // (The xic page shows what only the backend holds.)
                 self.dirty_settings();
                 if self.model.set_comp(&s) {

@@ -279,7 +279,7 @@ pub struct Stage<'a> {
     /// them, the scene's the monitor's own.
     pub origin: Point,
     pub size: Size,
-    pub look: &'a Look,
+    pub look: Look,
     /// Windows growing in and shrinking out, at this time.
     pub fades: &'a Fades,
     pub now: Duration,
@@ -402,10 +402,10 @@ where
         let number = Content::Number(shown.0 as u32 + 1);
         elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
     }
-    plane(elements, look, (Plane::Beneath, origin), &mut layers);
+    plane(elements, &look, (Plane::Beneath, origin), &mut layers);
     let covered = covers_top(layout, monitor);
     if covered {
-        plane(elements, look, (Plane::Top, origin), &mut layers);
+        plane(elements, &look, (Plane::Top, origin), &mut layers);
     }
     // The workspace sliding away, while another takes its place.
     let found = |id| Some((id, layout.workspace(id)?));
@@ -436,9 +436,9 @@ where
     closing(elements, stage, &mut kept, &opaque, |c| !under(c));
     elements.extend(drop_hint(stage));
     if !covered {
-        plane(elements, look, (Plane::Top, origin), &mut layers);
+        plane(elements, &look, (Plane::Top, origin), &mut layers);
     }
-    plane(elements, look, (Plane::Overlay, origin), &mut layers);
+    plane(elements, &look, (Plane::Overlay, origin), &mut layers);
     let from = elements.len();
     popups(layout, elements, &mut contents);
     layers(Plane::Popups, elements);

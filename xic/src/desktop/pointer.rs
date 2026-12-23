@@ -45,12 +45,20 @@ impl Desktop {
         if self.drag_cursor().is_some() {
             return self.drag_motion(at);
         }
-        if self.follows_mouse && !self.on_popup && !self.grabbed {
-            if entered {
-                self.focus_under(at);
-            }
-            self.point(x, y);
+        if !self.follows_mouse || self.on_popup || self.grabbed {
+            return;
         }
+        // No focus is given while choosing with Alt+Tab, which is not to be
+        // overtaken; where the pointer got to is noted, so that resting
+        // there takes none afterwards either.
+        if self.switcher.active() {
+            self.hovered = self.window_at(at);
+            return;
+        }
+        if entered {
+            self.focus_under(at);
+        }
+        self.point(x, y);
     }
 
     /// A button going down where moving gave no focus, while it is held by a

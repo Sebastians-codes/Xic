@@ -364,7 +364,10 @@ xic/                     cargo workspace
                          tree.rs (subsurfaces), region.rs, shm.rs (pools, buffers)
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
-                         windows (clients.rs), keys.rs (binds or clients);
+                         windows (clients.rs), keys.rs (binds or clients),
+                         Alt+Tab (switcher.rs: the order of use and the
+                         choice; switching.rs: its keys, and the keyboard
+                         held back from every client while it chooses);
                          builds each monitor's scene; monitors.rs their
                          pixels, places, scales and logical sizes, settings.rs
                          the table behind `xic set` and the shell's settings.
@@ -1133,6 +1136,12 @@ switching workspaces 37 -> 40, moving a column 64 -> 71, open and close
 switching workspaces: the rest cost 6-10 µs, which we take to be the pixels
 blended for the shadows and rings (not measured apart). The CPU renderer, far
 over budget with or without them, takes about 1-2 ms more a frame.
+
+Ring and shadow colours set while xic runs fade over in `focus-fade-ms`
+(`desktop/fades/tint.rs`): several set in one turn are one fade from what was
+shown, and the same colour set again starts none. xiq sets them as its theme
+changes and once xic has told it its settings (`xiq`'s
+`services/compositor/xic/theme.rs`), so nothing is written to `config.rs`.
 
 Open, close and move animations exist, on by default (`config::LOOK`;
 `xic set animations`, `animation-ms` for growing in and shrinking out,

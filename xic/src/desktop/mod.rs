@@ -18,6 +18,8 @@ mod pointer;
 mod repeat;
 pub mod settings;
 mod settling;
+mod switcher;
+mod switching;
 
 use std::time::Duration;
 
@@ -25,7 +27,7 @@ use layout::{Action, Config, Effect, Layout, MonitorId, Point, Rect, WindowId, W
 
 use crate::backend::Event;
 use crate::config;
-use crate::input::bindings::{self, Command, Held, Spawn};
+use crate::input::bindings::{self, Held, Spawn};
 use crate::render::overlay::Overlay;
 use crate::render::scale;
 use crate::render::scene::{self, Cover, Element, Look, Plane, Scene, Stage};
@@ -37,6 +39,7 @@ pub use monitors::{Monitor, OWN, Plug};
 pub use picking::{Shot, on_monitor};
 
 use repeat::Repeat;
+use switcher::Switcher;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -68,6 +71,7 @@ pub struct Desktop {
     /// Some client holds a popup grab: the focus does not follow the pointer.
     grabbed: bool,
     repeat: Repeat,
+    switcher: Switcher<WindowId>,
     grab: grab::Grab,
     picking: picking::Picking,
     /// The window the pointer is over.
@@ -139,6 +143,7 @@ impl Desktop {
             on_popup: false,
             grabbed: false,
             repeat: Repeat::default(),
+            switcher: Switcher::default(),
             grab: Default::default(),
             picking: Default::default(),
             hovered: None,
@@ -249,8 +254,8 @@ impl Desktop {
         let Some(code) = self.repeat.fire(self.now) else {
             return;
         };
-        match bindings::press(code, self.held, self.options.alt_is_mod) {
-            Some(Command::Layout(action)) if self.repeat.is_of(&action) => self.apply(action),
+        match self.bound(code) {
+            Some(command) if self.repeat.is_of(&command) => self.run(command),
             // The modifiers changed under the key: it means something else.
             _ => self.repeat.stop(),
         }
@@ -275,12 +280,18 @@ impl Desktop {
                 latched,
                 locked,
                 group,
-            } => self.order(Order::Modifiers {
-                depressed,
-                latched,
-                locked,
-                group,
-            }),
+            } => {
+                self.order(Order::Modifiers {
+                    depressed,
+                    latched,
+                    locked,
+                    group,
+                });
+                // After it, so that who gets the keyboard hears of no Alt.
+                if !Held::from_xkb(depressed | latched).alt {
+                    self.end_switch(true);
+                }
+            }
             Event::FocusLost => self.lose_keyboard(),
             Event::RepeatInfo { rate, delay } => self.repeat_like_the_host(rate, delay),
             Event::Key {
@@ -309,6 +320,7 @@ impl Desktop {
             Event::Wheel { down } => {
                 if let Some(to) = self.wheel(down) {
                     self.order(Order::ReleaseHolds);
+                    self.switcher.stay();
                     self.apply(Action::WheelWorkspace(to));
                 }
             }
@@ -357,7 +369,7 @@ impl Desktop {
             monitor: monitor.name(),
             origin: monitor.origin(),
             size: monitor.size(),
-            look: &self.look,
+            look: self.fades.tinted(self.look, self.now),
             fades: &self.fades,
             now: self.now,
         }
@@ -370,6 +382,9 @@ impl Desktop {
         effects.clear();
         let (deed, held) = (Deed::of(&action), self.clients.settling.keyboard);
         self.applied += 1;
+        if let Action::CloseWindow(window) = action {
+            self.switcher.closed(window);
+        }
         let focus = self.layout.focus();
         let shown = focus.is_some_and(|w| self.glows(w));
         self.layout.apply(action, self.now, &mut effects);
@@ -380,6 +395,7 @@ impl Desktop {
                 Effect::Opened(window) => {
                     self.opened += 1;
                     self.numbers.push((window, self.opened));
+                    self.switcher.opened(window);
                     self.fade_in(window);
                 }
                 Effect::RequestClose(window) if !self.clients.is_client(window) => {
@@ -390,6 +406,9 @@ impl Desktop {
             self.clients.hear(effect);
         }
         self.effects = effects;
+        if let Some(focus) = self.layout.focus() {
+            self.switcher.used(focus);
+        }
         self.clients.acted(deed, held);
         self.dirty = true;
         self.changed |= action_is_news;

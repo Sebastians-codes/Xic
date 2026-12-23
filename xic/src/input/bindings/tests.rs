@@ -308,3 +308,36 @@ fn rejects_screenshots_while_locked_and_print_with_other_modifiers() {
         );
     }
 }
+
+#[test]
+fn alt_tab_starts_choosing_and_shift_goes_back() {
+    let alt = Held {
+        alt: true,
+        ..Held::default()
+    };
+    let shift = Held { shift: true, ..alt };
+    let step = |back, same_app| Some(Command::Switch(Switch::Step { back, same_app }));
+    assert_eq!(press(key::TAB, alt, false), step(false, false));
+    assert_eq!(press(key::TAB, shift, false), step(true, false));
+    assert_eq!(press(key::GRAVE, alt, false), step(false, true));
+    // Alt standing in for Mod changes nothing of it.
+    assert_eq!(press(key::TAB, alt, true), step(false, false));
+    assert_eq!(switching(key::ESC, alt), Some(Switch::Stay));
+}
+
+#[test]
+fn tab_is_the_window_s_with_anything_but_alt_and_shift() {
+    let alt = Held {
+        alt: true,
+        ..Held::default()
+    };
+    let others = [
+        Held::default(),
+        Held { ctrl: true, ..alt },
+        Held { logo: true, ..alt },
+    ];
+    for held in others {
+        assert_eq!(press(key::TAB, held, false), None, "{held:?}");
+        assert_eq!(switching(key::ESC, held), None, "{held:?}");
+    }
+}

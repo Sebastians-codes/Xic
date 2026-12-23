@@ -94,7 +94,7 @@ pub(super) fn shadows(
 
 /// Appends a window's shadow of `strength`, if any of it shows.
 fn cast(elements: &mut Vec<Element>, stage: Stage<'_>, window: WindowId, strength: f32) {
-    let look = stage.look;
+    let look = &stage.look;
     let placement = stage.layout.placement(window);
     if !look.shadow.on || placement.is_none_or(|p| p.fullscreen) {
         return;
@@ -161,7 +161,7 @@ fn append(
     paint: &impl Fn(WindowId) -> Paint,
     contents: &mut impl FnMut(WindowId, Rect, bool, &mut Vec<Element>),
 ) {
-    let (layout, look) = (stage.layout, stage.look);
+    let (layout, look) = (stage.layout, &stage.look);
     // Whatever reaches into the monitor now, also what a scroll only
     // passes over.
     let (Some(placement), Some(drawn)) = (layout.placement(window), layout.drawn(window)) else {
@@ -221,7 +221,7 @@ fn ring(
     };
     let around = matches!(paint(window), Paint::Client { .. });
     let from = elements.len();
-    elements.extend(focus_ring(stage.look, rect, around, lit));
+    elements.extend(focus_ring(&stage.look, rect, around, lit));
     if let Some(shown) = stage.fades.opening(window, stage.now) {
         fade(&mut elements[from..], rect, fades::look(shown));
     }

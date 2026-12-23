@@ -13,6 +13,7 @@ impl Desktop {
         if locked != self.locked {
             self.locked = locked;
             self.repeat.stop();
+            self.end_switch(false);
             self.cancel_drag();
             self.hovered = None;
             self.dirty = true;
