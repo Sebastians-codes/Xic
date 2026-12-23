@@ -144,8 +144,10 @@ plugins, no scripting. Features are switched by `const` bools in
 - **A dmabuf is imported when its buffer is made, not when it is drawn**, and
   the import belongs to the buffer. A commit attaching one not yet imported is
   held like one whose fence is unsignalled (`wl_surface/synced.rs`), so the
-  picture before stays and the loop never waits for the driver. A new call
-  that makes or frees GPU memory while clients run goes there too.
+  picture before stays. NVIDIA's driver serves one call of a process at a
+  time, so a submit waits for an import or a free under way: a turn's orders
+  go to the thread after its picture (`Importer::send`), never before. A new
+  call that makes or frees GPU memory while clients run goes there too.
 - **No copies we don't need:** dmabufs are imported, never copied; shm
   contents go straight to the GPU texture with no CPU-side copy kept around.
 - **Redraw only damage**, and skip compositing entirely when one fullscreen
