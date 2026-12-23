@@ -308,6 +308,10 @@ xic/                     cargo workspace
   Cargo.toml             workspace + the xic binary crate
   protocols/             vendored spec XML + README.md
   scripts/               check.sh dev.sh smoke.sh e2e.sh mem.sh tty-run.sh
+  pipewire/              crate: PipeWire's native protocol for a program with
+                         one video stream (pure): pod/ (values), message.rs
+                         (framing), event.rs, request.rs, parameter.rs
+                         (formats and buffers)
   dbus/                  crate: D-Bus messages and login (pure): auth.rs,
                          message.rs, write.rs, read.rs, signature.rs
   wire/                  crate: the protocol on a socket (shareable with xiq)
