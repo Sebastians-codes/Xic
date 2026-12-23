@@ -4,6 +4,7 @@
 
 mod validated;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use layout::{Rect, Size};
@@ -70,7 +71,7 @@ impl Client {
                 gpu.finish().unwrap();
                 let planes = export.planes.iter().map(|&(offset, stride)| Plane {
                     counted: Default::default(),
-                    fd: export.fd.try_clone().unwrap(),
+                    fd: Arc::new(export.fd.try_clone().unwrap()),
                     offset,
                     stride,
                 });
@@ -81,6 +82,7 @@ impl Client {
                     fourcc: XRGB,
                     modifier: export.modifier,
                     planes: planes.collect(),
+                    early: None,
                 }
             })
             .collect();
@@ -163,7 +165,7 @@ fn reference(left: i32, shade: u32) -> Vec<u32> {
 fn duplicate(dmabuf: &Dmabuf, serial: u64) -> Dmabuf {
     let planes = dmabuf.planes.iter().map(|p| Plane {
         counted: Default::default(),
-        fd: p.fd.try_clone().unwrap(),
+        fd: Arc::new(p.fd.try_clone().unwrap()),
         offset: p.offset,
         stride: p.stride,
     });
@@ -174,6 +176,7 @@ fn duplicate(dmabuf: &Dmabuf, serial: u64) -> Dmabuf {
         fourcc: dmabuf.fourcc,
         modifier: dmabuf.modifier,
         planes: planes.collect(),
+        early: None,
     }
 }
 

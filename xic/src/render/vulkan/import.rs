@@ -8,10 +8,12 @@ use std::os::unix::fs::MetadataExt;
 use ash::vk;
 use layout::Size;
 
+use super::ahead::{Driver, Handles, Order};
+use super::allocator::Allocator;
 use super::device::Device;
-use super::image::extent;
+use super::image::{colour_range, extent};
 use super::{Error, call};
-use crate::surface::dmabuf::{ABGR, ARGB, Dmabuf, Offered, XBGR, XRGB};
+use crate::surface::dmabuf::{ABGR, ARGB, Offered, XBGR, XRGB};
 
 /// The Vulkan format with a DRM fourcc's bytes.
 pub fn format(fourcc: u32) -> Option<vk::Format> {
@@ -45,7 +47,7 @@ pub fn sampled(device: &Device) -> Vec<Offered> {
 }
 
 /// Whether the planes are one dmabuf, as the single memory binding needs.
-fn one_buffer(dmabuf: &Dmabuf) -> bool {
+fn one_buffer(dmabuf: &Order) -> bool {
     let inode = |fd: &OwnedFd| {
         let file = File::from(fd.try_clone().ok()?);
         file.metadata().ok().map(|m| (m.dev(), m.ino()))
@@ -64,8 +66,8 @@ pub struct Imported {
 /// The image over a client's dmabuf, in the layout the client described, for
 /// `usage`.
 pub fn create(
-    device: &Device,
-    dmabuf: &Dmabuf,
+    memory: &Allocator,
+    dmabuf: &Order,
     usage: vk::ImageUsageFlags,
 ) -> Result<Imported, Error> {
     let unusable = Error::Call("importing a dmabuf", vk::Result::ERROR_FORMAT_NOT_SUPPORTED);
@@ -107,21 +109,21 @@ pub fn create(
         .push_next(&mut external);
     // SAFETY: a live device with the extensions; the params were checked
     // against what the device offers.
-    let image = unsafe { device.raw.create_image(&info, None) };
+    let image = unsafe { memory.raw.create_image(&info, None) };
     let image = call("vkCreateImage", image)?;
     let bound = dmabuf.planes.first().ok_or(Error::NoFrame);
-    match bound.and_then(|first| bind(device, image, &first.fd)) {
+    match bound.and_then(|first| bind(memory, image, &first.fd)) {
         Ok(memory) => Ok(Imported { image, memory }),
         Err(error) => {
             // SAFETY: made above and not handed out.
-            unsafe { device.raw.destroy_image(image, None) };
+            unsafe { memory.raw.destroy_image(image, None) };
             Err(error)
         }
     }
 }
 
 /// Imports a dmabuf's memory for `image` and binds it.
-fn bind(device: &Device, image: vk::Image, dmabuf: &OwnedFd) -> Result<vk::DeviceMemory, Error> {
+fn bind(device: &Allocator, image: vk::Image, dmabuf: &OwnedFd) -> Result<vk::DeviceMemory, Error> {
     let memory = memory(device, image, dmabuf)?;
     // SAFETY: memory imported for this image, bound once.
     let bound = unsafe { device.raw.bind_image_memory(image, memory, 0) };
@@ -135,18 +137,19 @@ fn bind(device: &Device, image: vk::Image, dmabuf: &OwnedFd) -> Result<vk::Devic
 
 /// Imports a dmabuf's memory for `image`, which the caller binds.
 pub(super) fn memory(
-    device: &Device,
+    device: &Allocator,
     image: vk::Image,
     dmabuf: &OwnedFd,
 ) -> Result<vk::DeviceMemory, Error> {
     let handle = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
     let gone = Error::Call("duplicating a dmabuf", vk::Result::ERROR_TOO_MANY_OBJECTS);
     let fd = dmabuf.try_clone().map_err(|_| gone)?;
-    let loader = ash::khr::external_memory_fd::Device::new(device.instance(), &device.raw);
     let mut properties = vk::MemoryFdPropertiesKHR::default();
     // SAFETY: a descriptor we own; the call does not take it.
     call("vkGetMemoryFdPropertiesKHR", unsafe {
-        loader.get_memory_fd_properties(handle, fd.as_raw_fd(), &mut properties)
+        device
+            .dmabufs
+            .get_memory_fd_properties(handle, fd.as_raw_fd(), &mut properties)
     })?;
     // SAFETY: the image just made.
     let mut needs = unsafe { device.raw.get_image_memory_requirements(image) };
@@ -170,4 +173,62 @@ pub(super) fn memory(
         drop(unsafe { OwnedFd::from_raw_fd(raw) });
     })?;
     Ok(memory)
+}
+
+/// The view the shader samples `image` through.
+pub fn view(
+    device: &ash::Device,
+    image: vk::Image,
+    format: vk::Format,
+) -> Result<vk::ImageView, Error> {
+    let info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D)
+        .format(format)
+        .subresource_range(colour_range());
+    // SAFETY: a live device and a bound image of it.
+    call("vkCreateImageView", unsafe {
+        device.create_image_view(&info, None)
+    })
+}
+
+/// A client's dmabuf, ready to be sampled.
+pub fn texture(memory: &Allocator, order: &Order) -> Result<Handles, Error> {
+    let format = format(order.fourcc).ok_or(Error::NoFrame)?;
+    let made = create(memory, order, vk::ImageUsageFlags::SAMPLED)?;
+    let mut handles = Handles {
+        image: made.image,
+        memory: made.memory,
+        view: vk::ImageView::null(),
+    };
+    match view(&memory.raw, handles.image, format) {
+        Ok(view) => {
+            handles.view = view;
+            Ok(handles)
+        }
+        Err(error) => {
+            destroy(&memory.raw, handles);
+            Err(error)
+        }
+    }
+}
+
+/// Destroys a texture's objects, which are ours and which no frame draws with.
+pub fn destroy(device: &ash::Device, handles: Handles) {
+    // SAFETY: as said above; null ones are ignored.
+    unsafe {
+        device.destroy_image_view(handles.view, None);
+        device.destroy_image(handles.image, None);
+        device.free_memory(handles.memory, None);
+    }
+}
+
+impl Driver for Allocator {
+    fn make(&self, order: &Order) -> Option<Handles> {
+        texture(self, order).ok()
+    }
+
+    fn free(&self, handles: Handles) {
+        destroy(&self.raw, handles);
+    }
 }

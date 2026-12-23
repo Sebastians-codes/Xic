@@ -35,7 +35,6 @@ pub enum Kind {
 
 /// Number of distinct [`Kind`]s (`Kind::code` < this; 5 bits in `sid`).
 pub const KINDS: usize = 12 + W::ALL.len();
-const _: () = assert!(KINDS <= 32, "5 bits");
 
 impl Kind {
     /// Dense code: 0 = bar, then the panels, then one per widget.
@@ -783,5 +782,6 @@ mod tests {
         assert_eq!(unsid(sid(0, Kind::Bar)), (0, Kind::Bar));
         assert_eq!(unsid(sid(2, Kind::Titles)), (2, Kind::Titles));
         assert_eq!(Kind::Titles.code() + 1, KINDS);
+        const { assert!(KINDS <= 32, "5 bits") };
     }
 }

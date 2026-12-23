@@ -1,4 +1,4 @@
-//! The one other thread xic has: it blocks on whatever it is told to wait for
+//! A thread beside the loop: it blocks on whatever it is told to wait for
 //! and says when that is over on an `eventfd` the loop watches. It sleeps
 //! until told, and allocates nothing after it starts.
 
@@ -27,7 +27,8 @@ pub struct Waiter {
     thread: Option<JoinHandle<()>>,
 }
 
-fn event(flags: libc::c_int) -> io::Result<File> {
+/// A new `eventfd`.
+pub(crate) fn event(flags: libc::c_int) -> io::Result<File> {
     // SAFETY: no addresses are passed.
     let raw = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | flags) };
     if raw < 0 {
@@ -38,7 +39,7 @@ fn event(flags: libc::c_int) -> io::Result<File> {
 }
 
 /// Adds one to an event's count.
-fn tell(mut event: &File) -> io::Result<()> {
+pub(crate) fn tell(mut event: &File) -> io::Result<()> {
     event.write_all(&1_u64.to_ne_bytes())
 }
 

@@ -24,7 +24,7 @@ const OFFERED: [Offered; 3] = [
 ];
 
 fn plane(offset: u32, stride: u32) -> Plane {
-    let fd = std::fs::File::open("/dev/null").unwrap().into();
+    let fd = std::sync::Arc::new(std::fs::File::open("/dev/null").unwrap().into());
     let counted = Default::default();
     Plane {
         fd,

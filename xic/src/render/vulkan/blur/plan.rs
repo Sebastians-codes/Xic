@@ -3,6 +3,7 @@
 use layout::{Rect, Size};
 
 use crate::config;
+use crate::render::blur::Blur;
 use crate::render::blur::grown;
 use crate::render::scene::{Backdrop, intersection};
 
@@ -45,10 +46,10 @@ pub fn constants(
     (used, image): (Size, Size),
     scale: (f32, f32),
     from: (i32, i32),
-    offset: i32,
-) -> [u32; 13] {
+    blur: Blur,
+) -> [u32; 14] {
     let per = (scale.0 / image.w as f32, scale.1 / image.h as f32);
-    let half = offset as f32 * 0.5;
+    let half = blur.offset as f32 * 0.5;
     let low = (0.5 / image.w as f32, 0.5 / image.h as f32);
     let high = (
         (used.w as f32 - 0.5) / image.w as f32,
@@ -66,20 +67,20 @@ pub fn constants(
         high.0,
         high.1,
     ];
-    let mut words = [0; 13];
+    let mut words = [0; 14];
     for (word, float) in words.iter_mut().zip(floats) {
         *word = float.to_bits();
     }
     words[10] = kind;
     words[11] = config::BLUR_SATURATION.to_bits();
     words[12] = config::BLUR_NOISE.to_bits();
+    words[13] = (blur.ceiling as f32 / 100.0).to_bits();
     words
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::blur::Blur;
     use crate::render::scene::SurfaceKey;
     use crate::server::Handle;
 
@@ -94,6 +95,7 @@ mod tests {
             on: true,
             passes: 2,
             offset: 3,
+            ceiling: 100,
         };
         Backdrop { key, area, blur }
     }

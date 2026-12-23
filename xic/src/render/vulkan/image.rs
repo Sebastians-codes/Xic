@@ -4,6 +4,7 @@
 use ash::vk;
 use layout::Size;
 
+use super::ahead::Order;
 use super::device::Device;
 use super::export::{self, Export};
 use super::gbm;
@@ -123,7 +124,7 @@ impl Image {
         unsafe {
             image.raw = call("vkCreateImage", device.raw.create_image(&info, None))?;
             let needs = device.raw.get_image_memory_requirements(image.raw);
-            image.memory = device.allocate(
+            image.memory = device.memory.allocate(
                 needs,
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
                 vk::MemoryPropertyFlags::empty(),
@@ -165,7 +166,12 @@ impl Image {
             h: dmabuf.height,
         };
         let mut image = Self::empty(device, pool, size, true);
-        let made = import::create(device, dmabuf, vk::ImageUsageFlags::COLOR_ATTACHMENT)?;
+        let order = Order::of(dmabuf);
+        let made = import::create(
+            &device.memory,
+            &order,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        )?;
         (image.raw, image.memory) = (made.image, made.memory);
         image.view_and_buffers(device)?;
         Ok(image)
