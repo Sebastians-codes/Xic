@@ -6,6 +6,7 @@ mod animate;
 mod clients;
 mod direct;
 mod drag;
+mod due;
 pub mod fades;
 mod gestures;
 pub mod grab;
@@ -234,34 +235,6 @@ impl Desktop {
     /// Notes the time, for what happens before the next event.
     pub fn set_time(&mut self, now: Duration) {
         self.now = now;
-    }
-
-    /// When something is due without any event: only while a repeating key is
-    /// held, a picture waits for clients, a new window is to be taken in, the
-    /// strip is to scroll under a carried one, or Alt+Tab's cards are to come.
-    pub fn deadline(&self) -> Option<Duration> {
-        let settled = self.clients.settling.due();
-        let ours = [self.repeat.due(), self.frame_hold, self.shown.due()];
-        let others = [settled, self.grab.due()];
-        ours.into_iter().chain(others).flatten().min()
-    }
-
-    /// Does what is due by now.
-    pub fn timeout(&mut self) {
-        self.take_in_settled();
-        self.drag_due();
-        self.cards_due();
-        if self.frame_hold.is_some_and(|until| until <= self.now) {
-            (self.frame_hold, self.dirty) = (None, true);
-        }
-        let Some(code) = self.repeat.fire(self.now) else {
-            return;
-        };
-        match self.bound(code) {
-            Some(command) if self.repeat.is_of(&command) => self.run(command),
-            // The modifiers changed under the key: it means something else.
-            _ => self.repeat.stop(),
-        }
     }
 
     /// An event of the backend's own monitor, or of none.
