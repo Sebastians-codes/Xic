@@ -6,6 +6,7 @@ mod decor;
 mod element;
 mod fading;
 mod look;
+pub mod picking;
 mod sole;
 mod windows;
 mod zoomed;
@@ -20,7 +21,7 @@ use fading::{closing, closing_shadows};
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
-pub use windows::{Cover, cover};
+pub use windows::{Cover, alone, cover};
 use windows::{drop_hint, floats, rings, shadows, tiles};
 pub use zoomed::zoomed;
 

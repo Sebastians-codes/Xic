@@ -38,8 +38,9 @@ A Wayland compositor for daily use and gaming:
 - Linux 7.3 (atomic async page flips are available).
 - Session starts from a TTY (shell profile autostart); no display manager.
 - Portals: gtk, gnome, kde, hyprland are installed. Screen sharing and
-  screenshots are xic's own (`xic portal`), on top of its screen-capture
-  protocol; file pickers use the gtk portal. xic ships `xic-portals.conf`.
+  apps' screenshots are xic's own (`xic portal`), on top of its screen-capture
+  protocol, and the user's own screenshots are picked in xic itself; file
+  pickers use the gtk portal. xic ships `xic-portals.conf`.
 
 Layout works in logical coordinates from day one (scale 1 today), so
 fractional scaling later is a renderer change, not a layout rewrite.
@@ -1087,6 +1088,10 @@ boots into xic, niri stays installed as the fallback.
   connection to xic and to PipeWire, so one that fails ends alone; pictures go
   from the GPU into the viewer's buffer without a copy, no more of them than
   the viewer asks for.
+- **Screenshots** by the user are xic's own: a picture frozen at the press
+  (`event_loop/shot.rs`), picked from by a pure state machine
+  (`desktop/picker.rs`) and saved by a short-lived `xic shot`
+  (`backend/shot/`, `png/`).
 
 What was asked for before switching, still to be proven in daily use:
 - M0–M8 done with their proofs (M8 too: rounded corners, opacity and blur

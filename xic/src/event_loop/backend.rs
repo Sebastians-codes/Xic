@@ -11,7 +11,7 @@ use crate::backend::nested::{Nested, Presented};
 use crate::desktop::Desktop;
 use crate::render::capture::{self, Picture, Progress};
 use crate::render::cpu::Pixels;
-use crate::render::scene::{Element, Scene};
+use crate::render::scene::{Element, Scene, SurfaceKey};
 use crate::render::vulkan::Renderer;
 use crate::server::Lent;
 
@@ -157,6 +157,25 @@ impl Backend {
     /// How the GPU's capture is doing; `None` where the CPU draws.
     pub(super) fn captured(&mut self) -> Option<Progress<'_>> {
         self.renderer().map(Renderer::captured)
+    }
+
+    /// Lets go of what captures read back were drawn into.
+    pub(super) fn forget_captures(&mut self) {
+        if let Some(renderer) = self.renderer() {
+            renderer.forget_captures();
+        }
+    }
+
+    /// Whether the GPU keeps the picture `key` names.
+    pub(super) fn keeps(&mut self, key: SurfaceKey) -> bool {
+        self.renderer().is_some_and(|r| r.keeps(key))
+    }
+
+    /// Lets go of the pictures the GPU keeps, once no frame shows one.
+    pub(super) fn forget_kept(&mut self) {
+        if let Some(renderer) = self.renderer() {
+            renderer.forget_kept();
+        }
     }
 
     /// The fence of the capture being drawn.

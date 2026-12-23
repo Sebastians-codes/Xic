@@ -320,6 +320,7 @@ impl Server {
             Order::Forget(window) => self.forget(window),
             Order::Key { code, pressed } => self.key(code, pressed),
             Order::ReleaseKeys => self.release_keys(),
+            Order::ReleaseButtons => self.release_buttons(),
             Order::ReleaseHolds => self.release_holds(),
             Order::Modifiers {
                 depressed,

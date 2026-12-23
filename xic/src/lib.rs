@@ -17,6 +17,7 @@ pub mod latency;
 pub mod log;
 pub mod night;
 pub mod pace;
+pub mod png;
 pub mod record;
 pub mod render;
 pub mod rules;
