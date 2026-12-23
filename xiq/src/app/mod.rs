@@ -107,6 +107,8 @@ pub struct AppState {
     fading: Option<(usize, crate::ui::anim::Anim)>,
     /// Live workspace/title source (niri or Hyprland), if one was detected.
     pub backend: Option<Box<dyn Backend>>,
+    /// Where what is changed on the xic page is saved.
+    pub xic_store: Option<std::path::PathBuf>,
     pub pointer: Option<Ptr>,
     pub drag: Option<Drag>,
     scroll_acc: f64,
@@ -283,6 +285,7 @@ impl AppState {
             model: BarModel::default(),
             reveal: crate::ui::anim::Anim::spring(0.0, N::REVEAL_K, 1.0), // start collapsed
             runner: Some(crate::services::Runner::new()),
+            xic_store: crate::services::compositor::xic::saved::state_file(),
             backlight: crate::services::backlight_dir(),
             mpris: if N::NOW_PLAYING { crate::services::mpris::Mpris::connect() } else { None },
             vol_events: crate::services::VolumeEvents::spawn(),

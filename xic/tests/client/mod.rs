@@ -232,6 +232,11 @@ pub enum Seen {
         shape: String,
     },
     SetRefused(String),
+    /// What a setting is when nobody has changed it.
+    SettingDefault {
+        name: String,
+        value: String,
+    },
     /// The shell protocol said whether the screen is locked.
     ShellLocked(u32),
     Scale(u32),

@@ -82,6 +82,54 @@ fn what_is_set_by_anyone_is_told_alone() {
     assert!(set(&mut server, &mut b, "gaps", "12").is_empty());
 }
 
+/// The values and the defaults told since last asked, each "name value".
+fn values_and_defaults(server: &mut EventLoop, b: &mut Bar) -> (Vec<String>, Vec<String>) {
+    b.c.roundtrip(server);
+    let (mut values, mut defaults) = (Vec::new(), Vec::new());
+    for seen in std::mem::take(&mut b.c.seen) {
+        match seen {
+            Seen::Setting { name, value, .. } => values.push(format!("{name} {value}")),
+            Seen::SettingDefault { name, value } => defaults.push(format!("{name} {value}")),
+            _ => {}
+        }
+    }
+    (values, defaults)
+}
+
+#[test]
+fn a_run_starts_with_every_setting_at_the_default_it_tells() {
+    let mut server = screen();
+    server.start_look();
+    let mut b = bar(&mut server);
+    let (values, defaults) = values_and_defaults(&mut server, &mut b);
+    assert!(!values.is_empty());
+    assert_eq!(values, defaults);
+    // A change tells the value alone: the default stays what it was.
+    let id = b.id;
+    b.c.send(|out| req::set(out, id, "gaps", "12"));
+    let (values, defaults) = values_and_defaults(&mut server, &mut b);
+    assert_eq!(values, ["gaps 12"]);
+    assert!(defaults.is_empty(), "{defaults:?}");
+    // A shell that binds later hears the default, not the change.
+    let mut later = bar(&mut server);
+    let (values, defaults) = values_and_defaults(&mut server, &mut later);
+    assert!(values.contains(&"gaps 12".to_owned()));
+    assert!(defaults.contains(&"gaps 8".to_owned()), "{defaults:?}");
+}
+
+#[test]
+fn a_shell_older_than_the_defaults_hears_none() {
+    let mut server = screen();
+    let mut c = TestClient::connect_trusted(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let (global, _) = c.global("xic_shell_v1").unwrap();
+    let id = c.bind(global, "xic_shell_v1", 4);
+    let mut b = Bar { c, id };
+    let (values, defaults) = values_and_defaults(&mut server, &mut b);
+    assert!(!values.is_empty() && defaults.is_empty());
+}
+
 #[test]
 fn what_means_nothing_is_refused_with_the_reason() {
     let mut server = screen();

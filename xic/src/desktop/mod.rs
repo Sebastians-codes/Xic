@@ -89,6 +89,8 @@ pub struct Desktop {
     follows_mouse: bool,
     /// Counts the changes of settings.
     settings_version: u64,
+    /// What each setting is when nobody has changed it, as the shell is told.
+    defaults: Vec<String>,
     /// `None` while the debug overlay is off, which then costs nothing.
     overlay: Option<Overlay>,
     /// Windows grow in, shrink out and slide.
@@ -121,7 +123,8 @@ fn layout_config() -> Config {
 
 impl Desktop {
     pub fn new(options: Options) -> Self {
-        Desktop {
+        let mut desktop = Desktop {
+            defaults: Vec::new(),
             layout: Layout::new(layout_config()),
             monitors: Monitors::default(),
             options,
@@ -157,7 +160,9 @@ impl Desktop {
             direct: Default::default(),
             frame_hold: None,
             drawn_at: None,
-        }
+        };
+        desktop.defaults = desktop.default_settings();
+        desktop
     }
 
     pub fn options(&self) -> Options {

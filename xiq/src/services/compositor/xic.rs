@@ -18,6 +18,9 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use super::{Backend, CompState, SessionAct, Setting, WinAction, Window, Workspace};
 use crate::app::AppState;
 use protocol::xic_shell_v1::{self, Event, WindowState, WorkspaceState, XicShellV1};
+use saved::Saved;
+
+pub mod saved;
 
 /// The client bindings, generated from xic's own copy of the protocol.
 pub mod protocol {
@@ -37,8 +40,10 @@ pub mod protocol {
 pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
 /// 3 on xic tells its settings.
-const VERSION: u32 = 3;
+/// From 5 on also what each is by default.
+const VERSION: u32 = 5;
 const LOCK_SINCE: u32 = 2;
+const SETTINGS_SINCE: u32 = 3;
 
 struct Shown {
     name: String,
@@ -101,10 +106,15 @@ impl Model {
                 return true;
             }
             Event::Setting { name, value, takes, shape } => {
-                let new = Setting { name, value, takes, shape };
+                let new = Setting { name, value, takes, shape, default: None, kept: false };
                 match self.settings.iter_mut().find(|s| s.name == new.name) {
-                    Some(s) => *s = new,
+                    Some(s) => *s = Setting { default: s.default.take(), ..new },
                     None => self.settings.push(new),
+                }
+            }
+            Event::SettingDefault { name, value } => {
+                if let Some(s) = self.settings.iter_mut().find(|s| s.name == name) {
+                    s.default = Some(value);
                 }
             }
             Event::Refused { why, .. } => eprintln!("xiq: xic: {why}"),
@@ -229,15 +239,24 @@ pub struct Xic {
     link: Link,
     state: CompState,
     settings: Vec<Setting>,
+    saved: Saved,
 }
 
 impl Xic {
-    /// Binds the shell global announced as `name`, at `version`.
-    pub fn bind(registry: &WlRegistry, name: u32, version: u32, qh: &QueueHandle<AppState>) -> Self {
+    /// Binds the shell global announced as `name`, at `version`, and sends
+    /// what `saved` holds at once: it goes out with the binding, so xic has
+    /// it before anything else is said.
+    pub fn bind(registry: &WlRegistry, name: u32, version: u32, qh: &QueueHandle<AppState>, saved: Saved) -> Self {
         let link = Link::default();
         let shell: XicShellV1 = registry.bind(name, version.min(VERSION), qh, link.clone());
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
-        Xic { shell, link, state: CompState::default(), settings: Vec::new() }
+        if shell.version() >= SETTINGS_SINCE {
+            // A name or value it has no use for it refuses, alone.
+            for (name, value) in saved.all() {
+                shell.set(name.to_string(), value.to_string());
+            }
+        }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), saved }
     }
 }
 
@@ -298,6 +317,29 @@ impl Backend for Xic {
         if !self.settings.is_empty() {
             self.shell.set(name.to_string(), value.to_string());
         }
+    }
+
+    fn keeps(&self, name: &str) -> bool {
+        self.saved.has(name)
+    }
+
+    fn keep_setting(&mut self, name: &str, value: &str) {
+        self.set_setting(name, value);
+        // Back at its default it is not a change any more, so that a later
+        // default reaches it.
+        let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.as_deref());
+        match default == Some(value) {
+            true => self.saved.remove(name),
+            false => self.saved.insert(name, value),
+        }
+    }
+
+    fn forget_setting(&mut self, name: &str) {
+        let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.clone());
+        if let Some(value) = default {
+            self.set_setting(name, &value);
+        }
+        self.saved.remove(name);
     }
 
     fn session(&self, act: SessionAct) -> bool {

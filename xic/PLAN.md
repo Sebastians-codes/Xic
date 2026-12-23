@@ -244,7 +244,9 @@ settings: no privileged global, no other action. xic puts its path in
 the `WAYLAND_DISPLAY` they are on, else the only xic running.
 Per-machine settings (monitors, workspace pins) are per-host sections in
 `config.rs`, chosen by hostname at startup, so one binary serves every
-machine. xiq's settings panel does not manage xic.
+machine. xiq's settings panel changes xic's live settings over `xic_shell_v1`
+and keeps what was changed there (`$XDG_STATE_HOME/xiq/xic.json`), sending it
+again each time it connects; xic itself reads no file.
 
 ## Development loop
 
@@ -723,7 +725,7 @@ on xiq's xic page two clicks took the gaps from 4 to 8 and one the scale from
 desktop xic used 0.01 s of CPU and woke 135 times, xiq 0.01 s and 87; that
 run had no sound server, so xiq polled the volume.
 **Not on xic yet:** urgent windows, a second monitor, turning
-screens off when idle, the bar following xic's gaps and rounding, and ending
+screens off when idle (so xiq's settings don't offer it there), the bar following xic's gaps and rounding, and ending
 the session from the lock screen (refused while locked).
 
 ### M6: Apps and gaming protocols (nested)
@@ -1224,8 +1226,8 @@ Use `cursor-shape` on the host for the pointer in nested mode.
   on xic: urgent windows, moving to another monitor, turning
   screens off when idle, and the gaps and corner rounding the bar follows
   elsewhere. xic's config stays Rust + recompile, so xiq's niri settings pages
-  get no xic equivalent: xic settings live only in `config.rs` (per-host
-  sections picked by hostname at startup), and xiq's settings panel only
-  manages xiq.
+  get no xic equivalent: xic's defaults live in `config.rs` (per-host sections
+  picked by hostname at startup), and xiq's xic page changes the live settings
+  and keeps those changes itself.
 - ~~Keymap~~: answered by SPEC.md: one precompiled keymap with two groups
   (us, se) and caps:escape; layout switching is a group change.

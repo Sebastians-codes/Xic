@@ -74,6 +74,8 @@ struct Fake {
     conn: Connection,
     queue: EventQueue<AppState>,
     app: AppState,
+    /// What was asked of the shell on binding it.
+    sent: Vec<(u16, Option<u32>)>,
 }
 
 impl Fake {
@@ -84,6 +86,11 @@ impl Fake {
 
     /// The same with an xic that has the shell at `version`.
     fn offering(version: u32) -> Self {
+        Self::saving(version, None)
+    }
+
+    /// And by a xiq that saves what is changed on its xic page at `store`.
+    fn saving(version: u32, store: Option<std::path::PathBuf>) -> Self {
         let (ours, mut xic) = UnixStream::pair().unwrap();
         let mut hello = message(REGISTRY, 0, &[Uint(7), Text(GLOBAL), Uint(version)]);
         hello.extend(message(CALLBACK, 0, &[Uint(0)]));
@@ -92,12 +99,13 @@ impl Fake {
         let (globals, queue) = registry_queue_init::<AppState>(&conn).unwrap();
         let mut app = AppState::default();
         app.runner = None;
+        app.xic_store = store;
         for Global { name, interface, version } in globals.contents().clone_list() {
             app.on_global(globals.registry(), name, &interface, version, &queue.handle());
         }
         xic.set_nonblocking(true).unwrap();
-        let mut fake = Fake { xic, conn, queue, app };
-        fake.asked();
+        let mut fake = Fake { xic, conn, queue, app, sent: Vec::new() };
+        fake.sent = fake.asked();
         fake
     }
 
@@ -239,6 +247,128 @@ fn xics_settings_are_kept_as_told_and_set_over_the_shell() {
     backend.set_setting("gaps", "8");
     // Opcode 9, its first word the length of "gaps".
     assert_eq!(fake.asked(), [(9, Some(5))]);
+}
+
+/// A state folder of the test's own.
+struct Store(std::path::PathBuf);
+
+impl Store {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("xiq-xic-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Store(dir)
+    }
+
+    fn file(&self) -> std::path::PathBuf {
+        self.0.join("xiq/xic.json")
+    }
+
+    fn held(&self) -> String {
+        std::fs::read_to_string(self.file()).unwrap_or_default()
+    }
+
+    /// A xiq of this folder on an xic just started.
+    fn start(&self) -> Fake {
+        Fake::saving(VERSION, Some(self.file()))
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const SET: u16 = 9;
+
+fn default_of(name: &str, value: &str) -> Vec<u8> {
+    message(SHELL, 9, &[Text(name), Text(value)])
+}
+
+fn tells_gaps(fake: &mut Fake, value: &str) {
+    fake.tell(&[setting("gaps", value, "number 0 256 2"), default_of("gaps", "8"), done()]);
+}
+
+/// What the file of `store` will have the next xiq send.
+fn sent_on_connect(store: &Store) -> Vec<(String, String)> {
+    let saved = super::saved::Saved::load(Some(store.file()));
+    saved.all().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+}
+
+#[test]
+fn what_is_changed_on_the_page_is_saved_and_sent_to_the_next_xic() {
+    let store = Store::new("restart");
+    let mut fake = store.start();
+    tells_gaps(&mut fake, "8");
+    fake.app.backend.as_mut().unwrap().keep_setting("gaps", "12");
+    assert_eq!(fake.asked(), [(SET, Some(5))]);
+    assert_eq!(store.held(), r#"{"gaps":"12"}"#);
+    drop(fake);
+    // Another xiq, another xic: asked at once, before anything is told.
+    let next = store.start();
+    assert_eq!(next.sent, [(SET, Some(5))]);
+    assert!(next.app.backend.as_ref().unwrap().keeps("gaps"));
+    assert_eq!(sent_on_connect(&store), [("gaps".to_string(), "12".to_string())]);
+}
+
+#[test]
+fn a_name_xic_does_not_know_stays_saved_beside_the_rest() {
+    let store = Store::new("unknown");
+    std::fs::create_dir_all(store.0.join("xiq")).unwrap();
+    std::fs::write(store.file(), r#"{"bell":"on","gaps":"wide","odd":3}"#).unwrap();
+    let mut fake = store.start();
+    // Each asked on its own, so a refusal stops no other.
+    assert_eq!(fake.sent, [(SET, Some(5)), (SET, Some(5))]);
+    tells_gaps(&mut fake, "8");
+    fake.app.backend.as_mut().unwrap().keep_setting("overlay", "on");
+    assert_eq!(store.held(), r#"{"bell":"on","gaps":"wide","odd":3,"overlay":"on"}"#);
+}
+
+#[test]
+fn a_missing_or_torn_file_means_the_defaults() {
+    let store = Store::new("torn");
+    assert!(store.start().sent.is_empty());
+    std::fs::create_dir_all(store.0.join("xiq")).unwrap();
+    std::fs::write(store.file(), r#"{"gaps":"1"#).unwrap();
+    let mut fake = store.start();
+    assert!(fake.sent.is_empty());
+    tells_gaps(&mut fake, "8");
+    fake.app.backend.as_mut().unwrap().keep_setting("gaps", "12");
+    assert_eq!(store.held(), r#"{"gaps":"12"}"#);
+}
+
+#[test]
+fn back_at_the_default_it_is_forgotten() {
+    let store = Store::new("default");
+    let mut fake = store.start();
+    tells_gaps(&mut fake, "8");
+    let backend = fake.app.backend.as_mut().unwrap();
+    backend.keep_setting("gaps", "12");
+    backend.forget_setting("gaps");
+    assert!(!backend.keeps("gaps"));
+    assert_eq!(store.held(), "{}");
+    // By the reset button, or by stepping back to it.
+    backend.keep_setting("gaps", "10");
+    backend.keep_setting("gaps", "8");
+    assert_eq!(store.held(), "{}");
+    assert_eq!(fake.asked().len(), 4);
+}
+
+#[test]
+fn a_default_stays_as_the_value_is_told_anew() {
+    let mut fake = Fake::start();
+    tells_gaps(&mut fake, "8");
+    fake.tell(&[setting("gaps", "12", "number 0 256 2"), done()]);
+    let told = &fake.app.backend.as_ref().unwrap().settings()[0];
+    assert_eq!((told.value.as_str(), told.default.as_deref()), ("12", Some("8")));
+}
+
+#[test]
+fn an_xic_older_than_the_settings_is_sent_none() {
+    let store = Store::new("old");
+    std::fs::create_dir_all(store.0.join("xiq")).unwrap();
+    std::fs::write(store.file(), r#"{"gaps":"12"}"#).unwrap();
+    assert!(Fake::saving(2, Some(store.file())).sent.is_empty());
 }
 
 #[test]

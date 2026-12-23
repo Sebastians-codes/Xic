@@ -1,6 +1,7 @@
 //! The settings that can be changed while xic runs (`xic set`): their names,
-//! the values they take and what a value does. Nothing is persisted:
-//! `config.rs` stays what xic starts with.
+//! the values they take and what a value does. xic persists nothing:
+//! `config.rs` stays what it starts with, and xiq sends again what was
+//! changed on its settings page.
 
 use std::fmt::Write;
 use std::time::Duration;
@@ -8,6 +9,7 @@ use std::time::Duration;
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
+use crate::config;
 use crate::render::scale;
 use crate::render::scene::Look;
 use crate::server::{SettingInfo, Snapshot};
@@ -422,6 +424,19 @@ impl Desktop {
         self.look.blur.on
     }
 
+    /// What each setting is in a normal run of xic, in the list's order: to
+    /// be asked of a desktop nothing has changed yet. A run starts from this
+    /// one with [`config::LOOK`] put on.
+    pub(super) fn default_settings(&self) -> Vec<String> {
+        let now = self.settings_now();
+        keys()
+            .map(|key| {
+                let looks = config::LOOK.iter().find(|l| l.0 == key.name);
+                looks.map_or_else(|| (key.show)(&now), |l| l.1.to_owned())
+            })
+            .collect()
+    }
+
     fn settings_now(&self) -> Now<'_> {
         Now {
             layout: self.layout.config(),
@@ -445,9 +460,11 @@ impl Desktop {
         }
         let now = self.settings_now();
         into.settings.clear();
-        into.settings.extend(keys().map(|key| SettingInfo {
+        let each = keys().zip(&self.defaults);
+        into.settings.extend(each.map(|(key, default)| SettingInfo {
             name: key.name,
             value: (key.show)(&now),
+            default: default.clone(),
             takes: key.takes,
             shape: key.shape,
         }));
