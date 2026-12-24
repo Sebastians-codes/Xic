@@ -451,7 +451,11 @@ fn cards(page: &mut Page, p: &Panel, r: Rect) {
         let fade = Some((r.x, r.right(), EDGE_FADE));
         match p.found.get(&clip.path).and_then(|f| f.as_ref()) {
             Some((_, px)) => page.items.push(Item::Cover { rect, radius: 10.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim, fade }),
-            None => page.panel(rect, N::hover_tint(), 10.0),
+            None => {
+                // Not see-through to the rim behind it.
+                page.panel(rect, N::solid(N::bg()), 10.0);
+                page.panel(rect, N::hover_tint(), 10.0);
+            }
         }
         let area = Rect::intersect(rect, r);
         if clip.starred && area == rect {

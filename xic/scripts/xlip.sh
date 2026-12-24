@@ -2,8 +2,9 @@
 # xlip as it is used: the xiq of these sources under this xic, nested in a
 # headless KWin as e2e.sh has it, with clips made for the run. Opens it, plays
 # a clip, makes one no larger than 10 MB and finds it on the clipboard, drags
-# one onto a terminal, and deletes one. Nothing appears on the current desktop
-# and no clip of the user's is touched. Takes under a minute after the build.
+# one onto a terminal, deletes one, lets a rule delete, and records a stand-in
+# for a game. Nothing appears on the current desktop and no clip of the user's
+# is touched. Takes about 80 seconds after the build.
 #   xlip.sh
 # Needs e2e.sh's tools and ffmpeg. Screenshots and logs stay in $XIC_E2E_DIR
 # (default ~/.cache/xic/xlip).
