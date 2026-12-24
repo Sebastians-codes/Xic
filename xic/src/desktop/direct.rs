@@ -9,6 +9,7 @@ use super::Desktop;
 use super::settings::Change;
 use crate::config;
 use crate::log::Level;
+use crate::server::WindowRef;
 
 #[derive(Debug)]
 pub(super) struct Direct {
@@ -40,6 +41,13 @@ impl Desktop {
         let free =
             self.direct.on && !self.locked && !self.shown.on(number) && !self.choosing_on(number);
         free && self.fullscreen_on(number).is_some()
+    }
+
+    /// The client whose buffer monitor `number` may be shown from.
+    pub fn scanned_on(&self, number: u32) -> Option<WindowRef> {
+        let window = self.fullscreen_on(number);
+        let window = window.filter(|_| self.may_scan_out(number))?;
+        self.clients.of(window)
     }
 
     pub(super) fn toggle_direct_scanout(&mut self) {

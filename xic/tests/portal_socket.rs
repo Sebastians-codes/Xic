@@ -7,7 +7,7 @@ mod client;
 use std::fs;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use client::{LIMIT, scratch, screen};
@@ -77,19 +77,19 @@ fn as_a_program_at_the_portals_socket() {
 fn played(out: &Path) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", "as_a_program_at_the_portals_socket"]);
-    command.env(OUT, out);
+    command.env(OUT, out).stdout(Stdio::null());
     command
 }
 
 /// The same as the portal xic runs.
 fn portal(out: &Path) -> &'static Privileged {
-    let argv = [
-        "env".to_owned(),
-        format!("{OUT}={}", out.display()),
-        std::env::current_exe().unwrap().display().to_string(),
-        "--exact".to_owned(),
-        "as_a_program_at_the_portals_socket".to_owned(),
-    ];
+    // Two test programs saying how they went would write over ours.
+    let script = format!(
+        "{OUT}='{}' exec '{}' --exact as_a_program_at_the_portals_socket >/dev/null",
+        out.display(),
+        std::env::current_exe().unwrap().display()
+    );
+    let argv = ["sh".to_owned(), "-c".to_owned(), script];
     let argv: Vec<&str> = argv.into_iter().map(|a| &*a.leak()).collect();
     Box::leak(Box::new(Privileged {
         name: "a test portal",

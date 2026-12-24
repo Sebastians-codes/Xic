@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use super::{Backend, EventLoop};
 
+mod newest;
+
 /// What of a refresh is kept for making the picture: a third, and never less
 /// than this.
 const COMPOSE: Duration = Duration::from_millis(4);
@@ -27,6 +29,8 @@ pub(super) struct Told {
     flipped: Vec<(u32, Duration)>,
     /// The earliest of those a picture is being held back to.
     holding: Option<Duration>,
+    /// Of games that draw faster than their monitor refreshes.
+    newest: newest::Newests,
 }
 
 impl Told {
@@ -39,6 +43,11 @@ impl Told {
     /// Before the monitors are looked at anew.
     pub(super) fn look(&mut self) {
         self.holding = None;
+    }
+
+    /// A picture is held back until then.
+    fn hold(&mut self, until: Duration) {
+        self.holding = Some(self.holding.map_or(until, |at| at.min(until)));
     }
 
     /// When a picture held back is to be made after all.
@@ -69,9 +78,14 @@ impl EventLoop {
 
     /// Whether a picture of monitor `number` waits for those it told to draw.
     /// Never under a fullscreen window: a game's picture goes out as ever,
-    /// torn or at a rate of its own too. Nor while a screenshot is picked:
-    /// the frozen picture holds nothing a client draws.
+    /// torn or at a rate of its own too, or waits for its newest frame
+    /// (`told/newest.rs`). Nor while a screenshot is picked: the frozen picture
+    /// holds nothing a client draws.
     pub fn holds_back(&mut self, number: u32) -> bool {
+        if let Some(until) = self.awaits_newer(number) {
+            self.told.hold(until);
+            return true;
+        }
         let now = self.server.shared.now;
         let found = self.told.until.iter().find(|&&(n, _)| n == number);
         let Some(&(_, until)) = found.filter(|&&(_, at)| at > now) else {
@@ -81,7 +95,7 @@ impl EventLoop {
         let covered = monitor.is_some_and(|m| self.desktop.covers_top(m.connector()));
         let held = !covered && !self.desktop.picking() && self.server.awaited(self.beat(number));
         if held {
-            self.told.holding = Some(self.told.holding.map_or(until, |at| at.min(until)));
+            self.told.hold(until);
         }
         held
     }

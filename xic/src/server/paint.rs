@@ -220,6 +220,19 @@ impl Server {
         })
     }
 
+    /// The surface a window draws in that lies over its others, and the number
+    /// of what it shows. Under Wine a game's is a subsurface, and the window's
+    /// own never changes.
+    pub fn topmost(&self, at: WindowRef) -> Option<(SurfaceKey, u64)> {
+        let resources = &self.client(at.client)?.resources;
+        let mut top = None;
+        window(resources, at.xdg, (0, 0), &mut |surface, state, _| {
+            let client = at.client;
+            top = Some((SurfaceKey { client, surface }, state.current.version));
+        });
+        top
+    }
+
     /// Appends what a window placed at `rect` shows, or the popups on it.
     pub fn compose(&self, at: WindowRef, rect: Rect, popup: bool, out: &mut Vec<Element>) {
         let Some(client) = self.client(at.client) else {

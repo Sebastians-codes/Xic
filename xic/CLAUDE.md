@@ -259,6 +259,16 @@ refresh, and 4 ms or more, is left to make it in, counted from the flip's own
 time (`Event::Flipped`) however late it is heard of; never under a fullscreen
 window, nor while a screenshot is picked, and nested not at all. `tests/flip_pacing.rs` plays such a display.
 
+A game scanned out that draws faster than the display has its picture made
+late instead (`event_loop/told/newest.rs`), of its newest frame: 2 ms before the
+refresh, more once refreshes are missed, and not at all past half of one.
+Only for one with a fifth more frames than refreshes: a slower game's go out
+as ever, and one hardly faster has none to spare, so that with its newest
+shown a refresh would now and then find no new one (13 of 3000 at 170 frames a
+second on 165 Hz, none now). Never for one that tears. What it draws in is
+followed, not its window: Wine's games draw in a subsurface.
+`tests/newest_frame.rs` plays it.
+
 ## X11
 
 xic holds the X display itself (`backend/x_display.rs`): the lock file and both

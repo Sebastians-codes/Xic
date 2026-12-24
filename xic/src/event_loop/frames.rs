@@ -124,6 +124,7 @@ impl EventLoop {
                 self.latency
                     .mark("composed", format_args!("{picture} {number}"));
                 self.server.composed(picture, on);
+                self.newest_made(number);
             }
             Event::Covered => self.server.lock_drawn(number),
             // A cover it showed has to be shown again.
@@ -144,6 +145,7 @@ impl EventLoop {
                     sequence,
                     flags,
                 };
+                self.newest_shown(number, shown);
                 self.server.lock_answered(number, picture, true);
                 self.server.answered(picture, Some(shown), on);
             }

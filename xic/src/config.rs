@@ -176,6 +176,10 @@ pub const VRR: Vrr = Vrr::OnDemand;
 /// Whether a fullscreen client scanned out may have its frames shown at once,
 /// tearing, as it asks (`wp_tearing_control_v1`).
 pub const TEARING: bool = true;
+/// Whether a fullscreen client scanned out that draws more frames than the
+/// display shows has the newest one shown, taken just before each refresh,
+/// rather than the one it had right after the last.
+pub const NEWEST: bool = true;
 
 /// Colours, `0xRRGGBB`.
 pub const BACKGROUND: u32 = 0x1d_1f21;
