@@ -600,10 +600,12 @@ The laptop boots into xic: tty1 logs in by itself, `~/.zprofile` runs
 or Hyprland, and that starts the installed xic covered, with `xiq lock --boot`
 as its locker (`XIC_LOCK_AT_START`). The cover is the login: never let that
 session show anything before it is unlocked, nor tty1 end at a prompt: there
-`~/.zshenv` takes the keys that interrupt from the terminal, and `~/.zprofile`
+the getty's login program (`dotfiles/systemd/tty1-login.sh`, root's) takes the
+keys that interrupt from the terminal before there is a shell, `~/.zshenv`
+does again, and `~/.zprofile`
 waits until a session may start rather than leave a shell. A Ctrl+C in the
-moment before zsh opens the first of them makes it skip them all; only root's
-getty could close that. niri starts instead if xic or
+moment before zsh opens the first of its files makes it skip them all, which
+is why the shell's own files are not enough. niri starts instead if xic or
 xiq is missing, whenever xic ends with an error or is killed, and after any end
 within 10 s (a switch picked on the boot lock excepted); only a clean quit after
 that ends the login. Logs are in `~/.local/state/xic/`.

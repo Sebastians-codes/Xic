@@ -200,6 +200,57 @@ fn the_shells_first_file_takes_the_keys_of_tty1() {
     }
 }
 
+/// Not even before the shell reads its first file: the getty's login program
+/// takes them, and is login from then on, terminal or not.
+#[test]
+fn the_login_program_of_tty1_takes_its_keys_and_then_is_login() {
+    let home = fresh("tty1-login");
+    let login = home.join("login");
+    program(&login, "echo \"args:$*\"; stty -a 2>/dev/null; true");
+    let theirs = repo().join("dotfiles/systemd/tty1-login.sh");
+    let theirs = fs::read_to_string(theirs).unwrap();
+    let ours = theirs.replace(
+        "exec /usr/bin/login ",
+        &format!("exec {} ", login.display()),
+    );
+    assert_ne!(ours, theirs, "it ends as login");
+    let script = home.join("tty1-login");
+    write(&script, &ours);
+    let run = format!("sh {} -p -f -- pmp", script.display());
+    let mut on_a_terminal = Command::new("script");
+    on_a_terminal.args(["-qec", &run, "/dev/null"]);
+    let (text, well) = said(&mut on_a_terminal);
+    assert!(well && text.contains("args:-p -f -- pmp"), "{text}");
+    assert!(text.contains("-isig"), "{text}");
+    let mut without = Command::new("sh");
+    let (text, well) = said(without.args(["-c", &format!("{run} </dev/null")]));
+    assert!(well && text.contains("args:-p -f -- pmp"), "{text}");
+}
+
+/// A setting that names a program that is not there would keep tty1 from
+/// logging in at all.
+#[test]
+fn the_login_program_of_tty1_is_installed_before_what_names_it() {
+    const INSTALLED: &str = "/usr/local/lib/fedup/tty1-login";
+    let read = |file: &str| fs::read_to_string(repo().join(file)).unwrap();
+    let getty = read("dotfiles/systemd/getty-autologin.conf");
+    assert!(getty.contains(&format!("--login-program {INSTALLED} ")));
+    let packages = read("profiles/cachyos/packages.toml");
+    let hook = packages.lines().find(|l| l.contains("tty1-login.sh"));
+    let (install, unless) = hook.unwrap().split_once("unless").unwrap();
+    let first = install.find(&format!("tty1-login.sh {INSTALLED} && "));
+    let then = install.find("getty-autologin.conf /etc/systemd");
+    assert!(first.unwrap() < then.unwrap(), "{install}");
+    assert!(install.contains("-Dm755"), "{install}");
+    // Either of them changed has both installed again.
+    for one in [
+        &format!("tty1-login.sh {INSTALLED}"),
+        "getty-autologin.conf",
+    ] {
+        assert!(unless.contains(one), "{unless}");
+    }
+}
+
 #[test]
 fn a_xic_that_fails_at_once_gives_way_to_niri() {
     let login = Login::new("fails", "exit 3");
