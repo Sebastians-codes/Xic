@@ -15,7 +15,7 @@ use crate::bar::nowplaying::F;
 use crate::config as N;
 use crate::model::Target;
 use crate::services::nightlight::NightLight;
-use crate::services::sys::{Snapshot, Stats};
+use crate::services::sys::{Snapshot, Stats, Topics};
 use crate::services::NowPlaying;
 use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
@@ -91,9 +91,16 @@ impl W {
         W::ALL.into_iter().find(|w| w.key() == k)
     }
 
-    /// Needs the sys worker's snapshot (nmcli, bluetoothctl, pactl, ...).
-    pub fn needs_snapshot(self) -> bool {
-        matches!(self, W::Net | W::Bt | W::Audio | W::Power)
+    /// What it shows of the sys worker's snapshot (nmcli, bluetoothctl,
+    /// pactl, ...).
+    pub fn topics(self) -> Topics {
+        match self {
+            W::Net => Topics::NET,
+            W::Bt => Topics::BLUETOOTH,
+            W::Audio => Topics::SOUND,
+            W::Power => Topics::POWER,
+            _ => Topics::NONE,
+        }
     }
 
     /// Needs the 2 s samples (stats, network rates, CPU frequency).
@@ -525,7 +532,7 @@ pub(crate) mod tests {
         let mut sampler = crate::services::sys::Sampler::default();
         let mut data = crate::app::wdata_for_preview();
         let worker = crate::services::sys::SysWorker::spawn().unwrap();
-        worker.set_pace(crate::services::sys::Pace::Fast);
+        worker.want(crate::services::sys::Wanted::of(true, Topics::NONE, false, Topics::NONE));
         let mut stats = sampler.sample();
         for _ in 0..12 {
             std::thread::sleep(std::time::Duration::from_millis(150));

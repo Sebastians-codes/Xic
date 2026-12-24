@@ -423,7 +423,7 @@ impl AppState {
                     self.read_volume();
                 }
                 if let Some(w) = self.sys_worker.as_ref().filter(|_| devices) {
-                    w.refresh();
+                    w.changed(crate::services::sys::Topics::SOUND);
                 }
             }
             Err(e) => {

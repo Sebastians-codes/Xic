@@ -5,7 +5,7 @@
 use super::*;
 use crate::bar::syspanel::{self, View};
 use crate::services::nightlight::{NightLight, Told};
-use crate::services::sys::{Pace, SysAction};
+use crate::services::sys::{SysAction, Topics, Wanted};
 
 /// The surface height is the panel height rounded up to this, so a list
 /// growing by a row doesn't resize (reallocate) the surface every time.
@@ -109,7 +109,9 @@ impl AppState {
         // Widgets showing network / Bluetooth / audio / power keep it on.
         let widgets = self.widget_needs().snapshot;
         if let Some(w) = self.sys_worker.as_ref() {
-            w.set_pace(Pace::of(open, widgets));
+            // Sound says when it changes; the rest has to be looked at.
+            let heard = if self.vol_events.is_some() { Topics::SOUND } else { Topics::NONE };
+            w.want(Wanted::of(open, widgets, self.model.comp.fullscreen, heard));
         }
         if open && self.sys_ext.value() < 0.001 && self.sys_body.target() == 0.0 {
             // Opening: fresh stats, and start at the right height.

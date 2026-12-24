@@ -4,6 +4,7 @@
 
 use super::widget::Widgets;
 use super::AppState;
+use crate::services::sys::Topics;
 use crate::tick::Tick;
 use crate::widgets::{audio, player, W};
 
@@ -22,8 +23,8 @@ pub(super) struct Needs {
     pub second_hand: bool,
     /// The stats rings, which pulse while charging.
     pub stats: bool,
-    /// The sys worker's snapshot (nmcli, bluetoothctl, pactl, ...).
-    pub snapshot: bool,
+    /// Of the sys worker's snapshot (nmcli, bluetoothctl, pactl, ...).
+    pub snapshot: Topics,
     /// The 2 s samples behind the graphs.
     pub samples: bool,
 }
@@ -42,7 +43,7 @@ impl Needs {
             needs.player |= kind == W::Np;
             needs.second_hand |= kind == W::Clock && widget.style == 2;
             needs.stats |= kind == W::Stats;
-            needs.snapshot |= kind.needs_snapshot();
+            needs.snapshot = needs.snapshot | kind.topics();
             needs.samples |= kind.needs_samples();
         }
         needs
@@ -131,7 +132,7 @@ mod tests {
     fn accepts_what_the_widgets_of_a_monitor_that_is_there_need() {
         let needs = Needs::of(&widgets(), |out| out == "A");
         assert!(needs.capture && needs.wave && needs.player && needs.second_hand);
-        assert!(needs.snapshot && needs.samples);
+        assert!(needs.snapshot == Topics::NET && needs.samples);
         assert!(!needs.vinyl && !needs.stats && !needs.meter);
     }
 
@@ -144,7 +145,7 @@ mod tests {
     fn a_game_rests_what_moves_for_show_and_nothing_that_tells_something() {
         let needs = Needs::of(&widgets(), |_| true).resting();
         assert!(!needs.capture && !needs.wave && !needs.vinyl);
-        assert!(needs.player && needs.second_hand && needs.snapshot && needs.samples);
+        assert!(needs.player && needs.second_hand && needs.snapshot == (Topics::NET | Topics::SOUND) && needs.samples);
     }
 
     #[test]

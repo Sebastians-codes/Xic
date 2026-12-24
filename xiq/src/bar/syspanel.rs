@@ -489,7 +489,10 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(300));
         let stats = sampler.sample();
         let w = crate::services::sys::SysWorker::spawn().unwrap();
-        w.set_pace(crate::services::sys::Pace::Fast);
+        {
+            use crate::services::sys::{Topics, Wanted};
+            w.want(Wanted::of(true, Topics::NONE, false, Topics::NONE));
+        }
         let snap = loop {
             if let Some(s) = w.take() {
                 break s;

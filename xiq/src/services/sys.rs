@@ -6,16 +6,15 @@
 //! sysfs battery, `/proc/net/route` — no subprocesses). Everything slower
 //! (`nmcli`, `bluetoothctl`, `pactl`, the power profile, fedup's HTTP API)
 //! runs on a worker thread, only while something shows it and as often as
-//! that needs ([`Pace`]), and wakes the main `poll()` through a pipe when a
+//! that needs ([`Pace`], [`Topics`]), and wakes the main `poll()` through a pipe when a
 //! fresh snapshot is ready. Actions
 //! (connect, toggle, set default) go through the same worker, which then
 //! refreshes immediately so the panel shows the result.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // ------------------------------------------------------------------ stats --
@@ -253,6 +252,13 @@ pub fn parse_bt_info(out: &str) -> (bool, Option<u8>) {
     (connected, battery)
 }
 
+/// The default sink and source (`pactl -f json info`).
+fn parse_pactl_defaults(json: &str) -> (String, String) {
+    let info: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let name = |key: &str| info[key].as_str().unwrap_or_default().to_string();
+    (name("default_sink_name"), name("default_source_name"))
+}
+
 /// `pactl -f json list sinks|sources` -> devices (monitors excluded).
 pub fn parse_pactl_devices(json: &str) -> Vec<AudioDev> {
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
@@ -312,18 +318,51 @@ pub enum SysAction {
 }
 
 enum Msg {
-    Refresh,
+    Look(Topics),
     Act(SysAction),
 }
 
 /// Rows of networks / Bluetooth devices shown (SysContent.qml).
 const MAX_NETS: usize = 4;
 const MAX_BT: usize = 3;
-/// How often a snapshot is taken: each starts about ten programs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Pace {
+/// What of a snapshot is wanted: each costs programs of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Topics(u8);
+
+impl Topics {
+    pub const NONE: Topics = Topics(0);
+    pub const NET: Topics = Topics(1);
+    pub const BLUETOOTH: Topics = Topics(1 << 1);
+    pub const SOUND: Topics = Topics(1 << 2);
+    pub const POWER: Topics = Topics(1 << 3);
+    pub const FEDUP: Topics = Topics(1 << 4);
+    pub const ALL: Topics = Topics((1 << 5) - 1);
+
+    pub fn has(self, topic: Topics) -> bool {
+        self.0 & topic.0 == topic.0
+    }
+
+    pub fn without(self, other: Topics) -> Topics {
+        Topics(self.0 & !other.0)
+    }
+}
+
+impl std::ops::BitOr for Topics {
+    type Output = Topics;
+
+    fn bitor(self, other: Topics) -> Topics {
+        Topics(self.0 | other.0)
+    }
+}
+
+/// How often a snapshot is taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Pace {
     /// Nothing shows it.
+    #[default]
     Never,
+    /// Widgets do, beside a window over a whole screen.
+    Rare,
     /// Widgets do, which are glanced at.
     Slow,
     /// The panel is open.
@@ -331,25 +370,50 @@ pub enum Pace {
 }
 
 impl Pace {
-    /// What the open panel or, without it, widgets ask for.
-    pub fn of(panel: bool, widgets: bool) -> Self {
-        match (panel, widgets) {
-            (true, _) => Pace::Fast,
-            (false, true) => Pace::Slow,
-            (false, false) => Pace::Never,
-        }
-    }
-
     fn period(self) -> Option<Duration> {
         match self {
             Pace::Never => None,
+            Pace::Rare => Some(Duration::from_secs(60)),
             Pace::Slow => Some(Duration::from_secs(15)),
             Pace::Fast => Some(Duration::from_secs(3)),
         }
     }
+}
 
-    fn load(from: &AtomicU8) -> Self {
-        [Pace::Never, Pace::Slow, Pace::Fast][usize::from(from.load(Ordering::Relaxed)).min(2)]
+/// What is shown of a snapshot, and how often that is looked at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pace: Pace,
+    topics: Topics,
+    /// Those whose changes are heard of ([`SysWorker::changed`]): time
+    /// passing says nothing of them.
+    heard: Topics,
+}
+
+impl Wanted {
+    /// What the open panel, or without it widgets that show `widgets`, ask
+    /// for; `covered` says a window is over a whole screen.
+    pub fn of(panel: bool, widgets: Topics, covered: bool, heard: Topics) -> Self {
+        let (pace, topics) = match (panel, covered) {
+            (true, _) => (Pace::Fast, Topics::ALL),
+            (false, _) if widgets == Topics::NONE => (Pace::Never, Topics::NONE),
+            (false, true) => (Pace::Rare, widgets),
+            (false, false) => (Pace::Slow, widgets),
+        };
+        Self { pace, topics, heard }
+    }
+
+    /// How often time alone is a reason to look, and at what.
+    fn timed(self) -> Option<(Duration, Topics)> {
+        let topics = self.topics.without(self.heard);
+        self.pace.period().filter(|_| topics != Topics::NONE).map(|period| (period, topics))
+    }
+
+    /// What is to be looked at now that this is wanted instead of `was`.
+    fn news(self, was: Self) -> Topics {
+        // Looked at more often from now on: what there is may be old.
+        let old = if self.pace > was.pace { Topics::NONE } else { was.topics };
+        self.topics.without(old)
     }
 }
 
@@ -360,7 +424,7 @@ pub struct SysWorker {
     tx: Sender<Msg>,
     done: Receiver<Snapshot>,
     wake: OwnedFd,
-    pace: Arc<AtomicU8>,
+    wanted: Arc<Mutex<Wanted>>,
 }
 
 fn run(argv: &[&str]) -> String {
@@ -397,36 +461,79 @@ fn profile() -> Option<String> {
     daemon.get(NAME, "ActiveProfile").ok()
 }
 
-fn gather(fedup: &mut (Option<Instant>, Option<Fedup>)) -> Snapshot {
-    let bt_show = run(&["bluetoothctl", "show"]);
-    let bt_on = if bt_show.is_empty() { None } else { Some(bt_show.lines().any(|l| l.trim() == "Powered: yes")) };
-    let mut bt: Vec<BtDevice> = parse_bt_devices(&run(&["bluetoothctl", "devices", "Paired"]))
+/// Looks at `topics` anew; the rest of `snap` stays as it was.
+fn gather(snap: &mut Snapshot, topics: Topics, fedup: &mut Option<Instant>) {
+    if topics.has(Topics::NET) {
+        snap.wifi_on = run(&["nmcli", "radio", "wifi"]).trim() == "enabled";
+        snap.nets = parse_wifi(&run(&["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"]), MAX_NETS);
+        snap.vpns = parse_vpns(&run(&["nmcli", "-t", "-f", "NAME,TYPE,ACTIVE", "connection", "show"]));
+    }
+    if topics.has(Topics::BLUETOOTH) {
+        gather_bluetooth(snap);
+    }
+    if topics.has(Topics::SOUND) {
+        snap.sinks = parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sinks"]));
+        snap.sources = parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sources"]));
+        (snap.sink, snap.source) = parse_pactl_defaults(&run(&["pactl", "-f", "json", "info"]));
+    }
+    if topics.has(Topics::POWER) {
+        snap.profile = profile().unwrap_or_default();
+    }
+    if topics.has(Topics::FEDUP) && fedup.is_none_or(|t| t.elapsed() >= FEDUP_PERIOD) {
+        let info = run(&["curl", "-sm", "3", "http://localhost:8641/v1/info"]);
+        let updates = if info.is_empty() { String::new() } else { run(&["curl", "-sm", "10", "http://localhost:8641/v1/updates"]) };
+        (*fedup, snap.fedup) = (Some(Instant::now()), parse_fedup(&info, &updates));
+    }
+}
+
+fn gather_bluetooth(snap: &mut Snapshot) {
+    let show = run(&["bluetoothctl", "show"]);
+    snap.bt_on = (!show.is_empty()).then(|| show.lines().any(|l| l.trim() == "Powered: yes"));
+    // Switched off, no device is connected and none is listed.
+    if snap.bt_on != Some(true) {
+        snap.bt.clear();
+        return;
+    }
+    snap.bt = parse_bt_devices(&run(&["bluetoothctl", "devices", "Paired"]))
         .into_iter()
         .map(|(mac, name)| {
             let (connected, battery) = parse_bt_info(&run(&["bluetoothctl", "info", &mac]));
             BtDevice { mac, name, connected, battery }
         })
         .collect();
-    bt.sort_by_key(|d| std::cmp::Reverse(d.connected));
-    bt.truncate(MAX_BT);
-    if fedup.0.is_none_or(|t| t.elapsed() >= FEDUP_PERIOD) {
-        let info = run(&["curl", "-sm", "3", "http://localhost:8641/v1/info"]);
-        let updates = if info.is_empty() { String::new() } else { run(&["curl", "-sm", "10", "http://localhost:8641/v1/updates"]) };
-        *fedup = (Some(Instant::now()), parse_fedup(&info, &updates));
+    snap.bt.sort_by_key(|d| std::cmp::Reverse(d.connected));
+    snap.bt.truncate(MAX_BT);
+}
+
+/// What the worker is to look at next; `None` once nobody asks any more.
+fn next(asked: &Receiver<Msg>, wanted: &Mutex<Wanted>) -> Option<Topics> {
+    let want = || *wanted.lock().unwrap_or_else(|broken| broken.into_inner());
+    // Idle: block until asked.
+    let first = match want().timed() {
+        None => Some(asked.recv().ok()?),
+        Some((period, _)) => match asked.recv_timeout(period) {
+            Ok(msg) => Some(msg),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return None,
+        },
+    };
+    let Some(first) = first else {
+        // (Nothing, if nothing shows it any more.)
+        return Some(want().timed().map_or(Topics::NONE, |(_, topics)| topics));
+    };
+    // Collapse a burst of requests into one look.
+    let mut topics = Topics::NONE;
+    for msg in std::iter::once(first).chain(asked.try_iter()) {
+        topics = topics
+            | match msg {
+                Msg::Look(at) => at,
+                Msg::Act(a) => {
+                    act(&a);
+                    want().topics
+                }
+            };
     }
-    Snapshot {
-        wifi_on: run(&["nmcli", "radio", "wifi"]).trim() == "enabled",
-        nets: parse_wifi(&run(&["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"]), MAX_NETS),
-        vpns: parse_vpns(&run(&["nmcli", "-t", "-f", "NAME,TYPE,ACTIVE", "connection", "show"])),
-        bt_on,
-        bt,
-        sinks: parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sinks"])),
-        sink: run(&["pactl", "get-default-sink"]).trim().to_string(),
-        sources: parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sources"])),
-        source: run(&["pactl", "get-default-source"]).trim().to_string(),
-        profile: profile().unwrap_or_default(),
-        fedup: fedup.1.clone(),
-    }
+    Some(topics)
 }
 
 impl SysWorker {
@@ -438,57 +545,44 @@ impl SysWorker {
         let (wake, wake_w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
         let (tx, rx) = channel::<Msg>();
         let (done_tx, done) = channel();
-        let pace = Arc::new(AtomicU8::new(Pace::Never as u8));
-        let asked = pace.clone();
+        let wanted = Arc::new(Mutex::new(Wanted::default()));
+        let want = wanted.clone();
         std::thread::spawn(move || {
-            let mut fedup = (None, None);
-            loop {
-                // Idle: block until asked.
-                let msg = if let Some(period) = Pace::load(&asked).period() {
-                    match rx.recv_timeout(period) {
-                        Ok(m) => Some(m),
-                        // Nothing shows it any more.
-                        Err(RecvTimeoutError::Timeout) if Pace::load(&asked) == Pace::Never => continue,
-                        Err(RecvTimeoutError::Timeout) => None,
-                        Err(RecvTimeoutError::Disconnected) => break,
-                    }
-                } else {
-                    match rx.recv() {
-                        Ok(m) => Some(m),
-                        Err(_) => break,
-                    }
-                };
-                if let Some(Msg::Act(a)) = &msg {
-                    act(a);
+            let (mut snap, mut fedup) = (Snapshot::default(), None);
+            while let Some(topics) = next(&rx, &want) {
+                if topics == Topics::NONE {
+                    continue;
                 }
-                // Collapse a burst of requests into one refresh.
-                while let Ok(m) = rx.try_recv() {
-                    if let Msg::Act(a) = m {
-                        act(&a);
-                    }
-                }
-                if done_tx.send(gather(&mut fedup)).is_err() {
+                gather(&mut snap, topics, &mut fedup);
+                if done_tx.send(snap.clone()).is_err() {
                     break;
                 }
                 unsafe { libc::write(wake_w.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
             }
         });
-        Some(Self { tx, done, wake, pace })
+        Some(Self { tx, done, wake, wanted })
     }
 
-    /// From now on at this pace; a faster one than before starts right away.
-    pub fn set_pace(&self, pace: Pace) {
-        let was = Pace::load(&self.pace);
-        self.pace.store(pace as u8, Ordering::Relaxed);
-        if pace > was {
-            self.refresh();
+    /// From now on this is wanted; what is new in it is looked at right away.
+    pub fn want(&self, now: Wanted) {
+        let was = std::mem::replace(&mut *self.wanted.lock().unwrap_or_else(|broken| broken.into_inner()), now);
+        self.look(now.news(was));
+        // The worker sleeps by the old pace: it is to take the new one.
+        if now.timed() != was.timed() && now.news(was) == Topics::NONE {
+            let _ = self.tx.send(Msg::Look(Topics::NONE));
         }
     }
 
-    /// Something it tells has changed: a new snapshot now, if any is wanted.
-    pub fn refresh(&self) {
-        if Pace::load(&self.pace) != Pace::Never {
-            let _ = self.tx.send(Msg::Refresh);
+    /// Something of `topics` has changed: a new snapshot now, if any of them
+    /// is wanted.
+    pub fn changed(&self, topics: Topics) {
+        let shown = self.wanted.lock().unwrap_or_else(|broken| broken.into_inner()).topics;
+        self.look(topics.without(Topics::ALL.without(shown)));
+    }
+
+    fn look(&self, topics: Topics) {
+        if topics != Topics::NONE {
+            let _ = self.tx.send(Msg::Look(topics));
         }
     }
 
@@ -512,41 +606,90 @@ impl SysWorker {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_panel_is_read_often_widgets_seldom_and_nothing_never() {
-        assert_eq!([Pace::of(true, false), Pace::of(true, true)], [Pace::Fast; 2]);
-        assert_eq!(Pace::of(false, true), Pace::Slow);
-        assert_eq!(Pace::of(false, false).period(), None);
-        assert!(Pace::Fast.period() < Pace::Slow.period());
+    const SOUND: Topics = Topics::SOUND;
+    const NET: Topics = Topics::NET;
+
+    /// What widgets that show `topics` want, sound's changes being heard of.
+    fn widgets(topics: Topics) -> Wanted {
+        Wanted::of(false, topics, false, SOUND)
     }
 
-    /// A worker without its thread: what it would be asked.
+    #[test]
+    fn the_panel_wants_all_often_widgets_what_they_show_seldom_and_nothing_nothing() {
+        let panel = Wanted::of(true, NET, true, Topics::NONE);
+        assert_eq!(panel.timed(), Some((Duration::from_secs(3), Topics::ALL)));
+        assert_eq!(widgets(NET).timed(), Some((Duration::from_secs(15), NET)));
+        assert_eq!(widgets(Topics::NONE).timed(), None);
+        // Behind a game nobody glances at them, but on the other screen.
+        let covered = Wanted::of(false, NET, true, Topics::NONE);
+        assert_eq!(covered.timed(), Some((Duration::from_secs(60), NET)));
+    }
+
+    #[test]
+    fn what_is_heard_of_is_not_looked_at_for_the_time_alone() {
+        assert_eq!(widgets(SOUND).timed(), None);
+        assert_eq!(widgets(SOUND | NET).timed().map(|t| t.1), Some(NET));
+        // Unless nothing says when it changes.
+        assert!(Wanted::of(false, SOUND, false, Topics::NONE).timed().is_some());
+    }
+
+    /// A worker without its thread: what it would be asked to look at.
     fn idle() -> (SysWorker, Receiver<Msg>) {
         let (tx, asked) = channel();
         let wake = std::fs::File::open("/dev/null").unwrap().into();
-        (SysWorker { tx, done: channel().1, wake, pace: Arc::default() }, asked)
+        (SysWorker { tx, done: channel().1, wake, wanted: Arc::default() }, asked)
+    }
+
+    fn looks(asked: &Receiver<Msg>) -> Topics {
+        asked.try_iter().fold(Topics::NONE, |all, msg| match msg {
+            Msg::Look(topics) => all | topics,
+            Msg::Act(_) => all,
+        })
     }
 
     #[test]
-    fn accepts_a_faster_pace_and_a_change_as_reasons_to_look_at_once() {
+    fn accepts_more_shown_a_faster_pace_and_a_change_as_reasons_to_look_at_once() {
         let (worker, asked) = idle();
-        worker.set_pace(Pace::Slow);
-        worker.set_pace(Pace::Fast);
-        worker.refresh();
-        assert_eq!(asked.try_iter().count(), 3);
+        worker.want(widgets(SOUND));
+        assert_eq!(looks(&asked), SOUND);
+        worker.want(widgets(SOUND | NET));
+        assert_eq!(looks(&asked), NET, "sound is there already");
+        worker.changed(SOUND);
+        assert_eq!(looks(&asked), SOUND);
+        worker.want(Wanted::of(true, SOUND, false, SOUND));
+        assert_eq!(looks(&asked), Topics::ALL);
     }
 
     #[test]
-    fn rejects_looking_for_a_slower_pace_the_same_one_or_when_nothing_shows_it() {
+    fn rejects_looking_for_less_the_same_or_what_nothing_shows() {
         let (worker, asked) = idle();
-        worker.refresh();
-        worker.set_pace(Pace::Fast);
-        asked.try_iter().count();
-        worker.set_pace(Pace::Fast);
-        worker.set_pace(Pace::Slow);
-        worker.set_pace(Pace::Never);
-        worker.refresh();
-        assert_eq!(asked.try_iter().count(), 0);
+        worker.changed(SOUND);
+        worker.want(widgets(NET));
+        looks(&asked);
+        for now in [widgets(NET), Wanted::of(false, NET, true, SOUND), widgets(Topics::NONE)] {
+            worker.want(now);
+            worker.changed(SOUND);
+            assert_eq!(looks(&asked), Topics::NONE, "{now:?}");
+        }
+    }
+
+    #[test]
+    fn a_burst_is_one_look_and_the_end_of_whoever_asks_is_the_end() {
+        let (worker, asked) = idle();
+        let wanted = worker.wanted.clone();
+        worker.want(widgets(NET));
+        worker.changed(NET);
+        worker.look(SOUND);
+        assert_eq!(next(&asked, &wanted), Some(NET | SOUND));
+        drop(worker);
+        assert_eq!(next(&asked, &wanted), None);
+    }
+
+    #[test]
+    fn the_default_devices_are_read_from_one_answer() {
+        let info = r#"{"server_name":"x","default_sink_name":"out","default_source_name":"in"}"#;
+        assert_eq!(parse_pactl_defaults(info), ("out".into(), "in".into()));
+        assert_eq!(parse_pactl_defaults(""), Default::default());
     }
 
     #[test]
