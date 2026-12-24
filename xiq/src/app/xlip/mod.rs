@@ -1,0 +1,1049 @@
+//! xlip: the clips xic keeps of games. A panel rising from the bottom edge,
+//! as the wallpaper picker does: watch a clip, cut it, slow it down, make it
+//! the size it has to be, and copy or drag it into another program. What is
+//! done to a clip is an [`Edit`] applied to a copy; the clip stays as it is.
+//!
+//! Closed, it is a few settings in memory, and the rules for deleting looked
+//! at now and then if the user has set any.
+
+mod drag;
+mod render;
+mod view;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use wayland_client::protocol::wl_data_device::WlDataDevice;
+use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+
+use super::*;
+use crate::launcher::Key;
+use crate::model::ClipAct as Act;
+use crate::services::xlip::edit::{self, Edit, Quality, Source, HEIGHTS, RATES, SPEEDS};
+use crate::services::xlip::keep::{self, Kept, Rules};
+use crate::services::xlip::store::Store;
+use crate::services::xlip::{folder, list, Done, Pixels, Worker, COPIES, STILL, STRIP, STRIP_STILL};
+use crate::ui::anim::{Anim, Tween};
+use view::{Recorder, Shape, SIZES};
+
+/// How long it may wait for the first stills before it opens anyway.
+const READY_WAIT: Duration = Duration::from_millis(250);
+/// Clips around the selection whose stills it waits for.
+const READY_SPAN: usize = 5;
+/// How often the rules for deleting are looked at.
+const SWEEP: Duration = Duration::from_secs(600);
+/// A picture asked for while a handle is dragged that has not come by then
+/// is given up for the next.
+const SEEK_WAIT: Duration = Duration::from_millis(400);
+/// How long xic has to take a new key.
+const KEY_WAIT: Duration = Duration::from_millis(600);
+/// A press that moves this far is a drag.
+const DRAG_PX: f64 = 6.0;
+/// Two clicks within this are a double one.
+const TWICE: Duration = Duration::from_millis(350);
+const BITRATES: [u32; 13] = [1, 2, 4, 6, 8, 12, 16, 20, 30, 40, 60, 80, 100];
+const DAYS: [u32; 7] = [1, 3, 7, 14, 30, 60, 90];
+const GIGABYTES: [u32; 7] = [5, 10, 25, 50, 100, 250, 500];
+
+/// A question whose answer deletes something.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Delete(PathBuf),
+    /// Rules that would let this many go at once.
+    Rules(Rules, usize),
+}
+
+/// What a held button is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hold {
+    Start,
+    End,
+    /// On the strip, pressed at this second of the clip.
+    Mark(f64),
+    /// On a clip: a click, or a drag once it moves.
+    Take { act: Act, x: f64, y: f64 },
+}
+
+pub struct Panel {
+    pub out: usize,
+    dir: PathBuf,
+    /// Newest first.
+    clips: Vec<Kept>,
+    /// What all of it takes, copies too.
+    bytes: u64,
+    sel: usize,
+    /// The selection, sprung.
+    pos: Anim,
+    /// How far it has risen.
+    ext: Tween,
+    opened: Instant,
+    ready: bool,
+    /// Each clip looked at; `None` for one that is no video.
+    found: HashMap<PathBuf, Option<(Source, Pixels)>>,
+    strip: Option<(PathBuf, Pixels)>,
+    edits: HashMap<PathBuf, Edit>,
+    /// The picture the player shows, and its size.
+    frame: Option<(Pixels, (u32, u32))>,
+    frame_size: (u32, u32),
+    /// Seconds into the clip.
+    at: f64,
+    playing: bool,
+    /// The player the pictures wanted are of.
+    turn: u64,
+    /// A single picture is on its way, asked for then.
+    seeking: Option<Instant>,
+    seek: Option<f64>,
+    /// A part of the strip picked out.
+    mark: Option<(f64, f64)>,
+    hold: Option<(Hold, Rect)>,
+    /// The file size being typed.
+    typed: String,
+    naming: Option<String>,
+    ask: Option<Ask>,
+    note: String,
+    making: Option<f32>,
+    /// The next key pressed is to save clips.
+    keying: bool,
+    /// The player over all of the panel, to watch in.
+    large: bool,
+    clicked: Option<Instant>,
+}
+
+impl Panel {
+    fn new(out: usize, dir: PathBuf, edits: HashMap<PathBuf, Edit>) -> Self {
+        let mut ext = Tween::new(0.0, N::UNROLL_S);
+        ext.to(1.0);
+        Panel {
+            out,
+            dir,
+            clips: Vec::new(),
+            bytes: 0,
+            sel: 0,
+            pos: Anim::spring(0.0, 220.0, 1.0).with_eps(0.002),
+            ext,
+            opened: Instant::now(),
+            ready: false,
+            found: HashMap::new(),
+            strip: None,
+            edits,
+            frame: None,
+            frame_size: (640, 400),
+            at: 0.0,
+            playing: false,
+            turn: 0,
+            seeking: None,
+            seek: None,
+            mark: None,
+            hold: None,
+            typed: String::new(),
+            naming: None,
+            ask: None,
+            note: String::new(),
+            making: None,
+            keying: false,
+            large: false,
+            clicked: None,
+        }
+    }
+
+    /// Pictures are made as large as they are shown, so that none is scaled.
+    fn fit_frames(&mut self, shape: &Shape, sc: f32) {
+        if let Some(of) = self.source() {
+            let r = shape.picture(&of, self.large);
+            self.frame_size = view::fit((of.w, of.h), (up(r.w, sc), up(r.h, sc)));
+        }
+    }
+
+    fn path(&self) -> Option<&PathBuf> {
+        self.clips.get(self.sel).map(|c| &c.path)
+    }
+
+    /// What the open clip is, once it was looked at.
+    fn source(&self) -> Option<Source> {
+        self.found.get(self.path()?)?.as_ref().map(|f| f.0)
+    }
+
+    fn edit(&self, of: &Source) -> Edit {
+        self.path().and_then(|p| self.edits.get(p)).cloned().unwrap_or_else(|| Edit::none(of))
+    }
+
+    /// Changes what is to be made of the open clip.
+    fn change(&mut self, change: impl FnOnce(&mut Edit, &Source)) {
+        let (Some(path), Some(of)) = (self.path().cloned(), self.source()) else { return };
+        let mut edit = self.edit(&of);
+        change(&mut edit, &of);
+        match edit.is_none(&of) {
+            true => drop(self.edits.remove(&path)),
+            false => drop(self.edits.insert(path, edit)),
+        }
+        self.note.clear();
+    }
+
+    /// Reads the folder again, keeping to the clip that was open.
+    fn list(&mut self, stars: &std::collections::BTreeSet<String>) {
+        let open = self.path().cloned();
+        self.clips = list(&self.dir, stars);
+        let copies: u64 = list(&self.dir.join(COPIES), &Default::default()).iter().map(|c| c.bytes).sum();
+        self.bytes = self.clips.iter().map(|c| c.bytes).sum::<u64>() + copies;
+        let same = open.and_then(|p| self.clips.iter().position(|c| c.path == p));
+        self.sel = same.unwrap_or(self.sel).min(self.clips.len().saturating_sub(1));
+        self.pos.set(self.sel as f32);
+    }
+
+    /// The clips not looked at yet, those in sight first.
+    fn unseen(&self) -> Vec<PathBuf> {
+        let mut order: Vec<usize> = (0..self.clips.len()).filter(|&i| !self.found.contains_key(&self.clips[i].path)).collect();
+        order.sort_by_key(|&i| i.abs_diff(self.sel));
+        order.into_iter().map(|i| self.clips[i].path.clone()).collect()
+    }
+
+    /// Whether the stills in sight are there.
+    fn seen(&self) -> bool {
+        let to = (self.sel + READY_SPAN + 1).min(self.clips.len());
+        (self.sel.saturating_sub(READY_SPAN)..to).all(|i| self.found.contains_key(&self.clips[i].path))
+    }
+}
+
+/// A copy that was made, and of what.
+struct Made {
+    clip: PathBuf,
+    edit: Edit,
+    to: PathBuf,
+}
+
+/// xlip, open or not.
+#[derive(Default)]
+pub struct Xlip {
+    store: Store,
+    panel: Option<Panel>,
+    worker: Option<Worker>,
+    /// Kept while the shell runs.
+    edits: HashMap<PathBuf, Edit>,
+    /// The copy under way, and whether it is to be copied once it is made.
+    making: Option<(Made, bool)>,
+    made: Option<Made>,
+    swept: Option<Instant>,
+    /// A key asked of xic, to be kept once it took it.
+    key: Option<(String, Instant)>,
+    pub manager: Option<WlDataDeviceManager>,
+    device: Option<WlDataDevice>,
+    dragged: Option<drag::Dragged>,
+}
+
+impl Xlip {
+    pub fn load() -> Self {
+        Xlip { store: Store::load(), ..Default::default() }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.panel.as_ref().is_some_and(|p| p.ext.target() > 0.0)
+    }
+
+    /// Whether it is, still or already, on monitor `i`.
+    pub fn on(&self, i: usize) -> bool {
+        self.panel.as_ref().is_some_and(|p| p.out == i)
+    }
+
+    pub fn fd(&self) -> Option<std::os::fd::RawFd> {
+        self.worker.as_ref().map(|w| w.fd())
+    }
+
+    pub fn drop_worker(&mut self) {
+        self.worker = None;
+        self.making = None;
+    }
+
+    /// The file the open clip is shared as: itself if nothing is to be done
+    /// to it, else the copy made of just that.
+    fn shared(&self) -> Option<PathBuf> {
+        let panel = self.panel.as_ref()?;
+        let (path, of) = (panel.path()?, panel.source()?);
+        let edit = panel.edit(&of);
+        if edit.is_none(&of) {
+            return Some(path.clone());
+        }
+        let made = self.made.as_ref().filter(|m| m.clip == *path && m.edit == edit)?;
+        made.to.exists().then(|| made.to.clone())
+    }
+}
+
+/// `cur` one step up or down in `steps`, where below the first is none.
+fn stepped(steps: &[u32], cur: Option<u32>, up: bool) -> Option<u32> {
+    match (cur, up) {
+        (None, true) => steps.first().copied(),
+        (None, false) => None,
+        (Some(n), true) => Some(steps.iter().copied().find(|&s| s > n).unwrap_or(n)),
+        (Some(n), false) => steps.iter().rev().copied().find(|&s| s < n),
+    }
+}
+
+/// A file name for `name` typed for the clip at `path`: the time xic put
+/// there stays, so that the rules still know it.
+fn renamed(path: &Path, name: &str) -> Option<PathBuf> {
+    let name: String = name.chars().filter(|c| !c.is_control() && *c != '/').collect();
+    let name = name.trim().trim_start_matches('.').trim();
+    if name.is_empty() || name.len() > 120 {
+        return None;
+    }
+    let stem = path.file_stem()?.to_string_lossy();
+    let time = view::date_at(&stem).map(|at| format!(" {}", &stem[at..])).unwrap_or_default();
+    Some(path.with_file_name(format!("{name}{time}.mp4")))
+}
+
+/// A free name in `dir`.
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let names = std::iter::once(format!("{name}.mp4")).chain((2..).map(|n| format!("{name} ({n}).mp4")));
+    names.map(|n| dir.join(n)).find(|p| !p.exists()).unwrap_or_else(|| dir.join("clip.mp4"))
+}
+
+/// xic's names for keys, by their places (`input/shortcut.rs` there).
+fn key_name(code: u32) -> Option<String> {
+    let of = |first: u32, keys: &str| keys.chars().nth(code.checked_sub(first)? as usize).map(String::from);
+    let named = match code {
+        2..=11 => of(2, "1234567890"),
+        16..=25 => of(16, "QWERTYUIOP"),
+        30..=38 => of(30, "ASDFGHJKL"),
+        44..=50 => of(44, "ZXCVBNM"),
+        59..=68 => Some(format!("F{}", code - 58)),
+        87 | 88 => Some(format!("F{}", code - 76)),
+        183..=186 => Some(format!("F{}", code - 170)),
+        _ => None,
+    };
+    let other = [
+        (12, "Minus"), (13, "Equal"), (51, "Comma"), (52, "Period"), (53, "Slash"), (39, "Semicolon"), (41, "Grave"), (57, "Space"),
+        (28, "Enter"), (14, "Backspace"), (15, "Tab"), (103, "Up"), (108, "Down"), (105, "Left"), (106, "Right"), (110, "Insert"),
+        (111, "Delete"), (102, "Home"), (107, "End"), (104, "PageUp"), (109, "PageDown"), (119, "Pause"), (70, "ScrollLock"), (127, "Menu"),
+    ];
+    named.or_else(|| other.iter().find(|o| o.0 == code).map(|o| o.1.to_string()))
+}
+
+impl AppState {
+    /// Opens xlip on monitor `out`, or closes it.
+    pub(super) fn toggle_xlip(&mut self, out: usize) {
+        if self.xlip.panel.is_some() {
+            return self.close_xlip();
+        }
+        let Some(dir) = folder().filter(|_| out < self.outs.len()) else { return };
+        if self.xlip.worker.is_none() {
+            self.xlip.worker = Worker::spawn();
+        }
+        let mut panel = Panel::new(out, dir, std::mem::take(&mut self.xlip.edits));
+        panel.list(&self.xlip.store.stars);
+        panel.making = self.xlip.making.is_some().then_some(0.0);
+        if let Some(w) = &self.xlip.worker {
+            w.look(panel.unseen());
+        }
+        self.xlip.panel = Some(panel);
+        self.outs[out].xlip_geom = None;
+        self.dirty_xlip();
+    }
+
+    fn close_xlip(&mut self) {
+        if let Some(p) = self.xlip.panel.as_mut() {
+            p.ext.to(0.0);
+            (p.playing, p.hold, p.keying, p.seek) = (false, None, false, None);
+        }
+        if let Some(w) = &self.xlip.worker {
+            w.stop();
+        }
+        self.dirty_xlip();
+    }
+
+    pub(super) fn dirty_xlip(&mut self) {
+        if let Some(o) = self.xlip.panel.as_ref().and_then(|p| self.outs.get_mut(p.out)) {
+            o.drop_mut(Kind::Xlip).surf.change = Change::Full;
+        }
+    }
+
+    /// Per frame; true while something moves.
+    pub(super) fn step_xlip(&mut self, dt: f32) -> bool {
+        self.wait_for_key();
+        let Some(p) = self.xlip.panel.as_mut() else { return false };
+        if !p.ready {
+            p.ready = p.seen() || p.opened.elapsed() >= READY_WAIT;
+            if !p.ready {
+                return true;
+            }
+        }
+        let moved = p.pos.step(dt) | p.ext.step(dt);
+        if p.ext.target() == 0.0 && !p.ext.is_active() {
+            // Out of sight, it keeps the keyboard until what is dragged is let
+            // go: with it a window is told of the clipboard, and foot 1.x takes
+            // that for the end of the drag and crashes at the drop.
+            if self.xlip.dragged.as_ref().is_some_and(|d| d.held) {
+                if moved {
+                    self.dirty_xlip();
+                }
+                return moved;
+            }
+            let out = p.out;
+            if let Some(p) = self.xlip.panel.take() {
+                self.xlip.edits = p.edits;
+            }
+            if self.xlip.making.is_none() {
+                self.xlip.worker = None;
+            }
+            self.trim_due = true;
+            self.outs[out].drop_mut(Kind::Xlip).surf.change = Change::Full; // unmap
+            return true;
+        }
+        let late = p.seeking.is_none_or(|asked| asked.elapsed() > SEEK_WAIT);
+        if let Some(at) = p.seek.filter(|_| late) {
+            p.seek = None;
+            self.show_picture(at);
+        }
+        if moved {
+            self.dirty_xlip();
+        }
+        moved
+    }
+
+    pub(super) fn xlip_active(&self) -> bool {
+        let held = self.xlip.dragged.as_ref().is_some_and(|d| d.held);
+        let moves = |p: &Panel| !p.ready || p.pos.is_active() || p.ext.is_active() || p.seek.is_some() || (p.ext.target() == 0.0 && !held);
+        self.xlip.key.is_some() || self.xlip.panel.as_ref().is_some_and(moves)
+    }
+
+    /// The single picture at `at`.
+    fn show_picture(&mut self, at: f64) {
+        let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) else { return };
+        let (Some(path), Some(of)) = (p.path().cloned(), p.source()) else { return };
+        // There is none at the very end.
+        let at = at.min(of.length - 0.05).max(0.0);
+        p.seeking = Some(Instant::now());
+        p.turn = w.play(path, &p.edit(&of), at, p.frame_size, true);
+    }
+
+    /// Shows the clip at `at`, going on from there if it plays.
+    fn seek(&mut self, at: f64) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        p.at = at;
+        match p.playing {
+            true => self.play(),
+            false => p.seek = Some(at),
+        }
+        self.dirty_xlip();
+    }
+
+    /// Plays what would be made, from where it is.
+    fn play(&mut self) {
+        let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) else { return };
+        let (Some(path), Some(of)) = (p.path().cloned(), p.source()) else { return };
+        let edit = p.edit(&of);
+        let near_end = edit.kept().last().is_some_and(|k| p.at > k.1 - 0.1);
+        let from = if near_end { edit.start } else { p.at };
+        let Some(at) = edit.next_kept(from) else { return };
+        (p.at, p.playing, p.seek, p.seeking) = (at, true, None, None);
+        p.turn = w.play(path, &edit, at, p.frame_size, false);
+    }
+
+    fn pause(&mut self) {
+        if let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) {
+            p.playing = false;
+            p.turn = w.stop();
+        }
+    }
+
+    pub(super) fn on_xlip_readable(&mut self) {
+        let Some(done) = self.xlip.worker.as_ref().map(|w| w.take()) else { return };
+        for done in done {
+            match done {
+                Done::Making(far) => {
+                    if let Some(p) = self.xlip.panel.as_mut() {
+                        p.making = Some(far);
+                    }
+                }
+                Done::Made(made) => self.on_made(made),
+                other => self.on_shown(other),
+            }
+        }
+        self.dirty_xlip();
+    }
+
+    /// Something of the open panel's has come.
+    fn on_shown(&mut self, done: Done) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        match done {
+            Done::Clip { path, found } => {
+                let open = p.path() == Some(&path);
+                p.found.insert(path, found);
+                if open {
+                    self.opened_clip();
+                }
+            }
+            Done::Strip { path, px } => p.strip = Some((path, px)),
+            Done::Frame { turn, at, px } if turn == p.turn => {
+                if p.playing {
+                    p.at = at;
+                }
+                p.seeking = None;
+                p.frame = Some((px, p.frame_size));
+            }
+            Done::Played { turn } if turn == p.turn => p.playing = false,
+            _ => {}
+        }
+    }
+
+    /// The clip now selected is known: its strip and its first picture.
+    fn opened_clip(&mut self) {
+        let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) else { return };
+        let (Some(path), Some(of)) = (p.path().cloned(), p.source()) else { return };
+        p.at = p.edit(&of).start;
+        if p.strip.as_ref().is_none_or(|s| s.0 != path) {
+            w.strip(path, of);
+        }
+    }
+
+    fn on_made(&mut self, result: Result<PathBuf, String>) {
+        if let Some(w) = self.xlip.worker.as_mut() {
+            w.made();
+        }
+        let Some((made, copy)) = self.xlip.making.take() else { return };
+        let note = match result {
+            Ok(to) => {
+                self.xlip.made = Some(Made { to: to.clone(), ..made });
+                if copy {
+                    self.copy_file(&to);
+                }
+                let bytes = std::fs::metadata(&to).map_or(0, |m| m.len());
+                let what = if copy { "Copied, ready to paste" } else { "Saved in Videos/Clips/Shared, ready to drag" };
+                format!("{what}: {}", view::size(bytes))
+            }
+            Err(why) if why == "stopped" => String::new(),
+            Err(why) => format!("No copy was made: {why}"),
+        };
+        match self.xlip.panel.as_mut() {
+            Some(p) => {
+                p.making = None;
+                p.note = note;
+                p.list(&self.xlip.store.stars);
+            }
+            None => {
+                self.xlip.worker = None;
+                if !note.is_empty() {
+                    self.spawn_detached(&["notify-send".into(), "-a".into(), "xlip".into(), "--".into(), note]);
+                }
+            }
+        }
+    }
+
+    fn copy_file(&mut self, path: &Path) {
+        if self.offer_file(path) {
+            return;
+        }
+        // Closed: a program that gets the keyboard for a moment does it.
+        self.spawn_detached(&["wl-copy".into(), "-t".into(), "text/uri-list".into(), "--".into(), drag::uri(path)]);
+    }
+
+    /// Makes what was set up of the open clip; `copy`: to be pasted then.
+    fn make(&mut self, copy: bool) {
+        let Some(p) = self.xlip.panel.as_ref() else { return };
+        let (Some(clip), Some(of)) = (p.path().cloned(), p.source()) else { return };
+        let edit = p.edit(&of);
+        let name = clip.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let to = free_name(&p.dir.join(COPIES), &edit::name(&name, &edit, &of));
+        let started = self.xlip.worker.as_mut().is_some_and(|w| w.make(clip.clone(), edit.clone(), of, to.clone()));
+        if started {
+            self.xlip.making = Some((Made { clip, edit, to }, copy));
+        }
+        if let Some(p) = self.xlip.panel.as_mut().filter(|_| started) {
+            p.making = Some(0.0);
+            p.note.clear();
+        }
+    }
+
+    fn copy_clip(&mut self) {
+        match self.xlip.shared() {
+            Some(path) => {
+                self.copy_file(&path);
+                self.xlip_note("Copied, ready to paste");
+            }
+            None => self.make(true),
+        }
+    }
+
+    fn xlip_note(&mut self, note: &str) {
+        if let Some(p) = self.xlip.panel.as_mut() {
+            p.note = note.into();
+        }
+        self.dirty_xlip();
+    }
+
+    fn select_clip(&mut self, i: usize) {
+        self.pause();
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        p.sel = i.min(p.clips.len().saturating_sub(1));
+        p.pos.to(p.sel as f32);
+        (p.frame, p.mark, p.naming, p.ask, p.seek, p.at) = (None, None, None, None, None, 0.0);
+        p.typed.clear();
+        p.note.clear();
+        self.opened_clip();
+        self.dirty_xlip();
+    }
+
+    pub(super) fn xlip_move(&mut self, by: i32) {
+        if let Some(p) = &self.xlip.panel {
+            let to = p.sel.saturating_add_signed(by as isize);
+            if to.min(p.clips.len().saturating_sub(1)) != p.sel {
+                self.select_clip(to);
+            }
+        }
+    }
+
+    /// What xic records with, if it is xic and can.
+    fn recorder(&self) -> Option<Recorder> {
+        let settings = self.backend.as_ref()?.settings();
+        let value = |name: &str| settings.iter().find(|s| s.name == name).map(|s| s.value.clone());
+        let on = value("clips")? == "on";
+        Some(Recorder { on, key: value("clip-key")?, seconds: value("clip-seconds")?, megabits: value("clip-megabits")? })
+    }
+
+    fn set_recorder(&mut self, name: &str, value: &str) {
+        if let Some(b) = self.backend.as_mut() {
+            b.keep_setting(name, value);
+        }
+    }
+
+    /// One step of a number of xic's, within what it says it takes.
+    fn step_recorder(&mut self, name: &str, by: f64, up: bool) {
+        let Some(s) = self.backend.as_ref().and_then(|b| b.settings().iter().find(|s| s.name == name)) else { return };
+        let mut range = s.shape.split(' ').skip(1).filter_map(|n| n.parse::<f64>().ok());
+        let (Some(least), Some(most), Ok(now)) = (range.next(), range.next(), s.value.parse::<f64>()) else { return };
+        let next = (now + if up { by } else { -by }).clamp(least, most);
+        self.set_recorder(name, &next.to_string());
+    }
+
+    /// While the save key is being picked, the next key is it.
+    pub(crate) fn xlip_key_raw(&mut self, code: u32) -> bool {
+        if !self.xlip.panel.as_ref().is_some_and(|p| p.keying) {
+            return false;
+        }
+        // Nothing for Shift, Ctrl and the like alone: the key is still to come.
+        let Some(combo) = self.keyboard.bind_combo(code) else { return true };
+        if let Some(p) = self.xlip.panel.as_mut() {
+            p.keying = false;
+        }
+        const ESCAPE: u32 = 1;
+        if code != ESCAPE {
+            let held = combo.rsplit_once('+').map_or(String::new(), |(held, _)| format!("{held}+"));
+            match (key_name(code), self.backend.as_ref()) {
+                (Some(key), Some(b)) => {
+                    let wanted = format!("{held}{key}");
+                    b.set_setting("clip-key", &wanted);
+                    self.xlip.key = Some((wanted, Instant::now()));
+                }
+                _ => self.xlip_note("That key cannot be used"),
+            }
+        }
+        self.dirty_xlip();
+        true
+    }
+
+    /// Keeps the key xic was asked to take once it has, or says it did not.
+    fn wait_for_key(&mut self) {
+        let Some((wanted, asked)) = self.xlip.key.clone() else { return };
+        if self.recorder().is_some_and(|r| r.key == wanted) {
+            self.xlip.key = None;
+            self.set_recorder("clip-key", &wanted);
+            self.xlip_note(&format!("{wanted} saves a clip"));
+        } else if asked.elapsed() > KEY_WAIT {
+            self.xlip.key = None;
+            self.xlip_note(&format!("{wanted} is in use, or needed for typing: add Mod, Ctrl or Alt"));
+        }
+    }
+
+    /// xic said something; its settings may be shown here.
+    pub(super) fn xlip_heard(&mut self) {
+        self.wait_for_key();
+        self.dirty_xlip();
+    }
+
+    /// Now and then: lets go what the user's rules no longer keep. Not while
+    /// xlip is open or a copy is made of a clip.
+    pub(super) fn xlip_tick(&mut self) {
+        let x = &mut self.xlip;
+        let due = x.swept.is_none_or(|t| t.elapsed() >= SWEEP);
+        if x.store.rules == Rules::default() || x.panel.is_some() || x.making.is_some() || !due {
+            return;
+        }
+        x.swept = Some(Instant::now());
+        let (Some(dir), store) = (folder(), x.store.clone()) else { return };
+        // Freeing a few hundred MB can keep the disk busy.
+        let _ = std::thread::Builder::new().name("xiq-xlip-sweep".into()).spawn(move || sweep(&dir, &store.stars, store.rules));
+    }
+
+    /// Sets the rules, asking first if files would go at once.
+    fn set_rules(&mut self, rules: Rules) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        let gone = keep::doomed(&everything(&p.dir, &self.xlip.store.stars), rules, wallpaper::unix_now()).len();
+        if gone > 0 {
+            p.ask = Some(Ask::Rules(rules, gone));
+            return;
+        }
+        p.ask = None;
+        self.xlip.store.rules = rules;
+        self.xlip.store.save();
+    }
+
+    fn answer(&mut self, yes: bool) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        match p.ask.take().filter(|_| yes) {
+            Some(Ask::Delete(path)) => {
+                self.pause();
+                let gone = std::fs::remove_file(&path);
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let Some(p) = self.xlip.panel.as_mut() else { return };
+                match gone {
+                    Ok(()) => {
+                        p.edits.remove(&path);
+                        if self.xlip.store.stars.remove(&name) {
+                            self.xlip.store.save();
+                        }
+                        p.list(&self.xlip.store.stars);
+                        self.select_clip(self.xlip.panel.as_ref().map_or(0, |p| p.sel));
+                        self.xlip_note("Deleted");
+                    }
+                    Err(e) => p.note = format!("Not deleted: {e}"),
+                }
+            }
+            Some(Ask::Rules(rules, _)) => {
+                self.xlip.store.rules = rules;
+                self.xlip.store.save();
+                sweep(&p.dir, &self.xlip.store.stars, rules);
+                p.list(&self.xlip.store.stars);
+                self.select_clip(self.xlip.panel.as_ref().map_or(0, |p| p.sel));
+            }
+            None => {}
+        }
+    }
+
+    fn star(&mut self) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        let Some(clip) = p.clips.get_mut(p.sel) else { return };
+        clip.starred = !clip.starred;
+        let name = clip.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        match clip.starred {
+            true => drop(self.xlip.store.stars.insert(name)),
+            false => drop(self.xlip.store.stars.remove(&name)),
+        }
+        self.xlip.store.save();
+    }
+
+    /// Gives the open clip the name that was typed.
+    fn rename(&mut self) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        let (Some(name), Some(from)) = (p.naming.take(), p.path().cloned()) else { return };
+        let Some(to) = renamed(&from, &name).filter(|to| *to != from) else { return };
+        // Never over another clip.
+        if let Err(e) = std::fs::hard_link(&from, &to).and_then(|()| std::fs::remove_file(&from)) {
+            p.note = if to.exists() { "There is a clip of that name".into() } else { format!("Not renamed: {e}") };
+            return;
+        }
+        let named = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if self.xlip.store.stars.remove(&named(&from)) {
+            self.xlip.store.stars.insert(named(&to));
+            self.xlip.store.save();
+        }
+        if let Some(edit) = p.edits.remove(&from) {
+            p.edits.insert(to.clone(), edit);
+        }
+        if let Some(found) = p.found.remove(&from) {
+            p.found.insert(to.clone(), found);
+        }
+        if let Some(s) = p.strip.as_mut().filter(|s| s.0 == from) {
+            s.0 = to.clone();
+        }
+        p.clips[p.sel].path = to;
+        p.list(&self.xlip.store.stars);
+    }
+
+    /// A press on `hit`, at `x`, `y`.
+    pub(super) fn xlip_press(&mut self, hit: Hit, x: f64, y: f64) {
+        let Target::Clip(act) = hit.target else { return };
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        if !matches!(act, Act::Yes | Act::No | Act::Days(_) | Act::Gigabytes(_)) {
+            p.ask = None;
+        }
+        if p.naming.is_some() && act != Act::Rename {
+            self.rename();
+        }
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        let hold = match act {
+            Act::Start => Some(Hold::Start),
+            Act::End => Some(Hold::End),
+            Act::Strip => Some(Hold::Mark(second(p.source(), hit.track, x))),
+            Act::Card(_) | Act::Player => Some(Hold::Take { act, x, y }),
+            _ => None,
+        };
+        if let Some(hold) = hold {
+            p.hold = Some((hold, hit.track));
+            if let Hold::Mark(at) = hold {
+                p.mark = None;
+                self.seek(at);
+            }
+            if matches!(hold, Hold::Start | Hold::End) {
+                self.pause();
+            }
+        } else {
+            self.xlip_act(act);
+        }
+        self.dirty_xlip();
+    }
+
+    /// The pointer moved; true if a held button makes that xlip's alone.
+    pub(super) fn xlip_motion(&mut self, x: f64, y: f64) -> bool {
+        let Some(p) = self.xlip.panel.as_mut() else { return false };
+        let Some((hold, track)) = p.hold else { return false };
+        let of = p.source();
+        let at = second(of, track, x);
+        match hold {
+            Hold::Start => p.change(|e, _| e.set_start(at)),
+            Hold::End => p.change(|e, of| e.set_end(at, of)),
+            Hold::Mark(from) => {
+                let far = (at - from).abs() / of.map_or(1.0, |o| o.length) * track.w as f64 >= DRAG_PX;
+                p.mark = (far || p.mark.is_some()).then_some((from.min(at), from.max(at)));
+            }
+            Hold::Take { act, x: x0, y: y0 } => {
+                if (x - x0).hypot(y - y0) >= DRAG_PX {
+                    p.hold = None;
+                    self.take_out(act);
+                }
+                return true;
+            }
+        }
+        let at = match (hold, of) {
+            (Hold::Start, Some(of)) => p.edit(&of).start,
+            (Hold::End, Some(of)) => p.edit(&of).end,
+            _ => at,
+        };
+        self.seek(at);
+        true
+    }
+
+    /// The button was let go; true if xlip was holding on to something.
+    pub(super) fn xlip_release(&mut self) -> bool {
+        let Some((hold, _)) = self.xlip.panel.as_mut().and_then(|p| p.hold.take()) else { return false };
+        if let Hold::Take { act, .. } = hold {
+            match act {
+                Act::Card(i) => self.select_clip(i as usize),
+                _ => {
+                    // The first of two has paused or played: the second undoes that.
+                    self.xlip_act(Act::Player);
+                    let Some(p) = self.xlip.panel.as_mut() else { return true };
+                    match p.clicked.take().is_some_and(|t| t.elapsed() < TWICE) {
+                        true => self.watch(),
+                        false => p.clicked = Some(Instant::now()),
+                    }
+                }
+            }
+        }
+        self.dirty_xlip();
+        true
+    }
+
+    /// Between the editor and the large view, playing on if it plays.
+    fn watch(&mut self) {
+        let Some(p) = self.xlip.panel.as_mut().filter(|p| p.source().is_some()) else { return };
+        p.large = !p.large;
+        if let Some(o) = self.outs.get(p.out) {
+            p.fit_frames(&Shape::new(o.screen_w), o.drop(Kind::Xlip).surf.sc());
+        }
+        let at = p.at;
+        self.seek(at);
+    }
+
+    /// A clip is pulled out: it goes with the pointer, if it is there to go.
+    fn take_out(&mut self, act: Act) {
+        if let (Act::Card(i), Some(p)) = (act, &self.xlip.panel) {
+            if i as usize != p.sel {
+                self.select_clip(i as usize);
+            }
+        }
+        let Some(path) = self.xlip.shared() else {
+            if self.xlip.making.is_none() {
+                self.make(false);
+                self.xlip_note("Being made: drag it once it is done");
+            }
+            return;
+        };
+        let still = self.xlip.panel.as_ref().and_then(|p| p.found.get(p.path()?)?.as_ref().map(|f| f.1.clone()));
+        if let Some(qh) = self.qh.clone() {
+            if !self.drag_out(&path, still, &qh) {
+                self.xlip_note("Dragging does not work here: use Copy");
+            }
+        }
+    }
+
+    fn xlip_act(&mut self, act: Act) {
+        let rules = match self.xlip.panel.as_ref().and_then(|p| p.ask.as_ref()) {
+            Some(Ask::Rules(asked, _)) => *asked,
+            _ => self.xlip.store.rules,
+        };
+        match act {
+            Act::Player => match self.xlip.panel.as_ref().is_some_and(|p| p.playing) {
+                true => self.pause(),
+                false => self.play(),
+            },
+            Act::Copy => self.copy_clip(),
+            Act::Make => match self.xlip.shared() {
+                Some(_) => self.xlip_note("Nothing to make: this is the clip as it is saved"),
+                None => self.make(false),
+            },
+            Act::Stop => self.xlip.worker.iter().for_each(|w| w.cancel()),
+            Act::Star => self.star(),
+            Act::Yes => self.answer(true),
+            Act::No => self.answer(false),
+            Act::Record => {
+                let on = self.recorder().is_some_and(|r| r.on);
+                self.set_recorder("clips", if on { "off" } else { "on" });
+            }
+            Act::Seconds(up) => self.step_recorder("clip-seconds", 10.0, up),
+            Act::Quality(up) => self.step_recorder("clip-megabits", 10.0, up),
+            Act::Days(up) => self.set_rules(Rules { days: stepped(&DAYS, rules.days, up), ..rules }),
+            Act::Gigabytes(up) => self.set_rules(Rules { gigabytes: stepped(&GIGABYTES, rules.gigabytes, up), ..rules }),
+            other => self.edit_clip(other),
+        }
+        self.dirty_xlip();
+    }
+
+    /// What is done to the open clip alone.
+    fn edit_clip(&mut self, act: Act) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        if matches!(act, Act::Size(_) | Act::Bits(_) | Act::Reset) {
+            p.typed.clear();
+        }
+        match act {
+            Act::Key => p.keying = !p.keying,
+            Act::Rename => p.naming = p.path().map(|path| view::title(path).0).filter(|_| p.naming.is_none()),
+            Act::Delete => p.ask = p.path().cloned().map(Ask::Delete),
+            Act::Speed(k) => p.change(|e, _| e.speed = SPEEDS[k as usize % SPEEDS.len()]),
+            Act::Height(k) => p.change(|e, _| e.height = (k as usize).checked_sub(1).and_then(|k| HEIGHTS.get(k)).copied()),
+            Act::Rate(k) => p.change(|e, _| e.rate = RATES[k as usize % RATES.len()]),
+            Act::Size(k) => {
+                let size = (k as usize).checked_sub(1).and_then(|k| SIZES.get(k)).copied();
+                p.change(|e, _| e.quality = size.map_or(Quality::Best, Quality::Megabytes));
+            }
+            Act::Bits(up) => p.change(|e, of| {
+                let own = (of.bytes as f64 * 8e-6 / of.length) as u32;
+                let now = if let Quality::Megabits(m) = e.quality { m } else { own.clamp(1, 100) };
+                e.quality = Quality::Megabits(stepped(&BITRATES, Some(now), up).unwrap_or(BITRATES[0]));
+            }),
+            Act::CutOut => {
+                if let Some((a, b)) = p.mark.take() {
+                    p.change(|e, _| {
+                        e.cut(a, b);
+                    });
+                }
+            }
+            Act::PutBack(k) => p.change(|e, _| {
+                if (k as usize) < e.cuts.len() {
+                    e.cuts.remove(k as usize);
+                }
+            }),
+            Act::Reset => {
+                p.mark = None;
+                p.change(|e, of| *e = Edit::none(of));
+            }
+            _ => {}
+        }
+        // What plays is what would be made.
+        if self.xlip.panel.as_ref().is_some_and(|p| p.playing) && matches!(act, Act::Speed(_) | Act::CutOut | Act::PutBack(_) | Act::Reset) {
+            self.play();
+        }
+    }
+
+    pub(super) fn xlip_key(&mut self, key: Key) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        if let Some(name) = p.naming.as_mut() {
+            match key {
+                Key::Text(t) if name.len() + t.len() <= 120 => name.push_str(&t),
+                Key::Backspace => drop(name.pop()),
+                Key::BackWord | Key::BackAll => name.clear(),
+                Key::Enter => self.rename(),
+                Key::Escape => p.naming = None,
+                _ => {}
+            }
+            return self.dirty_xlip();
+        }
+        if p.ask.is_some() && matches!(key, Key::Enter | Key::Escape) {
+            self.answer(key == Key::Enter);
+            return self.dirty_xlip();
+        }
+        match key {
+            Key::Escape if p.large => self.watch(),
+            Key::Escape => self.close_xlip(),
+            Key::Left | Key::Up | Key::BackTab => self.xlip_move(-1),
+            Key::Right | Key::Down | Key::Tab => self.xlip_move(1),
+            Key::PageUp => self.xlip_move(-5),
+            Key::PageDown => self.xlip_move(5),
+            Key::Home => self.select_clip(0),
+            Key::End => self.select_clip(usize::MAX),
+            Key::Enter => self.xlip_act(Act::Copy),
+            Key::Delete => self.xlip_act(Act::Delete),
+            Key::Backspace => {
+                p.typed.pop();
+                self.type_size("");
+            }
+            Key::Text(t) => match t.as_str() {
+                " " => self.xlip_act(Act::Player),
+                "i" => self.trim_here(true),
+                "o" => self.trim_here(false),
+                "x" => self.xlip_act(Act::CutOut),
+                "f" => self.watch(),
+                "s" => self.xlip_act(Act::Star),
+                "c" => self.xlip_act(Act::Copy),
+                "r" => self.xlip_act(Act::Rename),
+                digit if digit.bytes().all(|b| b.is_ascii_digit()) => self.type_size(digit),
+                _ => {}
+            },
+            _ => {}
+        }
+        self.dirty_xlip();
+    }
+
+    /// The clip starts, or ends, at the picture that is shown.
+    fn trim_here(&mut self, start: bool) {
+        if let Some(p) = self.xlip.panel.as_mut() {
+            let at = p.at;
+            p.change(|e, of| if start { e.set_start(at) } else { e.set_end(at, of) });
+        }
+    }
+
+    /// The file is to be no larger than the MB typed.
+    fn type_size(&mut self, digit: &str) {
+        let Some(p) = self.xlip.panel.as_mut() else { return };
+        if p.typed.len() < 4 {
+            p.typed.push_str(digit);
+        }
+        let size = p.typed.parse::<u32>().ok().filter(|&m| m > 0);
+        if size.is_none() {
+            p.typed.clear();
+        }
+        p.change(|e, _| e.quality = size.map_or(Quality::Best, Quality::Megabytes));
+    }
+}
+
+/// The second of the clip at `x` on the strip.
+fn second(of: Option<Source>, track: Rect, x: f64) -> f64 {
+    let along = ((x - track.x as f64) / track.w.max(1) as f64).clamp(0.0, 1.0);
+    along * of.map_or(0.0, |o| o.length)
+}
+
+/// The clips and the copies made of them.
+fn everything(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
+    let mut all = list(dir, stars);
+    all.extend(list(&dir.join(COPIES), &Default::default()));
+    all
+}
+
+fn sweep(dir: &Path, stars: &std::collections::BTreeSet<String>, rules: Rules) {
+    for path in keep::doomed(&everything(dir, stars), rules, wallpaper::unix_now()) {
+        match std::fs::remove_file(&path) {
+            Ok(()) => eprintln!("xiq: xlip let go of {}, as set", path.display()),
+            Err(e) => eprintln!("xiq: xlip could not delete {}: {e}", path.display()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

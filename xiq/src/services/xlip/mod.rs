@@ -1,0 +1,444 @@
+//! xlip's clips, off the main thread: the folder, what each clip is, pictures
+//! of it, playing it and making copies. ffmpeg, run as a program, reads and
+//! writes the video. There while xlip is open or a copy is being made.
+
+pub mod edit;
+pub mod keep;
+pub mod store;
+
+use std::io::{BufRead, BufReader, Read};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use edit::{Edit, Source};
+use keep::Kept;
+
+/// A clip's still, in the shape of most screens.
+pub const STILL: (u32, u32) = (512, 320);
+/// The strip under the player: this many stills side by side.
+pub const STRIP: u32 = 14;
+pub const STRIP_STILL: (u32, u32) = (72, 45);
+/// Pictures a second while playing here.
+pub const PLAY_RATE: u32 = 30;
+
+pub type Pixels = Arc<Vec<u32>>;
+
+pub enum Done {
+    /// What the clip is and a still of it; `None` if it cannot be read.
+    Clip { path: PathBuf, found: Option<(Source, Pixels)> },
+    Strip { path: PathBuf, px: Pixels },
+    /// A picture of the player `turn` at `at` seconds into the clip.
+    Frame { turn: u64, at: f64, px: Pixels },
+    /// The player `turn` has come to its end.
+    Played { turn: u64 },
+    /// How far the copy is, 0 to 1.
+    Making(f32),
+    Made(Result<PathBuf, String>),
+}
+
+/// Where clips are; as xic says (`backend/clip/file.rs`).
+pub fn folder() -> Option<PathBuf> {
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let videos = set("XDG_VIDEOS_DIR").or_else(|| Some(set("HOME")?.join("Videos")))?;
+    Some(videos.join("Clips"))
+}
+
+/// Copies go beside the clips, in a folder of their own.
+pub const COPIES: &str = "Shared";
+
+/// The clips in `dir`, newest first.
+pub fn list(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut clips: Vec<Kept> = entries
+        .filter(|e| e.path().extension().is_some_and(|x| x == "mp4"))
+        .filter_map(|e| {
+            // Not through a link: what it leads to is not ours to delete.
+            let meta = e.metadata().ok().filter(|m| m.is_file())?;
+            let saved = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+            let starred = stars.contains(&*e.file_name().to_string_lossy());
+            Some(Kept { path: e.path(), saved, bytes: meta.len(), starred })
+        })
+        .collect();
+    clips.sort_by(|a, b| b.saved.cmp(&a.saved).then_with(|| b.path.cmp(&a.path)));
+    clips
+}
+
+/// A command that ends with the thread that started it.
+fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: between fork and exec only `prctl` and `setpriority` run, which
+    // are safe there.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            // A game may be running.
+            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            Ok(())
+        });
+    }
+    command
+}
+
+fn output(mut command: Command) -> Option<Vec<u8>> {
+    let done = command.output().ok().filter(|o| o.status.success())?;
+    Some(done.stdout)
+}
+
+fn pixels(bytes: &[u8]) -> Vec<u32> {
+    bytes.as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c) | 0xFF00_0000).collect()
+}
+
+/// What ffprobe says of a clip.
+fn probed(text: &str) -> Option<Source> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let streams = v["streams"].as_array()?;
+    let of = |kind: &str| streams.iter().find(|s| s["codec_type"] == kind);
+    let video = of("video")?;
+    let side = |name: &str| video[name].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+    let number = |name: &str| v["format"][name].as_str()?.parse::<f64>().ok();
+    let length = number("duration").filter(|l| l.is_finite() && *l > 0.0)?;
+    Some(Source { length, w: side("width")?, h: side("height")?, sound: of("audio").is_some(), bytes: number("size")? as u64 })
+}
+
+fn probe(path: &Path) -> Option<Source> {
+    let mut ask = command("ffprobe");
+    ask.args(["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration,size", "-of", "json"]).arg(path);
+    probed(&String::from_utf8(output(ask)?).ok()?)
+}
+
+/// One picture of `path` at `at` seconds, cropped to `size`.
+fn still(path: &Path, at: f64, (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    let mut ask = command("ffmpeg");
+    ask.args(["-nostdin", "-loglevel", "error", "-ss", &format!("{at:.3}"), "-i"]).arg(path);
+    let fit = format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h}");
+    ask.args(["-frames:v", "1", "-vf", &fit, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
+    output(ask).filter(|b| b.len() == (w * h * 4) as usize)
+}
+
+/// Stills from all over the clip, side by side: only the pictures that need
+/// no other are read, so it takes no longer for a longer clip's others.
+fn strip(path: &Path, of: &Source) -> Option<Vec<u8>> {
+    let (w, h) = STRIP_STILL;
+    let mut ask = command("ffmpeg");
+    ask.args(["-nostdin", "-loglevel", "error", "-skip_frame", "nokey", "-i"]).arg(path);
+    let each = STRIP as f64 / of.length;
+    // The last still stands in for those a clip of few key pictures lacks.
+    let how = format!("tpad=stop_mode=clone:stop_duration={:.3},fps={each:.5}:round=up,scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h},tile={STRIP}x1", of.length);
+    ask.args(["-vf", &how, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
+    output(ask).filter(|b| b.len() == (w * STRIP * h * 4) as usize)
+}
+
+/// Where what was found of the clip is kept, until the clip changes.
+fn cache(path: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(path).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    meta.len().hash(&mut h);
+    meta.modified().ok()?.hash(&mut h);
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = set("XDG_CACHE_HOME").or_else(|| Some(set("HOME")?.join(".cache")))?;
+    Some(base.join(format!("xiq/xlip/{:016x}.raw", h.finish())))
+}
+
+/// A cache file: the clip's numbers, then the still.
+const NUMBERS: usize = 32;
+
+fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
+    let mut all = Vec::with_capacity(NUMBERS + still.len());
+    all.extend(of.length.to_le_bytes());
+    all.extend(of.bytes.to_le_bytes());
+    all.extend(of.w.to_le_bytes());
+    all.extend(of.h.to_le_bytes());
+    all.extend(u64::from(of.sound).to_le_bytes());
+    all.extend(still);
+    all
+}
+
+fn unpack(all: &[u8]) -> Option<(Source, &[u8])> {
+    let (numbers, still) = all.split_at_checked(NUMBERS)?;
+    if still.len() != (STILL.0 * STILL.1 * 4) as usize {
+        return None;
+    }
+    let long = |at: usize| numbers[at..at + 8].try_into().map(u64::from_le_bytes).ok();
+    let sizes = long(16)?;
+    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, sound: long(24)? != 0 };
+    Some((of, still))
+}
+
+fn look(path: &Path) -> Option<(Source, Pixels)> {
+    let cache = cache(path);
+    if let Some(all) = cache.as_ref().and_then(|c| std::fs::read(c).ok()) {
+        if let Some((of, still)) = unpack(&all) {
+            return Some((of, Arc::new(pixels(still))));
+        }
+    }
+    let of = probe(path)?;
+    // The last seconds are what a clip is saved for.
+    let still = still(path, of.length * 0.7, STILL)?;
+    if let Some(cache) = cache {
+        if let Some(dir) = cache.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(cache, pack(&of, &still));
+    }
+    Some((of, Arc::new(pixels(&still))))
+}
+
+/// Tells the main loop that something is done.
+#[derive(Clone)]
+struct Tell {
+    done: Sender<Done>,
+    wake: Arc<OwnedFd>,
+}
+
+impl Tell {
+    fn say(&self, done: Done) -> bool {
+        let heard = self.done.send(done).is_ok();
+        // SAFETY: one byte into our own pipe; a full one wakes just as well.
+        unsafe { libc::write(self.wake.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+        heard
+    }
+}
+
+enum Job {
+    Look(Vec<PathBuf>),
+    Strip(PathBuf, Source),
+}
+
+pub struct Worker {
+    jobs: Sender<Job>,
+    rx: Receiver<Done>,
+    wake: OwnedFd,
+    tell: Tell,
+    /// The player wanted last; the others stop.
+    turn: Arc<AtomicU64>,
+    /// The copy under way, to be stopped.
+    making: Option<Arc<AtomicBool>>,
+}
+
+impl Worker {
+    pub fn spawn() -> Option<Self> {
+        let mut fds = [0i32; 2];
+        // SAFETY: two numbers for the kernel to fill in.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+            return None;
+        }
+        // SAFETY: descriptors the kernel just gave us.
+        let (wake, wake_w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        let (jobs, rx_jobs) = channel::<Job>();
+        let (done, rx) = channel();
+        let tell = Tell { done, wake: Arc::new(wake_w) };
+        let telling = tell.clone();
+        let work = move || {
+            for job in rx_jobs {
+                match job {
+                    Job::Look(paths) => {
+                        for path in paths {
+                            let found = look(&path);
+                            if !telling.say(Done::Clip { path, found }) {
+                                return;
+                            }
+                        }
+                    }
+                    Job::Strip(path, of) => {
+                        if let Some(px) = strip(&path, &of) {
+                            telling.say(Done::Strip { path, px: Arc::new(pixels(&px)) });
+                        }
+                    }
+                }
+            }
+        };
+        std::thread::Builder::new().name("xiq-xlip".into()).spawn(work).ok()?;
+        Some(Worker { jobs, rx, wake, tell, turn: Arc::default(), making: None })
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.wake.as_raw_fd()
+    }
+
+    pub fn take(&self) -> Vec<Done> {
+        let mut sink = [0u8; 64];
+        // SAFETY: reads into our own memory from our own pipe.
+        while unsafe { libc::read(self.wake.as_raw_fd(), sink.as_mut_ptr().cast(), sink.len()) } > 0 {}
+        self.rx.try_iter().collect()
+    }
+
+    pub fn look(&self, paths: Vec<PathBuf>) {
+        let _ = self.jobs.send(Job::Look(paths));
+    }
+
+    pub fn strip(&self, path: PathBuf, of: Source) {
+        let _ = self.jobs.send(Job::Strip(path, of));
+    }
+
+    /// Stops the player; what it still sends is of an old turn.
+    pub fn stop(&self) -> u64 {
+        self.turn.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Plays `edit` of `path` from `at`, or shows only the picture there.
+    /// Returns the turn its pictures are of.
+    pub fn play(&self, path: PathBuf, edit: &Edit, at: f64, size: (u32, u32), only_one: bool) -> u64 {
+        let turn = self.stop();
+        let (wanted, tell, edit) = (self.turn.clone(), self.tell.clone(), edit.clone());
+        let play = move || {
+            let still_wanted = || wanted.load(Ordering::Relaxed) == turn;
+            if only_one {
+                if let Some(px) = still(&path, at, size) {
+                    tell.say(Done::Frame { turn, at, px: Arc::new(pixels(&px)) });
+                }
+                return;
+            }
+            let mut command = command("ffmpeg");
+            command.args(edit.playing(&path, at, size, PLAY_RATE)).stdout(Stdio::piped());
+            if let Ok(child) = command.spawn() {
+                show(child, &edit, at, size, still_wanted, |at, px| tell.say(Done::Frame { turn, at, px }));
+            }
+            tell.say(Done::Played { turn });
+        };
+        let _ = std::thread::Builder::new().name("xiq-xlip-play".into()).spawn(play);
+        turn
+    }
+
+    /// Makes a copy of `path` as `edit` says; one at a time.
+    pub fn make(&mut self, path: PathBuf, edit: Edit, of: Source, to: PathBuf) -> bool {
+        if self.making.is_some() {
+            return false;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.making = Some(stop.clone());
+        let tell = self.tell.clone();
+        let make = move || {
+            let made = copy(&path, &edit, &of, &to, &stop, |far| {
+                tell.say(Done::Making(far));
+            });
+            tell.say(Done::Made(made.map(|()| to)));
+        };
+        std::thread::Builder::new().name("xiq-xlip-make".into()).spawn(make).is_ok()
+    }
+
+    /// The copy is made, or was given up.
+    pub fn made(&mut self) {
+        self.making = None;
+    }
+
+    pub fn cancel(&self) {
+        if let Some(stop) = &self.making {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+        self.cancel();
+    }
+}
+
+/// Hands on each picture `child` writes when it is due, for as long as it is
+/// wanted.
+fn show(mut child: Child, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut say: impl FnMut(f64, Pixels) -> bool) {
+    let mut bytes = vec![0u8; (w * h * 4) as usize];
+    let mut start = None;
+    if let Some(mut out) = child.stdout.take() {
+        for n in 0u32.. {
+            if !wanted() || out.read_exact(&mut bytes).is_err() {
+                break;
+            }
+            let shown = n as f64 / PLAY_RATE as f64;
+            let due = *start.get_or_insert_with(Instant::now) + Duration::from_secs_f64(shown);
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            let Some(place) = edit.place(at, shown) else { break };
+            if !wanted() || !say(place, Arc::new(pixels(&bytes))) {
+                break;
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Makes the copy under another name until it is whole: on the GPU, else on
+/// the CPU, and again at a lower rate while it is larger than asked for.
+fn copy(from: &Path, edit: &Edit, of: &Source, to: &Path, stop: &AtomicBool, say: impl Fn(f32)) -> Result<(), String> {
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let part = to.with_extension("part");
+    let mut less = 1.0;
+    let mut gpu = true;
+    let made = loop {
+        let args = edit.arguments(of, from, &part, gpu, less);
+        match run(args, edit.length(), stop, &say) {
+            Ok(()) => {}
+            Err(_) if gpu && !stop.load(Ordering::Relaxed) => {
+                gpu = false;
+                continue;
+            }
+            Err(why) => break Err(why),
+        }
+        let size = std::fs::metadata(&part).map_or(0, |m| m.len());
+        match edit.most() {
+            Some(most) if size > most && less > 0.2 => less *= most as f64 / size as f64 * 0.95,
+            Some(most) if size > most => break Err("it cannot be made that small: cut it, or pick a lower size".into()),
+            _ => break std::fs::rename(&part, to).map_err(|e| e.to_string()),
+        }
+    };
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    made
+}
+
+fn run(args: Vec<String>, length: f64, stop: &AtomicBool, say: &impl Fn(f32)) -> Result<(), String> {
+    let mut command = command("ffmpeg");
+    command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("ffmpeg: {e}"))?;
+    let mut said = child.stderr.take();
+    // Read beside its progress: with a full pipe it would wait for us.
+    let why = Arc::new(Mutex::new(String::new()));
+    let reader = {
+        let why = why.clone();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = said.as_mut().map(|s| s.read_to_string(&mut text));
+            if let Ok(mut why) = why.lock() {
+                *why = text;
+            }
+        })
+    };
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if stop.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                break;
+            }
+            let at = line.strip_prefix("out_time_us=").and_then(|t| t.parse::<f64>().ok());
+            if let Some(at) = at {
+                say((at / 1e6 / length.max(edit::LEAST)).clamp(0.0, 1.0) as f32);
+            }
+        }
+    }
+    let ended = child.wait().map_err(|e| e.to_string())?;
+    let _ = reader.join();
+    if stop.load(Ordering::Relaxed) {
+        return Err("stopped".into());
+    }
+    if ended.success() {
+        return Ok(());
+    }
+    let why = why.lock().map(|w| w.lines().last().unwrap_or("ffmpeg failed").to_string());
+    Err(why.unwrap_or_else(|_| "ffmpeg failed".into()))
+}
+
+#[cfg(test)]
+mod tests;

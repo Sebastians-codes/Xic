@@ -80,6 +80,8 @@ pub enum Target {
     WallAccent(u8),
     /// Colour picker: the kth accent from this monitor's wallpaper.
     PickWall(u8),
+    /// xlip's clips and its editor.
+    Clip(ClipAct),
     /// A notification card (index into its monitor's stack).
     Notif(u8),
     /// Button b of notification card k (as `Notif`).
@@ -88,6 +90,45 @@ pub enum Target {
     Tray(u8),
     /// Background of a sys panel section: click detaches it as a widget.
     SysSection(crate::widgets::W),
+}
+
+/// What can be pressed in xlip. A `bool` is one step up, or down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClipAct {
+    /// A clip in the row.
+    Card(u16),
+    Player,
+    /// Where the clip starts and ends, on the strip.
+    Start,
+    End,
+    Strip,
+    /// A part cut out: put back.
+    PutBack(u8),
+    CutOut,
+    /// Everything as it was saved.
+    Reset,
+    Speed(u8),
+    /// 0: the clip's own, else one of `edit::HEIGHTS`.
+    Height(u8),
+    Rate(u8),
+    /// 0: the best, else one of `view::SIZES`.
+    Size(u8),
+    Bits(bool),
+    Copy,
+    Make,
+    Stop,
+    Star,
+    Rename,
+    Delete,
+    /// The answer to what is asked.
+    Yes,
+    No,
+    Record,
+    Key,
+    Seconds(bool),
+    Quality(bool),
+    Days(bool),
+    Gigabytes(bool),
 }
 
 /// Whether the bar needs to be redrawn this frame.

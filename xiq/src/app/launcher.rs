@@ -73,6 +73,9 @@ impl AppState {
         if self.carousel.is_some() {
             return self.carousel_key(k);
         }
+        if self.xlip.is_open() {
+            return self.xlip_key(k);
+        }
         if !self.launcher.open {
             return;
         }

@@ -433,6 +433,7 @@ impl AppState {
             Edge::Bottom => {
                 (self.l_out == Some(i) && (self.launcher.open || self.l_ext.value() > 0.001))
                     || self.carousel.as_ref().is_some_and(|c| c.out == i)
+                    || self.xlip.on(i)
             }
             // The bar (and its panels) unroll from the top edge.
             Edge::Top => {

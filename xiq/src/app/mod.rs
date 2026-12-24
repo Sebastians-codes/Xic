@@ -63,6 +63,7 @@ mod session;
 mod notifs;
 mod wallpaper;
 mod carousel;
+mod xlip;
 mod titles;
 mod dock;
 pub mod scale;
@@ -219,6 +220,12 @@ pub struct AppState {
     pub wall_loader: Option<crate::services::wallpaper::Loader>,
     wall_next_at: Option<Instant>,
     carousel: Option<carousel::Carousel>,
+    /// The clips of games.
+    pub xlip: xlip::Xlip,
+    /// The pointer button pressed last, as the compositor numbers it.
+    pub press_serial: u32,
+    /// The same of the key or button pressed last.
+    pub input_serial: u32,
     /// The windows the compositor shows as cards, whose titles we draw.
     cards: crate::services::compositor::Cards,
     // ---- dock
@@ -330,6 +337,7 @@ impl AppState {
             notifier: crate::services::notify::Notifier::spawn(),
             wall: wallpaper::WallSettings::load(),
             wall_loader: crate::services::wallpaper::Loader::spawn(),
+            xlip: xlip::Xlip::load(),
             ..Default::default()
         }
     }
@@ -579,6 +587,7 @@ impl AppState {
                 }
                 // (The xic page shows what only the backend holds.)
                 self.dirty_settings();
+                self.xlip_heard();
                 if self.model.set_comp(&s) {
                     self.dirty();
                     // Workspaces applets and the dock follow windows and workspaces.
@@ -880,6 +889,7 @@ impl AppState {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.reap();
+        self.xlip_tick();
         // niri / Hyprland follow the theme (rewritten only when it changes).
         self.export_theme();
         if std::mem::take(&mut self.trim_due) {

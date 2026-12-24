@@ -322,7 +322,7 @@ impl AppState {
             Kind::Cal => self.cal_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
-            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles => 1.0,
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Xlip => 1.0,
         } >= 0.99;
         if !open {
             return;
@@ -348,6 +348,12 @@ impl AppState {
         if p.kind == Kind::Carousel {
             if let Some(t) = self.hit_at().map(|h| h.target) {
                 self.carousel_press(t);
+            }
+            return;
+        }
+        if p.kind == Kind::Xlip {
+            if let Some(h) = self.hit_at().filter(|_| left) {
+                self.xlip_press(h, p.x, p.y);
             }
             return;
         }
@@ -442,6 +448,9 @@ impl AppState {
             p.x = x;
             p.y = y;
         }
+        if self.xlip_motion(x, y) {
+            return;
+        }
         if let Some(d) = self.w_drag {
             self.drag_widget(d, x, y);
             return;
@@ -451,7 +460,7 @@ impl AppState {
         }
         let target = self.hit_at().map(|h| h.target);
         let on_panel = self.pointer.is_some_and(|p| {
-            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs)
+            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip)
         });
         self.set_drop_hover_target(target.filter(|_| on_panel));
         // Hovering a launcher row selects it.
@@ -495,6 +504,9 @@ impl AppState {
     /// Button released: a press that never became a drag is a click —
     /// volume toggles mute, brightness toggles the night light (any button).
     pub fn on_release(&mut self) {
+        if self.xlip_release() {
+            return;
+        }
         if self.w_drag.is_some() {
             self.end_drag();
             return;
@@ -553,6 +565,15 @@ impl AppState {
             if steps != 0.0 {
                 self.scroll_acc -= steps * SCROLL_STEP;
                 self.carousel_move(steps as i32);
+            }
+            return;
+        }
+        if self.pointer.is_some_and(|p| p.kind == Kind::Xlip) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            if steps != 0.0 {
+                self.scroll_acc -= steps * SCROLL_STEP;
+                self.xlip_move(steps as i32);
             }
             return;
         }

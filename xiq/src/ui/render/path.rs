@@ -472,6 +472,8 @@ pub enum Icon {
     Ethernet,
     /// A lightning bolt (charging).
     Bolt,
+    /// A five-pointed star (a clip that is kept).
+    Star,
 }
 
 /// A band of a ring (radii `r0`..`r1`) between angles `a0`..`a1` (radians,
@@ -585,6 +587,14 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
         Icon::Bolt => {
             let p = |a: f32, b: f32| (x + s * a, y + s * b);
             vec![vec![p(0.62, 0.0), p(0.14, 0.58), p(0.46, 0.58), p(0.36, 1.0), p(0.86, 0.4), p(0.54, 0.4)]]
+        }
+        Icon::Star => {
+            let point = |k: usize| {
+                let r = if k.is_multiple_of(2) { 0.5 } else { 0.21 };
+                let a = k as f32 * std::f32::consts::PI / 5.0;
+                (x + s * (0.5 + r * a.sin()), y + s * (0.53 - r * a.cos()))
+            };
+            vec![(0..10).map(point).collect()]
         }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.

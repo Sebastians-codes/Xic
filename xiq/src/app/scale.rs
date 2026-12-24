@@ -303,6 +303,7 @@ impl AppState {
         o.sized = false; // re-sends the bar's size
         o.screen_w = if o.screen_px > 0 { (o.screen_px as f32 / s).round() as u32 } else { o.screen_w };
         o.carousel_geom = None;
+        o.xlip_geom = None;
         o.launcher_geom = None;
         o.dock.geom = None;
         o.hits.clear();

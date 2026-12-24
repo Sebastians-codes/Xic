@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# xlip as it is used: the xiq of these sources under this xic, nested in a
+# headless KWin as e2e.sh has it, with clips made for the run. Opens it, plays
+# a clip, makes one no larger than 10 MB and finds it on the clipboard, drags
+# one onto a terminal, and deletes one. Nothing appears on the current desktop
+# and no clip of the user's is touched. Takes under a minute after the build.
+#   xlip.sh
+# Needs e2e.sh's tools and ffmpeg. Screenshots and logs stay in $XIC_E2E_DIR
+# (default ~/.cache/xic/xlip).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+(cd ../xiq && cargo build --release --locked)
+XIC_E2E_DRIVER=xlip.py XIC_E2E_DIR=${XIC_E2E_DIR:-$HOME/.cache/xic/xlip} \
+    XIC_E2E_LIMIT=${XIC_E2E_LIMIT:-120} exec scripts/e2e.sh "$@"

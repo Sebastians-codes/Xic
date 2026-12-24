@@ -69,6 +69,10 @@ impl AppState {
                 self.seat = Some(registry.bind(name, bindable_ver::<WlSeat>(version), qh, ()));
                 self.setup_idle(qh);
             }
+            "wl_data_device_manager" => {
+                // Version 3: a drag says what it may be.
+                self.xlip.manager = Some(registry.bind(name, version.min(3), qh, ()));
+            }
             "ext_idle_notifier_v1" => {
                 self.idle_mgr = Some(registry.bind(name, 1, qh, ()));
                 self.setup_idle(qh);
@@ -312,11 +316,12 @@ impl Dispatch<WlKeyboard, ()> for AppState {
             wl_keyboard::Event::Keymap { format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1), fd, size } => {
                 state.keyboard.set_keymap(fd, size);
             }
-            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => match ks {
+            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), serial, .. } => match ks {
                 wl_keyboard::KeyState::Pressed => {
+                    state.input_serial = serial;
                     // A page capturing the keyboard (Keybinds recording) takes
                     // the raw key as a combo; else it goes to the launcher path.
-                    if !state.settings_key_raw(key) {
+                    if !state.settings_key_raw(key) && !state.xlip_key_raw(key) {
                         if let Some(k) = state.keyboard.press(key) {
                             state.on_key(k);
                         }
@@ -415,7 +420,8 @@ impl Dispatch<WlPointer, ()> for AppState {
             }
             wl_pointer::Event::Leave { surface, .. } => state.on_leave(surface.data::<u32>().copied()),
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => state.on_motion(surface_x, surface_y),
-            wl_pointer::Event::Button { button, state: WEnum::Value(bs), .. } => {
+            wl_pointer::Event::Button { button, state: WEnum::Value(bs), serial, .. } => {
+                (state.press_serial, state.input_serial) = (serial, serial);
                 // linux/input-event-codes.h
                 const BTN_LEFT: u32 = 0x110;
                 const BTN_RIGHT: u32 = 0x111;

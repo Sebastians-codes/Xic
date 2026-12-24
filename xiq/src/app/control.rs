@@ -93,6 +93,10 @@ impl AppState {
                 Ok(if on.unwrap_or(!cur) { "on" } else { "off" }.into())
             }
             Cmd::Wallpaper(w) => self.wallpaper_cmd(w),
+            Cmd::Xlip => {
+                self.toggle_xlip(self.focused_out());
+                Ok(if self.xlip.is_open() { "open" } else { "closed" }.into())
+            }
             Cmd::Dock(on) => {
                 let on = match on {
                     Some(v) => {

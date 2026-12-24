@@ -26,6 +26,7 @@ pub mod orphan;
 pub mod spectrum;
 pub mod tray;
 pub mod wallpaper;
+pub mod xlip;
 pub mod sys;
 
 use std::os::fd::{AsRawFd, RawFd};

@@ -809,7 +809,7 @@ pub struct XiqAction {
     pub cmd: &'static str,
 }
 
-pub const ACTIONS: [XiqAction; 7] = [
+pub const ACTIONS: [XiqAction; 8] = [
     XiqAction {
         name: "Workspaces applet",
         sub: "this monitor's workspaces on the desktop",
@@ -839,6 +839,12 @@ pub const ACTIONS: [XiqAction; 7] = [
         sub: "pick a wallpaper",
         keywords: "wallpaper background desktop picker carousel image",
         cmd: "$HOME/.local/bin/xiq wallpaper picker",
+    },
+    XiqAction {
+        name: "xlip",
+        sub: "clips of your games: watch, cut, share",
+        keywords: "xlip clip clips video record recording replay game gallery editor share discord medal shadowplay",
+        cmd: "$HOME/.local/bin/xiq xlip",
     },
     XiqAction {
         name: "Next wallpaper",

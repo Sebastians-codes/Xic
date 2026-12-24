@@ -44,6 +44,11 @@ app/          orchestration
   input.rs    pointer + the hover state machine
   control.rs  IPC command handling
 
+  xlip/       the clips xic keeps of games (`xiq xlip`, or the launcher)
+    mod.rs      its state and what each key and press does
+    view.rs     what it looks like (pure)
+    render.rs   its surface; drag.rs: a clip dragged out or copied
+
 bar/          the notch bar
   notch.rs      geometry, scene builder, workspace indicator, droplet, hits
   nowplaying.rs now-playing droplet panel (pure)
@@ -57,6 +62,8 @@ launcher/     the app launcher
 services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
   mpris.rs      native MPRIS over D-Bus (libdbus)
+  xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
+                the user's rules delete), store.rs, the worker running ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -302,3 +309,16 @@ zero runtime cost, change = recompile (decided 2026-11-24).
   when its value changes.
 - GPU path will use surface damage for partial present; per-region CPU damage is
   deferred (negligible at 1 Hz) until it earns its complexity.
+
+## xlip
+
+A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
+a copy in `Videos/Clips/Shared`. Only files xic named (a date and time in the
+name, `keep::ours`) are ever deleted by a rule, starred ones never, and a
+rename keeps the time for that. A state file that cannot be read means no
+rules. Closed, xlip has no thread and no process unless a copy is being made.
+While a clip is dragged out the panel is out of sight but keeps the keyboard:
+the window under it would else be told of the clipboard in the middle of the
+drag, at which foot crashes. The clipboard is set by xiq itself, as `wl-copy`
+needs the keyboard xlip holds. `xic/scripts/xlip.sh` goes through all of it
+nested; run it after a change here.
