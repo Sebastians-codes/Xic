@@ -148,10 +148,11 @@ the M2 layout spec and the default `config.rs`.
 ## Sharing the screen
 
 - An app that wants to share the screen has the user asked with the panel a
-  recording has, "What do you want to share with Discord?": live pictures of
-  each monitor and of the windows, those used last first and those on other
-  workspaces too, or only of the kind the app takes. It is told of nothing but
-  what is picked, and of nothing at all if the user leaves the panel.
+  recording has, "What do you want to share with Discord?", or without a name
+  where the desktop portal does not know the app: live pictures of each monitor
+  and of the windows, those used last first and those on other workspaces too,
+  or only of the kind the app takes. It is told of nothing but what is picked,
+  and of nothing at all if the user leaves the panel.
 - Nothing is marked as the panel opens: Enter shares only what the user went to
   with an arrow key or the pointer, so none typed elsewhere shares anything. A
   window picked is not gone to: whoever is in a call stays in it.

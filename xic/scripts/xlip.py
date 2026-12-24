@@ -5,6 +5,7 @@
 import glob
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -65,15 +66,29 @@ def probe(path):
 
 
 def clips(folder):
-    """Three clips as xic saves them, the last a second apart in time."""
+    """Three clips as xic saves them, a second apart in time, and copies of
+    them for `again`."""
     os.makedirs(folder)
+    os.makedirs(f"{folder}/../made")
     for i in range(3):
         path = f"{folder}/Overwatch 2026-12-2{i} 21-0{i}-16.mp4"
         source = f"testsrc2=s=2560x1600:r=60:d=6,hue=h={i * 100}"
         make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source]
         make += ["-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-b:v", "40M", path]
         subprocess.run(make, check=True, timeout=60)
+        shutil.copy(path, f"{folder}/../made/")
         os.utime(path, (time.time() - 100 + i, time.time() - 100 + i))
+
+
+def again(folder, hour):
+    """The three clips once more, later in the day: a part that looks at them
+    is then not shown what another part did to the first ones."""
+    made = []
+    for i, path in enumerate(sorted(glob.glob(f"{folder}/../made/*.mp4"))):
+        made.append(f"{folder}/{os.path.basename(path).replace(' 21-', f' {hour}-')}")
+        shutil.copy(path, made[-1])
+        os.utime(made[-1], (time.time() - 50 + i, time.time() - 50 + i))
+    return made
 
 
 def voices(path):
@@ -303,6 +318,7 @@ class Xlip:
         again; what is copied is as long as that makes it."""
         for path in glob.glob(f"{self.folder}/Shared/*"):
             os.remove(path)
+        mine = again(self.folder, 22)
         self.open()
 
         def card(shot):
@@ -341,6 +357,8 @@ class Xlip:
         for _ in range(3):
             self.keys.tap(ESCAPE)
         time.sleep(0.8)
+        for path in [*mine, made]:
+            os.remove(path)
 
     def sound(self):
         """A clip many are heard in: mixed on its lanes, by mouse and keys."""
@@ -748,7 +766,9 @@ def main():
             subprocess.Popen(shell, env=dict(os.environ, WAYLAND_DISPLAY="wayland-0"), stderr=log)
         e2e.until("a terminal", lambda: session.shows("foot"))
         xlip = Xlip(session, keys, keep, folder, xic)
-        parts = ["check", "edits", "ways", "sound", "zoom", "rules", "game", "odd", "record"]
+        # "edits" stars a clip, which then lies before those "ways" looks at,
+        # and "odd" leaves xic's window smaller, everything in another place.
+        parts = ["ways", "check", "edits", "sound", "zoom", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

@@ -7,8 +7,8 @@
 # desktop and no clip of the user's
 # is touched. Takes about three minutes after the build.
 #   xlip.sh
-# XLIP_PARTS names some of its parts; "odd" needs "game" before it, and "ways"
-# all three clips, which "check" and "rules" delete from.
+# XLIP_PARTS names some of its parts; "odd" needs "game" before it, "rules" the
+# star "edits" gives.
 # Needs e2e.sh's tools and ffmpeg. Screenshots and logs stay in $XIC_E2E_DIR
 # (default ~/.cache/xic/xlip).
 set -euo pipefail
