@@ -496,17 +496,25 @@ fn icon_file(dir: &str, name: &str) -> Option<Arc<Vec<u32>>> {
     Some(Arc::new(scale_rgba(&img.rgba, img.w, img.h, false)))
 }
 
+/// The widest or highest icon taken from an app, in pixels.
+const LARGEST: u32 = 1024;
+
 /// `IconPixmap` (a(iiay), ARGB32 big-endian): the smallest at or above
-/// ICON (else the largest), scaled to ICON².
+/// ICON (else the largest), scaled to ICON². Those too large, or with less
+/// data than their size takes, are left out: any app may offer one.
 fn pixmap(v: &dyn RefArg) -> Option<Arc<Vec<u32>>> {
     let mut best: Option<(u32, u32, Vec<u8>)> = None;
     for s in v.as_iter()? {
         let mut it = s.as_iter()?;
-        let w = it.next()?.as_i64()? as u32;
-        let h = it.next()?.as_i64()? as u32;
+        let side = |v: i64| u32::try_from(v).ok().filter(|side| (1..=LARGEST).contains(side));
+        let (w, h) = (it.next()?.as_i64()?, it.next()?.as_i64()?);
         let data = it.next()?;
+        // Before the bytes are copied; within these sides nothing overflows.
+        let Some((w, h)) = side(w).zip(side(h)) else {
+            continue;
+        };
         let bytes: Vec<u8> = data.as_iter()?.filter_map(|b| b.as_u64().map(|x| x as u8)).collect();
-        if w == 0 || h == 0 || bytes.len() < (w * h * 4) as usize {
+        if bytes.len() < (w * h * 4) as usize {
             continue;
         }
         let better = match &best {
@@ -695,6 +703,28 @@ mod tests {
         let p = out[(ICON - 1) as usize];
         assert_eq!(p >> 24, 128);
         assert_eq!((p >> 16) & 255, 128, "premultiplied");
+    }
+
+    /// Icons as an app offers them: width, height and how many bytes.
+    fn offered(sizes: &[(i32, i32, usize)]) -> Vec<(i32, i32, Vec<u8>)> {
+        sizes.iter().map(|&(w, h, n)| (w, h, vec![255; n])).collect()
+    }
+
+    #[test]
+    fn accepts_icons_up_to_the_largest_beside_ones_that_are_not_what_they_say() {
+        let edge = LARGEST as i32;
+        let largest = offered(&[(edge, edge, (LARGEST * LARGEST * 4) as usize)]);
+        assert_eq!(pixmap(&largest).unwrap()[0], 0xFFFFFFFF);
+        let mixed = offered(&[(-1, -1, 4), (2, 2, 16), (65536, 16384, 0)]);
+        assert_eq!(pixmap(&mixed).unwrap()[0], 0xFFFFFFFF, "the good one is shown");
+    }
+
+    #[test]
+    fn rejects_icons_whose_size_is_not_their_datas() {
+        // The first two come to 0 and 4 bytes when counted in 32 bits.
+        for icon in [(65536, 16384, 0), (-1, -1, 4), (LARGEST as i32 + 1, 1, 8192), (2, 2, 15), (0, 5, 0)] {
+            assert_eq!(pixmap(&offered(&[icon])), None, "{icon:?}");
+        }
     }
 
     #[test]
