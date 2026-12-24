@@ -556,7 +556,7 @@ impl Surf {
         let changed = changed.map(|r| crate::ui::render::fb::scale_rect_out(r, s));
         let input = up_rects(&input, s);
         if self.buffers.as_ref().is_none_or(|b| b.w != w || b.h != h) {
-            match ShmBuffers::alloc_n(shm, w, h, qh, id, 2) {
+            match ShmBuffers::alloc_n(shm, w, h, qh, id, 2, unsid(id).1 != Kind::Wall) {
                 Ok(b) => {
                     self.damage.reset(b.slots(), full);
                     self.buffers = Some(b);

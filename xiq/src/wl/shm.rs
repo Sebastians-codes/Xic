@@ -39,11 +39,41 @@ pub struct ShmBuffers {
     slots: Vec<Slot>,
     pub w: u32,
     pub h: u32,
+    sealed: bool,
+}
+
+/// A GPU imports whole pages only.
+const PAGE: usize = 4096;
+
+/// A file of `total` bytes in memory; `sealed`, nobody can make it shorter.
+fn memory(total: usize, sealed: bool) -> std::io::Result<OwnedFd> {
+    let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
+    // SAFETY: the name is a C string; the result is checked.
+    let raw = unsafe { libc::memfd_create(c"xiq-shm".as_ptr(), flags) };
+    if raw < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: just made, and nobody else's.
+    let memfd = unsafe { OwnedFd::from_raw_fd(raw) };
+    // SAFETY: sizes our own descriptor.
+    if unsafe { libc::ftruncate(memfd.as_raw_fd(), total as libc::off_t) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if sealed {
+        // Refused, the compositor copies it as before.
+        // SAFETY: adds a seal to our own descriptor.
+        unsafe { libc::fcntl(memfd.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK) };
+    }
+    Ok(memfd)
 }
 
 impl ShmBuffers {
     /// `n` slots (1 for a surface that rarely changes, like the wallpaper:
     /// half the memory; a new frame waits for the compositor's release).
+    /// `sealed`: the file can never shrink and is whole pages long, so a
+    /// compositor may let the GPU read it where it is (xic does) and copies
+    /// nothing. Never with [`ShmBuffers::release_idle`]: what the GPU holds
+    /// would not see the pages that come after a hole.
     pub fn alloc_n(
         shm: &WlShm,
         w: u32,
@@ -51,19 +81,12 @@ impl ShmBuffers {
         qh: &QueueHandle<AppState>,
         surf: u32,
         n: usize,
+        sealed: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let n = n.clamp(1, 2);
         let stride_b = w * 4; // bytes per row
-        let total = (stride_b * h) as usize * n;
-
-        let raw = unsafe { libc::memfd_create(c"xiq-shm".as_ptr(), libc::MFD_CLOEXEC) };
-        if raw < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        let memfd = unsafe { OwnedFd::from_raw_fd(raw) };
-        if unsafe { libc::ftruncate(memfd.as_raw_fd(), total as libc::off_t) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        let total = ((stride_b * h) as usize * n).next_multiple_of(PAGE);
+        let memfd = memory(total, sealed)?;
         // SAFETY: the memfd was just ftruncated to `total` bytes, so the whole
         // mapped range is backed by real memory we own.
         let mmap = unsafe { MmapMut::map_mut(memfd.as_raw_fd()) }?;
@@ -86,7 +109,7 @@ impl ShmBuffers {
         if n == 2 {
             slots.push(Slot { wl: mk(half as i32, 1), mem, off_px: (half / 4), free: true });
         }
-        Ok(Self { _memfd: memfd, pool, slots, w, h })
+        Ok(Self { _memfd: memfd, pool, slots, w, h, sealed })
     }
 
     pub fn mark_free(&mut self, slot: usize) {
@@ -99,6 +122,9 @@ impl ShmBuffers {
     /// the kernel (the pages read as zeros until drawn again). For a surface
     /// at rest — the wallpaper — so only the shown frame costs memory.
     pub fn release_idle(&self) {
+        if self.sealed {
+            return;
+        }
         let len = (self.w * self.h * 4) as i64;
         for s in self.slots.iter().filter(|s| s.free) {
             unsafe {
@@ -152,5 +178,29 @@ impl Drop for ShmBuffers {
             s.wl.destroy();
         }
         self.pool.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the file can be made `to` bytes long.
+    fn resizes(file: &OwnedFd, to: usize) -> bool {
+        // SAFETY: sizes our own descriptor; nothing is mapped.
+        unsafe { libc::ftruncate(file.as_raw_fd(), to as libc::off_t) == 0 }
+    }
+
+    #[test]
+    fn a_sealed_file_never_shrinks_so_that_a_gpu_may_read_it_in_place() {
+        let file = memory(2 * PAGE, true).unwrap();
+        assert!(!resizes(&file, PAGE));
+        assert!(resizes(&file, 3 * PAGE));
+    }
+
+    #[test]
+    fn a_file_whose_pages_are_given_back_is_not_sealed() {
+        let file = memory(2 * PAGE, false).unwrap();
+        assert!(resizes(&file, PAGE));
     }
 }

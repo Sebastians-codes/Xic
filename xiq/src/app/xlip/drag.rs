@@ -89,7 +89,7 @@ impl AppState {
     fn drag_icon(&self, px: &[u32], qh: &QueueHandle<AppState>) -> Option<(WlSurface, ShmBuffers)> {
         // Of no monitor: nobody waits for its buffer to come back.
         let id = sid(1 << 20, Kind::Xlip);
-        let mut buffers = ShmBuffers::alloc_n(self.shm.as_ref()?, ICON.0, ICON.1, qh, id, 1).ok()?;
+        let mut buffers = ShmBuffers::alloc_n(self.shm.as_ref()?, ICON.0, ICON.1, qh, id, 1, true).ok()?;
         let mut view = buffers.view(0);
         view.fill(0);
         view.blit_cover(Rect::new(0, 0, ICON.0, ICON.1), 10.0, px, STILL.0, STILL.1, 0.0, None);
