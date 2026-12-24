@@ -172,6 +172,8 @@ pub struct Panel {
     hold: Option<(Hold, Rect)>,
     /// The file size being typed.
     typed: String,
+    /// It was pressed to be typed, and nothing else is.
+    typing: bool,
     naming: Option<String>,
     ask: Option<Ask>,
     note: String,
@@ -226,6 +228,7 @@ impl Panel {
             waves: None,
             hold: None,
             typed: String::new(),
+            typing: false,
             naming: None,
             ask: None,
             note: String::new(),
@@ -311,6 +314,7 @@ impl Panel {
         self.set_edit(path, there, &of);
         (self.mark, self.part, self.cut) = (None, None, None);
         self.typed.clear();
+        self.typing = false;
         self.note.clear();
         true
     }
@@ -827,6 +831,7 @@ impl AppState {
         (p.frame, p.mark, p.naming, p.ask, p.seek, p.at) = (None, None, None, None, None, 0.0);
         (p.part, p.lane, p.snap) = (None, 0, None);
         (p.span, p.closing, p.cut) = (None, None, None);
+        p.typing = false;
         p.typed.clear();
         p.note.clear();
         self.opened_clip();
@@ -1480,7 +1485,8 @@ impl AppState {
     /// What is done to the open clip alone.
     fn edit_clip(&mut self, act: Act) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
-        if matches!(act, Act::Size(_) | Act::Bits(_) | Act::Reset) {
+        p.typing = act == Act::TypeSize && !p.typing;
+        if matches!(act, Act::Size(_) | Act::Bits(_) | Act::Exact(_) | Act::TypeSize | Act::Reset) {
             p.typed.clear();
         }
         match act {
@@ -1517,6 +1523,12 @@ impl AppState {
                 let size = (k as usize).checked_sub(1).and_then(|k| SIZES.get(k)).copied();
                 p.change(|e, _| e.quality = size.map_or(Quality::Best, Quality::Megabytes));
             }
+            Act::TypeSize => {}
+            Act::Exact(up) => p.change(|e, of| {
+                let own = Edit { quality: Quality::Best, ..e.clone() }.bytes(of).div_ceil(1_000_000) as u32;
+                let now = if let Quality::Megabytes(m) = e.quality { Some(m) } else { None };
+                e.quality = share::sized(now, own, up).map_or(Quality::Best, Quality::Megabytes);
+            }),
             Act::Bits(up) => p.change(|e, of| {
                 let own = (of.bytes as f64 * 8e-6 / of.length) as u32;
                 let now = if let Quality::Megabits(m) = e.quality { m } else { own.clamp(1, 100) };
@@ -1572,6 +1584,18 @@ impl AppState {
                 Key::BackWord | Key::BackAll => name.clear(),
                 Key::Enter => self.rename(),
                 Key::Escape => p.naming = None,
+                _ => {}
+            }
+            return self.dirty_xlip();
+        }
+        if p.typing {
+            match key {
+                Key::Text(t) if t.bytes().all(|b| b.is_ascii_digit()) => self.type_size(&t),
+                Key::Backspace => {
+                    p.typed.pop();
+                    self.type_size("");
+                }
+                Key::Enter | Key::Escape => p.typing = false,
                 _ => {}
             }
             return self.dirty_xlip();

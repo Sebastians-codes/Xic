@@ -62,7 +62,7 @@ fn everything_is_inside_and_can_be_reached() {
                 assert!((0..4).all(|k| has(Act::Tab(k))));
                 let settings = [Act::Record, Act::Key(false), Act::Key(true), Act::RecordNow, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)];
                 assert!(settings.into_iter().all(|a| has(a) == (tab == Tab::Recorder)), "{tab:?}");
-                let shares = [Act::Player, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3), Act::Height(1), Act::Rate(1), Act::Star];
+                let shares = [Act::Player, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3), Act::Exact(true), Act::TypeSize, Act::Height(1), Act::Rate(1), Act::Star];
                 assert!(shares.into_iter().all(|a| has(a) == (n > 0 && tab != Tab::Recorder)), "{sw} {n} {tab:?}");
                 let edits = [Act::Start, Act::End, Act::Ruler, Act::StartHere, Act::Step(true), Act::Zoom(true), Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(6)];
                 assert!(edits.into_iter().all(|a| has(a) == (n > 0 && matches!(tab, Tab::Edit | Tab::Sound))), "{sw} {n} {tab:?}");
@@ -269,6 +269,12 @@ fn xlip_preview() {
     });
     let length = p.source().unwrap().length;
     p.at = length * 0.3;
+    if let Some(m) = std::env::var("XIQ_MB").ok().and_then(|m| m.parse().ok()) {
+        p.change(|e, _| e.quality = Quality::Megabytes(m));
+    }
+    if std::env::var_os("XIQ_TYPING").is_some() {
+        (p.typing, p.typed) = (true, "3".into());
+    }
     p.clips.iter_mut().skip(1).step_by(6).for_each(|c| c.starred = true);
     gallery::arrange(&mut p.clips);
     (p.sel, p.grid) = (p.newest(), (Shape::new(1600, Tab::Clips).content.w, Shape::new(1600, Tab::Clips).content.h));
@@ -786,4 +792,58 @@ fn a_key_chosen_for_clips_switches_them_on_and_says_so() {
     assert!(!key_taken(true, "F6", &rec).0, "the other key has nothing to do with it");
     rec.on = true;
     assert_eq!(key_taken(false, "F6", &rec), (false, "F6 saves a clip".to_string()));
+}
+
+#[test]
+fn the_exact_size_goes_up_to_the_clip_s_own_and_down_to_one() {
+    let down: Vec<_> = std::iter::successors(share::sized(None, 112, false), |&m| share::sized(Some(m), 112, false).filter(|&n| n < m)).collect();
+    assert_eq!(down[..4], [100, 95, 90, 85]);
+    assert_eq!(down[down.len() - 11..], [15, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    assert_eq!(share::sized(Some(37), 112, true), Some(40));
+    assert_eq!(share::sized(Some(37), 112, false), Some(35));
+    assert_eq!(share::sized(Some(100), 112, true), None, "past its own it is at its best");
+    assert_eq!(share::sized(None, 112, true), None);
+}
+
+#[test]
+fn what_a_copy_comes_to_is_written_clear_of_the_button() {
+    let fonts = fonts();
+    let mut p = panel(1);
+    p.note = "Copied".into();
+    for sw in [1024, 1280, 1600] {
+        for tab in TABS.into_iter().filter(|t| *t != Tab::Recorder) {
+            p.tab = tab;
+            let shape = Shape::new(sw, tab);
+            let (items, _) = layout(&p, Rules::default(), None, shape, shape.h, None, &fonts, 0);
+            let at = |what: &str| {
+                let place = |i: &crate::ui::scene::Item| match i {
+                    crate::ui::scene::Item::Text { text, rect, .. } if text.contains(what) => Some(*rect),
+                    _ => None,
+                };
+                items.iter().find_map(place).unwrap()
+            };
+            assert!(at("about ").bottom() <= at("Copied").y, "{sw} {tab:?}: {:?} {:?}", at("about "), at("Copied"));
+        }
+    }
+}
+
+#[test]
+fn the_size_is_pressed_and_typed_and_enter_only_ends_that() {
+    let mut app = app(1);
+    app.xlip_act(Act::Tab(1));
+    app.xlip_act(Act::TypeSize);
+    let typing = |app: &AppState| app.xlip.panel.as_ref().unwrap().typing;
+    assert!(typing(&app));
+    for key in ["3", "x", "7"] {
+        app.xlip_key(Key::Text(key.into()));
+    }
+    app.xlip_key(Key::Enter);
+    assert!(!typing(&app) && app.xlip.is_open() && app.xlip.making.is_none());
+    assert_eq!(edit_of(&app).quality, Quality::Megabytes(37));
+    // Another press starts anew.
+    app.xlip_act(Act::TypeSize);
+    app.xlip_key(Key::Text("8".into()));
+    app.xlip_act(Act::Exact(false));
+    assert!(!typing(&app));
+    assert_eq!(edit_of(&app).quality, Quality::Megabytes(7));
 }

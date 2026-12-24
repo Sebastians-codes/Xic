@@ -265,6 +265,18 @@ impl Page<'_> {
     }
 
     /// `label  - value +`, `w` wide in all.
+    /// A stepper whose value is typed after a press on it, `typing` now.
+    pub fn number(&mut self, r: Rect, value: &str, typing: bool, press: Act, act: impl Fn(bool) -> Act) {
+        self.stepper(r, "", value, act);
+        let middle = Rect::new(r.x + 24, r.y, r.w.saturating_sub(48), r.h);
+        if typing || self.over(press) {
+            let fill = if typing { N::field_tint() } else { N::press_tint() };
+            self.panel(middle, fill, 8.0);
+            self.text(middle, value, N::fg(), 12.0, HAlign::Center);
+        }
+        self.hit(middle, middle, press);
+    }
+
     pub fn stepper(&mut self, r: Rect, label: &str, value: &str, act: impl Fn(bool) -> Act) {
         let label_w = if label.is_empty() { 0 } else { self.fonts.measure(Family::Sans, label, 11.0, 1.5) + 8 };
         self.text(Rect::new(r.x, r.y, label_w + 12, r.h), label, N::dim(), 11.0, HAlign::Left);

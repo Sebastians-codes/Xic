@@ -10,7 +10,7 @@ use crate::ui::scene::{HAlign, Item};
 
 const COPY: u32 = 44;
 /// Lower than this, there is only room for what is asked most.
-const TALL: u32 = 340;
+const TALL: u32 = 390;
 
 /// What a copy can be made to fit, and whom that suits.
 const WAYS: [(Act, &str, &str); 4] = [
@@ -38,7 +38,7 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
         return;
     };
     let edit = p.edit(&of);
-    options(page, &edit, &of, Rect::new(r.x, y, r.w, said.y - y), r.h >= TALL);
+    options(page, p, &edit, &of, Rect::new(r.x, y, r.w, said.y - y), r.h >= TALL);
     if p.ask.is_some() {
         return;
     }
@@ -94,8 +94,39 @@ fn along(now: usize, up: bool, had: impl Fn(usize) -> bool, of: usize) -> usize 
     there.unwrap_or(now)
 }
 
+/// The size `now`, of a file that would have `own` MB, made larger or
+/// smaller; `None` is as good as it was recorded.
+pub fn sized(now: Option<u32>, own: u32, up: bool) -> Option<u32> {
+    let step = |m: u32| match m {
+        0..10 => 1,
+        10..100 => 5,
+        100..500 => 25,
+        _ => 100,
+    };
+    let now = now.unwrap_or(own).min(own);
+    let next = match up {
+        true => (now / step(now) + 1) * step(now),
+        false => {
+            let by = step(now.saturating_sub(1));
+            (now.saturating_sub(1) / by * by).max(1)
+        }
+    };
+    (next < own).then_some(next)
+}
+
+/// What a wanted size of `m` MB comes to.
+fn comes_to(m: u32, edit: &Edit, of: &Source) -> String {
+    let most = m as u64 * 1_000_000;
+    let best = Edit { quality: Quality::Best, ..edit.clone() }.bytes(of);
+    match () {
+        _ if best <= most => format!("It is only {} at its best", size(best)),
+        _ if edit.bytes(of) > most => "Too small for so long a video".into(),
+        _ => format!("No larger than {m} MB"),
+    }
+}
+
 /// How large the copy is to be, in all that means.
-fn options(page: &mut Page, edit: &Edit, of: &Source, r: Rect, tall: bool) {
+fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: bool) {
     let on = match edit.quality {
         Quality::Best => Some(0),
         Quality::Megabytes(m) => SIZES.iter().position(|s| *s == m).map(|k| k + 1),
@@ -104,11 +135,22 @@ fn options(page: &mut Page, edit: &Edit, of: &Source, r: Rect, tall: bool) {
     let ways: Vec<_> = WAYS.iter().map(|w| (w.1.to_string(), Some(w.0))).collect();
     page.choices(Rect::new(r.x, r.y, r.w, 32), &ways, on);
     let whom = match (on, edit.quality) {
+        _ if p.typing => "Type the MB it may have, then Enter".into(),
         (Some(k), _) => WAYS[k].2.to_string(),
-        (_, Quality::Megabytes(m)) => format!("No larger than the {m} MB you typed"),
+        (_, Quality::Megabytes(m)) => comes_to(m, edit, of),
         _ => "By the bitrate you set".into(),
     };
-    page.text(Rect::new(r.x, r.y + 36, r.w, 18), &whom, N::dim(), 12.0, HAlign::Left);
+    let at = Rect::new(r.x, r.y + 38, r.w, 30);
+    page.text(at, "File size", N::fg(), 13.0, HAlign::Left);
+    let value = match edit.quality {
+        _ if p.typing => format!("{}\u{2502} MB", p.typed),
+        Quality::Megabytes(m) => format!("{m} MB"),
+        _ => size(edit.bytes(of)),
+    };
+    page.number(Rect::new(at.right() - 164, at.y, 164, at.h), &value, p.typing, Act::TypeSize, Act::Exact);
+    if tall {
+        page.text(Rect::new(r.x, r.y + 70, r.w, 18), &whom, N::dim(), 12.0, HAlign::Left);
+    }
 
     // From small to as it was recorded.
     let sizes = HEIGHTS.len() + 1;
@@ -120,7 +162,7 @@ fn options(page: &mut Page, edit: &Edit, of: &Source, r: Rect, tall: bool) {
     let sized = |up: bool| act_of(along(size_now, up, had, sizes));
     let rated = |up: bool| Act::Rate(along(rate_now, up, |_| true, RATES.len()) as u8);
     let rate = format!("{} fps", edit.rate);
-    let y = r.y + 64;
+    let y = r.y + if tall { 94 } else { 70 };
     let y = match tall {
         true => {
             let row = |page: &mut Page, k: u32, label: &str| {
@@ -141,11 +183,14 @@ fn options(page: &mut Page, edit: &Edit, of: &Source, r: Rect, tall: bool) {
             let half = (r.w - 8) / 2;
             page.stepper(Rect::new(r.x, y, half, 30), "", &picture, sized);
             page.stepper(Rect::new(r.x + half + 8, y, half, 30), "", &rate, rated);
-            y + 36
+            y + 30
         }
     };
     let height = edit.height.unwrap_or(of.h).min(of.h);
     let (w, h) = if height == of.h { (of.w, of.h) } else { fit((of.w, of.h), (u32::MAX, height)) };
+    if !tall && p.typing {
+        return page.text(Rect::new(r.x, y + 2, r.w, 18), &whom, N::dim(), 12.0, HAlign::Left);
+    }
     let result = format!("{:.1} s  \u{b7}  {w}\u{d7}{h}  \u{b7}  about {}", edit.length(), size(edit.bytes(of)));
     page.text(Rect::new(r.x, y + 2, r.w, 18), &result, N::fg(), 12.0, HAlign::Left);
 }

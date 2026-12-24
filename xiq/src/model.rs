@@ -129,6 +129,9 @@ pub enum ClipAct {
     Rate(u8),
     /// 0: the best, else one of `view::SIZES`.
     Size(u8),
+    /// The exact file size a little larger or smaller, or to be typed.
+    Exact(bool),
+    TypeSize,
     Bits(bool),
     Copy,
     Make,

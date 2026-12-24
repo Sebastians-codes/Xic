@@ -351,6 +351,8 @@ the window under it would else be told of the clipboard in the middle of the
 drag, at which foot crashes. The clipboard is set by xiq itself, as `wl-copy`
 needs the keyboard xlip holds.
 
+A copy's exact size (`share.rs`) is stepped or typed after a press on it, which
+takes the keys (`Panel::typing`); without that press digits set it too.
 The words on xic's panel that asks what to record are `app/titles.rs`'s, as
 Alt+Tab's titles are; which and where is xic's to say (`choice`, `label`).
 What xic records (`xic_shell_v1` version 10) is told by `app/recording.rs`: a
