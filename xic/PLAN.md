@@ -314,11 +314,12 @@ xic/                     cargo workspace
   scripts/               check.sh dev.sh smoke.sh e2e.sh rehearse.sh mem.sh
                          tty-run.sh
   pipewire/              crate: PipeWire's native protocol for a program with
-                         one video stream (pure): pod/ (values), message.rs
+                         one video stream, or one listening (pure): pod/ (values), message.rs
                          (framing), event.rs, request.rs, parameter.rs
-                         (formats and buffers)
+                         (formats and buffers), registry.rs and graph.rs
+                         (who plays and what is linked), capture.rs, turn.rs
   clip/                  crate: a game's clip (pure): ring.rs (the last while,
-                         in memory), h264.rs, mp4.rs
+                         in memory), sound.rs, h264.rs, mp4.rs
   dbus/                  crate: D-Bus messages and login (pure): auth.rs,
                          message.rs, write.rs, read.rs, signature.rs
   wire/                  crate: the protocol on a socket (shareable with xiq)

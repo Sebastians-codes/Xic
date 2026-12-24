@@ -28,7 +28,8 @@ pub const SCREENCAST: Privileged = Privileged {
 /// the picture's size and which part of it to take, the pixels its input.
 pub const SHOT: &[&str] = &["/proc/self/exe", "shot"];
 /// Keeps a game's last seconds and saves them: this same program, told the
-/// connector, how many seconds, how many megabits each, and the game's title.
+/// connector, how many seconds, how many megabits each, whose sound, whether
+/// with the microphone, and the game's app id, process and title.
 pub const CLIP: &[&str] = &["/proc/self/exe", "clip"];
 /// Tells the user of a clip. Critical, or it would be held back until the game
 /// is over; it goes by itself.
@@ -39,6 +40,26 @@ pub const CLIP_SECONDS: u32 = 30;
 pub const CLIP_MEGABITS: u32 = 60;
 /// Pictures a second.
 pub const CLIP_RATE: u32 = 60;
+/// Whether clips have every program's sound, each on a track of its own to be
+/// chosen from later, only the game's, or none; and the user's voice.
+pub const CLIP_SOUND: ClipSound = ClipSound::All;
+pub const CLIP_MICROPHONE: bool = false;
+/// Tracks of sound a clip has at most: the game's, the microphone's, one each
+/// for other programs, and the last for those too many.
+pub const CLIP_TRACKS: usize = 8;
+/// Names programs give their sound that say nothing of whose it is.
+pub const NAMELESS: &[&str] = &[
+    "webrtc",
+    "alsa plug-in",
+    "alsa playback",
+    "chromium",
+    "playback",
+    "audio stream",
+    "libcanberra",
+    "sdl application",
+    "java",
+    "wine",
+];
 pub const PORTAL_VARIABLE: &str = "XIC_PORTAL";
 
 /// Has the user click the monitor to share, and prints its connector.
@@ -48,3 +69,22 @@ pub const POINTER_AREA: [&str; 1] = ["slurp"];
 pub const POINTER_POINT: [&str; 2] = ["slurp", "-p"];
 /// Captures the screen, or an area of it, into a picture.
 pub const CAPTURER: &str = "grim";
+
+/// Whose sound clips have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipSound {
+    None,
+    Game,
+    All,
+}
+
+impl ClipSound {
+    /// As the program that keeps clips is told it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            ClipSound::None => "off",
+            ClipSound::Game => "game",
+            ClipSound::All => "all",
+        }
+    }
+}

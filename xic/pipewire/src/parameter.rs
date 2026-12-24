@@ -37,8 +37,12 @@ const OPEN: u32 = 1 << 4;
 
 /// What the memory of a plane is; a buffer's parameter has a bit for each.
 pub mod memory {
+    /// In the buffer's own area.
+    pub const HERE: u32 = 1;
     pub const FILE: u32 = 2;
     pub const DMABUF: u32 = 3;
+    /// In memory the server shared.
+    pub const NAMED: u32 = 4;
 }
 
 /// The metadata with a picture's time and number, and its size.

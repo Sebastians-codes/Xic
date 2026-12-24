@@ -573,7 +573,7 @@ impl AppState {
             let steps = (self.scroll_acc / SCROLL_STEP).trunc();
             if steps != 0.0 {
                 self.scroll_acc -= steps * SCROLL_STEP;
-                self.xlip_move(steps as i32);
+                self.xlip_wheel(steps as i32);
             }
             return;
         }

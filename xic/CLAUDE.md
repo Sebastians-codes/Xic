@@ -354,7 +354,16 @@ it with a stand-in for cargo.
 is not tried again for that game. It asks for one capture at a time and encodes
 from that one buffer (`render/vulkan/video/`, on the compute and encode queues,
 never the game's), so nothing of it runs in the compositor but the capture. The
-`clip` crate is pure: the ring, H.264's units and the MP4. NVIDIA's encoder
+`clip` crate is pure: the ring, the sound beside it, H.264's units and the MP4.
+Its sound is heard on a thread of its own (`clip/hear.rs`, xidian), since
+encoding holds the other for milliseconds and a turn missed is a gap. It is
+one node of eight pairs (`backend/pipewire/ears.rs`), asynchronous and passive,
+so that no program that plays waits for it; whose a stream is `clip/whose.rs`
+says. What a turn's clock says of itself varies by milliseconds: `clip::sound`
+follows it evened out, or samples are lost. A node's later news come without
+its properties, which the change mask tells. A bare private `pipewire` gives
+streams no ports, so the sound's own test (`--features hw`, `backend::clip::hear`)
+plays two quiet tones on the session's server. NVIDIA's encoder
 refuses rate control without an H.264 layer info chained, empty as it is.
 
 ## Opening windows again

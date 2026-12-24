@@ -1,5 +1,5 @@
-//! What the server says to a program with one stream: the core's messages
-//! and those of the stream's node. A descriptor stays its index among those
+//! What the server says to a program with one stream: the core's messages,
+//! the registry's and those of the stream's node. A descriptor stays its index among those
 //! that came with the message.
 
 use crate::Malformed;
@@ -60,6 +60,10 @@ pub enum Core<'a> {
     RemoveMemory {
         id: u32,
     },
+    /// Our object `id` is no more, and its number free.
+    Gone {
+        id: u32,
+    },
     /// Nothing a stream acts on.
     Other,
 }
@@ -87,6 +91,9 @@ impl<'a> Core<'a> {
                     text: from.string()?.unwrap_or(""),
                 }
             }
+            4 => Core::Gone {
+                id: from.int()? as u32,
+            },
             // With the properties, or as older servers say it.
             5 | 8 => Core::Bound {
                 id: from.int()? as u32,
@@ -117,7 +124,26 @@ pub struct Buffer {
     pub area: Area,
     /// Each piece of metadata: its type and size.
     pub metas: Vec<(u32, u32)>,
-    pub planes: usize,
+    pub planes: Vec<Held>,
+}
+
+/// Where a plane is, if the server has memory for it: `at` is in the
+/// buffer's own area or names memory it shared, as `kind` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// See [`crate::parameter::memory`].
+    pub kind: u32,
+    pub at: u32,
+    pub offset: u32,
+    pub size: u32,
+}
+
+/// The ports a node of ours has: all go one way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ports {
+    /// 0 in, 1 out.
+    pub way: i32,
+    pub count: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,8 +192,27 @@ pub enum Node<'a> {
 }
 
 impl<'a> Node<'a> {
-    pub fn parse(opcode: u8, mut from: Reader<'a>) -> Result<Self, Malformed> {
+    /// For a node with one port, going out.
+    pub fn parse(opcode: u8, from: Reader<'a>) -> Result<Self, Malformed> {
+        let ports = Ports { way: 1, count: 1 };
+        Self::parse_of(ports, opcode, from).map(|(_, node)| node)
+    }
+
+    /// Also the port it is about, 0 where it is about none.
+    pub fn parse_of(
+        ports: Ports,
+        opcode: u8,
+        mut from: Reader<'a>,
+    ) -> Result<(u32, Self), Malformed> {
         let from = &mut from;
+        let at = match opcode {
+            7..=9 | 11 => port(from, ports)?,
+            _ => 0,
+        };
+        Self::read(opcode, from).map(|node| (at, node))
+    }
+
+    fn read(opcode: u8, from: &mut Reader<'a>) -> Result<Self, Malformed> {
         Ok(match opcode {
             0 => Node::Transport {
                 start: descriptor(from)?,
@@ -183,7 +228,6 @@ impl<'a> Node<'a> {
                 Node::Command(command.id)
             }
             7 => {
-                port(from)?;
                 let id = from.id()?;
                 from.int()?;
                 let value = from.value()?;
@@ -215,16 +259,16 @@ impl<'a> Node<'a> {
     }
 }
 
-/// The direction and number of a port: we have one, so any other is wrong.
-fn port(from: &mut Reader<'_>) -> Result<(), Malformed> {
-    match (from.int()?, from.int()?) {
-        (1, 0) => Ok(()),
-        _ => Err(Malformed("a port we do not have")),
+/// The direction and number of a port of ours; any other is wrong.
+fn port(from: &mut Reader<'_>, ports: Ports) -> Result<u32, Malformed> {
+    let (way, id) = (from.int()?, from.int()?);
+    match way == ports.way && (0..ports.count).contains(&id) {
+        true => Ok(id as u32),
+        false => Err(Malformed("a port we do not have")),
     }
 }
 
 fn mix(from: &mut Reader<'_>) -> Result<u32, Malformed> {
-    port(from)?;
     Ok(from.int()? as u32)
 }
 
@@ -245,14 +289,20 @@ fn buffer(from: &mut Reader<'_>) -> Result<Buffer, Malformed> {
     let metas = (0..parts(from)?)
         .map(|_| Ok((from.id()?, from.int()? as u32)))
         .collect::<Result<_, _>>()?;
-    let planes = parts(from)?;
-    for _ in 0..planes {
-        from.id()?;
-        // What the plane is, its flags, where it begins and its size.
-        for _ in 0..4 {
+    let planes = (0..parts(from)?)
+        .map(|_| {
+            let kind = from.id()?;
+            let at = from.int()? as u32;
+            // Its flags.
             from.int()?;
-        }
-    }
+            Ok(Held {
+                kind,
+                at,
+                offset: from.int()? as u32,
+                size: from.int()? as u32,
+            })
+        })
+        .collect::<Result<_, _>>()?;
     Ok(Buffer {
         area,
         metas,

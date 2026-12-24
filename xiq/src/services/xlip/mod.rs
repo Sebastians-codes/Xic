@@ -4,7 +4,9 @@
 
 pub mod edit;
 pub mod keep;
+pub mod sound;
 pub mod store;
+pub mod voice;
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -18,6 +20,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use edit::{Edit, Source};
 use keep::Kept;
+use sound::{Gains, Player, Waves};
 
 /// A clip's still, in the shape of most screens.
 pub const STILL: (u32, u32) = (512, 320);
@@ -33,6 +36,8 @@ pub enum Done {
     /// What the clip is and a still of it; `None` if it cannot be read.
     Clip { path: PathBuf, found: Option<(Source, Pixels)> },
     Strip { path: PathBuf, px: Pixels },
+    /// What its tracks sound like.
+    Waves { path: PathBuf, waves: Waves },
     /// A picture of the player `turn` at `at` seconds into the clip.
     Frame { turn: u64, at: f64, px: Pixels },
     /// The player `turn` has come to its end.
@@ -104,12 +109,20 @@ fn probed(text: &str) -> Option<Source> {
     let side = |name: &str| video[name].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
     let number = |name: &str| v["format"][name].as_str()?.parse::<f64>().ok();
     let length = number("duration").filter(|l| l.is_finite() && *l > 0.0)?;
-    Some(Source { length, w: side("width")?, h: side("height")?, sound: of("audio").is_some(), bytes: number("size")? as u64 })
+    let heard: Vec<_> = streams.iter().filter(|s| s["codec_type"] == "audio").collect();
+    let named = |s: &&serde_json::Value| {
+        // Other programs' files say nothing worth showing there.
+        let name = s["tags"]["handler_name"].as_str().filter(|n| !n.is_empty() && !n.contains("Handler"));
+        name.unwrap_or("Sound").to_string()
+    };
+    let tracks = heard.iter().map(named).collect();
+    let plain = heard.iter().any(|s| s["codec_name"].as_str().is_some_and(|c| c.starts_with("pcm")));
+    Some(Source { length, w: side("width")?, h: side("height")?, tracks, plain, bytes: number("size")? as u64 })
 }
 
 fn probe(path: &Path) -> Option<Source> {
     let mut ask = command("ffprobe");
-    ask.args(["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration,size", "-of", "json"]).arg(path);
+    ask.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_tags=handler_name:format=duration,size", "-of", "json"]).arg(path);
     probed(&String::from_utf8(output(ask)?).ok()?)
 }
 
@@ -148,8 +161,11 @@ fn cache(path: &Path) -> Option<PathBuf> {
     Some(base.join(format!("xiq/xlip/{:016x}.raw", h.finish())))
 }
 
-/// A cache file: the clip's numbers, then the still.
+/// A cache file: the clip's numbers, then the still, then its tracks' names, a
+/// line each.
 const NUMBERS: usize = 32;
+/// What the last number says at least; less was written by an older xiq.
+const FORM: u64 = 2;
 
 fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
     let mut all = Vec::with_capacity(NUMBERS + still.len());
@@ -157,19 +173,26 @@ fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
     all.extend(of.bytes.to_le_bytes());
     all.extend(of.w.to_le_bytes());
     all.extend(of.h.to_le_bytes());
-    all.extend(u64::from(of.sound).to_le_bytes());
+    all.extend((FORM + u64::from(of.plain)).to_le_bytes());
     all.extend(still);
+    for name in &of.tracks {
+        all.extend(name.replace('\n', " ").as_bytes());
+        all.push(b'\n');
+    }
     all
 }
 
 fn unpack(all: &[u8]) -> Option<(Source, &[u8])> {
-    let (numbers, still) = all.split_at_checked(NUMBERS)?;
-    if still.len() != (STILL.0 * STILL.1 * 4) as usize {
-        return None;
-    }
+    let (numbers, rest) = all.split_at_checked(NUMBERS)?;
+    let (still, names) = rest.split_at_checked((STILL.0 * STILL.1 * 4) as usize)?;
+    let tracks = std::str::from_utf8(names).ok()?.lines().map(String::from).collect();
     let long = |at: usize| numbers[at..at + 8].try_into().map(u64::from_le_bytes).ok();
     let sizes = long(16)?;
-    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, sound: long(24)? != 0 };
+    let form = long(24)?;
+    if !(FORM..=FORM + 1).contains(&form) || !(names.is_empty() || names.ends_with(b"\n")) {
+        return None;
+    }
+    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, plain: form > FORM };
     Some((of, still))
 }
 
@@ -213,6 +236,16 @@ enum Job {
     Strip(PathBuf, Source),
 }
 
+/// What is to be played: of the clip at `path`, from `at` on.
+pub struct Play {
+    pub path: PathBuf,
+    pub of: Source,
+    pub edit: Edit,
+    pub at: f64,
+    /// Of the pictures.
+    pub size: (u32, u32),
+}
+
 pub struct Worker {
     jobs: Sender<Job>,
     rx: Receiver<Done>,
@@ -220,6 +253,8 @@ pub struct Worker {
     tell: Tell,
     /// The player wanted last; the others stop.
     turn: Arc<AtomicU64>,
+    /// How loud what plays is.
+    pub gains: Gains,
     /// The copy under way, to be stopped.
     making: Option<Arc<AtomicBool>>,
 }
@@ -250,14 +285,18 @@ impl Worker {
                     }
                     Job::Strip(path, of) => {
                         if let Some(px) = strip(&path, &of) {
-                            telling.say(Done::Strip { path, px: Arc::new(pixels(&px)) });
+                            telling.say(Done::Strip { path: path.clone(), px: Arc::new(pixels(&px)) });
+                        }
+                        if !of.tracks.is_empty() {
+                            let waves = Arc::new(sound::waves(&path, &of));
+                            telling.say(Done::Waves { path, waves });
                         }
                     }
                 }
             }
         };
         std::thread::Builder::new().name("xiq-xlip".into()).spawn(work).ok()?;
-        Some(Worker { jobs, rx, wake, tell, turn: Arc::default(), making: None })
+        Some(Worker { jobs, rx, wake, tell, turn: Arc::default(), gains: Gains::default(), making: None })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -284,12 +323,14 @@ impl Worker {
         self.turn.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// Plays `edit` of `path` from `at`, or shows only the picture there.
-    /// Returns the turn its pictures are of.
-    pub fn play(&self, path: PathBuf, edit: &Edit, at: f64, size: (u32, u32), only_one: bool) -> u64 {
+    /// Plays it, or shows only the picture there. Returns the turn its
+    /// pictures are of.
+    pub fn play(&self, what: Play, only_one: bool) -> u64 {
         let turn = self.stop();
-        let (wanted, tell, edit) = (self.turn.clone(), self.tell.clone(), edit.clone());
+        let (wanted, tell, gains) = (self.turn.clone(), self.tell.clone(), self.gains.clone());
+        gains.set(&what.edit.voices);
         let play = move || {
+            let Play { path, of, edit, at, size } = what;
             let still_wanted = || wanted.load(Ordering::Relaxed) == turn;
             if only_one {
                 if let Some(px) = still(&path, at, size) {
@@ -300,7 +341,17 @@ impl Worker {
             let mut command = command("ffmpeg");
             command.args(edit.playing(&path, at, size, PLAY_RATE)).stdout(Stdio::piped());
             if let Ok(child) = command.spawn() {
-                show(child, &edit, at, size, still_wanted, |at, px| tell.say(Done::Frame { turn, at, px }));
+                let player = Player::new(&path, &edit, &of, at);
+                std::thread::scope(|threads| {
+                    // With the first picture, so that both begin together.
+                    let mut player = player;
+                    let begin = || {
+                        if let Some(player) = player.take() {
+                            threads.spawn(|| player.play(&gains, |s| edit.place(at, s), still_wanted));
+                        }
+                    };
+                    show(child, &edit, at, size, still_wanted, begin, |at, px| tell.say(Done::Frame { turn, at, px }));
+                });
             }
             tell.say(Done::Played { turn });
         };
@@ -344,9 +395,12 @@ impl Drop for Worker {
     }
 }
 
+/// How long after it is handed over a sound is heard: the pictures wait for it.
+const LAG: Duration = Duration::from_millis(60);
+
 /// Hands on each picture `child` writes when it is due, for as long as it is
 /// wanted.
-fn show(mut child: Child, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut say: impl FnMut(f64, Pixels) -> bool) {
+fn show(mut child: Child, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut begin: impl FnMut(), mut say: impl FnMut(f64, Pixels) -> bool) {
     let mut bytes = vec![0u8; (w * h * 4) as usize];
     let mut start = None;
     if let Some(mut out) = child.stdout.take() {
@@ -355,7 +409,8 @@ fn show(mut child: Child, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl
                 break;
             }
             let shown = n as f64 / PLAY_RATE as f64;
-            let due = *start.get_or_insert_with(Instant::now) + Duration::from_secs_f64(shown);
+            begin();
+            let due = *start.get_or_insert_with(|| Instant::now() + LAG) + Duration::from_secs_f64(shown);
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
             let Some(place) = edit.place(at, shown) else { break };
             if !wanted() || !say(place, Arc::new(pixels(&bytes))) {

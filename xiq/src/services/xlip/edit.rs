@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use super::voice::Voice;
+
 /// Heights a copy can have; those not below the clip's own are left out.
 pub const HEIGHTS: [u32; 3] = [1440, 1080, 720];
 pub const SPEEDS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
@@ -17,13 +19,31 @@ const SHARE: f64 = 0.94;
 const LEAST_BITS: f64 = 100_000.0;
 
 /// A clip as it was saved.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Source {
     pub length: f64,
     pub w: u32,
     pub h: u32,
-    pub sound: bool,
+    /// Whose sound each of its tracks is, the game's first.
+    pub tracks: Vec<String>,
+    /// They are as they were recorded, which not every program plays.
+    pub plain: bool,
     pub bytes: u64,
+}
+
+/// Adds the part `a` to `b`; parts that touch become one.
+fn join(parts: &mut Vec<(f64, f64)>, mut a: f64, mut b: f64) {
+    let mut joined = Vec::new();
+    for &(x, y) in parts.iter() {
+        if y < a || x > b {
+            joined.push((x, y));
+        } else {
+            (a, b) = (a.min(x), b.max(y));
+        }
+    }
+    joined.push((a, b));
+    joined.sort_by(|p, q| p.0.total_cmp(&q.0));
+    *parts = joined;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,11 +66,37 @@ pub struct Edit {
     pub height: Option<u32>,
     pub rate: u32,
     pub quality: Quality,
+    /// For each of the clip's tracks.
+    pub voices: Vec<Voice>,
 }
 
 impl Edit {
+    /// With the first track alone: the others may be of people who do not
+    /// know that they are in a clip.
     pub fn none(of: &Source) -> Self {
-        Edit { start: 0.0, end: of.length, cuts: Vec::new(), speed: 1.0, height: None, rate: 60, quality: Quality::Best }
+        let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0, ..Voice::default() }).collect();
+        Edit { start: 0.0, end: of.length, cuts: Vec::new(), speed: 1.0, height: None, rate: 60, quality: Quality::Best, voices }
+    }
+
+    /// The clip's file will do as it is: nothing is asked for, and all in it
+    /// can be played anywhere and is meant to be heard.
+    pub fn is_the_file(&self, of: &Source) -> bool {
+        self.is_none(of) && of.tracks.len() <= 1 && !of.plain
+    }
+
+    /// The pictures are the clip's own.
+    fn keeps_pictures(&self, of: &Source) -> bool {
+        Edit { voices: Vec::new(), ..self.clone() } == Edit { voices: Vec::new(), ..Edit::none(of) }
+    }
+
+    /// The tracks to be heard, and how loud.
+    fn heard(&self) -> Vec<(usize, &Voice)> {
+        self.voices.iter().enumerate().filter(|(_, v)| v.on && v.volume > 0).collect()
+    }
+
+    /// Bits a second the sound takes.
+    fn sound(&self) -> f64 {
+        if self.heard().is_empty() { 0.0 } else { SOUND }
     }
 
     /// Nothing is asked for: the clip itself will do.
@@ -70,21 +116,12 @@ impl Edit {
     /// Leaves out what lies between `a` and `b`, unless too little would be
     /// left. Cuts that touch become one.
     pub fn cut(&mut self, a: f64, b: f64) -> bool {
-        let (mut a, mut b) = (a.min(b).max(self.start), a.max(b).min(self.end));
+        let (a, b) = (a.min(b).max(self.start), a.max(b).min(self.end));
         if b - a < LEAST {
             return false;
         }
-        let mut cuts = Vec::new();
-        for &(x, y) in &self.cuts {
-            if y < a || x > b {
-                cuts.push((x, y));
-            } else {
-                (a, b) = (a.min(x), b.max(y));
-            }
-        }
-        cuts.push((a, b));
-        cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
-        let before = std::mem::replace(&mut self.cuts, cuts);
+        let before = self.cuts.clone();
+        join(&mut self.cuts, a, b);
         if self.kept().is_empty() {
             self.cuts = before;
             return false;
@@ -122,9 +159,8 @@ impl Edit {
         match self.quality {
             Quality::Megabits(m) => m as f64 * 1e6,
             Quality::Megabytes(m) => {
-                let sound = if of.sound { SOUND } else { 0.0 };
                 let all = m as f64 * 8e6 * SHARE / self.length().max(LEAST);
-                (all - sound).clamp(LEAST_BITS, own.max(LEAST_BITS))
+                (all - self.sound()).clamp(LEAST_BITS, own.max(LEAST_BITS))
             }
             Quality::Best => {
                 // As many for each pixel as the clip has.
@@ -136,27 +172,44 @@ impl Edit {
 
     /// About how large the file gets.
     pub fn bytes(&self, of: &Source) -> u64 {
-        if self.is_none(of) {
+        if self.keeps_pictures(of) {
             return of.bytes;
         }
-        let sound = if of.sound { SOUND } else { 0.0 };
-        ((self.bits(of) + sound) * self.length() / 8.0) as u64
+        ((self.bits(of) + self.sound()) * self.length() / 8.0) as u64
+    }
+
+    /// The voices wanted as one sound, `[m]`.
+    fn mixed(&self, of: &Source) -> String {
+        let heard = self.heard();
+        let mut graph = String::new();
+        let mut together = String::new();
+        for (n, (k, voice)) in heard.iter().enumerate() {
+            graph += &format!("[0:a:{k}]{}[s{n}];", voice.filter(of.length));
+            together += &format!("[s{n}]");
+        }
+        // Too loud together, they are held back rather than cut off.
+        graph + &format!("{together}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.97:level=0[m]", heard.len())
     }
 
     /// The parts put together, faster or slower, at the size and rate asked.
     fn filter(&self, of: &Source) -> String {
         let kept = self.kept();
+        let sound = !self.heard().is_empty();
         let mut graph = String::new();
         let mut joined = String::new();
+        if sound {
+            let parts: String = (0..kept.len()).map(|i| format!("[m{i}]")).collect();
+            graph = format!("{};[m]asplit={}{parts};", self.mixed(of), kept.len());
+        }
         for (i, (a, b)) in kept.iter().enumerate() {
             graph += &format!("[0:v]trim={a:.3}:{b:.3},setpts=(PTS-STARTPTS)/{}[v{i}];", self.speed);
             joined += &format!("[v{i}]");
-            if of.sound {
-                graph += &format!("[0:a]atrim={a:.3}:{b:.3},asetpts=PTS-STARTPTS{}[a{i}];", tempo(self.speed));
+            if sound {
+                graph += &format!("[m{i}]atrim={a:.3}:{b:.3},asetpts=PTS-STARTPTS{}[a{i}];", tempo(self.speed));
                 joined += &format!("[a{i}]");
             }
         }
-        let (sound, out) = if of.sound { (1, "[a]") } else { (0, "") };
+        let (sound, out) = if sound { (1, "[a]") } else { (0, "") };
         graph += &format!("{joined}concat=n={}:v=1:a={sound}[j]{out};[j]fps={}", kept.len(), self.rate);
         if let Some(h) = self.height.filter(|&h| h < of.h) {
             // Even, and in the clip's own shape.
@@ -172,9 +225,24 @@ impl Edit {
         let bits = (self.bits(of) * less).max(LEAST_BITS) as u64;
         let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i"].map(String::from).into();
         args.push(from.to_string_lossy().into());
+        let sound = !self.heard().is_empty();
+        let encoded = ["-c:a", "aac", "-b:a", "160k"].map(String::from);
+        let file = ["-movflags", "+faststart", "-f", "mp4"].map(String::from);
+        if self.keeps_pictures(of) {
+            // Only the sound is made anew: that takes no time to speak of.
+            args.extend(["-map", "0:v:0", "-c:v", "copy"].map(String::from));
+            if sound {
+                args.extend(["-filter_complex".into(), self.mixed(of), "-map".into(), "[m]".into()]);
+                args.extend(encoded);
+            }
+            args.extend(file);
+            args.push(to.to_string_lossy().into());
+            return args;
+        }
         args.extend(["-filter_complex".into(), self.filter(of), "-map".into(), "[v]".into()]);
-        if of.sound {
-            args.extend(["-map", "[a]", "-c:a", "aac", "-b:a", "160k"].map(String::from));
+        if sound {
+            args.extend(["-map".into(), "[a]".into()]);
+            args.extend(encoded);
         }
         let encoder: &[&str] = match gpu {
             true => &["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-multipass", "qres", "-rc", "vbr", "-spatial-aq", "1"],
@@ -182,7 +250,7 @@ impl Edit {
         };
         args.extend(encoder.iter().map(|s| s.to_string()));
         args.extend(["-b:v".into(), bits.to_string(), "-maxrate".into(), (bits * 5 / 4).to_string(), "-bufsize".into(), (bits * 2).to_string()]);
-        args.extend(["-movflags", "+faststart", "-f", "mp4"].map(String::from));
+        args.extend(file);
         args.push(to.to_string_lossy().into());
         args
     }
@@ -221,6 +289,32 @@ impl Edit {
         let mut args: Vec<String> = ["-nostdin", "-loglevel", "error", "-ss"].map(String::from).into();
         args.extend([format!("{at:.3}"), "-i".into(), clip.to_string_lossy().into(), "-filter_complex".into(), graph]);
         args.extend(["-map", "[v]", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"].map(String::from));
+        args
+    }
+
+    /// What ffmpeg is told to play the sound of the edit from `at`: all
+    /// `tracks` side by side, two channels each, for whoever plays them to
+    /// make each as loud as it is wanted at the moment.
+    pub fn hearing(&self, clip: &Path, at: f64, tracks: usize) -> Vec<String> {
+        let mut graph = String::new();
+        let mut side = String::new();
+        for k in 0..tracks {
+            graph += &format!("[0:a:{k}]aresample=48000,aformat=channel_layouts=stereo[s{k}];");
+            side += &format!("[s{k}]");
+        }
+        let parts = self.from(at);
+        let names: String = (0..parts.len()).map(|i| format!("[m{i}]")).collect();
+        let merge = if tracks > 1 { format!("amerge=inputs={tracks}") } else { "anull".into() };
+        graph += &format!("{side}{merge},asplit={}{names};", parts.len());
+        let mut joined = String::new();
+        for (i, (a, b)) in parts.iter().enumerate() {
+            graph += &format!("[m{i}]atrim={a:.3}:{b:.3},asetpts=PTS-STARTPTS{}[a{i}];", tempo(self.speed));
+            joined += &format!("[a{i}]");
+        }
+        graph += &format!("{joined}concat=n={}:v=0:a=1[a]", parts.len());
+        let mut args: Vec<String> = ["-nostdin", "-loglevel", "error", "-ss"].map(String::from).into();
+        args.extend([format!("{at:.3}"), "-i".into(), clip.to_string_lossy().into(), "-filter_complex".into(), graph]);
+        args.extend(["-map", "[a]", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"].map(String::from));
         args
     }
 
@@ -272,11 +366,48 @@ pub fn name(clip: &str, edit: &Edit, of: &Source) -> String {
 mod tests {
     use super::*;
 
-    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, sound: false, bytes: 225_000_000 };
+    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), plain: false, bytes: 225_000_000 };
+
+    fn of() -> Source {
+        OF
+    }
+
+    /// With a game's sound, a chat's and music.
+    fn heard() -> Source {
+        Source { tracks: ["A game", "Discord", "Spotify"].map(String::from).into(), plain: true, ..of() }
+    }
+
+    #[test]
+    fn a_clip_is_shared_with_the_game_s_sound_alone_unless_more_is_asked_for() {
+        let of = heard();
+        let mut edit = Edit::none(&of);
+        // The file has the others in it, so it never goes out as it is.
+        assert!(edit.is_none(&of) && !edit.is_the_file(&of));
+        let args = |edit: &Edit| edit.arguments(&of, Path::new("a"), Path::new("b"), true, 1.0).join(" ");
+        assert!(args(&edit).contains("[0:a:0]") && !args(&edit).contains("[0:a:1]"));
+        assert!(args(&edit).contains("-c:v copy"));
+        edit.voices[2] = Voice { volume: 40, ..Voice::default() };
+        assert!(args(&edit).contains("[0:a:2]volume=0.40") && !args(&edit).contains("[0:a:1]"));
+        edit.speed = 2.0;
+        assert!(args(&edit).contains("[0:a:2]") && !args(&edit).contains("-c:v copy"));
+    }
+
+    #[test]
+    fn with_every_voice_off_the_copy_has_no_sound() {
+        let of = heard();
+        let mut edit = Edit::none(&of);
+        edit.voices.iter_mut().for_each(|v| v.on = false);
+        for speed in [1.0, 2.0] {
+            edit.speed = speed;
+            let args = edit.arguments(&of, Path::new("a"), Path::new("b"), true, 1.0).join(" ");
+            assert!(!args.contains("0:a") && !args.contains("aac"), "{args}");
+        }
+    }
 
     #[test]
     fn untouched_it_is_the_clip_itself() {
         let edit = Edit::none(&OF);
+        assert!(edit.is_the_file(&OF));
         assert!(edit.is_none(&OF));
         assert_eq!((edit.length(), edit.bytes(&OF)), (30.0, OF.bytes));
         assert_eq!(name("a", &edit, &OF), "a");

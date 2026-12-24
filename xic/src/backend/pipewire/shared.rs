@@ -21,6 +21,10 @@ pub struct Shared {
     count: usize,
 }
 
+// SAFETY: a mapping is the process's, not a thread's: it is unmapped once, by
+// whoever has it last, and all access to it is atomic.
+unsafe impl Send for Shared {}
+
 fn page() -> usize {
     // SAFETY: asks for a constant of the system.
     let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };

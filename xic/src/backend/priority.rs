@@ -33,8 +33,9 @@ fn nice() -> io::Result<i32> {
     }
 }
 
-/// Puts the calling thread ahead of normal ones from now on.
-fn raise() -> io::Result<()> {
+/// Puts the calling thread ahead of normal ones from now on, whatever it is:
+/// for one of another program of ours, which has no loop.
+pub fn raise() -> io::Result<()> {
     // First, so that nothing is ever started from a thread put ahead without
     // it.
     let normal = libc::sched_param { sched_priority: 0 };

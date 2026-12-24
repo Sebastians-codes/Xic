@@ -3,27 +3,22 @@
 
 use super::*;
 use crate::model::ClipAct as Act;
-use crate::services::xlip::edit::{Quality, HEIGHTS, RATES, SPEEDS};
-use crate::services::xlip::keep::days_left;
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
 pub const F: u32 = 12; // fillets into the screen edge
 pub const PAD: u32 = 24;
-const TITLE_H: u32 = 18;
-const ROW: u32 = 26;
-const GAP: u32 = 10;
-/// The editor's column beside the player.
-const EDIT_W: u32 = 504;
-const LABEL_W: u32 = 76;
-const CARD_H: u32 = 84;
-const SLIM: f32 = 92.0;
-const WIDE: f32 = 134.0;
-const EDGE_FADE: u32 = 60;
+pub const ROW: u32 = 28;
+/// The column beside the player.
+const COLUMN: u32 = 312;
+const BAR: u32 = 32;
+/// What is under the tabs.
+const CONTENT: u32 = 184;
 /// File sizes to choose from, in MB: what Discord takes free, and with its
 /// plans, and one between.
 pub const SIZES: [u32; 3] = [10, 20, 50];
-const TOP: u32 = PAD + TITLE_H + GAP;
+/// Whose sound can be recorded, as xic calls it and as the user does.
+pub const SOUNDS: [(&str, &str); 3] = [("all", "All"), ("game", "Game"), ("off", "Off")];
 
 /// The recorder's settings, as xic tells them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,6 +27,9 @@ pub struct Recorder {
     pub key: String,
     pub seconds: String,
     pub megabits: String,
+    /// Whose sound: "all", "game" or "off".
+    pub sound: String,
+    pub microphone: bool,
 }
 
 /// Where everything is, for a screen.
@@ -48,11 +46,11 @@ pub struct Shape {
 impl Shape {
     pub fn new(sw: u32) -> Self {
         let inner = sw.saturating_sub(40 + 2 * PAD).clamp(840, STRIP * STRIP_STILL.0);
-        let pw = inner - EDIT_W - 24;
-        let player = Rect::new(F + PAD, TOP, pw, (pw * 5 / 8).max(290));
+        let pw = inner - COLUMN - 24;
+        let player = Rect::new(F + PAD, PAD, pw, (pw * 5 / 8).max(360));
         let strip_h = STRIP_STILL.1 * inner / (STRIP * STRIP_STILL.0);
-        let strip = Rect::new(F + PAD, player.bottom() + 14, inner, strip_h);
-        let h = strip.bottom() + 8 + ROW + 8 + CARD_H + 16 + ROW + PAD;
+        let strip = Rect::new(F + PAD, player.bottom() + 16, inner, strip_h);
+        let h = strip.bottom() + 14 + BAR + 12 + CONTENT + PAD;
         Shape { w: inner + 2 * PAD, h, player, strip }
     }
 
@@ -64,6 +62,21 @@ impl Shape {
 
     fn low_strip(&self) -> Rect {
         Rect::new(self.strip.x, self.h - PAD - ROW - 8 - self.strip.h, self.strip.w, self.strip.h)
+    }
+
+    /// With what is before the lanes left of the strip, which is as much
+    /// smaller all around, so that it shows the same.
+    pub fn mixing(&self) -> Self {
+        let w = self.strip.w - mixer::HEAD;
+        let strip = Rect::new(self.strip.x + mixer::HEAD, self.strip.y, w, self.strip.h * w / self.strip.w);
+        Shape { strip, ..*self }
+    }
+
+    /// Where on the strip the seconds `a` to `b` are.
+    pub fn part(&self, of: &Source, a: f64, b: f64) -> Rect {
+        let r = self.strip;
+        let x = |t: f64| r.x + (t / of.length * r.w as f64).round().clamp(0.0, r.w as f64) as u32;
+        Rect::new(x(a), r.y, x(b).saturating_sub(x(a)), r.h)
     }
 
     /// The clip's picture in the player, in its own shape.
@@ -120,15 +133,15 @@ pub fn date_at(stem: &str) -> Option<usize> {
 }
 
 /// The items and targets being gathered.
-struct Page<'a> {
-    items: Vec<Item>,
+pub struct Page<'a> {
+    pub items: Vec<Item>,
     hits: Vec<Hit>,
     hover: Option<Target>,
-    fonts: &'a FontSet,
+    pub fonts: &'a FontSet,
 }
 
 impl Page<'_> {
-    fn text(&mut self, rect: Rect, text: &str, color: N::Rgba, size: f32, halign: HAlign) {
+    pub fn text(&mut self, rect: Rect, text: &str, color: N::Rgba, size: f32, halign: HAlign) {
         let tracking: f32 = if size == 11.0 && halign == HAlign::Left { 1.5 } else { 0.0 };
         // Spaced letters are wider than `elide` counts.
         let room = rect.w.saturating_sub(text.chars().count() as u32 * tracking.ceil() as u32);
@@ -136,24 +149,24 @@ impl Page<'_> {
         self.items.push(Item::Text { rect, text, color, size, family: Family::Sans, tracking, halign, valign: Align::Center, clip: false, tag: None });
     }
 
-    fn panel(&mut self, rect: Rect, color: N::Rgba, radius: f32) {
+    pub fn panel(&mut self, rect: Rect, color: N::Rgba, radius: f32) {
         if rect.w > 0 && rect.h > 0 {
             self.items.push(Item::Panel { rect, style: Style::default().bg(color).radius(radius), tag: None });
         }
     }
 
-    fn hit(&mut self, area: Rect, track: Rect, act: Act) {
+    pub fn hit(&mut self, area: Rect, track: Rect, act: Act) {
         if area.w > 0 {
             self.hits.push(Hit { area, track, target: Target::Clip(act) });
         }
     }
 
-    fn over(&self, act: Act) -> bool {
+    pub fn over(&self, act: Act) -> bool {
         self.hover == Some(Target::Clip(act))
     }
 
     /// Choices side by side; those with no act cannot be had.
-    fn choices(&mut self, r: Rect, of: &[(String, Option<Act>)], on: Option<usize>) {
+    pub fn choices(&mut self, r: Rect, of: &[(String, Option<Act>)], on: Option<usize>) {
         self.panel(r, N::track(), r.h as f32 / 2.0);
         let each = r.w / of.len().max(1) as u32;
         for (k, (label, act)) in of.iter().enumerate() {
@@ -175,7 +188,7 @@ impl Page<'_> {
         }
     }
 
-    fn button(&mut self, r: Rect, label: &str, act: Act, strong: bool) {
+    pub fn button(&mut self, r: Rect, label: &str, act: Act, strong: bool) {
         let fill = match (strong, self.over(act)) {
             (true, _) => N::accent(),
             (_, true) => N::press_tint(),
@@ -187,8 +200,17 @@ impl Page<'_> {
         self.hit(r, r, act);
     }
 
+    pub fn switch(&mut self, r: Rect, on: bool, act: Act) {
+        let at = Rect::new(r.right() - 38, r.y + (r.h - 20) / 2, 38, 20);
+        let fill = if on { N::accent() } else if self.over(act) { N::dot() } else { N::track() };
+        self.panel(at, fill, 10.0);
+        let x = if on { at.right() as f32 - 17.0 } else { at.x as f32 + 3.0 };
+        self.items.push(Item::Pill { x, y: at.y as f32 + 3.0, w: 14.0, h: 14.0, color: if on { N::on_accent() } else { N::fg() } });
+        self.hit(at, at, act);
+    }
+
     /// `label  - value +`, `w` wide in all.
-    fn stepper(&mut self, r: Rect, label: &str, value: &str, act: impl Fn(bool) -> Act) {
+    pub fn stepper(&mut self, r: Rect, label: &str, value: &str, act: impl Fn(bool) -> Act) {
         let label_w = if label.is_empty() { 0 } else { self.fonts.measure(Family::Sans, label, 11.0, 1.5) + 8 };
         self.text(Rect::new(r.x, r.y, label_w + 12, r.h), label, N::dim(), 11.0, HAlign::Left);
         let pill = Rect::new(r.x + label_w, r.y, r.w.saturating_sub(label_w), r.h);
@@ -213,41 +235,30 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, ext
         let low = Shape { strip: shape.low_strip(), ..shape };
         player(&mut page, p, &shape);
         strip(&mut page, p, &low);
-        line(&mut page, p, Rect::new(x0, shape.h - PAD - ROW, x1 - x0, ROW));
+        tabs::time(&mut page, p, Rect::new(x0, shape.h - PAD - ROW, x1 - x0, ROW));
         return (page.items, page.hits);
     }
-    page.text(Rect::new(x0, PAD, 200, TITLE_H), "XLIP", N::dim(), 11.0, HAlign::Left);
-    let count = match p.clips.len() {
-        0 => String::new(),
-        n => format!("{} / {n}  \u{b7}  {}", p.sel + 1, size(p.bytes)),
-    };
-    page.text(Rect::new(x1 - 300, PAD, 300, TITLE_H), &count, N::dim(), 11.0, HAlign::Right);
-
     player(&mut page, p, &shape);
-    if let Some(clip) = p.clips.get(p.sel) {
-        let column = Rect::new(x1 - EDIT_W, TOP, EDIT_W, shape.player.h);
-        editor(&mut page, p, clip, column, days_left(clip, rules, now));
+    share::column(&mut page, p, rules, Rect::new(x1 - COLUMN, PAD, COLUMN, shape.player.h), now);
+    let y = shape.strip.bottom() + 14;
+    let sound = p.source().filter(|of| p.tab == Tab::Sound && !of.tracks.is_empty());
+    if let Some(of) = &sound {
+        // Beside what it is of, and the strip on the lanes' time.
+        let all: Vec<_> = mixer::quick(of.tracks.len()).iter().enumerate().map(|(k, l)| (l.to_string(), Some(Act::Quick(k as u8)))).collect();
+        let at = Rect::new(x0, shape.strip.y + 3, mixer::HEAD - 28, ROW);
+        page.choices(at, &all, Some(mixer::chosen(&p.edit(of))).filter(|&k| k < 2));
+        strip(&mut page, p, &shape.mixing());
     } else {
-        let key = rec.map_or("its key", |r| r.key.as_str());
-        let how = match rec {
-            Some(r) if !r.on => "Turn recording on below, then press the key while you play.".to_string(),
-            _ => format!("Press {key} while you play: the last seconds are kept."),
-        };
-        let at = Rect::new(x1 - EDIT_W, TOP + shape.player.h / 2 - 30, EDIT_W, 24);
-        page.text(at, "No clips yet", N::fg(), 16.0, HAlign::Left);
-        page.text(Rect::new(at.x, at.y + 28, at.w, 20), &how, N::dim(), 13.0, HAlign::Left);
+        strip(&mut page, p, &shape);
     }
-    strip(&mut page, p, &shape);
-    let y = shape.strip.bottom() + 8;
-    line(&mut page, p, Rect::new(x0, y, x1 - x0, ROW));
-    cards(&mut page, p, Rect::new(x0, y + ROW + 8, x1 - x0, CARD_H));
-    settings(&mut page, p, rules, rec, Rect::new(x0, y + ROW + 8 + CARD_H + 16, x1 - x0, ROW));
+    tabs::bar(&mut page, p, rec, Rect::new(x0, y, x1 - x0, BAR));
+    tabs::content(&mut page, p, rules, rec, &shape, Rect::new(x0, y + BAR + 12, x1 - x0, CONTENT));
     (page.items, page.hits)
 }
 
 fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     let source = p.source();
-    let r = source.map_or(shape.player, |of| shape.picture(&of, p.large));
+    let r = source.as_ref().map_or(shape.player, |of| shape.picture(of, p.large));
     let still = p.clips.get(p.sel).and_then(|c| p.found.get(&c.path)).and_then(|f| f.as_ref());
     match (&p.frame, still) {
         (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: *w, sh: *h, px: px.clone(), dim: 0.0, fade: None }),
@@ -268,87 +279,6 @@ fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     page.hit(r, r, Act::Player);
 }
 
-fn editor(page: &mut Page, p: &Panel, clip: &Kept, r: Rect, days: Option<u64>) {
-    let (name, when) = title(&clip.path);
-    let mut y = r.y;
-    let shown = p.naming.as_ref().map_or(name, |n| format!("{n}\u{2502}"));
-    if p.naming.is_some() {
-        page.panel(Rect::new(r.x - 8, y - 2, r.w - 24, 26), N::field_tint(), 8.0);
-    }
-    page.text(Rect::new(r.x, y, r.w - 40, 22), &shown, N::fg(), 16.0, HAlign::Left);
-    let star = Rect::new(r.right() - 24, y, 24, 24);
-    let color = if clip.starred { N::accent_solid() } else if page.over(Act::Star) { N::fg() } else { N::dot() };
-    page.items.push(Item::Icon { rect: Rect::new(star.x + 3, star.y + 2, 18, 18), icon: Icon::Star, color });
-    page.hit(star, star, Act::Star);
-    y += 24;
-    let Some(of) = p.source() else {
-        let why = if p.found.contains_key(&clip.path) { "This file cannot be read as a video." } else { "" };
-        page.text(Rect::new(r.x, y, r.w, 18), why, N::dim(), 12.0, HAlign::Left);
-        page.button(Rect::new(r.x, r.bottom() - 30, 80, 30), "Delete", Act::Delete, false);
-        return;
-    };
-    let mut about: Vec<String> = when.into_iter().collect();
-    about.extend([format!("{:.0} s", of.length), format!("{}\u{d7}{}", of.w, of.h), size(of.bytes)]);
-    match days {
-        Some(0) => about.push("deleted today".into()),
-        Some(1) => about.push("deleted in 1 day".into()),
-        Some(d) => about.push(format!("deleted in {d} days")),
-        None => {}
-    }
-    page.text(Rect::new(r.x, y, r.w, 18), &about.join("  \u{b7}  "), N::dim(), 12.0, HAlign::Left);
-    y += 18 + 14;
-    let edit = p.edit(&of);
-    let step = ((r.bottom() - 30 - 26 - y) / 5).min(ROW + GAP);
-    let mut row = |page: &mut Page, label: &str| {
-        page.text(Rect::new(r.x, y, LABEL_W + 10, ROW), label, N::dim(), 11.0, HAlign::Left);
-        y += step;
-        Rect::new(r.x + LABEL_W, y - step, r.w - LABEL_W, ROW)
-    };
-    let at = row(page, "SPEED");
-    let speeds: Vec<_> = SPEEDS.iter().enumerate().map(|(k, s)| (format!("{s}\u{d7}"), Some(Act::Speed(k as u8)))).collect();
-    page.choices(at, &speeds, SPEEDS.iter().position(|s| *s == edit.speed));
-    let at = row(page, "SIZE");
-    let mut heights = vec![("Original".to_string(), Some(Act::Height(0)))];
-    heights.extend(HEIGHTS.iter().enumerate().map(|(k, h)| (format!("{h}p"), (*h < of.h).then_some(Act::Height(k as u8 + 1)))));
-    page.choices(at, &heights, Some(edit.height.and_then(|h| HEIGHTS.iter().position(|x| *x == h)).map_or(0, |k| k + 1)));
-    let at = row(page, "RATE");
-    let rates: Vec<_> = RATES.iter().enumerate().map(|(k, r)| (format!("{r} fps"), Some(Act::Rate(k as u8)))).collect();
-    page.choices(at, &rates, RATES.iter().position(|r| *r == edit.rate));
-    let at = row(page, "FILE");
-    let mut sizes = vec![("Best".to_string(), Some(Act::Size(0)))];
-    sizes.extend(SIZES.iter().enumerate().map(|(k, s)| (format!("{s} MB"), Some(Act::Size(k as u8 + 1)))));
-    let own = match edit.quality {
-        Quality::Megabytes(m) if !SIZES.contains(&m) => Some(m),
-        _ => None,
-    };
-    sizes.push((own.map_or("type MB".into(), |m| format!("{m} MB")), None));
-    let on = match edit.quality {
-        Quality::Best => Some(0),
-        Quality::Megabytes(_) if own.is_some() => Some(4),
-        Quality::Megabytes(m) => SIZES.iter().position(|s| *s == m).map(|k| k + 1),
-        Quality::Megabits(_) => None,
-    };
-    page.choices(at, &sizes, on);
-    let at = row(page, "BITRATE");
-    let bits = match edit.quality {
-        Quality::Megabits(m) => format!("{m} Mbit/s"),
-        _ => "from the file".into(),
-    };
-    page.stepper(at, "", &bits, Act::Bits);
-
-    let length = edit.length();
-    let height = edit.height.unwrap_or(of.h).min(of.h);
-    let width = (of.w as u64 * height as u64 / of.h.max(1) as u64) as u32 & !1;
-    let result = format!("{length:.1} s  \u{b7}  {width}\u{d7}{height}  \u{b7}  about {}", size(edit.bytes(&of)));
-    page.text(Rect::new(r.x, r.bottom() - 30 - 24, r.w, 18), &result, N::fg(), 13.0, HAlign::Left);
-    let mut x = r.x;
-    let buttons = [("Copy", Act::Copy, 84), ("Save copy", Act::Make, 96), ("Reset", Act::Reset, 76), ("Rename", Act::Rename, 84), ("Delete", Act::Delete, 76)];
-    for (label, act, w) in buttons {
-        page.button(Rect::new(x, r.bottom() - 30, w, 30), label, act, act == Act::Copy);
-        x += w + 8;
-    }
-}
-
 /// The clip from start to end, with what is left out darkened.
 fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     let r = shape.strip;
@@ -359,8 +289,8 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
         None => page.panel(r, N::hover_tint(), 8.0),
     }
     let edit = p.edit(&of);
-    let x = |t: f64| r.x + (t / of.length * r.w as f64).round().clamp(0.0, r.w as f64) as u32;
-    let part = |a: f64, b: f64| Rect::new(x(a), r.y, x(b).saturating_sub(x(a)), r.h);
+    let part = |a: f64, b: f64| shape.part(&of, a, b);
+    let x = |t: f64| part(t, t).x;
     let out = [0, 0, 0, 175];
     page.panel(part(0.0, edit.start), out, 0.0);
     page.panel(part(edit.end, of.length), out, 0.0);
@@ -382,113 +312,4 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     }
     page.panel(Rect::new(x(p.at) - 1, r.y - 2, 2, r.h + 4), [255, 255, 255, 240], 1.0);
     page.hit(r, r, Act::Strip);
-}
-
-/// The line under the strip: the time, then what is asked, made or said.
-fn line(page: &mut Page, p: &Panel, r: Rect) {
-    let Some(of) = p.source() else { return said(page, p, r) };
-    page.text(Rect::new(r.x, r.y, 150, r.h), &format!("{} / {}", clock(p.at), clock(of.length)), N::dim(), 12.0, HAlign::Left);
-    if let Some((a, b)) = p.mark.filter(|_| p.ask.is_none()) {
-        page.button(Rect::new(r.right() - 130, r.y, 130, r.h), &format!("Cut out {:.1} s", (b - a).abs()), Act::CutOut, true);
-    }
-    said(page, p, Rect::new(r.x + 150, r.y, r.w - 300, r.h));
-}
-
-fn said(page: &mut Page, p: &Panel, r: Rect) {
-    if let Some(ask) = &p.ask {
-        let (what, yes) = match ask {
-            Ask::Delete(_) => ("Delete this clip for good?".to_string(), "Delete"),
-            Ask::Rules(_, 1) => ("That deletes 1 clip now.".to_string(), "Delete it"),
-            Ask::Rules(_, n) => (format!("That deletes {n} clips now."), "Delete them"),
-        };
-        let w = page.fonts.measure(Family::Sans, &what, 13.0, 0.0) + 8;
-        let x = r.x + r.w.saturating_sub(w + 12 + 96 + 8 + 70) / 2;
-        page.text(Rect::new(x, r.y, w, r.h), &what, N::fg(), 13.0, HAlign::Left);
-        page.button(Rect::new(x + w + 12, r.y, 96, r.h), yes, Act::Yes, true);
-        page.button(Rect::new(x + w + 116, r.y, 70, r.h), "Keep", Act::No, false);
-    } else if let Some(far) = p.making {
-        let track = Rect::new(r.x + r.w / 2 - 150, r.y + r.h / 2 - 3, 220, 6);
-        page.panel(track, N::track(), 3.0);
-        let w = (track.w as f32 * far).max(6.0);
-        page.items.push(Item::Pill { x: track.x as f32, y: track.y as f32, w, h: 6.0, color: N::accent_solid() });
-        page.button(Rect::new(track.right() + 14, r.y, 66, r.h), "Stop", Act::Stop, false);
-    } else if !p.note.is_empty() {
-        page.text(r, &p.note, N::fg(), 13.0, HAlign::Center);
-    }
-}
-
-fn card_w(i: usize, p: f32) -> f32 {
-    SLIM + (WIDE - SLIM) * (1.0 - (i as f32 - p).abs()).clamp(0.0, 1.0)
-}
-
-fn cards(page: &mut Page, p: &Panel, r: Rect) {
-    let n = p.clips.len();
-    let pos = p.pos.value().clamp(0.0, n.saturating_sub(1) as f32);
-    // Every card but the (at most two) at the selection is slim: where one is
-    // follows without going over those before it.
-    let i0 = pos.floor() as usize;
-    let gap = 8.0;
-    let left = |i: usize| {
-        let wide = [i0, i0 + 1].iter().filter(|&&k| k < i).map(|&k| card_w(k, pos) - SLIM).sum::<f32>();
-        i as f32 * (SLIM + gap) + wide
-    };
-    let centre = |i: usize| left(i) + card_w(i, pos) / 2.0;
-    let focus = centre(i0) + (centre(i0 + 1) - centre(i0)) * (pos - i0 as f32);
-    let mid = (r.x + r.w / 2) as f32;
-    let reach = (r.w as f32 / 2.0 / (SLIM + gap)).ceil() as usize + 2;
-    for i in i0.saturating_sub(reach)..(i0 + reach + 1).min(n) {
-        let (l, w) = ((mid - focus + left(i)).round(), card_w(i, pos).round());
-        if l + w <= r.x as f32 || l >= r.right() as f32 || l < 4.0 {
-            continue;
-        }
-        let rect = Rect::new(l as u32, r.y, w as u32, r.h);
-        let clip = &p.clips[i];
-        if i == p.sel {
-            page.panel(Rect::new(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6), N::accent(), 13.0);
-        }
-        let act = Act::Card(i as u16);
-        let dim = if page.over(act) { 0.0 } else { (i as f32 - pos).abs().min(1.0) * 0.35 };
-        let fade = Some((r.x, r.right(), EDGE_FADE));
-        match p.found.get(&clip.path).and_then(|f| f.as_ref()) {
-            Some((_, px)) => page.items.push(Item::Cover { rect, radius: 10.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim, fade }),
-            None => {
-                // Not see-through to the rim behind it.
-                page.panel(rect, N::solid(N::bg()), 10.0);
-                page.panel(rect, N::hover_tint(), 10.0);
-            }
-        }
-        let area = Rect::intersect(rect, r);
-        if clip.starred && area == rect {
-            page.items.push(Item::Icon { rect: Rect::new(rect.right() - 20, rect.y + 6, 14, 14), icon: Icon::Star, color: [255, 255, 255, 235] });
-        }
-        page.hit(area, area, act);
-    }
-}
-
-fn settings(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r: Rect) {
-    let rules = match p.ask {
-        Some(Ask::Rules(wanted, _)) => wanted,
-        _ => rules,
-    };
-    let mut x = r.x;
-    let mut place = |w: u32| {
-        x += w + 16;
-        Rect::new(x - w - 16, r.y, w, r.h)
-    };
-    if let Some(rec) = rec {
-        let at = place(82);
-        page.text(at, "RECORD", N::dim(), 11.0, HAlign::Left);
-        let color = if rec.on { N::accent() } else if page.over(Act::Record) { N::dot() } else { N::track() };
-        page.panel(Rect::new(at.right() - 22, at.y + (at.h - 6) / 2, 22, 6), color, 3.0);
-        page.hit(at, at, Act::Record);
-        let at = place(118);
-        let key = if p.keying { "press a key" } else { &rec.key };
-        page.button(at, key, Act::Key, p.keying);
-        page.stepper(place(144), "LAST", &format!("{} s", rec.seconds), Act::Seconds);
-        page.stepper(place(168), "AT", &format!("{} Mbit/s", rec.megabits), Act::Quality);
-    }
-    let days = rules.days.map_or("never".into(), |d| if d == 1 { "1 day".to_string() } else { format!("{d} days") });
-    page.stepper(place(200), "DELETE AFTER", &days, Act::Days);
-    let most = rules.gigabytes.map_or("any size".into(), |g| format!("{g} GB"));
-    page.stepper(place(176), "KEEP", &most, Act::Gigabytes);
 }

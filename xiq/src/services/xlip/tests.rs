@@ -33,7 +33,7 @@ fn a_copy_is_cut_slowed_shrunk_and_leaves_the_clip_alone() {
     let path = clip(&dir, 3, true);
     let before = std::fs::read(&path).unwrap();
     let of = probe(&path).unwrap();
-    assert!((of.w, of.h, of.sound) == (640, 400, true) && (of.length - 3.0).abs() < 0.1, "{of:?}");
+    assert!((of.w, of.h, of.tracks.len()) == (640, 400, 1) && (of.length - 3.0).abs() < 0.1, "{of:?}");
     let mut edit = Edit::none(&of);
     assert!(edit.cut(1.0, 2.0));
     edit.speed = 0.5;
@@ -41,7 +41,7 @@ fn a_copy_is_cut_slowed_shrunk_and_leaves_the_clip_alone() {
     edit.rate = 30;
     let to = dir.join("Shared/a.mp4");
     let made = make(&path, &edit, &to);
-    assert_eq!((made.w, made.h, made.sound), (320, 200, true));
+    assert_eq!((made.w, made.h, made.tracks.len()), (320, 200, 1));
     assert!((made.length - 4.0).abs() < 0.15, "{made:?}");
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(std::fs::read_dir(dir.join("Shared")).unwrap().count(), 1, "no part is left");
@@ -69,7 +69,7 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
     let worker = Worker::spawn().unwrap();
     let mut edit = Edit::none(&of);
     edit.cut(0.2, 1.8);
-    let turn = worker.play(path, &edit, 0.0, (64, 40), false);
+    let turn = worker.play(Play { path, of, edit, at: 0.0, size: (64, 40) }, false);
     let start = Instant::now();
     let mut places = Vec::new();
     'all: while start.elapsed() < Duration::from_secs(5) {
@@ -92,10 +92,16 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
 
 #[test]
 fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
-    let of = Source { length: 29.5, w: 2560, h: 1600, sound: true, bytes: 9 };
+    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], plain: true, bytes: 9 };
     let still = vec![7u8; (STILL.0 * STILL.1 * 4) as usize];
     let all = pack(&of, &still);
     assert_eq!(unpack(&all), Some((of, &still[..])));
+    // As an older xiq wrote it, whether with sound or not.
+    for old in [0u8, 1] {
+        let mut all = all.clone();
+        all[24] = old;
+        assert_eq!(unpack(&all), None);
+    }
     assert_eq!(unpack(&all[..all.len() - 1]), None);
     assert_eq!(unpack(&[]), None);
 }
@@ -111,5 +117,88 @@ fn the_newest_clip_is_first_and_links_and_others_are_none() {
     let clips = list(&dir, &["old.mp4".to_string()].into());
     let named: Vec<_> = clips.iter().map(|c| (c.path.file_name().unwrap().to_str().unwrap(), c.starred)).collect();
     assert_eq!(named, [("new.mp4", false), ("old.mp4", true)]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// How loud a copy is, as ffmpeg measures it at `hertz` alone.
+fn loud(path: &Path, hertz: u32) -> f64 {
+    let mut ask = Command::new("ffmpeg");
+    ask.args(["-hide_banner", "-nostdin", "-i"]).arg(path);
+    ask.args(["-af", &format!("bandpass=f={hertz}:w=20,bandpass=f={hertz}:w=20,volumedetect"), "-f", "null", "-"]);
+    let said = String::from_utf8(ask.output().unwrap().stderr).unwrap();
+    let mean = said.split("mean_volume: ").nth(1).unwrap().split(' ').next().unwrap();
+    mean.parse().unwrap()
+}
+
+#[test]
+fn a_copy_has_the_voices_that_are_on_each_as_loud_as_it_is_set() {
+    let dir = dir("voices");
+    let path = dir.join("Game 2026-12-24 09-05-07.mov");
+    let mut make_it = command("ffmpeg");
+    make_it.args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x200:r=60:d=2"]);
+    for hertz in [400, 1000, 2500] {
+        make_it.args(["-f", "lavfi", "-i", &format!("sine=f={hertz}:d=2:r=48000")]);
+    }
+    make_it.args(["-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le", "-ac", "2"]).arg(&path);
+    assert!(make_it.status().unwrap().success());
+    let of = probe(&path).unwrap();
+    assert!(of.plain && of.tracks.len() == 3, "{of:?}");
+    let waves = sound::waves(&path, &of);
+    // An eighth of the loudest there is, in every part.
+    assert!(waves.len() == 3 && waves.iter().flatten().all(|w| (0.4..0.7).contains(w)), "{waves:?}");
+    let mut edit = Edit::none(&of);
+    edit.voices[1] = voice::Voice { volume: 50, ..Default::default() };
+    for speed in [1.0, 2.0] {
+        edit.speed = speed;
+        let to = dir.join(format!("{speed}.mp4"));
+        let made = make(&path, &edit, &to);
+        assert!(made.tracks.len() == 1 && !made.plain, "{made:?}");
+        let (game, half, off) = (loud(&to, 400), loud(&to, 1000), loud(&to, 2500));
+        assert!((game - half - 6.0).abs() < 2.0, "{speed}: {game} {half}");
+        assert!(game - off > 30.0, "{speed}: {game} {off}");
+    }
+    // The game's falls silent for the second half; the other goes on.
+    edit.speed = 1.0;
+    edit.voices[0].put(voice::Part { from: 1.0, to: 2.0, percent: 0, fade: 0 });
+    let to = dir.join("quiet.mp4");
+    make(&path, &edit, &to);
+    assert!((loud(&to, 400) - loud(&to, 1000) - 3.0).abs() < 2.0, "{} {}", loud(&to, 400), loud(&to, 1000));
+    // Faded out over all of it, it has a third of the strength it had.
+    edit.voices[0] = voice::Voice { parts: vec![voice::Part { from: 0.001, to: of.length, percent: 0, fade: 50 }], ..Default::default() };
+    let to = dir.join("faded.mp4");
+    make(&path, &edit, &to);
+    assert!((loud(&to, 400) - loud(&to, 1000) - 6.0 + 4.8).abs() < 1.5, "{} {}", loud(&to, 400), loud(&to, 1000));
+    edit.speed = 2.0;
+    let mut read = command("ffmpeg");
+    read.args(edit.hearing(&path, 0.5, 3)).stdout(Stdio::piped());
+    // Three pairs of channels, twice as fast from half a second on.
+    let bytes = output(read).unwrap().len() as f64;
+    assert!((bytes / (48_000.0 * 12.0) - 0.75).abs() < 0.05, "{bytes}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Needs the session's sound server, and is all but silent there:
+/// `cargo test xlip_is_heard -- --ignored`
+#[test]
+#[ignore]
+fn xlip_is_heard_for_as_long_as_the_edit_lasts() {
+    let dir = dir("heard");
+    let path = clip(&dir, 3, true);
+    let of = probe(&path).unwrap();
+    let mut edit = Edit::none(&of);
+    edit.voices[0].volume = 1;
+    edit.cut(1.0, 2.0);
+    let gains = Gains::default();
+    gains.set(&edit.voices);
+    let player = Player::new(&path, &edit, &of, 0.5).unwrap();
+    let start = Instant::now();
+    let shown = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(700));
+        Command::new("pw-cli").args(["ls", "Node"]).output().unwrap().stdout
+    });
+    player.play(&gains, |s| edit.place(0.5, s), || true);
+    let took = start.elapsed().as_secs_f64();
+    assert!(String::from_utf8(shown.join().unwrap()).unwrap().contains("\"xlip\""), "no such node");
+    assert!((took - 1.5).abs() < 0.4, "{took}");
     let _ = std::fs::remove_dir_all(dir);
 }

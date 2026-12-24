@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clip::h264::Parameters;
-use clip::mp4::{self, Sample, Track};
+use clip::mp4::{self, Sample, Sound, Track};
 use clip::ring::Ring;
 
+use super::hear::{Heard, Hearing};
 use crate::backend::cpu_time::Date;
 
 /// As many in one second get a name.
@@ -57,6 +58,7 @@ pub struct Clip<'a> {
     pub size: (u32, u32),
     pub parameters: &'a Parameters,
     pub rate: u32,
+    pub hearing: Option<&'a Hearing>,
 }
 
 impl Clip<'_> {
@@ -78,13 +80,35 @@ impl Clip<'_> {
             refresh: Duration::from_secs(1) / self.rate.max(1),
         };
         let refused = |why| io::Error::other(format!("no clip can be made: {why:?}"));
-        let head = mp4::head(&track, &samples).map_err(refused)?;
+        let (rate, heard) = self.heard(&samples, track.refresh);
+        let sounds: Vec<_> = { heard.iter() }
+            .map(|h| Sound {
+                name: &h.name,
+                rate,
+                frames: h.frames.len() as u32,
+            })
+            .collect();
+        let head = mp4::head(&track, &samples, &sounds).map_err(refused)?;
         let mut out = BufWriter::new(file);
         out.write_all(&head)?;
         for part in pictures.flat_map(|p| p.parts) {
             out.write_all(part)?;
         }
+        for [left, right] in heard.iter().flat_map(|h| &h.frames) {
+            let ([a, b], [c, d]) = (left.to_le_bytes(), right.to_le_bytes());
+            out.write_all(&[a, b, c, d])?;
+        }
         out.flush()
+    }
+
+    /// What was to be heard while the pictures were seen.
+    fn heard(&self, samples: &[Sample], refresh: Duration) -> (u32, Vec<Heard>) {
+        let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+            return (0, Vec::new());
+        };
+        let length = last.at.saturating_sub(first.at) + refresh;
+        let cut = self.hearing.map(|h| h.cut(first.at, length));
+        cut.unwrap_or_default()
     }
 }
 
@@ -141,6 +165,7 @@ mod tests {
             size: (2560, 1600),
             parameters,
             rate: 60,
+            hearing: None,
         }
     }
 

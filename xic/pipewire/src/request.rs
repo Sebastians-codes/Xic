@@ -4,11 +4,12 @@
 use crate::pod::Writer;
 
 /// The ids of the objects we talk to: the first two are the server's to
-/// give, the third is ours.
+/// give, the others are ours.
 pub mod object {
     pub const CORE: u32 = 0;
     pub const CLIENT: u32 = 1;
     pub const NODE: u32 = 2;
+    pub const REGISTRY: u32 = 3;
 }
 
 /// An object and what is asked of it.
@@ -16,7 +17,9 @@ pub type Call = (u32, u8);
 
 pub const HELLO: Call = (object::CORE, 1);
 pub const PONG: Call = (object::CORE, 3);
+pub const REGISTRY: Call = (object::CORE, 5);
 pub const CREATE: Call = (object::CORE, 6);
+pub const DESTROY: Call = (object::CORE, 7);
 pub const PROPERTIES: Call = (object::CLIENT, 2);
 pub const UPDATE: Call = (object::NODE, 2);
 pub const UPDATE_PORT: Call = (object::NODE, 3);
@@ -103,19 +106,93 @@ pub fn update_port(
     w.int(ALL);
     w.int(count as i32);
     w.raw(parameters);
+    w.structure(|w| port_info(w, BRINGS_MEMORY, all, known));
+}
+
+/// Has us told of all there is, as [`object::REGISTRY`].
+pub fn registry(w: &mut Writer) {
+    w.int(PROTOCOL);
+    w.int(object::REGISTRY as i32);
+}
+
+/// Has us told of the object others know as `global`, as our `id`; said to
+/// the registry.
+pub const BIND: Call = (object::REGISTRY, 1);
+
+pub fn bind(w: &mut Writer, global: u32, kind: &str, id: u32) {
+    w.int(global as i32);
+    w.string(kind);
+    w.int(PROTOCOL);
+    w.int(id as i32);
+}
+
+/// Links a port to another, each named with its node, as our `id`. It keeps
+/// nobody running who would not be without it, and goes when we do.
+pub fn link(w: &mut Writer, from: (u32, u32), to: (u32, u32), id: u32) {
+    let ports = [from.0, from.1, to.0, to.1].map(|n| n.to_string());
+    let [out_node, out_port, in_node, in_port] = ports.each_ref().map(String::as_str);
+    w.string("link-factory");
+    w.string("PipeWire:Interface:Link");
+    w.int(PROTOCOL);
+    let all = [
+        ("link.output.node", out_node),
+        ("link.output.port", out_port),
+        ("link.input.node", in_node),
+        ("link.input.port", in_port),
+        ("link.passive", "true"),
+        ("object.linger", "false"),
+    ];
+    w.structure(|w| properties(w, &all));
+    w.int(id as i32);
+}
+
+pub fn destroy(w: &mut Writer, id: u32) {
+    w.int(id as i32);
+}
+
+/// What a node that listens is: `ports` of them, coming in.
+pub fn update_listener(w: &mut Writer, all: &Properties<'_>, ports: u32) {
+    w.int(ALL);
+    w.int(0);
     w.structure(|w| {
-        w.long(0b1111);
-        w.long(BRINGS_MEMORY);
-        // Its rate: none of its own.
+        w.int(ports as i32);
         w.int(0);
-        w.int(1);
+        w.long(0b111);
+        w.long(RUNS_BY_ITSELF);
         properties(w, all);
-        w.int(known.len() as i32);
-        for &(id, access) in known {
-            w.id(id);
-            w.int(access);
-        }
+        w.int(0);
     });
+}
+
+/// Says what the port coming in at `index` is and can, as
+/// [`update_port`] does of the one going out.
+pub fn update_ear(
+    w: &mut Writer,
+    index: u32,
+    all: &Properties<'_>,
+    (count, parameters): (usize, &[u8]),
+    known: &[(u32, i32)],
+) {
+    w.int(0);
+    w.int(index as i32);
+    w.int(ALL);
+    w.int(count as i32);
+    w.raw(parameters);
+    w.structure(|w| port_info(w, 0, all, known));
+}
+
+fn port_info(w: &mut Writer, flags: i64, all: &Properties<'_>, known: &[(u32, i32)]) {
+    w.long(0b1111);
+    w.long(flags);
+    // Its rate: none of its own.
+    w.int(0);
+    w.int(1);
+    properties(w, all);
+    w.int(known.len() as i32);
+    for &(id, access) in known {
+        w.id(id);
+        w.int(access);
+    }
 }
 
 pub fn active(w: &mut Writer, active: bool) {

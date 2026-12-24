@@ -46,7 +46,10 @@ app/          orchestration
 
   xlip/       the clips xic keeps of games (`xiq xlip`, or the launcher)
     mod.rs      its state and what each key and press does
-    view.rs     what it looks like (pure)
+    view.rs     the player, the strip and the rest's places (pure)
+    share.rs    beside the player: how large a copy is to be, and Copy (pure)
+    tabs.rs     under the strip, one at a time: clips, speed, quality, recorder
+    mixer.rs    the same for the sound: a lane for each program (pure)
     render.rs   its surface; drag.rs: a clip dragged out or copied
 
 bar/          the notch bar
@@ -63,7 +66,8 @@ services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
   mpris.rs      native MPRIS over D-Bus (libdbus)
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
-                the user's rules delete), store.rs, the worker running ffmpeg
+                the user's rules delete), voice.rs (how loud a track is where),
+                sound.rs (waveforms, playing), store.rs, the worker running ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -313,7 +317,13 @@ zero runtime cost, change = recompile (decided 2026-11-24).
 ## xlip
 
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
-a copy in `Videos/Clips/Shared`. Only files xic named (a date and time in the
+a copy in `Videos/Clips/Shared`. A clip that many are heard in, or whose sound
+is as it was recorded (PCM, which browsers do not play), is never shared
+itself: a copy with the voices that are on is made, its pictures as they are if
+nothing else is asked. Each `Voice` has a volume and `Part`s with their own,
+faded into; ffmpeg and the player take it from the same description. Playing,
+ffmpeg hands all tracks over side by side and xiq mixes them, so that a change
+is heard at once; `pw-cat` plays that. Only files xic named (a date and time in the
 name, `keep::ours`) are ever deleted by a rule, starred ones never, and a
 rename keeps the time for that. A state file that cannot be read means no
 rules. Closed, xlip has no thread and no process unless a copy is being made.

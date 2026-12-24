@@ -14,6 +14,7 @@ use pipewire::parameter;
 
 use super::Wanted;
 use super::file::Clip;
+use super::hear::Hearing;
 use crate::backend::drm_node::DrmNode;
 use crate::backend::poll::PollSet;
 use crate::backend::screencast::memory::Memory;
@@ -27,7 +28,7 @@ use crate::surface::dmabuf::XRGB;
 const LONGEST_ANSWER: Duration = Duration::from_secs(5);
 /// More than a clip is long, for the group it begins in and for seconds that
 /// take more than their share.
-const SPARE: usize = 3;
+pub const SPARE: usize = 3;
 
 pub struct Live {
     screen: Screen,
@@ -169,13 +170,14 @@ impl Live {
     }
 
     /// The last `length` of what was kept.
-    pub fn clip(&self, length: Duration) -> Clip<'_> {
+    pub fn clip<'a>(&'a self, length: Duration, hearing: Option<&'a Hearing>) -> Clip<'a> {
         Clip {
             ring: &self.ring,
             length,
             size: self.frame.shown,
             parameters: &self.parameters,
             rate: CLIP_RATE,
+            hearing,
         }
     }
 }

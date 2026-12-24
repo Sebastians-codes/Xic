@@ -1,5 +1,7 @@
 //! Which of the clients' windows are games (SPEC.md, Games).
 
+use std::os::fd::{AsFd, BorrowedFd};
+
 use super::{Server, WindowRef};
 use crate::rules::{Facts, Matched};
 use crate::shell::Kind as Shell;
@@ -17,6 +19,23 @@ impl Server {
             Shell::Toplevel(t) => Some(&t.title),
             _ => None,
         }
+    }
+
+    /// Its app id.
+    pub fn app_id(&self, window: WindowRef) -> Option<&str> {
+        let shell = &self.client(window.client)?.resources.shell;
+        match &shell.get(window.xdg)?.kind {
+            Shell::Toplevel(t) => Some(&t.app_id),
+            _ => None,
+        }
+    }
+
+    /// The connection of its own program; none for an X11 window, whose
+    /// program is not our client.
+    pub fn program(&self, window: WindowRef) -> Option<BorrowedFd<'_>> {
+        let own = self.shared.proxy != Some(window.client);
+        let client = self.client(window.client).filter(|_| own)?;
+        Some(client.conn.as_fd())
     }
 
     /// Whether this window is a game: as the rules say, and where they say

@@ -17,16 +17,31 @@ import e2e  # noqa: E402
 REPO = os.path.realpath(f"{os.path.dirname(os.path.abspath(__file__))}/../..")
 XIQ = f"{REPO}/xiq/target/release/xiq"
 ESCAPE, DELETE, ONE, ZERO, F = 1, 111, 2, 11, 33
-# The middle of the player, on KWin's screen, and the terminal above it.
-PLAYER, TERMINAL = (696, 553), (700, 260)
-STAR, TWICE_AS_FAST, RECORD, KEY = (1452, 414), (1371, 472), (527, 917), (613, 917)
-MORE_DAYS, YES = (1220, 917), (1007, 783)
-F9, S, R, X = 67, 31, 19, 45
+# The panel's top left on KWin's screen; its places are the tests' of xiq, at
+# the size KWin's window of xic gives it.
+PANEL = (420, 177)
+
+
+def at(x, y):
+    return PANEL[0] + x, PANEL[1] + y
+
+
+PLAYER, TERMINAL = at(372, 234), (700, 168)
+STAR, YES = at(1031, 36), at(966, 384)
+SPEED = at(155, 535)
+TWICE_AS_FAST = at(828, 610)
+RECORD, KEY, MORE_DAYS = at(496, 586), at(440, 632), at(1032, 678)
+F9, S, R, X, A, M, LEFT, DOWN, TAB = 67, 31, 19, 45, 30, 50, 105, 108, 15
+
+
+def lane(k, share=None):
+    """The switch of a track, or a place on its lane, that far along it."""
+    return at(48 if share is None else 312 + 732 * share, 608 + 21 * k)
 
 
 def strip(share):
     """A place on the strip, that far along it."""
-    return 456 + 1008 * share, 739
+    return at(36 + 1008 * share, 482)
 
 
 def probe(path):
@@ -51,6 +66,36 @@ def clips(folder):
         make += ["-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-b:v", "40M", path]
         subprocess.run(make, check=True, timeout=60)
         os.utime(path, (time.time() - 100 + i, time.time() - 100 + i))
+
+
+def voices(path):
+    """A clip with the sound of seven programs, one of them silent, as xic
+    saves it: as it was recorded, each on a track of its name."""
+    beat = "0.5*sin(880*PI*t)*exp(-6*mod(t,{}))"
+    sounds = [
+        ("Overwatch", "0.4*(random(0)-0.5)*(1+sin(2*t))"),
+        ("Discord", "0.3*sin(600*PI*t)*gt(sin(5*t),0.2)*lt(mod(t,4),2.5)"),
+        ("Spotify", beat.format(0.5)),
+        ("A browser with quite a long name", beat.format(1.7)),
+        ("Microphone", "0.02*sin(500*PI*t)*gt(sin(3*t),0)"),
+        ("mpv", "0"),
+        ("Others", beat.format(3)),
+    ]
+    make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1600:r=60:d=6"]
+    for _, wave in sounds:
+        make += ["-f", "lavfi", "-i", f"aevalsrc='{wave}':s=48000:d=6"]
+    for k in range(len(sounds) + 1):
+        make += ["-map", str(k)]
+    for k, (name, _) in enumerate(sounds):
+        make += [f"-metadata:s:a:{k}", f"handler_name={name}"]
+    make += ["-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-b:v", "40M"]
+    subprocess.run([*make, "-c:a", "pcm_s16le", "-ac", "2", path], check=True, timeout=60)
+
+
+def streams(path):
+    ask = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width", "-of", "json", path]
+    said = json.loads(subprocess.run(ask, capture_output=True, text=True, timeout=30).stdout)
+    return [(s["codec_name"], s.get("width")) for s in said["streams"]]
 
 
 class Xlip:
@@ -209,6 +254,7 @@ class Xlip:
         self.drag(strip(0), strip(0.1), hold=0)
         self.drag(strip(0.5), strip(0.7), hold=0)
         self.keys.tap(X)
+        self.click(SPEED)
         self.click(TWICE_AS_FAST)
         self.shot("edited")
         self.keys.tap(e2e.ENTER)
@@ -230,6 +276,43 @@ class Xlip:
         e2e.until("it on the clipboard", lambda: self.paste().strip() == link, 5)
         self.session.done("closed while a copy was made, it was still made")
 
+    def sound(self):
+        """A clip many are heard in: mixed on its lanes, by mouse and keys."""
+        voices(f"{self.folder}/Overwatch 2026-12-24 12-00-00.mp4")
+        self.open()
+        self.shot("sound-row")
+        self.keys.tap(A)
+        time.sleep(0.6)
+        self.shot("lanes")
+        # Discord on, its slider dragged to twice as loud; Spotify by the
+        # keys, on and quieter; the browser silent for a part of it.
+        self.click(lane(1))
+        x, y = lane(1)
+        self.drag((x + 171, y), (x + 230, y), hold=0)
+        self.keys.tap(DOWN)
+        self.keys.tap(M)
+        for _ in range(10):
+            self.keys.tap(LEFT)
+        self.click(lane(3))
+        self.drag(lane(3, 0.3), lane(3, 0.6), hold=0)
+        self.shot("picked")
+        self.keys.tap(X)
+        self.keys.tap(e2e.SPACE)
+        time.sleep(2)
+        self.shot("mixing")
+        self.keys.tap(e2e.SPACE)
+        self.keys.tap(e2e.ENTER)
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*12-00-00*.mp4"), 20)[0]
+        heard = streams(made)
+        if heard != [("h264", 2560), ("aac", None)]:
+            raise e2e.Failed(f"the copy has {heard}")
+        time.sleep(0.5)
+        self.shot("mixed")
+        self.session.done("four of seven programs were mixed on their lanes into one sound")
+        self.keys.tap(ESCAPE)
+        self.keys.tap(ESCAPE)
+        time.sleep(0.8)
+
     def rules(self):
         """Clips go by the rule, once it is said, and not the starred one."""
         old = time.time() - 40 * 86400
@@ -241,6 +324,9 @@ class Xlip:
         os.utime(mine, (old, old))
         before = set(glob.glob(f"{self.folder}/*.mp4"))
         self.open()
+        for _ in range(4):
+            self.keys.tap(TAB)
+        time.sleep(0.4)
         self.click(MORE_DAYS)
         self.shot("rule-asked")
         if set(glob.glob(f"{self.folder}/*.mp4")) != before or self.state("xlip").get("days"):
@@ -260,6 +346,9 @@ class Xlip:
         """Recording turned on and its key picked in xlip, a game played, its
         last seconds saved with that key and found in xlip."""
         self.open()
+        for _ in range(4):
+            self.keys.tap(TAB)
+        time.sleep(0.4)
         self.click(RECORD)
         self.click(KEY)
         self.keys.tap(F9)
@@ -385,8 +474,10 @@ def main():
             subprocess.Popen(shell, env=dict(os.environ, WAYLAND_DISPLAY="wayland-0"), stderr=log)
         e2e.until("a terminal", lambda: session.shows("foot"))
         xlip = Xlip(session, keys, keep, folder)
-        for part in (xlip.check, xlip.edits, xlip.rules, xlip.game, xlip.odd):
-            part()
+        parts = ["check", "edits", "sound", "rules", "game", "odd"]
+        # Some of them alone, while one is worked on.
+        for part in os.environ.get("XLIP_PARTS", "").split() or parts:
+            getattr(xlip, part)()
         if "panicked" in open(f"{keep}/xiq.log").read():
             raise e2e.Failed("xiq panicked")
     except (e2e.Failed, OSError, subprocess.SubprocessError) as error:

@@ -77,11 +77,16 @@ fn a_fullscreen_game_is_kept_from_when_it_is_played_until_it_is_closed() {
     p.set("clips", "on");
     p.set("clip-seconds", "45");
     let game = p.open("steam_app_1", true);
+    // The window's program is this very test.
+    let pid = std::process::id().to_string();
     let started = p.started("clip");
     let [args] = &started[..] else {
         panic!("one recorder: {started:?}");
     };
-    assert_eq!(args[3..], ["45", "60", "A game"]);
+    assert_eq!(
+        args[3..],
+        ["45", "60", "all", "off", "steam_app_1", &pid, "A game"]
+    );
     assert_eq!(p.server.clip_orders(), Some(&[][..]));
     p.app.attach(game.surface, None);
     p.app.commit(game.surface);

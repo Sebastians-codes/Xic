@@ -177,7 +177,7 @@ impl Stream {
                 descriptor,
             },
             event::Core::RemoveMemory { id } => Effect::RemoveMemory { id },
-            event::Core::Bound { .. } | event::Core::Done { .. } | event::Core::Other => return,
+            _ => return,
         });
     }
 

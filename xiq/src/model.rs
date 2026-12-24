@@ -129,6 +129,31 @@ pub enum ClipAct {
     Quality(bool),
     Days(bool),
     Gigabytes(bool),
+    /// Whose sound is recorded: one of `view::SOUNDS`.
+    Whose(u8),
+    Microphone,
+    /// One of `tabs::TABS`.
+    Tab(u8),
+    /// One of `mixer::quick`'s choices of the sound.
+    Quick(u8),
+    /// A track, on or off.
+    Voice(u8),
+    /// How loud a track is, on its slider.
+    Volume(u8),
+    /// As loud as it was recorded.
+    Level(u8),
+    /// A track's lane.
+    Lane(u8),
+    /// Of the part picked out on a lane: where it starts and ends,
+    PartStart,
+    PartEnd,
+    /// not heard, or as loud as the rest again,
+    Mute,
+    /// louder or quieter, and faded into for longer or shorter,
+    PartLevel(bool),
+    PartFade(bool),
+    /// and no other track heard in it.
+    Alone,
 }
 
 /// Whether the bar needs to be redrawn this frame.

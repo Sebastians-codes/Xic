@@ -89,7 +89,12 @@ fn accepts_buffers_with_their_metadata() {
             size: 256,
         },
         metas: vec![(1, 32)],
-        planes: 1,
+        planes: vec![Held {
+            kind: 3,
+            at: 0,
+            offset: 0,
+            size: 0,
+        }],
     };
     let read = Node::parse(8, Reader::new(&bytes));
     let expected = Node::UseBuffers {
@@ -114,6 +119,17 @@ fn rejects_a_port_we_do_not_have() {
         ints(w, &[1, 0, 8]);
     });
     assert!(Node::parse(9, Reader::new(&bytes)).is_err());
+}
+
+#[test]
+fn accepts_every_port_of_a_node_that_has_two_and_no_third() {
+    let ports = Ports { way: 0, count: 2 };
+    let parse = |port| {
+        let bytes = arguments(|w| ints(w, &[0, port, 6, 40]));
+        Node::parse_of(ports, 11, Reader::new(&bytes)).map(|found| found.0)
+    };
+    assert_eq!((parse(0), parse(1)), (Ok(0), Ok(1)));
+    assert!(parse(2).is_err() && parse(-1).is_err());
 }
 
 #[test]

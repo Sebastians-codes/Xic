@@ -11,6 +11,8 @@ use pipewire::request::object;
 use super::*;
 use crate::backend::shm;
 
+mod ears;
+
 const US: u32 = 33;
 const VIEWER: u32 = 36;
 /// How long a node's record is, and where in it things are.

@@ -1,13 +1,14 @@
 //! The settings of games' clips.
 
 use super::{Change, Key, on_off, switch};
+use crate::config::ClipSound;
 use crate::desktop::clips::Tune;
 use crate::input::shortcut::Shortcut;
 
 const SECONDS: std::ops::RangeInclusive<u32> = 10..=120;
 const MEGABITS: std::ops::RangeInclusive<u32> = 10..=100;
 
-pub(super) const KEYS: [Key; 4] = [
+pub(super) const KEYS: [Key; 6] = [
     Key {
         name: "clips",
         shape: "choice off on",
@@ -36,7 +37,26 @@ pub(super) const KEYS: [Key; 4] = [
         read: |v| within(v, MEGABITS).map(Tune::Megabits).map(Change::Clips),
         show: |now| now.clips.megabits.to_string(),
     },
+    Key {
+        name: "clip-sound",
+        shape: "choice all game off",
+        takes: "all (every program's, each apart), game or off, from the next game on",
+        read: |v| sound(v).map(Tune::Sound).map(Change::Clips),
+        show: |now| now.clips.sound.word().to_owned(),
+    },
+    Key {
+        name: "clip-microphone",
+        shape: "choice off on",
+        takes: "on (your voice too, apart from the rest) or off, from the next game on",
+        read: |v| switch(v).map(Tune::Microphone).map(Change::Clips),
+        show: |now| on_off(now.clips.microphone),
+    },
 ];
+
+fn sound(text: &str) -> Option<ClipSound> {
+    let all = [ClipSound::All, ClipSound::Game, ClipSound::None];
+    all.into_iter().find(|s| s.word() == text)
+}
 
 fn within(text: &str, range: std::ops::RangeInclusive<u32>) -> Option<u32> {
     text.parse().ok().filter(|n| range.contains(n))
@@ -63,6 +83,14 @@ mod tests {
             read("clip-megabits", "10"),
             Ok(Change::Clips(Tune::Megabits(10)))
         );
+        assert_eq!(
+            read("clip-sound", "game"),
+            Ok(Change::Clips(Tune::Sound(ClipSound::Game)))
+        );
+        assert_eq!(
+            read("clip-microphone", "on"),
+            Ok(Change::Clips(Tune::Microphone(true)))
+        );
     }
 
     #[test]
@@ -74,6 +102,8 @@ mod tests {
             ("clip-seconds", "121"),
             ("clip-seconds", "9"),
             ("clip-megabits", "101"),
+            ("clip-sound", "on"),
+            ("clip-microphone", "all"),
         ] {
             assert!(read(key, value).is_err(), "{key} {value}");
         }

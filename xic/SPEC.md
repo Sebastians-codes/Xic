@@ -124,7 +124,7 @@ the M2 layout spec and the default `config.rs`.
 
 - With `clips` on (off from the start), the last 30 s of a fullscreen game with
   the focus are kept in memory: the monitor's picture as it is captured, in its
-  own size, 60 pictures a second, H.264 at 60 Mbit/s. No sound yet.
+  own size, 60 pictures a second, H.264 at 60 Mbit/s.
 - The save key writes them to `~/Videos/Clips` as an MP4 named after the game
   and the time, and says so, also while notifications are quiet.
 - `clip-key` is any key xic does not use: one that types needs Mod, Ctrl or Alt
@@ -132,6 +132,14 @@ the M2 layout spec and the default `config.rs`.
   game's while clips are on.
 - Another window in front, or a locked screen: nothing new is kept, and what
   was can still be saved. The game closed: all is let go of.
+- What plays meanwhile is kept with it, each program's sound on a track of its
+  name: the game's first, then up to six others', and "Others" for the rest.
+  `clip-sound` is `all`, `game` or `off`. The microphone is recorded only with
+  `clip-microphone` on (off from the start), on its own track. The file holds
+  them all; which are heard in a copy, and how loud, is chosen in xlip.
+- A program started or ended meanwhile has silence where it did not play.
+  Listening keeps nobody who plays waiting, and without a sound server the
+  clip has no sound.
 - `clip-seconds` (10 to 120) and `clip-megabits` (10 to 100) hold from the next
   game on.
 - Asked for with nothing kept, a message says why.

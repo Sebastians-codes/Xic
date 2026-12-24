@@ -41,6 +41,14 @@ impl<'a> Words<'a> {
         self.set(byte + 4, u32::from_ne_bytes(half(4)));
     }
 
+    pub fn get_long(&self, byte: usize) -> u64 {
+        let (low, high) = (self.get(byte).to_ne_bytes(), self.get(byte + 4));
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&low);
+        bytes[4..].copy_from_slice(&high.to_ne_bytes());
+        u64::from_ne_bytes(bytes)
+    }
+
     /// `from` made `to`; false if it was something else.
     pub fn exchange(&self, byte: usize, from: u32, to: u32) -> bool {
         let (success, failure) = (Ordering::SeqCst, Ordering::SeqCst);

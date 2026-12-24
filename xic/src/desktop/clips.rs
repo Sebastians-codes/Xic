@@ -2,7 +2,7 @@
 //! good and on which key. Making one is `event_loop/game/clip.rs`'s.
 
 use super::Desktop;
-use crate::config;
+use crate::config::{self, ClipSound};
 use crate::input::shortcut::Shortcut;
 
 /// A setting of clips and its new value.
@@ -12,6 +12,8 @@ pub enum Tune {
     Key(Shortcut),
     Seconds(u32),
     Megabits(u32),
+    Sound(ClipSound),
+    Microphone(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,6 +23,9 @@ pub struct Settings {
     pub seconds: u32,
     /// A second's worth of pictures.
     pub megabits: u32,
+    pub sound: ClipSound,
+    /// With the user's voice.
+    pub microphone: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +35,8 @@ impl Default for Settings {
             key: Shortcut::save_clip(),
             seconds: config::CLIP_SECONDS,
             megabits: config::CLIP_MEGABITS,
+            sound: config::CLIP_SOUND,
+            microphone: config::CLIP_MICROPHONE,
         }
     }
 }
@@ -53,6 +60,8 @@ impl Clips {
             Tune::Key(key) => self.set.key = key,
             Tune::Seconds(seconds) => self.set.seconds = seconds,
             Tune::Megabits(megabits) => self.set.megabits = megabits,
+            Tune::Sound(sound) => self.set.sound = sound,
+            Tune::Microphone(on) => self.set.microphone = on,
         }
     }
 }

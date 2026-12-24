@@ -13,6 +13,7 @@ use std::process::Stdio;
 use layout::WindowId;
 
 use crate::backend::clip::{PAUSE, RESUME, SAVE};
+use crate::backend::control::peer;
 use crate::backend::spawn::Spawner;
 use crate::backend::trusted;
 use crate::config;
@@ -124,9 +125,15 @@ impl EventLoop {
         };
         let set = self.desktop.clips();
         let title = self.server.title(client).unwrap_or_default().to_owned();
-        let (seconds, megabits) = (set.seconds.to_string(), set.megabits.to_string());
+        let app_id = self.server.app_id(client).unwrap_or_default().to_owned();
+        let process = self.server.program(client);
+        let process = process.and_then(|socket| peer::process(socket).ok());
+        let numbers = [set.seconds, set.megabits, process.unwrap_or(0)];
+        let [seconds, megabits, process] = numbers.map(|n| n.to_string());
+        let voice = if set.microphone { "on" } else { "off" };
         let mut argv = config::CLIP.to_vec();
-        argv.extend([&connector, &seconds, &megabits, &title].map(String::as_str));
+        argv.extend([connector.as_str(), &seconds, &megabits, set.sound.word()]);
+        argv.extend([voice, &app_id, &process, &title]);
         let clips = |event_loop: &mut Self, link| {
             event_loop.gaming.clips.keeping = Some(Keeping {
                 window,

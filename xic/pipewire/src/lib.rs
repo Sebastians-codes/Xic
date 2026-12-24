@@ -1,18 +1,23 @@
 //! PipeWire's native protocol, as much of it as a program that offers a
-//! video stream needs. Pure: bytes in, bytes out. Sockets, shared memory and
+//! video stream or listens to others' sound needs. Pure: bytes in, bytes out. Sockets, shared memory and
 //! file descriptors are the caller's; a descriptor value is its index among
 //! those sent with the message.
 
 #![forbid(unsafe_code)]
 
+pub mod capture;
 pub mod event;
+pub mod graph;
 pub mod message;
 pub mod parameter;
 pub mod pod;
 pub mod pool;
 pub mod record;
+pub mod registry;
 pub mod request;
+pub mod sound;
 pub mod stream;
+pub mod turn;
 pub mod words;
 
 /// Bytes that are no valid PipeWire message.

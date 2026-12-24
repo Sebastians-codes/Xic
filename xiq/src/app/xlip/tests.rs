@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::view::{date_at, fit, layout, title, F, PAD};
 use super::*;
 
-const OF: Source = Source { length: 30.0, w: 2560, h: 1600, sound: false, bytes: 225_000_000 };
+const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), plain: false, bytes: 225_000_000 };
 
 fn fonts() -> FontSet {
     let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
@@ -35,7 +35,7 @@ fn edit_of(app: &AppState) -> Edit {
 }
 
 fn recorder() -> Recorder {
-    Recorder { on: true, key: "Mod+Shift+P".into(), seconds: "30".into(), megabits: "60".into() }
+    Recorder { on: true, key: "Mod+Shift+P".into(), seconds: "30".into(), megabits: "60".into(), sound: "all".into(), microphone: false }
 }
 
 #[test]
@@ -49,24 +49,40 @@ fn everything_is_inside_and_can_be_reached() {
             p.sel = n / 2;
             p.pos.set(p.sel as f32);
             let rec = recorder();
-            let (_, hits) = layout(&p, Rules::default(), Some(&rec), shape, shape.h, None, &fonts, 1_000_000);
-            for h in &hits {
-                assert!(h.area.x + 8 >= F + PAD && h.area.right() <= F + shape.w - PAD + 8 && h.area.bottom() <= shape.h, "{sw} {n}: {h:?}");
+            let of_a_clip: [&[Act]; 5] = [&[Act::Card(0)], &[Act::Speed(6)], &[Act::Quick(1)], &[Act::Height(3), Act::Size(2), Act::Bits(true)], &[]];
+            for (tab, own) in TABS.into_iter().zip(of_a_clip) {
+                p.tab = tab;
+                p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
+                let (_, hits) = layout(&p, Rules::default(), Some(&rec), shape, shape.h, None, &fonts, 1_000_000);
+                for h in &hits {
+                    assert!(h.area.x + 8 >= F + PAD && h.area.right() <= F + shape.w - PAD + 8 && h.area.bottom() <= shape.h, "{sw} {n}: {h:?}");
+                }
+                let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
+                assert!((0..5).all(|k| has(Act::Tab(k))));
+                let always = [Act::Player, Act::Start, Act::End, Act::CutOut, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3)];
+                let own = own.iter().filter(|a| **a != Act::Card(0) || p.sel < 2);
+                assert!(always.iter().chain(own).all(|a| has(*a) == (n > 0)), "{sw} {n} {tab:?}");
+                let settings = [Act::Record, Act::Key, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)];
+                assert!(settings.into_iter().all(|a| has(a) == (tab == Tab::Recorder)), "{tab:?}");
             }
-            let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
-            assert!([Act::Record, Act::Key, Act::Days(true), Act::Gigabytes(false)].into_iter().all(has));
-            let of_a_clip = [Act::Player, Act::Start, Act::End, Act::CutOut, Act::Copy, Act::Make, Act::Delete, Act::Speed(6), Act::Height(3), Act::Size(3)];
-            assert!(of_a_clip.into_iter().all(|a| has(a) == (n > 0)), "{sw} {n}");
         }
     }
 }
 
 #[test]
-fn the_settings_row_does_not_overlap_itself() {
+fn nothing_that_is_pressed_overlaps_another() {
     let fonts = fonts();
     let shape = Shape::new(1600);
     let rules = Rules { days: Some(14), gigabytes: Some(100) };
-    let (_, hits) = layout(&panel(3), rules, Some(&recorder()), shape, shape.h, None, &fonts, 0);
+    let mut p = panel(3);
+    for tab in TABS {
+        p.tab = tab;
+        let (_, hits) = layout(&p, rules, Some(&recorder()), shape, shape.h, None, &fonts, 0);
+        apart(&shape, &hits);
+    }
+}
+
+fn apart(shape: &Shape, hits: &[Hit]) {
     for (i, a) in hits.iter().enumerate() {
         for b in &hits[i + 1..] {
             let both = Rect::intersect(a.area, b.area);
@@ -84,7 +100,7 @@ fn the_large_view_fills_the_panel_and_escape_goes_back_first() {
     let p = app.xlip.panel.as_ref().unwrap();
     let (_, hits) = layout(p, Rules::default(), None, shape, shape.h, None, &fonts(), 0);
     let r = hits.iter().find(|h| h.target == Target::Clip(Act::Player)).unwrap().area;
-    assert!(r.w > shape.player.w * 3 / 2 && r.bottom() < shape.h, "{r:?}");
+    assert!(r.w > shape.player.w * 4 / 3 && r.bottom() < shape.h, "{r:?}");
     assert!(!hits.iter().any(|h| h.target == Target::Clip(Act::Delete)));
     app.xlip_key(Key::Escape);
     assert!(!app.xlip.panel.as_ref().unwrap().large && app.xlip.is_open());
@@ -97,6 +113,7 @@ fn a_size_the_clip_does_not_have_cannot_be_picked() {
     let fonts = fonts();
     let shape = Shape::new(1600);
     let mut p = panel(1);
+    p.tab = Tab::Quality;
     p.found.values_mut().for_each(|f| f.as_mut().unwrap().0.h = 1080);
     let (_, hits) = layout(&p, Rules::default(), None, shape, shape.h, None, &fonts, 0);
     let has = |k| hits.iter().any(|h| h.target == Target::Clip(Act::Height(k)));
@@ -225,12 +242,14 @@ fn xlip_preview() {
     (p.ready, p.ext) = (true, Tween::new(1.0, 0.1));
     app.xlip.panel = Some(p);
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) && app.xlip.panel.as_ref().is_some_and(|p| p.strip.is_none() || !p.seen()) {
+    while start.elapsed() < Duration::from_secs(20) && app.xlip.panel.as_ref().is_some_and(|p| p.strip.is_none() || p.waves.is_none() || !p.seen()) {
         std::thread::sleep(Duration::from_millis(20));
         app.on_xlip_readable();
     }
     let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
     let p = app.xlip.panel.as_mut().unwrap();
+    let tab = std::env::var("XIQ_TAB").ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    p.tab = TABS[tab % TABS.len()];
     p.change(|e, of| {
         e.set_start(of.length * 0.1);
         e.cut(of.length * 0.4, of.length * 0.5);
@@ -240,7 +259,15 @@ fn xlip_preview() {
     });
     let length = p.source().unwrap().length;
     p.at = length * 0.3;
-    p.mark = Some((length * 0.6, length * 0.7));
+    if p.tab == Tab::Sound && p.source().unwrap().tracks.len() > 2 {
+        p.change(|e, of| {
+            e.voices[1].put(Part { from: 1.0, to: 2.5, percent: 250, fade: 2 });
+            e.voices[1].on = true;
+            e.voices[2] = Voice { volume: 60, ..Voice::default() };
+            e.voices[2].put(Part { from: of.length * 0.5, to: of.length, percent: 0, fade: 20 });
+        });
+        (p.part, p.lane) = (Some(Picked { track: 1, from: 1.0, to: 2.5 }), 1);
+    }
     let shape = Shape::new(1600);
     let (items, _) = layout(p, Rules { days: Some(14), gigabytes: None }, Some(&recorder()), shape, shape.h, None, &fonts, wallpaper::unix_now());
     let (lw, lh) = (shape.w + 2 * F, shape.h);
@@ -256,4 +283,179 @@ fn xlip_preview() {
         }
     }
     std::fs::write(to, out).unwrap();
+}
+
+/// An app with a clip open that `tracks` programs are heard in, its lanes shown.
+fn mixing(tracks: usize) -> (AppState, Source) {
+    let names = ["Overwatch", "Discord", "Spotify", "A browser with quite a long name", "Microphone", "mpv", "Steam", "Others"];
+    let of = Source { tracks: names[..tracks].iter().map(|n| n.to_string()).collect(), plain: true, ..OF };
+    let mut app = app(3);
+    let p = app.xlip.panel.as_mut().unwrap();
+    let path = p.path().unwrap().clone();
+    let still = p.found[&path].as_ref().unwrap().1.clone();
+    p.found.insert(path.clone(), Some((of.clone(), still)));
+    p.waves = Some((path, Arc::new(vec![vec![0.5; crate::services::xlip::sound::BARS]; tracks])));
+    app.xlip_act(Act::Tab(2));
+    (app, of)
+}
+
+fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
+    let shape = Shape::new(sw);
+    layout(app.xlip.panel.as_ref().unwrap(), Rules::default(), Some(&recorder()), shape, shape.h, None, &fonts(), 0).1
+}
+
+fn hit(app: &AppState, act: Act) -> Hit {
+    drawn(app, 1600).into_iter().find(|h| h.target == Target::Clip(act)).unwrap_or_else(|| panic!("no {act:?}"))
+}
+
+#[test]
+fn every_track_has_a_lane_that_can_be_reached_and_is_inside() {
+    for sw in [1280, 1600, 2560] {
+        for tracks in [1, 3, 8] {
+            let (app, _) = mixing(tracks);
+            let hits = drawn(&app, sw);
+            let shape = Shape::new(sw);
+            for k in 0..tracks as u8 {
+                let mut before = Vec::new();
+                for act in [Act::Voice(k), Act::Volume(k), Act::Level(k), Act::Lane(k)] {
+                    let h = hits.iter().find(|h| h.target == Target::Clip(act)).unwrap();
+                    assert!(h.area.h >= 14 && h.area.x >= F && h.area.right() <= F + shape.w && h.area.bottom() <= shape.h - PAD, "{sw} {tracks}: {h:?}");
+                    assert!(before.iter().all(|b: &Rect| Rect::intersect(*b, h.area).w == 0), "{act:?}");
+                    before.push(h.area);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_track_is_switched_and_made_louder_and_as_it_was() {
+    let (mut app, of) = mixing(3);
+    let voices = |app: &AppState| app.xlip.panel.as_ref().unwrap().edit(&of).voices;
+    assert_eq!(voices(&app).iter().map(|v| v.on).collect::<Vec<_>>(), [true, false, false]);
+    app.xlip_act(Act::Voice(2));
+    assert!(voices(&app)[2].on && !voices(&app)[1].on);
+    let slider = hit(&app, Act::Volume(2));
+    let y = slider.area.y as f64 + 3.0;
+    app.xlip_press(slider, slider.track.right() as f64, y);
+    assert_eq!(voices(&app)[2].volume, 200);
+    assert!(app.xlip_motion(slider.track.x as f64 - 50.0, y));
+    assert_eq!(voices(&app)[2].volume, 0);
+    // Near the middle it is as it was recorded.
+    app.xlip_motion(slider.track.x as f64 + slider.track.w as f64 * 0.52, y);
+    assert_eq!(voices(&app)[2].volume, 100);
+    app.xlip_motion(slider.track.right() as f64, y);
+    assert!(app.xlip_release());
+    app.xlip_act(Act::Level(2));
+    assert_eq!(voices(&app)[2].volume, 100);
+    app.xlip_act(Act::Quick(1));
+    assert!(voices(&app).iter().all(|v| v.on));
+}
+
+/// Drags over the lane of `k`, between those shares of it.
+fn pick(app: &mut AppState, k: u8, from: f64, to: f64) {
+    let lane = hit(app, Act::Lane(k));
+    let (x, y) = (|share: f64| lane.track.x as f64 + lane.track.w as f64 * share, lane.area.y as f64 + 3.0);
+    app.xlip_press(lane, x(from), y);
+    app.xlip_motion(x((from + to) / 2.0), y);
+    app.xlip_motion(x(to), y);
+    app.xlip_release();
+}
+
+fn voices(app: &AppState, of: &Source) -> Vec<Voice> {
+    app.xlip.panel.as_ref().unwrap().edit(of).voices
+}
+
+#[test]
+fn a_part_of_one_lane_is_muted_changed_and_put_back() {
+    let (mut app, of) = mixing(3);
+    // A click where nothing is picks nothing.
+    pick(&mut app, 1, 0.25, 0.25);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().part, None);
+    pick(&mut app, 1, 0.25, 0.5);
+    app.xlip_act(Act::Mute);
+    let part = |app: &AppState| voices(app, &of)[1].parts.clone();
+    assert!(matches!(part(&app)[..], [Part { from, to, percent: 0, fade: 5 }] if (from - 7.5).abs() < 0.1 && (to - 15.0).abs() < 0.1), "{:?}", part(&app));
+    // It is picked again by a click, and faded and raised.
+    app.xlip_key(Key::Escape);
+    pick(&mut app, 1, 0.4, 0.4);
+    app.xlip_act(Act::PartFade(true));
+    app.xlip_act(Act::PartLevel(true));
+    app.xlip_key(Key::Right);
+    assert!(matches!(part(&app)[..], [Part { percent: 25, fade: 10, .. }]), "{:?}", part(&app));
+    app.xlip_key(Key::Delete);
+    assert!(part(&app).is_empty() && app.xlip.panel.as_ref().unwrap().ask.is_none());
+    // Escape lets go of the part, then of the lanes, then of xlip.
+    app.xlip_key(Key::Escape);
+    app.xlip_key(Key::Escape);
+    assert!(app.xlip.is_open() && app.xlip.panel.as_ref().unwrap().tab == Tab::Clips);
+}
+
+#[test]
+fn a_part_dragged_to_the_clip_s_end_reaches_it() {
+    let (mut app, of) = mixing(2);
+    pick(&mut app, 0, 0.8, 0.999);
+    app.xlip_act(Act::Mute);
+    assert_eq!(voices(&app, &of)[0].parts[0].to, of.length);
+}
+
+#[test]
+fn one_voice_is_raised_with_no_other_heard_beside_it() {
+    let (mut app, of) = mixing(3);
+    pick(&mut app, 1, 0.5, 0.6);
+    for _ in 0..4 {
+        app.xlip_act(Act::PartLevel(true));
+    }
+    app.xlip_act(Act::Alone);
+    let gains = |t: f64| voices(&app, &of).iter().map(|v| v.gain(t, of.length)).collect::<Vec<_>>();
+    // It was off as a whole; what is wanted of it turns it on.
+    assert_eq!(gains(16.5), [0.0, 2.5, 0.0]);
+    assert_eq!(gains(5.0), [1.0, 1.0, 0.0]);
+    app.xlip_act(Act::Alone);
+    assert!(voices(&app, &of)[0].parts.is_empty() && voices(&app, &of)[1].parts.len() == 1);
+}
+
+#[test]
+fn a_part_s_edge_is_pulled_over_another_and_back() {
+    let (mut app, of) = mixing(2);
+    pick(&mut app, 0, 0.6, 0.8);
+    app.xlip_act(Act::PartLevel(false));
+    pick(&mut app, 0, 0.2, 0.4);
+    app.xlip_act(Act::Mute);
+    let before = voices(&app, &of)[0].clone();
+    let edge = hit(&app, Act::PartEnd);
+    let (x, y) = (|share: f64| edge.track.x as f64 + edge.track.w as f64 * share, edge.area.y as f64 + 3.0);
+    app.xlip_press(edge, x(0.4), y);
+    app.xlip_motion(x(0.9), y);
+    assert_eq!(voices(&app, &of)[0].parts.len(), 1);
+    app.xlip_motion(x(0.5), y);
+    app.xlip_release();
+    let now = voices(&app, &of)[0].clone();
+    assert!((now.parts[0].to - 15.0).abs() < 0.1 && now.parts[1] == before.parts[1], "{now:?}");
+}
+
+#[test]
+fn a_clip_without_sound_is_shared_as_it_is_and_one_with_more_is_not_shared_as_it_is() {
+    let silent = app(1);
+    assert!(silent.xlip.shared().is_some());
+    let (app, _) = mixing(2);
+    assert_eq!(app.xlip.shared(), None);
+}
+
+#[test]
+fn the_lanes_are_mixed_with_the_keys_alone() {
+    let (mut app, of) = mixing(3);
+    let press = |app: &mut AppState, keys: &[Key]| keys.iter().for_each(|k| app.xlip_key(k.clone()));
+    press(&mut app, &[Key::Down, Key::Down, Key::Down, Key::Text("m".into()), Key::Left, Key::Left, Key::Up, Key::Right]);
+    let voices = app.xlip.panel.as_ref().unwrap().edit(&of).voices;
+    let as_set: Vec<_> = voices.iter().map(|v| (v.on, v.volume)).collect();
+    assert_eq!(as_set, [(true, 100), (false, 105), (true, 90)]);
+    // No further than as loud as it goes, and nothing.
+    press(&mut app, &vec![Key::Right; 40]);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().edit(&of).voices[1].volume, 200);
+    press(&mut app, &vec![Key::Left; 50]);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().edit(&of).voices[1].volume, 0);
+    // Without the lanes they are for the clips again.
+    press(&mut app, &[Key::Escape, Key::Right]);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().sel, 1);
 }

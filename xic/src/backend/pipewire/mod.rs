@@ -2,7 +2,9 @@
 //! server and a viewer, and starting each turn. What is said is the
 //! `pipewire` crate's; the pictures, and what they are drawn by, are the
 //! caller's. Every viewer linked to the stream is handed the same pictures.
+//! The other way, `ears` takes in what programs play.
 
+mod ears;
 mod link;
 #[allow(unsafe_code)]
 mod shared;
@@ -26,6 +28,7 @@ use link::Link;
 use shared::Shared;
 use viewers::Viewers;
 
+pub use ears::Ears;
 pub use viewers::Plane;
 
 /// How long a turn may take: one a viewer never ends is given up.
@@ -83,6 +86,13 @@ pub fn socket_path(remote: Option<&str>, runtime: Option<&str>) -> io::Result<Pa
         (false, Some(runtime)) => Ok(PathBuf::from(runtime).join(name)),
         (false, None) => Err(broken("no runtime directory to look for it in")),
     }
+}
+
+/// A connection to the server the environment names.
+pub fn connect() -> io::Result<UnixStream> {
+    let variable = |name| std::env::var(name).ok();
+    let (remote, runtime) = (variable("PIPEWIRE_REMOTE"), variable("XDG_RUNTIME_DIR"));
+    UnixStream::connect(socket_path(remote.as_deref(), runtime.as_deref())?)
 }
 
 fn nanoseconds(time: Duration) -> u64 {
