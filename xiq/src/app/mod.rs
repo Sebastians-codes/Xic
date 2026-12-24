@@ -318,7 +318,7 @@ impl AppState {
             np_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             cal_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             today: crate::bar::calendar::today(),
-            art_loader: crate::bar::art::ArtLoader::spawn(),
+            art_loader: crate::bar::art::ArtLoader::spawn(crate::bar::art::Reach::Web),
             vol_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
             bright_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
             mute_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),

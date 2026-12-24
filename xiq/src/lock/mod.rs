@@ -12,6 +12,7 @@
 
 mod link;
 pub mod pam;
+mod secret;
 mod session;
 mod view;
 
@@ -41,6 +42,7 @@ use crate::ui::render::fb::Buf;
 use crate::ui::render::font::{FontSet, Painter};
 use crate::wl::keyboard::Keyboard;
 
+use secret::Secret;
 use view::{Hit, Song, Status, View};
 
 /// One output's lock surface.
@@ -80,7 +82,7 @@ struct State {
     /// Another locker holds the session (or the lock was refused).
     finished: bool,
     keyboard: Keyboard,
-    password: String,
+    password: Secret,
     status: Status,
     /// When a wrong password came back (the pill shakes for a moment).
     wrong_at: Option<Instant>,
@@ -143,9 +145,13 @@ fn now_strings() -> (String, String) {
 pub fn run(args: &[String]) -> i32 {
     let boot = args.iter().any(|a| a == "--boot");
     if !pam::installed() {
-        eprintln!("xiq lock: /etc/pam.d/{} is missing (fedup sync installs it); not locking — no password could unlock", pam::SERVICE);
+        eprintln!("xiq lock: PAM has neither an xiq-lock nor a login service; not locking — no password could unlock");
         return 2;
     }
+    let Ok(password) = Secret::new() else {
+        eprintln!("xiq lock: no memory for a password");
+        return 1;
+    };
     let handed = std::env::var_os("WAYLAND_SOCKET").is_some();
     let display = std::env::var("WAYLAND_DISPLAY").ok();
     let mut _instance = None;
@@ -186,7 +192,7 @@ pub fn run(args: &[String]) -> i32 {
         locked: false,
         finished: false,
         keyboard: Keyboard::default(),
-        password: String::new(),
+        password,
         status: Status::Idle,
         wrong_at: None,
         checking: None,
@@ -198,7 +204,7 @@ pub fn run(args: &[String]) -> i32 {
         hover: None,
         mpris: crate::services::mpris::Mpris::connect(),
         np: Default::default(),
-        art_loader: crate::bar::art::ArtLoader::spawn(),
+        art_loader: crate::bar::art::ArtLoader::spawn(crate::bar::art::Reach::Disk),
         art: None,
         sessions: if boot { session::choices() } else { Vec::new() },
     };
@@ -341,13 +347,12 @@ impl State {
             self.status = Status::Idle;
         }
         match k {
-            Key::Text(t) => self.password.push_str(&t),
-            Key::Backspace => {
-                self.password.pop();
-            }
+            Key::Text(t) => self.password.push(t),
+            Key::Backspace => self.password.pop(),
             Key::BackWord | Key::BackAll | Key::Escape => self.password.clear(),
             Key::Enter if !self.password.is_empty() => {
-                let pw = std::mem::take(&mut self.password);
+                let Ok(fresh) = Secret::new() else { return };
+                let pw = std::mem::replace(&mut self.password, fresh);
                 let (tx, rx) = channel();
                 std::thread::spawn(move || {
                     let r = pam::authenticate(&pw);
@@ -495,7 +500,7 @@ impl State {
                 main: i == main,
                 clock: &clock,
                 date: &date,
-                typed: self.password.chars().count(),
+                typed: self.password.count(),
                 status: self.status,
                 caps,
                 shake,
@@ -518,15 +523,9 @@ impl State {
 
 impl Pool {
     fn new(shm: &WlShm, w: u32, h: u32, qh: &QueueHandle<State>, screen: usize) -> Option<Self> {
-        let size = (w * h * 4) as usize * 2;
-        let raw = unsafe { libc::memfd_create(c"xiq-lock".as_ptr(), libc::MFD_CLOEXEC) };
-        if raw < 0 {
-            return None;
-        }
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        if unsafe { libc::ftruncate(fd.as_raw_fd(), size as libc::off_t) } != 0 {
-            return None;
-        }
+        // Sealed and whole pages: a compositor may read it where it is.
+        let size = ((w * h * 4) as usize * 2).next_multiple_of(crate::wl::shm::PAGE);
+        let fd = crate::wl::shm::memory(size, true).ok()?;
         let map = unsafe { memmap2::MmapMut::map_mut(fd.as_raw_fd()) }.ok()?;
         let pool = shm.create_pool(fd.as_fd(), size as i32, qh, ());
         let mk = |k: usize| pool.create_buffer((k as u32 * w * h * 4) as i32, w as i32, h as i32, (w * 4) as i32, wl_shm::Format::Argb8888, qh, (screen, k));

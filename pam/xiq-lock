@@ -2,3 +2,4 @@
 # lock also unlocks gnome-keyring (pam_gnome_keyring is in /etc/pam.d/login).
 # Installed by fedup (profile packages.toml).
 auth        include     login
+account     include     login

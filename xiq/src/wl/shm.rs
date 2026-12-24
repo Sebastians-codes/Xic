@@ -43,10 +43,10 @@ pub struct ShmBuffers {
 }
 
 /// A GPU imports whole pages only.
-const PAGE: usize = 4096;
+pub const PAGE: usize = 4096;
 
 /// A file of `total` bytes in memory; `sealed`, nobody can make it shorter.
-fn memory(total: usize, sealed: bool) -> std::io::Result<OwnedFd> {
+pub fn memory(total: usize, sealed: bool) -> std::io::Result<OwnedFd> {
     let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
     // SAFETY: the name is a C string; the result is checked.
     let raw = unsafe { libc::memfd_create(c"xiq-shm".as_ptr(), flags) };
