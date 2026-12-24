@@ -145,7 +145,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     // Lock before suspend / on `loginctl lock-session` (logind).
-    app::idle::start_logind();
+    app::idle::start_logind(app.power.clone());
 
     let mut ticker = tick::Ticker::new()?;
     let wl_fd = conn.backend().poll_fd().as_raw_fd();

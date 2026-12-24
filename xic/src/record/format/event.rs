@@ -91,6 +91,7 @@ pub(super) fn put_event(out: &mut Vec<u8>, event: Event) {
         Event::Discarded { picture } => tagged(15, &[picture]),
         Event::Covered => tagged(17, &[]),
         Event::Darkened => tagged(21, &[]),
+        Event::Dark => tagged(27, &[]),
         Event::Reading => tagged(18, &[]),
         Event::Drawn => tagged(19, &[]),
         Event::Relative(m) => {
@@ -155,6 +156,7 @@ pub(super) fn event(body: &mut Bytes<'_>) -> Option<Event> {
         },
         17 => Event::Covered,
         21 => Event::Darkened,
+        27 => Event::Dark,
         22 => Event::Gesture(gesture(body)?),
         18 => Event::Reading,
         19 => Event::Drawn,

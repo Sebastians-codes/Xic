@@ -17,6 +17,7 @@ use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
 
 use super::*;
+use crate::app::power::Power;
 use crate::app::session;
 
 /// Lock-after choices (minutes, 0 = never) and screens-off (minutes after
@@ -107,20 +108,6 @@ pub fn spawn_lock(wait: bool) {
     }
 }
 
-/// Screens on / off through the compositor running.
-pub fn screens(on: bool) {
-    let argv: &[&str] = if std::env::var_os("NIRI_SOCKET").is_some() {
-        if on { &["niri", "msg", "action", "power-on-monitors"] } else { &["niri", "msg", "action", "power-off-monitors"] }
-    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        if on { &["hyprctl", "dispatch", "dpms", "on"] } else { &["hyprctl", "dispatch", "dpms", "off"] }
-    } else {
-        return;
-    };
-    let _ = Command::new(argv[0]).args(&argv[1..]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|mut c| {
-        std::thread::spawn(move || c.wait());
-    });
-}
-
 /// Idle / sleep locking is ours to do: the lock can unlock (its PAM file
 /// is in place) and hypridle isn't doing it already (two lockers fight).
 pub fn active() -> bool {
@@ -158,11 +145,11 @@ impl AppState {
 }
 
 impl Dispatch<ExtIdleNotificationV1, IdleKind> for AppState {
-    fn event(_: &mut Self, _: &ExtIdleNotificationV1, ev: ext_idle_notification_v1::Event, kind: &IdleKind, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(state: &mut Self, _: &ExtIdleNotificationV1, ev: ext_idle_notification_v1::Event, kind: &IdleKind, _: &Connection, _: &QueueHandle<Self>) {
         match (ev, kind) {
             (ext_idle_notification_v1::Event::Idled, IdleKind::Lock) => spawn_lock(false),
-            (ext_idle_notification_v1::Event::Idled, IdleKind::ScreensOff) => screens(false),
-            (ext_idle_notification_v1::Event::Resumed, IdleKind::ScreensOff) => screens(true),
+            (ext_idle_notification_v1::Event::Idled, IdleKind::ScreensOff) => state.power.screens(false),
+            (ext_idle_notification_v1::Event::Resumed, IdleKind::ScreensOff) => state.power.screens(true),
             _ => {}
         }
     }
@@ -211,21 +198,21 @@ impl session::Logind for Bus<'_> {
 /// logind, on a thread: lock before suspend (holding a "delay" inhibitor
 /// until the lock is up), screens on after resume, and lock on `loginctl
 /// lock-session` (the session's Lock signal).
-pub fn start_logind() {
+pub fn start_logind(power: std::sync::Arc<Power>) {
     if !session::wanted(std::env::var_os(NESTED).as_deref(), active) {
         return;
     }
     std::thread::Builder::new()
         .name("xiq-logind".into())
-        .spawn(|| {
-            if let Err(e) = logind_loop() {
+        .spawn(move || {
+            if let Err(e) = logind_loop(&power) {
                 eprintln!("xiq: logind: {e}");
             }
         })
         .ok();
 }
 
-fn logind_loop() -> Result<(), Box<dyn std::error::Error>> {
+fn logind_loop(power: &Power) -> Result<(), Box<dyn std::error::Error>> {
     use dbus::message::MessageType;
     let bus = dbus::blocking::Connection::new_system()?;
     let mgr = bus.with_proxy(DEST, PATH, ASK);
@@ -258,7 +245,7 @@ fn logind_loop() -> Result<(), Box<dyn std::error::Error>> {
                         spawn_lock(true);
                         held = None;
                     } else {
-                        screens(true);
+                        power.screens(true);
                         held = inhibit();
                     }
                 }

@@ -132,6 +132,7 @@ impl Server {
     /// The user did something.
     pub fn user_active(&mut self) {
         self.shared.idle.active = self.shared.now;
+        self.shared.outputs.light();
         self.each_client(|cx| cx.resume_idled());
     }
 

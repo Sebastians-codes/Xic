@@ -30,7 +30,7 @@ pub mod vrr;
 #[allow(unsafe_code)]
 pub mod vt;
 
-pub use output::{Drm, Hotplug, Shown};
+pub use output::{Drm, Hotplug, Power, Shown};
 
 /// `XR24`: the format scanned out.
 pub const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");

@@ -269,6 +269,15 @@ second on 165 Hz, none now). Never for one that tears. What it draws in is
 followed, not its window: Wine's games draw in a subsurface.
 `tests/newest_frame.rs` plays it.
 
+## Displays switched off
+
+The shell switches displays off with nobody there (`zwlr_output_power_v1`,
+`server/power.rs`), and xic lights them all at whatever the user does: never
+leave that to the shell, which may be gone. A dark display is given no picture;
+the tty lets its whole way go once nothing is under way (`drm/output/power.rs`)
+and the next picture sets the mode. It counts as covered for a lock, but only
+once it is off (`Event::Dark`): one the kernel keeps lit has to show the cover.
+
 ## X11
 
 xic holds the X display itself (`backend/x_display.rs`): the lock file and both

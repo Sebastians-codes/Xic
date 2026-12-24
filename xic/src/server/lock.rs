@@ -145,6 +145,16 @@ impl Lock {
         }
     }
 
+    /// The display of `monitor` is off: it shows nothing, covered or not.
+    pub fn dark(&mut self, monitor: u32) {
+        self.left(monitor);
+        self.covers.push(Cover {
+            monitor,
+            drawn: Some(0),
+            shown: true,
+        });
+    }
+
     /// The display of `monitor` answered for picture `number`: shown, or
     /// never.
     pub fn answered(&mut self, monitor: u32, number: u64, shown: bool) {

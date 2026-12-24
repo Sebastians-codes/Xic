@@ -41,6 +41,7 @@ packages; their license headers must stay intact.
 | xic-shell-v1.xml | xic_shell_v1 6 | xic's own, written here | workspaces, windows and actions, for xic's shell |
 | wlr-layer-shell-unstable-v1.xml | zwlr_layer_shell_v1 4 | wlr-protocols package | bars, wallpapers, launchers, for programs xic starts |
 | wlr-output-management-unstable-v1.xml | zwlr_output_manager_v1 4 | wlr-protocols package | seeing and scaling the monitor, for programs xic starts |
+| wlr-output-power-management-unstable-v1.xml | zwlr_output_power_manager_v1 1 | wlr-protocols package | switching displays off with nobody there, for programs xic starts |
 | keyboard-shortcuts-inhibit-unstable-v1.xml | zwp_keyboard_shortcuts_inhibit_manager_v1 1 | wayland-protocols unstable | a client saying it takes shortcuts; xic keeps its Mod binds |
 
 xic advertises its own (often lower) version per global; that version, not

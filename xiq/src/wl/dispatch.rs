@@ -73,6 +73,10 @@ impl AppState {
                 // Version 3: a drag says what it may be.
                 self.xlip.manager = Some(registry.bind(name, version.min(3), qh, ()));
             }
+            "zwlr_output_power_manager_v1" => {
+                let there = self.outs.iter().filter(|o| !o.gone).map(|o| (o.global, &o.output));
+                self.power.found(registry.bind(name, 1, qh, ()), there, qh);
+            }
             "ext_idle_notifier_v1" => {
                 self.idle_mgr = Some(registry.bind(name, 1, qh, ()));
                 self.setup_idle(qh);
@@ -81,6 +85,7 @@ impl AppState {
                 let idx = self.outs.len();
                 let output: WlOutput =
                     registry.bind(name, bindable_ver::<WlOutput>(version), qh, idx as u32);
+                self.power.add(name, &output, qh);
                 let mut out = Out::new(output);
                 out.global = name;
                 self.outs.push(out);
@@ -97,6 +102,7 @@ impl AppState {
         let Some(i) = self.outs.iter().position(|o| o.global == name && !o.gone) else { return };
         let o = &mut self.outs[i];
         o.gone = true;
+        self.power.remove(name);
         let surfs = std::iter::once(&mut o.bar).chain(o.drops.iter_mut().map(|d| &mut d.surf));
         for s in surfs {
             // Destroy the role object before its wl_surface.

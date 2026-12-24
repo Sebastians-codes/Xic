@@ -23,6 +23,7 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
         | Iface::ZwlrOutputHeadV1
         | Iface::ZwlrOutputModeV1
         | Iface::ZwlrOutputConfigurationV1 => super::outputs::parse(iface, object, opcode, args),
+        Iface::ZwlrOutputPowerV1 => super::power::parse(object, opcode, args),
         Iface::ExtIdleNotificationV1 => super::idle::parse(object, opcode, args),
         Iface::ExtSessionLockV1 | Iface::ExtSessionLockSurfaceV1 => {
             super::lock::parse(iface, object, opcode, args)

@@ -52,6 +52,9 @@ pub struct Flips {
     pending: Option<Commit>,
     pictures: u32,
     paused: bool,
+    /// The display is to be off, and whether it is.
+    asleep: bool,
+    dark: bool,
     /// The display's mode has to be set with the next commit.
     unset: bool,
     /// Commits refused since a flip last went through.
@@ -86,7 +89,7 @@ impl Flips {
     /// Whether another picture can be made now.
     pub fn ready(&self) -> bool {
         let held = self.hopeless() || self.wait != Wait::Nothing;
-        !self.paused && !held && self.drawing.is_none() && self.pending.is_none()
+        !self.paused && !self.asleep && !held && self.drawing.is_none() && self.pending.is_none()
     }
 
     /// A commit is on its way to the screen.
@@ -216,7 +219,8 @@ impl Flips {
     /// The display is no longer ours: what was under way will not be shown.
     /// Returns the picture lost.
     pub fn pause(&mut self) -> Option<u32> {
-        self.paused = true;
+        // Whoever has it next may light it.
+        (self.paused, self.dark) = (true, false);
         let drawn = self.drawing.take();
         let lost = self.pending.take().or(drawn);
         self.done_with(lost.map(|c| c.source));
@@ -232,6 +236,28 @@ impl Flips {
         self.unset = true;
         self.refusals = 0;
         self.wait = Wait::Nothing;
+    }
+
+    /// No picture from now on: the display is to be off.
+    pub fn sleep(&mut self) {
+        self.asleep = true;
+    }
+
+    /// It is off, and nothing is on it.
+    pub fn gone_dark(&mut self) {
+        (self.dark, self.unset) = (true, true);
+        self.darkened();
+    }
+
+    pub fn dark(&self) -> bool {
+        self.dark
+    }
+
+    /// It is to show pictures again; whether it was off, so that the next
+    /// one is a whole one that sets the mode.
+    pub fn wake(&mut self) -> bool {
+        self.asleep = false;
+        std::mem::take(&mut self.dark)
     }
 
     pub fn paused(&self) -> bool {

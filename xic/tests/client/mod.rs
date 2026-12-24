@@ -14,6 +14,7 @@ mod ipc;
 mod layer;
 mod lock;
 mod outputs;
+mod power;
 mod scenario;
 #[path = "../../src/scratch.rs"]
 mod scratch;

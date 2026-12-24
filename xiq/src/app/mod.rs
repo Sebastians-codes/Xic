@@ -59,6 +59,7 @@ mod widget;
 mod menu;
 pub(crate) mod picker;
 pub(crate) mod idle;
+pub mod power;
 mod session;
 mod recording;
 mod notifs;
@@ -86,6 +87,8 @@ pub struct AppState {
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub seat: Option<wayland_client::protocol::wl_seat::WlSeat>,
     /// Idle notifications (lock / screens off) and their settings.
+    /// Switches the screens on and off.
+    pub power: std::sync::Arc<power::Power>,
     pub idle_mgr: Option<wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1>,
     pub idle_notes: Vec<wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::ExtIdleNotificationV1>,
     pub idle_prefs: idle::IdlePrefs,

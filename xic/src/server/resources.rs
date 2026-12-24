@@ -223,6 +223,7 @@ pub struct Resources {
     pub layers: Vec<LayerSurface>,
     pub idle_notifications: Vec<Notification>,
     pub idle_inhibitors: Vec<Inhibition>,
+    pub power_controls: Vec<super::power::Control>,
     /// An unanswered ping: its serial and when it went.
     pub ping: Option<(u32, Duration)>,
     /// That ping has waited too long.

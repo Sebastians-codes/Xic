@@ -383,7 +383,7 @@ impl Desktop {
             }
             Event::Presented { refresh, .. } => self.measured(number, refresh),
             Event::Composed { .. } | Event::Covered | Event::Discarded { .. } => {}
-            Event::Darkened | Event::Flipped { .. } => {}
+            Event::Darkened | Event::Dark | Event::Flipped { .. } => {}
             Event::Reading | Event::Drawn => {}
             Event::Closed => self.quit = true,
         }

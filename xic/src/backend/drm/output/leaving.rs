@@ -109,7 +109,9 @@ impl Drm {
     /// Lights black every connected display we do not show on.
     fn light_the_dark(&mut self) {
         let kept: Vec<_> = self.screens.iter().map(|s| s.plan.feed).collect();
-        let shown: Vec<u32> = self.screens.iter().map(|s| s.plan.pipe.connector).collect();
+        // One we switched off is as dark to the console as any.
+        let shown = self.screens.iter().filter(|s| !s.flips.dark());
+        let shown: Vec<u32> = shown.map(|s| s.plan.pipe.connector).collect();
         let found = match plan::plans(&self.card, None, &kept, false) {
             Ok(found) => dark(found, &shown),
             Err(error) => {

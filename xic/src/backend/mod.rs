@@ -153,6 +153,8 @@ pub enum Event {
     Covered,
     /// The monitor is another's now: what it showed is on it no longer.
     Darkened,
+    /// It is switched off: it shows nothing at all.
+    Dark,
     /// It showed that picture.
     Presented {
         picture: u32,

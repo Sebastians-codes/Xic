@@ -444,6 +444,10 @@ pub const LAYER_SHELL: bool = true;
 /// (`zwlr_output_manager_v1`).
 pub const OUTPUT_MANAGEMENT: bool = true;
 
+/// Whether they may switch displays off (`zwlr_output_power_manager_v1`), as
+/// the shell does with nobody there.
+pub const OUTPUT_POWER: bool = true;
+
 /// What a locked screen shows where no lock surface does.
 pub const LOCK_BLANK: u32 = 0x00_0000;
 

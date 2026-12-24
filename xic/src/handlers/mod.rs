@@ -78,6 +78,8 @@ pub mod zwlr_output_configuration_v1;
 pub mod zwlr_output_head_v1;
 pub mod zwlr_output_manager_v1;
 pub mod zwlr_output_mode_v1;
+pub mod zwlr_output_power_manager_v1;
+pub mod zwlr_output_power_v1;
 pub mod zwp_confined_pointer_v1;
 pub mod zwp_idle_inhibit_manager_v1;
 pub mod zwp_idle_inhibitor_v1;
@@ -188,6 +190,8 @@ pub fn request(
         Iface::ZxdgOutputV1 => route!(zxdg_output_v1),
         Iface::ZwlrOutputHeadV1 => route!(zwlr_output_head_v1),
         Iface::ZwlrOutputModeV1 => route!(zwlr_output_mode_v1),
+        Iface::ZwlrOutputPowerManagerV1 => route!(zwlr_output_power_manager_v1),
+        Iface::ZwlrOutputPowerV1 => route!(zwlr_output_power_v1),
         Iface::ZwlrOutputConfigurationV1 => route!(zwlr_output_configuration_v1),
         Iface::ZwlrOutputConfigurationHeadV1 => route!(zwlr_output_configuration_head_v1),
         Iface::ExtSessionLockManagerV1 => route!(ext_session_lock_manager_v1),

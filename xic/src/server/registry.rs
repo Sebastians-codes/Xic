@@ -246,6 +246,14 @@ pub const GLOBALS: &[Global] = &[
     core(Iface::ZxdgImporterV1, 1, handlers::zxdg_importer_v1::bind),
     core(Iface::ZxdgExporterV2, 1, handlers::zxdg_exporter_v2::bind),
     core(Iface::ZxdgImporterV2, 1, handlers::zxdg_importer_v2::bind),
+    // Whoever binds this can leave the user before a dark screen.
+    Global {
+        iface: Iface::ZwlrOutputPowerManagerV1,
+        version: 1,
+        privileged: true,
+        enabled: config::OUTPUT_POWER,
+        bind: handlers::zwlr_output_power_manager_v1::bind,
+    },
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

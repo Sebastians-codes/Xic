@@ -36,6 +36,8 @@ pub struct Output {
     /// Its name in the registry, never reused.
     pub global: u32,
     pub info: OutputInfo,
+    /// Its display is to be off, until the user does something.
+    pub dark: bool,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +46,8 @@ pub struct Outputs {
     made: u32,
     /// Counts the changes, for those who arrange monitors.
     serial: u32,
+    /// A display was switched off or on, or one is gone, and nobody told yet.
+    pub switched: bool,
 }
 
 /// What `set` found.
@@ -68,13 +72,18 @@ impl Outputs {
         let global = OUTPUT_NAMES + self.made;
         self.made += 1;
         self.serial = self.serial.wrapping_add(1);
-        self.list.push(Output { global, info });
+        self.list.push(Output {
+            global,
+            info,
+            dark: false,
+        });
         Change::Added(global)
     }
 
     pub fn remove(&mut self, name: &str) -> Option<u32> {
         let at = self.list.iter().position(|o| o.info.name == name)?;
         self.serial = self.serial.wrapping_add(1);
+        self.switched = true;
         Some(self.list.remove(at).global)
     }
 
@@ -84,6 +93,20 @@ impl Outputs {
 
     pub fn named(&self, name: &str) -> Option<&Output> {
         self.list.iter().find(|o| o.info.name == name)
+    }
+
+    /// Has the display of the output of that registry name dark, or lit.
+    pub fn switch(&mut self, global: u32, dark: bool) {
+        if let Some(found) = self.list.iter_mut().find(|o| o.global == global) {
+            self.switched |= std::mem::replace(&mut found.dark, dark) != dark;
+        }
+    }
+
+    /// Lights every display.
+    pub fn light(&mut self) {
+        for output in &mut self.list {
+            self.switched |= std::mem::take(&mut output.dark);
+        }
     }
 
     pub fn serial(&self) -> u32 {

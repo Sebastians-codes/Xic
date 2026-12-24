@@ -193,3 +193,41 @@ fn a_commit_of_another_plane_alone_leaves_the_screen_as_it_is() {
     assert_eq!(flips.pause(), None, "no picture of anyone's is lost");
     assert_eq!(returned(&mut flips), 1);
 }
+
+#[test]
+fn a_display_to_be_off_takes_no_picture_until_it_is_woken() {
+    let mut flips = Flips::new();
+    let on_its_way = flips.picture(Source::Image(0), false);
+    flips.committed(on_its_way);
+    flips.sleep();
+    assert!(!flips.ready() && !flips.dark());
+    assert_eq!(flips.flipped(on_its_way.picture), Some(on_its_way));
+    assert!(!flips.ready(), "none after it either");
+    // Woken before it was off: what is on screen is there still.
+    assert!(!flips.wake());
+    assert!(flips.ready() && !flips.modeset_due());
+}
+
+#[test]
+fn a_display_woken_from_the_dark_has_its_mode_set_with_a_whole_picture() {
+    let mut flips = Flips::new();
+    shown(&mut flips);
+    flips.sleep();
+    flips.gone_dark();
+    assert!(flips.dark() && !flips.ready());
+    assert_eq!(flips.front(), None);
+    assert!(flips.wake() && !flips.wake());
+    assert!(flips.ready() && flips.modeset_due());
+}
+
+/// A terminal switched to meanwhile lights it: ours again, it is not dark.
+#[test]
+fn a_dark_display_another_had_has_to_be_switched_off_anew() {
+    let mut flips = Flips::new();
+    shown(&mut flips);
+    flips.sleep();
+    flips.gone_dark();
+    flips.pause();
+    flips.resume();
+    assert!(!flips.dark() && !flips.ready());
+}

@@ -38,6 +38,7 @@ mod paint;
 mod pinned;
 mod pixels;
 mod places;
+mod power;
 mod presentation;
 mod reading;
 pub mod registry;

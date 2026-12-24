@@ -1,6 +1,8 @@
 //! Pictures: what is on a monitor now, showing the nested window's, and
 //! what the backend says of the ones shown.
 
+mod power;
+
 use std::io;
 
 use layout::Rect;
@@ -129,6 +131,7 @@ impl EventLoop {
             Event::Covered => self.server.lock_drawn(number),
             // A cover it showed has to be shown again.
             Event::Darkened => self.server.lock_left(number),
+            Event::Dark => self.server.lock_dark(number),
             Event::Presented {
                 picture,
                 at,
@@ -211,6 +214,7 @@ impl EventLoop {
         self.capture(&[]);
         self.latency.slow("present", 0, start);
         let start = self.latency.start();
+        self.follow_power();
         // Ahead of the pictures, which take the displays' colours along.
         self.follow_night();
         let done = self.show(&mut showed);
@@ -272,8 +276,7 @@ impl EventLoop {
         match &self.backend {
             // Nothing is drawn: what there is counts as shown.
             Backend::Headless(_) => {
-                let monitors = self.desktop.monitors().map(|m| m.number());
-                showed.extend(monitors.map(|monitor| Showed {
+                showed.extend(self.lit().map(|monitor| Showed {
                     monitor,
                     current: true,
                     timed: None,
@@ -283,6 +286,8 @@ impl EventLoop {
             Backend::Nested(_) => self.numbers.push(OWN),
             Backend::Tty(drm) => self.numbers.extend(drm.numbers()),
         }
+        let server = &self.server;
+        self.numbers.retain(|&number| !server.dark(number));
         let waiting = self.server.wants_frames(None);
         let covering = self
             .numbers

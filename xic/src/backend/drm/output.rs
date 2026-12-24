@@ -32,8 +32,11 @@ mod capture;
 mod flipped;
 mod leaving;
 mod pointer;
+mod power;
 mod recovery;
 mod tint;
+
+pub use power::Power;
 
 /// How soon a refused commit is tried again, should nothing else wake us.
 const RETRY: Duration = Duration::from_millis(2);

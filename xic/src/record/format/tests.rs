@@ -28,6 +28,7 @@ fn every_record() -> Vec<Record<'static>> {
         },
         Event::Covered,
         Event::Darkened,
+        Event::Dark,
         Event::Closed,
         Event::Pointer { x: -4, y: i32::MAX },
         Event::PointerLeft,
