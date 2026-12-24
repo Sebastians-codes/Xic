@@ -6,7 +6,7 @@ use wire::proto::wl_surface::{Request, error};
 use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Hold, Object, Resources, Waits, WindowRef, Wish};
-use crate::shell::{Commit, Kind, Parent, XdgId};
+use crate::shell::{Commit, Kind, Limits, Parent, XdgId};
 use crate::surface::region::add_damage;
 use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
 
@@ -284,7 +284,7 @@ fn shell_commit(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<(XdgId, Co
         return Ok(None);
     };
     let (object, clash) = match &x.kind {
-        Kind::Toplevel(t) => (t.object, t.limits_clash()),
+        Kind::Toplevel(t) => (t.object, x.asked.limits.clash()),
         _ => (x.object, false),
     };
     if clash {
@@ -324,7 +324,15 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
             super::xdg_toplevel::follow_size(cx, xdg);
             Ok(())
         }
-        (Commit::Nothing, Some(_)) => Ok(()),
+        (Commit::Limited, None) => {
+            if let Some(t) = super::xdg_toplevel::toplevel(cx, xdg) {
+                let Limits { min, max } = t.limits;
+                cx.shared.wishes.push(Wish::Limits { window, min, max });
+            }
+            super::xdg_toplevel::follow_size(cx, xdg);
+            Ok(())
+        }
+        (Commit::Nothing | Commit::Limited, Some(_)) => Ok(()),
         (Commit::Configure, Some(_)) => cx.tell_popup(xdg),
         (Commit::Configure, None) => first_configure(cx, xdg),
         (Commit::Map, Some(parent)) => {

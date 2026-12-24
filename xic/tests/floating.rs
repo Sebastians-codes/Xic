@@ -364,6 +364,42 @@ fn accepts_the_pointer_on_what_a_float_drew_around_its_window() {
     assert_eq!(on(&mut server, &mut c, past), Some(tile.surface));
 }
 
+/// The geometry belongs to the picture committed with it: shown with the one
+/// before, the window would jump.
+#[test]
+fn a_new_geometry_waits_for_its_commit() {
+    let (mut server, mut c, s) = setup();
+    c.pointer(s);
+    let tile = open(&mut server, &mut c, s);
+    let under = placed(&server)[0].1.rect;
+    paint(&mut server, &mut c, s, tile, (under.size.w, under.size.h));
+    let float = dialog(&mut server, &mut c, s, tile);
+    paint(&mut server, &mut c, s, float, (420, 320));
+    let rect = floats(&server)[0];
+    let beside = (rect.loc.x - 5, rect.loc.y + 50);
+    c.send(|out| xdg_surface::req::set_window_geometry(out, float.xdg, 10, 10, 400, 300));
+    assert_eq!(on(&mut server, &mut c, beside), Some(tile.surface));
+    c.commit(float.surface);
+    c.roundtrip(&mut server);
+    assert_eq!(on(&mut server, &mut c, beside), Some(float.surface));
+}
+
+#[test]
+fn new_size_limits_wait_for_their_commit() {
+    let (mut server, mut c, s) = setup();
+    let parent = open(&mut server, &mut c, s);
+    let window = dialog(&mut server, &mut c, s, parent);
+    // One of one size does not grow.
+    fixed(&mut c, window);
+    c.roundtrip(&mut server);
+    chord(&mut server, key::EQUAL);
+    assert!(floats(&server)[0].size.w > 400);
+    c.commit(window.surface);
+    c.roundtrip(&mut server);
+    chord(&mut server, key::EQUAL);
+    assert_eq!(floats(&server)[0].size.w, 400);
+}
+
 /// A tile's neighbours and gaps are not its to take.
 #[test]
 fn rejects_the_pointer_on_what_a_tile_drew_around_its_window() {

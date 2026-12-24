@@ -167,20 +167,10 @@ fn limit(cx: &mut Cx<'_>, id: u32, xdg: XdgId, size: (i32, i32), max: bool) -> R
     if size.0 < 0 || size.1 < 0 {
         return Err(Fault::protocol(id, error::INVALID_SIZE, "negative limit"));
     }
-    let window = WindowRef {
-        client: cx.client,
-        xdg,
-    };
-    let mapped = cx.resources.shell.get(xdg).is_some_and(|x| x.mapped);
-    if let Some(t) = toplevel(cx, xdg) {
-        let before = (t.min, t.max);
+    if let Some(x) = cx.resources.shell.get_mut(xdg) {
         match max {
-            true => t.max = size,
-            false => t.min = size,
-        }
-        let (min, max) = (t.min, t.max);
-        if mapped && before != (min, max) {
-            cx.shared.wishes.push(Wish::Limits { window, min, max });
+            true => x.asked.limits.max = size,
+            false => x.asked.limits.min = size,
         }
     }
     Ok(())
@@ -211,8 +201,8 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     t.missing = (t.app_id.is_empty(), t.title.is_empty());
     About {
         size,
-        min: t.min,
-        max: t.max,
+        min: t.limits.min,
+        max: t.limits.max,
         dialog: t.is_dialog(),
         parent,
         set: ruled.set,

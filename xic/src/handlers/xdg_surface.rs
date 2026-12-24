@@ -5,7 +5,7 @@ use wire::proto::xdg_surface::{Request, error};
 use wire::proto::{xdg_toplevel, xdg_wm_base};
 
 use crate::server::{Cx, Data, Fault, Object};
-use crate::shell::{Grab, Kind, Parent, Popup, Toplevel, XdgId};
+use crate::shell::{Grab, Kind, Limits, Parent, Popup, Toplevel, XdgId};
 use crate::surface::{Rect, Role};
 
 fn found(cx: &Cx<'_>, id: u32) -> Result<XdgId, Fault> {
@@ -61,7 +61,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
                 return Err(unconstructed());
             }
             if let Some(x_surface) = cx.resources.shell.get_mut(xdg) {
-                x_surface.geometry = Some(Rect::new(x, y, width, height));
+                x_surface.asked.geometry = Some(Rect::new(x, y, width, height));
             }
             Ok(())
         }
@@ -112,6 +112,7 @@ fn take_role(cx: &mut Cx<'_>, id: u32, xdg: XdgId, role: Role) -> Result<(), Fau
 
 fn get_toplevel(cx: &mut Cx<'_>, xdg: XdgId, new: u32) -> Result<(), Fault> {
     if let Some(x) = cx.resources.shell.get_mut(xdg) {
+        x.asked.limits = Limits::default();
         x.kind = Kind::Toplevel(Toplevel {
             object: new,
             ..Toplevel::default()

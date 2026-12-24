@@ -70,12 +70,51 @@ fn accepts_the_most_surfaces_and_rejects_more() {
 
 #[test]
 fn contradicting_limits_are_noticed() {
-    let mut toplevel = Toplevel {
+    let mut limits = Limits {
         min: (100, 0),
         max: (200, 50),
-        ..Toplevel::default()
     };
-    assert!(!toplevel.limits_clash());
-    toplevel.min.0 = 201;
-    assert!(toplevel.limits_clash());
+    assert!(!limits.clash());
+    limits.min.0 = 201;
+    assert!(limits.clash());
+}
+
+/// Whether it has a geometry, and its least size.
+fn stands(shell: &Shell, id: XdgId) -> (bool, (i32, i32)) {
+    let x = shell.get(id).unwrap();
+    let Kind::Toplevel(t) = &x.kind else {
+        panic!("no toplevel");
+    };
+    (x.geometry.is_some(), t.limits.min)
+}
+
+#[test]
+fn what_is_asked_of_a_window_counts_from_its_commit() {
+    let (mut shell, id) = toplevel();
+    let asked = &mut shell.get_mut(id).unwrap().asked;
+    asked.geometry = Some(Rect::new(1, 2, 30, 40));
+    asked.limits.min = (3, 4);
+    assert_eq!(stands(&shell, id), (false, (0, 0)));
+    // Also with the initial one, whose answer may depend on it.
+    assert_eq!(shell.commit(id, false), Ok(Commit::Configure));
+    assert_eq!(stands(&shell, id), (true, (3, 4)));
+    // It stays without being asked again.
+    shell.commit(id, false).unwrap();
+    assert_eq!(stands(&shell, id), (true, (3, 4)));
+}
+
+#[test]
+fn only_a_mapped_windows_other_limits_are_news() {
+    let (mut shell, id) = toplevel();
+    let ask = |shell: &mut Shell, min| shell.get_mut(id).unwrap().asked.limits.min = min;
+    ask(&mut shell, (3, 4));
+    shell.commit(id, false).unwrap();
+    acknowledge(&mut shell, id);
+    ask(&mut shell, (5, 6));
+    assert_eq!(shell.commit(id, true), Ok(Commit::Map));
+    ask(&mut shell, (5, 6));
+    assert_eq!(shell.commit(id, true), Ok(Commit::Nothing));
+    ask(&mut shell, (7, 8));
+    assert_eq!(shell.commit(id, true), Ok(Commit::Limited));
+    assert_eq!(shell.commit(id, true), Ok(Commit::Nothing));
 }

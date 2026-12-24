@@ -21,14 +21,27 @@ pub const MAX_SURFACES: usize = 128;
 
 pub type XdgId = Handle<XSurface>;
 
+/// How small and how large a window may be; `(0, 0)`: no limit.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub min: (i32, i32),
+    pub max: (i32, i32),
+}
+
+impl Limits {
+    /// Whether they contradict each other.
+    pub fn clash(&self) -> bool {
+        let clash = |min: i32, max: i32| min > 0 && max > 0 && min > max;
+        clash(self.min.0, self.max.0) || clash(self.min.1, self.max.1)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Toplevel {
     pub object: u32,
     pub title: String,
     pub app_id: String,
-    /// `(0, 0)`: no limit.
-    pub min: (i32, i32),
-    pub max: (i32, i32),
+    pub limits: Limits,
     /// The decoration object, if the client made one.
     pub decoration: Option<u32>,
     /// Its `xdg_dialog_v1`, and whether that says it is modal.
@@ -63,14 +76,9 @@ impl Toplevel {
     /// A window that floats by itself: a dialog of another, or one of a fixed
     /// size. Never one asking for the screen.
     pub fn is_dialog(&self) -> bool {
-        let fixed = self.min == self.max && self.min.0 > 0 && self.min.1 > 0;
+        let Limits { min, max } = self.limits;
+        let fixed = min == max && min.0 > 0 && min.1 > 0;
         (self.parent.is_some() || fixed) && !self.wants_fullscreen
-    }
-
-    /// Limits that contradict each other.
-    pub fn limits_clash(&self) -> bool {
-        let clash = |min: i32, max: i32| min > 0 && max > 0 && min > max;
-        clash(self.min.0, self.max.0) || clash(self.min.1, self.max.1)
     }
 }
 
@@ -121,6 +129,14 @@ pub enum Kind {
     Popup(Popup),
 }
 
+/// What a client asked for since its last commit: it counts from the next on.
+#[derive(Debug, Default)]
+pub struct Asked {
+    pub geometry: Option<Rect>,
+    /// A toplevel's, those committed too.
+    pub limits: Limits,
+}
+
 #[derive(Debug)]
 pub struct XSurface {
     pub surface: SurfaceId,
@@ -134,6 +150,7 @@ pub struct XSurface {
     pub configured: bool,
     pub mapped: bool,
     pub geometry: Option<Rect>,
+    pub asked: Asked,
 }
 
 /// What a commit means for the shell.
@@ -144,6 +161,8 @@ pub enum Commit {
     Configure,
     Map,
     Unmap,
+    /// A mapped window has other size limits now.
+    Limited,
 }
 
 /// A buffer was committed before the first configure was acknowledged.
@@ -179,6 +198,7 @@ impl Shell {
             configured: false,
             mapped: false,
             geometry: None,
+            asked: Asked::default(),
         }))
     }
 
@@ -225,9 +245,13 @@ impl Shell {
         };
         let constructed = !matches!(x.kind, Kind::Bare);
         x.serials.committed();
+        let limited = x.take_asked();
         if x.mapped {
             if content {
-                return Ok(Commit::Nothing);
+                return Ok(match limited {
+                    true => Commit::Limited,
+                    false => Commit::Nothing,
+                });
             }
             x.reset();
             return Ok(Commit::Unmap);
@@ -248,6 +272,17 @@ impl Shell {
 }
 
 impl XSurface {
+    /// What was asked since the last commit counts from this one on. Whether
+    /// that changed its size limits.
+    fn take_asked(&mut self) -> bool {
+        let asked = &mut self.asked;
+        self.geometry = asked.geometry.take().or(self.geometry);
+        match &mut self.kind {
+            Kind::Toplevel(t) => std::mem::replace(&mut t.limits, asked.limits) != asked.limits,
+            _ => false,
+        }
+    }
+
     /// Back to before the initial commit.
     pub fn reset(&mut self) {
         self.mapped = false;
