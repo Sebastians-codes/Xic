@@ -152,6 +152,54 @@ fn a_login_starts_xic_locked_unless_another_was_picked() {
     assert_eq!(named.log_in("0"), [XIC]);
 }
 
+/// `uwsm` says no `times` times before it lets a session start; waiting for
+/// that takes no time.
+fn slow_to_start(login: &Login, times: u32) {
+    let asked = login.home.join("asked");
+    let body = format!(
+        "[ \"$1\" = check ] || exit 0\necho >>{0}\n[ \"$(wc -l <{0})\" -gt {times} ]",
+        asked.display()
+    );
+    program(&login.home.join("stubs/uwsm"), &body);
+    program(&login.home.join("stubs/sleep"), "true");
+}
+
+/// Whoever sits down at the laptop is on tty1 without a password.
+#[test]
+fn a_login_without_a_password_never_ends_at_a_shell() {
+    let login = Login::new("by-itself", "exit 0");
+    assert_eq!(login.log_in_on("/dev/tty1"), [XIC]);
+    // The session before is still ending: the next one waits for it.
+    let login = Login::new("by-itself-later", "exit 0");
+    slow_to_start(&login, 3);
+    assert_eq!(login.log_in_on("/dev/tty1"), [XIC]);
+    let login = Login::new("by-itself-niri", "exit 0");
+    slow_to_start(&login, 1);
+    login.pick("niri\n");
+    assert_eq!(login.log_in_on("/dev/tty1"), ["niri-session -l"]);
+}
+
+#[test]
+fn a_login_with_a_password_is_a_shell_where_no_session_may_start() {
+    let login = Login::new("tty2", "exit 0");
+    slow_to_start(&login, u32::MAX);
+    assert_eq!(login.log_in_on("/dev/tty2"), ["shell"]);
+}
+
+/// No key may stop what tty1 does before the session, from its first line on.
+#[test]
+fn the_shells_first_file_takes_the_keys_of_tty1() {
+    let packages = repo().join("profiles/cachyos/packages.toml");
+    let packages = fs::read_to_string(packages).unwrap();
+    for file in [".zshenv", ".zprofile"] {
+        let entry = format!("dotfiles/zsh/{file}\", link = \"~/{file}\"");
+        assert!(packages.contains(&entry), "{entry}");
+        let text = fs::read_to_string(repo().join("dotfiles/zsh").join(file)).unwrap();
+        assert!(text.contains("stty -isig"), "{file}");
+        assert!(text.contains("$TTY == /dev/tty1"), "{file}");
+    }
+}
+
 #[test]
 fn a_xic_that_fails_at_once_gives_way_to_niri() {
     let login = Login::new("fails", "exit 3");

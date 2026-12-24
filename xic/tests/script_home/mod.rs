@@ -75,9 +75,25 @@ impl Login {
         write(&self.home.join(".local/state/xiq/session"), session);
     }
 
-    /// Logs in; what was run, in order.
+    /// Logs in; what was run, in order, a shell at the end included.
     pub fn log_in(&self, fail_seconds: &str) -> Vec<String> {
         let profile = repo().join("dotfiles/zsh/.zprofile");
+        self.log_in_with(&profile, "", fail_seconds)
+    }
+
+    /// Logs in on `tty` where tty1 does so by itself, without a password.
+    pub fn log_in_on(&self, tty: &str) -> Vec<String> {
+        let profile = repo().join("dotfiles/zsh/.zprofile");
+        let profile = fs::read_to_string(profile).unwrap();
+        let conf = self.home.join("autologin.conf");
+        write(&conf, "");
+        let ours = self.home.join("zprofile");
+        let named = "/etc/systemd/system/getty@tty1.service.d/autologin.conf";
+        write(&ours, &profile.replace(named, conf.to_str().unwrap()));
+        self.log_in_with(&ours, &format!("TTY={tty}; "), "0")
+    }
+
+    fn log_in_with(&self, profile: &Path, first: &str, fail_seconds: &str) -> Vec<String> {
         let path = format!("{}:/usr/bin:/bin", self.home.join("stubs").display());
         // The login shell is zsh; without it, what it shares with sh.
         let zsh = Path::new("/usr/bin/zsh");
@@ -88,7 +104,8 @@ impl Login {
         if zsh.exists() {
             command.arg("-f");
         }
-        command.args(["-c", ". \"$0\""]).arg(profile);
+        let script = format!("{first}. \"$0\"; echo shell >>\"$HOME/ran\"");
+        command.args(["-c", &script]).arg(profile);
         command
             .env_clear()
             .env("HOME", &*self.home)
