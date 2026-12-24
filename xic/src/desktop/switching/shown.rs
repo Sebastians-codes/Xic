@@ -23,7 +23,7 @@ const PANEL: u32 = 0x16_161e;
 /// How much of the panel's colour covers what is behind, blurred or not.
 const OVER_BLUR: f32 = 0.6;
 const ALONE: f32 = 0.92;
-const PANEL_RADIUS: i32 = 20;
+pub(in crate::desktop) const PANEL_RADIUS: i32 = 20;
 const PICTURE_RADIUS: i32 = 10;
 /// The marks where there are more windows than cards.
 const MORE: (u32, f32) = (0xff_ffff, 0.7);
@@ -43,6 +43,8 @@ pub(in crate::desktop) struct Shown {
     sizes: Vec<(WindowId, Size)>,
     /// The clients' windows told to draw for their cards.
     peeked: Vec<WindowRef>,
+    /// Room to list those that are to draw.
+    wanted: Vec<WindowId>,
     kept: Kept,
     /// Buttons pressed at the cards: their release is no client's either.
     taken: Vec<u32>,
@@ -215,13 +217,17 @@ impl Desktop {
         self.shown.kept != Kept::No
     }
 
-    /// Has the windows on cards draw though hidden, and no others.
-    fn peek_at_cards(&mut self) {
+    /// Has the windows on cards, and on the panel that asks what to record,
+    /// draw though hidden, and no others.
+    pub(in crate::desktop) fn peek_at_cards(&mut self) {
         let mut peeked = std::mem::take(&mut self.shown.peeked);
-        let cards = &self.shown.cards.shown;
+        let cards = self.shown.cards.shown.iter().map(|c| c.window);
+        let mut wanted = std::mem::take(&mut self.shown.wanted);
+        wanted.clear();
+        wanted.extend(cards.chain(self.choice_windows()));
         let clients = &mut self.clients;
         let has = |clients: &Clients, window: WindowRef| {
-            cards.iter().any(|c| clients.of(c.window) == Some(window))
+            wanted.iter().any(|&c| clients.of(c) == Some(window))
         };
         peeked.retain(|&window| {
             let stays = has(clients, window);
@@ -230,13 +236,14 @@ impl Desktop {
             }
             stays
         });
-        for card in cards {
-            if let Some(window) = clients.of(card.window).filter(|w| !peeked.contains(w)) {
+        for &card in &wanted {
+            if let Some(window) = clients.of(card).filter(|w| !peeked.contains(w)) {
                 clients.peek(window, true);
                 peeked.push(window);
             }
         }
         self.shown.peeked = peeked;
+        self.shown.wanted = wanted;
     }
 
     /// A button while one chooses: a press on a card goes to its window. No
@@ -377,7 +384,7 @@ impl Desktop {
 
 /// What lies behind the cards, over a blur of what is there if that is on and
 /// can be drawn: without one the panel alone keeps the titles readable.
-fn panel(out: &mut Vec<Element>, area: Rect, blur: Blur) {
+pub(in crate::desktop) fn panel(out: &mut Vec<Element>, area: Rect, blur: Blur) {
     if blur.on {
         // A name no client's surface has, nor a cursor's picture.
         let key = SurfaceKey {

@@ -37,7 +37,8 @@ impl Desktop {
     /// is: it has a fullscreen window, direct scanout is on, the screen is not
     /// locked and Alt+Tab's cards are not over it.
     pub fn may_scan_out(&self, number: u32) -> bool {
-        let free = self.direct.on && !self.locked && !self.shown.on(number);
+        let free =
+            self.direct.on && !self.locked && !self.shown.on(number) && !self.choosing_on(number);
         free && self.fullscreen_on(number).is_some()
     }
 

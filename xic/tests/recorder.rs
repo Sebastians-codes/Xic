@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use client::{Capture, Graphics, Heard, Seen, TestClient, Window};
 use layout::{Rect, Size, WindowId};
+use wire::proto::xic_shell_v1::label_kind;
 use wire::proto::{xdg_toplevel, xic_shell_v1};
 use xic::backend::Event;
 use xic::desktop::recording::Recorded;
@@ -15,12 +16,15 @@ use xic::event_loop::{EventLoop, Input};
 use xic::server::Settings;
 
 const SIZE: Size = Size { w: 400, h: 300 };
+/// Enough for the panel to have a window on it.
+const ROOM: Size = Size { w: 1000, h: 700 };
 const MOD: u32 = 64;
 const SHIFT: u32 = 1;
 const R: u32 = 19;
 const ESC: u32 = 1;
 const ENTER: u32 = 28;
 const F9: u32 = 67;
+const TWO: u32 = 3;
 const LEFT: u32 = 0x110;
 const RED: u32 = 0x00c0_2010;
 const JUNK: u32 = 0x00ab_cdef;
@@ -290,20 +294,129 @@ fn a_game_played_is_recorded_at_once_and_ends_with_its_window() {
     assert_eq!(s.told(), [(0, 0)]);
 }
 
+/// What the shell is to write, each kind with its place.
+fn labels(s: &mut Setup) -> Vec<(u32, Rect)> {
+    s.bar.roundtrip(&mut s.server);
+    let mut labels = Vec::new();
+    for seen in s.bar.seen.drain(..) {
+        match seen {
+            Seen::Choice(_) => labels.clear(),
+            Seen::Label { what, at } => labels.push((what.0, Rect::new(at.0, at.1, at.2, at.3))),
+            _ => {}
+        }
+    }
+    labels
+}
+
+/// A click on what `kind` is written under.
+fn click(s: &mut Setup, labels: &[(u32, Rect)], kind: u32) {
+    let at = labels.iter().find(|l| l.0 == kind).unwrap().1;
+    let at = (at.loc.x + at.size.w / 2, at.loc.y - 10);
+    s.drag(at, at);
+}
+
 #[test]
-fn a_click_records_the_window_and_a_drag_a_part_of_the_screen() {
+fn the_panel_shows_what_there_is_and_a_click_records_that_window() {
     let mut s = setup();
     s.open("term", false);
-    let at = s.server.desktop().window_pixels(s.window()).unwrap();
-    let middle = (at.loc.x + at.size.w / 2, at.loc.y + at.size.h / 2);
+    s.send(Event::Resized(ROOM));
+    s.turn();
+    s.server.advance(Duration::from_secs(1));
+    s.turn();
+    let before = s.server.picture().1;
     s.record();
-    s.drag(middle, middle);
+    let told = labels(&mut s);
+    let kinds: Vec<_> = told.iter().map(|l| l.0).collect();
+    use label_kind::*;
+    assert_eq!(kinds, [QUESTION, SCREENS, WINDOWS, SCREEN, AREA, WINDOW]);
+    // The window small in its own picture and in its monitor's.
+    s.server.advance(Duration::from_secs(1));
+    s.turn();
+    let (_, shown) = s.server.picture();
+    for kind in [SCREEN, WINDOW] {
+        let at = told.iter().find(|l| l.0 == kind).unwrap().1;
+        let (x, y) = (at.loc.x..at.right(), at.loc.y - at.size.w / 2..at.loc.y);
+        let mut places = y.flat_map(|y| x.clone().map(move |x| y * ROOM.w + x));
+        let red = |p: i32| shown[p as usize] & 0x00ff_ffff == RED;
+        assert!(places.any(red), "{kind}");
+    }
+    click(&mut s, &told, WINDOW);
+    assert!(!s.server.desktop().picking());
     assert_eq!(s.started()[0][1], "window");
     assert_eq!(s.started()[0][7], "A title");
+    assert!(labels(&mut s).is_empty());
+    assert_eq!(s.server.picture().1, before, "the panel is gone");
+}
+
+#[test]
+fn an_area_is_drawn_after_it_was_chosen_and_the_shell_says_how() {
+    let mut s = setup();
     s.record();
-    s.record();
+    let told = labels(&mut s);
+    click(&mut s, &told, label_kind::AREA);
+    assert!(s.server.desktop().picking() && s.started().is_empty());
+    let kinds: Vec<_> = labels(&mut s).iter().map(|l| l.0).collect();
+    assert_eq!(kinds, [label_kind::HINT]);
     s.drag((10, 10), (250, 200));
-    assert_eq!(s.started()[1][1], "screen");
+    assert_eq!(s.started()[0][1], "screen");
+    assert!(labels(&mut s).is_empty());
+}
+
+#[test]
+fn a_window_on_another_workspace_draws_while_it_is_there_to_choose() {
+    let mut s = setup();
+    s.send(Event::Resized(ROOM));
+    let hidden = s.open("term", false);
+    s.send(Event::Modifiers(MOD));
+    s.key(TWO);
+    s.send(Event::Modifiers(0));
+    s.turn();
+    let drawn = |s: &mut Setup| {
+        s.app.seen.clear();
+        let asked = s.app.frame(hidden.surface);
+        s.app.commit(hidden.surface);
+        s.app.roundtrip(&mut s.server);
+        s.server.frame();
+        s.app.roundtrip(&mut s.server);
+        s.app.seen.contains(&Seen::Done(asked))
+    };
+    assert!(!drawn(&mut s));
+    s.record();
+    assert!(drawn(&mut s));
+    // It closes: nothing is left of it to choose.
+    s.close(hidden);
+    let kinds: Vec<_> = labels(&mut s).iter().map(|l| l.0).collect();
+    assert!(!kinds.contains(&label_kind::WINDOW), "{kinds:?}");
+    s.key(ENTER);
+    assert_eq!(s.started()[0][1], "screen");
+}
+
+#[test]
+fn a_click_beside_the_panel_leaves_and_reaches_no_program() {
+    let mut s = setup();
+    s.open("term", false);
+    s.record();
+    s.app.seen.clear();
+    s.drag((5, 150), (5, 150));
+    assert!(!s.server.desktop().picking() && s.started().is_empty());
+    s.app.roundtrip(&mut s.server);
+    let pressed = |e: &Seen| matches!(e, Seen::Button { .. });
+    assert!(!s.app.seen.iter().any(pressed), "{:?}", s.app.seen);
+}
+
+#[test]
+fn a_share_shows_no_panel() {
+    let mut s = setup();
+    s.open("term", false);
+    let whole = Recorded::Region {
+        monitor: 0,
+        rect: Rect::new(0, 0, SIZE.w, SIZE.h),
+    };
+    let mut share = s.recorder(whole);
+    let before = share.picture(&mut s).unwrap();
+    s.record();
+    let mut share = s.recorder(whole);
+    assert_eq!(share.picture(&mut s).unwrap(), before);
 }
 
 #[test]

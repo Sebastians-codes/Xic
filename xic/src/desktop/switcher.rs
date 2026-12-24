@@ -68,6 +68,11 @@ impl<W: Copy + PartialEq> Switcher<W> {
         self.state != State::Idle
     }
 
+    /// Every window there is, the one used last first.
+    pub fn recent(&self) -> &[W] {
+        &self.recent
+    }
+
     /// The window used last of all there are.
     pub fn latest(&self) -> Option<W> {
         self.recent.first().copied()

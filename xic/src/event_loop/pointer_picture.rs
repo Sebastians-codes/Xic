@@ -17,6 +17,7 @@ use crate::server::{ClientPixels, Cursor, shape_name};
 
 /// `wp_cursor_shape_device_v1`'s number of it.
 const CROSSHAIR: u32 = 8;
+const DEFAULT: u32 = 1;
 
 /// Where cursors are looked for, and their nominal size at scale 1.
 pub(super) struct Drawing {
@@ -115,6 +116,7 @@ impl EventLoop {
     /// whatever the program under it wants.
     pub(super) fn cursor(&self) -> Cursor {
         match self.desktop.picking() {
+            true if self.desktop.choosing() => Cursor::Shape(DEFAULT),
             true => Cursor::Shape(CROSSHAIR),
             false if self.hid || self.server.cursor_blank() => Cursor::Hidden,
             false => self.server.shared.cursor,

@@ -367,7 +367,10 @@ plays two quiet tones on the session's server. NVIDIA's encoder
 refuses rate control without an H.264 layer info chained, empty as it is.
 
 `xic record` (`backend/clip/record.rs`) is the same program's other mode, for
-anything: `desktop/recording.rs` picks (with the screenshot picker),
+anything: `desktop/recording.rs` has the user asked what (`desktop/picking/`:
+`choice.rs` is the panel's tiles, pure, `choosing.rs` draws it; an area is then
+drawn with the screenshot picker; the words are the shell's, from `choice` and
+`label` events),
 `event_loop/game/record.rs` starts and ends it. What its captures show is
 xic's to say (`server/capture/view.rs`): a part of a monitor or a window
 alone, whatever it asks for. It ends when its input closes. The file grows in

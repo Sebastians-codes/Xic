@@ -466,6 +466,7 @@ impl Desktop {
         self.changed |= action_is_news;
         self.drag_checked();
         self.follow_titles();
+        self.follow_things();
         if self.switcher.active() {
             self.follow_choice();
         }

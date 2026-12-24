@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::WEnum;
 
-use super::protocol::xic_shell_v1::{Event, WindowState, WorkspaceState};
-use crate::services::compositor::{CardTitle, Cards, CompState, Setting, Window, Workspace};
+use super::protocol::xic_shell_v1::{Event, LabelKind, WindowState, WorkspaceState};
+use crate::services::compositor::{CardTitle, Cards, CompState, Setting, Style, Window, Workspace};
 
 struct Shown {
     name: String,
@@ -45,6 +45,10 @@ pub struct Model {
     cards_on: String,
     chosen: u32,
     cards: Vec<(u32, [i32; 4])>,
+    /// Where the user is asked what to record, and what to write there:
+    /// its kind, a window or an output, and its place.
+    choice_on: String,
+    labels: Vec<(LabelKind, u32, String, [i32; 4])>,
 }
 
 fn has<T>(state: WEnum<T>, bit: T) -> bool
@@ -112,6 +116,14 @@ impl Model {
                 self.cards.clear();
             }
             Event::Card { window, x, y, width, height } => self.cards.push((window, [x, y, width, height])),
+            Event::Choice { output } => {
+                self.choice_on = output;
+                self.labels.clear();
+            }
+            Event::Label { kind: WEnum::Value(kind), window, name, x, y, width, height } => {
+                self.labels.push((kind, window, name, [x, y, width, height]));
+            }
+            Event::Label { .. } => {}
             Event::Refused { why, .. } => eprintln!("xiq: xic: {why}"),
             Event::Locked { .. } | Event::Dumped { .. } => {}
         }
@@ -120,11 +132,32 @@ impl Model {
 
     /// The cards, with what their windows are called now.
     pub fn cards(&self) -> Cards {
+        if !self.choice_on.is_empty() {
+            return Cards { output: self.choice_on.clone(), titles: self.labels.iter().map(|l| self.label(l)).collect() };
+        }
         let title = |&(window, at): &(u32, [i32; 4])| {
             let w = self.windows.get(&window)?;
-            Some(CardTitle { title: w.title.clone(), app_id: w.app_id.clone(), at, chosen: window == self.chosen })
+            Some(CardTitle { title: w.title.clone(), app_id: w.app_id.clone(), at, chosen: window == self.chosen, style: Style::Card })
         };
         Cards { output: self.cards_on.clone(), titles: self.cards.iter().filter_map(title).collect() }
+    }
+
+    /// What is written at one place of the panel that asks what to record.
+    fn label(&self, (kind, window, name, at): &(LabelKind, u32, String, [i32; 4])) -> CardTitle {
+        let several = self.labels.iter().filter(|l| l.0 == LabelKind::Screen).count() > 1;
+        let (style, text) = match kind {
+            LabelKind::Question => (Style::Question, "What do you want to record?".into()),
+            LabelKind::Screens => (Style::Heading, "Screen".into()),
+            LabelKind::Windows => (Style::Heading, "Windows".into()),
+            LabelKind::Screen if several => (Style::Card, format!("Whole screen, {name}")),
+            LabelKind::Screen => (Style::Card, "Whole screen".into()),
+            LabelKind::Area => (Style::Card, "Select an area".into()),
+            LabelKind::Hint => (Style::Hint, "Drag over what to record, or click a window. Esc cancels".into()),
+            _ => (Style::Card, String::new()),
+        };
+        let open = self.windows.get(window).filter(|_| *kind == LabelKind::Window);
+        let title = open.map_or(text, |w| w.title.clone());
+        CardTitle { title, app_id: open.map(|w| w.app_id.clone()).unwrap_or_default(), at: *at, chosen: true, style }
     }
 
     pub fn state(&self) -> CompState {

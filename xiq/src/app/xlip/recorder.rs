@@ -44,7 +44,7 @@ pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r:
             let picks = p.keying == Some(true);
             page.button(Rect { x: at.right() - 170, w: 170, ..at }, if picks { "press a key" } else { key }, Act::Key(true), picks);
             let hint = Rect { y: at.bottom() + 6, h: 18, ..r };
-            page.text(hint, "Click a window, drag an area, or press Enter for the whole screen", N::dim(), 12.0, HAlign::Left);
+            page.text(hint, "The key asks what to record: a screen, a window or an area", N::dim(), 12.0, HAlign::Left);
         }
     } else {
         page.text(place(0), "Only xic can record", N::dim(), 13.0, HAlign::Left);

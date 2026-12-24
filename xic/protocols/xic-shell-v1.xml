@@ -275,5 +275,40 @@
       <arg name="on" type="uint"/>
       <arg name="past" type="uint"/>
     </event>
+
+    <enum name="label_kind" since="10">
+      <entry name="question" value="0" summary="the panel's heading"/>
+      <entry name="screens" value="1" summary="over the outputs"/>
+      <entry name="windows" value="2" summary="over the windows"/>
+      <entry name="screen" value="3" summary="under an output's picture"/>
+      <entry name="area" value="4" summary="under what stands for an area"/>
+      <entry name="window" value="5" summary="under a window's picture"/>
+      <entry name="hint" value="6" summary="how an area is drawn"/>
+    </enum>
+
+    <event name="choice" since="10">
+      <description summary="the user is asked what to record">
+        xic shows a panel on this output with pictures of what can be recorded,
+        and has the shell write on it, on the surface titles_surface named. A
+        label event follows for each text: these are all there are now. With an
+        empty output nothing is asked any more. Told in the batches with the
+        rest; a binding hears it only if something is asked.
+      </description>
+      <arg name="output" type="string"/>
+    </event>
+
+    <event name="label" since="10">
+      <description summary="what to write where">
+        The place is in the output's logical coordinates, on a dark ground but
+        for a hint, which lies over the desktop's picture.
+      </description>
+      <arg name="kind" type="uint" enum="label_kind"/>
+      <arg name="window" type="uint" summary="the window, or 0"/>
+      <arg name="name" type="string" summary="the output, or empty"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
   </interface>
 </protocol>

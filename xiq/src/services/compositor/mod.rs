@@ -138,6 +138,21 @@ pub struct CardTitle {
     /// Where it goes on the output, in the compositor's logical coordinates.
     pub at: [i32; 4],
     pub chosen: bool,
+    pub style: Style,
+}
+
+/// How a title is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    /// In the middle under its picture, with its app's icon.
+    #[default]
+    Card,
+    /// What a panel asks, large and to the left.
+    Question,
+    /// Over some of its cards.
+    Heading,
+    /// On a pill of its own, over the desktop.
+    Hint,
 }
 
 pub trait Backend {

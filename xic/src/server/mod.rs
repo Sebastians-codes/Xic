@@ -77,7 +77,9 @@ pub(crate) use frame_trace::wait_name;
 pub use grab::{Grabs, NotGrabbed};
 pub use idle::{Idle, Inhibition, Notification};
 pub use input::{Hit, REPEAT, Seat, Under};
-pub use ipc::{Asked, CardsInfo, Ipc, SettingInfo, Snapshot, WindowInfo, WorkspaceInfo};
+pub use ipc::{
+    Asked, CardsInfo, ChoiceInfo, Ipc, Label, SettingInfo, Snapshot, WindowInfo, WorkspaceInfo,
+};
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lent::Lent;
 pub use lock::{Lock, LockRef, LockSurface};

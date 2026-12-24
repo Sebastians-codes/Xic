@@ -71,6 +71,7 @@ impl Desktop {
         into.focused_output
             .push_str(focused.map_or("", |m| &m.connector));
         self.write_cards(&mut into.cards);
+        self.write_choice(&mut into.choice);
         self.write_settings(into);
     }
 

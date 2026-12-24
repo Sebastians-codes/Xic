@@ -22,10 +22,7 @@ pub(super) fn compose(
     scene: &mut Scene,
     capture: bool,
 ) {
-    // Registry names start above 0: a monitor clients were not told of has
-    // nothing of theirs on it.
-    let connector = desktop.monitor(number).map(|m| m.connector());
-    let output = connector.and_then(|c| server.output_global(c)).unwrap_or(0);
+    let output = output_of(desktop, server, number);
     let changes = server.shared.layers.titles_changes;
     desktop.note_hidden_titles(changes, |window| server.hidden_from_shares(window));
     let untitled = capture && desktop.titles_kept();
@@ -55,6 +52,13 @@ pub(super) fn compose(
             },
         ),
     }
+}
+
+/// The registry name of monitor `number`. They start above 0: a monitor
+/// clients were not told of has nothing of theirs on it.
+pub(super) fn output_of(desktop: &Desktop, server: &Server, number: u32) -> u32 {
+    let connector = desktop.monitor(number).map(|m| m.connector());
+    connector.and_then(|c| server.output_global(c)).unwrap_or(0)
 }
 
 /// A window kept from captures: black where it is, its popups nowhere.

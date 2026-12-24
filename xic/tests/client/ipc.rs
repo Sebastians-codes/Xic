@@ -38,6 +38,19 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
         Event::Locked { locked } => Seen::ShellLocked(locked),
         Event::Quiet { quiet } => Seen::ShellQuiet(quiet),
         Event::Recording { on, past } => Seen::ShellRecording(on, past),
+        Event::Choice { output } => Seen::Choice(output.to_owned()),
+        Event::Label {
+            kind,
+            window,
+            name,
+            x,
+            y,
+            width,
+            height,
+        } => Seen::Label {
+            what: (kind, window, name.to_owned()),
+            at: (x, y, width, height),
+        },
         Event::Setting {
             name, value, shape, ..
         } => Seen::Setting {

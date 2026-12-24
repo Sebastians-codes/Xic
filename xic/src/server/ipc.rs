@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use layout::Rect;
-use wire::proto::xic_shell_v1::ev;
+use layout::{Point, Rect, Size};
+use wire::proto::xic_shell_v1::{ev, label_kind};
 
 use super::{ClientId, Cx, Data, Fault, Server, WindowRef};
 use crate::shell::Kind;
@@ -85,6 +85,28 @@ pub struct CardsInfo {
     pub titles: Vec<(u32, Rect)>,
 }
 
+/// What the shell is to write on the panel that asks what to record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Label {
+    Question,
+    Screens,
+    Windows,
+    /// The monitor of this connector.
+    Screen(String),
+    Area,
+    /// The window of this number.
+    Window(u32),
+    /// How an area is drawn, while one is.
+    Hint,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ChoiceInfo {
+    /// The connector of its monitor; empty while nothing is asked.
+    pub output: String,
+    pub labels: Vec<(Label, Rect)>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub workspaces: Vec<WorkspaceInfo>,
@@ -99,6 +121,7 @@ pub struct Snapshot {
     pub recording: Option<Duration>,
     pub now: Duration,
     pub cards: CardsInfo,
+    pub choice: ChoiceInfo,
     pub settings: Vec<SettingInfo>,
     /// Counts the changes of the settings, as of when they were written.
     pub settings_version: u64,
@@ -244,6 +267,35 @@ fn tell_cards(
     Ok(!same)
 }
 
+/// Sends what is asked of the user if it is not `old`'s; whether it was.
+fn tell_choice(
+    cx: &mut Cx<'_>,
+    object: u32,
+    now: &ChoiceInfo,
+    old: Option<&ChoiceInfo>,
+) -> Result<bool, Fault> {
+    if old.map_or(now.output.is_empty(), |old| old == now) {
+        return Ok(false);
+    }
+    cx.send(object, |out| ev::choice(out, object, &now.output))?;
+    for (label, at) in &now.labels {
+        let (what, window, name) = match label {
+            Label::Question => (label_kind::QUESTION, 0, ""),
+            Label::Screens => (label_kind::SCREENS, 0, ""),
+            Label::Windows => (label_kind::WINDOWS, 0, ""),
+            Label::Screen(name) => (label_kind::SCREEN, 0, &**name),
+            Label::Area => (label_kind::AREA, 0, ""),
+            Label::Window(window) => (label_kind::WINDOW, *window, ""),
+            Label::Hint => (label_kind::HINT, 0, ""),
+        };
+        let (Point { x, y }, Size { w, h }) = (at.loc, at.size);
+        cx.send(object, |out| {
+            ev::label(out, object, what, window, name, x, y, w, h)
+        })?;
+    }
+    Ok(true)
+}
+
 /// What changed of the windows: each one's event, its place if it floats,
 /// and those that are gone. A place that changed alone is told alone, as
 /// one is at every picture of a drag.
@@ -345,6 +397,9 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
         let none = CardsInfo::default();
         let cards = if rows { &none } else { &now.cards };
         news |= tell_cards(cx, object, cards, old.map(|o| &o.cards))?;
+    }
+    if version >= RECORDING_SINCE {
+        news |= tell_choice(cx, object, &now.choice, old.map(|o| &o.choice))?;
     }
     match news {
         true => cx.send(object, |out| ev::done(out, object)),

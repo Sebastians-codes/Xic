@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use layout::{Point, Rect, Size, WindowId};
 
-use super::frames::compose;
+use super::frames::{compose, output_of};
 use super::{Backend, EventLoop};
 use crate::backend::shm::Mapping;
 use crate::desktop::picker::Taken;
@@ -19,7 +19,7 @@ use crate::render::capture::{Picture, Progress, clear_through};
 use crate::render::glyphs::{GLYPHS, glyphs};
 use crate::render::scale::physical;
 use crate::render::scene::picking::{DIGIT, Digits, Frozen};
-use crate::render::scene::{Content, Element, Scene, Shown, intersection};
+use crate::render::scene::{Content, Element, Plane, Scene, Shown, intersection};
 use crate::server::Server;
 
 /// What a picture is of.
@@ -409,12 +409,46 @@ impl EventLoop {
             Some(got) => {
                 let digits = self.shooting.digits(got.scale);
                 let own = |window| self.shooting.window(window).map(|g| g.frozen);
+                let server = &self.server;
+                let output = output_of(&self.desktop, server, number);
+                let layers = |plane, out: &mut Vec<Element>| {
+                    if !capture {
+                        server.compose_layers(plane, output, out);
+                    }
+                };
                 self.desktop
-                    .compose_picking(number, scene, &got.frozen, digits, own);
+                    .compose_picking(number, scene, &got.frozen, digits, own, layers);
             }
             None => compose(&mut self.desktop, &self.server, number, scene, capture),
         }
+        if self.desktop.choosing_on(number) && !capture {
+            self.compose_choice(number, scene);
+        }
         self.desktop.compose_flash(number, scene);
+    }
+}
+
+impl EventLoop {
+    /// Adds the panel that asks what to record to the picture of monitor
+    /// `number`: with all monitors on it, small.
+    fn compose_choice(&mut self, number: u32, scene: &mut Scene) {
+        let monitors: Vec<_> = self.desktop.monitors().map(|m| m.number()).collect();
+        let aside = self.desktop.look_aside();
+        let screens = monitors.into_iter().map(|of| {
+            let mut screen = Scene::default();
+            compose(&mut self.desktop, &self.server, of, &mut screen, false);
+            (of, screen)
+        });
+        let screens: Vec<_> = screens.collect();
+        self.desktop.look_back(aside);
+        let server = &self.server;
+        let output = output_of(&self.desktop, server, number);
+        self.desktop.draw_choice(
+            scene,
+            &screens,
+            |window, rect, popups, out| server.compose(window, rect, popups, out),
+            |out| server.compose_layers(Plane::Titles, output, out),
+        );
     }
 }
 

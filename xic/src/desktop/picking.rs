@@ -2,10 +2,14 @@
 //! no client sees either. What it wants of the pictures it says as
 //! [`Shot`]s, which whoever takes and keeps them does in turn.
 
+mod choice;
+mod choosing;
+
 use std::time::Duration;
 
 use layout::{Point, Rect, Size, WindowId};
 
+use self::choice::Choice;
 use super::Desktop;
 use super::picker::{Answer, Marked, Picker, Taken, Target};
 use super::recording::Recorded;
@@ -13,7 +17,7 @@ use crate::backend::Event;
 use crate::input::bindings;
 use crate::render::scale::{self, physical};
 use crate::render::scene::picking::{self as look, Bright, Digits, Frozen};
-use crate::render::scene::{self, Element, Scene};
+use crate::render::scene::{self, Element, Plane, Scene};
 use crate::server::{Order, WindowRef};
 
 /// How long the picture takes to dim, and a flash to go.
@@ -37,6 +41,8 @@ struct Open {
     picker: Picker,
     /// What is picked is to be recorded, not saved as a picture.
     record: bool,
+    /// Asked first what kind of thing that is.
+    choice: Option<Choice<WindowId>>,
     /// What the picker's windows are, by its numbers.
     windows: Vec<WindowId>,
     /// The monitors were these.
@@ -135,6 +141,7 @@ impl Desktop {
         frozen: &Frozen,
         digits: Option<&Digits>,
         own: impl Fn(u32) -> Option<Frozen>,
+        layers: impl FnOnce(Plane, &mut Vec<Element>),
     ) {
         let Some(monitor) = self.monitors.get(number) else {
             return;
@@ -169,6 +176,7 @@ impl Desktop {
             scale,
         };
         look::build(scene, frozen, digits, bright, &style);
+        self.compose_hint(number, scene, layers);
         self.frame_hold = None;
         self.dirty = false;
     }
@@ -293,15 +301,21 @@ impl Desktop {
         self.order(Order::ReleaseKeys);
         self.order(Order::ReleaseButtons);
         self.hovered = None;
+        let choice = record.then(|| self.new_choice()).flatten();
+        let freeze = choice.is_none();
         self.picking.open = Some(Open {
             picker: Picker::new(monitors, targets, self.pointer),
             record,
+            choice,
             windows,
             version: self.monitors_version(),
         });
         self.picking.dimming = self.animate.then_some(self.now);
-        self.picking.shots.push(Shot::Freeze);
-        self.dirty = true;
+        self.peek_at_cards();
+        if freeze {
+            self.picking.shots.push(Shot::Freeze);
+        }
+        (self.dirty, self.changed) = (true, true);
     }
 
     /// Shift+Print: the focused monitor at once.
@@ -324,6 +338,7 @@ impl Desktop {
             return;
         }
         self.picking.dimming = None;
+        self.peek_at_cards();
         self.picking.shots.push(shot);
         let [depressed, latched, locked, group] = self.picking.modifiers;
         self.order(Order::Modifiers {
@@ -332,7 +347,7 @@ impl Desktop {
             locked,
             group,
         });
-        self.dirty = true;
+        (self.dirty, self.changed) = (true, true);
     }
 
     /// Ends the picking with nothing taken.
@@ -374,6 +389,17 @@ impl Desktop {
         }
     }
 
+    /// A press that means nothing to the picker: whether nothing else may have
+    /// it. The media keys and the lock work as they do anywhere.
+    fn kept_from_all(&mut self, code: u32) -> bool {
+        let command = bindings::press(code, self.held, self.options.alt_is_mod);
+        let kept = !command.is_some_and(|c| bindings::while_locked(&c));
+        if kept {
+            self.swallow(code);
+        }
+        kept
+    }
+
     /// Has the picker, if open, take `event`; whether nothing else may.
     pub(super) fn picked(&mut self, event: Event) -> bool {
         if let Event::ModifierState {
@@ -384,6 +410,10 @@ impl Desktop {
         } = event
         {
             self.picking.modifiers = [depressed, latched, locked, group];
+        }
+        let own = matches!(event, Event::Key { code, .. } if self.clips.set.record_key.is(code, self.held));
+        if !own && let Some(taken) = self.choose(event) {
+            return taken;
         }
         let focused = self.focused_number();
         let key = self.clips.set.record_key;
@@ -404,13 +434,7 @@ impl Desktop {
                 pressed: true,
             } => match open.picker.key(code, focused) {
                 Answer::Stay => {
-                    // The media keys and the lock work as they do anywhere.
-                    let command = bindings::press(code, self.held, self.options.alt_is_mod);
-                    if command.is_some_and(|c| bindings::while_locked(&c)) {
-                        return false;
-                    }
-                    self.swallow(code);
-                    return true;
+                    return self.kept_from_all(code);
                 }
                 answer => {
                     self.swallow(code);

@@ -146,9 +146,15 @@ the M2 layout spec and the default `config.rs`.
 
 ## Recording anything
 
-- The record key (`record-key`, any key as `clip-key` is) lets the user pick as
-  for a screenshot: a click takes a window, a drag an area, Enter the monitor.
-  With a fullscreen game in front it is recorded at once, and a message says
+- The record key (`record-key`, any key as `clip-key` is) opens a
+  panel that asks what to record, with live pictures: each monitor, "Select an
+  area", and the windows, those used last first and those on other workspaces
+  too. A click takes one, as do the arrow keys and Enter; Esc, the key again,
+  another button or a click beside the panel leaves. Windows that come or go
+  meanwhile do so on the panel. A window taken is gone to. Shares do not
+  show the panel.
+- For an area the picture then stands still, as for a screenshot, and a line
+  on it says what to do: a drag takes an area, a click a window. With a fullscreen game in front it is recorded at once, and a message says
   which key ends it.
 - The key again ends it, as does a click on the red dot the bar shows beside
   the clock with the time so far; so do the window closing and a locked screen.

@@ -36,8 +36,10 @@ UNDO, REDO = at(798, 40), at(867, 40)
 RECORD, KEY, MORE_DAYS, YES_RULE = at(820, 133), at(755, 179), at(828, 517), at(627, 644)
 RECORD_NOW = at(580, 409)
 DOT = (1000, 170)
+# The first window's on the panel that asks what to record.
+TILE = (800, 700)
 NEXT_CARD = at(360, 165)
-F10, F9, S, R, X, A, M, LEFT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 108, 15, 18
+F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 
 
 def lane(k, share=None):
@@ -629,16 +631,30 @@ class Xlip:
         self.session.done("a screen was recorded")
 
         self.keys.tap(F10)
+        time.sleep(0.5)
+        self.keys.tap(RIGHT)
+        self.keys.tap(e2e.ENTER)
         time.sleep(0.8)
+        self.shot("area")
         self.drag((700, 400), (1101, 651), hold=0)
         _, part = self.recorded(lambda: self.click(DOT))
         if not (part[0] < whole[0] and part[1] < whole[1]):
             raise e2e.Failed(f"an area of {part}, the screen has {whole}")
         self.session.done("an area was recorded until the dot was clicked")
 
+        others = [subprocess.Popen(["foot", f"--title={title}", "-o", f"colors-dark.background={ground}", "sh", "-c", "ls --color /usr/lib | head -200; sleep 60"], env=self.env, stderr=subprocess.DEVNULL) for title, ground in (("Notes", "10243c"), ("A long title that does not fit under its picture", "12301c"), ("Music", "3a2410"))]
+        time.sleep(1.5)
         self.keys.tap(F10)
         time.sleep(0.8)
-        self.click(TERMINAL)
+        self.shot("many")
+        self.keys.tap(F10)
+        for other in others:
+            other.terminate()
+            other.wait(5)
+        time.sleep(1)
+        self.keys.tap(F10)
+        time.sleep(0.8)
+        self.click(TILE)
         pid = e2e.until("the recorder", lambda: self.recorders("record"), 5)[0]
         time.sleep(4)
         os.kill(int(pid), 9)
