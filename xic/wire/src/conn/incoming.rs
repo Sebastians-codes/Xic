@@ -41,6 +41,13 @@ pub struct Message<'a> {
     pub args: Args<'a, 'a>,
 }
 
+impl Message<'_> {
+    /// Its bytes on the wire, header included.
+    pub fn length(&self) -> usize {
+        HEADER_LEN + self.body.len()
+    }
+}
+
 #[derive(Debug)]
 pub struct Incoming {
     buffer: Box<[u8]>,
@@ -125,6 +132,12 @@ impl Incoming {
 
     pub(super) fn last_read(&self) -> &[u8] {
         &self.buffer[self.end - self.last..self.end]
+    }
+
+    /// Has the message just taken, `length` long, come again. It must have
+    /// brought no descriptors.
+    pub fn unread(&mut self, length: usize) {
+        self.start = self.start.saturating_sub(length);
     }
 
     /// The next complete message, or `None` until more is read. After an

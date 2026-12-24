@@ -106,24 +106,24 @@ pub(super) const CLIENTS: Source = Source {
         event_loop.watched.clear();
         for (id, client) in event_loop.server.clients() {
             let (socket, writing) = (client.conn.as_fd(), client.conn.pending() > 0);
-            match client.held() {
+            match client.stalled() {
                 // Its requests wait, so its socket is left unread.
                 true => event_loop.polled.watch_unread(socket, writing),
                 false => event_loop.polled.watch(socket, writing),
             }
-            event_loop.watched.push((id, client.held()));
+            event_loop.watched.push((id, client.stalled()));
         }
     },
     due: never,
     ready: |event_loop, entries| {
         for (index, at) in entries.enumerate() {
-            let (id, held) = event_loop.watched[index];
+            let (id, stalled) = event_loop.watched[index];
             if event_loop.polled.writable(at) {
                 event_loop.input(Input::Writable(id));
             }
             if event_loop.polled.readable(at) {
                 // An unread socket only ever tells of a hang-up.
-                event_loop.input(match held {
+                event_loop.input(match stalled {
                     true => Input::Gone(id),
                     false => Input::Readable(id),
                 });
@@ -139,9 +139,9 @@ pub(super) const HELD: Source = Source {
     watch: |event_loop| {
         event_loop.held.clear();
         for (id, client) in event_loop.server.clients() {
-            if let Some(wait) = client.held_fence() {
+            for (surface, wait) in client.held_fences() {
                 event_loop.polled.watch_fleeting(wait);
-                event_loop.held.push(id);
+                event_loop.held.push((id, surface));
             }
         }
     },
@@ -149,7 +149,8 @@ pub(super) const HELD: Source = Source {
     ready: |event_loop, entries| {
         for (index, at) in entries.enumerate() {
             if event_loop.polled.readable(at) {
-                event_loop.input(Input::Ready(event_loop.held[index]));
+                let (id, surface) = event_loop.held[index];
+                event_loop.input(Input::Ready(id, surface));
             }
         }
     },

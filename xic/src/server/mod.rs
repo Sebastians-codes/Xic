@@ -40,6 +40,7 @@ mod pixels;
 mod places;
 mod power;
 mod presentation;
+mod queue;
 mod reading;
 pub mod registry;
 mod remains;
@@ -90,10 +91,11 @@ pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERV
 pub use outputs::{Output, OutputInfo, Outputs};
 pub use pixels::ClientPixels;
 pub use presentation::Shown;
+pub use queue::{Queue, Waits};
 pub use registry::{Global, Trust};
 pub use remains::Remains;
 pub use remembered::Whose;
-pub use resources::{Data, Hold, Request, Resources, Waits};
+pub use resources::{Data, Request, Resources};
 pub use screens::OUTPUT_VERSION;
 pub use selection::{Board, Boards, Clipboard, HostOrder, MOST_TYPES, Origin, Owner, Selection};
 pub use shared::{NewSizes, Shared};
@@ -105,7 +107,6 @@ pub use wishes::{About, Order, ShellWish, WindowRef, Wish, app_hash};
 use crate::backend::drm_node::DrmNode;
 use crate::backend::fence::Fences;
 use crate::config;
-use crate::handlers;
 use crate::log::Level;
 
 pub type ClientId = Handle<Client>;
@@ -277,70 +278,6 @@ impl Server {
         }
     }
 
-    /// What a client's held commit waited for has happened: it takes effect,
-    /// unless it has to wait again, and what the client sent after it runs.
-    pub fn resume(&mut self, id: ClientId) {
-        let Some(client) = self.clients.get_mut(id) else {
-            return;
-        };
-        let Some(hold) = client.resources.hold.take() else {
-            return;
-        };
-        let committed = client.with_cx(id, &mut self.shared, |cx| {
-            handlers::wl_surface::commit(cx, hold.object, hold.surface)
-        });
-        match committed {
-            Ok(()) => self.dispatch(id),
-            Err(fault) => self.fail(id, fault),
-        }
-    }
-
-    /// When the held commit of `client` may take effect, if it waits for a
-    /// time.
-    fn release_time(&self, client: &Client) -> Option<Duration> {
-        let hold = client.resources.hold.as_ref()?;
-        let surfaces = &client.resources.surfaces;
-        // Out of sight, no time brings it on.
-        let timed = matches!(hold.wait, Waits::Time) && !surfaces.parked(hold.surface);
-        let target = surfaces.timed(hold.surface).filter(|_| timed)?;
-        let on = surfaces.output_of(hold.surface);
-        Some(self.shared.clocks.release_at(on, target))
-    }
-
-    /// When the first commit waiting for its time is due.
-    pub fn commit_deadline(&self) -> Option<Duration> {
-        let due = self.clients().filter_map(|(_, c)| self.release_time(c));
-        due.min()
-    }
-
-    /// Resumes the clients whose commits waited for a barrier that stands no
-    /// more, or for a time that has come; whether there were any.
-    pub fn release_waits(&mut self) -> bool {
-        let mut any = false;
-        for index in 0..self.clients.capacity() {
-            let Some(id) = self.clients.handle_at(index) else {
-                continue;
-            };
-            let now = self.shared.now;
-            let free = self.clients.get(id).is_some_and(|c| {
-                let hold = c.resources.hold.as_ref();
-                hold.is_some_and(|h| match h.wait {
-                    Waits::Barrier => !c.resources.surfaces.barred(h.surface),
-                    Waits::Time => {
-                        let parked = c.resources.surfaces.parked(h.surface);
-                        !parked && self.release_time(c).is_none_or(|due| due <= now)
-                    }
-                    Waits::Fence(_) => false,
-                })
-            });
-            if free {
-                self.resume(id);
-                any = true;
-            }
-        }
-        any
-    }
-
     /// Whatever displays a client's surface says whether it is in sight.
     pub fn set_shown(&mut self, id: ClientId, surface: u32, shown: bool) {
         let Some(client) = self.clients.get_mut(id) else {
@@ -434,6 +371,8 @@ impl Server {
                 }
             }
             Fault::Lost(why) => crate::log!(Level::Warn, "dropping a client: {why}"),
+            // `Client::dispatch` keeps these.
+            Fault::Later => return,
         }
         self.remove(id);
     }

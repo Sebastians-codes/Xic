@@ -276,6 +276,24 @@ second on 165 Hz, none now). Never for one that tears. What it draws in is
 followed, not its window: Wine's games draw in a subsurface.
 `tests/newest_frame.rs` plays it.
 
+## Commits that wait
+
+A commit waits for its buffers, its `fifo-v1` barrier or its time, and only
+what comes after it on the same surface waits with it (`server/queue.rs`); the
+client is read on. It is set aside whole, with what the synchronized
+subsurfaces below it had committed by then (`surface/aside.rs`), and what its
+window had asked for and acknowledged; it takes effect by changing places with
+what was asked since, through the steps any commit takes. So a handler sees the
+state before the commits that wait. Where that would give another answer (a
+role that needs an empty surface, `set_desync`, a layer surface's state) it
+asks `cx.settled`, `tree_settled` or `tree_drawn` first, before it does
+anything, and the client is not read until that is so: a new request that
+reads or changes what a commit does has to ask too. What a surface was used as
+takes its waiting commits along when it goes (`forget_commits`).
+`tests/waiting_order.rs` plays random requests with commits that wait and
+without, and both have to end the same: add new per-commit state to it. 16 of
+one surface wait or 256 of a client, then it is read no further.
+
 ## Displays switched off
 
 The shell switches displays off with nobody there (`zwlr_output_power_v1`,

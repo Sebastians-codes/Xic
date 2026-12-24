@@ -100,6 +100,12 @@ impl TestClient {
         self.send(|out| wl_surface::req::commit(out, surface));
     }
 
+    /// How many of its commits wait.
+    pub fn waiting(&self, server: &EventLoop) -> usize {
+        let client = server.server().client(self.id);
+        client.map_or(0, |c| c.waiting())
+    }
+
     pub fn frame(&mut self, surface: u32) -> u32 {
         let id = self.new_object(Iface::WlCallback);
         self.send(|out| wl_surface::req::frame(out, surface, id));

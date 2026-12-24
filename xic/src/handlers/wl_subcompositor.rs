@@ -28,8 +28,9 @@ fn get_subsurface(
     child: u32,
     parent: u32,
 ) -> Result<(), Fault> {
-    cx.create(new, Iface::WlSubsurface, 1)?;
     let child = cx.resources.surface(child);
+    child.map_or(Ok(()), |child| cx.tree_settled(child))?;
+    cx.create(new, Iface::WlSubsurface, 1)?;
     let child = child.ok_or(Fault::protocol(id, error::BAD_SURFACE, "not a surface"))?;
     let parent = cx.resources.surface(parent);
     let parent = parent.ok_or(Fault::protocol(id, error::BAD_PARENT, "not a surface"))?;

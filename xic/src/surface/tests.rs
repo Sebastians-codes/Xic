@@ -192,6 +192,30 @@ fn a_cached_buffer_replaced_before_the_parent_commits_is_released() {
     }
 }
 
+/// The one below no longer waits for anybody once its parent goes its own way
+/// or is gone.
+#[test]
+fn a_parent_taken_out_applies_what_was_waiting_below_it() {
+    for destroyed in [false, true] {
+        let mut c = Client::new();
+        let (root, child, below) = (c.window(1), c.surfaces.create(), c.surfaces.create());
+        c.surfaces.link(child, root).unwrap();
+        c.surfaces.link(below, child).unwrap();
+        c.surfaces.set_sync(below, false, &mut c.out);
+        let buffer = c.buffer(2);
+        c.attach(below, Some(buffer));
+        c.commit(below);
+        let shown = |c: &Client| c.surfaces.get(below).unwrap().current.buffer.is_some();
+        assert!(!shown(&c), "it waits for the root");
+        match destroyed {
+            true => c.surfaces.destroy(child, &mut c.out),
+            false => c.surfaces.unlink(child, &mut c.out),
+        }
+        assert!(shown(&c), "destroyed: {destroyed}");
+        assert_eq!(c.released(), []);
+    }
+}
+
 #[test]
 fn desync_applies_what_was_waiting_also_below() {
     let mut c = Client::new();

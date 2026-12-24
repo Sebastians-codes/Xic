@@ -3,6 +3,7 @@
 //! behind them. Pure: changes report what the server must do as [`Effect`]s.
 //! It knows no wire protocol and draws nothing.
 
+mod aside;
 mod commit;
 pub mod dmabuf;
 pub mod fifo;
@@ -20,6 +21,7 @@ mod tests;
 
 use crate::handles::{Handle, Slots};
 
+pub use aside::Aside;
 pub use commit::CommitError;
 pub use region::{Rect, Region};
 pub use state::{Attached, Current, Delta, EVERYTHING, HISTORY, NOTHING};
@@ -180,7 +182,7 @@ impl Surfaces {
     /// Removes a surface; its children stay, unmapped, without a parent.
     pub fn destroy(&mut self, id: SurfaceId, out: &mut Vec<Effect>) {
         self.unlink(id, out);
-        self.orphan_children(id);
+        self.orphan_children(id, out);
         let Some(mut surface) = self.all.remove(id) else {
             return;
         };

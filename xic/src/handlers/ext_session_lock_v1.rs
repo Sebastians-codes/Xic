@@ -57,6 +57,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
 fn free(cx: &Cx<'_>, id: u32, object: u32) -> Result<SurfaceId, Fault> {
     let found = cx.resources.surface(object);
     let surface = found.ok_or(Fault::invalid_object(id, "not a surface"))?;
+    cx.settled(surface)?;
     let state = cx.resources.surfaces.get(surface);
     let taken = state.is_none_or(|s| s.sub_object || !matches!(s.role, Role::None | Role::Lock));
     if taken || cx.resources.lock_surface_of_any(surface) {

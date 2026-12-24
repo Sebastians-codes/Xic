@@ -194,3 +194,52 @@ fn showing_a_clients_frame_allocates_nothing() {
     let counted: usize = (0..100).map(round).sum();
     assert_eq!(counted, 0);
 }
+
+/// Two commits that wait for their time, one behind the other, and take
+/// effect.
+#[test]
+fn commits_that_wait_allocate_nothing() {
+    let mut server = client::screen();
+    let mut client = TestClient::connect(&mut server);
+    client.get_registry();
+    client.roundtrip(&mut server);
+    let s = client.shell();
+    let timing = client.bound("wp_commit_timing_manager_v1");
+    let window = client.open_window(&mut server, s);
+    let child = client.surface(s.graphics);
+    client.subsurface(s.graphics, child, window.surface);
+    let picture = client.buffer(s.graphics);
+    client.attach(child, Some(picture));
+    let timer = client.timer(timing, window.surface);
+    let buffers = [client.buffer(s.graphics), client.buffer(s.graphics)];
+    client.pump(&mut server);
+    let step = Duration::from_millis(10);
+    let mut now = Duration::ZERO;
+    let mut round = |n: usize| {
+        client.seen.clear();
+        now += step;
+        for buffer in [buffers[n % 2], buffers[(n + 1) % 2]] {
+            client.frame(child);
+            client.commit(child);
+            client.attach(window.surface, Some(buffer));
+            client.frame(window.surface);
+            client.timestamp(timer, now);
+            client.commit(window.surface);
+        }
+        client.conn.flush().unwrap();
+        let mut counted = allocations(|| while server.turn(Some(Duration::ZERO)).unwrap() > 0 {});
+        assert_eq!(client.waiting(&server), 2);
+        counted += allocations(|| {
+            server.advance(step);
+            server.frame();
+        });
+        assert_eq!(client.waiting(&server), 0);
+        client.pump(&mut server);
+        counted
+    };
+    (0..6).for_each(|n| {
+        round(n);
+    });
+    let counted: usize = (0..100).map(round).sum();
+    assert_eq!(counted, 0);
+}

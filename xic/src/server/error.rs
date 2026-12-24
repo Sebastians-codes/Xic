@@ -15,6 +15,9 @@ pub enum Fault {
     },
     /// The connection is no use any more; there is nothing to tell.
     Lost(&'static str),
+    /// Nothing is wrong: a commit that waits has to take effect before the
+    /// request can be answered, which is then read again.
+    Later,
 }
 
 impl Fault {

@@ -32,7 +32,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             if let Some(s) = gone.and_then(|s| cx.resources.surfaces.get_mut(s)) {
                 (s.peeked, s.pinned) = (false, false);
             }
-            Ok(())
+            gone.map_or(Ok(()), |surface| cx.forget_commits(surface))
         }
         Request::GetToplevel { id: new } => {
             cx.create(new, Iface::XdgToplevel, object.version)?;

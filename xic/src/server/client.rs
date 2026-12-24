@@ -1,14 +1,11 @@
 //! One client: its connection, its objects, and the dispatch of its requests.
 
-use std::os::fd::{AsFd, BorrowedFd};
-
 use wire::conn::{Conn, Message};
 use wire::desc::Signature;
 use wire::proto::{Iface, wl_display};
 use wire::trace;
 
 use super::context::send_traced;
-use super::resources::Waits;
 use super::{ClientId, Cx, DISPLAY, Fault, Object, Objects, Resources, Shared, Trust};
 use crate::{handlers, log};
 
@@ -39,28 +36,17 @@ impl Client {
         }
     }
 
-    /// A commit waits, so the client is not read.
-    pub fn held(&self) -> bool {
-        self.resources.hold.is_some()
-    }
-
-    /// The fence a held commit waits for, to be watched.
-    pub fn held_fence(&self) -> Option<BorrowedFd<'_>> {
-        match &self.resources.hold.as_ref()?.wait {
-            Waits::Fence(fence) => Some(fence.as_fd()),
-            Waits::Barrier | Waits::Time => None,
-        }
-    }
-
-    /// Runs every complete request, stopping at the first fault or a commit
-    /// that has to wait.
+    /// Runs every complete request, stopping at the first fault or one that
+    /// has to wait for a commit.
     pub(super) fn dispatch(&mut self, id: ClientId, shared: &mut Shared) -> Result<(), Fault> {
         // Also after a held commit took effect, with no request left to run.
         self.resources.asked = true;
         let (incoming, outgoing) = self.conn.split();
-        while self.resources.hold.is_none()
+        self.resources.queue.go_on();
+        while !self.resources.queue.stalled
             && let Some(mut message) = incoming.next_message()?
         {
+            let length = message.length();
             let mut cx = Cx {
                 client: id,
                 objects: &mut self.objects,
@@ -69,7 +55,14 @@ impl Client {
                 trust: self.trust,
                 outgoing: &mut *outgoing,
             };
-            request(&mut cx, &mut message)?;
+            match request(&mut cx, &mut message) {
+                Err(Fault::Later) => {
+                    let queue = &mut self.resources.queue;
+                    (queue.stalled, queue.again) = (true, true);
+                    incoming.unread(length);
+                }
+                done => done?,
+            }
         }
         Ok(())
     }
@@ -106,7 +99,8 @@ fn request(cx: &mut Cx<'_>, message: &mut Message<'_>) -> Result<(), Fault> {
     let Some(object) = cx.objects.get(id) else {
         return Err(Fault::invalid_object(DISPLAY, "request to no object"));
     };
-    if log::protocol_trace() {
+    let again = std::mem::take(&mut cx.resources.queue.again);
+    if log::protocol_trace() && !again {
         log::protocol(&trace::Message {
             direction: trace::Direction::Request,
             iface: object.iface,

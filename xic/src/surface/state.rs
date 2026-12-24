@@ -23,6 +23,8 @@ pub struct Attached {
 pub struct Delta {
     /// `Some(None)` detaches.
     pub attach: Option<Option<Attached>>,
+    /// The buffer attached is counted as kept already.
+    pub(crate) kept: bool,
     pub offset: (i32, i32),
     pub scale: Option<i32>,
     pub transform: Option<i32>,
@@ -215,6 +217,9 @@ impl Delta {
         }
         self.offset = add(self.offset, std::mem::take(&mut newer.offset));
         self.set_barrier |= std::mem::take(&mut newer.set_barrier);
+        // It waits for its parent and for nothing else it asked to.
+        newer.wait_barrier = false;
+        newer.timestamp = None;
         self.asynchronous = newer.asynchronous.take().or(self.asynchronous);
         self.opacity = newer.opacity.take().or(self.opacity);
         self.kind = newer.kind.take().or(self.kind);
@@ -241,9 +246,17 @@ impl Delta {
         self.frames.append(&mut newer.frames);
     }
 
+    /// Counts the buffer attached as kept from now on.
+    pub(crate) fn keep(&mut self, out: &mut Vec<Effect>) {
+        let attached = self.attach.flatten().filter(|_| !self.kept);
+        out.extend(attached.map(|a| Effect::Hold(a.buffer)));
+        self.kept = true;
+    }
+
     /// Moves this delta into effect. `held`: its buffer is already counted
     /// as kept, as a cached delta's is.
     pub(crate) fn apply(&mut self, held: bool, to: &mut Current, out: &mut Vec<Effect>) {
+        let held = std::mem::take(&mut self.kept) || held;
         let (changes, redraws) = (self.changes(), self.redraws());
         if let Some(attach) = self.attach.take() {
             if !held {

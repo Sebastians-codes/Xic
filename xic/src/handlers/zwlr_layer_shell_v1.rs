@@ -29,6 +29,7 @@ pub fn request(
     };
     let found = cx.resources.surface(wl_surface);
     let surface = found.ok_or(Fault::invalid_object(id, "not a surface"))?;
+    cx.settled(surface)?;
     let output = match output.map(|o| cx.resources.data(o)) {
         Some(&Data::Output(global)) => Some(global),
         Some(_) => return Err(Fault::invalid_object(id, "not an output")),

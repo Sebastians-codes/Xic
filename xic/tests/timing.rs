@@ -5,7 +5,7 @@ mod client;
 
 use std::time::Duration;
 
-use client::{Seen, Shell, TestClient, Window, screen};
+use client::{Shell, TestClient, Window, screen};
 use wire::proto::{wl_surface, wp_commit_timer_v1, wp_commit_timing_manager_v1};
 use wire::proto::{wp_tearing_control_manager_v1, wp_tearing_control_v1};
 use xic::event_loop::EventLoop;
@@ -17,8 +17,6 @@ struct Timed {
     window: Window,
     timing: u32,
     tearing: u32,
-    /// Where in what the client saw each sync was asked.
-    asked: Vec<(u32, usize)>,
 }
 
 fn timed() -> Timed {
@@ -38,28 +36,14 @@ fn timed() -> Timed {
         window,
         timing,
         tearing,
-        asked: Vec::new(),
     }
 }
 
 impl Timed {
-    fn sync(&mut self) -> u32 {
-        let callback = self.c.sync();
-        self.asked.push((callback, self.c.seen.len()));
-        callback
-    }
-
-    /// Whether `callback`, asked as the latest of its id, is done: ids come
-    /// round again.
-    fn done(&mut self, callback: u32) -> bool {
+    /// Whether a commit waits.
+    fn waits(&mut self) -> bool {
         self.c.pump(&mut self.server);
-        let asked = self
-            .asked
-            .iter()
-            .rfind(|a| a.0 == callback)
-            .expect("asked")
-            .1;
-        self.c.seen[asked..].contains(&Seen::Done(callback))
+        self.c.waiting(&self.server) > 0
     }
 
     fn refused_with(mut self, code: u32) {
@@ -80,13 +64,12 @@ fn a_commit_waits_for_the_time_it_names_and_the_loop_wakes_for_it() {
     // The headless clock starts at zero.
     t.c.timestamp(timer, ms(50));
     t.c.commit(t.window.surface);
-    let after = t.sync();
-    assert!(!t.done(after));
+    assert!(t.waits());
     assert_eq!(t.server.sleep_limit(), Some(ms(50)));
     t.server.advance(ms(49));
-    assert!(!t.done(after), "not a moment early");
+    assert!(t.waits(), "not a moment early");
     t.server.advance(ms(1));
-    assert!(t.done(after));
+    assert!(!t.waits());
     assert_eq!(t.server.server().commit_deadline(), None, "nothing waits");
 }
 
@@ -97,8 +80,24 @@ fn a_time_already_past_holds_nothing() {
     t.server.advance(ms(10));
     t.c.timestamp(timer, ms(5));
     t.c.commit(t.window.surface);
-    let after = t.sync();
-    assert!(t.done(after));
+    assert!(!t.waits());
+}
+
+/// Its parent's commit brings a synchronized subsurface's into effect, so the
+/// time it names is used up with nothing to wait for.
+#[test]
+fn a_synchronized_subsurface_may_name_a_time_for_every_commit() {
+    let mut t = timed();
+    let child = t.c.surface(t.s.graphics);
+    t.c.subsurface(t.s.graphics, child, t.window.surface);
+    let timer = t.c.timer(t.timing, child);
+    for time in [50, 60] {
+        t.c.timestamp(timer, ms(time));
+        t.c.commit(child);
+    }
+    t.c.commit(t.window.surface);
+    assert!(!t.waits());
+    assert_eq!(t.c.error(), None);
 }
 
 #[test]
@@ -169,11 +168,10 @@ fn a_timed_commit_of_a_client_out_of_sight_waits_until_it_is_shown() {
     let timer = t.c.timer(t.timing, t.window.surface);
     t.c.timestamp(timer, ms(5));
     t.c.commit(t.window.surface);
-    let after = t.sync();
-    assert!(!t.done(after));
+    assert!(t.waits());
     t.server.advance(ms(50));
-    assert!(!t.done(after), "drawn though out of sight");
+    assert!(t.waits(), "drawn though out of sight");
     assert_eq!(t.server.server().commit_deadline(), None);
     t.server.set_shown(t.c.id, t.window.surface, true);
-    assert!(t.done(after));
+    assert!(!t.waits());
 }

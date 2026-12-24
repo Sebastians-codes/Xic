@@ -3,7 +3,7 @@
 
 mod client;
 
-use client::{Seen, Shell, TestClient, Window, screen};
+use client::{Shell, TestClient, Window, screen};
 use wire::proto::{wl_surface, wp_fifo_manager_v1, wp_fifo_v1};
 use xic::event_loop::EventLoop;
 
@@ -14,8 +14,8 @@ struct Queue {
     window: Window,
     manager: u32,
     fifo: u32,
-    /// Where in what the client saw each sync was asked.
-    asked: Vec<(u32, usize)>,
+    /// How many commits it made.
+    made: usize,
 }
 
 fn queue() -> Queue {
@@ -37,35 +37,29 @@ fn queue() -> Queue {
         window,
         manager,
         fifo,
-        asked: Vec::new(),
+        made: 0,
     }
 }
 
 impl Queue {
-    /// Commits a barrier behind the one before and returns a sync after it.
-    fn sync(&mut self) -> u32 {
-        let callback = self.c.sync();
-        self.asked.push((callback, self.c.seen.len()));
-        callback
-    }
-
-    fn commit(&mut self) -> u32 {
+    /// Commits a barrier behind the one before; returns how many commits that
+    /// makes.
+    fn commit(&mut self) -> usize {
         self.c.barrier(self.fifo, true);
-        self.c.commit(self.window.surface);
-        self.sync()
+        self.follow()
     }
 
-    /// Whether `callback`, asked as the latest of its id, is done: ids come
-    /// round again.
-    fn done(&mut self, callback: u32) -> bool {
+    /// Commits as it is.
+    fn follow(&mut self) -> usize {
+        self.c.commit(self.window.surface);
+        self.made += 1;
+        self.made
+    }
+
+    /// Whether the commit that made it so many took effect.
+    fn done(&mut self, commit: usize) -> bool {
         self.c.pump(&mut self.server);
-        let asked = self
-            .asked
-            .iter()
-            .rfind(|a| a.0 == callback)
-            .expect("asked")
-            .1;
-        self.c.seen[asked..].contains(&Seen::Done(callback))
+        self.made - self.c.waiting(&self.server) >= commit
     }
 
     fn refused_with(mut self, code: u32) {
@@ -123,8 +117,7 @@ fn a_commit_without_a_wish_to_wait_does_not() {
     let mut q = queue();
     q.commit();
     q.c.barrier(q.fifo, false);
-    q.c.commit(q.window.surface);
-    let after = q.sync();
+    let after = q.follow();
     assert!(q.done(after));
 }
 

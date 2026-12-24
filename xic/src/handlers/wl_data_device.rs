@@ -41,6 +41,7 @@ fn is_source(cx: &Cx<'_>, object: u32) -> bool {
 /// Gives the icon's surface its role.
 fn take_icon(cx: &mut Cx<'_>, id: u32, object: u32) -> Result<SurfaceId, Fault> {
     let found = cx.resources.surface(object);
+    found.map_or(Ok(()), |icon| cx.settled(icon))?;
     match found.and_then(|id| Some((id, cx.resources.surfaces.get_mut(id)?))) {
         Some((icon, s)) if matches!(s.role, Role::None | Role::DragIcon) => {
             s.role = Role::DragIcon;

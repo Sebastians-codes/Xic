@@ -113,13 +113,18 @@ fn answered(s: &Sharing, callback: u32) -> bool {
     s.client.seen.contains(&Seen::Done(callback))
 }
 
+fn waits(s: &Sharing) -> bool {
+    s.client.waiting(&s.server) > 0
+}
+
 #[test]
 fn a_commit_waits_until_its_buffer_is_written() {
     let (mut s, fences) = (sharing(4), Fake::default());
     s.server.use_fences(fences.clone());
     let (file, after) = commit_unfinished(&mut s, &fences);
     s.client.pump(&mut s.server);
-    assert!(!answered(&s, after), "what follows the commit waits too");
+    assert!(waits(&s));
+    assert!(answered(&s, after), "what follows the commit does not wait");
     assert_eq!(
         s.server.turn(Some(Duration::ZERO)).unwrap(),
         0,
@@ -127,7 +132,7 @@ fn a_commit_waits_until_its_buffer_is_written() {
     );
     fences.finish(&file).unwrap();
     s.client.pump(&mut s.server);
-    assert!(answered(&s, after), "{:?}", s.client.seen);
+    assert!(!waits(&s));
 }
 
 /// A GPU's driver that makes an import when the test says so, or refuses it.
@@ -151,16 +156,16 @@ fn a_commit_waits_until_its_buffer_is_imported_or_refused() {
         let (say, said) = channel();
         let ahead = Ahead::start(Slow(said), Default::default());
         s.server.use_importer(ahead.importer().clone());
-        let (file, after) = commit_unfinished(&mut s, &fences);
+        let (file, _) = commit_unfinished(&mut s, &fences);
         fences.finish(&file).unwrap();
         s.client.pump(&mut s.server);
-        assert!(!answered(&s, after), "the driver is not done");
+        assert!(waits(&s), "the driver is not done");
         let idle = s.server.turn(Some(Duration::ZERO)).unwrap();
         assert_eq!(idle, 0, "no spinning");
         say.send(made).unwrap();
         s.server.turn(Some(Duration::from_secs(1))).unwrap();
         s.client.pump(&mut s.server);
-        assert!(answered(&s, after), "{:?}", s.client.seen);
+        assert!(!waits(&s));
     }
 }
 

@@ -10,6 +10,12 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
     let &Data::Subsurface(surface) = cx.resources.data(id) else {
         return Err(Fault::invalid_object(id, "not a subsurface"));
     };
+    // What a waiting commit has of the tree would come after this one.
+    match request {
+        Request::SetSync => cx.tree_settled(surface)?,
+        Request::Destroy | Request::SetDesync => cx.tree_drawn(surface)?,
+        _ => {}
+    }
     let resources = &mut *cx.resources;
     match request {
         Request::Destroy => resources.surfaces.unlink(surface, &mut resources.effects),

@@ -10,7 +10,7 @@ mod sharing;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use client::{Scratch, Seen, TestClient, pool_file, scratch};
+use client::{Scratch, TestClient, pool_file, scratch};
 use sharing::{NODE, Sharing, offered};
 use wire::proto::wp_linux_drm_syncobj_manager_v1 as manager;
 use wire::proto::wp_linux_drm_syncobj_surface_v1 as synced;
@@ -123,20 +123,22 @@ fn recorded(path: &Path) -> (Sharing, Fake) {
     (sharing, fake)
 }
 
-/// A dmabuf over `file`, attached to a new surface and committed with a sync
-/// behind it.
-fn show(s: &mut Sharing, file: &OwnedFd) -> (u32, u32) {
+/// A dmabuf over `file`, attached to a new surface and committed.
+fn show(s: &mut Sharing, file: &OwnedFd) {
     let params = s.params();
     s.plane(params, 0, file.try_clone().unwrap(), 64, 0);
     let buffer = s.immediately(params, (16, 16), XRGB, 0);
     let surface = s.client.surface(s.graphics);
     s.client.attach(surface, Some(buffer));
     s.client.commit(surface);
-    (surface, s.client.sync())
 }
 
 fn held(replayed: &Replayed) -> bool {
-    replayed.server.server().clients().any(|(_, c)| c.held())
+    replayed
+        .server
+        .server()
+        .clients()
+        .any(|(_, c)| c.waiting() > 0)
 }
 
 /// Held live until the buffer was written: so it is in the replay, and let
@@ -159,12 +161,12 @@ fn a_gpu_client_replays_with_the_offer_and_its_commit_held_until_ready() {
     s.roundtrip();
     let file = pool_file(1024);
     fake.start(&file).unwrap();
-    let (_, after) = show(&mut s, &file);
+    show(&mut s, &file);
     s.client.pump(&mut s.server);
-    assert!(!s.client.seen.contains(&Seen::Done(after)));
+    assert_eq!(s.client.waiting(&s.server), 1);
     fake.finish(&file).unwrap();
     s.client.pump(&mut s.server);
-    assert!(s.client.seen.contains(&Seen::Done(after)));
+    assert_eq!(s.client.waiting(&s.server), 0);
     holds_and_lets_go(&path, &s.server);
     // The first buffer was ready at once, live and again.
     let first = before(&path, |r| matches!(r, Record::Ready { .. }));
@@ -198,11 +200,10 @@ fn a_commit_held_for_its_acquire_point_replays_the_same_way() {
         wp_linux_drm_syncobj_timeline_v1::req::destroy(out, timeline)
     });
     s.client.commit(surface);
-    let after = s.client.sync();
     s.client.pump(&mut s.server);
-    assert!(!s.client.seen.contains(&Seen::Done(after)));
+    assert_eq!(s.client.waiting(&s.server), 1);
     fake.signal(&timeline_file, 1).unwrap();
     s.client.pump(&mut s.server);
-    assert!(s.client.seen.contains(&Seen::Done(after)));
+    assert_eq!(s.client.waiting(&s.server), 0);
     holds_and_lets_go(&path, &s.server);
 }

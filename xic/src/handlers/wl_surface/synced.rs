@@ -35,10 +35,11 @@ fn content(cx: &Cx<'_>, surface: SurfaceId) -> Content {
     }
 }
 
-/// What a commit has to wait for before it may take effect: its acquire
+/// Notes what a commit has to wait for before it may take effect: its acquire
 /// point, or for a surface without explicit synchronization the writers of
-/// the dmabuf it attaches; and until that is imported. Refuses a commit with the wrong points.
-pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<OwnedFd>, Fault> {
+/// the dmabuf it attaches; and until that is imported. Refuses a commit with
+/// the wrong points.
+pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<(), Fault> {
     let content = content(cx, surface);
     let waited = match cx.resources.sync.of(surface) {
         Some(synced) => {
@@ -50,12 +51,12 @@ pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<OwnedFd>
             let acquire = synced.pending.acquire.as_ref().filter(|_| points);
             match acquire {
                 Some((imported, point)) => imported.timeline.wait(*point),
-                None => return Ok(None),
+                None => return Ok(()),
             }
         }
         None => match written(cx, surface) {
             Some(waited) => waited,
-            None => return Ok(None),
+            None => return Ok(()),
         },
     };
     // If readiness cannot be asked, the buffer is shown as it is.
@@ -63,7 +64,12 @@ pub fn unfinished(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<OwnedFd>
     failed.inspect(|e| crate::log!(Level::Debug, "a buffer's readiness is unknown: {e}"));
     let importing = importing(cx, surface);
     let answers = &mut cx.shared.answers;
-    Ok(answers.busy(|| importing.or_else(|| waited.ok().flatten())))
+    let import = answers.busy(|| importing);
+    let written = answers.busy(|| waited.ok().flatten());
+    let queue = &mut cx.resources.queue;
+    let fences = import.into_iter().chain(written);
+    fences.for_each(|fence| queue.wait_for(fence));
+    Ok(())
 }
 
 /// The dmabuf a commit attaches, if it attaches one.

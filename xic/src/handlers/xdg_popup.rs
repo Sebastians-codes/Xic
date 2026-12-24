@@ -49,9 +49,11 @@ fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     if let Some(x) = cx.resources.shell.get_mut(xdg) {
         x.reset();
         x.kind = Kind::Bare;
-        if let Some(s) = cx.resources.surfaces.get_mut(x.surface) {
+        let surface = x.surface;
+        if let Some(s) = cx.resources.surfaces.get_mut(surface) {
             s.shown = false;
         }
+        cx.forget_commits(surface)?;
     }
     Ok(())
 }

@@ -392,6 +392,8 @@ fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
     if let Some(x) = cx.resources.shell.get_mut(xdg) {
         x.reset();
         x.kind = Kind::Bare;
+        let surface = x.surface;
+        cx.forget_commits(surface)?;
     }
     Ok(())
 }

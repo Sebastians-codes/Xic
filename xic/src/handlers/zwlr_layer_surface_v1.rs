@@ -12,6 +12,13 @@ fn length(asked: u32) -> i32 {
 
 pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Result<(), Fault> {
     let refused = |code, why| Err(Fault::protocol(id, code, why));
+    let surface = cx.resources.layer(id).map(|l| l.surface);
+    // All but these count from the next commit on.
+    match (&request, surface) {
+        (Request::Destroy, Some(surface)) => cx.forget_commits(surface)?,
+        (Request::GetPopup { .. }, _) | (_, None) => {}
+        (_, Some(surface)) => cx.settled(surface)?,
+    }
     match request {
         Request::SetSize { width, height } => {
             cx.want(id, |w| w.size = (length(width), length(height)));

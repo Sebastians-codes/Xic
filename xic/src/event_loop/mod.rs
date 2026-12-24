@@ -92,8 +92,8 @@ pub enum Input {
     Frame,
     /// The backend has a keymap, of this size, for our clients.
     Keymap(OwnedFd, u32),
-    /// What a client's held commit waits for has happened.
-    Ready(ClientId),
+    /// A buffer that a `wl_surface`'s first held commit waited for is ready.
+    Ready(ClientId, u32),
     /// A client's surface came into sight or left it.
     Shown {
         client: ClientId,
@@ -197,7 +197,7 @@ pub struct EventLoop {
     watched: Vec<(ClientId, bool)>,
     /// And those whose commits wait for a fence, in the order those are
     /// watched.
-    held: Vec<ClientId>,
+    held: Vec<(ClientId, u32)>,
     /// The input latency trace, written each turn while asked for.
     latency: crate::latency::Trace,
 }
@@ -398,7 +398,7 @@ impl EventLoop {
                 self.server.flush(id);
                 self.latency.sent();
             }
-            Input::Ready(id) => self.server.resume(id),
+            Input::Ready(id, surface) => self.server.resume(id, surface),
             Input::Clock(now) => {
                 self.server.shared.clock(now);
                 self.desktop.set_time(now);

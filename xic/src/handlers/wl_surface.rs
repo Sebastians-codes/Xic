@@ -5,7 +5,7 @@ pub(crate) mod synced;
 use wire::proto::wl_surface::{Request, error};
 use wire::proto::{Iface, wp_viewport, xdg_surface, xdg_toplevel, xdg_wm_base};
 
-use crate::server::{Cx, Data, Fault, Hold, Object, Resources, Waits, WindowRef, Wish};
+use crate::server::{Cx, Data, Fault, Object, Resources, WindowRef, Wish};
 use crate::shell::{Commit, Kind, Limits, Parent, XdgId};
 use crate::surface::region::add_damage;
 use crate::surface::{Attached, CommitError, Delta, Rect, SurfaceId};
@@ -24,6 +24,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
                     "its xdg_surface is left",
                 ));
             }
+            cx.forget_commits(surface)?;
             let resources = &mut *cx.resources;
             resources.sync.forget(|s| s.surface == surface);
             resources.lock_surfaces.retain(|l| l.surface != surface);
@@ -31,6 +32,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             cx.remove_layer(|l| l.surface == surface)?;
             let resources = &mut *cx.resources;
             resources.surfaces.destroy(surface, &mut resources.effects);
+            resources.queue.forget_uncached(&resources.surfaces);
             cx.shared.changed = true;
             cx.settle_surfaces()
         }
@@ -176,46 +178,41 @@ fn drop_destroyed(resources: &mut Resources, surface: SurfaceId) {
     }
 }
 
-/// Whether the commit names a time it may not yet take effect for; nothing
-/// in sight, no time brings it on.
-fn early(cx: &Cx<'_>, surface: SurfaceId) -> bool {
-    let surfaces = &cx.resources.surfaces;
-    let target = surfaces.timed(surface);
-    let on = surfaces.output_of(surface);
-    let clocks = &cx.shared.clocks;
-    target.is_some_and(|t| surfaces.parked(surface) || clocks.release_at(on, t) > cx.shared.now)
+/// Applies the surface's pending state, now or, while its buffers are still
+/// being written, say, later.
+fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
+    drop_destroyed(cx.resources, surface);
+    synced::unfinished(cx, surface)?;
+    synced::take_points(cx, surface);
+    let resources = &mut *cx.resources;
+    if resources.surfaces.synchronized(surface) {
+        let found = resources.surfaces.get(surface);
+        let anew = found.is_some_and(|s| s.pending.attach.is_some());
+        resources.queue.leave_to_parent(surface, anew);
+    } else if let Some(wait) = cx.has_to_wait(surface) {
+        cx.trace_held(surface, crate::server::wait_name(wait));
+        return cx.hold_commit(id, surface);
+    }
+    apply(cx, (id, surface), None)
 }
 
-/// Applies the surface's pending state, now or, while its buffer is still
-/// being written, later: see [`crate::server::Server::resume`].
-pub(crate) fn commit(cx: &mut Cx<'_>, id: u32, surface: SurfaceId) -> Result<(), Fault> {
-    drop_destroyed(cx.resources, surface);
-    let fence = synced::unfinished(cx, surface)?;
-    let wait = match fence {
-        _ if cx.resources.surfaces.barred(surface) => Some(Waits::Barrier),
-        _ if early(cx, surface) => Some(Waits::Time),
-        fence => fence.map(Waits::Fence),
-    };
-    if let Some(wait) = wait {
-        if crate::log::frame_trace() {
-            cx.trace_held(surface, crate::server::wait_name(&wait));
-        }
-        cx.resources.hold = Some(Hold {
-            object: id,
-            surface,
-            wait,
-        });
-        return Ok(());
-    }
+/// What is pending of the surface takes effect, or for a synchronized
+/// subsurface goes to what waits for its parent. `acks`: how often its window
+/// had acknowledged by the commit, if that was not made just now.
+pub(crate) fn apply(
+    cx: &mut Cx<'_>,
+    (id, surface): (u32, SurfaceId),
+    acks: Option<u64>,
+) -> Result<(), Fault> {
     // It has drawn what it was told to; one still waiting for its GPU has not.
-    if let Some(surface) = cx.resources.surfaces.get_mut(surface) {
+    let drawn = !cx.resources.queue.left(surface);
+    if let Some(surface) = cx.resources.surfaces.get_mut(surface).filter(|_| drawn) {
         surface.told = false;
     }
     let seen = cx.resources.surfaces.visible(surface);
     cx.lock_commit(surface)?;
     cx.layer_commit(surface)?;
-    let role = shell_commit(cx, surface)?;
-    synced::take_points(cx, surface);
+    let role = shell_commit(cx, surface, acks)?;
     let resources = &mut *cx.resources;
     let committed = resources.surfaces.commit(surface, &mut resources.effects);
     committed.map_err(|why| refused(cx, id, surface, why))?;
@@ -271,7 +268,11 @@ fn refused(cx: &Cx<'_>, id: u32, surface: SurfaceId, why: CommitError) -> Fault 
 
 /// What the commit means for the surface's `xdg_surface`, refusing it before
 /// anything changes if it may not happen.
-fn shell_commit(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<(XdgId, Commit)>, Fault> {
+fn shell_commit(
+    cx: &mut Cx<'_>,
+    surface: SurfaceId,
+    acks: Option<u64>,
+) -> Result<Option<(XdgId, Commit)>, Fault> {
     let Some(xdg) = cx.resources.shell.of_surface(surface) else {
         return Ok(None);
     };
@@ -296,11 +297,12 @@ fn shell_commit(cx: &mut Cx<'_>, surface: SurfaceId) -> Result<Option<(XdgId, Co
         return Err(Fault::protocol(x.base, code, "no parent was named"));
     }
     let xdg_object = x.object;
+    let acks = acks.unwrap_or(x.serials.acks());
     // A window closing by losing its buffer: what it showed is kept first.
     if x.mapped && !content && matches!(x.kind, Kind::Toplevel(_)) {
         cx.keep_window(xdg);
     }
-    let happened = cx.resources.shell.commit(xdg, content).map_err(|_| {
+    let happened = cx.resources.shell.commit(xdg, content, acks).map_err(|_| {
         let code = xdg_surface::error::UNCONFIGURED_BUFFER;
         Fault::protocol(xdg_object, code, "buffer before the first ack")
     })?;

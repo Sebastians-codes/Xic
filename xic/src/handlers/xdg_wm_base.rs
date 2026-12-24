@@ -31,6 +31,8 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
             Ok(())
         }
         Request::GetXdgSurface { id: new, surface } => {
+            let found = cx.resources.surface(surface);
+            found.map_or(Ok(()), |surface| cx.settled(surface))?;
             cx.create(new, Iface::XdgSurface, object.version)?;
             get_xdg_surface(cx, id, new, surface)
         }

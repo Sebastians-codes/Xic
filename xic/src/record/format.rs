@@ -20,7 +20,7 @@ use event::{event, put_event};
 
 const MAGIC: &[u8; 6] = b"XICREC";
 /// Raised whenever the meaning of the bytes changes.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// More bytes than one read of a socket brings.
 const MOST_BYTES: usize = 2 * 4096;
@@ -81,9 +81,10 @@ pub enum Record<'a> {
         number: u64,
         start: u32,
     },
-    /// What a held commit waited for happened.
+    /// A buffer a held commit of a `wl_surface` waited for is ready.
     Ready {
         number: u64,
+        surface: u32,
     },
     /// The backend gave a keymap; of its descriptor, only the size counts.
     Keymap(u32),
@@ -181,9 +182,10 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
             put_time(out, *now);
         }
         Record::Due => out.push(5),
-        Record::Ready { number } => {
+        Record::Ready { number, surface } => {
             out.push(13);
             put64(out, *number);
+            put32(out, *surface);
         }
         Record::Event(event) => {
             out.push(6);
@@ -379,6 +381,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         7 => Record::Frame,
         13 => Record::Ready {
             number: body.u64()?,
+            surface: body.u32()?,
         },
         9 => Record::Keymap(body.u32()?),
         10 => {

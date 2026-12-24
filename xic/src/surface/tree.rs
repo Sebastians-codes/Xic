@@ -126,9 +126,10 @@ impl Surfaces {
             p.stack.retain(|&c| c != child);
             p.next_stack.retain(|&c| c != child);
         }
+        self.release_waiting(child, out);
     }
 
-    pub(super) fn orphan_children(&mut self, parent: SurfaceId) {
+    pub(super) fn orphan_children(&mut self, parent: SurfaceId, out: &mut Vec<Effect>) {
         let mut index = 0;
         while let Some(&child) = self.get(parent).and_then(|p| p.next_stack.get(index)) {
             index += 1;
@@ -136,6 +137,7 @@ impl Surfaces {
             if let Some(s) = found.filter(|s| s.link.is_some_and(|l| l.parent == parent)) {
                 s.link = None;
                 self.linked -= 1;
+                self.release_waiting(child, out);
             }
         }
     }

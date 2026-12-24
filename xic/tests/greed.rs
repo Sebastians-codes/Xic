@@ -233,3 +233,43 @@ fn the_x11_satellite_gets_more_of_them_and_still_leaves_the_next_window_its_own(
     // Its window's own and three of the huge ones.
     assert_eq!((satellite, next), (4, 1));
 }
+
+/// Commits for a time far off, `each` of every one of `surfaces`, then a sync:
+/// how many wait, and whether the client is still answered.
+fn commits_for_later(surfaces: usize, each: usize) -> (usize, bool) {
+    let mut server = screen();
+    let (mut c, shell, _) = connect(&mut server);
+    let timing = c.bound("wp_commit_timing_manager_v1");
+    for _ in 0..surfaces {
+        let surface = c.surface(shell.graphics);
+        let timer = c.timer(timing, surface);
+        for _ in 0..each {
+            c.timestamp(timer, std::time::Duration::from_secs(1));
+            c.commit(surface);
+        }
+        c.pump(&mut server);
+    }
+    c.seen.clear();
+    let after = c.sync();
+    c.pump(&mut server);
+    assert_eq!((c.closed, c.error()), (false, None));
+    let state = (c.waiting(&server), c.seen.contains(&Seen::Done(after)));
+    // Late, but nothing of it is lost.
+    server.advance(std::time::Duration::from_secs(1));
+    c.pump(&mut server);
+    assert_eq!(c.waiting(&server), 0);
+    assert!(c.seen.contains(&Seen::Done(after)));
+    state
+}
+
+#[test]
+fn a_client_with_few_commits_waiting_is_read_on() {
+    assert_eq!(commits_for_later(1, 15), (15, true));
+    assert_eq!(commits_for_later(17, 15), (255, true));
+}
+
+#[test]
+fn a_client_with_too_many_commits_waiting_is_read_no_further() {
+    assert_eq!(commits_for_later(1, 40), (16, false));
+    assert_eq!(commits_for_later(40, 15), (256, false));
+}

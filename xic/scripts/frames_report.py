@@ -14,9 +14,10 @@ largest of those, where several did), and the report gives:
             (a gap of n refreshes misses n - 1), stalls (over 50 ms or 3
             refreshes), frames never shown
   latency   from the commit asked for to the refresh that showed it, and
-            its stages: held (by what the first hold waited on: a fence, a
-            fifo barrier, a commit time; a commit with no new content, as
-            FIFO clients send, can be the one held), from taking effect to shown,
+            its stages: held (by what the commit waited on first: a fence, a
+            fifo barrier, a commit time, or only its turn behind another; a
+            commit with no new content, as FIFO clients send, can be the one
+            held), from taking effect to shown,
             and that split into effect to picture (xic's wait for its frame;
             0 within one turn of xic's loop, whose clock it reads) and picture
             to shown (drawing, and the display or the host compositor), which
@@ -131,21 +132,22 @@ def analyse(events, start, end):
     if game is None:
         return {"error": "no commit in this stretch"}
     # When each version of the game took effect, and how long it was held.
-    took, asked, held_since, held, why = {}, {}, None, {}, None
+    took, asked, held = {}, {}, {}
+    # Those of one surface take effect in the order they were made.
+    waiting = []
     last_version = None
     for e in events:
         if e["kind"] not in ("held", "applied") or e["surface"] != game:
             continue
         if e["kind"] == "held":
-            if held_since is None:
-                held_since, why = e["t"], e["why"]
+            waiting.append((e["t"], e["why"]))
             continue
-        if held_since is not None and start <= e["t"] < end:
-            held.setdefault(why, []).append((e["t"] - held_since) / 1e3)
+        since, why = waiting.pop(0) if waiting else (None, None)
+        if since is not None and start <= e["t"] < end:
+            held.setdefault(why, []).append((e["t"] - since) / 1e3)
         if e["version"] != last_version and e["version"] not in took:
             took[e["version"]] = e["t"]
-            asked[e["version"]] = e["t"] if held_since is None else held_since
-        held_since = None
+            asked[e["version"]] = e["t"] if since is None else since
         last_version = e["version"]
     commits = sorted(t for t in took.values() if start <= t < end)
     app = [(b - a) / 1e3 for a, b in zip(commits, commits[1:])]

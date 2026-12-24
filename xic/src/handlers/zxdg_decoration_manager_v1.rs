@@ -15,10 +15,12 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
     match request {
         Request::Destroy => Ok(()),
         Request::GetToplevelDecoration { id: new, toplevel } => {
-            cx.create(new, Iface::ZxdgToplevelDecorationV1, object.version)?;
             let &Data::Toplevel(xdg) = cx.resources.data(toplevel) else {
                 return Err(Fault::invalid_object(id, "not a toplevel"));
             };
+            let window = cx.resources.shell.get(xdg).map(|x| x.surface);
+            window.map_or(Ok(()), |surface| cx.settled(surface))?;
+            cx.create(new, Iface::ZxdgToplevelDecorationV1, object.version)?;
             decorate(cx, new, xdg)
         }
     }

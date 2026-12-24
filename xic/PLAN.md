@@ -112,7 +112,10 @@ All times are `CLOCK_MONOTONIC`, but `held`, `applied`, `composed` and
 `sent` reads the clock: effect to picture is 0 within a turn, and picture to
 sent also counts the rest of that turn. A held timed commit's line names the
 time asked for and the time planned, and a slow turn's its lateness, run-queue
-wait and CPU time.
+wait and CPU time. `commit→shown` counts from the commit even behind one that
+waits; traces from before 2026-12-24 counted from when xic read it, up to a
+refresh later, so theirs read lower for FIFO games though nothing was faster
+(vkcube's own side: 66.7 ms from asking to being told, before and since).
 
 The trace costs something when on: 4-6 lines a frame, each a write, and three
 reads of the thread's `schedstat` a turn; off, one load of a flag. A write to a
@@ -370,7 +373,8 @@ xic/                     cargo workspace
                          (globals, gating), error.rs, invariants.rs
     handlers/            one file per protocol interface: what each request does
     surface/             (pure) state.rs and commit.rs (pending/cached/current),
-                         tree.rs (subsurfaces), region.rs, shm.rs (pools, buffers)
+                         aside.rs (commits that wait), tree.rs (subsurfaces),
+                         region.rs, shm.rs (pools, buffers)
     shell/               (pure) xdg surfaces: roles, configure/ack, positioner
     desktop/             (pure) the layout driven by backend events and clients'
                          windows (clients.rs), keys.rs (binds or clients),
@@ -649,7 +653,8 @@ for: their fence goes with the shared image's dmabuf (implicit fencing, for
 the host) and with the client dmabufs they sample, and a frame wanted while
 the last is still drawn waits on that fence in the event loop. A commit
 attaching a dmabuf still being written takes effect when its writers are
-done; until then the client is not read. Where the GPU has timelines,
+done; until then that surface's later commits wait too, and nothing else of
+the client (`server/queue.rs`). Where the GPU has timelines,
 clients get `wp_linux_drm_syncobj_v1`: their acquire points are waited for
 the same way, and a release point signals once the fences of its buffer
 have. alacritty and ghostty use it nested on NVIDIA. Presentation feedback
@@ -667,8 +672,8 @@ holding the one before (NVIDIA's Vulkan uses it for FIFO swapchains). With
 first one at or after its time (a refresh earlier where the host shows
 xic's pictures that much later, as niri does; xic measures it); `tearing-control-v1` hints are kept for M7
 and nested pictures never tear. A client with nothing in sight keeps its
-queued and timed commits until seen, so its later requests (destroying a
-window nobody sees, say) wait too, or end with its disconnect. On NVIDIA a
+queued and timed commits until seen; what else it asks (destroying a window
+nobody sees, say) is done meanwhile. On NVIDIA a
 second thread waits for each nested frame and tells the loop through an
 `eventfd`; clients get no buffer back meanwhile. Not yet: explicit sync
 toward the host (it gets implicit fences); a recording does not hold the dmabuf offer, so

@@ -24,7 +24,7 @@
 
 use std::time::Duration;
 
-use super::resources::Waits;
+use super::Waits;
 use super::{ClientId, Cx, Shown};
 use crate::log;
 use crate::surface::SurfaceId;
@@ -50,11 +50,12 @@ impl std::fmt::Display for Named {
     }
 }
 
-pub(crate) fn wait_name(wait: &Waits) -> &'static str {
+pub(crate) fn wait_name(wait: Waits) -> &'static str {
     match wait {
-        Waits::Fence(_) => "fence",
+        Waits::Fence => "fence",
         Waits::Barrier => "barrier",
         Waits::Time => "time",
+        Waits::Turn => "turn",
     }
 }
 
@@ -63,7 +64,9 @@ impl Cx<'_> {
         if log::frame_trace() {
             let (at, name) = (us(self.shared.now), Named(self.client, surface));
             let surfaces = &self.resources.surfaces;
-            let (timed, on) = (surfaces.timed(surface), surfaces.output_of(surface));
+            let of = surfaces.get(surface).map(|s| &s.pending);
+            let timed = of.and_then(|of| surfaces.timed(surface, of));
+            let on = surfaces.output_of(surface);
             match timed.filter(|_| why == "time") {
                 // What the client asked for, and when we mean to let go.
                 Some(target) => {
@@ -181,7 +184,7 @@ mod tests {
 
     #[test]
     fn names_what_a_held_commit_waits_for() {
-        assert_eq!(wait_name(&Waits::Barrier), "barrier");
-        assert_eq!(wait_name(&Waits::Time), "time");
+        assert_eq!(wait_name(Waits::Barrier), "barrier");
+        assert_eq!(wait_name(Waits::Time), "time");
     }
 }

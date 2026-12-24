@@ -121,15 +121,12 @@ fn a_commit_waits_for_its_acquire_point_and_the_release_point_for_the_next_buffe
         e.s.client
             .send(|out| wp_linux_drm_syncobj_timeline_v1::req::destroy(out, timeline));
     }
-    let after = e.s.client.sync();
     e.s.client.pump(&mut e.s.server);
-    assert!(!e.s.client.seen.contains(&Seen::Done(after)));
+    assert_eq!(e.s.client.waiting(&e.s.server), 1);
     e.fake.signal(&acquired, 2).unwrap();
     e.s.client.pump(&mut e.s.server);
-    assert!(
-        !e.s.client.seen.contains(&Seen::Done(after)),
-        "not that point yet"
-    );
+    let waiting = e.s.client.waiting(&e.s.server);
+    assert_eq!(waiting, 1, "not that point yet");
     assert_eq!(
         e.s.server.turn(Some(Duration::ZERO)).unwrap(),
         0,
@@ -137,7 +134,7 @@ fn a_commit_waits_for_its_acquire_point_and_the_release_point_for_the_next_buffe
     );
     e.fake.signal(&acquired, 3).unwrap();
     e.s.client.pump(&mut e.s.server);
-    assert!(e.s.client.seen.contains(&Seen::Done(after)));
+    assert_eq!(e.s.client.waiting(&e.s.server), 0);
     assert_eq!(e.fake.reached(&released).unwrap(), 0, "still shown");
 
     let ((acquire, acquired), (release, _)) = (e.timeline(), e.timeline());

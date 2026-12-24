@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -15,7 +14,7 @@ use crate::surface::dmabuf::Counted;
 
 use super::{
     Board, Constraint, Inhibition, Inhibitor, LayerSurface, LockSurface, Notification, Origin,
-    SERVER_ID, Visit,
+    Queue, SERVER_ID, Visit,
 };
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
@@ -156,32 +155,12 @@ pub struct Request {
     pub used: bool,
 }
 
-/// What a held commit waits for.
-#[derive(Debug)]
-pub enum Waits {
-    /// Readable once the buffer is ready.
-    Fence(OwnedFd),
-    /// The surface's `fifo-v1` barrier to clear.
-    Barrier,
-    /// The time its commit names, which the display's refreshes turn into
-    /// the time it may take effect.
-    Time,
-}
-
-/// A commit that has to wait. The client's requests after it wait too.
-#[derive(Debug)]
-pub struct Hold {
-    /// The `wl_surface` that committed.
-    pub object: u32,
-    pub surface: SurfaceId,
-    pub wait: Waits,
-}
-
 #[derive(Debug, Default)]
 pub struct Resources {
     /// The start that brought this client back after a restart, if it said.
     pub start: Option<u32>,
-    pub hold: Option<Hold>,
+    /// Commits that wait.
+    pub queue: Queue,
     /// Requests ran since it was last told where its surfaces are, which
     /// they may have changed.
     pub(super) asked: bool,

@@ -130,11 +130,20 @@ pub enum Kind {
 }
 
 /// What a client asked for since its last commit: it counts from the next on.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct Asked {
     pub geometry: Option<Rect>,
     /// A toplevel's, those committed too.
     pub limits: Limits,
+}
+
+impl Asked {
+    /// For a commit that is made but has to wait.
+    pub fn take(&mut self) -> Asked {
+        let taken = *self;
+        self.geometry = None;
+        taken
+    }
 }
 
 #[derive(Debug)]
@@ -238,13 +247,14 @@ impl Shell {
             .any(|(_, x)| matches!(&x.kind, Kind::Popup(p) if p.parent == parent))
     }
 
-    /// A commit of its surface, which will then have content or not.
-    pub fn commit(&mut self, id: XdgId, content: bool) -> Result<Commit, Unconfigured> {
+    /// A commit of its surface, which will then have content or not, made
+    /// after `acks` acknowledgements.
+    pub fn commit(&mut self, id: XdgId, content: bool, acks: u64) -> Result<Commit, Unconfigured> {
         let Some(x) = self.all.get_mut(id) else {
             return Ok(Commit::Nothing);
         };
         let constructed = !matches!(x.kind, Kind::Bare);
-        x.serials.committed();
+        x.serials.committed(acks);
         let limited = x.take_asked();
         if x.mapped {
             if content {
@@ -257,7 +267,7 @@ impl Shell {
             return Ok(Commit::Unmap);
         }
         match content {
-            true if constructed && x.serials.acknowledged() => {
+            true if constructed && acks > 0 => {
                 x.mapped = true;
                 Ok(Commit::Map)
             }

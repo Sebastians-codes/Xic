@@ -17,33 +17,39 @@ fn acknowledge(shell: &mut Shell, id: XdgId) {
     assert!(serials.acknowledge(7));
 }
 
+/// A commit made now, after all that was acknowledged.
+fn commit(shell: &mut Shell, id: XdgId, content: bool) -> Result<Commit, Unconfigured> {
+    let acks = shell.get(id).map_or(0, |x| x.serials.acks());
+    shell.commit(id, content, acks)
+}
+
 #[test]
 fn maps_after_the_initial_commit_and_the_ack() {
     let (mut shell, id) = toplevel();
-    assert_eq!(shell.commit(id, false), Ok(Commit::Configure));
-    assert_eq!(shell.commit(id, false), Ok(Commit::Nothing));
+    assert_eq!(commit(&mut shell, id, false), Ok(Commit::Configure));
+    assert_eq!(commit(&mut shell, id, false), Ok(Commit::Nothing));
     acknowledge(&mut shell, id);
-    assert_eq!(shell.commit(id, true), Ok(Commit::Map));
-    assert_eq!(shell.commit(id, true), Ok(Commit::Nothing));
+    assert_eq!(commit(&mut shell, id, true), Ok(Commit::Map));
+    assert_eq!(commit(&mut shell, id, true), Ok(Commit::Nothing));
 }
 
 #[test]
 fn refuses_content_before_the_ack() {
     let (mut shell, id) = toplevel();
-    assert_eq!(shell.commit(id, true), Err(Unconfigured));
-    shell.commit(id, false).unwrap();
-    assert_eq!(shell.commit(id, true), Err(Unconfigured));
+    assert_eq!(commit(&mut shell, id, true), Err(Unconfigured));
+    commit(&mut shell, id, false).unwrap();
+    assert_eq!(commit(&mut shell, id, true), Err(Unconfigured));
 }
 
 #[test]
 fn unmapping_starts_over() {
     let (mut shell, id) = toplevel();
-    shell.commit(id, false).unwrap();
+    commit(&mut shell, id, false).unwrap();
     acknowledge(&mut shell, id);
-    shell.commit(id, true).unwrap();
-    assert_eq!(shell.commit(id, false), Ok(Commit::Unmap));
-    assert_eq!(shell.commit(id, true), Err(Unconfigured));
-    assert_eq!(shell.commit(id, false), Ok(Commit::Configure));
+    commit(&mut shell, id, true).unwrap();
+    assert_eq!(commit(&mut shell, id, false), Ok(Commit::Unmap));
+    assert_eq!(commit(&mut shell, id, true), Err(Unconfigured));
+    assert_eq!(commit(&mut shell, id, false), Ok(Commit::Configure));
 }
 
 #[test]
@@ -51,8 +57,8 @@ fn a_surface_without_a_role_is_never_mapped() {
     let mut surfaces = Surfaces::default();
     let mut shell = Shell::default();
     let id = shell.create(surfaces.create(), 1, 2, 3).unwrap();
-    assert_eq!(shell.commit(id, false), Ok(Commit::Nothing));
-    assert_eq!(shell.commit(id, true), Err(Unconfigured));
+    assert_eq!(commit(&mut shell, id, false), Ok(Commit::Nothing));
+    assert_eq!(commit(&mut shell, id, true), Err(Unconfigured));
 }
 
 #[test]
@@ -96,10 +102,10 @@ fn what_is_asked_of_a_window_counts_from_its_commit() {
     asked.limits.min = (3, 4);
     assert_eq!(stands(&shell, id), (false, (0, 0)));
     // Also with the initial one, whose answer may depend on it.
-    assert_eq!(shell.commit(id, false), Ok(Commit::Configure));
+    assert_eq!(commit(&mut shell, id, false), Ok(Commit::Configure));
     assert_eq!(stands(&shell, id), (true, (3, 4)));
     // It stays without being asked again.
-    shell.commit(id, false).unwrap();
+    commit(&mut shell, id, false).unwrap();
     assert_eq!(stands(&shell, id), (true, (3, 4)));
 }
 
@@ -108,13 +114,13 @@ fn only_a_mapped_windows_other_limits_are_news() {
     let (mut shell, id) = toplevel();
     let ask = |shell: &mut Shell, min| shell.get_mut(id).unwrap().asked.limits.min = min;
     ask(&mut shell, (3, 4));
-    shell.commit(id, false).unwrap();
+    commit(&mut shell, id, false).unwrap();
     acknowledge(&mut shell, id);
     ask(&mut shell, (5, 6));
-    assert_eq!(shell.commit(id, true), Ok(Commit::Map));
+    assert_eq!(commit(&mut shell, id, true), Ok(Commit::Map));
     ask(&mut shell, (5, 6));
-    assert_eq!(shell.commit(id, true), Ok(Commit::Nothing));
+    assert_eq!(commit(&mut shell, id, true), Ok(Commit::Nothing));
     ask(&mut shell, (7, 8));
-    assert_eq!(shell.commit(id, true), Ok(Commit::Limited));
-    assert_eq!(shell.commit(id, true), Ok(Commit::Nothing));
+    assert_eq!(commit(&mut shell, id, true), Ok(Commit::Limited));
+    assert_eq!(commit(&mut shell, id, true), Ok(Commit::Nothing));
 }

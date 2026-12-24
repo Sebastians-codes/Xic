@@ -285,3 +285,26 @@ fn a_closed_peer_is_reported_not_signalled() {
         io::ErrorKind::BrokenPipe
     );
 }
+
+#[test]
+fn a_message_unread_comes_again_before_the_next() {
+    let (mut client, mut server) = pair(4096);
+    for id in [7, 8] {
+        client
+            .send(|out| wl_display::req::sync(out, 1, id))
+            .unwrap();
+    }
+    client.flush().unwrap();
+    server.fill().unwrap();
+    let mut read = |again: bool| {
+        let message = server.next_message().unwrap().unwrap();
+        let (length, id) = (message.length(), message.body[0]);
+        if again {
+            server.incoming.unread(length);
+        }
+        id
+    };
+    let ids = [read(true), read(true), read(false), read(false)];
+    assert_eq!(ids, [7, 7, 7, 8]);
+    assert!(server.next_message().unwrap().is_none());
+}
