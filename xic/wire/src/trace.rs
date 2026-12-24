@@ -50,6 +50,13 @@ impl fmt::Display for Message<'_> {
             if index > 0 {
                 f.write_str(", ")?;
             }
+            if secret(self.iface, self.direction, signature.name, index) {
+                if let Err(error) = args.uint() {
+                    return write!(f, "<{error:?}>)");
+                }
+                f.write_str("_")?;
+                continue;
+            }
             if let Err(error) = argument(f, kind, &mut args)? {
                 return write!(f, "<{error:?}>)");
             }
@@ -59,6 +66,12 @@ impl fmt::Display for Message<'_> {
             Err(error) => write!(f, " <{error:?}>)"),
         }
     }
+}
+
+/// Which key was pressed: what is typed, passwords too, must not be read in a
+/// log. That one was, and when, still shows.
+fn secret(iface: Iface, direction: Direction, name: &str, argument: usize) -> bool {
+    iface == Iface::WlKeyboard && direction == Direction::Event && name == "key" && argument == 2
 }
 
 /// Writes one argument; the inner result is the decoding's.

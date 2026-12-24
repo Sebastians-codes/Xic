@@ -544,6 +544,9 @@ Keep the loop fast (details in PLAN.md → Development loop):
   change recompiles one crate. Pure layout work runs `cargo test -p layout`.
 - Try layout and animation changes with `xic --demo N` nested, not real apps.
 - Debug a misbehaving app with `XIC_DEBUG=protocol` before guessing.
+  It says that a key was pressed, never which (`wire/src/trace.rs`): the lock
+  screen's password goes through it too. A recording (`XIC_RECORD`) does hold
+  the keys, or it could not be replayed; only its owner can read it.
 - Measure a game's frame pacing with `scripts/frames.sh` (nested) or
   `scripts/frames-tty.sh` (on a terminal): `XIC_DEBUG=frames` traces every
   commit, picture and refresh (`server/frame_trace.rs`) and

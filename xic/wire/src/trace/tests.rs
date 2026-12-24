@@ -66,6 +66,15 @@ fn events_are_marked_and_show_fixed_array_and_fd() {
     assert_eq!(text, "-> wl_keyboard@3.keymap(1, fd, 99)");
 }
 
+/// The lock screen's password goes through here too.
+#[test]
+fn which_key_was_pressed_is_not_said() {
+    let mut out = Out::default();
+    wl_keyboard::ev::key(&mut out, 3, 7, 1200, 30, 1).unwrap();
+    let text = line(Direction::Event, Iface::WlKeyboard, &out);
+    assert_eq!(text, "-> wl_keyboard@3.key(7, 1200, _, 1)");
+}
+
 #[test]
 fn client_strings_cannot_break_out_of_the_line() {
     let hostile = "wl_seat\n[error] forged\u{1b}[31m";
