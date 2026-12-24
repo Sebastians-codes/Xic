@@ -8,6 +8,7 @@ use dbus::message::NO_REPLY;
 use dbus::write::Writer;
 use dbus::{Kind, Malformed, Message};
 
+use super::screen::Wanted;
 use shots::{SHOT, Shot};
 pub use shots::{Taken, Want};
 
@@ -26,15 +27,16 @@ pub const FRONT: &str = "org.freedesktop.portal.Desktop";
 /// The most sessions open at once.
 const MOST_SESSIONS: usize = 16;
 
-/// Whole monitors only.
+/// What can be shared.
 const MONITORS: u32 = 1;
+const WINDOWS: u32 = 2;
 /// How the pointer may be shown: not at all, or in the picture.
 const HIDDEN: u32 = 1;
 const EMBEDDED: u32 = 2;
 
 /// What the interface says of itself, by name.
 const FACTS: [(&str, u32); 3] = [
-    ("AvailableSourceTypes", MONITORS),
+    ("AvailableSourceTypes", MONITORS | WINDOWS),
     ("AvailableCursorModes", HIDDEN | EMBEDDED),
     ("version", 5),
 ];
@@ -48,22 +50,24 @@ pub enum Response {
     Failed = 2,
 }
 
-/// A monitor being shared, as viewers are told of it.
+/// What is being shared, as viewers are told of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stream {
     pub node: u32,
-    pub position: (i32, i32),
+    /// A monitor's; a window has none.
+    pub position: Option<(i32, i32)>,
     pub size: (i32, i32),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Act {
     Say(Box<Message>),
-    /// Have the user choose a monitor and share it, then
+    /// Have the user pick something `wanted` and share it, then
     /// [`Desk::started`] or [`Desk::refused`].
     Share {
         session: u64,
         pointer: bool,
+        wanted: Wanted,
     },
     /// Take a still picture, then [`Desk::took`].
     Take {
@@ -116,6 +120,8 @@ struct Session {
     /// Who opened it.
     owner: String,
     pointer: bool,
+    /// What it may be of, as the interface has it.
+    types: u32,
     started: bool,
     starting: Option<Pending>,
 }
@@ -286,6 +292,7 @@ impl Desk {
             path,
             owner: call.sender.clone(),
             pointer: false,
+            types: MONITORS,
             started: false,
             starting: None,
         });
@@ -298,10 +305,11 @@ impl Desk {
     fn select(&mut self, call: &Message, acts: &mut Vec<Act>) -> Result<Message, Malformed> {
         let (_, path) = handles(call)?;
         let wanted = options(call)?;
-        let fine = wanted.types & MONITORS != 0 && [HIDDEN, EMBEDDED].contains(&wanted.cursor);
+        let fine =
+            wanted.types & (MONITORS | WINDOWS) != 0 && [HIDDEN, EMBEDDED].contains(&wanted.cursor);
         let response = match self.find(&path, &call.sender) {
             Some(session) if fine && !session.started => {
-                session.pointer = wanted.cursor == EMBEDDED;
+                (session.pointer, session.types) = (wanted.cursor == EMBEDDED, wanted.types);
                 Response::Done
             }
             Some(session) => {
@@ -316,6 +324,11 @@ impl Desk {
 
     fn start(&mut self, call: &Message, acts: &mut Vec<Act>) -> Result<Option<Message>, Malformed> {
         let (request, path) = handles(call)?;
+        let app = {
+            let mut read = call.arguments();
+            read.string().and(read.string())?;
+            read.string()?.to_owned()
+        };
         let session = self.find(&path, &call.sender).filter(|s| !s.started);
         let Some(session) = session else {
             return Ok(Some(respond(answer(call), Response::Failed, |_| {})));
@@ -325,6 +338,11 @@ impl Desk {
         acts.push(Act::Share {
             session: session.number,
             pointer: session.pointer,
+            wanted: Wanted {
+                screens: session.types & MONITORS != 0,
+                windows: session.types & WINDOWS != 0,
+                app,
+            },
         });
         Ok(None)
     }
@@ -376,7 +394,7 @@ impl Desk {
         });
     }
 
-    /// The session's monitor is shared.
+    /// What the user picked for the session is shared.
     pub fn started(&mut self, number: u64, stream: Stream, acts: &mut Vec<Act>) {
         self.reply(number, Response::Done, Some(stream), acts);
     }
@@ -444,9 +462,12 @@ fn streams(w: &mut Writer, stream: Stream) {
         w.structure(|w| {
             w.uint(stream.node);
             w.array(8, |w| {
-                entry(w, "position", "(ii)", |w| pair(w, stream.position));
+                if let Some(at) = stream.position {
+                    entry(w, "position", "(ii)", |w| pair(w, at));
+                }
                 entry(w, "size", "(ii)", |w| pair(w, stream.size));
-                entry(w, "source_type", "u", |w| w.uint(MONITORS));
+                let kind = stream.position.map_or(WINDOWS, |_| MONITORS);
+                entry(w, "source_type", "u", |w| w.uint(kind));
             });
         });
     });

@@ -1,4 +1,4 @@
-//! One monitor being shared: its pictures are asked of xic as fast as the
+//! A monitor or a window being shared: its pictures are asked of xic as fast as the
 //! viewers want them, each drawn straight into a buffer of theirs.
 
 use std::io;
@@ -12,7 +12,7 @@ use pipewire::stream::Names;
 
 use super::memory::{self, Memory};
 use super::pace::Pace;
-use super::screen::{Heard, Monitor, Screen, Shape};
+use super::screen::{Heard, Picked, Screen, Shape};
 use crate::backend::pipewire::{Feed, News};
 use crate::backend::poll::PollSet;
 
@@ -32,9 +32,9 @@ const NAMES: Names<'static> = Names {
 /// What the caller hears of.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Said {
-    /// Viewers find the monitor as this node.
+    /// Viewers find it as this node.
     Named(u32),
-    /// The monitor is gone.
+    /// The monitor or the window is gone.
     Over,
 }
 
@@ -49,7 +49,7 @@ struct Made {
 
 pub struct Share {
     screen: Screen,
-    monitor: Monitor,
+    picked: Picked,
     pointer: bool,
     /// Until xic says what its pictures are like.
     pipewire: Option<UnixStream>,
@@ -73,17 +73,17 @@ fn size((w, h): (i32, i32)) -> Size {
 }
 
 impl Share {
-    /// Shares `monitor`, one of `screen`'s, with who watches at `pipewire`.
+    /// Shares what was picked from `screen` with who watches at `pipewire`.
     pub fn new(
         mut screen: Screen,
-        monitor: Monitor,
+        picked: Picked,
         pointer: bool,
         pipewire: UnixStream,
     ) -> io::Result<Self> {
-        screen.choose(&monitor, pointer)?;
+        screen.capture_picked(pointer)?;
         Ok(Share {
             screen,
-            monitor,
+            picked,
             pointer,
             pipewire: Some(pipewire),
             feed: None,
@@ -99,8 +99,8 @@ impl Share {
         })
     }
 
-    pub fn monitor(&self) -> &Monitor {
-        &self.monitor
+    pub fn picked(&self) -> &Picked {
+        &self.picked
     }
 
     pub fn watch(&self, polled: &mut PollSet) {
@@ -153,7 +153,7 @@ impl Share {
     ) -> io::Result<()> {
         let mut drawn = || self.made.as_mut().and_then(|m| m.drawing.take());
         match heard {
-            Heard::Monitors => {}
+            Heard::Monitors | Heard::Picked(_) | Heard::Cancelled => {}
             Heard::Shape(shape) => self.shaped(shape)?,
             Heard::Ready(shown) => {
                 self.captured = true;
@@ -177,7 +177,7 @@ impl Share {
         let picture = Picture {
             width: w as u32,
             height: h as u32,
-            rate: (self.monitor.refresh.max(1000) as u32).div_ceil(1000),
+            rate: (self.picked.refresh.max(1000) as u32).div_ceil(1000),
         };
         memory::plain(size(shape.size))?;
         self.shape = shape;
@@ -239,7 +239,7 @@ impl Share {
             least: 3,
             most,
         };
-        self.pace = Pace::new(agreed.rate, self.monitor.refresh);
+        self.pace = Pace::new(agreed.rate, self.picked.refresh);
         self.agreed = Some(agreed);
         match &mut self.feed {
             Some(feed) => feed.describe(Buffers {
@@ -288,7 +288,7 @@ impl Share {
     }
 
     /// Viewers that have nothing yet get a picture at once, though nothing
-    /// on the monitor changes: a new session's first is made without waiting.
+    /// in what is shared changes: a new session's first is made without waiting.
     fn afresh(&mut self) -> io::Result<()> {
         if !std::mem::take(&mut self.captured) {
             return Ok(());
@@ -299,7 +299,7 @@ impl Share {
         {
             feed.failed(index);
         }
-        self.screen.choose(&self.monitor, self.pointer)
+        self.screen.capture_picked(self.pointer)
     }
 
     fn ask(&mut self, now: Duration) -> io::Result<()> {

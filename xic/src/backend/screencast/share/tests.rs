@@ -6,7 +6,9 @@ use pipewire::parameter::Picture;
 use super::*;
 use crate::backend::Event;
 use crate::backend::pipewire::tests::Server;
+use crate::backend::screencast::screen::Wanted;
 use crate::event_loop::{EventLoop, Input};
+use crate::input::bindings::key;
 use crate::server::Settings;
 
 const PICTURE: Picture = Picture {
@@ -22,17 +24,36 @@ struct Rig {
     now: Duration,
 }
 
-/// A connection to xic that knows its monitor.
-fn screen(xic: &mut EventLoop) -> Screen {
-    let (ours, theirs) = UnixStream::pair().unwrap();
-    xic.connect_trusted(theirs).unwrap();
-    let mut screen = Screen::new(ours).unwrap();
+fn exchange(xic: &mut EventLoop, screen: &mut Screen) -> Option<Heard> {
     for _ in 0..8 {
         xic.turn(Some(Duration::ZERO)).unwrap();
         screen.read().unwrap();
     }
-    assert_eq!(screen.hear(), Some(Heard::Monitors));
-    screen
+    screen.hear()
+}
+
+/// A connection to xic whose user picked the monitor.
+fn picked(xic: &mut EventLoop) -> (Screen, Picked) {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    xic.connect_trusted(theirs).unwrap();
+    let mut screen = Screen::new(ours).unwrap();
+    assert_eq!(exchange(xic, &mut screen), Some(Heard::Monitors));
+    let wanted = Wanted {
+        screens: true,
+        windows: false,
+        app: String::new(),
+    };
+    screen.ask_user(&wanted).unwrap();
+    assert_eq!(exchange(xic, &mut screen), None);
+    for code in [key::RIGHT, key::ENTER] {
+        for pressed in [true, false] {
+            xic.input(Input::Backend(Event::Key { code, pressed }));
+        }
+    }
+    match exchange(xic, &mut screen) {
+        Some(Heard::Picked(picked)) => (screen, picked),
+        other => panic!("{other:?}"),
+    }
 }
 
 impl Rig {
@@ -40,10 +61,9 @@ impl Rig {
         let mut xic = EventLoop::headless(Settings::default());
         let size = Size { w: 64, h: 32 };
         xic.input(Input::Backend(Event::Resized(size)));
-        let screen = screen(&mut xic);
-        let monitor = screen.monitors()[0].clone();
+        let (screen, picked) = picked(&mut xic);
         let (server, socket) = Server::alone(1);
-        let share = Share::new(screen, monitor, false, socket).unwrap();
+        let share = Share::new(screen, picked, false, socket).unwrap();
         let mut rig = Rig {
             xic,
             server,
@@ -116,7 +136,7 @@ fn with_every_picture_held_none_is_drawn_and_it_looks_again_soon() {
 #[test]
 fn a_viewer_s_rate_bounds_how_often_xic_is_asked() {
     let mut rig = Rig::new();
-    rig.share.monitor.refresh = 165_000;
+    rig.share.picked.refresh = 165_000;
     rig.linked();
     let asked = rig.now + Duration::from_secs(1);
     rig.share.pace.asked(asked);

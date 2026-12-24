@@ -24,6 +24,8 @@ const ROWS_SINCE: u32 = 7;
 const PLACE_SINCE: u32 = 8;
 const QUIET_SINCE: u32 = 9;
 const RECORDING_SINCE: u32 = 10;
+/// And of the panel being about sharing; before, it is about recording.
+const SHARE_SINCE: u32 = 11;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -85,10 +87,12 @@ pub struct CardsInfo {
     pub titles: Vec<(u32, Rect)>,
 }
 
-/// What the shell is to write on the panel that asks what to record.
+/// What the shell is to write on the panel that asks what to record or share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Label {
     Question,
+    /// The same of sharing, with the app of this id if it is known.
+    Share(String),
     Screens,
     Windows,
     /// The monitor of this connector.
@@ -270,7 +274,7 @@ fn tell_cards(
 /// Sends what is asked of the user if it is not `old`'s; whether it was.
 fn tell_choice(
     cx: &mut Cx<'_>,
-    object: u32,
+    (object, version): (u32, u32),
     now: &ChoiceInfo,
     old: Option<&ChoiceInfo>,
 ) -> Result<bool, Fault> {
@@ -280,7 +284,8 @@ fn tell_choice(
     cx.send(object, |out| ev::choice(out, object, &now.output))?;
     for (label, at) in &now.labels {
         let (what, window, name) = match label {
-            Label::Question => (label_kind::QUESTION, 0, ""),
+            Label::Share(app) if version >= SHARE_SINCE => (label_kind::SHARE, 0, &**app),
+            Label::Question | Label::Share(_) => (label_kind::QUESTION, 0, ""),
             Label::Screens => (label_kind::SCREENS, 0, ""),
             Label::Windows => (label_kind::WINDOWS, 0, ""),
             Label::Screen(name) => (label_kind::SCREEN, 0, &**name),
@@ -399,7 +404,7 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
         news |= tell_cards(cx, object, cards, old.map(|o| &o.cards))?;
     }
     if version >= RECORDING_SINCE {
-        news |= tell_choice(cx, object, &now.choice, old.map(|o| &o.choice))?;
+        news |= tell_choice(cx, (object, version), &now.choice, old.map(|o| &o.choice))?;
     }
     match news {
         true => cx.send(object, |out| ev::done(out, object)),

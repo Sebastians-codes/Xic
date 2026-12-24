@@ -236,9 +236,9 @@ fn changed(cx: &mut Cx<'_>, surface: SurfaceId, seen: bool) {
     if !(seen || cx.resources.surfaces.visible(surface)) {
         return;
     }
-    // What only the pinned preview shows waits for its pace.
-    match cx.resources.surfaces.pinned_alone(surface) {
-        true => cx.shared.pin.fresh = true,
+    // What no monitor shows waits for its own pace.
+    match cx.resources.surfaces.apart(surface) {
+        true => cx.drew_apart(surface),
         false => cx.shared.changed = true,
     }
 }

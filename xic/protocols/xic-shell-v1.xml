@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="10">
+  <interface name="xic_shell_v1" version="11">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -284,11 +284,12 @@
       <entry name="area" value="4" summary="under what stands for an area"/>
       <entry name="window" value="5" summary="under a window's picture"/>
       <entry name="hint" value="6" summary="how an area is drawn"/>
+      <entry name="share" value="7" since="11" summary="the heading when something is to be shared"/>
     </enum>
 
     <event name="choice" since="10">
-      <description summary="the user is asked what to record">
-        xic shows a panel on this output with pictures of what can be recorded,
+      <description summary="the user is asked what to record or to share">
+        xic shows a panel on this output with pictures of what there is to pick,
         and has the shell write on it, on the surface titles_surface named. A
         label event follows for each text: these are all there are now. With an
         empty output nothing is asked any more. Told in the batches with the
@@ -300,11 +301,12 @@
     <event name="label" since="10">
       <description summary="what to write where">
         The place is in the output's logical coordinates, on a dark ground but
-        for a hint, which lies over the desktop's picture.
+        for a hint, which lies over the desktop's picture. A label of kind
+        share says as its name which app asks, by its id, or is empty.
       </description>
       <arg name="kind" type="uint" enum="label_kind"/>
       <arg name="window" type="uint" summary="the window, or 0"/>
-      <arg name="name" type="string" summary="the output, or empty"/>
+      <arg name="name" type="string" summary="the output or the app, or empty"/>
       <arg name="x" type="int"/>
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>

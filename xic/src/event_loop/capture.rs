@@ -7,6 +7,8 @@
 //! The GPU is never waited for: a capture starts when it is idle, and is told
 //! of on the turn that hears it is done. One is under way at a time.
 
+mod share;
+
 use std::time::Duration;
 
 use layout::{Point, Rect, Size, WindowId};
@@ -18,15 +20,17 @@ use crate::render::blur::Spread;
 use crate::render::capture::{Picture, Progress};
 use crate::render::cpu;
 use crate::render::scene::{Element, Scene, intersection, shift};
-use crate::server::Server;
 use crate::server::capture::{Failure, Job, Seen, Target};
+use crate::server::{Server, WindowRef};
 
 /// What a session got.
 #[derive(Default)]
 struct Taken {
     key: u64,
-    /// The monitor it captures.
+    /// The monitor it captures, or that has the window it does.
     monitor: u32,
+    /// It captures a window alone.
+    alone: bool,
     /// The monitor was shown something since it was looked at, or what was
     /// drawn then never reached the program.
     due: bool,
@@ -65,6 +69,8 @@ pub(super) struct Capturing {
     /// The CPU's picture.
     canvas: Vec<u32>,
     spread: Spread,
+    /// Whose windows are captured alone.
+    windows: Vec<WindowRef>,
     /// When a pointer that moved on its own may be captured again.
     wake: Option<Duration>,
 }
@@ -137,6 +143,11 @@ impl EventLoop {
             on.filter(|t| t.monitor == shown.monitor)
                 .for_each(|t| t.due = true);
         }
+        // One out of sight is on no monitor.
+        if self.server.take_drawn_apart() {
+            let alone = self.capturing.taken.iter_mut().filter(|t| t.alone);
+            alone.for_each(|t| t.due = true);
+        }
         // The renderer's one slot has a screenshot's picture in it.
         if self.shooting.flying() {
             return;
@@ -144,6 +155,7 @@ impl EventLoop {
         let mut capturing = std::mem::take(&mut self.capturing);
         capturing.wake = None;
         if self.land(&mut capturing) == Next::Look {
+            self.size_captured();
             self.server.capture_jobs(&mut capturing.jobs);
             capturing.taken.retain(|t| self.server.captured(t.key));
             for at in 0..capturing.jobs.len() {
@@ -181,7 +193,8 @@ impl EventLoop {
             return self.desktop.monitor_of(window);
         }
         let mut monitors = self.desktop.monitors();
-        let found = monitors.find(|m| self.server.output_global(m.connector()) == Some(job.output));
+        let named = |connector| self.server.output_global(connector);
+        let found = monitors.find(|m| job.output.is_some() && named(m.connector()) == job.output);
         found.map(|m| m.number())
     }
 
@@ -202,6 +215,7 @@ impl EventLoop {
         };
         let taken = &mut capturing.taken[at];
         taken.monitor = number;
+        taken.alone = matches!(job.seen, Some(Seen::Window(_)));
         let pointer = self.desktop.pointer().filter(|_| job.cursors && !self.hid);
         // A pointer a host draws damages nothing of ours.
         let moved = taken.pointer != pointer;
@@ -209,7 +223,7 @@ impl EventLoop {
             if !moved {
                 return Next::Look;
             }
-            let next = taken.started + self.refresh(job.output);
+            let next = taken.started + self.refresh(number);
             if self.now() < next {
                 let wake = capturing.wake.map_or(next, |w| w.min(next));
                 capturing.wake = Some(wake);
@@ -263,10 +277,11 @@ impl EventLoop {
         self.start_capture(capturing, drawing, number, &target)
     }
 
-    /// How long the monitor of registry name `output` shows one picture.
-    fn refresh(&self, output: u32) -> Duration {
+    /// How long monitor `number` shows one picture.
+    fn refresh(&self, number: u32) -> Duration {
         const USUAL: u64 = 60_000;
-        let told = self.server.shared.outputs.get(output);
+        let monitor = self.desktop.monitor(number);
+        let told = monitor.and_then(|m| self.server.shared.outputs.named(m.connector()));
         let millihertz = told.and_then(|o| u64::try_from(o.info.refresh).ok());
         let millihertz = millihertz.filter(|&m| m > 0).unwrap_or(USUAL);
         Duration::from_nanos(1_000_000_000_000 / millihertz)

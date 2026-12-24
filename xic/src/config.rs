@@ -12,7 +12,7 @@ use std::time::Duration;
 use layout::{MonitorId, Point};
 
 pub use pictures::{
-    CAPTURER, CHOOSER, CLIP, CLIP_MEGABITS, CLIP_MICROPHONE, CLIP_RATE, CLIP_SECONDS, CLIP_SOUND,
+    CAPTURER, CLIP, CLIP_MEGABITS, CLIP_MICROPHONE, CLIP_RATE, CLIP_SECONDS, CLIP_SOUND,
     CLIP_TELLER, CLIP_TRACKS, CLIPS, ClipSound, NAMELESS, POINTER_AREA, POINTER_POINT, PORTAL,
     PORTAL_VARIABLE, RECORD, SCREENCAST, SHOT,
 };
@@ -238,6 +238,9 @@ pub const PIN_SHARE: i32 = 5;
 pub const PIN_MARGIN: i32 = 16;
 /// How often a window that only the pinned preview shows is told to draw.
 pub const PIN_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+/// The same for one that is shared or recorded alone and is out of sight: a
+/// video call shows no more pictures a second than this.
+pub const CAPTURED_EVERY: std::time::Duration = std::time::Duration::from_micros(33_333);
 pub const OVERVIEW_BACKDROP_LINE: (i32, i32) = (2, 5);
 /// Windows of these apps stay opaque whatever those say (SPEC.md, Look): of
 /// the app id, the whole, or what it begins with.

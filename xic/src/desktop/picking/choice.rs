@@ -1,4 +1,4 @@
-//! What can be recorded, as tiles to choose among: where each is, which one
+//! What can be recorded or shared, as tiles to choose among: where each is, which one
 //! stands out, and what a key or a press means. Pure; places are from the
 //! monitor's corner, in logical pixels.
 
@@ -18,6 +18,8 @@ const LESS: i32 = 12;
 /// The panel is no wider than this, nor than this part of the monitor.
 const PANEL: i32 = 1240;
 const PART: (i32, i32) = (9, 10);
+/// The panel is at least this many tiles wide.
+const LEAST_ACROSS: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Thing<W> {
@@ -56,13 +58,21 @@ pub struct Choice<W> {
     pub monitor: u32,
     pub panel: Rect,
     pub question: Rect,
-    /// Over the screens, and over the windows if there are any.
-    pub headings: (Rect, Option<Rect>),
+    /// Over the screens, and over the windows, where there are any.
+    pub headings: (Option<Rect>, Option<Rect>),
     pub tiles: Vec<Tile<W>>,
-    marked: usize,
+    marked: Option<usize>,
     /// What the left button went down on: a tile, or beside the panel. Any
     /// other is as if beside it.
     pressed: Option<Option<usize>>,
+}
+
+/// What there is to choose among.
+pub struct Offered<W> {
+    pub monitors: Vec<u32>,
+    /// A part of a monitor.
+    pub area: bool,
+    pub windows: Vec<W>,
 }
 
 /// How many tiles of `width` go beside each other, and how high all is.
@@ -96,9 +106,9 @@ impl Grid {
     }
 
     fn height(&self, screens: usize, windows: usize) -> i32 {
-        let heading = if windows > 0 { HEADING } else { 0 };
+        let some = [screens, windows].iter().filter(|&&n| n > 0).count();
         let rows = self.rows(screens) + self.rows(windows);
-        2 * PAD + QUESTION + HEADING + heading + rows * self.row() - APART
+        2 * PAD + QUESTION + some as i32 * HEADING + rows * self.row() - APART
     }
 
     /// The tiles of `things` from `at` down.
@@ -117,12 +127,14 @@ impl Grid {
 }
 
 impl<W: Copy + PartialEq> Choice<W> {
-    /// On monitor `on`, which is `size` large: of `monitors`, a part of one,
-    /// and `windows`, as many of the first of them as there is room for.
-    pub fn new(on: u32, size: Size, monitors: &[u32], windows: &[W]) -> Self {
-        let mut screens: Vec<Thing<W>> = monitors.iter().map(|&m| Thing::Monitor(m)).collect();
-        screens.push(Thing::Area);
-        let windows: Vec<_> = windows.iter().map(|&w| Thing::Window(w)).collect();
+    /// On monitor `on`, which is `size` large: of all `offered`, but of the
+    /// windows as many of the first as there is room for.
+    pub fn new(on: u32, size: Size, offered: &Offered<W>) -> Self {
+        let monitors = offered.monitors.iter();
+        let mut screens: Vec<Thing<W>> = monitors.map(|&m| Thing::Monitor(m)).collect();
+        screens.extend(offered.area.then_some(Thing::Area));
+        let windows = offered.windows.iter();
+        let windows: Vec<_> = windows.map(|&w| Thing::Window(w)).collect();
         let part = |v: i32| v * PART.0 / PART.1;
         let room = Size {
             w: part(size.w).min(PANEL),
@@ -137,34 +149,48 @@ impl<W: Copy + PartialEq> Choice<W> {
             shown -= 1;
         }
         let windows = &windows[..shown];
-        let across = (screens.len().max(shown) as i32).min(grid.across);
+        // Room for the question, whatever there is.
+        let across = screens.len().max(shown).max(LEAST_ACROSS) as i32;
+        let across = across.min(grid.across);
         let w = 2 * PAD + across * (grid.width + APART) - APART;
         let h = grid.height(screens.len(), shown);
         let panel = Rect::new((size.w - w) / 2, (size.h - h) / 2, w, h);
         let (x, within) = (panel.loc.x + PAD, w - 2 * PAD);
         let line = |y: i32, h: i32| Rect::new(x, y, within, h);
         let question = line(panel.loc.y + PAD, QUESTION);
-        let first = line(question.bottom(), HEADING);
         let mut tiles = Vec::with_capacity(screens.len() + shown);
-        let below = first.bottom();
-        grid.place(&screens, Point { x, y: below }, &mut tiles);
-        let second = line(below + grid.rows(screens.len()) * grid.row(), HEADING);
-        let y = second.bottom();
-        grid.place(windows, Point { x, y }, &mut tiles);
-        let marked = monitors.iter().position(|&m| m == on).unwrap_or(0);
+        let mut y = question.bottom();
+        let headings = [&screens, windows].map(|things| {
+            let heading = (!things.is_empty()).then(|| line(y, HEADING))?;
+            let at = Point {
+                x,
+                y: heading.bottom(),
+            };
+            grid.place(things, at, &mut tiles);
+            y = at.y + grid.rows(things.len()) * grid.row();
+            Some(heading)
+        });
+        let own = |t: &Tile<W>| t.thing == Thing::Monitor(on);
+        let marked = tiles.iter().position(own).unwrap_or(0);
         Choice {
             monitor: on,
             panel,
             question,
-            headings: (first, (shown > 0).then_some(second)),
+            headings: (headings[0], headings[1]),
             tiles,
-            marked,
+            marked: Some(marked),
             pressed: None,
         }
     }
 
     pub fn marked(&self) -> Option<&Tile<W>> {
-        self.tiles.get(self.marked)
+        self.tiles.get(self.marked?)
+    }
+
+    /// Nothing stands out until the user goes to it, so that an Enter meant
+    /// for something else takes nothing.
+    pub fn unmark(&mut self) {
+        self.marked = None;
     }
 
     /// Whether the same can be chosen as from `other`, in whatever order.
@@ -178,7 +204,7 @@ impl<W: Copy + PartialEq> Choice<W> {
     pub fn mark_as(&mut self, other: &Self) {
         let thing = other.marked().map(|t| t.thing);
         let here = self.tiles.iter().position(|t| Some(t.thing) == thing);
-        self.marked = here.unwrap_or(self.marked);
+        self.marked = here.or(self.marked);
     }
 
     fn at(&self, at: Point) -> Option<usize> {
@@ -186,7 +212,7 @@ impl<W: Copy + PartialEq> Choice<W> {
     }
 
     fn mark(&mut self, tile: usize) -> Answer<W> {
-        match std::mem::replace(&mut self.marked, tile) == tile {
+        match self.marked.replace(tile) == Some(tile) {
             true => Answer::Stay,
             false => Answer::Changed,
         }
@@ -221,13 +247,16 @@ impl<W: Copy + PartialEq> Choice<W> {
 
     pub fn key(&mut self, code: u32) -> Answer<W> {
         let last = self.tiles.len().saturating_sub(1);
+        let marked = self.marked;
         match code {
             key::ESC | key::CAPSLOCK => Answer::Leave,
             key::ENTER => self
                 .marked()
-                .map_or(Answer::Leave, |t| Answer::Take(t.thing)),
-            key::RIGHT | key::TAB => self.mark((self.marked + 1).min(last)),
-            key::LEFT => self.mark(self.marked.saturating_sub(1)),
+                .map_or(Answer::Stay, |t| Answer::Take(t.thing)),
+            // The first of all, if none is yet.
+            key::RIGHT | key::TAB => self.mark(marked.map_or(0, |at| (at + 1).min(last))),
+            key::LEFT => self.mark(marked.map_or(0, |at| at.saturating_sub(1))),
+            key::DOWN | key::UP if marked.is_none() => self.mark(0),
             key::DOWN => self.step(1),
             key::UP => self.step(-1),
             _ => Answer::Stay,
@@ -260,9 +289,16 @@ mod tests {
 
     const SIZE: Size = Size { w: 1600, h: 1000 };
 
+    fn all(monitors: &[u32], windows: impl Iterator<Item = usize>) -> Offered<usize> {
+        Offered {
+            monitors: monitors.to_vec(),
+            area: true,
+            windows: windows.collect(),
+        }
+    }
+
     fn choice(windows: usize) -> Choice<usize> {
-        let windows: Vec<_> = (0..windows).collect();
-        Choice::new(7, SIZE, &[3, 7], &windows)
+        Choice::new(7, SIZE, &all(&[3, 7], 0..windows))
     }
 
     fn middle(r: Rect) -> Point {
@@ -276,8 +312,7 @@ mod tests {
     fn all_lies_in_the_panel_apart_and_the_panel_on_the_monitor() {
         for size in [SIZE, Size { w: 1280, h: 720 }, Size { w: 3840, h: 1080 }] {
             for windows in [0, 1, 5, 14, 60] {
-                let all: Vec<_> = (0..windows).collect();
-                let c = Choice::new(1, size, &[1], &all);
+                let c = Choice::new(1, size, &all(&[1], 0..windows));
                 let inside = |r: Rect, of: Rect| {
                     r.loc.x >= of.loc.x
                         && r.loc.y >= of.loc.y
@@ -355,9 +390,52 @@ mod tests {
         while old.marked().unwrap().thing != Thing::Window(1) {
             old.key(key::RIGHT);
         }
-        let mut new = Choice::new(7, SIZE, &[3, 7], &[1, 2]);
+        let mut new = Choice::new(7, SIZE, &all(&[3, 7], 1..3));
         assert!(!new.same_things(&old) && old.same_things(&choice(3)));
         new.mark_as(&old);
         assert_eq!(new.marked().unwrap().thing, Thing::Window(1));
+    }
+
+    #[test]
+    fn windows_alone_have_no_heading_of_screens_and_room_for_the_question() {
+        let mut offered = all(&[], 0..1);
+        offered.area = false;
+        let c = Choice::new(7, SIZE, &offered);
+        assert!(c.headings.0.is_none() && c.headings.1.is_some());
+        assert_eq!(c.tiles.len(), 1);
+        assert!(c.question.size.w > 2 * WIDEST);
+        // And with nothing at all to choose there is still the question.
+        offered.windows.clear();
+        let mut none = Choice::new(7, SIZE, &offered);
+        assert_eq!((none.headings, none.tiles.len()), ((None, None), 0));
+        for code in [key::ENTER, key::RIGHT, key::DOWN] {
+            assert!(!matches!(none.key(code), Answer::Take(_)));
+        }
+    }
+
+    #[test]
+    fn accepts_enter_once_the_user_went_to_a_tile() {
+        for way in [key::RIGHT, key::DOWN, key::LEFT] {
+            let mut c = choice(2);
+            c.unmark();
+            assert_eq!(c.key(way), Answer::Changed);
+            assert_eq!(c.key(key::ENTER), Answer::Take(Thing::Monitor(3)));
+        }
+        let mut c = choice(2);
+        c.unmark();
+        c.moved(middle(c.tiles[3].picture));
+        assert_eq!(c.key(key::ENTER), Answer::Take(Thing::Window(0)));
+    }
+
+    #[test]
+    fn rejects_an_enter_typed_as_the_panel_opened() {
+        let mut c = choice(2);
+        c.unmark();
+        assert_eq!(c.key(key::ENTER), Answer::Stay);
+        // Nor does one do it once windows came or went.
+        let mut new = choice(3);
+        new.unmark();
+        new.mark_as(&c);
+        assert_eq!(new.key(key::ENTER), Answer::Stay);
     }
 }

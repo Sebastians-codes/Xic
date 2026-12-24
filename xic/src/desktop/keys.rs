@@ -5,6 +5,7 @@ use std::time::Duration;
 use layout::{Action, Vertical};
 
 use super::Desktop;
+use super::picking::Purpose;
 use crate::input::bindings::{self, Command, Session, Spawn, Switch, key};
 use crate::input::keyboard;
 use crate::server::Order;
@@ -111,7 +112,7 @@ impl Desktop {
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
             Command::Switch(ask) => self.switch(ask),
             Command::Quit => self.quit = true,
-            Command::PickShot => self.open_picker(false),
+            Command::PickShot => self.open_picker(Purpose::Shot),
             Command::TogglePin => self.toggle_pin(),
             Command::SaveClip => self.clips.asked = true,
             Command::Record => self.toggle_recording(),

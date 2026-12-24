@@ -43,15 +43,26 @@ impl Cx<'_> {
             return;
         };
         s.pinned = on;
-        let suspended = !on && !s.shown;
+        let suspended = !(on || s.shown || s.captured);
         self.toplevel_shape(id, |s| s.suspended = suspended);
     }
 
-    /// Whether the pinned preview shows a window.
-    fn is_pinned(&self, id: XdgId) -> bool {
+    /// The same for captures of the window alone.
+    pub(super) fn draw_captured(&mut self, id: XdgId, on: bool) {
+        let surface = self.resources.shell.get(id).map(|x| x.surface);
+        let Some(s) = surface.and_then(|s| self.resources.surfaces.get_mut(s)) else {
+            return;
+        };
+        s.captured = on;
+        let suspended = !(on || s.shown || s.pinned);
+        self.toplevel_shape(id, |s| s.suspended = suspended);
+    }
+
+    /// Whether a window draws though it is out of sight.
+    fn draws_unseen(&self, id: XdgId) -> bool {
         let surface = self.resources.shell.get(id).map(|x| x.surface);
         let surface = surface.and_then(|s| self.resources.surfaces.get(s));
-        surface.is_some_and(|s| s.pinned)
+        surface.is_some_and(|s| s.pinned || s.captured)
     }
 
     /// Has a window's surface draw for a small picture of it, or no longer.
@@ -318,7 +329,7 @@ impl Server {
                 Ok(())
             }),
             Order::Visible { window, visible } => self.on_client(window.client, |cx| {
-                let suspended = !visible && !cx.is_pinned(window.xdg);
+                let suspended = !visible && !cx.draws_unseen(window.xdg);
                 cx.toplevel_shape(window.xdg, |s| s.suspended = suspended);
                 cx.show(window.xdg, visible);
                 Ok(())
@@ -436,7 +447,7 @@ impl Server {
                 let waiting = !s.current.frames.is_empty()
                     || !s.current.feedback.is_empty()
                     || s.current.barrier != Barrier::Clear;
-                let own = !surfaces.pinned_alone(id) && surfaces.answered_by(id, monitor);
+                let own = !surfaces.apart(id) && surfaces.answered_by(id, monitor);
                 waiting && surfaces.visible(id) && own
             })
         })

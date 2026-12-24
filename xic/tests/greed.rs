@@ -8,7 +8,7 @@ mod sharing;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use client::{Seen, Shell, TestClient, pool_file, screen};
+use client::{Heard, Seen, Shell, TestClient, pool_file, screen};
 use sharing::{Sharing, TILED, sharing};
 use wire::proto::wl_shm::format;
 use wire::proto::{wl_buffer, wl_data_device, wl_data_offer};
@@ -272,4 +272,25 @@ fn a_client_with_few_commits_waiting_is_read_on() {
 fn a_client_with_too_many_commits_waiting_is_read_no_further() {
     assert_eq!(commits_for_later(1, 40), (16, false));
     assert_eq!(commits_for_later(40, 15), (256, false));
+}
+
+#[test]
+fn a_program_that_asks_the_user_over_and_over_waits_for_one_answer() {
+    let mut server = screen();
+    let mut c = TestClient::connect_trusted(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let picker = c.bound("xic_picker_v1");
+    let picks: Vec<_> = (0..200).map(|_| c.pick(picker, 1, "")).collect();
+    c.roundtrip(&mut server);
+    let cancelled = |c: &mut TestClient, server: &mut EventLoop, pick| {
+        c.heard(server, pick) == [Heard::Cancelled]
+    };
+    assert!(!cancelled(&mut c, &mut server, picks[0]));
+    assert!(
+        picks[1..]
+            .iter()
+            .all(|&p| cancelled(&mut c, &mut server, p))
+    );
+    assert!(server.server().question().is_some());
 }

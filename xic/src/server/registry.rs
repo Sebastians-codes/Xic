@@ -44,7 +44,8 @@ impl Global {
 }
 
 /// The privileged globals the screen-share portal's socket offers.
-const PORTAL: [Iface; 4] = [
+const PORTAL: [Iface; 5] = [
+    Iface::XicPickerV1,
     Iface::ExtOutputImageCaptureSourceManagerV1,
     Iface::ExtImageCopyCaptureManagerV1,
     Iface::ZwlrLayerShellV1,
@@ -178,7 +179,7 @@ pub const GLOBALS: &[Global] = &[
     // xic's shell's own.
     Global {
         iface: Iface::XicShellV1,
-        version: 10,
+        version: 11,
         privileged: true,
         enabled: config::SHELL_PROTOCOL,
         bind: handlers::xic_shell_v1::bind,
@@ -253,6 +254,14 @@ pub const GLOBALS: &[Global] = &[
         privileged: true,
         enabled: config::OUTPUT_POWER,
         bind: handlers::zwlr_output_power_manager_v1::bind,
+    },
+    // This has the user pick what of the screen to capture.
+    Global {
+        iface: Iface::XicPickerV1,
+        version: 1,
+        privileged: true,
+        enabled: config::SCREEN_CAPTURE,
+        bind: handlers::xic_picker_v1::bind,
     },
 ];
 

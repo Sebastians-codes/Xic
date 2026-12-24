@@ -6,7 +6,7 @@ use std::time::Duration;
 use layout::{Rect, WindowId};
 
 use super::Desktop;
-use super::picking::on_monitor;
+use super::picking::{Purpose, on_monitor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recorded {
@@ -45,7 +45,7 @@ impl Desktop {
         match played.filter(|_| self.game.window() == played) {
             Some(game) => self.record(Recorded::Window(game)),
             None if self.picking() => self.cancel_picking(),
-            None => self.open_picker(true),
+            None => self.open_picker(Purpose::Record),
         }
     }
 

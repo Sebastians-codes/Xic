@@ -4,15 +4,18 @@
 
 mod choice;
 mod choosing;
+mod purpose;
 
 use std::time::Duration;
 
 use layout::{Point, Rect, Size, WindowId};
 
 use self::choice::Choice;
+pub(super) use self::purpose::Purpose;
 use super::Desktop;
 use super::picker::{Answer, Marked, Picker, Taken, Target};
 use super::recording::Recorded;
+use super::sharing::Shared;
 use crate::backend::Event;
 use crate::input::bindings;
 use crate::render::scale::{self, physical};
@@ -39,8 +42,9 @@ pub enum Shot {
 
 struct Open {
     picker: Picker,
-    /// What is picked is to be recorded, not saved as a picture.
-    record: bool,
+    purpose: Purpose,
+    /// What is to be shared, once it was picked.
+    shared: Option<Shared>,
     /// Asked first what kind of thing that is.
     choice: Option<Choice<WindowId>>,
     /// What the picker's windows are, by its numbers.
@@ -288,8 +292,9 @@ impl Desktop {
         (windows, targets)
     }
 
-    /// Print: the picture freezes for the user to pick from.
-    pub(super) fn open_picker(&mut self, record: bool) {
+    /// Print: the picture freezes for the user to pick from. Else they are
+    /// asked on a panel first.
+    pub(super) fn open_picker(&mut self, purpose: Purpose) {
         let monitors: Vec<_> = self.monitors().map(|m| (m.number(), m.bounds())).collect();
         if monitors.is_empty() || self.picking() {
             return;
@@ -301,11 +306,12 @@ impl Desktop {
         self.order(Order::ReleaseKeys);
         self.order(Order::ReleaseButtons);
         self.hovered = None;
-        let choice = record.then(|| self.new_choice()).flatten();
+        let choice = self.new_choice(&purpose);
         let freeze = choice.is_none();
         self.picking.open = Some(Open {
             picker: Picker::new(monitors, targets, self.pointer),
-            record,
+            purpose,
+            shared: None,
             choice,
             windows,
             version: self.monitors_version(),
@@ -334,8 +340,11 @@ impl Desktop {
 
     /// Ends the picking with `shot`; clients hear of the modifiers again.
     fn close_picker(&mut self, shot: Shot) {
-        if self.picking.open.take().is_none() {
+        let Some(open) = self.picking.open.take() else {
             return;
+        };
+        if let Purpose::Share(wanted) = open.purpose {
+            self.answer_share(wanted.key, open.shared);
         }
         self.picking.dimming = None;
         self.peek_at_cards();
@@ -362,16 +371,6 @@ impl Desktop {
         if open.is_some_and(|open| self.locked || open.version != version) {
             self.cancel_picking();
         }
-    }
-
-    /// What picking `taken` means, if it was to be recorded.
-    fn to_record(&self, taken: Taken) -> Option<Recorded> {
-        self.picking.open.as_ref().filter(|open| open.record)?;
-        Some(match taken {
-            Taken::Monitor(number) => Recorded::Monitor(number),
-            Taken::Region { monitor, rect } => Recorded::Region { monitor, rect },
-            Taken::Window(number) => Recorded::Window(self.target(number)?),
-        })
     }
 
     fn answer(&mut self, answer: Answer) {

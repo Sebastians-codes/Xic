@@ -49,7 +49,7 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
 /// 6 on where Alt+Tab's titles go, and from 8 on where floating windows lie.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;

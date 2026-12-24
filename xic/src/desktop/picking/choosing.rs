@@ -1,10 +1,10 @@
-//! The panel that asks what to record: pictures of the monitors and windows
+//! The panel that asks what to record or to share: pictures of the monitors and windows
 //! as they are, drawn over the desktop. What is written on it is the shell's.
 
 use layout::{Point, Rect, WindowId, Zoom};
 
-use super::choice::{Answer, Choice, Thing};
-use super::{Desktop, Order, Shot};
+use super::choice::{Answer, Choice, Offered, Thing};
+use super::{Desktop, Order, Purpose, Shared, Shot};
 use crate::backend::Event;
 use crate::desktop::recording::Recorded;
 use crate::desktop::switching::shown::{PANEL_RADIUS, edge, panel};
@@ -33,7 +33,7 @@ impl Desktop {
         self.picking.open.as_ref()?.choice.as_ref()
     }
 
-    /// Whether the user is asked what to record.
+    /// Whether the user is asked what to record or to share.
     pub fn choosing(&self) -> bool {
         self.choice().is_some()
     }
@@ -42,13 +42,28 @@ impl Desktop {
         self.choice().is_some_and(|c| c.monitor == number)
     }
 
-    /// The tiles, with the windows used last first.
-    pub(super) fn new_choice(&self) -> Option<Choice<WindowId>> {
+    /// The tiles, with the windows used last first; none for what is picked
+    /// without a panel.
+    pub(super) fn new_choice(&self, purpose: &Purpose) -> Option<Choice<WindowId>> {
+        let (screens, area, windows) = match purpose {
+            Purpose::Shot => return None,
+            Purpose::Record => (true, true, true),
+            Purpose::Share(wanted) => (wanted.screens, false, wanted.windows),
+        };
         let on = self.focused_monitor()?;
-        let monitors: Vec<_> = self.monitors().map(|m| m.number()).collect();
-        let windows = self.switcher.recent().iter().copied();
-        let windows: Vec<_> = windows.filter(|&w| self.monitor_of(w).is_some()).collect();
-        Some(Choice::new(on.number(), on.size(), &monitors, &windows))
+        let monitors = self.monitors().filter(|_| screens);
+        let recent = self.switcher.recent().iter().copied();
+        let shown = recent.filter(|&w| windows && self.monitor_of(w).is_some());
+        let offered = Offered {
+            monitors: monitors.map(|m| m.number()).collect(),
+            area,
+            windows: shown.collect(),
+        };
+        let mut choice = Choice::new(on.number(), on.size(), &offered);
+        if matches!(purpose, Purpose::Share(_)) {
+            choice.unmark();
+        }
+        Some(choice)
     }
 
     /// The windows there are to choose among.
@@ -65,7 +80,8 @@ impl Desktop {
         let Some(old) = self.choice() else {
             return;
         };
-        let Some(mut new) = self.new_choice().filter(|new| !new.same_things(old)) else {
+        let new = self.picking.purpose().and_then(|p| self.new_choice(p));
+        let Some(mut new) = new.filter(|new| !new.same_things(old)) else {
             return;
         };
         new.mark_as(old);
@@ -118,6 +134,16 @@ impl Desktop {
             Answer::Stay => {}
             Answer::Changed => self.dirty = true,
             Answer::Leave => self.cancel_picking(),
+            Answer::Take(thing) if self.share_asked().is_some() => {
+                if let Some(open) = &mut self.picking.open {
+                    open.shared = match thing {
+                        Thing::Monitor(number) => Some(Shared::Monitor(number)),
+                        Thing::Window(window) => Some(Shared::Window(window)),
+                        Thing::Area => None,
+                    };
+                }
+                self.cancel_picking();
+            }
             Answer::Take(Thing::Area) => {
                 if let Some(open) = &mut self.picking.open {
                     open.choice = None;
@@ -143,7 +169,8 @@ impl Desktop {
     pub(in crate::desktop) fn write_choice(&self, into: &mut ChoiceInfo) {
         into.output.clear();
         into.labels.clear();
-        let Some(open) = self.picking.open.as_ref().filter(|open| open.record) else {
+        let open = self.picking.open.as_ref();
+        let Some(open) = open.filter(|open| open.purpose != Purpose::Shot) else {
             return;
         };
         let mut say = |label, at| into.labels.push((label, at));
@@ -160,10 +187,19 @@ impl Desktop {
         let Some(monitor) = self.monitor(choice.monitor) else {
             return;
         };
-        say(Label::Question, choice.question);
-        say(Label::Screens, choice.headings.0);
-        if let Some(at) = choice.headings.1 {
-            say(Label::Windows, at);
+        let question = match &open.purpose {
+            Purpose::Share(wanted) => Label::Share(wanted.app.clone()),
+            _ => Label::Question,
+        };
+        say(question, choice.question);
+        let headings = [
+            (Label::Screens, choice.headings.0),
+            (Label::Windows, choice.headings.1),
+        ];
+        for (label, at) in headings {
+            if let Some(at) = at {
+                say(label, at);
+            }
         }
         for tile in &choice.tiles {
             let label = match tile.thing {
@@ -265,7 +301,7 @@ impl Desktop {
         scene: &mut Scene,
         layers: impl FnOnce(Plane, &mut Vec<Element>),
     ) {
-        let record = self.picking.open.as_ref().is_some_and(|open| open.record);
+        let record = self.picking.purpose() == Some(&Purpose::Record);
         let on = self.focused_monitor().filter(|m| m.number() == number);
         let Some(monitor) = on.filter(|_| record) else {
             return;

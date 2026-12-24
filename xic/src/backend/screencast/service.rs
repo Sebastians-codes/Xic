@@ -1,6 +1,7 @@
 //! `xic portal`: the process that answers the desktop portal: it has the user
-//! choose a monitor and shares it, and takes screenshots. xic starts it with a socket that may
-//! capture as its `WAYLAND_DISPLAY`. A share that goes wrong ends alone.
+//! pick a monitor or a window and shares it, and takes screenshots. xic starts
+//! it with a socket that may capture as its `WAYLAND_DISPLAY`. A share that goes
+//! wrong ends alone.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -12,16 +13,13 @@ use std::time::Duration;
 use dbus::{Kind, Message};
 
 use super::desk::{Act, Desk, FRONT, NAME, Response, Stream};
-use super::screen::{Heard, Monitor, Screen};
+use super::screen::{Heard, Screen, Wanted};
 use super::share::{Said, Share};
 use super::shot::{Shot, Turned};
-use super::tools;
-use crate::backend::child::Child;
 use crate::backend::cpu_time::monotonic;
 use crate::backend::dbus::Bus;
 use crate::backend::pipewire::socket_path;
 use crate::backend::poll::PollSet;
-use crate::config::CHOOSER;
 use crate::log::Level;
 
 const BUS: &str = "org.freedesktop.DBus";
@@ -30,10 +28,8 @@ const NAME_FLAGS: u32 = 1 | 2 | 4;
 
 /// How far a session has come.
 enum Stage {
-    /// Finding out what monitors there are.
-    Looking(Screen),
-    /// The user chooses; the answer comes through the socket.
-    Choosing(Screen, Child, UnixStream),
+    /// The user is asked for something like this once xic is known.
+    Choosing(Box<Screen>, Wanted),
     Sharing(Box<Share>),
 }
 
@@ -159,11 +155,7 @@ pub fn run() -> io::Result<()> {
 impl Stage {
     fn watch(&self, polled: &mut PollSet) {
         match self {
-            Stage::Looking(screen) => polled.watch(screen.as_fd(), screen.unsent()),
-            Stage::Choosing(screen, child, _) => {
-                polled.watch(screen.as_fd(), screen.unsent());
-                polled.watch(child.as_fd(), false);
-            }
+            Stage::Choosing(screen, _) => polled.watch(screen.as_fd(), screen.unsent()),
             Stage::Sharing(share) => share.watch(polled),
         }
     }
@@ -174,14 +166,6 @@ impl Stage {
             _ => None,
         }
     }
-}
-
-/// The monitor an ended chooser named, if the user chose one.
-fn chosen(answer: UnixStream, monitors: &[Monitor]) -> io::Result<Option<Monitor>> {
-    let said = tools::answer(answer, tools::LONGEST)?;
-    let said = String::from_utf8_lossy(&said);
-    let found = monitors.iter().find(|m| m.name == said.trim());
-    Ok(found.cloned())
 }
 
 /// What came of a session's turn.
@@ -260,13 +244,18 @@ impl Service {
                         self.desk.took(shot, Err(Response::Failed), &mut failed);
                     }
                 },
-                Act::Share { session, pointer } => {
-                    let opened = UnixStream::connect(&self.places.wayland).and_then(Screen::new);
+                Act::Share {
+                    session,
+                    pointer,
+                    wanted,
+                } => {
+                    let socket = UnixStream::connect(&self.places.wayland);
+                    let opened = socket.and_then(Screen::new);
                     match opened {
                         Ok(screen) => self.sessions.push(Session {
                             number: session,
                             pointer,
-                            stage: Stage::Looking(screen),
+                            stage: Stage::Choosing(Box::new(screen), wanted),
                         }),
                         Err(error) => {
                             crate::log!(Level::Warn, "xic cannot be captured: {error}");
@@ -287,25 +276,26 @@ impl Service {
         let on = |stage| Came::On(Box::new(stage));
         let (number, pointer) = (session.number, session.pointer);
         let stage = match session.stage {
-            Stage::Looking(mut screen) => {
+            Stage::Choosing(mut screen, wanted) => {
                 screen.read()?;
-                if screen.hear() != Some(Heard::Monitors) {
-                    return Ok(on(Stage::Looking(screen)));
-                }
-                let (child, answer) = tools::ask(&CHOOSER)?;
-                Stage::Choosing(screen, child, answer)
-            }
-            Stage::Choosing(mut screen, mut child, answer) => {
-                screen.read()?;
-                if !child.has_ended() {
-                    return Ok(on(Stage::Choosing(screen, child, answer)));
-                }
-                let Some(monitor) = chosen(answer, screen.monitors())? else {
-                    return Ok(Came::Refused(Response::Cancelled));
+                let picked = match screen.hear() {
+                    Some(Heard::Picked(picked)) => picked,
+                    Some(Heard::Cancelled) => return Ok(Came::Refused(Response::Cancelled)),
+                    heard => {
+                        if heard == Some(Heard::Monitors) {
+                            screen.ask_user(&wanted)?;
+                        }
+                        return Ok(on(Stage::Choosing(screen, wanted)));
+                    }
                 };
-                crate::log!(Level::Info, "sharing {}", monitor.name);
+                let what = if picked.window {
+                    "a window"
+                } else {
+                    &picked.name
+                };
+                crate::log!(Level::Info, "sharing {what}");
                 let pipewire = UnixStream::connect(&self.places.pipewire)?;
-                Stage::Sharing(Box::new(Share::new(screen, monitor, pointer, pipewire)?))
+                Stage::Sharing(Box::new(Share::new(*screen, picked, pointer, pipewire)?))
             }
             Stage::Sharing(mut share) => {
                 let mut said = Vec::new();
@@ -314,11 +304,11 @@ impl Service {
                     match one {
                         Said::Over => return Ok(Came::Refused(Response::Failed)),
                         Said::Named(node) => {
-                            let monitor = share.monitor();
+                            let picked = share.picked();
                             let stream = Stream {
                                 node,
-                                position: monitor.position,
-                                size: monitor.size,
+                                position: (!picked.window).then_some(picked.position),
+                                size: picked.size,
                             };
                             self.desk.started(number, stream, acts);
                         }
@@ -333,8 +323,6 @@ impl Service {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use super::*;
 
     #[test]
@@ -346,28 +334,5 @@ mod tests {
         let address = Some("tcp:host=a;unix:path=/tmp/b,guid=1");
         assert_eq!(bus(address, run), expected("/tmp/b"));
         assert_eq!(bus(Some("unix:abstract=x"), None), None);
-    }
-
-    fn answered(said: &str) -> Option<Monitor> {
-        let (ours, mut theirs) = UnixStream::pair().unwrap();
-        theirs.write_all(said.as_bytes()).unwrap();
-        let named = |name: &str| {
-            let mut monitor = Monitor::default();
-            name.clone_into(&mut monitor.name);
-            monitor
-        };
-        // The other end stays open: it is not waited for.
-        chosen(ours, &[named("DP-1"), named("DP-11")]).unwrap()
-    }
-
-    #[test]
-    fn accepts_the_monitor_a_chooser_names() {
-        assert_eq!(answered("DP-11\n").unwrap().name, "DP-11");
-    }
-
-    #[test]
-    fn rejects_no_choice_and_monitors_there_are_not() {
-        assert_eq!(answered(""), None);
-        assert_eq!(answered("DP-2\n"), None);
     }
 }

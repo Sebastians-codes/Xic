@@ -158,7 +158,7 @@ impl Live {
                         take(&self.bytes, key, at);
                     }
                 }
-                Heard::Monitors => {}
+                Heard::Monitors | Heard::Picked(_) | Heard::Cancelled => {}
                 // A new shape is told of with it, if that is why.
                 Heard::Failed => {}
                 Heard::Shape(_) | Heard::Stopped => return Ok(false),

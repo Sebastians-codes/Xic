@@ -1,6 +1,7 @@
-//! A client of xic's that captures one monitor: the monitors there are, what
-//! buffers a capture is to go in, and one picture after another into them.
-//! It never waits: the caller polls, reads and hears.
+//! A client of xic's that captures one monitor, or what the user picks: the
+//! monitors there are, the question to the user, what buffers a capture is to
+//! go in, and one picture after another into them. It never waits: the caller
+//! polls, reads and hears.
 
 mod told;
 
@@ -18,7 +19,8 @@ use wire::proto::ext_image_copy_capture_session_v1::req as session_req;
 use wire::proto::{
     Iface, ext_image_capture_source_v1 as sources, ext_image_copy_capture_manager_v1 as manager,
     ext_output_image_capture_source_manager_v1 as outputs, wl_buffer, wl_display, wl_registry,
-    wl_shm, wl_shm_pool, zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_v1 as dmabufs,
+    wl_shm, wl_shm_pool, xic_pick_v1 as pick, xic_picker_v1 as picker,
+    zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_v1 as dmabufs,
     zxdg_output_manager_v1 as logical,
 };
 
@@ -27,12 +29,13 @@ use crate::surface::dmabuf::XRGB;
 use told::{Objects, Told};
 
 /// What we use besides monitors, and up to which version.
-const WANTED: [(Iface, u32); 5] = [
+const WANTED: [(Iface, u32); 6] = [
     (Iface::WlShm, 1),
     (Iface::ExtOutputImageCaptureSourceManagerV1, 1),
     (Iface::ExtImageCopyCaptureManagerV1, 1),
     (Iface::ZxdgOutputManagerV1, 3),
     (Iface::ZwpLinuxDmabufV1, 4),
+    (Iface::XicPickerV1, 1),
 ];
 /// Where in [`WANTED`] each is.
 const SHM: usize = 0;
@@ -40,6 +43,7 @@ const SOURCES: usize = 1;
 const CAPTURES: usize = 2;
 const LOGICAL: usize = 3;
 const DMABUF: usize = 4;
+const PICKER: usize = 5;
 
 /// A monitor as xic tells of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,6 +61,29 @@ pub struct Monitor {
     logical: u32,
 }
 
+/// What the user is to pick from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub screens: bool,
+    pub windows: bool,
+    /// The app id of who will see it, or empty.
+    pub app: String,
+}
+
+/// What the user picked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picked {
+    pub window: bool,
+    /// A monitor's connector.
+    pub name: String,
+    /// Where a monitor is, and how large it or the window, as windows are
+    /// laid out.
+    pub position: (i32, i32),
+    pub size: (i32, i32),
+    /// Refreshes in a thousand seconds.
+    pub refresh: i32,
+}
+
 /// What a capture's buffers are to be like.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shape {
@@ -71,13 +98,17 @@ pub struct Shape {
 pub enum Heard {
     /// Every monitor is known ([`Screen::monitors`]).
     Monitors,
+    /// The user picked this: [`Screen::capture_picked`].
+    Picked(Picked),
+    /// They picked nothing.
+    Cancelled,
     /// Captures want buffers like this from now on.
     Shape(Shape),
     /// The capture asked for is made; its picture is of this time.
     Ready(Duration),
     /// It was not. Another may be asked for, once the shape is right.
     Failed,
-    /// The monitor is gone.
+    /// The monitor or the window is gone.
     Stopped,
 }
 
@@ -100,6 +131,8 @@ pub struct Screen {
     bound: [u32; WANTED.len()],
     outputs: Vec<(u32, u32)>,
     monitors: Vec<Monitor>,
+    /// The question to the user, which stays for what they picked.
+    pick: u32,
     session: u32,
     /// Told piece by piece, whole at `done`.
     shape: Shape,
@@ -124,6 +157,7 @@ impl Screen {
             bound: Default::default(),
             outputs: Vec::new(),
             monitors: Vec::new(),
+            pick: 0,
             session: 0,
             shape: Shape::default(),
             frame: 0,
@@ -184,19 +218,49 @@ impl Screen {
         self.heard.pop_front()
     }
 
+    /// Has the user pick something `wanted`, once: heard of as
+    /// [`Heard::Picked`] or [`Heard::Cancelled`].
+    pub fn ask_user(&mut self, wanted: &Wanted) -> io::Result<()> {
+        let id = self.id()?;
+        self.pick = id;
+        let picker = self.bound[PICKER];
+        let kind = |on: bool, kind| if on { kind } else { 0 };
+        let kinds =
+            kind(wanted.screens, picker::kind::OUTPUT) | kind(wanted.windows, picker::kind::WINDOW);
+        self.say(|out| picker::req::pick(out, picker, id, kinds, &wanted.app))
+    }
+
     /// Captures `monitor` from now on, the pointer in it or not. Its shape is
     /// told first. Chosen again, the first capture is made at once.
     pub fn choose(&mut self, monitor: &Monitor, pointer: bool) -> io::Result<()> {
+        let (offers, output) = (self.bound[SOURCES], monitor.output);
+        self.capture(pointer, |out, source| {
+            outputs::req::create_source(out, offers, source, output)
+        })
+    }
+
+    /// The same of what the user picked.
+    pub fn capture_picked(&mut self, pointer: bool) -> io::Result<()> {
+        let picked = self.pick;
+        self.capture(pointer, |out, source| {
+            pick::req::create_source(out, picked, source)
+        })
+    }
+
+    fn capture(
+        &mut self,
+        pointer: bool,
+        create: impl FnOnce(&mut Out, u32) -> Result<(), Error>,
+    ) -> io::Result<()> {
         let (source, session) = (self.id()?, self.id()?);
         let last = std::mem::replace(&mut self.session, session);
-        let (offers, captures) = (self.bound[SOURCES], self.bound[CAPTURES]);
-        let output = monitor.output;
+        let captures = self.bound[CAPTURES];
         let options = match pointer {
             true => manager::options::PAINT_CURSORS,
             false => 0,
         };
         self.say(|out| {
-            outputs::req::create_source(out, offers, source, output)?;
+            create(out, source)?;
             manager::req::create_session(out, captures, session, source, options)?;
             sources::req::destroy(out, source)?;
             match last {
@@ -290,6 +354,7 @@ impl Screen {
             let known = Objects {
                 registry: self.registry,
                 synced: self.synced,
+                pick: self.pick,
                 session: self.session,
                 frame: self.frame,
                 monitors: &mut self.monitors,
@@ -354,8 +419,9 @@ impl Screen {
                 Some((name, version)) => {
                     self.bound[index] = self.bind_one(iface, name, version.min(most))?;
                 }
-                // Without a GPU there are none.
-                None if index == DMABUF => {}
+                // Without a GPU there are none, and only the portal asks the
+                // user.
+                None if [DMABUF, PICKER].contains(&index) => {}
                 None => return Err(broken(format!("xic offers no {}", iface.name()))),
             }
         }

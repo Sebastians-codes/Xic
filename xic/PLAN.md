@@ -202,10 +202,10 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   `WAYLAND_DISPLAY` naming the public socket, for what it launches. It must
   connect before it forks: libwayland closes and forgets its socket only then.
   The one exception is the portals, which start the programs that take
-  screenshots and choose a monitor: they get as `WAYLAND_DISPLAY` a
+  screenshots: they get as `WAYLAND_DISPLAY` a
   listening socket of its own in an owner-only folder
   (`xic-<wayland name>-portal/`), whose clients see screen capture, the
-  layer shell and data-control, no other privileged global. Only the portals
+  picker, the layer shell and data-control, no other privileged global. Only the portals
   and what they start are let in, told by the process that connects; in a
   nested xic, whoever of the same user finds the path. The registry filters globals per client from
   M1 on.
@@ -1103,8 +1103,9 @@ boots into xic, niri stays installed as the fallback.
   that. Portals: `xic-portals.conf`, gtk for file choosers and settings.
   What only GNOME's portal has (background, clipboard, global shortcuts, input
   capture, USB, wallpaper) is `none`: it needs GNOME's shell, so it never starts.
-- **Screen capture:** `ext-image-copy-capture-v1` with monitors as sources
-  (no windows, no cursor on its own), for the portal xic starts itself on the
+- **Screen capture:** `ext-image-copy-capture-v1` with monitors as sources and
+  what the user picked, a monitor or a window (`xic_picker_v1`; no cursor on
+  its own), for the portal xic starts itself on the
   tty: `xic portal` (`backend/screencast/`), our own process for ScreenCast
   and Screenshot. `xdg-desktop-portal-wlr` is started too, asked for nothing:
   `ScreenCast=wlr` or `Screenshot=wlr` in `xic-portals.conf` goes back to it. A share is its own

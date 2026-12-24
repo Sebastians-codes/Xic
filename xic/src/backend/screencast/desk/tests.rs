@@ -77,6 +77,11 @@ fn started() -> Desk {
     let share = Act::Share {
         session: 1,
         pointer: true,
+        wanted: Wanted {
+            screens: true,
+            windows: true,
+            app: "app".into(),
+        },
     };
     assert_eq!(acts, [share]);
     desk
@@ -84,7 +89,7 @@ fn started() -> Desk {
 
 const STREAM: Stream = Stream {
     node: 44,
-    position: (-10, 0),
+    position: Some((-10, 0)),
     size: (640, 480),
 };
 
@@ -111,6 +116,61 @@ fn a_share_is_asked_for_and_answered_with_its_node() {
     whole.uint().unwrap();
     whole.skip("a{sv}").unwrap();
     assert!(whole.is_empty());
+}
+
+/// What viewers are told of `stream`: whether it has a place, and its kind.
+fn told(stream: Stream) -> (bool, u32) {
+    let mut acts = Vec::new();
+    started().started(1, stream, &mut acts);
+    let [Act::Say(said)] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    let mut read = said.arguments();
+    read.uint().unwrap();
+    let mut results = read.array(b'{').unwrap();
+    results.pad(8).unwrap();
+    results.string().unwrap();
+    results.variant().unwrap();
+    let mut streams = results.array(b'(').unwrap();
+    streams.pad(8).unwrap();
+    streams.uint().unwrap();
+    let mut facts = streams.array(b'{').unwrap();
+    let (mut place, mut kind) = (false, 0);
+    while !facts.is_empty() {
+        facts.pad(8).unwrap();
+        let (key, signature) = (facts.string().unwrap(), facts.variant().unwrap());
+        place |= key == "position";
+        match key {
+            "source_type" => kind = facts.uint().unwrap(),
+            _ => facts.skip(signature).unwrap(),
+        }
+    }
+    (place, kind)
+}
+
+#[test]
+fn a_monitor_is_told_with_its_place_and_a_window_without_one() {
+    assert_eq!(told(STREAM), (true, MONITORS));
+    let window = Stream {
+        position: None,
+        ..STREAM
+    };
+    assert_eq!(told(window), (false, WINDOWS));
+}
+
+#[test]
+fn what_a_program_takes_is_what_the_user_picks_from() {
+    for (types, screens, windows) in [(1, true, false), (2, false, true), (7, true, true)] {
+        let mut desk = ours();
+        hear(&mut desk, &cast("CreateSession", ONE, &[]));
+        let select = cast("SelectSources", ONE, &[("types", types)]);
+        assert_eq!(response(&hear(&mut desk, &select)), 0);
+        let acts = hear(&mut desk, &cast("Start", ONE, &[]));
+        let [Act::Share { wanted, .. }] = &acts[..] else {
+            panic!("{acts:?}");
+        };
+        assert_eq!((wanted.screens, wanted.windows), (screens, windows));
+    }
 }
 
 #[test]
@@ -161,14 +221,14 @@ fn rejects_what_belongs_to_another_or_cannot_be_shown() {
     let mut acts = Vec::new();
     desk.hear(&other, &mut acts);
     assert!(refused(&acts).contains("UnknownObject"));
-    // Twice, unknown, windows only, a pointer told of apart.
+    // Twice, unknown, something made for it, a pointer told of apart.
     assert_eq!(
         response(&hear(&mut desk, &cast("CreateSession", ONE, &[]))),
         2
     );
     assert_eq!(response(&hear(&mut desk, &cast("Start", ONE, &[]))), 2);
     assert_eq!(response(&hear(&mut desk, &cast("Start", "/none", &[]))), 2);
-    for wrong in [("types", 2), ("cursor_mode", 4)] {
+    for wrong in [("types", 4), ("types", 0), ("cursor_mode", 4)] {
         let mut desk = ours();
         hear(&mut desk, &cast("CreateSession", ONE, &[]));
         let acts = hear(&mut desk, &cast("SelectSources", ONE, &[wrong]));

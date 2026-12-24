@@ -147,6 +147,8 @@ impl EventLoop {
     /// The same where every change since the last time was an input, or
     /// disturbed `rest`.
     pub(super) fn arrange_again(&mut self) {
+        self.follow_questions();
+        self.follow_captured();
         self.rest.begin();
         while self.arrange_once() && self.rest.goes_round() {}
         self.rest.rounds = self.rest.rounds.saturating_add(1);

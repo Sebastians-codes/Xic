@@ -145,6 +145,25 @@ the M2 layout spec and the default `config.rs`.
   game on.
 - Asked for with nothing kept, a message says why.
 
+## Sharing the screen
+
+- An app that wants to share the screen has the user asked with the panel a
+  recording has, "What do you want to share with Discord?": live pictures of
+  each monitor and of the windows, those used last first and those on other
+  workspaces too, or only of the kind the app takes. It is told of nothing but
+  what is picked, and of nothing at all if the user leaves the panel.
+- Nothing is marked as the panel opens: Enter shares only what the user went to
+  with an arrow key or the pointer, so none typed elsewhere shares anything. A
+  window picked is not gone to: whoever is in a call stays in it.
+- A window is shared alone, whatever is in front of it, in its own size. Where
+  it takes another, viewers get that; while it is dragged, once it is let go.
+- Out of sight, on another workspace, it is told to draw 30 times a second.
+- Its pictures stand still while the screen is locked, and while it lies in the
+  scratchpad. The share ends as the window closes.
+- A window kept from shares can be picked, and is black.
+- One question at a time: another app's waits for the answer to the first, and
+  an app that asks again meanwhile is told no. While the screen is locked, all are.
+
 ## Recording anything
 
 - The record key (`record-key`, any key as `clip-key` is) opens a

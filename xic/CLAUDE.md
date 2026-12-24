@@ -250,9 +250,9 @@ window hides waits for nothing: the top layer at once, the background and
 bottom layers once the window rests over the whole monitor
 (`render::scene::cover`). Each such picture takes a refresh the window's next
 frame then misses.
-A window only the pinned preview shows is on no monitor's beat: a timer
-tells it to draw and has what it drew shown (`server/pinned.rs`), armed only
-while it waits to or has.
+A window only the pinned preview or a share of it shows is on no monitor's
+beat: a timer tells it to draw and has what it drew shown or captured
+(`server/pinned.rs`), armed only while it waits to or has.
 
 A tty monitor takes one picture a refresh, so one made before every client the
 refresh told to draw has committed leaves the late ones at half the rate. The
@@ -497,6 +497,15 @@ an image cleared to nothing instead of on black. Encoding is never the loop's:
 connection, saves the PNG and offers it over `ext-data-control-v1`
 (`server/selection/control.rs`) until something else is copied. Never offer that
 protocol on the public socket: whoever has it reads all that is copied.
+What to share the user is asked by xic, not by the portal, which is told of no
+windows, only of what was picked (`xic_picker_v1`, `server/capture/picked.rs`):
+the recorder's panel, opened for another purpose (`desktop/picking/purpose.rs`,
+`desktop/sharing.rs`) and with nothing marked, so that a stray Enter shares
+nothing. What a client is given then is a source of its own (`Captured`): a
+window's pictures are composed alone, in its own size, which is told anew only
+once nothing drags it (`event_loop/capture/share.rs`). Hidden behind the lock
+nothing of it is captured. Every way the panel can close has to answer whoever
+asked (`Desktop::close_picker`), or that program waits for good.
 Our portal's streams have three buffers: with two, a viewer that keeps pictures for 20 to 45 ms got 44 to 20 of 60 a second, and a
 fourth added nothing.
 The portals get `Trust::Portal` clients through a socket made for them

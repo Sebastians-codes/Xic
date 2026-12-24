@@ -32,6 +32,7 @@ mod returning;
 mod ruled;
 pub mod settings;
 mod settling;
+pub mod sharing;
 mod switcher;
 mod switching;
 
@@ -94,6 +95,8 @@ pub struct Desktop {
     grab: grab::Grab,
     picking: picking::Picking,
     recording: recording::Recording,
+    /// What the user gave programs to share, by whose question.
+    shared: Vec<(u64, Option<sharing::Shared>)>,
     hiding: hiding::Hiding,
     /// A key moved the focus, and nobody has heard of it yet.
     keyed: bool,
@@ -193,6 +196,7 @@ impl Desktop {
             grab: Default::default(),
             picking: Default::default(),
             recording: Default::default(),
+            shared: Vec::new(),
             hiding: Default::default(),
             keyed: false,
             sought: false,

@@ -7,6 +7,7 @@ use std::os::unix::net::UnixStream;
 use wayland_client::globals::{registry_queue_init, Global};
 use wayland_client::EventQueue;
 
+use super::protocol::xic_shell_v1::LabelKind;
 use super::*;
 
 /// The objects as the client numbers them: its registry, and the shell bound
@@ -73,6 +74,14 @@ fn cards(output: &str, chosen: u32) -> Vec<u8> {
 
 fn card(number: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
     message(SHELL, 11, &[Uint(number), Uint(x), Uint(y), Uint(w), Uint(h)])
+}
+
+fn choice(output: &str) -> Vec<u8> {
+    message(SHELL, 15, &[Text(output)])
+}
+
+fn label(kind: LabelKind, name: &str, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
+    message(SHELL, 16, &[Uint(kind.into()), Uint(0), Text(name), Uint(x), Uint(y), Uint(w), Uint(h)])
 }
 
 fn done() -> Vec<u8> {
@@ -230,6 +239,18 @@ fn a_game_played_is_heard_and_over_again() {
         fake.app.on_backend_readable();
         assert_eq!(fake.app.backend.as_ref().unwrap().quiet(), is);
     }
+}
+
+#[test]
+fn asked_what_to_share_the_question_has_the_app_that_asks() {
+    let mut fake = two_windows();
+    let at = [10, 20, 300, 44];
+    fake.tell(&[choice("DP-1"), label(LabelKind::Share, "com.discordapp.Discord", at), label(LabelKind::Screen, "DP-1", at), done()]);
+    let cards = fake.app.backend.as_ref().unwrap().cards();
+    let said: Vec<_> = cards.titles.iter().map(|t| (t.title.as_str(), t.app_id.as_str())).collect();
+    assert_eq!(said, [("What do you want to share?", "com.discordapp.Discord"), ("Whole screen", "")]);
+    fake.tell(&[choice(""), done()]);
+    assert_eq!(fake.app.backend.as_ref().unwrap().cards().titles, []);
 }
 
 #[test]

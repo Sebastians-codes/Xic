@@ -70,6 +70,8 @@ pub mod xdg_surface;
 pub mod xdg_toplevel;
 pub mod xdg_wm_base;
 pub mod xdg_wm_dialog_v1;
+pub mod xic_pick_v1;
+pub mod xic_picker_v1;
 pub mod xic_shell_v1;
 pub mod zwlr_layer_shell_v1;
 pub mod zwlr_layer_surface_v1;
@@ -157,6 +159,8 @@ pub fn request(
         Iface::ZxdgToplevelDecorationV1 => route!(zxdg_toplevel_decoration_v1),
         Iface::WlSeat => route!(wl_seat),
         Iface::XicShellV1 => route!(xic_shell_v1),
+        Iface::XicPickerV1 => route!(xic_picker_v1),
+        Iface::XicPickV1 => route!(xic_pick_v1),
         Iface::ExtIdleNotifierV1 => route!(ext_idle_notifier_v1),
         Iface::ExtImageCaptureSourceV1 => {
             route!(ext_image_capture_source_v1)

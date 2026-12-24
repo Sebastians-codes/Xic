@@ -153,6 +153,8 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         zwp_idle_inhibit_manager_v1,
         zwp_idle_inhibitor_v1,
         xic_shell_v1,
+        xic_picker_v1,
+        xic_pick_v1,
         zwlr_layer_shell_v1,
         zwlr_layer_surface_v1,
         zwlr_output_manager_v1,

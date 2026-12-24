@@ -64,6 +64,11 @@ fn title(t: &CardTitle, icon: Option<&crate::launcher::icons::Pixels>, (x, y, w,
     });
 }
 
+/// The question what to share, once the app that asks is known by `name`.
+fn shared_with(question: CardTitle, name: &str) -> CardTitle {
+    CardTitle { title: format!("What do you want to share with {name}?"), ..question }
+}
+
 /// A line of text that is no window's, in its place.
 fn line(t: &CardTitle, (x, y, w, h): (u32, u32, u32, u32), fonts: &FontSet, out: &mut Vec<Item>) {
     let (size, color) = match t.style {
@@ -120,7 +125,7 @@ impl AppState {
         self.dock_apps();
         let (apps, icons) = (&self.dock_apps, &mut self.icons);
         let icon = |t: &CardTitle| {
-            if t.app_id.is_empty() {
+            if t.app_id.is_empty() || t.style != Style::Card {
                 return None;
             }
             let app = crate::launcher::match_app(apps, &t.app_id);
@@ -130,6 +135,16 @@ impl AppState {
         let found = titles.iter().map(icon).collect();
         self.cards.titles = titles;
         found
+    }
+
+    /// The question what to share, with the name of the app that asks if its id
+    /// is one we know.
+    fn asked_by(&mut self) -> Option<CardTitle> {
+        let of = |t: &&CardTitle| t.style == Style::Question && !t.app_id.is_empty();
+        let question = self.cards.titles.iter().find(of)?.clone();
+        let apps = self.dock_apps();
+        let app = crate::launcher::match_app(apps, &question.app_id)?;
+        Some(shared_with(question, &apps[app].name))
     }
 
     /// The surface of monitor `i`'s titles, made if there is none, over the
@@ -193,11 +208,13 @@ impl AppState {
         // One title is as high as another.
         let high = self.cards.titles.iter().find(|t| t.style == Style::Card).map_or(0, |t| units(t.at[3]));
         let icons = self.title_icons(up(icon_size(high), s));
+        let asked = self.asked_by();
         let AppState { fonts, outs, shm, comp, cards, .. } = self;
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let mut items = Vec::new();
         for (t, icon) in cards.titles.iter().zip(&icons) {
             let at = (units(t.at[0]), units(t.at[1] - row.0), units(t.at[2]), units(t.at[3]));
+            let t = asked.as_ref().filter(|a| a.at == t.at).unwrap_or(t);
             title(t, icon.as_ref(), at, fonts, &mut items);
         }
         let d = outs[i].drop_mut(Kind::Titles);
@@ -289,6 +306,14 @@ mod tests {
     fn a_large_ui_scale_keeps_the_icon_in_the_row() {
         assert_eq!(icon_size(28), 20);
         assert!(icon_size(12) < 12);
+    }
+
+    #[test]
+    fn the_question_what_to_share_names_the_app_where_it_was() {
+        let asked = CardTitle { style: Style::Question, ..card("What do you want to share?", [9, 8, 400, 44], true) };
+        let named = shared_with(asked.clone(), "Discord");
+        assert_eq!(named.title, "What do you want to share with Discord?");
+        assert_eq!((named.at, named.style), (asked.at, asked.style));
     }
 
     #[test]

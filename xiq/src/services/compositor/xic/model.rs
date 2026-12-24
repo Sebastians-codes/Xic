@@ -45,8 +45,8 @@ pub struct Model {
     cards_on: String,
     chosen: u32,
     cards: Vec<(u32, [i32; 4])>,
-    /// Where the user is asked what to record, and what to write there:
-    /// its kind, a window or an output, and its place.
+    /// Where the user is asked what to record or to share, and what to write
+    /// there: its kind, a window, an output or an app, and its place.
     choice_on: String,
     labels: Vec<(LabelKind, u32, String, [i32; 4])>,
 }
@@ -142,11 +142,13 @@ impl Model {
         Cards { output: self.cards_on.clone(), titles: self.cards.iter().filter_map(title).collect() }
     }
 
-    /// What is written at one place of the panel that asks what to record.
+    /// What is written at one place of the panel that asks what to record or
+    /// to share; the question then has the id of the app that asks.
     fn label(&self, (kind, window, name, at): &(LabelKind, u32, String, [i32; 4])) -> CardTitle {
         let several = self.labels.iter().filter(|l| l.0 == LabelKind::Screen).count() > 1;
         let (style, text) = match kind {
             LabelKind::Question => (Style::Question, "What do you want to record?".into()),
+            LabelKind::Share => (Style::Question, "What do you want to share?".into()),
             LabelKind::Screens => (Style::Heading, "Screen".into()),
             LabelKind::Windows => (Style::Heading, "Windows".into()),
             LabelKind::Screen if several => (Style::Card, format!("Whole screen, {name}")),
@@ -157,7 +159,11 @@ impl Model {
         };
         let open = self.windows.get(window).filter(|_| *kind == LabelKind::Window);
         let title = open.map_or(text, |w| w.title.clone());
-        CardTitle { title, app_id: open.map(|w| w.app_id.clone()).unwrap_or_default(), at: *at, chosen: true, style }
+        let app_id = match kind {
+            LabelKind::Share => name.clone(),
+            _ => open.map(|w| w.app_id.clone()).unwrap_or_default(),
+        };
+        CardTitle { title, app_id, at: *at, chosen: true, style }
     }
 
     pub fn state(&self) -> CompState {

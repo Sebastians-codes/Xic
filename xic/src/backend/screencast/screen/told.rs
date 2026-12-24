@@ -7,10 +7,10 @@ use wire::codec::{Args, Error};
 use wire::proto::{
     Iface, ext_image_copy_capture_frame_v1 as frames,
     ext_image_copy_capture_session_v1 as sessions, wl_callback, wl_display, wl_output, wl_registry,
-    zxdg_output_v1,
+    xic_pick_v1, xic_picker_v1, zxdg_output_v1,
 };
 
-use super::{Heard, Monitor, Shape, WANTED, broken};
+use super::{Heard, Monitor, Picked, Shape, WANTED, broken};
 use crate::surface::dmabuf::XRGB;
 
 fn malformed(_: Error) -> io::Error {
@@ -28,6 +28,7 @@ pub(super) enum Told {
 pub(super) struct Objects<'a> {
     pub registry: u32,
     pub synced: u32,
+    pub pick: u32,
     pub session: u32,
     pub frame: u32,
     pub monitors: &'a mut Vec<Monitor>,
@@ -51,6 +52,9 @@ impl Objects<'_> {
             return self.constraint(sessions::Event::parse(opcode, args).map_err(malformed)?);
         } else if id == self.frame {
             return Ok(self.frame(frames::Event::parse(opcode, args).map_err(malformed)?));
+        } else if id == self.pick {
+            let event = xic_pick_v1::Event::parse(opcode, args).map_err(malformed)?;
+            return Ok(Told::News(picked(event)));
         } else if let Some(m) = self.monitors.iter_mut().find(|m| m.output == id) {
             match wl_output::Event::parse(opcode, args).map_err(malformed)? {
                 wl_output::Event::Mode {
@@ -97,7 +101,7 @@ impl Objects<'_> {
                 // The first of each telling.
                 let size = (i32::try_from(width), i32::try_from(height));
                 let (Ok(w), Ok(h)) = size else {
-                    return Err(broken("a monitor of no size"));
+                    return Err(broken("pictures of no size"));
                 };
                 *self.shape = Shape {
                     size: (w, h),
@@ -135,6 +139,27 @@ impl Objects<'_> {
             frames::Event::Failed { .. } => Told::News(Heard::Failed),
             _ => Told::Nothing,
         }
+    }
+}
+
+fn picked(event: xic_pick_v1::Event<'_>) -> Heard {
+    match event {
+        xic_pick_v1::Event::Cancelled => Heard::Cancelled,
+        xic_pick_v1::Event::Picked {
+            kind,
+            name,
+            x,
+            y,
+            width,
+            height,
+            refresh,
+        } => Heard::Picked(Picked {
+            window: kind == xic_picker_v1::kind::WINDOW,
+            name: name.to_owned(),
+            position: (x, y),
+            size: (width, height),
+            refresh: i32::try_from(refresh).unwrap_or(0),
+        }),
     }
 }
 

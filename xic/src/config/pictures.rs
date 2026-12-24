@@ -66,8 +66,6 @@ pub const NAMELESS: &[&str] = &[
 ];
 pub const PORTAL_VARIABLE: &str = "XIC_PORTAL";
 
-/// Has the user click the monitor to share, and prints its connector.
-pub const CHOOSER: [&str; 5] = ["slurp", "-o", "-r", "-f", "%o"];
 /// Has the user drag a rectangle or click a point, for [`CAPTURER`]'s `-g`.
 pub const POINTER_AREA: [&str; 1] = ["slurp"];
 pub const POINTER_POINT: [&str; 2] = ["slurp", "-p"];

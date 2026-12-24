@@ -3,6 +3,7 @@
 //! what became of them. Drawing the pictures is the loop's
 //! (`event_loop/capture.rs`).
 
+mod picked;
 mod target;
 mod view;
 
@@ -19,6 +20,7 @@ use crate::surface::BufferId;
 use crate::surface::dmabuf::XRGB;
 use crate::surface::shm::XRGB8888;
 
+pub use picked::{Captured, Kinds, Picked, Question};
 pub use target::Target;
 pub use view::{Seen, View};
 
@@ -42,9 +44,8 @@ struct Session {
     key: u64,
     client: ClientId,
     object: u32,
-    /// The monitor, by registry name; `None` once there is nothing to
-    /// capture.
-    output: Option<u32>,
+    /// `None` once there is nothing to capture.
+    of: Option<Captured>,
     cursors: bool,
     /// The size and whether dmabufs were offered, as last told.
     told: Option<((i32, i32), bool)>,
@@ -61,6 +62,9 @@ pub struct Captures {
     made: u64,
     /// What the clients shown less than a monitor are shown.
     views: Vec<(ClientId, View)>,
+    /// What the user is asked, the first of them now.
+    asked: Vec<picked::Asked>,
+    alone: Vec<picked::Alone>,
     /// A frame made over another was logged.
     superseded: bool,
 }
@@ -73,6 +77,7 @@ impl Captures {
     pub(super) fn gone(&mut self, client: ClientId) {
         self.sessions.retain(|s| s.client != client);
         self.views.retain(|v| v.0 != client);
+        self.asker_gone(client);
     }
 }
 
@@ -82,7 +87,8 @@ pub struct Job {
     pub key: u64,
     /// Tells this request from the session's earlier ones.
     pub request: u64,
-    pub output: u32,
+    /// The monitor's registry name; `None` for a window, wherever it is.
+    pub output: Option<u32>,
     pub size: (i32, i32),
     /// What of the monitor, if not all of it.
     pub seen: Option<Seen>,
@@ -110,12 +116,11 @@ impl Failure {
 }
 
 impl Cx<'_> {
-    /// A session on monitor `output`, or on nothing: then it is stopped at
-    /// once.
+    /// A session on `of`, or on nothing: then it is stopped at once.
     pub fn capture_session(
         &mut self,
         id: u32,
-        output: Option<u32>,
+        of: Option<Captured>,
         cursors: bool,
     ) -> Result<(), Fault> {
         let captures = &mut self.shared.captures;
@@ -126,14 +131,14 @@ impl Cx<'_> {
             key,
             client: self.client,
             object: id,
-            output,
+            of,
             cursors,
             told: None,
             frame: None,
             asked: 0,
             waiting: false,
         };
-        match output.and_then(|o| self.shared.capture_size(self.client, o)) {
+        match of.and_then(|of| self.shared.capture_size(self.client, of)) {
             Some(size) => {
                 let dmabufs = self.shared.dmabuf.is_some();
                 new.told = Some((size, dmabufs));
@@ -141,7 +146,7 @@ impl Cx<'_> {
                 self.tell_constraints(id, size)
             }
             None => {
-                new.output = None;
+                new.of = None;
                 self.shared.captures.sessions.push(new);
                 self.send(id, |out| ev::stopped(out, id))
             }
@@ -270,10 +275,10 @@ impl Cx<'_> {
         if session.as_ref().is_some_and(|s| s.frame != Some(id)) {
             return Ok(());
         }
-        let Some(output) = session.and_then(|s| s.output) else {
+        let Some(of) = session.and_then(|s| s.of) else {
             return self.fail_frame(id, Failure::Stopped);
         };
-        let size = self.shared.capture_size(self.client, output);
+        let size = self.shared.capture_size(self.client, of);
         if !size.is_some_and(|size| self.capture_fits(buffer, size)) {
             return self.fail_frame(id, Failure::Constraints);
         }
@@ -349,8 +354,8 @@ impl Server {
         let mut at = 0;
         while let Some(session) = self.shared.captures.sessions.get(at) {
             let (key, client, object) = (session.key, session.client, session.object);
-            if let Some(output) = session.output {
-                let size = self.shared.capture_size(client, output);
+            if let Some(of) = session.of {
+                let size = self.shared.capture_size(client, of);
                 let now = size.map(|size| (size, self.shared.dmabuf.is_some()));
                 if now != session.told {
                     self.capture_changed(key, client, object, now.map(|n| n.0));
@@ -358,14 +363,17 @@ impl Server {
             }
             let session = &self.shared.captures.sessions.get(at);
             if let Some(s) = session
-                && let (true, Some(output), Some((size, _))) = (s.waiting, s.output, s.told)
+                && let (true, Some(of), Some((size, _))) = (s.waiting, s.of, s.told)
             {
                 jobs.push(Job {
                     key: s.key,
                     request: s.asked,
-                    output,
+                    output: match of {
+                        Captured::Output(output) => Some(output),
+                        Captured::Window(_) => None,
+                    },
                     size,
-                    seen: self.shared.captures.view(s.client).map(|v| v.seen),
+                    seen: self.shared.captures.seen(s.client, of),
                     cursors: s.cursors,
                 });
             }
@@ -405,7 +413,7 @@ impl Server {
         let resized = session.told.map(|t| t.0) != size;
         session.told = size.map(|size| (size, dmabufs));
         if size.is_none() {
-            session.output = None;
+            session.of = None;
         }
         // Only new dmabufs: what waits still fits.
         let failed = session.frame.filter(|_| session.waiting && resized);

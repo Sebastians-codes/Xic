@@ -5,6 +5,7 @@ use wire::proto::ext_image_copy_capture_frame_v1::{self as frame, req as frames}
 use wire::proto::ext_image_copy_capture_session_v1::{self as session, req as sessions};
 use wire::proto::{Iface, ext_image_copy_capture_manager_v1 as manager};
 use wire::proto::{ext_output_image_capture_source_manager_v1 as outputs, wl_shm::format};
+use wire::proto::{xic_pick_v1 as pick, xic_picker_v1 as picker};
 use xic::event_loop::EventLoop;
 
 use super::{Graphics, Seen, TestClient, pool_file};
@@ -22,6 +23,9 @@ pub enum Heard {
     Time(u64, u32),
     Ready,
     Failed(u32),
+    /// Of the user's pick: its kind, name and size.
+    Picked(u32, String, (i32, i32)),
+    Cancelled,
 }
 
 pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
@@ -35,6 +39,16 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
             }
             session::Event::Done => Heard::Done,
             session::Event::Stopped => Heard::Stopped,
+        },
+        Iface::XicPickV1 => match pick::Event::parse(opcode, args).unwrap() {
+            pick::Event::Cancelled => Heard::Cancelled,
+            pick::Event::Picked {
+                kind,
+                name,
+                width,
+                height,
+                ..
+            } => Heard::Picked(kind, name.to_owned(), (width, height)),
         },
         _ => match frame::Event::parse(opcode, args).unwrap() {
             frame::Event::Transform { transform } => Heard::Transform(transform),
@@ -83,6 +97,22 @@ impl TestClient {
         let source = self.capture_source(c);
         let id = self.new_object(Iface::ExtImageCopyCaptureSessionV1);
         self.send(|out| manager::req::create_session(out, c.manager, id, source, options));
+        id
+    }
+
+    /// Has the user asked for something of `kinds` to share with `app`.
+    pub fn pick(&mut self, picker: u32, kinds: u32, app: &str) -> u32 {
+        let id = self.new_object(Iface::XicPickV1);
+        self.send(|out| picker::req::pick(out, picker, id, kinds, app));
+        id
+    }
+
+    /// A capture session on what was picked, the pointer in its pictures.
+    pub fn capture_picked(&mut self, manager: u32, picked: u32) -> u32 {
+        let source = self.new_object(Iface::ExtImageCaptureSourceV1);
+        self.send(|out| pick::req::create_source(out, picked, source));
+        let id = self.new_object(Iface::ExtImageCopyCaptureSessionV1);
+        self.send(|out| manager::req::create_session(out, manager, id, source, 1));
         id
     }
 

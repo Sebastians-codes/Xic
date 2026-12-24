@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="xic_picker_v1">
+  <copyright>
+    xic's own protocol, between xic and its screen-share portal. Not a
+    standard.
+  </copyright>
+
+  <interface name="xic_picker_v1" version="1">
+    <description summary="has the user pick what a program may capture">
+      Offered only on the socket of the screen-share portal and to programs xic
+      starts itself. Whoever asks learns what was picked, and nothing of what
+      else there was to pick.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_kinds" value="0" summary="nothing to pick from, or an unknown kind"/>
+    </enum>
+
+    <enum name="kind" bitfield="true">
+      <entry name="output" value="1" summary="a whole output"/>
+      <entry name="window" value="2" summary="one window alone"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="nothing more is asked with this">
+        What was asked for with it stays.
+      </description>
+    </request>
+
+    <request name="pick">
+      <description summary="ask the user">
+        Shows the user what there is of these kinds, and who asks. It is
+        answered with picked or cancelled: at once with cancelled while the
+        session is locked, or while the client waits for another answer.
+      </description>
+      <arg name="id" type="new_id" interface="xic_pick_v1"/>
+      <arg name="kinds" type="uint" enum="kind"/>
+      <arg name="app" type="string" summary="the app id of who will see it, or empty"/>
+    </request>
+  </interface>
+
+  <interface name="xic_pick_v1" version="1">
+    <description summary="one question to the user, and the answer"/>
+
+    <enum name="error">
+      <entry name="not_picked" value="0" summary="there is nothing to make a source of"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="take the question back">
+        Unanswered, the user is no longer asked. Sources made of it stay.
+      </description>
+    </request>
+
+    <request name="create_source">
+      <description summary="what was picked, as something to capture">
+        Only after picked. A window that is gone by now makes a source whose
+        captures are stopped at once.
+      </description>
+      <arg name="source" type="new_id" interface="ext_image_capture_source_v1"/>
+    </request>
+
+    <event name="picked">
+      <description summary="the user picked this">
+        The place is in logical pixels among all outputs, for a window only its
+        size. Captures of a window are as large as it is, and are told a new
+        size as it changes.
+      </description>
+      <arg name="kind" type="uint" enum="xic_picker_v1.kind"/>
+      <arg name="name" type="string" summary="the output, or empty"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh" type="uint" summary="refreshes in a thousand seconds of the output it is on"/>
+    </event>
+
+    <event name="cancelled">
+      <description summary="the user picked nothing"/>
+    </event>
+  </interface>
+</protocol>

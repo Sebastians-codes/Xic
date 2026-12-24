@@ -16,6 +16,7 @@ use super::{
     Board, Constraint, Inhibition, Inhibitor, LayerSurface, LockSurface, Notification, Origin,
     Queue, SERVER_ID, Visit,
 };
+use crate::server::capture::Captured;
 use crate::surface::dmabuf::Params;
 use crate::surface::shm::{PoolId, Shm};
 use crate::surface::{BufferId, Effect, Region, SurfaceId, Surfaces};
@@ -118,8 +119,10 @@ pub enum Data {
     /// What a configuration, by its id, asks of the head of the output of
     /// this registry name.
     ConfigHead(u32, u32),
-    /// An `ext_image_capture_source_v1` of the output of this registry name.
-    CaptureSource(Option<u32>),
+    /// An `ext_image_capture_source_v1`.
+    CaptureSource(Option<Captured>),
+    /// An `xic_pick_v1`, and what was picked.
+    Pick(Option<Captured>),
     /// An `ext_image_copy_capture_session_v1`, by its key.
     CaptureSession(u64),
     /// An `ext_image_copy_capture_frame_v1`.
