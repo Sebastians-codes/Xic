@@ -98,6 +98,8 @@ pub enum Command {
     ShootMonitor,
     /// Pin a live preview of the focused window, or let it go.
     TogglePin,
+    /// Save the game's last seconds, on the key the user chose.
+    SaveClip,
     /// Choose among the windows: Alt+Tab.
     Switch(Switch),
     /// Leave xic (the emergency exit).
@@ -276,17 +278,24 @@ pub fn while_locked(command: &Command) -> bool {
         | Command::ToggleDirectScanout
         | Command::PickShot
         | Command::TogglePin
+        | Command::SaveClip
         | Command::ShootMonitor
         | Command::Switch(_) => false,
     }
 }
 
 /// Whether the command of this key is a `Mod` bind: not a key of its own, as
-/// the media keys are, not Alt+Tab, which takes the keyboard and with it any
+/// the media keys are, not one
+/// pressed in the middle of a game, whose hold on the pointer stays, not
+/// Alt+Tab, which takes the keyboard and with it any
 /// hold on the pointer only while it lasts, and not the emergency exit.
 pub fn modded(code: u32, command: &Command) -> bool {
     let own = hardware(code).is_some() || code == key::PRINT;
-    !own && !matches!(command, Command::Quit | Command::Switch(_))
+    let stays = matches!(
+        command,
+        Command::Quit | Command::Switch(_) | Command::SaveClip
+    );
+    !own && !stays
 }
 
 /// Whether holding the keys of an action does it again and again: focusing,

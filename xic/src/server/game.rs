@@ -6,6 +6,19 @@ use crate::shell::Kind as Shell;
 use crate::surface::{Kind, SurfaceId, Surfaces};
 
 impl Server {
+    /// What this window is titled.
+    pub fn title(&self, window: WindowRef) -> Option<&str> {
+        let x = self
+            .client(window.client)?
+            .resources
+            .shell
+            .get(window.xdg)?;
+        match &x.kind {
+            Shell::Toplevel(t) => Some(&t.title),
+            _ => None,
+        }
+    }
+
     /// Whether this window is a game: as the rules say, and where they say
     /// nothing, as its content type does.
     pub fn is_game(&self, window: WindowRef) -> bool {

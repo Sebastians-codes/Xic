@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::backend::clip::Wanted;
 use crate::backend::shot::Cut;
 use crate::control::Request;
 
@@ -20,6 +21,8 @@ pub const USAGE: &str =
                                       screen (xic starts this itself)
        xic shot ...                   save a screenshot and put it on the
                                       clipboard (xic starts this itself)
+       xic clip ...                   keep a game's last seconds, to be saved
+                                      (xic starts this itself)
        xic vt-restore                 give this terminal back to the console
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
@@ -51,6 +54,8 @@ pub enum Command {
     Portal,
     /// Save the screenshot on standard input, and offer it to paste.
     Shot(Cut),
+    /// Keep a game's last seconds.
+    Clip(Wanted),
     /// Give the terminal back to the console, for an xic that could not.
     RestoreTerminal,
     Replay {
@@ -78,6 +83,10 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             "shot" if demo == 0 && !chosen => {
                 let args: Vec<_> = args.collect();
                 return Cut::parse(&args).map(Command::Shot);
+            }
+            "clip" if demo == 0 && !chosen => {
+                let args: Vec<_> = args.collect();
+                return Wanted::parse(&args).map(Command::Clip);
             }
             "vt-restore" if demo == 0 && !chosen => {
                 return alone_as(args, Command::RestoreTerminal);

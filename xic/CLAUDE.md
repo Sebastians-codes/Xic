@@ -345,6 +345,18 @@ backend takes (`hold_games_at`) and which goes with the process;
 `dotfiles/cargo/cargo` reads it, and `tests/cargo_wrapper.rs` runs a copy of
 it with a stand-in for cargo.
 
+## Clips
+
+`xic clip` (`backend/clip/`) is a process of its own, started by
+`event_loop/game/clip.rs` when a fullscreen game first has the focus with
+`clips` on, on a `Trust::Portal` connection. It hears single bytes on its input
+(`SAVE`, `PAUSE`, `RESUME`) and ends when that closes. One that ended by itself
+is not tried again for that game. It asks for one capture at a time and encodes
+from that one buffer (`render/vulkan/video/`, on the compute and encode queues,
+never the game's), so nothing of it runs in the compositor but the capture. The
+`clip` crate is pure: the ring, H.264's units and the MP4. NVIDIA's encoder
+refuses rate control without an H.264 layer info chained, empty as it is.
+
 ## Opening windows again
 
 `reopen/` is pure: the note's text, which programs start (`plan.rs`), when

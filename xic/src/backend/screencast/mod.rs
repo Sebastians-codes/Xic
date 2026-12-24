@@ -4,7 +4,7 @@
 //! process of its own; what xic does for a capture is not here.
 
 mod desk;
-mod memory;
+pub mod memory;
 mod pace;
 pub mod screen;
 mod service;

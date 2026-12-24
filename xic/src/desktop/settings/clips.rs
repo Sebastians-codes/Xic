@@ -1,0 +1,81 @@
+//! The settings of games' clips.
+
+use super::{Change, Key, on_off, switch};
+use crate::desktop::clips::Tune;
+use crate::input::shortcut::Shortcut;
+
+const SECONDS: std::ops::RangeInclusive<u32> = 10..=120;
+const MEGABITS: std::ops::RangeInclusive<u32> = 10..=100;
+
+pub(super) const KEYS: [Key; 4] = [
+    Key {
+        name: "clips",
+        shape: "choice off on",
+        takes: "on (a fullscreen game's last seconds are kept, to be saved) or off",
+        read: |v| switch(v).map(Tune::On).map(Change::Clips),
+        show: |now| on_off(now.clips.on),
+    },
+    Key {
+        name: "clip-key",
+        shape: "text",
+        takes: "a free key such as F9, Alt+F10 or Mod+Shift+P",
+        read: |v| Shortcut::parse(v).map(Tune::Key).map(Change::Clips),
+        show: |now| now.clips.key.to_string(),
+    },
+    Key {
+        name: "clip-seconds",
+        shape: "number 10 120 5",
+        takes: "10 to 120, from the next game on",
+        read: |v| within(v, SECONDS).map(Tune::Seconds).map(Change::Clips),
+        show: |now| now.clips.seconds.to_string(),
+    },
+    Key {
+        name: "clip-megabits",
+        shape: "number 10 100 10",
+        takes: "megabits a second, 10 to 100, from the next game on",
+        read: |v| within(v, MEGABITS).map(Tune::Megabits).map(Change::Clips),
+        show: |now| now.clips.megabits.to_string(),
+    },
+];
+
+fn within(text: &str, range: std::ops::RangeInclusive<u32>) -> Option<u32> {
+    text.parse().ok().filter(|n| range.contains(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::read;
+    use super::*;
+
+    #[test]
+    fn accepts_a_free_key_and_the_ends_of_the_ranges() {
+        let key = Shortcut::parse("Alt+F10").unwrap();
+        assert_eq!(
+            read("clip-key", "alt+f10"),
+            Ok(Change::Clips(Tune::Key(key)))
+        );
+        assert_eq!(read("clips", "on"), Ok(Change::Clips(Tune::On(true))));
+        assert_eq!(
+            read("clip-seconds", "120"),
+            Ok(Change::Clips(Tune::Seconds(120)))
+        );
+        assert_eq!(
+            read("clip-megabits", "10"),
+            Ok(Change::Clips(Tune::Megabits(10)))
+        );
+    }
+
+    #[test]
+    fn rejects_a_key_in_use_and_numbers_beyond() {
+        for (key, value) in [
+            ("clip-key", "Mod+Q"),
+            ("clip-key", "g"),
+            ("clips", "yes"),
+            ("clip-seconds", "121"),
+            ("clip-seconds", "9"),
+            ("clip-megabits", "101"),
+        ] {
+            assert!(read(key, value).is_err(), "{key} {value}");
+        }
+    }
+}

@@ -8,8 +8,9 @@ cd "${1:?usage: quality.sh WORK}"
 raw=(-f rawvideo -pix_fmt nv12 -s 2560x1600 -r 60)
 gpu=(-init_hw_device vulkan=vk:0 -filter_hw_device vk)
 run() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
-run "${gpu[@]}" -f rawvideo -pix_fmt bgr0 -s 2560x1600 -r 60 -i src.bgr0 \
-    -vf "hwupload,libplacebo=format=nv12:colorspace=bt709:range=tv,hwdownload,format=nv12" -f rawvideo ref.nv12
+# Not with libplacebo, which here took red for blue.
+run -f rawvideo -pix_fmt bgr0 -s 2560x1600 -r 60 -i src.bgr0 \
+    -vf "scale=out_color_matrix=bt709:out_range=tv,format=nv12" -f rawvideo ref.nv12
 for codec in h264_vulkan hevc_vulkan av1_vulkan h264_nvenc hevc_nvenc av1_nvenc; do
     for rate in 20 40 60; do
         case $codec in

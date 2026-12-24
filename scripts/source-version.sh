@@ -13,7 +13,7 @@ wanted=${2-}
 case ${1-} in
 xic)
     set -- xic/build.rs xic/Cargo.toml xic/Cargo.lock xic/.cargo xic/src \
-        xic/layout xic/wire xic/dbus xic/pipewire xic/protocols xic/keymaps
+        xic/clip xic/layout xic/wire xic/dbus xic/pipewire xic/protocols xic/keymaps
     ;;
 xiq)
     # xiq generates its side of xic's protocols from them.

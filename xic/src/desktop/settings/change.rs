@@ -50,6 +50,7 @@ pub enum Change {
     SwipeThrow(u64),
     Night(light::Tune),
     Game(game_mode::Tune),
+    Clips(crate::desktop::clips::Tune),
     /// Windows are opened again after a restart.
     Reopen(bool),
 }

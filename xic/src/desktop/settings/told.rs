@@ -36,6 +36,7 @@ impl Desktop {
             night: &self.night,
             reopens: self.reopens,
             game: &self.game.set,
+            clips: self.clips.set,
         }
     }
 

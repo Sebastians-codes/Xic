@@ -121,6 +121,24 @@ fn a_capture_holds_what_the_monitor_shows_and_when() {
     assert_eq!(pixels(&file), server.picture().1);
 }
 
+/// The id of the sync that ended the connecting is given out again.
+#[test]
+fn a_capture_may_have_the_number_a_finished_sync_had() {
+    let mut server = server();
+    let mut screen = chosen(&mut server);
+    exchange(&mut server, &mut screen);
+    let buffer = screen.buffer(&[plane(SIZE, false).0], (64, 48), 0).unwrap();
+    for _ in 0..8 {
+        screen.ask(buffer).unwrap();
+        let heard = exchange(&mut server, &mut screen);
+        assert!(matches!(heard[..], [Heard::Ready(_)]), "{heard:?}");
+        // For another picture at once, with nothing new on the monitor.
+        let monitor = screen.monitors()[0].clone();
+        screen.choose(&monitor, false).unwrap();
+        exchange(&mut server, &mut screen);
+    }
+}
+
 #[test]
 fn nothing_new_on_the_monitor_makes_no_capture() {
     let mut server = server();

@@ -29,7 +29,16 @@ pub fn modifiers(device: &Device) -> Vec<(u64, u32)> {
 
 /// The modifiers the GPU can use `format` in as `wanted` says.
 pub fn of(device: &Device, format: vk::Format, wanted: vk::FormatFeatureFlags) -> Vec<(u64, u32)> {
-    let (instance, physical) = (device.instance(), device.physical);
+    on(device.instance(), device.physical, format, wanted)
+}
+
+/// The same of a GPU no renderer is on.
+pub fn on(
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+    format: vk::Format,
+    wanted: vk::FormatFeatureFlags,
+) -> Vec<(u64, u32)> {
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
     // SAFETY: a live device; with a null array only the count is written.

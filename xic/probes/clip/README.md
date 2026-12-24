@@ -36,6 +36,20 @@ If the feature is wanted sooner, gpu-screen-recorder through our portal is the
 stopgap. Before anything is built, two choices are the user's: whether it is
 off until switched on (I would), and whether clips have the game's sound only.
 
+## Since built
+
+`xic clip` (`src/backend/clip/`, `src/render/vulkan/video/`) is the encoder
+this asked for. Measured as it was made, before it moved into xic:
+
+- Quality at 20 / 40 / 60 Mbit/s asked: ours 34.4 / 37.6 / 38.9 dB, ffmpeg's
+  h264_vulkan 34.6 / 37.9 / 39.2, NVENC 34.8 / 38.1 / 39.5.
+- Beside a real match of Overwatch at 158 pictures a second, 60 Mbit/s: 157.6
+  and 157.9 with it, 158.0 and 158.0 without. Late pictures 11 and 12 against 7
+  and 4 a stretch; why is not known.
+- The step from colours to the encoder's took 0.09 ms, a whole picture 2.85 ms.
+- Clips are 60 Mbit/s, not 40: they are the originals smaller copies are made
+  from. 30 seconds are then up to 310 MB of memory.
+
 ## The three ways
 
 | | Ours, Vulkan Video | gpu-screen-recorder / OBS | Nothing |

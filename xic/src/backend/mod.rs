@@ -3,6 +3,7 @@
 
 #[allow(unsafe_code)]
 pub mod child;
+pub mod clip;
 pub mod clock;
 pub mod control;
 #[allow(unsafe_code)]

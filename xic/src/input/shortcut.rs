@@ -1,0 +1,230 @@
+//! A key the user chose for something, as text: `F9`, `Alt+F10` or
+//! `Mod+Shift+P`. Pure.
+
+use std::fmt;
+
+use super::bindings::{self, Held, key};
+
+/// A physical key and exactly what is held with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub code: u32,
+    pub held: Held,
+}
+
+/// Keys by the names a settings page gives them. The letters and digits are
+/// those of a US keyboard's places.
+const NAMES: [(&str, u32); 76] = [
+    ("A", 30),
+    ("B", 48),
+    ("C", 46),
+    ("D", 32),
+    ("E", 18),
+    ("F", 33),
+    ("G", 34),
+    ("H", 35),
+    ("I", 23),
+    ("J", 36),
+    ("K", 37),
+    ("L", 38),
+    ("M", 50),
+    ("N", 49),
+    ("O", 24),
+    ("P", 25),
+    ("Q", 16),
+    ("R", 19),
+    ("S", 31),
+    ("T", 20),
+    ("U", 22),
+    ("V", 47),
+    ("W", 17),
+    ("X", 45),
+    ("Y", 21),
+    ("Z", 44),
+    ("1", 2),
+    ("2", 3),
+    ("3", 4),
+    ("4", 5),
+    ("5", 6),
+    ("6", 7),
+    ("7", 8),
+    ("8", 9),
+    ("9", 10),
+    ("0", 11),
+    ("Minus", 12),
+    ("Equal", 13),
+    ("Comma", 51),
+    ("Period", 52),
+    ("Slash", 53),
+    ("Semicolon", 39),
+    ("Grave", 41),
+    ("Space", 57),
+    ("Enter", 28),
+    ("Backspace", 14),
+    ("Tab", 15),
+    ("Up", 103),
+    ("Down", 108),
+    ("Left", 105),
+    ("Right", 106),
+    ("F1", 59),
+    ("F2", 60),
+    ("F3", 61),
+    ("F4", 62),
+    ("F5", 63),
+    ("F6", 64),
+    ("F7", 65),
+    ("F8", 66),
+    ("F9", 67),
+    ("F10", 68),
+    ("F11", 87),
+    ("F12", 88),
+    ("F13", 183),
+    ("F14", 184),
+    ("F15", 185),
+    ("F16", 186),
+    ("Insert", 110),
+    ("Delete", 111),
+    ("Home", 102),
+    ("End", 107),
+    ("PageUp", 104),
+    ("PageDown", 109),
+    ("Pause", 119),
+    ("ScrollLock", 70),
+    ("Menu", 127),
+];
+
+/// Those that write nothing and move no text cursor: a bind of one alone
+/// takes nothing from a program that is typed in.
+const ALONE: [&str; 20] = [
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "F13",
+    "F14",
+    "F15",
+    "F16",
+    "Insert",
+    "Pause",
+    "ScrollLock",
+    "Menu",
+];
+
+impl Shortcut {
+    /// Mod+Shift+P.
+    pub const fn save_clip() -> Self {
+        Shortcut {
+            code: key::P,
+            held: Held {
+                shift: true,
+                ctrl: false,
+                alt: false,
+                logo: true,
+            },
+        }
+    }
+
+    /// `None` for what names no key, would take a key from typing, or is a
+    /// bind of xic's already.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut held = Held::default();
+        let mut words = text.split('+').map(str::trim);
+        let last = words.next_back()?;
+        for word in words {
+            let which = match word.to_ascii_lowercase().as_str() {
+                "mod" | "super" => &mut held.logo,
+                "shift" => &mut held.shift,
+                "ctrl" => &mut held.ctrl,
+                "alt" => &mut held.alt,
+                _ => return None,
+            };
+            if std::mem::replace(which, true) {
+                return None;
+            }
+        }
+        let named = NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(last));
+        let &(name, code) = named?;
+        let modified = held.logo || held.ctrl || held.alt;
+        let free = bindings::press(code, held, false).is_none();
+        ((modified || ALONE.contains(&name)) && free).then_some(Shortcut { code, held })
+    }
+
+    pub fn is(&self, code: u32, held: Held) -> bool {
+        (self.code, self.held) == (code, held)
+    }
+}
+
+impl fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Held {
+            shift,
+            ctrl,
+            alt,
+            logo,
+        } = self.held;
+        let words = [
+            (logo, "Mod"),
+            (ctrl, "Ctrl"),
+            (alt, "Alt"),
+            (shift, "Shift"),
+        ];
+        for (_, word) in words.iter().filter(|w| w.0) {
+            write!(f, "{word}+")?;
+        }
+        let named = NAMES.iter().find(|n| n.1 == self.code);
+        f.write_str(named.map_or("?", |n| n.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_keys_alone_that_type_nothing_and_any_with_a_modifier() {
+        for text in [
+            "F9",
+            "Insert",
+            "Alt+F10",
+            "Ctrl+Shift+S",
+            "Mod+Shift+P",
+            "Mod+G",
+        ] {
+            let read = Shortcut::parse(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(read.to_string(), text);
+        }
+        assert_eq!(
+            Shortcut::parse("super + shift + p"),
+            Some(Shortcut::save_clip())
+        );
+    }
+
+    #[test]
+    fn rejects_what_types_what_is_taken_and_what_is_no_key() {
+        // P writes, Mod+P pins, Alt+Tab chooses, Ctrl+Alt+F1 leaves.
+        let bad = ["P", "Shift+P", "Mod+P", "Mod+Q", "Alt+Tab", "Ctrl+Alt+F1"];
+        for text in bad
+            .into_iter()
+            .chain(["", "Mod+", "Mod", "Mod+Mod+G", "Hyper+G", "F99"])
+        {
+            assert_eq!(Shortcut::parse(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn every_name_is_one_key_s() {
+        for (at, one) in NAMES.iter().enumerate() {
+            let more = &NAMES[at + 1..];
+            assert!(more.iter().all(|n| n.0 != one.0 && n.1 != one.1), "{one:?}");
+        }
+        assert!(ALONE.iter().all(|a| NAMES.iter().any(|n| n.0 == *a)));
+    }
+}

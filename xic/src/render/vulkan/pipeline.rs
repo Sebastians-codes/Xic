@@ -13,7 +13,7 @@ const FRAGMENT: &[u8] = include_bytes!("shaders/rect.frag.spv");
 pub const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 
 /// The words of a SPIR-V binary, which must be little-endian and whole.
-fn words(spirv: &[u8]) -> Vec<u32> {
+pub(super) fn words(spirv: &[u8]) -> Vec<u32> {
     let (words, _) = spirv.as_chunks();
     words.iter().map(|&w| u32::from_le_bytes(w)).collect()
 }

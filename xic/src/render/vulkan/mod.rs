@@ -13,7 +13,7 @@
 //! `allocator`, `blur`, `buffer`, `image`, `export`, `import`, `gbm`, `hostmem`,
 //! `textures`, `pipeline`,
 //! `signal`,
-//! `commands`, `store` and `validation`.
+//! `commands`, `store`, `validation` and, for clips, in `video`.
 
 pub mod ahead;
 #[allow(unsafe_code)]
@@ -53,6 +53,7 @@ mod store;
 mod textures;
 #[allow(unsafe_code)]
 pub mod validation;
+pub mod video;
 
 use std::fmt;
 
@@ -73,6 +74,8 @@ pub enum Error {
     TooMuch,
     /// No buffers a display can scan out, and why.
     NoBuffers(String),
+    /// The GPU encodes no video, or not this one.
+    NoEncoder(&'static str),
     /// Nothing has been sized or drawn yet.
     NoFrame,
     /// A submission could not be waited for: the renderer is done for.
@@ -87,6 +90,7 @@ impl fmt::Display for Error {
             Error::Call(call, result) => write!(f, "{call} failed: {result}"),
             Error::TooMuch => f.write_str("the scene has too many rectangles"),
             Error::NoBuffers(why) => write!(f, "no buffers a display can scan out: {why}"),
+            Error::NoEncoder(why) => write!(f, "no clips: {why}"),
             Error::NoFrame => f.write_str("no frame has been drawn"),
             Error::Broken => {
                 f.write_str("the GPU did not finish in time: the renderer is unusable")

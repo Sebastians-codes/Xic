@@ -10,5 +10,6 @@ pub mod evdev;
 pub mod keyboard;
 pub mod keymap;
 pub mod pointer;
+pub mod shortcut;
 pub mod stream;
 pub mod touchpad;

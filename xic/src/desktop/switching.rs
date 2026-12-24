@@ -15,6 +15,8 @@ impl Desktop {
         let switching = self.switcher.active().then_some(code);
         let asked = switching.and_then(|c| bindings::switching(c, self.held));
         let command = asked.map(Command::Switch);
+        let clip = self.clips.takes(code, self.held);
+        let command = command.or(clip.then_some(Command::SaveClip));
         command.or_else(|| bindings::press(code, self.held, self.options.alt_is_mod))
     }
 

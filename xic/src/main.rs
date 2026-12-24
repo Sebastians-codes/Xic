@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use xic::args::{self, Command};
+use xic::backend::clip;
 use xic::backend::clock::Clock;
 use xic::backend::control::client::{self, Named};
 use xic::backend::desktop_entries;
@@ -57,6 +58,7 @@ fn main() -> ExitCode {
         Command::Tty { probe } => tty(probe),
         Command::Portal => screencast::run(),
         Command::Shot(cut) => shot::run(&cut),
+        Command::Clip(wanted) => clip::run(&wanted),
         Command::RestoreTerminal => vt::restore(),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
         Command::Version => say_version(),

@@ -27,6 +27,18 @@ pub const SCREENCAST: Privileged = Privileged {
 /// Saves a screenshot and puts it on the clipboard: this same program, told
 /// the picture's size and which part of it to take, the pixels its input.
 pub const SHOT: &[&str] = &["/proc/self/exe", "shot"];
+/// Keeps a game's last seconds and saves them: this same program, told the
+/// connector, how many seconds, how many megabits each, and the game's title.
+pub const CLIP: &[&str] = &["/proc/self/exe", "clip"];
+/// Tells the user of a clip. Critical, or it would be held back until the game
+/// is over; it goes by itself.
+pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical", "-t", "3000"];
+/// Whether clips are kept until `xic set clips` or the settings page says.
+pub const CLIPS: bool = false;
+pub const CLIP_SECONDS: u32 = 30;
+pub const CLIP_MEGABITS: u32 = 60;
+/// Pictures a second.
+pub const CLIP_RATE: u32 = 60;
 pub const PORTAL_VARIABLE: &str = "XIC_PORTAL";
 
 /// Has the user click the monitor to share, and prints its connector.

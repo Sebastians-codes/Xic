@@ -324,6 +324,8 @@ impl Screen {
             }
             Step::Monitors => {
                 self.step = Step::Known;
+                // Its number is given out again, to a frame perhaps.
+                self.synced = 0;
                 self.monitors.retain(|m| m.size.0 > 0 && m.size.1 > 0);
                 self.heard.push_back(Heard::Monitors);
                 Ok(())

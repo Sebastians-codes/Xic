@@ -4,6 +4,7 @@
 
 mod animate;
 mod clients;
+pub mod clips;
 mod compose;
 mod direct;
 mod drag;
@@ -142,6 +143,7 @@ pub struct Desktop {
     direct: direct::Direct,
     night: Night,
     game: Game,
+    clips: clips::Clips,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -218,6 +220,7 @@ impl Desktop {
             direct: Default::default(),
             night: Night::default(),
             game: Game::default(),
+            clips: Default::default(),
             frame_hold: None,
             drawn_at: None,
         };

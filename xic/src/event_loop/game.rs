@@ -3,6 +3,8 @@
 //! A game is told them by the file's lock, which goes with xic however xic
 //! ends.
 
+mod clip;
+
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,8 +12,15 @@ use std::path::{Path, PathBuf};
 use super::EventLoop;
 use crate::log::Level;
 
+/// What is done for a game being played.
 #[derive(Default)]
-pub(super) struct Builds {
+pub(super) struct Gaming {
+    builds: Builds,
+    clips: clip::Clips,
+}
+
+#[derive(Default)]
+struct Builds {
     path: Option<PathBuf>,
     /// Locked for as long as builds are to hold back.
     held: Option<File>,
@@ -54,7 +63,7 @@ impl Builds {
 impl EventLoop {
     /// Holds a lock on the file at `path` while builds are to hold back.
     pub fn hold_games_at(&mut self, path: PathBuf) {
-        self.builds.path = Some(path);
+        self.gaming.builds.path = Some(path);
     }
 
     /// Whether monitor `number` shows a game, played or not.
@@ -67,6 +76,7 @@ impl EventLoop {
         let focused = self.desktop.fullscreen_focus();
         let played = focused.filter(|&(_, client)| self.server.is_game(client));
         self.desktop.follow_game(played.map(|(window, _)| window));
-        self.builds.hold(self.desktop.game().builds());
+        self.gaming.builds.hold(self.desktop.game().builds());
+        self.follow_clips(played);
     }
 }

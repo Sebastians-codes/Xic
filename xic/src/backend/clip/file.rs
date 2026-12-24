@@ -1,0 +1,179 @@
+//! Where clips are saved, and under which name.
+
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use clip::h264::Parameters;
+use clip::mp4::{self, Sample, Track};
+use clip::ring::Ring;
+
+use crate::backend::cpu_time::Date;
+
+/// As many in one second get a name.
+const MOST: u32 = 100;
+/// Letters of the game's title in a name.
+const LONGEST: usize = 60;
+
+/// `Clips` in the user's folder of videos.
+pub fn folder() -> io::Result<PathBuf> {
+    let variable = |name| std::env::var_os(name).filter(|v: &OsString| !v.is_empty());
+    let videos = variable("XDG_VIDEOS_DIR").map(PathBuf::from);
+    let videos = videos.or_else(|| Some(PathBuf::from(variable("HOME")?).join("Videos")));
+    let videos = videos.ok_or_else(|| io::Error::other("there is no home folder"))?;
+    Ok(videos.join("Clips"))
+}
+
+/// The game's title as part of a file's name anywhere.
+fn plain(title: &str) -> String {
+    let good = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_');
+    let kept: String = title.chars().filter(|&c| good(c)).take(LONGEST).collect();
+    let words: Vec<_> = kept.split_whitespace().collect();
+    match words.is_empty() {
+        true => "Game".to_owned(),
+        false => words.join(" "),
+    }
+}
+
+fn name(title: &str, date: &Date) -> String {
+    let Date {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    } = date;
+    let title = plain(title);
+    format!("{title} {year:04}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02}")
+}
+
+/// What a clip is made from.
+pub struct Clip<'a> {
+    pub ring: &'a Ring,
+    pub length: Duration,
+    pub size: (u32, u32),
+    pub parameters: &'a Parameters,
+    pub rate: u32,
+}
+
+impl Clip<'_> {
+    fn write(&self, file: &File) -> io::Result<()> {
+        let pictures = self.ring.last(self.length);
+        let samples: Vec<_> = pictures
+            .clone()
+            .map(|p| Sample {
+                length: p.length(),
+                key: p.key,
+                at: p.at,
+            })
+            .collect();
+        let side = |s: u32| u16::try_from(s).map_err(io::Error::other);
+        let track = Track {
+            width: side(self.size.0)?,
+            height: side(self.size.1)?,
+            parameters: self.parameters,
+            refresh: Duration::from_secs(1) / self.rate.max(1),
+        };
+        let refused = |why| io::Error::other(format!("no clip can be made: {why:?}"));
+        let head = mp4::head(&track, &samples).map_err(refused)?;
+        let mut out = BufWriter::new(file);
+        out.write_all(&head)?;
+        for part in pictures.flat_map(|p| p.parts) {
+            out.write_all(part)?;
+        }
+        out.flush()
+    }
+}
+
+/// Saves `clip` of the game `title` in `folder`, over nothing that is there.
+/// It has its name only once it is whole.
+pub fn save(folder: &Path, title: &str, date: &Date, clip: &Clip<'_>) -> io::Result<PathBuf> {
+    fs::create_dir_all(folder)?;
+    let name = name(title, date);
+    let paths = (1..=MOST).map(|number| match number {
+        1 => folder.join(format!("{name}.mp4")),
+        _ => folder.join(format!("{name} {number}.mp4")),
+    });
+    let free = { paths }.find(|p| !p.exists());
+    let path = free.ok_or(io::ErrorKind::AlreadyExists)?;
+    let part = path.with_extension("part");
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)?;
+    let written = clip.write(&file).and_then(|()| fs::rename(&part, &path));
+    if let Err(error) = written {
+        // Half a clip is none.
+        let _ = fs::remove_file(&part);
+        return Err(error);
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    const DATE: Date = Date {
+        year: 2026,
+        month: 12,
+        day: 24,
+        hour: 9,
+        minute: 5,
+        second: 7,
+    };
+
+    fn parameters() -> Parameters {
+        Parameters {
+            sequence: vec![0x67, 100, 0, 51, 1],
+            picture: vec![0x68, 1],
+        }
+    }
+
+    fn clip<'a>(ring: &'a Ring, parameters: &'a Parameters) -> Clip<'a> {
+        Clip {
+            ring,
+            length: Duration::from_secs(30),
+            size: (2560, 1600),
+            parameters,
+            rate: 60,
+        }
+    }
+
+    #[test]
+    fn accepts_two_clips_in_one_second_and_leaves_no_parts() {
+        let dir = Scratch::beside_the_tests("clips");
+        let mut ring = Ring::new(100, 4);
+        ring.push(b"picture", true, Duration::from_secs(5));
+        let parameters = parameters();
+        let clip = clip(&ring, &parameters);
+        let folder = dir.join("Clips");
+        let first = save(&folder, "Over/watch  2", &DATE, &clip).unwrap();
+        let second = save(&folder, "Over/watch  2", &DATE, &clip).unwrap();
+        let named = |p: &Path| p.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(named(&first), "Overwatch 2 2026-12-24 09-05-07.mp4");
+        assert_eq!(named(&second), "Overwatch 2 2026-12-24 09-05-07 2.mp4");
+        assert!(fs::read(&first).unwrap().ends_with(b"picture"));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn rejects_a_clip_of_nothing_and_leaves_nothing() {
+        let dir = Scratch::beside_the_tests("clips-none");
+        let (ring, parameters) = (Ring::new(100, 4), parameters());
+        let clip = clip(&ring, &parameters);
+        assert!(save(&dir.join("Clips"), "x", &DATE, &clip).is_err());
+        assert_eq!(fs::read_dir(dir.join("Clips")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_title_leads_nowhere_else_and_is_never_nothing() {
+        assert_eq!(plain("../../etc/x\0y"), "etcxy");
+        assert_eq!(plain("™ .. "), "Game");
+        assert_eq!(plain(&"ö".repeat(200)).chars().count(), LONGEST);
+    }
+}

@@ -15,6 +15,7 @@ use crate::render::scale;
 use crate::render::scene::Look;
 
 mod change;
+mod clips;
 mod game;
 mod night;
 mod reopen;
@@ -61,6 +62,7 @@ struct Now<'a> {
     night: &'a Night,
     reopens: bool,
     game: &'a game_mode::Settings,
+    clips: super::clips::Settings,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -76,6 +78,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(night::KEYS.iter())
         .chain(reopen::KEYS.iter())
         .chain(game::KEYS.iter())
+        .chain(clips::KEYS.iter())
 }
 
 const KEYS: [Key; 28] = [
@@ -437,6 +440,7 @@ impl Desktop {
             Change::Night(tune) => return self.night.tune(tune),
             Change::Reopen(on) => return self.reopens = on,
             Change::Game(tune) => return self.game.tune(tune),
+            Change::Clips(tune) => return self.clips.tune(tune),
         }
         self.recoloured(&before, &shown);
         self.dirty = true;

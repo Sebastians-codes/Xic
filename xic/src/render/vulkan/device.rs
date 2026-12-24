@@ -16,12 +16,12 @@ use super::validation::{self, Messenger};
 use super::{Error, call};
 use crate::backend::drm_node::DrmNode;
 
-struct Instance {
+pub(super) struct Instance {
     /// Only where validation was asked for.
     messenger: Option<Messenger>,
-    raw: ash::Instance,
+    pub raw: ash::Instance,
     // Dropped after `raw` is destroyed: the functions live in it.
-    _loader: Loader,
+    loader: Loader,
 }
 
 impl Drop for Instance {
@@ -34,7 +34,7 @@ impl Drop for Instance {
 }
 
 impl Instance {
-    fn new() -> Result<Self, Error> {
+    pub fn new() -> Result<Self, Error> {
         let loader = Loader::open(LIBRARY)?;
         let application = vk::ApplicationInfo::default()
             .application_name(c"xic")
@@ -59,10 +59,10 @@ impl Instance {
         let mut instance = Instance {
             messenger: None,
             raw,
-            _loader: loader,
+            loader,
         };
         if asked {
-            let messenger = Messenger::new(&instance._loader, &instance.raw)?;
+            let messenger = Messenger::new(&instance.loader, &instance.raw)?;
             instance.messenger = Some(messenger);
         }
         Ok(instance)
@@ -80,8 +80,29 @@ impl Instance {
         host.min_imported_host_pointer_alignment
     }
 
+    pub fn entry(&self) -> &ash::Entry {
+        &self.loader.entry
+    }
+
+    /// Whether `device` has every one of `extensions`.
+    pub fn has_all(
+        &self,
+        device: vk::PhysicalDevice,
+        extensions: &[&std::ffi::CStr],
+    ) -> Result<bool, Error> {
+        // SAFETY: `device` belongs to this instance.
+        let found = unsafe { self.raw.enumerate_device_extension_properties(device) };
+        let found = call("vkEnumerateDeviceExtensionProperties", found)?;
+        let has = |wanted| {
+            found
+                .iter()
+                .any(|e| e.extension_name_as_c_str() == Ok(wanted))
+        };
+        Ok(extensions.iter().all(|&wanted| has(wanted)))
+    }
+
     /// Every physical device and what matters about it.
-    fn gpus(&self) -> Result<Vec<(vk::PhysicalDevice, Gpu)>, Error> {
+    pub fn gpus(&self) -> Result<Vec<(vk::PhysicalDevice, Gpu)>, Error> {
         // SAFETY: a live instance.
         let devices = unsafe { self.raw.enumerate_physical_devices() };
         let devices = call("vkEnumeratePhysicalDevices", devices)?;

@@ -120,6 +120,22 @@ the M2 layout spec and the default `config.rs`.
   ending loses the notifications it held.
 - Switching costs the game no frame.
 
+## Clips
+
+- With `clips` on (off from the start), the last 30 s of a fullscreen game with
+  the focus are kept in memory: the monitor's picture as it is captured, in its
+  own size, 60 pictures a second, H.264 at 60 Mbit/s. No sound yet.
+- The save key writes them to `~/Videos/Clips` as an MP4 named after the game
+  and the time, and says so, also while notifications are quiet.
+- `clip-key` is any key xic does not use: one that types needs Mod, Ctrl or Alt
+  with it, one that does not (F9, Insert) can stand alone. The key is not the
+  game's while clips are on.
+- Another window in front, or a locked screen: nothing new is kept, and what
+  was can still be saved. The game closed: all is let go of.
+- `clip-seconds` (10 to 120) and `clip-megabits` (10 to 100) hold from the next
+  game on.
+- Asked for with nothing kept, a message says why.
+
 ## Scratchpad
 
 - A window sent to the scratchpad is on no workspace: unseen, suspended and
@@ -250,6 +266,7 @@ window in the scratchpad, where a click on it brings the window.
 | Alt+` | the same among the focused app's windows |
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
 | Mod+Tab | the overview |
+| Mod+Shift+P (`clip-key`) | save a clip of the game's last seconds |
 | Mod+P | pin a live preview of the focused window, or let it go |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |

@@ -317,6 +317,8 @@ xic/                     cargo workspace
                          one video stream (pure): pod/ (values), message.rs
                          (framing), event.rs, request.rs, parameter.rs
                          (formats and buffers)
+  clip/                  crate: a game's clip (pure): ring.rs (the last while,
+                         in memory), h264.rs, mp4.rs
   dbus/                  crate: D-Bus messages and login (pure): auth.rs,
                          message.rs, write.rs, read.rs, signature.rs
   wire/                  crate: the protocol on a socket (shareable with xiq)

@@ -113,6 +113,7 @@ impl Desktop {
             Command::Quit => self.quit = true,
             Command::PickShot => self.open_picker(),
             Command::TogglePin => self.toggle_pin(),
+            Command::SaveClip => self.clips.asked = true,
             Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),
         }
