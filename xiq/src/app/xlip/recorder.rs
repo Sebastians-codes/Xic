@@ -25,7 +25,7 @@ pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r:
     if let Some(rec) = rec {
         let at = labelled(page, place(0), "Keep the last seconds of games", 40);
         page.switch(at, rec.on, Act::Record);
-        let at = labelled(page, place(1), "Key that saves them", 170);
+        let at = labelled(page, place(1), if rec.on { "Key that saves them" } else { "Key that saves them (does nothing while switched off)" }, 170);
         page.button(at, if p.keying == Some(false) { "press a key" } else { &rec.key }, Act::Key(false), p.keying == Some(false));
         let at = labelled(page, place(2), "How long a clip is", 170);
         page.stepper(at, "", &format!("{} s", rec.seconds), Act::Seconds);

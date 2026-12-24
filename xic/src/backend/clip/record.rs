@@ -20,7 +20,7 @@ use super::hear::{Hearing, Which};
 use super::live::Live;
 use super::pace::Pace;
 use super::whose::{GAME, Game, MICROPHONE};
-use super::{file, game, hearing, number, tell, which};
+use super::{all_told, file, game, hearing, number, tell, which};
 use crate::backend::cpu_time::{local, monotonic};
 use crate::backend::poll::PollSet;
 use crate::backend::trusted;
@@ -286,7 +286,7 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
         }
         Err(error) => tell(&mut told, "Nothing was recorded", &error.to_string()),
     }
-    // Its own process: whoever collects this one's children has it.
+    all_told(told);
     done.map(drop)
 }
 

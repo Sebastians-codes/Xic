@@ -88,12 +88,12 @@ impl AppState {
         let laid = card::layout(&note, icon, fonts);
         // 0 is "never" by the spec: a prompt (hyq's Allow / Deny) stays
         // until it is answered or its sender closes it.
-        let total_ms = if note.critical || note.timeout == 0 {
-            0
-        } else if note.timeout > 0 {
-            note.timeout as u32
-        } else {
-            DEFAULT_MS
+        // One that is critical stays too, unless its sender says how long.
+        let total_ms = match note.timeout {
+            0 => 0,
+            1.. => note.timeout as u32,
+            _ if note.critical => 0,
+            _ => DEFAULT_MS,
         };
         // A replacement updates the card in place (and restarts its clock).
         if let Some(c) = self.notes.iter_mut().find(|c| c.note.id == note.id && !c.out) {
@@ -620,5 +620,14 @@ mod tests {
         }
         assert_eq!(a.notes.len(), MAX);
         assert_eq!(a.notes[0].note.id, 3, "1 and 2 evicted");
+    }
+
+    #[test]
+    fn a_critical_card_stays_unless_its_sender_says_how_long() {
+        let mut a = app();
+        let critical = |id, timeout| Note { critical: true, ..note(id, timeout) };
+        a.show_note(critical(1, 3000));
+        a.show_note(critical(2, -1));
+        assert_eq!([a.notes[0].total_ms, a.notes[1].total_ms], [3000, 0]);
     }
 }

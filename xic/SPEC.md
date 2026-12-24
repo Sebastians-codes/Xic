@@ -127,6 +127,7 @@ the M2 layout spec and the default `config.rs`.
   own size, 60 pictures a second, H.264 at 60 Mbit/s.
 - The save key writes them to `~/Videos/Clips` as an MP4 named after the game
   and the time, and says so, also while notifications are quiet.
+- Choosing a key for clips in xlip switches them on.
 - `clip-key` is any key xic does not use: one that types needs Mod, Ctrl or Alt
   with it, one that does not (F9, Insert) can stand alone. The key is not the
   game's while clips are on.
@@ -156,6 +157,8 @@ the M2 layout spec and the default `config.rs`.
 - For an area the picture then stands still, as for a screenshot, and a line
   on it says what to do: a drag takes an area, a click a window. With a fullscreen game in front it is recorded at once, and a message says
   which key ends it.
+- A message says when it is saved, or why it is not, over a game too. xic's
+  messages go by themselves after 3 s.
 - The key again ends it, as does a click on the red dot the bar shows beside
   the clock with the time so far; so do the window closing and a locked screen.
 - A window is recorded alone, whatever is in front of it, in the size it had: if

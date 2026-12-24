@@ -689,6 +689,9 @@ class Xlip:
             time.sleep(1)
             self.shot("in-a-game")
             made, _ = self.recorded(end)
+            # "Recording" went by itself, and what was saved is told.
+            time.sleep(1)
+            self.shot("saved-in-a-game")
         finally:
             played.terminate()
             played.wait(5)

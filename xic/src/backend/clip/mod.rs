@@ -37,6 +37,9 @@ use whose::Game;
 /// take more than their share.
 const SPARE: usize = 3;
 
+/// How long the last message to the user has to be given.
+const TELLING: Duration = Duration::from_secs(2);
+
 /// What the program is told.
 pub const SAVE: u8 = b's';
 pub const PAUSE: u8 = b'p';
@@ -120,6 +123,23 @@ fn tell(told: &mut Vec<Child>, title: &str, body: &str) {
     match Child::spawn(command) {
         Ok(child) => told.push(child),
         Err(error) => crate::log!(Level::Info, "{program}: {error}"),
+    }
+}
+
+/// Lets the last of what the user is `told` be said before this process ends:
+/// a notifier still running then would be ended with it.
+fn all_told(told: Vec<Child>) {
+    let until = monotonic() + TELLING;
+    let mut polled = PollSet::default();
+    for mut child in told {
+        while !child.has_ended() && monotonic() < until {
+            polled.clear();
+            polled.watch(child.as_fd(), false);
+            let left = until.saturating_sub(monotonic());
+            if polled.wait(Some(left)).is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -243,6 +263,18 @@ mod tests {
         let mut args = ["eDP-1", "30", "60", "all", "off", "a", "77", "A game"];
         args[index] = value;
         parse(args)
+    }
+
+    #[test]
+    fn what_is_told_last_is_said_before_the_program_ends() {
+        let dir = crate::scratch::Scratch::beside_the_tests("told");
+        let said = dir.join("said");
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sh -c : && echo saved > \"$0\""])
+            .arg(&said);
+        all_told(vec![Child::spawn(command).unwrap()]);
+        assert_eq!(std::fs::read_to_string(&said).unwrap(), "saved\n");
     }
 
     #[test]

@@ -504,6 +504,16 @@ fn key_setting(records: bool) -> &'static str {
     if records { "record-key" } else { "clip-key" }
 }
 
+/// What is said once xic took `wanted` as a key, and whether clips are to be
+/// switched on for it: without, the key would do nothing at all.
+fn key_taken(records: bool, wanted: &str, rec: &Recorder) -> (bool, String) {
+    match (records, rec.on) {
+        (true, _) => (false, format!("{wanted} records, and ends that")),
+        (false, true) => (false, format!("{wanted} saves a clip")),
+        (false, false) => (true, format!("{wanted} saves a clip. Clips are switched on now")),
+    }
+}
+
 impl AppState {
     /// Opens xlip on monitor `out`, or closes it.
     pub(super) fn toggle_xlip(&mut self, out: usize) {
@@ -910,10 +920,15 @@ impl AppState {
     /// Keeps the key xic was asked to take once it has, or says it did not.
     fn wait_for_key(&mut self) {
         let Some((records, wanted, asked)) = self.xlip.key.clone() else { return };
-        if self.recorder().is_some_and(|r| if records { r.record.as_ref() == Some(&wanted) } else { r.key == wanted }) {
+        let taken = self.recorder().filter(|r| if records { r.record.as_ref() == Some(&wanted) } else { r.key == wanted });
+        if let Some(rec) = taken {
             self.xlip.key = None;
             self.set_recorder(key_setting(records), &wanted);
-            self.xlip_note(&format!("{wanted} {}", if records { "records, and ends that" } else { "saves a clip" }));
+            let (switch_on, said) = key_taken(records, &wanted, &rec);
+            if switch_on {
+                self.set_recorder("clips", "on");
+            }
+            self.xlip_note(&said);
         } else if asked.elapsed() > KEY_WAIT {
             self.xlip.key = None;
             self.xlip_note(&format!("{wanted} is in use, or needed for typing: add Mod, Ctrl or Alt"));

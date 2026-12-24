@@ -778,3 +778,12 @@ fn the_pointer_on_a_clip_is_heard_of_and_on_the_open_one_plays_nothing() {
     };
     assert_eq!([over(1), over(2), over(0)], [(Some(1), true), (Some(2), true), (None, false)]);
 }
+
+#[test]
+fn a_key_chosen_for_clips_switches_them_on_and_says_so() {
+    let mut rec = Recorder { on: false, ..recorder() };
+    assert_eq!(key_taken(false, "F6", &rec), (true, "F6 saves a clip. Clips are switched on now".to_string()));
+    assert!(!key_taken(true, "F6", &rec).0, "the other key has nothing to do with it");
+    rec.on = true;
+    assert_eq!(key_taken(false, "F6", &rec), (false, "F6 saves a clip".to_string()));
+}
