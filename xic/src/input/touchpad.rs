@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use super::codes::*;
+use super::held::{Held, SLOTS};
 use gesture::{Gestures, Touches};
 
 mod gesture;
@@ -24,8 +25,6 @@ const EDGE: f64 = 5.0;
 const ASSUMED_WIDTH: f64 = 100.0;
 /// Less than this a frame, in millimetres, is a resting finger's jitter.
 const JITTER: f64 = 0.05;
-/// The touches followed at once.
-const SLOTS: usize = 5;
 
 /// The pad's coordinates: their range, and units to the millimetre (0 if
 /// the device does not say).
@@ -43,6 +42,8 @@ pub enum Out {
     Motion([f64; 2]),
     /// Scroll, in millimetres the fingers moved.
     Scroll([f64; 2]),
+    /// The fingers that scrolled were lifted, or do something else now.
+    ScrollEnd,
     Button {
         code: u16,
         pressed: bool,
@@ -95,6 +96,8 @@ pub struct Touchpad {
     clicked: Option<u16>,
     tap: Tap,
     gestures: Gestures,
+    /// Scrolling was told, and not yet its end.
+    scrolled: bool,
 }
 
 /// The button a click or tap by this many fingers is.
@@ -123,6 +126,7 @@ impl Touchpad {
             clicked: None,
             tap: Tap::default(),
             gestures: Gestures::default(),
+            scrolled: false,
         }
     }
 
@@ -134,6 +138,36 @@ impl Touchpad {
             (EV_KEY, BTN_LEFT) => self.pressed = raw.value != 0,
             (EV_KEY, code) => self.tool(code, raw.value != 0),
             _ => {}
+        }
+    }
+
+    /// What touches the pad after events of it were lost. A finger that is
+    /// still the same went its way unseen: the pointer does not jump after
+    /// it. Nothing begun before is a tap any more.
+    pub fn recover(&mut self, held: &Held) {
+        self.slot = held.slot;
+        self.pressed = held.has(BTN_LEFT);
+        let tools = [
+            (4, BTN_TOOL_QUADTAP),
+            (3, BTN_TOOL_TRIPLETAP),
+            (2, BTN_TOOL_DOUBLETAP),
+            (1, BTN_TOOL_FINGER),
+        ];
+        let tools = tools.into_iter().find(|t| held.has(t.1));
+        self.tools = tools.map_or(0, |t| t.0);
+        self.tap.spoiled = true;
+        for (slot, touch) in self.slots.iter_mut().zip(held.touches) {
+            let Some(touch) = touch else {
+                slot.id = None;
+                continue;
+            };
+            if slot.id == Some(touch.id) {
+                slot.last = slot.last.map(|_| touch.at);
+            } else {
+                *slot = Slot::default();
+                slot.id = Some(touch.id);
+            }
+            (slot.at, slot.palm) = (touch.at, touch.palm);
         }
     }
 
@@ -177,12 +211,19 @@ impl Touchpad {
     pub fn frame(&mut self, time: Duration, typing: bool, out: &mut Vec<Out>) {
         self.begin_touches(typing);
         let fingers = self.fingers();
+        // Before the click that ends it.
+        if (fingers != 2 || self.pressed) && self.scroll_ends() {
+            out.push(Out::ScrollEnd);
+        }
         self.follow_tap(time, fingers, out);
         self.follow_click(fingers, out);
         let touches = self.touches();
         let taken = self
             .gestures
             .frame(time, &touches, &mut |g| out.push(Out::Gesture(g)));
+        if taken && self.scroll_ends() {
+            out.push(Out::ScrollEnd);
+        }
         // A pressed pad points, whatever its fingers did before.
         if !taken || self.clicked.is_some() {
             self.follow_motion(out);
@@ -320,6 +361,11 @@ impl Touchpad {
         }
     }
 
+    /// Nothing scrolls any more: whether something did.
+    pub fn scroll_ends(&mut self) -> bool {
+        std::mem::take(&mut self.scrolled)
+    }
+
     /// The pad is gone or unheard: its gesture, if any, ended as cancelled.
     pub fn cancel(&mut self) -> Option<Gesture> {
         self.gestures.cancel()
@@ -360,6 +406,7 @@ impl Touchpad {
                     && size(a).min(size(b)) > JITTER
                     && a[0] * b[0] + a[1] * b[1] < 0.0 => {}
             [a, b] if !still(a) || !still(b) => {
+                self.scrolled = true;
                 out.push(Out::Scroll([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]));
             }
             _ => {}

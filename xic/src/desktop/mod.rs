@@ -348,8 +348,8 @@ impl Desktop {
                 }
                 self.order(Order::Button { code, pressed });
             }
-            // The server hears this for itself.
-            Event::Relative(_) => {}
+            // The server hears these for itself.
+            Event::Relative(_) | Event::At(_) => {}
             Event::Wheel { down } => {
                 if self.overview_wheel(down) {
                 } else if let Some(to) = self.wheel(down) {
@@ -362,10 +362,13 @@ impl Desktop {
                 horizontal,
                 value,
                 v120,
+                finger,
             } if !self.pointer.is_some_and(|at| self.zoomed_at(at)) => {
-                self.scroll(horizontal, value, v120);
+                self.scroll(horizontal, value, v120, finger);
             }
             Event::Axis { .. } => {}
+            // The server knows whom fingers scrolled, if anyone.
+            Event::AxisStop => self.order(Order::AxisStop),
             Event::Gesture(gesture) => self.gesture(gesture),
             // The next frame of whatever moves, and of what is held.
             Event::Frame => {

@@ -45,6 +45,7 @@ mod remains;
 mod remembered;
 mod resources;
 mod screens;
+mod scroll;
 mod seat;
 mod selection;
 mod shared;
@@ -155,6 +156,8 @@ impl Server {
                 serial: 0,
                 inputs: 0,
                 now: Duration::ZERO,
+                happened: None,
+                stamped: Duration::ZERO,
                 wishes: Vec::new(),
                 focused_output: None,
                 new_window: NewSizes::default(),

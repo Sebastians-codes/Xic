@@ -413,6 +413,20 @@ impl Host {
         self.send(|out| wl_pointer::ev::enter(out, pointer, 7, surface, Fixed(0), Fixed(0)));
     }
 
+    /// A scroll of fingers down the pad, in a frame, and then their lift.
+    pub fn scroll_by_finger(&mut self, value: i32) {
+        let pointer = self.pointer;
+        for stop in [false, true] {
+            let by = wl_pointer::axis_source::FINGER;
+            self.send(|out| wl_pointer::ev::axis_source(out, pointer, by));
+            match stop {
+                true => self.send(|out| wl_pointer::ev::axis_stop(out, pointer, 2, 0)),
+                false => self.scroll(value),
+            }
+            self.send(|out| wl_pointer::ev::frame(out, pointer));
+        }
+    }
+
     pub fn scroll(&mut self, value: i32) {
         let pointer = self.pointer;
         self.send(|out| wl_pointer::ev::axis(out, pointer, 1, 0, Fixed(value * 256)));

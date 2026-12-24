@@ -18,7 +18,7 @@ use wire::proto::{
 
 use super::objects::Role;
 use super::{Nested, broken, read_error};
-use super::{drag, timing};
+use super::{drag, timing, wheel};
 use crate::backend::Event;
 use crate::backend::drm_node::DrmNode;
 use crate::config;
@@ -58,8 +58,8 @@ pub(super) enum Heard {
     Event(Event),
     /// One host event that is two of ours.
     Pair(Event, Event),
-    /// A wheel's clicks, horizontal or not, ahead of their scroll.
-    Clicked(bool, i32),
+    /// What the host says of scrolling besides the scroll itself.
+    Scrolls(wheel::Said),
 }
 
 fn malformed(_: Error) -> io::Error {
@@ -199,8 +199,8 @@ impl Nested {
                 events.extend([first, self.wheel.told(second)]);
                 Ok(())
             }
-            Heard::Clicked(horizontal, clicks) => {
-                self.wheel.clicked(horizontal, clicks);
+            Heard::Scrolls(said) => {
+                self.wheel.heard(said);
                 Ok(())
             }
             Heard::Keymap(keymap, size) => {
@@ -471,14 +471,13 @@ fn pointer(event: wl_pointer::Event) -> Heard {
                 pressed: state == wl_pointer::button_state::PRESSED,
             },
         ),
-        wl_pointer::Event::AxisDiscrete { axis, discrete } => {
-            Heard::Clicked(axis == wl_pointer::axis::HORIZONTAL_SCROLL, discrete)
-        }
+        wl_pointer::Event::AxisStop { .. } => Heard::Event(Event::AxisStop),
         wl_pointer::Event::Axis { axis, value, .. } => {
             let scroll = Event::Axis {
                 horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,
                 value: value.0,
                 v120: 0,
+                finger: false,
             };
             match axis == wl_pointer::axis::VERTICAL_SCROLL && value.0 != 0 {
                 // First the step for the binds, then the scroll itself.
@@ -486,6 +485,6 @@ fn pointer(event: wl_pointer::Event) -> Heard {
                 false => Heard::Event(scroll),
             }
         }
-        _ => Heard::Nothing,
+        event => wheel::said(&event).map_or(Heard::Nothing, Heard::Scrolls),
     }
 }

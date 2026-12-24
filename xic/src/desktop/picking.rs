@@ -467,6 +467,7 @@ impl Desktop {
             Event::ModifierState { .. }
             | Event::Wheel { .. }
             | Event::Axis { .. }
+            | Event::AxisStop
             | Event::Gesture(_) => return true,
             _ => return false,
         };

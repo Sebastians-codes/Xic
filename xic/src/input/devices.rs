@@ -9,6 +9,7 @@ use std::time::Duration;
 use layout::{Point, Rect, Size};
 
 use super::codes::*;
+use super::held::Held;
 use super::keyboard::{Keyboard, Mods, is_modifier};
 use super::pointer::{Mover, Place};
 use super::touchpad::{self, Geometry, Touchpad};
@@ -40,6 +41,8 @@ struct Plugged {
     held: Vec<u16>,
     /// It lost events: until the next report, nothing it says counts.
     dropped: bool,
+    /// It lost events and has not been asked since what it holds.
+    unsure: bool,
     /// How often it has.
     losses: u32,
 }
@@ -54,6 +57,8 @@ pub struct Inputs {
     plugged: Vec<Plugged>,
     /// When a key other than a modifier was last typed.
     typed: Option<Duration>,
+    /// When what was told last happened, as it was told.
+    told: Duration,
     /// Reused for each touchpad frame.
     meant: Vec<touchpad::Out>,
 }
@@ -67,6 +72,7 @@ impl Default for Inputs {
             place: Place::default(),
             plugged: Vec::new(),
             typed: None,
+            told: Duration::ZERO,
             meant: Vec::new(),
         }
     }
@@ -98,6 +104,7 @@ impl Inputs {
             rest: [0; 2],
             held: Vec::new(),
             dropped: false,
+            unsure: false,
             losses: 0,
         });
     }
@@ -108,7 +115,7 @@ impl Inputs {
             return;
         };
         let mut gone = self.plugged.remove(at);
-        cancel_gesture(gone.touchpad.as_mut(), out);
+        end_touches(gone.touchpad.as_mut(), out);
         for code in gone.held {
             self.release(code, out);
         }
@@ -118,7 +125,7 @@ impl Inputs {
     /// screen; the devices stay.
     pub fn release_all(&mut self, out: &mut Vec<Event>) {
         for at in 0..self.plugged.len() {
-            cancel_gesture(self.plugged[at].touchpad.as_mut(), out);
+            end_touches(self.plugged[at].touchpad.as_mut(), out);
             for code in std::mem::take(&mut self.plugged[at].held) {
                 self.release(code, out);
             }
@@ -163,7 +170,7 @@ impl Inputs {
         let plugged = &mut self.plugged[at];
         match (raw.kind, raw.code) {
             (EV_SYN, SYN_DROPPED) => {
-                plugged.dropped = true;
+                (plugged.dropped, plugged.unsure) = (true, true);
                 // The kernel keeps only a few milliseconds of a fast mouse.
                 // Said ever more rarely: a loaded machine may lose often.
                 plugged.losses = plugged.losses.saturating_add(1);
@@ -182,11 +189,52 @@ impl Inputs {
             (EV_REL, code) => relative(plugged, code, raw.value),
             _ => {}
         }
-        if let Some(pad) = &mut self.plugged[at].touchpad
+        let plugged = &mut self.plugged[at];
+        // Which finger an unsure pad speaks of is not known.
+        if let Some(pad) = &mut plugged.touchpad
+            && !plugged.unsure
             && (raw.kind == EV_ABS || raw.kind == EV_KEY)
         {
             pad.event(raw);
         }
+    }
+
+    /// Whether the device lost events and has reported since: what it holds
+    /// is then to be asked of it, for [`recover`](Self::recover).
+    pub fn unsure(&self, device: Device) -> bool {
+        let found = self.plugged.iter().find(|p| p.device == device);
+        found.is_some_and(|p| p.unsure && !p.dropped)
+    }
+
+    /// `held` is what a device that lost events has down and touching it, now
+    /// that all it said has been fed: what came or went unheard does so here.
+    pub fn recover(&mut self, device: Device, held: &Held, time: Duration, out: &mut Vec<Event>) {
+        let Some(at) = self.plugged.iter().position(|p| p.device == device) else {
+            return;
+        };
+        let plugged = &mut self.plugged[at];
+        plugged.unsure = false;
+        if let Some(pad) = &mut plugged.touchpad {
+            pad.recover(held);
+        }
+        let key = |code, value| Raw {
+            time,
+            kind: EV_KEY,
+            code,
+            value,
+        };
+        // Let go from the last pressed, each going from the list as it is.
+        for i in (0..plugged.held.len()).rev() {
+            let code = self.plugged[at].held[i];
+            if !held.has(code) {
+                self.key_of(at, code, &key(code, 0), out);
+            }
+        }
+        for code in held.codes() {
+            self.key_of(at, code, &key(code, 1), out);
+        }
+        // A finger lifted unheard says nothing more: the pad is seen to now.
+        self.report(at, time, out);
     }
 
     fn key_of(&mut self, at: usize, code: u16, raw: &Raw, out: &mut Vec<Event>) {
@@ -216,7 +264,15 @@ impl Inputs {
         if pressed && is_key(code) && !is_modifier(u32::from(code)) {
             self.typed = Some(raw.time);
         }
+        self.at(raw.time, out);
         self.key(code, pressed, out);
+    }
+
+    /// What is told next happened at `time`.
+    fn at(&mut self, time: Duration, out: &mut Vec<Event>) {
+        if std::mem::replace(&mut self.told, time) != time {
+            out.push(Event::At(time));
+        }
     }
 
     /// A key or button that changes, on whatever device: what clients and
@@ -245,8 +301,12 @@ impl Inputs {
             let told = self.mouse.fixed(fast);
             self.motion(by, (fast, told), time, out);
         }
-        wheel(&mut self.plugged[at], wheels, out);
-        let Some(pad) = &mut self.plugged[at].touchpad else {
+        if wheels != [0; 2] {
+            self.at(time, out);
+            wheel(&mut self.plugged[at], wheels, out);
+        }
+        let unsure = self.plugged[at].unsure;
+        let Some(pad) = self.plugged[at].touchpad.as_mut().filter(|_| !unsure) else {
             return;
         };
         let mut meant = std::mem::take(&mut self.meant);
@@ -258,6 +318,10 @@ impl Inputs {
     }
 
     fn touched(&mut self, meant: touchpad::Out, time: Duration, out: &mut Vec<Event>) {
+        // Motion says when it was itself.
+        if !matches!(meant, touchpad::Out::Motion(_)) {
+            self.at(time, out);
+        }
         match meant {
             touchpad::Out::Motion(mm) => {
                 let by = mm.map(|v| v * config::TOUCHPAD_PIXELS_PER_MM);
@@ -275,10 +339,12 @@ impl Inputs {
                             horizontal,
                             value,
                             v120: 0,
+                            finger: true,
                         });
                     }
                 }
             }
+            touchpad::Out::ScrollEnd => out.push(Event::AxisStop),
             touchpad::Out::Gesture(gesture) => out.push(Event::Gesture(gesture)),
             touchpad::Out::Button { code, pressed } => {
                 out.push(Event::Button {
@@ -298,6 +364,7 @@ impl Inputs {
         time: Duration,
         out: &mut Vec<Event>,
     ) {
+        self.told = time;
         out.push(Event::Relative(Motion {
             time: u64::try_from(time.as_micros()).unwrap_or(u64::MAX),
             by: told,
@@ -343,6 +410,7 @@ fn wheel(plugged: &mut Plugged, wheels: [i32; 2], out: &mut Vec<Event>) {
             horizontal,
             value: (pixels * 256.0).round() as i32,
             v120: if horizontal { turned } else { -turned },
+            finger: false,
         };
         plugged.rest[axis] += turned;
         let steps = plugged.rest[axis] / WHEEL_STEP;
@@ -354,9 +422,14 @@ fn wheel(plugged: &mut Plugged, wheels: [i32; 2], out: &mut Vec<Event>) {
     }
 }
 
-/// Tells of the gesture a pad that goes or is unheard was in the middle of.
-fn cancel_gesture(pad: Option<&mut Touchpad>, out: &mut Vec<Event>) {
-    out.extend(pad.and_then(Touchpad::cancel).map(Event::Gesture));
+/// Ends the scroll or gesture a pad that goes or is unheard was in the
+/// middle of.
+fn end_touches(pad: Option<&mut Touchpad>, out: &mut Vec<Event>) {
+    let Some(pad) = pad else { return };
+    if pad.scroll_ends() {
+        out.push(Event::AxisStop);
+    }
+    out.extend(pad.cancel().map(Event::Gesture));
 }
 
 fn push_mods(mods: Mods, out: &mut Vec<Event>) {
@@ -369,5 +442,7 @@ fn push_mods(mods: Mods, out: &mut Vec<Event>) {
     });
 }
 
+#[cfg(test)]
+mod lost;
 #[cfg(test)]
 mod tests;

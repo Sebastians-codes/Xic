@@ -183,10 +183,13 @@ pub enum Order {
         pressed: bool,
     },
     /// Scrolling, in 24.8 fixed point, and a wheel's turn in 120ths of a
-    /// click.
+    /// click or that fingers did it.
     Axis {
         horizontal: bool,
         value: i32,
         v120: i32,
+        finger: bool,
     },
+    /// The fingers stopped scrolling.
+    AxisStop,
 }

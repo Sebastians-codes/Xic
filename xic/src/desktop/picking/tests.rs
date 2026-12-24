@@ -88,6 +88,7 @@ fn no_client_hears_of_input_while_picking() {
             horizontal: false,
             value: 1,
             v120: 1,
+            finger: false,
         },
     ];
     for event in events {

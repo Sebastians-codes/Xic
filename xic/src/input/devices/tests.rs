@@ -7,8 +7,8 @@ use super::*;
 use crate::input::stream::{Line, parse_line};
 use crate::input::touchpad::{Geometry, Gesture};
 
-/// The backend events a stream comes to, one a line, on a 1000x600 monitor.
-fn run(stream: &str) -> String {
+/// The devices after a stream, on a 1000x600 monitor, and its events.
+fn fed(stream: &str) -> (Inputs, Vec<Event>) {
     let mut inputs = Inputs::default();
     inputs.set_size(Size { w: 1000, h: 600 });
     let mut out = Vec::new();
@@ -21,6 +21,12 @@ fn run(stream: &str) -> String {
             None => {}
         }
     }
+    (inputs, out)
+}
+
+/// The backend events a stream comes to, one a line.
+fn run(stream: &str) -> String {
+    let (_, out) = fed(stream);
     out.iter().map(|e| format!("{e:?}\n")).collect()
 }
 
@@ -217,4 +223,25 @@ fn leaving_the_screen_mid_swipe_ends_it_cancelled_once() {
     out.clear();
     inputs.remove(pad, &mut out);
     assert_eq!(out, []);
+}
+
+#[test]
+fn a_touchpad_gone_mid_scroll_ends_it() {
+    let pad = Device {
+        major: 13,
+        minor: 75,
+    };
+    let stream = "device 13:75 touchpad 0 0 4000 2500 40 40\n\
+        13:75 1.000000 EV_ABS 47 0\n13:75 1.000000 EV_ABS 57 1\n\
+        13:75 1.000000 EV_ABS 53 1000\n13:75 1.000000 EV_ABS 54 1000\n\
+        13:75 1.000000 EV_ABS 47 1\n13:75 1.000000 EV_ABS 57 2\n\
+        13:75 1.000000 EV_ABS 53 1800\n13:75 1.000000 EV_ABS 54 1000\n\
+        13:75 1.000000 EV_SYN 0 0\n\
+        13:75 1.010000 EV_ABS 54 1200\n13:75 1.010000 EV_SYN 0 0\n";
+    let (mut inputs, out) = fed(stream);
+    let scrolls = |e: &Event| matches!(e, Event::Axis { finger: true, .. });
+    assert!(out.iter().any(scrolls), "{out:?}");
+    let mut out = Vec::new();
+    inputs.remove(pad, &mut out);
+    assert_eq!(out, [Event::AxisStop]);
 }

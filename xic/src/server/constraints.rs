@@ -5,6 +5,8 @@
 //! inhibitor is told when it is in force, but no bind of xic's yields to it:
 //! each needs Mod or is a key of its own.
 
+use std::time::Duration;
+
 use layout::{Point, Rect};
 use wire::codec::Fixed;
 use wire::proto::{
@@ -334,6 +336,8 @@ impl Server {
 
     /// Motion for the client under the pointer.
     pub fn relative_motion(&mut self, motion: Motion) {
+        // The place it leaves the pointer at is told next.
+        self.shared.happened = Some(Duration::from_micros(motion.time));
         if let Some(under) = self.shared.seat.pointer {
             self.on_client(under.hit.client, |cx| cx.send_motion(motion));
         }

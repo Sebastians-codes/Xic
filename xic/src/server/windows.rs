@@ -362,7 +362,9 @@ impl Server {
                 horizontal,
                 value,
                 v120,
-            } => self.axis(horizontal, value, v120),
+                finger,
+            } => self.axis(horizontal, value, v120, finger),
+            Order::AxisStop => self.axis_stop(),
         }
     }
 

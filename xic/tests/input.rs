@@ -360,6 +360,7 @@ fn a_scroll_goes_to_the_surface_unless_a_bind_takes_it() {
         horizontal: false,
         value: 2560,
         v120: 0,
+        finger: false,
     };
     send(&mut server, scroll);
     c.roundtrip(&mut server);
@@ -387,6 +388,7 @@ fn a_wheels_scroll_is_counted_in_120ths_and_a_fingers_is_not() {
             horizontal: false,
             value: 3840,
             v120,
+            finger: false,
         };
         send(&mut server, scroll);
         c.roundtrip(&mut server);
@@ -419,6 +421,7 @@ fn a_pointer_bound_before_version_8_is_told_no_turn_of_the_wheel() {
             horizontal: false,
             value: 3840,
             v120: 120,
+            finger: false,
         },
     );
     c.roundtrip(&mut server);

@@ -69,13 +69,12 @@ fn what_a_device_given_says_comes_out_as_keys() {
     theirs.write_all(&press(30, 1)).unwrap();
     let mut out = Vec::new();
     devices.read(&mut out, |_| true);
-    assert_eq!(
-        out,
-        [Event::Key {
-            code: 30,
-            pressed: true
-        }]
-    );
+    let down = Event::Key {
+        code: 30,
+        pressed: true,
+    };
+    // With the device's own word on when.
+    assert_eq!(out, [Event::At(Duration::from_secs(1)), down]);
     assert_eq!(devices.descriptors().count(), 1);
 }
 
@@ -199,7 +198,8 @@ fn a_device_with_nothing_to_say_is_not_read_and_one_with_something_is() {
     devices.read(&mut out, |at| at != 0);
     assert_eq!(out, []);
     devices.read(&mut out, |at| at == 0);
-    assert_eq!(out.len(), 1);
+    // The key and when it was pressed.
+    assert_eq!(out.len(), 2);
 }
 
 #[test]
@@ -209,4 +209,24 @@ fn stamps_a_trace_left_are_gone_once_reports_are_read_without_one() {
     theirs.write_all(&press(30, 1)).unwrap();
     devices.read(&mut Vec::new(), |_| true);
     assert_eq!(devices.take_stamps(), None);
+}
+
+/// A socket holds no keys, nor can it be asked: all is let go.
+#[test]
+fn a_device_that_lost_events_is_asked_what_it_holds_after_its_next_report() {
+    let (mut devices, mut theirs) = given();
+    theirs.write_all(&press(30, 1)).unwrap();
+    let mut out = Vec::new();
+    devices.read(&mut out, |_| true);
+    out.clear();
+    theirs.write_all(&events(&[(EV_SYN, 3, 0)])).unwrap();
+    devices.read(&mut out, |_| true);
+    assert_eq!(out, [], "its report has not come");
+    theirs.write_all(&events(&[(EV_SYN, 0, 0)])).unwrap();
+    devices.read(&mut out, |_| true);
+    let up = Event::Key {
+        code: 30,
+        pressed: false,
+    };
+    assert_eq!(out, [up]);
 }

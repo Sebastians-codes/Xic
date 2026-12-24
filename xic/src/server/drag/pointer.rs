@@ -170,7 +170,7 @@ impl Server {
     }
 
     fn drag_motion(&mut self, client: ClientId, at: (i32, i32)) {
-        let time = self.shared.now.as_millis() as u32;
+        let time = self.shared.stamp();
         let (x, y) = (fixed(at.0), fixed(at.1));
         self.on_client(client, |cx| {
             cx.data_devices(|cx, device| {

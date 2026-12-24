@@ -130,6 +130,12 @@ impl Devices {
             for raw in &self.raw {
                 self.inputs.feed(device, raw, out);
             }
+            if self.inputs.unsure(device) {
+                // One that will not say is taken to hold nothing.
+                let held = evdev.held().unwrap_or_default();
+                let now = self.raw.last().map_or(Duration::ZERO, |raw| raw.time);
+                self.inputs.recover(device, &held, now, out);
+            }
             if crate::latency::on() {
                 stamp(&mut self.stamps, &self.raw);
             } else {

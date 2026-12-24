@@ -120,7 +120,7 @@ fn a_third_finger_added_late_makes_it_a_swipe_without_a_jump() {
     feed.frame();
     slide(&mut feed, 2, LEFT, [0, 40]);
     feed.down(2, 12, [1960, 1240]).tool(2, false).tool(3, true);
-    assert_eq!(feed.frame(), []);
+    assert_eq!(feed.frame(), [Out::ScrollEnd]);
     let out = slide(&mut feed, 3, LEFT, [0, 200]);
     let toward = [0.0, 4.0];
     assert_eq!(

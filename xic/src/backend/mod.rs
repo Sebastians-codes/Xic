@@ -118,11 +118,18 @@ pub enum Event {
     Relative(Motion),
     /// Scrolling, in 24.8 fixed point surface units; `v120` is how far a
     /// wheel turned for it, in 120ths of a click, and 0 for what is no wheel.
+    /// What `finger`s scroll ends with an `AxisStop`.
     Axis {
         horizontal: bool,
         value: i32,
         v120: i32,
+        finger: bool,
     },
+    /// The fingers that scrolled were lifted, or do something else now.
+    AxisStop,
+    /// When what the user did next happened, by the device's own word on
+    /// `CLOCK_MONOTONIC`: it is heard of later. A `Relative` says so itself.
+    At(Duration),
     /// A swipe or pinch of the touchpad.
     Gesture(Gesture),
     /// A flip was done at this time on `CLOCK_MONOTONIC`: what follows of it

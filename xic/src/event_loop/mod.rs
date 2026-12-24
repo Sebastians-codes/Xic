@@ -400,7 +400,7 @@ impl EventLoop {
             }
             Input::Ready(id) => self.server.resume(id),
             Input::Clock(now) => {
-                self.server.shared.now = now;
+                self.server.shared.clock(now);
                 self.desktop.set_time(now);
                 self.refusing = None;
             }

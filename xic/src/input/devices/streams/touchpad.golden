@@ -7,10 +7,17 @@ Relative(Motion { time: 1020000, by: [2048, 0], raw: [2048, 0] })
 Pointer { x: 516, y: 300 }
 Relative(Motion { time: 1030000, by: [2294, 0], raw: [2048, 0] })
 Pointer { x: 524, y: 300 }
+At(1.39s)
 Button { code: 272, pressed: true }
 Button { code: 272, pressed: false }
-Axis { horizontal: false, value: 1280, v120: 0 }
-Axis { horizontal: false, value: 1280, v120: 0 }
-Axis { horizontal: false, value: 1280, v120: 0 }
+At(1.7s)
+Axis { horizontal: false, value: 1280, v120: 0, finger: true }
+At(1.71s)
+Axis { horizontal: false, value: 1280, v120: 0, finger: true }
+At(1.72s)
+Axis { horizontal: false, value: 1280, v120: 0, finger: true }
+At(1.73s)
+AxisStop
 Button { code: 273, pressed: true }
+At(1.74s)
 Button { code: 273, pressed: false }

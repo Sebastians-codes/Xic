@@ -7,6 +7,7 @@ pub mod codes;
 pub mod devices;
 #[allow(unsafe_code)]
 pub mod evdev;
+pub mod held;
 pub mod keyboard;
 pub mod keymap;
 pub mod pointer;

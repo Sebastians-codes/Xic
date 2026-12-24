@@ -156,13 +156,14 @@ impl Desktop {
     }
 
     /// A scroll the binds don't use goes to the surface under the pointer.
-    pub(super) fn scroll(&mut self, horizontal: bool, value: i32, v120: i32) {
+    pub(super) fn scroll(&mut self, horizontal: bool, value: i32, v120: i32, finger: bool) {
         let bound = !horizontal && self.wheel(true).is_some();
         if !bound {
             self.order(Order::Axis {
                 horizontal,
                 value,
                 v120,
+                finger,
             });
         }
     }

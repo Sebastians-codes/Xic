@@ -166,6 +166,12 @@ pub enum Seen {
     },
     /// A wheel's turn in 120ths of a click, of the scroll that follows.
     Clicks(i32),
+    /// What scrolls, as `wl_pointer.axis_source`.
+    Source(u32),
+    /// Nothing scrolls that way any more.
+    Stopped {
+        horizontal: bool,
+    },
     /// A type the selection's offer has.
     Offered {
         offer: u32,
@@ -305,6 +311,7 @@ pub struct TestClient {
     pub serial: u32,
     /// The same for the pointer's enter or button.
     pub pointer_serial: u32,
+    pub timed: input::Timed,
     /// The objects the server named.
     offers: Vec<(u32, Iface)>,
 }
@@ -335,6 +342,7 @@ impl TestClient {
             fds: Vec::new(),
             serial: 0,
             pointer_serial: 0,
+            timed: input::Timed::default(),
             offers: Vec::new(),
         }
     }
@@ -446,6 +454,7 @@ impl TestClient {
             if let Some(serial) = message.body.first_chunk().filter(|_| pointed) {
                 self.pointer_serial = u32::from_ne_bytes(*serial);
             }
+            self.timed.note(iface, message.opcode, message.body);
             let seen = match iface {
                 Iface::WlDataSource => input::source(object, &mut message, &mut self.fds),
                 Iface::ExtDataControlDeviceV1

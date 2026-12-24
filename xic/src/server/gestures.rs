@@ -14,7 +14,7 @@ fn fixed(value: f64) -> Fixed {
 impl Server {
     /// A gesture's next event, its distances in surface pixels.
     pub(super) fn gesture(&mut self, gesture: Gesture) {
-        let time = self.shared.now.as_millis() as u32;
+        let time = self.shared.stamp();
         let under = match gesture {
             Gesture::SwipeBegin { .. } | Gesture::PinchBegin => {
                 let under = self.shared.seat.pointer.map(|u| u.hit);

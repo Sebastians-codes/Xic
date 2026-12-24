@@ -31,6 +31,10 @@ pub struct Shared {
     pub(super) inputs: u32,
     /// The time of the last clock input.
     pub now: Duration,
+    /// When the user did what is being passed on, if a device said.
+    pub happened: Option<Duration>,
+    /// The time the last input a client was told of was given.
+    pub stamped: Duration,
     /// What clients' windows have asked of whatever arranges them.
     pub wishes: Vec<Wish>,
     /// The monitor with the keyboard's focus, by registry name.
@@ -116,6 +120,20 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// It is `now`; what comes next happened now unless a device says when.
+    pub fn clock(&mut self, now: Duration) {
+        (self.now, self.happened) = (now, None);
+    }
+
+    /// The time input passed on to a client now is given, in the protocol's
+    /// milliseconds, which wrap: when it happened if a device said, and never
+    /// ahead of now or before what was told last.
+    pub fn stamp(&mut self) -> u32 {
+        let at = self.happened.map_or(self.now, |at| at.min(self.now));
+        self.stamped = at.max(self.stamped);
+        self.stamped.as_millis() as u32
+    }
+
     /// Whether a global is there to be had.
     pub fn offers(&self, iface: wire::proto::Iface) -> bool {
         use wire::proto::Iface;

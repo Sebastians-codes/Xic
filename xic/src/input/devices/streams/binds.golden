@@ -1,27 +1,39 @@
 RepeatInfo { rate: 25, delay: 600ms }
 Modifiers(0)
 ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }
+At(1s)
 Key { code: 125, pressed: true }
 Modifiers(64)
 ModifierState { depressed: 64, latched: 0, locked: 0, group: 0 }
+At(1.03s)
 Key { code: 28, pressed: true }
+At(1.06s)
 Key { code: 28, pressed: false }
+At(1.09s)
 Key { code: 125, pressed: false }
 Modifiers(0)
 ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }
+At(1.12s)
 Key { code: 29, pressed: true }
 Modifiers(4)
 ModifierState { depressed: 4, latched: 0, locked: 0, group: 0 }
+At(1.15s)
 Key { code: 56, pressed: true }
 Modifiers(12)
 ModifierState { depressed: 12, latched: 0, locked: 0, group: 0 }
+At(1.18s)
 Key { code: 14, pressed: true }
+At(1.21s)
 Key { code: 14, pressed: false }
+At(1.24s)
 Key { code: 60, pressed: true }
+At(1.27s)
 Key { code: 60, pressed: false }
+At(1.3s)
 Key { code: 56, pressed: false }
 Modifiers(4)
 ModifierState { depressed: 4, latched: 0, locked: 0, group: 0 }
+At(1.33s)
 Key { code: 29, pressed: false }
 Modifiers(0)
 ModifierState { depressed: 0, latched: 0, locked: 0, group: 0 }

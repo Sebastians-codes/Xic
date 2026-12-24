@@ -166,7 +166,7 @@ impl Session {
     /// Something the user, the display or the clock does.
     fn happening(&mut self) {
         let at = |dice: &mut Dice| dice.below(400) as i32 - 40;
-        let event = match self.dice.below(8) {
+        let event = match self.dice.below(9) {
             0 | 1 => Event::Pointer {
                 x: at(&mut self.dice),
                 y: at(&mut self.dice),
@@ -185,7 +185,9 @@ impl Session {
                 horizontal: self.dice.one_in(2),
                 value: self.dice.below(8000) as i32 - 4000,
                 v120: self.dice.of(&[0, 120, -120]),
+                finger: self.dice.one_in(3),
             },
+            7 => Event::AxisStop,
             _ => Event::Frame,
         };
         self.server.input(Input::Backend(event));

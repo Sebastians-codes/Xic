@@ -13,6 +13,28 @@ fn whole(v: wire::codec::Fixed) -> i32 {
     v.0 / 256
 }
 
+/// When input was said to have happened, and in how many frames it came.
+#[derive(Default)]
+pub struct Timed {
+    /// The times of keys, motion, buttons, scrolls and their stops.
+    pub at: Vec<u32>,
+    pub frames: usize,
+}
+
+impl Timed {
+    pub fn note(&mut self, iface: Iface, opcode: u16, body: &[u8]) {
+        let word = match (iface, opcode) {
+            // After its serial.
+            (Iface::WlKeyboard | Iface::WlPointer, 3) => 1,
+            (Iface::WlPointer, 2 | 4 | 7) => 0,
+            (Iface::WlPointer, 5) => return self.frames += 1,
+            _ => return,
+        };
+        let words = body.as_chunks::<4>().0;
+        self.at.push(u32::from_ne_bytes(words[word]));
+    }
+}
+
 pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
     match iface {
         Iface::WlPointer => match wl_pointer::Event::parse(opcode, args).unwrap() {
@@ -42,6 +64,10 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
                 pressed: state == wl_pointer::button_state::PRESSED,
             }),
             wl_pointer::Event::AxisValue120 { value120, .. } => Some(Seen::Clicks(value120)),
+            wl_pointer::Event::AxisSource { axis_source } => Some(Seen::Source(axis_source)),
+            wl_pointer::Event::AxisStop { axis, .. } => Some(Seen::Stopped {
+                horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,
+            }),
             wl_pointer::Event::Axis { axis, value, .. } => Some(Seen::Axis {
                 horizontal: axis == wl_pointer::axis::HORIZONTAL_SCROLL,
                 value: value.0,

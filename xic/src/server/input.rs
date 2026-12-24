@@ -27,6 +27,9 @@ pub struct Seat {
     pub press: Option<(ClientId, u32)>,
     /// The button of that press.
     pub pressed: u32,
+    /// Whether fingers scrolled the surface under the pointer and have not
+    /// stopped: vertically, horizontally.
+    pub scrolled: [bool; 2],
     /// The client of the latest press, until the keyboard is moved to
     /// another or the user types into one: the one the user clicked on and
     /// has not left since.
@@ -44,6 +47,7 @@ impl Default for Seat {
             gesture: None,
             press: None,
             pressed: 0,
+            scrolled: [false; 2],
             clicked: None,
         }
     }
@@ -113,7 +117,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn each_pointer(
+    pub(super) fn each_pointer(
         &mut self,
         mut send: impl FnMut(&mut Self, u32) -> Result<(), Fault>,
     ) -> Result<(), Fault> {
@@ -131,7 +135,7 @@ impl Cx<'_> {
 
     fn key(&mut self, code: u32, pressed: bool) -> Result<(), Fault> {
         let serial = self.input_serial();
-        let time = self.shared.now.as_millis() as u32;
+        let time = self.shared.stamp();
         let state = match pressed {
             true => wl_keyboard::key_state::PRESSED,
             false => wl_keyboard::key_state::RELEASED,
@@ -306,6 +310,8 @@ impl Server {
         self.shared.seat.pointer = now;
         let name = |u: Under| (u.hit.client, u.hit.surface);
         if before.map(name) != now.map(name) {
+            // What scrolls from here on is another surface.
+            self.shared.seat.scrolled = [false; 2];
             if !self.shared.paced {
                 self.reset_cursor();
             }
@@ -316,7 +322,7 @@ impl Server {
                 self.on_client(new.hit.client, |cx| cx.pointer_crossed(new, true));
             }
         } else if let Some(new) = now.filter(|n| before.map(|b| b.at) != Some(n.at)) {
-            let time = self.shared.now.as_millis() as u32;
+            let time = self.shared.stamp();
             let (x, y) = new.at;
             self.on_client(new.hit.client, |cx| {
                 cx.each_pointer(|cx, object| {
@@ -357,7 +363,7 @@ impl Server {
         if pressed {
             self.readmit(under.hit);
         }
-        let time = self.shared.now.as_millis() as u32;
+        let time = self.shared.stamp();
         let state = match pressed {
             true => wl_pointer::button_state::PRESSED,
             false => wl_pointer::button_state::RELEASED,
@@ -386,30 +392,5 @@ impl Server {
         if !hit.is_some_and(|h| h.popup && holder == Some(h.client)) {
             self.end_grab();
         }
-    }
-
-    pub(super) fn axis(&mut self, horizontal: bool, value: i32, v120: i32) {
-        let Some(under) = self.shared.seat.pointer else {
-            return;
-        };
-        let time = self.shared.now.as_millis() as u32;
-        let axis = match horizontal {
-            true => wl_pointer::axis::HORIZONTAL_SCROLL,
-            false => wl_pointer::axis::VERTICAL_SCROLL,
-        };
-        self.on_client(under.hit.client, |cx| {
-            cx.each_pointer(|cx, object| {
-                // A wheel's turn, from the version that counts it in 120ths.
-                let counts = cx.objects.get(object).is_some_and(|o| o.version >= 8);
-                if v120 != 0 && counts {
-                    cx.send(object, |out| {
-                        wl_pointer::ev::axis_value120(out, object, axis, v120)
-                    })?;
-                }
-                cx.send(object, |out| {
-                    wl_pointer::ev::axis(out, object, time, axis, Fixed(value))
-                })
-            })
-        });
     }
 }

@@ -7,6 +7,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
 
 use super::codes::*;
+use super::held::{Held, SLOTS, Touch};
 use super::touchpad::Geometry;
 use crate::log::Level;
 
@@ -20,11 +21,24 @@ const BATCH: usize = 64;
 /// `_IOW('E', 0xa0, int)`: which clock stamps the events.
 const EVIOCSCLOCKID: libc::c_ulong = (1 << 30) | (4 << 16) | (0x45 << 8) | 0xa0;
 
+/// `_IOR('E', number, size bytes)`.
+const fn reads(number: u16, size: usize) -> libc::c_ulong {
+    (2 << 30) | ((size as libc::c_ulong) << 16) | (0x45 << 8) | number as libc::c_ulong
+}
+
 /// `_IOR('E', 0x40 + axis, struct input_absinfo)`.
 fn eviocgabs(axis: u16) -> libc::c_ulong {
-    let size = std::mem::size_of::<libc::input_absinfo>() as libc::c_ulong;
-    (2 << 30) | (size << 16) | (0x45 << 8) | (0x40 + libc::c_ulong::from(axis))
+    reads(0x40 + axis, std::mem::size_of::<libc::input_absinfo>())
 }
+
+/// Which keys are down, a bit for each.
+const EVIOCGKEY: libc::c_ulong = reads(0x18, std::mem::size_of::<Keys>());
+/// One axis of every touch: `struct input_mt_request_layout`, the axis's
+/// code and then a value for each slot.
+const EVIOCGMTSLOTS: libc::c_ulong = reads(0x0a, std::mem::size_of::<Slots>());
+
+type Keys = [u8; super::held::KEY_BYTES];
+type Slots = [i32; 1 + SLOTS];
 
 #[derive(Debug)]
 pub struct Evdev {
@@ -110,6 +124,47 @@ impl Evdev {
         })
     }
 
+    /// What it has down and touching it now, a touchpad's touches included.
+    /// Its key events not yet read are gone after this: all it holds is here.
+    pub fn held(&self) -> io::Result<Held> {
+        let mut held = Held::default();
+        // SAFETY: EVIOCGKEY writes at most the bytes its number names, the
+        // size of `keys`, which lives for the call.
+        let done = unsafe { libc::ioctl(self.fd.as_raw_fd(), EVIOCGKEY, &mut held.keys) };
+        if done < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let touches = self.slots(ABS_MT_TRACKING_ID);
+        if let Some(ids) = touches {
+            let axis = |axis| self.slots(axis).unwrap_or_default();
+            let (x, y) = (axis(ABS_MT_POSITION_X), axis(ABS_MT_POSITION_Y));
+            let tools = axis(ABS_MT_TOOL_TYPE);
+            held.touches = std::array::from_fn(|i| {
+                (ids[i] >= 0).then_some(Touch {
+                    id: ids[i],
+                    at: [x[i], y[i]],
+                    palm: tools[i] == MT_TOOL_PALM,
+                })
+            });
+            let slot = self.axis(ABS_MT_SLOT).map_or(0, |slot| slot.value);
+            held.slot = usize::try_from(slot).unwrap_or(SLOTS);
+        }
+        Ok(held)
+    }
+
+    /// An axis of each touch; `None` for a device that has none.
+    fn slots(&self, axis: u16) -> Option<[i32; SLOTS]> {
+        // A device with fewer slots leaves the rest: no touch, for the ids.
+        let mut values: Slots = [-1; 1 + SLOTS];
+        values[0] = i32::from(axis);
+        // SAFETY: EVIOCGMTSLOTS reads the code and writes at most the values
+        // its number has room for, all within `values`, which lives for the
+        // call.
+        let done = unsafe { libc::ioctl(self.fd.as_raw_fd(), EVIOCGMTSLOTS, &mut values) };
+        let [_, slots @ ..] = values;
+        (done >= 0).then_some(slots)
+    }
+
     /// Appends what the device has said since; `false` once it is gone.
     pub fn read(&mut self, into: &mut Vec<Raw>) -> io::Result<bool> {
         loop {
@@ -169,10 +224,13 @@ mod tests {
     }
 
     #[test]
-    fn the_absinfo_request_is_the_kernels() {
+    fn the_requests_are_the_kernels() {
         // EVIOCGABS(ABS_MT_POSITION_X), as linux/input.h makes it.
         assert_eq!(eviocgabs(ABS_MT_POSITION_X), 0x8018_4575);
         assert_eq!(EVIOCSCLOCKID, 0x4004_45a0);
+        // EVIOCGKEY(96) and EVIOCGMTSLOTS(24).
+        assert_eq!(EVIOCGKEY, 0x8060_4518);
+        assert_eq!(EVIOCGMTSLOTS, 0x8018_450a);
     }
 
     #[test]

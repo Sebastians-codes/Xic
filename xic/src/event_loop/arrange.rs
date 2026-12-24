@@ -79,7 +79,10 @@ pub(super) fn moves_only(input: &Input) -> bool {
     match input {
         Input::Clock(_) => true,
         Input::Backend(event) | Input::Monitor(_, event) => {
-            matches!(event, Event::Pointer { .. } | Event::Relative(_))
+            matches!(
+                event,
+                Event::Pointer { .. } | Event::Relative(_) | Event::At(_)
+            )
         }
         _ => false,
     }

@@ -272,6 +272,17 @@ to the system log (`journalctl`, as `xwayland-satell`), not to standard error,
 and ends whenever Xwayland does: with status 0, or by a panic (101) where it
 notices first that a connection broke.
 
+## Input from devices
+
+What a device says carries the device's own time: `Event::At` comes before
+what it dates (a `Motion` has its own), and `Shared::stamp` gives clients that
+time, never ahead of now nor before one told already. A touchpad's scroll is
+the fingers' (`axis_source`) and ends with `Event::AxisStop` as they lift, told
+for both axes in one frame: Chromium starts its fling at the first stop and
+ends it at a second. A device whose queue ran over (`SYN_DROPPED`) is asked
+what it holds down (`Evdev::held`), and only the difference is played
+(`Inputs::recover`): a key let go meanwhile would stay down for good.
+
 ## Input latency
 
 `scripts/measure-game.sh NAME` measures the live session during a game: its

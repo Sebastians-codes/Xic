@@ -25,6 +25,10 @@ impl EventLoop {
             }
             return;
         }
+        if let Event::At(at) = event {
+            self.server.shared.happened = Some(at);
+            return;
+        }
         let event = self.desktop.in_logical(number, event);
         if event.from_the_user() {
             self.server.user_active();

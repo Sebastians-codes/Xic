@@ -122,6 +122,7 @@ fn typing_hides_it_at_once_and_motion_a_button_or_a_scroll_shows_it() {
                     horizontal: false,
                     value: 2560,
                     v120: 120,
+                    finger: false,
                 },
             )
         },

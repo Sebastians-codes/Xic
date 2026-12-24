@@ -259,3 +259,47 @@ fn without_a_resolution_the_pad_is_taken_to_be_a_hundred_millimetres_wide() {
     pad.frame(t, false, &mut out);
     assert_eq!(out, [Out::Motion([1.0, 0.0])]);
 }
+
+#[test]
+fn a_scroll_ends_once_as_a_finger_lifts_and_a_still_one_goes_on() {
+    let mut feed = Feed::new();
+    feed.down(0, 1, [1000, 1000])
+        .down(1, 2, [1800, 1000])
+        .frame();
+    let scroll = |out: &[Out]| matches!(out, [Out::Scroll(_)]);
+    assert!(scroll(
+        &feed.to(0, [1000, 1200]).to(1, [1800, 1200]).frame()
+    ));
+    assert_eq!(feed.frame(), [], "they rest");
+    assert!(scroll(
+        &feed.to(0, [1000, 1300]).to(1, [1800, 1300]).frame()
+    ));
+    assert_eq!(feed.up(1).frame(), [Out::ScrollEnd]);
+    assert_eq!(feed.up(0).frame(), []);
+}
+
+#[test]
+fn a_scroll_ends_as_a_third_finger_joins_or_the_pad_is_pressed() {
+    for third in [true, false] {
+        let mut feed = Feed::new();
+        feed.down(0, 1, [1000, 1000])
+            .down(1, 2, [1800, 1000])
+            .frame();
+        feed.to(0, [1000, 1200]).to(1, [1800, 1200]).frame();
+        let out = match third {
+            true => feed.down(2, 3, [2600, 1200]).frame(),
+            false => feed.click(true).frame(),
+        };
+        assert!(out.contains(&Out::ScrollEnd), "{out:?}");
+    }
+}
+
+#[test]
+fn what_never_scrolled_has_no_end() {
+    let mut feed = Feed::new();
+    let mut out = feed.down(0, 1, [1000, 1000]).frame();
+    out.extend(feed.to(0, [1100, 1000]).frame());
+    out.extend(feed.down(1, 2, [1800, 1000]).frame());
+    out.extend(feed.up(0).up(1).frame());
+    assert!(!out.contains(&Out::ScrollEnd), "{out:?}");
+}
