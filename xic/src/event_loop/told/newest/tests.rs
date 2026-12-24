@@ -58,7 +58,7 @@ fn fast() -> Played {
 #[test]
 fn accepts_a_game_whose_frames_go_to_waste_until_just_before_the_refresh() {
     let played = fast();
-    assert_eq!(played.until(), Some(played.at + PERIOD - RESERVE));
+    assert_eq!(played.until(), Some(played.at + PERIOD - FLIP));
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn a_refresh_missed_alone_changes_nothing() {
         // Heard of nothing for so long, it was not waiting for a refresh.
         played.refresh(3, STRAIGHT, Duration::ZERO);
     }
-    assert_eq!(played.newest.reserve, RESERVE);
+    assert_eq!(played.newest.reserve, FLIP);
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn refreshes_missed_again_and_again_keep_more_of_each_and_then_give_it_up() {
     let mut played = fast();
     played.refresh(3, STRAIGHT, PERIOD);
     played.refresh(3, STRAIGHT, PERIOD);
-    assert!(played.newest.reserve > RESERVE);
+    assert!(played.newest.reserve > FLIP);
     assert!(played.until().is_some());
     (0..10).for_each(|_| played.refresh(3, STRAIGHT, PERIOD));
     assert_eq!(played.until(), None);

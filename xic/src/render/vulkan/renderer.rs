@@ -31,6 +31,7 @@ use crate::render::scene::Scene;
 use crate::surface::dmabuf::Offered;
 
 mod capture;
+mod drawn;
 mod kept;
 mod rects;
 
@@ -77,6 +78,7 @@ pub struct Renderer {
     target: u32,
     /// A submitted frame has not been waited for.
     drawing: bool,
+    took: Option<Duration>,
     reads_clients: bool,
     /// A submission or its wait failed: the fence may still be in use, so
     /// nothing more may be submitted.
@@ -130,6 +132,7 @@ impl Renderer {
             imported: Vec::new(),
             target: 0,
             drawing: false,
+            took: None,
             reads_clients: false,
             broken: false,
         })
@@ -462,8 +465,9 @@ impl Renderer {
         self.checked(waited)?;
         self.textures.trim();
         self.kept.finished();
-        let ns = self.commands.drawing_ns(&self.device)?;
-        Ok(Some(Duration::from_nanos(ns)))
+        let took = Duration::from_nanos(self.commands.drawing_ns(&self.device)?);
+        self.note_drawn(took);
+        Ok(Some(took))
     }
 
     /// The pixels of the last offscreen frame, `0xAARRGGBB`.

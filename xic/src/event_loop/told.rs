@@ -7,17 +7,18 @@
 use std::time::Duration;
 
 use super::{Backend, EventLoop};
+use crate::log::Level;
+use crate::server::Shown;
 
+mod drawing;
 mod newest;
 
-/// What of a refresh is kept for making the picture: a third, and never less
-/// than this.
-const COMPOSE: Duration = Duration::from_millis(4);
+/// What the kernel is given to flip in, before a refresh.
+const FLIP: Duration = Duration::from_millis(2);
 
-/// How long after a refresh its clients may take, at `millihertz`.
-fn patience(millihertz: i32) -> Duration {
-    let refresh = Duration::from_nanos(1_000_000_000_000 / u64::from(millihertz.max(1) as u32));
-    refresh.saturating_sub((refresh / 3).max(COMPOSE))
+/// From one refresh to the next, at `millihertz`.
+fn period(millihertz: i32) -> Duration {
+    Duration::from_nanos(1_000_000_000_000 / u64::from(millihertz.max(1) as u32))
 }
 
 #[derive(Debug, Default)]
@@ -31,6 +32,10 @@ pub(super) struct Told {
     holding: Option<Duration>,
     /// Of games that draw faster than their monitor refreshes.
     newest: newest::Newests,
+    /// How long pictures take to make.
+    drawing: drawing::Drawing,
+    /// What the CPU did for the latest.
+    cpu: Duration,
 }
 
 impl Told {
@@ -69,10 +74,36 @@ impl EventLoop {
         // picture has no more time for that.
         let found = self.told.flipped.iter().position(|&(n, _)| n == number);
         let flipped = found.map_or(now, |at| self.told.flipped.swap_remove(at).1);
-        let until = flipped + patience(monitor.refresh());
+        let period = period(monitor.refresh());
+        let kept = self.told.drawing.kept(number, period);
+        let until = flipped + period.saturating_sub(kept);
         let waits = !matches!(self.backend, Backend::Nested(_)) && until > now;
         if waits && self.server.awaited(self.beat(number)) {
             self.told.until.push((number, until));
+        }
+    }
+
+    /// Making a picture took the CPU `cpu`, and the GPU `gpu` for the last one
+    /// it has finished, if any since this was last said.
+    pub fn drew(&mut self, cpu: Duration, gpu: Option<Duration>) {
+        let before = std::mem::replace(&mut self.told.cpu, cpu);
+        if let Some(gpu) = gpu {
+            self.told.drawing.learn(before + gpu);
+        }
+    }
+
+    /// Picture `picture` of monitor `number` was made.
+    pub(super) fn picture_made(&mut self, number: u32, picture: u32) {
+        let now = self.server.shared.now;
+        self.told.drawing.made(number, picture, now);
+        self.newest_made(number);
+    }
+
+    /// The display showed it.
+    pub(super) fn picture_shown(&mut self, number: u32, picture: u32, shown: Shown) {
+        self.newest_shown(number, shown);
+        if self.told.drawing.shown(number, picture, shown) {
+            crate::log!(Level::Debug, "monitor {number}: {:?}", self.told.drawing);
         }
     }
 

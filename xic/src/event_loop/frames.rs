@@ -126,7 +126,7 @@ impl EventLoop {
                 self.latency
                     .mark("composed", format_args!("{picture} {number}"));
                 self.server.composed(picture, on);
-                self.newest_made(number);
+                self.picture_made(number, picture);
             }
             Event::Covered => self.server.lock_drawn(number),
             // A cover it showed has to be shown again.
@@ -148,7 +148,7 @@ impl EventLoop {
                     sequence,
                     flags,
                 };
-                self.newest_shown(number, shown);
+                self.picture_shown(number, picture, shown);
                 self.server.lock_answered(number, picture, true);
                 self.server.answered(picture, Some(shown), on);
             }
@@ -329,7 +329,8 @@ impl EventLoop {
     /// Takes monitor `number`'s picture and hands it to the backend; whether
     /// it went out. `waiting` says clients wait for the next refresh.
     fn draw(&mut self, number: u32, waiting: bool) -> io::Result<bool> {
-        // The clock is only read for the overlay.
+        let began = self.now();
+        // This clock is only read for the overlay.
         let started = self.desktop.overlay_shown().then(cpu_time::thread);
         let mut scene = std::mem::take(&mut self.scene);
         self.compose_shown(number, &mut scene, false);
@@ -354,6 +355,9 @@ impl EventLoop {
             let cost = cpu_time::thread().saturating_sub(started);
             self.desktop.frame_cost(cost);
         }
+        let cpu = self.now().saturating_sub(began);
+        let gpu = self.backend.take_drawn();
+        self.drew(cpu, gpu);
         if presented == Presented::Later {
             self.backend.later(&mut self.desktop);
         }

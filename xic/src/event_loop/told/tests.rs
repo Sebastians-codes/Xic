@@ -1,5 +1,12 @@
 use super::*;
 
+/// How long after a refresh its clients may take, at `millihertz`, before it
+/// is known how long pictures take.
+fn patience(millihertz: i32) -> Duration {
+    let period = period(millihertz);
+    period.saturating_sub(drawing::Drawing::default().kept(0, period))
+}
+
 #[test]
 fn accepts_most_of_a_slow_refresh_for_clients_to_draw_in() {
     let at_60 = patience(60_000);

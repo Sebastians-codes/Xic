@@ -22,6 +22,10 @@ struct Display {
     /// The picture on its way, and whether someone waits for the refresh.
     pending: Option<(u32, bool)>,
     pictures: u32,
+    /// What making one takes.
+    drawing: Duration,
+    /// Refreshes that came with something drawn that no picture held yet.
+    behind: u32,
     want: bool,
     /// Something was committed that no picture holds.
     stale: bool,
@@ -36,6 +40,8 @@ impl Display {
             refresh,
             pending: None,
             pictures: 0,
+            drawing: Duration::from_millis(3),
+            behind: 0,
             want: false,
             stale: false,
             now: Duration::ZERO,
@@ -67,12 +73,14 @@ impl Display {
         self.pictures += 1;
         self.pending = Some((self.pictures, waiting));
         (self.stale, self.want) = (false, false);
+        server.drew(Duration::ZERO, Some(self.drawing));
         server.input(Input::Backend(Event::Composed {
             picture: self.pictures,
         }));
     }
 
     fn flip(&mut self, server: &mut EventLoop) {
+        self.behind += u32::from(self.stale);
         if let Some((picture, again)) = self.pending.take() {
             let at = self.now;
             self.now += self.late;
@@ -258,6 +266,21 @@ fn a_client_too_slow_at_165_hz_does_not_hold_the_others_up() {
     let slow = Duration::from_millis(5);
     let (drawn, pictures) = Bench::new(AT_165, &[SOON, slow]).count();
     assert_eq!((drawn[0], pictures), (60, 60));
+}
+
+#[test]
+fn quick_pictures_leave_a_slower_client_time_for_the_same_refresh() {
+    let behind = |drawing| {
+        let mut bench = Bench::new(AT_165, &[SOON, Duration::from_millis(3)]);
+        bench.display.drawing = drawing;
+        bench.count();
+        let before = bench.display.behind;
+        assert_eq!(bench.count().0, vec![60, 60]);
+        bench.display.behind - before
+    };
+    assert_eq!(behind(Duration::from_micros(500)), 0);
+    // Slower ones need the time themselves: every frame is a refresh late.
+    assert_eq!(behind(Duration::from_millis(3)), 80);
 }
 
 #[test]

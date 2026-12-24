@@ -257,6 +257,15 @@ impl Backend {
         }
     }
 
+    /// What the GPU took for the last picture it finished, once; `None` where
+    /// that is not known, or nothing waits for a refresh.
+    pub(super) fn take_drawn(&mut self) -> Option<Duration> {
+        match self {
+            Backend::Headless(_) | Backend::Nested(_) => None,
+            Backend::Tty(drm) => drm.take_drawn(),
+        }
+    }
+
     /// Whether a frame is reading clients' dmabufs with nothing to tell them
     /// when it is done; `None` where no frame is drawn.
     pub(super) fn reading(&self) -> Option<bool> {

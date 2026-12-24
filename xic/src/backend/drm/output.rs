@@ -318,6 +318,11 @@ impl Drm {
         self.gpu.fence.as_ref().filter(|_| fresh).map(AsFd::as_fd)
     }
 
+    /// What the GPU took for the last picture it finished, once.
+    pub fn take_drawn(&mut self) -> Option<Duration> {
+        self.gpu.renderer.take_drawn()
+    }
+
     pub fn reads_clients(&self) -> bool {
         self.gpu.renderer.reads_clients()
     }

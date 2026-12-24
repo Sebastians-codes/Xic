@@ -9,14 +9,12 @@ use std::time::Duration;
 
 use wire::proto::wp_presentation_feedback::kind;
 
+use super::FLIP;
 use crate::config;
 use crate::event_loop::{Backend, EventLoop};
 use crate::log::Level;
 use crate::render::scene::SurfaceKey;
 use crate::server::Shown;
-
-/// What of a refresh is kept for the kernel to flip in, at first.
-const RESERVE: Duration = Duration::from_millis(2);
 
 /// How many more frames than refreshes a game has to draw. One hardly faster
 /// than the display has none to spare: with its newest shown, a refresh would
@@ -64,7 +62,7 @@ impl Newest {
             late: false,
             meant: None,
             missed: None,
-            reserve: RESERVE,
+            reserve: FLIP,
         }
     }
 
@@ -136,13 +134,13 @@ impl EventLoop {
     }
 
     /// A picture of monitor `number` was made.
-    pub(in crate::event_loop) fn newest_made(&mut self, number: u32) {
+    pub(super) fn newest_made(&mut self, number: u32) {
         let game = self.game_on(number);
         self.told.newest.on(number).made(game);
     }
 
     /// The display showed it.
-    pub(in crate::event_loop) fn newest_shown(&mut self, number: u32, shown: Shown) {
+    pub(super) fn newest_shown(&mut self, number: u32, shown: Shown) {
         let newest = self.told.newest.on(number);
         let before = newest.reserve;
         newest.shown(shown);

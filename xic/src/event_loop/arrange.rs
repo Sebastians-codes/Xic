@@ -6,6 +6,7 @@ use layout::Point;
 
 use super::{EventLoop, Input};
 use crate::backend::Event;
+use crate::log::Level;
 
 /// What the last arranging left. While only time passes and the pointer
 /// moves, as a mouse has it a thousand times a second and more, windows and
@@ -22,9 +23,44 @@ pub(super) struct Rest {
     /// last waited, and when all were last asked about.
     closed: bool,
     asked: Duration,
+    /// How often the arranging under way went round, and whether the last
+    /// one stopped with more to do.
+    turns: u32,
+    unfinished: bool,
+    /// Whether the one before it did.
+    before: bool,
 }
 
+/// How often one arranging goes round at most: a few times is common. The
+/// rest is the next turn's, so that nothing a client finds to ask keeps the
+/// loop from the keyboard and the other clients.
+const ROUNDS: u32 = 100;
+
 impl Rest {
+    /// An arranging begins.
+    fn begin(&mut self) {
+        self.before = std::mem::take(&mut self.unfinished);
+        self.turns = 0;
+    }
+
+    /// Whether the arranging under way, with more to do, goes round again.
+    fn goes_round(&mut self) -> bool {
+        self.turns += 1;
+        self.unfinished = self.turns >= ROUNDS;
+        if self.unfinished {
+            self.disturb();
+            if !self.before {
+                crate::log!(Level::Warn, "windows and clients went round {ROUNDS} times");
+            }
+        }
+        !self.unfinished
+    }
+
+    /// Whether the last arranging left more to do, which no socket tells of.
+    pub fn unfinished(&self) -> bool {
+        self.unfinished
+    }
+
     /// Something other than time and the pointer may have changed.
     pub fn disturb(&mut self) {
         self.rounds = 0;
@@ -111,74 +147,8 @@ impl EventLoop {
     /// The same where every change since the last time was an input, or
     /// disturbed `rest`.
     pub(super) fn arrange_again(&mut self) {
-        let now = self.server.shared.now;
-        loop {
-            // A locker hears of its lock once every monitor shows the cover.
-            let monitors = self.desktop.monitors().map(|m| m.number());
-            self.server.lock_confirm(monitors);
-            // First: what was asked is judged by whether the screen is locked
-            // now, also when the lock came in the same read.
-            self.desktop.set_locked(self.server.locked());
-            // Windows closing from now on are kept to fade out.
-            self.server.shared.remains.keep = self.desktop.animations();
-            std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
-            let mut news = !self.wishes.is_empty();
-            for wish in self.wishes.drain(..) {
-                self.desktop.wish(wish, now);
-            }
-            for asked in self.server.shared.ipc.take_sets() {
-                news = true;
-                if let Err(why) = self.desktop.shell_set(&asked.name, &asked.value) {
-                    self.server.refuse_set(&asked, &why);
-                }
-            }
-            news |= self.tell_monitors();
-            let desktop = &self.desktop;
-            if self.server.arrange_layers(|name| desktop.cover(name)) {
-                news = true;
-                for (name, work) in self.server.work_areas() {
-                    self.desktop.set_work_area(name, work);
-                }
-            }
-            // Read once, as an overview opens: what bars do later moves nothing.
-            let wanting = self.desktop.overview_wants_room();
-            if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
-                self.desktop.set_overview_room(room);
-            }
-            let wanting = self.desktop.pin_wants_room();
-            if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
-                self.desktop.set_pin_room(room);
-            }
-            self.desktop.follow_pin();
-            self.desktop.take_orders(&mut self.orders);
-            news |= !self.orders.is_empty();
-            for order in self.orders.drain(..) {
-                self.server.obey(order);
-            }
-            self.server.shared.new_window = self.desktop.new_window_sizes();
-            self.server.set_blur(self.desktop.blurs());
-            let look = self.rest.look(self.desktop.applied(), news);
-            self.place_windows(look);
-            self.server.settle_seat();
-            self.desktop.set_locked(self.server.locked());
-            self.desktop.set_grabbed(self.server.grabbed());
-            self.server.settle_idle();
-            self.server.serve_clipboard();
-            self.server.serve_foreign();
-            self.aim(look == Look::Nothing);
-            self.server.tell();
-            // A refresh, a window leaving sight or time passing may free
-            // held commits.
-            let released = self.server.release_waits();
-            if released {
-                // What they mapped is yet to hear where it is.
-                self.rest.disturb();
-            }
-            // Telling a client can fail it, and its windows then leave.
-            if !released && self.server.shared.wishes.is_empty() {
-                break;
-            }
-        }
+        self.rest.begin();
+        while self.arrange_once() && self.rest.goes_round() {}
         self.rest.rounds = self.rest.rounds.saturating_add(1);
         // Nested, the host switches terminals and layouts: nobody else would
         // take what the keys asked of the session.
@@ -194,6 +164,74 @@ impl EventLoop {
         self.heed_hiding();
         self.tell_host();
         self.heed_pointer();
+    }
+
+    /// Passes on once what each has to say; whether either has more.
+    fn arrange_once(&mut self) -> bool {
+        let now = self.server.shared.now;
+        // A locker hears of its lock once every monitor shows the cover.
+        let monitors = self.desktop.monitors().map(|m| m.number());
+        self.server.lock_confirm(monitors);
+        // First: what was asked is judged by whether the screen is locked
+        // now, also when the lock came in the same read.
+        self.desktop.set_locked(self.server.locked());
+        // Windows closing from now on are kept to fade out.
+        self.server.shared.remains.keep = self.desktop.animations();
+        std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
+        let mut news = !self.wishes.is_empty();
+        for wish in self.wishes.drain(..) {
+            self.desktop.wish(wish, now);
+        }
+        for asked in self.server.shared.ipc.take_sets() {
+            news = true;
+            if let Err(why) = self.desktop.shell_set(&asked.name, &asked.value) {
+                self.server.refuse_set(&asked, &why);
+            }
+        }
+        news |= self.tell_monitors();
+        let desktop = &self.desktop;
+        if self.server.arrange_layers(|name| desktop.cover(name)) {
+            news = true;
+            for (name, work) in self.server.work_areas() {
+                self.desktop.set_work_area(name, work);
+            }
+        }
+        // Read once, as an overview opens: what bars do later moves nothing.
+        let wanting = self.desktop.overview_wants_room();
+        if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
+            self.desktop.set_overview_room(room);
+        }
+        let wanting = self.desktop.pin_wants_room();
+        if let Some(room) = wanting.and_then(|c| self.server.overview_room(c)) {
+            self.desktop.set_pin_room(room);
+        }
+        self.desktop.follow_pin();
+        self.desktop.take_orders(&mut self.orders);
+        news |= !self.orders.is_empty();
+        for order in self.orders.drain(..) {
+            self.server.obey(order);
+        }
+        self.server.shared.new_window = self.desktop.new_window_sizes();
+        self.server.set_blur(self.desktop.blurs());
+        let look = self.rest.look(self.desktop.applied(), news);
+        self.place_windows(look);
+        self.server.settle_seat();
+        self.desktop.set_locked(self.server.locked());
+        self.desktop.set_grabbed(self.server.grabbed());
+        self.server.settle_idle();
+        self.server.serve_clipboard();
+        self.server.serve_foreign();
+        self.aim(look == Look::Nothing);
+        self.server.tell();
+        // A refresh, a window leaving sight or time passing may free
+        // held commits.
+        let released = self.server.release_waits();
+        if released {
+            // What they mapped is yet to hear where it is.
+            self.rest.disturb();
+        }
+        // Telling a client can fail it, and its windows then leave.
+        released || !self.server.shared.wishes.is_empty()
     }
 
     /// Tells the server where each window is, and clients which monitor their
@@ -270,6 +308,26 @@ mod tests {
         let mut rest = settled();
         rest.disturb();
         assert_eq!(rest.look(7, false), Look::Asked);
+    }
+
+    #[test]
+    fn accepts_going_round_as_often_as_a_burst_takes() {
+        let mut rest = settled();
+        rest.begin();
+        assert!((1..ROUNDS).all(|_| rest.goes_round()));
+        assert!(!rest.unfinished());
+    }
+
+    #[test]
+    fn rejects_going_round_without_end_and_leaves_the_rest_to_the_next_turn() {
+        let mut rest = settled();
+        rest.begin();
+        let rounds = (0..).take_while(|_| rest.goes_round()).count();
+        assert_eq!(rounds, ROUNDS as usize - 1);
+        assert!(rest.unfinished());
+        assert_eq!(rest.look(7, false), Look::Asked, "looked at again");
+        rest.begin();
+        assert!(!rest.unfinished());
     }
 
     #[test]

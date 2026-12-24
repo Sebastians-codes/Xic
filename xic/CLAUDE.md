@@ -188,7 +188,9 @@ plugins, no scripting. Features are switched by `const` bools in
   one, or time passing, `arrange` leaves out windows, surfaces and an unmoved
   pointer that are where they were (`event_loop/arrange.rs`, `Rest`). What
   changes them another way than through an input calls `arrange`, not
-  `arrange_again`, and a source that does says `inputs_only: false`. The layout
+  `arrange_again`, and a source that does says `inputs_only: false`. It goes
+  round at most 100 times, and leaves the rest to the next turn, which is due
+  at once. The layout
   changes only through `Desktop::apply`, which counts. Nor does a client's
   commit move a window: where the windows are is looked up again only after an
   action or news, and otherwise only the surfaces of clients that sent
@@ -254,10 +256,15 @@ while it waits to or has.
 
 A tty monitor takes one picture a refresh, so one made before every client the
 refresh told to draw has committed leaves the late ones at half the rate. The
-picture waits for them (`event_loop/told.rs`), at most until a third of the
-refresh, and 4 ms or more, is left to make it in, counted from the flip's own
-time (`Event::Flipped`) however late it is heard of; never under a fullscreen
-window, nor while a screenshot is picked, and nested not at all. `tests/flip_pacing.rs` plays such a display.
+picture waits for them (`event_loop/told.rs`), at most until what is kept to
+make it in is left, counted from the flip's own time (`Event::Flipped`) however
+late it is heard of; never under a fullscreen window, nor while a screenshot is
+picked, and nested not at all. Kept (`told/drawing.rs`) is 2 ms to flip in and
+what the pictures before took on the CPU and the GPU, at most a third of the
+refresh or 4 ms, which it is until enough were drawn; more only once pictures
+made in time are shown late. `tests/flip_pacing.rs` plays such a display.
+Clients are told at the refresh, not later: that would show newer input at
+60 Hz, but cost a frame each time one takes longer than it did before (xidian).
 
 A game scanned out that draws faster than the display has its picture made
 late instead (`event_loop/told/newest.rs`), of its newest frame: 2 ms before the
