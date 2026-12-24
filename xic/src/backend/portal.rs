@@ -1,7 +1,8 @@
 //! The socket made for the screen-share portal: it and the programs it starts
 //! (a screenshot taker, a chooser) find it as their `WAYLAND_DISPLAY`, and
 //! may capture the screen through it. A folder only its owner can enter
-//! holds it; whoever runs as that user and finds it is let in too.
+//! holds it; who of that user's programs is let in, `event_loop/portal.rs`
+//! says.
 
 use std::fs::{self, DirBuilder};
 use std::io;

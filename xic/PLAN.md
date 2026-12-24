@@ -202,8 +202,9 @@ scene is built for them from M3 so adding them later isn't a rewrite:
   screenshots and choose a monitor: they get as `WAYLAND_DISPLAY` a
   listening socket of its own in an owner-only folder
   (`xic-<wayland name>-portal/`), whose clients see screen capture, the
-  layer shell and data-control, no other privileged global. A process of the same user that
-  finds the path is let in too. The registry filters globals per client from
+  layer shell and data-control, no other privileged global. Only the portals
+  and what they start are let in, told by the process that connects; in a
+  nested xic, whoever of the same user finds the path. The registry filters globals per client from
   M1 on.
 - **Layer surfaces** are drawn background, bottom, windows, top, overlay, with
   popups over all of them and a lock screen over everything. A fullscreen

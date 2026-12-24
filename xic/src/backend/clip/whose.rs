@@ -6,7 +6,7 @@ use std::fs;
 
 use pipewire::graph::Playing;
 
-use crate::backend::control::peer::number_given;
+use crate::backend::control::peer::{number_given, parent};
 use crate::config::{CLIP_TRACKS, NAMELESS};
 
 pub const GAME: usize = 0;
@@ -52,15 +52,9 @@ pub fn line(process: u32) -> Vec<Process> {
             program: first(read("cmdline")),
             steam: number_given(id, "SteamAppId").filter(|&app| app != 0),
         });
-        next = parent(&String::from_utf8_lossy(&read("stat"))).filter(|&p| p > 1);
+        next = parent(id);
     }
     line
-}
-
-/// The second word after the name, which may hold anything.
-fn parent(stat: &str) -> Option<u32> {
-    let (_, after) = stat.rsplit_once(')')?;
-    after.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// The file's name alone, however its path is written.
@@ -221,6 +215,5 @@ mod tests {
         let own = line(std::process::id());
         assert_eq!(own[0].id, std::process::id());
         assert!(own.len() > 1 && !own[0].program.is_empty());
-        assert_eq!(parent("7 (a) b) S 3 7 7"), Some(3));
     }
 }

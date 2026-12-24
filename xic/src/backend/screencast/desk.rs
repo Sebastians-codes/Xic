@@ -19,6 +19,9 @@ const REQUEST: &str = "org.freedesktop.impl.portal.Request";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const PEER: &str = "org.freedesktop.DBus.Peer";
 const BUS: &str = "org.freedesktop.DBus";
+/// The desktop portal itself, which programs ask and which asks the user:
+/// the one that is to ask us.
+pub const FRONT: &str = "org.freedesktop.portal.Desktop";
 
 /// The most sessions open at once.
 const MOST_SESSIONS: usize = 16;
@@ -119,6 +122,8 @@ struct Session {
 
 #[derive(Debug, Default)]
 pub struct Desk {
+    /// Who has [`FRONT`] on the bus, by the name only the bus gives.
+    front: Option<String>,
     sessions: Vec<Session>,
     shots: Vec<Shot>,
     /// Sessions and shots so far, which number them.
@@ -194,6 +199,14 @@ fn options(call: &Message) -> Result<Options, Malformed> {
 }
 
 impl Desk {
+    /// A desk for whoever has [`FRONT`] now, if anyone.
+    pub fn for_front(front: Option<String>) -> Self {
+        Desk {
+            front,
+            ..Desk::default()
+        }
+    }
+
     /// Takes in a message from the bus.
     pub fn hear(&mut self, message: &Message, acts: &mut Vec<Act>) {
         match message.kind {
@@ -208,7 +221,7 @@ impl Desk {
                 }
             }
             Kind::Signal if message.sender == BUS && message.member == "NameOwnerChanged" => {
-                self.left(message, acts);
+                self.passed(message, acts);
             }
             _ => {}
         }
@@ -221,6 +234,14 @@ impl Desk {
         acts: &mut Vec<Act>,
     ) -> Result<Option<Message>, Malformed> {
         let own = call.path == PATH;
+        // The desktop portal asks the user first; whoever comes here by
+        // themselves has asked nobody. What there is may be read by all: the
+        // portal does so before it has its name.
+        let shows = [CAST, SHOT].contains(&call.interface.as_str());
+        if shows && self.front.as_ref() != Some(&call.sender) {
+            let why = "only the desktop portal may ask this";
+            return Ok(Some(fault(call, "AccessDenied", why)));
+        }
         let reply = match (call.interface.as_str(), call.member.as_str()) {
             (CAST, _) if own && !call.signature.starts_with("oos") => Err(Malformed("arguments"))?,
             (CAST, "CreateSession") if own => self.create(call)?,
@@ -383,17 +404,24 @@ impl Desk {
         })));
     }
 
-    /// Someone left the bus: their sessions are over.
-    fn left(&mut self, signal: &Message, acts: &mut Vec<Act>) {
+    /// A name on the bus has another owner. Of someone who left it, the
+    /// sessions are over.
+    fn passed(&mut self, signal: &Message, acts: &mut Vec<Act>) {
         let read = || {
             let mut read = signal.arguments();
             let (name, _, new) = (read.string()?, read.string()?, read.string()?);
-            Ok::<_, Malformed>(new.is_empty().then_some(name))
+            Ok::<_, Malformed>((name, new))
         };
         if signal.signature != "sss" {
             return;
         }
-        let Ok(Some(name)) = read() else { return };
+        let Ok((name, new)) = read() else { return };
+        if name == FRONT {
+            self.front = Some(new.to_owned()).filter(|new| !new.is_empty());
+        }
+        if !new.is_empty() {
+            return;
+        }
         self.untake(|p| p.sender == name, acts);
         self.sessions.retain(|session| {
             let gone = session.owner == name;

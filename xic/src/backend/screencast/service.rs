@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use dbus::{Kind, Message};
 
-use super::desk::{Act, Desk, NAME, Response, Stream};
+use super::desk::{Act, Desk, FRONT, NAME, Response, Stream};
 use super::screen::{Heard, Monitor, Screen};
 use super::share::{Said, Share};
 use super::shot::{Shot, Turned};
@@ -90,8 +90,9 @@ impl Places {
     }
 }
 
-/// Logs in to the bus and takes our name there.
-fn join(places: &Places) -> io::Result<Bus> {
+/// Logs in to the bus, takes our name there and finds who has the desktop
+/// portal's; later owners the bus tells of by itself.
+fn join(places: &Places) -> io::Result<(Bus, Option<String>)> {
     let uid = std::fs::metadata("/proc/self")?.uid();
     let mut bus = Bus::login(UnixStream::connect(&places.bus)?, uid)?;
     let to = |member: &str| Message::call(BUS, "/org/freedesktop/DBus", BUS, member);
@@ -103,10 +104,16 @@ fn join(places: &Places) -> io::Result<Bus> {
         w.uint(NAME_FLAGS);
     });
     let got = bus.call(asked)?.message.arguments().uint();
-    match got {
-        Ok(1 | 4) => Ok(bus),
-        _ => Err(io::Error::other("another holds the portal's name")),
+    if !matches!(got, Ok(1 | 4)) {
+        return Err(io::Error::other("another holds the portal's name"));
     }
+    // It is refused where nobody has it yet, as when the session starts.
+    let owner = bus.call(to("GetNameOwner").with("s", |w| w.string(FRONT)));
+    let owner = owner.ok().and_then(|got| {
+        let owner = got.message.arguments().string().ok()?.to_owned();
+        Some(owner)
+    });
+    Ok((bus, owner))
 }
 
 /// Runs until xic or the bus goes, or another takes our name.
@@ -114,11 +121,11 @@ pub fn run() -> io::Result<()> {
     let places = Places::find()?;
     // Never used: it hangs up when xic goes, and so do we.
     let xic = UnixStream::connect(&places.wayland)?;
-    let bus = join(&places)?;
+    let (bus, front) = join(&places)?;
     let mut service = Service {
         places,
         bus,
-        desk: Desk::default(),
+        desk: Desk::for_front(front),
         sessions: Vec::new(),
         shots: Vec::new(),
     };

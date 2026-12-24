@@ -31,6 +31,15 @@ pub(super) struct Programs {
     watched: Vec<usize>,
 }
 
+impl Programs {
+    /// Whether `process` is one that runs with the portal's socket.
+    pub fn listens(&self, process: u32) -> bool {
+        let listening = self.list.iter().filter(|p| p.of.way == Way::Listening);
+        let mut running = listening.filter_map(|p| p.running.as_ref());
+        running.any(|child| child.id() == process)
+    }
+}
+
 impl EventLoop {
     /// What starts with the session, once xic listens: X11 first, so that
     /// the programs are told where it is.

@@ -1,12 +1,14 @@
 //! The screen-share portal's socket: made when the portal is first started,
-//! and everyone who connects to it taken as the portal's.
+//! and whoever connects to it taken as the portal's, if they are.
 
 use std::io;
 use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use super::EventLoop;
 use super::sources::Source;
+use super::{Backend, EventLoop};
+use crate::backend::control::peer;
 use crate::log::Level;
 use crate::server::Trust;
 
@@ -23,9 +25,29 @@ impl EventLoop {
         Ok(made.path())
     }
 
+    /// Whether the program at the other end is one xic started for this
+    /// socket, or was started by one. A nested xic shows no more than its own
+    /// window: there the scripts that try it look in this way too.
+    fn is_the_portals(&self, socket: &UnixStream) -> bool {
+        if matches!(self.backend, Backend::Nested(_)) {
+            return true;
+        }
+        let found = peer::process(socket.as_fd());
+        let own = |process| peer::comes_from(process, |p| self.programs.listens(p));
+        let let_in = found.as_ref().is_ok_and(|&process| own(process));
+        if !let_in {
+            crate::log!(
+                Level::Warn,
+                "turned away at the portal's socket: process {found:?} is not of it"
+            );
+        }
+        let_in
+    }
+
     fn accept_portal(&mut self) {
         loop {
             match self.portal.as_ref().map(|p| p.accept()) {
+                Some(Ok(Some(socket))) if !self.is_the_portals(&socket) => {}
                 Some(Ok(Some(socket))) => {
                     if let Err(error) = self.connect_as(socket, Trust::Portal) {
                         crate::log!(Level::Warn, "a client could not be taken: {error}");

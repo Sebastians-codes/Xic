@@ -435,7 +435,7 @@ of it (drawing would take the waiter's wakeup, and a held nested commit would
 never go out), ahead of the next frame, and told of on the turn its fence
 signals. One is in flight at a time, in the renderer's one slot: a frame to be
 composed meanwhile is made after it, a client's buffer is still scanned out.
-`xic-bench --capture` against the portal's socket beside `--pace` measures
+`xic-bench --capture` against a nested xic's portal socket beside `--pace` measures
 what capturing costs others' pacing. Started before `--pace`, its widest gap is
 about 530 ms: `--pace` draws nothing for its last half second.
 Screenshots (Print, Shift+Print) are xic's own. `desktop/picker.rs` is the pure
@@ -462,7 +462,13 @@ slurp and grim (`config::SCREENCAST`, `xic portal`, `backend/screencast/`), and
 `xic-portals.conf` asks for nothing. Ours draws into any buffer no viewer holds, whatever order
 they come back in: the packaged one tries only the next in line, which halved
 Discord's frame rate, and crashes when stopped with none free. A nested xic
-starts ours with `XIC_PORTAL=own`. PipeWire's records are shared memory whose
+starts ours with `XIC_PORTAL=own`. That socket takes only the programs xic
+started for it and what those start (`event_loop/portal.rs`, by the process
+the kernel names); nested, anyone, as `scripts/e2e.py` reads the clipboard
+there. And ours answers only whoever has the desktop portal's name on the bus,
+which asks the user first (`screencast/desk.rs`): any program can call it
+there. Neither stops one that poses as that portal, only one that goes
+around it. PipeWire's records are shared memory whose
 layout belongs to its version: one of another version ends the share. A second frame made
 while one waits takes its place with nothing said of the first, against the
 protocol: the packaged portal does it, and either an error or `failed` ends its share.

@@ -1,6 +1,6 @@
 //! Who is at the other end of a socket, as the kernel tells.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd};
 
@@ -21,6 +21,27 @@ pub fn user(socket: BorrowedFd<'_>) -> io::Result<u32> {
 /// The process that connected.
 pub fn process(socket: BorrowedFd<'_>) -> io::Result<u32> {
     Ok(credentials(socket)?.pid.cast_unsigned())
+}
+
+/// Processes looked at on the way up: more is a loop.
+const DEEPEST: usize = 32;
+
+/// The process that started `process`, or that took it over since.
+pub fn parent(process: u32) -> Option<u32> {
+    let stat = fs::read(format!("/proc/{process}/stat")).ok()?;
+    parent_in(&String::from_utf8_lossy(&stat)).filter(|&p| p > 1)
+}
+
+/// The second word after the name, which may hold anything.
+fn parent_in(stat: &str) -> Option<u32> {
+    let (_, after) = stat.rsplit_once(')')?;
+    after.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Whether `process` or one of those it was started by is `one`.
+pub fn comes_from(process: u32, one: impl Fn(u32) -> bool) -> bool {
+    let line = std::iter::successors(Some(process), |&p| parent(p));
+    line.take(DEEPEST).any(one)
 }
 
 /// The number the variable `name` was set to where `process` was started.
@@ -105,6 +126,31 @@ mod tests {
         ] {
             assert_eq!(super::number_in(all.as_bytes(), "MARK"), None, "{all}");
         }
+    }
+
+    #[test]
+    fn accepts_a_process_and_what_it_started() {
+        let own = std::process::id();
+        assert!(super::comes_from(own, |p| p == own));
+        let mut child = std::process::Command::new("cat");
+        let child = child.stdin(std::process::Stdio::piped()).spawn();
+        let mut child = child.unwrap();
+        assert!(super::comes_from(child.id(), |p| p == own));
+        // Its input ends with this.
+        child.wait().unwrap();
+        assert_eq!(super::parent_in("7 (a) b) S 3 7 7"), Some(3));
+    }
+
+    #[test]
+    fn rejects_who_started_a_process_and_one_that_is_gone() {
+        let own = std::process::id();
+        let mut child = std::process::Command::new("cat");
+        let child = child.stdin(std::process::Stdio::piped()).spawn();
+        let mut child = child.unwrap();
+        assert!(!super::comes_from(own, |p| p == child.id()));
+        child.wait().unwrap();
+        assert!(!super::comes_from(child.id(), |p| p == own));
+        assert_eq!(super::parent_in("7 (a"), None);
     }
 
     #[test]

@@ -2,6 +2,12 @@ use super::*;
 
 const ASKER: &str = ":1.5";
 const ONE: &str = "/session/one";
+const STRANGER: &str = ":1.4242";
+
+/// A desk that [`ASKER`] may ask.
+fn ours() -> Desk {
+    Desk::for_front(Some(ASKER.into()))
+}
 
 fn call(path: &str, interface: &str, member: &str) -> Message {
     Message {
@@ -57,7 +63,7 @@ fn refused(acts: &[Act]) -> &str {
 }
 
 fn started() -> Desk {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     assert_eq!(
         response(&hear(&mut desk, &cast("CreateSession", ONE, &[]))),
         0
@@ -163,7 +169,7 @@ fn rejects_what_belongs_to_another_or_cannot_be_shown() {
     assert_eq!(response(&hear(&mut desk, &cast("Start", ONE, &[]))), 2);
     assert_eq!(response(&hear(&mut desk, &cast("Start", "/none", &[]))), 2);
     for wrong in [("types", 2), ("cursor_mode", 4)] {
-        let mut desk = Desk::default();
+        let mut desk = ours();
         hear(&mut desk, &cast("CreateSession", ONE, &[]));
         let acts = hear(&mut desk, &cast("SelectSources", ONE, &[wrong]));
         assert_eq!(response(&acts), 2, "{wrong:?}");
@@ -172,7 +178,7 @@ fn rejects_what_belongs_to_another_or_cannot_be_shown() {
 
 #[test]
 fn rejects_more_sessions_than_anyone_needs() {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     let mut open = |n: usize| {
         let create = cast("CreateSession", &format!("/s/{n}"), &[]);
         response(&hear(&mut desk, &create))
@@ -183,7 +189,7 @@ fn rejects_more_sessions_than_anyone_needs() {
 
 #[test]
 fn malformed_and_unknown_calls_are_errors() {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     let cut = call(PATH, CAST, "CreateSession").with("oosa{sv}", |w| w.uint(900));
     assert!(refused(&hear(&mut desk, &cut)).contains("InvalidArgs"));
     let bare = call(PATH, CAST, "Start");
@@ -198,7 +204,7 @@ fn it_says_what_it_can_do() {
         let get = call(PATH, PROPERTIES, "Get");
         get.with("ss", |w| [CAST, name].iter().for_each(|s| w.string(s)))
     };
-    let mut desk = Desk::default();
+    let mut desk = ours();
     let acts = hear(&mut desk, &get("AvailableCursorModes"));
     let [Act::Say(said)] = &acts[..] else {
         panic!("{acts:?}");
@@ -230,7 +236,7 @@ fn take(shot: u64, want: Want) -> [Act; 1] {
 
 #[test]
 fn a_screenshot_is_of_the_screen_or_of_an_area_and_told_by_its_file() {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     let plain = shot("Screenshot", |_| {});
     assert_eq!(hear(&mut desk, &plain), take(1, Want::Screen));
     let asks = |w: &mut Writer| entry(w, "interactive", "b", |w| w.boolean(true));
@@ -254,7 +260,7 @@ fn a_screenshot_is_of_the_screen_or_of_an_area_and_told_by_its_file() {
 
 #[test]
 fn a_colour_is_told_as_three_numbers() {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     let pick = shot("PickColor", |_| {});
     assert_eq!(hear(&mut desk, &pick), take(1, Want::Colour));
     let mut acts = Vec::new();
@@ -272,7 +278,7 @@ fn a_colour_is_told_as_three_numbers() {
 
 #[test]
 fn a_shot_taken_back_ends_and_a_late_one_is_not_told() {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     hear(&mut desk, &target(4));
     let acts = hear(&mut desk, &call("/request/one", REQUEST, "Close"));
     assert_eq!((response(&acts), &acts[0]), (1, &Act::End(1)));
@@ -283,10 +289,79 @@ fn a_shot_taken_back_ends_and_a_late_one_is_not_told() {
 
 #[test]
 fn rejects_shots_of_windows_and_more_than_anyone_needs() {
-    let mut desk = Desk::default();
+    let mut desk = ours();
     assert_eq!(response(&hear(&mut desk, &target(2))), 2);
     for number in 1..=4 {
         assert_eq!(hear(&mut desk, &target(1)), take(number, Want::Screen));
     }
     assert_eq!(response(&hear(&mut desk, &target(1))), 2);
+}
+
+/// `name` went from one to another on the bus, as the bus says.
+fn passed(name: &str, from: &str, to: &str) -> Message {
+    Message {
+        kind: Kind::Signal,
+        sender: BUS.into(),
+        member: "NameOwnerChanged".into(),
+        ..Message::default()
+    }
+    .with("sss", |w| [name, from, to].iter().for_each(|s| w.string(s)))
+}
+
+/// All that shows or tells of the screen.
+fn asked() -> [Message; 4] {
+    [
+        shot("Screenshot", |_| {}),
+        shot("PickColor", |_| {}),
+        cast("CreateSession", ONE, &[]),
+        cast("Start", ONE, &[]),
+    ]
+}
+
+#[test]
+fn accepts_the_portal_once_it_has_its_name_and_whoever_has_it_next() {
+    let mut desk = Desk::default();
+    let plain = shot("Screenshot", |_| {});
+    assert_eq!(hear(&mut desk, &passed(FRONT, "", ASKER)), []);
+    assert_eq!(hear(&mut desk, &plain), take(1, Want::Screen));
+    // It is started anew: the one before is nobody now.
+    hear(&mut desk, &passed(FRONT, ASKER, STRANGER));
+    assert!(refused(&hear(&mut desk, &plain)).contains("AccessDenied"));
+    let mut next = plain;
+    next.sender = STRANGER.into();
+    assert_eq!(hear(&mut desk, &next), take(2, Want::Screen));
+}
+
+#[test]
+fn rejects_the_screen_to_anyone_but_the_portal() {
+    for mut desk in [ours(), Desk::default()] {
+        // Another's name says nothing, nor does what another says of names.
+        hear(&mut desk, &passed("org.example.App", "", STRANGER));
+        let mut lie = passed(FRONT, "", STRANGER);
+        lie.sender = STRANGER.into();
+        hear(&mut desk, &lie);
+        for mut call in asked() {
+            call.sender = STRANGER.into();
+            let why = refused(&hear(&mut desk, &call)).to_owned();
+            assert!(why.contains("AccessDenied"), "{}: {why}", call.member);
+        }
+    }
+    // The portal gone, nobody is to ask until there is one.
+    let mut desk = ours();
+    hear(&mut desk, &passed(FRONT, ASKER, ""));
+    for call in asked() {
+        assert!(refused(&hear(&mut desk, &call)).contains("AccessDenied"));
+    }
+}
+
+/// The portal reads these as it starts, before it has its name.
+#[test]
+fn accepts_anyone_who_asks_what_there_is() {
+    let mut desk = Desk::default();
+    for interface in [CAST, SHOT] {
+        let mut all = call(PATH, PROPERTIES, "GetAll").with("s", |w| w.string(interface));
+        all.sender = STRANGER.into();
+        let acts = hear(&mut desk, &all);
+        assert!(matches!(&acts[..], [Act::Say(m)] if m.kind == Kind::Return));
+    }
 }
