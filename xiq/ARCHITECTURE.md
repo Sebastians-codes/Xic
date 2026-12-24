@@ -316,6 +316,16 @@ zero runtime cost, change = recompile (decided 2026-11-24).
 
 ## xlip
 
+`app/xlip/view.rs` places everything for a tab (`Shape::new(width, tab)`), the
+panel being as high for each: Clips (`gallery.rs`: starred ones, then by day,
+small days sharing a row; a clip plays silently under a resting pointer, which
+is `Glance`), Edit, Sound (`mixer.rs`'s lanes), and under the gear the settings
+(`recorder.rs`). `actions.rs` is the bar over whatever is picked on the
+timeline, `share.rs` the column that says how the copy is to be. A press, a key
+or a turn of the wheel over one thing is one `deed`, and all it changes is one
+step of undo (`undo.rs`, kept while the panel is open). What is dragged keeps to
+edges near it (`Panel::snapped`), never to the one that moves.
+
 The strip and the lanes show one `Span` of the clip (`app/xlip/span.rs`): the
 wheel zooms where the pointer is, Shift and the wheel go along it, `+` and `-`
 zoom, `,` and `.` go one picture back and on. The Edit tab gives a part a speed

@@ -45,27 +45,29 @@ fn everything_is_inside_and_can_be_reached() {
     let fonts = fonts();
     for sw in [1280, 1600, 2560] {
         for n in [0, 1, 40] {
-            let shape = Shape::new(sw);
             let mut p = panel(n);
             p.mark = Some((3.0, 5.0));
             p.sel = n / 2;
-            p.pos.set(p.sel as f32);
+            p.show_selected(true);
             let rec = recorder();
-            let of_a_clip: [&[Act]; 5] = [&[Act::Card(0)], &[Act::Speed(6), Act::KeepOnly, Act::StartHere, Act::Step(true), Act::Zoom(true)], &[Act::Quick(1)], &[Act::Height(3), Act::Size(2), Act::Bits(true)], &[]];
-            for (tab, own) in TABS.into_iter().zip(of_a_clip) {
+            for tab in TABS {
                 p.tab = tab;
+                let shape = Shape::new(sw, tab);
                 p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
                 let (_, hits) = layout(&p, Rules::default(), Some(&rec), shape, shape.h, None, &fonts, 1_000_000);
                 for h in &hits {
                     assert!(h.area.x + 8 >= F + PAD && h.area.right() <= F + shape.w - PAD + 8 && h.area.bottom() <= shape.h, "{sw} {n}: {h:?}");
                 }
                 let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
-                assert!((0..5).all(|k| has(Act::Tab(k))));
-                let always = [Act::Player, Act::Start, Act::End, Act::CutOut, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3)];
-                let own = own.iter().filter(|a| **a != Act::Card(0) || p.sel < 2);
-                assert!(always.iter().chain(own).all(|a| has(*a) == (n > 0)), "{sw} {n} {tab:?}");
+                assert!((0..4).all(|k| has(Act::Tab(k))));
                 let settings = [Act::Record, Act::Key, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)];
                 assert!(settings.into_iter().all(|a| has(a) == (tab == Tab::Recorder)), "{tab:?}");
+                let shares = [Act::Player, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3), Act::Height(1), Act::Rate(1), Act::Star];
+                assert!(shares.into_iter().all(|a| has(a) == (n > 0 && tab != Tab::Recorder)), "{sw} {n} {tab:?}");
+                let edits = [Act::Start, Act::End, Act::Ruler, Act::StartHere, Act::Step(true), Act::Zoom(true), Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(6)];
+                assert!(edits.into_iter().all(|a| has(a) == (n > 0 && matches!(tab, Tab::Edit | Tab::Sound))), "{sw} {n} {tab:?}");
+                assert_eq!(has(Act::Card(p.sel as u16)), n > 0 && tab == Tab::Clips);
+                assert_eq!(has(Act::Quick(1)), n > 0 && tab == Tab::Sound);
             }
         }
     }
@@ -74,13 +76,19 @@ fn everything_is_inside_and_can_be_reached() {
 #[test]
 fn nothing_that_is_pressed_overlaps_another() {
     let fonts = fonts();
-    let shape = Shape::new(1600);
     let rules = Rules { days: Some(14), gigabytes: Some(100) };
     let mut p = panel(3);
     for tab in TABS {
         p.tab = tab;
-        let (_, hits) = layout(&p, rules, Some(&recorder()), shape, shape.h, None, &fonts, 0);
-        apart(&shape, &hits);
+        let shape = Shape::new(1600, tab);
+        for (mark, cut) in [(None, None), (Some((3.0, 5.0)), None), (Some((0.0, 0.2)), None), (None, Some(0)), (Some((29.8, 30.0)), None)] {
+            (p.mark, p.cut) = (mark, cut);
+            p.change(|e, _| {
+                e.cut(20.0, 21.0);
+            });
+            let (_, hits) = layout(&p, rules, Some(&recorder()), shape, shape.h, None, &fonts, 0);
+            apart(&shape, &hits);
+        }
     }
 }
 
@@ -88,7 +96,7 @@ fn apart(shape: &Shape, hits: &[Hit]) {
     for (i, a) in hits.iter().enumerate() {
         for b in &hits[i + 1..] {
             let both = Rect::intersect(a.area, b.area);
-            let strip = |h: &Hit| h.area.y < shape.strip.bottom() + 5 && h.area.bottom() >= shape.strip.y;
+            let strip = |h: &Hit| h.area.y < shape.strip.bottom() + 5 && h.area.bottom() + 5 >= shape.strip.y && h.area.x >= shape.strip.x.saturating_sub(8) && matches!(h.target, Target::Clip(Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_)));
             assert!(both.w == 0 || both.h == 0 || (strip(a) && strip(b)), "{a:?} {b:?}");
         }
     }
@@ -98,7 +106,7 @@ fn apart(shape: &Shape, hits: &[Hit]) {
 fn the_large_view_fills_the_panel_and_escape_goes_back_first() {
     let mut app = app(1);
     app.xlip_key(Key::Text("f".into()));
-    let shape = Shape::new(1600);
+    let shape = Shape::new(1600, Tab::Clips);
     let p = app.xlip.panel.as_ref().unwrap();
     let (_, hits) = layout(p, Rules::default(), None, shape, shape.h, None, &fonts(), 0);
     let r = hits.iter().find(|h| h.target == Target::Clip(Act::Player)).unwrap().area;
@@ -113,9 +121,9 @@ fn the_large_view_fills_the_panel_and_escape_goes_back_first() {
 #[test]
 fn a_size_the_clip_does_not_have_cannot_be_picked() {
     let fonts = fonts();
-    let shape = Shape::new(1600);
+    let shape = Shape::new(1600, Tab::Edit);
     let mut p = panel(1);
-    p.tab = Tab::Quality;
+    p.tab = Tab::Edit;
     p.found.values_mut().for_each(|f| f.as_mut().unwrap().0.h = 1080);
     let (_, hits) = layout(&p, Rules::default(), None, shape, shape.h, None, &fonts, 0);
     let has = |k| hits.iter().any(|h| h.target == Target::Clip(Act::Height(k)));
@@ -261,6 +269,13 @@ fn xlip_preview() {
     });
     let length = p.source().unwrap().length;
     p.at = length * 0.3;
+    p.clips.iter_mut().skip(1).step_by(6).for_each(|c| c.starred = true);
+    gallery::arrange(&mut p.clips);
+    (p.sel, p.grid) = (p.newest(), (Shape::new(1600, Tab::Clips).content.w, Shape::new(1600, Tab::Clips).content.h));
+    p.show_selected(true);
+    if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
+        p.pos.set(down);
+    }
     if p.tab == Tab::Edit {
         p.change(|e, _| (e.speed, e.paces) = (1.0, Vec::new()));
         p.change(|e, of| e.pace(of.length * 0.6, of.length * 0.8, 0.25));
@@ -279,7 +294,7 @@ fn xlip_preview() {
         });
         (p.part, p.lane) = (Some(Picked { track: 1, from: 1.0, to: 2.5 }), 1);
     }
-    let shape = Shape::new(1600);
+    let shape = Shape::new(1600, p.tab);
     let (items, _) = layout(p, Rules { days: Some(14), gigabytes: None }, Some(&recorder()), shape, shape.h, None, &fonts, wallpaper::unix_now());
     let (lw, lh) = (shape.w + 2 * F, shape.h);
     let (w, h) = (crate::app::up(lw, sc), crate::app::up(lh, sc));
@@ -311,7 +326,7 @@ fn mixing(tracks: usize) -> (AppState, Source) {
 }
 
 fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
-    let shape = Shape::new(sw);
+    let shape = Shape::new(sw, app.xlip.panel.as_ref().unwrap().tab);
     layout(app.xlip.panel.as_ref().unwrap(), Rules::default(), Some(&recorder()), shape, shape.h, None, &fonts(), 0).1
 }
 
@@ -325,7 +340,7 @@ fn every_track_has_a_lane_that_can_be_reached_and_is_inside() {
         for tracks in [1, 3, 8] {
             let (app, _) = mixing(tracks);
             let hits = drawn(&app, sw);
-            let shape = Shape::new(sw);
+            let shape = Shape::new(sw, Tab::Sound);
             for k in 0..tracks as u8 {
                 let mut before = Vec::new();
                 for act in [Act::Voice(k), Act::Volume(k), Act::Level(k), Act::Lane(k)] {
@@ -480,6 +495,7 @@ fn closer_a_part_is_picked_to_the_picture_and_what_is_out_of_sight_is_not_in_the
     }
     let p = app.xlip.panel.as_ref().unwrap();
     assert!((p.span.unwrap().length() - 0.25).abs() < 0.01 && p.closing.is_some());
+    app.xlip_act(Act::Tab(1));
     let hits = drawn(&app, 1600);
     let has = |a| hits.iter().any(|h| h.target == Target::Clip(a));
     assert!(has(Act::Strip) && !has(Act::Start) && !has(Act::End));
@@ -503,6 +519,7 @@ fn a_mark_pulled_past_the_edge_brings_more_of_the_clip() {
     p.at = 5.0;
     p.zoom(5.0, 8);
     let before = p.span.unwrap();
+    app.xlip_act(Act::Tab(1));
     let strip = hit(&app, Act::Strip);
     let right = strip.track.right() as f64;
     app.xlip_press(strip, right - 50.0, 5.0);
@@ -581,4 +598,183 @@ fn a_track_comes_in_and_goes_out_over_the_part_picked() {
     app.xlip_act(Act::FadeOut);
     let gain = |t: f64| (voices(&app, &of)[2].gain(t, of.length) * 10.0).round();
     assert_eq!([0.0, 5.9, 7.5, 9.1, 20.0, 25.5, 27.1, 29.9].map(gain), [0.0, 0.0, 5.0, 10.0, 10.0, 5.0, 0.0, 0.0]);
+}
+
+/// Presses at one share of what `act` is on and lets go at another.
+fn drag(app: &mut AppState, act: Act, from: f64, to: f64) {
+    let h = hit(app, act);
+    let (x, y) = (|share: f64| h.track.x as f64 + h.track.w as f64 * share, h.area.y as f64 + 2.0);
+    app.xlip_press(h, x(from), y);
+    app.xlip_motion(x((from + to) / 2.0), y);
+    app.xlip_motion(x(to), y);
+    app.xlip_release();
+}
+
+#[test]
+fn changes_are_taken_back_one_at_a_time_and_done_again() {
+    let mut app = app(2);
+    app.xlip_act(Act::Tab(1));
+    // A handle pulled is one change, however far it went.
+    drag(&mut app, Act::Start, 0.0, 0.3);
+    let trimmed = edit_of(&app);
+    drag(&mut app, Act::Strip, 0.5, 0.6);
+    app.xlip_key(Key::Text("x".into()));
+    let cut = edit_of(&app);
+    assert!(trimmed.start > 8.0 && cut.cuts.len() == 1);
+    app.xlip_key(Key::Undo);
+    assert_eq!(edit_of(&app), trimmed);
+    app.xlip_key(Key::Undo);
+    assert_eq!(edit_of(&app), Edit::none(&OF));
+    // There is no more to take back.
+    app.xlip_key(Key::Undo);
+    assert_eq!(edit_of(&app), Edit::none(&OF));
+    app.xlip_key(Key::Redo);
+    app.xlip_key(Key::Redo);
+    assert_eq!(edit_of(&app), cut);
+    // Starting over is a change like another, and another clip has its own.
+    let over = hit(&app, Act::Reset);
+    app.xlip_press(over, 1.0, 1.0);
+    app.xlip_key(Key::Undo);
+    assert_eq!(edit_of(&app), cut);
+    app.select_clip(1);
+    app.xlip_key(Key::Undo);
+    assert_eq!(edit_of(&app), Edit::none(&OF));
+    app.select_clip(0);
+    assert_eq!(edit_of(&app), cut);
+    // Something new, and what was taken back is gone.
+    app.xlip_key(Key::Undo);
+    app.xlip_key(Key::Text("5".into()));
+    assert!(!app.xlip.panel.as_ref().unwrap().can_undo(false));
+}
+
+#[test]
+fn all_voices_changed_by_one_press_are_taken_back_by_one() {
+    let (mut app, of) = mixing(3);
+    let before = voices(&app, &of);
+    let all = hit(&app, Act::Quick(1));
+    app.xlip_press(all, 1.0, 1.0);
+    assert!(voices(&app, &of).iter().all(|v| v.on));
+    app.xlip_key(Key::Undo);
+    assert_eq!(voices(&app, &of), before);
+}
+
+#[test]
+fn an_edge_close_to_another_is_kept_to_and_one_further_off_is_not() {
+    let mut app = app(1);
+    app.xlip_act(Act::Tab(1));
+    app.xlip.panel.as_mut().unwrap().change(|e, _| {
+        e.cut(15.0, 18.0);
+    });
+    // Seven of the strip's 1008 px are a fifth of a second.
+    drag(&mut app, Act::Strip, 0.3, (15.0 - 0.15) / 30.0);
+    let mark = app.xlip.panel.as_ref().unwrap().mark.unwrap();
+    assert!(mark.1 == 15.0 && (mark.0 - 9.0).abs() < 1e-6, "{mark:?}");
+    drag(&mut app, Act::Strip, 0.3, (15.0 - 0.4) / 30.0);
+    let mark = app.xlip.panel.as_ref().unwrap().mark.unwrap();
+    assert!((mark.1 - 14.6).abs() < 1e-6, "{mark:?}");
+    // The picture looked at is one, and a handle does not keep to itself.
+    app.xlip.panel.as_mut().unwrap().at = 6.0;
+    drag(&mut app, Act::Start, 0.0, 6.1 / 30.0);
+    assert_eq!(edit_of(&app).start, 6.0);
+    drag(&mut app, Act::Start, 0.2, 6.4 / 30.0);
+    assert!((edit_of(&app).start - 6.4).abs() < 1e-6);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().snap, None);
+}
+
+#[test]
+fn the_ruler_goes_somewhere_and_picks_nothing() {
+    let mut app = app(1);
+    app.xlip_act(Act::Tab(1));
+    drag(&mut app, Act::Strip, 0.2, 0.4);
+    let mark = app.xlip.panel.as_ref().unwrap().mark;
+    drag(&mut app, Act::Ruler, 0.6, 0.8);
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!((p.at - 24.0).abs() < 1e-6 && p.mark == mark && mark.is_some());
+}
+
+#[test]
+fn a_part_s_corner_sets_how_long_it_fades() {
+    let (mut app, of) = mixing(2);
+    pick(&mut app, 0, 0.2, 0.6);
+    // What is as loud as the rest has nothing to fade to.
+    assert!(!drawn(&app, 1600).iter().any(|h| h.target == Target::Clip(Act::Corner(true))));
+    app.xlip_act(Act::Mute);
+    drag(&mut app, Act::Corner(true), 0.22, 0.3);
+    let part = voices(&app, &of)[0].parts[0];
+    assert!(part.fade == 30 && (part.from - 6.0).abs() < 1e-6, "{part:?}");
+    drag(&mut app, Act::Corner(false), 0.5, 0.55);
+    assert_eq!(voices(&app, &of)[0].parts[0].fade, 15);
+    // No longer than the part, nor less than at once.
+    drag(&mut app, Act::Corner(false), 0.55, 0.9);
+    assert_eq!(voices(&app, &of)[0].parts[0].fade, 0);
+    drag(&mut app, Act::Corner(true), 0.22, 0.95);
+    assert_eq!(voices(&app, &of)[0].parts[0].fade, 120);
+}
+
+#[test]
+fn a_part_of_the_clip_is_silenced_whole_and_heard_again() {
+    let (mut app, of) = mixing(3);
+    app.xlip_act(Act::Tab(1));
+    drag(&mut app, Act::Strip, 0.5, 0.6);
+    app.xlip_act(Act::Hush);
+    assert!(voices(&app, &of).iter().all(|v| v.level(16.5, of.length) == 0.0 && v.level(5.0, of.length) == 1.0));
+    app.xlip_act(Act::Hush);
+    assert!(voices(&app, &of).iter().all(|v| v.parts.is_empty()));
+}
+
+#[test]
+fn a_clip_is_opened_to_edit_by_two_clicks_and_the_gear_closes_what_it_opened() {
+    let mut app = app(5);
+    let tab = |app: &AppState| app.xlip.panel.as_ref().unwrap().tab;
+    let click = |app: &mut AppState, i: u16| {
+        let card = hit(app, Act::Card(i));
+        app.xlip_press(card, card.area.x as f64 + 9.0, card.area.y as f64 + 9.0);
+        app.xlip_release();
+    };
+    click(&mut app, 3);
+    click(&mut app, 1);
+    assert!(app.xlip.panel.as_ref().unwrap().sel == 1 && tab(&app) == Tab::Clips);
+    click(&mut app, 1);
+    assert_eq!(tab(&app), Tab::Edit);
+    app.xlip_act(Act::Tab(3));
+    assert_eq!(tab(&app), Tab::Recorder);
+    app.xlip_act(Act::Tab(3));
+    assert_eq!(tab(&app), Tab::Clips);
+}
+
+#[test]
+fn the_selected_clip_is_always_in_sight() {
+    let mut app = app(60);
+    for (key, n) in [(Key::Down, 12), (Key::Up, 5), (Key::End, 1), (Key::Up, 3), (Key::Home, 1)] {
+        for _ in 0..n {
+            app.xlip_key(key.clone());
+        }
+        let p = app.xlip.panel.as_mut().unwrap();
+        p.pos.set(p.pos.target());
+        let sel = p.sel as u16;
+        let card = hit(&app, Act::Card(sel));
+        assert_eq!(card.area.h, 130, "{key:?} {sel}");
+    }
+}
+
+#[test]
+fn a_new_favourite_goes_to_the_top_and_stays_open() {
+    let mut p = panel(5);
+    p.sel = 3;
+    let open = p.path().cloned();
+    p.clips[3].starred = true;
+    gallery::arrange(&mut p.clips);
+    assert_eq!(Some(&p.clips[0].path), open.as_ref());
+    assert_eq!(p.newest(), (0..5).max_by_key(|&i| p.clips[i].path.clone()).unwrap());
+}
+
+#[test]
+fn the_pointer_on_a_clip_is_heard_of_and_on_the_open_one_plays_nothing() {
+    let mut app = app(3);
+    let mut over = |i: u16| {
+        app.set_drop_hover_target(Some(Target::Clip(Act::Card(i))));
+        let clip = app.xlip.panel.as_ref().unwrap().glance.as_ref().map(|g| g.clip);
+        (clip, app.xlip_active())
+    };
+    assert_eq!([over(1), over(2), over(0)], [(Some(1), true), (Some(2), true), (None, false)]);
 }

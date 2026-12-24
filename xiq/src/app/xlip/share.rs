@@ -4,22 +4,26 @@
 
 use super::view::{fit, size, title, Page};
 use super::*;
-use crate::model::ClipAct as Act;
 use crate::services::xlip::keep::days_left;
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{HAlign, Item};
 
-const OPTION: u32 = 40;
 const COPY: u32 = 44;
+/// Lower than this, there is only room for what is asked most.
+const TALL: u32 = 340;
 
-/// What a copy is for: its choice, its name, and whom it suits.
-const WAYS: [(Act, &str, &str); 3] =
-    [(Act::Size(0), "Best quality", ""), (Act::Size(3), "50 MB", "Discord Nitro Basic"), (Act::Size(1), "10 MB", "Discord without Nitro")];
+/// What a copy can be made to fit, and whom that suits.
+const WAYS: [(Act, &str, &str); 4] = [
+    (Act::Size(0), "Best", "As good as it was recorded"),
+    (Act::Size(1), "10 MB", "Fits Discord without Nitro"),
+    (Act::Size(2), "20 MB", "Between the two"),
+    (Act::Size(3), "50 MB", "Fits Discord with Nitro Basic"),
+];
 
 pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
     let foot = Rect::new(r.x, r.bottom() - 30, r.w, 30);
     let main = Rect::new(r.x, foot.y - 8 - COPY, r.w, COPY);
-    let said = Rect::new(r.x, main.y - 26, r.w, 20);
+    let said = Rect::new(r.x, main.y - 24, r.w, 20);
     if let Some(ask) = &p.ask {
         asked(page, ask, said, main);
     }
@@ -34,13 +38,16 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
         return;
     };
     let edit = p.edit(&of);
-    options(page, &edit, &of, Rect::new(r.x, y, r.w, 0));
+    options(page, &edit, &of, Rect::new(r.x, y, r.w, said.y - y), r.h >= TALL);
     if p.ask.is_some() {
         return;
     }
-    let each = (foot.w - 16) / 3;
-    for (k, (label, act)) in [("Save file", Act::Make), ("Rename", Act::Rename), ("Delete", Act::Delete)].into_iter().enumerate() {
-        page.button(Rect::new(foot.x + k as u32 * (each + 8), foot.y, if k == 2 { foot.w - 2 * (each + 8) } else { each }, foot.h), label, act, false);
+    // From the clips it is a press to the editor.
+    let edits = (p.tab == Tab::Clips).then_some(("Edit", Act::Tab(1)));
+    let all: Vec<_> = edits.into_iter().chain([("Save file", Act::Make), ("Rename", Act::Rename), ("Delete", Act::Delete)]).collect();
+    let each = (foot.w + 8) / all.len() as u32;
+    for (k, (label, act)) in all.into_iter().enumerate() {
+        page.button(Rect::new(foot.x + k as u32 * each, foot.y, each - 8, foot.h), label, act, false);
     }
     if let Some(far) = p.making {
         making(page, main, far);
@@ -52,6 +59,7 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
     page.text(main, "Copy", N::on_accent(), 15.0, HAlign::Center);
     page.hit(main, main, Act::Copy);
     match p.note.is_empty() {
+        true if r.h < TALL => {}
         true => page.text(said, "or drag the video where you want it", N::dim(), 12.0, HAlign::Center),
         false => page.text(said, &p.note, N::fg(), 12.0, HAlign::Center),
     }
@@ -77,50 +85,69 @@ fn heading(page: &mut Page, p: &Panel, clip: &Kept, days: Option<u64>, r: Rect) 
         None => about.push(size(clip.bytes)),
     }
     page.text(Rect::new(r.x, r.y + 26, r.w, 18), &about.join("  \u{b7}  "), N::dim(), 12.0, HAlign::Left);
-    r.y + 26 + 18 + 14
+    r.y + 26 + 18 + 12
 }
 
-fn options(page: &mut Page, edit: &Edit, of: &Source, r: Rect) {
+/// The choice `by` further along `of` choices that can be had.
+fn along(now: usize, up: bool, had: impl Fn(usize) -> bool, of: usize) -> usize {
+    let there = if up { (now + 1..of).find(|&k| had(k)) } else { (0..now).rev().find(|&k| had(k)) };
+    there.unwrap_or(now)
+}
+
+/// How large the copy is to be, in all that means.
+fn options(page: &mut Page, edit: &Edit, of: &Source, r: Rect, tall: bool) {
     let on = match edit.quality {
         Quality::Best => Some(0),
-        Quality::Megabytes(50) => Some(1),
-        Quality::Megabytes(10) => Some(2),
-        _ => None,
+        Quality::Megabytes(m) => SIZES.iter().position(|s| *s == m).map(|k| k + 1),
+        Quality::Megabits(_) => None,
     };
-    let own = match edit.quality {
-        Quality::Megabytes(m) => format!("{m} MB"),
-        Quality::Megabits(m) => format!("{m} Mbit/s"),
-        Quality::Best => String::new(),
+    let ways: Vec<_> = WAYS.iter().map(|w| (w.1.to_string(), Some(w.0))).collect();
+    page.choices(Rect::new(r.x, r.y, r.w, 32), &ways, on);
+    let whom = match (on, edit.quality) {
+        (Some(k), _) => WAYS[k].2.to_string(),
+        (_, Quality::Megabytes(m)) => format!("No larger than the {m} MB you typed"),
+        _ => "By the bitrate you set".into(),
     };
-    let mut y = r.y;
-    let mut row = |page: &mut Page, act: Option<Act>, name: &str, whom: &str, on: bool| {
-        let at = Rect::new(r.x, y, r.w, OPTION);
-        y += OPTION + 6;
-        let over = act.is_some_and(|a| page.over(a));
-        page.panel(at, if on { N::track() } else if over { N::press_tint() } else { N::hover_tint() }, 12.0);
-        let (x, mid) = (at.x as f32 + 14.0, at.y as f32 + at.h as f32 / 2.0);
-        page.items.push(Item::Pill { x, y: mid - 7.0, w: 14.0, h: 14.0, color: if on { N::accent_solid() } else { N::dot() } });
-        page.items.push(Item::Pill { x: x + 2.0, y: mid - 5.0, w: 10.0, h: 10.0, color: N::solid(N::bar_bg()) });
-        if on {
-            page.items.push(Item::Pill { x: x + 4.0, y: mid - 3.0, w: 6.0, h: 6.0, color: N::accent_solid() });
+    page.text(Rect::new(r.x, r.y + 36, r.w, 18), &whom, N::dim(), 12.0, HAlign::Left);
+
+    // From small to as it was recorded.
+    let sizes = HEIGHTS.len() + 1;
+    let act_of = |k: usize| Act::Height(if k + 1 == sizes { 0 } else { (sizes - 1 - k) as u8 });
+    let had = |k: usize| k + 1 == sizes || HEIGHTS[sizes - 2 - k] < of.h;
+    let size_now = edit.height.and_then(|h| HEIGHTS.iter().position(|x| *x == h)).map_or(sizes - 1, |k| sizes - 2 - k);
+    let picture = edit.height.map_or("as recorded".into(), |h| format!("{h}p"));
+    let rate_now = RATES.iter().position(|r| *r == edit.rate).unwrap_or(0);
+    let sized = |up: bool| act_of(along(size_now, up, had, sizes));
+    let rated = |up: bool| Act::Rate(along(rate_now, up, |_| true, RATES.len()) as u8);
+    let rate = format!("{} fps", edit.rate);
+    let y = r.y + 64;
+    let y = match tall {
+        true => {
+            let row = |page: &mut Page, k: u32, label: &str| {
+                let at = Rect::new(r.x, y + k * 36, r.w, 30);
+                page.text(at, label, N::fg(), 13.0, HAlign::Left);
+                Rect::new(at.right() - 164, at.y, 164, at.h)
+            };
+            let at = row(page, 0, "Picture");
+            page.stepper(at, "", &picture, sized);
+            let at = row(page, 1, "Smoothness");
+            page.stepper(at, "", &rate, rated);
+            let at = row(page, 2, "Bitrate");
+            let bits = if let Quality::Megabits(m) = edit.quality { format!("{m} Mbit/s") } else { "automatic".into() };
+            page.stepper(at, "", &bits, Act::Bits);
+            y + 3 * 36
         }
-        page.text(Rect::new(at.x + 38, at.y, 130, at.h), name, if on || over { N::fg() } else { N::dim() }, 14.0, HAlign::Left);
-        page.text(Rect::new(at.x + 150, at.y, at.w - 164, at.h), whom, N::dim(), 12.0, HAlign::Right);
-        if let Some(act) = act {
-            page.hit(at, at, act);
+        false => {
+            let half = (r.w - 8) / 2;
+            page.stepper(Rect::new(r.x, y, half, 30), "", &picture, sized);
+            page.stepper(Rect::new(r.x + half + 8, y, half, 30), "", &rate, rated);
+            y + 36
         }
     };
-    for (k, (act, name, whom)) in WAYS.into_iter().enumerate() {
-        let about = format!("about {}", size(Edit { quality: Quality::Best, ..edit.clone() }.bytes(of)));
-        row(page, Some(act), name, if k == 0 { &about } else { whom }, on == Some(k));
-    }
-    if on.is_none() {
-        row(page, None, &own, "of your own", true);
-    }
     let height = edit.height.unwrap_or(of.h).min(of.h);
     let (w, h) = if height == of.h { (of.w, of.h) } else { fit((of.w, of.h), (u32::MAX, height)) };
-    let result = format!("{:.1} s  \u{b7}  {w}\u{d7}{h}  \u{b7}  {} fps", edit.length(), edit.rate);
-    page.text(Rect::new(r.x, y + 2, r.w, 18), &result, N::dim(), 12.0, HAlign::Left);
+    let result = format!("{:.1} s  \u{b7}  {w}\u{d7}{h}  \u{b7}  about {}", edit.length(), size(edit.bytes(of)));
+    page.text(Rect::new(r.x, y + 2, r.w, 18), &result, N::fg(), 12.0, HAlign::Left);
 }
 
 /// The button while a copy is made: how far it is, and a way to stop.
@@ -132,7 +159,7 @@ fn making(page: &mut Page, r: Rect, far: f32) {
     page.button(Rect::new(r.right() - 76, r.y + 8, 66, r.h - 16), "Stop", Act::Stop, false);
 }
 
-fn asked(page: &mut Page, ask: &Ask, said: Rect, main: Rect) {
+pub fn asked(page: &mut Page, ask: &Ask, said: Rect, main: Rect) {
     let (what, yes) = match ask {
         Ask::Delete(_) => ("Delete this clip for good?".to_string(), "Delete"),
         Ask::Rules(_, 1) => ("That deletes 1 clip now.".to_string(), "Delete it"),

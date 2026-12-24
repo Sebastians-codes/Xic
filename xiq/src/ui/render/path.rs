@@ -474,6 +474,8 @@ pub enum Icon {
     Bolt,
     /// A five-pointed star (a clip that is kept).
     Star,
+    /// A toothed wheel (settings).
+    Gear,
 }
 
 /// A band of a ring (radii `r0`..`r1`) between angles `a0`..`a1` (radians,
@@ -595,6 +597,18 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 (x + s * (0.5 + r * a.sin()), y + s * (0.53 - r * a.cos()))
             };
             vec![(0..10).map(point).collect()]
+        }
+        Icon::Gear => {
+            let (cx, cy) = (x + s * 0.5, y + s * 0.5);
+            let tooth = |k: usize| {
+                let a = k as f32 * std::f32::consts::PI / 4.0;
+                let at = |r: f32| (cx + s * r * a.cos(), cy + s * r * a.sin());
+                stroke(at(0.33), at(0.5), s * 0.17)
+            };
+            let half = std::f32::consts::PI;
+            let mut parts: Vec<Vec<P>> = (0..8).map(tooth).collect();
+            parts.extend([arc_band(cx, cy, s * 0.17, s * 0.37, 0.0, half), arc_band(cx, cy, s * 0.17, s * 0.37, half, 2.0 * half)]);
+            parts
         }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.

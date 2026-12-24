@@ -297,6 +297,8 @@ impl AppState {
             self.dirty_dock();
             self.dirty_settings();
             self.dirty_notes();
+            self.glance();
+            self.dirty_xlip();
             if let Some(m) = self.menu {
                 self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
             }

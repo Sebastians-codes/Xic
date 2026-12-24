@@ -71,7 +71,7 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
     let worker = Worker::spawn().unwrap();
     let mut edit = Edit::none(&of);
     edit.cut(0.2, 1.8);
-    let turn = worker.play(Play { path, of, edit, at: 0.0, size: (64, 40) }, false);
+    let turn = worker.play(Play { path, of, edit, at: 0.0, size: (64, 40), quiet: true }, false);
     let start = Instant::now();
     let mut places = Vec::new();
     'all: while start.elapsed() < Duration::from_secs(5) {

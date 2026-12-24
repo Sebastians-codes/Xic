@@ -114,6 +114,13 @@ pub enum ClipAct {
     CutOut,
     /// Everything as it was saved.
     Reset,
+    /// The last change taken back, or done again.
+    Undo,
+    Redo,
+    /// The times above the strip: goes there.
+    Ruler,
+    /// Nothing is heard in the part marked, or all again.
+    Hush,
     Speed(u8),
     /// 0: the clip's own, else one of `edit::HEIGHTS`.
     Height(u8),
@@ -163,6 +170,8 @@ pub enum ClipAct {
     /// Of the part picked out on a lane: where it starts and ends,
     PartStart,
     PartEnd,
+    /// how long it takes to fade in there, or out, by its corner,
+    Corner(bool),
     /// not heard, or as loud as the rest again,
     Mute,
     /// louder or quieter, and faded into for longer or shorter,

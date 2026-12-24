@@ -57,7 +57,8 @@ impl AppState {
         if sw == 0 {
             return;
         }
-        let shape = Shape::new(sw);
+        let Some(tab) = self.xlip.panel.as_ref().map(|p| p.tab) else { return };
+        let shape = Shape::new(sw, tab);
         // Room above and beside it for its shadow.
         let m = if N::shadows() { deco::SHADOW_MARGIN } else { 0 };
         let (w, h) = (shape.w + 2 * F + 2 * m, shape.h + m);

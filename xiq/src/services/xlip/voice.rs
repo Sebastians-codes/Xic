@@ -21,13 +21,13 @@ pub struct Part {
     pub to: f64,
     /// Of what the voice is elsewhere, in percent.
     pub percent: u32,
-    /// One of [`FADES`].
+    /// In tenths of a second.
     pub fade: u32,
 }
 
 impl Part {
     /// The seconds it takes from the rest to this and back: both fit in it.
-    fn slope(&self, length: f64) -> f64 {
+    pub fn slope(&self, length: f64) -> f64 {
         let sides = [self.from > 0.0, self.to < length].into_iter().filter(|s| *s).count().max(1);
         (self.fade as f64 / 10.0).min((self.to - self.from) / sides as f64).max(SMOOTH)
     }

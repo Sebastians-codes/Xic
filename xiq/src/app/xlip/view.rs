@@ -10,11 +10,19 @@ use crate::ui::scene::{Align, HAlign, Item, Style};
 pub const F: u32 = 12; // fillets into the screen edge
 pub const PAD: u32 = 24;
 pub const ROW: u32 = 28;
-/// The column beside the player.
-const COLUMN: u32 = 312;
+/// The names of the tabs, and what is on the timeline's tools.
 const BAR: u32 = 32;
-/// What is under the tabs.
-const CONTENT: u32 = 184;
+/// Where what is under the tabs begins.
+const TOP: u32 = PAD + BAR + 14;
+/// The player to edit with, and the column beside it.
+const COLUMN: u32 = 312;
+/// The row that says what can be done to what is picked.
+const ACTIONS: u32 = 36;
+const RULER: u32 = 18;
+/// The strip above the lanes, and under the large player.
+const THIN: u32 = 40;
+/// All lanes together.
+const LANES: u32 = 200;
 /// File sizes to choose from, in MB: what Discord takes free, and with its
 /// plans, and one between.
 pub const SIZES: [u32; 3] = [10, 20, 50];
@@ -33,46 +41,75 @@ pub struct Recorder {
     pub microphone: bool,
 }
 
-/// Where everything is, for a screen.
+/// Where everything is, for a screen and a tab.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     /// The body's width.
     pub w: u32,
-    /// Its height.
+    /// Its height, the same for every tab.
     pub h: u32,
     pub player: Rect,
+    /// What the clip is and how it is shared.
+    pub column: Rect,
+    pub actions: Rect,
+    pub ruler: Rect,
     pub strip: Rect,
+    pub tools: Rect,
+    /// The clips, the lanes or the settings.
+    pub content: Rect,
     /// What of the clip the strip shows; `None` for all of it.
     pub span: Option<Span>,
 }
 
 impl Shape {
-    pub fn new(sw: u32) -> Self {
+    pub fn new(sw: u32, tab: Tab) -> Self {
         let inner = sw.saturating_sub(40 + 2 * PAD).clamp(840, STRIP * STRIP_STILL.0);
-        let pw = inner - COLUMN - 24;
-        let player = Rect::new(F + PAD, PAD, pw, (pw * 5 / 8).max(360));
-        let strip_h = STRIP_STILL.1 * inner / (STRIP * STRIP_STILL.0);
-        let strip = Rect::new(F + PAD, player.bottom() + 16, inner, strip_h);
-        let h = strip.bottom() + 14 + BAR + 12 + CONTENT + PAD;
-        Shape { w: inner + 2 * PAD, h, player, strip, span: None }
+        let x = F + PAD;
+        let wide = |w: u32| (w * 5 / 8).max(1);
+        let edit_w = inner - COLUMN - 24;
+        // As high as the editor needs with its player as large as it goes.
+        let h = wide(edit_w).max(420) + 336;
+        let tools = Rect::new(x, h - PAD - BAR, inner, BAR);
+        let lanes = Rect::new(x, tools.y - 12 - LANES, inner, LANES);
+        let strip = match tab {
+            // On the lanes' time, beside what is before them.
+            Tab::Sound => Rect::new(x + mixer::HEAD, lanes.y - 14 - THIN, inner - mixer::HEAD, THIN),
+            _ => {
+                let h = STRIP_STILL.1 * inner / (STRIP * STRIP_STILL.0);
+                Rect::new(x, tools.y - 22 - h, inner, h)
+            }
+        };
+        let ruler = Rect::new(strip.x, strip.y - 4 - RULER, strip.w, RULER);
+        let actions = Rect::new(x, ruler.y - 10 - ACTIONS, inner, ACTIONS);
+        let body = Rect::new(x, TOP, inner, h - PAD - TOP);
+        let (player, column) = match tab {
+            Tab::Clips | Tab::Recorder => {
+                let w = inner / 3;
+                let player = Rect::new(body.right() - w, TOP, w, wide(w));
+                (player, Rect::new(player.x, player.bottom() + 16, w, body.bottom() - player.bottom() - 16))
+            }
+            Tab::Edit | Tab::Sound => {
+                let high = (actions.y - 14 - TOP).min(wide(edit_w));
+                let w = (high * 8 / 5).min(edit_w);
+                (Rect::new(x, TOP, w, high), Rect::new(x + w + 24, TOP, inner - w - 24, high))
+            }
+        };
+        let content = match tab {
+            Tab::Clips => Rect::new(x, TOP, player.x - 24 - x, body.h),
+            Tab::Sound => lanes,
+            _ => body,
+        };
+        Shape { w: inner + 2 * PAD, h, player, column, actions, ruler, strip, tools, content, span: None }
     }
 
     /// Where the player is to watch in: above the strip, which goes down.
     fn large(&self) -> Rect {
         let bottom = self.low_strip().y - 14;
-        Rect::new(self.strip.x, PAD, self.strip.w, bottom - PAD)
+        Rect::new(self.tools.x, PAD, self.tools.w, bottom - PAD)
     }
 
     fn low_strip(&self) -> Rect {
-        Rect::new(self.strip.x, self.h - PAD - ROW - 8 - self.strip.h, self.strip.w, self.strip.h)
-    }
-
-    /// With what is before the lanes left of the strip, which is as much
-    /// smaller all around, so that it shows the same.
-    pub fn mixing(&self) -> Self {
-        let w = self.strip.w - mixer::HEAD;
-        let strip = Rect::new(self.strip.x + mixer::HEAD, self.strip.y, w, self.strip.h * w / self.strip.w);
-        Shape { strip, ..*self }
+        Rect::new(self.tools.x, self.tools.y - 14 - THIN, self.tools.w, THIN)
     }
 
     pub fn span(&self, of: &Source) -> Span {
@@ -245,30 +282,89 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, ext
     let body = Item::Rise { x: F as f32, bottom: shape.h as f32, w: shape.w as f32, ext: ext_h as f32, fillet: F as f32, radius: 18.0, color: N::bar_bg() };
     let shape = Shape { span: p.span, ..shape };
     let mut page = Page { items: vec![body], hits: Vec::new(), hover, fonts };
-    let (x0, x1) = (F + PAD, F + shape.w - PAD);
     if p.large && p.source().is_some() {
-        let low = Shape { strip: shape.low_strip(), ..shape };
         player(&mut page, p, &shape);
-        strip(&mut page, p, &low);
-        tabs::time(&mut page, p, Rect::new(x0, shape.h - PAD - ROW, x1 - x0, ROW));
+        strip(&mut page, p, &Shape { strip: shape.low_strip(), ..shape });
+        tabs::tools(&mut page, p, shape.tools);
+        return (page.items, page.hits);
+    }
+    tabs::bar(&mut page, p, Rect::new(shape.tools.x, PAD, shape.tools.w, BAR));
+    match p.tab {
+        Tab::Clips => gallery::draw(&mut page, p, rec, shape.content),
+        Tab::Recorder => {
+            recorder::draw(&mut page, p, rules, rec, shape.content);
+            return (page.items, page.hits);
+        }
+        Tab::Edit | Tab::Sound => {}
+    }
+    if p.clips.is_empty() {
+        if p.tab != Tab::Clips {
+            page.text(Rect { h: 40, ..shape.player }, "There is no clip to edit yet", N::dim(), 13.0, HAlign::Left);
+        }
         return (page.items, page.hits);
     }
     player(&mut page, p, &shape);
-    share::column(&mut page, p, rules, Rect::new(x1 - COLUMN, PAD, COLUMN, shape.player.h), now);
-    let y = shape.strip.bottom() + 14;
-    let sound = p.source().filter(|of| p.tab == Tab::Sound && !of.tracks.is_empty());
-    if let Some(of) = &sound {
-        // Beside what it is of, and the strip on the lanes' time.
-        let all: Vec<_> = mixer::quick(of.tracks.len()).iter().enumerate().map(|(k, l)| (l.to_string(), Some(Act::Quick(k as u8)))).collect();
-        let at = Rect::new(x0, shape.strip.y + 3, mixer::HEAD - 28, ROW);
-        page.choices(at, &all, Some(mixer::chosen(&p.edit(of))).filter(|&k| k < 2));
-        strip(&mut page, p, &shape.mixing());
-    } else {
-        strip(&mut page, p, &shape);
+    share::column(&mut page, p, rules, shape.column, now);
+    if p.tab == Tab::Clips {
+        return (page.items, page.hits);
     }
-    tabs::bar(&mut page, p, rec, Rect::new(x0, y, x1 - x0, BAR));
-    tabs::content(&mut page, p, rules, rec, &shape, Rect::new(x0, y + BAR + 12, x1 - x0, CONTENT));
+    strip(&mut page, p, &shape);
+    tabs::tools(&mut page, p, shape.tools);
+    let Some(of) = p.source() else { return (page.items, page.hits) };
+    actions::draw(&mut page, p, &of, &shape);
+    if p.tab == Tab::Sound {
+        let r = shape.content;
+        if of.tracks.is_empty() {
+            page.text(Rect { h: 40, ..r }, "No sound was recorded in this clip", N::dim(), 13.0, HAlign::Left);
+            return (page.items, page.hits);
+        }
+        // Beside what it is of.
+        let all: Vec<_> = mixer::quick(of.tracks.len()).iter().enumerate().map(|(k, l)| (l.to_string(), Some(Act::Quick(k as u8)))).collect();
+        let at = Rect::new(r.x, shape.strip.y + (THIN - ROW) / 2, mixer::HEAD - 28, ROW);
+        page.choices(at, &all, Some(mixer::chosen(&p.edit(&of))).filter(|&k| k < 2));
+        mixer::lanes(&mut page, p, &of, &shape, (r.y, r.bottom()));
+    }
+    if let Some(at) = p.snap.filter(|at| shape.span(&of).holds(*at)) {
+        // What the pointer keeps to.
+        let x = shape.part(&of, at, at).x;
+        let bottom = if p.tab == Tab::Sound { shape.content.bottom() } else { shape.strip.bottom() + 4 };
+        page.panel(Rect::new(x.max(1) - 1, shape.ruler.y, 2, bottom - shape.ruler.y), N::accent(), 0.0);
+    }
     (page.items, page.hits)
+}
+
+/// Seconds between two of the ruler's times, at least `least` px apart.
+fn apart(length: f64, w: u32, least: f64) -> f64 {
+    const STEPS: [f64; 13] = [0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0];
+    STEPS.into_iter().find(|s| s / length * w as f64 >= least).unwrap_or(300.0)
+}
+
+/// The times above the strip; a press there goes to one and picks nothing.
+fn ruler(page: &mut Page, of: &Source, shape: &Shape) {
+    let r = shape.ruler;
+    let span = shape.span(of);
+    let step = apart(span.length(), r.w, 76.0);
+    let fine = step / 5.0;
+    let first = (span.0 / fine).ceil() as u64;
+    for n in first.. {
+        let t = n as f64 * fine;
+        if t > span.1 + 1e-9 {
+            break;
+        }
+        let x = r.x + (span.along(t) * r.w as f64).round() as u32;
+        let named = n % 5 == 0;
+        let h = if named { 7 } else { 4 };
+        page.panel(Rect::new(x, r.bottom() - h, 1, h), N::dot(), 0.0);
+        if named && x + 48 < r.right() {
+            let at = match step {
+                s if s >= 1.0 => format!("{}:{:02}", t.round() as u64 / 60, t.round() as u64 % 60),
+                s if s >= 0.1 => clock(t),
+                _ => fine_clock(t),
+            };
+            page.text(Rect::new(x + 4, r.y, 60, 13), &at, N::dim(), 10.0, HAlign::Left);
+        }
+    }
+    page.hit(r, r, Act::Ruler);
 }
 
 fn player(page: &mut Page, p: &Panel, shape: &Shape) {
@@ -298,6 +394,9 @@ fn player(page: &mut Page, p: &Panel, shape: &Shape) {
 fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     let r = shape.strip;
     let Some(of) = p.source() else { return page.panel(r, N::hover_tint(), 8.0) };
+    if !p.large {
+        ruler(page, &of, shape);
+    }
     let path = &p.clips[p.sel].path;
     let span = shape.span(&of);
     match p.strip.as_ref().filter(|s| s.0 == *path) {
@@ -329,9 +428,14 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
                 page.panel(Rect::new(x, r.y - 3, 2, r.h + 6), N::accent_solid(), 1.0);
             }
         }
-        if cut.way != Way::Cut && at.w > 48 {
-            let name = join::WAYS.iter().find(|w| w.0 == cut.way).map_or("", |w| w.1);
-            page.text(at, name, [255, 255, 255, 235], 11.0, HAlign::Center);
+        // How its sides meet, by name where there is room.
+        let name = join::WAYS.iter().find(|w| w.0 == cut.way).map_or("", |w| w.1);
+        let set = cut.way != Way::Cut;
+        let tag = if set && at.w >= 64 { (56, 20) } else { (14, 14) };
+        let tag = Rect::new((at.x + at.w / 2).saturating_sub(tag.0 / 2), r.y + (r.h - tag.1) / 2, tag.0, tag.1);
+        page.panel(tag, if set || page.over(act) { N::accent_solid() } else { [255, 255, 255, 110] }, tag.h as f32 / 2.0);
+        if tag.w > 14 {
+            page.text(tag, name, N::on_accent(), 11.0, HAlign::Center);
         }
         // One of a few pictures can still be hit.
         page.hit(Rect::new(at.x.saturating_sub(4), at.y, at.w + 8, at.h), r, act);

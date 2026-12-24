@@ -113,6 +113,9 @@ pub enum Key {
     Escape,
     /// Ctrl+D: pin / unpin the selected app on the dock.
     Pin,
+    /// Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y.
+    Undo,
+    Redo,
 }
 
 /// A file from the `/` search index.

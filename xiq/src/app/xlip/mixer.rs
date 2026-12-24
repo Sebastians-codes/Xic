@@ -3,7 +3,6 @@
 
 use super::view::{Page, Shape};
 use super::*;
-use crate::model::ClipAct as Act;
 use crate::services::xlip::voice::{Part, Voice, LOUDEST};
 use crate::services::xlip::sound::MOST;
 
@@ -77,26 +76,9 @@ fn height(wave: f32, gain: f64) -> f32 {
     (wave * (gain as f32).powf(0.3)).min(1.0)
 }
 
-/// What can be done to the part picked out, beside the time under the strip.
-pub fn controls(page: &mut Page, p: &Panel, of: &Source, picked: Picked, r: Rect) {
-    let edit = p.edit(of);
-    let part = picked.part(&edit, p.fade);
-    let name = of.tracks.get(picked.track).map_or("", |n| n);
-    let mut x = r.right() + 8;
-    let mut place = |w: u32| {
-        x -= w + 8;
-        Rect::new(x, r.y, w, r.h)
-    };
-    if edit.voices.len() > 1 {
-        page.button(place(96), "Only this", Act::Alone, picked.alone(&edit));
-    }
-    page.stepper(place(150), "FADE", &format!("{} s", part.fade as f64 / 10.0), Act::PartFade);
-    page.stepper(place(124), "", &format!("{}%", part.percent), Act::PartLevel);
-    page.button(place(84), "Fade out", Act::FadeOut, false);
-    page.button(place(76), "Fade in", Act::FadeIn, false);
-    page.button(place(64), "Mute", Act::Mute, part.percent == 0);
-    let left = Rect::new(r.x, r.y, x.saturating_sub(r.x + 12), r.h);
-    page.text(left, &format!("{:.1} s of {name}", part.to - part.from), N::fg(), 13.0, HAlign::Left);
+/// Whether nothing at all is heard from `a` to `b`.
+pub fn hushed(edit: &Edit, a: f64, b: f64) -> bool {
+    edit.voices.iter().all(|v| v.part(a, b).is_some_and(|p| p.percent == 0))
 }
 
 /// The lanes, from `top` to `bottom`; the strip above them is `strip`.
@@ -135,7 +117,14 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         }
         if let Some(q) = p.part.filter(|q| q.track == k) {
             let span = shape.span(of);
-            picked(page, shape.part(of, q.from, q.to), (span.holds(q.from), span.holds(q.to)), r);
+            // Its corners are for fading what is not as loud as the rest.
+            let part = voice.part(q.from, q.to).copied();
+            let fades = part.map(|part| {
+                let slope = part.slope(of.length);
+                let (a, b) = ((q.from + slope).min(q.to), (q.to - slope).max(q.from));
+                [(q.from > 0.0 && span.holds(a), shape.part(of, a, a).x), (q.to < of.length && span.holds(b), shape.part(of, b, b).x)]
+            });
+            picked(page, shape.part(of, q.from, q.to), (span.holds(q.from), span.holds(q.to)), fades, r);
         }
         page.hit(r, r, Act::Lane(k as u8));
     }
@@ -154,13 +143,25 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
     page.panel(Rect::new(at.max(1) - 1, top - 2, 2, end - top + 4), [255, 255, 255, 240], 1.0);
 }
 
-/// The part picked out in the lane `r`, with an edge to pull at each end.
-fn picked(page: &mut Page, part: Rect, (start, end): (bool, bool), r: Rect) {
+/// The part picked out in the lane `r`, with an edge to pull at each end, and
+/// a knob on top where it has faded, if it does.
+fn picked(page: &mut Page, part: Rect, (start, end): (bool, bool), fades: Option<[(bool, u32); 2]>, r: Rect) {
     // An end out of sight is not there to be pulled.
     let ends = [(start, part.x, Act::PartStart), (end, part.right(), Act::PartEnd)].into_iter().filter(|e| e.0).map(|e| (e.1, e.2));
     let mut tint = N::accent_solid();
     tint[3] = 60;
     page.panel(Rect::new(part.x, r.y, part.w, r.h), tint, 4.0);
+    for (k, (there, x)) in fades.into_iter().flatten().enumerate() {
+        // Never on the edge it belongs to.
+        let start = k == 0;
+        let x = if start { x.max(part.x + 13) } else { x.min(part.right().saturating_sub(13)) };
+        if there && part.w >= 30 {
+            let act = Act::Corner(start);
+            let d = if page.over(act) { 11 } else { 9 };
+            page.panel(Rect::new(x - d / 2, r.y, d, d), N::fg(), d as f32 / 2.0);
+            page.hit(Rect::new(x - 6, r.y, 12, 12), r, act);
+        }
+    }
     for (at, act) in ends {
         let wide = if page.over(act) { 6 } else { 4 };
         page.panel(Rect::new(at.saturating_sub(wide / 2), r.y - 1, wide, r.h + 2), N::accent_solid(), 2.0);

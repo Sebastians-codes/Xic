@@ -26,8 +26,8 @@ use sound::{Gains, Player, Waves};
 /// A clip's still, in the shape of most screens.
 pub const STILL: (u32, u32) = (512, 320);
 /// The strip under the player: this many stills side by side.
-pub const STRIP: u32 = 14;
-pub const STRIP_STILL: (u32, u32) = (72, 45);
+pub const STRIP: u32 = 8;
+pub const STRIP_STILL: (u32, u32) = (126, 100);
 /// Pictures a second while playing here.
 pub const PLAY_RATE: u32 = 30;
 
@@ -256,6 +256,8 @@ pub struct Play {
     pub at: f64,
     /// Of the pictures.
     pub size: (u32, u32),
+    /// Pictures alone.
+    pub quiet: bool,
 }
 
 pub struct Worker {
@@ -346,7 +348,7 @@ impl Worker {
         let (wanted, tell, gains) = (self.turn.clone(), self.tell.clone(), self.gains.clone());
         gains.set(&what.edit.voices);
         let play = move || {
-            let Play { path, of, edit, at, size } = what;
+            let Play { path, of, edit, at, size, quiet } = what;
             let still_wanted = || wanted.load(Ordering::Relaxed) == turn;
             if only_one {
                 if let Some(px) = still(&path, at, size) {
@@ -357,7 +359,7 @@ impl Worker {
             let mut command = command("ffmpeg");
             command.args(edit.playing(&path, at, size, PLAY_RATE)).stdout(Stdio::piped());
             if let Ok(child) = command.spawn() {
-                let player = Player::new(&path, &edit, &of, at);
+                let player = if quiet { None } else { Player::new(&path, &edit, &of, at) };
                 std::thread::scope(|threads| {
                     // With the first picture, so that both begin together.
                     let mut player = player;
