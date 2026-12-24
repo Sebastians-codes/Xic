@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::join::{self, Piece, Way};
 use super::voice::Voice;
 
 /// Heights a copy can have; those not below the clip's own are left out.
@@ -31,19 +32,30 @@ pub struct Source {
     pub bytes: u64,
 }
 
-/// Adds the part `a` to `b`; parts that touch become one.
-fn join(parts: &mut Vec<(f64, f64)>, mut a: f64, mut b: f64) {
+/// A part that is left out, and how what is before it gives way to what is
+/// after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    pub from: f64,
+    pub to: f64,
+    pub way: Way,
+    /// How long that takes, one of `join::TAKES`.
+    pub takes: u32,
+}
+
+/// Adds `new`; those that touch become one, and go as the first of them did.
+fn join(cuts: &mut Vec<Cut>, mut new: Cut) {
     let mut joined = Vec::new();
-    for &(x, y) in parts.iter() {
-        if y < a || x > b {
-            joined.push((x, y));
+    for &cut in cuts.iter() {
+        if cut.to < new.from || cut.from > new.to {
+            joined.push(cut);
         } else {
-            (a, b) = (a.min(x), b.max(y));
+            new = Cut { from: new.from.min(cut.from), to: new.to.max(cut.to), ..cut };
         }
     }
-    joined.push((a, b));
-    joined.sort_by(|p, q| p.0.total_cmp(&q.0));
-    *parts = joined;
+    joined.push(new);
+    joined.sort_by(|p, q| p.from.total_cmp(&q.from));
+    *cuts = joined;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,13 +67,26 @@ pub enum Quality {
     Megabytes(u32),
 }
 
+/// A part of the clip that is kept, and how fast it goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    pub from: f64,
+    pub to: f64,
+    pub speed: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
     pub start: f64,
     pub end: f64,
     /// Parts left out, in order and apart.
-    pub cuts: Vec<(f64, f64)>,
+    pub cuts: Vec<Cut>,
+    /// Tenths of a second it takes to come out of black, and to go into it.
+    pub opens: u32,
+    pub closes: u32,
     pub speed: f64,
+    /// Parts that go at a speed of their own, in order and apart.
+    pub paces: Vec<Pace>,
     /// `None`: the clip's own.
     pub height: Option<u32>,
     pub rate: u32,
@@ -75,7 +100,7 @@ impl Edit {
     /// know that they are in a clip.
     pub fn none(of: &Source) -> Self {
         let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0, ..Voice::default() }).collect();
-        Edit { start: 0.0, end: of.length, cuts: Vec::new(), speed: 1.0, height: None, rate: 60, quality: Quality::Best, voices }
+        Edit { start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
     }
 
     /// The clip's file will do as it is: nothing is asked for, and all in it
@@ -121,7 +146,7 @@ impl Edit {
             return false;
         }
         let before = self.cuts.clone();
-        join(&mut self.cuts, a, b);
+        join(&mut self.cuts, Cut { from: a, to: b, way: Way::Cut, takes: 5 });
         if self.kept().is_empty() {
             self.cuts = before;
             return false;
@@ -129,11 +154,78 @@ impl Edit {
         true
     }
 
+    /// Leaves out all but what lies between `a` and `b`.
+    pub fn keep_only(&mut self, a: f64, b: f64, of: &Source) {
+        self.set_start(a.min(b));
+        self.set_end(a.max(b), of);
+    }
+
+    /// Lets what lies between `a` and `b` go at a speed of its own; where
+    /// others did, they give way.
+    pub fn pace(&mut self, a: f64, b: f64, speed: f64) {
+        let (a, b) = (a.min(b).max(0.0), a.max(b));
+        if b - a < LEAST {
+            return;
+        }
+        let mut left = Vec::new();
+        for pace in &self.paces {
+            let around = [Pace { to: pace.to.min(a), ..*pace }, Pace { from: pace.from.max(b), ..*pace }];
+            left.extend(around.into_iter().filter(|p| p.to - p.from >= LEAST));
+        }
+        if speed != self.speed {
+            left.push(Pace { from: a, to: b, speed });
+        }
+        left.sort_by(|p, q| p.from.total_cmp(&q.from));
+        self.paces = left;
+    }
+
+    /// How fast the clip goes at `t`.
+    pub fn speed_at(&self, t: f64) -> f64 {
+        self.paces.iter().find(|p| (p.from..p.to).contains(&t)).map_or(self.speed, |p| p.speed)
+    }
+
+    /// The parts kept, each with one speed.
+    fn pieces(&self) -> Vec<Pace> {
+        let mut pieces: Vec<Pace> = Vec::new();
+        for (start, end) in self.kept() {
+            let mut at = start;
+            while at < end {
+                let speed = self.speed_at(at);
+                let bounds = self.paces.iter().flat_map(|p| [p.from, p.to]);
+                let to = bounds.filter(|b| *b > at).fold(end, f64::min);
+                match pieces.last_mut() {
+                    // Less than a picture is no part: it goes with the last.
+                    Some(last) if at > start && to - at < 0.02 => last.to = to,
+                    _ => pieces.push(Pace { from: at, to, speed }),
+                }
+                at = to;
+            }
+        }
+        pieces
+    }
+
+    /// The same, and how each follows the one before.
+    fn joined(&self) -> Vec<Piece> {
+        let mut joined: Vec<Piece> = Vec::new();
+        for pace in self.pieces() {
+            let mut piece = Piece { pace, way: Way::Cut, over: 0.0 };
+            if let Some(last) = joined.last() {
+                let cut = self.cuts.iter().find(|c| c.way != Way::Cut && c.from >= last.pace.to - 1e-6 && c.to <= pace.from + 1e-6);
+                if let Some(cut) = cut {
+                    piece.way = cut.way;
+                    piece.over = join::fitting(cut.takes as f64 / 10.0, last.lasts(), piece.lasts());
+                }
+            }
+            joined.push(piece);
+        }
+        joined
+    }
+
     /// The parts kept, in order.
     pub fn kept(&self) -> Vec<(f64, f64)> {
         let mut at = self.start;
         let mut kept = Vec::new();
-        for &(a, b) in self.cuts.iter().chain([&(self.end, self.end)]) {
+        for (a, b) in self.cuts.iter().map(|c| (c.from, c.to)).chain([(self.end, self.end)]) {
             let to = a.min(self.end);
             if to - at >= LEAST {
                 kept.push((at, to));
@@ -150,7 +242,7 @@ impl Edit {
 
     /// How long what is made of it lasts.
     pub fn length(&self) -> f64 {
-        self.kept().iter().map(|k| k.1 - k.0).sum::<f64>() / self.speed
+        join::length(&self.joined())
     }
 
     /// Bits a second for the pictures.
@@ -191,26 +283,63 @@ impl Edit {
         graph + &format!("{together}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.97:level=0[m]", heard.len())
     }
 
-    /// The parts put together, faster or slower, at the size and rate asked.
-    fn filter(&self, of: &Source) -> String {
-        let kept = self.kept();
-        let sound = !self.heard().is_empty();
-        let mut graph = String::new();
-        let mut joined = String::new();
+    /// The parts of `pieces` as they are put together: of the pictures, and of
+    /// the sound `[m]` if there is any, `[j]` and `[k]`.
+    fn put_together(&self, pieces: &[Piece], pictures: Option<u32>, sound: bool) -> String {
+        let mut parts = Vec::new();
         if sound {
-            let parts: String = (0..kept.len()).map(|i| format!("[m{i}]")).collect();
-            graph = format!("{};[m]asplit={}{parts};", self.mixed(of), kept.len());
+            let names: String = (0..pieces.len()).map(|n| format!("[m{n}]")).collect();
+            parts.push(format!("[m]asplit={}{names}", pieces.len()));
         }
-        for (i, (a, b)) in kept.iter().enumerate() {
-            graph += &format!("[0:v]trim={a:.3}:{b:.3},setpts=(PTS-STARTPTS)/{}[v{i}];", self.speed);
-            joined += &format!("[v{i}]");
+        for (n, piece) in pieces.iter().enumerate() {
+            let Pace { from, to, speed } = piece.pace;
+            if pictures.is_some() {
+                parts.push(format!("[0:v]trim={from:.3}:{to:.3},setpts=(PTS-STARTPTS)/{speed}[v{n}]"));
+            }
             if sound {
-                graph += &format!("[m{i}]atrim={a:.3}:{b:.3},asetpts=PTS-STARTPTS{}[a{i}];", tempo(self.speed));
-                joined += &format!("[a{i}]");
+                let smooth = join::smooth(piece, pieces.get(n + 1), n == 0);
+                parts.push(format!("[m{n}]atrim={from:.3}:{to:.3},asetpts=PTS-STARTPTS{}{smooth}[a{n}]", tempo(speed)));
             }
         }
-        let (sound, out) = if sound { (1, "[a]") } else { (0, "") };
-        graph += &format!("{joined}concat=n={}:v=1:a={sound}[j]{out};[j]fps={}", kept.len(), self.rate);
+        let mut graph = parts.join(";");
+        if let Some(rate) = pictures {
+            graph += &join::pictures(pieces, rate);
+        }
+        if sound {
+            graph += &join::sounds(pieces);
+        }
+        graph
+    }
+
+    /// Out of black at the beginning, and into it at the end, of the pictures
+    /// or the sound of what lasts `length` and has come `after` its beginning.
+    fn ends(&self, filter: &str, length: f64, whole: bool) -> String {
+        let mut ends = String::new();
+        if self.opens > 0 && whole {
+            ends += &format!(",{filter}=t=in:d={:.1}", self.opens as f64 / 10.0);
+        }
+        if self.closes > 0 {
+            let lasts = self.closes as f64 / 10.0;
+            ends += &format!(",{filter}=t=out:st={:.3}:d={lasts:.1}", (length - lasts).max(0.0));
+        }
+        ends
+    }
+
+    /// All that is asked for but the encoding: `[v]`, and `[a]` if there is
+    /// sound.
+    fn filter(&self, of: &Source) -> String {
+        let pieces = self.joined();
+        let sound = !self.heard().is_empty();
+        let mut graph = String::new();
+        if sound {
+            graph = self.mixed(of) + ";";
+        }
+        graph += &self.put_together(&pieces, Some(self.rate), sound);
+        let length = join::length(&pieces);
+        if sound {
+            graph += &format!(";[k]anull{}[a]", self.ends("afade", length, true));
+        }
+        graph += &format!(";[j]null{}", self.ends("fade", length, true));
         if let Some(h) = self.height.filter(|&h| h < of.h) {
             // Even, and in the clip's own shape.
             graph += &format!(",scale=-2:{h}:flags=lanczos");
@@ -255,37 +384,46 @@ impl Edit {
         args
     }
 
-    /// The kept parts from `at` on, counted from there.
-    fn from(&self, at: f64) -> Vec<(f64, f64)> {
-        let left = self.kept().into_iter().filter(|k| k.1 - at > 1e-3);
-        left.map(|k| ((k.0 - at).max(0.0), k.1 - at)).collect()
+    /// The parts from `at` on, counted from there; the first begins at once.
+    fn from(&self, at: f64) -> Vec<Piece> {
+        let left = self.joined().into_iter().filter(|p| p.pace.to - at > 1e-3);
+        let mut left: Vec<Piece> = left
+            .map(|p| Piece { pace: Pace { from: (p.pace.from - at).max(0.0), to: p.pace.to - at, ..p.pace }, ..p })
+            .collect();
+        for n in 0..left.len() {
+            // What is left of a part may be too short to fade over.
+            left[n].over = match n {
+                0 => 0.0,
+                n => join::fitting(left[n].over, left[n - 1].lasts(), left[n].lasts()),
+            };
+        }
+        left
     }
 
     /// Where in the clip a player is that began at `at` and has shown
     /// `shown` seconds; `None` past the end.
     pub fn place(&self, at: f64, shown: f64) -> Option<f64> {
-        let mut left = shown * self.speed;
-        for (a, b) in self.from(at) {
-            if left < b - a {
-                return Some(at + a + left);
-            }
-            left -= b - a;
-        }
-        None
+        join::place(&self.from(at), shown).map(|t| at + t)
+    }
+
+    /// Whether a player that begins at `at` shows it from the beginning.
+    fn whole(&self, at: f64) -> bool {
+        self.next_kept(0.0).is_none_or(|first| at <= first + 1e-3)
     }
 
     /// What ffmpeg is told to play the edit from `at`: raw pictures of `size`,
     /// `rate` a second. Pictures only.
     pub fn playing(&self, clip: &Path, at: f64, size: (u32, u32), rate: u32) -> Vec<String> {
-        let mut graph = String::new();
-        let mut joined = String::new();
-        let parts = self.from(at);
-        for (i, (a, b)) in parts.iter().enumerate() {
-            graph += &format!("[0:v]trim={a:.3}:{b:.3},setpts=(PTS-STARTPTS)/{}[v{i}];", self.speed);
-            joined += &format!("[v{i}]");
-        }
+        let pieces = self.from(at);
         let (w, h) = size;
-        graph += &format!("{joined}concat=n={}:v=1:a=0,fps={rate},scale={w}:{h}:flags=bilinear[v]", parts.len());
+        let mut graph = format!("[0:v]fps={rate},scale={w}:{h}:flags=bilinear,split={}", pieces.len());
+        // Made small first: two that fade into each other are then little work.
+        graph += &(0..pieces.len()).map(|n| format!("[i{n}]")).collect::<String>();
+        let mut put = self.put_together(&pieces, Some(rate), false);
+        for n in 0..pieces.len() {
+            put = put.replacen("[0:v]", &format!("[i{n}]"), 1);
+        }
+        graph += &format!(";{put};[j]null{}[v]", self.ends("fade", join::length(&pieces), self.whole(at)));
         let mut args: Vec<String> = ["-nostdin", "-loglevel", "error", "-ss"].map(String::from).into();
         args.extend([format!("{at:.3}"), "-i".into(), clip.to_string_lossy().into(), "-filter_complex".into(), graph]);
         args.extend(["-map", "[v]", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"].map(String::from));
@@ -302,16 +440,10 @@ impl Edit {
             graph += &format!("[0:a:{k}]aresample=48000,aformat=channel_layouts=stereo[s{k}];");
             side += &format!("[s{k}]");
         }
-        let parts = self.from(at);
-        let names: String = (0..parts.len()).map(|i| format!("[m{i}]")).collect();
+        let pieces = self.from(at);
         let merge = if tracks > 1 { format!("amerge=inputs={tracks}") } else { "anull".into() };
-        graph += &format!("{side}{merge},asplit={}{names};", parts.len());
-        let mut joined = String::new();
-        for (i, (a, b)) in parts.iter().enumerate() {
-            graph += &format!("[m{i}]atrim={a:.3}:{b:.3},asetpts=PTS-STARTPTS{}[a{i}];", tempo(self.speed));
-            joined += &format!("[a{i}]");
-        }
-        graph += &format!("{joined}concat=n={}:v=0:a=1[a]", parts.len());
+        graph += &format!("{side}{merge}[m];{}", self.put_together(&pieces, None, true));
+        graph += &format!(";[k]anull{}[a]", self.ends("afade", join::length(&pieces), self.whole(at)));
         let mut args: Vec<String> = ["-nostdin", "-loglevel", "error", "-ss"].map(String::from).into();
         args.extend([format!("{at:.3}"), "-i".into(), clip.to_string_lossy().into(), "-filter_complex".into(), graph]);
         args.extend(["-map", "[a]", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"].map(String::from));
@@ -393,6 +525,24 @@ mod tests {
     }
 
     #[test]
+    fn a_part_has_a_speed_of_its_own() {
+        let mut edit = Edit::none(&OF);
+        edit.pace(10.0, 12.0, 0.5);
+        edit.cut(20.0, 25.0);
+        assert!((edit.length() - 27.0).abs() < 1e-9);
+        // Ten seconds, then the slow part, then on.
+        assert_eq!([0.0, 11.0, 13.9, 15.0].map(|s| (edit.place(0.0, s).unwrap() * 100.0).round() / 100.0), [0.0, 10.5, 11.95, 13.0]);
+        assert_eq!(edit.place(11.0, 1.0), Some(11.5));
+        // Over the half of it, another speed; as fast as the rest, none.
+        edit.pace(11.0, 14.0, 2.0);
+        assert_eq!(edit.paces.iter().map(|p| (p.from, p.to, p.speed)).collect::<Vec<_>>(), [(10.0, 11.0, 0.5), (11.0, 14.0, 2.0)]);
+        edit.pace(0.0, 30.0, 1.0);
+        assert_eq!(edit.paces, []);
+        edit.pace(3.0, 3.01, 4.0);
+        assert_eq!(edit.paces, [], "too little of it");
+    }
+
+    #[test]
     fn with_every_voice_off_the_copy_has_no_sound() {
         let of = heard();
         let mut edit = Edit::none(&of);
@@ -420,7 +570,7 @@ mod tests {
         assert!(edit.cut(20.0, 22.0));
         assert_eq!(edit.kept(), [(0.0, 5.0), (10.0, 20.0), (22.0, 30.0)]);
         assert!(edit.cut(8.0, 21.0));
-        assert_eq!(edit.cuts, [(5.0, 22.0)]);
+        assert!(matches!(edit.cuts[..], [Cut { from: 5.0, to: 22.0, .. }]), "{:?}", edit.cuts);
         edit.set_start(6.0);
         edit.set_end(25.0, &OF);
         assert_eq!(edit.kept(), [(22.0, 25.0)]);

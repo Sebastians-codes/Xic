@@ -94,6 +94,11 @@ impl Keyboard {
         self.state.as_ref().is_some_and(|s| s.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE))
     }
 
+    /// Whether Shift is held.
+    pub fn shift(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| s.mod_name_is_active(xkb::MOD_NAME_SHIFT, xkb::STATE_MODS_EFFECTIVE))
+    }
+
     /// A niri-style bind combo for a pressed key with the modifiers held now
     /// (e.g. `Mod+Shift+Q`), for the Keybinds page's key capture. `None` for a
     /// pure modifier key, so holding Shift alone doesn't finalize a combo.

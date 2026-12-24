@@ -11,8 +11,9 @@ use super::command;
 use super::edit::{Edit, Source};
 use super::voice::Voice;
 
-/// Bars a waveform has.
-pub const BARS: usize = 192;
+/// Parts of a waveform a second, and at most.
+const FINE: f64 = 200.0;
+const PARTS: usize = 40_000;
 pub const RATE: u32 = 48_000;
 /// Tracks that are played and shown.
 pub const MOST: usize = 8;
@@ -24,21 +25,22 @@ pub type Waves = Arc<Vec<Vec<f32>>>;
 
 /// The loudest of each part, drawn as the ear has it: what is a tenth as
 /// strong is still half as high.
-fn bars(samples: &[i16]) -> Vec<f32> {
-    let each = samples.len().div_ceil(BARS).max(1);
+fn bars(samples: &[i16], count: usize) -> Vec<f32> {
+    let each = samples.len().div_ceil(count).max(1);
     let loud = |part: &[i16]| part.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0;
     let mut bars: Vec<f32> = samples.chunks(each).map(|part| loud(part).powf(0.3)).map(|l| if l < 0.06 { 0.0 } else { l }).collect();
-    bars.resize(BARS, 0.0);
+    bars.resize(count, 0.0);
     bars
 }
 
 pub fn waves(clip: &Path, of: &Source) -> Vec<Vec<f32>> {
+    let count = ((of.length * FINE) as usize).clamp(1, PARTS);
     let track = |k: usize| {
         let mut ask = command("ffmpeg");
         ask.args(["-nostdin", "-loglevel", "error", "-i"]).arg(clip);
         ask.args(["-map", &format!("0:a:{k}"), "-ac", "1", "-ar", "12000", "-f", "s16le", "pipe:1"]);
         let bytes = super::output(ask).unwrap_or_default();
-        bars(&bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect::<Vec<_>>())
+        bars(&bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect::<Vec<_>>(), count)
     };
     (0..of.tracks.len().min(MOST)).map(track).collect()
 }
@@ -158,10 +160,10 @@ mod tests {
     fn a_waveform_is_high_where_it_is_loud_and_flat_where_it_is_not() {
         let mut samples = vec![0i16; 960];
         samples[480..].fill(i16::MIN);
-        let bars = bars(&samples);
-        assert_eq!((bars.len(), bars[0], bars[95], bars[96], bars[191]), (BARS, 0.0, 0.0, 1.0, 1.0));
-        assert_eq!(super::bars(&[]), vec![0.0; BARS]);
-        assert_eq!(super::bars(&[i16::MAX; 5]).len(), BARS);
+        let bars = bars(&samples, 96);
+        assert_eq!((bars.len(), bars[0], bars[47], bars[48], bars[95]), (96, 0.0, 0.0, 1.0, 1.0));
+        assert_eq!(super::bars(&[], 9), vec![0.0; 9]);
+        assert_eq!(super::bars(&[i16::MAX; 5], 9).len(), 9);
     }
 
     #[test]

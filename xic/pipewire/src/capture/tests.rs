@@ -227,3 +227,22 @@ fn rejects_buffers_it_would_have_to_bring_and_ports_it_has_not() {
         [Effect::Buffers { port: 1, mix: 9, buffers }] if buffers.len() == 1
     ));
 }
+
+#[test]
+fn accepts_that_what_it_lets_go_of_was_gone_already() {
+    let mut talk = Talk::new();
+    talk.stream(20);
+    talk.capture.assign(20, Some(0), &mut talk.out);
+    talk.capture.assign(20, None, &mut talk.out);
+    // The server ended the link itself meanwhile, and knows no such object.
+    let error = |result: i32| {
+        move |w: &mut Writer| {
+            [0, 1, result].iter().for_each(|&n| w.int(n));
+            w.string("unknown resource 5 op:7");
+        }
+    };
+    assert_eq!(talk.tell((object::CORE, 3), error(-2)), []);
+    // Any other complaint about the connection itself ends it.
+    let effects = talk.tell((object::CORE, 3), error(-71));
+    assert!(matches!(effects[..], [Effect::Failed(_)]));
+}

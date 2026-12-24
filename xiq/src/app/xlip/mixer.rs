@@ -6,6 +6,9 @@ use super::*;
 use crate::model::ClipAct as Act;
 use crate::services::xlip::voice::{Part, Voice, LOUDEST};
 use crate::services::xlip::sound::MOST;
+
+/// Bars on a lane.
+const BARS: usize = 192;
 use crate::ui::scene::{HAlign, Item};
 
 /// What is before the lanes.
@@ -62,6 +65,13 @@ impl Picked {
     }
 }
 
+/// The highest of `wave` between two shares of it.
+fn loudest(wave: &[f32], from: f64, to: f64) -> f32 {
+    let last = wave.len().saturating_sub(1);
+    let place = |share: f64| ((share * wave.len() as f64).max(0.0) as usize).min(last);
+    wave[place(from)..=place(to).max(place(from))].iter().fold(0.0, |a, b| a.max(*b))
+}
+
 /// How high a bar is of what is `wave` high and played `gain` as loud.
 fn height(wave: f32, gain: f64) -> f32 {
     (wave * (gain as f32).powf(0.3)).min(1.0)
@@ -82,7 +92,9 @@ pub fn controls(page: &mut Page, p: &Panel, of: &Source, picked: Picked, r: Rect
     }
     page.stepper(place(150), "FADE", &format!("{} s", part.fade as f64 / 10.0), Act::PartFade);
     page.stepper(place(124), "", &format!("{}%", part.percent), Act::PartLevel);
-    page.button(place(70), "Mute", Act::Mute, part.percent == 0);
+    page.button(place(84), "Fade out", Act::FadeOut, false);
+    page.button(place(76), "Fade in", Act::FadeIn, false);
+    page.button(place(64), "Mute", Act::Mute, part.percent == 0);
     let left = Rect::new(r.x, r.y, x.saturating_sub(r.x + 12), r.h);
     page.text(left, &format!("{:.1} s of {name}", part.to - part.from), N::fg(), 13.0, HAlign::Left);
 }
@@ -102,12 +114,16 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         head(page, name, voice, k as u8, Rect::new(strip.x - HEAD, r.y, HEAD, r.h));
         page.panel(r, N::hover_tint(), 6.0);
         let bars = waves.as_ref().and_then(|w| w.get(k)).map_or(&[][..], |w| w.as_slice());
-        let each = r.w as f32 / bars.len().max(1) as f32;
+        let span = shape.span(of);
+        let each = r.w as f32 / BARS as f32;
         let color = if voice.on { N::accent_solid() } else { N::dot() };
-        for (n, wave) in bars.iter().enumerate() {
-            let at = (n as f64 + 0.5) / bars.len() as f64 * of.length;
+        for n in (0..BARS).filter(|_| !bars.is_empty()) {
+            let from = span.0 + n as f64 / BARS as f64 * span.length();
+            let wide = span.length() / BARS as f64;
+            let wave = loudest(bars, from / of.length, (from + wide) / of.length);
+            let at = from + wide / 2.0;
             let gain = voice.level(at, of.length);
-            let h = height(*wave, gain) * (r.h - 4) as f32 / 2.0;
+            let h = height(wave, gain) * (r.h - 4) as f32 / 2.0;
             let half = (h.round() as u32).max(1);
             let color = if gain < 0.01 { N::dot() } else { color };
             let bar = Rect::new(r.x + (n as f32 * each) as u32 + 1, r.y + r.h / 2 - half, (each as u32).saturating_sub(1).max(1), half * 2);
@@ -118,7 +134,8 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
             page.panel(Rect::new(part.x, r.y, part.w, r.h), N::press_tint(), 4.0);
         }
         if let Some(q) = p.part.filter(|q| q.track == k) {
-            picked(page, shape.part(of, q.from, q.to), r);
+            let span = shape.span(of);
+            picked(page, shape.part(of, q.from, q.to), (span.holds(q.from), span.holds(q.to)), r);
         }
         page.hit(r, r, Act::Lane(k as u8));
     }
@@ -126,20 +143,25 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
     // What is not in the copy is not heard in it either.
     let out = [0, 0, 0, 150];
     let gone = [(0.0, edit.start), (edit.end, of.length)];
-    for &(a, b) in gone.iter().chain(&edit.cuts) {
+    for (a, b) in gone.into_iter().chain(edit.cuts.iter().map(|c| (c.from, c.to))) {
         let part = shape.part(of, a, b);
         page.panel(Rect::new(part.x, top, part.w, end - top), out, 0.0);
+    }
+    if !shape.span(of).holds(p.at) {
+        return;
     }
     let at = shape.part(of, 0.0, p.at).right();
     page.panel(Rect::new(at.max(1) - 1, top - 2, 2, end - top + 4), [255, 255, 255, 240], 1.0);
 }
 
 /// The part picked out in the lane `r`, with an edge to pull at each end.
-fn picked(page: &mut Page, part: Rect, r: Rect) {
+fn picked(page: &mut Page, part: Rect, (start, end): (bool, bool), r: Rect) {
+    // An end out of sight is not there to be pulled.
+    let ends = [(start, part.x, Act::PartStart), (end, part.right(), Act::PartEnd)].into_iter().filter(|e| e.0).map(|e| (e.1, e.2));
     let mut tint = N::accent_solid();
     tint[3] = 60;
     page.panel(Rect::new(part.x, r.y, part.w, r.h), tint, 4.0);
-    for (at, act) in [(part.x, Act::PartStart), (part.right(), Act::PartEnd)] {
+    for (at, act) in ends {
         let wide = if page.over(act) { 6 } else { 4 };
         page.panel(Rect::new(at.saturating_sub(wide / 2), r.y - 1, wide, r.h + 2), N::accent_solid(), 2.0);
         page.hit(Rect::new(at.saturating_sub(6), r.y, 12, r.h), r, act);

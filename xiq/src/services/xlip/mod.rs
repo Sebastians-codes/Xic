@@ -3,6 +3,7 @@
 //! writes the video. There while xlip is open or a copy is being made.
 
 pub mod edit;
+pub mod join;
 pub mod keep;
 pub mod sound;
 pub mod store;
@@ -35,7 +36,8 @@ pub type Pixels = Arc<Vec<u32>>;
 pub enum Done {
     /// What the clip is and a still of it; `None` if it cannot be read.
     Clip { path: PathBuf, found: Option<(Source, Pixels)> },
-    Strip { path: PathBuf, px: Pixels },
+    /// From and to those seconds of it.
+    Strip { path: PathBuf, px: Pixels, span: (f64, f64) },
     /// What its tracks sound like.
     Waves { path: PathBuf, waves: Waves },
     /// A picture of the player `turn` at `at` seconds into the clip.
@@ -135,15 +137,24 @@ fn still(path: &Path, at: f64, (w, h): (u32, u32)) -> Option<Vec<u8>> {
     output(ask).filter(|b| b.len() == (w * h * 4) as usize)
 }
 
-/// Stills from all over the clip, side by side: only the pictures that need
-/// no other are read, so it takes no longer for a longer clip's others.
-fn strip(path: &Path, of: &Source) -> Option<Vec<u8>> {
+/// This far apart, the pictures that need no other will do for the strip.
+const KEYS_DO: f64 = 0.7;
+
+/// Stills from `from` to `to`, side by side. Far enough apart, only the
+/// pictures that need no other are read, so that it takes no longer for a
+/// longer clip's others.
+fn strip(path: &Path, (from, to): (f64, f64)) -> Option<Vec<u8>> {
     let (w, h) = STRIP_STILL;
+    let length = (to - from).max(0.01);
     let mut ask = command("ffmpeg");
-    ask.args(["-nostdin", "-loglevel", "error", "-skip_frame", "nokey", "-i"]).arg(path);
-    let each = STRIP as f64 / of.length;
+    ask.args(["-nostdin", "-loglevel", "error"]);
+    if length / STRIP as f64 >= KEYS_DO {
+        ask.args(["-skip_frame", "nokey"]);
+    }
+    ask.args(["-ss", &format!("{from:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(path);
+    let each = STRIP as f64 / length;
     // The last still stands in for those a clip of few key pictures lacks.
-    let how = format!("tpad=stop_mode=clone:stop_duration={:.3},fps={each:.5}:round=up,scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h},tile={STRIP}x1", of.length);
+    let how = format!("tpad=stop_mode=clone:stop_duration={length:.3},fps={each:.5}:round=up,scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h},tile={STRIP}x1");
     ask.args(["-vf", &how, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
     output(ask).filter(|b| b.len() == (w * STRIP * h * 4) as usize)
 }
@@ -233,7 +244,8 @@ impl Tell {
 
 enum Job {
     Look(Vec<PathBuf>),
-    Strip(PathBuf, Source),
+    Strip(PathBuf, (f64, f64)),
+    Waves(PathBuf, Source),
 }
 
 /// What is to be played: of the clip at `path`, from `at` on.
@@ -283,14 +295,14 @@ impl Worker {
                             }
                         }
                     }
-                    Job::Strip(path, of) => {
-                        if let Some(px) = strip(&path, &of) {
-                            telling.say(Done::Strip { path: path.clone(), px: Arc::new(pixels(&px)) });
+                    Job::Strip(path, span) => {
+                        if let Some(px) = strip(&path, span) {
+                            telling.say(Done::Strip { path, px: Arc::new(pixels(&px)), span });
                         }
-                        if !of.tracks.is_empty() {
-                            let waves = Arc::new(sound::waves(&path, &of));
-                            telling.say(Done::Waves { path, waves });
-                        }
+                    }
+                    Job::Waves(path, of) => {
+                        let waves = Arc::new(sound::waves(&path, &of));
+                        telling.say(Done::Waves { path, waves });
                     }
                 }
             }
@@ -314,8 +326,12 @@ impl Worker {
         let _ = self.jobs.send(Job::Look(paths));
     }
 
-    pub fn strip(&self, path: PathBuf, of: Source) {
-        let _ = self.jobs.send(Job::Strip(path, of));
+    pub fn waves(&self, path: PathBuf, of: Source) {
+        let _ = self.jobs.send(Job::Waves(path, of));
+    }
+
+    pub fn strip(&self, path: PathBuf, span: (f64, f64)) {
+        let _ = self.jobs.send(Job::Strip(path, span));
     }
 
     /// Stops the player; what it still sends is of an old turn.

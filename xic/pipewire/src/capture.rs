@@ -88,6 +88,9 @@ pub struct Capture {
     news: BTreeMap<u32, i32>,
 }
 
+/// `-ENOENT`, as the server says it.
+const NO_SUCH_THING: i32 = -2;
+
 impl Capture {
     /// A node of `pairs` pairs of ports. Appends the first messages to `out`.
     pub fn new(name: &str, pairs: u32, microphone: Option<u32>, out: &mut Vec<u8>) -> Self {
@@ -182,6 +185,12 @@ impl Capture {
                     self.refused.insert(link);
                 }
             }
+            // Nor is one we let go of there to be ended twice.
+            event::Core::Error {
+                id: object::CORE,
+                result: NO_SUCH_THING,
+                ..
+            } => {}
             event::Core::Error { id, result, text } => {
                 effects.push(Effect::Failed(format!("object {id}: {text} ({result})")));
             }

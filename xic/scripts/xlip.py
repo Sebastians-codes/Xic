@@ -29,7 +29,7 @@ def at(x, y):
 PLAYER, TERMINAL = at(372, 234), (700, 168)
 STAR, YES = at(1031, 36), at(966, 384)
 SPEED = at(155, 535)
-TWICE_AS_FAST = at(828, 610)
+TWICE_AS_FAST = at(828, 669)
 RECORD, KEY, MORE_DAYS = at(496, 586), at(440, 632), at(1032, 678)
 F9, S, R, X, A, M, LEFT, DOWN, TAB = 67, 31, 19, 45, 30, 50, 105, 108, 15
 
@@ -81,7 +81,7 @@ def voices(path):
         ("mpv", "0"),
         ("Others", beat.format(3)),
     ]
-    make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1600:r=60:d=6"]
+    make = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=2560x1600:r=60:d=6"]
     for _, wave in sounds:
         make += ["-f", "lavfi", "-i", f"aevalsrc='{wave}':s=48000:d=6"]
     for k in range(len(sounds) + 1):
@@ -98,8 +98,19 @@ def streams(path):
     return [(s["codec_name"], s.get("width")) for s in said["streams"]]
 
 
+def threads(pid):
+    """The CPU time of each thread, in ticks."""
+    found = {}
+    for stat in glob.glob(f"/proc/{pid}/task/*/stat"):
+        name, fields = open(stat).read().split("(", 1)[1].rsplit(") ", 1)
+        fields = fields.split()
+        found[name] = found.get(name, 0) + int(fields[11]) + int(fields[12])
+    return found
+
+
 class Xlip:
-    def __init__(self, session, keys, keep, folder):
+    def __init__(self, session, keys, keep, folder, xic):
+        self.xic = xic
         self.session, self.keys, self.keep, self.folder = session, keys, keep, folder
         self.env = dict(os.environ, WAYLAND_DISPLAY="wayland-0")
 
@@ -313,6 +324,29 @@ class Xlip:
         self.keys.tap(ESCAPE)
         time.sleep(0.8)
 
+    def zoom(self):
+        """The wheel on the strip, and the pictures of the part it shows."""
+        voices(f"{self.folder}/Overwatch 2026-12-24 12-00-00.mp4")
+        self.open()
+        self.keys.click(*(int(a) for a in strip(0.6)))
+        time.sleep(0.6)
+        before = self.shot("far")
+        for _ in range(8):
+            # The wheel, one step away from the user.
+            self.keys.send(self.keys.fake, 3, struct.pack("Ii", 0, -15 * 256))
+            self.keys.roundtrip()
+            time.sleep(0.05)
+        time.sleep(1.2)
+        if self.shot("close")[3] == before[3]:
+            raise e2e.Failed("nothing is closer")
+        self.keys.tap(A)
+        time.sleep(0.6)
+        self.shot("close-sound")
+        self.keys.tap(ESCAPE)
+        self.keys.tap(ESCAPE)
+        time.sleep(0.8)
+        self.session.done("the strip was looked at closer")
+
     def rules(self):
         """Clips go by the rule, once it is said, and not the starred one."""
         old = time.time() - 40 * 86400
@@ -364,6 +398,7 @@ class Xlip:
         played = subprocess.Popen(game, env=self.env, stderr=subprocess.DEVNULL)
         try:
             time.sleep(6)
+            e2e.until("the recorder", self.recorders)
             self.shot("game")
             before = set(glob.glob(f"{self.folder}/*.mp4"))
             self.keys.tap(F9)
@@ -393,6 +428,43 @@ class Xlip:
         self.keys.tap(ESCAPE)
         time.sleep(0.8)
         self.session.done("the recorder ended with the game, and xlip plays the clip")
+
+    def heard(self):
+        """Only by name, with XLIP_REMOTE the socket of a sound server: a game
+        that plays a quiet tone is recorded with its own sound alone."""
+        tone = f"{os.environ['HOME']}/tone.wav"
+        make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=20:r=48000"]
+        subprocess.run([*make, "-af", "volume=0.05", "-ac", "2", tone], check=True)
+        told = [("clip-sound", "game"), ("clips", "on"), ("clip-key", "F9")]
+        for name, value in told:
+            subprocess.run([self.xic, "set", name, value], env=self.env, check=True)
+        script = f'pw-play {tone} & while :; do date +%N; sleep 0.016; done'
+        game = ["foot", "--fullscreen", "--app-id=gamescope", "--title=Heard", "sh", "-c", script]
+        before = set(glob.glob(f"{self.folder}/*.mp4"))
+        played = subprocess.Popen(game, env=self.env, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(4)
+            pid = e2e.until("the recorder", self.recorders)[0]
+            was = threads(pid)
+            time.sleep(6)
+            now = threads(pid)
+            for name, ticks in now.items():
+                share = (ticks - was.get(name, 0)) / os.sysconf("SC_CLK_TCK") / 6 * 100
+                print(f"      {name}: {share:.1f}% of a CPU")
+            self.keys.tap(F9)
+            new = e2e.until("a clip", lambda: set(glob.glob(f"{self.folder}/*.mp4")) - before, 8).pop()
+        finally:
+            played.terminate()
+            played.wait(5)
+        ask = ["ffprobe", "-v", "error", "-show_entries"]
+        ask += ["stream=codec_name,duration:stream_tags=handler_name", "-of", "csv=p=0", new]
+        print(subprocess.run(ask, capture_output=True, text=True).stdout)
+        ask = ["ffmpeg", "-nostdin", "-hide_banner", "-i", new, "-map", "0:a:0", "-af", "volumedetect,silencedetect=n=-60dB:d=0.02", "-f", "null", "-"]
+        said = subprocess.run(ask, capture_output=True, text=True).stderr
+        print("\n".join(line for line in said.splitlines() if "_volume" in line or "silence_" in line))
+        if [codec for codec, _ in streams(new)] != ["h264", "pcm_s16le"]:
+            raise e2e.Failed(f"the clip has {streams(new)}")
+        self.session.done("a game was recorded with its own sound")
 
     def odd(self):
         """A size no codec likes: xic's window made smaller by its corner."""
@@ -437,8 +509,17 @@ class Xlip:
         return (ticks() - before) / os.sysconf("SC_CLK_TCK") / 1.5 * 100
 
     def recorders(self):
-        ask = ["pgrep", "-f", "-g", str(os.getpgrp()), "xic clip"]
-        return subprocess.run(ask, capture_output=True, text=True).stdout.split()
+        """Those of this run, which xic starts apart from it: known by the
+        home they were given."""
+        ours = f"HOME={os.environ['HOME']}\0".encode()
+        found = []
+        for pid in subprocess.run(["pgrep", "-f", "^/proc/self/exe clip "], capture_output=True, text=True).stdout.split():
+            try:
+                if ours in open(f"/proc/{pid}/environ", "rb").read():
+                    found.append(pid)
+            except OSError:
+                pass
+        return found
 
     def bar(self):
         found = subprocess.run(["pgrep", "-g", str(os.getpgrp()), "-x", "xiq"], capture_output=True, text=True)
@@ -457,6 +538,8 @@ def main():
         out.write(f'#!/bin/sh\nexec "{XIQ}" "$@" 2>>"{keep}/xiq.log"\n')
     os.environ.pop("XDG_VIDEOS_DIR", None)
     os.environ["XDG_STATE_HOME"] = f"{home}/.local/state"
+    if remote := os.environ.get("XLIP_REMOTE"):
+        os.environ["PIPEWIRE_REMOTE"] = remote
     folder = f"{home}/Videos/Clips"
     clips(folder)
     command = "kwin_wayland --virtual --width 1920 --height 1080 --no-lockscreen"
@@ -473,8 +556,8 @@ def main():
         with open(f"{keep}/foot.log", "w") as log:
             subprocess.Popen(shell, env=dict(os.environ, WAYLAND_DISPLAY="wayland-0"), stderr=log)
         e2e.until("a terminal", lambda: session.shows("foot"))
-        xlip = Xlip(session, keys, keep, folder)
-        parts = ["check", "edits", "sound", "rules", "game", "odd"]
+        xlip = Xlip(session, keys, keep, folder, xic)
+        parts = ["check", "edits", "sound", "zoom", "rules", "game", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

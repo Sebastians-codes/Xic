@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::model::ClipAct as Act;
+use crate::services::xlip::join::{self, Way};
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
@@ -41,6 +42,8 @@ pub struct Shape {
     pub h: u32,
     pub player: Rect,
     pub strip: Rect,
+    /// What of the clip the strip shows; `None` for all of it.
+    pub span: Option<Span>,
 }
 
 impl Shape {
@@ -51,7 +54,7 @@ impl Shape {
         let strip_h = STRIP_STILL.1 * inner / (STRIP * STRIP_STILL.0);
         let strip = Rect::new(F + PAD, player.bottom() + 16, inner, strip_h);
         let h = strip.bottom() + 14 + BAR + 12 + CONTENT + PAD;
-        Shape { w: inner + 2 * PAD, h, player, strip }
+        Shape { w: inner + 2 * PAD, h, player, strip, span: None }
     }
 
     /// Where the player is to watch in: above the strip, which goes down.
@@ -72,10 +75,15 @@ impl Shape {
         Shape { strip, ..*self }
     }
 
+    pub fn span(&self, of: &Source) -> Span {
+        self.span.unwrap_or(Span::all(of))
+    }
+
     /// Where on the strip the seconds `a` to `b` are.
     pub fn part(&self, of: &Source, a: f64, b: f64) -> Rect {
         let r = self.strip;
-        let x = |t: f64| r.x + (t / of.length * r.w as f64).round().clamp(0.0, r.w as f64) as u32;
+        let span = self.span(of);
+        let x = |t: f64| r.x + (span.along(t) * r.w as f64).round().clamp(0.0, r.w as f64) as u32;
         Rect::new(x(a), r.y, x(b).saturating_sub(x(a)), r.h)
     }
 
@@ -92,6 +100,12 @@ pub fn fit(size: (u32, u32), within: (u32, u32)) -> (u32, u32) {
     let by = (within.0 as f64 / size.0.max(1) as f64).min(within.1 as f64 / size.1.max(1) as f64);
     let side = |n: u32, most: u32| (((n as f64 * by).round() as u32) & !1).clamp(2, most.max(2));
     (side(size.0, within.0), side(size.1, within.1))
+}
+
+/// With hundredths, for when single pictures are picked.
+pub fn fine_clock(s: f64) -> String {
+    let all = (s.max(0.0) * 100.0).round() as u64;
+    format!("{}:{:02}.{:02}", all / 6000, all / 100 % 60, all % 100)
 }
 
 pub fn clock(s: f64) -> String {
@@ -229,6 +243,7 @@ impl Page<'_> {
 /// xlip's items (the droplet first) and targets, risen `ext_h` px.
 pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, ext_h: u32, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
     let body = Item::Rise { x: F as f32, bottom: shape.h as f32, w: shape.w as f32, ext: ext_h as f32, fillet: F as f32, radius: 18.0, color: N::bar_bg() };
+    let shape = Shape { span: p.span, ..shape };
     let mut page = Page { items: vec![body], hits: Vec::new(), hover, fonts };
     let (x0, x1) = (F + PAD, F + shape.w - PAD);
     if p.large && p.source().is_some() {
@@ -284,8 +299,9 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     let r = shape.strip;
     let Some(of) = p.source() else { return page.panel(r, N::hover_tint(), 8.0) };
     let path = &p.clips[p.sel].path;
+    let span = shape.span(&of);
     match p.strip.as_ref().filter(|s| s.0 == *path) {
-        Some((_, px)) => page.items.push(Item::Cover { rect: r, radius: 8.0, sw: STRIP * STRIP_STILL.0, sh: STRIP_STILL.1, px: px.clone(), dim: 0.0, fade: None }),
+        Some((_, px, was)) => page.items.push(Item::Cover { rect: r, radius: 8.0, sw: STRIP * STRIP_STILL.0, sh: STRIP_STILL.1, px: stretched(px, *was, span), dim: 0.0, fade: None }),
         None => page.panel(r, N::hover_tint(), 8.0),
     }
     let edit = p.edit(&of);
@@ -295,21 +311,57 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     page.panel(part(0.0, edit.start), out, 0.0);
     page.panel(part(edit.end, of.length), out, 0.0);
     let grip = |at: u32| Rect::new(at.saturating_sub(7), r.y - 4, 14, r.h + 8);
-    page.hit(grip(x(edit.start)), r, Act::Start);
-    page.hit(grip(x(edit.end)), r, Act::End);
-    for (k, &(a, b)) in edit.cuts.iter().enumerate().take(255) {
-        let at = Rect::intersect(part(a, b), part(edit.start, edit.end));
-        page.panel(at, if page.over(Act::PutBack(k as u8)) { [0, 0, 0, 90] } else { out }, 0.0);
-        page.hit(at, r, Act::PutBack(k as u8));
+    for (at, act) in [(edit.start, Act::Start), (edit.end, Act::End)] {
+        if span.holds(at) {
+            page.hit(grip(x(at)), r, act);
+        }
+    }
+    for (k, cut) in edit.cuts.iter().enumerate().take(255) {
+        let at = Rect::intersect(part(cut.from, cut.to), part(edit.start, edit.end));
+        if at.w == 0 {
+            continue;
+        }
+        let act = Act::PickCut(k as u8);
+        let picked = p.cut == Some(k) && p.tab == Tab::Edit;
+        page.panel(at, if page.over(act) && !picked { [0, 0, 0, 120] } else { out }, 0.0);
+        if picked {
+            for x in [at.x, at.right().saturating_sub(2)] {
+                page.panel(Rect::new(x, r.y - 3, 2, r.h + 6), N::accent_solid(), 1.0);
+            }
+        }
+        if cut.way != Way::Cut && at.w > 48 {
+            let name = join::WAYS.iter().find(|w| w.0 == cut.way).map_or("", |w| w.1);
+            page.text(at, name, [255, 255, 255, 235], 11.0, HAlign::Center);
+        }
+        // One of a few pictures can still be hit.
+        page.hit(Rect::new(at.x.saturating_sub(4), at.y, at.w + 8, at.h), r, act);
+    }
+    for pace in &edit.paces {
+        let at = Rect::intersect(part(pace.from, pace.to), part(edit.start, edit.end));
+        page.panel(Rect::new(at.x, r.bottom() - 5, at.w, 5), N::accent_solid(), 0.0);
+        if at.w > 44 {
+            let tag = Rect::new(at.x + (at.w - 40) / 2, r.y + (r.h - 18) / 2, 40, 18);
+            page.panel(tag, [0, 0, 0, 170], 9.0);
+            page.text(tag, &format!("{}\u{d7}", pace.speed), [255, 255, 255, 235], 11.0, HAlign::Center);
+        }
     }
     if let Some((a, b)) = p.mark {
         let mut tint = N::accent_solid();
         tint[3] = 110;
         page.panel(part(a.min(b), a.max(b)), tint, 0.0);
     }
-    for at in [edit.start, edit.end] {
+    for at in [edit.start, edit.end].into_iter().filter(|at| span.holds(*at)) {
         page.panel(Rect::new(x(at) - 3, r.y - 4, 6, r.h + 8), N::accent_solid(), 3.0);
     }
-    page.panel(Rect::new(x(p.at) - 1, r.y - 2, 2, r.h + 4), [255, 255, 255, 240], 1.0);
+    if span.holds(p.at) {
+        page.panel(Rect::new(x(p.at) - 1, r.y - 2, 2, r.h + 4), [255, 255, 255, 240], 1.0);
+    }
+    if shape.span.is_some() {
+        // Where in the clip that is.
+        let far = |t: f64| (t / of.length * r.w as f64).round() as u32;
+        let y = r.bottom() + 7;
+        page.panel(Rect::new(r.x, y, r.w, 3), N::track(), 1.5);
+        page.panel(Rect::new(r.x + far(span.0), y, (far(span.1) - far(span.0)).max(6), 3), N::accent_solid(), 1.5);
+    }
     page.hit(r, r, Act::Strip);
 }

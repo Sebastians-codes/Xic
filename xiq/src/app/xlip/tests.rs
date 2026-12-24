@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use super::view::{date_at, fit, layout, title, F, PAD};
 use super::*;
+use crate::services::xlip::edit::Cut;
+use crate::services::xlip::join::Way;
 
 const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), plain: false, bytes: 225_000_000 };
 
@@ -49,7 +51,7 @@ fn everything_is_inside_and_can_be_reached() {
             p.sel = n / 2;
             p.pos.set(p.sel as f32);
             let rec = recorder();
-            let of_a_clip: [&[Act]; 5] = [&[Act::Card(0)], &[Act::Speed(6)], &[Act::Quick(1)], &[Act::Height(3), Act::Size(2), Act::Bits(true)], &[]];
+            let of_a_clip: [&[Act]; 5] = [&[Act::Card(0)], &[Act::Speed(6), Act::KeepOnly, Act::StartHere, Act::Step(true), Act::Zoom(true)], &[Act::Quick(1)], &[Act::Height(3), Act::Size(2), Act::Bits(true)], &[]];
             for (tab, own) in TABS.into_iter().zip(of_a_clip) {
                 p.tab = tab;
                 p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
@@ -129,7 +131,7 @@ fn a_part_marked_on_the_strip_is_cut_out_and_put_back() {
     assert!(app.xlip_motion(250.0, 5.0) && app.xlip_release());
     assert_eq!(app.xlip.panel.as_ref().unwrap().mark, Some((5.0, 15.0)));
     app.xlip_key(Key::Text("x".into()));
-    assert_eq!(edit_of(&app).cuts, [(5.0, 15.0)]);
+    assert!(matches!(edit_of(&app).cuts[..], [Cut { from: 5.0, to: 15.0, way: Way::Cut, .. }]));
     app.xlip_act(Act::PutBack(0));
     assert_eq!(edit_of(&app), Edit::none(&OF));
 }
@@ -259,6 +261,15 @@ fn xlip_preview() {
     });
     let length = p.source().unwrap().length;
     p.at = length * 0.3;
+    if p.tab == Tab::Edit {
+        p.change(|e, _| (e.speed, e.paces) = (1.0, Vec::new()));
+        p.change(|e, of| e.pace(of.length * 0.6, of.length * 0.8, 0.25));
+        p.mark = Some((length * 0.6, length * 0.8));
+        if std::env::var_os("XIQ_CUT").is_some() {
+            (p.mark, p.cut) = (None, Some(0));
+            p.change_cut(|c| (c.way, c.to) = (Way::Fade, length * 0.5));
+        }
+    }
     if p.tab == Tab::Sound && p.source().unwrap().tracks.len() > 2 {
         p.change(|e, of| {
             e.voices[1].put(Part { from: 1.0, to: 2.5, percent: 250, fade: 2 });
@@ -294,7 +305,7 @@ fn mixing(tracks: usize) -> (AppState, Source) {
     let path = p.path().unwrap().clone();
     let still = p.found[&path].as_ref().unwrap().1.clone();
     p.found.insert(path.clone(), Some((of.clone(), still)));
-    p.waves = Some((path, Arc::new(vec![vec![0.5; crate::services::xlip::sound::BARS]; tracks])));
+    p.waves = Some((path, Arc::new(vec![vec![0.5; 600]; tracks])));
     app.xlip_act(Act::Tab(2));
     (app, of)
 }
@@ -458,4 +469,116 @@ fn the_lanes_are_mixed_with_the_keys_alone() {
     // Without the lanes they are for the clips again.
     press(&mut app, &[Key::Escape, Key::Right]);
     assert_eq!(app.xlip.panel.as_ref().unwrap().sel, 1);
+}
+
+#[test]
+fn closer_a_part_is_picked_to_the_picture_and_what_is_out_of_sight_is_not_in_the_way() {
+    let mut app = app(1);
+    app.xlip.panel.as_mut().unwrap().at = 10.0;
+    for _ in 0..12 {
+        app.xlip_key(Key::Text("+".into()));
+    }
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!((p.span.unwrap().length() - 0.25).abs() < 0.01 && p.closing.is_some());
+    let hits = drawn(&app, 1600);
+    let has = |a| hits.iter().any(|h| h.target == Target::Clip(a));
+    assert!(has(Act::Strip) && !has(Act::Start) && !has(Act::End));
+    // Twenty pixels are not two thirds of a second now but five thousandths.
+    let strip = hit(&app, Act::Strip);
+    app.xlip_press(strip, strip.track.x as f64 + 400.0, 5.0);
+    app.xlip_motion(strip.track.x as f64 + 420.0, 5.0);
+    app.xlip_release();
+    let (a, b) = app.xlip.panel.as_ref().unwrap().mark.unwrap();
+    assert!((b - a - 0.005).abs() < 0.001, "{a} {b}");
+    for _ in 0..12 {
+        app.xlip_key(Key::Text("-".into()));
+    }
+    assert_eq!(app.xlip.panel.as_ref().unwrap().span, None);
+}
+
+#[test]
+fn a_mark_pulled_past_the_edge_brings_more_of_the_clip() {
+    let mut app = app(1);
+    let p = app.xlip.panel.as_mut().unwrap();
+    p.at = 5.0;
+    p.zoom(5.0, 8);
+    let before = p.span.unwrap();
+    let strip = hit(&app, Act::Strip);
+    let right = strip.track.right() as f64;
+    app.xlip_press(strip, right - 50.0, 5.0);
+    for i in 0..20 {
+        app.xlip_motion(right + 20.0 + i as f64, 5.0);
+    }
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!(p.span.unwrap().0 > before.0 && p.mark.unwrap().1 > before.1, "{:?} {:?}", p.span, p.mark);
+}
+
+#[test]
+fn a_picture_at_a_time_with_the_keys() {
+    let mut app = app(1);
+    app.xlip.panel.as_mut().unwrap().at = 1.0;
+    for key in [".", ".", ".", ","] {
+        app.xlip_key(Key::Text(key.into()));
+    }
+    let at = app.xlip.panel.as_ref().unwrap().at;
+    assert!((at - 1.0 - 2.0 / 60.0).abs() < 1e-9, "{at}");
+}
+
+#[test]
+fn a_part_picked_is_slowed_alone_and_picked_again_by_a_click() {
+    let mut app = app(1);
+    app.xlip_act(Act::Tab(1));
+    let strip = hit(&app, Act::Strip);
+    let x = |share: f64| strip.track.x as f64 + strip.track.w as f64 * share;
+    let drag = |app: &mut AppState, from: f64, to: f64| {
+        app.xlip_press(strip, x(from), 5.0);
+        app.xlip_motion(x(to), 5.0);
+        app.xlip_release();
+    };
+    drag(&mut app, 0.5, 0.6);
+    app.xlip_act(Act::Speed(1));
+    assert!((edit_of(&app).length() - 33.0).abs() < 0.1 && edit_of(&app).speed == 1.0);
+    // A click elsewhere lets go; one on the part picks it.
+    drag(&mut app, 0.2, 0.2);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().mark, None);
+    drag(&mut app, 0.55, 0.55);
+    app.xlip_act(Act::KeepOnly);
+    let edit = edit_of(&app);
+    assert!((edit.start - 15.0).abs() < 0.1 && (edit.end - 18.0).abs() < 0.1 && (edit.length() - 6.0).abs() < 0.1, "{edit:?}");
+}
+
+#[test]
+fn a_cut_is_picked_and_its_sides_fade_into_each_other() {
+    let mut app = app(1);
+    app.xlip_act(Act::Tab(1));
+    let strip = hit(&app, Act::Strip);
+    let x = |share: f64| strip.track.x as f64 + strip.track.w as f64 * share;
+    app.xlip_press(strip, x(0.5), 5.0);
+    app.xlip_motion(x(0.6), 5.0);
+    app.xlip_release();
+    app.xlip_act(Act::CutOut);
+    let straight = edit_of(&app).length();
+    // It is picked as it is made.
+    let ways = hit(&app, Act::Way(1));
+    app.xlip_press(ways, 1.0, 1.0);
+    app.xlip_act(Act::Takes(true));
+    assert!((straight - edit_of(&app).length() - 0.8).abs() < 1e-6);
+    app.xlip_key(Key::Escape);
+    assert!(app.xlip.is_open() && !drawn(&app, 1600).iter().any(|h| h.target == Target::Clip(Act::Way(1))));
+    let cut = hit(&app, Act::PickCut(0));
+    app.xlip_press(cut, cut.area.x as f64 + 5.0, 5.0);
+    let back = hit(&app, Act::PutBack(0));
+    app.xlip_press(back, 1.0, 1.0);
+    assert_eq!(edit_of(&app), Edit::none(&OF));
+}
+
+#[test]
+fn a_track_comes_in_and_goes_out_over_the_part_picked() {
+    let (mut app, of) = mixing(3);
+    pick(&mut app, 2, 0.2, 0.3);
+    app.xlip_act(Act::FadeIn);
+    pick(&mut app, 2, 0.8, 0.9);
+    app.xlip_act(Act::FadeOut);
+    let gain = |t: f64| (voices(&app, &of)[2].gain(t, of.length) * 10.0).round();
+    assert_eq!([0.0, 5.9, 7.5, 9.1, 20.0, 25.5, 27.1, 29.9].map(gain), [0.0, 0.0, 5.0, 10.0, 10.0, 5.0, 0.0, 0.0]);
 }

@@ -316,6 +316,15 @@ zero runtime cost, change = recompile (decided 2026-11-24).
 
 ## xlip
 
+The strip and the lanes show one `Span` of the clip (`app/xlip/span.rs`): the
+wheel zooms where the pointer is, Shift and the wheel go along it, `+` and `-`
+zoom, `,` and `.` go one picture back and on. The Edit tab gives a part a speed
+of its own (`Pace`), and a cut (`Cut`) a way for its two sides to meet:
+`services/xlip/join.rs` makes ffmpeg's graph for that and says where in the clip
+a moment of the edit is from. The player, the copy and the length shown all go
+by the same pieces (`Edit::joined`). A transition takes at most 45% of the
+shorter side, as each part may have one at either end.
+
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
 a copy in `Videos/Clips/Shared`. A clip that many are heard in, or whose sound
 is as it was recorded (PCM, which browsers do not play), is never shared

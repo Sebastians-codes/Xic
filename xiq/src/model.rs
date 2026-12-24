@@ -102,8 +102,15 @@ pub enum ClipAct {
     Start,
     End,
     Strip,
-    /// A part cut out: put back.
+    /// A part cut out: picked, or put back.
+    PickCut(u8),
     PutBack(u8),
+    /// How the two sides of it meet, one of `join::WAYS`, and for how long.
+    Way(u8),
+    Takes(bool),
+    /// How long the clip takes to come out of black, and to go into it.
+    Opens(bool),
+    Closes(bool),
     CutOut,
     /// Everything as it was saved.
     Reset,
@@ -132,6 +139,15 @@ pub enum ClipAct {
     /// Whose sound is recorded: one of `view::SOUNDS`.
     Whose(u8),
     Microphone,
+    /// All but what is marked: left out.
+    KeepOnly,
+    /// The clip starts, or ends, at the picture shown.
+    StartHere,
+    EndHere,
+    /// One picture on, or back.
+    Step(bool),
+    /// The strip closer, or further away.
+    Zoom(bool),
     /// One of `tabs::TABS`.
     Tab(u8),
     /// One of `mixer::quick`'s choices of the sound.
@@ -152,6 +168,9 @@ pub enum ClipAct {
     /// louder or quieter, and faded into for longer or shorter,
     PartLevel(bool),
     PartFade(bool),
+    /// come in over it, or go out,
+    FadeIn,
+    FadeOut,
     /// and no other track heard in it.
     Alone,
 }

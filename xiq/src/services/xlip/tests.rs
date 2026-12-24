@@ -65,7 +65,9 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
     let path = clip(&dir, 2, false);
     let of = probe(&path).unwrap();
     assert_eq!(still(&path, 1.0, STILL).unwrap().len(), (STILL.0 * STILL.1 * 4) as usize);
-    assert!(strip(&path, &of).is_some());
+    assert!(strip(&path, (0.0, of.length)).is_some());
+    // As close as it gets, and to the very end.
+    assert!(strip(&path, (0.5, 0.75)).is_some() && strip(&path, (1.75, 2.0)).is_some());
     let worker = Worker::spawn().unwrap();
     let mut edit = Edit::none(&of);
     edit.cut(0.2, 1.8);
@@ -169,6 +171,12 @@ fn a_copy_has_the_voices_that_are_on_each_as_loud_as_it_is_set() {
     make(&path, &edit, &to);
     assert!((loud(&to, 400) - loud(&to, 1000) - 6.0 + 4.8).abs() < 1.5, "{} {}", loud(&to, 400), loud(&to, 1000));
     edit.speed = 2.0;
+    // Half a second of it slowed to a quarter, seen and heard as long.
+    let paced = Edit { speed: 1.0, ..edit.clone() };
+    let mut paced = Edit { cuts: Vec::new(), ..paced };
+    paced.pace(0.5, 1.0, 0.25);
+    let made = make(&path, &paced, &dir.join("paced.mp4"));
+    assert!((made.length - 3.5).abs() < 0.1 && made.tracks.len() == 1, "{made:?}");
     let mut read = command("ffmpeg");
     read.args(edit.hearing(&path, 0.5, 3)).stdout(Stdio::piped());
     // Three pairs of channels, twice as fast from half a second on.
@@ -200,5 +208,39 @@ fn xlip_is_heard_for_as_long_as_the_edit_lasts() {
     let took = start.elapsed().as_secs_f64();
     assert!(String::from_utf8(shown.join().unwrap()).unwrap().contains("\"xlip\""), "no such node");
     assert!((took - 1.5).abs() < 0.4, "{took}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sides_of_a_cut_meet_in_every_way_and_the_ends_are_black() {
+    let dir = dir("ways");
+    let path = clip(&dir, 4, true);
+    let of = probe(&path).unwrap();
+    for (n, (way, _)) in join::WAYS.into_iter().enumerate() {
+        let mut edit = Edit::none(&of);
+        edit.cut(1.5, 2.5);
+        (edit.cuts[0].way, edit.cuts[0].takes) = (way, 5);
+        (edit.opens, edit.closes, edit.height) = (5, 5, Some(200));
+        edit.pace(3.0, 3.5, 0.5);
+        let to = dir.join(format!("{n}.mp4"));
+        let made = make(&path, &edit, &to);
+        // The part after the cut, half a second to the change of speed, gives
+        // no more than its share.
+        let wanted = 3.5 - if way == join::Way::Cut { 0.0 } else { join::fitting(0.5, 1.5, 0.5) };
+        assert!((edit.length() - wanted).abs() < 0.05 && (made.length - wanted).abs() < 0.12, "{way:?}: {made:?}");
+        assert_eq!(made.tracks.len(), 1);
+        // Without what each pixel has for being there.
+        let light = |t: f64| still(&to, t, (32, 20)).unwrap().iter().map(|&b| b as u32).sum::<u32>() - 32 * 20 * 255;
+        assert!(light(0.0) == 0 && light(made.length - 0.06) * 5 < light(1.0), "{way:?}");
+        // Played from just before the cut, it lasts as long as it should.
+        let mut play = command("ffmpeg");
+        play.args(edit.playing(&path, 1.0, (64, 40), PLAY_RATE));
+        let shown = output(play).unwrap().len() as f64 / (64.0 * 40.0 * 4.0) / PLAY_RATE as f64;
+        let mut hear = command("ffmpeg");
+        hear.args(edit.hearing(&path, 1.0, 1));
+        let heard = output(hear).unwrap().len() as f64 / (48_000.0 * 4.0);
+        let left = 2.5 - if way == join::Way::Cut { 0.0 } else { join::fitting(0.5, 0.5, 0.5) };
+        assert!((shown - left).abs() < 0.12 && (heard - left).abs() < 0.12, "{way:?}: {shown} {heard} {left}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }

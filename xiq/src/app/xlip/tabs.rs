@@ -1,9 +1,11 @@
 //! What is under the strip, one thing at a time: the clips, how fast, how it
 //! sounds, how good, and what is recorded. Pure.
 
-use super::view::{clock, size, title, Page, Recorder, Shape, ROW, SIZES, SOUNDS};
+use super::view::{clock, fine_clock, size, title, Page, Recorder, Shape, ROW, SIZES, SOUNDS};
 use super::*;
 use crate::model::ClipAct as Act;
+use crate::services::xlip::edit::Cut;
+use crate::services::xlip::join::{self, Way};
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{HAlign, Item};
 
@@ -11,13 +13,13 @@ use crate::ui::scene::{HAlign, Item};
 pub enum Tab {
     #[default]
     Clips,
-    Speed,
+    Edit,
     Sound,
     Quality,
     Recorder,
 }
 
-pub const TABS: [Tab; 5] = [Tab::Clips, Tab::Speed, Tab::Sound, Tab::Quality, Tab::Recorder];
+pub const TABS: [Tab; 5] = [Tab::Clips, Tab::Edit, Tab::Sound, Tab::Quality, Tab::Recorder];
 
 impl Tab {
     /// The one `by` further, round and round.
@@ -33,8 +35,9 @@ impl Tab {
         match (self, edit, of) {
             (Tab::Clips, ..) if p.clips.len() > 1 => format!("Clips  {}", p.clips.len()),
             (Tab::Clips, ..) => "Clips".into(),
-            (Tab::Speed, Some(e), _) if e.speed != 1.0 => format!("Speed  {}\u{d7}", e.speed),
-            (Tab::Speed, ..) => "Speed".into(),
+            (Tab::Edit, Some(e), _) if e.speed != 1.0 => format!("Edit  {}\u{d7}", e.speed),
+            (Tab::Edit, Some(e), _) if !e.paces.is_empty() || !e.cuts.is_empty() => format!("Edit  {:.1} s", e.length()),
+            (Tab::Edit, ..) => "Edit".into(),
             (Tab::Sound, Some(e), Some(of)) if of.tracks.len() > 1 => match mixer::chosen(&e) {
                 0 => "Sound  game".into(),
                 1 => "Sound  all".into(),
@@ -65,7 +68,7 @@ pub fn bar(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
         page.text(at, &label, if on || page.over(act) { N::fg() } else { N::dim() }, 13.0, HAlign::Center);
         page.hit(at, at, act);
     }
-    if p.mark.is_none() && p.source().is_some_and(|of| !p.edit(&of).is_none(&of)) {
+    if (p.mark.is_none() || p.tab == Tab::Edit) && p.source().is_some_and(|of| !p.edit(&of).is_none(&of)) {
         page.button(Rect::new(r.right() - 230, r.y + 2, 112, r.h - 4), "Undo changes", Act::Reset, false);
     }
     time(page, p, Rect::new(x + 8, r.y, r.right().saturating_sub(x + 8), r.h));
@@ -73,11 +76,11 @@ pub fn bar(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
 
 pub fn time(page: &mut Page, p: &Panel, r: Rect) {
     let Some(of) = p.source() else { return };
-    if let Some((a, b)) = p.mark {
+    if let Some((a, b)) = p.mark.filter(|_| p.tab != Tab::Edit) {
         let w = 136;
         return page.button(Rect::new(r.right() - w, r.y, w, r.h), &format!("Cut out {:.1} s", (b - a).abs()), Act::CutOut, true);
     }
-    page.text(r, &format!("{} / {}", clock(p.at), clock(of.length)), N::dim(), 13.0, HAlign::Right);
+    page.text(r, &format!("{} / {}", if p.span.is_some() { fine_clock(p.at) } else { clock(p.at) }, clock(of.length)), N::dim(), 13.0, HAlign::Right);
 }
 
 pub fn content(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: &Shape, r: Rect) {
@@ -86,7 +89,7 @@ pub fn content(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>,
         (Tab::Clips, _) => cards(page, p, rec, r),
         (Tab::Recorder, _) => recorder(page, p, rules, rec, r),
         (_, None) => page.text(Rect { h: 40, ..r }, "Pick a clip first", N::dim(), 13.0, HAlign::Left),
-        (Tab::Speed, Some(of)) => speed(page, p, &of, r),
+        (Tab::Edit, Some(of)) => editor(page, p, &of, r),
         (Tab::Quality, Some(of)) => quality(page, p, &of, r),
         (Tab::Sound, Some(of)) if of.tracks.is_empty() => {
             page.text(Rect { h: 40, ..r }, "No sound was recorded in this clip", N::dim(), 13.0, HAlign::Left);
@@ -189,16 +192,72 @@ fn labelled(page: &mut Page, r: Rect, label: &str, control: u32) -> Rect {
     Rect::new(r.right().saturating_sub(control), r.y + (r.h - 28) / 2, control, 28)
 }
 
-fn speed(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
+/// Exact places on the clip, and what is done to the part marked, or to all
+/// of it.
+fn editor(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
     let edit = p.edit(of);
-    let speeds: Vec<_> = SPEEDS.iter().enumerate().map(|(k, s)| (format!("{s}\u{d7}"), Some(Act::Speed(k as u8)))).collect();
-    page.choices(Rect::new(r.x, r.y + 20, r.w, 44), &speeds, SPEEDS.iter().position(|s| *s == edit.speed));
-    let how = match edit.speed {
-        s if s < 1.0 => "Slow motion",
-        s if s > 1.0 => "Sped up",
-        _ => "As it was played",
+    let mut x = r.x;
+    let mut place = |w: u32| {
+        x += w + 8;
+        Rect::new(x - w - 8, r.y, w, 32)
     };
-    page.text(Rect::new(r.x, r.y + 80, r.w, 20), &format!("{how}: the clip lasts {:.1} s", edit.length()), N::dim(), 13.0, HAlign::Center);
+    page.button(place(44), "\u{2039}", Act::Step(false), false);
+    page.button(place(84), if p.playing { "Pause" } else { "Play" }, Act::Player, false);
+    page.button(place(44), "\u{203a}", Act::Step(true), false);
+    let _ = place(8);
+    page.button(place(110), "Start here", Act::StartHere, false);
+    page.button(place(110), "End here", Act::EndHere, false);
+    let mut at = Rect::new(r.right() - 40, r.y, 40, 32);
+    page.button(at, "+", Act::Zoom(true), false);
+    at.x -= 48;
+    page.button(at, "\u{2212}", Act::Zoom(false), false);
+    page.text(Rect::new(at.x - 88, at.y, 76, at.h), "Zoom", N::dim(), 13.0, HAlign::Right);
+
+    let y = r.y + 32 + 26;
+    if let Some((k, cut)) = p.cut.and_then(|k| Some((k, *edit.cuts.get(k)?))) {
+        return transition(page, &edit, (k, cut), Rect::new(r.x, y, r.w, r.bottom() - y));
+    }
+    let (what, speed) = match p.mark {
+        Some((a, b)) => (format!("{:.2} s picked", b - a), edit.speed_at((a + b) / 2.0)),
+        None => ("The whole clip".into(), edit.speed),
+    };
+    page.text(Rect::new(r.x, y, r.w / 2, 20), &what, N::fg(), 14.0, HAlign::Left);
+    let lasts = format!("the clip lasts {:.1} s", edit.length());
+    page.text(Rect::new(r.x + r.w / 2, y, r.w / 2, 20), &lasts, N::dim(), 13.0, HAlign::Right);
+    let y = y + 20 + 10;
+    let beside = if p.mark.is_some() { 236 } else { 0 };
+    let speeds: Vec<_> = SPEEDS.iter().enumerate().map(|(k, s)| (format!("{s}\u{d7}"), Some(Act::Speed(k as u8)))).collect();
+    page.choices(Rect::new(r.x, y, r.w - beside, 36), &speeds, SPEEDS.iter().position(|s| *s == speed));
+    let y = y + 36 + 12;
+    if p.mark.is_some() {
+        page.button(Rect::new(r.right() - 228, y - 48, 104, 36), "Cut out", Act::CutOut, true);
+        page.button(Rect::new(r.right() - 116, y - 48, 116, 36), "Keep only this", Act::KeepOnly, false);
+        return page.text(Rect::new(r.x, y, r.w, 20), "The speed is for the part that is picked. Click the timeline to let go of it.", N::dim(), 12.0, HAlign::Left);
+    }
+    let long = |tenths: u32| if tenths == 0 { "off".to_string() } else { format!("{} s", tenths as f64 / 10.0) };
+    let half = Rect::new(r.x, y - 4, 210, 28);
+    page.stepper(half, "FADE IN", &long(edit.opens), Act::Opens);
+    page.stepper(Rect { x: half.right() + 20, ..half }, "FADE OUT", &long(edit.closes), Act::Closes);
+    let hint = Rect::new(half.right() + 250, y, r.right() - half.right() - 250, 20);
+    page.text(hint, "Drag over the timeline to pick a part, scroll there to zoom", N::dim(), 12.0, HAlign::Right);
+}
+
+/// How the two sides of a cut meet, seen and heard.
+fn transition(page: &mut Page, edit: &Edit, (k, cut): (usize, Cut), r: Rect) {
+    page.text(Rect::new(r.x, r.y, r.w / 2, 20), &format!("{:.2} s cut out", cut.to - cut.from), N::fg(), 14.0, HAlign::Left);
+    let lasts = format!("the clip lasts {:.1} s", edit.length());
+    page.text(Rect::new(r.x + r.w / 2, r.y, r.w / 2, 20), &lasts, N::dim(), 13.0, HAlign::Right);
+    let y = r.y + 30;
+    let ways: Vec<_> = join::WAYS.iter().enumerate().map(|(k, w)| (w.1.to_string(), Some(Act::Way(k as u8)))).collect();
+    page.choices(Rect::new(r.x, y, r.w - 272, 36), &ways, join::WAYS.iter().position(|w| w.0 == cut.way));
+    let takes = if cut.way == Way::Cut { "\u{2013}".into() } else { format!("{} s", cut.takes as f64 / 10.0) };
+    page.stepper(Rect::new(r.right() - 260, y, 140, 36), "", &takes, Act::Takes);
+    page.button(Rect::new(r.right() - 108, y, 108, 36), "Put back", Act::PutBack(k as u8), false);
+    let how = match cut.way {
+        Way::Cut => "What is before the cut goes straight on to what is after it.",
+        _ => "The sound fades over with the picture.",
+    };
+    page.text(Rect::new(r.x, y + 48, r.w, 20), how, N::dim(), 12.0, HAlign::Left);
 }
 
 fn quality(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
