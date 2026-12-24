@@ -132,6 +132,14 @@ impl Shortcut {
         }
     }
 
+    /// Mod+Shift+R.
+    pub const fn record() -> Self {
+        Shortcut {
+            code: key::R,
+            ..Self::save_clip()
+        }
+    }
+
     /// `None` for what names no key, would take a key from typing, or is a
     /// bind of xic's already.
     pub fn parse(text: &str) -> Option<Self> {
@@ -196,6 +204,7 @@ mod tests {
             "Alt+F10",
             "Ctrl+Shift+S",
             "Mod+Shift+P",
+            "Mod+Shift+R",
             "Mod+G",
         ] {
             let read = Shortcut::parse(text).unwrap_or_else(|| panic!("{text}"));

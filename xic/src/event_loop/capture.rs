@@ -9,17 +9,17 @@
 
 use std::time::Duration;
 
-use layout::{Point, Rect, Size};
+use layout::{Point, Rect, Size, WindowId};
 
-use super::frames::Showed;
+use super::frames::{Showed, blank};
 use super::{Backend, EventLoop};
 use crate::log::Level;
 use crate::render::blur::Spread;
 use crate::render::capture::{Picture, Progress};
 use crate::render::cpu;
-use crate::render::scene::{Scene, intersection};
+use crate::render::scene::{Element, Scene, intersection, shift};
 use crate::server::Server;
-use crate::server::capture::{Failure, Job, Target};
+use crate::server::capture::{Failure, Job, Seen, Target};
 
 /// What a session got.
 #[derive(Default)]
@@ -174,14 +174,20 @@ impl EventLoop {
         Next::Look
     }
 
+    /// The monitor that is captured, or that has the window that is.
+    fn captured_monitor(&self, job: &Job) -> Option<u32> {
+        if let Some(Seen::Window(window)) = job.seen {
+            // It may have gone to another.
+            return self.desktop.monitor_of(window);
+        }
+        let mut monitors = self.desktop.monitors();
+        let found = monitors.find(|m| self.server.output_global(m.connector()) == Some(job.output));
+        found.map(|m| m.number())
+    }
+
     /// Starts the capture `job` asks for, if it is due and can be.
     fn capture_one(&mut self, capturing: &mut Capturing, job: Job) -> Next {
-        let found = self.desktop.monitors().map(|m| (m.number(), m.connector()));
-        let number = found
-            .into_iter()
-            .find(|(_, c)| self.server.output_global(c) == Some(job.output))
-            .map(|(number, _)| number);
-        let Some(number) = number else {
+        let Some(number) = self.captured_monitor(&job) else {
             return Next::Look;
         };
         let at = match capturing.taken.iter().position(|t| t.key == job.key) {
@@ -217,11 +223,11 @@ impl EventLoop {
         if !free {
             return Next::Later;
         }
-        self.compose_aside(number, job.cursors, &mut capturing.scene);
+        let there = self.compose_job(number, &job, &mut capturing.scene);
         let (scene, changed) = (&capturing.scene, &mut capturing.changed);
         // Until the session has heard of a new size.
         let (w, h) = job.size;
-        if scene.size != (Size { w, h }) {
+        if !there || scene.size != (Size { w, h }) {
             return Next::Look;
         }
         let now = self.now();
@@ -277,6 +283,74 @@ impl EventLoop {
         }
     }
 
+    /// Composes what `job` is to be shown; whether there is anything.
+    fn compose_job(&mut self, number: u32, job: &Job, scene: &mut Scene) -> bool {
+        let (w, h) = job.size;
+        match job.seen {
+            None => self.compose_aside(number, job.cursors, scene),
+            Some(Seen::Region(part)) => {
+                self.compose_aside(number, job.cursors, scene);
+                keep_part(scene, part);
+            }
+            // Under the lock it is there, and not to be seen.
+            Some(Seen::Window(_)) if self.server.locked() => return false,
+            Some(Seen::Window(window)) => {
+                if !self.compose_window(window, Some(Size { w, h }), scene) {
+                    return false;
+                }
+                if job.cursors {
+                    self.add_pointer_over(number, window, scene);
+                }
+            }
+        }
+        true
+    }
+
+    /// Composes `window` alone into `scene`, black if it is hidden from
+    /// shares; whether it is there.
+    pub(super) fn compose_window(
+        &mut self,
+        window: WindowId,
+        within: Option<Size>,
+        scene: &mut Scene,
+    ) -> bool {
+        let server = &self.server;
+        self.desktop
+            .compose_alone(window, within, scene, |at, rect, out| {
+                match server.hidden_from_shares(at) {
+                    true => blank(rect, false, out),
+                    false => server.compose(at, rect, false, out),
+                }
+            })
+    }
+
+    /// The pointer over a window that is shown alone, unless it is elsewhere
+    /// or the window is drawn at another size than it has.
+    fn add_pointer_over(&mut self, number: u32, window: WindowId, scene: &mut Scene) {
+        let Some(at) = self.desktop.window_pixels(window) else {
+            return;
+        };
+        let near = |a: i32, b: i32| (a - b).abs() <= 1;
+        let size = scene.size;
+        if !near(at.size.w, size.w)
+            || !near(at.size.h, size.h)
+            || !self.desktop.pointer_over(window)
+        {
+            return;
+        }
+        // It is placed on the monitor, so the window goes there for it.
+        shift(&mut scene.elements, minus(at.loc));
+        let from = scene.elements.len();
+        scene.size = Size {
+            w: at.right(),
+            h: at.bottom(),
+        };
+        self.add_pointer(number, scene);
+        debug_assert!(scene.elements.len() >= from);
+        shift(&mut scene.elements, at.loc);
+        scene.size = size;
+    }
+
     fn start_capture(
         &mut self,
         capturing: &mut Capturing,
@@ -319,4 +393,17 @@ impl EventLoop {
         capturing.flight = Some(drawing);
         self.land(capturing)
     }
+}
+
+fn minus(p: Point) -> Point {
+    Point { x: -p.x, y: -p.y }
+}
+
+/// Leaves of a monitor's picture only `part`.
+fn keep_part(scene: &mut Scene, part: Rect) {
+    shift(&mut scene.elements, part.loc);
+    (scene.size, scene.fullscreen) = (part.size, false);
+    let whole = Rect::new(0, 0, part.size.w, part.size.h);
+    let seen = |e: &Element| e.rect.intersects(&whole);
+    scene.elements.retain(seen);
 }

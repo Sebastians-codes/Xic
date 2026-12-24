@@ -3,13 +3,16 @@
 # headless KWin as e2e.sh has it, with clips made for the run. Opens it, plays
 # a clip, makes one no larger than 10 MB and finds it on the clipboard, drags
 # one onto a terminal, deletes one, lets a rule delete, and records a stand-in
-# for a game. Nothing appears on the current desktop and no clip of the user's
-# is touched. Takes about 80 seconds after the build.
+# for a game, a screen, an area and a window. Nothing appears on the current
+# desktop and no clip of the user's
+# is touched. Takes about three minutes after the build.
 #   xlip.sh
+# XLIP_PARTS names some of its parts; "odd" needs "game" before it, and "ways"
+# all three clips, which "check" and "rules" delete from.
 # Needs e2e.sh's tools and ffmpeg. Screenshots and logs stay in $XIC_E2E_DIR
 # (default ~/.cache/xic/xlip).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 (cd ../xiq && cargo build --release --locked)
 XIC_E2E_DRIVER=xlip.py XIC_E2E_DIR=${XIC_E2E_DIR:-$HOME/.cache/xic/xlip} \
-    XIC_E2E_LIMIT=${XIC_E2E_LIMIT:-120} exec scripts/e2e.sh "$@"
+    XIC_E2E_LIMIT=${XIC_E2E_LIMIT:-300} exec scripts/e2e.sh "$@"

@@ -8,7 +8,7 @@ use crate::input::shortcut::Shortcut;
 const SECONDS: std::ops::RangeInclusive<u32> = 10..=120;
 const MEGABITS: std::ops::RangeInclusive<u32> = 10..=100;
 
-pub(super) const KEYS: [Key; 6] = [
+pub(super) const KEYS: [Key; 7] = [
     Key {
         name: "clips",
         shape: "choice off on",
@@ -22,6 +22,16 @@ pub(super) const KEYS: [Key; 6] = [
         takes: "a free key such as F9, Alt+F10 or Mod+Shift+P",
         read: |v| Shortcut::parse(v).map(Tune::Key).map(Change::Clips),
         show: |now| now.clips.key.to_string(),
+    },
+    Key {
+        name: "record-key",
+        shape: "text",
+        takes: "a free key; it records a window, an area or a screen, and ends that",
+        read: |v| {
+            let key = Shortcut::parse(v).map(Tune::RecordKey);
+            key.map(Change::Clips)
+        },
+        show: |now| now.clips.record_key.to_string(),
     },
     Key {
         name: "clip-seconds",

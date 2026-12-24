@@ -62,6 +62,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
         }
         Request::Quit => ShellWish::Quit,
         Request::Lock => ShellWish::Lock,
+        Request::Record => ShellWish::Record,
         Request::Set { name, value } => {
             cx.shared.ipc.ask_set(cx.client, id, name, value);
             return Ok(());

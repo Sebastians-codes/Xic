@@ -15,6 +15,9 @@ use crate::backend::cpu_time::Date;
 
 /// As many in one second get a name.
 const MOST: u32 = 100;
+/// What a recording's file ends with while it is written; xlip knows it too,
+/// and makes a clip of one whose recorder is gone.
+pub const GROWING: &str = "recording";
 /// Letters of the game's title in a name.
 const LONGEST: usize = 60;
 
@@ -112,17 +115,22 @@ impl Clip<'_> {
     }
 }
 
-/// Saves `clip` of the game `title` in `folder`, over nothing that is there.
-/// It has its name only once it is whole.
-pub fn save(folder: &Path, title: &str, date: &Date, clip: &Clip<'_>) -> io::Result<PathBuf> {
+/// A path in `folder` for what is saved now, that nothing has yet.
+pub fn free(folder: &Path, title: &str, date: &Date) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let name = name(title, date);
     let paths = (1..=MOST).map(|number| match number {
         1 => folder.join(format!("{name}.mp4")),
         _ => folder.join(format!("{name} {number}.mp4")),
     });
-    let free = { paths }.find(|p| !p.exists());
-    let path = free.ok_or(io::ErrorKind::AlreadyExists)?;
+    let mut paths = paths.filter(|p| !p.exists() && !p.with_extension(GROWING).exists());
+    paths.next().ok_or(io::ErrorKind::AlreadyExists.into())
+}
+
+/// Saves `clip` of the game `title` in `folder`, over nothing that is there.
+/// It has its name only once it is whole.
+pub fn save(folder: &Path, title: &str, date: &Date, clip: &Clip<'_>) -> io::Result<PathBuf> {
+    let path = free(folder, title, date)?;
     let part = path.with_extension("part");
     let file = OpenOptions::new()
         .write(true)

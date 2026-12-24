@@ -26,6 +26,7 @@ pub mod picker;
 mod picking;
 mod pin;
 mod pointer;
+pub mod recording;
 mod repeat;
 mod returning;
 mod ruled;
@@ -92,6 +93,7 @@ pub struct Desktop {
     pin: pin::Pin,
     grab: grab::Grab,
     picking: picking::Picking,
+    recording: recording::Recording,
     hiding: hiding::Hiding,
     /// A key moved the focus, and nobody has heard of it yet.
     keyed: bool,
@@ -190,6 +192,7 @@ impl Desktop {
             pin: Default::default(),
             grab: Default::default(),
             picking: Default::default(),
+            recording: Default::default(),
             hiding: Default::default(),
             keyed: false,
             sought: false,

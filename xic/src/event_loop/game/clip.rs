@@ -24,7 +24,7 @@ use crate::server::{Trust, WindowRef};
 /// The log's name for the program.
 const NAME: &str = "the program that keeps clips";
 
-enum Link {
+pub(super) enum Link {
     To(UnixStream),
     /// Headless: only noted.
     Noted(Vec<u8>),
@@ -142,7 +142,7 @@ impl EventLoop {
             });
         };
         // Known of first: taking in its connection comes by here again.
-        let connected = match self.start_clips(&argv) {
+        let connected = match self.start_recorder(NAME, &argv) {
             Ok((link, None)) => {
                 clips(self, link);
                 Ok(())
@@ -161,7 +161,12 @@ impl EventLoop {
         }
     }
 
-    fn start_clips(&mut self, argv: &[&str]) -> io::Result<(Link, Option<UnixStream>)> {
+    /// Starts `argv` with a socket to capture through and one it is told by.
+    pub(super) fn start_recorder(
+        &mut self,
+        name: &'static str,
+        argv: &[&str],
+    ) -> io::Result<(Link, Option<UnixStream>)> {
         if matches!(self.spawner, Spawner::Keep(_)) {
             self.spawner.start(argv, |_| ())?;
             return Ok((Link::Noted(Vec::new()), None));
@@ -176,7 +181,7 @@ impl EventLoop {
         })?;
         drop(around);
         // It ends by itself, and is collected then.
-        self.leave(NAME, child);
+        self.leave(name, child);
         Ok((Link::To(ours), Some(socket)))
     }
 
@@ -189,8 +194,13 @@ impl EventLoop {
             true => "Only a fullscreen game's last seconds are kept.",
             false => "Clips are off: switch them on in the settings, or with xic set clips on.",
         };
+        self.say("No clip saved", why);
+    }
+
+    /// Tells the user something of what is recorded.
+    pub(super) fn say(&mut self, title: &str, why: &str) {
         let mut argv = config::CLIP_TELLER.to_vec();
-        argv.extend(["No clip saved", why]);
+        argv.extend([title, why]);
         let listener = &self.listener;
         let started = self.spawner.start(&argv, |command| {
             if let Some(listener) = listener {
@@ -198,7 +208,7 @@ impl EventLoop {
             }
         });
         match started {
-            Ok(Some(shell)) => self.leave("the shell that says there is no clip", shell),
+            Ok(Some(shell)) => self.leave("the shell that tells of clips", shell),
             Ok(None) => {}
             Err(error) => crate::log!(Level::Warn, "{}: {error}", argv[0]),
         }

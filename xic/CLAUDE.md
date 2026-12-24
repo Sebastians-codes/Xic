@@ -366,6 +366,17 @@ streams no ports, so the sound's own test (`--features hw`, `backend::clip::hear
 plays two quiet tones on the session's server. NVIDIA's encoder
 refuses rate control without an H.264 layer info chained, empty as it is.
 
+`xic record` (`backend/clip/record.rs`) is the same program's other mode, for
+anything: `desktop/recording.rs` picks (with the screenshot picker),
+`event_loop/game/record.rs` starts and ends it. What its captures show is
+xic's to say (`server/capture/view.rs`): a part of a monitor or a window
+alone, whatever it asks for. It ends when its input closes. The file grows in
+fragments as `NAME.recording`, locked while its recorder lives, and gets its
+index and its `.mp4` name at the end; xlip renames one whose lock is free. A
+thread writes it (`record/writer.rs`), as a write can block for most of a
+second. A picture that stays is encoded again ten times a second
+(`Encoder::again`): what seeks in or cuts the file starts at a picture.
+
 ## Opening windows again
 
 `reopen/` is pure: the note's text, which programs start (`plan.rs`), when

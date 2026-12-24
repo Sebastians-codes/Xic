@@ -51,7 +51,11 @@ impl AppState {
 
     pub(in crate::app) fn render_xlip(&mut self, i: usize, qh: &QueueHandle<AppState>) {
         if !self.xlip.panel.as_ref().is_some_and(|p| p.out == i && p.ready) {
-            return self.unmap_xlip(i);
+            self.unmap_xlip(i);
+            if std::mem::take(&mut self.xlip.record_next) {
+                self.record();
+            }
+            return;
         }
         let sw = self.outs[i].screen_w;
         if sw == 0 {

@@ -1,13 +1,13 @@
 use super::*;
 
-fn parameters() -> Parameters {
+pub(super) fn parameters() -> Parameters {
     Parameters {
         sequence: vec![0x67, 100, 0, 51, 9],
         picture: vec![0x68, 5],
     }
 }
 
-fn track(parameters: &Parameters) -> Track<'_> {
+pub(super) fn track(parameters: &Parameters) -> Track<'_> {
     Track {
         width: 64,
         height: 48,
@@ -16,13 +16,13 @@ fn track(parameters: &Parameters) -> Track<'_> {
     }
 }
 
-fn sample(length: usize, key: bool, ms: u64) -> Sample {
+pub(super) fn sample(length: usize, key: bool, ms: u64) -> Sample {
     let at = Duration::from_millis(ms);
     Sample { length, key, at }
 }
 
 /// What the box at the end of `path` holds.
-fn within<'a>(mut bytes: &'a [u8], path: &[&[u8; 4]]) -> &'a [u8] {
+pub(super) fn within<'a>(mut bytes: &'a [u8], path: &[&[u8; 4]]) -> &'a [u8] {
     for &name in path {
         loop {
             let length = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
@@ -37,7 +37,7 @@ fn within<'a>(mut bytes: &'a [u8], path: &[&[u8; 4]]) -> &'a [u8] {
     bytes
 }
 
-fn words(bytes: &[u8]) -> Vec<u32> {
+pub(super) fn words(bytes: &[u8]) -> Vec<u32> {
     let words = bytes.as_chunks::<4>().0.iter();
     words.map(|&w| u32::from_be_bytes(w)).collect()
 }
@@ -103,7 +103,7 @@ fn the_decoder_gets_the_parameters() {
 }
 
 /// The boxes at one level, by name.
-fn boxes(mut bytes: &[u8]) -> Vec<(&[u8], &[u8])> {
+pub(super) fn boxes(mut bytes: &[u8]) -> Vec<(&[u8], &[u8])> {
     let mut all = Vec::new();
     while !bytes.is_empty() {
         let length = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;

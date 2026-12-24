@@ -60,6 +60,7 @@ mod menu;
 pub(crate) mod picker;
 pub(crate) mod idle;
 mod session;
+mod recording;
 mod notifs;
 mod wallpaper;
 mod carousel;
@@ -278,6 +279,8 @@ pub struct AppState {
     notes: Vec<notifs::NCard>,
     /// Those held back while a game is played.
     quiet: notifs::Quiet,
+    /// Since when the compositor records something.
+    recording: Option<Instant>,
     // ---- tray
     pub tray: Option<crate::services::tray::Tray>,
     /// `XIQ_DEBUG_ACTIVE`: step / render time and loop passes this second.
@@ -565,6 +568,7 @@ impl AppState {
                 N::set_blur_ceiling(ceiling);
                 let s = b.state().clone();
                 let quiet = b.quiet();
+                let recording = b.recording();
                 // A window dragged about, at every picture: the dock and bar
                 // look where it is as they step, and redraw as that changes.
                 if b.only_moved() && !first {
@@ -578,6 +582,7 @@ impl AppState {
                     _ => Told::News,
                 };
                 self.set_quiet(quiet);
+                self.set_recording(recording);
                 self.set_cards(cards);
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
@@ -606,6 +611,7 @@ impl AppState {
                 eprintln!("xiq: {} IPC closed: {e}", b.name());
                 self.backend = None;
                 self.set_quiet(false);
+                self.set_recording(None);
                 self.set_cards(Default::default());
             }
         }
@@ -920,7 +926,7 @@ impl AppState {
             self.today = today;
             self.dirty_drop(Kind::Cal);
         }
-        let changed = self.model.set_clock(clock) | self.model.set_date(date);
+        let changed = self.model.set_clock(clock) | self.model.set_date(date) | self.tell_recorded();
         if changed {
             self.dirty();
             // Panel placement depends on the bump (clock) width.

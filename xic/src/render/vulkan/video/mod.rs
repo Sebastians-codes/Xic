@@ -120,11 +120,21 @@ impl Encoder {
     }
 
     /// Encodes the picture as it is now, and waits for it.
-    #[allow(unsafe_code)]
     pub fn encode(&mut self) -> Result<Encoded<'_>, Error> {
-        let place = self.place;
         self.shading.start(&self.gpu, self.ready)?;
-        let signals = (self.ready, self.done);
+        self.code(Some(self.ready))
+    }
+
+    /// Encodes the one encoded last once more. What it was made from is not
+    /// looked at, and may be being drawn to.
+    pub fn again(&mut self) -> Result<Encoded<'_>, Error> {
+        self.code(None)
+    }
+
+    #[allow(unsafe_code)]
+    fn code(&mut self, ready: Option<vk::Semaphore>) -> Result<Encoded<'_>, Error> {
+        let place = self.place;
+        let signals = (ready, self.done);
         let nv12 = self.shading.nv12;
         self.pictures
             .start(&self.gpu, &self.session, nv12, place, signals)?;

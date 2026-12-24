@@ -49,6 +49,8 @@ pub struct Monitor {
     /// Where it is and how large, as windows are laid out.
     pub position: (i32, i32),
     pub size: (i32, i32),
+    /// How large in its own pixels.
+    pub pixels: (i32, i32),
     /// Refreshes in a thousand seconds.
     pub refresh: i32,
     output: u32,

@@ -27,6 +27,8 @@ pub struct Source {
     pub h: u32,
     /// Whose sound each of its tracks is, the game's first.
     pub tracks: Vec<String>,
+    /// All of them are meant to be heard, not the first alone.
+    pub all: bool,
     /// They are as they were recorded, which not every program plays.
     pub plain: bool,
     pub bytes: u64,
@@ -96,10 +98,11 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// With the first track alone: the others may be of people who do not
-    /// know that they are in a clip.
+    /// With the tracks the file says are to be heard. Of a game that is the
+    /// first alone: the others may be of people who do not know that they are
+    /// in a clip.
     pub fn none(of: &Source) -> Self {
-        let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0, ..Voice::default() }).collect();
+        let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0 || of.all, ..Voice::default() }).collect();
         Edit { start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
     }
 
@@ -498,7 +501,7 @@ pub fn name(clip: &str, edit: &Edit, of: &Source) -> String {
 mod tests {
     use super::*;
 
-    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), plain: false, bytes: 225_000_000 };
+    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, bytes: 225_000_000 };
 
     fn of() -> Source {
         OF

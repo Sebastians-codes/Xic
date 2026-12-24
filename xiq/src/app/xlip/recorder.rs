@@ -26,7 +26,7 @@ pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r:
         let at = labelled(page, place(0), "Keep the last seconds of games", 40);
         page.switch(at, rec.on, Act::Record);
         let at = labelled(page, place(1), "Key that saves them", 170);
-        page.button(at, if p.keying { "press a key" } else { &rec.key }, Act::Key, p.keying);
+        page.button(at, if p.keying == Some(false) { "press a key" } else { &rec.key }, Act::Key(false), p.keying == Some(false));
         let at = labelled(page, place(2), "How long a clip is", 170);
         page.stepper(at, "", &format!("{} s", rec.seconds), Act::Seconds);
         let at = labelled(page, place(3), "Recording quality", 170);
@@ -36,10 +36,20 @@ pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r:
         page.choices(at, &whose, SOUNDS.iter().position(|s| s.0 == rec.sound));
         let at = labelled(page, place(5), "Record my microphone too", 40);
         page.switch(at, rec.microphone, Act::Microphone);
+        if let Some(key) = &rec.record {
+            let at = labelled(page, place(6), "Record a screen, window or area", 340);
+            let half = Rect { w: 162, ..at };
+            let does = if rec.recording { "Stop recording" } else { "Record now" };
+            page.button(half, does, Act::RecordNow, rec.recording);
+            let picks = p.keying == Some(true);
+            page.button(Rect { x: at.right() - 170, w: 170, ..at }, if picks { "press a key" } else { key }, Act::Key(true), picks);
+            let hint = Rect { y: at.bottom() + 6, h: 18, ..r };
+            page.text(hint, "Click a window, drag an area, or press Enter for the whole screen", N::dim(), 12.0, HAlign::Left);
+        }
     } else {
         page.text(place(0), "Only xic can record", N::dim(), 13.0, HAlign::Left);
     }
-    let y = place(6).y + 22;
+    let y = place(7).y + 28;
     let place = |k: u32| Rect::new(r.x, y + 34 + k * ROW, r.w, ROW);
     head(page, Rect { y, ..r }, "Storage");
     page.text(Rect { y, h: 26, ..r }, &format!("{} now", size(p.bytes)), N::dim(), 13.0, HAlign::Right);

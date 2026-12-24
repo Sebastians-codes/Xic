@@ -129,7 +129,20 @@ pub struct Look<'a> {
 /// Bump width: clock text + horizontal padding (Notch.qml `bumpW`).
 pub(crate) fn bump_width(model: &BarModel, bar_w: u32, fonts: &FontSet) -> u32 {
     let clock_w = fonts.measure(Family::Mono, &model.clock, N::CLOCK_SIZE, 0.0);
-    (clock_w + N::PAD_H * 2).min(bar_w)
+    (clock_w + recorded_w(model, fonts) + N::PAD_H * 2).min(bar_w)
+}
+
+/// The red dot, and how far it keeps from what is beside it.
+pub(crate) const REC_DOT: u32 = 10;
+pub(crate) const REC_GAP: u32 = 7;
+const REC_SIZE: f32 = 13.0;
+/// More than the clock's pill is wide.
+const STOP_W: u32 = 260;
+
+/// How much wider the clock is for the red dot and the time beside it.
+pub(crate) fn recorded_w(model: &BarModel, fonts: &FontSet) -> u32 {
+    let told = model.recording.as_ref();
+    told.map_or(0, |t| REC_GAP * 3 + REC_DOT + fonts.measure(Family::Mono, t, REC_SIZE, 0.0))
 }
 
 /// The now-playing droplet (Notch.qml `dropBox`), appended on top of the
@@ -358,7 +371,7 @@ pub(crate) fn hit_targets(items: &[crate::ui::scene::Item]) -> Vec<Hit> {
                     _ => N::LVL_GAP / 2,
                 };
                 // The clock bump is its own (taller) area.
-                let area = if *target == Target::Clock {
+                let area = if matches!(target, Target::Clock | Target::Recording) {
                     *rect
                 } else {
                     Rect::new(rect.x.saturating_sub(pad), 0, rect.w + pad * 2, N::BAR_H)
@@ -417,7 +430,7 @@ pub(crate) fn notch_scene(
             Column::new()
                 .align(Align::Center)
                 .child(centered(pill_area(model, look, output, pill_w)))
-                .child(centered(if clock_out { Panel::new().size(bump_w, 0).into() } else { bump_area(&model.clock, bump_w) })),
+                .child(centered(if clock_out { Panel::new().size(bump_w, 0).into() } else { bump_area(model, bump_w) })),
         )
         .into()
 }
@@ -439,7 +452,11 @@ pub(crate) fn pill_area(model: &BarModel, look: &Look, output: &str, pill_w: u32
 }
 
 /// The bump's clock text, centered in a transparent sizing panel.
-pub(crate) fn bump_area(clock: &str, bump_w: u32) -> Node {
+pub(crate) fn bump_area(model: &BarModel, bump_w: u32) -> Node {
+    if let Some(told) = &model.recording {
+        return recorded_area(&model.clock, told, bump_w);
+    }
+    let clock = &model.clock;
     Stack::new()
         .child(Panel::new().size(bump_w, N::BUMP_H).tag(Target::Clock))
         .child({
@@ -456,6 +473,24 @@ pub(crate) fn bump_area(clock: &str, bump_w: u32) -> Node {
             p
         })
         .into()
+}
+
+/// The clock with what is recorded beside it, all of which ends that.
+fn recorded_area(clock: &str, told: &str, bump_w: u32) -> Node {
+    let text = |t: &str, size: f32, color| Text::new(t.to_string()).family(Family::Mono).size(size).color(color).valign(Align::Center);
+    let dot = Panel::new().size(REC_DOT, REC_DOT).bg(N::RECORDING).radius(REC_DOT as f32 / 2.0);
+    let row = Row::new()
+        .gap(REC_GAP)
+        .align(Align::Center)
+        .spacer()
+        .child(text(clock, N::CLOCK_SIZE, N::fg()))
+        .child(Panel::new().size(0, 1))
+        .child(dot)
+        .child(text(told, REC_SIZE, N::fg()))
+        .spacer();
+    let mut inner = Pad::new(row);
+    inner.insets.b = 4;
+    Stack::new().child(Panel::new().size(bump_w, N::BUMP_H).tag(Target::Recording)).child(inner).into()
 }
 
 /// Left: this output's workspace dots; center: date; right: levels + dot.
@@ -509,6 +544,13 @@ pub(crate) fn ws_dots(model: &BarModel, look: &Look, output: &str) -> Node {
 }
 
 pub(crate) fn center_date(model: &BarModel, look: &Look) -> Node {
+    if model.recording.is_some() {
+        // Where the closed bar has the red dot: it is still under a pointer
+        // that opened the bar on its way there.
+        let stop = Text::new("Stop recording".to_string()).family(Family::Sans).size(N::DATE_SIZE);
+        let stop = stop.color(fade(N::fg(), look.alpha)).halign(HAlign::Center).valign(Align::Center);
+        return centered(Stack::new().child(Panel::new().size(STOP_W, N::BAR_H).tag(Target::Recording)).child(stop).into());
+    }
     let mut date = Text::new(model.date.clone())
         .family(Family::Sans)
         .size(N::DATE_SIZE)
@@ -577,6 +619,29 @@ mod tests {
         let g = Geom::for_screen(800);
         assert!(g.win_w <= 800 && g.bar_w <= 800);
         assert_eq!(g.side_f, 0);
+    }
+
+    #[test]
+    fn the_red_dot_ends_the_recording_with_the_bar_closed_or_open() {
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
+        let mut model = BarModel { clock: "11:15".into(), ..BarModel::default() };
+        let plain = bump_width(&model, 1050, &fonts);
+        model.recording = Some("1:02:07".into());
+        let bump_w = bump_width(&model, 1050, &fonts);
+        assert!(plain < bump_w && bump_w <= STOP_W);
+        let ws = std::collections::HashMap::new();
+        for (alpha, slide) in [(0.0, N::BAR_H), (1.0, 0)] {
+            let look = Look { alpha, ws: &ws, vol: 0.0, bright: 0.0, mute: 0.0, night: 0.0, sys: 0.0 };
+            let root = notch_scene(&model, &look, "A", 1050, bump_w, 12, slide, false);
+            let items = crate::ui::scene::layout(&root, 1094, N::SURFACE_H, &fonts);
+            let hits = hit_targets(&items);
+            // Over all of the closed bar's pill, wherever the bar is.
+            for x in [547 - bump_w / 2 + 1, 547, 547 + bump_w / 2 - 1] {
+                let hit = hits.iter().find(|h| x >= h.area.x && x < h.area.right() && 12 >= h.area.y && 12 < h.area.bottom());
+                assert_eq!(hit.map(|h| h.target), Some(Target::Recording), "{x} {slide}");
+            }
+        }
     }
 
     #[test]

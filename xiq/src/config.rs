@@ -25,6 +25,8 @@ pub const CALENDAR: bool = true;
 pub const BG: Rgba = [0x1c, 0x1c, 0x24, 0xFF]; // Theme.inactiveBg, opaque
 pub const FG: Rgba = [0xcd, 0xcd, 0xcd, 0xFF];
 pub const ERROR: Rgba = [0xd8, 0x64, 0x7e, 0xFF];
+/// The dot that says something is being recorded.
+pub const RECORDING: Rgba = [0xe5, 0x3e, 0x3e, 0xFF];
 /// Text on a light (FG) fill, e.g. today in the calendar (Theme.bg).
 pub const ON_FG: Rgba = [0x14, 0x14, 0x15, 0xFF];
 // Translucent whites for dots/tracks (QML rgba(1,1,1,a)).

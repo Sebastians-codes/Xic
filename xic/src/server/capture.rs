@@ -4,6 +4,7 @@
 //! (`event_loop/capture.rs`).
 
 mod target;
+mod view;
 
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use crate::surface::dmabuf::XRGB;
 use crate::surface::shm::XRGB8888;
 
 pub use target::Target;
+pub use view::{Seen, View};
 
 /// The most rectangles of buffer damage kept; more become the one round all.
 const MOST_DAMAGE: usize = 16;
@@ -57,6 +59,8 @@ struct Session {
 pub struct Captures {
     sessions: Vec<Session>,
     made: u64,
+    /// What the clients shown less than a monitor are shown.
+    views: Vec<(ClientId, View)>,
     /// A frame made over another was logged.
     superseded: bool,
 }
@@ -68,6 +72,7 @@ impl Captures {
 
     pub(super) fn gone(&mut self, client: ClientId) {
         self.sessions.retain(|s| s.client != client);
+        self.views.retain(|v| v.0 != client);
     }
 }
 
@@ -79,6 +84,8 @@ pub struct Job {
     pub request: u64,
     pub output: u32,
     pub size: (i32, i32),
+    /// What of the monitor, if not all of it.
+    pub seen: Option<Seen>,
     /// The pointer is to be in the picture.
     pub cursors: bool,
 }
@@ -126,7 +133,7 @@ impl Cx<'_> {
             asked: 0,
             waiting: false,
         };
-        match output.and_then(|o| self.capture_size(o)) {
+        match output.and_then(|o| self.shared.capture_size(self.client, o)) {
             Some(size) => {
                 let dmabufs = self.shared.dmabuf.is_some();
                 new.told = Some((size, dmabufs));
@@ -139,12 +146,6 @@ impl Cx<'_> {
                 self.send(id, |out| ev::stopped(out, id))
             }
         }
-    }
-
-    /// A monitor's size in its own pixels.
-    fn capture_size(&self, output: u32) -> Option<(i32, i32)> {
-        let size = self.shared.outputs.get(output)?.info.window;
-        (size.0 > 0 && size.1 > 0).then_some(size)
     }
 
     fn tell_constraints(&mut self, id: u32, (w, h): (i32, i32)) -> Result<(), Fault> {
@@ -272,7 +273,7 @@ impl Cx<'_> {
         let Some(output) = session.and_then(|s| s.output) else {
             return self.fail_frame(id, Failure::Stopped);
         };
-        let size = self.capture_size(output);
+        let size = self.shared.capture_size(self.client, output);
         if !size.is_some_and(|size| self.capture_fits(buffer, size)) {
             return self.fail_frame(id, Failure::Constraints);
         }
@@ -349,8 +350,7 @@ impl Server {
         while let Some(session) = self.shared.captures.sessions.get(at) {
             let (key, client, object) = (session.key, session.client, session.object);
             if let Some(output) = session.output {
-                let info = self.shared.outputs.get(output);
-                let size = info.map(|o| o.info.window).filter(|s| s.0 > 0 && s.1 > 0);
+                let size = self.shared.capture_size(client, output);
                 let now = size.map(|size| (size, self.shared.dmabuf.is_some()));
                 if now != session.told {
                     self.capture_changed(key, client, object, now.map(|n| n.0));
@@ -365,6 +365,7 @@ impl Server {
                     request: s.asked,
                     output,
                     size,
+                    seen: self.shared.captures.view(s.client).map(|v| v.seen),
                     cursors: s.cursors,
                 });
             }

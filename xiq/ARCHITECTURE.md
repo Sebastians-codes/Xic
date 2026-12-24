@@ -349,5 +349,12 @@ rules. Closed, xlip has no thread and no process unless a copy is being made.
 While a clip is dragged out the panel is out of sight but keeps the keyboard:
 the window under it would else be told of the clipboard in the middle of the
 drag, at which foot crashes. The clipboard is set by xiq itself, as `wl-copy`
-needs the keyboard xlip holds. `xic/scripts/xlip.sh` goes through all of it
+needs the keyboard xlip holds.
+
+What xic records (`xic_shell_v1` version 10) is told by `app/recording.rs`: a
+red dot and the time beside the clock on every monitor, though the clock is
+switched off or would tuck away. A press there ends it before the bar has slid
+open too, and the open bar has "Stop recording" in the same place.
+A recording left by a recorder that is gone (`*.recording`, not locked) is made
+a clip as the folder is listed. `xic/scripts/xlip.sh` goes through all of it
 nested; run it after a change here.

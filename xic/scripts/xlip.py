@@ -33,9 +33,11 @@ STAR, YES = at(1031, 308), at(962, 672)
 TWICE_AS_FAST, FADE = at(364, 528), at(425, 528)
 UNDO, REDO = at(798, 40), at(867, 40)
 # Under the gear.
-RECORD, KEY, MORE_DAYS, YES_RULE = at(820, 133), at(755, 179), at(828, 465), at(627, 592)
+RECORD, KEY, MORE_DAYS, YES_RULE = at(820, 133), at(755, 179), at(828, 517), at(627, 644)
+RECORD_NOW = at(580, 409)
+DOT = (1000, 170)
 NEXT_CARD = at(360, 165)
-F9, S, R, X, A, M, LEFT, DOWN, TAB, E = 67, 31, 19, 45, 30, 50, 105, 108, 15, 18
+F10, F9, S, R, X, A, M, LEFT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 108, 15, 18
 
 
 def lane(k, share=None):
@@ -521,6 +523,32 @@ class Xlip:
             raise e2e.Failed(f"the clip has {streams(new)}")
         self.session.done("a game was recorded with its own sound")
 
+    def recorded_sound(self):
+        """Only by name, as `heard`: a quiet tone recorded for as long as its
+        pictures, in a file made while it grew."""
+        tone = f"{os.environ['HOME']}/tone.wav"
+        make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=20:r=48000"]
+        subprocess.run([*make, "-af", "volume=0.05", "-ac", "2", tone], check=True)
+        for name, value in [("clip-sound", "game"), ("record-key", "F10")]:
+            subprocess.run([self.xic, "set", name, value], env=self.env, check=True)
+        script = f"pw-play {tone} & sleep 30"
+        played = subprocess.Popen(["foot", "--fullscreen", "--app-id=gamescope", "--title=Heard", "sh", "-c", script], env=self.env, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(2)
+            self.keys.tap(F10)
+            made, _ = self.recorded(lambda: self.keys.tap(F10), 6)
+        finally:
+            played.terminate()
+            played.wait(5)
+        ask = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,duration:stream_disposition=default:stream_tags=handler_name", "-of", "csv=p=0", made]
+        print(subprocess.run(ask, capture_output=True, text=True).stdout)
+        ask = ["ffmpeg", "-nostdin", "-hide_banner", "-i", made, "-map", "0:a:0", "-af", "volumedetect,silencedetect=n=-60dB:d=0.02", "-f", "null", "-"]
+        said = subprocess.run(ask, capture_output=True, text=True).stderr
+        print("\n".join(line for line in said.splitlines() if "_volume" in line or "silence_" in line))
+        if [codec for codec, _ in streams(made)] != ["h264", "pcm_s16le"]:
+            raise e2e.Failed(f"the recording has {streams(made)}")
+        self.session.done("a game was recorded with its sound")
+
     def odd(self):
         """A size no codec likes: xic's window made smaller by its corner."""
         self.drag((1600, 954), (1487, 881), hold=0)
@@ -563,12 +591,101 @@ class Xlip:
         time.sleep(1.5)
         return (ticks() - before) / os.sysconf("SC_CLK_TCK") / 1.5 * 100
 
-    def recorders(self):
+    def recorded(self, stop, seconds=4):
+        """Waits while something is recorded, then ends that: the new file."""
+        was = set(glob.glob(f"{self.folder}/*"))
+        e2e.until("the recorder", lambda: self.recorders("record"), 5)
+        time.sleep(seconds)
+        stop()
+        e2e.until("the recorder to end", lambda: not self.recorders("record"), 5)
+        new = set(glob.glob(f"{self.folder}/*")) - was
+        # What was there while it grew has its last name now.
+        new = [p for p in new if not p.endswith(".recording")]
+        if len(new) != 1:
+            raise e2e.Failed(f"a recording made {new}")
+        width, height, length, count = probe(new[0])
+        print(f"      {os.path.basename(new[0])}: {width}x{height}, {length:.1f} s, {count} pictures, {streams(new[0])}")
+        if length < seconds - 1:
+            raise e2e.Failed("it is too short")
+        # One that stays is written again, so that it can be cut anywhere.
+        if count < length * 8:
+            raise e2e.Failed(f"{count} pictures in {length:.1f} s")
+        return new[0], (width, height)
+
+    def record(self):
+        """Anything: a monitor, an area, a window, and one cut short."""
+        subprocess.run([self.xic, "set", "record-key", "F10"], env=self.env, check=True)
+        time.sleep(0.5)
+        end = lambda: self.keys.tap(F10)
+        self.keys.tap(F10)
+        time.sleep(0.8)
+        self.shot("pick")
+        self.keys.tap(e2e.ENTER)
+        time.sleep(1)
+        self.shot("dot")
+        print(f"      with the dot: xiq takes {self.cpu():.1f}% of a CPU")
+        _, whole = self.recorded(end)
+        self.shot("ended")
+        self.session.done("a screen was recorded")
+
+        self.keys.tap(F10)
+        time.sleep(0.8)
+        self.drag((700, 400), (1101, 651), hold=0)
+        _, part = self.recorded(lambda: self.click(DOT))
+        if not (part[0] < whole[0] and part[1] < whole[1]):
+            raise e2e.Failed(f"an area of {part}, the screen has {whole}")
+        self.session.done("an area was recorded until the dot was clicked")
+
+        self.keys.tap(F10)
+        time.sleep(0.8)
+        self.click(TERMINAL)
+        pid = e2e.until("the recorder", lambda: self.recorders("record"), 5)[0]
+        time.sleep(4)
+        os.kill(int(pid), 9)
+        time.sleep(1)
+        self.shot("killed")
+        left = glob.glob(f"{self.folder}/*.recording")
+        if len(left) != 1:
+            raise e2e.Failed(f"a killed recorder left {left}")
+        self.open()
+        saved = left[0].replace(".recording", ".mp4")
+        e2e.until("the recording to be there", lambda: os.path.exists(saved), 5)
+        print(f"      cut short: {probe(saved)}")
+        self.shot("rescued")
+        self.session.done("a window was recorded, and is kept though the recorder was killed")
+
+        for _ in range(3):
+            self.keys.tap(TAB)
+        time.sleep(0.6)
+        self.shot("recording-settings")
+        self.click(RECORD_NOW)
+        time.sleep(1.5)
+        self.shot("pick-from-xlip")
+        self.keys.tap(e2e.ENTER)
+        self.recorded(lambda: self.click(DOT), 2)
+        self.session.done("xlip had a screen recorded")
+
+        script = 'while :; do date +%N; sleep 0.02; done'
+        played = subprocess.Popen(["foot", "--fullscreen", "--app-id=gamescope", "--title=Played", "sh", "-c", script], env=self.env, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(2)
+            self.keys.tap(F10)
+            time.sleep(1)
+            self.shot("in-a-game")
+            made, _ = self.recorded(end)
+        finally:
+            played.terminate()
+            played.wait(5)
+        if "gamescope" not in os.path.basename(made).lower() and "played" not in os.path.basename(made).lower():
+            raise e2e.Failed(f"{made} is not named after the game")
+        self.session.done("a game was recorded at once")
+
+    def recorders(self, kind="clip"):
         """Those of this run, which xic starts apart from it: known by the
         home they were given."""
         ours = f"HOME={os.environ['HOME']}\0".encode()
         found = []
-        for pid in subprocess.run(["pgrep", "-f", "^/proc/self/exe clip "], capture_output=True, text=True).stdout.split():
+        for pid in subprocess.run(["pgrep", "-f", f"^/proc/self/exe {kind} "], capture_output=True, text=True).stdout.split():
             try:
                 if ours in open(f"/proc/{pid}/environ", "rb").read():
                     found.append(pid)
@@ -612,7 +729,7 @@ def main():
             subprocess.Popen(shell, env=dict(os.environ, WAYLAND_DISPLAY="wayland-0"), stderr=log)
         e2e.until("a terminal", lambda: session.shows("foot"))
         xlip = Xlip(session, keys, keep, folder, xic)
-        parts = ["check", "edits", "ways", "sound", "zoom", "rules", "game", "odd"]
+        parts = ["check", "edits", "ways", "sound", "zoom", "rules", "game", "odd", "record"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

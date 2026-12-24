@@ -28,6 +28,10 @@ pub struct Sound<'a> {
     pub frames: u32,
 }
 
+/// Of a sample in a fragment: it needs no other, or it does.
+const ALONE: u32 = 0x0200_0000;
+const BUILT_ON: u32 = 0x0101_0000;
+
 /// The bytes of one pair.
 pub const FRAME: u32 = 4;
 
@@ -109,10 +113,18 @@ fn shown(track: &Track, samples: &[Sample]) -> Vec<u32> {
         .collect()
 }
 
-/// A track in the making: what it is of, and where its bytes begin.
+/// Bytes of one track that lie together: where they begin, and of how many
+/// samples they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Chunk {
+    offset: u64,
+    samples: u32,
+}
+
+/// A track in the making: what it is of, and where its bytes are.
 struct Part<'a> {
     kind: Kind<'a>,
-    offset: u32,
+    chunks: Vec<Chunk>,
 }
 
 enum Kind<'a> {
@@ -123,12 +135,34 @@ enum Kind<'a> {
     },
     Sound {
         sound: &'a Sound<'a>,
-        /// The one heard unless others are asked for.
-        first: bool,
+        /// Heard unless others are asked for.
+        on: bool,
     },
 }
 
-impl Part<'_> {
+impl<'a> Part<'a> {
+    /// All of it in one place, not known yet.
+    fn whole(kind: Kind<'a>) -> Self {
+        let samples = match &kind {
+            Kind::Pictures { samples, .. } => samples.len() as u32,
+            Kind::Sound { sound, .. } => sound.frames,
+        };
+        let chunk = Chunk { offset: 0, samples };
+        Part {
+            kind,
+            chunks: vec![chunk],
+        }
+    }
+
+    /// What the samples of track `number` are like in fragments that say
+    /// nothing else: a sound's all need no other, and are of one size.
+    fn usual(&self, number: u32) -> [u32; 6] {
+        match self.kind {
+            Kind::Pictures { .. } => [0, number, 1, 0, 0, 0],
+            Kind::Sound { .. } => [0, number, 1, 1, FRAME, ALONE],
+        }
+    }
+
     fn bytes(&self) -> u64 {
         match self.kind {
             Kind::Pictures { samples, .. } => samples.iter().map(|s| s.length as u64).sum(),
@@ -166,10 +200,10 @@ pub fn head(track: &Track, samples: &[Sample], sounds: &[Sound]) -> Result<Vec<u
     };
     let heard = sounds.iter().enumerate().map(|(index, sound)| Kind::Sound {
         sound,
-        first: index == 0,
+        on: index == 0,
     });
     let kinds = [pictures].into_iter().chain(heard);
-    let mut parts: Vec<Part> = kinds.map(|kind| Part { kind, offset: 0 }).collect();
+    let mut parts: Vec<Part> = kinds.map(Part::whole).collect();
     let bytes: u64 = parts.iter().map(Part::bytes).sum();
     let longest = parts.iter().map(Part::length).max().unwrap_or(0);
     u32::try_from(longest).map_err(|_| Refused::TooLarge)?;
@@ -180,7 +214,7 @@ pub fn head(track: &Track, samples: &[Sample], sounds: &[Sound]) -> Result<Vec<u
         b.extend_from_slice(b"isomiso2avc1mp41");
     });
     let from = file.len();
-    put(&mut file, b"moov", |b| movie(b, &parts));
+    put(&mut file, b"moov", |b| movie(b, &parts, false));
     // Where the pictures begin is said in what comes before them, whose
     // length does not hang on it.
     let begin = file.len() as u64 + 8;
@@ -189,17 +223,18 @@ pub fn head(track: &Track, samples: &[Sample], sounds: &[Sound]) -> Result<Vec<u
     }
     let mut at = begin;
     for part in &mut parts {
-        part.offset = at as u32;
+        part.chunks[0].offset = at;
         at += part.bytes();
     }
     file.truncate(from);
-    put(&mut file, b"moov", |b| movie(b, &parts));
+    put(&mut file, b"moov", |b| movie(b, &parts, false));
     word(&mut file, &[bytes as u32 + 8]);
     file.extend_from_slice(b"mdat");
     Ok(file)
 }
 
-fn movie(b: &mut Vec<u8>, parts: &[Part]) {
+/// All that is said of the tracks; more follows in fragments if it `grows`.
+fn movie(b: &mut Vec<u8>, parts: &[Part], grows: bool) {
     let length = parts.iter().map(Part::length).max().unwrap_or(0) as u32;
     put(b, b"mvhd", |b| {
         word(b, &[0, 0, 0, SCALE, length, 1 << 16, 1 << 24, 0, 0]);
@@ -210,6 +245,13 @@ fn movie(b: &mut Vec<u8>, parts: &[Part]) {
     for (part, number) in parts.iter().zip(1..) {
         put(b, b"trak", |b| trak(b, part, number));
     }
+    if grows {
+        put(b, b"mvex", |b| {
+            for (part, number) in parts.iter().zip(1..) {
+                put(b, b"trex", |b| word(b, &part.usual(number)));
+            }
+        });
+    }
 }
 
 fn trak(b: &mut Vec<u8>, part: &Part, number: u32) {
@@ -218,7 +260,7 @@ fn trak(b: &mut Vec<u8>, part: &Part, number: u32) {
     // volume.
     let (on, group, (w, h)) = match part.kind {
         Kind::Pictures { track, .. } => (true, [0, 0], (track.width, track.height)),
-        Kind::Sound { first, .. } => (first, [1, 0x0100 << 16], (0, 0)),
+        Kind::Sound { on, .. } => (on, [1, 0x0100 << 16], (0, 0)),
     };
     put(b, b"tkhd", |b| {
         let flags = if on { 3 } else { 2 };
@@ -261,7 +303,7 @@ fn trak(b: &mut Vec<u8>, part: &Part, number: u32) {
 }
 
 fn table(b: &mut Vec<u8>, part: &Part) {
-    let count = match part.kind {
+    match part.kind {
         Kind::Pictures {
             track,
             samples,
@@ -276,17 +318,21 @@ fn table(b: &mut Vec<u8>, part: &Part) {
                 word(b, &[0, runs.len() as u32]);
                 runs.iter().for_each(|run| word(b, run));
             });
-            put(b, b"stss", |b| {
+            // An empty one would say that none is a key.
+            let keyed = !samples.is_empty();
+            let list = |b: &mut Vec<u8>| {
                 let keys = samples.iter().zip(1u32..).filter(|(s, _)| s.key);
                 let keys: Vec<u32> = keys.map(|(_, number)| number).collect();
                 word(b, &[0, keys.len() as u32]);
                 word(b, &keys);
-            });
+            };
+            if keyed {
+                put(b, b"stss", list);
+            }
             put(b, b"stsz", |b| {
                 word(b, &[0, 0, samples.len() as u32]);
                 samples.iter().for_each(|s| word(b, &[s.length as u32]));
             });
-            samples.len() as u32
         }
         Kind::Sound { sound, .. } => {
             put(b, b"stsd", |b| {
@@ -295,12 +341,34 @@ fn table(b: &mut Vec<u8>, part: &Part) {
             });
             put(b, b"stts", |b| word(b, &[0, 1, sound.frames, 1]));
             put(b, b"stsz", |b| word(b, &[0, FRAME, sound.frames]));
-            sound.frames
         }
-    };
-    // One chunk of them all.
-    put(b, b"stsc", |b| word(b, &[0, 1, 1, count, 1]));
-    put(b, b"stco", |b| word(b, &[0, 1, part.offset]));
+    }
+    places(b, &part.chunks);
+}
+
+/// Where the samples are.
+fn places(b: &mut Vec<u8>, chunks: &[Chunk]) {
+    let mut first = 1;
+    let each = runs(chunks.iter().map(|c| c.samples));
+    put(b, b"stsc", |b| {
+        word(b, &[0, each.len() as u32]);
+        for [chunks, samples] in &each {
+            word(b, &[first, *samples, 1]);
+            first += chunks;
+        }
+    });
+    let count = chunks.len() as u32;
+    let near = chunks.iter().all(|c| u32::try_from(c.offset).is_ok());
+    match near {
+        true => put(b, b"stco", |b| {
+            word(b, &[0, count]);
+            chunks.iter().for_each(|c| word(b, &[c.offset as u32]));
+        }),
+        false => put(b, b"co64", |b| {
+            word(b, &[0, count]);
+            { chunks.iter() }.for_each(|c| b.extend(c.offset.to_be_bytes()));
+        }),
+    }
 }
 
 /// Plain samples, and which side each is.
@@ -356,5 +424,6 @@ fn entry(b: &mut Vec<u8>, track: &Track) {
     });
 }
 
+pub mod long;
 #[cfg(test)]
 mod tests;

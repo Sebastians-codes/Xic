@@ -2,6 +2,7 @@
 //! no connection and asks xic for nothing: that is the parent's.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use wayland_client::WEnum;
 
@@ -35,6 +36,8 @@ pub struct Model {
     focused_output: String,
     /// A game is played.
     pub(super) quiet: bool,
+    /// Since when something is recorded.
+    pub(super) recording: Option<Instant>,
     /// In the order xic first told them.
     pub(super) settings: Vec<Setting>,
     /// Alt+Tab's cards: their output, the window chosen, and each window with
@@ -81,6 +84,10 @@ impl Model {
             }
             Event::FocusedOutput { output } => self.focused_output = output,
             Event::Quiet { quiet } => self.quiet = quiet != 0,
+            Event::Recording { on, past } => {
+                let past = Duration::from_millis(past.into());
+                self.recording = Instant::now().checked_sub(past).filter(|_| on != 0);
+            }
             Event::Done => {
                 if let Some((&number, _)) = self.windows.iter().find(|(_, w)| w.focused) {
                     self.recent.retain(|&w| w != number);

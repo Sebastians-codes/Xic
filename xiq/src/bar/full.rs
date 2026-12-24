@@ -10,7 +10,7 @@
 //! panels (now playing, calendar, system) hang from its bottom edge at
 //! `N::BAR_H`, as they do from the notch.
 
-use crate::bar::notch::{fade, mix, Look};
+use crate::bar::notch::{fade, mix, recorded_w, Look};
 use crate::bar::syspanel::TrayIcon;
 use crate::config as N;
 use crate::model::{BarModel, Target};
@@ -119,11 +119,8 @@ pub fn frame(style: u8, w: u32) -> (Rect, f32) {
 /// The clock and date in the middle: their width.
 pub fn center_w(model: &BarModel, clock: bool, fonts: &FontSet) -> u32 {
     let date = fonts.measure(Family::Sans, &model.date, N::DATE_SIZE, N::DATE_TRACK);
-    if clock {
-        fonts.measure(Family::Mono, &model.clock, CLOCK_SIZE, 0.0) + CLOCK_GAP + date
-    } else {
-        date
-    }
+    let clock = if clock { fonts.measure(Family::Mono, &model.clock, CLOCK_SIZE, 0.0) + CLOCK_GAP } else { 0 };
+    clock + date + recorded_w(model, fonts)
 }
 
 /// How the machine is online (from the default route's interface).
@@ -211,6 +208,16 @@ pub fn layout(v: &View, w: u32, fonts: &FontSet) -> Laid {
     }
     let date_w = fonts.measure(Family::Sans, &v.model.date, N::DATE_SIZE, N::DATE_TRACK);
     items.push(text(row(x, date_w + 2), v.model.date.clone(), fade(N::dim(), a), N::DATE_SIZE, Family::Sans, N::DATE_TRACK, date_tag));
+
+    if let Some(told) = &v.model.recording {
+        use crate::bar::notch::{REC_DOT, REC_GAP};
+        let left = x + date_w + REC_GAP * 2;
+        let tag = Some(Target::Recording);
+        let told_w = fonts.measure(Family::Mono, told, 13.0, 0.0);
+        items.push(panel(row(left - REC_GAP, REC_DOT + told_w + REC_GAP * 3), None, 0.0, tag));
+        items.push(panel(Rect::new(left, cy - REC_DOT / 2, REC_DOT, REC_DOT), Some(fade(N::RECORDING, a)), REC_DOT as f32 / 2.0, tag));
+        items.push(text(row(left + REC_DOT + REC_GAP, told_w + 2), told.clone(), fade(N::fg(), a), 13.0, Family::Mono, 0.0, tag));
+    }
 
     // ---- left: this monitor's workspace dots (the accent pill slides over
     // them: `app` adds it), then the focused window's title.

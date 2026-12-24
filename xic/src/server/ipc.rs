@@ -1,6 +1,8 @@
 //! What xic's shell is told of the state, and what it asked that the loop
 //! must answer: the server's side of `xic_shell_v1`.
 
+use std::time::Duration;
+
 use layout::Rect;
 use wire::proto::xic_shell_v1::ev;
 
@@ -21,6 +23,7 @@ const ROWS_SINCE: u32 = 7;
 /// And of where floating windows lie.
 const PLACE_SINCE: u32 = 8;
 const QUIET_SINCE: u32 = 9;
+const RECORDING_SINCE: u32 = 10;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -92,6 +95,9 @@ pub struct Snapshot {
     pub locked: bool,
     /// A game is played: notifications are to stay quiet.
     pub quiet: bool,
+    /// Since when something is recorded, and the time it is.
+    pub recording: Option<Duration>,
+    pub now: Duration,
     pub cards: CardsInfo,
     pub settings: Vec<SettingInfo>,
     /// Counts the changes of the settings, as of when they were written.
@@ -325,6 +331,14 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
         news = true;
         let quiet = u32::from(now.quiet);
         cx.send(object, |out| ev::quiet(out, object, quiet))?;
+    }
+    if version >= RECORDING_SINCE && old.and_then(|o| o.recording) != now.recording {
+        news = true;
+        let on = u32::from(now.recording.is_some());
+        let since = now.recording.unwrap_or(now.now);
+        let past = now.now.saturating_sub(since).as_millis();
+        let past = u32::try_from(past).unwrap_or(u32::MAX);
+        cx.send(object, |out| ev::recording(out, object, on, past))?;
     }
     if version >= CARDS_SINCE {
         let rows = now.cards.overview && version < ROWS_SINCE;

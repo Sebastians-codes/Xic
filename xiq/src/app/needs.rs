@@ -72,11 +72,13 @@ struct Seconds {
     position: bool,
     /// An audio capture is wanted and waits to be tried again.
     capture: bool,
+    /// The time beside the red dot goes on.
+    recording: bool,
 }
 
 impl Seconds {
     fn tick(self) -> Tick {
-        let any = self.compositor_files || self.polled_levels || self.owed || self.sampling || self.position || self.capture;
+        let any = self.compositor_files || self.polled_levels || self.owed || self.sampling || self.position || self.capture || self.recording;
         if any {
             Tick::Second
         } else {
@@ -105,6 +107,7 @@ impl AppState {
             sampling: needs.samples || self.sys_ext.target() > 0.0 || self.classic_bar_any(),
             position: (self.np_ext.target() > 0.0 || needs.player) && self.model.np.playing,
             capture: needs.capture && self.wdata.peak.is_none(),
+            recording: self.recording.is_some(),
         }
         .tick()
     }

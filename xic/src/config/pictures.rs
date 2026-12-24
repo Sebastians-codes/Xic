@@ -31,6 +31,10 @@ pub const SHOT: &[&str] = &["/proc/self/exe", "shot"];
 /// connector, how many seconds, how many megabits each, whose sound, whether
 /// with the microphone, and the game's app id, process and title.
 pub const CLIP: &[&str] = &["/proc/self/exe", "clip"];
+/// Records anything until it is told to end: this same program, told the
+/// connector, what it is of, how many megabits a second, whose sound, whether
+/// with the microphone, and the window's app id, process and title.
+pub const RECORD: &[&str] = &["/proc/self/exe", "record"];
 /// Tells the user of a clip. Critical, or it would be held back until the game
 /// is over; it goes by itself.
 pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical", "-t", "3000"];

@@ -136,6 +136,32 @@ impl Hearing {
         lock(&self.kept).sound.clear();
     }
 
+    /// How many samples there are a second.
+    pub fn rate(&self) -> u32 {
+        lock(&self.kept).sound.rate()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        lock(&self.kept).tracks.names().to_vec()
+    }
+
+    /// `frames` of each track there can be from `from` on, `rate` a second
+    /// whatever the graph's is now.
+    pub fn part(&self, from: Duration, frames: usize, rate: u32) -> Vec<Vec<clip::sound::Frame>> {
+        let tracks = 0..CLIP_TRACKS;
+        let one = |track| {
+            let kept = lock(&self.kept);
+            let own = kept.sound.rate();
+            if own == rate {
+                return kept.sound.cut(track, from, frames);
+            }
+            let scaled = |n: usize| (n as u64 * u64::from(own) / u64::from(rate.max(1))) as usize;
+            let cut = kept.sound.cut(track, from, scaled(frames) + 1);
+            (0..frames).map(|n| cut[scaled(n)]).collect()
+        };
+        tracks.map(one).collect()
+    }
+
     /// Each track something is to be heard on, from `from` on for `length`:
     /// its name and its samples. The game's is there even if silent, so that
     /// it always comes first. And how many samples there are a second.

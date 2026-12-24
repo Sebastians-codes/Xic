@@ -24,6 +24,8 @@ impl Desktop {
     /// Writes the state into `into`, titles left to whoever knows them.
     pub fn snapshot(&self, into: &mut Snapshot) {
         into.quiet = self.game.notifications();
+        into.recording = self.recording_since();
+        into.now = self.now;
         let layout = &self.layout;
         let current = layout.current_workspace();
         let count = layout.workspaces().len();
@@ -158,6 +160,7 @@ impl Desktop {
                 }
             }
             ShellWish::Quit => self.quit = true,
+            ShellWish::Record => self.toggle_recording(),
             ShellWish::Lock => {}
         }
     }

@@ -53,10 +53,13 @@ impl Objects<'_> {
             return Ok(self.frame(frames::Event::parse(opcode, args).map_err(malformed)?));
         } else if let Some(m) = self.monitors.iter_mut().find(|m| m.output == id) {
             match wl_output::Event::parse(opcode, args).map_err(malformed)? {
-                wl_output::Event::Mode { flags, refresh, .. }
-                    if flags & wl_output::mode::CURRENT != 0 =>
-                {
-                    m.refresh = refresh;
+                wl_output::Event::Mode {
+                    flags,
+                    width,
+                    height,
+                    refresh,
+                } if flags & wl_output::mode::CURRENT != 0 => {
+                    (m.pixels, m.refresh) = ((width, height), refresh);
                 }
                 wl_output::Event::Name { name } => m.name = name.to_owned(),
                 _ => {}

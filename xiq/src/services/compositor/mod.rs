@@ -18,6 +18,7 @@ pub mod xic;
 use crate::config::Rgba;
 use std::io;
 use std::os::fd::RawFd;
+use std::time::Instant;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -161,6 +162,12 @@ pub trait Backend {
     fn quiet(&self) -> bool {
         false
     }
+    /// Since when it records something.
+    fn recording(&self) -> Option<Instant> {
+        None
+    }
+    /// Has the user pick something to record, or ends what is recorded.
+    fn record(&self) {}
     fn state(&self) -> &CompState;
     fn cards(&self) -> &Cards {
         static NONE: Cards = Cards { output: String::new(), titles: Vec::new() };

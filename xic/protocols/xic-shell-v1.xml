@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="9">
+  <interface name="xic_shell_v1" version="10">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -126,6 +126,13 @@
         told of before it, and until then captures may leave the titles out.
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="record" since="10">
+      <description summary="record something, or end that">
+        As the key for it does: while something is recorded, that ends. Else
+        the game being played is recorded, or the user picks what is to be.
+      </description>
     </request>
 
     <event name="workspace">
@@ -258,6 +265,15 @@
         after. A shell that binds hears it only if it is 1.
       </description>
       <arg name="quiet" type="uint"/>
+    </event>
+
+    <event name="recording" since="10">
+      <description summary="something is being recorded, or no longer">
+        1 with how long it has been, in milliseconds, or 0. Told in the
+        batches with the rest; a binding hears it only if something is.
+      </description>
+      <arg name="on" type="uint"/>
+      <arg name="past" type="uint"/>
     </event>
   </interface>
 </protocol>

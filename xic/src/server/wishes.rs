@@ -27,6 +27,7 @@ pub enum ShellWish {
     Act(u32),
     Quit,
     Lock,
+    Record,
 }
 
 /// What a window says of itself as it maps; `(0, 0)` limits are none.

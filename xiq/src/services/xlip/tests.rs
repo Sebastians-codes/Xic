@@ -94,7 +94,7 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
 
 #[test]
 fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
-    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], plain: true, bytes: 9 };
+    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, plain: true, bytes: 9 };
     let still = vec![7u8; (STILL.0 * STILL.1 * 4) as usize];
     let all = pack(&of, &still);
     assert_eq!(unpack(&all), Some((of, &still[..])));
@@ -111,14 +111,18 @@ fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
 #[test]
 fn the_newest_clip_is_first_and_links_and_others_are_none() {
     let dir = dir("list");
-    for (name, age) in [("old.mp4", 50), ("new.mp4", 5), ("a.part", 1), ("b.txt", 1)] {
+    for (name, age) in [("old.mp4", 50), ("new.mp4", 5), ("a.part", 1), ("b.txt", 1), ("cut.recording", 2), ("now.recording", 3)] {
         let file = std::fs::File::create(dir.join(name)).unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
     }
     std::os::unix::fs::symlink(dir.join("b.txt"), dir.join("link.mp4")).unwrap();
+    // One is still being written, the other was left by a recorder that is gone.
+    let writing = std::fs::File::open(dir.join("now.recording")).unwrap();
+    writing.try_lock().unwrap();
     let clips = list(&dir, &["old.mp4".to_string()].into());
     let named: Vec<_> = clips.iter().map(|c| (c.path.file_name().unwrap().to_str().unwrap(), c.starred)).collect();
-    assert_eq!(named, [("new.mp4", false), ("old.mp4", true)]);
+    assert_eq!(named, [("cut.mp4", false), ("new.mp4", false), ("old.mp4", true)]);
+    assert!(dir.join("now.recording").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
 

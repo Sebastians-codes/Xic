@@ -19,9 +19,13 @@ const LANE: u32 = 34;
 /// This close to as it was recorded, a slider is there.
 const NEAR: u32 = 6;
 
-/// The choices that need no lanes, for a clip of `tracks`.
-pub fn quick(tracks: usize) -> [&'static str; 2] {
-    if tracks > 1 { ["Game only", "Everything"] } else { ["On", "Off"] }
+/// The choices that need no lanes.
+pub fn quick(of: &Source) -> [&'static str; 2] {
+    match of.tracks.len() {
+        0 | 1 => ["On", "Off"],
+        _ if of.all => ["First only", "Everything"],
+        _ => ["Own sound", "Everything"],
+    }
 }
 
 /// What the quick choice `k` sets.

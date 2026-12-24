@@ -12,6 +12,8 @@ use crate::services::NowPlaying;
 /// a tag; layout reports where each one ended up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    /// The red dot and time beside the clock: click ends the recording.
+    Recording,
     /// A workspace dot (compositor workspace id): click focuses it.
     Workspace(i64),
     /// Volume level: drag sets, click toggles mute, wheel nudges.
@@ -138,7 +140,10 @@ pub enum ClipAct {
     Yes,
     No,
     Record,
-    Key,
+    /// The key that saves a clip, or the one that records anything.
+    Key(bool),
+    /// Records something, or ends that.
+    RecordNow,
     Seconds(bool),
     Quality(bool),
     Days(bool),
@@ -209,6 +214,8 @@ pub struct BarModel {
     /// the value changes.
     pub clock: String,
     pub date: String,
+    /// How long something has been recorded ("0:12"), beside the clock.
+    pub recording: Option<String>,
 }
 
 impl Default for BarModel {
@@ -222,6 +229,7 @@ impl Default for BarModel {
             has_backlight: false,
             clock: String::new(),
             date: String::new(),
+            recording: None,
         }
     }
 }

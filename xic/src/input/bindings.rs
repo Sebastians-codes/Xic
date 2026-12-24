@@ -100,6 +100,8 @@ pub enum Command {
     TogglePin,
     /// Save the game's last seconds, on the key the user chose.
     SaveClip,
+    /// Record something, or end that, on the key the user chose.
+    Record,
     /// Choose among the windows: Alt+Tab.
     Switch(Switch),
     /// Leave xic (the emergency exit).
@@ -279,6 +281,7 @@ pub fn while_locked(command: &Command) -> bool {
         | Command::PickShot
         | Command::TogglePin
         | Command::SaveClip
+        | Command::Record
         | Command::ShootMonitor
         | Command::Switch(_) => false,
     }
@@ -293,7 +296,7 @@ pub fn modded(code: u32, command: &Command) -> bool {
     let own = hardware(code).is_some() || code == key::PRINT;
     let stays = matches!(
         command,
-        Command::Quit | Command::Switch(_) | Command::SaveClip
+        Command::Quit | Command::Switch(_) | Command::SaveClip | Command::Record
     );
     !own && !stays
 }

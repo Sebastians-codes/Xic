@@ -318,8 +318,9 @@ xic/                     cargo workspace
                          (framing), event.rs, request.rs, parameter.rs
                          (formats and buffers), registry.rs and graph.rs
                          (who plays and what is linked), capture.rs, turn.rs
-  clip/                  crate: a game's clip (pure): ring.rs (the last while,
-                         in memory), sound.rs, h264.rs, mp4.rs
+  clip/                  crate: clips and recordings (pure): ring.rs (the last
+                         while, in memory), sound.rs, h264.rs, mp4.rs, mp4/long.rs
+                         (a file that can be played while it grows)
   dbus/                  crate: D-Bus messages and login (pure): auth.rs,
                          message.rs, write.rs, read.rs, signature.rs
   wire/                  crate: the protocol on a socket (shareable with xiq)

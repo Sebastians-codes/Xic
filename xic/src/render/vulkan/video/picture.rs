@@ -129,7 +129,7 @@ impl Pictures {
         session: &Session,
         nv12: vk::Buffer,
         place: Place,
-        (ready, done): (vk::Semaphore, vk::Fence),
+        (ready, done): (Option<vk::Semaphore>, vk::Fence),
     ) -> Result<(), Error> {
         let (vk, commands) = (&gpu.raw, self.commands);
         let once = vk::CommandBufferBeginInfo::default()
@@ -143,12 +143,13 @@ impl Pictures {
             vk.cmd_reset_query_pool(commands, self.feedback, 0, 1);
         }
         self.code(gpu, session, place);
-        let (commands, ready) = ([commands], [ready]);
+        let (commands, ready) = ([commands], Vec::from_iter(ready));
         let stages = [vk::PipelineStageFlags::ALL_COMMANDS];
+        let stages = &stages[..ready.len()];
         let submit = [vk::SubmitInfo::default()
             .command_buffers(&commands)
             .wait_semaphores(&ready)
-            .wait_dst_stage_mask(&stages)];
+            .wait_dst_stage_mask(stages)];
         // SAFETY: as above.
         unsafe {
             call("vkEndCommandBuffer", vk.end_command_buffer(commands[0]))?;

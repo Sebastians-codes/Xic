@@ -176,7 +176,7 @@ impl AppState {
             return true; // open (or opening): the whole bar holds it
         }
         let Some(name) = self.outs.get(p.out).map(|o| o.name.as_str()) else { return true };
-        if !self.bar_prefs.clock(name) {
+        if !self.clock_shown(name) {
             return true; // no pill: the hover area opens it, as before
         }
         tip_opens(p.y, self.tuck_of(p.out))
@@ -326,6 +326,11 @@ impl AppState {
             Kind::Sys => self.sys_ext.value(),
             Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Xlip => 1.0,
         } >= 0.99;
+        // Before the bar has slid open too: its dot is what was aimed at.
+        if left && p.kind == Kind::Bar && self.hit_at().is_some_and(|h| h.target == Target::Recording) {
+            self.record();
+            return;
+        }
         if !open {
             return;
         }

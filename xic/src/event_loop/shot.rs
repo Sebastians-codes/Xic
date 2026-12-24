@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use layout::{Point, Rect, Size, WindowId};
 
-use super::frames::{blank, compose};
+use super::frames::compose;
 use super::{Backend, EventLoop};
 use crate::backend::shm::Mapping;
 use crate::desktop::picker::Taken;
@@ -277,15 +277,7 @@ impl EventLoop {
                 self.desktop.look_back(kept);
             }
             Subject::Window { window, .. } => {
-                let server = &self.server;
-                let there =
-                    self.desktop.compose_alone(window, scene, |at, rect, out| {
-                        match server.hidden_from_shares(at) {
-                            true => blank(rect, false, out),
-                            false => server.compose(at, rect, false, out),
-                        }
-                    });
-                if !there {
+                if !self.compose_window(window, None, scene) {
                     return false;
                 }
             }

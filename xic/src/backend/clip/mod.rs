@@ -1,12 +1,15 @@
 //! `xic clip`: the program xic starts beside a game to keep its last seconds
 //! (`live`), told by single bytes on its input when to save them (`file`) and
 //! when the game is not to be seen. It is a process of its own so that
-//! encoding never holds up a frame, and ends when xic closes its input.
+//! encoding never holds up a frame, and ends when xic closes its input. The
+//! same with all written down as it comes, for as long as the user wants, is
+//! `xic record` (`record`).
 
 mod file;
 mod hear;
 mod live;
 mod pace;
+pub mod record;
 mod whose;
 
 use std::io::{self, Read};
@@ -23,10 +26,16 @@ use super::poll::PollSet;
 use super::trusted;
 use crate::config::{CLIP_RATE, CLIP_TELLER};
 use crate::log::Level;
+use clip::ring::Ring;
+use file::Clip;
 use hear::{Hearing, Which};
 use live::Live;
 use pace::Pace;
 use whose::Game;
+
+/// More than a clip is long, for the group it begins in and for seconds that
+/// take more than their share.
+const SPARE: usize = 3;
 
 /// What the program is told.
 pub const SAVE: u8 = b's';
@@ -64,30 +73,38 @@ impl Wanted {
                         MICROPHONE APP-ID PROCESS TITLE"
                 .to_owned());
         };
-        let all = match sound.as_str() {
-            "off" => None,
-            "game" => Some(false),
-            "all" => Some(true),
-            _ => return Err(format!("clip: {sound:?} is not all, game or off")),
-        };
-        let microphone = voice == "on";
-        let process = process.parse().ok().filter(|&p| p > 1);
-        let number = |text: &str, most: u32| {
-            let number = text.parse().ok().filter(|n| (1..=most).contains(n));
-            number.ok_or_else(|| format!("clip: {text:?} is not 1 to {most}"))
-        };
         Ok(Wanted {
             connector: connector.clone(),
             seconds: number(seconds, 600)?,
             megabits: number(megabits, 200)?,
-            sound: all.map(|all| Which { all, microphone }),
-            game: Game {
-                app_id: app_id.clone(),
-                process,
-            },
+            sound: which(sound, voice)?,
+            game: game(app_id, process),
             title: title.clone(),
         })
     }
+}
+
+fn which(sound: &str, voice: &str) -> Result<Option<Which>, String> {
+    let microphone = voice == "on";
+    let all = match sound {
+        "off" => return Ok(None),
+        "game" => false,
+        "all" => true,
+        _ => return Err(format!("{sound:?} is not all, game or off")),
+    };
+    Ok(Some(Which { all, microphone }))
+}
+
+fn game(app_id: &str, process: &str) -> Game {
+    Game {
+        app_id: app_id.to_owned(),
+        process: process.parse().ok().filter(|&p| p > 1),
+    }
+}
+
+fn number(text: &str, most: u32) -> Result<u32, String> {
+    let number = text.parse().ok().filter(|n| (1..=most).contains(n));
+    number.ok_or_else(|| format!("{text:?} is not 1 to {most}"))
 }
 
 /// Tells the user, and has the notifier collected later.
@@ -107,21 +124,24 @@ fn tell(told: &mut Vec<Child>, title: &str, body: &str) {
 }
 
 /// Clips go on without sound where there is none to be had.
-fn hearing(wanted: &Wanted) -> Option<Hearing> {
-    let seconds = wanted.seconds as usize + live::SPARE;
-    let which = wanted.sound?;
-    let game = wanted.game.clone();
+fn hearing(which: Option<Which>, game: &Game, title: &str, seconds: usize) -> Option<Hearing> {
+    let which = which?;
     connect()
-        .and_then(|server| Hearing::begin(server, game, &wanted.title, which, seconds))
+        .and_then(|server| Hearing::begin(server, game.clone(), title, which, seconds))
         .inspect_err(|error| crate::log!(Level::Warn, "clips have no sound: {error}"))
         .ok()
 }
 
-fn save(live: &Live, hearing: Option<&Hearing>, wanted: &Wanted, told: &mut Vec<Child>) {
+/// Room for `seconds` of `bits` each.
+fn ring(bits: u64, seconds: usize) -> Ring {
+    let bytes = bits as usize / 8 * seconds * 5 / 4;
+    Ring::new(bytes, seconds * CLIP_RATE as usize * 2)
+}
+
+fn save(clip: &Clip, wanted: &Wanted, told: &mut Vec<Child>) {
     let started = monotonic();
-    let clip = live.clip(Duration::from_secs(wanted.seconds.into()), hearing);
     let folder = file::folder();
-    match folder.and_then(|to| file::save(&to, &wanted.title, &local(), &clip)) {
+    match folder.and_then(|to| file::save(&to, &wanted.title, &local(), clip)) {
         Ok(path) => {
             let took = monotonic().saturating_sub(started);
             crate::log!(Level::Info, "clip saved in {took:?}: {}", path.display());
@@ -140,8 +160,11 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
     let socket = trusted::given()?;
     let mut orders = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     orders.set_nonblocking(true)?;
-    let mut live = Live::open(socket, wanted)?;
-    let hearing = hearing(wanted);
+    let bits = u64::from(wanted.megabits) * 1_000_000;
+    let mut live = Live::open(socket, &wanted.connector, false, bits)?;
+    let mut ring = ring(bits, wanted.seconds as usize + SPARE);
+    let seconds = wanted.seconds as usize + SPARE;
+    let hearing = hearing(wanted.sound, &wanted.game, &wanted.title, seconds);
     crate::log!(
         Level::Info,
         "keeping the last {} s of {}",
@@ -165,7 +188,8 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
         polled.watch(orders.as_fd(), false);
         polled.watch(live.as_fd(), live.unsent());
         polled.wait(wait)?;
-        if polled.readable(1) && !live.read(!paused)? {
+        let keep = |bytes: &[u8], key, at| ring.push(bytes, key, at);
+        if polled.readable(1) && !live.read((!paused).then_some(keep))? {
             return Err(io::Error::other(
                 "the monitor changed: what was kept is gone",
             ));
@@ -181,7 +205,17 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
             Err(error) => return Err(error),
         }
         match order[0] {
-            SAVE => save(&live, hearing.as_ref(), wanted, &mut told),
+            SAVE => {
+                let clip = Clip {
+                    ring: &ring,
+                    length: Duration::from_secs(wanted.seconds.into()),
+                    size: live.size(),
+                    parameters: live.parameters(),
+                    rate: CLIP_RATE,
+                    hearing: hearing.as_ref(),
+                };
+                save(&clip, wanted, &mut told);
+            }
             PAUSE => paused = true,
             RESUME => {
                 paused = false;

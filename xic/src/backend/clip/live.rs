@@ -1,5 +1,4 @@
-//! The monitor's pictures, drawn by xic into one buffer and encoded from it
-//! into the memory clips are made of.
+//! The monitor's pictures, drawn by xic into one buffer and encoded from it.
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -8,13 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clip::h264::{self, Parameters};
-use clip::ring::Ring;
 use layout::Size;
 use pipewire::parameter;
 
-use super::Wanted;
-use super::file::Clip;
-use super::hear::Hearing;
 use crate::backend::drm_node::DrmNode;
 use crate::backend::poll::PollSet;
 use crate::backend::screencast::memory::Memory;
@@ -24,11 +19,9 @@ use crate::render::vulkan::ahead::{Order, Part};
 use crate::render::vulkan::video::{Encoder, Opened, group::Frame};
 use crate::surface::dmabuf::XRGB;
 
+const LEAST_BITS: u64 = 8_000_000;
 /// xic answers within a frame or two.
 const LONGEST_ANSWER: Duration = Duration::from_secs(5);
-/// More than a clip is long, for the group it begins in and for seconds that
-/// take more than their share.
-pub const SPARE: usize = 3;
 
 pub struct Live {
     screen: Screen,
@@ -36,8 +29,7 @@ pub struct Live {
     encoder: Encoder,
     frame: Frame,
     parameters: Parameters,
-    ring: Ring,
-    /// Reused: the picture as a clip has it.
+    /// Reused: the picture as a file has it.
     bytes: Vec<u8>,
 }
 
@@ -62,29 +54,32 @@ fn hear_until<T>(
 }
 
 impl Live {
-    pub fn open(socket: UnixStream, wanted: &Wanted) -> io::Result<Self> {
+    /// Of the monitor on `connector`, the pointer in it or not, `bits` a
+    /// second for all of it and less for less.
+    pub fn open(socket: UnixStream, connector: &str, pointer: bool, bits: u64) -> io::Result<Self> {
         let mut screen = Screen::new(socket)?;
         hear_until(&mut screen, |_, heard| {
             (heard == Heard::Monitors).then_some(())
         })?;
         let monitors = screen.monitors().iter();
-        let monitor = { monitors }.find(|m| m.name == wanted.connector).cloned();
-        let monitor = monitor.ok_or_else(|| io::Error::other("the game's monitor is gone"))?;
-        screen.choose(&monitor, false)?;
+        let monitor = { monitors }.find(|m| m.name == connector).cloned();
+        let monitor = monitor.ok_or_else(|| io::Error::other("the monitor is gone"))?;
+        screen.choose(&monitor, pointer)?;
         let shape = hear_until(&mut screen, |_, heard| match heard {
             Heard::Shape(shape) => Some(shape),
             _ => None,
         })?;
-        Self::of(screen, &shape, wanted)
+        let bits = share(bits, shape.size, monitor.pixels);
+        Self::of(screen, &shape, bits)
     }
 
-    fn of(mut screen: Screen, shape: &Shape, wanted: &Wanted) -> io::Result<Self> {
+    fn of(mut screen: Screen, shape: &Shape, bits: u64) -> io::Result<Self> {
         let size = Size {
             w: shape.size.0,
             h: shape.size.1,
         };
         let frame = Frame::of(size, CLIP_RATE);
-        let frame = frame.ok_or_else(|| io::Error::other("no clips of a monitor this size"))?;
+        let frame = frame.ok_or_else(|| io::Error::other("no video of this size can be made"))?;
         let device = shape.device.map(DrmNode::from_device);
         let gpu = Opened::new(device).map_err(io::Error::other)?;
         let mut layouts = gpu.layouts();
@@ -107,22 +102,16 @@ impl Live {
             modifier,
             planes: parts.collect(),
         };
-        let bits = u64::from(wanted.megabits) * 1_000_000;
         let encoder = gpu.encoder(&order, frame, CLIP_RATE, bits);
         let encoder = encoder.map_err(io::Error::other)?;
         let parameters = Parameters::of(encoder.head());
         let parameters = parameters.ok_or_else(|| io::Error::other("no parameter sets"))?;
-        let seconds = wanted.seconds as usize + SPARE;
         Ok(Live {
             screen,
             buffer,
             encoder,
             frame,
             parameters,
-            ring: Ring::new(
-                bits as usize / 8 * seconds * 5 / 4,
-                seconds * CLIP_RATE as usize * 2,
-            ),
             bytes: Vec::new(),
         })
     }
@@ -145,14 +134,31 @@ impl Live {
         self.encoder.restart();
     }
 
-    /// Takes in what xic said, and encodes the picture it drew if `keep`;
-    /// false once the monitor is no longer like it was.
-    pub fn read(&mut self, keep: bool) -> io::Result<bool> {
+    pub fn size(&self) -> (u32, u32) {
+        self.frame.shown
+    }
+
+    pub fn parameters(&self) -> &Parameters {
+        &self.parameters
+    }
+
+    /// Takes in what xic said, and gives `take` the picture it drew, encoded:
+    /// whether it needs no other, and when it was drawn. False once the
+    /// monitor is no longer like it was.
+    pub fn read(
+        &mut self,
+        mut take: Option<impl FnMut(&[u8], bool, Duration)>,
+    ) -> io::Result<bool> {
         self.screen.read()?;
         while let Some(heard) = self.screen.hear() {
             match heard {
-                Heard::Ready(at) if keep => self.encode(at)?,
-                Heard::Ready(_) | Heard::Monitors => {}
+                Heard::Ready(at) => {
+                    if let Some(take) = &mut take {
+                        let key = self.encode(false)?;
+                        take(&self.bytes, key, at);
+                    }
+                }
+                Heard::Monitors => {}
                 // A new shape is told of with it, if that is why.
                 Heard::Failed => {}
                 Heard::Shape(_) | Heard::Stopped => return Ok(false),
@@ -161,29 +167,53 @@ impl Live {
         Ok(true)
     }
 
-    fn encode(&mut self, at: Duration) -> io::Result<()> {
-        let encoded = self.encoder.encode().map_err(io::Error::other)?;
-        self.bytes.clear();
-        h264::append(encoded.bytes, &mut self.bytes);
-        self.ring.push(&self.bytes, encoded.key, at);
-        Ok(())
+    /// The picture read last once more: its bytes, and whether it needs no
+    /// other. Only once there was one.
+    pub fn again(&mut self) -> io::Result<(&[u8], bool)> {
+        let key = self.encode(true)?;
+        Ok((&self.bytes, key))
     }
 
-    /// The last `length` of what was kept.
-    pub fn clip<'a>(&'a self, length: Duration, hearing: Option<&'a Hearing>) -> Clip<'a> {
-        Clip {
-            ring: &self.ring,
-            length,
-            size: self.frame.shown,
-            parameters: &self.parameters,
-            rate: CLIP_RATE,
-            hearing,
-        }
+    /// Into `bytes`; whether the picture needs no other.
+    fn encode(&mut self, again: bool) -> io::Result<bool> {
+        let encoded = match again {
+            true => self.encoder.again(),
+            false => self.encoder.encode(),
+        };
+        let encoded = encoded.map_err(io::Error::other)?;
+        self.bytes.clear();
+        h264::append(encoded.bytes, &mut self.bytes);
+        Ok(encoded.key)
     }
+}
+
+/// What a part of a monitor gets of the `bits` meant for all of it: small
+/// pictures need more for each pixel.
+fn share(bits: u64, part: (i32, i32), whole: (i32, i32)) -> u64 {
+    let area = |(w, h): (i32, i32)| u64::from(w.unsigned_abs()) * u64::from(h.unsigned_abs());
+    let (part, whole) = (area(part), area(whole).max(1));
+    let even = bits * part.min(whole) / whole;
+    (even * 2).clamp(LEAST_BITS.min(bits), bits)
 }
 
 impl AsFd for Live {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.screen.as_fd()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_gets_its_share_and_a_small_one_no_less_than_it_needs() {
+        const M: u64 = 1_000_000;
+        let whole = (2560, 1600);
+        assert_eq!(share(60 * M, whole, whole), 60 * M);
+        assert_eq!(share(60 * M, (1280, 800), whole), 30 * M);
+        assert_eq!(share(60 * M, (160, 64), whole), LEAST_BITS);
+        assert_eq!(share(4 * M, (160, 64), whole), 4 * M);
+        assert_eq!(share(60 * M, (9000, 9000), whole), 60 * M);
     }
 }

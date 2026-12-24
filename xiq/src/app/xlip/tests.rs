@@ -5,7 +5,7 @@ use super::*;
 use crate::services::xlip::edit::Cut;
 use crate::services::xlip::join::Way;
 
-const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), plain: false, bytes: 225_000_000 };
+const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, bytes: 225_000_000 };
 
 fn fonts() -> FontSet {
     let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
@@ -37,7 +37,7 @@ fn edit_of(app: &AppState) -> Edit {
 }
 
 fn recorder() -> Recorder {
-    Recorder { on: true, key: "Mod+Shift+P".into(), seconds: "30".into(), megabits: "60".into(), sound: "all".into(), microphone: false }
+    Recorder { on: true, key: "Mod+Shift+P".into(), record: Some("Mod+Shift+R".into()), recording: false, seconds: "30".into(), megabits: "60".into(), sound: "all".into(), microphone: false }
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn everything_is_inside_and_can_be_reached() {
                 }
                 let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
                 assert!((0..4).all(|k| has(Act::Tab(k))));
-                let settings = [Act::Record, Act::Key, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)];
+                let settings = [Act::Record, Act::Key(false), Act::Key(true), Act::RecordNow, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)];
                 assert!(settings.into_iter().all(|a| has(a) == (tab == Tab::Recorder)), "{tab:?}");
                 let shares = [Act::Player, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3), Act::Height(1), Act::Rate(1), Act::Star];
                 assert!(shares.into_iter().all(|a| has(a) == (n > 0 && tab != Tab::Recorder)), "{sw} {n} {tab:?}");

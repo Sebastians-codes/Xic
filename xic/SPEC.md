@@ -144,6 +144,23 @@ the M2 layout spec and the default `config.rs`.
   game on.
 - Asked for with nothing kept, a message says why.
 
+## Recording anything
+
+- The record key (`record-key`, any key as `clip-key` is) lets the user pick as
+  for a screenshot: a click takes a window, a drag an area, Enter the monitor.
+  With a fullscreen game in front it is recorded at once, and a message says
+  which key ends it.
+- The key again ends it, as does a click on the red dot the bar shows beside
+  the clock with the time so far; so do the window closing and a locked screen.
+- A window is recorded alone, whatever is in front of it, in the size it had: if
+  it takes another, it is fitted into that, black around it. The pointer is in
+  the picture. What is hidden from shares is black.
+- It lies in `~/Videos/Clips` with the clips, at `clip-megabits` for a whole
+  monitor and less for a part, with sound as clips have it. Of a screen or an
+  area all sounds are on, of a window or a game its own alone.
+- It is written as it goes: at worst its last second is lost to a crash. It ends
+  by itself after 12 hours, or with less than 1 GiB free on the disk.
+
 ## Scratchpad
 
 - A window sent to the scratchpad is on no workspace: unseen, suspended and
@@ -275,6 +292,7 @@ window in the scratchpad, where a click on it brings the window.
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
 | Mod+Tab | the overview |
 | Mod+Shift+P (`clip-key`) | save a clip of the game's last seconds |
+| Mod+Shift+R (`record-key`) | record a window, an area or a monitor; again ends it |
 | Mod+P | pin a live preview of the focused window, or let it go |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |

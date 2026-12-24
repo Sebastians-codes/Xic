@@ -8,6 +8,7 @@ use layout::{Point, Rect, Size, WindowId};
 
 use super::Desktop;
 use super::picker::{Answer, Marked, Picker, Taken, Target};
+use super::recording::Recorded;
 use crate::backend::Event;
 use crate::input::bindings;
 use crate::render::scale::{self, physical};
@@ -34,6 +35,8 @@ pub enum Shot {
 
 struct Open {
     picker: Picker,
+    /// What is picked is to be recorded, not saved as a picture.
+    record: bool,
     /// What the picker's windows are, by its numbers.
     windows: Vec<WindowId>,
     /// The monitors were these.
@@ -170,12 +173,14 @@ impl Desktop {
         self.dirty = false;
     }
 
-    /// Writes `window` alone into `scene`, in its monitor's pixels; `contents`
-    /// appends what a client's shows, all of it at full strength. Whether it is
-    /// there still.
+    /// Writes `window` alone into `scene`, in its monitor's pixels, or as
+    /// large as fits in the middle of `within` but never larger than those;
+    /// `contents` appends what a client's shows, all of it at full strength.
+    /// Whether it is there still.
     pub fn compose_alone(
         &self,
         window: WindowId,
+        within: Option<Size>,
         scene: &mut Scene,
         contents: impl FnOnce(WindowRef, Rect, &mut Vec<Element>),
     ) -> bool {
@@ -187,19 +192,38 @@ impl Desktop {
             return false;
         };
         let painted = self.paint(window, &|_| Some(1.0));
-        let how = self.corners(window);
+        let (radius, fullscreen) = self.corners(window);
+        // In a video there is nothing for them to be round against.
+        let how = (if within.is_some() { 0 } else { radius }, fullscreen);
         scene::alone(scene, placement.rect, painted, how, |out| {
             if let Some(client) = self.clients.of(window) {
                 contents(client, placement.rect, out);
             }
         });
-        let factor = monitor.scale();
-        let size = placement.rect.size;
+        let logical = placement.rect.size;
+        let most = |to: i32, of: i32| (i64::from(to) * 120 / i64::from(of.max(1))) as u32;
+        let fits = |w: Size| most(w.w, logical.w).min(most(w.h, logical.h)).max(1);
+        // Half a pixel that rounding or an even side took is no reason to
+        // draw it smaller.
+        let near = |w: Size| {
+            let whole = |to: i32, of: i32| to + 2 > physical(of, monitor.scale());
+            whole(w.w, logical.w) && whole(w.h, logical.h)
+        };
+        let small = within.filter(|&w| !near(w));
+        let factor = small.map_or(monitor.scale(), |w| fits(w).min(monitor.scale()));
         let size = Size {
-            w: physical(size.w, factor),
-            h: physical(size.h, factor),
+            w: physical(logical.w, factor),
+            h: physical(logical.h, factor),
         };
         scale::scene(scene, size, factor);
+        if let Some(within) = within {
+            let to = Point {
+                x: ((size.w - within.w) / 2).min(0),
+                y: ((size.h - within.h) / 2).min(0),
+            };
+            scene::shift(&mut scene.elements, to);
+            scene.size = within;
+        }
         true
     }
 
@@ -257,7 +281,7 @@ impl Desktop {
     }
 
     /// Print: the picture freezes for the user to pick from.
-    pub(super) fn open_picker(&mut self) {
+    pub(super) fn open_picker(&mut self, record: bool) {
         let monitors: Vec<_> = self.monitors().map(|m| (m.number(), m.bounds())).collect();
         if monitors.is_empty() || self.picking() {
             return;
@@ -271,6 +295,7 @@ impl Desktop {
         self.hovered = None;
         self.picking.open = Some(Open {
             picker: Picker::new(monitors, targets, self.pointer),
+            record,
             windows,
             version: self.monitors_version(),
         });
@@ -324,12 +349,28 @@ impl Desktop {
         }
     }
 
+    /// What picking `taken` means, if it was to be recorded.
+    fn to_record(&self, taken: Taken) -> Option<Recorded> {
+        self.picking.open.as_ref().filter(|open| open.record)?;
+        Some(match taken {
+            Taken::Monitor(number) => Recorded::Monitor(number),
+            Taken::Region { monitor, rect } => Recorded::Region { monitor, rect },
+            Taken::Window(number) => Recorded::Window(self.target(number)?),
+        })
+    }
+
     fn answer(&mut self, answer: Answer) {
         match answer {
             Answer::Stay => {}
             Answer::Changed => self.dirty = true,
             Answer::Leave => self.cancel_picking(),
-            Answer::Take(taken) => self.close_picker(Shot::Take(taken)),
+            Answer::Take(taken) => match self.to_record(taken) {
+                Some(what) => {
+                    self.close_picker(Shot::Drop);
+                    self.record(what);
+                }
+                None => self.close_picker(Shot::Take(taken)),
+            },
         }
     }
 
@@ -345,10 +386,19 @@ impl Desktop {
             self.picking.modifiers = [depressed, latched, locked, group];
         }
         let focused = self.focused_number();
+        let key = self.clips.set.record_key;
+        let held = self.held;
         let Some(open) = &mut self.picking.open else {
             return false;
         };
         let answer = match event {
+            Event::Key {
+                code,
+                pressed: true,
+            } if key.is(code, held) => {
+                self.swallow(code);
+                Answer::Leave
+            }
             Event::Key {
                 code,
                 pressed: true,

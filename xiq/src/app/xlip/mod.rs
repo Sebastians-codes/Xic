@@ -176,8 +176,8 @@ pub struct Panel {
     ask: Option<Ask>,
     note: String,
     making: Option<f32>,
-    /// The next key pressed is to save clips.
-    keying: bool,
+    /// The next key pressed is to save clips, or to record.
+    keying: Option<bool>,
     /// The player over all of the panel, to watch in.
     large: bool,
     clicked: Option<Instant>,
@@ -230,7 +230,7 @@ impl Panel {
             ask: None,
             note: String::new(),
             making: None,
-            keying: false,
+            keying: None,
             large: false,
             clicked: None,
         }
@@ -404,10 +404,12 @@ pub struct Xlip {
     made: Option<Made>,
     swept: Option<Instant>,
     /// A key asked of xic, to be kept once it took it.
-    key: Option<(String, Instant)>,
+    key: Option<(bool, String, Instant)>,
     pub manager: Option<WlDataDeviceManager>,
     device: Option<WlDataDevice>,
     dragged: Option<drag::Dragged>,
+    /// A recording is asked for, once the panel is off the screen.
+    record_next: bool,
 }
 
 impl Xlip {
@@ -497,6 +499,11 @@ fn key_name(code: u32) -> Option<String> {
     named.or_else(|| other.iter().find(|o| o.0 == code).map(|o| o.1.to_string()))
 }
 
+/// What xic calls the key that records anything, or that saves a clip.
+fn key_setting(records: bool) -> &'static str {
+    if records { "record-key" } else { "clip-key" }
+}
+
 impl AppState {
     /// Opens xlip on monitor `out`, or closes it.
     pub(super) fn toggle_xlip(&mut self, out: usize) {
@@ -523,7 +530,7 @@ impl AppState {
     fn close_xlip(&mut self) {
         if let Some(p) = self.xlip.panel.as_mut() {
             p.ext.to(0.0);
-            (p.playing, p.hold, p.keying, p.seek, p.glance) = (false, None, false, None, None);
+            (p.playing, p.hold, p.keying, p.seek, p.glance) = (false, None, None, None, None);
         }
         if let Some(w) = &self.xlip.worker {
             w.stop();
@@ -831,7 +838,7 @@ impl AppState {
         if p.tab == tab {
             return;
         }
-        (p.tab, p.part, p.cut, p.keying, p.snap) = (tab, None, None, false, None);
+        (p.tab, p.part, p.cut, p.keying, p.snap) = (tab, None, None, None, None);
         if tab == Tab::Clips {
             (p.mark, p.span, p.closing) = (None, None, Some(Instant::now()));
             p.show_selected(true);
@@ -858,7 +865,7 @@ impl AppState {
         let settings = self.backend.as_ref()?.settings();
         let value = |name: &str| settings.iter().find(|s| s.name == name).map(|s| s.value.clone());
         let on = value("clips")? == "on";
-        Some(Recorder { on, key: value("clip-key")?, seconds: value("clip-seconds")?, megabits: value("clip-megabits")?, sound: value("clip-sound")?, microphone: value("clip-microphone")? == "on" })
+        Some(Recorder { on, key: value("clip-key")?, record: value("record-key"), recording: self.recording.is_some(), seconds: value("clip-seconds")?, megabits: value("clip-megabits")?, sound: value("clip-sound")?, microphone: value("clip-microphone")? == "on" })
     }
 
     fn set_recorder(&mut self, name: &str, value: &str) {
@@ -878,13 +885,11 @@ impl AppState {
 
     /// While the save key is being picked, the next key is it.
     pub(crate) fn xlip_key_raw(&mut self, code: u32) -> bool {
-        if !self.xlip.panel.as_ref().is_some_and(|p| p.keying) {
-            return false;
-        }
+        let Some(records) = self.xlip.panel.as_ref().and_then(|p| p.keying) else { return false };
         // Nothing for Shift, Ctrl and the like alone: the key is still to come.
         let Some(combo) = self.keyboard.bind_combo(code) else { return true };
         if let Some(p) = self.xlip.panel.as_mut() {
-            p.keying = false;
+            p.keying = None;
         }
         const ESCAPE: u32 = 1;
         if code != ESCAPE {
@@ -892,8 +897,8 @@ impl AppState {
             match (key_name(code), self.backend.as_ref()) {
                 (Some(key), Some(b)) => {
                     let wanted = format!("{held}{key}");
-                    b.set_setting("clip-key", &wanted);
-                    self.xlip.key = Some((wanted, Instant::now()));
+                    b.set_setting(key_setting(records), &wanted);
+                    self.xlip.key = Some((records, wanted, Instant::now()));
                 }
                 _ => self.xlip_note("That key cannot be used"),
             }
@@ -904,11 +909,11 @@ impl AppState {
 
     /// Keeps the key xic was asked to take once it has, or says it did not.
     fn wait_for_key(&mut self) {
-        let Some((wanted, asked)) = self.xlip.key.clone() else { return };
-        if self.recorder().is_some_and(|r| r.key == wanted) {
+        let Some((records, wanted, asked)) = self.xlip.key.clone() else { return };
+        if self.recorder().is_some_and(|r| if records { r.record.as_ref() == Some(&wanted) } else { r.key == wanted }) {
             self.xlip.key = None;
-            self.set_recorder("clip-key", &wanted);
-            self.xlip_note(&format!("{wanted} saves a clip"));
+            self.set_recorder(key_setting(records), &wanted);
+            self.xlip_note(&format!("{wanted} {}", if records { "records, and ends that" } else { "saves a clip" }));
         } else if asked.elapsed() > KEY_WAIT {
             self.xlip.key = None;
             self.xlip_note(&format!("{wanted} is in use, or needed for typing: add Mod, Ctrl or Alt"));
@@ -1252,6 +1257,13 @@ impl AppState {
                 let on = self.recorder().is_some_and(|r| r.on);
                 self.set_recorder("clips", if on { "off" } else { "on" });
             }
+            Act::RecordNow if self.recording.is_some() => self.record(),
+            Act::RecordNow => {
+                // What is to be recorded is picked on a picture of the
+                // screen, which xlip is not to be on.
+                self.xlip.record_next = true;
+                self.close_xlip();
+            }
             Act::Whose(k) => self.set_recorder("clip-sound", view::SOUNDS[k as usize % view::SOUNDS.len()].0),
             Act::Microphone => {
                 let on = self.recorder().is_some_and(|r| r.microphone);
@@ -1463,7 +1475,7 @@ impl AppState {
                 let again = p.tab == tab && tab == Tab::Recorder;
                 self.show_tab(if again { Tab::Clips } else { tab });
             }
-            Act::Key => p.keying = !p.keying,
+            Act::Key(records) => p.keying = if p.keying == Some(records) { None } else { Some(records) },
             Act::Rename => p.naming = p.path().map(|path| view::title(path).0).filter(|_| p.naming.is_none()),
             Act::Delete => p.ask = p.path().cloned().map(Ask::Delete),
             Act::Speed(k) => {

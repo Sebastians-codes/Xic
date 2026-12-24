@@ -59,8 +59,26 @@ pub fn folder() -> Option<PathBuf> {
 /// Copies go beside the clips, in a folder of their own.
 pub const COPIES: &str = "Shared";
 
+/// What a recording is called until it is whole (`backend/clip/file.rs`).
+const GROWING: &str = "recording";
+
+/// Makes clips of recordings that were cut short: their recorder, which holds
+/// a lock on the file while it lives, is gone. What it wrote can be played.
+fn rescue(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let left = path.extension().is_some_and(|x| x == GROWING) && e.file_type().is_ok_and(|t| t.is_file());
+        let Some(file) = left.then(|| std::fs::File::open(&path).ok()).flatten() else { continue };
+        let whole = path.with_extension("mp4");
+        if file.try_lock().is_ok() && !whole.exists() {
+            let _ = std::fs::rename(&path, whole);
+        }
+    }
+}
+
 /// The clips in `dir`, newest first.
 pub fn list(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
+    rescue(dir);
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let mut clips: Vec<Kept> = entries
         .filter(|e| e.path().extension().is_some_and(|x| x == "mp4"))
@@ -119,12 +137,13 @@ fn probed(text: &str) -> Option<Source> {
     };
     let tracks = heard.iter().map(named).collect();
     let plain = heard.iter().any(|s| s["codec_name"].as_str().is_some_and(|c| c.starts_with("pcm")));
-    Some(Source { length, w: side("width")?, h: side("height")?, tracks, plain, bytes: number("size")? as u64 })
+    let all = heard.len() > 1 && heard.iter().all(|s| s["disposition"]["default"] == 1);
+    Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, plain, bytes: number("size")? as u64 })
 }
 
 fn probe(path: &Path) -> Option<Source> {
     let mut ask = command("ffprobe");
-    ask.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_tags=handler_name:format=duration,size", "-of", "json"]).arg(path);
+    ask.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_tags=handler_name:stream_disposition=default:format=duration,size", "-of", "json"]).arg(path);
     probed(&String::from_utf8(output(ask)?).ok()?)
 }
 
@@ -176,7 +195,7 @@ fn cache(path: &Path) -> Option<PathBuf> {
 /// line each.
 const NUMBERS: usize = 32;
 /// What the last number says at least; less was written by an older xiq.
-const FORM: u64 = 2;
+const FORM: u64 = 4;
 
 fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
     let mut all = Vec::with_capacity(NUMBERS + still.len());
@@ -184,7 +203,7 @@ fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
     all.extend(of.bytes.to_le_bytes());
     all.extend(of.w.to_le_bytes());
     all.extend(of.h.to_le_bytes());
-    all.extend((FORM + u64::from(of.plain)).to_le_bytes());
+    all.extend((FORM + u64::from(of.plain) + 2 * u64::from(of.all)).to_le_bytes());
     all.extend(still);
     for name in &of.tracks {
         all.extend(name.replace('\n', " ").as_bytes());
@@ -200,10 +219,10 @@ fn unpack(all: &[u8]) -> Option<(Source, &[u8])> {
     let long = |at: usize| numbers[at..at + 8].try_into().map(u64::from_le_bytes).ok();
     let sizes = long(16)?;
     let form = long(24)?;
-    if !(FORM..=FORM + 1).contains(&form) || !(names.is_empty() || names.ends_with(b"\n")) {
+    if !(FORM..=FORM + 3).contains(&form) || !(names.is_empty() || names.ends_with(b"\n")) {
         return None;
     }
-    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, plain: form > FORM };
+    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, all: form & 2 != 0, plain: form & 1 != 0 };
     Some((of, still))
 }
 
@@ -216,7 +235,8 @@ fn look(path: &Path) -> Option<(Source, Pixels)> {
     }
     let of = probe(path)?;
     // The last seconds are what a clip is saved for.
-    let still = still(path, of.length * 0.7, STILL)?;
+    // (One of few pictures may have none from there on.)
+    let still = still(path, of.length * 0.7, STILL).or_else(|| still(path, 0.0, STILL))?;
     if let Some(cache) = cache {
         if let Some(dir) = cache.parent() {
             let _ = std::fs::create_dir_all(dir);

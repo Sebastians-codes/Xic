@@ -10,6 +10,7 @@ use crate::input::shortcut::Shortcut;
 pub enum Tune {
     On(bool),
     Key(Shortcut),
+    RecordKey(Shortcut),
     Seconds(u32),
     Megabits(u32),
     Sound(ClipSound),
@@ -20,6 +21,8 @@ pub enum Tune {
 pub struct Settings {
     pub on: bool,
     pub key: Shortcut,
+    /// The one that records anything.
+    pub record_key: Shortcut,
     pub seconds: u32,
     /// A second's worth of pictures.
     pub megabits: u32,
@@ -33,6 +36,7 @@ impl Default for Settings {
         Settings {
             on: config::CLIPS,
             key: Shortcut::save_clip(),
+            record_key: Shortcut::record(),
             seconds: config::CLIP_SECONDS,
             megabits: config::CLIP_MEGABITS,
             sound: config::CLIP_SOUND,
@@ -58,6 +62,7 @@ impl Clips {
         match tune {
             Tune::On(on) => self.set.on = on,
             Tune::Key(key) => self.set.key = key,
+            Tune::RecordKey(key) => self.set.record_key = key,
             Tune::Seconds(seconds) => self.set.seconds = seconds,
             Tune::Megabits(megabits) => self.set.megabits = megabits,
             Tune::Sound(sound) => self.set.sound = sound,

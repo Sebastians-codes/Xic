@@ -34,6 +34,10 @@ pub const SOUNDS: [(&str, &str); 3] = [("all", "All"), ("game", "Game"), ("off",
 pub struct Recorder {
     pub on: bool,
     pub key: String,
+    /// The key that records anything, of an xic that can.
+    pub record: Option<String>,
+    /// Something is being recorded.
+    pub recording: bool,
     pub seconds: String,
     pub megabits: String,
     /// Whose sound: "all", "game" or "off".
@@ -319,7 +323,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, ext
             return (page.items, page.hits);
         }
         // Beside what it is of.
-        let all: Vec<_> = mixer::quick(of.tracks.len()).iter().enumerate().map(|(k, l)| (l.to_string(), Some(Act::Quick(k as u8)))).collect();
+        let all: Vec<_> = mixer::quick(&of).iter().enumerate().map(|(k, l)| (l.to_string(), Some(Act::Quick(k as u8)))).collect();
         let at = Rect::new(r.x, shape.strip.y + (THIN - ROW) / 2, mixer::HEAD - 28, ROW);
         page.choices(at, &all, Some(mixer::chosen(&p.edit(&of))).filter(|&k| k < 2));
         mixer::lanes(&mut page, p, &of, &shape, (r.y, r.bottom()));

@@ -315,7 +315,7 @@ impl AppState {
         // (Or switched off for this monitor in Settings.)
         let name = &self.outs[i].name;
         let np_widget = !self.bar_prefs.np(name);
-        let clock_out = !self.bar_prefs.clock(name);
+        let clock_out = !self.clock_shown(name);
         // A tucked clock pill slides further up, out of the surface.
         // (With the clock off, the workspaces droplet in its place tucks
         // away as the pill would: autohide / dodge.)
