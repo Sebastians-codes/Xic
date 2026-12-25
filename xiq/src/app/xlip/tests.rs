@@ -7,7 +7,7 @@ use crate::config::Look;
 use crate::services::xlip::edit::Cut;
 use crate::services::xlip::join::Way;
 
-const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, bytes: 225_000_000 };
+pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, bytes: 225_000_000 };
 
 /// As it is in the middle of a screen so wide.
 fn shape(sw: u32, tab: Tab) -> Shape {
@@ -33,7 +33,7 @@ fn panel(n: usize) -> Panel {
 }
 
 /// An app with xlip open on `n` clips, and nothing outside it touched.
-fn app(n: usize) -> AppState {
+pub(super) fn app(n: usize) -> AppState {
     let mut app = AppState::default();
     app.xlip.panel = Some(panel(n));
     app
@@ -433,7 +433,7 @@ fn xlip_preview() {
     (p.ready, p.ext) = (true, Tween::new(1.0, 0.1));
     app.xlip.panel = Some(p);
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) && app.xlip.panel.as_ref().is_some_and(|p| p.strip.is_none() || p.waves.is_none() || !p.seen()) {
+    while start.elapsed() < Duration::from_secs(20) && app.xlip.panel.as_ref().is_some_and(|p| p.waves.is_none() || !p.seen()) {
         std::thread::sleep(Duration::from_millis(20));
         app.on_xlip_readable();
     }
@@ -485,6 +485,25 @@ fn xlip_preview() {
     let shape = Shape::on((1600, 1000), &panels, p.tab);
     p.grid = (shape.content.w, shape.content.h);
     p.show_selected(true);
+    // XIQ_SPAN=from-to: what of the clip the timeline shows, in seconds.
+    if let Some((a, b)) = std::env::var("XIQ_SPAN").ok().and_then(|v| v.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
+        p.roll.put(Span(a, b), length);
+    }
+    while let Some(batch) = p.reel.due(p.roll.to(length), length, (shape.strip.w, shape.strip.h)).filter(|_| start.elapsed() < Duration::from_secs(20)) {
+        let w = app.xlip.worker.as_ref().unwrap();
+        let turn = w.film(crate::services::xlip::film::Stills { path: p.reel.of.clone(), apart: reel::apart(batch.level, length), first: batch.first, count: batch.count });
+        p.reel.asked(turn, batch);
+        while p.reel.due(p.roll.to(length), length, (shape.strip.w, shape.strip.h)).is_none() && !p.reel.whole(p.roll.to(length), length, (shape.strip.w, shape.strip.h)) && start.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+            for done in w.take() {
+                match done {
+                    Done::Still { turn, n, px } => p.reel.put(turn, n, px, p.roll.to(length), length),
+                    Done::Stills { turn } => p.reel.over(turn),
+                    _ => {}
+                }
+            }
+        }
+    }
     if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
         p.pos.set(down);
     }
@@ -522,12 +541,12 @@ fn mixing(tracks: usize) -> (AppState, Source) {
     (app, of)
 }
 
-fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
+pub(super) fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
     let shape = shape(sw, app.xlip.panel.as_ref().unwrap().tab);
     layout(app.xlip.panel.as_ref().unwrap(), Rules::default(), Some(&recorder()), shape, None, &fonts(), 0).1
 }
 
-fn hit(app: &AppState, act: Act) -> Hit {
+pub(super) fn hit(app: &AppState, act: Act) -> Hit {
     drawn(app, 1600).into_iter().find(|h| h.target == Target::Clip(act)).unwrap_or_else(|| panic!("no {act:?}"))
 }
 
@@ -691,7 +710,8 @@ fn closer_a_part_is_picked_to_the_picture_and_what_is_out_of_sight_is_not_in_the
         app.xlip_key(Key::Text("+".into()));
     }
     let p = app.xlip.panel.as_ref().unwrap();
-    assert!((p.span.unwrap().length() - 0.25).abs() < 0.01 && p.closing.is_some());
+    assert!((p.roll.to(OF.length).length() - 0.25).abs() < 0.01 && p.roll.moves());
+    settle(&mut app);
     app.xlip_act(Act::Tab(1));
     let hits = drawn(&app, 1600);
     let has = |a| hits.iter().any(|h| h.target == Target::Clip(a));
@@ -706,7 +726,12 @@ fn closer_a_part_is_picked_to_the_picture_and_what_is_out_of_sight_is_not_in_the
     for _ in 0..12 {
         app.xlip_key(Key::Text("-".into()));
     }
-    assert_eq!(app.xlip.panel.as_ref().unwrap().span, None);
+    assert!(app.xlip.panel.as_ref().unwrap().roll.is_all());
+}
+
+/// Lets the timeline get where it is going.
+fn settle(app: &mut AppState) {
+    while app.xlip.panel.as_mut().unwrap().step_roll(1.0 / 60.0) {}
 }
 
 #[test]
@@ -714,17 +739,28 @@ fn a_mark_pulled_past_the_edge_brings_more_of_the_clip() {
     let mut app = app(1);
     let p = app.xlip.panel.as_mut().unwrap();
     p.at = 5.0;
-    p.zoom(5.0, 8);
-    let before = p.span.unwrap();
+    p.zoom(5.0, 8.0);
+    settle(&mut app);
+    let before = app.xlip.panel.as_ref().unwrap().shown(&OF);
     app.xlip_act(Act::Tab(1));
     let strip = hit(&app, Act::Strip);
     let right = strip.track.right() as f64;
     app.xlip_press(strip, right - 50.0, 5.0);
-    for i in 0..20 {
-        app.xlip_motion(right + 20.0 + i as f64, 5.0);
+    app.xlip_motion(right + 40.0, 5.0);
+    // Held there, it goes on by itself, and no longer than there is more.
+    for _ in 0..30 {
+        app.step_xlip(1.0 / 60.0);
     }
     let p = app.xlip.panel.as_ref().unwrap();
-    assert!(p.span.unwrap().0 > before.0 && p.mark.unwrap().1 > before.1, "{:?} {:?}", p.span, p.mark);
+    let (now, mark) = (p.shown(&OF), p.mark.unwrap());
+    let gone = (now.0 - before.0) / now.length();
+    assert!((gone - 0.35).abs() < 0.01 && (mark.1 - now.1).abs() < 0.01, "{gone} {now:?} {mark:?}");
+    assert!(app.xlip_active());
+    for _ in 0..2000 {
+        app.step_xlip(1.0 / 60.0);
+    }
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!(p.pull.is_none() && (p.mark.unwrap().1 - OF.length).abs() < 1e-6);
 }
 
 #[test]

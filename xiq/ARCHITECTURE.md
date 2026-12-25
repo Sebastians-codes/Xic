@@ -474,9 +474,23 @@ or a turn of the wheel over one thing is one `deed`, and all it changes is one
 step of undo (`undo.rs`, kept while the panel is open). What is dragged keeps to
 edges near it (`Panel::snapped`), never to the one that moves.
 
-The strip and the lanes show one `Span` of the clip (`app/xlip/span.rs`): the
-wheel zooms where the pointer is, Shift and the wheel go along it, `+` and `-`
-zoom, `,` and `.` go one picture back and on. The Edit tab gives a part a speed
+The strip and the lanes show one `Span` of the clip, and `Roll`
+(`app/xlip/span.rs`) takes that to where it is to be, gently or, under a hand,
+at once. The wheel and two fingers go along it, with Ctrl closer to what is
+under the pointer; so does the bar below, by its middle and its ends
+(`app/xlip/nav.rs`). What plays is followed: it stands at 60% and the rest
+glides on under it (`Roll::follow`). The user comes first: a view moved by hand
+stays until what plays comes into it. Between two pictures what plays goes on by
+itself (`glide`), or it would shake against a strip that moves at the screen's
+rate. Everything drawn on the timeline keeps to places in the clip, not on the
+strip: a picture (`app/xlip/reel.rs`) or a bar of sound stands for an even part
+of it, half as long at each level closer, so that it slides along and is never
+made anew. Until one is there a longer part's stands in for it: the strip is
+never black.
+Left and Right go one picture back and on, as `,` and `.` do, a second with
+Shift; Home and End go to where the clip begins and ends, Page Up and Down a
+view back and on, `+` and `-` closer and further, `z` to all of it and back, `[`
+and `]` change the speed. The Edit tab gives a part a speed
 of its own (`Pace`), and a cut (`Cut`) a way for its two sides to meet:
 `services/xlip/join.rs` makes ffmpeg's graph for that and says where in the clip
 a moment of the edit is from. The player, the copy and the length shown all go
@@ -496,7 +510,8 @@ rename keeps the time for that. A state file that cannot be read means no
 rules. Closed, xlip has no thread and no process unless a copy is being made.
 There is one player (`services/xlip/stage.rs`): whatever is asked for ends what
 was, at once, though that has shown nothing yet, and what never began never
-does. Never start a program for a picture or a sound past it: a drag asks a
+does. The timeline's pictures have a stage of their own (`film.rs`), with one
+program for a row of them. Never start one for a picture or a sound past those: a drag asks a
 thousand times a second, and one ffmpeg for each once filled the memory. A drag
 along a clip that plays shows stills, and it plays on once let go. ffmpeg is
 also the first to go should memory run out (`command`).

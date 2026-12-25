@@ -480,9 +480,13 @@ impl Dispatch<WlPointer, ()> for AppState {
                     _ => {}
                 }
             }
-            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
-                state.on_scroll(value);
-            }
+            // (Said before the scrolling itself.)
+            wl_pointer::Event::AxisSource { axis_source: WEnum::Value(by) } => state.by_fingers = by == wl_pointer::AxisSource::Finger,
+            wl_pointer::Event::Axis { axis: WEnum::Value(axis), value, .. } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.on_scroll(value),
+                wl_pointer::Axis::HorizontalScroll => state.on_scroll_sideways(value),
+                _ => {}
+            },
             _ => {}
         }
     }

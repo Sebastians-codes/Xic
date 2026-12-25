@@ -90,15 +90,35 @@ pub fn tools(page: &mut Page, p: &Panel, r: Rect) {
     page.button(place(76), if p.playing { "Pause" } else { "Play" }, Act::Player, false);
     page.button(place(40), "\u{203a}", Act::Step(true), false);
     let _ = place(4);
-    let now = if p.span.is_some() { fine_clock(p.at) } else { clock(p.at) };
+    let now = if p.roll.part().is_some() { fine_clock(p.at) } else { clock(p.at) };
     page.text(place(150), &format!("{now} / {}", clock(of.length)), N::fg(), 13.0, HAlign::Left);
     if !p.large {
         page.button(place(96), "Start here", Act::StartHere, false);
         page.button(place(96), "End here", Act::EndHere, false);
     }
-    let mut at = Rect::new(r.right() - 40, r.y, 40, r.h);
-    page.button(at, "+", Act::Zoom(true), false);
-    at.x -= 48;
-    page.button(at, "\u{2212}", Act::Zoom(false), false);
-    page.text(Rect::new(at.x - 88, at.y, 76, at.h), "Zoom", N::dim(), 13.0, HAlign::Right);
+    let mut right = r.right() + 8;
+    let mut place = |w: u32| {
+        right -= w + 8;
+        Rect::new(right, r.y, w, r.h)
+    };
+    page.button(place(36), "+", Act::Zoom(true), false);
+    closeness(page, p, &of, place(84));
+    page.button(place(36), "\u{2212}", Act::Zoom(false), false);
+    let label = place(52);
+    match p.roll.is_all() {
+        true => page.text(label, "Zoom", N::dim(), 13.0, HAlign::Center),
+        false => page.button(label, "All", Act::All, false),
+    }
+}
+
+/// How close the strip is, to be pulled.
+fn closeness(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
+    let track = Rect::new(r.x + 6, r.y, r.w - 12, r.h);
+    let (x, mid) = (track.x as f32, r.y as f32 + r.h as f32 / 2.0);
+    let far = p.shown(of).closeness(of.length) as f32 * track.w as f32;
+    page.items.push(Item::Pill { x, y: mid - 2.0, w: track.w as f32, h: 4.0, color: N::track() });
+    page.items.push(Item::Pill { x, y: mid - 2.0, w: far.max(4.0), h: 4.0, color: N::accent() });
+    let d = if page.over(Act::Closer) { 14.0 } else { 12.0 };
+    page.items.push(Item::Pill { x: x + far - d / 2.0, y: mid - d / 2.0, w: d, h: d, color: N::fg() });
+    page.hit(r, track, Act::Closer);
 }

@@ -10,7 +10,9 @@ mod actions;
 mod drag;
 mod gallery;
 mod mixer;
+mod nav;
 mod recorder;
+mod reel;
 mod render;
 mod share;
 mod span;
@@ -36,12 +38,14 @@ use crate::services::xlip::keep::{self, Kept, Rules};
 use crate::services::xlip::store::Store;
 use crate::services::xlip::voice::{Part, Voice, FADES, LEVELS, LOUDEST};
 use crate::services::xlip::sound::Waves;
-use crate::services::xlip::{folder, list, Done, Pixels, Play, Worker, COPIES, STILL, STRIP, STRIP_STILL};
+use crate::services::xlip::{folder, list, Done, Pixels, Play, Worker, COPIES, STILL};
 use crate::app::stand::Clips;
 use crate::ui::anim::{Anim, Tween};
 use gallery::Grid;
 use mixer::Picked;
-use span::{stretched, Span};
+use nav::Head;
+use reel::Reel;
+use span::{Roll, Span};
 use tabs::{Tab, TABS};
 use undo::Past;
 use view::{Recorder, Shape, SIZES};
@@ -55,8 +59,6 @@ const SWEEP: Duration = Duration::from_secs(600);
 /// A picture asked for while a handle is dragged that has not come by then
 /// is given up for the next.
 const SEEK_WAIT: Duration = Duration::from_millis(400);
-/// The strip has stood still this long before stills are made for it.
-const CLOSED: Duration = Duration::from_millis(120);
 /// How long xic has to take a new key.
 const KEY_WAIT: Duration = Duration::from_millis(600);
 /// A press that moves this far is a drag.
@@ -100,6 +102,12 @@ enum Hold {
     Corner(bool),
     /// On the times above the strip.
     Ruler,
+    /// On the bar under it, this many seconds into the part that is shown,
+    Roll(f64),
+    /// or on that part's start or end.
+    RollEnd(bool),
+    /// On how close the strip is.
+    Closer,
 }
 
 /// A clip that plays in its place, without a sound, while the pointer rests
@@ -137,11 +145,13 @@ pub struct Panel {
     ready: bool,
     /// Each clip looked at; `None` for one that is no video.
     found: HashMap<PathBuf, Option<(Source, Pixels)>>,
-    strip: Option<(PathBuf, Pixels, Span)>,
-    /// What of the clip the strip shows, if not all, and since when that
-    /// waits for stills of its own.
-    span: Option<Span>,
-    closing: Option<Instant>,
+    /// The pictures on the strip, and how large that is.
+    reel: Reel,
+    strip: (u32, u32),
+    /// What of the clip the strip and the lanes show.
+    roll: Roll,
+    /// Where the pointer is while it pulls something past an end of that.
+    pull: Option<(f64, f64)>,
     edits: HashMap<PathBuf, Edit>,
     past: HashMap<PathBuf, Past>,
     /// Counts what the user does: presses, keys.
@@ -151,8 +161,10 @@ pub struct Panel {
     /// The picture the player shows, and its size.
     frame: Option<(Pixels, (u32, u32))>,
     frame_size: (u32, u32),
-    /// Seconds into the clip.
+    /// Seconds into the clip: of the picture shown, and of what plays between
+    /// two of them.
     at: f64,
+    head: Head,
     playing: bool,
     /// It played until it was dragged along, and does again once let go.
     resumes: bool,
@@ -215,9 +227,10 @@ impl Panel {
             opened: Instant::now(),
             ready: false,
             found: HashMap::new(),
-            strip: None,
-            span: None,
-            closing: None,
+            reel: Reel::default(),
+            strip: view::STRIP,
+            roll: Roll::default(),
+            pull: None,
             edits,
             past: HashMap::new(),
             deed: 0,
@@ -225,6 +238,7 @@ impl Panel {
             frame: None,
             frame_size: (640, 400),
             at: 0.0,
+            head: Head::default(),
             playing: false,
             resumes: false,
             turn: 0,
@@ -266,21 +280,7 @@ impl Panel {
 
     /// The second of the clip at `x` on `track`, the strip or a lane.
     fn second(&self, track: Rect, x: f64) -> f64 {
-        self.source().map_or(0.0, |of| self.span.unwrap_or(Span::all(&of)).second(track, x))
-    }
-
-    /// Shows less of the clip, or more of it, about `at`.
-    fn zoom(&mut self, at: f64, steps: i32) {
-        let Some(of) = self.source() else { return };
-        let span = self.span.unwrap_or(Span::all(&of)).zoomed(at, steps, of.length);
-        self.look_at(span, &of);
-    }
-
-    fn look_at(&mut self, span: Span, of: &Source) {
-        let new = (span.length() < of.length - 1e-6).then_some(span);
-        if new != self.span {
-            (self.span, self.closing) = (new, Some(Instant::now()));
-        }
+        self.source().map_or(0.0, |of| self.shown(&of).second(track, x))
     }
 
     fn path(&self) -> Option<&PathBuf> {
@@ -338,7 +338,7 @@ impl Panel {
     fn snapped(&self, at: f64, track: Rect, but: &[f64]) -> Option<f64> {
         let of = self.source()?;
         let edit = self.edit(&of);
-        let near = self.span.unwrap_or(Span::all(&of)).length() * SNAP_PX / track.w.max(1) as f64;
+        let near = self.shown(&of).length() * SNAP_PX / track.w.max(1) as f64;
         let mut edges = vec![0.0, of.length, edit.start, edit.end, self.was_at];
         edges.extend(edit.cuts.iter().flat_map(|c| [c.from, c.to]));
         edges.extend(edit.paces.iter().flat_map(|c| [c.from, c.to]));
@@ -663,13 +663,13 @@ impl AppState {
             self.outs[out].drop_mut(Kind::Xlip).surf.change = Change::Full; // unmap
             return true;
         }
-        if let (true, Some(path), Some(of)) = (p.closing.is_some_and(|t| t.elapsed() >= CLOSED), p.path().cloned(), p.source()) {
-            p.closing = None;
-            let span = p.span.unwrap_or(Span::all(&of));
-            if let Some(w) = &self.xlip.worker {
-                w.strip(path, (span.0, span.1));
-            }
+        let moved = moved | p.step_roll(dt as f64);
+        let pulled = p.pull.is_some();
+        if pulled {
+            self.step_pull(dt as f64);
         }
+        self.film();
+        let Some(p) = self.xlip.panel.as_mut() else { return false };
         let late = p.seeking.is_none_or(|asked| asked.elapsed() > SEEK_WAIT);
         if let Some(at) = p.seek.filter(|_| late) {
             p.seek = None;
@@ -686,7 +686,7 @@ impl AppState {
         let in_the_way = self.xlip_in_the_way();
         let waits = |p: &Panel| p.away || held;
         let turns = |p: &Panel| if in_the_way { p.ext.target() > 0.0 } else { p.away };
-        let moves = |p: &Panel| turns(p) || !p.ready || p.pos.is_active() || p.ext.is_active() || p.seek.is_some() || p.closing.is_some() || p.glance.as_ref().is_some_and(|g| g.turn.is_none()) || (p.ext.target() == 0.0 && !waits(p));
+        let moves = |p: &Panel| turns(p) || !p.ready || p.pos.is_active() || p.ext.is_active() || p.seek.is_some() || p.rolls() || p.glance.as_ref().is_some_and(|g| g.turn.is_none()) || (p.ext.target() == 0.0 && !waits(p));
         self.xlip.key.is_some() || self.xlip.panel.as_ref().is_some_and(moves)
     }
 
@@ -759,6 +759,8 @@ impl AppState {
         let from = if near_end { edit.start } else { p.at };
         let Some(at) = edit.next_kept(from) else { return };
         (p.at, p.playing, p.resumes, p.seek, p.seeking) = (at, true, false, None, None);
+        p.head.put(at);
+        p.roll.plays(at, of.length);
         p.turn = w.play(Play { path, of, edit, at, size: p.frame_size, quiet: false }, false);
     }
 
@@ -796,16 +798,17 @@ impl AppState {
                     self.opened_clip();
                 }
             }
-            Done::Strip { path, px, span } => p.strip = Some((path, px, Span(span.0, span.1))),
+            Done::Still { turn, n, px } => {
+                if let Some(of) = p.source() {
+                    let to = p.roll.to(of.length);
+                    p.reel.put(turn, n, px, to, of.length);
+                }
+            }
+            Done::Stills { turn } => p.reel.over(turn),
             Done::Waves { path, waves } => p.waves = Some((path, waves)),
             Done::Frame { turn, at, px } if turn == p.turn => {
                 if p.playing {
-                    p.at = at;
-                    let length = p.source().map_or(at, |of| of.length);
-                    let now = p.span.map(|s| s.showing(at, length));
-                    if now != p.span {
-                        (p.span, p.closing) = (now, Some(Instant::now()));
-                    }
+                    p.plays_on(at);
                 }
                 p.seeking = None;
                 p.frame = Some((px, p.frame_size));
@@ -820,13 +823,13 @@ impl AppState {
         }
     }
 
-    /// The clip now selected is known: its strip and its first picture.
+    /// The clip now selected is known: what is looked for in it.
     fn opened_clip(&mut self) {
         let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) else { return };
         let (Some(path), Some(of)) = (p.path().cloned(), p.source()) else { return };
         p.at = p.edit(&of).start;
-        if p.strip.as_ref().is_none_or(|s| s.0 != path) {
-            w.strip(path.clone(), (0.0, of.length));
+        if p.reel.of != path {
+            p.reel = Reel::new(path.clone());
             if !of.tracks.is_empty() {
                 w.waves(path, of);
             }
@@ -916,7 +919,7 @@ impl AppState {
         p.show_selected(false);
         (p.frame, p.mark, p.naming, p.ask, p.seek, p.at) = (None, None, None, None, None, 0.0);
         (p.part, p.lane, p.snap) = (None, 0, None);
-        (p.span, p.closing, p.cut) = (None, None, None);
+        (p.roll, p.pull, p.cut) = (Roll::default(), None, None);
         p.typing = false;
         p.typed.clear();
         p.note.clear();
@@ -947,7 +950,7 @@ impl AppState {
         }
         (p.tab, p.part, p.cut, p.keying, p.snap) = (tab, None, None, None, None);
         if tab == Tab::Clips {
-            (p.mark, p.span, p.closing) = (None, None, Some(Instant::now()));
+            (p.mark, p.roll) = (None, Roll::default());
             p.show_selected(true);
         }
         if tab == Tab::Recorder {
@@ -1140,8 +1143,8 @@ impl AppState {
         if let Some(found) = p.found.remove(&from) {
             p.found.insert(to.clone(), found);
         }
-        if let Some(s) = p.strip.as_mut().filter(|s| s.0 == from) {
-            s.0 = to.clone();
+        if p.reel.of == from {
+            p.reel.of = to.clone();
         }
         if let Some(w) = p.waves.as_mut().filter(|w| w.0 == from) {
             w.0 = to.clone();
@@ -1171,6 +1174,9 @@ impl AppState {
             Act::PartStart | Act::PartEnd => Some(Hold::Edge(act == Act::PartStart)),
             Act::Corner(start) => Some(Hold::Corner(start)),
             Act::Ruler => Some(Hold::Ruler),
+            Act::Roll => Some(p.grip(hit.track, x)),
+            Act::RollEnd(start) => Some(Hold::RollEnd(start)),
+            Act::Closer => Some(Hold::Closer),
             Act::Card(_) | Act::Player => Some(Hold::Take { act, x, y }),
             _ => None,
         };
@@ -1183,7 +1189,7 @@ impl AppState {
                 (p.mark, p.part, p.cut) = (None, None, None);
                 self.seek(at);
             }
-            if matches!(hold, Hold::Volume(_) | Hold::Ruler) {
+            if matches!(hold, Hold::Volume(_) | Hold::Ruler | Hold::Closer) {
                 self.xlip_motion(x, y);
             }
             if matches!(hold, Hold::Start | Hold::End) {
@@ -1199,15 +1205,16 @@ impl AppState {
     pub(super) fn xlip_motion(&mut self, x: f64, y: f64) -> bool {
         let Some(p) = self.xlip.panel.as_mut() else { return false };
         let Some((hold, track)) = p.hold else { return false };
-        let of = p.source();
-        if let (Some(of), Some(span), true) = (&of, p.span, !matches!(hold, Hold::Take { .. } | Hold::Volume(_) | Hold::Corner(_))) {
-            // Pulled past an end of what is shown, there is more to come.
-            let past = (x - track.right() as f64).max(0.0) - (track.x as f64 - x).max(0.0);
-            if past != 0.0 {
-                (p.span, p.closing) = (Some(span.moved(past.signum() * 0.04, of.length)), Some(Instant::now()));
-            }
+        if matches!(hold, Hold::Roll(_) | Hold::RollEnd(_) | Hold::Closer) {
+            p.pull_roll(hold, track, x);
+            self.dirty_xlip();
+            return true;
         }
-        let shown = of.as_ref().map_or(1.0, |of| p.span.unwrap_or(Span::all(of)).length());
+        let of = p.source();
+        let along = !matches!(hold, Hold::Take { .. } | Hold::Volume(_) | Hold::Corner(_));
+        let past = x < track.x as f64 || x > track.right() as f64;
+        p.pull = (along && past && !p.roll.is_all()).then_some((x, y));
+        let shown = of.as_ref().map_or(1.0, |of| p.shown(of).length());
         let at = p.second(track, x);
         let far = |from: f64| (at - from).abs() / shown * track.w as f64 >= DRAG_PX;
         // What moves is no edge to keep to.
@@ -1237,7 +1244,7 @@ impl AppState {
                 self.dirty_xlip();
                 return true;
             }
-            Hold::Ruler => {}
+            Hold::Ruler | Hold::Roll(_) | Hold::RollEnd(_) | Hold::Closer => {}
             Hold::Lane(k, pressed) => {
                 let pressed = from(pressed);
                 p.lane = k as usize;
@@ -1275,7 +1282,7 @@ impl AppState {
     pub(super) fn xlip_release(&mut self) -> bool {
         let Some((hold, _)) = self.xlip.panel.as_mut().and_then(|p| p.hold.take()) else { return false };
         if let Some(p) = self.xlip.panel.as_mut() {
-            p.snap = None;
+            (p.snap, p.pull) = (None, None);
             if p.resumes {
                 self.play();
             }
@@ -1530,25 +1537,18 @@ impl AppState {
         }
     }
 
-    /// The wheel: closer to the strip or a lane where the pointer is, along
-    /// it with Shift; how loud a track is before its lane; else down the clips.
+    /// The wheel beside the timeline: how loud a track is before its lane, how
+    /// close the strip is on its slider, else down the clips.
     pub(super) fn xlip_wheel(&mut self, steps: i32) {
-        let (hit, along) = (self.hit_at(), self.keyboard.shift());
-        let x = self.pointer.map_or(0.0, |p| p.x);
+        let hit = self.hit_at();
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let over = hit.and_then(|h| if let Target::Clip(act) = h.target { Some(act) } else { None });
         if over.is_none() || p.wheeled != over {
             (p.deed, p.wheeled) = (p.deed + 1, over);
         }
-        match hit.map(|h| (h.target, h.track)) {
-            Some((Target::Clip(Act::Voice(k) | Act::Volume(k) | Act::Level(k)), _)) => self.louder(k, -5 * steps),
-            Some((Target::Clip(Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_) | Act::Lane(_) | Act::Corner(_) | Act::PartStart | Act::PartEnd), track)) => {
-                match (along, p.span, p.source()) {
-                    (true, Some(span), Some(of)) => p.look_at(span.moved(steps as f64 * 0.15, of.length), &of),
-                    (true, ..) => {}
-                    _ => p.zoom(p.second(track, x), -steps),
-                }
-            }
+        match hit.map(|h| h.target) {
+            Some(Target::Clip(Act::Voice(k) | Act::Volume(k) | Act::Level(k))) => self.louder(k, -5 * steps),
+            Some(Target::Clip(Act::Closer | Act::Zoom(_) | Act::All)) => p.zoom_here(-steps as f64),
             _ if p.tab == Tab::Clips && !p.large => {
                 let rows = p.rows();
                 p.pos.to((p.pos.target() + steps as f32 * rows.row() / 2.0).clamp(0.0, rows.most(p.grid.1)));
@@ -1612,7 +1612,8 @@ impl AppState {
             }
             Act::StartHere | Act::EndHere => self.trim_here(act == Act::StartHere),
             Act::Step(on) => self.step_picture(on),
-            Act::Zoom(closer) => p.zoom(p.at, if closer { 2 } else { -2 }),
+            Act::Zoom(closer) => p.zoom_here(if closer { 2.0 } else { -2.0 }),
+            Act::All => p.all_or_close(),
             Act::Height(k) => p.change(|e, _| e.height = (k as usize).checked_sub(1).and_then(|k| HEIGHTS.get(k)).copied()),
             Act::Rate(k) => p.change(|e, _| e.rate = RATES[k as usize % RATES.len()]),
             Act::Size(k) => {
@@ -1700,7 +1701,7 @@ impl AppState {
             self.answer(key == Key::Enter);
             return self.dirty_xlip();
         }
-        if self.lane_key(&key) {
+        if self.nav_key(&key) || self.lane_key(&key) {
             return self.dirty_xlip();
         }
         let Some(p) = self.xlip.panel.as_mut() else { return };
@@ -1713,8 +1714,8 @@ impl AppState {
                 let to = p.tab.next(if key == Key::Tab { 1 } else { -1 });
                 self.show_tab(to);
             }
-            Key::Left | Key::Right if p.tab == Tab::Edit => {
-                let by = if key == Key::Right { 1 } else { -1 };
+            Key::Text(t) if matches!(t.as_str(), "[" | "]") && p.tab == Tab::Edit => {
+                let by = if t == "]" { 1 } else { -1 };
                 let now = p.source().map(|of| p.edit(&of)).map(|e| p.mark.map_or(e.speed, |m| e.speed_at((m.0 + m.1) / 2.0))).and_then(|s| SPEEDS.iter().position(|x| *x == s));
                 let to = now.unwrap_or(3).saturating_add_signed(by).min(SPEEDS.len() - 1);
                 self.xlip_act(Act::Speed(to as u8));
@@ -1742,8 +1743,8 @@ impl AppState {
             }
             Key::Text(t) => match t.as_str() {
                 " " => self.xlip_act(Act::Player),
-                "+" | "=" => p.zoom(p.at, 2),
-                "-" => p.zoom(p.at, -2),
+                "+" | "=" => p.zoom_here(2.0),
+                "-" => p.zoom_here(-2.0),
                 "," | "." => self.step_picture(t == "."),
                 "i" => self.trim_here(true),
                 "o" => self.trim_here(false),
@@ -1768,11 +1769,8 @@ impl AppState {
     /// One picture on, or back.
     fn step_picture(&mut self, on: bool) {
         self.pause();
-        let Some(p) = self.xlip.panel.as_mut() else { return };
-        let of = p.source().map_or(0.0, |of| of.length);
-        let at = (p.at + if on { FRAME } else { -FRAME }).clamp(0.0, of);
-        p.span = p.span.map(|s| s.showing(at, of));
-        self.seek(at);
+        let Some(at) = self.xlip.panel.as_ref().map(|p| p.at) else { return };
+        self.go_to(at + if on { FRAME } else { -FRAME });
     }
 
     /// The clip starts, or ends, at the picture that is shown.

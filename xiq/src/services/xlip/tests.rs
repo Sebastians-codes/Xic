@@ -65,9 +65,6 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
     let path = clip(&dir, 2, false);
     let of = probe(&path).unwrap();
     assert_eq!(still(&path, 1.0, STILL).unwrap().len(), (STILL.0 * STILL.1 * 4) as usize);
-    assert!(strip(&path, (0.0, of.length)).is_some());
-    // As close as it gets, and to the very end.
-    assert!(strip(&path, (0.5, 0.75)).is_some() && strip(&path, (1.75, 2.0)).is_some());
     let worker = Worker::spawn().unwrap();
     let mut edit = Edit::none(&of);
     edit.cut(0.2, 1.8);
@@ -89,6 +86,35 @@ fn a_clip_is_looked_at_and_played_over_a_cut() {
     }
     assert!((10..=13).contains(&places.len()), "{places:?}");
     assert!(places.iter().all(|&p| !(0.21..1.79).contains(&p)), "{places:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pictures_for_the_timeline_come_one_by_one_from_anywhere_in_a_clip() {
+    let dir = dir("film");
+    let path = clip(&dir, 2, false);
+    let worker = Worker::spawn().unwrap();
+    // All of it, as close as it gets, and to the very end. What is asked for
+    // last is all that is told to its end.
+    for (apart, first, count) in [(0.25, 0, 8), (1.0 / 32.0, 16, 8), (1.0 / 32.0, 56, 8), (1.0, 0, 2)] {
+        let turn = worker.film(Stills { path: path.clone(), apart, first, count });
+        let (start, mut there, mut over) = (Instant::now(), Vec::new(), false);
+        while !over && start.elapsed() < Duration::from_secs(5) {
+            for done in worker.take() {
+                match done {
+                    Done::Still { turn: of, n, px } => {
+                        assert!(of == turn && px.len() == (film::SMALL.0 * film::SMALL.1) as usize);
+                        there.push(n);
+                    }
+                    Done::Stills { turn: of } => over = of == turn,
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(over);
+        assert_eq!(there, (first..first + count).collect::<Vec<_>>(), "{apart}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

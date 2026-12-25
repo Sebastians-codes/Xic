@@ -3,6 +3,7 @@
 //! writes the video. There while xlip is open or a copy is being made.
 
 pub mod edit;
+pub mod film;
 pub mod join;
 pub mod keep;
 pub mod sound;
@@ -21,15 +22,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use edit::{Edit, Source};
+use film::Stills;
 use keep::Kept;
 use sound::{Gains, Player, Waves};
 use stage::{Program, Stage};
 
 /// A clip's still, in the shape of most screens.
 pub const STILL: (u32, u32) = (512, 320);
-/// The strip under the player: this many stills side by side.
-pub const STRIP: u32 = 8;
-pub const STRIP_STILL: (u32, u32) = (126, 100);
 /// Pictures a second while playing here.
 pub const PLAY_RATE: u32 = 30;
 
@@ -38,8 +37,10 @@ pub type Pixels = Arc<Vec<u32>>;
 pub enum Done {
     /// What the clip is and a still of it; `None` if it cannot be read.
     Clip { path: PathBuf, found: Option<(Source, Pixels)> },
-    /// From and to those seconds of it.
-    Strip { path: PathBuf, px: Pixels, span: (f64, f64) },
+    /// The picture `n` of those for the timeline that were asked for as `turn`,
+    Still { turn: u64, n: u32, px: Pixels },
+    /// and that there are no more.
+    Stills { turn: u64 },
     /// What its tracks sound like.
     Waves { path: PathBuf, waves: Waves },
     /// A picture of the player `turn` at `at` seconds into the clip.
@@ -168,28 +169,6 @@ fn one_still(path: &Path, at: f64, (w, h): (u32, u32)) -> Command {
     ask
 }
 
-/// This far apart, the pictures that need no other will do for the strip.
-const KEYS_DO: f64 = 0.7;
-
-/// Stills from `from` to `to`, side by side. Far enough apart, only the
-/// pictures that need no other are read, so that it takes no longer for a
-/// longer clip's others.
-fn strip(path: &Path, (from, to): (f64, f64)) -> Option<Vec<u8>> {
-    let (w, h) = STRIP_STILL;
-    let length = (to - from).max(0.01);
-    let mut ask = command("ffmpeg");
-    ask.args(["-nostdin", "-loglevel", "error"]);
-    if length / STRIP as f64 >= KEYS_DO {
-        ask.args(["-skip_frame", "nokey"]);
-    }
-    ask.args(["-ss", &format!("{from:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(path);
-    let each = STRIP as f64 / length;
-    // The last still stands in for those a clip of few key pictures lacks.
-    let how = format!("tpad=stop_mode=clone:stop_duration={length:.3},fps={each:.5}:round=up,scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h},tile={STRIP}x1");
-    ask.args(["-vf", &how, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
-    output(ask).filter(|b| b.len() == (w * STRIP * h * 4) as usize)
-}
-
 /// Where what was found of the clip is kept, until the clip changes.
 fn cache(path: &Path) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
@@ -276,7 +255,6 @@ impl Tell {
 
 enum Job {
     Look(Vec<PathBuf>),
-    Strip(PathBuf, (f64, f64)),
     Waves(PathBuf, Source),
 }
 
@@ -306,6 +284,8 @@ pub struct Worker {
     tell: Tell,
     /// The one player there is.
     stage: Arc<Stage<Wanted>>,
+    /// The timeline's pictures.
+    film: Arc<Stage<Stills>>,
     /// How loud what plays is.
     pub gains: Gains,
     /// The copy under way, to be stopped.
@@ -336,11 +316,6 @@ impl Worker {
                             }
                         }
                     }
-                    Job::Strip(path, span) => {
-                        if let Some(px) = strip(&path, span) {
-                            telling.say(Done::Strip { path, px: Arc::new(pixels(&px)), span });
-                        }
-                    }
                     Job::Waves(path, of) => {
                         let waves = Arc::new(sound::waves(&path, &of));
                         telling.say(Done::Waves { path, waves });
@@ -357,7 +332,15 @@ impl Worker {
             }
         };
         std::thread::Builder::new().name("xiq-xlip-play".into()).spawn(play).ok()?;
-        Some(Worker { jobs, rx, wake, tell, stage, gains, making: None })
+        let film = Arc::<Stage<Stills>>::default();
+        let (asked, telling) = (film.clone(), tell.clone());
+        let look = move || {
+            while let Some((turn, wanted)) = asked.next() {
+                film::perform(&asked, turn, &wanted, &telling);
+            }
+        };
+        std::thread::Builder::new().name("xiq-xlip-film".into()).spawn(look).ok()?;
+        Some(Worker { jobs, rx, wake, tell, stage, film, gains, making: None })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -379,8 +362,10 @@ impl Worker {
         let _ = self.jobs.send(Job::Waves(path, of));
     }
 
-    pub fn strip(&self, path: PathBuf, span: (f64, f64)) {
-        let _ = self.jobs.send(Job::Strip(path, span));
+    /// Looks for these pictures, in place of those asked for before. Returns
+    /// the turn they are of.
+    pub fn film(&self, what: Stills) -> u64 {
+        self.film.ask(what)
     }
 
     /// Stops the player; what it still sends is of an old turn.
@@ -427,6 +412,7 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.stage.close();
+        self.film.close();
         self.cancel();
     }
 }

@@ -58,6 +58,8 @@ pub struct Shape {
     pub actions: Rect,
     pub ruler: Rect,
     pub strip: Rect,
+    /// Which part of the clip that is, to be pulled along.
+    pub roll: Rect,
     pub tools: Rect,
     /// The clips, the lanes or the settings.
     pub content: Rect,
@@ -65,6 +67,10 @@ pub struct Shape {
     pub span: Option<Span>,
 }
 
+/// The strip at the size the clips and the editor are usually given.
+pub const STRIP: (u32, u32) = (1008, 100);
+/// How high the bar under it is that shows which part of the clip that is.
+const ROLL: u32 = 6;
 /// How high it is with the smallest player to edit with, which is 420.
 const LEAST_H: u32 = 420 + 336;
 
@@ -77,7 +83,7 @@ impl Shape {
             // (No wider than one can look over.)
             Place::Full => sw.saturating_sub(4 * PAD).clamp(840, 1680),
             _ if place.aside() => 840,
-            _ => least.clamp(840, STRIP * STRIP_STILL.0),
+            _ => least.clamp(840, STRIP.0),
         };
         let shape = if place == Place::Full {
             Self::sized(inner, sw, (sh.max(LEAST_H), sh), tab)
@@ -110,7 +116,7 @@ impl Shape {
             // On the lanes' time, beside what is before them.
             Tab::Sound => Rect::new(x + mixer::HEAD, lanes.y - 14 - THIN, inner - mixer::HEAD, THIN),
             _ => {
-                let h = STRIP_STILL.1 * inner / (STRIP * STRIP_STILL.0);
+                let h = STRIP.1 * inner / STRIP.0;
                 Rect::new(x, tools.y - 22 - h, inner, h)
             }
         };
@@ -134,17 +140,20 @@ impl Shape {
             Tab::Sound => lanes,
             _ => body,
         };
-        Shape { w, h, player, column, actions, ruler, strip, tools, content, span: None }
+        let below = if tab == Tab::Sound { lanes.y } else { tools.y };
+        Shape { w, h, player, column, actions, ruler, strip, roll: under(strip, below), tools, content, span: None }
     }
 
     /// Where the player is to watch in: above the strip, which goes down.
     fn large(&self) -> Rect {
-        let bottom = self.low_strip().y - 14;
+        let bottom = self.large_strip().0.y - 14;
         Rect::new(self.tools.x, PAD, self.tools.w, bottom - PAD)
     }
 
-    fn low_strip(&self) -> Rect {
-        Rect::new(self.tools.x, self.tools.y - 14 - THIN, self.tools.w, THIN)
+    /// The strip there, and the bar under it.
+    pub fn large_strip(&self) -> (Rect, Rect) {
+        let strip = Rect::new(self.tools.x, self.tools.y - 14 - THIN, self.tools.w, THIN);
+        (strip, under(strip, self.tools.y))
     }
 
     pub fn span(&self, of: &Source) -> Span {
@@ -165,6 +174,11 @@ impl Shape {
         let (w, h) = fit((of.w, of.h), (r.w, r.h));
         Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
     }
+}
+
+/// The bar between the strip and what begins at `below`.
+fn under(strip: Rect, below: u32) -> Rect {
+    Rect::new(strip.x, strip.bottom() + (below - strip.bottom() - ROLL).div_ceil(2) + 1, strip.w, ROLL)
 }
 
 /// `size` as large as fits `within`, in its own shape and even.
@@ -233,6 +247,13 @@ impl Page<'_> {
         let room = rect.w.saturating_sub(text.chars().count() as u32 * tracking.ceil() as u32);
         let text = self.fonts.elide(Family::Sans, text, size, room.max(1));
         self.items.push(Item::Text { rect, text, color, size, family: Family::Sans, tracking, halign, valign: Align::Center, clip: false, tag: None });
+    }
+
+    /// Small text that `rect` cuts off at its other end.
+    fn cut_off(&mut self, rect: Rect, text: &str, halign: HAlign) {
+        if rect.w > 0 {
+            self.items.push(Item::Text { rect, text: text.into(), color: N::dim(), size: 10.0, family: Family::Sans, tracking: 0.0, halign, valign: Align::Center, clip: true, tag: None });
+        }
     }
 
     pub fn panel(&mut self, rect: Rect, color: N::Rgba, radius: f32) {
@@ -326,11 +347,12 @@ impl Page<'_> {
 
 /// What is in xlip, and its targets.
 pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
-    let shape = Shape { span: p.span, ..shape };
+    let shape = Shape { span: p.roll.part(), ..shape };
     let mut page = Page { items: Vec::new(), hits: Vec::new(), hover, fonts };
     if p.large && p.source().is_some() {
         player(&mut page, p, &shape);
-        strip(&mut page, p, &Shape { strip: shape.low_strip(), ..shape });
+        let (strip_at, roll) = shape.large_strip();
+        strip(&mut page, p, &Shape { strip: strip_at, roll, ..shape });
         tabs::tools(&mut page, p, shape.tools);
         return (page.items, page.hits);
     }
@@ -385,6 +407,15 @@ fn apart(length: f64, w: u32, least: f64) -> f64 {
     STEPS.into_iter().find(|s| s / length * w as f64 >= least).unwrap_or(300.0)
 }
 
+/// What a time on the ruler is called, where they are `step` apart.
+fn named(t: f64, step: f64) -> String {
+    match step {
+        s if s >= 1.0 => format!("{}:{:02}", t.round() as u64 / 60, t.round() as u64 % 60),
+        s if s >= 0.1 => clock(t),
+        _ => fine_clock(t),
+    }
+}
+
 /// The times above the strip; a press there goes to one and picks nothing.
 fn ruler(page: &mut Page, of: &Source, shape: &Shape) {
     let r = shape.ruler;
@@ -398,19 +429,23 @@ fn ruler(page: &mut Page, of: &Source, shape: &Shape) {
             break;
         }
         let x = r.x + (span.along(t) * r.w as f64).round() as u32;
-        let named = n % 5 == 0;
-        let h = if named { 7 } else { 4 };
+        let whole = n % 5 == 0;
+        let h = if whole { 7 } else { 4 };
         page.panel(Rect::new(x, r.bottom() - h, 1, h), N::dot(), 0.0);
-        if named && x + 48 < r.right() {
-            let at = match step {
-                s if s >= 1.0 => format!("{}:{:02}", t.round() as u64 / 60, t.round() as u64 % 60),
-                s if s >= 0.1 => clock(t),
-                _ => fine_clock(t),
-            };
-            page.text(Rect::new(x + 4, r.y, 60, 13), &at, N::dim(), 10.0, HAlign::Left);
+        if whole && x + 8 < r.right() {
+            let at = named(t, step);
+            page.cut_off(Rect::new(x + 4, r.y, 60.min(r.right() - x - 4), 13), &at, HAlign::Left);
         }
     }
-    page.hit(r, r, Act::Ruler);
+    // The time before that, as it goes out of sight.
+    if let Some(t) = Some((span.0 / step).floor() * step).filter(|t| *t < span.0 - 1e-9) {
+        let out = ((span.0 - t) / span.length() * r.w as f64).round() as u32;
+        let at = named(t, step);
+        let wide = (4 + page.fonts.measure(Family::Sans, &at, 10.0, 0.0)).saturating_sub(out);
+        page.cut_off(Rect::new(r.x, r.y, wide, 13), &at, HAlign::Right);
+    }
+    // Down to the strip, so that there is no gap to miss it in.
+    page.hit(Rect::new(r.x, r.y, r.w, shape.strip.y - r.y), r, Act::Ruler);
 }
 
 fn player(page: &mut Page, p: &Panel, shape: &Shape) {
@@ -445,9 +480,9 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     }
     let path = &p.clips[p.sel].path;
     let span = shape.span(&of);
-    match p.strip.as_ref().filter(|s| s.0 == *path) {
-        Some((_, px, was)) => page.items.push(Item::Cover { rect: r, radius: 8.0, sw: STRIP * STRIP_STILL.0, sh: STRIP_STILL.1, px: stretched(px, *was, span), dim: 0.0, there: 1.0, fade: None }),
-        None => page.panel(r, N::hover_tint(), 8.0),
+    page.panel(r, N::hover_tint(), 8.0);
+    if p.reel.of == *path {
+        page.items.push(Item::Film { rect: r, radius: 8.0, film: p.reel.film(span, of.length, (r.w, r.h)) });
     }
     let edit = p.edit(&of);
     let part = |a: f64, b: f64| shape.part(&of, a, b);
@@ -503,15 +538,44 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     for at in [edit.start, edit.end].into_iter().filter(|at| span.holds(*at)) {
         page.panel(Rect::new(x(at) - 3, r.y - 4, 6, r.h + 8), N::accent(), 3.0);
     }
-    if span.holds(p.at) {
-        page.panel(Rect::new(x(p.at) - 1, r.y - 2, 2, r.h + 4), [255, 255, 255, 240], 1.0);
-    }
-    if shape.span.is_some() {
-        // Where in the clip that is.
-        let far = |t: f64| (t / of.length * r.w as f64).round() as u32;
-        let y = r.bottom() + 7;
-        page.panel(Rect::new(r.x, y, r.w, 3), N::track(), 1.5);
-        page.panel(Rect::new(r.x + far(span.0), y, (far(span.1) - far(span.0)).max(6), 3), N::accent(), 1.5);
+    let now = p.place();
+    if span.holds(now) {
+        let x = x(now);
+        page.panel(Rect::new(x - 1, r.y - 2, 2, r.h + 4), [255, 255, 255, 240], 1.0);
+        if !p.large {
+            // It can be taken hold of, among the times.
+            page.panel(Rect::new(x - 1, r.y - 8, 2, 6), N::accent(), 0.0);
+            page.items.push(Item::Pill { x: x as f32 - 5.0, y: r.y as f32 - 16.0, w: 10.0, h: 10.0, color: N::accent() });
+        }
     }
     page.hit(r, r, Act::Strip);
+    roll(page, &of, shape, now);
+}
+
+/// Which part of the clip the strip shows: pulled along, or by an end to show
+/// more or less of it.
+fn roll(page: &mut Page, of: &Source, shape: &Shape, now: f64) {
+    let (r, span) = (shape.roll, shape.span(of));
+    let far = |t: f64| r.x + (t / of.length * r.w as f64).round() as u32;
+    let area = |x: u32, w: u32| Rect::new(x, r.y - 1, w, r.h + 3);
+    page.panel(r, N::track(), r.h as f32 / 2.0);
+    // Never too small to be taken hold of.
+    let wide = (far(span.1) - far(span.0)).max(24);
+    let part = Rect::new(far(span.0).min(r.right() - wide), r.y, wide, r.h);
+    let over = [Act::Roll, Act::RollEnd(true), Act::RollEnd(false)].into_iter().any(|a| page.over(a));
+    let fill = if shape.span.is_some() || over { N::accent() } else { N::dot() };
+    page.panel(part, fill, r.h as f32 / 2.0);
+    for (start, x) in [(true, part.x), (false, part.right() - 8)] {
+        let act = Act::RollEnd(start);
+        let d = if page.over(act) { 12 } else { 8 };
+        if over {
+            let (cx, cy) = (x + 4, r.y + r.h / 2);
+            page.panel(Rect::new(cx - d / 2, cy - d / 2, d, d), N::fg(), d as f32 / 2.0);
+        }
+        page.hit(area(x, 8), r, act);
+    }
+    page.panel(Rect::new(far(now).clamp(r.x + 1, r.right() - 1) - 1, r.y, 2, r.h), [255, 255, 255, 240], 0.0);
+    for (a, b) in [(r.x, part.x), (part.x + 8, part.right() - 8), (part.right(), r.right())] {
+        page.hit(area(a, b.saturating_sub(a)), r, Act::Roll);
+    }
 }

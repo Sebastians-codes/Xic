@@ -130,6 +130,8 @@ pub struct AppState {
     pub pointer: Option<Ptr>,
     pub drag: Option<Drag>,
     scroll_acc: f64,
+    /// What scrolls now is a touchpad, not a wheel.
+    pub by_fingers: bool,
     /// Command worker for wpctl/brightnessctl/playerctl.
     pub runner: Option<crate::services::Runner>,
     pub backlight: Option<std::path::PathBuf>,

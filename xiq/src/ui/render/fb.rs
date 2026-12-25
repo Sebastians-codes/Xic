@@ -392,7 +392,7 @@ impl<'a> Buf<'a> {
     /// The distance field is only evaluated inside the four corner squares;
     /// everything else is fully covered. Rows outside the buffer are skipped
     /// up front, so drawing into a height-clipped view costs only what shows.
-    fn round_rect_with(&mut self, r: Rect, radius: f32, mut f: impl FnMut(&mut Self, u32, u32, u8)) {
+    pub(super) fn round_rect_with(&mut self, r: Rect, radius: f32, mut f: impl FnMut(&mut Self, u32, u32, u8)) {
         if r.w == 0 || r.h == 0 {
             return;
         }

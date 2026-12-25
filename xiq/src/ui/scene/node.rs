@@ -55,6 +55,10 @@ pub enum Item {
     /// `step` px apart, the newest at the right edge plus `shift` px (it
     /// scrolls in as `shift` eases to 0). A `line` stroke over a `fill`.
     Graph { rect: Rect, values: std::sync::Arc<Vec<f32>>, step: f32, shift: f32, line: Rgba, fill: Rgba },
+    /// Pictures side by side along `rect`, which cuts them off at its ends.
+    Film { rect: Rect, radius: f32, film: crate::ui::render::film::Film },
+    /// And bars.
+    Bars { rect: Rect, bars: crate::ui::render::film::Bars },
     /// Image `px` (`sw`×`sh`) cover-cropped into `rect` — centred, scaled
     /// to fill, the overflow cut (a slim slice of a wide picture).
     /// `dim` darkens it (0..1), `there` is how much of it shows (0..1);

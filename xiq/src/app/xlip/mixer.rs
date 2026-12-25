@@ -6,8 +6,9 @@ use super::*;
 use crate::services::xlip::voice::{Part, Voice, LOUDEST};
 use crate::services::xlip::sound::MOST;
 
-/// Bars on a lane.
-const BARS: usize = 192;
+/// Bars on a lane, or up to as many again.
+const BARS: usize = 136;
+use crate::ui::render::film::Bars;
 use crate::ui::scene::{HAlign, Item};
 
 /// What is before the lanes.
@@ -75,6 +76,12 @@ fn loudest(wave: &[f32], from: f64, to: f64) -> f32 {
     wave[place(from)..=place(to).max(place(from))].iter().fold(0.0, |a, b| a.max(*b))
 }
 
+/// How long each bar is: even parts of the clip, so that they go along with it
+/// however it is moved.
+fn bar(span: super::span::Span, length: f64) -> f64 {
+    length / (length / span.length() * BARS as f64).log2().ceil().exp2()
+}
+
 /// How high a bar is of what is `wave` high and played `gain` as loud.
 fn height(wave: f32, gain: f64) -> f32 {
     (wave * (gain as f32).powf(0.3)).min(1.0)
@@ -101,20 +108,19 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         page.panel(r, N::hover_tint(), 6.0);
         let bars = waves.as_ref().and_then(|w| w.get(k)).map_or(&[][..], |w| w.as_slice());
         let span = shape.span(of);
-        let each = r.w as f32 / BARS as f32;
+        let wide = bar(span, of.length);
         let color = if voice.on { N::accent() } else { N::dot() };
-        for n in (0..BARS).filter(|_| !bars.is_empty()) {
-            let from = span.0 + n as f64 / BARS as f64 * span.length();
-            let wide = span.length() / BARS as f64;
+        let first = (span.0 / wide).floor();
+        let each = (first as u64..(span.1 / wide - 1e-6).ceil() as u64).filter(|_| !bars.is_empty()).map(|n| {
+            let from = n as f64 * wide;
             let wave = loudest(bars, from / of.length, (from + wide) / of.length);
-            let at = from + wide / 2.0;
-            let gain = voice.level(at, of.length);
-            let h = height(wave, gain) * (r.h - 4) as f32 / 2.0;
-            let half = (h.round() as u32).max(1);
-            let color = if gain < 0.01 { N::dot() } else { color };
-            let bar = Rect::new(r.x + (n as f32 * each) as u32 + 1, r.y + r.h / 2 - half, (each as u32).saturating_sub(1).max(1), half * 2);
-            page.panel(bar, color, 1.0);
-        }
+            let gain = voice.level(from + wide / 2.0, of.length);
+            (height(wave, gain), if gain < 0.01 { N::dot() } else { color })
+        });
+        let each = each.collect();
+        let px = |seconds: f64| (seconds / span.length() * r.w as f64) as f32;
+        let inner = Rect::new(r.x, r.y + 2, r.w, r.h - 4);
+        page.items.push(Item::Bars { rect: inner, bars: Bars { from: px(first * wide - span.0), wide: px(wide), each } });
         for other in voice.parts.iter().filter(|o| p.part.is_none_or(|q| (q.track, q.from) != (k, o.from))) {
             let part = shape.part(of, other.from, other.to);
             page.panel(Rect::new(part.x, r.y, part.w, r.h), N::press_tint(), 4.0);
@@ -140,10 +146,11 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         let part = shape.part(of, a, b);
         page.panel(Rect::new(part.x, top, part.w, end - top), out, 0.0);
     }
-    if !shape.span(of).holds(p.at) {
+    let now = p.place();
+    if !shape.span(of).holds(now) {
         return;
     }
-    let at = shape.part(of, 0.0, p.at).right();
+    let at = shape.part(of, 0.0, now).right();
     page.panel(Rect::new(at.max(1) - 1, top - 2, 2, end - top + 4), [255, 255, 255, 240], 1.0);
 }
 

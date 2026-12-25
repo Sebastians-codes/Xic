@@ -587,6 +587,14 @@ impl AppState {
         }
     }
 
+    /// Scrolled to the side (`value` > 0 = right), which means something only
+    /// on what is wider than it is shown.
+    pub fn on_scroll_sideways(&mut self, value: f64) {
+        if self.pointer.is_some_and(|p| p.kind == Kind::Xlip) {
+            self.xlip_scroll(value, true);
+        }
+    }
+
     /// Vertical scroll (`value` > 0 = down): nudge the level under the
     /// pointer by 5% per step. Touchpad deltas accumulate into steps.
     /// Over the open calendar, scrolling flips months instead.
@@ -610,13 +618,7 @@ impl AppState {
             return;
         }
         if self.pointer.is_some_and(|p| p.kind == Kind::Xlip) {
-            self.scroll_acc += value;
-            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
-            if steps != 0.0 {
-                self.scroll_acc -= steps * SCROLL_STEP;
-                self.xlip_wheel(steps as i32);
-            }
-            return;
+            return self.xlip_scroll(value, false);
         }
         // Over the settings panel: scroll the page's rows.
         if self.pointer.is_some_and(|p| p.kind == Kind::Settings) {

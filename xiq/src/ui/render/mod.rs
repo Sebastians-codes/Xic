@@ -11,6 +11,7 @@
 
 pub mod deco;
 pub mod fb;
+pub mod film;
 pub mod font;
 pub mod glow;
 pub mod path;

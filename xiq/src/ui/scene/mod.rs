@@ -59,7 +59,7 @@ pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
             rect_f(x0.max(from.0), y0.max(from.1), x1.min(to.0).max(from.0), y1.min(to.1).max(from.1))
         }
         Item::Graph { rect, .. } => *rect,
-        Item::Cover { rect, .. } | Item::Glow { rect, .. } => *rect,
+        Item::Cover { rect, .. } | Item::Film { rect, .. } | Item::Bars { rect, .. } | Item::Glow { rect, .. } => *rect,
         Item::SideDrop { edge, top, h, ext, fillet, left, .. } => {
             if *left {
                 rect_f(*edge, top - fillet, edge + ext, top + h + fillet)
@@ -148,7 +148,7 @@ pub fn damage(prev: &[Item], cur: &[Item], fonts: &FontSet) -> Option<Rect> {
 /// What may be as large as the screen and needs nothing that is one thread's:
 /// pictures, and the shapes of panels.
 fn is_large(it: &Item) -> bool {
-    matches!(it, Item::Quad { .. } | Item::Cover { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. })
+    matches!(it, Item::Quad { .. } | Item::Cover { .. } | Item::Film { .. } | Item::Bars { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. })
 }
 
 /// Draws one of those: each row by itself, so that it doesn't matter how many
@@ -165,6 +165,8 @@ fn draw_large(buf: &mut Buf, item: &Item) {
         Item::SideDrop { edge, top, h, ext, fillet, radius, color, left } => path::fill_side_drop(buf, *edge, *top, *h, *ext, *fillet, *radius, *color, *left),
         Item::Quad { at, radius, paint, rim, within, over } => crate::ui::render::quad::fill_quad(buf, *at, *radius, paint, *rim, within, over.as_ref()),
         Item::Cover { rect, radius, sw, sh, px, dim, there, fade } => buf.blit_cover(*rect, *radius, px, *sw, *sh, *dim, *there, *fade),
+        Item::Film { rect, radius, film } => crate::ui::render::film::fill_film(buf, *rect, *radius, film),
+        Item::Bars { rect, bars } => crate::ui::render::film::fill_bars(buf, *rect, bars),
         Item::Glow { rect, px, size, most, soft } => crate::ui::render::glow::fill_glow(buf, *rect, px, *size, *most, *soft),
         _ => {}
     }
@@ -239,7 +241,7 @@ impl<'a> CpuRenderer<'a> {
                     crate::ui::render::path::fill_hanging_pill(buf, *x, *edge, *w, *h, *pill_h, *radius, *fillet, *color)
                 }
                 // (Drawn above.)
-                Item::Quad { .. } | Item::Cover { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. } => {}
+                Item::Quad { .. } | Item::Cover { .. } | Item::Film { .. } | Item::Bars { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. } => {}
                 Item::Pill { x, y, w, h, color } => crate::ui::render::path::fill_pill(buf, *x, *y, *w, *h, *color),
                 Item::Icon { rect, icon, color } => crate::ui::render::path::fill_icon(
                     buf,
@@ -367,7 +369,7 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
                 *edge += fx;
                 *top += fy;
             }
-            Item::Glow { rect, .. } => r(rect),
+            Item::Glow { rect, .. } | Item::Film { rect, .. } | Item::Bars { rect, .. } => r(rect),
             Item::Cover { rect, fade, .. } => {
                 r(rect);
                 if let Some((l, rr, _)) = fade {
@@ -483,6 +485,17 @@ pub fn scale_items(items: &mut [Item], s: f32) {
             Item::Glow { rect, soft, .. } => {
                 r(rect);
                 *soft = (soft.0 * s, soft.1 * s);
+            }
+            Item::Bars { rect, bars } => {
+                r(rect);
+                bars.from *= s;
+                bars.wide *= s;
+            }
+            Item::Film { rect, radius, film } => {
+                r(rect);
+                for v in [radius, &mut film.from, &mut film.wide] {
+                    *v *= s;
+                }
             }
             Item::Cover { rect, radius, fade, .. } => {
                 r(rect);

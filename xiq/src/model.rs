@@ -181,8 +181,14 @@ pub enum ClipAct {
     EndHere,
     /// One picture on, or back.
     Step(bool),
-    /// The strip closer, or further away.
+    /// The strip closer, or further away; how close it is, on its slider; and
+    /// all of the clip on it.
     Zoom(bool),
+    Closer,
+    All,
+    /// The bar under the strip: the part that is shown, and its start or end.
+    Roll,
+    RollEnd(bool),
     /// One of `tabs::TABS`.
     Tab(u8),
     /// One of `mixer::quick`'s choices of the sound.
