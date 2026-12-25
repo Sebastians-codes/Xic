@@ -115,6 +115,7 @@ impl Desktop {
             Command::PickShot => self.open_picker(Purpose::Shot),
             Command::TogglePin => self.toggle_pin(),
             Command::SaveClip => self.clips.asked = true,
+            Command::SaveSound => self.clips.sound_asked = true,
             Command::Record => self.toggle_recording(),
             Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),

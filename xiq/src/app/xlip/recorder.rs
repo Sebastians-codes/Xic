@@ -1,6 +1,6 @@
 //! What xic records, and what is kept of it: the settings under the gear. Pure.
 
-use super::view::{size, Page, Recorder, SMOOTH, SOUNDS};
+use super::view::{size, Page, SMOOTH, SOUNDS};
 use super::*;
 use crate::ui::scene::HAlign;
 
@@ -44,6 +44,14 @@ impl Column {
     }
 }
 
+impl Page<'_> {
+    /// The key that does `which`, or that it is waited for.
+    fn key(&mut self, at: Rect, p: &Panel, which: Keyed, now: &str) {
+        let waits = p.keying == Some(which);
+        self.button(at, if waits { "press a key" } else { now }, Act::Key(which), waits);
+    }
+}
+
 pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r: Rect) {
     let rules = match p.ask {
         Some(Ask::Rules(wanted, _)) => wanted,
@@ -55,6 +63,9 @@ pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r:
     let mut right = Column { x: x + w + GAP, w, y: r.y + 6 };
     if let Some(rec) = rec {
         clips(page, p, rec, &mut left);
+        if let Some(alone) = &rec.alone {
+            sounds(page, p, rec, alone, &mut left);
+        }
         recordings(page, p, rec, &mut right);
     } else {
         left.head(page, "Recording");
@@ -83,7 +94,7 @@ fn clips(page: &mut Page, p: &Panel, rec: &Recorder, to: &mut Column) {
     let at = to.row(page, "Keep the last seconds of games", 40);
     page.switch(at, rec.on, Act::Record);
     let at = to.row(page, if rec.on { "Key that saves them" } else { "Key that saves them (does nothing while off)" }, 170);
-    page.button(at, if p.keying == Some(false) { "press a key" } else { &rec.key }, Act::Key(false), p.keying == Some(false));
+    page.key(at, p, Keyed::Clip, &rec.key);
     let at = to.row(page, "How long a clip is", 170);
     page.stepper(at, "", &format!("{} s", rec.seconds), Act::Seconds);
     let at = to.row(page, "Sound of", 220);
@@ -93,6 +104,19 @@ fn clips(page: &mut Page, p: &Panel, rec: &Recorder, to: &mut Column) {
     page.switch(at, rec.microphone, Act::Microphone);
 }
 
+/// What is kept of all sound, with no pictures, whatever the user does.
+fn sounds(page: &mut Page, p: &Panel, rec: &Recorder, alone: &Alone, to: &mut Column) {
+    to.y += APART;
+    to.head(page, "Only sound");
+    let at = to.row(page, &format!("Always keep the last {} s of all sound", rec.seconds), 40);
+    page.switch(at, alone.on, Act::OnlySound);
+    let at = to.row(page, if alone.on { "Key that saves them" } else { "Key that saves them (does nothing while off)" }, 170);
+    page.key(at, p, Keyed::Sound, &alone.key);
+    let at = to.row(page, "Listen to my microphone too", 40);
+    page.switch(at, alone.microphone, Act::OnlySoundVoice);
+    to.hint(page, "In a game or not. Saved to Music, and found under Music in the editor");
+}
+
 /// What is recorded when it is asked for, and how good that and the clips are.
 fn recordings(page: &mut Page, p: &Panel, rec: &Recorder, to: &mut Column) {
     to.head(page, "Recording");
@@ -100,9 +124,9 @@ fn recordings(page: &mut Page, p: &Panel, rec: &Recorder, to: &mut Column) {
         let at = to.row(page, "Start and stop", 304);
         let does = if rec.recording { "Stop recording" } else { "Record now" };
         page.button(Rect { w: 146, ..at }, does, Act::RecordNow, rec.recording);
-        let picks = p.keying == Some(true);
-        page.button(Rect { x: at.right() - 150, w: 150, ..at }, if picks { "press a key" } else { key }, Act::Key(true), picks);
-        to.hint(page, "The key asks what to record: a screen, a window or an area");
+        page.key(Rect { x: at.right() - 150, w: 150, ..at }, p, Keyed::Record, key);
+        let what = if rec.alone.is_some() { "a screen, a window, an area or only sound" } else { "a screen, a window or an area" };
+        to.hint(page, &format!("The key asks what to record: {what}"));
     }
     let at = to.row(page, "Quality", 170);
     page.stepper(at, "", &format!("{} Mbit/s", rec.megabits), Act::Quality);

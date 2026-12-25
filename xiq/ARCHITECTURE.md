@@ -477,8 +477,8 @@ Picked in the picker, it comes out of its card.
 tab, tracks)`), the panel being as high for each: Clips (`gallery.rs`: starred
 ones, then by day, small days sharing a row; a clip plays silently under a
 resting pointer, which is `Glance`), Edit, and under the gear the settings
-(`recorder.rs`: two columns, what is kept by itself and what is recorded when
-asked). A clip has 30, 60 or 120 pictures a second (`Source::rate`), and a copy no
+(`recorder.rs`: two columns, what is kept by itself, of games and of all sound,
+and what is recorded when asked). A clip has 30, 60 or 120 pictures a second (`Source::rate`), and a copy no
 more than that; the player shows 30 of any. A press, a key or a turn of the wheel over one thing is one
 `deed`, and all it changes is one step of undo (`undo.rs`, kept while the panel
 is open). What is dragged keeps to edges near it (`Panel::snapped`), never to

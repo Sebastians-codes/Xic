@@ -8,7 +8,7 @@ use crate::input::shortcut::Shortcut;
 const SECONDS: std::ops::RangeInclusive<u32> = 10..=120;
 const MEGABITS: std::ops::RangeInclusive<u32> = 10..=100;
 
-pub(super) const KEYS: [Key; 8] = [
+pub(super) const KEYS: [Key; 11] = [
     Key {
         name: "clips",
         shape: "choice off on",
@@ -68,6 +68,30 @@ pub(super) const KEYS: [Key; 8] = [
         read: |v| switch(v).map(Tune::Microphone).map(Change::Clips),
         show: |now| on_off(now.clips.microphone),
     },
+    Key {
+        name: "sound-clips",
+        shape: "choice off on",
+        takes: "on (the last seconds of all sound are kept, game or not) or off",
+        read: |v| switch(v).map(Tune::Sounds).map(Change::Clips),
+        show: |now| on_off(now.clips.sounds),
+    },
+    Key {
+        name: "sound-key",
+        shape: "text",
+        takes: "a free key; it saves the last seconds of sound",
+        read: |v| Shortcut::parse(v).map(Tune::SoundKey).map(Change::Clips),
+        show: |now| now.clips.sound_key.to_string(),
+    },
+    Key {
+        name: "sound-microphone",
+        shape: "choice off on",
+        takes: "on (your voice too, in what is only sound) or off",
+        read: |v| {
+            let on = switch(v).map(Tune::SoundMicrophone);
+            on.map(Change::Clips)
+        },
+        show: |now| on_off(now.clips.sound_microphone),
+    },
 ];
 
 fn rate(text: &str) -> Option<u32> {
@@ -118,6 +142,16 @@ mod tests {
             read("clip-microphone", "on"),
             Ok(Change::Clips(Tune::Microphone(true)))
         );
+        assert_eq!(
+            read("sound-key", "F8"),
+            Ok(Change::Clips(Tune::SoundKey(
+                Shortcut::parse("F8").unwrap()
+            )))
+        );
+        assert_eq!(
+            read("sound-clips", "on"),
+            Ok(Change::Clips(Tune::Sounds(true)))
+        );
     }
 
     #[test]
@@ -133,6 +167,9 @@ mod tests {
             ("clip-rate", "0"),
             ("clip-sound", "on"),
             ("clip-microphone", "all"),
+            ("sound-key", "a"),
+            ("sound-clips", "game"),
+            ("sound-microphone", "1"),
         ] {
             assert!(read(key, value).is_err(), "{key} {value}");
         }

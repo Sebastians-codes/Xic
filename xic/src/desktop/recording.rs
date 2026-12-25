@@ -22,6 +22,8 @@ pub enum Recorded {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     Start(Recorded),
+    /// All sound, and nothing to be seen.
+    Sound,
     Stop,
 }
 
@@ -34,23 +36,24 @@ pub(super) struct Recording {
 
 impl Desktop {
     /// The key, or the shell's word for it: ends what is being recorded. Else
-    /// the game being played is recorded at once, and otherwise the user picks
-    /// what is to be.
+    /// the user picks what is to be, every time and over a game too.
     pub(super) fn toggle_recording(&mut self) {
         if self.recording.since.is_some() {
             self.recording.asked = Some(Ask::Stop);
             return;
         }
-        let played = self.fullscreen_focus().map(|(window, _)| window);
-        match played.filter(|_| self.game.window() == played) {
-            Some(game) => self.record(Recorded::Window(game)),
-            None if self.picking() => self.cancel_picking(),
-            None => self.open_picker(Purpose::Record),
+        match self.picking() {
+            true => self.cancel_picking(),
+            false => self.open_picker(Purpose::Record),
         }
     }
 
     pub(super) fn record(&mut self, what: Recorded) {
         self.recording.asked = Some(Ask::Start(what));
+    }
+
+    pub(super) fn record_sound(&mut self) {
+        self.recording.asked = Some(Ask::Sound);
     }
 
     /// What was asked since the last call.

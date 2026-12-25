@@ -43,9 +43,9 @@ pub(in crate::event_loop) struct Clips {
     given_up: Option<WindowId>,
 }
 
-impl Keeping {
-    fn tell(&mut self, order: u8) -> io::Result<()> {
-        match &mut self.link {
+impl Link {
+    pub fn tell(&mut self, order: u8) -> io::Result<()> {
+        match self {
             Link::To(socket) => socket.write_all(&[order]),
             Link::Noted(orders) => {
                 orders.push(order);
@@ -106,7 +106,7 @@ impl EventLoop {
         let Some(keeping) = &mut clips.keeping else {
             return false;
         };
-        let Err(error) = keeping.tell(order) else {
+        let Err(error) = keeping.link.tell(order) else {
             return true;
         };
         crate::log!(Level::Warn, "{NAME} does not listen: {error}");

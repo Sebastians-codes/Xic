@@ -60,6 +60,7 @@ fn main() -> ExitCode {
         Command::Shot(cut) => shot::run(&cut),
         Command::Clip(wanted) => clip::run(&wanted),
         Command::Record(wanted) => clip::record::run(&wanted),
+        Command::Sound(wanted) => clip::alone::run(wanted),
         Command::RestoreTerminal => vt::restore(),
         Command::Replay { file, dump, until } => replay(&file, dump, until),
         Command::Version => say_version(),

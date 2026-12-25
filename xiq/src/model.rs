@@ -123,6 +123,25 @@ pub enum ClipLane {
     Songs,
 }
 
+/// The keys of xic's that are chosen in xlip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipKey {
+    Clip,
+    Record,
+    Sound,
+}
+
+impl ClipKey {
+    /// What xic calls it.
+    pub fn setting(self) -> &'static str {
+        match self {
+            ClipKey::Clip => "clip-key",
+            ClipKey::Record => "record-key",
+            ClipKey::Sound => "sound-key",
+        }
+    }
+}
+
 /// What can be pressed in xlip. A `bool` is one step up, or down.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ClipAct {
@@ -188,8 +207,8 @@ pub enum ClipAct {
     Yes,
     No,
     Record,
-    /// The key that saves a clip, or the one that records anything.
-    Key(bool),
+    /// One of the keys that save and record.
+    Key(ClipKey),
     /// Records something, or ends that.
     RecordNow,
     Seconds(bool),
@@ -201,6 +220,9 @@ pub enum ClipAct {
     /// Whose sound is recorded: one of `view::SOUNDS`.
     Whose(u8),
     Microphone,
+    /// Whether the last seconds of all sound are kept, and with the voice.
+    OnlySound,
+    OnlySoundVoice,
     /// All but what is marked: left out.
     KeepOnly,
     /// The clip starts, or ends, at the picture shown.

@@ -23,6 +23,7 @@ pub mod key {
     pub const R: u32 = 19;
     pub const O: u32 = 24;
     pub const P: u32 = 25;
+    pub const A: u32 = 30;
     pub const D: u32 = 32;
     pub const ENTER: u32 = 28;
     pub const F: u32 = 33;
@@ -100,6 +101,8 @@ pub enum Command {
     TogglePin,
     /// Save the game's last seconds, on the key the user chose.
     SaveClip,
+    /// Save the last seconds of all sound, on the key the user chose.
+    SaveSound,
     /// Record something, or end that, on the key the user chose.
     Record,
     /// Choose among the windows: Alt+Tab.
@@ -281,6 +284,7 @@ pub fn while_locked(command: &Command) -> bool {
         | Command::PickShot
         | Command::TogglePin
         | Command::SaveClip
+        | Command::SaveSound
         | Command::Record
         | Command::ShootMonitor
         | Command::Switch(_) => false,
@@ -296,7 +300,11 @@ pub fn modded(code: u32, command: &Command) -> bool {
     let own = hardware(code).is_some() || code == key::PRINT;
     let stays = matches!(
         command,
-        Command::Quit | Command::Switch(_) | Command::SaveClip | Command::Record
+        Command::Quit
+            | Command::Switch(_)
+            | Command::SaveClip
+            | Command::SaveSound
+            | Command::Record
     );
     !own && !stays
 }

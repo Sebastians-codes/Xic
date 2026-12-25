@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::backend::clip::{Wanted, record};
+use crate::backend::clip::{Wanted, alone, record};
 use crate::backend::shot::Cut;
 use crate::control::Request;
 
@@ -25,6 +25,8 @@ pub const USAGE: &str =
                                       (xic starts this itself)
        xic record ...                 record a screen, a window or an area until
                                       told to end (xic starts this itself)
+       xic sound ...                  keep the last seconds of all sound, or
+                                      record it (xic starts this itself)
        xic vt-restore                 give this terminal back to the console
        xic replay FILE [--dump] [--until N]
                                       run a recording again, headless
@@ -60,6 +62,8 @@ pub enum Command {
     Clip(Wanted),
     /// Record until the input is closed.
     Record(record::Wanted),
+    /// The same of sound alone, or keep its last seconds.
+    Sound(alone::Wanted),
     /// Give the terminal back to the console, for an xic that could not.
     RestoreTerminal,
     Replay {
@@ -95,6 +99,10 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             "record" if demo == 0 && !chosen => {
                 let args: Vec<_> = args.collect();
                 return record::Wanted::parse(&args).map(Command::Record);
+            }
+            "sound" if demo == 0 && !chosen => {
+                let args: Vec<_> = args.collect();
+                return alone::Wanted::parse(&args).map(Command::Sound);
             }
             "vt-restore" if demo == 0 && !chosen => {
                 return alone_as(args, Command::RestoreTerminal);

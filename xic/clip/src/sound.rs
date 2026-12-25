@@ -134,6 +134,18 @@ impl Sound {
     }
 }
 
+/// All of `tracks` at once, no louder than there is room for.
+pub fn mix(tracks: &[Vec<Frame>]) -> Vec<Frame> {
+    let longest = tracks.iter().map(Vec::len).max().unwrap_or(0);
+    let mut all = vec![[0i16; 2]; longest];
+    for track in tracks {
+        for (onto, frame) in all.iter_mut().zip(track) {
+            *onto = [0, 1].map(|side: usize| onto[side].saturating_add(frame[side]));
+        }
+    }
+    all
+}
+
 /// Whether nothing is to be heard.
 pub fn silent(frames: &[Frame]) -> bool {
     // Below this is what a mixer makes of nothing.
@@ -161,6 +173,16 @@ mod tests {
     fn lefts(sound: &Sound, from: u64, frames: usize) -> Vec<i16> {
         let cut = sound.cut(0, MS(from), frames);
         cut.iter().map(|f| f[0]).collect()
+    }
+
+    #[test]
+    fn tracks_together_are_as_long_as_the_longest_and_no_louder_than_there_is_room() {
+        let mixed = mix(&[
+            vec![[1, 2], [30_000, -30_000]],
+            vec![[10, 20], [9_000, -9_000], [5, 5]],
+        ]);
+        assert_eq!(mixed, [[11, 22], [i16::MAX, i16::MIN], [5, 5]]);
+        assert!(mix(&[]).is_empty());
     }
 
     #[test]

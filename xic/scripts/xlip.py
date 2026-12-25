@@ -36,12 +36,13 @@ UNDO, REDO = at(946, 40), at(1016, 40)
 # Under the gear.
 RECORD, KEY, MORE_DAYS, YES_RULE = at(581, 133), at(515, 179), at(1172, 357), at(1024, 484)
 RECORD_NOW, SMOOTHER = at(953, 133), at(1141, 239)
+ONLY_SOUND, SOUND_KEY = at(581, 421), at(515, 467)
 DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
-TILE = (800, 700)
+TILE = (640, 700)
 NEXT_CARD = at(420, 165)
 CTRL, SHIFT = 29, 42
-F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
+F8, F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 66, 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 B, J, P, T = 48, 36, 25, 20
 # Before the lane of the music, with one track or none.
 ADD_MUSIC = at(210, 677)
@@ -1018,7 +1019,7 @@ class Xlip:
         played = subprocess.Popen(["foot", "--fullscreen", "--app-id=gamescope", "--title=Heard", "sh", "-c", script], env=self.env, stderr=subprocess.DEVNULL)
         try:
             time.sleep(2)
-            self.keys.tap(F10)
+            self.pick_the_window("asked")
             made, _ = self.recorded(lambda: self.keys.tap(F10), 6)
         finally:
             played.terminate()
@@ -1031,6 +1032,75 @@ class Xlip:
         if [codec for codec, _ in streams(made)] != ["h264", "pcm_s16le"]:
             raise e2e.Failed(f"the recording has {streams(made)}")
         self.session.done("a game was recorded with its sound")
+
+    def alone(self):
+        """Only by name, as `heard`: a quiet tone kept with no game, saved by
+        its own key, then recorded with nothing seen, and put under a video."""
+        folder = f"{os.environ['HOME']}/Music/Recordings"
+        sounds = lambda: set(glob.glob(f"{folder}/*.wav"))
+        tone = f"{os.environ['HOME']}/tone.wav"
+        make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=40:r=48000"]
+        subprocess.run([*make, "-af", "volume=0.05", "-ac", "2", tone], check=True)
+        subprocess.run([self.xic, "set", "record-key", "F10"], env=self.env, check=True)
+        played = subprocess.Popen(["pw-play", tone], env=self.env, stderr=subprocess.DEVNULL)
+        try:
+            self.open()
+            self.settings()
+            self.click(SOUND_KEY)
+            self.keys.tap(F8)
+            time.sleep(1)
+            self.shot("only-sound")
+            kept = self.state("xic")
+            if [kept.get(k) for k in ("sound-clips", "sound-key")] != ["on", "F8"]:
+                raise e2e.Failed(f"xic was set {kept}")
+            self.leave()
+            e2e.until("the keeper", lambda: self.recorders("sound"), 5)
+            time.sleep(3)
+            self.keys.tap(F8)
+            saved = e2e.until("the sound", sounds, 5)
+            time.sleep(0.5)
+            self.shot("sound-saved")
+            self.long_enough(saved.pop(), 2.5)
+            self.session.done("the last seconds of sound were saved with a key, and no game")
+
+            self.keys.tap(F10)
+            time.sleep(0.8)
+            self.shot("pick-sound")
+            was = sounds()
+            for key in (RIGHT, RIGHT, e2e.ENTER):
+                self.keys.tap(key)
+            e2e.until("the recorder", lambda: self.recorders("sound record"), 5)
+            time.sleep(3)
+            self.shot("sound-dot")
+            self.click(DOT)
+            e2e.until("the recorder to end", lambda: not self.recorders("sound record"), 5)
+            self.long_enough((sounds() - was).pop(), 2.5)
+            if glob.glob(f"{self.folder}/*.recording"):
+                raise e2e.Failed("a video was made too")
+            self.session.done("only sound was recorded until the dot was clicked")
+        finally:
+            played.terminate()
+            played.wait(5)
+        self.open()
+        self.keys.tap(E)
+        time.sleep(0.5)
+        self.click(ADD_MUSIC)
+        time.sleep(0.6)
+        self.shot("sounds-to-add")
+        self.keys.tap(e2e.ENTER)
+        time.sleep(1.5)
+        self.shot("sound-added")
+        self.leave()
+        self.session.done("what was recorded can be put under a video")
+
+    def long_enough(self, path, least):
+        """A sound file that has the tone for so long."""
+        ask = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]
+        length = float(subprocess.run(ask, capture_output=True, text=True).stdout)
+        loud = tone(path, 440, length / 2)
+        print(f"      {os.path.basename(path)}: {length:.2f} s, the tone at {loud:.0f} dB")
+        if length < least or loud < -60:
+            raise e2e.Failed(f"{path} lacks what was heard")
 
     def odd(self):
         """A size no codec likes: xic's window made smaller by its corner."""
@@ -1166,7 +1236,7 @@ class Xlip:
         played = subprocess.Popen(["foot", "--fullscreen", "--app-id=gamescope", "--title=Played", "sh", "-c", script], env=self.env, stderr=subprocess.DEVNULL)
         try:
             time.sleep(2)
-            self.keys.tap(F10)
+            self.pick_the_window("asked-in-a-game")
             time.sleep(1)
             self.shot("in-a-game")
             made, _ = self.recorded(end)
@@ -1181,7 +1251,17 @@ class Xlip:
         _, _, length, count = probe(made)
         if not 25 < count / length < 32:
             raise e2e.Failed(f"30 pictures a second were asked for: {count} in {length:.1f} s")
-        self.session.done("a game was recorded at once, with 30 pictures a second")
+        self.session.done("a game was recorded, with 30 pictures a second")
+
+    def pick_the_window(self, shot):
+        """The window in front, on the panel the record key opens."""
+        self.keys.tap(F10)
+        time.sleep(0.8)
+        self.shot(shot)
+        if self.recorders("record"):
+            raise e2e.Failed("it was recorded without a question")
+        for key in (DOWN, e2e.ENTER):
+            self.keys.tap(key)
 
     def recorders(self, kind="clip"):
         """Those of this run, which xic starts apart from it: known by the
@@ -1212,6 +1292,7 @@ def main():
     with open(f"{run}/bin/xiq", "w") as out:
         out.write(f'#!/bin/sh\nexec "{XIQ}" "$@" 2>>"{keep}/xiq.log"\n')
     os.environ.pop("XDG_VIDEOS_DIR", None)
+    os.environ.pop("XDG_MUSIC_DIR", None)
     os.environ["XDG_STATE_HOME"] = f"{home}/.local/state"
     if remote := os.environ.get("XLIP_REMOTE"):
         os.environ["PIPEWIRE_REMOTE"] = remote

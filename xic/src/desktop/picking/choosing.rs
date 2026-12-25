@@ -24,6 +24,8 @@ const APART: i32 = 3;
 /// The picture of an area: its ground, and how far in its corners are.
 const AREA: (u32, f32) = (0xff_ffff, 0.07);
 const INSET: i32 = 5;
+/// The picture of sound: how high each bar is, of a hundred.
+const WAVE: [i32; 9] = [12, 26, 48, 30, 60, 38, 52, 22, 12];
 /// The strip that says how an area is drawn, and how far up it is.
 const HINT: (i32, i32) = (44, 56);
 const LEFT_BUTTON: u32 = 0x110;
@@ -45,7 +47,7 @@ impl Desktop {
     /// The tiles, with the windows used last first; none for what is picked
     /// without a panel.
     pub(super) fn new_choice(&self, purpose: &Purpose) -> Option<Choice<WindowId>> {
-        let (screens, area, windows) = match purpose {
+        let (screens, others, windows) = match purpose {
             Purpose::Shot => return None,
             Purpose::Record => (true, true, true),
             Purpose::Share(wanted) => (wanted.screens, false, wanted.windows),
@@ -56,7 +58,8 @@ impl Desktop {
         let shown = recent.filter(|&w| windows && self.monitor_of(w).is_some());
         let offered = Offered {
             monitors: monitors.map(|m| m.number()).collect(),
-            area,
+            area: others,
+            sound: others,
             windows: shown.collect(),
         };
         let mut choice = Choice::new(on.number(), on.size(), &offered);
@@ -139,7 +142,7 @@ impl Desktop {
                     open.shared = match thing {
                         Thing::Monitor(number) => Some(Shared::Monitor(number)),
                         Thing::Window(window) => Some(Shared::Window(window)),
-                        Thing::Area => None,
+                        Thing::Area | Thing::Sound => None,
                     };
                 }
                 self.cancel_picking();
@@ -152,6 +155,10 @@ impl Desktop {
                 self.picking.dimming = self.animate.then_some(self.now);
                 self.picking.shots.push(Shot::Freeze);
                 (self.dirty, self.changed) = (true, true);
+            }
+            Answer::Take(Thing::Sound) => {
+                self.cancel_picking();
+                self.record_sound();
             }
             Answer::Take(Thing::Monitor(number)) => {
                 self.cancel_picking();
@@ -208,6 +215,7 @@ impl Desktop {
                     Label::Screen(connector.unwrap_or_default().to_owned())
                 }
                 Thing::Area => Label::Area,
+                Thing::Sound => Label::Sound,
                 Thing::Window(window) => Label::Window(self.number_of(window)),
             };
             say(label, tile.title);
@@ -253,6 +261,7 @@ impl Desktop {
                     self.draw_small(window, ground.size, ground, out, &mut contents);
                 }
                 Thing::Area => area(ground, &look, out),
+                Thing::Sound => sound(ground, &look, out),
                 Thing::Monitor(_) => {}
             }
         }
@@ -316,6 +325,20 @@ fn small(screen: &Scene, into: Rect, radius: i32, out: &mut Vec<Element>) {
         if round {
             element.corner_radius = radius;
         }
+    }
+}
+
+/// Appends a wave: bars about the middle of `tile`.
+fn sound(tile: Rect, look: &Look, out: &mut Vec<Element>) {
+    let wide = (tile.size.w / 48).max(1) * 2;
+    let count = WAVE.len() as i32;
+    let x = tile.loc.x + (tile.size.w - (2 * count - 1) * wide) / 2;
+    for (nth, part) in (0..).zip(WAVE) {
+        let high = (tile.size.h * part / 100).max(wide);
+        let y = tile.loc.y + (tile.size.h - high) / 2;
+        let bar = Rect::new(x + nth * 2 * wide, y, wide, high);
+        // Its frame is all of it.
+        out.push(scene::ring(look, bar, wide / 2, wide / 2));
     }
 }
 

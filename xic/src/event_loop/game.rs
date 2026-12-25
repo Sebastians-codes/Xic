@@ -1,12 +1,13 @@
 //! Game mode's turn between the server, which knows what a game is, and the
 //! desktop, which knows where the focus lies; the file that tells builds; and
-//! the recorders, of a game's last seconds (`clip`) and of anything
-//! (`record`).
+//! the recorders, of a game's last seconds (`clip`), of anything (`record`) and
+//! of the last seconds of sound alone (`sound`).
 //! A game is told them by the file's lock, which goes with xic however xic
 //! ends.
 
 mod clip;
 mod record;
+mod sound;
 
 use std::fs::{self, File};
 use std::io;
@@ -21,6 +22,7 @@ pub(super) struct Gaming {
     builds: Builds,
     clips: clip::Clips,
     recorder: record::Recorder,
+    sounds: sound::Sounds,
 }
 
 #[derive(Default)]
@@ -83,5 +85,6 @@ impl EventLoop {
         self.gaming.builds.hold(self.desktop.game().builds());
         self.follow_clips(played);
         self.follow_recorder();
+        self.follow_sounds();
     }
 }

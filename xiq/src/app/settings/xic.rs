@@ -53,7 +53,7 @@ fn control(s: &Setting) -> Control<'_> {
         },
         (Some("colour"), _) => Control::Colour,
         (_, "presets") => Control::Widths,
-        (_, "clip-key" | "record-key") => Control::Key,
+        (_, "clip-key" | "record-key" | "sound-key") => Control::Key,
         _ => Control::Shown,
     }
 }

@@ -45,7 +45,7 @@ pub(super) fn edit_of(app: &AppState) -> Edit {
 }
 
 fn recorder() -> Recorder {
-    Recorder { on: true, key: "Mod+Shift+P".into(), record: Some("Mod+Shift+R".into()), recording: false, seconds: "30".into(), megabits: "60".into(), rate: Some("60".into()), sound: "all".into(), microphone: false }
+    Recorder { on: true, key: "Mod+Shift+P".into(), record: Some("Mod+Shift+R".into()), recording: false, seconds: "30".into(), megabits: "60".into(), rate: Some("60".into()), sound: "all".into(), microphone: false, alone: Some(Alone { on: false, key: "Mod+Shift+A".into(), microphone: false }) }
 }
 
 /// Something of everything that can be on the timeline.
@@ -130,7 +130,7 @@ fn everything_is_inside_and_can_be_reached() {
                 let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
                 assert!(TABS.into_iter().all(|t| has(t.act())), "{at}");
                 let only = |acts: &[Act], there: bool| acts.iter().for_each(|a| assert_eq!(has(*a), there, "{at} {a:?}"));
-                only(&[Act::Record, Act::Key(false), Act::Key(true), Act::RecordNow, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)], tab == Tab::Recorder);
+                only(&[Act::Record, Act::Key(Keyed::Clip), Act::Key(Keyed::Record), Act::Key(Keyed::Sound), Act::OnlySound, Act::OnlySoundVoice, Act::RecordNow, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)], tab == Tab::Recorder);
                 only(&[Act::Player, Act::Copy, Act::Make, Act::Rename], n > 0 && tab != Tab::Recorder);
                 only(&[Act::Delete, Act::Size(1), Act::Size(3), Act::Exact(true), Act::TypeSize, Act::Height(1), Act::Rate(1), Act::Star, Act::Card(p.sel as u16)], n > 0 && tab == Tab::Clips);
                 only(&[Act::Start, Act::End, Act::Ruler, Act::StartHere, Act::Step(true), Act::Zoom(true), Act::Split, Act::Share, Act::Undo], n > 0 && tab == Tab::Edit);
@@ -346,7 +346,7 @@ fn a_launcher_opened_beside_it_has_the_keys() {
 fn a_key_that_is_waited_for_is_not_once_the_user_works_elsewhere() {
     let mut app = app(1);
     keys_on(&mut app, Kind::Xlip);
-    app.xlip.panel.as_mut().unwrap().keying = Some(false);
+    app.xlip.panel.as_mut().unwrap().keying = Some(Keyed::Sound);
     app.keyboard_left();
     assert!(app.xlip.panel.as_ref().unwrap().keying.is_none());
 }
@@ -1268,12 +1268,29 @@ fn the_pointer_on_a_clip_is_heard_of_and_on_the_open_one_plays_nothing() {
 }
 
 #[test]
-fn a_key_chosen_for_clips_switches_them_on_and_says_so() {
+fn a_key_chosen_for_clips_or_sound_switches_them_on_and_says_so() {
     let mut rec = Recorder { on: false, ..recorder() };
-    assert_eq!(key_taken(false, "F6", &rec), (true, "F6 saves a clip. Clips are switched on now".to_string()));
-    assert!(!key_taken(true, "F6", &rec).0, "the other key has nothing to do with it");
+    assert_eq!(key_taken(Keyed::Clip, "F6", &rec), (Some("clips"), "F6 saves a clip. Clips are switched on now".to_string()));
+    assert!(key_taken(Keyed::Record, "F6", &rec).0.is_none(), "the other key has nothing to do with it");
+    let (switch, said) = key_taken(Keyed::Sound, "F6", &rec);
+    assert!(switch == Some("sound-clips") && said.contains("kept from now on"), "{said}");
     rec.on = true;
-    assert_eq!(key_taken(false, "F6", &rec), (false, "F6 saves a clip".to_string()));
+    rec.alone.as_mut().unwrap().on = true;
+    assert_eq!(key_taken(Keyed::Clip, "F6", &rec), (None, "F6 saves a clip".to_string()));
+    assert_eq!(key_taken(Keyed::Sound, "F6", &rec), (None, "F6 saves the last 30 s of sound".to_string()));
+}
+
+#[test]
+fn only_an_xic_that_keeps_sound_alone_is_asked_to() {
+    let fonts = fonts();
+    let mut p = panel(1);
+    p.tab = Tab::Recorder;
+    let shape = p.shape((1600, 1200), &Panels::default());
+    let shown = |rec: &Recorder| {
+        let (_, hits) = layout(&p, Rules::default(), Some(rec), shape, None, &fonts, 1_000_000);
+        hits.iter().filter(|h| matches!(h.target, Target::Clip(Act::OnlySound | Act::OnlySoundVoice | Act::Key(Keyed::Sound)))).count()
+    };
+    assert_eq!([shown(&recorder()), shown(&Recorder { alone: None, ..recorder() })], [3, 0]);
 }
 
 #[test]

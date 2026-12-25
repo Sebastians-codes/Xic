@@ -42,6 +42,26 @@ pub struct Recorder {
     /// Whose sound: "all", "game" or "off".
     pub sound: String,
     pub microphone: bool,
+    /// How sound alone is kept, by an xic that can.
+    pub alone: Option<Alone>,
+}
+
+/// The last seconds of all sound, kept whether there is a game or not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Alone {
+    pub on: bool,
+    pub key: String,
+    pub microphone: bool,
+}
+
+impl Recorder {
+    pub fn key_of(&self, which: Keyed) -> Option<&str> {
+        match which {
+            Keyed::Clip => Some(&self.key),
+            Keyed::Record => self.record.as_deref(),
+            Keyed::Sound => self.alone.as_ref().map(|a| a.key.as_str()),
+        }
+    }
 }
 
 /// Where everything is, for a screen, a tab and a clip.

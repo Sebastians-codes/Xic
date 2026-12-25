@@ -149,11 +149,13 @@ impl Model {
         let (style, text) = match kind {
             LabelKind::Question => (Style::Question, "What do you want to record?".into()),
             LabelKind::Share => (Style::Question, "What do you want to share?".into()),
+            LabelKind::Screens if self.labels.iter().any(|l| l.0 == LabelKind::Sound) => (Style::Heading, "Screen or sound".into()),
             LabelKind::Screens => (Style::Heading, "Screen".into()),
             LabelKind::Windows => (Style::Heading, "Windows".into()),
             LabelKind::Screen if several => (Style::Card, format!("Whole screen, {name}")),
             LabelKind::Screen => (Style::Card, "Whole screen".into()),
             LabelKind::Area => (Style::Card, "Select an area".into()),
+            LabelKind::Sound => (Style::Card, "Only sound".into()),
             LabelKind::Hint => (Style::Hint, "Drag over what to record, or click a window. Esc cancels".into()),
             _ => (Style::Card, String::new()),
         };

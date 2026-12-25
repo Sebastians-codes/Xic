@@ -44,6 +44,9 @@ clip-megabits|40|number 10 100 10
 clip-rate|60|choice 30 60 120
 clip-sound|all|choice all game off
 clip-microphone|off|choice off on
+sound-clips|off|choice off on
+sound-key|Mod+Shift+A|text
+sound-microphone|off|choice off on
 game-mode|on|choice off on
 game-notifications|on|choice off on
 game-night-light|on|choice off on

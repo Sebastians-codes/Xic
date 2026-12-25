@@ -254,6 +254,22 @@ fn asked_what_to_share_the_question_has_the_app_that_asks() {
 }
 
 #[test]
+fn sound_alone_is_among_what_can_be_recorded() {
+    // Asked for in an older version, xic would leave out what is new.
+    assert_eq!(super::VERSION, <super::protocol::xic_shell_v1::XicShellV1 as Proxy>::interface().version);
+    let mut fake = two_windows();
+    let at = [10, 20, 300, 44];
+    let mut said = |kinds: &[LabelKind]| {
+        let labels = kinds.iter().map(|k| label(*k, "", at));
+        fake.tell(&[vec![choice("DP-1")], labels.collect(), vec![done()]].concat());
+        let cards = fake.app.backend.as_ref().unwrap().cards();
+        cards.titles.iter().map(|t| t.title.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(said(&[LabelKind::Screens, LabelKind::Area, LabelKind::Sound]), ["Screen or sound", "Select an area", "Only sound"]);
+    assert_eq!(said(&[LabelKind::Screens, LabelKind::Area]), ["Screen", "Select an area"]);
+}
+
+#[test]
 fn a_waiter_is_woken_once_xic_says_the_screen_is_locked() {
     let mut fake = two_windows();
     // The event decodes, and changes nothing the bar shows.

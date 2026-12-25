@@ -15,6 +15,9 @@ const TITLE: i32 = 30;
 const WIDEST: i32 = 300;
 const NARROWEST: i32 = 72;
 const LESS: i32 = 12;
+/// Tiles are made this narrow for the screens and what stands beside them to be
+/// one row.
+const FOR_ONE_ROW: i32 = 200;
 /// The panel is no wider than this, nor than this part of the monitor.
 const PANEL: i32 = 1240;
 const PART: (i32, i32) = (9, 10);
@@ -26,6 +29,8 @@ pub enum Thing<W> {
     Monitor(u32),
     /// A part of a monitor, yet to be drawn.
     Area,
+    /// Only what is heard.
+    Sound,
     Window(W),
 }
 
@@ -70,8 +75,9 @@ pub struct Choice<W> {
 /// What there is to choose among.
 pub struct Offered<W> {
     pub monitors: Vec<u32>,
-    /// A part of a monitor.
+    /// A part of a monitor, and only what is heard.
     pub area: bool,
+    pub sound: bool,
     pub windows: Vec<W>,
 }
 
@@ -133,6 +139,7 @@ impl<W: Copy + PartialEq> Choice<W> {
         let monitors = offered.monitors.iter();
         let mut screens: Vec<Thing<W>> = monitors.map(|&m| Thing::Monitor(m)).collect();
         screens.extend(offered.area.then_some(Thing::Area));
+        screens.extend(offered.sound.then_some(Thing::Sound));
         let windows = offered.windows.iter();
         let windows: Vec<_> = windows.map(|&w| Thing::Window(w)).collect();
         let part = |v: i32| v * PART.0 / PART.1;
@@ -140,9 +147,12 @@ impl<W: Copy + PartialEq> Choice<W> {
             w: part(size.w).min(PANEL),
             h: part(size.h),
         };
-        let mut widths = (NARROWEST..=WIDEST).rev().step_by(LESS as usize);
+        let widths = || (NARROWEST..=WIDEST).rev().step_by(LESS as usize);
         let fits = |g: &Grid| g.height(screens.len(), windows.len()) <= room.h;
-        let fitting = widths.find_map(|w| Some(Grid::of(w, room)).filter(fits));
+        let one_row = |g: &Grid| g.width >= FOR_ONE_ROW && g.rows(screens.len()) <= 1;
+        let mut grids = widths().map(|w| Grid::of(w, room));
+        let fitting = grids.find(|g| fits(g) && one_row(g));
+        let fitting = fitting.or_else(|| widths().map(|w| Grid::of(w, room)).find(fits));
         let grid = fitting.unwrap_or_else(|| Grid::of(NARROWEST, room));
         let mut shown = windows.len();
         while shown > 0 && grid.height(screens.len(), shown) > room.h {
@@ -293,6 +303,7 @@ mod tests {
         Offered {
             monitors: monitors.to_vec(),
             area: true,
+            sound: true,
             windows: windows.collect(),
         }
     }
@@ -320,7 +331,7 @@ mod tests {
                         && r.bottom() <= of.bottom()
                 };
                 assert!(inside(c.panel, Rect::new(0, 0, size.w, size.h)));
-                assert!(c.tiles.len() > 2 || windows == 0);
+                assert!(c.tiles.len() > 3 || windows == 0);
                 for (i, tile) in c.tiles.iter().enumerate() {
                     assert!(
                         inside(tile.whole(), c.panel),
@@ -331,8 +342,20 @@ mod tests {
                 }
             }
         }
-        assert_eq!(choice(5).tiles.len(), 8);
+        assert_eq!(choice(5).tiles.len(), 9);
         assert_eq!(choice(0).headings.1, None);
+    }
+
+    #[test]
+    fn screens_and_what_is_beside_them_are_one_row_while_they_are_large_enough() {
+        for (monitors, windows, rows) in [(1, 0, 1), (2, 5, 1), (3, 2, 1), (8, 2, 2)] {
+            let numbers: Vec<_> = (1..=monitors).collect();
+            let c = Choice::new(1, SIZE, &all(&numbers, 0..windows));
+            let screens = c.tiles.iter().take(monitors as usize + 2);
+            let mut lines: Vec<_> = screens.map(|t| t.picture.loc.y).collect();
+            lines.dedup();
+            assert_eq!(lines.len(), rows, "{monitors}");
+        }
     }
 
     #[test]
@@ -352,7 +375,7 @@ mod tests {
     #[test]
     fn a_click_takes_a_tile_and_one_that_slips_off_takes_none() {
         let mut c = choice(2);
-        let on = middle(c.tiles[4].picture);
+        let on = middle(c.tiles[5].picture);
         assert_eq!(c.moved(on), Answer::Changed);
         assert_eq!(c.button(true, Some(on), true), Answer::Stay);
         assert_eq!(
@@ -399,7 +422,7 @@ mod tests {
     #[test]
     fn windows_alone_have_no_heading_of_screens_and_room_for_the_question() {
         let mut offered = all(&[], 0..1);
-        offered.area = false;
+        (offered.area, offered.sound) = (false, false);
         let c = Choice::new(7, SIZE, &offered);
         assert!(c.headings.0.is_none() && c.headings.1.is_some());
         assert_eq!(c.tiles.len(), 1);
@@ -423,7 +446,7 @@ mod tests {
         }
         let mut c = choice(2);
         c.unmark();
-        c.moved(middle(c.tiles[3].picture));
+        c.moved(middle(c.tiles[4].picture));
         assert_eq!(c.key(key::ENTER), Answer::Take(Thing::Window(0)));
     }
 

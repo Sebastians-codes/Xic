@@ -3,8 +3,9 @@
 //! when the game is not to be seen. It is a process of its own so that
 //! encoding never holds up a frame, and ends when xic closes its input. The
 //! same with all written down as it comes, for as long as the user wants, is
-//! `xic record` (`record`).
+//! `xic record` (`record`), and both of sound alone `xic sound` (`alone`).
 
+pub mod alone;
 mod file;
 mod hear;
 mod live;
@@ -105,7 +106,11 @@ fn which(sound: &str, voice: &str) -> Result<Option<Which>, String> {
         "all" => true,
         _ => return Err(format!("{sound:?} is not all, game or off")),
     };
-    Ok(Some(Which { all, microphone }))
+    Ok(Some(Which {
+        all,
+        microphone,
+        apart: true,
+    }))
 }
 
 fn game(app_id: &str, process: &str) -> Game {

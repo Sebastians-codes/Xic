@@ -16,6 +16,9 @@ pub enum Tune {
     Rate(u32),
     Sound(ClipSound),
     Microphone(bool),
+    Sounds(bool),
+    SoundKey(Shortcut),
+    SoundMicrophone(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,6 +35,11 @@ pub struct Settings {
     pub sound: ClipSound,
     /// With the user's voice.
     pub microphone: bool,
+    /// Sound alone is kept too, game or not, for as long as a clip, and what
+    /// saves it. Whether with the voice holds for all recorded without pictures.
+    pub sounds: bool,
+    pub sound_key: Shortcut,
+    pub sound_microphone: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +53,9 @@ impl Default for Settings {
             rate: config::CLIP_RATE,
             sound: config::CLIP_SOUND,
             microphone: config::CLIP_MICROPHONE,
+            sounds: config::SOUND_CLIPS,
+            sound_key: Shortcut::save_sound(),
+            sound_microphone: config::SOUND_MICROPHONE,
         }
     }
 }
@@ -54,12 +65,19 @@ pub(super) struct Clips {
     pub set: Settings,
     /// The key was pressed.
     pub asked: bool,
+    /// That for sound alone was.
+    pub sound_asked: bool,
 }
 
 impl Clips {
     /// Off, a key without Mod is the programs'.
     pub fn takes(&self, code: u32, held: crate::input::bindings::Held) -> bool {
         self.set.key.is(code, held) && (self.set.on || held.logo)
+    }
+
+    /// The same of the key for sound alone.
+    pub fn takes_for_sound(&self, code: u32, held: crate::input::bindings::Held) -> bool {
+        self.set.sound_key.is(code, held) && (self.set.sounds || held.logo)
     }
 
     pub fn tune(&mut self, tune: Tune) {
@@ -72,6 +90,9 @@ impl Clips {
             Tune::Rate(rate) => self.set.rate = rate,
             Tune::Sound(sound) => self.set.sound = sound,
             Tune::Microphone(on) => self.set.microphone = on,
+            Tune::Sounds(on) => self.set.sounds = on,
+            Tune::SoundKey(key) => self.set.sound_key = key,
+            Tune::SoundMicrophone(on) => self.set.sound_microphone = on,
         }
     }
 }
@@ -84,6 +105,11 @@ impl Desktop {
     /// Whether a clip was asked for since the last call.
     pub fn take_clip_ask(&mut self) -> bool {
         std::mem::take(&mut self.clips.asked)
+    }
+
+    /// Whether the last sound was asked for since the last call.
+    pub fn take_sound_ask(&mut self) -> bool {
+        std::mem::take(&mut self.clips.sound_asked)
     }
 
     /// Whether `window` is still a client's.

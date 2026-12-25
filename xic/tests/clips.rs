@@ -1,6 +1,9 @@
-//! When a game's last seconds are kept, and when they are saved.
+//! When a game's last seconds are kept, and those of all sound, and when they
+//! are saved.
 
 mod client;
+
+use std::time::Duration;
 
 use client::{TestClient, Window, screen};
 use wire::proto::xdg_toplevel;
@@ -157,4 +160,44 @@ fn asked_with_no_game_or_switched_off_the_user_is_told_why() {
     // Off, the key is the programs' again.
     p.press(F9);
     assert_eq!(p.started("No clip saved").len(), 1);
+}
+
+#[test]
+fn sound_is_kept_from_when_it_is_switched_on_without_any_game() {
+    let mut p = played();
+    assert!(p.started("sound").is_empty(), "off from the start");
+    p.set("sound-clips", "on");
+    p.set("sound-key", "F9");
+    assert_eq!(p.started("sound")[0][2..], ["keep", "30", "off"]);
+    p.press(F9);
+    p.open("firefox", false);
+    // A game changes nothing about it, nor does the lock.
+    p.open("steam_app_1", true);
+    p.server.cover();
+    p.server.turn(Some(Duration::ZERO)).unwrap();
+    assert_eq!(p.server.sound_orders(), Some(&[SAVE][..]));
+    assert_eq!(p.started("sound").len(), 1);
+    assert!(p.started("clip").is_empty() && p.started("No sound saved").is_empty());
+}
+
+#[test]
+fn sound_kept_otherwise_is_kept_anew_and_off_not_at_all() {
+    let mut p = played();
+    p.set("sound-clips", "on");
+    p.set("clip-seconds", "60");
+    p.set("sound-microphone", "on");
+    p.set("clip-megabits", "20");
+    let started = p.started("sound");
+    let told: Vec<_> = started.iter().map(|args| args[3..].join(" ")).collect();
+    assert_eq!(told, ["30 off", "60 off", "60 on"]);
+    p.set("sound-clips", "off");
+    assert_eq!(p.server.sound_orders(), None);
+    // The key is the programs' again, but one with Mod says why.
+    p.set("sound-key", "F9");
+    p.press(F9);
+    assert!(p.started("No sound saved").is_empty());
+    p.set("sound-key", "Mod+Shift+A");
+    p.server.input(Input::Backend(Event::Modifiers(64 | 1)));
+    p.press(30);
+    assert_eq!(p.started("No sound saved").len(), 1);
 }

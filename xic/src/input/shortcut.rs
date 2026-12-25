@@ -140,6 +140,14 @@ impl Shortcut {
         }
     }
 
+    /// Mod+Shift+A, for audio.
+    pub const fn save_sound() -> Self {
+        Shortcut {
+            code: key::A,
+            ..Self::save_clip()
+        }
+    }
+
     /// `None` for what names no key, would take a key from typing, or is a
     /// bind of xic's already.
     pub fn parse(text: &str) -> Option<Self> {
@@ -205,6 +213,7 @@ mod tests {
             "Ctrl+Shift+S",
             "Mod+Shift+P",
             "Mod+Shift+R",
+            "Mod+Shift+A",
             "Mod+G",
         ] {
             let read = Shortcut::parse(text).unwrap_or_else(|| panic!("{text}"));

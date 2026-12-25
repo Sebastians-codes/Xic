@@ -37,6 +37,10 @@ pub const CLIP: &[&str] = &["/proc/self/exe", "clip"];
 /// sound, whether with the microphone, and the window's app id, process and
 /// title.
 pub const RECORD: &[&str] = &["/proc/self/exe", "record"];
+/// Keeps the last seconds of all sound, or records it, with no pictures: this
+/// same program, told `keep` and how many seconds, or `record`, and whether
+/// with the microphone.
+pub const SOUND: &[&str] = &["/proc/self/exe", "sound"];
 /// Tells the user of a clip. Critical, or it would be held back until the game
 /// is over; it goes by itself.
 pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical", "-t", "3000"];
@@ -52,6 +56,10 @@ pub const CLIP_RATES: [u32; 3] = [30, 60, 120];
 /// chosen from later, only the game's, or none; and the user's voice.
 pub const CLIP_SOUND: ClipSound = ClipSound::All;
 pub const CLIP_MICROPHONE: bool = false;
+/// Whether sound alone is kept all the time, game or not, and the user's voice
+/// with it, which some headsets have worse sound for.
+pub const SOUND_CLIPS: bool = false;
+pub const SOUND_MICROPHONE: bool = false;
 /// Tracks of sound a clip has at most: the game's, the microphone's, one each
 /// for other programs, and the last for those too many.
 pub const CLIP_TRACKS: usize = 8;

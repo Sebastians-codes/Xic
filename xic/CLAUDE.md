@@ -437,6 +437,14 @@ thread writes it (`record/writer.rs`), as a write can block for most of a
 second. A picture that stays is encoded again ten times a second
 (`Encoder::again`): what seeks in or cuts the file starts at a picture.
 
+`xic sound` (`backend/clip/alone.rs`) is both without pictures: `keep` runs
+for as long as `sound-clips` is on (`event_loop/game/sound.rs`), `record` as
+`xic record` does. It hears as clips do, on two tracks instead of eight
+(`Which::apart`), which it adds up into a WAV (`clip::wav`). Its connection has
+no rights and says nothing: that it closes is how xic knows it ended. The
+keeper finds the sound server again by itself (`Hearing::over`), so xic starts
+it anew only when it is asked for sound and does not answer.
+
 ## Opening windows again
 
 `reopen/` is pure: the note's text, which programs start (`plan.rs`), when

@@ -152,6 +152,26 @@ the M2 layout spec and the default `config.rs`.
   60, and never more pictures than it shows.
 - Asked for with nothing kept, a message says why.
 
+## Sound alone
+
+- With `sound-clips` on (off from the start), the last `clip-seconds` of all
+  sound are kept in memory all the time: with a game or none, behind the lock
+  too. `sound-key` (Mod+Shift+A, or any key as `clip-key` is) saves them up to
+  the press; choosing one in xlip switches it on.
+- The record key's panel has a tile for it as well: all that is heard is then
+  recorded until that ends as other recordings do, only not by the lock.
+- All programs are together on it, and the microphone only with
+  `sound-microphone` on. That one is apart from clips' as it would always
+  listen, and some headsets sound worse while their microphone is open.
+- It is a WAV file in `~/Music/Recordings`, named by the time, where xlip finds
+  it among the songs to put under a video. A recording is a whole file at any
+  moment, up to the last second, and ends by itself after six hours or with the
+  disk nearly full.
+- What is saved begins with the first sound there is. Without any nothing is
+  saved, and a message says so. No sound server, or a new one: it is tried
+  again every five seconds.
+- While nothing plays, nothing runs.
+
 ## Sharing the screen
 
 - An app that wants to share the screen has the user asked with the panel a
@@ -182,8 +202,9 @@ the M2 layout spec and the default `config.rs`.
   meanwhile do so on the panel. A window taken is gone to. Shares do not
   show the panel.
 - For an area the picture then stands still, as for a screenshot, and a line
-  on it says what to do: a drag takes an area, a click a window. With a fullscreen game in front it is recorded at once, and a message says
-  which key ends it.
+  on it says what to do: a drag takes an area, a click a window.
+- It asks every time, with a fullscreen game in front too. A game has no bar to
+  show the red dot in: a message says which key ends it.
 - A message says when it is saved, or why it is not, over a game too. xic's
   messages go by themselves after 3 s.
 - The key again ends it, as does a click on the red dot the bar shows beside
@@ -330,7 +351,8 @@ window in the scratchpad, where a click on it brings the window.
 | while choosing: ←/→, H/L; Q; Esc | step; close the chosen window; stay |
 | Mod+Tab | the overview |
 | Mod+Shift+P (`clip-key`) | save a clip of the game's last seconds |
-| Mod+Shift+R (`record-key`) | record a window, an area or a monitor; again ends it |
+| Mod+Shift+R (`record-key`) | record a window, an area, a monitor or only sound; again ends it |
+| Mod+Shift+A (`sound-key`) | save the last seconds of all sound, with `sound-clips` on |
 | Mod+P | pin a live preview of the focused window, or let it go |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |

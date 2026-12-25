@@ -26,6 +26,8 @@ const QUIET_SINCE: u32 = 9;
 const RECORDING_SINCE: u32 = 10;
 /// And of the panel being about sharing; before, it is about recording.
 const SHARE_SINCE: u32 = 11;
+/// And of recording sound alone; before, that has no name.
+const SOUND_SINCE: u32 = 12;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -98,6 +100,8 @@ pub enum Label {
     /// The monitor of this connector.
     Screen(String),
     Area,
+    /// What stands for sound alone.
+    Sound,
     /// The window of this number.
     Window(u32),
     /// How an area is drawn, while one is.
@@ -290,6 +294,8 @@ fn tell_choice(
             Label::Windows => (label_kind::WINDOWS, 0, ""),
             Label::Screen(name) => (label_kind::SCREEN, 0, &**name),
             Label::Area => (label_kind::AREA, 0, ""),
+            Label::Sound if version < SOUND_SINCE => continue,
+            Label::Sound => (label_kind::SOUND, 0, ""),
             Label::Window(window) => (label_kind::WINDOW, *window, ""),
             Label::Hint => (label_kind::HINT, 0, ""),
         };

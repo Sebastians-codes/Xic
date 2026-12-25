@@ -102,6 +102,9 @@ const GROUPS: [Group; 11] = [
         Known { choices: &["30 fps", "60 fps", "120 fps"], ..row("clip-rate", "Smoothness", "pictures a second, from the next game on", "fps frames rate 30 60 120 clip recording") },
         Known { choices: &["Everything", "The game", "Nothing"], ..row("clip-sound", "Sound in clips", "from the next game on", "audio") },
         row("clip-microphone", "Your voice too", "on a track of its own", "clip microphone audio"),
+        row("sound-clips", "Always keep the last seconds of all sound", "in a game or not; a key saves them, for a video", "audio record only replay xlip"),
+        row("sound-key", "Key that saves the sound", "", "audio shortcut replay"),
+        row("sound-microphone", "Your voice with that sound", "", "audio microphone"),
     ]),
     (PAGE_XIC, "Drawing", &[
         row("overlay", "Let the screen's hardware help", "it mixes a video or a game in by itself, which saves power", "overlay plane"),

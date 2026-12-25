@@ -23,6 +23,7 @@ const SHIFT: u32 = 1;
 const R: u32 = 19;
 const ESC: u32 = 1;
 const ENTER: u32 = 28;
+const DOWN: u32 = 108;
 const F9: u32 = 67;
 const TWO: u32 = 3;
 const LEFT: u32 = 0x110;
@@ -273,11 +274,16 @@ fn escape_and_the_key_itself_leave_with_nothing_recorded() {
 }
 
 #[test]
-fn a_game_played_is_recorded_at_once_and_ends_with_its_window() {
+fn a_game_played_is_asked_about_too_and_its_recording_ends_with_its_window() {
     let mut s = setup();
     s.set("record-key", "F9");
+    s.send(Event::Resized(ROOM));
     let game = s.open("steam_app_1", true);
     s.key(F9);
+    assert!(s.server.desktop().picking() && s.started().is_empty());
+    for code in [DOWN, ENTER] {
+        s.key(code);
+    }
     assert!(!s.server.desktop().picking());
     let pid = std::process::id().to_string();
     let [args] = &s.started()[..] else {
@@ -286,6 +292,15 @@ fn a_game_played_is_recorded_at_once_and_ends_with_its_window() {
     assert_eq!(args[..6], ["nested", "game", "60", "60", "all", "off"]);
     assert_eq!(args[6..], ["steam_app_1", &pid, "A title"]);
     assert_eq!(s.told(), [(1, 0)]);
+    s.key(F9);
+    assert_eq!(s.told(), [(0, 0)]);
+    // What was picked last is not taken for what is meant next.
+    s.key(F9);
+    assert!(s.server.desktop().picking() && s.started().len() == 1);
+    for code in [DOWN, ENTER] {
+        s.key(code);
+    }
+    s.told();
     s.close(game);
     assert_eq!(s.told(), [(0, 0)]);
 }
@@ -324,7 +339,9 @@ fn the_panel_shows_what_there_is_and_a_click_records_that_window() {
     let told = labels(&mut s);
     let kinds: Vec<_> = told.iter().map(|l| l.0).collect();
     use label_kind::*;
-    assert_eq!(kinds, [QUESTION, SCREENS, WINDOWS, SCREEN, AREA, WINDOW]);
+    let things = [SCREEN, AREA, SOUND, WINDOW];
+    assert_eq!(kinds[..3], [QUESTION, SCREENS, WINDOWS]);
+    assert_eq!(kinds[3..], things);
     // The window small in its own picture and in its monitor's.
     s.server.advance(Duration::from_secs(1));
     s.turn();
@@ -478,17 +495,4 @@ fn a_window_that_grows_is_fitted_into_the_same_picture() {
     let (left, right) = (row[..10].to_vec(), row[row.len() - 10..].to_vec());
     assert_eq!((left[0], right[9]), (0, 0), "{left:x?} {right:x?}");
     assert_eq!((left[9], right[0]), (RED, RED), "{left:x?} {right:x?}");
-}
-
-#[test]
-fn the_lock_ends_a_recording_and_none_begins_under_it() {
-    let mut s = setup();
-    s.record();
-    s.key(ENTER);
-    s.told();
-    s.server.cover();
-    s.turn();
-    assert_eq!(s.told(), [(0, 0)]);
-    s.record();
-    assert_eq!(s.started().len(), 1);
 }

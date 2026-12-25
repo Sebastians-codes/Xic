@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="11">
+  <interface name="xic_shell_v1" version="12">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -285,6 +285,7 @@
       <entry name="window" value="5" summary="under a window's picture"/>
       <entry name="hint" value="6" summary="how an area is drawn"/>
       <entry name="share" value="7" since="11" summary="the heading when something is to be shared"/>
+      <entry name="sound" value="8" since="12" summary="under what stands for sound alone"/>
     </enum>
 
     <event name="choice" since="10">

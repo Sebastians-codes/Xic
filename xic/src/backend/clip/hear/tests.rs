@@ -62,6 +62,7 @@ fn each_program_is_on_its_own_track_without_a_gap() {
     let which = Which {
         all: true,
         microphone: false,
+        apart: true,
     };
     let hearing = Hearing::begin(socket, game, "A game", which, 5).unwrap();
     let length = Duration::from_millis(500);

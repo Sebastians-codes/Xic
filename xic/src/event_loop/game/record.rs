@@ -2,7 +2,8 @@
 //! is the program that keeps clips (`backend/clip/record.rs`), told to write
 //! down all it captures; it is shown only what is to be recorded, and ends
 //! the video when nobody holds the other end of its input any more. The video
-//! ends with the window it is of, and with the lock.
+//! ends with the window it is of, and with the lock. One of sound alone
+//! (`backend/clip/alone.rs`) goes on behind the lock: it shows nothing.
 
 use std::io;
 
@@ -28,6 +29,8 @@ struct Running {
     _link: Link,
     client: Option<ClientId>,
     window: Option<WindowId>,
+    /// Nothing is seen of it.
+    sound: bool,
 }
 
 #[derive(Default)]
@@ -61,19 +64,31 @@ impl EventLoop {
         let over = self.gaming.recorder.running.as_ref().is_some_and(|r| {
             let gone = r.client.is_some_and(|c| self.server.client(c).is_none());
             let closed = r.window.is_some_and(|w| !self.desktop.has_window(w));
-            gone || closed || self.server.locked()
+            gone || closed || (self.server.locked() && !r.sound)
         });
         let ask = self.desktop.take_record_ask();
         if over || ask == Some(Ask::Stop) {
             self.gaming.recorder.running = None;
             self.desktop.set_recording(false);
         }
-        if let Some(Ask::Start(what)) = ask
-            && self.gaming.recorder.running.is_none()
-            && !self.server.locked()
-            && let Some(order) = self.to_record(what)
-        {
-            self.start_recording(&order);
+        if self.gaming.recorder.running.is_some() || self.server.locked() {
+            return;
+        }
+        match ask {
+            Some(Ask::Start(what)) => {
+                if let Some(order) = self.to_record(what) {
+                    self.start_recording(&order);
+                }
+            }
+            Some(Ask::Sound) => {
+                let voice = self.desktop.clips().sound_microphone;
+                let mut argv = config::SOUND.to_vec();
+                argv.extend(["record", if voice { "on" } else { "off" }]);
+                if self.run_or_say(&argv, None) && self.desktop.fullscreen_focus().is_some() {
+                    self.say_what_ends_it();
+                }
+            }
+            Some(Ask::Stop) | None => {}
         }
     }
 
@@ -141,37 +156,50 @@ impl EventLoop {
         argv.extend([order.connector.as_str(), order.kind.word()]);
         argv.extend([megabits.as_str(), &rate, sound.word(), voice]);
         argv.extend([app_id.as_str(), &process, &title]);
-        if let Err(error) = self.run_recorder(&argv, order) {
-            crate::log!(Level::Warn, "nothing is recorded: {error}");
-            self.gaming.recorder.running = None;
-            self.desktop.set_recording(false);
-            self.say(
-                "Not recording",
-                "The recorder does not start: xic's log says why.",
-            );
-            return;
-        }
-        if order.kind == Kind::Game {
-            // Over a game there is no bar to see it in.
-            let key = format!("{} ends it.", set.record_key);
-            self.say("Recording", &key);
+        if self.run_or_say(&argv, Some(order)) && order.kind == Kind::Game {
+            self.say_what_ends_it();
         }
     }
 
-    fn run_recorder(&mut self, argv: &[&str], order: &Order) -> io::Result<()> {
+    /// Over a game there is no bar to see it in.
+    fn say_what_ends_it(&mut self) {
+        let key = format!("{} ends it.", self.desktop.clips().record_key);
+        self.say("Recording", &key);
+    }
+
+    /// Whether `argv` runs, to record `order` or sound alone; else the user
+    /// hears of it.
+    fn run_or_say(&mut self, argv: &[&str], order: Option<&Order>) -> bool {
+        let Err(error) = self.run_recorder(argv, order) else {
+            return true;
+        };
+        crate::log!(Level::Warn, "nothing is recorded: {error}");
+        self.gaming.recorder.running = None;
+        self.desktop.set_recording(false);
+        self.say(
+            "Not recording",
+            "The recorder does not start: xic's log says why.",
+        );
+        false
+    }
+
+    fn run_recorder(&mut self, argv: &[&str], order: Option<&Order>) -> io::Result<()> {
         let (link, socket) = self.start_recorder(NAME, argv)?;
         // Known of first: taking in its connection comes by here again.
         self.gaming.recorder.running = Some(Running {
             _link: link,
             client: None,
-            window: order.window,
+            window: order.and_then(|o| o.window),
+            sound: order.is_none(),
         });
         self.desktop.set_recording(true);
         let Some(socket) = socket else {
             return Ok(());
         };
-        let client = self.connect_as(socket, Trust::Portal)?;
-        if let Some(view) = order.view {
+        // Who only listens captures nothing.
+        let trust = order.map_or(Trust::Untrusted, |_| Trust::Portal);
+        let client = self.connect_as(socket, trust)?;
+        if let Some(view) = order.and_then(|o| o.view) {
             self.server.show_only(client, view);
         }
         if let Some(running) = &mut self.gaming.recorder.running {

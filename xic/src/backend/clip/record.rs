@@ -372,7 +372,7 @@ fn record(wanted: &Wanted) -> io::Result<(PathBuf, Option<io::Error>)> {
     let mut live = Live::open(socket, &wanted.connector, true, bits, wanted.rate)?;
     let hearing = hearing(wanted.sound, &wanted.game, &wanted.title, KEPT);
     let hearing = hearing.as_ref();
-    let path = file::free(&file::folder()?, &wanted.title, &local())?;
+    let path = file::free(&file::folder()?, &wanted.title, &local(), "mp4")?;
     let mut taking = Taking {
         pictures: Vec::new(),
         bytes: Vec::new(),

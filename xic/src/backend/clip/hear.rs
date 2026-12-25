@@ -4,7 +4,7 @@
 //! have no clips.
 
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -28,6 +28,18 @@ pub struct Which {
     /// Every program, each on its track; else only the game.
     pub all: bool,
     pub microphone: bool,
+    /// Each on a track of its own; else all are the first, and there is one
+    /// more for the microphone.
+    pub apart: bool,
+}
+
+impl Which {
+    fn tracks(self) -> usize {
+        match self.apart {
+            true => CLIP_TRACKS,
+            false => MICROPHONE + 1,
+        }
+    }
 }
 
 struct Kept {
@@ -71,6 +83,7 @@ impl Listener {
                 let line = playing.process.map(whose::line).unwrap_or_default();
                 let track = match game.is(&line) {
                     true => GAME,
+                    false if which.all && !which.apart => GAME,
                     false if which.all => lock(kept).tracks.of(&whose::name(playing)),
                     false => return None,
                 };
@@ -85,7 +98,7 @@ impl Listener {
         };
         let mut kept = lock(&self.kept);
         if kept.sound.rate() != clock.rate {
-            kept.sound = Sound::new(CLIP_TRACKS, self.seconds, clock.rate);
+            kept.sound = Sound::new(self.which.tracks(), self.seconds, clock.rate);
         }
         kept.sound.push(clock.at, clock.frames, sides);
         Ok(())
@@ -102,9 +115,9 @@ impl Hearing {
         seconds: usize,
     ) -> io::Result<Self> {
         let microphone = which.microphone.then_some(MICROPHONE as u32);
-        let ears = Ears::new(server, "xic-clip", CLIP_TRACKS as u32, microphone)?;
+        let ears = Ears::new(server, "xic-clip", which.tracks() as u32, microphone)?;
         let kept = Arc::new(Mutex::new(Kept {
-            sound: Sound::new(CLIP_TRACKS, seconds, USUAL_RATE),
+            sound: Sound::new(which.tracks(), seconds, USUAL_RATE),
             tracks: Tracks::new(title),
         }));
         let mut listener = Listener {
@@ -121,7 +134,7 @@ impl Hearing {
                 crate::log!(Level::Debug, "the sound's thread stays as it is: {error}");
             }
             if let Err(error) = listener.run(theirs.into()) {
-                crate::log!(Level::Warn, "clips go on without sound: {error}");
+                crate::log!(Level::Warn, "no more sound is heard: {error}");
             }
         })?;
         Ok(Hearing {
@@ -129,6 +142,16 @@ impl Hearing {
             end: Some(ours),
             thread: Some(thread),
         })
+    }
+
+    /// Whether nothing more will be heard: the sound server is gone.
+    pub fn over(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Readable once it is [`over`](Self::over), or about to be.
+    pub fn ending(&self) -> Option<BorrowedFd<'_>> {
+        self.end.as_ref().map(AsFd::as_fd)
     }
 
     /// What comes from now on is not of what was kept last.
@@ -148,7 +171,7 @@ impl Hearing {
     /// `frames` of each track there can be from `from` on, `rate` a second
     /// whatever the graph's is now.
     pub fn part(&self, from: Duration, frames: usize, rate: u32) -> Vec<Vec<clip::sound::Frame>> {
-        let tracks = 0..CLIP_TRACKS;
+        let tracks = 0..lock(&self.kept).sound.tracks();
         let one = |track| {
             let kept = lock(&self.kept);
             let own = kept.sound.rate();
