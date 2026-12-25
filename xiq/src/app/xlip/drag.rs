@@ -1,13 +1,17 @@
 //! Giving a clip to another program: dragged onto its window, or copied.
 
 use std::io::Write;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::WlDataOffer;
 use wayland_client::protocol::wl_data_source::{self, WlDataSource};
 use wayland_client::{event_created_child, Connection, Dispatch, Proxy};
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::{self, ExtDataControlDeviceV1};
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_source_v1::{self, ExtDataControlSourceV1};
 
 use super::*;
 
@@ -31,6 +35,27 @@ impl std::ops::Drop for Dragged {
     }
 }
 
+/// A clip on the clipboard, until something else is.
+pub struct Copied {
+    device: ExtDataControlDeviceV1,
+    source: ExtDataControlSourceV1,
+}
+
+impl std::ops::Drop for Copied {
+    fn drop(&mut self) {
+        self.source.destroy();
+        self.device.destroy();
+    }
+}
+
+/// Writes the link into `fd`. One short line into an empty pipe: whoever does
+/// not read it must not hold the shell up.
+fn hand_over(uri: &str, fd: OwnedFd) {
+    // SAFETY: sets a flag of a descriptor we were just given.
+    unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    let _ = std::fs::File::from(fd).write_all(format!("{uri}\r\n").as_bytes());
+}
+
 /// `path` as a link other programs open.
 pub fn uri(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
@@ -45,8 +70,8 @@ pub fn uri(path: &Path) -> String {
 }
 
 impl AppState {
-    /// The pointer takes `path` along until the button is let go. xlip gets
-    /// out of the way of what it is to be dropped on.
+    /// The pointer takes `path` along until the button is let go. xlip is out
+    /// of the way of what it is to be dropped on until then.
     pub(super) fn drag_out(&mut self, path: &Path, still: Option<Pixels>, qh: &QueueHandle<AppState>) -> bool {
         let (Some(manager), Some(seat)) = (&self.xlip.manager, &self.seat) else { return false };
         let device = self.xlip.device.get_or_insert_with(|| manager.get_data_device(seat, qh, ())).clone();
@@ -67,22 +92,19 @@ impl AppState {
             surface.commit();
         }
         self.xlip.dragged = Some(Dragged { source, icon, held: true });
-        self.close_xlip();
+        self.dirty_xlip();
         true
     }
 
-    /// Puts `path` on the clipboard; false without the keyboard, whose key or
-    /// click it has to come of.
+    /// Puts `path` on the clipboard, whoever has the keyboard: a long copy may
+    /// be done once the user works elsewhere. False where that cannot be.
     pub(super) fn offer_file(&mut self, path: &Path) -> bool {
-        let (Some(qh), Some(manager), Some(seat)) = (self.qh.clone(), &self.xlip.manager, &self.seat) else { return false };
-        if !self.xlip.is_open() {
-            return false;
-        }
-        let device = self.xlip.device.get_or_insert_with(|| manager.get_data_device(seat, &qh, ())).clone();
+        let (Some(qh), Some(manager), Some(seat)) = (self.qh.clone(), &self.xlip.clipboard, &self.seat) else { return false };
         let source = manager.create_data_source(&qh, uri(path));
         source.offer(URIS.into());
-        device.set_selection(Some(&source), self.input_serial);
-        // One before is told so (`cancelled`), and goes then.
+        let device = manager.get_data_device(seat, &qh, ());
+        device.set_selection(Some(&source));
+        self.xlip.copied = Some(Copied { device, source });
         true
     }
 
@@ -100,18 +122,10 @@ impl AppState {
 impl Dispatch<WlDataSource, String> for AppState {
     fn event(state: &mut Self, source: &WlDataSource, event: wl_data_source::Event, uri: &String, _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_data_source::Event::Send { fd, .. } => {
-                // One short line into an empty pipe: whoever does not read it
-                // must not hold the shell up.
-                // SAFETY: sets a flag of a descriptor we were just given.
-                unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
-                let _ = std::fs::File::from(fd).write_all(format!("{uri}\r\n").as_bytes());
-            }
+            wl_data_source::Event::Send { fd, .. } => hand_over(uri, fd),
             wl_data_source::Event::Cancelled | wl_data_source::Event::DndFinished => {
-                match state.xlip.dragged.as_ref().is_some_and(|d| d.source == *source) {
-                    true => state.xlip.dragged = None,
-                    // Something else was copied.
-                    false => source.destroy(),
+                if state.xlip.dragged.as_ref().is_some_and(|d| d.source == *source) {
+                    state.xlip.dragged = None;
                 }
             }
             // The picture goes as it is let go; the source once it was read.
@@ -125,6 +139,39 @@ impl Dispatch<WlDataSource, String> for AppState {
             _ => {}
         }
     }
+}
+
+impl Dispatch<ExtDataControlSourceV1, String> for AppState {
+    fn event(state: &mut Self, source: &ExtDataControlSourceV1, event: ext_data_control_source_v1::Event, uri: &String, _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            ext_data_control_source_v1::Event::Send { fd, .. } => hand_over(uri, fd),
+            // Something else was copied.
+            ext_data_control_source_v1::Event::Cancelled if state.xlip.copied.as_ref().is_some_and(|c| c.source == *source) => state.xlip.copied = None,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtDataControlDeviceV1, ()> for AppState {
+    fn event(_: &mut Self, _: &ExtDataControlDeviceV1, event: ext_data_control_device_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        // What others copy is none of our business: each offer goes at once.
+        match event {
+            ext_data_control_device_v1::Event::Selection { id: Some(offer) } | ext_data_control_device_v1::Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
+            _ => {}
+        }
+    }
+
+    event_created_child!(AppState, ExtDataControlDeviceV1, [
+        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+    ]);
+}
+
+impl Dispatch<ExtDataControlOfferV1, ()> for AppState {
+    fn event(_: &mut Self, _: &ExtDataControlOfferV1, _: <ExtDataControlOfferV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<ExtDataControlManagerV1, ()> for AppState {
+    fn event(_: &mut Self, _: &ExtDataControlManagerV1, _: <ExtDataControlManagerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
 impl Dispatch<WlDataDevice, ()> for AppState {

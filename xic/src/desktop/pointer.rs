@@ -21,6 +21,12 @@ impl Desktop {
         self.grabbed = grabbed;
     }
 
+    /// Whether moving the mouse gives the focus as things are.
+    pub fn mouse_gives_focus(&self) -> bool {
+        let held = self.grabbed || self.pin_held() || self.drag_cursor().is_some();
+        self.follows_mouse && !held && !self.switcher.active()
+    }
+
     pub(super) fn lose_pointer(&mut self) {
         self.cancel_drag();
         (self.pointer, self.over, self.hovered) = (None, None, None);

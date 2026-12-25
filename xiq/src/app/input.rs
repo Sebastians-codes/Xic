@@ -260,7 +260,24 @@ impl AppState {
         if kind == Kind::Dock {
             self.dirty_dock();
         }
+        if kind == Kind::Xlip {
+            self.xlip_refresh();
+        }
         self.update_open();
+    }
+
+    /// The keyboard is on the surface `id` of ours.
+    pub fn keyboard_entered(&mut self, id: Option<u32>) {
+        self.keys_on = id;
+        if self.xlip_has_keys() {
+            self.xlip_refresh();
+        }
+    }
+
+    pub fn keyboard_left(&mut self) {
+        self.keyboard.leave();
+        self.xlip_left();
+        self.keys_on = None;
     }
 
     /// Pointer left one of our surfaces.

@@ -199,6 +199,111 @@ fn what_was_paused_before_or_during_a_drag_stays_so() {
     }
 }
 
+/// The keyboard is on xlip, or on another surface of ours.
+fn keys_on(app: &mut AppState, kind: Kind) {
+    app.keyboard_entered(Some(sid(0, kind)));
+}
+
+#[test]
+fn accepts_keys_only_while_it_has_the_keyboard() {
+    let mut app = app(1);
+    app.show_tab(Tab::Edit);
+    let tab = |app: &AppState| app.xlip.panel.as_ref().unwrap().tab;
+    app.on_key(Key::Escape);
+    keys_on(&mut app, Kind::W(W::Cal));
+    app.on_key(Key::Escape);
+    assert!(app.xlip.is_open() && tab(&app) == Tab::Edit, "a key pressed elsewhere reached it");
+    keys_on(&mut app, Kind::Xlip);
+    app.on_key(Key::Escape);
+    assert!(app.xlip.is_open() && tab(&app) == Tab::Clips);
+    app.keyboard_left();
+    app.on_key(Key::Escape);
+    assert!(app.xlip.is_open());
+    keys_on(&mut app, Kind::Xlip);
+    app.on_key(Key::Escape);
+    assert!(!app.xlip.is_open());
+}
+
+/// The launcher is typed into though xlip is open, here or on another monitor.
+#[test]
+fn a_launcher_opened_beside_it_has_the_keys() {
+    let mut app = app(1);
+    app.launcher.open = true;
+    keys_on(&mut app, Kind::Launcher);
+    app.on_key(Key::Escape);
+    assert!(app.xlip.is_open() && !app.launcher.open);
+}
+
+#[test]
+fn a_key_that_is_waited_for_is_not_once_the_user_works_elsewhere() {
+    let mut app = app(1);
+    keys_on(&mut app, Kind::Xlip);
+    app.xlip.panel.as_mut().unwrap().keying = Some(false);
+    app.keyboard_left();
+    assert!(app.xlip.panel.as_ref().unwrap().keying.is_none());
+}
+
+#[test]
+fn it_makes_way_for_the_launcher_on_its_monitor_and_comes_back() {
+    let mut app = app(1);
+    app.play();
+    app.launcher.open = true;
+    app.l_out = Some(1);
+    assert!(!app.xlip_active());
+    app.step_xlip(1.0);
+    assert!(app.xlip.is_open(), "it was on another monitor");
+    app.l_out = Some(0);
+    assert!(app.xlip_active());
+    for _ in 0..3 {
+        app.step_xlip(1.0);
+    }
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!(!app.xlip.is_open() && !p.playing && p.ext.value() == 0.0);
+    assert!(!app.xlip_active(), "awake for nothing");
+    app.launcher.open = false;
+    assert!(app.xlip_active());
+    for _ in 0..3 {
+        app.step_xlip(1.0);
+    }
+    assert!(app.xlip.is_open() && app.xlip.panel.as_ref().unwrap().ext.value() == 1.0 && !app.xlip_active());
+}
+
+/// Saved while xlip is open, as it may be for a whole evening.
+#[test]
+fn a_clip_saved_meanwhile_is_listed_and_the_open_one_stays_so() {
+    let dir = std::env::current_exe().unwrap().with_file_name(format!("xlip-meanwhile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = |n: u64| {
+        let path = dir.join(format!("Overwatch 2026-12-25 09-05-{n:02}.mp4"));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000 + n)).unwrap();
+        // As if that long had passed since: a folder's time may be coarse.
+        std::fs::File::open(&dir).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000 + n)).unwrap();
+        path
+    };
+    let mut app = AppState::default();
+    app.xlip.panel = Some(Panel::new(0, dir.clone(), HashMap::new()));
+    let open = |app: &AppState| app.xlip.panel.as_ref().unwrap().path().cloned();
+    app.xlip_refresh();
+    assert_eq!(open(&app), None);
+    let first = save(1);
+    app.xlip_refresh();
+    assert_eq!(open(&app), Some(first.clone()));
+    app.xlip.panel.as_mut().unwrap().at = 2.0;
+    save(2);
+    app.xlip_refresh();
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!(p.clips.len() == 2 && p.at == 2.0 && open(&app) == Some(first.clone()));
+    // Taken away by hand, the open one is another.
+    std::fs::remove_file(&first).unwrap();
+    std::fs::File::open(&dir).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    app.xlip_refresh();
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!(p.clips.len() == 1 && p.at == 0.0 && open(&app).is_some_and(|o| o != first));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_size_is_typed_and_taken_back() {
     let mut app = app(1);

@@ -73,6 +73,9 @@ impl AppState {
                 // Version 3: a drag says what it may be.
                 self.xlip.manager = Some(registry.bind(name, version.min(3), qh, ()));
             }
+            "ext_data_control_manager_v1" => {
+                self.xlip.clipboard = Some(registry.bind(name, 1, qh, ()));
+            }
             "zwlr_output_power_manager_v1" => {
                 let there = self.outs.iter().filter(|o| !o.gone).map(|o| (o.global, &o.output));
                 self.power.found(registry.bind(name, 1, qh, ()), there, qh);
@@ -316,15 +319,15 @@ impl Dispatch<WlKeyboard, ()> for AppState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        // We only get keyboard focus on the launcher (the only surface that
-        // asks for it), and only while it is open.
+        // We get the keyboard on the panels that ask for it while they are
+        // open. Most keep it; xlip has it only while the user works in it.
         match event {
             wl_keyboard::Event::Keymap { format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1), fd, size } => {
                 state.keyboard.set_keymap(fd, size);
             }
-            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), serial, .. } => match ks {
+            wl_keyboard::Event::Enter { surface, .. } => state.keyboard_entered(surface.data::<u32>().copied()),
+            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => match ks {
                 wl_keyboard::KeyState::Pressed => {
-                    state.input_serial = serial;
                     // A page capturing the keyboard (Keybinds recording) takes
                     // the raw key as a combo; else it goes to the launcher path.
                     if !state.settings_key_raw(key) && !state.xlip_key_raw(key) {
@@ -340,7 +343,7 @@ impl Dispatch<WlKeyboard, ()> for AppState {
                 state.keyboard.set_modifiers(mods_depressed, mods_latched, mods_locked, group);
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => state.keyboard.set_repeat(rate, delay),
-            wl_keyboard::Event::Leave { .. } => state.keyboard.leave(),
+            wl_keyboard::Event::Leave { .. } => state.keyboard_left(),
             _ => {}
         }
     }
@@ -427,7 +430,7 @@ impl Dispatch<WlPointer, ()> for AppState {
             wl_pointer::Event::Leave { surface, .. } => state.on_leave(surface.data::<u32>().copied()),
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => state.on_motion(surface_x, surface_y),
             wl_pointer::Event::Button { button, state: WEnum::Value(bs), serial, .. } => {
-                (state.press_serial, state.input_serial) = (serial, serial);
+                state.press_serial = serial;
                 // linux/input-event-codes.h
                 const BTN_LEFT: u32 = 0x110;
                 const BTN_RIGHT: u32 = 0x111;

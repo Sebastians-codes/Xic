@@ -343,7 +343,9 @@ impl Server {
         }
         if self.dragging() {
             if self.shared.seat.buttons.is_empty() {
+                let onto = self.dragged_onto();
                 self.drag_release();
+                self.turn_to_drop(onto);
             }
             return;
         }

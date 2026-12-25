@@ -37,7 +37,9 @@ impl AppState {
                 layer.set_layer(Layer::Overlay);
                 layer.set_anchor(Anchor::Bottom);
                 layer.set_exclusive_zone(-1); // over the space bar and dock reserve
-                layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+                // One works beside it: it has the keyboard as it opens, then
+                // as a window does.
+                layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
                 layer.set_size(crate::app::up(w, d.surf.sc()), crate::app::up(h, d.surf.sc()));
                 if d.drawn_h.is_none() {
                     surface.commit();

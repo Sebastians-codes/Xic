@@ -254,6 +254,12 @@ impl Cx<'_> {
             (true, mapped) => {
                 l.mapped = true;
                 news |= !mapped;
+                if !mapped && screen::beside(&l.current) {
+                    // The user asked for it: it has the keyboard as it opens.
+                    let layers = &mut self.shared.layers;
+                    layers.chosen = Some((self.client, l.wl_surface));
+                    layers.under = None;
+                }
             }
             (false, true) => {
                 l.reset();

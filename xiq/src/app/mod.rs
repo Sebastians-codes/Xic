@@ -228,8 +228,8 @@ pub struct AppState {
     pub xlip: xlip::Xlip,
     /// The pointer button pressed last, as the compositor numbers it.
     pub press_serial: u32,
-    /// The same of the key or button pressed last.
-    pub input_serial: u32,
+    /// The surface of ours that has the keyboard, by its id.
+    keys_on: Option<u32>,
     /// The windows the compositor shows as cards, whose titles we draw.
     cards: crate::services::compositor::Cards,
     // ---- dock
@@ -899,6 +899,7 @@ impl AppState {
         self.ticks = self.ticks.wrapping_add(1);
         self.reap();
         self.xlip_tick();
+        self.xlip_refresh();
         // niri / Hyprland follow the theme (rewritten only when it changes).
         self.export_theme();
         if std::mem::take(&mut self.trim_due) {

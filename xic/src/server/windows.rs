@@ -348,6 +348,11 @@ impl Server {
             Order::Focus(window) => {
                 if self.arranged != window {
                     self.shared.seat.turned_to(window.map(|w| w.client));
+                    // Nobody turned to the one that is next as another closed.
+                    let closed = |w| self.surface_of(w).is_none();
+                    if window.is_some() && !self.arranged.is_some_and(closed) {
+                        self.leave_panel();
+                    }
                 }
                 self.arranged = window;
                 if !self.locked() && self.shared.keyboard.is_none() {

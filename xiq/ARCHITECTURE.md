@@ -352,10 +352,16 @@ does. Never start a program for a picture or a sound past it: a drag asks a
 thousand times a second, and one ffmpeg for each once filled the memory. A drag
 along a clip that plays shows stills, and it plays on once let go. ffmpeg is
 also the first to go should memory run out (`command`).
-While a clip is dragged out the panel is out of sight but keeps the keyboard:
-the window under it would else be told of the clipboard in the middle of the
-drag, at which foot crashes. The clipboard is set by xiq itself, as `wl-copy`
-needs the keyboard xlip holds.
+xlip stays open until Escape is pressed in it, while the user works in other
+windows: it takes the keyboard on demand, and a key is its only while it has it
+(`AppState::xlip_has_keys`), never because it is open. So nothing in it may
+count on having the keyboard: the clipboard is set without
+(`ext_data_control_v1`), and clips saved meanwhile are listed as they come
+(`xlip_refresh`). It makes way (`Panel::away`) for the launcher, the wallpaper
+picker and the settings on its monitor, and for what a clip is dragged onto,
+and comes back after. During a drag xic leaves the keyboard with the panel: the
+window under it would else be told of the clipboard in the middle of the drag,
+at which foot crashes.
 
 A copy's exact size (`share.rs`) is stepped or typed after a press on it, which
 takes the keys (`Panel::typing`); without that press digits set it too.

@@ -42,6 +42,11 @@ the M2 layout spec and the default `config.rs`.
   invariant.
 - Focus follows the mouse, but **hovering never scrolls the strip** (niri's
   `max-scroll-amount="0%"`).
+- A panel over the windows that one works beside (a layer surface on the
+  overlay layer with the keyboard on demand, as xlip) has the keyboard as it
+  opens. From then on it is turned to as a window is: with the mouse, a click,
+  or away from it with a key or a window that opens. What takes the keyboard on
+  demand on the other layers, as a widget, gets it of a click alone.
 - View scrolling: a stiff spring (niri: damping 1.0, stiffness 2500), fast
   and without overshoot.
 

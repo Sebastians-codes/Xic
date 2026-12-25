@@ -208,6 +208,12 @@ impl Server {
         }
     }
 
+    /// The client and surface a drag is over.
+    pub(in crate::server) fn dragged_onto(&self) -> Option<(ClientId, u32)> {
+        let over = self.shared.dnd.held.as_ref()?.over.as_ref()?;
+        Some((over.client, over.surface))
+    }
+
     /// The last button was let go, or the host says so: drop, if the target
     /// took it.
     pub(in crate::server) fn drag_release(&mut self) {

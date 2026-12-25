@@ -3,7 +3,7 @@
 
 use layout::{Point, Rect};
 
-use super::arrange::{self, Item};
+use super::arrange::{self, Item, Wanted};
 use crate::render::scene::{Cover, Element, Plane};
 use crate::server::{ClientId, Hit, Server};
 use crate::shell::Parent;
@@ -47,8 +47,26 @@ pub struct Layers {
     covering: Vec<(u32, Cover)>,
     /// What each monitor leaves for its windows, as last arranged.
     pub(super) usable: Vec<(u32, Rect)>,
-    /// The one the user clicked to type into.
-    chosen: Option<(ClientId, u32)>,
+    /// The one the user turned to, to type into.
+    pub(super) chosen: Option<(ClientId, u32)>,
+    /// What the user last moved the mouse over; `None` until they do.
+    pub(super) under: Option<Under>,
+}
+
+/// What the mouse is over, as far as the keyboard goes with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Under {
+    /// A panel one works beside.
+    Panel((ClientId, u32)),
+    Window,
+    Neither,
+}
+
+/// Over everything and with the keyboard on demand: a panel to work beside,
+/// which is turned to as a window is. The other surfaces that take keys on
+/// demand, as a widget on the desktop, get them of a click alone.
+pub(super) fn beside(wanted: &Wanted) -> bool {
+    wanted.layer == 3 && wanted.keyboard == 2
 }
 
 impl Layers {
@@ -311,6 +329,73 @@ impl Server {
         })
     }
 
+    /// The user moved the mouse onto `hit`: from a panel to a window the
+    /// keyboard goes along, and onto a panel. `follows` is whether it is to;
+    /// else it is only noted, so that resting there does nothing afterwards.
+    pub fn turn_with_mouse(&mut self, hit: Option<Hit>, follows: bool) {
+        // Held by a button, the mouse is still where that went down.
+        if self.dragging() || !self.shared.seat.buttons.is_empty() {
+            return;
+        }
+        let under = match hit {
+            Some(hit) if hit.popup => return,
+            Some(hit) => match self.layer_of(hit.client, hit.surface) {
+                Some(item) if beside(&item.wanted) => Under::Panel(name(&item)),
+                Some(_) => Under::Neither,
+                None => Under::Window,
+            },
+            None => Under::Neither,
+        };
+        let layers = &mut self.shared.layers;
+        let before = layers.under.replace(under);
+        if !follows || before.is_none_or(|b| b == under) {
+            return;
+        }
+        match under {
+            Under::Panel(panel) => layers.chosen = Some(panel),
+            Under::Window => self.leave_panel(),
+            Under::Neither => {}
+        }
+    }
+
+    /// The user turned to a window: a panel beside it gives up the keyboard.
+    /// Not while something is dragged: the window it is over would be told of
+    /// the clipboard, which foot 1.x takes for the end of the drag.
+    pub(in crate::server) fn leave_panel(&mut self) {
+        if self.dragging() {
+            return;
+        }
+        let layers = &mut self.shared.layers;
+        let mut all = layers.list.iter();
+        if all.any(|i| Some(name(i)) == layers.chosen && beside(&i.wanted)) {
+            layers.chosen = None;
+        }
+    }
+
+    /// Something was let go over a surface: over a window, it is there that the
+    /// user goes on.
+    pub(in crate::server) fn turn_to_drop(&mut self, onto: Option<(ClientId, u32)>) {
+        if onto.is_some_and(|(client, surface)| self.layer_of(client, surface).is_none()) {
+            self.shared.layers.under = Some(Under::Window);
+            self.leave_panel();
+        }
+    }
+
+    /// Whether there is a panel one works beside.
+    pub fn has_panel(&self) -> bool {
+        let mut all = self.shared.layers.list.iter();
+        all.any(|i| i.mapped && beside(&i.wanted))
+    }
+
+    /// The layer surface that a client's surface is, or is part of.
+    fn layer_of(&self, client: ClientId, surface: u32) -> Option<Item<Key>> {
+        let resources = &self.client(client)?.resources;
+        let root = resources.surfaces.root(resources.surface(surface)?);
+        let mut all = self.shared.layers.list.iter();
+        let found = all.find(|i| i.key.client == client && i.key.surface == root);
+        found.copied()
+    }
+
     /// The user clicked: a layer surface that takes keys gets them, and a
     /// click anywhere else takes them away again. A click in a menu that has
     /// the grab changes nothing.
@@ -318,19 +403,8 @@ impl Server {
         if hit.is_some_and(|h| h.popup && self.shared.grabs.holder() == Some(h.client)) {
             return;
         }
-        let Some(hit) = hit else {
-            self.shared.layers.chosen = None;
-            return;
-        };
-        let client = self.client(hit.client);
-        let root = client.and_then(|c| {
-            let surface = c.resources.surface(hit.surface)?;
-            Some(c.resources.surfaces.root(surface))
-        });
-        let mut all = self.shared.layers.list.iter();
-        let found = all.find(|i| i.key.client == hit.client && Some(i.key.surface) == root);
-        self.shared.layers.chosen = found
-            .filter(|i| i.wanted.keyboard != 0)
-            .map(|i| (i.key.client, i.key.wl_surface));
+        let found = hit.and_then(|hit| self.layer_of(hit.client, hit.surface));
+        let found = found.filter(|i| i.wanted.keyboard != 0);
+        self.shared.layers.chosen = found.as_ref().map(name);
     }
 }

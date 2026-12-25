@@ -136,9 +136,24 @@ impl EventLoop {
         self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
     }
 
-    /// Tells the server of a motion the user made: only such a one lets a
-    /// client take the pointer again after the user took it back.
+    /// Has the keyboard go with the mouse onto a panel one works beside, and
+    /// off it.
+    fn turn_with_mouse(&mut self) {
+        if !self.server.has_panel() || self.server.locked() {
+            return;
+        }
+        let hit = self.desktop.pointer().and_then(|at| self.surface_at(at));
+        let follows = self.desktop.mouse_gives_focus();
+        self.server.turn_with_mouse(hit, follows);
+    }
+
+    /// Tells the server of a motion the user made: only such a one moves the
+    /// keyboard, or lets a client take the pointer again after the user took
+    /// it back.
     pub(super) fn user_moved(&mut self, event: Event) {
+        if matches!(event, Event::Pointer { .. }) {
+            self.turn_with_mouse();
+        }
         let point = match event {
             Event::Pointer { x, y } => Some(Point { x, y }),
             Event::PointerLeft => None,

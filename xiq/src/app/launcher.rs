@@ -67,14 +67,14 @@ impl AppState {
 
     /// A key from the keyboard layer (only meaningful while open).
     pub fn on_key(&mut self, k: Key) {
+        if self.xlip_has_keys() {
+            return self.xlip_key(k);
+        }
         if self.settings.is_some() && !self.launcher.open {
             return self.settings_key(k);
         }
         if self.carousel.is_some() {
             return self.carousel_key(k);
-        }
-        if self.xlip.is_open() {
-            return self.xlip_key(k);
         }
         if !self.launcher.open {
             return;

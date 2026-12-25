@@ -21,9 +21,11 @@ mod view;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use wayland_client::protocol::wl_data_device::WlDataDevice;
 use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
 
 use super::*;
 use crate::launcher::Key;
@@ -115,6 +117,8 @@ pub struct Panel {
     dir: PathBuf,
     /// Newest first.
     clips: Vec<Kept>,
+    /// The folder's time as they were listed: another one is news.
+    listed: Option<SystemTime>,
     /// What all of it takes, copies too.
     bytes: u64,
     sel: usize,
@@ -125,6 +129,8 @@ pub struct Panel {
     glance: Option<Glance>,
     /// How far it has risen.
     ext: Tween,
+    /// It is out of sight for something it was in the way of, and comes back.
+    away: bool,
     opened: Instant,
     ready: bool,
     /// Each clip looked at; `None` for one that is no video.
@@ -195,12 +201,14 @@ impl Panel {
             out,
             dir,
             clips: Vec::new(),
+            listed: None,
             bytes: 0,
             sel: 0,
             pos: Anim::spring(0.0, 220.0, 1.0).with_eps(0.3),
             grid: (648, 662),
             glance: None,
             ext,
+            away: false,
             opened: Instant::now(),
             ready: false,
             found: HashMap::new(),
@@ -367,6 +375,8 @@ impl Panel {
     /// Reads the folder again, keeping to the clip that was open.
     fn list(&mut self, stars: &std::collections::BTreeSet<String>) {
         let open = self.path().cloned();
+        // First: what is saved meanwhile is news again.
+        self.listed = changed(&self.dir);
         self.clips = list(&self.dir, stars);
         gallery::arrange(&mut self.clips);
         let copies: u64 = list(&self.dir.join(COPIES), &Default::default()).iter().map(|c| c.bytes).sum();
@@ -412,6 +422,9 @@ pub struct Xlip {
     swept: Option<Instant>,
     /// A key asked of xic, to be kept once it took it.
     key: Option<(bool, String, Instant)>,
+    /// To put a clip on the clipboard, wherever the keyboard is.
+    pub clipboard: Option<ExtDataControlManagerV1>,
+    copied: Option<drag::Copied>,
     pub manager: Option<WlDataDeviceManager>,
     device: Option<WlDataDevice>,
     dragged: Option<drag::Dragged>,
@@ -545,12 +558,57 @@ impl AppState {
     }
 
     fn close_xlip(&mut self) {
+        self.lower_xlip(false);
+    }
+
+    /// Takes it off the screen, for good or until nothing is in its way.
+    fn lower_xlip(&mut self, away: bool) {
         if let Some(p) = self.xlip.panel.as_mut() {
+            p.away = away;
             p.ext.to(0.0);
             (p.playing, p.resumes, p.hold, p.keying, p.seek, p.glance) = (false, false, None, None, None, None);
         }
         if let Some(w) = &self.xlip.worker {
             w.stop();
+        }
+        self.dirty_xlip();
+    }
+
+    /// Something is to be where xlip is: what a clip is dragged onto, or
+    /// another panel of ours that rises there.
+    fn xlip_in_the_way(&self) -> bool {
+        let held = self.xlip.dragged.as_ref().is_some_and(|d| d.held);
+        let launcher = self.launcher.open.then_some(self.l_out).flatten();
+        let on = |out: Option<usize>| out.is_some_and(|out| self.xlip.on(out));
+        held || on(launcher) || on(self.settings) || on(self.carousel.as_ref().map(|c| c.out))
+    }
+
+    /// Whether what is typed is for xlip: it stays open while the user works
+    /// in something else.
+    pub(super) fn xlip_has_keys(&self) -> bool {
+        self.xlip.is_open() && self.keys_on.is_some_and(|id| unsid(id).1 == Kind::Xlip)
+    }
+
+    /// The user turned to something else: the next key is not xlip's.
+    pub(super) fn xlip_left(&mut self) {
+        if self.xlip.panel.as_mut().is_some_and(|p| p.keying.take().is_some()) {
+            self.dirty_xlip();
+        }
+    }
+
+    /// Lists the clips again if some were saved, or went, since.
+    pub(super) fn xlip_refresh(&mut self) {
+        let Xlip { panel, store, worker, .. } = &mut self.xlip;
+        // Not under a finger: what is held is named by its place in the list.
+        let Some(p) = panel.as_mut().filter(|p| p.hold.is_none() && changed(&p.dir) != p.listed) else { return };
+        let open = p.path().cloned();
+        p.list(&store.stars);
+        if let Some(w) = worker {
+            w.look(p.unseen());
+        }
+        if p.path() != open.as_ref() {
+            let sel = if open.is_none() { p.newest() } else { p.sel };
+            self.select_clip(sel);
         }
         self.dirty_xlip();
     }
@@ -565,7 +623,15 @@ impl AppState {
     pub(super) fn step_xlip(&mut self, dt: f32) -> bool {
         self.wait_for_key();
         self.glance();
+        let in_the_way = self.xlip_in_the_way();
+        if in_the_way && self.xlip.is_open() {
+            self.lower_xlip(true);
+        }
         let Some(p) = self.xlip.panel.as_mut() else { return false };
+        if p.away && !in_the_way {
+            p.away = false;
+            p.ext.to(1.0);
+        }
         if !p.ready {
             p.ready = p.seen() || p.opened.elapsed() >= READY_WAIT;
             if !p.ready {
@@ -573,7 +639,7 @@ impl AppState {
             }
         }
         let moved = p.pos.step(dt) | p.ext.step(dt);
-        if p.ext.target() == 0.0 && !p.ext.is_active() {
+        if p.ext.target() == 0.0 && !p.ext.is_active() && !p.away {
             // Out of sight, it keeps the keyboard until what is dragged is let
             // go: with it a window is told of the clipboard, and foot 1.x takes
             // that for the end of the drag and crashes at the drop.
@@ -614,7 +680,10 @@ impl AppState {
 
     pub(super) fn xlip_active(&self) -> bool {
         let held = self.xlip.dragged.as_ref().is_some_and(|d| d.held);
-        let moves = |p: &Panel| !p.ready || p.pos.is_active() || p.ext.is_active() || p.seek.is_some() || p.closing.is_some() || p.glance.as_ref().is_some_and(|g| g.turn.is_none()) || (p.ext.target() == 0.0 && !held);
+        let in_the_way = self.xlip_in_the_way();
+        let waits = |p: &Panel| p.away || held;
+        let turns = |p: &Panel| if in_the_way { p.ext.target() > 0.0 } else { p.away };
+        let moves = |p: &Panel| turns(p) || !p.ready || p.pos.is_active() || p.ext.is_active() || p.seek.is_some() || p.closing.is_some() || p.glance.as_ref().is_some_and(|g| g.turn.is_none()) || (p.ext.target() == 0.0 && !waits(p));
         self.xlip.key.is_some() || self.xlip.panel.as_ref().is_some_and(moves)
     }
 
@@ -798,7 +867,8 @@ impl AppState {
         if self.offer_file(path) {
             return;
         }
-        // Closed: a program that gets the keyboard for a moment does it.
+        // Where only who has the keyboard may, a program that gets it for a
+        // moment does it.
         self.spawn_detached(&["wl-copy".into(), "-t".into(), "text/uri-list".into(), "--".into(), drag::uri(path)]);
     }
 
@@ -956,6 +1026,7 @@ impl AppState {
     /// xic said something; its settings may be shown here.
     pub(super) fn xlip_heard(&mut self) {
         self.wait_for_key();
+        self.xlip_refresh();
         self.dirty_xlip();
     }
 
@@ -1715,6 +1786,11 @@ impl AppState {
         }
         p.change(|e, _| e.quality = size.map_or(Quality::Best, Quality::Megabytes));
     }
+}
+
+/// When something was last put into a folder, or taken out.
+fn changed(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).and_then(|m| m.modified()).ok()
 }
 
 /// The clips and the copies made of them.

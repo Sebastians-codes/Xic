@@ -224,9 +224,12 @@ class Xlip:
         except e2e.Failed:
             got = open(dropped).read() if os.path.exists(dropped) else None
             raise e2e.Failed(f"the terminal got {got!r}") from None
-        self.session.done("it was dragged onto a terminal")
+        time.sleep(1)
+        if not self.up():
+            raise e2e.Failed("xlip did not come back after the drop")
+        self.session.done("it was dragged onto a terminal, which had the keys then, and xlip came back")
 
-        self.open()
+        self.move(PLAYER)
         before = set(glob.glob(f"{self.folder}/*.mp4"))
         self.keys.tap(DELETE)
         time.sleep(0.5)
@@ -243,9 +246,80 @@ class Xlip:
         print(f"      closed: xiq takes {idle:.1f}% of a CPU")
         if idle > 3:
             raise e2e.Failed("xiq is busy with xlip closed")
-        left = [t for t in glob.glob(f"/proc/{self.bar()}/task/*/comm") if "xlip" in open(t).read()]
-        if left:
+        if self.up():
             raise e2e.Failed("xlip's threads are left once it is closed")
+
+    def up(self):
+        """Whether xlip is open: closed, it has no threads."""
+        return any("xlip" in open(t).read() for t in glob.glob(f"/proc/{self.bar()}/task/*/comm"))
+
+    def move(self, to):
+        self.keys.send(self.keys.fake, 9, struct.pack("ii", *(int(a) * 256 for a in to)))
+        self.keys.roundtrip()
+        time.sleep(0.2)
+
+    def beside(self):
+        """xlip stays open while one works in something else, and Escape
+        closes it only from within."""
+        wrote = f"{os.environ['HOME']}/beside"
+
+        def terminal(n):
+            shell = ["foot", "sh", "-c", f'read -r line; echo "$line" >"{wrote}{n}"; sleep 60']
+            return subprocess.Popen(shell, env=self.env, stderr=subprocess.DEVNULL)
+
+        def typed(n, text):
+            self.keys.type(text + "\n")
+            got = lambda: os.path.exists(f"{wrote}{n}") and open(f"{wrote}{n}").read().strip().lstrip("\x1b") == text
+            e2e.until(f"{text!r} to reach terminal {n}", got, 3)
+
+        opened = []
+        try:
+            opened.append(terminal(1))
+            time.sleep(1)
+            self.move(TERMINAL)
+            self.open()
+            rises = self.shot("beside")
+            # It has the keys as it opens, though the mouse is on a window.
+            self.keys.tap(E)
+            time.sleep(0.6)
+            if self.shot("beside-edit")[3] == rises[3]:
+                raise e2e.Failed("xlip has no keys as it opens")
+            # The next window that opens has them, as any does.
+            opened.append(terminal(2))
+            time.sleep(1.2)
+            typed(2, "abba")
+            self.keys.tap(ESCAPE)
+            self.keys.tap(ESCAPE)
+            time.sleep(0.8)
+            if not self.up():
+                raise e2e.Failed("Escape in a terminal closed xlip")
+            self.shot("beside-typed")
+            self.session.done("a terminal was typed into while xlip was open")
+            # Over it, the launcher has the screen and the keys, then xlip again.
+            self.move(PLAYER)
+            self.ask("launcher", "open")
+            time.sleep(0.8)
+            self.shot("beside-launcher")
+            self.keys.tap(ESCAPE)
+            time.sleep(0.8)
+            if self.ask("launcher", "close") != "closed" or not self.up():
+                raise e2e.Failed("the launcher's Escape was xlip's")
+            self.shot("beside-back")
+            # Out of the editor, then out of xlip.
+            self.move(TERMINAL)
+            self.move(PLAYER)
+            self.keys.tap(ESCAPE)
+            time.sleep(0.5)
+            if not self.up():
+                raise e2e.Failed("one Escape closed the editor and xlip")
+            self.keys.tap(ESCAPE)
+            e2e.until("xlip to close", lambda: not self.up(), 3)
+            self.session.done("and Escape closed it, once the mouse was on it again")
+        finally:
+            for shell in opened:
+                shell.terminate()
+                shell.wait(5)
+        time.sleep(1)
 
     def click(self, at):
         self.keys.click(*(int(a) for a in at))
@@ -818,7 +892,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "edits", "sound", "dragged", "zoom", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()
