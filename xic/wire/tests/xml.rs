@@ -112,3 +112,24 @@ fn damaged_input_never_panics() {
         let _ = parse(&String::from_utf8_lossy(&bytes));
     }
 }
+
+/// Messages go by their place in the file: a new one before older ones would
+/// have a client of another age read those as something else.
+#[test]
+fn what_is_new_in_a_protocol_comes_after_what_was_there() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../protocols");
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|entry| entry.unwrap().path());
+    for path in files.filter(|path| path.extension().is_some_and(|e| e == "xml")) {
+        let protocol = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for interface in protocol.children.iter().filter(|c| c.name == "interface") {
+            for kind in ["request", "event"] {
+                let messages = interface.children.iter().filter(|c| c.name == kind);
+                let since = messages.filter_map(|m| m.attribute("since"));
+                let since: Vec<u32> = since.map(|s| s.parse().unwrap()).collect();
+                let name = interface.attribute("name");
+                assert!(since.is_sorted(), "{name:?}: {kind}s are since {since:?}");
+            }
+        }
+    }
+}

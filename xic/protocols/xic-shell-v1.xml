@@ -288,16 +288,6 @@
       <entry name="sound" value="8" since="12" summary="under what stands for sound alone"/>
     </enum>
 
-    <event name="key" since="13">
-      <description summary="one of the shell's own keys was pressed">
-        The setting shell-keys names keys that are the shell's wherever the
-        user is, but not while the session is locked. This says that one of
-        them was pressed, by its name there. It is no part of the state: it is
-        told at once, by itself, and never on binding.
-      </description>
-      <arg name="key" type="string"/>
-    </event>
-
     <event name="choice" since="10">
       <description summary="the user is asked what to record or to share">
         xic shows a panel on this output with pictures of what there is to pick,
@@ -322,6 +312,16 @@
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </event>
+
+    <event name="key" since="13">
+      <description summary="one of the shell's own keys was pressed">
+        The setting shell-keys names keys that are the shell's wherever the
+        user is, but not while the session is locked. This says that one of
+        them was pressed, by its name there. It is no part of the state: it is
+        told at once, by itself, and never on binding.
+      </description>
+      <arg name="key" type="string"/>
     </event>
   </interface>
 </protocol>
