@@ -15,6 +15,12 @@ pub(super) fn notch_input(w: u32, bar_w: u32, bump_w: u32, shift: u32) -> [[i32;
     [[k[0], k[1], k[2], k[3]], [k[4], k[5], k[6], k[7]]]
 }
 
+/// For a panel that has the keyboard to itself, as something is typed into
+/// it, or none.
+pub(super) fn keyboard(keys: bool) -> KeyboardInteractivity {
+    if keys { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None }
+}
+
 impl AppState {
     /// Create the bar layer surface for every output once the needed
     /// globals exist. (Panels are created later, once the width is known.)
@@ -60,6 +66,7 @@ impl AppState {
             return;
         };
         if self.outs[i].gone { return; }
+        let keys = kind == Kind::Sys && i == self.active_out && self.password_wants_keys();
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(kind);
         if d.surf.surface.is_none() {
@@ -83,7 +90,7 @@ impl AppState {
                 layer.set_layer(Layer::Top); // reset too after an unmap
                 layer.set_anchor(Anchor::Top | Anchor::Left);
                 layer.set_exclusive_zone(-1); // ignore reserved space: hang right under the bar
-                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                layer.set_keyboard_interactivity(keyboard(keys));
                 layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
                 layer.set_margin(crate::app::upi(N::BAR_H as i32, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(g.margin_left, d.surf.sc()));
                 // Unmapped: commit now to get a Configure. Mapped: the next
@@ -93,6 +100,7 @@ impl AppState {
                 }
             }
             d.geom = Some(g);
+            d.keys = keys;
             d.surf.change = Change::Full;
         }
     }

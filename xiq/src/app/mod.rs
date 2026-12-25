@@ -42,6 +42,7 @@ mod render;
 mod screen;
 mod surface;
 mod sys;
+mod password;
 mod fullbar;
 mod wdata;
 mod sources;
@@ -205,6 +206,12 @@ pub struct AppState {
     sys_hold_until: Option<Instant>,
     pub sys_worker: Option<crate::services::sys::SysWorker>,
     sys_snap: crate::services::sys::Snapshot,
+    /// Which few of the networks the panel shows.
+    net_page: usize,
+    /// The network whose password is asked for.
+    password: Option<password::Password>,
+    /// The panel gave the keyboard back: it is about to be told so.
+    sys_gives_keys: bool,
     sys_stats: crate::services::sys::Stats,
     sampler: crate::services::sys::Sampler,
     pub night: Option<crate::services::nightlight::NightLight>,

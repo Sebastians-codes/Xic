@@ -1,17 +1,22 @@
 //! Wi-Fi networks and VPNs, of NetworkManager.
 
-use dbus::arg::PropMap;
+use std::collections::HashMap;
+
+use dbus::arg::{PropMap, Variant};
 use dbus::Path;
 
 use super::bus::{message, prop, set, Bus, Objects, Service, Watched, When};
-use super::{Net, Topics, Vpn, MAX_NETS};
+use super::joining::Joining;
+use super::{Needs, Net, Topics, Vpn, MAX_NETS};
+use crate::lock::secret::Secret;
 
-const NAME: &str = "org.freedesktop.NetworkManager";
+pub const NAME: &str = "org.freedesktop.NetworkManager";
 const PATH: &str = "/org/freedesktop/NetworkManager";
-const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+pub const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+pub const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
-const SAVED: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+pub const SAVED: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
 pub const SERVICE: Service = Service {
     name: NAME,
@@ -24,7 +29,7 @@ pub const SERVICE: Service = Service {
         Watched { interface: POINT, soon: &[], later: &["Ssid", "Strength"], comes: Some(When::Later) },
         Watched { interface: SAVED, soon: &[], later: &[], comes: Some(When::Soon) },
     ],
-    signals: &[(SAVED, "Updated")],
+    signals: &[(SAVED, "Updated"), (DEVICE, "StateChanged")],
 };
 
 /// What stands for no object.
@@ -80,16 +85,20 @@ fn points(objects: &Objects) -> impl Iterator<Item = Point<'_>> {
 
 /// Visible networks: one row per SSID (the strongest access point / band;
 /// connected if any of them is), connected first then by signal, at most `max`.
-fn nets(objects: &Objects, max: usize) -> Vec<Net> {
+fn nets(objects: &Objects, saved: &[Saved], max: usize) -> Vec<Net> {
     let mut by: Vec<Net> = Vec::new();
     for p in points(objects) {
         let ssid = shown(p.ssid);
+        let known = saved.iter().any(|s| s.ssid == p.ssid);
+        let needs = if known { Needs::Nothing } else { needs(objects, p.path) };
         match by.iter_mut().find(|n| n.ssid == ssid) {
             Some(n) => {
-                n.signal = n.signal.max(p.signal);
+                if p.signal > n.signal {
+                    (n.signal, n.needs) = (p.signal, needs);
+                }
                 n.connected |= p.in_use;
             }
-            None => by.push(Net { ssid, signal: p.signal, connected: p.in_use }),
+            None => by.push(Net { ssid, signal: p.signal, connected: p.in_use, needs }),
         }
     }
     by.sort_by(|a, b| b.connected.cmp(&a.connected).then(b.signal.cmp(&a.signal)).then(a.ssid.cmp(&b.ssid)));
@@ -114,7 +123,7 @@ fn vpns(objects: &Objects, saved: &[Saved]) -> Vec<Vpn> {
     v
 }
 
-type Settings = std::collections::HashMap<String, PropMap>;
+type Settings = HashMap<String, PropMap>;
 
 fn read(path: &Path<'static>, settings: &Settings) -> Option<Saved> {
     let connection = settings.get("connection")?;
@@ -142,14 +151,15 @@ fn saved(bus: &Bus, objects: &Objects) -> Vec<Saved> {
 /// What there is; nothing if NetworkManager does not run.
 pub fn look(bus: &Bus) -> Network {
     let Some(objects) = bus.objects(&SERVICE) else { return Network::default() };
+    let saved = saved(bus, &objects);
     Network {
         wifi_on: prop(&objects, &PATH.into(), NAME, "WirelessEnabled").copied().unwrap_or(false),
-        nets: nets(&objects, MAX_NETS),
-        vpns: vpns(&objects, &saved(bus, &objects)),
+        nets: nets(&objects, &saved, MAX_NETS),
+        vpns: vpns(&objects, &saved),
     }
 }
 
-pub fn power(bus: &mut Bus, on: bool) -> Option<()> {
+pub fn power(bus: &mut Bus, on: bool) -> Option<u32> {
     bus.tell(Topics::NET, "switching Wi-Fi", set(NAME, &PATH.into(), NAME, "WirelessEnabled", on))
 }
 
@@ -160,32 +170,69 @@ enum Way {
     Again(Path<'static>, Path<'static>),
     /// It is open: the device and the access point.
     Open(Path<'static>, Path<'static>),
-    /// It wants a password we do not have.
+    /// It wants what we do not have.
     Locked,
 }
 
-/// Whether an access point wants a secret: by its WPA or RSN key management,
-/// or, without either, for WEP. (OWE encrypts without one.)
-fn locked(objects: &Objects, point: &Path<'static>) -> bool {
-    const SECRET: u32 = 0x100 | 0x200 | 0x400 | 0x2000;
+/// What an access point wants of who was never connected to it: by its WPA or
+/// RSN key management, or, without either, for WEP, which is no more served
+/// everywhere. (OWE encrypts without a password.)
+fn needs(objects: &Objects, point: &Path<'static>) -> Needs {
+    const PSK: u32 = 0x100;
+    const SAE: u32 = 0x400;
+    const ENTERPRISE: u32 = 0x200 | 0x2000;
     let flags = |key: &str| prop::<u32>(objects, point, POINT, key).copied().unwrap_or(0);
     let keys = flags("WpaFlags") | flags("RsnFlags");
-    keys & SECRET != 0 || (keys == 0 && flags("Flags") & 1 != 0)
+    match keys {
+        _ if keys & PSK != 0 => Needs::Password { least: 8 },
+        _ if keys & SAE != 0 => Needs::Password { least: 1 },
+        _ if keys & ENTERPRISE != 0 => Needs::More,
+        0 if flags("Flags") & 1 != 0 => Needs::More,
+        _ => Needs::Nothing,
+    }
 }
 
-/// The way to the network shown as `ssid`, over its strongest access point;
-/// `None` if it is out of sight. Of several saved, the last used is taken.
+/// The strongest access point of the network shown as `ssid`, if it is in
+/// sight.
+fn strongest<'a>(objects: &'a Objects, ssid: &str) -> Option<Point<'a>> {
+    points(objects).filter(|p| shown(p.ssid) == ssid).max_by_key(|p| p.signal)
+}
+
+/// The way to that network; of several saved, the last used is taken.
 fn way(objects: &Objects, saved: &[Saved], ssid: &str) -> Option<Way> {
-    let point = points(objects).filter(|p| shown(p.ssid) == ssid).max_by_key(|p| p.signal)?;
+    let point = strongest(objects, ssid)?;
     let known = saved.iter().filter(|s| s.ssid == point.ssid).max_by_key(|s| s.used);
     Some(match known {
         Some(known) => Way::Again(known.path.clone(), point.device.clone()),
-        None if locked(objects, point.path) => Way::Locked,
+        None if needs(objects, point.path) != Needs::Nothing => Way::Locked,
         None => Way::Open(point.device.clone(), point.path.clone()),
     })
 }
 
-pub fn connect(bus: &mut Bus, ssid: &str) -> Option<()> {
+/// Connects to a network that wants a password, for the first time. How it
+/// went is heard of later ([`super::bus::News::joined`]). The rest of what
+/// there is to set NetworkManager knows from the access point.
+pub fn join(bus: &mut Bus, ssid: &str, password: &Secret) -> Option<u32> {
+    let objects = bus.objects(&SERVICE)?;
+    let point = strongest(&objects, ssid)?;
+    // (One that takes both is asked for the first, and NetworkManager uses
+    // the better one where it can.)
+    let key = match needs(&objects, point.path) {
+        Needs::Password { least: 8 } => "wpa-psk",
+        Needs::Password { .. } => "sae",
+        Needs::Nothing | Needs::More => return None,
+    };
+    let security = HashMap::from([("key-mgmt", Variant(key)), ("psk", Variant(password.as_str()))]);
+    let settings = HashMap::from([("802-11-wireless-security", security)]);
+    let call = message(NAME, &PATH.into(), NAME, "AddAndActivateConnection").append3(settings, point.device, point.path);
+    // All that comes of it is to be heard.
+    bus.hear(bus.heard() | Topics::NET);
+    let asked = bus.tell(Topics::NET, format!("connecting to {ssid}"), call)?;
+    bus.follow(Joining::new(point.device.clone(), asked));
+    Some(asked)
+}
+
+pub fn connect(bus: &mut Bus, ssid: &str) -> Option<u32> {
     let objects = bus.objects(&SERVICE)?;
     let what = format!("connecting to {ssid}");
     let call = |member: &str| message(NAME, &PATH.into(), NAME, member);
@@ -206,7 +253,7 @@ pub fn connect(bus: &mut Bus, ssid: &str) -> Option<()> {
 }
 
 /// Brings the VPN of that name up, or down.
-pub fn vpn(bus: &mut Bus, name: &str, up: bool) -> Option<()> {
+pub fn vpn(bus: &mut Bus, name: &str, up: bool) -> Option<u32> {
     let objects = bus.objects(&SERVICE)?;
     let all = saved(bus, &objects);
     let vpn = all.iter().find(|s| s.vpn && s.name == name)?;

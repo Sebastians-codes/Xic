@@ -10,7 +10,8 @@ use dbus::channel::{BusType, Channel};
 use dbus::message::MessageType;
 use dbus::{Message, Path};
 
-use super::{bluetooth, network, power, Topics};
+use super::joining::Joining;
+use super::{bluetooth, network, power, Attempt, Topics};
 
 /// How long a service may take to answer: they do at once.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -108,6 +109,8 @@ impl Service {
 pub struct News {
     pub soon: Topics,
     pub later: Topics,
+    /// How connecting with a password ended ([`network::join`]).
+    pub joined: Option<Attempt>,
 }
 
 pub struct Bus {
@@ -117,6 +120,8 @@ pub struct Bus {
     /// What we told a service to do and have no answer to yet, by the number
     /// of the message: what it is about and what to call it.
     told: HashMap<u32, (Topics, String)>,
+    /// The network that is being connected to with a password.
+    joining: Option<Joining>,
 }
 
 impl Bus {
@@ -131,7 +136,7 @@ impl Bus {
             }
         };
         channel.set_watch_enabled(true);
-        Some(Self { channel, heard: Topics::NONE, told: HashMap::new() })
+        Some(Self { channel, heard: Topics::NONE, told: HashMap::new(), joining: None })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -143,8 +148,10 @@ impl Bus {
         self.heard
     }
 
-    /// Has the bus tell of changes to `topics`, and of nothing else.
+    /// Has the bus tell of changes to `topics`, and of nothing else but how
+    /// connecting goes.
     pub fn hear(&mut self, topics: Topics) {
+        let topics = if self.joining.is_some() { topics | Topics::NET } else { topics };
         for service in SERVICES {
             match (topics.has(service.topic), self.heard.has(service.topic)) {
                 // One rule refused, and it has to be looked at by the clock.
@@ -169,6 +176,10 @@ impl Bus {
         self.channel.read_write(Some(Duration::ZERO)).ok()?;
         let mut news = News::default();
         while let Some(message) = self.channel.pop_message() {
+            if let Some(end) = self.joining.as_mut().and_then(|j| j.hear(&message)) {
+                news.joined = Some(end);
+                self.joined(end);
+            }
             match message.msg_type() {
                 MessageType::Signal => {
                     for service in SERVICES {
@@ -184,6 +195,19 @@ impl Bus {
             }
         }
         self.channel.is_connected().then_some(news)
+    }
+
+    /// From now on it is heard how that connection goes.
+    pub fn follow(&mut self, joining: Joining) {
+        self.joined(Attempt::Failed); // (an earlier one is given up)
+        self.joining = Some(joining);
+    }
+
+    fn joined(&mut self, end: Attempt) {
+        let undo = self.joining.take().filter(|_| end != Attempt::Connected).and_then(|j| j.forget());
+        if let Some(undo) = undo {
+            self.tell(Topics::NET, "forgetting the network", undo);
+        }
     }
 
     /// The topic an answer is about: done or not, what is shown of it may be
@@ -203,8 +227,9 @@ impl Bus {
     }
 
     /// Has something done without waiting for it, as connecting may take long.
-    /// Its answer is news of `topic`. `None` if it cannot even be asked for.
-    pub fn tell(&mut self, topic: Topics, what: impl Into<String>, message: Message) -> Option<()> {
+    /// Its answer is news of `topic`. The number of what was sent, or `None`
+    /// if it cannot even be asked for.
+    pub fn tell(&mut self, topic: Topics, what: impl Into<String>, message: Message) -> Option<u32> {
         let what = what.into();
         let sent = self.channel.send(message);
         self.channel.flush();
@@ -212,7 +237,7 @@ impl Bus {
             Ok(serial) => drop(self.told.insert(serial, (topic, what))),
             Err(()) => eprintln!("xiq: {what}: the system bus is gone"),
         }
-        sent.ok().map(drop)
+        sent.ok()
     }
 
     /// Everything `service` has.

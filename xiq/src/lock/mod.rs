@@ -12,7 +12,7 @@
 
 mod link;
 pub mod pam;
-mod secret;
+pub mod secret;
 mod session;
 mod view;
 

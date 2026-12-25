@@ -13,7 +13,7 @@ use crate::bar::nowplaying::{Geom, F};
 use crate::config as N;
 use crate::model::Target;
 use crate::services::nightlight::NightLight;
-use crate::services::sys::{Snapshot, Stats};
+use crate::services::sys::{Net, Snapshot, Stats, NETS_SHOWN};
 use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
 use crate::ui::scene::{Align, HAlign, Item, Style};
@@ -63,6 +63,37 @@ pub struct View<'a> {
     pub hover: Option<Target>,
     /// Tray icons (running apps), left to right.
     pub tray: &'a [TrayIcon],
+    /// Which few of the networks are shown ([`pages`]).
+    pub page: usize,
+    /// The network among them whose password is asked for.
+    pub asking: Option<Asking<'a>>,
+}
+
+/// A network's password as it is asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Asking<'a> {
+    pub ssid: &'a str,
+    /// Its row among those shown, which it keeps.
+    pub row: usize,
+    /// How many characters are typed.
+    pub typed: usize,
+    /// What the field says while nothing is.
+    pub says: &'a str,
+    /// What is wrong with what is typed, if it cannot be the password.
+    pub wrong: Option<&'a str>,
+    /// It takes keys.
+    pub open: bool,
+}
+
+/// How many times [`NETS_SHOWN`] networks there are.
+pub fn pages(nets: &[Net]) -> usize {
+    nets.len().div_ceil(NETS_SHOWN).max(1)
+}
+
+/// The first network of a page. The last page is as full as the others: a
+/// lower panel would have what turns the pages move from under the pointer.
+pub fn first(nets: &[Net], page: usize) -> usize {
+    (page * NETS_SHOWN).min(nets.len().saturating_sub(NETS_SHOWN))
 }
 
 /// A tray item as the panel shows it.
@@ -194,6 +225,69 @@ impl B<'_> {
         }
         self.hit(r, r, target);
     }
+
+    /// The field a network's password is typed into: a dot for each
+    /// character, and what connects once there are enough.
+    fn password(&mut self, a: &Asking) {
+        const DOT: u32 = 6;
+        const STEP: u32 = 10;
+        const DONE_W: u32 = 64;
+        let y = self.next(ROW);
+        let (x, w) = (self.x, self.w);
+        self.rect(Rect::new(x, y, w, ROW), N::track(), 6.0);
+        let inner = Rect::new(x + 22, y, w - 22 - 8, ROW);
+        let mut end = inner.x;
+        if a.typed == 0 {
+            let c = N::dim_on(&[N::track()]);
+            self.text(inner, a.says, c, TEXT, Family::Sans, 0.0, HAlign::Left);
+        } else {
+            // (Of a long one the dots that fit.)
+            let room = (inner.w - DONE_W) / STEP;
+            for i in 0..(a.typed as u32).min(room) {
+                self.rect(Rect::new(inner.x + i * STEP, y + (ROW - DOT) / 2, DOT, DOT), N::fg_on(&[N::track()]), DOT as f32 / 2.0);
+                end = inner.x + (i + 1) * STEP;
+            }
+        }
+        if a.open {
+            self.rect(Rect::new(end.saturating_sub(if a.typed == 0 { 4 } else { 0 }), y + 5, 2, ROW - 10), N::accent(), 0.0);
+        }
+        let done = Rect::new(x + w - DONE_W, y, DONE_W, ROW);
+        if let Some(wrong) = a.wrong.filter(|_| a.typed > 0) {
+            self.text(done, wrong, N::dim_on(&[N::track()]), SMALL, Family::Sans, 0.0, HAlign::Center);
+        } else if a.typed > 0 {
+            let hover = self.hover == Some(Target::SysNetJoin);
+            self.rect(done, if hover { N::hover_tint() } else { N::accent() }, 6.0);
+            self.text(done, "connect", if hover { N::fg() } else { N::on_accent() }, 12.0, Family::Sans, 0.0, HAlign::Center);
+            self.hit(done, done, Target::SysNetJoin);
+        }
+    }
+
+    /// The few networks of that page and the way to the others, or among them
+    /// the one whose password is asked for, with its field below. Neither
+    /// changes how high the panel is where there are more than a few.
+    fn networks(&mut self, nets: &[Net], page: usize, asking: Option<&Asking>) {
+        let pages = pages(nets);
+        let page = page.min(pages - 1);
+        let shown = nets.iter().enumerate().skip(first(nets, page)).take(NETS_SHOWN);
+        let Some(a) = asking else {
+            shown.for_each(|(i, n)| self.network(i, n));
+            if pages > 1 {
+                self.item("other networks", &format!("{}/{pages}", page + 1), false, Target::SysMoreNets);
+            }
+            return;
+        };
+        let others: Vec<_> = shown.filter(|(_, n)| n.ssid != a.ssid).take(NETS_SHOWN - 1).collect();
+        let (above, below) = others.split_at(a.row.min(others.len()));
+        above.iter().for_each(|(i, n)| self.network(*i, n));
+        let signal = nets.iter().find(|n| n.ssid == a.ssid).map(|n| format!("{}%", n.signal));
+        self.item(a.ssid, &signal.unwrap_or_default(), false, Target::SysNetBack);
+        self.password(a);
+        below.iter().for_each(|(i, n)| self.network(*i, n));
+    }
+
+    fn network(&mut self, i: usize, n: &Net) {
+        self.item(&n.ssid, &format!("{}%", n.signal), n.connected, Target::SysNet(i as u8));
+    }
 }
 
 fn pct(f: f32) -> String {
@@ -273,9 +367,7 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
     };
     b.header("wifi", Some((snap.wifi_on, Target::SysWifi)), &status);
     if snap.wifi_on {
-        for (i, n) in snap.nets.iter().enumerate() {
-            b.item(&n.ssid, &format!("{}%", n.signal), n.connected, Target::SysNet(i as u8));
-        }
+        b.networks(&snap.nets, v.page, v.asking.as_ref());
     }
 
     // VPN (only when NetworkManager has VPN/WireGuard connections).
@@ -449,10 +541,10 @@ mod tests {
         let stats = Stats { cpu: 0.5, ram: 0.25, disk: 0.75, battery: Some((1.0, false)), route: "enp2s0".into() };
         let nl = NightLight::fixed(true, 4500);
         let empty = Snapshot { wifi_on: true, profile: "balanced".into(), ..Default::default() };
-        let small = layout(420, &View { stats: &stats, snap: &empty, night: &nl, hover: None, tray: &[] }, &f);
+        let small = layout(420, &View { stats: &stats, snap: &empty, night: &nl, hover: None, tray: &[], page: 0, asking: None }, &f);
         let full = Snapshot {
             wifi_on: true,
-            nets: vec![Net { ssid: "Home".into(), signal: 90, connected: true }, Net { ssid: "Cafe".into(), signal: 40, connected: false }],
+            nets: vec![Net { ssid: "Home".into(), signal: 90, connected: true, ..Default::default() }, Net { ssid: "Cafe".into(), signal: 40, ..Default::default() }],
             vpns: vec![Vpn { name: "Proton".into(), active: true }],
             bt_on: Some(true),
             sinks: vec![AudioDev { name: "a".into(), label: "Speakers".into() }],
@@ -460,12 +552,90 @@ mod tests {
             profile: "balanced".into(),
             ..Default::default()
         };
-        let big = layout(420, &View { stats: &stats, snap: &full, night: &nl, hover: None, tray: &[] }, &f);
+        let big = layout(420, &View { stats: &stats, snap: &full, night: &nl, hover: None, tray: &[], page: 0, asking: None }, &f);
         assert!(big.content_h > small.content_h, "lists add rows");
         let targets: Vec<Target> = big.hits.iter().map(|h| h.target).collect();
         for t in [Target::SysWifi, Target::SysNet(1), Target::SysVpn(0), Target::SysBt, Target::SysSink(0), Target::SysNight, Target::SysNightSlider, Target::SysProfile(2)] {
             assert!(targets.contains(&t), "missing {t:?}");
         }
+    }
+
+    fn nets(count: usize) -> Snapshot {
+        let net = |i| Net { ssid: format!("Net {i}"), signal: 90 - i as u8, ..Default::default() };
+        Snapshot { wifi_on: true, nets: (0..count).map(net).collect(), ..Default::default() }
+    }
+
+    fn laid(snap: &Snapshot, page: usize, asking: Option<Asking>) -> Layout {
+        let (stats, night) = (Stats::default(), NightLight::fixed(false, 4500));
+        layout(420, &View { stats: &stats, snap, night: &night, hover: None, tray: &[], page, asking }, &fonts())
+    }
+
+    fn wifi(l: &Layout) -> Vec<Target> {
+        let ours = |t: &Target| matches!(t, Target::SysNet(_) | Target::SysMoreNets | Target::SysNetBack | Target::SysNetJoin);
+        l.hits.iter().map(|h| h.target).filter(ours).collect()
+    }
+
+    #[test]
+    fn a_few_networks_are_shown_at_a_time_and_all_can_be_reached() {
+        use Target::{SysMoreNets as More, SysNet as Row};
+        assert_eq!(wifi(&laid(&nets(4), 0, None)), [Row(0), Row(1), Row(2), Row(3)]);
+        let ten = nets(10);
+        assert_eq!(wifi(&laid(&ten, 0, None)), [Row(0), Row(1), Row(2), Row(3), More]);
+        assert_eq!(wifi(&laid(&ten, 1, None)), [Row(4), Row(5), Row(6), Row(7), More]);
+        // As high as the others, so that the pointer stays on what turns them.
+        assert_eq!(wifi(&laid(&ten, 2, None)), [Row(6), Row(7), Row(8), Row(9), More]);
+        assert_eq!(wifi(&laid(&nets(5), 2, None)), [Row(1), Row(2), Row(3), Row(4), More], "some went out of sight");
+        assert_eq!(wifi(&laid(&nets(0), 0, None)), []);
+    }
+
+    fn asking(ssid: &str, row: usize) -> Asking<'_> {
+        Asking { ssid, row, typed: 0, says: "password", wrong: Some("too short"), open: true }
+    }
+
+    fn texts(l: &Layout) -> Vec<&str> {
+        l.items.iter().filter_map(|i| if let Item::Text { text, .. } = i { Some(text.as_str()) } else { None }).collect()
+    }
+
+    /// Where the row of `target` is.
+    fn at(l: &Layout, target: Target) -> u32 {
+        l.hits.iter().find(|h| h.target == target).unwrap().area.y
+    }
+
+    #[test]
+    fn a_password_is_asked_for_under_its_network_which_stays_where_it_was_clicked() {
+        use Target::{SysNet as Row, SysNetBack as Back};
+        let ten = nets(10);
+        for row in 0..4 {
+            let (list, field) = (laid(&ten, 1, None), laid(&ten, 1, Some(asking(&format!("Net {}", 4 + row), row))));
+            assert_eq!(at(&field, Back), at(&list, Row(4 + row as u8)), "{row}");
+            assert_eq!(field.content_h, list.content_h, "the panel stays as high, or the pointer could be out of it");
+        }
+        assert_eq!(wifi(&laid(&ten, 0, Some(asking("Net 1", 1)))), [Row(0), Back, Row(2), Row(3)], "the others can be clicked still");
+        assert_eq!(wifi(&laid(&nets(2), 0, Some(asking("Net 1", 1)))), [Row(0), Back]);
+    }
+
+    /// Networks come, go and change places as their signals do.
+    #[test]
+    fn the_field_stays_wherever_its_network_goes() {
+        use Target::{SysNet as Row, SysNetBack as Back};
+        let elsewhere = laid(&nets(10), 0, Some(asking("Net 8", 1)));
+        assert_eq!(wifi(&elsewhere), [Row(0), Back, Row(1), Row(2)]);
+        assert!(texts(&elsewhere).contains(&"82%"));
+        assert_eq!(wifi(&laid(&nets(0), 0, Some(asking("Net 8", 3)))), [Back], "out of sight");
+    }
+
+    #[test]
+    fn what_is_typed_is_never_shown_and_fits_however_long_it_is() {
+        let snap = nets(10);
+        let of = |typed, wrong| laid(&snap, 0, Some(Asking { typed, wrong, ..asking("Net 1", 1) }));
+        let (empty, short, full) = (of(0, Some("too short")), of(3, Some("too short")), of(300, None));
+        let has = |l: &Layout, text| texts(l).contains(&text);
+        assert_eq!([has(&empty, "password"), has(&empty, "too short"), has(&empty, "connect")], [true, false, false]);
+        assert_eq!([has(&short, "password"), has(&short, "too short"), has(&short, "connect")], [false, true, false]);
+        assert_eq!([has(&full, "password"), has(&full, "too short"), has(&full, "connect")], [false, false, true]);
+        assert!(wifi(&full).contains(&Target::SysNetJoin) && !wifi(&short).contains(&Target::SysNetJoin));
+        let right = F + 420 - PAD_X;
+        assert!(full.items.iter().all(|i| if let Item::Panel { rect, .. } = i { rect.right() <= right } else { true }));
     }
 
     #[test]
@@ -501,9 +671,9 @@ mod tests {
         };
         let nl = NightLight::fixed(false, 4500);
         let hover = Some(Target::SysSink(1));
-        let probe = layout(420, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[] }, &f);
+        let probe = layout(420, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[], page: 0, asking: None }, &f);
         let g = geom(1920, 1050, 103, panel_h(probe.content_h)).unwrap();
-        let lay = layout(g.body_w, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[] }, &f);
+        let lay = layout(g.body_w, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[], page: 0, asking: None }, &f);
         let items = items(&g, &lay, g.h);
         let mut fb = crate::ui::render::fb::Framebuf::new(g.w, g.h + 10);
         {

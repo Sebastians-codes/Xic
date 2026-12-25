@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 use agenda::Agenda;
 use bus::Bus;
 
+use crate::lock::secret::Secret;
+
 mod agenda;
 mod bluetooth;
 mod bus;
@@ -30,6 +32,7 @@ mod bus;
 mod fakes;
 #[cfg(test)]
 mod heard_tests;
+mod joining;
 mod network;
 mod power;
 
@@ -140,6 +143,43 @@ pub struct Net {
     /// 0..=100
     pub signal: u8,
     pub connected: bool,
+    pub needs: Needs,
+}
+
+/// What it takes to connect to a network.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Needs {
+    /// Nothing: it is open, or was connected to before.
+    #[default]
+    Nothing,
+    /// A password, of at least that many characters.
+    Password { least: usize },
+    /// More than that, as a name and a certificate: not asked for here.
+    More,
+}
+
+impl Needs {
+    /// What is wrong with `password` as one for such a network, before it is
+    /// even tried.
+    pub fn refuses(self, password: &str) -> Option<&'static str> {
+        const LONGEST: usize = 63;
+        let Needs::Password { least } = self else { return Some("not asked for") };
+        let key = password.len() == LONGEST + 1 && password.bytes().all(|b| b.is_ascii_hexdigit());
+        match password.len() {
+            short if short < least => Some("too short"),
+            // (WPA3 alone has no such limit.)
+            long if long > LONGEST && least > 1 && !key => Some("too long"),
+            _ => None,
+        }
+    }
+}
+
+/// How connecting to a network with a password ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attempt {
+    Connected,
+    WrongPassword,
+    Failed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -188,6 +228,8 @@ pub struct Snapshot {
     pub profile: String,
     /// None: `fedup serve` isn't running (section hidden).
     pub fedup: Option<Fedup>,
+    /// The last attempt that ended, by its number ([`SysWorker::join`]).
+    pub joined: Option<(u32, Attempt)>,
 }
 
 /// The default sink and source (`pactl -f json info`).
@@ -258,10 +300,14 @@ pub enum SysAction {
 enum Msg {
     Look(Topics),
     Act(SysAction),
+    /// Connect to that network with a password; the attempt's number.
+    Join(u32, String, Secret),
 }
 
-/// Rows of networks / Bluetooth devices shown (SysContent.qml).
-const MAX_NETS: usize = 4;
+/// Rows of networks shown at a time, and networks known of.
+pub const NETS_SHOWN: usize = 4;
+const MAX_NETS: usize = 24;
+/// Rows of Bluetooth devices shown (SysContent.qml).
 const MAX_BT: usize = 3;
 /// What of a snapshot is wanted: each is asked of somebody else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -375,6 +421,8 @@ pub struct SysWorker {
     done: Receiver<Snapshot>,
     wake: OwnedFd,
     wanted: Arc<Mutex<Wanted>>,
+    /// The number of the last attempt to connect with a password.
+    joins: std::cell::Cell<u32>,
 }
 
 fn run(argv: &[&str]) -> String {
@@ -399,6 +447,8 @@ struct Worker {
     snap: Snapshot,
     /// When fedup was last asked.
     fedup: Option<Instant>,
+    /// The attempt to connect with a password that has not ended.
+    joining: Option<u32>,
 }
 
 impl Worker {
@@ -427,6 +477,12 @@ impl Worker {
             match self.asked.try_recv() {
                 Ok(Msg::Look(topics)) => self.agenda.ask(topics),
                 Ok(Msg::Act(a)) => self.act(&a),
+                Ok(Msg::Join(attempt, ssid, password)) => {
+                    self.joining = Some(attempt);
+                    if self.bus().and_then(|bus| network::join(bus, &ssid, &password)).is_none() {
+                        self.joined(Attempt::Failed);
+                    }
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -441,11 +497,25 @@ impl Worker {
                     let first = if self.snap.nets.is_empty() { news.later.only(Topics::NET) } else { Topics::NONE };
                     self.agenda.changed(news.soon | first, now);
                     self.agenda.drifted(news.later.without(first), now);
+                    if let Some(end) = news.joined {
+                        self.joined(end);
+                    }
                 }
-                None => self.bus = None,
+                None => {
+                    self.bus = None;
+                    self.joined(Attempt::Failed);
+                }
             }
         }
         true
+    }
+
+    /// The attempt to connect ended, if there is one: to be shown at once.
+    fn joined(&mut self, end: Attempt) {
+        if let Some(attempt) = self.joining.take() {
+            self.snap.joined = Some((attempt, end));
+            self.agenda.ask(Topics::NET);
+        }
     }
 
     fn act(&mut self, a: &SysAction) {
@@ -582,9 +652,33 @@ impl SysWorker {
             agenda: Agenda::default(),
             snap: Snapshot::default(),
             fedup: None,
+            joining: None,
         };
         std::thread::spawn(move || worker.run(done_tx, wake_w));
-        Some(Self { tx, bell, done, wake, wanted })
+        Some(Self { tx, bell, done, wake, wanted, joins: Default::default() })
+    }
+
+    /// One that nobody works for, and what it is asked.
+    #[cfg(test)]
+    fn nowhere() -> (Self, Receiver<Msg>) {
+        let (tx, asked) = channel();
+        let wake = std::fs::File::open("/dev/null").unwrap().into();
+        (Self { tx, bell: pipe().unwrap().1, done: channel().1, wake, wanted: Arc::default(), joins: Default::default() }, asked)
+    }
+
+    /// The same for the tests of others: `asked` gives the next network that
+    /// is to be connected to, and the password for it.
+    #[cfg(test)]
+    pub fn nobody() -> (Self, impl FnMut() -> Option<(u32, String, String)>) {
+        let (worker, asked) = Self::nowhere();
+        let next = move || {
+            asked.try_iter().find_map(|msg| match msg {
+                Msg::Join(attempt, ssid, password) => Some((attempt, ssid, password.as_str().to_string())),
+                Msg::Act(SysAction::WifiConnect(ssid)) => Some((0, ssid, String::new())),
+                _ => None,
+            })
+        };
+        (worker, next)
     }
 
     fn send(&self, msg: Msg) {
@@ -617,6 +711,14 @@ impl SysWorker {
 
     pub fn act(&self, a: SysAction) {
         self.send(Msg::Act(a));
+    }
+
+    /// Connects to a network that needs a password, for the first time. How
+    /// that ended a snapshot says ([`Snapshot::joined`]), by this number.
+    pub fn join(&self, ssid: String, password: Secret) -> u32 {
+        self.joins.set(self.joins.get() + 1);
+        self.send(Msg::Join(self.joins.get(), ssid, password));
+        self.joins.get()
     }
 
     pub fn fd(&self) -> RawFd {
@@ -666,15 +768,31 @@ mod tests {
 
     /// A worker without its thread: what it would be asked to look at.
     fn idle() -> (SysWorker, Receiver<Msg>) {
-        let (tx, asked) = channel();
-        let wake = std::fs::File::open("/dev/null").unwrap().into();
-        (SysWorker { tx, bell: pipe().unwrap().1, done: channel().1, wake, wanted: Arc::default() }, asked)
+        SysWorker::nowhere()
+    }
+
+    #[test]
+    fn accepts_what_can_be_a_password() {
+        let wpa = Needs::Password { least: 8 };
+        for good in ["12345678", &"x".repeat(63), &"0aF9".repeat(16)] {
+            assert_eq!(wpa.refuses(good), None, "{good}");
+        }
+        assert_eq!(Needs::Password { least: 1 }.refuses(&"x".repeat(100)), None);
+    }
+
+    #[test]
+    fn rejects_what_cannot_be_one() {
+        let wpa = Needs::Password { least: 8 };
+        assert_eq!((wpa.refuses("1234567"), wpa.refuses(&"x".repeat(64))), (Some("too short"), Some("too long")));
+        assert_eq!(wpa.refuses(&"0".repeat(65)), Some("too long"));
+        assert_eq!(Needs::Password { least: 1 }.refuses(""), Some("too short"));
+        assert!(Needs::More.refuses("12345678").is_some());
     }
 
     fn looks(asked: &Receiver<Msg>) -> Topics {
         asked.try_iter().fold(Topics::NONE, |all, msg| match msg {
             Msg::Look(topics) => all | topics,
-            Msg::Act(_) => all,
+            Msg::Act(_) | Msg::Join(..) => all,
         })
     }
 

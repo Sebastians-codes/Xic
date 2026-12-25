@@ -1,4 +1,4 @@
-//! What is typed on the lock: in one page of memory of its own, kept out of
+//! A password as it is typed, on the lock or for a network: in one page of memory of its own, kept out of
 //! swap and of core dumps as far as the kernel lets us, and wiped as it is
 //! let go. It never moves, so no copy is left where it grew out of.
 
@@ -66,6 +66,11 @@ impl Secret {
         self.page[..self.len].iter().filter(|&&b| b & 0xC0 != 0x80).count()
     }
 
+    /// (Whole characters are added and taken away: it is always text.)
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.page[..self.len]).unwrap_or_default()
+    }
+
     /// As C reads it, for as long as it is neither changed nor let go.
     pub fn as_ptr(&self) -> *const c_char {
         self.page.as_ptr().cast()
@@ -98,14 +103,14 @@ mod tests {
     #[test]
     fn what_is_typed_reads_back_and_counts_characters() {
         let s = typed(&["p", "ä", "ß", "1"]);
-        assert_eq!((read(&s), s.count()), ("päß1", 4));
+        assert_eq!((read(&s), s.as_str(), s.count()), ("päß1", "päß1", 4));
     }
 
     #[test]
     fn a_character_taken_away_leaves_nothing_behind() {
         let mut s = typed(&["a", "€"]);
         s.pop();
-        assert_eq!((read(&s), s.count()), ("a", 1));
+        assert_eq!((read(&s), s.as_str(), s.count()), ("a", "a", 1));
         assert!(s.page[1..].iter().all(|&b| b == 0));
         s.pop();
         s.pop();

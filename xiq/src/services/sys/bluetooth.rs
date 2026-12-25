@@ -59,13 +59,13 @@ pub fn look(bus: &Bus) -> (Option<bool>, Vec<BtDevice>) {
     bus.objects(&SERVICE).map(|objects| read(&objects, MAX_BT)).unwrap_or_default()
 }
 
-pub fn power(bus: &mut Bus, on: bool) -> Option<()> {
+pub fn power(bus: &mut Bus, on: bool) -> Option<u32> {
     let objects = bus.objects(&SERVICE)?;
     bus.tell(Topics::BLUETOOTH, "switching Bluetooth", set(NAME, adapter(&objects)?, ADAPTER, "Powered", on))
 }
 
 /// Connects the device of that address, or disconnects it.
-pub fn connect(bus: &mut Bus, mac: &str, on: bool) -> Option<()> {
+pub fn connect(bus: &mut Bus, mac: &str, on: bool) -> Option<u32> {
     let objects = bus.objects(&SERVICE)?;
     let is = |path: &&Path<'static>| prop::<String>(&objects, path, DEVICE, "Address").is_some_and(|a| a == mac);
     let device = objects.keys().find(is)?;

@@ -3,13 +3,14 @@
 use dbus::{Message, Path};
 
 use super::bus::{Bus, News};
-use super::fakes::{given, own, until, Fakes, Given, BLUEZ, NM, PROFILES};
+use super::fakes::{given, own, until, Fakes, Given, BLUEZ, NM, PASSWORD, PROFILES};
 use super::*;
 
 const ROOT: &str = "/org/freedesktop/NetworkManager";
 const WLAN: &str = "/org/freedesktop/NetworkManager/Devices/3";
 const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
 const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
+const HOTEL: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const HEADSET: &str = "/org/bluez/hci0/dev_33_33";
@@ -32,6 +33,7 @@ fn machine() -> Vec<Given> {
         given(WLAN, WIRELESS, vec![("AccessPoints", Box::new(vec![path(HOME), path(CAFE)])), ("ActiveAccessPoint", Box::new(path(HOME)))]),
         point(HOME, "Home", 80, 0x100),
         point(CAFE, "Cafe", 40, 0),
+        point(HOTEL, "Hotel", 20, 0x100),
         given("/org/bluez/hci0", "org.bluez.Adapter1", vec![("Powered", Box::new(true))]),
         given(
             HEADSET,
@@ -127,6 +129,95 @@ fn what_was_refused_is_looked_at_again() {
     assert_eq!((fakes.calls(), after.bt_on), (vec!["Set".to_string()], Some(true)));
 }
 
+fn typed(password: &str) -> Secret {
+    let mut secret = Secret::new().unwrap();
+    secret.push(password.into());
+    secret
+}
+
+/// The machine with a network in sight that wants a password.
+fn at_the_hotel() -> (Fakes, SysWorker) {
+    let (fakes, worker, _) = started();
+    fakes.change(WLAN, WIRELESS, "AccessPoints", Box::new(vec![Path::from(HOTEL)]));
+    fakes.change(WLAN, WIRELESS, "ActiveAccessPoint", Box::new(Path::from("/")));
+    let shown = until("the hotel", || worker.take().filter(|s| s.nets.len() == 1));
+    assert_eq!(shown.nets[0].needs, Needs::Password { least: 8 });
+    (fakes, worker)
+}
+
+fn ended(worker: &SysWorker, attempt: u32) -> Attempt {
+    until("the attempt to end", || worker.take()?.joined.filter(|(number, _)| *number == attempt)).1
+}
+
+fn asked_with(password: &str) -> String {
+    format!("AddAndActivateConnection {WLAN} {HOTEL} wpa-psk {password}")
+}
+
+#[test]
+fn a_new_network_is_connected_to_with_its_password() {
+    let (fakes, worker) = at_the_hotel();
+    let attempt = worker.join("Hotel".into(), typed(PASSWORD));
+    let after = until("the attempt to end", || worker.take().filter(|s| s.joined.is_some()));
+    assert_eq!(after.joined, Some((attempt, Attempt::Connected)));
+    assert_eq!(after.nets[0].needs, Needs::Nothing, "it is known now");
+    assert_eq!(fakes.calls(), [asked_with(PASSWORD)], "and it is kept");
+}
+
+/// Kept, it would be tried again and again, and never asked about.
+#[test]
+fn a_wrong_password_is_said_to_be_one_and_forgotten() {
+    let (fakes, worker) = at_the_hotel();
+    for (attempt, password) in [(1, "wrong horse"), (2, "wrong again")] {
+        assert_eq!(worker.join("Hotel".into(), typed(password)), attempt);
+        assert_eq!(ended(&worker, attempt), Attempt::WrongPassword);
+        until("it to be forgotten", || fakes.calls().last().filter(|c| *c == "Delete /org/freedesktop/NetworkManager/Settings/9").cloned());
+    }
+    let attempt = worker.join("Hotel".into(), typed(PASSWORD));
+    assert_eq!(ended(&worker, attempt), Attempt::Connected);
+}
+
+/// Connecting, with nothing shown any more, and the worker past all it had
+/// to do for it.
+fn connecting() -> (Fakes, SysWorker, u32) {
+    let (fakes, worker) = at_the_hotel();
+    fakes.take_time();
+    worker.want(widgets(Topics::NONE));
+    let attempt = worker.join("Hotel".into(), typed(PASSWORD));
+    until("it to begin", || fakes.calls().last().filter(|c| **c == asked_with(PASSWORD)).cloned());
+    worker.act(SysAction::WifiConnect("Far".into()));
+    let meanwhile = until("the worker", || worker.take());
+    assert_eq!(meanwhile.joined, None);
+    (fakes, worker, attempt)
+}
+
+/// The panel may be closed long before it is known.
+#[test]
+fn how_connecting_ended_is_told_though_nothing_is_shown() {
+    let (fakes, worker, attempt) = connecting();
+    fakes.change("/org/freedesktop/NetworkManager/ActiveConnection/9", "org.freedesktop.NetworkManager.Connection.Active", "State", Box::new(2u32));
+    assert_eq!(ended(&worker, attempt), Attempt::Connected);
+}
+
+#[test]
+fn connecting_has_failed_when_the_bus_goes() {
+    let (mut fakes, worker, attempt) = connecting();
+    fakes.end();
+    assert_eq!(ended(&worker, attempt), Attempt::Failed);
+}
+
+#[test]
+fn connecting_that_cannot_be_asked_for_has_failed() {
+    let (mut fakes, worker) = at_the_hotel();
+    let attempt = worker.join("Far".into(), typed(PASSWORD));
+    assert_eq!(ended(&worker, attempt), Attempt::Failed, "out of sight");
+    fakes.refuse();
+    let attempt = worker.join("Hotel".into(), typed(PASSWORD));
+    assert_eq!(ended(&worker, attempt), Attempt::Failed, "refused");
+    fakes.end();
+    let attempt = worker.join("Hotel".into(), typed(PASSWORD));
+    assert_eq!(ended(&worker, attempt), Attempt::Failed, "no bus");
+}
+
 /// Nobody is told then, and nobody answers.
 #[test]
 fn what_cannot_be_asked_for_is_looked_at_again_too() {
@@ -188,7 +279,7 @@ fn without_the_bus_nothing_is_heard_of() {
     let (_tx, asked) = channel();
     let wanted = Arc::new(Mutex::new(widgets(Topics::NET)));
     let bell = pipe().unwrap().0;
-    let mut worker = Worker { asked, bell, wanted, address: Some(fakes.address.clone()), bus: Some(bus), agenda: Agenda::default(), snap: Snapshot::default(), fedup: None };
+    let mut worker = Worker { asked, bell, wanted, address: Some(fakes.address.clone()), bus: Some(bus), agenda: Agenda::default(), snap: Snapshot::default(), fedup: None, joining: None };
     let now = Instant::now();
     worker.agenda.ask(Topics::NET);
     worker.agenda.take(worker.wanted(), worker.heard(), now);

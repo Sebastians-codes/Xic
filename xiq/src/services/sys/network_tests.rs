@@ -42,7 +42,7 @@ fn a_network_is_one_row_however_many_access_points_it_has_and_hidden_ones_are_no
         ],
         true,
     );
-    let list = |max| nets(&objects, max).into_iter().map(|n| (n.ssid, n.signal, n.connected)).collect::<Vec<_>>();
+    let list = |max| nets(&objects, &[], max).into_iter().map(|n| (n.ssid, n.signal, n.connected)).collect::<Vec<_>>();
     assert_eq!(list(4), [("Home".to_string(), 100, true), ("Home_IoT".into(), 90, false), ("Cafe:Guest".into(), 40, false)]);
     assert_eq!(list(1).len(), 1);
 }
@@ -66,10 +66,29 @@ fn accepts_an_unknown_network_that_needs_no_password() {
 #[test]
 fn rejects_an_unknown_network_that_wants_a_password() {
     // NetworkManager would keep a connection that can never work.
-    for (what, wpa, rsn, flags) in [("WPA", 0x100, 0, 1), ("WPA2", 0, 0x100, 1), ("WPA3", 0, 0x400, 1), ("enterprise", 0, 0x200, 1), ("WEP", 0, 0, 1)] {
+    let password = |least| Needs::Password { least };
+    let all = [
+        ("WPA", 0x100, 0, 1, password(8)),
+        ("WPA2", 0, 0x100, 1, password(8)),
+        ("WPA2 and WPA3", 0, 0x500, 1, password(8)),
+        ("WPA3", 0, 0x400, 1, password(1)),
+        ("a password or a name", 0, 0x300, 1, password(8)),
+        ("enterprise", 0, 0x200, 1, Needs::More),
+        ("192 bit enterprise", 0, 0x2000, 1, Needs::More),
+        ("WEP", 0, 0, 1, Needs::More),
+    ];
+    for (what, wpa, rsn, flags, wants) in all {
         let objects = seen(vec![point("/p/1", b"Theirs", 40, wpa, rsn, flags)], false);
         assert_eq!(way(&objects, &[], "Theirs"), Some(Way::Locked), "{what}");
+        assert_eq!(nets(&objects, &[], 1)[0].needs, wants, "{what}");
     }
+}
+
+#[test]
+fn a_network_needs_nothing_once_it_is_known_and_else_what_its_strongest_access_point_wants() {
+    let objects = seen(vec![point("/p/1", b"Home", 40, 0, 0x100, 1), point("/p/2", b"Home", 60, 0, 0x400, 1), point("/p/3", b"Home", 50, 0, 0, 0)], false);
+    assert_eq!(nets(&objects, &[], 1)[0].needs, Needs::Password { least: 1 });
+    assert_eq!(nets(&objects, &[known("/s/1", "Home", false, b"Home", 5)], 1)[0].needs, Needs::Nothing);
 }
 
 #[test]

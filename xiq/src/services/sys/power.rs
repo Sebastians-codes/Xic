@@ -19,6 +19,6 @@ pub fn look(bus: &Bus) -> String {
     bus.get(NAME, &PATH.into(), NAME, "ActiveProfile").unwrap_or_default()
 }
 
-pub fn choose(bus: &mut Bus, profile: &str) -> Option<()> {
+pub fn choose(bus: &mut Bus, profile: &str) -> Option<u32> {
     bus.tell(Topics::POWER, format!("the power profile {profile}"), set(NAME, &PATH.into(), NAME, "ActiveProfile", profile))
 }

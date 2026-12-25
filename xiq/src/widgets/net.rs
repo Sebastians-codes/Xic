@@ -5,6 +5,7 @@
 //! - Networks: the Wi-Fi list (click to join) and VPNs, rates below.
 
 use super::*;
+use crate::services::sys::NETS_SHOWN;
 
 const ROW_H: u32 = 22;
 const ITEM_H: u32 = 28;
@@ -36,7 +37,7 @@ fn connection(ctx: &Ctx) -> String {
 
 pub fn size(style: u8, ctx: &Ctx) -> (u32, u32) {
     let vpns = ctx.snap.vpns.len() as u32;
-    let nets = if ctx.snap.wifi_on { ctx.snap.nets.len() as u32 } else { 0 };
+    let nets = if ctx.snap.wifi_on { ctx.snap.nets.len().min(NETS_SHOWN) as u32 } else { 0 };
     match style {
         1 => (300, PAD + ROW_H + 6 + ROW_H + PAD),
         2 => {
@@ -150,7 +151,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             toggle(&mut b, x + w - 22, y, ROW_H, snap.wifi_on, Target::SysWifi);
             y += ROW_H + 4;
             if snap.wifi_on && !snap.nets.is_empty() {
-                for (i, n) in snap.nets.iter().enumerate() {
+                for (i, n) in snap.nets.iter().enumerate().take(NETS_SHOWN) {
                     row(&mut b, y, &n.ssid, &format!("{}%", n.signal), n.connected, Target::SysNet(i as u8));
                     y += ITEM_H;
                 }

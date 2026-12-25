@@ -42,6 +42,12 @@ pub enum Target {
     /// Sys panel: Wi-Fi radio toggle, and a network row (index).
     SysWifi,
     SysNet(u8),
+    /// Sys panel: the next few networks.
+    SysMoreNets,
+    /// Sys panel: the network whose password is asked for (back to the
+    /// others), and what connects to it.
+    SysNetBack,
+    SysNetJoin,
     /// Sys panel: a VPN row (click brings it up / down).
     SysVpn(u8),
     /// Sys panel: Bluetooth power toggle, and a paired device row.

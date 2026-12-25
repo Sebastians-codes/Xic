@@ -21,6 +21,11 @@ pub const BLUEZ: &str = "org.bluez";
 pub const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
+/// What the networks here take.
+pub const PASSWORD: &str = "correct horse";
+
+type Settings = HashMap<String, PropMap>;
+
 pub type Value = Box<dyn RefArg + 'static>;
 
 pub fn own(text: &str) -> Value {
@@ -67,6 +72,8 @@ struct State {
     looks: usize,
     /// Refuses whatever is to be done.
     refuses: bool,
+    /// Says nothing of how connecting with a password ended.
+    slow: bool,
 }
 
 pub struct Fakes {
@@ -128,6 +135,11 @@ impl Fakes {
 
     pub fn refuse(&self) {
         self.state().refuses = true;
+    }
+
+    /// Connecting with a password goes on until the test ends it.
+    pub fn take_time(&self) {
+        self.state().slow = true;
     }
 
     pub fn calls(&self) -> Vec<String> {
@@ -201,6 +213,41 @@ fn serve(channel: &Channel, state: &Mutex<State>, said: &Receiver<Message>) {
     }
 }
 
+fn gone(path: &Path<'static>, interface: &str) -> Message {
+    Message::new_signal("/org/freedesktop", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved").unwrap().append2(path, vec![interface])
+}
+
+/// Keeps a connection for a network and tries it, as NetworkManager does:
+/// with a password it does not take, the device gives up and the connection
+/// stays.
+fn join(channel: &Channel, state: &mut State, call: &Message, device: Path<'static>, password: &str) {
+    let active = "org.freedesktop.NetworkManager.Connection.Active";
+    let (saved, up) = (Path::from("/org/freedesktop/NetworkManager/Settings/9"), Path::from("/org/freedesktop/NetworkManager/ActiveConnection/9"));
+    let part = |all: Vec<(&str, Value)>| all.into_iter().map(|(k, v)| (k.to_string(), Variant(v))).collect::<PropMap>();
+    let point: Path = call.read3::<Settings, Path, Path>().unwrap().2;
+    let ssid = state.objects[&point.into_static()]["org.freedesktop.NetworkManager.AccessPoint"]["Ssid"].0.box_clone();
+    let settings = [
+        ("connection".to_string(), part(vec![("id", own("new")), ("type", own("802-11-wireless"))])),
+        ("802-11-wireless".to_string(), part(vec![("ssid", ssid)])),
+    ];
+    state.settings.insert(saved.clone(), settings.into());
+    given("/org/freedesktop/NetworkManager/Settings/9", "org.freedesktop.NetworkManager.Settings.Connection", Vec::new()).put(&mut state.objects);
+    let mut say = vec![call.method_return().append2(&saved, &up), change(state, &up, active, "State", Box::new(1u32))];
+    if state.slow {
+    } else if password == PASSWORD {
+        say.push(change(state, &up, active, "State", Box::new(2u32)));
+    } else {
+        let gave_up = Message::new_signal(&*device, "org.freedesktop.NetworkManager.Device", "StateChanged").unwrap();
+        say.push(gave_up.append3(120u32, 60u32, 7u32));
+        say.push(change(state, &up, active, "State", Box::new(4u32)));
+        state.objects.remove(&up);
+        say.push(gone(&up, active));
+    }
+    for message in say {
+        let _ = channel.send(message);
+    }
+}
+
 fn answer(channel: &Channel, state: &mut State, call: &Message) {
     let path = call.path().unwrap().into_static();
     let (interface, member) = (call.interface().unwrap().to_string(), call.member().unwrap().to_string());
@@ -235,6 +282,19 @@ fn answer(channel: &Channel, state: &mut State, call: &Message) {
         "Connect" | "Disconnect" => {
             state.calls.push(format!("{member} {path}"));
             done(vec![change(state, &path, &interface, "Connected", Box::new(member == "Connect"))]);
+        }
+        "AddAndActivateConnection" if call.read1::<Settings>().is_ok_and(|s| !s.is_empty()) => {
+            let (settings, device, point): (Settings, Path, Path) = call.read3().unwrap();
+            let security = &settings["802-11-wireless-security"];
+            let text = |key: &str| security[key].0.as_str().unwrap().to_string();
+            state.calls.push(format!("{member} {device} {point} {} {}", text("key-mgmt"), text("psk")));
+            join(channel, state, call, device.into_static(), &text("psk"));
+        }
+        "Delete" => {
+            state.calls.push(format!("{member} {path}"));
+            state.settings.remove(&path);
+            state.objects.remove(&path);
+            done(vec![gone(&path, "org.freedesktop.NetworkManager.Settings.Connection")]);
         }
         "ActivateConnection" | "AddAndActivateConnection" => {
             let args: Vec<String> = call.iter_init().filter_map(|a| a.as_str().map(str::to_string)).collect();

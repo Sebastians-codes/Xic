@@ -108,7 +108,18 @@ fedup's HTTP API (60 s), networks that merely got stronger, weaker or came into
 sight (3 s with the panel open, 15 s for widgets: `Pace`), and everything if
 there is no bus. What is asked of a service is not waited for: its answer, a
 refusal too, is a reason to look again. The tests have services of their own on
-a bus of their own (`services/sys/fakes.rs`, needs `dbus-daemon`). While a fullscreen window has
+a bus of their own (`services/sys/fakes.rs`, needs `dbus-daemon`).
+
+A network never connected to before asks for its password in the panel
+(`app/password.rs`), which has the keyboard to itself only while it is typed and
+gives it back as soon as it is sent. It is kept as the lock keeps one
+(`lock/secret.rs`) and goes to NetworkManager alone, which saves it. How it went
+is heard (`services/sys/joining.rs`); what did not work is deleted again, or the
+network would be a known one that is never asked about. The panel is as high
+with the field, and on every page of networks, as without: else it could shrink
+from under the pointer and close.
+
+While a fullscreen window has
 the focus (`CompState::fullscreen`, told by xic only) widgets get none, no
 sound is captured, nothing moves for show (`Needs::resting`), and the second
 hand, rings and graphs step instead of gliding (`WData::still`). Its clicks go through that

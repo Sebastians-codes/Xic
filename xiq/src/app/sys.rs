@@ -2,6 +2,7 @@
 //! carrying out its actions, and drawing it. The layout lives in
 //! `crate::bar::syspanel` (pure), the data sources in `crate::services::sys`.
 
+use super::password::Password;
 use super::*;
 use crate::bar::syspanel::{self, View};
 use crate::services::nightlight::{NightLight, Told};
@@ -93,7 +94,8 @@ impl AppState {
     fn sys_panel_h(&mut self) -> u32 {
         let tray = self.tray_icons();
         let (Some(fonts), Some(night)) = (self.fonts.as_ref(), self.night.as_ref()) else { return 0 };
-        let v = View { stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray };
+        let asking = self.password.as_ref().map(Password::shown);
+        let v = View { stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking };
         syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
     }
 
@@ -114,7 +116,9 @@ impl AppState {
             w.want(Wanted::of(open, widgets, self.model.comp.fullscreen, heard));
         }
         if open && self.sys_ext.value() < 0.001 && self.sys_body.target() == 0.0 {
-            // Opening: fresh stats, and start at the right height.
+            // Opening: fresh stats, the nearest networks, and start at the
+            // right height.
+            self.net_page = 0;
             self.sys_stats = self.sampler.sample();
             let h = self.sys_panel_h() as f32;
             self.sys_body.set(h);
@@ -180,6 +184,10 @@ impl AppState {
                 self.sys_snap = snap;
                 self.dirty_drop(Kind::Sys);
             }
+            let note = self.sys_snap.joined.and_then(|(attempt, end)| self.password_joined(attempt, end));
+            if let Some(note) = note {
+                self.spawn_detached(&["notify-send".into(), "-a".into(), "Wi-Fi".into(), "--".into(), note]);
+            }
         }
     }
 
@@ -203,14 +211,24 @@ impl AppState {
             Target::SysWifi => {
                 snap.wifi_on = !snap.wifi_on;
                 let on = snap.wifi_on;
+                self.drop_password();
                 self.sys_act(SysAction::WifiPower(on));
             }
             Target::SysNet(i) => {
-                if let Some(n) = snap.nets.get(i as usize).filter(|n| !n.connected) {
-                    let ssid = n.ssid.clone();
-                    self.sys_act(SysAction::WifiConnect(ssid));
+                let Some(n) = snap.nets.get(i as usize).filter(|n| !n.connected).cloned() else { return };
+                let out = self.pointer.map_or(self.active_out, |p| p.out);
+                if self.ask_password(i as usize, &n, out) {
+                    self.dirty_drop(Kind::Sys);
+                } else {
+                    self.sys_act(SysAction::WifiConnect(n.ssid));
                 }
             }
+            Target::SysMoreNets => {
+                self.net_page = (self.net_page + 1) % syspanel::pages(&snap.nets);
+                self.dirty_drop(Kind::Sys);
+            }
+            Target::SysNetBack => self.drop_password(),
+            Target::SysNetJoin => self.join_network(),
             Target::SysVpn(i) => {
                 if let Some(v) = snap.vpns.get_mut(i as usize) {
                     v.active = !v.active;
@@ -315,7 +333,9 @@ impl AppState {
         let ext = if i == self.active_out { self.sys_ext.value() } else { 0.0 };
         let body = self.sys_body.value();
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, .. } = self;
+        let keys = i == self.active_out && self.password_wants_keys();
+        let has_keys = self.keys_on == Some(sid(i, Kind::Sys));
+        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, sys_gives_keys, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
         else {
             return;
@@ -339,8 +359,13 @@ impl AppState {
         if d.surf.request_map() {
             return;
         }
+        let keys_change = d.keys != keys;
+        if let Some(layer) = d.surf.layer.as_ref().filter(|_| keys_change) {
+            layer.set_keyboard_interactivity(super::render::keyboard(keys));
+        }
         let hover = drop_hover_target.filter(|_| ext >= 0.99);
-        let lay = syspanel::layout(g.body_w, &View { stats: sys_stats, snap: sys_snap, night, hover, tray: &tray }, fonts);
+        let asking = password.as_ref().map(Password::shown);
+        let lay = syspanel::layout(g.body_w, &View { stats: sys_stats, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking }, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
         // (The background is drawn — and frosted — by the bar.)
         if let Some(crate::ui::scene::Item::Droplet { color, .. }) = items.first_mut() {
@@ -349,6 +374,7 @@ impl AppState {
         d.hits = lay.hits;
         let input = if ext > 0.05 { vec![[crate::bar::nowplaying::F as i32, 0, g.body_w as i32, ext_h as i32]] } else { vec![] };
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
+            _ if keys_change => None, // (it rides on this commit)
             Some(r) => Some(r),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
                 d.surf.change = Change::Nothing;
@@ -364,6 +390,8 @@ impl AppState {
         });
         if committed {
             d.drawn_h = Some(ext_h);
+            d.keys = keys;
+            *sys_gives_keys |= keys_change && !keys && has_keys;
             d.surf.prev_items = items;
             if ext_h == 0 {
                 d.surf.change = Change::Full;

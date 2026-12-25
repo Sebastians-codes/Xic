@@ -126,7 +126,7 @@ impl AppState {
         }
         let np_open = Self::grace(np_src, &mut self.np_src_was, &mut self.np_hold_until, now);
         let cal_open = Self::grace(cal_src, &mut self.cal_src_was, &mut self.cal_hold_until, now);
-        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now);
+        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now) || self.password_holds();
 
         // The launcher (bottom edge) doesn't hold the bar open.
         // The closed bar opens from the clock pill's tip only (its last 30%):
@@ -205,7 +205,13 @@ impl AppState {
     /// old one (its holds drop, its panels roll up); once they're up, the
     /// active output switches and the old bar collapses on its own.
     fn follow_pointer_output(&mut self) {
-        let Some(po) = self.pointer.filter(|p| p.kind.follows_bar()).map(|p| p.out) else { return };
+        if let Some(p) = self.pointer.filter(|p| p.kind.follows_bar()) {
+            self.bar_to(p.out);
+        }
+    }
+
+    /// The bar opens on output `po` from now on.
+    pub(super) fn bar_to(&mut self, po: usize) {
         if po == self.active_out {
             return;
         }
@@ -269,6 +275,7 @@ impl AppState {
     /// The keyboard is on the surface `id` of ours.
     pub fn keyboard_entered(&mut self, id: Option<u32>) {
         self.keys_on = id;
+        self.sys_gives_keys = false;
         if self.xlip_has_keys() {
             self.xlip_refresh();
         }
@@ -277,7 +284,10 @@ impl AppState {
     pub fn keyboard_left(&mut self) {
         self.keyboard.leave();
         self.xlip_left();
-        self.keys_on = None;
+        let from = self.keys_on.take().map(|id| unsid(id).1);
+        if from == Some(Kind::Sys) && !std::mem::take(&mut self.sys_gives_keys) {
+            self.password_left(true);
+        }
     }
 
     /// Pointer left one of our surfaces.
@@ -302,6 +312,10 @@ impl AppState {
         self.scroll_acc = 0.0;
         self.ws_hover = None;
         self.set_drop_hover_target(None);
+        // (What takes no keys only says something, on a widget's click too.)
+        if kind.is_none_or(|k| k == Kind::Sys) || !self.password_wants_keys() {
+            self.password_left(false);
+        }
         self.update_open();
     }
 

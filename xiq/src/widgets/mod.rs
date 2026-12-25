@@ -449,7 +449,7 @@ pub(crate) mod tests {
         let stats = Stats { cpu: 0.3, ram: 0.4, disk: 0.5, battery: Some((0.8, true)), route: "wlan0".into() };
         let snap = Snapshot {
             wifi_on: true,
-            nets: vec![Net { ssid: "Home".into(), signal: 80, connected: true }],
+            nets: vec![Net { ssid: "Home".into(), signal: 80, connected: true, ..Default::default() }],
             vpns: vec![Vpn { name: "Proton".into(), active: true }],
             bt_on: Some(true),
             bt: vec![BtDevice { mac: "AA".into(), name: "Buds".into(), connected: true, battery: Some(70) }],
@@ -458,7 +458,7 @@ pub(crate) mod tests {
             sources: vec![AudioDev { name: "m".into(), label: "Mic".into() }],
             source: "m".into(),
             profile: "balanced".into(),
-            fedup: None,
+            ..Default::default()
         };
         let nl = NightLight::fixed(true, 3500);
         let np = NowPlaying { player: "p".into(), playing: true, title: "Song".into(), artist: "Artist".into(), length_us: 200_000_000, ..Default::default() };
