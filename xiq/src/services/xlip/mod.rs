@@ -7,6 +7,7 @@ pub mod film;
 pub mod frame;
 pub mod join;
 pub mod keep;
+pub mod level;
 pub mod note;
 pub mod pasted;
 mod pulled;
@@ -32,7 +33,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use edit::{Edit, Source};
 use film::Stills;
 use keep::Kept;
-use sound::{Gains, Player, Waves};
+use sound::{Gains, Player, Sound};
 use stage::{Program, Stage};
 use voice::Voice;
 
@@ -51,7 +52,7 @@ pub enum Done {
     /// and that there are no more.
     Stills { turn: u64 },
     /// What its tracks sound like.
-    Waves { path: PathBuf, waves: Waves },
+    Heard { path: PathBuf, sound: Sound },
     /// The user's songs,
     Songs(Vec<song::File>),
     /// and how long one of them is, if it is one.
@@ -272,7 +273,7 @@ impl Tell {
 
 enum Job {
     Look(Vec<PathBuf>),
-    Waves(PathBuf, Source),
+    Listen(PathBuf, Source),
 }
 
 /// What is to be played: of the clip at `path`, from `at` on.
@@ -335,9 +336,9 @@ impl Worker {
                             }
                         }
                     }
-                    Job::Waves(path, of) => {
-                        let waves = Arc::new(sound::waves(&path, &of));
-                        telling.say(Done::Waves { path, waves });
+                    Job::Listen(path, of) => {
+                        let sound = sound::listen(&path, &of);
+                        telling.say(Done::Heard { path, sound });
                     }
                 }
             }
@@ -377,8 +378,8 @@ impl Worker {
         let _ = self.jobs.send(Job::Look(paths));
     }
 
-    pub fn waves(&self, path: PathBuf, of: Source) {
-        let _ = self.jobs.send(Job::Waves(path, of));
+    pub fn hear(&self, path: PathBuf, of: Source) {
+        let _ = self.jobs.send(Job::Listen(path, of));
     }
 
     /// Looks for the user's songs.
@@ -430,6 +431,8 @@ impl Worker {
         self.making = Some(stop.clone());
         let tell = self.tell.clone();
         let make = move || {
+            let mut edit = edit;
+            edit.listen();
             let made = copy(&path, &edit, &of, &to, &stop, |far| {
                 tell.say(Done::Making(far));
             });

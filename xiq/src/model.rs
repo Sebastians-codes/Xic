@@ -220,6 +220,8 @@ pub enum ClipAct {
     /// the next; or it comes twice.
     Swap(bool),
     Twice,
+    /// The clips are made equally loud, or not.
+    Even,
     /// What of the picture is seen is set, or no longer: its shape, one of
     /// `frame::SHAPES`; all of the picture in it; the frame closer, and how
     /// long a part takes to get there.

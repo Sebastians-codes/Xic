@@ -226,12 +226,15 @@ impl AppState {
         let shape = p.shape(o.screen(), &self.panels);
         let r = if p.large { shape.large().strip } else { shape.strip };
         p.strip = (r.w, r.h);
-        p.renew(Some(w));
+        let new = p.renew(Some(w));
         let Some(of) = p.source() else { return };
         let seen = p.seen_of(p.roll.to(of.length), p.strip.0);
         if let Some((path, length, batch)) = p.reels.due(&seen, p.strip.1) {
             let turn = w.film(Stills { path: path.clone(), apart: reel::apart(batch.level, length), first: batch.first, count: batch.count });
             p.reels.asked(path, turn, batch);
+        }
+        if new {
+            self.replay();
         }
     }
 

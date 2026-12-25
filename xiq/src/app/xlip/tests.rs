@@ -6,6 +6,7 @@ use crate::app::stand::{Clips, Panels, Place, Which};
 use crate::config::Look;
 use crate::services::xlip::edit::Cut;
 use crate::services::xlip::join::Way;
+use crate::services::xlip::sound::Sound;
 
 pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, bytes: 225_000_000 };
 
@@ -610,7 +611,7 @@ fn xlip_preview() {
             match done {
                 Done::Still { turn, n, px } => p.reels.put(turn, n, px, &seen),
                 Done::Stills { turn } => p.reels.over(turn),
-                Done::Waves { path, waves } => p.heard.put(path, waves),
+                Done::Heard { path, sound } => p.heard.put(path, sound),
                 Done::Frame { px, .. } => p.frame = Some((px, p.frame_size)),
                 _ => {}
             }
@@ -736,7 +737,7 @@ pub(super) fn mixing(tracks: usize) -> (AppState, Source) {
     let path = p.path().unwrap().clone();
     let still = p.found[&path].as_ref().unwrap().1.clone();
     p.found.insert(path.clone(), Some((of.clone(), still)));
-    p.heard.put(path, Arc::new(vec![vec![0.5; 600]; tracks]));
+    p.heard.put(path, Sound { waves: Arc::new(vec![vec![0.5; 600]; tracks]), loud: vec![-16.0; tracks].into() });
     app.xlip_act(Tab::Edit.act());
     (app, of)
 }

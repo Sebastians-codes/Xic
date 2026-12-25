@@ -241,7 +241,7 @@ pub fn column(page: &mut Page, choosing: &Choosing, (note, turn): (&str, u64), r
 /// What the song `k` sounds like, on its block `at`.
 pub fn wave(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, k: usize, at: Rect, ink: N::Rgba) {
     let edit = p.edit(of);
-    let Some((song, waves)) = edit.songs.get(k).and_then(|s| Some((s, p.heard.of_song(&s.path)?))) else { return };
+    let Some((song, waves)) = edit.songs.get(k).and_then(|s| Some((s, &p.heard.of_song(&s.path)?.waves))) else { return };
     let (Some(bars), true) = (waves.first().filter(|w| !w.is_empty()), at.w > 8) else { return };
     let (span, course) = (shape.span(of), edit.course());
     let slopes = edit.slopes(&course, k);

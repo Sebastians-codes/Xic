@@ -85,8 +85,8 @@ services/     talking to the system
                 the user's rules delete), voice.rs (how loud a track is where),
                 sound.rs (waveforms, playing), pulled.rs (parts and cuts that
                 are pulled), pasted.rs (copies that are only pasted),
-                note.rs (an edit as a file), store.rs, the worker running
-                ffmpeg
+                note.rs (an edit as a file), level.rs (joined clips made
+                equally loud), store.rs, the worker running ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -583,6 +583,12 @@ reads the sound itself (`Edit::feeds`). That is about 0.6 GB for a copy and
 file's sound is never read along with its pictures: what is wanted of the one
 early brings the other along, to wait in memory. The timeline's pictures and
 waveforms are kept for each file, so nothing is made anew for a part that moves.
+
+Clips that are joined are made equally loud (`level.rs`), unless that is
+switched off: each file as a whole, by how loud its tracks that are on are
+together. How loud they are is measured as the file is listened to for its
+waveform, and is kept with the shot; what a copy still lacks is measured before
+it is made. The player and a copy get it from the same graph (`Edit::track`).
 
 What was done is written down as it changes, once the button is let go
 (`Panel::keep_works`): a file for each clip and each project under

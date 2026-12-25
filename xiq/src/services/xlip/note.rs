@@ -53,7 +53,7 @@ impl Note {
             if there.is_none() {
                 files.push((&shot.path, &shot.of));
             }
-            shots.push(json!({ "file": k, "from": shot.from, "to": shot.to, "lanes": shot.lanes }));
+            shots.push(json!({ "file": k, "from": shot.from, "to": shot.to, "lanes": shot.lanes, "loud": shot.loud.as_deref() }));
         }
         let files: Option<Vec<Value>> = files.into_iter().map(|(path, of)| Some(json!({ "path": path.to_str()?, "is": source(of) }))).collect();
         let e = &self.edit;
@@ -77,6 +77,7 @@ impl Note {
             "megabits": if let Quality::Megabits(m) = e.quality { Some(m) } else { None },
             "megabytes": if let Quality::Megabytes(m) = e.quality { Some(m) } else { None },
             "voices": e.voices.iter().map(voice).collect::<Vec<_>>(),
+            "even": e.even,
             "songs": songs?,
         });
         Some(v.to_string())
@@ -91,7 +92,8 @@ impl Note {
         let (clip, own) = files.first()?.clone();
         let shots = all(&v["shots"], |s| {
             let (path, of) = files.get(count(s, "file")? as usize)?.clone();
-            Some(Shot { path, of, from: number(s, "from")?, to: number(s, "to")?, lanes: all(&s["lanes"], |l| usize::try_from(l.as_u64()?).ok())? })
+            let loud = if s["loud"].is_null() { None } else { Some(all(&s["loud"], |l| Some(l.as_f64()? as f32))?.into()) };
+            Some(Shot { path, of, from: number(s, "from")?, to: number(s, "to")?, lanes: all(&s["lanes"], |l| usize::try_from(l.as_u64()?).ok())?, loud })
         })?;
         let f = &v["frame"];
         let edit = Edit {
@@ -115,6 +117,7 @@ impl Note {
                 _ => return None,
             },
             voices: all(&v["voices"], to_voice)?,
+            even: v["even"].as_bool()?,
             songs: all(&v["songs"], to_song)?,
         };
         let note = Note { clip, own: Arc::unwrap_or_clone(own), edit };

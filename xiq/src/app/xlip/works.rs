@@ -6,7 +6,9 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::services::xlip::level::Loud;
 use crate::services::xlip::note::{self, Note, Writer};
+use crate::services::xlip::shots::Shot;
 
 /// The clip a project was begun with, which it has its size from.
 #[derive(Clone, Debug, PartialEq)]
@@ -235,6 +237,16 @@ impl Works {
             self.past.remove(&path);
             self.changed.insert(path);
         }
+    }
+
+    /// How loud the files of what is at `path` are, where that was not known;
+    /// true if it is now.
+    pub fn learn(&mut self, path: &Path, loud: impl Fn(&Shot) -> Option<Loud>) -> bool {
+        let new = self.edits.get_mut(path).is_some_and(|e| e.learn(loud));
+        if new {
+            self.changed.insert(path.into());
+        }
+        new
     }
 
     /// Writes down what has changed. `of` says what a clip is.

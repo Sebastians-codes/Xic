@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use super::command;
 use super::edit::{Edit, Source};
+use super::level::{self, Loud};
 use super::shots::Shot;
 use super::stage::{Program, Stage};
 use super::voice::Voice;
@@ -26,36 +27,50 @@ const CHUNK: usize = RATE as usize / 50;
 /// How loud each part of the clip is, 0 to 1, for each track.
 pub type Waves = Arc<Vec<Vec<f32>>>;
 
-/// The loudest of each part, drawn as the ear has it: what is a tenth as
-/// strong is still half as high.
+/// Drawn as the ear has it: what is a tenth as strong is still half as high.
+const STEEP: f32 = 0.3;
+
+/// The loudest of each part.
 fn bars(samples: &[i16], count: usize) -> Vec<f32> {
     let each = samples.len().div_ceil(count).max(1);
     let loud = |part: &[i16]| part.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0;
-    let mut bars: Vec<f32> = samples.chunks(each).map(|part| loud(part).powf(0.3)).map(|l| if l < 0.06 { 0.0 } else { l }).collect();
+    let mut bars: Vec<f32> = samples.chunks(each).map(|part| loud(part).powf(STEEP)).map(|l| if l < 0.06 { 0.0 } else { l }).collect();
     bars.resize(count, 0.0);
     bars
 }
 
-pub fn waves(clip: &Path, of: &Source) -> Vec<Vec<f32>> {
+/// What there is to know of a file's sound.
+#[derive(Clone)]
+pub struct Sound {
+    pub waves: Waves,
+    pub loud: Loud,
+}
+
+/// Listens to all of the file at `clip`.
+pub fn listen(clip: &Path, of: &Source) -> Sound {
     let count = ((of.length * FINE) as usize).clamp(1, PARTS);
     let track = |k: usize| {
         let mut ask = command("ffmpeg");
-        ask.args(["-nostdin", "-loglevel", "error", "-i"]).arg(clip);
-        ask.args(["-map", &format!("0:a:{k}"), "-ac", "1", "-ar", "12000", "-f", "s16le", "pipe:1"]);
-        let bytes = super::output(ask).unwrap_or_default();
-        bars(&bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect::<Vec<_>>(), count)
+        ask.args(["-nostdin", "-hide_banner", "-nostats", "-i"]).arg(clip);
+        ask.args(["-map", &format!("0:a:{k}"), "-af", "ebur128=framelog=quiet", "-ac", "1", "-ar", "12000", "-f", "s16le", "pipe:1"]).stderr(Stdio::piped());
+        let (bytes, said) = ask.output().map(|done| (done.stdout, done.stderr)).unwrap_or_default();
+        let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+        (bars(&samples, count), level::told(&String::from_utf8_lossy(&said)))
     };
-    (0..of.tracks.len().min(MOST)).map(track).collect()
+    let (waves, loud): (Vec<_>, Vec<_>) = (0..of.tracks.len().min(MOST)).map(track).unzip();
+    Sound { waves: Arc::new(waves), loud: loud.into() }
 }
 
-/// The same for a clip of several files, each `of` which has its own.
-pub fn joined(shots: &[Shot], tracks: usize, of: impl Fn(&Path) -> Option<Waves>) -> Vec<Vec<f32>> {
+/// The waves of a clip of several files, each `of` which has its own, and is
+/// `louder` by so much.
+pub fn joined(shots: &[Shot], tracks: usize, of: impl Fn(&Path) -> Option<Waves>, louder: impl Fn(&Shot) -> f64) -> Vec<Vec<f32>> {
     let length: f64 = shots.iter().map(Shot::lasts).sum();
     let count = ((length * FINE) as usize).clamp(1, PARTS);
     let mut all = vec![vec![0.0f32; count]; tracks.min(MOST)];
     let mut start = 0.0;
     for shot in shots {
         let there = |t: f64| ((t / length * count as f64) as usize).min(count);
+        let higher = (louder(shot) as f32).powf(STEEP);
         for (own, lane) in shot.lanes.iter().enumerate() {
             let waves = of(&shot.path);
             let Some((from, to)) = waves.as_ref().and_then(|w| w.get(own)).zip(all.get_mut(*lane)) else { continue };
@@ -64,7 +79,7 @@ pub fn joined(shots: &[Shot], tracks: usize, of: impl Fn(&Path) -> Option<Waves>
             for (n, bar) in to[first..last].iter_mut().enumerate() {
                 let (a, b) = (place(first + n), place(first + n + 1));
                 let part = from.get(a..b.max(a + 1).min(from.len())).unwrap_or(&[]);
-                *bar = part.iter().copied().fold(0.0, f32::max);
+                *bar = (part.iter().copied().fold(0.0, f32::max) * higher).min(1.0);
             }
         }
         start += shot.lasts();

@@ -167,6 +167,9 @@ fn whole(l: &mut Lines, edit: &Edit, of: &Source) {
         let at = l.labelled("Sound", 176);
         l.page.choices(at, &quick, Some(mixer::chosen(edit)).filter(|k| *k < 2));
     }
+    if !edit.shots.is_empty() && !of.tracks.is_empty() {
+        l.switch("Clips equally loud", edit.even, Act::Even);
+    }
     l.buttons(&[("Crop and shape", Act::Crop, false)]);
     l.hint("Click a part, or drag over the video,");
     l.hint("to change just that. B splits it.");

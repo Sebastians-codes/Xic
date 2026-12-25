@@ -147,6 +147,8 @@ pub struct Edit {
     pub quality: Quality,
     /// For each of the clip's tracks.
     pub voices: Vec<Voice>,
+    /// The files are made equally loud, if they are several.
+    pub even: bool,
     /// Music under them; two that overlap give way to each other.
     pub songs: Vec<Song>,
 }
@@ -157,7 +159,7 @@ impl Edit {
     /// in a clip.
     pub fn none(of: &Source) -> Self {
         let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0 || of.all, ..Voice::default() }).collect();
-        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices, songs: Vec::new() }
+        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices, even: true, songs: Vec::new() }
     }
 
     /// The clip's file will do as it is: nothing is asked for, and all in it

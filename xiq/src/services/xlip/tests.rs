@@ -186,7 +186,7 @@ fn a_copy_has_the_voices_that_are_on_each_as_loud_as_it_is_set() {
     assert!(make_it.status().unwrap().success());
     let of = probe(&path).unwrap();
     assert!(of.plain && of.tracks.len() == 3, "{of:?}");
-    let waves = sound::waves(&path, &of);
+    let waves = sound::listen(&path, &of).waves;
     // An eighth of the loudest there is, in every part.
     assert!(waves.len() == 3 && waves.iter().flatten().all(|w| (0.4..0.7).contains(w)), "{waves:?}");
     let mut edit = Edit::none(&of);
@@ -223,6 +223,46 @@ fn a_copy_has_the_voices_that_are_on_each_as_loud_as_it_is_set() {
     // Three pairs of channels, twice as fast from half a second on.
     let bytes = output(read).unwrap().len() as f64;
     assert!((bytes / (48_000.0 * 12.0) - 0.75).abs() < 0.05, "{bytes}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// How strong `heard`, two channels a sample, is in the second it would at `t`.
+fn strong(heard: &[i16], t: f64) -> f64 {
+    let part = &heard[(t * 96_000.0) as usize..][..19_200];
+    10.0 * (part.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / part.len() as f64).log10()
+}
+
+#[test]
+fn joined_clips_are_equally_loud_in_the_copy_and_while_it_plays() {
+    let dir = dir("even");
+    let files = [4.0, 0.4].map(|volume| {
+        let path = dir.join(format!("{volume}.mp4"));
+        let mut make_it = command("ffmpeg");
+        make_it.args(["-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x200:r=60:d=2"]);
+        make_it.args(["-f", "lavfi", "-i", &format!("sine=f=1000:d=2:r=48000,volume={volume}"), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]).arg(&path);
+        assert!(make_it.status().unwrap().success());
+        path
+    });
+    let own = probe(&files[0]).unwrap();
+    let mut edit = Edit::none(&own);
+    assert!(edit.append((&files[0], &own), &files[1], &probe(&files[1]).unwrap()));
+    edit.listen();
+    let loud: Vec<f32> = edit.shots.iter().map(|s| s.loud.as_ref().unwrap()[0]).collect();
+    assert!((loud[0] - loud[1] - 20.0).abs() < 1.0, "{loud:?}");
+    assert_eq!(sound::listen(&files[1], &own).loud[..], loud[1..]);
+    for (even, apart) in [(true, 0.0), (false, 20.0)] {
+        edit.even = even;
+        let to = dir.join("made.mp4");
+        make(&files[0], &edit, &to);
+        let mut copy = command("ffmpeg");
+        copy.args(["-loglevel", "error", "-i"]).arg(&to).args(["-ac", "2", "-ar", "48000", "-f", "s16le", "-"]);
+        let mut played = command("ffmpeg");
+        played.args(edit.hearing(&files[0], 0.0, 1));
+        for heard in [samples(copy), samples(played)] {
+            let by = strong(&heard, 1.0) - strong(&heard, 3.0);
+            assert!((by - apart).abs() < 1.5, "{even}: {by}");
+        }
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

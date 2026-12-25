@@ -983,7 +983,7 @@ impl AppState {
                 }
             }
             Done::Stills { turn } => p.reels.over(turn),
-            Done::Waves { path, waves } => p.heard.put(path, waves),
+            Done::Heard { path, sound } => p.heard.put(path, sound),
             Done::Songs(all) => p.songs_found(all),
             Done::Song { path, length } => p.song_known(&path, length),
             Done::Frame { turn, at, px } if turn == p.turn => {
@@ -1761,7 +1761,7 @@ impl AppState {
             Act::Days(up) => self.set_rules(Rules { days: stepped(&DAYS, rules.days, up), ..rules }),
             Act::Gigabytes(up) => self.set_rules(Rules { gigabytes: stepped(&GIGABYTES, rules.gigabytes, up), ..rules }),
             Act::Crop | Act::AddZoom | Act::Shape(_) | Act::Whole | Act::FrameBy(_) | Act::Ease(_) | Act::BlockGone => self.frame_act(act),
-            Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice => self.join_act(act),
+            Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice | Act::Even => self.join_act(act),
             Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) => self.text_act(act),
             Act::AddMusic | Act::NoMusic | Act::Song(_) | Act::Listen(_) | Act::SongLevel(_) | Act::SongSkip(_) | Act::SongFade(_) => self.song_act(act),
             other => self.edit_clip(other),

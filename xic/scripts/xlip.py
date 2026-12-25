@@ -128,6 +128,16 @@ def voices(path):
     subprocess.run([*make, "-c:a", "pcm_s16le", "-ac", "2", path], check=True, timeout=60)
 
 
+def heard(path, volume):
+    """Gives a clip a sound, that much louder than an eighth of the loudest."""
+    new = f"{path}.mp4"
+    sound = ["-f", "lavfi", "-i", f"sine=f=1000:d=6:r=48000,volume={volume}"]
+    make = ["ffmpeg", "-y", "-loglevel", "error", "-i", path, *sound, "-c:v", "copy", "-c:a", "aac", new]
+    subprocess.run(make, check=True, timeout=20)
+    shutil.copystat(path, new)
+    os.replace(new, path)
+
+
 def tone(path, hertz, at):
     """How loud a tone is in half a second of a file, in dB."""
     ask = ["ffmpeg", "-nostdin", "-hide_banner", "-ss", str(at), "-t", "0.5", "-i", path, "-vn"]
@@ -752,10 +762,12 @@ class Xlip:
 
     def kept(self):
         """Two clips joined are there, and as they were, after the shell was
-        killed; and deleting that leaves the clips."""
+        killed, one as loud as the other; and deleting that leaves the clips."""
         for path in glob.glob(f"{self.pasted}/*"):
             os.remove(path)
         mine = again(self.folder, 19)
+        for path, volume in zip(mine, (4, 0.4, 4)):
+            heard(path, volume)
         projects = f"{os.environ['XDG_STATE_HOME']}/xiq/xlip/projects"
         before = set(glob.glob(f"{projects}/*"))
         self.open()
@@ -776,6 +788,10 @@ class Xlip:
         seconds = probe(made)[2]
         if abs(seconds - 11.2) > 0.1 or " mix " not in made:
             raise e2e.Failed(f"the copy is {made}, {seconds} s")
+        loud = [tone(made, 1000, at) for at in (2, 8)]
+        print(f"      of two 20 dB apart: {loud} dB")
+        if abs(loud[0] - loud[1]) > 1.5:
+            raise e2e.Failed(f"one is louder than the other: {loud} dB")
         self.keys.tap(DELETE)
         time.sleep(0.4)
         self.shot("project-asked")

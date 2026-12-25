@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::edit::{join, Cut, Edit, Pace, Source, LEAST};
 use super::frame::Zoom;
 use super::join::Way;
+use super::level::Loud;
 use super::title::Text;
 use super::voice::{Part, Voice};
 
@@ -33,6 +34,8 @@ pub struct Shot {
     pub to: f64,
     /// Which of the whole's tracks each of the file's own is.
     pub lanes: Vec<usize>,
+    /// How loud the file is, once it was listened to.
+    pub loud: Option<Loud>,
 }
 
 impl Shot {
@@ -41,7 +44,7 @@ impl Shot {
     }
 
     fn whole(path: &Path, of: &Source, lanes: Vec<usize>) -> Self {
-        Shot { path: path.into(), of: Arc::new(of.clone()), from: 0.0, to: of.length, lanes }
+        Shot { path: path.into(), of: Arc::new(of.clone()), from: 0.0, to: of.length, lanes, loud: None }
     }
 }
 
@@ -298,6 +301,7 @@ impl Edit {
         if let [one] = shots.as_slice() {
             if one.path == clip && one.lasts() > one.of.length - 1e-6 {
                 self.voices.truncate(one.of.tracks.len());
+                self.even = true;
                 shots.clear();
             }
         }
@@ -494,7 +498,15 @@ impl Edit {
             let lasts = input.lasts.unwrap_or(0.0);
             let own = input.shot.and_then(|s| s.lanes.iter().position(|l| *l == k));
             add(match own {
-                Some(own) => format!("[{}:a:{own}]aresample=48000:async=1:first_pts=0,{ALIKE},apad=whole_dur={lasts:.3},atrim=end={lasts:.3},asetpts=PTS-STARTPTS", first + n),
+                Some(own) => {
+                    let evened = match input.shot.map_or(1.0, |s| self.evened(s)) {
+                        by if (by - 1.0).abs() < 0.01 => String::new(),
+                        by if by < 1.0 => format!(",volume={by:.3}"),
+                        // What is then too loud is held back, not cut off.
+                        by => format!(",volume={by:.3},alimiter=limit=0.97:level=0,{ALIKE}"),
+                    };
+                    format!("[{}:a:{own}]aresample=48000:async=1:first_pts=0,{ALIKE}{evened},apad=whole_dur={lasts:.3},atrim=end={lasts:.3},asetpts=PTS-STARTPTS", first + n)
+                }
                 None => silence(lasts),
             });
             at = input.begins + lasts;

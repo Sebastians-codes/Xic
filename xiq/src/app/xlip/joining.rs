@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::view::{title, Page};
 use super::*;
 use crate::services::xlip::shots::{Shot, MOST};
-use crate::services::xlip::sound;
+use crate::services::xlip::sound::{self, Sound};
 use crate::ui::scene::HAlign;
 
 /// The clips that are to be added, while they are picked.
@@ -33,18 +33,20 @@ pub struct Heard {
     shots: Vec<Shot>,
     songs: Vec<PathBuf>,
     asked: HashSet<PathBuf>,
-    of: HashMap<PathBuf, Waves>,
+    of: HashMap<PathBuf, Sound>,
+    /// How much louder each of the shots is.
+    louder: Vec<f64>,
     /// Of all of them together.
     joined: Option<Waves>,
 }
 
 impl Heard {
-    pub fn of_song(&self, path: &Path) -> Option<&Waves> {
+    pub fn of_song(&self, path: &Path) -> Option<&Sound> {
         self.of.get(path)
     }
 
-    pub fn put(&mut self, path: PathBuf, waves: Waves) {
-        self.of.insert(path, waves);
+    pub fn put(&mut self, path: PathBuf, sound: Sound) {
+        self.of.insert(path, sound);
         self.joined = None;
     }
 
@@ -60,8 +62,8 @@ impl Heard {
         for shot in self.shots.iter_mut().filter(|s| s.path == from) {
             shot.path = to.into();
         }
-        if let Some(waves) = self.of.remove(from) {
-            self.of.insert(to.into(), waves);
+        if let Some(sound) = self.of.remove(from) {
+            self.of.insert(to.into(), sound);
         }
         if self.asked.remove(from) {
             self.asked.insert(to.into());
@@ -80,7 +82,7 @@ impl Panel {
     }
 
     pub(super) fn waves(&self) -> Option<Waves> {
-        if self.shots().is_empty() { self.heard.of.get(&self.own()?.0).cloned() } else { self.heard.joined.clone() }
+        if self.shots().is_empty() { self.heard.of.get(&self.own()?.0).map(|s| s.waves.clone()) } else { self.heard.joined.clone() }
     }
 
     /// What of which file is on a strip `w` wide that shows `span`.
@@ -104,9 +106,11 @@ impl Panel {
         seen
     }
 
-    /// What the timeline shows is of the clip as it is put together now.
-    pub(super) fn renew(&mut self, worker: Option<&Worker>) {
-        let Some((path, own)) = self.own() else { return };
+    /// What the timeline shows is of the clip as it is put together now. True
+    /// if its files are now known to have to be louder, or less so.
+    pub(super) fn renew(&mut self, worker: Option<&Worker>) -> bool {
+        let Some((path, own)) = self.own() else { return false };
+        let new = self.path().cloned().is_some_and(|p| self.works.learn(&p, |s| Some(self.heard.of.get(&s.path)?.loud.clone())));
         let shots = self.shots().to_vec();
         let songs: Vec<(PathBuf, f64)> = self.path().and_then(|p| self.works.edits.get(p)).into_iter().flat_map(|e| &e.songs).map(|s| (s.path.clone(), s.length)).collect();
         let names: Vec<PathBuf> = songs.iter().map(|s| s.0.clone()).collect();
@@ -124,13 +128,18 @@ impl Panel {
         let all = all.chain(songs.into_iter().map(song));
         for (path, of) in all.filter(|a| !a.1.tracks.is_empty()) {
             if let Some(w) = worker.filter(|_| self.heard.asked.insert(path.clone())) {
-                w.waves(path, of);
+                w.hear(path, of);
             }
         }
-        if self.heard.joined.is_none() && !shots.is_empty() {
+        let edit = self.path().and_then(|p| self.works.edits.get(p)).filter(|_| !shots.is_empty());
+        let louder: Vec<f64> = edit.into_iter().flat_map(|e| shots.iter().map(|s| e.evened(s))).collect();
+        if (self.heard.joined.is_none() || self.heard.louder != louder) && !shots.is_empty() {
             let tracks = self.source().map_or(0, |of| of.tracks.len());
-            self.heard.joined = Some(Arc::new(sound::joined(&shots, tracks, |p| self.heard.of.get(p).cloned())));
+            let waves = |p: &Path| self.heard.of.get(p).map(|s| s.waves.clone());
+            self.heard.joined = Some(Arc::new(sound::joined(&shots, tracks, waves, |s| edit.map_or(1.0, |e| e.evened(s)))));
+            self.heard.louder = louder;
         }
+        new
     }
 
     /// Goes on with a project of the open clip, which is to have the clips
@@ -179,6 +188,12 @@ impl AppState {
             Act::AddNone => self.show_tab(Tab::Edit),
             Act::Added => self.add_picked(),
             Act::Swap(_) | Act::Twice => self.put_part(act),
+            Act::Even => {
+                if let Some(p) = self.xlip.panel.as_mut() {
+                    p.change(|e, _| e.even = !e.even);
+                }
+                self.replay();
+            }
             _ => {}
         }
     }
@@ -404,14 +419,25 @@ mod tests {
         p.change(|e, _| {
             e.append((&path, &own), &other, &own);
         });
-        p.heard.put(path.clone(), Arc::new(vec![vec![0.25; 6000]]));
-        p.heard.put(other, Arc::new(vec![vec![0.75; 6000]]));
-        p.renew(None);
+        let sound = |high: f32, loud: f32| Sound { waves: Arc::new(vec![vec![high; 6000]]), loud: [loud].into() };
+        p.heard.put(path.clone(), sound(0.25, -16.0));
+        p.heard.put(other, sound(0.75, -16.0));
+        assert!(p.renew(None), "how loud they are is new");
         // Of the end of one and the beginning of the other, as wide as each is.
         let seen: Vec<_> = p.seen_of(Span(20.0, 40.0), 1000).into_iter().map(|s| (s.path, s.span, s.x, s.w)).collect();
         assert_eq!(seen, [(path, Span(20.0, 30.0), 0, 500), (p.clips[1].path.clone(), Span(0.0, 10.0), 500, 500)]);
         let waves = p.waves().unwrap();
         let (n, all) = (waves[0].len(), &waves[0]);
         assert!(n >= 6000 && all[n / 4] == 0.25 && all[n * 3 / 4] == 0.75, "{n}");
+        assert!(!p.renew(None), "it is known now");
+        // One that is made louder is drawn as high as that is, until it is not.
+        let path = p.path().unwrap().clone();
+        p.works.edits.get_mut(&path).unwrap().shots[0].loud = Some([-26.0].into());
+        for high in [0.25 * 10f32.powf(0.5 * 0.3), 0.25] {
+            let p = app.xlip.panel.as_mut().unwrap();
+            p.renew(None);
+            assert!((p.waves().unwrap()[0][n / 4] - high).abs() < 1e-3, "{high}");
+            app.xlip_act(Act::Even);
+        }
     }
 }
