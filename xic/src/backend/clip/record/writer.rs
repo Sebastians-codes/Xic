@@ -5,7 +5,6 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -14,11 +13,10 @@ use std::thread::JoinHandle;
 use clip::mp4::long::Long;
 
 use super::file::GROWING;
+use super::room;
 
 /// Parts that may wait: one is a second long.
 const WAITING: usize = 8;
-/// Left free on the disk, for the rest of the system and the file's end.
-const SPARE: u64 = 1 << 30;
 
 /// Bytes, and whether they are one of the parts a file can end after.
 type Part = (Vec<u8>, bool);
@@ -32,24 +30,8 @@ pub struct Writer {
     thread: Option<JoinHandle<Written>>,
 }
 
-/// Bytes free on the disk `file` is on.
-#[allow(unsafe_code)]
-fn free(file: &File) -> io::Result<u64> {
-    // SAFETY: a struct of plain numbers, for which all zeroes is a value.
-    let mut told: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: an open descriptor of ours and a struct of the right type, which
-    // outlives the call.
-    match unsafe { libc::fstatvfs(file.as_raw_fd(), &raw mut told) } {
-        0 => Ok(told.f_bavail * told.f_frsize),
-        _ => Err(io::Error::last_os_error()),
-    }
-}
-
 fn room(file: &File) -> io::Result<()> {
-    match free(file)? < SPARE {
-        true => Err(io::Error::other("the disk is nearly full")),
-        false => Ok(()),
-    }
+    room::there_is(room::free(file)?)
 }
 
 impl Writer {
@@ -95,6 +77,11 @@ impl Writer {
             Some(Ok(())) => Ok(()),
             _ => Err(io::Error::other("the disk takes no more")),
         }
+    }
+
+    /// Bytes left on the disk.
+    pub fn free(&self) -> io::Result<u64> {
+        room::free(&self.file)
     }
 
     /// Until all is written, or was not.

@@ -95,12 +95,20 @@ pub fn parse_route(route: &str) -> String {
         .unwrap_or_default()
 }
 
-fn disk_used(path: &str) -> Option<f32> {
-    let c = std::ffi::CString::new(path).ok()?;
+fn disk(path: &std::path::Path) -> Option<libc::statvfs> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 || s.f_blocks == 0 {
-        return None;
-    }
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0 && s.f_blocks > 0).then_some(s)
+}
+
+/// Bytes the user can still write to the disk `path` is on.
+pub fn disk_free(path: &std::path::Path) -> Option<u64> {
+    disk(path).map(|s| s.f_bavail * s.f_frsize)
+}
+
+fn disk_used(path: &str) -> Option<f32> {
+    let s = disk(path.as_ref())?;
     // Like df: used / (used + available to users).
     let used = (s.f_blocks - s.f_bfree) as f64;
     Some((used / (used + s.f_bavail as f64)).clamp(0.0, 1.0) as f32)

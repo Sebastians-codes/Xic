@@ -182,6 +182,8 @@ pub struct Panel {
     listed: Option<SystemTime>,
     /// What all of it takes, copies too.
     bytes: u64,
+    /// What is free on their disk.
+    room: Option<u64>,
     sel: usize,
     /// How far the clips are scrolled, sprung.
     pos: Anim,
@@ -279,6 +281,7 @@ impl Panel {
             clips: Vec::new(),
             listed: None,
             bytes: 0,
+            room: None,
             sel: 0,
             pos: Anim::spring(0.0, 220.0, 1.0).with_eps(0.3),
             grid: (830, 942),
@@ -483,6 +486,7 @@ impl Panel {
         self.works.let_go_of_gone();
         let copies: u64 = list(&self.dir.join(COPIES), &Default::default()).iter().map(|c| c.bytes).sum();
         self.bytes = self.clips.iter().map(|c| c.bytes).sum::<u64>() + copies;
+        self.room = crate::services::sys::disk_free(&self.dir);
         self.lay_out(open);
     }
 

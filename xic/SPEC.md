@@ -195,7 +195,9 @@ the M2 layout spec and the default `config.rs`.
   monitor and less for a part, at `clip-rate`, with sound as clips have it. Of a screen or an
   area all sounds are on, of a window or a game its own alone.
 - It is written as it goes: at worst its last second is lost to a crash. It ends
-  by itself after 12 hours, or with less than 1 GiB free on the disk.
+  by itself after 12 hours, or with less than 1 GiB free on the disk. A message
+  says so before that: with room for less than ten minutes more, and again with
+  less than two. A clip that is saved says it too.
 
 ## Scratchpad
 

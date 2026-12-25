@@ -10,8 +10,10 @@ mod hear;
 mod live;
 mod pace;
 pub mod record;
+mod room;
 mod whose;
 
+use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -62,6 +64,10 @@ pub struct Wanted {
 }
 
 impl Wanted {
+    fn bits(&self) -> u64 {
+        u64::from(self.megabits) * 1_000_000
+    }
+
     pub fn parse(args: &[String]) -> Result<Self, String> {
         let [
             connector,
@@ -168,7 +174,7 @@ fn ring(bits: u64, rate: u32, seconds: usize) -> Ring {
     Ring::new(bytes, seconds * rate as usize * 2)
 }
 
-fn save(clip: &Clip, wanted: &Wanted, told: &mut Vec<Child>) {
+fn save(clip: &Clip, wanted: &Wanted, room: &mut room::Told, told: &mut Vec<Child>) {
     let started = monotonic();
     let folder = file::folder();
     match folder.and_then(|to| file::save(&to, &wanted.title, &local(), clip)) {
@@ -177,10 +183,98 @@ fn save(clip: &Clip, wanted: &Wanted, told: &mut Vec<Child>) {
             crate::log!(Level::Info, "clip saved in {took:?}: {}", path.display());
             let name = path.file_name().map(Path::new).unwrap_or(&path);
             tell(told, "Clip saved", &name.to_string_lossy());
+            if let Ok(free) = File::open(&path).and_then(|clip| room::free(&clip)) {
+                room.look(free, wanted.bits(), told);
+            }
         }
         Err(error) => {
             crate::log!(Level::Warn, "a clip is not saved: {error}");
             tell(told, "Clip not saved", &error.to_string());
+        }
+    }
+}
+
+/// What came of xic's orders.
+enum Order {
+    None,
+    Is(u8),
+    /// It closed the input.
+    End,
+}
+
+/// One order, if there is any.
+fn order(orders: &mut UnixStream) -> io::Result<Order> {
+    let mut order = [0];
+    match orders.read(&mut order) {
+        Ok(0) => Ok(Order::End),
+        Ok(_) => Ok(Order::Is(order[0])),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(Order::None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What is kept, and how it is going.
+struct Keeping<'a> {
+    wanted: &'a Wanted,
+    live: Live,
+    ring: Ring,
+    hearing: Option<Hearing>,
+    pace: Pace,
+    paused: bool,
+    room: room::Told,
+    told: Vec<Child>,
+}
+
+impl Keeping<'_> {
+    /// Asks for the next picture if it is due; until when to wait for that.
+    fn ask(&mut self) -> io::Result<Option<Duration>> {
+        if self.paused || self.live.waiting() {
+            return Ok(None);
+        }
+        let now = monotonic();
+        let wait = self.pace.wait(now);
+        if wait.is_none() {
+            self.live.ask()?;
+            self.pace.begun(now);
+        }
+        Ok(wait)
+    }
+
+    /// Takes in what xic drew.
+    fn read(&mut self) -> io::Result<()> {
+        let ring = &mut self.ring;
+        let keep = |bytes: &[u8], key, at| ring.push(bytes, key, at);
+        match self.live.read((!self.paused).then_some(keep))? {
+            true => Ok(()),
+            false => Err(io::Error::other(
+                "the monitor changed: what was kept is gone",
+            )),
+        }
+    }
+
+    fn follow(&mut self, order: u8) {
+        match order {
+            SAVE => {
+                let clip = Clip {
+                    ring: &self.ring,
+                    length: Duration::from_secs(self.wanted.seconds.into()),
+                    size: self.live.size(),
+                    parameters: self.live.parameters(),
+                    rate: self.live.rate(),
+                    hearing: self.hearing.as_ref(),
+                };
+                save(&clip, self.wanted, &mut self.room, &mut self.told);
+            }
+            PAUSE => self.paused = true,
+            RESUME => {
+                self.paused = false;
+                self.live.restart();
+                if let Some(hearing) = &self.hearing {
+                    hearing.restart();
+                }
+                self.pace = Pace::new(self.live.rate(), monotonic());
+            }
+            _ => {}
         }
     }
 }
@@ -190,72 +284,41 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
     let socket = trusted::given()?;
     let mut orders = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     orders.set_nonblocking(true)?;
-    let bits = u64::from(wanted.megabits) * 1_000_000;
-    let mut live = Live::open(socket, &wanted.connector, false, bits, wanted.rate)?;
+    let bits = wanted.bits();
+    let live = Live::open(socket, &wanted.connector, false, bits, wanted.rate)?;
     let (seconds, rate) = (wanted.seconds as usize + SPARE, live.rate());
-    let mut ring = ring(bits, rate, seconds);
-    let hearing = hearing(wanted.sound, &wanted.game, &wanted.title, seconds);
+    let mut keeping = Keeping {
+        wanted,
+        live,
+        ring: ring(bits, rate, seconds),
+        hearing: hearing(wanted.sound, &wanted.game, &wanted.title, seconds),
+        pace: Pace::new(rate, monotonic()),
+        paused: false,
+        room: room::Told::default(),
+        told: Vec::new(),
+    };
     crate::log!(
         Level::Info,
         "keeping the last {} s at {rate} pictures each of {}",
         wanted.seconds,
         wanted.title
     );
-    let (mut paused, mut told) = (false, Vec::new());
-    let mut pace = Pace::new(rate, monotonic());
     let mut polled = PollSet::default();
     loop {
-        let now = monotonic();
-        let mut wait = None;
-        if !paused && !live.waiting() {
-            wait = pace.wait(now);
-            if wait.is_none() {
-                live.ask()?;
-                pace.begun(now);
-            }
-        }
+        let wait = keeping.ask()?;
         polled.clear();
         polled.watch(orders.as_fd(), false);
-        polled.watch(live.as_fd(), live.unsent());
+        polled.watch(keeping.live.as_fd(), keeping.live.unsent());
         polled.wait(wait)?;
-        let keep = |bytes: &[u8], key, at| ring.push(bytes, key, at);
-        if polled.readable(1) && !live.read((!paused).then_some(keep))? {
-            return Err(io::Error::other(
-                "the monitor changed: what was kept is gone",
-            ));
+        if polled.readable(1) {
+            keeping.read()?;
         }
-        if !polled.readable(0) {
-            continue;
-        }
-        let mut order = [0];
-        match orders.read(&mut order) {
-            Ok(0) => return Ok(()),
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-            Err(error) => return Err(error),
-        }
-        match order[0] {
-            SAVE => {
-                let clip = Clip {
-                    ring: &ring,
-                    length: Duration::from_secs(wanted.seconds.into()),
-                    size: live.size(),
-                    parameters: live.parameters(),
-                    rate,
-                    hearing: hearing.as_ref(),
-                };
-                save(&clip, wanted, &mut told);
+        if polled.readable(0) {
+            match order(&mut orders)? {
+                Order::None => {}
+                Order::Is(order) => keeping.follow(order),
+                Order::End => return Ok(()),
             }
-            PAUSE => paused = true,
-            RESUME => {
-                paused = false;
-                live.restart();
-                if let Some(hearing) = &hearing {
-                    hearing.restart();
-                }
-                pace = Pace::new(rate, monotonic());
-            }
-            _ => {}
         }
     }
 }

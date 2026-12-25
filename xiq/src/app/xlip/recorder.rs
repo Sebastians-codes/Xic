@@ -11,6 +11,8 @@ const APART: u32 = 24;
 /// The two columns: how wide each is at most, and how far apart.
 const WIDE: u32 = 520;
 const GAP: u32 = 64;
+/// With less than this free, xic soon records no more.
+const LITTLE: u64 = 5_000_000_000;
 
 /// A column of rows, filled from the top down.
 struct Column {
@@ -59,7 +61,8 @@ pub fn draw(page: &mut Page, p: &Panel, rules: Rules, rec: Option<&Recorder>, r:
         left.hint(page, "Only xic can record");
     }
     let head = right.head(page, "Storage");
-    page.text(head, &format!("{} now", size(p.bytes)), N::dim(), 13.0, HAlign::Right);
+    let free = p.room.map_or(String::new(), |room| format!("  \u{b7}  {} free on the disk", size(room)));
+    page.text(head, &format!("{} now{free}", size(p.bytes)), if p.room.is_some_and(|r| r < LITTLE) { N::fg() } else { N::dim() }, 13.0, HAlign::Right);
     let days = rules.days.map_or("never".into(), |d| if d == 1 { "1 day".to_string() } else { format!("{d} days") });
     let at = right.row(page, "Delete clips after", 170);
     page.stepper(at, "", &days, Act::Days);

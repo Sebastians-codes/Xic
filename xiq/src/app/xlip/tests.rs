@@ -924,6 +924,17 @@ fn a_clip_is_as_smooth_as_it_was_recorded_and_no_smoother() {
 }
 
 #[test]
+fn what_is_left_of_the_disk_is_said_with_what_is_recorded() {
+    let mut app = app(1);
+    app.xlip_act(Tab::Recorder.act());
+    let said = |app: &AppState| texts(app, 1600).into_iter().find(|t| t.contains("B now")).unwrap();
+    assert!(!said(&app).contains("free"), "{}", said(&app));
+    app.xlip.panel.as_mut().unwrap().room = Some(3_200_000_000);
+    assert!(said(&app).ends_with("3.2 GB free on the disk"), "{}", said(&app));
+    assert!(crate::services::sys::disk_free(Path::new("/")).is_some() && crate::services::sys::disk_free(Path::new("/no/such")).is_none());
+}
+
+#[test]
 fn the_lanes_are_mixed_with_the_keys_alone() {
     let (mut app, of) = mixing(3);
     let press = |app: &mut AppState, keys: &[Key]| keys.iter().for_each(|k| app.xlip_key(k.clone()));

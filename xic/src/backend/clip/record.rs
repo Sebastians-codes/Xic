@@ -20,7 +20,8 @@ use super::hear::{Hearing, Which};
 use super::live::Live;
 use super::pace::Pace;
 use super::whose::{GAME, Game, MICROPHONE};
-use super::{all_told, file, game, hearing, number, pictures, tell, which};
+use super::{all_told, file, game, hearing, number, pictures, room, tell, which};
+use crate::backend::child::Child;
 use crate::backend::cpu_time::{local, monotonic};
 use crate::backend::poll::PollSet;
 use crate::backend::trusted;
@@ -117,9 +118,21 @@ struct Taking {
     heard: Duration,
     long: Option<Long>,
     writer: Writer,
+    /// What a second takes at most, and what the user knows of the disk.
+    bits: u64,
+    room: room::Told,
+    told: Vec<Child>,
 }
 
 impl Taking {
+    /// Says so when the disk has little room left.
+    fn look_at_the_disk(&mut self) {
+        // One that cannot be asked is found out as it is written to.
+        if let Ok(free) = self.writer.free() {
+            self.room.look(free, self.bits, &mut self.told);
+        }
+    }
+
     fn picture(&mut self, bytes: &[u8], key: bool, at: Duration) {
         if self.long.is_none() && self.pictures.is_empty() {
             self.heard = at;
@@ -309,6 +322,7 @@ fn take_down(
         let now = monotonic();
         if now >= due {
             taking.write(live, hearing, now, false)?;
+            taking.look_at_the_disk();
             due = now + EACH;
         }
         if now.saturating_sub(began) > LONGEST {
@@ -366,9 +380,16 @@ fn record(wanted: &Wanted) -> io::Result<(PathBuf, Option<io::Error>)> {
         heard: Duration::ZERO,
         long: None,
         writer: Writer::begin(path)?,
+        bits,
+        room: room::Told::default(),
+        told: Vec::new(),
     };
+    taking.look_at_the_disk();
     let why = take_down(&mut live, hearing, &mut taking, &mut orders);
-    let (path, failed) = taking.end(&live, hearing, monotonic(), wanted.kind)?;
+    let told = std::mem::take(&mut taking.told);
+    let ended = taking.end(&live, hearing, monotonic(), wanted.kind);
+    all_told(told);
+    let (path, failed) = ended?;
     Ok((path, failed.or(why)))
 }
 
