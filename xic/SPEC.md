@@ -513,6 +513,13 @@ window in the scratchpad, where a click on it brings the window.
   opened from, from 0.92 of their size, in 0.7 of the time windows take, and
   go back into it. A closed one is a picture only: clicks go to what is under
   it, and the app is not kept waiting.
+- A lock fades in over the desktop in 1.5 times the time windows take, and out
+  from over it. The desktop stays on the screen, out of reach, until the locker
+  has drawn for every monitor, for 1 s at most; keys and the pointer are the
+  locker's at once. It is told that the screen is locked, and a suspend that
+  waits for that goes on, only once each monitor showed the lock with nothing
+  else in sight. Should it die on the way, the screen is blank at once.
+  Unlocked, the desktop is in use while a picture of the lock goes.
 - No border. xiq's theme sets the ring's colours and the shadow's (niri's
   through `xiq.kdl`; xic's through `focus-ring`, `focus-ring-end` and
   `shadow-colour`), from the accent and the background, light enough for the

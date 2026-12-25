@@ -49,7 +49,7 @@ impl Desktop {
             || self.grab.wants_frame()
             || self.picking.animating()
             || self.shown.coming()
-            || self.popups_moving
+            || self.server_moves
     }
 
     /// How long popups, which are the server's, take to come and go; nothing
@@ -61,9 +61,9 @@ impl Desktop {
         }
     }
 
-    /// Whether some do so now.
-    pub fn heed_popups(&mut self, moving: bool) {
-        self.popups_moving = moving;
+    /// Whether some do so now, or what covers a locked screen does.
+    pub fn heed_moves(&mut self, moving: bool) {
+        self.server_moves = moving;
     }
 
     /// Whether windows grow in, shrink out and slide.

@@ -278,6 +278,11 @@ pub const FADE_MS: u64 = 200;
 /// from against their own.
 pub const POPUP_FADE: f32 = 0.7;
 pub const POPUP_SMALLEST: f32 = 0.92;
+/// The same of what covers a locked screen, which is the whole of it.
+pub const LOCK_FADE: f32 = 1.5;
+/// How long the desktop is left on the screen for a locker that has not drawn
+/// yet; blank after that.
+pub const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
 /// How long a new X11 window waits before it is taken into the layout: one
 /// gone by then never moves the others.
 pub const X11_SETTLE: Duration = Duration::from_millis(200);

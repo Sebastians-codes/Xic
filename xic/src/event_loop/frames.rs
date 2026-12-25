@@ -15,8 +15,8 @@ use crate::render::scene::{Content, Element, Plane, Scene};
 use crate::server::{self, Server, frame_trace};
 
 /// Writes what monitor `number` should show into `scene`; a `capture` sees
-/// black in place of the windows hidden from it, and no titles
-/// while the shell's may have one of theirs.
+/// black in place of the windows hidden from it, no titles while the shell's
+/// may have one of theirs, and a lock as if it took no time.
 pub(super) fn compose(
     desktop: &mut Desktop,
     server: &Server,
@@ -28,8 +28,10 @@ pub(super) fn compose(
     let changes = server.shared.layers.titles_changes;
     desktop.note_hidden_titles(changes, |window| server.hidden_from_shares(window));
     let untitled = capture && desktop.titles_kept();
-    match server.locked() {
-        true => desktop.compose_locked(number, scene, |_, bounds, out| {
+    let fading = server.cover_fading().filter(|_| !capture);
+    let through = fading.is_some() && server.shared.lock.over_desktop();
+    match server.locked() && !through {
+        true => desktop.compose_locked(number, scene, fading.unwrap_or(1.0), |_, bounds, out| {
             server.compose_lock(output, bounds, out);
         }),
         false => desktop.compose_with(
@@ -53,6 +55,11 @@ pub(super) fn compose(
                 false => server.compose_kept(window, rect, out),
             },
         ),
+    }
+    if let Some(strength) = fading.filter(|_| through || !server.locked()) {
+        desktop.compose_cover(number, scene, strength, |bounds, out| {
+            server.compose_cover(output, bounds, out);
+        });
     }
 }
 

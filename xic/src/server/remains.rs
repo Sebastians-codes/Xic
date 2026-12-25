@@ -1,25 +1,43 @@
 //! What closed windows last showed, kept while they fade out: their surfaces'
 //! last buffers, held so that no client gets them back or frees them, and
 //! the elements that drew them. Kept only while windows animate; let go when
-//! whatever arranges windows says so, or when the window maps again.
+//! whatever arranges windows says so, or when the window maps again. What
+//! covered a locked screen is kept in the same way.
 
 use layout::{Point, Rect};
 
-use super::paint::window_elements;
+use super::paint::{surface_elements, window_elements};
 use super::popups::Going;
 use super::{Client, ClientId, Cx, Fault, Resources, Server, Slots, WindowRef, Wish};
 use crate::backend::mapping::Mapping;
 use crate::render::scene::{Content, Element, SurfaceKey, shift};
 use crate::shell::{Kind, XdgId};
 use crate::surface::shm::{Buffer, Shm};
-use crate::surface::{BufferId, Effect};
+use crate::surface::{BufferId, Effect, SurfaceId};
+
+/// Whose picture is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Window(WindowRef),
+    /// What a locker showed on a monitor, by registry name.
+    Cover(ClientId, u32),
+}
+
+impl Of {
+    fn client(self) -> ClientId {
+        match self {
+            Of::Window(window) => window.client,
+            Of::Cover(client, _) => client,
+        }
+    }
+}
 
 #[derive(Debug)]
 struct Remain {
-    window: WindowRef,
+    of: Of,
     /// Each surface's last buffer, held for as long as this is kept.
     held: Vec<(SurfaceKey, BufferId)>,
-    /// Where the surfaces were, about the window's corner.
+    /// Where the surfaces were, about the window's corner, or the monitor's.
     elements: Vec<Element>,
     /// What was asked of how it is shown, which goes on as it fades: its
     /// toplevel is gone by then.
@@ -54,29 +72,58 @@ impl Remains {
         blur: bool,
         going: Option<Going>,
     ) {
-        if !self.keep || self.list.iter().any(|r| r.window == window) {
+        let WindowRef { client, xdg } = window;
+        let shown = Shownness::of(resources, xdg);
+        self.hold(resources, Of::Window(window), (shown, going), |r, out| {
+            window_elements(r, client, xdg, blur, out);
+        });
+    }
+
+    /// Keeps what a locker's `surface` shows, over its `blur`, on the monitor
+    /// of that registry name.
+    pub(super) fn keep_cover(
+        &mut self,
+        resources: &mut Resources,
+        (client, output): (ClientId, u32),
+        surface: SurfaceId,
+        blur: bool,
+    ) {
+        let of = Of::Cover(client, output);
+        self.hold(resources, of, (Shownness::default(), None), |r, out| {
+            surface_elements(r, (client, surface), (0, 0), blur, out);
+        });
+    }
+
+    /// Keeps what `draw` appends, and the buffers it shows.
+    fn hold(
+        &mut self,
+        resources: &mut Resources,
+        of: Of,
+        (shown, going): (Shownness, Option<Going>),
+        draw: impl FnOnce(&Resources, &mut Vec<Element>),
+    ) {
+        if !self.keep || self.list.iter().any(|r| r.of == of) {
             return;
         }
-        let WindowRef { client, xdg } = window;
         let mut elements = Vec::new();
-        window_elements(resources, client, xdg, blur, &mut elements);
+        draw(resources, &mut elements);
         let mut held = Vec::new();
         for element in &elements {
-            let Content::Surface(shown) = element.content else {
+            let Content::Surface(drawn) = element.content else {
                 continue;
             };
-            let surface = resources.surfaces.get(shown.key.surface);
+            let surface = resources.surfaces.get(drawn.key.surface);
             if let Some(attached) = surface.and_then(|s| s.current.buffer) {
                 resources.shm.hold(attached.buffer);
-                held.push((shown.key, attached.buffer));
+                held.push((drawn.key, attached.buffer));
             }
         }
         if !elements.is_empty() {
             self.list.push(Remain {
-                window,
+                of,
                 held,
                 elements,
-                shown: Shownness::of(resources, xdg),
+                shown,
                 going,
             });
         }
@@ -84,25 +131,27 @@ impl Remains {
 
     /// How a window that is kept is to be shown.
     pub(super) fn shown_as(&self, window: WindowRef) -> Option<Shownness> {
-        let found = self.list.iter().find(|r| r.window == window);
+        let found = self.list.iter().find(|r| r.of == Of::Window(window));
         found.map(|r| r.shown)
     }
 
     /// The popups on their way out, each with what draws it.
     pub(super) fn going(&self) -> impl Iterator<Item = (WindowRef, &Going, &[Element])> {
-        let popups = self.list.iter();
-        popups.filter_map(|r| Some((r.window, r.going.as_ref()?, &r.elements[..])))
+        self.list.iter().filter_map(|r| match r.of {
+            Of::Window(window) => Some((window, r.going.as_ref()?, &r.elements[..])),
+            Of::Cover(..) => None,
+        })
     }
 
     /// What is kept that a surface showed.
-    fn of_surface(&self, key: SurfaceKey) -> Option<WindowRef> {
+    fn of_surface(&self, key: SurfaceKey) -> Option<Of> {
         let holds = |r: &&Remain| r.held.iter().any(|(k, _)| *k == key);
-        self.list.iter().find(holds).map(|r| r.window)
+        self.list.iter().find(holds).map(|r| r.of)
     }
 
     /// Whether anything of this client's is kept.
     fn keeps_of(&self, client: ClientId) -> bool {
-        self.list.iter().any(|r| r.window.client == client)
+        self.list.iter().any(|r| r.of.client() == client)
     }
 
     /// A client left: its windows are gone, what they showed over their `blur`
@@ -115,7 +164,7 @@ impl Remains {
         wishes: &mut Vec<Wish>,
     ) {
         self.list
-            .retain(|r| r.going.is_none() || r.window.client != id);
+            .retain(|r| r.going.is_none() || r.of.client() != id);
         let shell = &client.resources.shell;
         let toplevel = |x: &crate::shell::XSurface| x.mapped && matches!(x.kind, Kind::Toplevel(_));
         let windows: Vec<XdgId> = shell
@@ -134,19 +183,19 @@ impl Remains {
         }
     }
 
-    /// Lets go of a kept window: the buffers it holds that are a leaving
+    /// Lets go of what is kept: the buffers it holds that are a leaving
     /// client's are freed here, the others are handed back for dropping.
-    fn take(&mut self, window: WindowRef) -> Option<Vec<BufferId>> {
-        let at = self.list.iter().position(|r| r.window == window)?;
+    fn take(&mut self, of: Of) -> Option<Vec<BufferId>> {
+        let at = self.list.iter().position(|r| r.of == of)?;
         let remain = self.list.swap_remove(at);
         let buffers = remain.held.into_iter().map(|(_, buffer)| buffer);
-        let Some(index) = self.orphans.iter().position(|o| o.0 == window.client) else {
+        let Some(index) = self.orphans.iter().position(|o| o.0 == of.client()) else {
             return Some(buffers.collect());
         };
         for buffer in buffers {
             self.orphans[index].1.release(buffer);
         }
-        if !self.keeps_of(window.client) {
+        if !self.keeps_of(of.client()) {
             self.orphans.swap_remove(index);
         }
         Some(Vec::new())
@@ -225,8 +274,8 @@ impl Cx<'_> {
         let surface = self.resources.shell.get(xdg).map(|x| x.surface);
         let key = surface.map(|surface| SurfaceKey { client, surface });
         let other = key.and_then(|key| self.shared.remains.of_surface(key));
-        for window in [Some(WindowRef { client, xdg }), other] {
-            let taken = window.and_then(|w| self.shared.remains.take(w));
+        for of in [Some(Of::Window(WindowRef { client, xdg })), other] {
+            let taken = of.and_then(|of| self.shared.remains.take(of));
             for buffer in taken.unwrap_or_default() {
                 self.surface_effect(Effect::Drop(buffer, None))?;
             }
@@ -238,18 +287,43 @@ impl Cx<'_> {
 impl Server {
     /// Lets go of what was kept of a closed window.
     pub fn forget(&mut self, window: WindowRef) {
-        let held = self.shared.remains.take(window).unwrap_or_default();
-        self.on_client(window.client, |cx| {
+        self.drop_kept(Of::Window(window));
+    }
+
+    /// The same of all that covered a screen that is unlocked.
+    pub(super) fn forget_covers(&mut self) {
+        let covers = |r: &Remain| matches!(r.of, Of::Cover(..)).then_some(r.of);
+        while let Some(of) = self.shared.remains.list.iter().find_map(covers) {
+            self.drop_kept(of);
+        }
+    }
+
+    fn drop_kept(&mut self, of: Of) {
+        let held = self.shared.remains.take(of).unwrap_or_default();
+        self.on_client(of.client(), |cx| {
             held.into_iter()
                 .try_for_each(|buffer| cx.surface_effect(Effect::Drop(buffer, None)))
         });
+    }
+
+    /// Appends what covered the monitor of registry name `output`, which lies
+    /// at `at`.
+    pub(super) fn compose_kept_cover(&self, output: u32, at: Point, out: &mut Vec<Element>) {
+        let list = self.shared.remains.list.iter();
+        let its = list.filter(|r| matches!(r.of, Of::Cover(_, o) if o == output));
+        for remain in its {
+            let from = out.len();
+            out.extend(&remain.elements);
+            let (x, y) = (at.x.saturating_neg(), at.y.saturating_neg());
+            shift(&mut out[from..], Point { x, y });
+        }
     }
 
     /// Appends what was kept of a closed window, drawn with its corner at
     /// `rect`'s and clipped to it; nothing once it is let go.
     pub fn compose_kept(&self, window: WindowRef, rect: Rect, out: &mut Vec<Element>) {
         let list = &self.shared.remains.list;
-        let Some(remain) = list.iter().find(|r| r.window == window) else {
+        let Some(remain) = list.iter().find(|r| r.of == Of::Window(window)) else {
             return;
         };
         let from = out.len();

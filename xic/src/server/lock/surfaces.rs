@@ -163,7 +163,7 @@ impl Server {
     }
 
     /// The holder's surfaces, oldest first.
-    fn lock_surfaces(&self) -> impl Iterator<Item = (ClientId, &LockSurface)> {
+    pub(super) fn lock_surfaces(&self) -> impl Iterator<Item = (ClientId, &LockSurface)> {
         let holder = self.shared.lock.holder();
         let client = holder.and_then(|h| Some((h, self.clients.get(h.client)?)));
         client.into_iter().flat_map(|(holder, client)| {

@@ -171,6 +171,7 @@ impl EventLoop {
     /// Passes on once what each has to say; whether either has more.
     fn arrange_once(&mut self) -> bool {
         let now = self.server.shared.now;
+        self.server.settle_cover(self.desktop.lock_fade());
         // A locker hears of its lock once every monitor shows the cover.
         let monitors = self.desktop.monitors().map(|m| m.number());
         self.server.lock_confirm(monitors);
@@ -181,7 +182,8 @@ impl EventLoop {
         self.server.shared.remains.keep = self.desktop.animations();
         self.server.shared.popup_fades.duration = self.desktop.popup_fade();
         self.server.settle_popups();
-        self.desktop.heed_popups(self.server.popups_moving());
+        let moving = self.server.popups_moving() || self.server.cover_moving();
+        self.desktop.heed_moves(moving);
         std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
         let mut news = !self.wishes.is_empty();
         for wish in self.wishes.drain(..) {

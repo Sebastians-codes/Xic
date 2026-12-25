@@ -3,6 +3,7 @@
 //! until its holder unlocks: a holder that dies leaves it covered, for another
 //! to take over. `surfaces` has what shows and takes input meanwhile.
 
+mod fade;
 mod surfaces;
 
 pub use surfaces::LockSurface;
@@ -41,6 +42,7 @@ pub struct Lock {
     covers: Vec<Cover>,
     /// Input has been taken from the windows.
     pub(super) applied: bool,
+    fade: fade::LockFade,
 }
 
 impl Lock {
@@ -98,20 +100,24 @@ impl Lock {
     pub fn withdraw(&mut self, who: LockRef) {
         if self.holder == Some(who) && !self.told(who) {
             (self.covered, self.holder) = (self.taken_over, None);
+            self.settled();
         }
     }
 
     /// A client is gone. What it locked stays locked.
     pub fn gone(&mut self, client: ClientId) {
+        if self.holder.is_some_and(|h| h.client == client) {
+            self.settled();
+        }
         self.holder = self.holder.filter(|h| h.client != client);
     }
 
     /// The holder waits to be told, and no picture of the cover on this
-    /// monitor is shown or on its way.
+    /// monitor, with nothing else in it, is shown or on its way.
     pub fn undrawn(&self, monitor: u32) -> bool {
         let found = self.covers.iter().find(|c| c.monitor == monitor);
         let under_way = found.is_some_and(|c| c.shown || c.drawn.is_some());
-        self.unconfirmed() && !under_way
+        self.unconfirmed() && !self.over_desktop() && !under_way
     }
 
     /// The holder waits to hear that the screen is locked.
@@ -174,7 +180,7 @@ impl Lock {
     /// Whom to tell that the screen is locked, once, now that each of
     /// `monitors` has shown it covered.
     pub fn confirm(&mut self, mut monitors: impl Iterator<Item = u32>) -> Option<LockRef> {
-        let who = self.holder.filter(|_| !self.told)?;
+        let who = self.holder.filter(|_| !self.told && !self.over_desktop())?;
         let covers = &self.covers;
         let shown = |m: u32| covers.iter().any(|c| c.monitor == m && c.shown);
         let first = monitors.next()?;

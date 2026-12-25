@@ -280,10 +280,8 @@ impl Server {
         origin: (i32, i32),
         out: &mut Vec<Element>,
     ) {
-        let (resources, blur) = (&client.resources, self.offers_blur());
-        tree(resources, surface, origin, &mut |surface, state, origin| {
-            append(resources, (id, surface, state), origin, None, blur, out);
-        });
+        let blur = self.offers_blur();
+        surface_elements(&client.resources, (id, surface), origin, blur, out);
     }
 
     /// The topmost of a surface at `origin` and its subsurfaces that takes
@@ -366,6 +364,20 @@ impl Server {
         );
         found
     }
+}
+
+/// Appends a client's surface and its subsurfaces, at `origin`, over the
+/// `blur` behind them.
+pub(super) fn surface_elements(
+    resources: &Resources,
+    (client, surface): (ClientId, SurfaceId),
+    origin: (i32, i32),
+    blur: bool,
+    out: &mut Vec<Element>,
+) {
+    tree(resources, surface, origin, &mut |id, surface, origin| {
+        append(resources, (client, id, surface), origin, None, blur, out);
+    });
 }
 
 /// Appends the surfaces of a client's window, its corner at `(0, 0)`, over the

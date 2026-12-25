@@ -22,6 +22,7 @@ pub fn request(cx: &mut Cx<'_>, _: u32, object: Object, request: Request) -> Res
     };
     match cx.shared.lock.ask(who) {
         true => {
+            cx.shared.lock.awaited(cx.shared.now);
             cx.shared.changed = true;
             Ok(())
         }

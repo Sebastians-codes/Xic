@@ -26,6 +26,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
                 let why = "this lock was never told it holds the session";
                 return Err(Fault::protocol(id, error::INVALID_UNLOCK, why));
             }
+            cx.uncover(id);
             cx.shared.changed = true;
             Ok(())
         }

@@ -113,6 +113,10 @@ impl Run {
             if found == expected {
                 return;
             }
+            // One still being written holds the next up for a while.
+            if self.server.sleep_limit().is_some() {
+                self.pass(5);
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("{found:?} instead of {expected:?}");
