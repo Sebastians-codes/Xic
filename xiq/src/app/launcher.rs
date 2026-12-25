@@ -155,6 +155,16 @@ impl AppState {
     /// Start a program in its own session (it outlives xiq), stdio closed,
     /// from $HOME. The child is reaped on the tick.
     pub(super) fn spawn_detached(&mut self, argv: &[String]) {
+        // (A test only notes it: it would else be the user's clipboard and
+        // notifications.)
+        #[cfg(test)]
+        self.started.push(argv.to_vec());
+        if !cfg!(test) {
+            self.spawn(argv);
+        }
+    }
+
+    fn spawn(&mut self, argv: &[String]) {
         let Some((prog, args)) = argv.split_first() else { return };
         let mut cmd = Command::new(prog);
         cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

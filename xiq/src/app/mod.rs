@@ -208,6 +208,9 @@ pub struct AppState {
     pending_focus: Option<(String, Instant)>,
     /// Launched programs not yet reaped.
     children: Vec<std::process::Child>,
+    /// What was started, under test.
+    #[cfg(test)]
+    started: Vec<Vec<String>>,
     /// A burst of allocations just ended (art decoded, launcher closed,
     /// icons loaded): return freed memory to the OS on the next tick.
     pub(crate) trim_due: bool,

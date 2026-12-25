@@ -1359,3 +1359,14 @@ fn the_size_is_pressed_and_typed_and_enter_only_ends_that() {
     assert!(!typing(&app));
     assert_eq!(edit_of(&app).quality, Quality::Megabytes(7));
 }
+
+/// Pressed for real by the user, it is on the clipboard; pressed by a test it
+/// is not on theirs.
+#[test]
+fn what_is_copied_as_it_is_is_offered_once_and_no_test_starts_a_program() {
+    let mut app = app(1);
+    app.xlip_act(Act::Copy);
+    let copied: Vec<_> = app.started.iter().map(|argv| (argv[0].as_str(), argv.last().unwrap().as_str())).collect();
+    assert!(matches!(copied[..], [("wl-copy", link)] if link.starts_with("file:///") && link.ends_with(".mp4")), "{copied:?}");
+    assert!(app.children.is_empty());
+}
