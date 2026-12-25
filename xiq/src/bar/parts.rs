@@ -14,13 +14,16 @@ pub enum Popup {
     Bluetooth,
     /// Volume, and what is heard and spoken through.
     Sound,
-    /// The machine: its load, updates, night light, power and the tray.
+    /// How it is and how long it lasts, and the power profile.
+    Battery,
+    /// The machine: its load, updates, night light and the tray. The battery
+    /// and the power profile too, where the bar has no icon of the battery's.
     System,
 }
 
 impl Popup {
     #[cfg(test)]
-    pub const ALL: [Popup; 4] = [Popup::Net, Popup::Bluetooth, Popup::Sound, Popup::System];
+    pub const ALL: [Popup; 5] = [Popup::Net, Popup::Bluetooth, Popup::Sound, Popup::Battery, Popup::System];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +98,8 @@ impl Part {
             Part::Net => Some(Popup::Net),
             Part::Bluetooth => Some(Popup::Bluetooth),
             Part::Sound => Some(Popup::Sound),
-            Part::Battery | Part::System => Some(Popup::System),
+            Part::Battery => Some(Popup::Battery),
+            Part::System => Some(Popup::System),
             Part::Workspaces | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
         }
     }

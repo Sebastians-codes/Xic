@@ -1,4 +1,4 @@
-//! The bar's popups: Wi-Fi and VPN, Bluetooth, sound, and the machine
+//! The bar's popups: Wi-Fi and VPN, Bluetooth, sound, battery, and the machine
 //! ([`Popup`]): geometry and display list (pure; `app` presents them and
 //! performs the actions).
 //!
@@ -13,6 +13,7 @@ use crate::bar::parts::Popup;
 use crate::config as N;
 use crate::model::Target;
 use crate::services::nightlight::NightLight;
+use crate::services::sys::battery::{More, State};
 use crate::services::sys::{Net, Snapshot, Stats, NETS_SHOWN};
 use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
@@ -70,6 +71,10 @@ pub struct View<'a> {
     pub vol: f32,
     pub muted: bool,
     pub stats: &'a Stats,
+    /// The battery at a closer look, while its popup shows.
+    pub battery: Option<More>,
+    /// The battery has a popup of its own: the machine's leaves it out.
+    pub battery_apart: bool,
     pub snap: &'a Snapshot,
     pub night: &'a NightLight,
     pub hover: Option<Target>,
@@ -229,6 +234,14 @@ impl B<'_> {
             self.rect(Rect::new(x + BAR_X, y + 9, fill, 6), N::accent(), 3.0);
         }
         self.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), value, value_c, TEXT, Family::Mono, 0.0, HAlign::Right);
+    }
+
+    /// LABEL .......... what there is to tell of it.
+    fn told(&mut self, label: &str, value: &str) {
+        let y = self.next(LABEL_H);
+        let (x, w) = (self.x, self.w);
+        self.label(x, y, LABEL_H, label);
+        self.text(Rect::new(x + w / 2, y, w - w / 2, LABEL_H), value, N::fg(), TEXT, Family::Mono, 0.0, HAlign::Right);
     }
 
     /// The 22×6 on/off pill (the active-workspace pill's shape).
@@ -460,11 +473,15 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
         Popup::Net => network(&mut b, v, &mut sections),
         Popup::Bluetooth => bluetooth(&mut b, v, &mut sections),
         Popup::Sound => sound(&mut b, v, &mut sections),
+        Popup::Battery => {
+            battery(&mut b, v);
+            profile_and_tray(&mut b, v, (true, false), &mut sections);
+        }
         Popup::System => {
             machine(&mut b, v, &mut sections);
             b.separator();
             night(&mut b, v, &mut sections);
-            power(&mut b, v, &mut sections);
+            profile_and_tray(&mut b, v, (!v.battery_apart, true), &mut sections);
         }
     }
     for (w, y0, y1) in sections.into_iter().filter(|(_, y0, y1)| y1 > y0) {
@@ -475,12 +492,48 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
     Layout { items: b.out, hits: b.hits, content_h }
 }
 
+/// Minutes as they are said: not to the minute where it is hours.
+fn lasting(minutes: u32) -> String {
+    match minutes {
+        0..60 => format!("{} min", minutes.max(1)),
+        _ => {
+            let m = (minutes + 2) / 5 * 5;
+            if m.is_multiple_of(60) { format!("{} h", m / 60) } else { format!("{} h {} min", m / 60, m % 60) }
+        }
+    }
+}
+
+/// The battery: its charge, for how long, and how it is.
+fn battery(b: &mut B, v: &View) {
+    let Some((charge, charging)) = v.stats.battery else { return };
+    b.stat("bat", charge, &format!("{}{}", if charging { "+" } else { "" }, pct(charge)), N::fg());
+    let Some(more) = v.battery else { return };
+    let time = more.minutes.map(lasting);
+    match (more.state, time) {
+        (State::Charging, Some(t)) => b.told("full in", &t),
+        (State::Charging, None) => b.told("status", "charging"),
+        (State::Discharging, Some(t)) => b.told("time left", &t),
+        (State::Discharging, None) => b.told("status", "on battery"),
+        (State::Full, _) => b.told("status", "full, on power"),
+        (State::Resting, _) => b.told("status", "on power, not charging"),
+    }
+    if more.watts >= 0.05 {
+        b.told(if more.state == State::Charging { "charges with" } else { "uses" }, &format!("{:.1} W", more.watts));
+    }
+    if let Some(health) = more.health {
+        b.told("health", &pct(health));
+    }
+    if let Some(cycles) = more.cycles {
+        b.told("cycles", &cycles.to_string());
+    }
+}
+
 /// The machine: its load, and fedup (when `fedup serve` runs).
 fn machine(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     let (s, snap) = (v.stats, v.snap);
     // Stats.
     let y0 = b.mark();
-    if let Some((bat, charging)) = s.battery {
+    if let Some((bat, charging)) = s.battery.filter(|_| !v.battery_apart) {
         b.stat("bat", bat, &format!("{}{}", if charging { "+" } else { "" }, pct(bat)), N::fg());
     }
     b.stat("cpu", s.cpu, &pct(s.cpu), N::fg());
@@ -636,27 +689,28 @@ fn night(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     sections.push((W::Night, y0, b.y));
 }
 
-/// Power profile pills (left) and the tray (right).
-fn power(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
-    let snap = v.snap;
-    if !snap.profile.is_empty() || !v.tray.is_empty() {
+/// Power profile pills (left) and the tray (right), or one of them.
+fn profile_and_tray(b: &mut B, v: &View, (profile, tray): (bool, bool), sections: &mut Vec<(W, u32, u32)>) {
+    let profile = if profile { v.snap.profile.as_str() } else { "" };
+    let tray = if tray { v.tray } else { &[] };
+    if !profile.is_empty() || !tray.is_empty() {
         b.separator();
         let y0 = b.mark();
         let y = b.next(26);
-        if !snap.profile.is_empty() {
+        if !profile.is_empty() {
             sections.push((W::Power, y0, y0 + 26));
         }
         // Tray: icons right-aligned; the hovered one's name to their left.
         let ic = crate::services::tray::ICON;
         let mut tx = b.x + b.w;
-        for (i, t) in v.tray.iter().enumerate().rev() {
+        for (i, t) in tray.iter().enumerate().rev() {
             tx -= ic;
             let r = Rect::new(tx, y + (26 - ic) / 2, ic, ic);
             let target = Target::Tray(i as u8);
             if b.hover == Some(target) {
                 b.rect(Rect::new(r.x - 4, r.y - 4, ic + 8, ic + 8), N::hover_tint(), 8.0);
                 let tw = b.fonts.measure(Family::Sans, &t.title, 12.0, 0.0).min(160);
-                let left = b.x + b.w - (ic + TRAY_GAP) * v.tray.len() as u32 - tw - 6;
+                let left = b.x + b.w - (ic + TRAY_GAP) * tray.len() as u32 - tw - 6;
                 b.text(Rect::new(left, y, tw + 2, 26), &t.title, N::dim(), 12.0, Family::Sans, 0.0, HAlign::Right);
             }
             match &t.px {
@@ -667,8 +721,8 @@ fn power(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
             tx -= TRAY_GAP;
         }
         let mut px = b.x;
-        for (i, (id, label)) in PROFILES.iter().enumerate().filter(|_| !snap.profile.is_empty()) {
-            let sel = snap.profile == *id;
+        for (i, (id, label)) in PROFILES.iter().enumerate().filter(|_| !profile.is_empty()) {
+            let sel = profile == *id;
             let t = label.to_uppercase();
             let pw = b.fonts.measure(Family::Sans, &t, TEXT, 1.2) + 18;
             let pill = Rect::new(px, y + 1, pw, ROW);

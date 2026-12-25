@@ -5,7 +5,7 @@ use crate::launcher::Key;
 use crate::services::sys::{Needs, Net, SysWorker, Topics};
 
 /// Where the icons are on the bar of `at_the_bar`, and a place with nothing.
-const ICONS: [(Part, f64); 4] = [(Part::Net, 1600.0), (Part::Bluetooth, 1650.0), (Part::Sound, 1700.0), (Part::System, 1750.0)];
+const ICONS: [(Part, f64); 5] = [(Part::Net, 1600.0), (Part::Bluetooth, 1650.0), (Part::Sound, 1700.0), (Part::System, 1750.0), (Part::Battery, 1800.0)];
 const NOWHERE: f64 = 300.0;
 
 /// A classic bar on the first of two monitors, the pointer on it.
@@ -77,12 +77,10 @@ fn a_clicked_icon_keeps_its_popup_open_until_it_is_clicked_again() {
 }
 
 #[test]
-fn two_icons_of_one_popup_are_one_to_a_click() {
-    let mut app = at_the_bar();
-    app.show_popup(Part::Battery);
-    app.popup_press(Part::Battery);
-    click(&mut app, Part::System);
-    assert_eq!(open(&app), None);
+fn no_two_icons_open_the_same_popup() {
+    for popup in Popup::ALL {
+        assert_eq!(Part::ALL.iter().filter(|p| p.popup() == Some(popup)).count(), 1, "{popup:?}");
+    }
 }
 
 #[test]

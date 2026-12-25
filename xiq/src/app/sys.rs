@@ -21,6 +21,7 @@ fn topics(popup: Popup) -> Topics {
         Popup::Net => Topics::NET,
         Popup::Bluetooth => Topics::BLUETOOTH,
         Popup::Sound => Topics::SOUND,
+        Popup::Battery => Topics::POWER,
         Popup::System => Topics::POWER | Topics::FEDUP,
     }
 }
@@ -105,7 +106,8 @@ impl AppState {
         let (Some(fonts), Some(night)) = (self.fonts.as_ref(), self.night.as_ref()) else { return 0 };
         let (asking, adding) = (self.password.as_ref().map(Password::shown), self.adding.as_ref().map(Adding::shown));
         let (popup, vol, muted) = (self.popups.shown(), self.vol_disp.value(), self.model.muted);
-        let v = View { popup, vol, muted, stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding };
+        let (battery, battery_apart) = (self.battery_more, self.battery_apart());
+        let v = View { popup, vol, muted, stats: &self.sys_stats, battery, battery_apart, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding };
         syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
     }
 
@@ -127,6 +129,21 @@ impl AppState {
         let shows = |part| (0..self.outs.len()).any(|i| self.bar_shows(i) && self.bar_prefs.of(&self.outs[i].name).arranged().shows(part));
         let of = |part, topics| if shows(part) { topics } else { Topics::NONE };
         of(Part::Net, Topics::NET) | of(Part::Bluetooth, Topics::BLUETOOTH)
+    }
+
+    /// Whether the bar with the popups has an icon of the battery's.
+    fn battery_apart(&self) -> bool {
+        let shows = |o: &Out| self.bar_prefs.of(&o.name).arranged().shows(Part::Battery);
+        self.sys_stats.battery.is_some() && self.outs.get(self.active_out).is_some_and(shows)
+    }
+
+    /// A closer look at the battery, while its popup shows.
+    pub(super) fn look_at_battery(&mut self) {
+        let more = if self.popups.shown() == Popup::Battery { crate::services::sys::battery::more() } else { None };
+        if more != self.battery_more {
+            self.battery_more = more;
+            self.dirty_drop(Kind::Sys);
+        }
     }
 
     /// The machine's stats anew, unless they are only just taken: the load is
@@ -199,6 +216,9 @@ impl AppState {
     /// 1 Hz: machine stats every 2 s while the panel is open or a widget
     /// graphs them.
     pub(super) fn sys_tick(&mut self) {
+        if self.sys_ext.target() > 0.0 && self.ticks.is_multiple_of(2) {
+            self.look_at_battery();
+        }
         let graphs = self.widget_needs().samples;
         // (The bar shows the battery and network: every 5 s.)
         let bar = (0..self.outs.len()).any(|i| self.bar_shows(i)) && self.ticks.is_multiple_of(5);
@@ -419,6 +439,7 @@ impl AppState {
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let keys = if i == self.active_out { self.popup_keys() } else { Keys::None };
         let has_keys = self.keys_on == Some(sid(i, Kind::Sys));
+        let (battery, battery_apart) = (self.battery_more, self.battery_apart());
         let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, sys_gives_keys, popups, vol_disp, model, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
         else {
@@ -450,7 +471,7 @@ impl AppState {
         let hover = drop_hover_target.filter(|_| ext >= 0.99);
         let (asking, adding) = (password.as_ref().map(Password::shown), adding.as_ref().map(Adding::shown));
         let (popup, vol, muted) = (popups.shown(), vol_disp.value(), model.muted);
-        let view = View { popup, vol, muted, stats: sys_stats, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding };
+        let view = View { popup, vol, muted, stats: sys_stats, battery, battery_apart, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding };
         let lay = syspanel::layout(g.body_w, &view, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
         // (The background is drawn — and frosted — by the bar.)

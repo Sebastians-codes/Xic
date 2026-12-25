@@ -23,7 +23,7 @@ fn a_popup_hangs_under_its_icon_within_its_room() {
 
 /// A popup of these, at rest.
 fn view<'a>(popup: Popup, stats: &'a Stats, snap: &'a Snapshot, night: &'a NightLight) -> View<'a> {
-    View { popup, vol: 0.4, muted: false, stats, snap, night, hover: None, tray: &[], page: 0, asking: None, adding: None }
+    View { popup, vol: 0.4, muted: false, stats, battery: None, battery_apart: true, snap, night, hover: None, tray: &[], page: 0, asking: None, adding: None }
 }
 
 /// A machine with one of everything.
@@ -56,9 +56,37 @@ fn each_popup_has_what_it_is_for_and_nothing_of_the_others() {
     assert_eq!(targets(Popup::Net), [SysWifi, SysNet(0), SysNet(1), SysVpn(0), SysSection(W::Net)]);
     assert_eq!(targets(Popup::Bluetooth), [SysBt, SysBtDev(0), SysBtSearch, SysSection(W::Bt)]);
     assert_eq!(targets(Popup::Sound), [SysMute, SysVolume, SysSink(0), SysSink(1), SysSource(0), SysSection(W::Audio)]);
-    let sections = [SysSection(W::Stats), SysSection(W::Night), SysSection(W::Power)];
-    let own = [SysNight, SysNightSlider, SysProfile(0), SysProfile(1), SysProfile(2)];
-    assert_eq!(targets(Popup::System), [own.as_slice(), sections.as_slice()].concat());
+    let profiles = [SysProfile(0), SysProfile(1), SysProfile(2)];
+    assert_eq!(targets(Popup::Battery), [profiles.as_slice(), &[SysSection(W::Power)]].concat());
+    assert_eq!(targets(Popup::System), [SysNight, SysNightSlider, SysSection(W::Stats), SysSection(W::Night)]);
+}
+
+#[test]
+fn the_battery_is_the_machine_s_where_it_has_no_popup() {
+    let (stats, snap, night) = full();
+    let laid = |battery_apart| layout(380, &View { battery_apart, ..view(Popup::System, &stats, &snap, &night) }, &fonts());
+    let (own, all) = (laid(true), laid(false));
+    let profile = |l: &Layout| l.hits.iter().any(|h| h.target == Target::SysProfile(0));
+    assert_eq!((profile(&own), texts(&own).contains(&"BAT")), (false, false));
+    assert_eq!((profile(&all), texts(&all).contains(&"BAT")), (true, true));
+}
+
+#[test]
+fn the_battery_tells_how_long_it_lasts_and_how_it_is() {
+    let (stats, snap, night) = full();
+    let cell = More { state: State::Discharging, watts: 12.44, minutes: Some(202), health: Some(0.96), cycles: Some(68) };
+    let told = |more| {
+        let laid = layout(380, &View { battery: Some(more), ..view(Popup::Battery, &stats, &snap, &night) }, &fonts());
+        texts(&laid).iter().map(|t| t.to_string()).collect::<Vec<_>>()
+    };
+    let on_battery = told(cell);
+    for part in ["84%", "TIME LEFT", "3 h 20 min", "USES", "12.4 W", "96%", "68"] {
+        assert!(on_battery.iter().any(|t| t == part), "{part}: {on_battery:?}");
+    }
+    assert!(told(More { state: State::Charging, minutes: Some(48), ..cell }).iter().any(|t| t == "48 min"));
+    let full = told(More { state: State::Full, watts: 0.0, minutes: None, health: None, cycles: None });
+    assert!(full.iter().any(|t| t == "full, on power") && !full.iter().any(|t| t == "USES"));
+    assert_eq!([lasting(0), lasting(59), lasting(60), lasting(118)], ["1 min", "59 min", "1 h", "2 h"]);
 }
 
 #[test]
@@ -67,7 +95,8 @@ fn a_machine_that_has_less_is_told_of_less() {
     let laid = |popup| layout(380, &view(popup, &stats, &none, &night), &fonts());
     assert!(texts(&laid(Popup::Bluetooth)).contains(&"no adapter"));
     assert!(!laid(Popup::System).hits.iter().any(|h| matches!(h.target, Target::SysProfile(_) | Target::Tray(_))));
-    for popup in Popup::ALL {
+    // (Without a battery nothing opens its popup.)
+    for popup in Popup::ALL.into_iter().filter(|p| *p != Popup::Battery) {
         assert!(laid(popup).content_h >= ROW, "{popup:?}");
     }
 }
@@ -240,7 +269,7 @@ fn slider_maps_to_temperature() {
     assert_eq!(slider_temp(t, 200.0), (N::NIGHT_MIN + N::NIGHT_MAX) / 2);
 }
 
-/// Draws the four popups beside each other, for eyeballing:
+/// Draws the popups beside each other, for eyeballing:
 /// `XIQ_PREVIEW=/path.ppm cargo test popups_preview -- --ignored`.
 #[test]
 #[ignore]
@@ -249,13 +278,14 @@ fn popups_preview() {
     let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
     let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
     let (stats, snap, night) = full();
+    let cell = More { state: State::Discharging, watts: 12.4, minutes: Some(202), health: Some(0.96), cycles: Some(68) };
     let tray = [TrayIcon { px: None, title: "Chat".into() }, TrayIcon { px: None, title: "Files".into() }];
     let w = BODY_W as u32 + 2 * F;
-    let mut fb = crate::ui::render::fb::Framebuf::new(4 * w, 420);
+    let mut fb = crate::ui::render::fb::Framebuf::new(Popup::ALL.len() as u32 * w, 420);
     fb.view().fill(0xFF_30_30_30);
     for (i, popup) in Popup::ALL.into_iter().enumerate() {
         let hover = (popup == Popup::Sound).then_some(Target::SysMute);
-        let lay = layout(BODY_W as u32, &View { hover, tray: &tray, ..view(popup, &stats, &snap, &night) }, &f);
+        let lay = layout(BODY_W as u32, &View { hover, tray: &tray, battery: Some(cell), ..view(popup, &stats, &snap, &night) }, &f);
         let h = panel_h(lay.content_h);
         let mut all = items(&Geom { margin_left: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
         crate::ui::scene::translate_items(&mut all, i as u32 * w, 0);

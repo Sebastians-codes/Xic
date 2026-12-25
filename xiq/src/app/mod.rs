@@ -225,6 +225,7 @@ pub struct AppState {
     /// The panel gave the keyboard back: it is about to be told so.
     sys_gives_keys: bool,
     sys_stats: crate::services::sys::Stats,
+    battery_more: Option<crate::services::sys::battery::More>,
     sampler: crate::services::sys::Sampler,
     pub night: Option<crate::services::nightlight::NightLight>,
     night_disp: crate::ui::anim::Tween,

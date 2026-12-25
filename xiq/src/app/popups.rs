@@ -130,6 +130,7 @@ impl AppState {
             self.net_page = 0;
             self.password_left(true);
             self.stop_search();
+            self.look_at_battery();
             self.dirty_drop(Kind::Sys);
         }
         self.dirty();
