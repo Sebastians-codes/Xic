@@ -40,6 +40,7 @@ DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
 TILE = (800, 700)
 NEXT_CARD = at(360, 165)
+CTRL = 29
 F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 
 
@@ -522,29 +523,58 @@ class Xlip:
         return found
 
     def zoom(self):
-        """The wheel on the strip, and the pictures of the part it shows."""
+        """The wheel along the strip and with Ctrl closer to it, sideways and by
+        the bar below, and the pictures of the part it shows."""
         voices(f"{self.folder}/Overwatch 2026-12-24 12-00-00.mp4")
         self.open()
         self.keys.tap(E)
         time.sleep(0.5)
         self.keys.click(*(int(a) for a in strip(0.6)))
         time.sleep(0.6)
-        before = self.shot("far")
-        for _ in range(8):
-            # The wheel, one step away from the user.
-            self.keys.send(self.keys.fake, 3, struct.pack("Ii", 0, -15 * 256))
-            self.keys.roundtrip()
-            time.sleep(0.05)
-        time.sleep(1.2)
-        if self.shot("close")[3] == before[3]:
+        x0, y0 = (int(a) for a in strip(0.02))
+        x1, y1 = (int(a) for a in strip(0.98))
+
+        def seen(name):
+            """The strip alone: anything may be said elsewhere."""
+            time.sleep(1.2)
+            _, _, stride, data = self.shot(name)
+            rows = range(y0 - 30, y1 + 30, 6)
+            return b"".join(data[y * stride + x0 * 4 : y * stride + x1 * 4] for y in rows)
+
+        def wheel(steps, axis=0):
+            for _ in range(abs(steps)):
+                by = 15 if steps > 0 else -15
+                self.keys.send(self.keys.fake, 3, struct.pack("Ii", axis, by * 256))
+                self.keys.roundtrip()
+                time.sleep(0.05)
+
+        far = seen("far")
+        wheel(4)
+        if seen("far-still") != far:
+            raise e2e.Failed("all of it was there, and yet it moved")
+        self.keys.key(CTRL, 1)
+        wheel(-8)
+        self.keys.key(CTRL, 0)
+        close = seen("close")
+        if close == far:
             raise e2e.Failed("nothing is closer")
+        wheel(3)
+        along = seen("along")
+        wheel(-3, axis=1)
+        if along == close or seen("back") != close:
+            raise e2e.Failed("the wheel does not go along it and back")
+        # The bar below, from its middle, where the part shown is.
+        x, y = strip(0.6)
+        self.drag((x, y + 66), (x - 200, y + 66), hold=0)
+        if seen("pulled") == close:
+            raise e2e.Failed("the bar pulls nothing")
         self.keys.tap(A)
         time.sleep(0.6)
         self.shot("close-sound")
         self.keys.tap(ESCAPE)
         self.keys.tap(ESCAPE)
         time.sleep(0.8)
-        self.session.done("the strip was looked at closer")
+        self.session.done("the strip was looked at closer, and gone along")
 
     def rules(self):
         """Clips go by the rule, once it is said, and not the starred one."""

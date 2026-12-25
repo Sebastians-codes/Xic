@@ -557,7 +557,10 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
 fn roll(page: &mut Page, of: &Source, shape: &Shape, now: f64) {
     let (r, span) = (shape.roll, shape.span(of));
     let far = |t: f64| r.x + (t / of.length * r.w as f64).round() as u32;
-    let area = |x: u32, w: u32| Rect::new(x, r.y - 1, w, r.h + 3);
+    // All the room there is: a bar so thin is hard to hit. (Clear of what is
+    // pulled on the strip.)
+    let room = r.y - shape.strip.bottom() - 4;
+    let area = |x: u32, w: u32| Rect::new(x, r.y - room, w, r.h + 2 * room);
     page.panel(r, N::track(), r.h as f32 / 2.0);
     // Never too small to be taken hold of.
     let wide = (far(span.1) - far(span.0)).max(24);

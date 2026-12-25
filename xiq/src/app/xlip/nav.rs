@@ -427,6 +427,11 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_is_easy_to_hit() {
+        assert!(hit(&close(), Act::Roll).area.h >= 14);
+    }
+
+    #[test]
     fn how_close_it_is_is_pulled_on_a_slider_and_all_is_one_press_away() {
         let mut app = close();
         let slider = hit(&app, Act::Closer);
