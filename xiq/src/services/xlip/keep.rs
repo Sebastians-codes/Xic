@@ -11,13 +11,18 @@ pub struct Rules {
     pub gigabytes: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A clip, or a project of several.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Kept {
     pub path: PathBuf,
     /// When it was saved, in seconds since 1970.
     pub saved: u64,
     pub bytes: u64,
     pub starred: bool,
+    /// A project needs it.
+    pub used: bool,
+    /// It is one: not a video, but what is to be made of some.
+    pub project: bool,
 }
 
 /// Whether xic named it: `… 2026-12-24 09-05-07.mp4`, perhaps with a number.
@@ -33,10 +38,11 @@ pub fn ours(name: &str) -> bool {
 }
 
 /// The clips to delete, oldest first: those too old, then as many as it takes
-/// for the rest to fit. Starred ones count but stay.
+/// for the rest to fit. Starred ones count but stay, and so do those a project
+/// is made of.
 pub fn doomed(clips: &[Kept], rules: Rules, now: u64) -> Vec<PathBuf> {
     let named = |c: &Kept| c.path.file_name().is_some_and(|n| ours(&n.to_string_lossy()));
-    let mut may: Vec<&Kept> = clips.iter().filter(|c| !c.starred && named(c)).collect();
+    let mut may: Vec<&Kept> = clips.iter().filter(|c| !c.starred && !c.used && named(c)).collect();
     may.sort_by_key(|c| c.saved);
     let mut total: u64 = clips.iter().map(|c| c.bytes).sum();
     let most = rules.gigabytes.map(|g| g as u64 * 1_000_000_000);
@@ -53,7 +59,7 @@ pub fn doomed(clips: &[Kept], rules: Rules, now: u64) -> Vec<PathBuf> {
 
 /// Days until the rule takes a clip: 0 today.
 pub fn days_left(clip: &Kept, rules: Rules, now: u64) -> Option<u64> {
-    let days = rules.days.filter(|_| !clip.starred)?;
+    let days = rules.days.filter(|_| !clip.starred && !clip.used && !clip.project)?;
     Some((clip.saved + days as u64 * DAY).saturating_sub(now) / DAY)
 }
 
@@ -66,7 +72,7 @@ mod tests {
 
     fn clip(n: u32, age: u64, gb: u64, starred: bool) -> Kept {
         let path = PathBuf::from(format!("/c/Game 2026-12-24 09-05-{n:02}.mp4"));
-        Kept { path, saved: NOW - age * DAY, bytes: gb * GB, starred }
+        Kept { path, saved: NOW - age * DAY, bytes: gb * GB, starred, ..Kept::default() }
     }
 
     fn numbers(clips: &[Kept], days: Option<u32>, gigabytes: Option<u32>) -> Vec<usize> {

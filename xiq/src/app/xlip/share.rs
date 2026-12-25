@@ -71,20 +71,27 @@ fn heading(page: &mut Page, p: &Panel, clip: &Kept, days: Option<u64>, r: Rect) 
         page.panel(Rect::new(r.x - 8, r.y - 2, r.w - 24, 28), N::field_tint(), 8.0);
     }
     page.text(Rect::new(r.x, r.y, r.w - 40, 24), &shown, N::fg(), 18.0, HAlign::Left);
-    let star = Rect::new(r.right() - 26, r.y - 1, 26, 26);
-    let color = if clip.starred { N::accent() } else if page.over(Act::Star) { N::fg() } else { N::dot() };
-    page.items.push(Item::Icon { rect: Rect::new(star.x + 4, star.y + 4, 18, 18), icon: Icon::Star, color });
-    page.hit(star, star, Act::Star);
+    if !clip.project {
+        let star = Rect::new(r.right() - 26, r.y - 1, 26, 26);
+        let color = if clip.starred { N::accent() } else if page.over(Act::Star) { N::fg() } else { N::dot() };
+        page.items.push(Item::Icon { rect: Rect::new(star.x + 4, star.y + 4, 18, 18), icon: Icon::Star, color });
+        page.hit(star, star, Act::Star);
+    }
     let mut about: Vec<String> = when.into_iter().collect();
     match days {
         Some(0) => about.push("deleted today".into()),
         Some(1) => about.push("deleted in 1 day".into()),
         Some(d) => about.push(format!("deleted in {d} days")),
+        None if clip.project => about.push(match p.works.clips(&clip.path) {
+            1 => "1 clip".into(),
+            n => format!("{n} clips"),
+        }),
         None => about.push(size(clip.bytes)),
     }
-    let others = p.edits.get(&clip.path).map_or(0, |e| e.others(&clip.path));
-    if others > 0 {
-        about.push(format!("and {others} more"));
+    if clip.used {
+        about.push("in a project".into());
+    } else if !clip.project && p.works.edits.contains_key(&clip.path) {
+        about.push("edited".into());
     }
     page.text(Rect::new(r.x, r.y + 26, r.w, 18), &about.join("  \u{b7}  "), N::dim(), 12.0, HAlign::Left);
     r.y + 26 + 18 + 12
@@ -211,7 +218,10 @@ pub fn making(page: &mut Page, r: Rect, far: f32) {
 
 pub fn asked(page: &mut Page, ask: &Ask, said: Rect, main: Rect) {
     let (what, yes) = match ask {
-        Ask::Delete(_) => ("Delete this clip for good?".to_string(), "Delete"),
+        Ask::Delete(path, _) if path.extension().is_some_and(|x| x == "json") => ("Delete this project? Its clips stay.".to_string(), "Delete"),
+        Ask::Delete(_, 0) => ("Delete this clip for good?".to_string(), "Delete"),
+        Ask::Delete(_, 1) => ("A project has it, too. Delete it?".to_string(), "Delete"),
+        Ask::Delete(_, n) => (format!("{n} projects have it, too. Delete it?"), "Delete"),
         Ask::Rules(_, 1) => ("That deletes 1 clip now.".to_string(), "Delete it"),
         Ask::Rules(_, n) => (format!("That deletes {n} clips now."), "Delete them"),
     };

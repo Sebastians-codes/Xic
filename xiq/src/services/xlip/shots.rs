@@ -395,14 +395,6 @@ impl Edit {
             shot.path = to.into();
         }
     }
-
-    /// How many files there are beside the clip itself.
-    pub fn others(&self, clip: &Path) -> usize {
-        let mut all: Vec<&Path> = self.shots.iter().map(|s| s.path.as_path()).filter(|p| *p != clip).collect();
-        all.sort();
-        all.dedup();
-        all.len()
-    }
 }
 
 /// A file as ffmpeg reads it.

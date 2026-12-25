@@ -659,11 +659,13 @@ class Xlip:
         self.keys.type("abba\n")
         time.sleep(0.3)
         self.shot("written")
-        # Two more, so that the copy is made by more than one program.
-        for _ in range(2):
+        # Two more, so that the copy is made by more than one program. (Each
+        # day has two; the project then comes before all of them.)
+        for along in (2, 5):
             self.keys.tap(J)
             time.sleep(0.5)
-            self.keys.tap(RIGHT)
+            for _ in range(along):
+                self.keys.tap(RIGHT)
             self.keys.tap(e2e.ENTER)
             time.sleep(1.5)
         self.shot("joined")
@@ -711,11 +713,12 @@ class Xlip:
         self.open()
         self.keys.tap(E)
         time.sleep(0.5)
-        # (Each day has two of the same picture.)
-        for days in (1, 2):
+        # (Each day has two of the same picture, and what is joined comes
+        # before all of them.)
+        for along in (2, 5):
             self.keys.tap(J)
             time.sleep(0.5)
-            for _ in range(2 * days):
+            for _ in range(along):
                 self.keys.tap(RIGHT)
             self.keys.tap(e2e.ENTER)
             time.sleep(1.5)
@@ -745,6 +748,46 @@ class Xlip:
         self.session.done("the last of three clips was pulled to the front, and a fade was made longer")
         self.leave()
         for path in [*mine, *made]:
+            os.remove(path)
+
+    def kept(self):
+        """Two clips joined are there, and as they were, after the shell was
+        killed; and deleting that leaves the clips."""
+        for path in glob.glob(f"{self.pasted}/*"):
+            os.remove(path)
+        mine = again(self.folder, 19)
+        projects = f"{os.environ['XDG_STATE_HOME']}/xiq/xlip/projects"
+        before = set(glob.glob(f"{projects}/*"))
+        self.open()
+        for key in (E, J, RIGHT, RIGHT, e2e.ENTER):
+            self.keys.tap(key)
+            time.sleep(0.5)
+        new = e2e.until("the project", lambda: set(glob.glob(f"{projects}/*.json")) - before, 3)
+        time.sleep(1)
+        self.shot("project")
+        old = self.bar()
+        os.kill(int(old), 9)
+        e2e.until("another shell", lambda: self.bar() not in (None, old), 10)
+        time.sleep(1)
+        self.open()
+        self.shot("project-again")
+        self.keys.tap(e2e.ENTER)
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp4"), 40)[0]
+        seconds = probe(made)[2]
+        if abs(seconds - 11.2) > 0.1 or " mix " not in made:
+            raise e2e.Failed(f"the copy is {made}, {seconds} s")
+        self.keys.tap(DELETE)
+        time.sleep(0.4)
+        self.shot("project-asked")
+        self.keys.tap(e2e.ENTER)
+        e2e.until("the project to go", lambda: set(glob.glob(f"{projects}/*")) == before, 3)
+        time.sleep(0.5)
+        self.shot("project-gone")
+        if not all(os.path.exists(path) for path in mine):
+            raise e2e.Failed("a clip went with the project")
+        self.session.done(f"two clips joined were still a project of {seconds:.2f} s after the shell was killed")
+        self.leave()
+        for path in [*mine, made]:
             os.remove(path)
 
     def rules(self):
@@ -1048,7 +1091,7 @@ class Xlip:
 
     def bar(self):
         found = subprocess.run(["pgrep", "-g", str(os.getpgrp()), "-x", "xiq"], capture_output=True, text=True)
-        return found.stdout.split()[0]
+        return next(iter(found.stdout.split()), None)
 
 
 def main():
@@ -1084,7 +1127,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "moved", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "moved", "kept", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

@@ -39,7 +39,7 @@ impl Tab {
 
     fn label(self, p: &Panel) -> String {
         match self {
-            Tab::Clips if p.clips.len() > 1 => format!("Clips  {}", p.clips.len()),
+            Tab::Clips if p.clips.iter().filter(|c| !c.project).nth(1).is_some() => format!("Clips  {}", p.clips.iter().filter(|c| !c.project).count()),
             Tab::Clips => "Clips".into(),
             Tab::Edit => "Edit".into(),
             Tab::Recorder => "Settings".into(),

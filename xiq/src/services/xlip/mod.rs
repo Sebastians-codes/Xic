@@ -7,6 +7,7 @@ pub mod film;
 pub mod frame;
 pub mod join;
 pub mod keep;
+pub mod note;
 pub mod pasted;
 mod pulled;
 pub mod shots;
@@ -102,7 +103,7 @@ pub fn list(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept>
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
             let saved = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
             let starred = stars.contains(&*e.file_name().to_string_lossy());
-            Some(Kept { path: e.path(), saved, bytes: meta.len(), starred })
+            Some(Kept { path: e.path(), saved, bytes: meta.len(), starred, ..Kept::default() })
         })
         .collect();
     clips.sort_by(|a, b| b.saved.cmp(&a.saved).then_with(|| b.path.cmp(&a.path)));

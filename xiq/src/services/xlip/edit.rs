@@ -175,6 +175,11 @@ impl Edit {
         asked
     }
 
+    /// It as if all of the clip were kept, and it were one file.
+    pub fn uncut(&self, of: &Source) -> Edit {
+        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), ..self.clone() }
+    }
+
     /// The pictures are the clip's own.
     fn keeps_pictures(&self, of: &Source) -> bool {
         Edit { voices: Vec::new(), songs: Vec::new(), ..self.asked() } == Edit { voices: Vec::new(), ..Edit::none(of) }

@@ -85,7 +85,8 @@ services/     talking to the system
                 the user's rules delete), voice.rs (how loud a track is where),
                 sound.rs (waveforms, playing), pulled.rs (parts and cuts that
                 are pulled), pasted.rs (copies that are only pasted),
-                store.rs, the worker running ffmpeg
+                note.rs (an edit as a file), store.rs, the worker running
+                ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -583,6 +584,20 @@ file's sound is never read along with its pictures: what is wanted of the one
 early brings the other along, to wait in memory. The timeline's pictures and
 waveforms are kept for each file, so nothing is made anew for a part that moves.
 
+What was done is written down as it changes, once the button is let go
+(`Panel::keep_works`): a file for each clip and each project under
+`~/.local/state/xiq/xlip` (`services/xlip/note.rs`), by a thread that is there
+only meanwhile. So a new field of `Edit` goes into `Note`, too, and into
+`Note::holds`: in tests every edit that is kept is read back and has to be the
+same. A project is an edit of several clips, made as clips are added to one,
+which stays as it was (`app/xlip/works.rs`). It goes by the path of its file,
+which stands where a clip's path does: as a card, for what was done and can be
+undone. What video that is about only `Panel::own` and `by_itself` say, so
+never open `Panel::path` as one. Left with a single clip it ends, and what was
+done is the clip's. A file that is gone is left out of what is shown, but not of
+what is written: its disk may be back tomorrow. No rule deletes a clip that a
+project needs, nor any at all while a project cannot be read (`Works::needed`).
+
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
 a copy. Copied or dragged, that is only a file for whoever takes the link:
 it lies in `~/.cache/xiq/pasted` and goes an hour after it was last copied, but
@@ -597,7 +612,8 @@ ffmpeg hands all tracks over side by side and xiq mixes them, so that a change
 is heard at once; `pw-cat` plays that. Only files xic named (a date and time in the
 name, `keep::ours`) are ever deleted by a rule, starred ones never, and a
 rename keeps the time for that. A state file that cannot be read means no
-rules. Closed, xlip has no thread and no process unless a copy is being made.
+rules. Closed, xlip has no thread and no process unless a copy is being made or
+an edit written.
 There is one player (`services/xlip/stage.rs`): whatever is asked for ends what
 was, at once, though that has shown nothing yet, and what never began never
 does. The timeline's pictures have a stage of their own (`film.rs`), with one

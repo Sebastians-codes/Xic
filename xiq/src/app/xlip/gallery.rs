@@ -1,4 +1,5 @@
-//! The clips in rows, the starred ones first, then day by day. Pure.
+//! The clips in rows, the projects and the starred ones first, then day by
+//! day. Pure.
 
 use super::view::{size, title, Page, Recorder};
 use super::*;
@@ -20,24 +21,36 @@ fn of(clip: &Kept) -> (Option<String>, String) {
     (day, name)
 }
 
-/// Whether it is starred, its day and what it is of.
-type Group = (bool, Option<String>, String);
+/// Projects, then favourites, then the others.
+fn rank(clip: &Kept) -> u8 {
+    match (clip.project, clip.starred) {
+        (true, _) => 0,
+        (_, true) => 1,
+        _ => 2,
+    }
+}
 
-/// Puts `clips`, newest first, in the order they are shown: the starred ones,
-/// then each day's, those of one game together.
+/// How early it comes, its day and what it is of.
+type Group = (u8, Option<String>, String);
+
+/// Puts `clips`, newest first, in the order they are shown: projects, those
+/// worked on last first, and the starred ones; then each day's, those of one
+/// game together.
 pub fn arrange(clips: &mut [Kept]) {
-    let groups: Vec<Group> = clips.iter().map(|c| (c.starred, of(c).0, of(c).1)).collect();
+    let groups: Vec<Group> = clips.iter().map(|c| (rank(c), of(c).0, of(c).1)).collect();
+    let ago = |i: usize| (std::cmp::Reverse(clips[i].saved), clips[i].path.clone());
     let first = |is: &dyn Fn(&Group) -> bool| groups.iter().position(is).unwrap_or(0);
     let mut order: Vec<_> = groups
         .iter()
         .enumerate()
         .map(|(i, g)| match g.0 {
-            true => (0, 0, 0, i),
-            false => (1, first(&|o| !o.0 && o.1 == g.1), first(&|o| o == g), i),
+            0 => (0, 0, 0, Some(ago(i)), i),
+            1 => (1, 0, 0, None, i),
+            _ => (2, first(&|o| o.0 == 2 && o.1 == g.1), first(&|o| o == g), None, i),
         })
         .collect();
     order.sort();
-    let sorted: Vec<Kept> = order.iter().map(|o| clips[o.3].clone()).collect();
+    let sorted: Vec<Kept> = order.iter().map(|o| clips[o.4].clone()).collect();
     clips.clone_from_slice(&sorted);
 }
 
@@ -68,19 +81,20 @@ impl Grid {
         let (h, foot) = if look == Clips::List { LINE } else { (w * 5 / 8, FOOT) };
         let columns = columns as usize;
         let mut grid = Grid { at: Vec::new(), heads: Vec::new(), w, h, all: 0, columns, foot };
-        let same = |a: &Kept, b: &Kept| a.starred == b.starred && (a.starred || of(a).0 == of(b).0);
+        let same = |a: &Kept, b: &Kept| rank(a) == rank(b) && (rank(a) < 2 || of(a).0 == of(b).0);
         // Small groups share a row: the columns taken of it.
         let mut taken = 0;
         let across = |k: usize| k as u32 * (w + GAP);
         for group in clips.chunk_by(same) {
             let (day, name) = of(&group[0]);
             let one = group.iter().all(|c| of(c).1 == name);
-            let head = match (group[0].starred, day) {
-                (true, _) => "Favourites".to_string(),
+            let head = match (rank(&group[0]), day) {
+                (0, _) => "Projects".to_string(),
+                (1, _) => "Favourites".to_string(),
                 (_, Some(day)) => day,
                 _ => "Other videos".into(),
             };
-            let about = if one && !group[0].starred { name } else { String::new() };
+            let about = if one && rank(&group[0]) == 2 { name } else { String::new() };
             if taken > 0 && taken + group.len() > columns {
                 (taken, grid.all) = (0, grid.all + HEAD + h + foot + 6);
             }
@@ -198,6 +212,23 @@ fn chosen(p: &Panel, i: usize) -> bool {
     i == p.adding.as_ref().map_or(p.sel, |a| a.at)
 }
 
+/// How long it is as it is made now.
+fn lasts(p: &Panel, clip: &Kept) -> Option<String> {
+    let long = |e: &Edit| e.length();
+    let s = p.works.edits.get(&clip.path).map(long).or(p.found.get(&clip.path)?.as_ref().map(|f| f.0.length))?.round() as u64;
+    Some(format!("{}:{:02}", s / 60, s % 60))
+}
+
+/// What there is to say of it beside its name: of a project how many clips it
+/// has, of a clip that something was done to it.
+fn about(p: &Panel, clip: &Kept) -> Option<String> {
+    match (clip.project, p.works.clips(&clip.path)) {
+        (true, 1) => Some("1 clip".into()),
+        (true, n) => Some(format!("{n} clips")),
+        _ => p.works.edits.contains_key(&clip.path).then(|| "Edited".into()),
+    }
+}
+
 /// Which of those to be added it is, on its picture at `r`.
 fn added(page: &mut Page, p: &Panel, path: &Path, r: Rect) {
     if let Some(k) = p.adding.as_ref().and_then(|a| a.number(path)) {
@@ -228,10 +259,12 @@ fn line(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
     if r.h >= 24 {
         let (name, when) = title(&clip.path);
         let (ink, quiet) = if chosen { (N::on_accent(), N::on_accent()) } else { (N::fg(), N::dim()) };
-        let length = found.map_or(String::new(), |(of, _)| format!("{}:{:02}", of.length.round() as u64 / 60, of.length.round() as u64 % 60));
-        // From the right: how large, how long, when; the name has the rest.
+        let length = lasts(p, clip).unwrap_or_default();
+        let large = if clip.project { String::new() } else { size(clip.bytes) };
+        // From the right: how large, how long, when and what was done; the
+        // name has the rest.
         let mut x = r.right() - 14;
-        for (text, w) in [(size(clip.bytes), 62), (length, 44), (when.unwrap_or_default(), 92)] {
+        for (text, w) in [(large, 62), (length, 44), (when.unwrap_or_default(), 92), (about(p, clip).unwrap_or_default(), 60)] {
             x -= w;
             page.text(Rect::new(x, r.y, w, r.h), &text, quiet, 12.0, HAlign::Right);
         }
@@ -274,16 +307,16 @@ fn card(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
         if clip.starred {
             page.items.push(Item::Icon { rect: Rect::new(r.right() - 24, r.y + 9, 15, 15), icon: Icon::Star, color: white });
         }
-        if let Some((of, _)) = found {
+        if let Some(length) = lasts(p, clip) {
             let at = Rect::new(r.right() - 46, r.bottom() - 26, 38, 18);
             page.panel(at, [0, 0, 0, 150], 6.0);
-            let s = of.length.round() as u64;
-            page.text(at, &format!("{}:{:02}", s / 60, s % 60), white, 11.0, HAlign::Center);
+            page.text(at, &length, white, 11.0, HAlign::Center);
         }
-        if page.over(act) {
+        let large = (page.over(act) && !clip.project).then(|| size(clip.bytes));
+        if let Some(text) = large.or_else(|| about(p, clip)) {
             let at = Rect::new(r.x + 8, r.bottom() - 26, 58, 18);
             page.panel(at, [0, 0, 0, 150], 6.0);
-            page.text(at, &size(clip.bytes), white, 11.0, HAlign::Center);
+            page.text(at, &text, white, 11.0, HAlign::Center);
         }
     }
     page.hit(r, r, act);
@@ -294,7 +327,7 @@ mod tests {
     use super::*;
 
     fn clip(name: &str, starred: bool) -> Kept {
-        Kept { path: format!("/c/{name}.mp4").into(), saved: 0, bytes: 1, starred }
+        Kept { path: format!("/c/{name}.mp4").into(), bytes: 1, starred, ..Kept::default() }
     }
 
     fn some() -> Vec<Kept> {

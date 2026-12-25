@@ -5,7 +5,7 @@ use super::*;
 /// No more is remembered of a clip.
 const MOST: usize = 200;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Past {
     before: Vec<Edit>,
     after: Vec<Edit>,

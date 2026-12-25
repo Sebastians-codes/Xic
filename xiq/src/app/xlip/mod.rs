@@ -28,6 +28,7 @@ mod timeline;
 mod titling;
 mod undo;
 mod view;
+mod works;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,7 +51,7 @@ use crate::services::xlip::store::Store;
 use crate::services::xlip::title::Text;
 use crate::services::xlip::voice::{Part, Voice, FADES, LEVELS, LOUDEST};
 use crate::services::xlip::sound::Waves;
-use crate::services::xlip::{folder, list, pasted, Done, Pixels, Play, Worker, COPIES, STILL};
+use crate::services::xlip::{folder, list, note, pasted, Done, Pixels, Play, Worker, COPIES, STILL};
 use crate::app::stand::Clips;
 use crate::ui::anim::{Anim, Tween};
 use blade::Skim;
@@ -63,6 +64,7 @@ use span::{Roll, Span};
 use tabs::{Tab, TABS};
 use undo::Past;
 use view::{Recorder, Shape, SIZES};
+use works::{Needed, Works};
 
 /// How long it may wait for the first stills before it opens anyway.
 const READY_WAIT: Duration = Duration::from_millis(250);
@@ -93,7 +95,8 @@ const GIGABYTES: [u32; 7] = [5, 10, 25, 50, 100, 250, 500];
 /// A question whose answer deletes something.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
-    Delete(PathBuf),
+    /// What is deleted, and how many projects are to go on without it.
+    Delete(PathBuf, usize),
     /// Rules that would let this many go at once.
     Rules(Rules, usize),
 }
@@ -169,7 +172,7 @@ struct Glance {
 pub struct Panel {
     pub out: usize,
     dir: PathBuf,
-    /// Newest first.
+    /// The projects among them.
     clips: Vec<Kept>,
     /// The folder's time as they were listed: another one is news.
     listed: Option<SystemTime>,
@@ -197,8 +200,7 @@ pub struct Panel {
     roll: Roll,
     /// Where the pointer is while it pulls something past an end of that.
     pull: Option<(f64, f64)>,
-    edits: HashMap<PathBuf, Edit>,
-    past: HashMap<PathBuf, Past>,
+    works: Works,
     /// Counts what the user does: presses, keys.
     deed: u64,
     /// What the wheel is turned over; all of that is one deed.
@@ -262,7 +264,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    fn new(out: usize, dir: PathBuf, edits: HashMap<PathBuf, Edit>) -> Self {
+    fn new(out: usize, dir: PathBuf, works: Works) -> Self {
         let mut ext = Tween::new(0.0, N::UNROLL_S);
         ext.to(1.0);
         Panel {
@@ -285,8 +287,7 @@ impl Panel {
             strip: view::STRIP,
             roll: Roll::default(),
             pull: None,
-            edits,
-            past: HashMap::new(),
+            works,
             deed: 0,
             wheeled: None,
             frame: None,
@@ -351,7 +352,7 @@ impl Panel {
     /// What the player is to play from `at`: what would be made, or all of the
     /// picture where the frame is set.
     fn to_play(&self, at: f64) -> Option<Play> {
-        let (path, of) = (self.path()?.clone(), self.source()?);
+        let ((path, _), of) = (self.own()?, self.source()?);
         let edit = self.edit(&of);
         let edit = if self.frames() { edit.unframed() } else { edit };
         // There is no picture at the very end.
@@ -365,13 +366,24 @@ impl Panel {
 
     /// What the open clip is, once it was looked at, with what is joined to it.
     fn source(&self) -> Option<Source> {
-        let path = self.path()?;
-        let own = &self.found.get(path)?.as_ref()?.0;
-        Some(self.edits.get(path).map_or_else(|| own.clone(), |e| e.together(own)))
+        self.path().and_then(|path| self.source_of(path))
+    }
+
+    fn source_of(&self, path: &Path) -> Option<Source> {
+        let own = self.by_itself(path)?.1;
+        Some(self.works.edits.get(path).map_or_else(|| own.clone(), |e| e.together(own)))
+    }
+
+    /// The file a clip is, or that a project was begun with, and what that is.
+    fn by_itself<'a>(&'a self, path: &'a Path) -> Option<(&'a Path, &'a Source)> {
+        match self.works.base(path) {
+            Some(base) => Some((&base.clip, &base.own)),
+            None => Some((path, &self.found.get(path)?.as_ref()?.0)),
+        }
     }
 
     fn edit(&self, of: &Source) -> Edit {
-        self.path().and_then(|p| self.edits.get(p)).cloned().unwrap_or_else(|| Edit::none(of))
+        self.path().and_then(|p| self.works.edits.get(p)).cloned().unwrap_or_else(|| Edit::none(of))
     }
 
     /// Changes what is to be made of the open clip.
@@ -382,17 +394,14 @@ impl Panel {
         self.note.clear();
         let before = self.edit(&of);
         if edit != before {
-            self.past.entry(path.clone()).or_default().note(before, self.deed);
+            self.works.past.entry(path.clone()).or_default().note(before, self.deed);
             self.set_edit(path, edit);
         }
     }
 
     fn set_edit(&mut self, path: PathBuf, edit: Edit) {
         let (Some((_, own)), Some(was)) = (self.own(), self.source()) else { return };
-        match edit.is_none(&own) {
-            true => drop(self.edits.remove(&path)),
-            false => drop(self.edits.insert(path, edit)),
-        }
+        self.works.set(path, Some(edit).filter(|e| !e.is_none(&own)));
         // There is more of it now, or less.
         if let Some(of) = self.source().filter(|of| of.length != was.length) {
             (self.roll, self.at) = (Roll::default(), self.at.min(of.length));
@@ -400,14 +409,14 @@ impl Panel {
     }
 
     fn can_undo(&self, back: bool) -> bool {
-        self.path().and_then(|p| self.past.get(p)).is_some_and(|p| p.can(back))
+        self.path().and_then(|p| self.works.past.get(p)).is_some_and(|p| p.can(back))
     }
 
     /// The last change taken back, or done again; false if there is none.
     fn undo(&mut self, back: bool) -> bool {
         let (Some(path), Some(of)) = (self.path().cloned(), self.source()) else { return false };
         let now = self.edit(&of);
-        let Some(there) = self.past.get_mut(&path).and_then(|p| p.go(back, now)) else { return false };
+        let Some(there) = self.works.past.get_mut(&path).and_then(|p| p.go(back, now)) else { return false };
         self.set_edit(path, there);
         if !matches!(self.pick, Pick::Frame | Pick::Track(_)) {
             // There may be no such thing now.
@@ -468,21 +477,58 @@ impl Panel {
         // First: what is saved meanwhile is news again.
         self.listed = changed(&self.dir);
         self.clips = list(&self.dir, stars);
-        gallery::arrange(&mut self.clips);
+        self.works.sweep(&self.dir, &self.clips);
+        self.works.let_go_of_gone();
         let copies: u64 = list(&self.dir.join(COPIES), &Default::default()).iter().map(|c| c.bytes).sum();
         self.bytes = self.clips.iter().map(|c| c.bytes).sum::<u64>() + copies;
+        self.lay_out(open);
+    }
+
+    /// The projects as they are now among the clips, with the one that was
+    /// `open` still so.
+    fn lay_out(&mut self, open: Option<PathBuf>) {
+        self.clips.retain(|c| !c.project);
+        let needed = self.works.needed();
+        self.clips.iter_mut().for_each(|c| c.used = needed.has(&c.path));
+        self.clips.extend(self.works.cards());
+        gallery::arrange(&mut self.clips);
         let same = open.and_then(|p| self.clips.iter().position(|c| c.path == p));
         self.sel = same.unwrap_or(self.sel).min(self.clips.len().saturating_sub(1));
         self.glance = None;
-        self.let_go_of_gone();
+        self.know_projects();
         self.show_selected(true);
+    }
+
+    /// A project looks like the clip it was begun with.
+    fn know_projects(&mut self) {
+        for (path, base) in &self.works.projects {
+            if let Some(found) = self.found.get(&base.clip) {
+                let found = found.as_ref().map(|(_, still)| (base.own.clone(), still.clone()));
+                self.found.insert(path.clone(), found);
+            }
+        }
     }
 
     /// The clips not looked at yet, those in sight first.
     fn unseen(&self) -> Vec<PathBuf> {
         let mut order: Vec<usize> = (0..self.clips.len()).filter(|&i| !self.found.contains_key(&self.clips[i].path)).collect();
         order.sort_by_key(|&i| i.abs_diff(self.sel));
-        order.into_iter().map(|i| self.clips[i].path.clone()).collect()
+        let mut files: Vec<PathBuf> = Vec::new();
+        for path in order.into_iter().map(|i| &self.clips[i].path) {
+            let file = self.works.base(path).map_or(path, |b| &b.clip);
+            if !files.contains(file) {
+                files.push(file.clone());
+            }
+        }
+        files
+    }
+
+    /// What changed is written down, unless it is still being changed.
+    fn keep_works(&mut self) {
+        let Panel { works, found, hold, .. } = self;
+        if hold.is_none() {
+            works.keep(|path| Some(found.get(path)?.as_ref()?.0.clone()));
+        }
     }
 
     /// Whether the stills in sight are there.
@@ -513,8 +559,8 @@ pub struct Xlip {
     store: Store,
     panel: Option<Panel>,
     worker: Option<Worker>,
-    /// Kept while the shell runs.
-    edits: HashMap<PathBuf, Edit>,
+    /// What was done to the clips, while the panel has it not.
+    works: Works,
     /// The copy under way, and what it is for.
     making: Option<(Made, Goal)>,
     made: Option<Made>,
@@ -535,7 +581,7 @@ pub struct Xlip {
 
 impl Xlip {
     pub fn load() -> Self {
-        Xlip { store: Store::load(), pasted: pasted::folder(), ..Default::default() }
+        Xlip { store: Store::load(), works: Works::load(note::folder()), pasted: pasted::folder(), ..Default::default() }
     }
 
     pub fn is_open(&self) -> bool {
@@ -563,7 +609,7 @@ impl Xlip {
         let (path, of) = (panel.path()?, panel.source()?);
         let edit = panel.edit(&of).asked();
         if edit.is_the_file(&of) {
-            return Some(path.clone());
+            return panel.own().map(|o| o.0);
         }
         let made = self.made.as_ref().filter(|m| m.clip == *path && m.edit == edit)?;
         made.to.exists().then(|| made.to.clone())
@@ -606,7 +652,7 @@ fn renamed(path: &Path, name: &str) -> Option<PathBuf> {
     }
     let stem = path.file_stem()?.to_string_lossy();
     let time = view::date_at(&stem).map(|at| format!(" {}", &stem[at..])).unwrap_or_default();
-    Some(path.with_file_name(format!("{name}{time}.mp4")))
+    Some(path.with_file_name(format!("{name}{time}.{}", path.extension()?.to_string_lossy())))
 }
 
 /// A free name in `dir`.
@@ -661,7 +707,7 @@ impl AppState {
         if self.xlip.worker.is_none() {
             self.xlip.worker = Worker::spawn();
         }
-        let mut panel = Panel::new(out, dir, std::mem::take(&mut self.xlip.edits));
+        let mut panel = Panel::new(out, dir, std::mem::take(&mut self.xlip.works));
         panel.list(&self.xlip.store.stars);
         panel.sel = panel.newest();
         if self.outs[out].screen_w != 0 {
@@ -772,8 +818,11 @@ impl AppState {
                 return moved;
             }
             let out = p.out;
-            if let Some(p) = self.xlip.panel.take() {
-                self.xlip.edits = p.edits;
+            if let Some(mut p) = self.xlip.panel.take() {
+                p.works.end_single(None);
+                p.keep_works();
+                p.works.rest();
+                self.xlip.works = p.works;
             }
             if self.xlip.making.is_none() {
                 self.xlip.worker = None;
@@ -828,14 +877,15 @@ impl AppState {
         }
         let due = p.glance.as_mut().filter(|g| g.turn.is_none() && g.since.elapsed() >= GLANCE);
         let (Some(g), Some(w)) = (due, w) else { return };
+        g.turn = Some(0);
         let path = p.clips[g.clip].path.clone();
-        let Some(of) = p.found.get(&path).and_then(|f| f.as_ref()).map(|f| f.0.clone()) else {
-            // Not one to be played.
-            g.turn = Some(0);
-            return;
-        };
-        g.size = view::fit((of.w, of.h), STILL);
-        g.turn = Some(w.play(Play { path, edit: Edit::none(&of), of, at: 0.0, size: g.size, quiet: true }, false));
+        // (One that cannot be read is not to be played.)
+        let (Some((file, _)), Some(of)) = (p.by_itself(&path), p.source_of(&path)) else { return };
+        // As it would be made: that is what is copied.
+        let edit = p.works.edits.get(&path).cloned().unwrap_or_else(|| Edit::none(&of));
+        let size = view::fit(edit.size(&of), STILL);
+        let turn = w.play(Play { path: file.into(), at: edit.start, edit, of, size, quiet: true }, false);
+        p.glance.iter_mut().for_each(|g| (g.size, g.turn) = (size, Some(turn)));
     }
 
     /// The single picture at `at`.
@@ -905,6 +955,9 @@ impl AppState {
                 other => self.on_shown(other),
             }
         }
+        if let Some(p) = self.xlip.panel.as_mut() {
+            p.keep_works();
+        }
         self.dirty_xlip();
     }
 
@@ -913,8 +966,12 @@ impl AppState {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         match done {
             Done::Clip { path, found } => {
-                let open = p.path() == Some(&path);
+                if let Some((of, _)) = &found {
+                    p.works.is(&path, of);
+                }
+                let open = p.path().is_some_and(|o| *o == path || p.works.base(o).is_some_and(|b| b.clip == path));
                 p.found.insert(path, found);
+                p.know_projects();
                 if open {
                     self.opened_clip();
                 }
@@ -1011,11 +1068,13 @@ impl AppState {
     fn make(&mut self, goal: Goal) {
         let Some(dir) = self.xlip.place(goal) else { return };
         let Some(p) = self.xlip.panel.as_ref() else { return };
-        let (Some(clip), Some(of)) = (p.path().cloned(), p.source()) else { return };
+        let (Some(clip), Some((file, _)), Some(of)) = (p.path().cloned(), p.own(), p.source()) else { return };
         let edit = p.edit(&of).asked();
         let name = clip.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let to = free_name(&dir, &edit::name(&name, &edit, &of));
-        let started = self.xlip.worker.as_mut().is_some_and(|w| w.make(clip.clone(), edit.clone(), of, to.clone()));
+        // (That a project is of several, and cut, goes without saying.)
+        let named = if p.works.base(&clip).is_some() { edit.uncut(&of) } else { edit.clone() };
+        let to = free_name(&dir, &edit::name(&name, &named, &of));
+        let started = self.xlip.worker.as_mut().is_some_and(|w| w.make(file, edit.clone(), of, to.clone()));
         if started {
             self.xlip.making = Some((Made { clip, edit, to }, goal));
         }
@@ -1039,7 +1098,7 @@ impl AppState {
     fn save_clip(&mut self) {
         let Some(there) = self.xlip.shared() else { return self.make(Goal::Save) };
         let Some(dir) = self.xlip.place(Goal::Save) else { return };
-        if self.xlip.panel.as_ref().is_some_and(|p| p.path() == Some(&there)) {
+        if self.xlip.panel.as_ref().is_some_and(|p| p.own().is_some_and(|o| o.0 == there)) {
             return self.xlip_note("Nothing to save: this is the clip as it was recorded");
         }
         if there.starts_with(&dir) {
@@ -1071,6 +1130,11 @@ impl AppState {
         self.pause();
         let Some(p) = self.xlip.panel.as_mut() else { return };
         p.sel = i.min(p.clips.len().saturating_sub(1));
+        let open = p.path().cloned();
+        if p.works.end_single(open.as_deref()) {
+            p.lay_out(open);
+            p.keep_works();
+        }
         p.show_selected(false);
         (p.frame, p.naming, p.ask, p.seek, p.at) = (None, None, None, None, 0.0);
         (p.pick, p.sharing, p.snap, p.landing) = (Pick::Nothing, false, None, None);
@@ -1111,7 +1175,9 @@ impl AppState {
         (p.choosing, p.framing) = (None, false);
         if tab == Tab::Clips {
             p.roll = Roll::default();
-            p.show_selected(true);
+            // The projects may be of other clips now.
+            let open = p.path().cloned();
+            p.lay_out(open);
         }
         if tab == Tab::Recorder {
             self.pause();
@@ -1217,15 +1283,15 @@ impl AppState {
         if x.store.rules == Rules::default() {
             return;
         }
-        let (Some(dir), store) = (folder(), x.store.clone()) else { return };
+        let (Some(dir), store, needed) = (folder(), x.store.clone(), x.works.needed()) else { return };
         // Freeing a few hundred MB can keep the disk busy.
-        let _ = std::thread::Builder::new().name("xiq-xlip-sweep".into()).spawn(move || sweep(&dir, &store.stars, store.rules));
+        let _ = std::thread::Builder::new().name("xiq-xlip-sweep".into()).spawn(move || sweep(&dir, &store.stars, &needed, store.rules));
     }
 
     /// Sets the rules, asking first if files would go at once.
     fn set_rules(&mut self, rules: Rules) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
-        let gone = keep::doomed(&everything(&p.dir, &self.xlip.store.stars), rules, wallpaper::unix_now()).len();
+        let gone = keep::doomed(&everything(&p.dir, &self.xlip.store.stars, &p.works.needed()), rules, wallpaper::unix_now()).len();
         if gone > 0 {
             p.ask = Some(Ask::Rules(rules, gone));
             return;
@@ -1238,15 +1304,16 @@ impl AppState {
     fn answer(&mut self, yes: bool) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         match p.ask.take().filter(|_| yes) {
-            Some(Ask::Delete(path)) => {
+            Some(Ask::Delete(path, _)) => {
                 self.pause();
-                let gone = std::fs::remove_file(&path);
+                // (A project's file is as good as gone.)
+                let project = self.xlip.panel.as_ref().is_some_and(|p| p.works.base(&path).is_some());
+                let gone = if project { Ok(()) } else { std::fs::remove_file(&path) };
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let Some(p) = self.xlip.panel.as_mut() else { return };
                 match gone {
                     Ok(()) => {
-                        p.edits.remove(&path);
-                        p.past.remove(&path);
+                        p.works.forget(&path);
                         if self.xlip.store.stars.remove(&name) {
                             self.xlip.store.save();
                         }
@@ -1260,7 +1327,7 @@ impl AppState {
             Some(Ask::Rules(rules, _)) => {
                 self.xlip.store.rules = rules;
                 self.xlip.store.save();
-                sweep(&p.dir, &self.xlip.store.stars, rules);
+                sweep(&p.dir, &self.xlip.store.stars, &p.works.needed(), rules);
                 p.list(&self.xlip.store.stars);
                 self.select_clip(self.xlip.panel.as_ref().map_or(0, |p| p.sel));
             }
@@ -1271,6 +1338,9 @@ impl AppState {
     fn star(&mut self) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let Some(clip) = p.clips.get_mut(p.sel) else { return };
+        if clip.project {
+            return self.xlip_note("A project is kept until you delete it");
+        }
         clip.starred = !clip.starred;
         let name = clip.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         match clip.starred {
@@ -1290,9 +1360,15 @@ impl AppState {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let (Some(name), Some(from)) = (p.naming.take(), p.path().cloned()) else { return };
         let Some(to) = renamed(&from, &name).filter(|to| *to != from) else { return };
-        // Never over another clip.
-        if let Err(e) = std::fs::hard_link(&from, &to).and_then(|()| std::fs::remove_file(&from)) {
-            p.note = if to.exists() { "There is a clip of that name".into() } else { format!("Not renamed: {e}") };
+        // Never over another one.
+        let named_so = to.exists() || p.works.base(&to).is_some();
+        let done = match p.works.base(&from) {
+            Some(_) if named_so => Err(std::io::ErrorKind::AlreadyExists.into()),
+            Some(_) => Ok(()),
+            None => std::fs::hard_link(&from, &to).and_then(|()| std::fs::remove_file(&from)),
+        };
+        if let Err(e) = done {
+            p.note = if to.exists() || named_so { "There is one of that name".into() } else { format!("Not renamed: {e}") };
             return;
         }
         let named = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -1300,22 +1376,12 @@ impl AppState {
             self.xlip.store.stars.insert(named(&to));
             self.xlip.store.save();
         }
-        if let Some(edit) = p.edits.remove(&from) {
-            p.edits.insert(to.clone(), edit);
-        }
-        if let Some(past) = p.past.remove(&from) {
-            p.past.insert(to.clone(), past);
-        }
+        p.works.renamed(&from, &to);
         if let Some(found) = p.found.remove(&from) {
             p.found.insert(to.clone(), found);
         }
         p.reels.renamed(&from, &to);
         p.heard.renamed(&from, &to);
-        // It may be in others, too, now or before.
-        let before = p.past.values_mut().flat_map(|p| p.all());
-        for edit in p.edits.values_mut().chain(before) {
-            edit.renamed(&from, &to);
-        }
         p.clips[p.sel].path = to;
         p.list(&self.xlip.store.stars);
     }
@@ -1841,6 +1907,7 @@ impl AppState {
             }
             _ => {}
         }
+        self.picked();
         self.dirty_xlip();
     }
 
@@ -1895,7 +1962,7 @@ impl AppState {
             }
             Act::Key(records) => p.keying = if p.keying == Some(records) { None } else { Some(records) },
             Act::Rename => p.naming = p.path().map(|path| view::title(path).0).filter(|_| p.naming.is_none()),
-            Act::Delete => p.ask = p.path().cloned().map(Ask::Delete),
+            Act::Delete => p.ask = p.path().map(|path| Ask::Delete(path.clone(), if p.works.base(path).is_some() { 0 } else { p.works.with(path) })),
             Act::Speed(k) => {
                 let speed = SPEEDS[k as usize % SPEEDS.len()];
                 match p.mark() {
@@ -2121,14 +2188,15 @@ fn changed(dir: &Path) -> Option<SystemTime> {
 }
 
 /// The clips and the copies made of them.
-fn everything(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
+fn everything(dir: &Path, stars: &std::collections::BTreeSet<String>, needed: &Needed) -> Vec<Kept> {
     let mut all = list(dir, stars);
+    all.iter_mut().for_each(|c| c.used = needed.has(&c.path));
     all.extend(list(&dir.join(COPIES), &Default::default()));
     all
 }
 
-fn sweep(dir: &Path, stars: &std::collections::BTreeSet<String>, rules: Rules) {
-    for path in keep::doomed(&everything(dir, stars), rules, wallpaper::unix_now()) {
+fn sweep(dir: &Path, stars: &std::collections::BTreeSet<String>, needed: &Needed, rules: Rules) {
+    for path in keep::doomed(&everything(dir, stars, needed), rules, wallpaper::unix_now()) {
         match std::fs::remove_file(&path) {
             Ok(()) => eprintln!("xiq: xlip let go of {}, as set", path.display()),
             Err(e) => eprintln!("xiq: xlip could not delete {}: {e}", path.display()),

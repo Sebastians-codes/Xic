@@ -72,16 +72,15 @@ impl Heard {
 impl Panel {
     /// The clip itself, whatever is joined to it.
     pub(super) fn own(&self) -> Option<(PathBuf, Source)> {
-        let path = self.path()?;
-        Some((path.clone(), self.found.get(path)?.as_ref()?.0.clone()))
+        self.by_itself(self.path()?).map(|(path, of)| (path.into(), of.clone()))
     }
 
     fn shots(&self) -> &[Shot] {
-        self.path().and_then(|p| self.edits.get(p)).map_or(&[], |e| &e.shots)
+        self.path().and_then(|p| self.works.edits.get(p)).map_or(&[], |e| &e.shots)
     }
 
     pub(super) fn waves(&self) -> Option<Waves> {
-        if self.shots().is_empty() { self.heard.of.get(self.path()?).cloned() } else { self.heard.joined.clone() }
+        if self.shots().is_empty() { self.heard.of.get(&self.own()?.0).cloned() } else { self.heard.joined.clone() }
     }
 
     /// What of which file is on a strip `w` wide that shows `span`.
@@ -109,7 +108,7 @@ impl Panel {
     pub(super) fn renew(&mut self, worker: Option<&Worker>) {
         let Some((path, own)) = self.own() else { return };
         let shots = self.shots().to_vec();
-        let songs: Vec<(PathBuf, f64)> = self.path().and_then(|p| self.edits.get(p)).into_iter().flat_map(|e| &e.songs).map(|s| (s.path.clone(), s.length)).collect();
+        let songs: Vec<(PathBuf, f64)> = self.path().and_then(|p| self.works.edits.get(p)).into_iter().flat_map(|e| &e.songs).map(|s| (s.path.clone(), s.length)).collect();
         let names: Vec<PathBuf> = songs.iter().map(|s| s.0.clone()).collect();
         if self.heard.clip != path || self.heard.shots != shots || self.heard.songs != names {
             let needed = |p: &PathBuf| *p == path || shots.iter().any(|s| s.path == *p) || names.contains(p);
@@ -134,24 +133,26 @@ impl Panel {
         }
     }
 
-    /// No clip is made of a file that is gone.
-    pub(super) fn let_go_of_gone(&mut self) {
-        let mut there: HashMap<PathBuf, bool> = HashMap::new();
-        for (clip, edit) in &mut self.edits {
-            for shot in &edit.shots {
-                there.entry(shot.path.clone()).or_insert_with(|| shot.path.exists());
-            }
-            let songs = edit.songs.len();
-            edit.songs.retain(|s| *there.entry(s.path.clone()).or_insert_with(|| s.path.exists()));
-            if edit.without(clip, |p| there.get(p) == Some(&false)) || edit.songs.len() != songs {
-                self.past.remove(clip);
-            }
+    /// Goes on with a project of the open clip, which is to have the clips
+    /// `others`, too; or with the one that is open.
+    pub(super) fn begin_project(&mut self, others: &[PathBuf]) {
+        let (Some(clip), Some((_, own))) = (self.path().cloned(), self.own()) else { return };
+        if self.works.base(&clip).is_some() {
+            return;
         }
+        let name = title(&clip).0;
+        let one = others.iter().all(|o| title(o).0 == name);
+        let path = self.works.begin(&clip, &own, &if one { format!("{name} mix") } else { "Mix".into() });
+        self.lay_out(Some(path));
     }
 
     /// The clip at `i` is to be added, or not after all.
     pub(super) fn pick_added(&mut self, i: usize) {
         let Some(path) = self.clips.get(i).map(|c| c.path.clone()) else { return };
+        if self.works.base(&path).is_some() {
+            self.note = "A project cannot be part of another".into();
+            return;
+        }
         let room = MOST - self.shots().len().max(1);
         let known = self.found.get(&path).is_some_and(|f| f.is_some());
         let Some(adding) = self.adding.as_mut() else { return };
@@ -182,13 +183,17 @@ impl AppState {
         }
     }
 
-    /// Those picked come after the clip, in one deed.
+    /// Those picked come after the clip, in one deed. That makes a project of
+    /// it, and leaves the clip as it is.
     fn add_picked(&mut self) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let (Some(adding), Some((path, own)), Some(was)) = (p.adding.take(), p.own(), p.source()) else { return };
         let known = |path: &PathBuf| Some((path.clone(), p.found.get(path)?.as_ref()?.0.clone()));
         let new: Vec<_> = adding.picked.iter().filter_map(known).collect();
-        let theirs: Vec<Option<Edit>> = new.iter().map(|(path, _)| p.edits.get(path).cloned()).collect();
+        let theirs: Vec<Option<Edit>> = new.iter().map(|(path, _)| p.works.edits.get(path).cloned()).collect();
+        if !new.is_empty() {
+            p.begin_project(&adding.picked);
+        }
         p.change(|e, _| {
             for ((new, of), theirs) in new.iter().zip(&theirs) {
                 e.append_edited((&path, &own), new, of, theirs.as_ref());
@@ -311,6 +316,10 @@ mod tests {
         app.xlip_release();
     }
 
+    fn clip(k: usize) -> PathBuf {
+        format!("/c/Overwatch 2026-12-24 09-05-0{k}.mp4").into()
+    }
+
     /// Clip 0 of four, with those two after it.
     fn joined(two: [u16; 2]) -> AppState {
         let mut app = app(4);
@@ -327,9 +336,9 @@ mod tests {
     fn clips_are_picked_in_order_and_come_after_the_open_one_in_one_go() {
         let mut app = joined([3, 1]);
         let (p, edit, of) = now(&app);
-        assert_eq!((p.tab, p.sel, p.at, of.length), (Tab::Edit, 0, 30.0, 90.0));
+        assert_eq!((p.tab, p.at, of.length), (Tab::Edit, 30.0, 90.0));
         let names: Vec<_> = edit.shots.iter().map(|s| s.path.clone()).collect();
-        assert_eq!(names, [0, 3, 1].map(|k| p.clips[k].path.clone()));
+        assert_eq!(names, [0, 3, 1].map(clip));
         app.xlip_key(Key::Undo);
         let (p, edit, of) = now(&app);
         // Nothing beyond its end is looked at.
@@ -366,7 +375,7 @@ mod tests {
         assert_eq!(app.xlip.panel.as_ref().unwrap().mark(), Some((30.0, 60.0)));
         app.xlip_act(Act::Swap(false));
         let (p, edit, _) = now(&app);
-        assert_eq!((p.mark(), p.at, &edit.shots[0].path), (Some((0.0, 30.0)), 0.0, &p.clips[1].path));
+        assert_eq!((p.mark(), p.at, &edit.shots[0].path), (Some((0.0, 30.0)), 0.0, &clip(1)));
         app.xlip_key(Key::Text("<".into()));
         assert!(app.xlip.panel.as_ref().unwrap().note.contains("nothing to change places"));
         app.xlip_key(Key::Text("d".into()));
@@ -379,7 +388,7 @@ mod tests {
         let mut app = joined([1, 2]);
         app.xlip_act(Act::Reset);
         let (p, edit, of) = now(&app);
-        assert!(edit == Edit::none(&OF) && of == OF && p.edits.is_empty() && p.at <= 30.0);
+        assert!(edit == Edit::none(&OF) && of == OF && p.works.edits.is_empty() && p.at <= 30.0);
     }
 
     #[test]

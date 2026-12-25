@@ -18,7 +18,8 @@ ab_glyph = "0.2"
 ab_glyph_rasterizer = "0.1"
 memmap2 = "0.9"
 libc = "0.2"
-serde_json = "1"
+# (What xlip keeps is to come back to the last digit.)
+serde_json = { version = "1", features = ["float_roundtrip"] }
 zune-jpeg = "0.4"
 zune-png = "0.4"
 zune-core = "0.4"

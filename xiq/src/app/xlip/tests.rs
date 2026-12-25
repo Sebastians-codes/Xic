@@ -20,13 +20,13 @@ fn fonts() -> FontSet {
 }
 
 fn panel(n: usize) -> Panel {
-    let mut p = Panel::new(0, "/c".into(), HashMap::new());
+    let mut p = Panel::new(0, "/c".into(), Works::default());
     p.ext = Tween::new(1.0, 0.1);
     p.ready = true;
     let still = Arc::new(vec![0xFF33_6699; (STILL.0 * STILL.1) as usize]);
     for i in 0..n {
         let path = PathBuf::from(format!("/c/Overwatch 2026-12-24 09-05-{i:02}.mp4"));
-        p.clips.push(Kept { path: path.clone(), saved: 1_000_000, bytes: OF.bytes, starred: false });
+        p.clips.push(Kept { path: path.clone(), saved: 1_000_000, bytes: OF.bytes, ..Kept::default() });
         p.found.insert(path, Some((OF, still.clone())));
     }
     p
@@ -389,7 +389,7 @@ fn a_clip_saved_meanwhile_is_listed_and_the_open_one_stays_so() {
         path
     };
     let mut app = AppState::default();
-    app.xlip.panel = Some(Panel::new(0, dir.clone(), HashMap::new()));
+    app.xlip.panel = Some(Panel::new(0, dir.clone(), Works::default()));
     let open = |app: &AppState| app.xlip.panel.as_ref().unwrap().path().cloned();
     app.xlip_refresh();
     assert_eq!(open(&app), None);
@@ -510,7 +510,7 @@ fn xlip_preview() {
     let fonts = fonts();
     let mut app = AppState::default();
     app.xlip.worker = Worker::spawn();
-    let mut p = Panel::new(0, dir.into(), HashMap::new());
+    let mut p = Panel::new(0, dir.into(), Works::default());
     p.list(&Default::default());
     app.xlip.worker.as_ref().unwrap().look(p.unseen());
     (p.ready, p.ext) = (true, Tween::new(1.0, 0.1));
@@ -530,11 +530,17 @@ fn xlip_preview() {
         let (path, own) = p.own().unwrap();
         let known = |c: &Kept| Some((c.path.clone(), p.found.get(&c.path)?.as_ref()?.0.clone()));
         let others: Vec<_> = p.clips.iter().filter(|c| c.path != path).filter_map(known).collect();
+        p.begin_project(&others.iter().map(|o| o.0.clone()).collect::<Vec<_>>());
         p.change(|e, _| {
             for (other, of) in &others {
                 e.append_edited((&path, &own), other, of, None);
             }
         });
+        // One of the others was worked on by itself, too.
+        let cut = Edit { end: 5.0, ..Edit::none(&others[0].1) };
+        p.works.edits.insert(others[0].0.clone(), cut);
+        let open = p.path().cloned();
+        p.lay_out(open);
     }
     let length = p.source().unwrap().length;
     p.at = length * 0.3;

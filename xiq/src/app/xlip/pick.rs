@@ -76,10 +76,11 @@ impl Panel {
 }
 
 impl AppState {
-    /// What is picked may have changed: with the frame on it the player shows
-    /// other pictures.
+    /// The end of whatever the user did. What is picked may have changed: with
+    /// the frame on it the player shows other pictures.
     pub(super) fn picked(&mut self) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
+        p.keep_works();
         if p.framing != p.frames() {
             p.framing = !p.framing;
             self.fit_player();
