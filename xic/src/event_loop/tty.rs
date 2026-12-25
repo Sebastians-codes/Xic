@@ -5,8 +5,6 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use layout::Point;
-
 use super::sources::Source;
 use super::{Backend, EventLoop, Input};
 use crate::backend::drm::{Drm, Hotplug, Shown};
@@ -81,10 +79,8 @@ impl EventLoop {
     /// A monitor of the display's: put where the config has it, else to the
     /// right of what there is.
     fn plug_display(&mut self, shown: &Shown) {
-        let origin = config::place(&shown.id).unwrap_or_else(|| Point {
-            x: self.desktop.free_right(shown.number),
-            y: 0,
-        });
+        let placed = config::place(&shown.id);
+        let origin = placed.unwrap_or_else(|| self.desktop.free_place(shown.number));
         self.plug_monitor(Plug {
             number: shown.number,
             connector: shown.connector.clone(),

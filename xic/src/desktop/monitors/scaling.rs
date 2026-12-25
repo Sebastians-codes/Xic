@@ -1,5 +1,7 @@
 //! Scaling the monitors, and moving those beside one whose size that changes.
 
+use layout::Point;
+
 use super::{Desktop, held_but, spread};
 
 impl Desktop {
@@ -22,7 +24,7 @@ impl Desktop {
         for at in 0..self.monitors.list.len() {
             self.rescale(at);
         }
-        self.spread();
+        self.settle_monitors();
         self.settings_touched();
     }
 
@@ -35,20 +37,23 @@ impl Desktop {
         let held = held_but(&self.monitors.list, number);
         self.monitors.chosen.own(&name, scale, held);
         self.rescale(at);
-        self.spread();
+        self.settle_monitors();
         self.settings_touched();
     }
 
     /// Gives a monitor the scale chosen for it.
-    fn rescale(&mut self, at: usize) {
+    pub(super) fn rescale(&mut self, at: usize) {
         let monitor = &self.monitors.list[at];
         let held = held_but(&self.monitors.list, monitor.number);
-        let scale = self.monitors.chosen.of(&monitor.name, monitor.scale, held);
+        let put = self.monitors.screens.place(&monitor.name).map(|p| p.scale);
+        let chosen = &self.monitors.chosen;
+        let scale = chosen.of(&monitor.name, put, monitor.given.1, held);
         self.monitors.list[at].scale = scale;
         self.fit(at);
     }
 
-    /// Moves the monitors that are there to where their sizes leave them.
+    /// Moves the monitors that are there to where their sizes leave them, and
+    /// the pointer with the one it is on.
     pub(super) fn spread(&mut self) {
         let list = &self.monitors.list;
         let there: Vec<usize> = (0..list.len()).filter(|&at| list[at].there()).collect();
@@ -58,8 +63,16 @@ impl Desktop {
         });
         let origins = spread::origins(&placed.collect::<Vec<_>>());
         for (at, origin) in there.into_iter().zip(origins) {
-            if self.monitors.list[at].origin != origin {
-                self.monitors.list[at].origin = origin;
+            let monitor = &mut self.monitors.list[at];
+            let from = std::mem::replace(&mut monitor.origin, origin);
+            if from != origin {
+                let carried = self.pointer.filter(|_| self.over == Some(monitor.number));
+                if let Some(p) = carried {
+                    self.pointer = Some(Point {
+                        x: p.x - from.x + origin.x,
+                        y: p.y - from.y + origin.y,
+                    });
+                }
                 self.monitors.version += 1;
                 self.dirty = true;
                 self.connect(at);

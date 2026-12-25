@@ -2,6 +2,7 @@
 
 use layout::Tune;
 
+use crate::desktop::monitors::screens::{Homes, Put};
 use crate::{game as game_mode, night as light};
 
 /// A setting with a value it can take.
@@ -38,6 +39,12 @@ pub enum Change {
     Scale(u32),
     /// Of the monitor on this connector alone.
     ScaleOf(String, u32),
+    /// Where the monitors lie; none is as the config has them.
+    Screens(Vec<Put>),
+    /// The one with the workspaces whose own is missing.
+    Primary(Option<String>),
+    /// Which workspaces belong to which monitor.
+    Workspaces(Vec<Homes>),
     FocusFollowsMouse(bool),
     Animations(bool),
     /// Fullscreen clients' buffers go to the display as they are.

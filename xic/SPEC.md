@@ -456,6 +456,23 @@ window in the scratchpad, where a click on it brings the window.
 - Scale 1 is deliberate: fractional 1.5 made XWayland pointer confinement
   snap and gamescope flicker.
 
+### Arranging them
+
+- Those are what xic starts with. Three settings change them, each `auto` for
+  that; xiq has a page for them and keeps them, as xic does not.
+- `screens` puts each monitor somewhere at a scale, as `eDP-2@0,0*1;
+  HDMI-A-1@2560,0*1`, in logical pixels. None ever lies over another: one that
+  would, or that is not named, goes right of the others. The pointer stays
+  where it is on its monitor.
+- `primary` names the primary monitor: it takes in the workspaces of one that
+  is missing, and a session in which nothing was opened yet starts there, the
+  pointer in its middle. If it is not there, the config's or the first is it.
+- `workspaces` gives workspaces to monitors, as `HDMI-A-1@1,2,3`; the others
+  stay where the config has them. One that a key moves stays where it went
+  until the setting or its monitor changes.
+- A monitor is named by its connector, or by its make, model and serial, which
+  are the same on any port. Clients get those as the output's description.
+
 ### Night light
 
 - Off until switched on. On, white is that of `night-temperature` (2500 to

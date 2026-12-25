@@ -38,7 +38,7 @@ mod switching;
 
 use std::time::Duration;
 
-use layout::{Action, Config, Effect, Layout, MonitorId, Point, WindowId, WorkspaceDecl};
+use layout::{Action, Config, Effect, Layout, Point, WindowId, WorkspaceDecl};
 
 use crate::backend::Event;
 use crate::config;
@@ -157,17 +157,13 @@ pub struct Desktop {
 }
 
 fn layout_config() -> Config {
-    let declare = |&(name, home): &(&str, config::Home)| {
-        let (make, model, serial) = home;
-        WorkspaceDecl {
-            name: name.to_owned(),
-            monitor: Some(MonitorId::new(make, model, serial)),
-        }
+    let declare = |&(name, home): &(&str, config::Home)| WorkspaceDecl {
+        name: name.to_owned(),
+        monitor: Some(config::identity(home)),
     };
-    let (make, model, serial) = config::PRIMARY;
     Config {
         workspaces: config::WORKSPACES.iter().map(declare).collect(),
-        primary: Some(MonitorId::new(make, model, serial)),
+        primary: Some(config::identity(config::PRIMARY)),
         ..Config::default()
     }
 }

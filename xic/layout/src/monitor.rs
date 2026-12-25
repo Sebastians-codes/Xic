@@ -119,7 +119,7 @@ impl Layout {
     fn primary_index(&self) -> Option<usize> {
         let primary = self.config.primary.as_ref();
         primary
-            .and_then(|id| self.monitor_index(id))
+            .and_then(|id| self.preferred(id, self.config.primary_on.as_deref()))
             .or_else(|| (!self.monitors.is_empty()).then_some(0))
     }
 

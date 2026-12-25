@@ -10,6 +10,7 @@ pub struct OutputInfo {
     pub name: String,
     pub make: String,
     pub model: String,
+    pub serial: String,
     pub position: (i32, i32),
     /// In logical pixels.
     pub size: (i32, i32),
@@ -24,6 +25,11 @@ pub struct OutputInfo {
 }
 
 impl OutputInfo {
+    /// Which one it is, on any connector: its make, model and serial.
+    pub fn identity(&self) -> String {
+        layout::MonitorId::new(&self.make, &self.model, &self.serial).to_string()
+    }
+
     /// Where it lies among all, in logical pixels.
     pub fn bounds(&self) -> layout::Rect {
         let ((x, y), (w, h)) = (self.position, self.size);
@@ -132,6 +138,7 @@ mod tests {
             name: name.into(),
             make: "m".into(),
             model: "x".into(),
+            serial: "1".into(),
             position: (0, 0),
             size: (width, 100),
             window: (width, 100),

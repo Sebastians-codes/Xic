@@ -179,3 +179,32 @@ fn rejects_focus_for_a_monitor_that_is_not_there_or_shows_nothing() {
     desk.act(Action::FocusMonitor(name_b()));
     assert_eq!(desk.layout.focused_monitor(), Some(&id_a()));
 }
+
+#[test]
+fn accepts_another_primary_which_takes_the_guests_in() {
+    let mut desk = Desk::new();
+    let mut third = monitor_b();
+    (third.id, third.connector) = (MonitorId::new("c", "c", "c"), "DP-4".into());
+    desk.act(Action::ConnectMonitor(third.clone()));
+    let guests = |desk: &mut Desk, id: MonitorId, on: &str| {
+        desk.act(Action::Tune(Tune::Primary(id, Some(on.into()))));
+        connector_of(desk, 1)
+    };
+    let connector = monitor_a().connector;
+    assert_eq!(guests(&mut desk, third.id.clone(), "DP-4"), connector);
+    desk.act(Action::DisconnectMonitor(name_a()));
+    assert_eq!(connector_of(&desk, 1), "DP-4");
+    // Of two alike, the one on that connector.
+    desk.act(Action::ConnectMonitor(twin()));
+    assert_eq!(guests(&mut desk, id_b(), "DP-1"), "DP-1");
+    assert_eq!(guests(&mut desk, id_b(), "HDMI-A-1"), "HDMI-A-1");
+}
+
+#[test]
+fn rejects_a_primary_that_is_not_there_for_the_first_that_is() {
+    let mut desk = Desk::new();
+    let gone = MonitorId::new("c", "c", "c");
+    desk.act(Action::Tune(Tune::Primary(gone, None)));
+    desk.act(Action::DisconnectMonitor(name_a()));
+    assert_eq!(connector_of(&desk, 1), "HDMI-A-1");
+}

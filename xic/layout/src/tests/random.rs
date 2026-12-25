@@ -270,7 +270,7 @@ impl Run {
     /// Any setting, values far apart among them.
     fn tune(&mut self) -> Tune {
         let share = [0.01, 0.1, 0.5, 0.9, 1.0][self.rng.below(5)];
-        match self.rng.below(8) {
+        match self.rng.below(9) {
             0 => Tune::Gaps([0, 4, 40, 256][self.rng.below(4)]),
             1 => Tune::DefaultWidth(share),
             2 => Tune::Presets(vec![share / 2.0, share]),
@@ -278,6 +278,7 @@ impl Run {
             4 => Tune::MinWidth(share),
             5 => Tune::WheelCooldown(Duration::from_millis(self.rng.below(500) as u64)),
             6 => Tune::ViewMode([ViewMode::SnapToEdge, ViewMode::Center][self.rng.below(2)]),
+            7 => Tune::Primary([id_a(), id_b()][self.rng.below(2)].clone(), None),
             _ => Tune::SpringStiffness([100.0, 800.0, 100_000.0][self.rng.below(3)]),
         }
     }

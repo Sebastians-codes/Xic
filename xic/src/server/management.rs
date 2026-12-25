@@ -124,10 +124,11 @@ impl Cx<'_> {
         self.send(manager, |out| manager::ev::head(out, manager, head))?;
         self.send(head, |out| {
             head_v1::ev::name(out, head, &info.name)?;
-            head_v1::ev::description(out, head, &info.model)?;
+            head_v1::ev::description(out, head, &info.identity())?;
             if version >= NAMED_SINCE {
                 head_v1::ev::make(out, head, &info.make)?;
                 head_v1::ev::model(out, head, &info.model)?;
+                head_v1::ev::serial_number(out, head, &info.serial)?;
             }
             Ok(())
         })?;

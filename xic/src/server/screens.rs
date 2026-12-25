@@ -32,7 +32,7 @@ impl Cx<'_> {
             }
             if version >= 4 {
                 wl_output::ev::name(out, object, &info.name)?;
-                wl_output::ev::description(out, object, &info.model)?;
+                wl_output::ev::description(out, object, &info.identity())?;
             }
             if version >= 2 {
                 wl_output::ev::done(out, object)?;
@@ -79,7 +79,7 @@ impl Cx<'_> {
         if version >= 2 {
             self.send(object, |out| {
                 zxdg_output_v1::ev::name(out, object, &info.name)?;
-                zxdg_output_v1::ev::description(out, object, &info.model)
+                zxdg_output_v1::ev::description(out, object, &info.identity())
             })?;
         }
         self.place_xdg_output(object, global)?;

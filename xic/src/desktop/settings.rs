@@ -20,6 +20,7 @@ mod game;
 mod night;
 mod reopen;
 mod scales;
+mod screens;
 mod shadow;
 mod told;
 
@@ -53,6 +54,7 @@ struct Now<'a> {
     look: &'a Look,
     overlay: bool,
     scale: u32,
+    screens: &'a super::monitors::Screens,
     follows: bool,
     animations: bool,
     direct: bool,
@@ -74,6 +76,7 @@ const OPACITY: &str = "above 0 and at most 1";
 /// Every setting there is.
 fn keys() -> impl Iterator<Item = &'static Key> {
     KEYS.iter()
+        .chain(screens::KEYS.iter())
         .chain(shadow::KEYS.iter())
         .chain(night::KEYS.iter())
         .chain(reopen::KEYS.iter())
@@ -430,6 +433,9 @@ impl Desktop {
                 }
                 return;
             }
+            Change::Screens(places) => return self.set_places(places),
+            Change::Primary(name) => return self.set_primary(name),
+            Change::Workspaces(homes) => return self.set_homes(homes),
             Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),

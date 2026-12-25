@@ -31,6 +31,20 @@ fn two() -> Desktop {
     desktop
 }
 
+/// The laptop's own, right of those.
+fn panel() -> Plug {
+    let mut panel = beside();
+    (panel.number, panel.connector) = (2, "eDP-1".to_owned());
+    (panel.id, panel.origin.x) = (id(config::PANEL), 2000);
+    panel
+}
+
+fn three() -> Desktop {
+    let mut desktop = two();
+    assert!(desktop.plug(&panel()));
+    desktop
+}
+
 fn send(desktop: &mut Desktop, number: u32, event: Event) {
     let event = desktop.in_logical(number, event);
     desktop.handle_on(number, event, Duration::ZERO);
@@ -121,6 +135,136 @@ fn an_unplugged_monitors_workspaces_move_over_and_come_back() {
     assert_eq!(desktop.monitors().count(), 2);
 }
 
+/// Sets what `xic set` would.
+fn set(desktop: &mut Desktop, key: &str, value: &str) {
+    let change = desktop.read_setting(key, value).expect("it takes that");
+    desktop.change(change);
+}
+
+fn lies(desktop: &Desktop, number: u32) -> (i32, i32) {
+    let origin = desktop.monitor(number).map(Monitor::origin);
+    origin.map_or((-1, -1), |p| (p.x, p.y))
+}
+
+fn host(desktop: &Desktop, workspace: usize) -> &str {
+    let host = desktop.layout().host_info(WorkspaceId(workspace - 1));
+    host.map_or("none", |m| m.connector.as_str())
+}
+
+#[test]
+fn accepts_places_the_user_chose_at_once_and_when_one_comes_back() {
+    let mut desktop = two();
+    let id = beside().id.to_string();
+    // Under the panel, and half as large again; the pointer goes along.
+    send(&mut desktop, 1, Event::Pointer { x: 90, y: 30 });
+    let value = format!("nested@0,0; {id}@100,600*1.5");
+    set(&mut desktop, "screens", &value);
+    assert_eq!(
+        (lies(&desktop, OWN), lies(&desktop, 1)),
+        ((0, 0), (100, 600))
+    );
+    assert_eq!(desktop.monitor(1).map(Monitor::scale), Some(180));
+    assert_eq!(desktop.pointer(), Some(Point { x: 190, y: 630 }));
+    // On another port it is still that one.
+    desktop.unplug(1);
+    let mut plug = beside();
+    (plug.number, plug.connector) = (2, "DP-3".to_owned());
+    assert!(desktop.plug(&plug));
+    assert_eq!(lies(&desktop, 2), (100, 600));
+    set(&mut desktop, "screens", "auto");
+    assert_eq!(lies(&desktop, 2), (1000, 0));
+    assert_eq!(desktop.monitor(2).map(Monitor::scale), Some(120));
+}
+
+#[test]
+fn rejects_a_monitor_nobody_placed_over_one_that_was() {
+    let mut desktop = two();
+    set(&mut desktop, "screens", "nested@500,0");
+    assert_eq!(
+        (lies(&desktop, OWN), lies(&desktop, 1)),
+        ((500, 0), (1500, 0))
+    );
+}
+
+#[test]
+fn a_monitor_scaled_after_it_was_placed_leaves_no_gap() {
+    let mut desktop = two();
+    set(&mut desktop, "screens", "nested@0,0*1.25; HDMI-A-1@800,0");
+    assert_eq!(lies(&desktop, 1), (800, 0));
+    set(&mut desktop, "scale", "nested 1");
+    assert_eq!(lies(&desktop, 1), (1000, 0));
+    // Placed again, it has the scale it is placed at.
+    set(&mut desktop, "screens", "nested@0,0*2; HDMI-A-1@500,0");
+    assert_eq!(desktop.monitor(OWN).map(Monitor::scale), Some(240));
+    assert_eq!(lies(&desktop, 1), (500, 0));
+}
+
+#[test]
+fn a_session_starts_on_the_primary_monitor_which_takes_in_what_has_none() {
+    let mut desktop = two();
+    // Neither is the panel: the first monitor stands in for it.
+    assert_eq!(
+        (host(&desktop, 1), host(&desktop, 6)),
+        ("nested", "HDMI-A-1")
+    );
+    send(&mut desktop, OWN, Event::Pointer { x: 5, y: 5 });
+    set(&mut desktop, "primary", "HDMI-A-1");
+    assert_eq!(
+        (host(&desktop, 1), focused(&desktop)),
+        ("HDMI-A-1", "HDMI-A-1")
+    );
+    assert_eq!(desktop.pointer(), Some(Point { x: 1300, y: 150 }));
+    // Gone, the first is it again, until it is back.
+    desktop.unplug(1);
+    assert_eq!(host(&desktop, 1), "nested");
+    assert!(desktop.plug(&beside()));
+    assert_eq!(host(&desktop, 1), "HDMI-A-1");
+    set(&mut desktop, "primary", "auto");
+    assert_eq!(host(&desktop, 1), "nested");
+}
+
+#[test]
+fn rejects_taking_the_focus_for_the_primary_once_a_window_was_opened() {
+    let mut desktop = three();
+    send(&mut desktop, 2, Event::Pointer { x: 5, y: 5 });
+    desktop.apply(Action::OpenWindow);
+    set(&mut desktop, "primary", "HDMI-A-1");
+    assert_eq!(focused(&desktop), "eDP-1");
+    assert_eq!(desktop.pointer(), Some(Point { x: 2005, y: 5 }));
+}
+
+#[test]
+fn accepts_workspaces_on_the_monitor_they_were_given_to() {
+    let mut desktop = three();
+    assert_eq!(
+        (host(&desktop, 1), host(&desktop, 6)),
+        ("eDP-1", "HDMI-A-1")
+    );
+    set(&mut desktop, "workspaces", "HDMI-A-1@1,6; nested@7");
+    assert_eq!(
+        (host(&desktop, 1), host(&desktop, 7)),
+        ("HDMI-A-1", "nested")
+    );
+    assert_eq!(
+        (host(&desktop, 2), host(&desktop, 6)),
+        ("eDP-1", "HDMI-A-1")
+    );
+    // What a key moves stays there, though monitors come and go.
+    let to = desktop.monitor(OWN).map(|m| m.name().clone());
+    desktop.apply(Action::MoveWorkspaceToMonitor {
+        workspace: WorkspaceId(0),
+        monitor: to.expect("there"),
+    });
+    desktop.unplug(2);
+    assert!(desktop.plug(&panel()));
+    assert_eq!(host(&desktop, 1), "nested");
+    set(&mut desktop, "workspaces", "auto");
+    assert_eq!(
+        (host(&desktop, 1), host(&desktop, 7)),
+        ("eDP-1", "HDMI-A-1")
+    );
+}
+
 #[test]
 fn each_monitor_has_its_scale_place_and_rate() {
     let mut desktop = two();
@@ -169,5 +313,5 @@ fn a_scaled_monitor_leaves_no_gap_and_a_new_one_goes_right_of_the_places() {
     let other = desktop.monitor(1).expect("there");
     assert_eq!(other.origin(), Point { x: 800, y: 0 });
     // As if both were as they were placed: scaling back overlaps nothing.
-    assert_eq!(desktop.free_right(2), 1600);
+    assert_eq!(desktop.free_place(2), Point { x: 1600, y: 0 });
 }

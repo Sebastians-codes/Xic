@@ -18,6 +18,8 @@ pub struct Config {
     pub workspaces: Vec<WorkspaceDecl>,
     /// Hosts the workspaces whose own monitor is missing.
     pub primary: Option<MonitorId>,
+    /// The connector that tells it from others alike.
+    pub primary_on: Option<String>,
     pub gaps: Logical,
     /// Column widths are proportions of the work area, in (0, 1].
     pub default_width: f64,
@@ -48,6 +50,8 @@ pub enum Tune {
     ViewMode(ViewMode),
     SpringStiffness(f64),
     AnimateWindows(bool),
+    /// The primary monitor, and its connector if there may be others alike.
+    Primary(MonitorId, Option<String>),
 }
 
 impl Config {
@@ -62,6 +66,7 @@ impl Config {
             Tune::ViewMode(mode) => self.view_mode = mode,
             Tune::SpringStiffness(stiffness) => self.spring_stiffness = stiffness,
             Tune::AnimateWindows(on) => self.animate_windows = on,
+            Tune::Primary(id, on) => (self.primary, self.primary_on) = (Some(id), on),
         }
     }
 }
@@ -71,6 +76,7 @@ impl Default for Config {
         Config {
             workspaces: Vec::new(),
             primary: None,
+            primary_on: None,
             gaps: 4,
             default_width: 0.5,
             presets: vec![1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0],

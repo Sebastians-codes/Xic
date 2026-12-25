@@ -55,9 +55,14 @@ pub const PLACES: [(Home, (i32, i32)); 2] = [(PANEL, (1706, -1100)), (ASUS, (-21
 /// `xic set scale` changes either until xic ends.
 pub const SCALES: [(Home, u32); 2] = [(PANEL, 120), (ASUS, 120)];
 
+/// The identity of the monitor `home` names.
+pub fn identity((make, model, serial): Home) -> MonitorId {
+    MonitorId::new(make, model, serial)
+}
+
 /// Whether `id` is the monitor `home` names.
-fn is((make, model, serial): Home, id: &MonitorId) -> bool {
-    MonitorId::new(make, model, serial) == *id
+fn is(home: Home, id: &MonitorId) -> bool {
+    identity(home) == *id
 }
 
 /// The scale the config gives the monitor of this identity, if it does.
@@ -76,7 +81,7 @@ pub fn place(id: &MonitorId) -> Option<Point> {
 }
 
 /// Hosts the workspaces whose own monitor is missing, if it is there; else
-/// the first monitor does.
+/// the first monitor does. `xic set primary` names another.
 pub const PRIMARY: Home = PANEL;
 
 /// The nested window's size when the host leaves it to us.

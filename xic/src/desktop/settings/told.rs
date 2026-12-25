@@ -27,6 +27,7 @@ impl Desktop {
             look: &self.look,
             overlay: self.overlay_shown(),
             scale: self.scale_for_every(),
+            screens: self.screens(),
             follows: self.follows_mouse,
             animations: self.animations(),
             direct: self.direct.on,

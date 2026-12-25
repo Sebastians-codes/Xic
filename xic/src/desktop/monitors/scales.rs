@@ -30,6 +30,11 @@ impl Chosen {
         self.own.push((name.clone(), scale));
     }
 
+    /// None has one of its own any more.
+    pub fn forget_own(&mut self) {
+        self.own.clear();
+    }
+
     /// What was chosen for the monitor `name`: on its connector, else for one
     /// of its identity that was on a connector no other is on now. Alike
     /// monitors side by side so keep apart.
@@ -42,10 +47,17 @@ impl Chosen {
         exact.or_else(moved).map(|o| o.1)
     }
 
-    /// The scale of the monitor `name`, whose backend would have it at
-    /// `given`, in 120ths.
-    pub fn of(&self, name: &MonitorName, given: u32, held: impl Fn(&str) -> bool) -> u32 {
-        let chosen = self.found(name, held).or(self.every).unwrap_or(given);
+    /// The scale of the monitor `name`, which was put where it is at `put`,
+    /// if it was, and whose backend would have it at `given`, in 120ths.
+    pub fn of(
+        &self,
+        name: &MonitorName,
+        put: Option<u32>,
+        given: u32,
+        held: impl Fn(&str) -> bool,
+    ) -> u32 {
+        let own = self.found(name, held).or(put);
+        let chosen = own.or(self.every).unwrap_or(given);
         chosen.clamp(scale::ONE, scale::MOST)
     }
 }
@@ -65,7 +77,7 @@ mod tests {
     }
 
     fn of(chosen: &Chosen, serial: &str, connector: &str, held: &[&str]) -> u32 {
-        chosen.of(&on(serial, connector), 120, |c| held.contains(&c))
+        chosen.of(&on(serial, connector), None, 120, |c| held.contains(&c))
     }
 
     fn own(chosen: &mut Chosen, serial: &str, connector: &str, scale: u32) {
@@ -75,7 +87,7 @@ mod tests {
     #[test]
     fn accepts_a_monitor_s_own_scale_over_the_one_for_every_monitor() {
         let mut chosen = Chosen::default();
-        assert_eq!(chosen.of(&on("A", "1"), 150, |_| false), 150);
+        assert_eq!(chosen.of(&on("A", "1"), None, 150, |_| false), 150);
         chosen.every(180);
         own(&mut chosen, "B", "2", 240);
         assert_eq!(of(&chosen, "A", "1", &[]), 180);
@@ -89,6 +101,18 @@ mod tests {
         chosen.every(180);
         assert_eq!(of(&chosen, "B", "2", &[]), 240);
         assert_eq!(of(&chosen, "C", "2", &[]), 180);
+    }
+
+    #[test]
+    fn the_scale_a_monitor_was_put_at_is_its_own_until_another_is_chosen() {
+        let mut chosen = Chosen::default();
+        chosen.every(180);
+        let put = |c: &Chosen| c.of(&on("A", "1"), Some(150), 120, |_| false);
+        assert_eq!(put(&chosen), 150);
+        own(&mut chosen, "A", "1", 240);
+        assert_eq!(put(&chosen), 240);
+        chosen.forget_own();
+        assert_eq!(put(&chosen), 150);
     }
 
     #[test]
