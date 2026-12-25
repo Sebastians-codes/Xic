@@ -36,7 +36,7 @@ pub fn measure(path: &Path, of: &Source) -> Loud {
     let track = |k: usize| {
         let mut ask = command("ffmpeg");
         ask.args(["-nostdin", "-hide_banner", "-nostats", "-i"]).arg(path);
-        ask.args(["-map", &format!("0:a:{k}"), "-af", "ebur128=framelog=quiet", "-f", "null", "-"]).stderr(Stdio::piped());
+        ask.args(["-map", &format!("0:a:{}", of.stream(k)), "-af", "ebur128=framelog=quiet", "-f", "null", "-"]).stderr(Stdio::piped());
         ask.output().map_or(NOTHING, |done| told(&String::from_utf8_lossy(&done.stderr)))
     };
     (0..of.tracks.len().min(MOST)).map(track).collect()

@@ -8,7 +8,7 @@ use crate::services::xlip::edit::Cut;
 use crate::services::xlip::join::Way;
 use crate::services::xlip::sound::Sound;
 
-pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, rate: 60, bytes: 225_000_000 };
+pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, mixed: false, plain: false, rate: 60, bytes: 225_000_000 };
 
 /// As it is in the middle of a screen so wide.
 fn shape(sw: u32, tab: Tab) -> Shape {

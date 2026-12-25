@@ -39,6 +39,9 @@ pub struct Source {
     pub tracks: Vec<String>,
     /// All of them are meant to be heard, not the first alone.
     pub all: bool,
+    /// The file has one more before them, of all of them together, for those
+    /// that play only the first (xic's `backend/clip/apart.rs`).
+    pub mixed: bool,
     /// They are as they were recorded, which not every program plays.
     pub plain: bool,
     /// Pictures a second, as many as there may be: one of `RECORDED`.
@@ -50,6 +53,11 @@ impl Source {
     /// There is nothing to be seen of it.
     pub fn is_sound(&self) -> bool {
         self.w == 0
+    }
+
+    /// Which of the file's own tracks of sound the track `k` is.
+    pub fn stream(&self, k: usize) -> usize {
+        k + usize::from(self.mixed)
     }
 
     /// What a copy of it ends with.
@@ -436,8 +444,8 @@ impl Edit {
         let mut graph = String::new();
         let mut together = String::new();
         for (n, (k, voice)) in heard.iter().enumerate() {
-            let own = format!("[{first}:a:{k}]");
-            let from = if self.shots.is_empty() { own } else { format!("{}[l{k}]", self.track(inputs, first, 0.0, *k, &format!("l{k}"))) };
+            let own = format!("[{first}:a:{}]", of.stream(*k));
+            let from = if self.shots.is_empty() { own } else { format!("{}[l{k}]", self.track(of, inputs, first, 0.0, *k, &format!("l{k}"))) };
             graph += &format!("{from}{}[s{n}];", voice.filter(of.length));
             together += &format!("[s{n}]");
         }
@@ -705,15 +713,16 @@ impl Edit {
     }
 
     /// What ffmpeg is told to play the sound of the edit from `at`: all
-    /// `tracks`, then the songs, side by side, two channels each, for whoever plays them to
-    /// make each as loud as it is wanted at the moment.
-    pub fn hearing(&self, clip: &Path, at: f64, tracks: usize) -> Vec<String> {
+    /// `tracks` of what it is `of`, then the songs, side by side, two channels
+    /// each, for whoever plays them to make each as loud as it is wanted at the
+    /// moment.
+    pub fn hearing(&self, of: &Source, clip: &Path, at: f64, tracks: usize) -> Vec<String> {
         let mut graph = String::new();
         let mut side = String::new();
         let pieces = self.from(at);
         let inputs = self.inputs(clip, at, &spans(&pieces));
         for k in 0..tracks {
-            graph += &self.track(&inputs, 0, at, k, &format!("s{k}"));
+            graph += &self.track(of, &inputs, 0, at, k, &format!("s{k}"));
             side += &format!("[s{k}]");
         }
         let merge = if tracks > 1 { format!("amerge=inputs={tracks}") } else { "anull".into() };
@@ -797,7 +806,7 @@ pub fn name(clip: &str, edit: &Edit, of: &Source) -> String {
 mod tests {
     use super::*;
 
-    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, rate: 60, bytes: 225_000_000 };
+    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, mixed: false, plain: false, rate: 60, bytes: 225_000_000 };
 
     fn of() -> Source {
         OF

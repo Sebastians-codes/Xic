@@ -617,6 +617,10 @@ its player tells the time and has no pictures (`go_along`), a copy is an MP3 of
 neither offered nor done (`wave::needs_a_picture`). In the player are the two
 seconds before and after where one is, to cut between two words. It is joined
 with other sound only: under a video it goes as music. No rule is about it.
+Each program is on a track of its own, as in a clip, but the file's first is all
+of them together, for what plays only that: a song, the soundboard, the wave on
+its card. `Source::mixed` says so, and `Source::stream` which of the file's
+tracks one of ours is; never count them otherwise.
 
 A song is also listened to for its beats (`beat.rs`), which are drawn on its
 lane where they can be told apart, and which what is pulled keeps to where no
@@ -717,6 +721,7 @@ without the pictures. With something picked it is only of that
 closed.
 
 `xic/scripts/xsboard.sh` goes through it nested, with a sound server of its own
-whose speakers and microphone are made up; run it after a change here. Never try
+whose speakers and microphone are made up, on which it also has xic record
+sound; run it after a change here. Never try
 it on the session's own sound server: whoever listens to the microphone then
 would hear it.

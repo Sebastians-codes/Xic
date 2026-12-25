@@ -158,12 +158,12 @@ impl Note {
 }
 
 fn source(of: &Source) -> Value {
-    json!({ "length": of.length, "w": of.w, "h": of.h, "tracks": of.tracks, "all": of.all, "plain": of.plain, "rate": of.rate, "bytes": of.bytes })
+    json!({ "length": of.length, "w": of.w, "h": of.h, "tracks": of.tracks, "all": of.all, "mixed": of.mixed, "plain": of.plain, "rate": of.rate, "bytes": of.bytes })
 }
 
 fn to_source(v: &Value) -> Option<Source> {
     let tracks = all(&v["tracks"], |t| t.as_str().map(String::from))?;
-    Some(Source { length: number(v, "length")?, w: count(v, "w")?, h: count(v, "h")?, tracks, all: v["all"].as_bool()?, plain: v["plain"].as_bool()?, rate: count(v, "rate").filter(|r| RECORDED.contains(r)).unwrap_or(RECORDED[0]), bytes: v["bytes"].as_u64()? })
+    Some(Source { length: number(v, "length")?, w: count(v, "w")?, h: count(v, "h")?, tracks, all: v["all"].as_bool()?, mixed: v["mixed"].as_bool().unwrap_or(false), plain: v["plain"].as_bool()?, rate: count(v, "rate").filter(|r| RECORDED.contains(r)).unwrap_or(RECORDED[0]), bytes: v["bytes"].as_u64()? })
 }
 
 fn text(t: &Text) -> Value {
@@ -314,7 +314,7 @@ mod tests {
     use crate::services::xlip::join::Way;
 
     fn own() -> Source {
-        Source { length: 29.983333, w: 2560, h: 1600, tracks: vec!["Overwatch".into(), "Discord".into()], all: false, plain: true, rate: 120, bytes: 225_000_000 }
+        Source { length: 29.983333, w: 2560, h: 1600, tracks: vec!["Overwatch".into(), "Discord".into()], all: false, mixed: false, plain: true, rate: 120, bytes: 225_000_000 }
     }
 
     /// One with something of everything.

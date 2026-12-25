@@ -5,7 +5,10 @@
 //! an ordinary MP4, which every program can move about in.
 //!
 //! Sound that is silent takes no room: it is all the one second of silence
-//! at the beginning.
+//! at the beginning. Tracks that are the same for a while have that in common
+//! too.
+//!
+//! It can be of sound alone.
 
 use std::time::Duration;
 
@@ -28,6 +31,38 @@ pub struct Named<'a> {
     pub on: bool,
 }
 
+impl<'a> Named<'a> {
+    fn sound(&self, rate: u32, frames: u32) -> Sound<'a> {
+        Sound {
+            name: self.name,
+            rate,
+            frames,
+        }
+    }
+}
+
+/// Where a sound is among those that are in a fragment's data; none if it is
+/// silent.
+type Place = Option<usize>;
+
+/// What of `sounds` is to be heard, the same only once, and where each is.
+fn told_apart(sounds: &[Vec<Frame>]) -> (Vec<&[Frame]>, Vec<Place>) {
+    let mut loud: Vec<&[Frame]> = Vec::new();
+    let mut places = Vec::with_capacity(sounds.len());
+    for sound in sounds {
+        if silent(sound) {
+            places.push(None);
+            continue;
+        }
+        let there = loud.iter().position(|l| l == sound);
+        places.push(there.or(Some(loud.len())));
+        if there.is_none() {
+            loud.push(sound);
+        }
+    }
+    (loud, places)
+}
+
 /// How far everything was after a fragment.
 #[derive(Clone, Debug)]
 struct Mark {
@@ -40,6 +75,8 @@ struct Mark {
 
 pub struct Long {
     rate: u32,
+    /// The number of the first track of sound: the pictures' is before it.
+    first: u32,
     /// The file's length so far.
     at: u64,
     samples: Vec<Sample>,
@@ -67,11 +104,12 @@ pub struct Fragment<'a> {
 }
 
 /// One track's in a fragment, `data` telling where from the fragment's start
-/// its bytes are.
+/// its bytes are, or `from` another place in the file.
 struct Run<'a> {
     track: u32,
     /// Ticks since the beginning.
     since: u64,
+    from: Option<u64>,
     data: u64,
     kind: RunOf<'a>,
 }
@@ -83,8 +121,14 @@ enum RunOf<'a> {
 }
 
 fn run(b: &mut Vec<u8>, run: &Run) {
-    // Counted from this fragment's own start.
-    put(b, b"tfhd", |b| word(b, &[0x02_0000, run.track]));
+    put(b, b"tfhd", |b| match run.from {
+        // Counted from this fragment's own start.
+        None => word(b, &[0x02_0000, run.track]),
+        Some(place) => {
+            word(b, &[1, run.track]);
+            b.extend(place.to_be_bytes());
+        }
+    });
     put(b, b"tfdt", |b| {
         word(b, &[1 << 24]);
         b.extend(run.since.to_be_bytes());
@@ -111,7 +155,7 @@ fn head(number: u32, runs: &[Run], data: u64) -> Vec<u8> {
         put(&mut out, b"moof", |b| {
             put(b, b"mfhd", |b| word(b, &[0, number]));
             for one in runs {
-                let data = head + one.data;
+                let data = one.data + if one.from.is_none() { head } else { 0 };
                 put(b, b"traf", |b| run(b, &Run { data, ..*one }));
             }
         });
@@ -122,31 +166,31 @@ fn head(number: u32, runs: &[Run], data: u64) -> Vec<u8> {
 }
 
 impl Long {
-    /// Of pictures and `sounds` tracks of `rate` samples a second. Gives what
-    /// the file begins with.
-    pub fn begin(track: &Track, sounds: usize, rate: u32) -> (Self, Vec<u8>) {
+    /// Of pictures, if there are any, and `sounds` of `rate` samples a second,
+    /// with what is to be said of them while the file grows. Gives what it
+    /// begins with.
+    pub fn begin(track: Option<&Track>, sounds: &[Named], rate: u32) -> (Self, Vec<u8>) {
         let mut file = Vec::with_capacity(8192);
         put(&mut file, b"ftyp", |b| {
-            b.extend_from_slice(b"isom");
+            b.extend_from_slice(if track.is_some() { b"isom" } else { b"M4A " });
             word(b, &[0x200]);
             b.extend_from_slice(b"iso6mp41");
         });
         debug_assert_eq!(file.len() as u64, SEAL);
         put(&mut file, b"free", |b| word(b, &[0, 0]));
-        let numbers: Vec<_> = (1..=sounds).map(|n| format!("Sound {n}")).collect();
-        let empty = { numbers.iter() }.map(|name| Sound {
-            name,
-            rate,
-            frames: 0,
-        });
+        let empty = sounds.iter().map(|n| (n.sound(rate, 0), n.on));
         let empty: Vec<_> = empty.collect();
-        let pictures = Kind::Pictures {
+        let pictures = track.map(|track| Kind::Pictures {
             track,
             samples: &[],
             shown: &[],
-        };
-        let kinds = [pictures].into_iter();
-        let kinds = kinds.chain(empty.iter().map(|sound| Kind::Sound { sound, on: true }));
+        });
+        let kinds = pictures.into_iter();
+        let kinds = kinds.chain(
+            empty
+                .iter()
+                .map(|&(ref sound, on)| Kind::Sound { sound, on }),
+        );
         let parts = kinds.map(|kind| Part {
             kind,
             chunks: Vec::new(),
@@ -155,12 +199,13 @@ impl Long {
         put(&mut file, b"moov", |b| movie(b, &parts, true));
         let long = Long {
             rate,
+            first: 1 + u32::from(track.is_some()),
             at: file.len() as u64,
             samples: Vec::new(),
             shown: Vec::new(),
             ticks: 0,
             pictures: Vec::new(),
-            sounds: vec![Vec::new(); sounds],
+            sounds: vec![Vec::new(); sounds.len()],
             frames: 0,
             silence: None,
             marks: Vec::new(),
@@ -199,12 +244,11 @@ impl Long {
         let frames = new.sounds.first().map_or(0, Vec::len);
         // What lies in the data, in this order: pictures, silence if it is
         // needed first, sounds that are to be heard.
-        let quiet: Vec<bool> = new.sounds.iter().map(|s| silent(s)).collect();
+        let (loud, places) = told_apart(new.sounds);
         let hush = match self.silence {
-            None if quiet.contains(&true) => self.rate as usize * FRAME as usize,
+            None if places.contains(&None) => self.rate as usize * FRAME as usize,
             _ => 0,
         };
-        let loud = || new.sounds.iter().zip(&quiet).filter(|(_, quiet)| !**quiet);
         let each = (frames * FRAME as usize) as u64;
         let from_sounds = (new.bytes.len() + hush) as u64;
         let mut runs = Vec::new();
@@ -212,18 +256,26 @@ impl Long {
             runs.push(Run {
                 track: 1,
                 since: self.ticks,
+                from: None,
                 data: 0,
                 kind: RunOf::Pictures(new.pictures, &shown),
             });
         }
-        let heard = (0..).zip(&quiet).filter(|(_, quiet)| !**quiet);
-        runs.extend(heard.zip(0..).map(|((track, _), nth)| Run {
-            track: track + 2,
+        // Silence is said to be there too, so that a file cut short has all
+        // its tracks of one length and without a gap.
+        let there = (self.first..).zip(&places).filter(|_| frames > 0);
+        runs.extend(there.map(|(track, place)| Run {
+            track,
             since: self.frames,
-            data: from_sounds + nth * each,
+            from: self.silence.filter(|_| place.is_none()),
+            data: match (place, self.silence) {
+                (Some(nth), _) => from_sounds + *nth as u64 * each,
+                (None, Some(_)) => 0,
+                (None, None) => new.bytes.len() as u64,
+            },
             kind: RunOf::Sound(frames as u32),
         }));
-        let data = from_sounds + loud().count() as u64 * each;
+        let data = from_sounds + loud.len() as u64 * each;
         let mut out = head(self.marks.len() as u32 + 1, &runs, data);
         let begin = self.at + out.len() as u64;
         out.extend_from_slice(new.bytes);
@@ -231,11 +283,11 @@ impl Long {
             self.silence = Some(begin + new.bytes.len() as u64);
             out.resize(out.len() + hush, 0);
         }
-        for (sound, _) in loud() {
+        for sound in loud {
             let samples = sound.iter().flatten();
             out.extend(samples.flat_map(|s| s.to_le_bytes()));
         }
-        self.list(new, &shown, &quiet, (begin, begin + from_sounds));
+        self.list(new, &shown, &places, (begin, begin + from_sounds));
         self.at += out.len() as u64;
         self.marks.push(Mark {
             at: self.at,
@@ -247,8 +299,9 @@ impl Long {
         out
     }
 
-    /// Notes where all of `new` is: its pictures and its sounds from there on.
-    fn list(&mut self, new: &Fragment, shown: &[u32], quiet: &[bool], from: (u64, u64)) {
+    /// Notes where all of `new` is: its pictures and its sounds from there on,
+    /// each at its place among them.
+    fn list(&mut self, new: &Fragment, shown: &[u32], places: &[Place], from: (u64, u64)) {
         if !new.pictures.is_empty() {
             self.pictures.push(Chunk {
                 offset: from.0,
@@ -262,15 +315,10 @@ impl Long {
         if samples == 0 {
             return;
         }
-        let mut loud = from.1;
-        for (chunks, &quiet) in self.sounds.iter_mut().zip(quiet) {
-            let offset = match (quiet, self.silence) {
-                (true, Some(silence)) => silence,
-                _ => {
-                    loud += u64::from(samples) * u64::from(FRAME);
-                    loud - u64::from(samples) * u64::from(FRAME)
-                }
-            };
+        let each = u64::from(samples) * u64::from(FRAME);
+        let silence = self.silence.unwrap_or(from.1);
+        for (chunks, place) in self.sounds.iter_mut().zip(places) {
+            let offset = place.map_or(silence, |nth| from.1 + nth as u64 * each);
             chunks.push(Chunk { offset, samples });
         }
         self.frames += u64::from(samples);
@@ -308,35 +356,30 @@ impl Long {
     }
 
     /// The end of the file: the list of all there is in it, `sounds` being
-    /// the tracks to keep.
-    pub fn end(&self, track: &Track, sounds: &[Named]) -> Result<Vec<u8>, Refused> {
-        let first = self.samples.first().ok_or(Refused::Empty)?;
-        if self.marks.is_empty() {
+    /// the tracks to keep. `track` is of its pictures, if it has any.
+    pub fn end(&self, track: Option<&Track>, sounds: &[Named]) -> Result<Vec<u8>, Refused> {
+        let empty = match track {
+            Some(_) => self.samples.is_empty(),
+            None => self.frames == 0,
+        };
+        if empty || self.marks.is_empty() {
             return Err(Refused::Empty);
         }
-        if !first.key {
+        if self.samples.first().is_some_and(|first| !first.key) {
             return Err(Refused::NoKeyFirst);
         }
         let frames = u32::try_from(self.frames).map_err(|_| Refused::TooLarge)?;
         let named = sounds.iter().filter(|n| n.track < self.sounds.len());
-        let named: Vec<_> = named
-            .map(|n| {
-                let sound = Sound {
-                    name: n.name,
-                    rate: self.rate,
-                    frames,
-                };
-                (sound, n)
-            })
-            .collect();
-        let mut parts = vec![Part {
+        let named: Vec<_> = named.map(|n| (n.sound(self.rate, frames), n)).collect();
+        let pictures = track.map(|track| Part {
             kind: Kind::Pictures {
                 track,
                 samples: &self.samples,
                 shown: &self.shown,
             },
             chunks: self.pictures.clone(),
-        }];
+        });
+        let mut parts: Vec<_> = pictures.into_iter().collect();
         parts.extend(named.iter().map(|(sound, n)| Part {
             kind: Kind::Sound { sound, on: n.on },
             chunks: self.sounds[n.track].clone(),

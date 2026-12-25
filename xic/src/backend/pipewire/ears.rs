@@ -102,8 +102,11 @@ impl Ears {
     }
 
     /// Takes in what the server says; for each stream `whose` says which
-    /// pair it goes to, if any.
-    pub fn hear(&mut self, mut whose: impl FnMut(&Playing) -> Option<u32>) -> io::Result<()> {
+    /// pair it goes to, if any, and can ask whether one goes to a pair already.
+    pub fn hear(
+        &mut self,
+        mut whose: impl FnMut(&Playing, &dyn Fn(u32) -> bool) -> Option<u32>,
+    ) -> io::Result<()> {
         self.link.flush()?;
         self.link.read()?;
         while let Some((bytes, descriptors)) = self.link.next()? {
@@ -119,7 +122,7 @@ impl Ears {
             for effect in effects {
                 match effect {
                     Effect::Playing(playing) => {
-                        let pair = whose(&playing);
+                        let pair = whose(&playing, &|pair| self.capture.taken(pair));
                         self.capture.assign(playing.node, pair, &mut out);
                     }
                     effect => self.act(effect, &mut take)?,

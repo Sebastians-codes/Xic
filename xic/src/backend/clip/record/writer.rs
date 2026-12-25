@@ -161,7 +161,7 @@ mod tests {
         let path = dir.join("Screen.mp4");
         let set = parameters();
         let mut writer = Writer::begin(path.clone()).unwrap();
-        let (mut long, head) = Long::begin(&track(&set), 0, 1);
+        let (mut long, head) = Long::begin(Some(&track(&set)), &[], 1);
         writer.add(head, false).unwrap();
         for second in 0..3 {
             let bytes = part(&mut long, second);
@@ -171,7 +171,7 @@ mod tests {
         assert!(!path.exists());
         assert!(File::open(&growing).unwrap().try_lock().is_err(), "in use");
         assert!(matches!(writer.wait(), (3, None)));
-        let end = long.end(&track(&set), &[]).unwrap();
+        let end = long.end(Some(&track(&set)), &[]).unwrap();
         assert_eq!(writer.finish(&long, &end).unwrap(), path);
         let file = fs::read(&path).unwrap();
         assert!(file.ends_with(&end) && !growing.exists());

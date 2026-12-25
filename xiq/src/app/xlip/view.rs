@@ -113,6 +113,8 @@ const AROUND: u32 = RULER + 4 + 8 + ROLL;
 const GAP: u32 = 6;
 /// Under each lane of what comes and goes.
 pub const APART: u32 = 4;
+/// A program's lane, where there is room.
+const HIGHEST: u32 = 36;
 /// What the player and the timeline do not have.
 const REST: u32 = TOP + 12 + BAR + 10 + PAD;
 /// Lower than this there is no editing.
@@ -198,10 +200,17 @@ impl Shape {
         Shape { w, h, player, column, tools, ruler, strip, lanes, row, step, roll, content, span: None }
     }
 
-    /// For sound alone: the strip has the room of the lanes that are about
-    /// pictures.
-    pub fn heard_only(mut self) -> Shape {
+    /// For sound alone: the room of the lanes that are about pictures goes to
+    /// those of its programs, if there are several, and what they leave of it
+    /// to the strip.
+    pub fn heard_only(mut self, tracks: usize) -> Shape {
         let more = 2 * (self.row + APART);
+        if tracks > 1 {
+            let each = self.lanes.h.saturating_sub(self.row + 3 * APART) / tracks as u32;
+            self.step = each.clamp(self.step, self.step.max(HIGHEST));
+        }
+        let taken = self.row + 3 * APART + tracks.max(1) as u32 * self.step;
+        let more = more.min(self.lanes.h.saturating_sub(taken));
         self.strip.h += more;
         (self.lanes.y, self.lanes.h) = (self.lanes.y + more, self.lanes.h.saturating_sub(more));
         self

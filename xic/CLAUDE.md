@@ -437,13 +437,19 @@ thread writes it (`record/writer.rs`), as a write can block for most of a
 second. A picture that stays is encoded again ten times a second
 (`Encoder::again`): what seeks in or cuts the file starts at a picture.
 
-`xic sound` (`backend/clip/alone.rs`) is both without pictures: `keep` runs
-for as long as `sound-clips` is on (`event_loop/game/sound.rs`), `record` as
-`xic record` does. It hears as clips do, on two tracks instead of eight
-(`Which::apart`), which it adds up into a WAV (`clip::wav`). Its connection has
-no rights and says nothing: that it closes is how xic knows it ended. The
-keeper finds the sound server again by itself (`Hearing::over`), so xic starts
-it anew only when it is asked for sound and does not answer.
+`xic sound` (`backend/clip/alone.rs`) is both without pictures: `keep` runs for
+as long as `sound-clips` is on (`event_loop/game/sound.rs`), `record` as `xic
+record` does. It hears as clips do, each program on its track. The file
+(`backend/clip/apart.rs`) has one more before those, of all together: other
+players, and xlip where it wants all, take a file's first. The two are the same
+bytes for as long as one program is heard (`clip::mp4::long`). The keeper
+listens for days, so a program's memory is there only while something of it is
+kept (`clip::sound`), and then its track may go to another (`Which::anew`). A
+growing file lists silence too: a track without it would end early in what
+plays a recording that was cut short. Its connection has no rights and says
+nothing: that it closes is how xic knows it ended. The keeper finds the sound
+server again by itself (`Hearing::over`), so xic starts it anew only when it is
+asked for sound and does not answer.
 
 ## Opening windows again
 

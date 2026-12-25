@@ -361,8 +361,9 @@ impl Panel {
 
     /// Where everything is on a screen of that size.
     fn shape(&self, screen: (u32, u32), panels: &crate::app::stand::Panels) -> Shape {
-        let shape = Shape::on(screen, panels, self.tab, self.source().map_or(1, |of| of.tracks.len()));
-        if self.is_sound() { shape.heard_only() } else { shape }
+        let tracks = self.source().map_or(1, |of| of.tracks.len());
+        let shape = Shape::on(screen, panels, self.tab, tracks);
+        if self.is_sound() { shape.heard_only(tracks) } else { shape }
     }
 
     /// The second of the clip at `x` on `track`, the strip or a lane.

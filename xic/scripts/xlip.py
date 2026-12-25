@@ -42,6 +42,8 @@ DOT = (1000, 170)
 TILE = (640, 700)
 NEXT_CARD = at(420, 165)
 SAVE_EDITED = at(1184, 442)
+# The switch of the second of two programs that were recorded alone.
+SECOND_PROGRAM = at(48, 700)
 CTRL, SHIFT = 29, 42
 F8, F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 66, 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 B, J, P, T = 48, 36, 25, 20
@@ -140,9 +142,9 @@ def heard(path, volume):
     os.replace(new, path)
 
 
-def tone(path, hertz, at):
-    """How loud a tone is in half a second of a file, in dB."""
-    ask = ["ffmpeg", "-nostdin", "-hide_banner", "-ss", str(at), "-t", "0.5", "-i", path, "-vn"]
+def tone(path, hertz, at, track=0):
+    """How loud a tone is in half a second of a file's track, in dB."""
+    ask = ["ffmpeg", "-nostdin", "-hide_banner", "-ss", str(at), "-t", "0.5", "-i", path, "-map", f"0:a:{track}"]
     ask += ["-af", f"bandpass=f={hertz}:w=60,volumedetect", "-f", "null", "-"]
     said = subprocess.run(ask, capture_output=True, text=True, timeout=20, check=True).stderr
     return float(said.split("mean_volume:")[1].split()[0])
@@ -1076,15 +1078,24 @@ class Xlip:
         self.session.done("a game was recorded with its sound")
 
     def alone(self):
-        """Only by name, as `heard`: a quiet tone kept with no game, saved by
-        its own key, then recorded with nothing seen, and put under a video."""
+        """Only by name, as `heard`: the quiet tones of two programs kept with no
+        game, saved by their own key, then recorded with nothing seen, each on
+        a track of its own, and put under a video."""
         folder = f"{os.environ['HOME']}/Music/Recordings"
-        sounds = lambda: set(glob.glob(f"{folder}/*.wav"))
-        tone = f"{os.environ['HOME']}/tone.wav"
+        sounds = lambda: set(glob.glob(f"{folder}/*.m4a"))
+        quiet = f"{os.environ['HOME']}/tone.wav"
         make = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=40:r=48000"]
-        subprocess.run([*make, "-af", "volume=0.05", "-ac", "2", tone], check=True)
+        subprocess.run([*make, "-af", "volume=0.05", "-ac", "2", quiet], check=True)
+        shrill = quiet.replace("tone", "high")
+        make[-1] = make[-1].replace("440", "2200")
+        subprocess.run([*make, "-af", "volume=0.05", "-ac", "2", shrill], check=True)
         subprocess.run([self.xic, "set", "record-key", "F10"], env=self.env, check=True)
-        played = subprocess.Popen(["pw-play", tone], env=self.env, stderr=subprocess.DEVNULL)
+
+        def play(name, path):
+            named = f"{{ node.name={name} application.name={name} }}"
+            return subprocess.Popen(["pw-play", "-P", named, path], env=self.env, stderr=subprocess.DEVNULL)
+
+        playing = [play("Low", quiet), play("High", shrill)]
         try:
             self.open()
             self.settings()
@@ -1102,7 +1113,7 @@ class Xlip:
             saved = e2e.until("the sound", sounds, 5)
             time.sleep(0.5)
             self.shot("sound-saved")
-            self.long_enough(saved.pop(), 2.5)
+            self.apart(saved.pop(), 2.5)
             self.session.done("the last seconds of sound were saved with a key, and no game")
 
             self.keys.tap(F10)
@@ -1116,16 +1127,36 @@ class Xlip:
             self.shot("sound-dot")
             self.click(DOT)
             e2e.until("the recorder to end", lambda: not self.recorders("sound record"), 5)
-            self.long_enough((sounds() - was).pop(), 2.5)
+            e2e.until("the recording", lambda: sounds() - was, 5)
+            self.apart((sounds() - was).pop(), 2.5)
             if glob.glob(f"{self.folder}/*.recording"):
                 raise e2e.Failed("a video was made too")
-            self.session.done("only sound was recorded until the dot was clicked")
+            self.session.done("only sound was recorded until the dot was clicked, each program apart")
         finally:
-            played.terminate()
-            played.wait(5)
+            for played in playing:
+                played.terminate()
+                played.wait(5)
+        # What was recorded last comes first: without one of the two programs.
         self.open()
         self.keys.tap(E)
-        time.sleep(0.5)
+        time.sleep(1)
+        self.click(SECOND_PROGRAM)
+        time.sleep(0.3)
+        self.shot("programs")
+        self.keys.tap(e2e.ENTER)
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp3"), 20)[0]
+        low, high = tone(made, 440, 1), tone(made, 2200, 1)
+        if abs(low - high) < 20:
+            raise e2e.Failed(f"with one program off are {low} dB at 440 hertz and {high} at 2200")
+        self.session.done("one of the programs that were recorded was left out of a copy")
+        self.leave()
+
+        # The clip comes after the two that were recorded.
+        self.open()
+        self.keys.tap(RIGHT)
+        self.keys.tap(RIGHT)
+        self.keys.tap(E)
+        time.sleep(0.8)
         self.click(ADD_MUSIC)
         time.sleep(0.6)
         self.shot("sounds-to-add")
@@ -1134,6 +1165,21 @@ class Xlip:
         self.shot("sound-added")
         self.leave()
         self.session.done("what was recorded can be put under a video")
+
+    def apart(self, path, least):
+        """A sound file that has both tones first, then each by itself."""
+        self.long_enough(path, least)
+        ask = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_disposition=default:stream_tags=handler_name", "-of", "json", path]
+        tracks = json.loads(subprocess.run(ask, capture_output=True, text=True, check=True).stdout)["streams"]
+        names = [track["tags"]["handler_name"] for track in tracks]
+        on = [track["disposition"]["default"] for track in tracks]
+        if names[:1] != ["All sound"] or sorted(names[1:]) != ["High", "Low"] or on != [1, 0, 0]:
+            raise e2e.Failed(f"{path} has {names}, on {on}")
+        for k, name in enumerate(names):
+            low, high = tone(path, 440, 1, k), tone(path, 2200, 1, k)
+            good = {"All sound": abs(low - high) < 3, "Low": low - high > 20, "High": high - low > 20}
+            if not good[name]:
+                raise e2e.Failed(f"on {name} are {low} dB at 440 hertz and {high} at 2200")
 
     def long_enough(self, path, least):
         """A sound file that has the tone for so long."""

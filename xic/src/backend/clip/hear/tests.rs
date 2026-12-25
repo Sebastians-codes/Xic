@@ -62,9 +62,9 @@ fn each_program_is_on_its_own_track_without_a_gap() {
     let which = Which {
         all: true,
         microphone: false,
-        apart: true,
+        anew: false,
     };
-    let hearing = Hearing::begin(socket, game, "A game", which, 5).unwrap();
+    let hearing = Hearing::begin(socket, game, Some("A game"), which, 5).unwrap();
     let length = Duration::from_millis(500);
     let now = crate::backend::cpu_time::monotonic;
     let start = now() + Duration::from_millis(600);

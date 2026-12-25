@@ -155,7 +155,7 @@ mod tests {
     use super::*;
 
     fn own(length: f64) -> Source {
-        Source { length, w: 1280, h: 800, tracks: vec!["Game".into()], all: false, plain: false, rate: 60, bytes: 1_000_000 }
+        Source { length, w: 1280, h: 800, tracks: vec!["Game".into()], all: false, mixed: false, plain: false, rate: 60, bytes: 1_000_000 }
     }
 
     /// Four clips of 10 s, each fading into the next.

@@ -36,7 +36,7 @@ fn listening() -> (Server, Ears) {
         ints(w, &area(2, PLACE, 8));
     });
     server.command(2);
-    ears.hear(|_| None).unwrap();
+    ears.hear(|_, _| None).unwrap();
     let shared = whole(&server.ours, RECORD);
     let clock = CLOCK as usize;
     shared.words().set_long(clock + 72, 5_000_000_000);
@@ -97,5 +97,5 @@ fn rejects_samples_in_memory_never_shared() {
         w.id(memory::HERE);
         ints(w, &[16, 0, 0, 32]);
     });
-    assert!(ears.hear(|_| None).is_err());
+    assert!(ears.hear(|_, _| None).is_err());
 }

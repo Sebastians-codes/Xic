@@ -256,6 +256,11 @@ impl Capture {
         });
     }
 
+    /// Whether a stream that is there goes to this pair of our ports.
+    pub fn taken(&self, pair: u32) -> bool {
+        self.graph.taken(pair)
+    }
+
     /// The stream `node` goes to this pair of our ports, or is not heard.
     pub fn assign(&mut self, node: u32, pair: Option<u32>, out: &mut Vec<u8>) {
         self.graph.assign(node, pair.filter(|&p| p < self.pairs));

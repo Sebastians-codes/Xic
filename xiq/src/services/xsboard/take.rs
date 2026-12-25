@@ -339,7 +339,7 @@ pub(super) mod tests {
         if !make(&format!("{tones} -filter_complex [1:a][2:a]concat=n=2:v=0:a=1[g] -map 0:v -map [g] -map 3:a -c:v mpeg4 -c:a aac"), &path) || !make("-f lavfi -i sine=f=2500:d=9:r=48000", &song) {
             return eprintln!("no ffmpeg to try it with");
         }
-        let of = Source { length: 6.0, w: 64, h: 64, tracks: vec!["Game".into(), "Discord".into()], all: false, plain: false, rate: 30, bytes: 1000 };
+        let of = Source { length: 6.0, w: 64, h: 64, tracks: vec!["Game".into(), "Discord".into()], all: false, mixed: false, plain: false, rate: 30, bytes: 1000 };
         // How long it is, and which of the tones are in its middle.
         let heard = |edit: Edit| {
             let taken = take(Of::Clip(Box::new(Clip { path: path.clone(), of: of.clone(), edit })), &to)?;

@@ -101,29 +101,40 @@ pub fn name(playing: &Playing) -> String {
 /// The tracks and what is on them.
 #[derive(Clone, Debug)]
 pub struct Tracks {
+    /// Empty where it is nobody's yet.
     names: Vec<String>,
+    /// The first is the game's.
+    game: bool,
 }
 
 impl Tracks {
-    pub fn new(game: &str) -> Self {
+    /// With a track for the `game`, if there is one.
+    pub fn new(game: Option<&str>) -> Self {
         Tracks {
-            names: vec![game.to_owned(), "Microphone".to_owned()],
+            names: vec![game.unwrap_or_default().to_owned(), "Microphone".to_owned()],
+            game: game.is_some(),
         }
     }
 
-    /// The track of the program `name`: the one it had before, a new one, or
-    /// the last with others.
-    pub fn of(&mut self, name: &str) -> usize {
-        let mut others = self.names.iter().enumerate().skip(MICROPHONE + 1);
-        if let Some((index, _)) = others.find(|(_, n)| *n == name) {
+    /// The track of the program `name`: the one it had before, a new one, one
+    /// whose program is gone, which `left` says, or the last with others.
+    pub fn of(&mut self, name: &str, left: impl Fn(usize) -> bool) -> usize {
+        let fixed = |i| i == MICROPHONE || i == REST || self.game && i == GAME;
+        let mut open = (0..self.names.len()).filter(|&i| !fixed(i));
+        let called = |what: &str| open.clone().find(|&i| self.names[i] == what);
+        let own = called(name).or_else(|| called(""));
+        if own.is_none() && self.names.len() < REST {
+            self.names.push(name.to_owned());
+            return self.names.len() - 1;
+        }
+        if let Some(index) = own.or_else(|| open.find(|&i| left(i))) {
+            name.clone_into(&mut self.names[index]);
             return index;
         }
-        match self.names.len() {
-            there if there < REST => self.names.push(name.to_owned()),
-            REST => self.names.push("Others".to_owned()),
-            _ => return REST,
+        if self.names.len() == REST {
+            self.names.push("Others".to_owned());
         }
-        self.names.len() - 1
+        REST
     }
 
     pub fn names(&self) -> &[String] {
@@ -199,15 +210,37 @@ mod tests {
 
     #[test]
     fn a_program_keeps_its_track_and_those_too_many_share_the_last() {
-        let mut tracks = Tracks::new("A game");
-        assert_eq!((tracks.of("Discord"), tracks.of("Spotify")), (2, 3));
-        assert_eq!(tracks.of("Discord"), 2);
+        let mut tracks = Tracks::new(Some("A game"));
+        let mut of = |name: &str| tracks.of(name, |_| false);
+        assert_eq!((of("Discord"), of("Spotify")), (2, 3));
+        assert_eq!(of("Discord"), 2);
         // Also one called as the game is.
-        assert_eq!(tracks.of("A game"), 4);
-        let more: Vec<_> = (0..6).map(|n| tracks.of(&n.to_string())).collect();
+        assert_eq!(of("A game"), 4);
+        let more: Vec<_> = (0..6).map(|n| of(&n.to_string())).collect();
         assert_eq!(more, [5, 6, 7, 7, 7, 7]);
         assert_eq!(tracks.names().len(), CLIP_TRACKS);
         assert_eq!(tracks.names()[REST], "Others");
+    }
+
+    #[test]
+    fn without_a_game_its_track_is_a_program_s_too() {
+        let mut tracks = Tracks::new(None);
+        let mut of = |name: &str| tracks.of(name, |_| false);
+        assert_eq!((of("Discord"), of("Spotify"), of("Discord")), (0, 2, 0));
+        assert_eq!(tracks.names(), ["Discord", "Microphone", "Spotify"]);
+    }
+
+    #[test]
+    fn a_program_that_is_gone_leaves_its_track_to_the_next_once_all_are_given() {
+        let mut tracks = Tracks::new(None);
+        // While there are others, none is taken from anyone.
+        let given = (0..7).map(|n| tracks.of(&n.to_string(), |i| i == 3 && n > 5));
+        assert_eq!(given.collect::<Vec<_>>(), [0, 2, 3, 4, 5, 6, 3]);
+        assert_eq!(tracks.of("2", |_| false), REST, "its own is another's");
+        assert_eq!(tracks.of("6", |_| true), 3);
+        assert_eq!(tracks.names()[3], "6");
+        // Not the microphone's, nor that of the others.
+        assert_eq!(tracks.of("8", |i| i == MICROPHONE || i == REST), REST);
     }
 
     #[test]

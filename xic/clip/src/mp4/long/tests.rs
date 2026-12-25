@@ -5,7 +5,19 @@ const TABLE: [&[u8; 4]; 3] = [b"mdia", b"minf", b"stbl"];
 
 /// Ten samples a second.
 fn begun(sounds: usize) -> (Long, Vec<u8>) {
-    Long::begin(&track(&parameters()), sounds, 10)
+    let names: Vec<_> = (0..sounds).map(|n| n.to_string()).collect();
+    Long::begin(Some(&track(&parameters())), &named(&names), 10)
+}
+
+fn named(names: &[String]) -> Vec<Named<'_>> {
+    let names = names.iter().enumerate();
+    names
+        .map(|(track, name)| Named {
+            track,
+            name,
+            on: track == 0,
+        })
+        .collect()
 }
 
 fn loud(frames: usize, level: i16) -> Vec<Frame> {
@@ -27,7 +39,7 @@ fn add(long: &mut Long, file: &mut Vec<u8>, of: &[Sample], until: u64, sounds: &
 }
 
 fn sealed(long: &Long, mut file: Vec<u8>, sounds: &[Named]) -> Vec<u8> {
-    file.extend(long.end(&track(&parameters()), sounds).unwrap());
+    file.extend(long.end(Some(&track(&parameters())), sounds).unwrap());
     let (at, seal) = long.seal();
     file[at as usize..at as usize + 16].copy_from_slice(&seal);
     file
@@ -120,9 +132,8 @@ fn as_it_grows_each_fragment_says_where_its_own_bytes_are() {
     let new = &file[head..];
     let trafs = boxes(within(new, &[b"moof"]));
     let trafs: Vec<_> = trafs.iter().filter(|b| b.0 == b"traf").collect();
-    // The silent sound is left out.
     let tracks = trafs.iter().map(|t| words(within(t.1, &[b"tfhd"]))[1]);
-    assert_eq!(tracks.collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(tracks.collect::<Vec<_>>(), [1, 2, 3]);
     let runs: Vec<_> = trafs
         .iter()
         .map(|t| words(within(t.1, &[b"trun"])))
@@ -130,7 +141,80 @@ fn as_it_grows_each_fragment_says_where_its_own_bytes_are() {
     let at = |run: &Vec<u32>, length: usize| &new[run[2] as usize..run[2] as usize + length];
     assert_eq!(at(&runs[0], 12), [&[1; 5][..], &[2; 7][..]].concat());
     assert_eq!(runs[0][3..], [900, 5, ALONE, 900, 7, BUILT_ON]);
-    assert_eq!(at(&runs[1], 16), [5, 0].repeat(8));
+    assert_eq!(at(&runs[1], 16), [0; 16]);
+    assert_eq!(at(&runs[2], 16), [5, 0].repeat(8));
+
+    // From then on what is silent is that same silence, wherever it is.
+    let before = file.len();
+    add(&mut long, &mut file, &[], 0, &[loud(4, 0), loud(4, 7)]);
+    let trafs = boxes(within(&file[before..], &[b"moof"]));
+    let trafs: Vec<_> = trafs.iter().filter(|b| b.0 == b"traf").collect();
+    let said = words(within(trafs[0].1, &[b"tfhd"]));
+    assert_eq!(said[..3], [1, 2, 0]);
+    assert_eq!(file[said[3] as usize..][..16], [0; 16]);
+    assert_eq!(said[3], head as u32 + runs[1][2]);
+    assert_eq!(words(within(trafs[0].1, &[b"trun"])), [1, 4, 0]);
+    // With pictures alone nothing is said of sounds.
+    let before = file.len();
+    let picture = [sample(5, true, 20)];
+    add(
+        &mut long,
+        &mut file,
+        &picture,
+        30,
+        &[loud(0, 0), loud(0, 0)],
+    );
+    let trafs = boxes(within(&file[before..], &[b"moof"]));
+    assert_eq!(trafs.iter().filter(|b| b.0 == b"traf").count(), 1);
+}
+
+#[test]
+fn sound_alone_is_a_file_too_and_what_is_the_same_lies_there_once() {
+    let names = ["All", "A", "B"].map(str::to_owned);
+    let (mut long, mut file) = Long::begin(None, &named(&names), 10);
+    assert_eq!(&file[8..12], b"M4A ");
+    let head = file.len();
+    add(
+        &mut long,
+        &mut file,
+        &[],
+        0,
+        &[loud(10, 9), loud(10, 9), loud(10, 0)],
+    );
+    let one = file.len() - head;
+    add(
+        &mut long,
+        &mut file,
+        &[],
+        0,
+        &[loud(10, 16), loud(10, 9), loud(10, 7)],
+    );
+    // The first has the one second of silence, and one sound of the two.
+    let data = |new: &[u8]| boxes(new).last().unwrap().1.len();
+    assert_eq!(data(&file[head..head + one]), 2 * 40);
+    assert_eq!(data(&file[head + one..]), 3 * 40);
+    let trafs = boxes(within(&file[head..], &[b"moof"]));
+    let tracks = trafs.iter().filter(|b| b.0 == b"traf");
+    let tracks = tracks.map(|t| words(within(t.1, &[b"tfhd"]))[1]);
+    assert_eq!(tracks.collect::<Vec<_>>(), [1, 2, 3]);
+    file.extend(long.end(None, &named(&names)).unwrap());
+    let (at, seal) = long.seal();
+    file[at as usize..at as usize + 16].copy_from_slice(&seal);
+    let tones = |level: i16| vec![[level.to_le_bytes(); 2].concat(); 10];
+    assert_eq!(listed(&file, 0), [tones(9), tones(16)].concat());
+    assert_eq!(listed(&file, 1), [tones(9), tones(9)].concat());
+    assert_eq!(listed(&file, 2), [tones(0), tones(7)].concat());
+    // The first is on, the others are there to be chosen.
+    let movie = boxes(end_of(&file));
+    let traks = movie.iter().filter(|b| b.0 == b"trak");
+    let on = traks.map(|t| words(within(t.1, &[b"tkhd"]))[0]);
+    assert_eq!(on.collect::<Vec<_>>(), [3, 2, 2]);
+}
+
+#[test]
+fn rejects_sound_alone_of_no_sound() {
+    let (long, _) = Long::begin(None, &[], 10);
+    assert_eq!(long.end(None, &[]), Err(Refused::Empty));
 }
 
 #[test]
@@ -169,7 +253,7 @@ fn accepts_places_past_what_32_bits_count() {
     let (mut long, _) = begun(0);
     long.at = 1 << 33;
     add(&mut long, &mut Vec::new(), &[sample(5, true, 0)], 10, &[]);
-    let end = long.end(&track(&parameters()), &[]).unwrap();
+    let end = long.end(Some(&track(&parameters())), &[]).unwrap();
     let table = within(&end, &[b"moov", b"trak", b"mdia", b"minf", b"stbl"]);
     let place = words(within(table, &[b"co64"]));
     assert_eq!(place[..3], [0, 1, 2]);
@@ -178,7 +262,7 @@ fn accepts_places_past_what_32_bits_count() {
 #[test]
 fn rejects_an_end_with_nothing_before_it() {
     let (mut long, mut file) = begun(1);
-    let end = |long: &Long| long.end(&track(&parameters()), &[]).unwrap_err();
+    let end = |long: &Long| long.end(Some(&track(&parameters())), &[]).unwrap_err();
     assert_eq!(end(&long), Refused::Empty);
     add(&mut long, &mut file, &[], 0, &[loud(4, 9)]);
     assert_eq!(end(&long), Refused::Empty);

@@ -4,8 +4,10 @@
 # speakers and microphone are made up. Puts sounds on the board, gives them
 # keys, and has programs that record the microphone hear them: when a key is
 # pressed with another window in use, when one of them comes later, and when
-# one is gone. One of the sounds is that of a clip as it was edited in xlip. Nothing is heard on the current desktop, by its speakers or its
-# microphone. Takes about half a minute after the build.
+# one is gone. One of the sounds is that of a clip as it was edited in xlip.
+# Then sound alone is kept and recorded, with two programs on tracks of their
+# own. Nothing is heard on the current desktop, by its speakers or its
+# microphone. Takes about a minute after the build.
 #   xsboard.sh
 # Needs e2e.sh's tools, ffmpeg, pipewire and wireplumber. Screenshots, sounds
 # and logs stay in $XIC_E2E_DIR (default ~/.cache/xic/xsboard).

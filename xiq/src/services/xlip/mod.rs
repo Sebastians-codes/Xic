@@ -102,14 +102,19 @@ pub const COPIES: &str = "Shared";
 /// What a recording is called until it is whole (`backend/clip/file.rs`).
 const GROWING: &str = "recording";
 
-/// Makes clips of recordings that were cut short: their recorder, which holds
-/// a lock on the file while it lives, is gone. What it wrote can be played.
-fn rescue(dir: &Path) {
+/// The first track of a recording of sound alone, which is all the others
+/// together (`backend/clip/apart.rs`).
+const ALL: &str = "All sound";
+
+/// Makes files of a `kind` of recordings that were cut short: their recorder,
+/// which holds a lock on the file while it lives, is gone. What it wrote can
+/// be played.
+fn rescue(dir: &Path, kind: &str) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
         let left = path.extension().is_some_and(|x| x == GROWING) && e.file_type().is_ok_and(|t| t.is_file());
         let Some(file) = left.then(|| std::fs::File::open(&path).ok()).flatten() else { continue };
-        let whole = path.with_extension("mp4");
+        let whole = path.with_extension(kind);
         if file.try_lock().is_ok() && !whole.exists() {
             let _ = std::fs::rename(&path, whole);
         }
@@ -118,12 +123,13 @@ fn rescue(dir: &Path) {
 
 /// The clips in `dir`, newest first.
 pub fn list(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
-    rescue(dir);
+    rescue(dir, "mp4");
     files(dir, &["mp4"], stars)
 }
 
 /// What there is of sound alone in `dir`, newest first.
 pub fn list_sounds(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
+    rescue(dir, "m4a");
     files(dir, &song::KINDS, stars).into_iter().map(|k| Kept { sound: true, ..k }).collect()
 }
 
@@ -207,12 +213,17 @@ fn probed(text: &str) -> Option<Source> {
         let name = s["tags"]["handler_name"].as_str().filter(|n| !n.is_empty() && !n.contains("Handler"));
         name.unwrap_or("Sound").to_string()
     };
-    let tracks = heard.iter().map(named).collect();
+    let on = |s: &serde_json::Value| s["disposition"]["default"] == 1;
+    let mut tracks: Vec<String> = heard.iter().map(named).collect();
+    let mixed = video.is_none() && heard.len() > 1 && tracks[0] == ALL && on(heard[0]) && !heard[1..].iter().any(|s| on(s));
+    if mixed {
+        tracks.remove(0);
+    }
     let plain = heard.iter().any(|s| s["codec_name"].as_str().is_some_and(|c| c.starts_with("pcm")));
     let rate = video.and_then(|v| v["avg_frame_rate"].as_str()).and_then(|r| r.split_once('/')).and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
     let rate = rate.map_or(RECORDED[0], recorded_at);
-    let all = heard.len() > 1 && heard.iter().all(|s| s["disposition"]["default"] == 1);
-    Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, plain, rate, bytes: number("size")? as u64 })
+    let all = mixed || heard.len() > 1 && heard.iter().all(|s| on(s));
+    Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, mixed, plain, rate, bytes: number("size")? as u64 })
 }
 
 /// What the file at `path` is, if it is a video or sound.
@@ -257,6 +268,7 @@ fn cache(path: &Path) -> Option<PathBuf> {
 const NUMBERS: usize = 32;
 /// What the last number says at least; less was written by an older xiq.
 const FORM: u64 = 16;
+const MIXED: u64 = 32;
 
 fn pack(of: &Source, look: &[u8]) -> Vec<u8> {
     let mut all = Vec::with_capacity(NUMBERS + look.len());
@@ -264,7 +276,8 @@ fn pack(of: &Source, look: &[u8]) -> Vec<u8> {
     all.extend(of.bytes.to_le_bytes());
     all.extend(of.w.to_le_bytes());
     all.extend(of.h.to_le_bytes());
-    all.extend((FORM + u64::from(of.plain) + 2 * u64::from(of.all) + 4 * RECORDED.iter().position(|r| *r == of.rate).unwrap_or(0) as u64).to_le_bytes());
+    let rate = RECORDED.iter().position(|r| *r == of.rate).unwrap_or(0) as u64;
+    all.extend((FORM + u64::from(of.plain) + 2 * u64::from(of.all) + 4 * rate + MIXED * u64::from(of.mixed)).to_le_bytes());
     all.extend(look);
     for name in &of.tracks {
         all.extend(name.replace('\n', " ").as_bytes());
@@ -279,12 +292,12 @@ fn unpack(all: &[u8]) -> Option<(Source, &[u8])> {
     let sizes = long(16)?;
     let (look, names) = rest.split_at_checked(if sizes == 0 { WAVE * 4 } else { (STILL.0 * STILL.1 * 4) as usize })?;
     let tracks = std::str::from_utf8(names).ok()?.lines().map(String::from).collect();
-    let form = long(24)?;
-    let rate = *RECORDED.get((form.checked_sub(FORM)? / 4) as usize)?;
+    let form = long(24)?.checked_sub(FORM)?;
+    let rate = *RECORDED.get((form % MIXED / 4) as usize)?;
     if !(names.is_empty() || names.ends_with(b"\n")) {
         return None;
     }
-    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, all: form & 2 != 0, plain: form & 1 != 0, rate };
+    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, all: form & 2 != 0, mixed: form & MIXED != 0, plain: form & 1 != 0, rate };
     Some((of, look))
 }
 

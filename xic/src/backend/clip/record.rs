@@ -4,7 +4,7 @@
 //! that one cut short is not lost, and is written on a thread of its own
 //! (`writer`): a write may block for as long as many pictures take.
 
-mod writer;
+pub(super) mod writer;
 
 use std::io::{self, Read};
 use std::os::fd::AsFd;
@@ -40,7 +40,7 @@ const KEPT: usize = 10;
 /// file begins at a picture, and would be off by as long as one is shown.
 const BEAT: Duration = Duration::from_millis(100);
 /// More than its file counts.
-const LONGEST: Duration = Duration::from_secs(12 * 3600);
+pub(super) const LONGEST: Duration = Duration::from_secs(12 * 3600);
 
 /// What is recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +169,17 @@ impl Taking {
             }
             let tracks = if hearing.is_some() { CLIP_TRACKS } else { 0 };
             let rate = hearing.map_or(1, Hearing::rate);
-            let (long, head) = Long::begin(&track(live)?, tracks, rate);
+            // Whose each is, is known at the end.
+            let names: Vec<_> = (1..=tracks).map(|n| format!("Sound {n}")).collect();
+            let names = names.iter().enumerate();
+            let sounds: Vec<_> = names
+                .map(|(track, name)| Named {
+                    track,
+                    name,
+                    on: true,
+                })
+                .collect();
+            let (long, head) = Long::begin(Some(&track(live)?), &sounds, rate);
             self.writer.add(head, false)?;
             self.long = Some(long);
         }
@@ -238,7 +248,7 @@ impl Taking {
         let named: Vec<_> = named
             .filter(|n| long.heard(n.track) || own && n.track == GAME)
             .collect();
-        let end = match long.end(&track(live)?, &named) {
+        let end = match long.end(Some(&track(live)?), &named) {
             Ok(end) => end,
             Err(refused) => {
                 self.writer.give_up();

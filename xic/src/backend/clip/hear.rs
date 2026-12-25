@@ -13,6 +13,7 @@ use std::time::Duration;
 use clip::sound::Sound;
 
 use super::whose::{self, GAME, Game, MICROPHONE, Tracks};
+use crate::backend::cpu_time::monotonic;
 use crate::backend::pipewire::Ears;
 use crate::backend::poll::PollSet;
 use crate::backend::priority;
@@ -28,18 +29,9 @@ pub struct Which {
     /// Every program, each on its track; else only the game.
     pub all: bool,
     pub microphone: bool,
-    /// Each on a track of its own; else all are the first, and there is one
-    /// more for the microphone.
-    pub apart: bool,
-}
-
-impl Which {
-    fn tracks(self) -> usize {
-        match self.apart {
-            true => CLIP_TRACKS,
-            false => MICROPHONE + 1,
-        }
-    }
+    /// The track of a program that is gone goes to another once nothing of it
+    /// is kept: for what listens for days. Else one is a program's for good.
+    pub anew: bool,
 }
 
 struct Kept {
@@ -79,15 +71,18 @@ impl Listener {
             }
             self.turn()?;
             let (game, which, kept) = (&self.game, self.which, &self.kept);
-            self.ears.hear(|playing| {
+            let since = monotonic().saturating_sub(Duration::from_secs(self.seconds as u64));
+            self.ears.hear(|playing, taken| {
                 let line = playing.process.map(whose::line).unwrap_or_default();
-                let track = match game.is(&line) {
-                    true => GAME,
-                    false if which.all && !which.apart => GAME,
-                    false if which.all => lock(kept).tracks.of(&whose::name(playing)),
-                    false => return None,
+                if game.is(&line) {
+                    return Some(GAME as u32);
+                }
+                let Kept { sound, tracks } = &mut *lock(kept);
+                let left = |track: usize| {
+                    which.anew && !taken(track as u32) && sound.silent_since(track, since)
                 };
-                Some(track as u32)
+                let of = || tracks.of(&whose::name(playing), left) as u32;
+                which.all.then(of)
             })?;
         }
     }
@@ -98,7 +93,7 @@ impl Listener {
         };
         let mut kept = lock(&self.kept);
         if kept.sound.rate() != clock.rate {
-            kept.sound = Sound::new(self.which.tracks(), self.seconds, clock.rate);
+            kept.sound = Sound::new(CLIP_TRACKS, self.seconds, clock.rate);
         }
         kept.sound.push(clock.at, clock.frames, sides);
         Ok(())
@@ -106,18 +101,19 @@ impl Listener {
 }
 
 impl Hearing {
-    /// Listens to what `server` has played until dropped, keeping the last `seconds`.
+    /// Listens to what `server` has played until dropped, keeping the last
+    /// `seconds`. The `title` is the game's, if there is one.
     pub fn begin(
         server: UnixStream,
         game: Game,
-        title: &str,
+        title: Option<&str>,
         which: Which,
         seconds: usize,
     ) -> io::Result<Self> {
         let microphone = which.microphone.then_some(MICROPHONE as u32);
-        let ears = Ears::new(server, "xic-clip", which.tracks() as u32, microphone)?;
+        let ears = Ears::new(server, "xic-clip", CLIP_TRACKS as u32, microphone)?;
         let kept = Arc::new(Mutex::new(Kept {
-            sound: Sound::new(which.tracks(), seconds, USUAL_RATE),
+            sound: Sound::new(CLIP_TRACKS, seconds, USUAL_RATE),
             tracks: Tracks::new(title),
         }));
         let mut listener = Listener {

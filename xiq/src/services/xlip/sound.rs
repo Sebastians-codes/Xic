@@ -66,7 +66,7 @@ pub fn listen(clip: &Path, of: &Source, song: bool) -> Sound {
     let mut track = |k: usize| {
         let mut ask = command("ffmpeg");
         ask.args(["-nostdin", "-hide_banner", "-nostats", "-i"]).arg(clip);
-        ask.args(["-map", &format!("0:a:{k}"), "-af", "ebur128=framelog=quiet", "-ac", "1", "-ar", &beat::RATE.to_string(), "-f", "s16le", "pipe:1"]).stderr(Stdio::piped());
+        ask.args(["-map", &format!("0:a:{}", of.stream(k)), "-af", "ebur128=framelog=quiet", "-ac", "1", "-ar", &beat::RATE.to_string(), "-f", "s16le", "pipe:1"]).stderr(Stdio::piped());
         let (bytes, said) = ask.output().map(|done| (done.stdout, done.stderr)).unwrap_or_default();
         let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
         if song && k == 0 {
@@ -158,7 +158,7 @@ impl Player {
             return None;
         }
         let mut read = command("ffmpeg");
-        read.args(edit.hearing(clip, at, own)).stdout(Stdio::piped());
+        read.args(edit.hearing(of, clip, at, own)).stdout(Stdio::piped());
         let mut heard = command("pw-cat");
         heard.args(["--playback", "--raw", "--format", "s16", "--rate", "48000", "--channels", "2", "--latency", "20ms"]);
         heard.args(["-P", "{ node.name = xlip application.name = xlip media.name = Clip }", "-"]);

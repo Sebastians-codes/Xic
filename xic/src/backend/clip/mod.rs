@@ -6,6 +6,7 @@
 //! `xic record` (`record`), and both of sound alone `xic sound` (`alone`).
 
 pub mod alone;
+mod apart;
 mod file;
 mod hear;
 mod live;
@@ -109,7 +110,7 @@ fn which(sound: &str, voice: &str) -> Result<Option<Which>, String> {
     Ok(Some(Which {
         all,
         microphone,
-        apart: true,
+        anew: false,
     }))
 }
 
@@ -168,7 +169,7 @@ fn all_told(told: Vec<Child>) {
 fn hearing(which: Option<Which>, game: &Game, title: &str, seconds: usize) -> Option<Hearing> {
     let which = which?;
     connect()
-        .and_then(|server| Hearing::begin(server, game.clone(), title, which, seconds))
+        .and_then(|server| Hearing::begin(server, game.clone(), Some(title), which, seconds))
         .inspect_err(|error| crate::log!(Level::Warn, "clips have no sound: {error}"))
         .ok()
 }

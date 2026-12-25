@@ -192,7 +192,7 @@ fn a_clip_of_30_pictures_a_second_is_copied_with_each_there_once() {
 
 #[test]
 fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
-    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, plain: true, rate: 120, bytes: 9 };
+    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, mixed: false, plain: true, rate: 120, bytes: 9 };
     let still = vec![7u8; (STILL.0 * STILL.1 * 4) as usize];
     for (rate, plain) in RECORDED.into_iter().flat_map(|r| [(r, false), (r, true)]) {
         let of = Source { rate, plain, ..of.clone() };
@@ -205,6 +205,9 @@ fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
         all[24] = old;
         assert_eq!(unpack(&all), None);
     }
+    let sound = Source { w: 0, h: 0, mixed: true, ..of };
+    let wave = [1u8; WAVE * 4];
+    assert_eq!(unpack(&pack(&sound, &wave)), Some((sound, &wave[..])));
     assert_eq!(unpack(&all[..all.len() - 1]), None);
     assert_eq!(unpack(&[]), None);
 }
@@ -283,7 +286,7 @@ fn a_copy_has_the_voices_that_are_on_each_as_loud_as_it_is_set() {
     let made = make(&path, &paced, &dir.join("paced.mp4"));
     assert!((made.length - 3.5).abs() < 0.1 && made.tracks.len() == 1, "{made:?}");
     let mut read = command("ffmpeg");
-    read.args(edit.hearing(&path, 0.5, 3)).stdout(Stdio::piped());
+    read.args(edit.hearing(&of, &path, 0.5, 3)).stdout(Stdio::piped());
     // Three pairs of channels, twice as fast from half a second on.
     let bytes = output(read).unwrap().len() as f64;
     assert!((bytes / (48_000.0 * 12.0) - 0.75).abs() < 0.05, "{bytes}");
@@ -321,7 +324,7 @@ fn joined_clips_are_equally_loud_in_the_copy_and_while_it_plays() {
         let mut copy = command("ffmpeg");
         copy.args(["-loglevel", "error", "-i"]).arg(&to).args(["-ac", "2", "-ar", "48000", "-f", "s16le", "-"]);
         let mut played = command("ffmpeg");
-        played.args(edit.hearing(&files[0], 0.0, 1));
+        played.args(edit.hearing(&Source::default(), &files[0], 0.0, 1));
         for heard in [samples(copy), samples(played)] {
             let by = strong(&heard, 1.0) - strong(&heard, 3.0);
             assert!((by - apart).abs() < 1.5, "{even}: {by}");
@@ -380,7 +383,7 @@ fn sides_of_a_cut_meet_in_every_way_and_the_ends_are_black() {
         // Played from just before the cut, it lasts as long as it should.
         let shown = played(edit.playing(&path, &of, 1.0, (64, 40), PLAY_RATE)).len() as f64 / (64.0 * 40.0 * 4.0) / PLAY_RATE as f64;
         let mut hear = command("ffmpeg");
-        hear.args(edit.hearing(&path, 1.0, 1));
+        hear.args(edit.hearing(&of, &path, 1.0, 1));
         let heard = output(hear).unwrap().len() as f64 / (48_000.0 * 4.0);
         let left = 2.5 - if way == join::Way::Cut { 0.0 } else { join::fitting(0.5, 0.5, 0.5) };
         assert!((shown - left).abs() < 0.12 && (heard - left).abs() < 0.12, "{way:?}: {shown} {heard} {left}");
@@ -487,7 +490,7 @@ fn clips_of_any_size_and_rate_are_one_video_that_plays_as_it_is_made() {
     }
     // Its sound is as long, with each where its pictures are.
     let mut hear = command("ffmpeg");
-    hear.args(edit.hearing(&files[0], 0.5, of.tracks.len()));
+    hear.args(edit.hearing(&of, &files[0], 0.5, of.tracks.len()));
     let heard: Vec<i16> = output(hear).unwrap().as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
     assert!((heard.len() as f64 / 96_000.0 - 6.0).abs() < 0.12, "{}", heard.len());
     // How often it goes up through nothing in a tenth of a second.
@@ -574,7 +577,7 @@ fn a_song_is_heard_where_it_was_put_in_the_copy_and_while_it_plays() {
             let own = tracks as usize;
             for from in [0.0, begins + 0.3] {
                 let mut ask = command("ffmpeg");
-                ask.args(edit.hearing(&path, edit.place(0.0, from).unwrap(), own));
+                ask.args(edit.hearing(&of, &path, edit.place(0.0, from).unwrap(), own));
                 let play = samples(ask);
                 let channels = 2 * (own + 1);
                 assert!((play.len() as f64 / channels as f64 / 48_000.0 - (edit.length() - from)).abs() < 0.05);
@@ -627,7 +630,7 @@ fn songs_that_overlap_are_as_loud_together_as_one() {
     ask.args(["-nostdin", "-loglevel", "error", "-i"]).arg(&to).args(["-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
     let copy = samples(ask);
     let mut ask = command("ffmpeg");
-    ask.args(edit.hearing(&path, 0.0, 0));
+    ask.args(edit.hearing(&of, &path, 0.0, 0));
     let play = samples(ask);
     // How loud a twentieth of a second is, of what is heard together.
     let loud = |heard: &[i16], songs: usize, share: f64| {
@@ -781,7 +784,7 @@ fn a_compilation_is_measured() {
         while tell.1.try_recv().is_ok() {}
     }
     let mut hear = command("ffmpeg");
-    hear.args(edit.hearing(&files[0], 0.0, of.tracks.len()));
+    hear.args(edit.hearing(&of, &files[0], 0.0, of.tracks.len()));
     let start = Instant::now();
     let heard = output(hear).unwrap().len() as f64 / 192_000.0 / (of.tracks.len() + edit.songs.len()) as f64;
     println!("{heard:.1} s of sound in {:.1} s, {} MB", start.elapsed().as_secs_f64(), taken());
@@ -880,6 +883,10 @@ fn sound_alone_is_listed_looked_at_and_copied_as_it_was_edited() {
     let path = dir.join("Sound 2026-12-24 08-00-00.wav");
     three_tones(&path);
     std::fs::write(dir.join("notes.txt"), b"no sound").unwrap();
+    // (One that was cut short by its recorder's end is a file like any other.)
+    std::fs::write(dir.join("Sound 2026-12-23 08-00-00.recording"), b"so far").unwrap();
+    assert_eq!(list_sounds(&dir, &Default::default()).len(), 2);
+    std::fs::remove_file(dir.join("Sound 2026-12-23 08-00-00.m4a")).unwrap();
     let listed = list_sounds(&dir, &Default::default());
     assert!(listed.len() == 1 && listed[0].sound && listed[0].path == path && list(&dir, &Default::default()).is_empty());
     assert_eq!(probe(&dir.join("notes.txt")), None);
@@ -948,4 +955,79 @@ fn sound_alone_plays_on_over_a_cut() {
     assert!((12..=13).contains(&places.len()) && places[0] == 0.0 && (0.36..1.5).contains(&took), "{took} {places:?}");
     assert!(places.windows(2).all(|w| w[0] < w[1]) && places.iter().all(|p| *p < 0.2 || *p >= 2.8));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// As xic records it: two programs, after both of them together.
+fn two_programs(path: &Path) {
+    let mut make = command("ffmpeg");
+    make.args(["-loglevel", "error"]);
+    for hertz in [330, 2200] {
+        make.args(["-f", "lavfi", "-i", &format!("aevalsrc='0.3*sin(2*PI*{hertz}*t)':s=48000:d=2")]);
+    }
+    make.args(["-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0[m]", "-map", "[m]", "-map", "0:a", "-map", "1:a"]);
+    for (k, name) in [ALL, "Spotify", "Discord"].into_iter().enumerate() {
+        make.args([format!("-metadata:s:a:{k}"), format!("handler_name={name}"), format!("-disposition:a:{k}"), if k == 0 { "default" } else { "0" }.into()]);
+    }
+    make.args(["-ac", "2", "-c:a", "pcm_s16le", "-f", "mp4"]).arg(path);
+    assert!(make.status().unwrap().success());
+}
+
+#[test]
+fn a_recording_of_sound_has_each_program_to_itself_and_all_of_them_for_others() {
+    let dir = dir("programs");
+    let path = dir.join("Sound 2026-12-25 08-00-00.m4a");
+    two_programs(&path);
+    let of = probe(&path).unwrap();
+    assert!(of.is_sound() && of.mixed && of.all && of.tracks == ["Spotify", "Discord"], "{of:?}");
+    let heard = |edit: &Edit, name: &str| {
+        let to = dir.join(name);
+        make(&path, edit, &to);
+        [330, 2200].map(|hertz| loud(&to, hertz))
+    };
+    // All of it is heard once, not once more in what they are together.
+    let both = heard(&Edit::none(&of), "both.mp3");
+    let whole = [330, 2200].map(|hertz| loud(&path, hertz));
+    assert!((0..2).all(|k| (both[k] - whole[k]).abs() < 1.0), "{both:?} {whole:?}");
+    for off in 0..2 {
+        let mut edit = Edit::none(&of);
+        edit.voices[off].on = false;
+        let [low, high] = heard(&edit, "one.mp3");
+        assert!((low - high) * [-1.0, 1.0][off] > 30.0, "{off}: {low} {high}");
+    }
+
+    // Each is listened to for its own wave and loudness, and played by itself.
+    let sound = sound::listen(&path, &of, false);
+    assert!(sound.waves.len() == 2 && sound.loud.len() == 2 && level::measure(&path, &of).len() == 2);
+    let own: Vec<i16> = {
+        let mut read = command("ffmpeg");
+        read.args(Edit::none(&of).hearing(&of, &path, 0.0, 2));
+        output(read).unwrap().as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect()
+    };
+    let rises = |side: usize| own.chunks(4).map(|f| f[side]).collect::<Vec<_>>().windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
+    assert!((640..680).contains(&rises(0)) && (4380..4420).contains(&rises(2)), "{} {}", rises(0), rises(2));
+
+    // Twice one after the other, without one of them.
+    let mut edit = Edit::none(&of);
+    assert!(edit.append((&path, &of), &path, &of) && !edit.together(&of).mixed);
+    edit.voices[1].on = false;
+    let [low, high] = heard(&edit, "joined.mp3");
+    assert!(low - high > 30.0, "{low} {high}");
+
+    // What only plays the first track, as the soundboard, hears all.
+    assert!(whole.iter().all(|l| *l > -25.0), "{whole:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn only_what_xic_recorded_has_a_first_track_that_is_not_a_program_s() {
+    let v = |name: &str, others: u8, video: &str| {
+        let track = |name: &str, on: u8| format!(r#"{{"codec_type":"audio","codec_name":"pcm_s16le","tags":{{"handler_name":"{name}"}},"disposition":{{"default":{on}}}}}"#);
+        probed(&format!(r#"{{"streams":[{video}{},{}],"format":{{"duration":"3.5","size":"9"}}}}"#, track(name, 1), track("Spotify", others))).unwrap()
+    };
+    let of = v(ALL, 0, "");
+    assert!(of.mixed && of.all && of.tracks == ["Spotify"]);
+    let video = r#"{"codec_type":"video","width":64,"height":48,"avg_frame_rate":"60/1"},"#;
+    for of in [v("Discord", 0, ""), v(ALL, 1, ""), v(ALL, 0, video)] {
+        assert!(!of.mixed && of.tracks.len() == 2 && of.stream(1) == 1, "{of:?}");
+    }
 }

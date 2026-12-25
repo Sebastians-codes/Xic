@@ -107,6 +107,7 @@ impl Edit {
         Source {
             length: self.shots.iter().map(Shot::lasts).sum(),
             tracks: self.tracks(),
+            mixed: false,
             plain: true,
             rate: self.shots.iter().map(|s| s.of.rate).max().unwrap_or(own.rate),
             bytes: self.shots.iter().map(share).sum::<f64>() as u64,
@@ -477,9 +478,10 @@ impl Edit {
 
     /// The track `k` from `since` on as `[out]`, silent where a file has none.
     /// To ffmpeg the first of `inputs` is its input `first`.
-    pub fn track(&self, inputs: &[Input], first: usize, since: f64, k: usize, out: &str) -> String {
+    pub fn track(&self, of: &Source, inputs: &[Input], first: usize, since: f64, k: usize, out: &str) -> String {
         const ALIKE: &str = "aformat=sample_rates=48000:sample_fmts=fltp:channel_layouts=stereo";
         if self.shots.is_empty() {
+            let k = of.stream(k);
             return format!("[{first}:a:{k}]aresample=48000,aformat=channel_layouts=stereo[{out}];");
         }
         let mut graph = String::new();
@@ -497,7 +499,7 @@ impl Edit {
                 add(silence(input.begins - at));
             }
             let lasts = input.lasts.unwrap_or(0.0);
-            let own = input.shot.and_then(|s| s.lanes.iter().position(|l| *l == k));
+            let own = input.shot.and_then(|s| Some(s.of.stream(s.lanes.iter().position(|l| *l == k)?)));
             add(match own {
                 Some(own) => {
                     let evened = match input.shot.map_or(1.0, |s| self.evened(s)) {

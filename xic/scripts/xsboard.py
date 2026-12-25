@@ -253,4 +253,4 @@ class User(xlip.Xlip):
 
 
 if __name__ == "__main__":
-    xlip.drive("xsboard", User, ["sounds", "pressed", "edited", "together"], prepare)
+    xlip.drive("xsboard", User, ["sounds", "pressed", "edited", "together", "alone"], prepare)

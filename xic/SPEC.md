@@ -163,13 +163,15 @@ the M2 layout spec and the default `config.rs`.
   the press; choosing one in xlip switches it on.
 - The record key's panel has a tile for it as well: all that is heard is then
   recorded until that ends as other recordings do, only not by the lock.
-- All programs are together on it, and the microphone only with
-  `sound-microphone` on. That one is apart from clips' as it would always
-  listen, and some headsets sound worse while their microphone is open.
-- It is a WAV file in `~/Music/Recordings`, named by the time, where xlip finds
-  it among the songs to put under a video. A recording is a whole file at any
-  moment, up to the last second, and ends by itself after six hours or with the
-  disk nearly full.
+- Each program is on a track of its name, up to six and "Others" for the rest,
+  and the microphone on its own, only with `sound-microphone` on. That one is
+  apart from clips' as it would always listen, and some headsets sound worse
+  while their microphone is open. Before them is a track of all together, which
+  is what other players play; with one program there is only that, by its name.
+- It is an M4A file in `~/Music/Recordings`, named by the time, where xlip has
+  it to edit, each program for itself, or to put under a video. A recording
+  that is cut short is kept up to the last second, and one ends by itself after
+  twelve hours or with the disk nearly full.
 - What is saved begins with the first sound there is. Without any nothing is
   saved, and a message says so. No sound server, or a new one: it is tried
   again every five seconds.

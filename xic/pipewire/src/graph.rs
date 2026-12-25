@@ -160,6 +160,11 @@ impl Graph {
         }
     }
 
+    /// Whether a stream that is there goes to this pair.
+    pub fn taken(&self, pair: u32) -> bool {
+        self.nodes.values().any(|node| node.pair == Some(pair))
+    }
+
     /// The microphone goes to this pair, or is not heard.
     pub fn listen(&mut self, pair: Option<u32>) {
         self.microphone = pair;
