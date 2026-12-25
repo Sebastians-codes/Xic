@@ -239,6 +239,13 @@ pub struct SetAnim {
     pub closing: bool,
 }
 
+/// How far from the top of a screen `screen_h` high the panel, `h` high, hangs
+/// at UI scale `s`: in the middle, or a little lower until it is all `open`.
+fn hang(screen_h: u32, h: u32, open: f32, s: f32) -> i32 {
+    let middle = (up(screen_h, s) as i32 - up(h, s) as i32) / 2;
+    middle + ((1.0 - open) * RISE * s).round() as i32
+}
+
 impl SetAnim {
     /// The animated value of control `key` heading for `target` (a new
     /// control starts there: nothing slides in from nowhere).
@@ -347,6 +354,8 @@ fn key_switch(t: Target) -> u32 {
         _ => 0,
     }
 }
+/// How far it rises as it opens.
+const RISE: f32 = 10.0;
 const KEY_OPEN: u32 = 3 << 24;
 const KEY_PART: u32 = 4 << 24;
 const KEY_FLASH: u32 = 5 << 24;
@@ -806,7 +815,7 @@ impl AppState {
             if d.drawn_h.is_some() {
                 d.surf.unmap();
                 d.drawn_h = None;
-                d.geom = None;
+                (d.geom, d.pos) = (None, None);
                 self.trim_due = true;
             }
             self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Nothing;
@@ -821,6 +830,7 @@ impl AppState {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
+        let screen_h = self.outs[i].screen().1;
         let (blur, frosted) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, shm, drop_hover_target, settings_anim, fade_mgr, .. } = self;
         let (Some(fonts), Some(shm)) = (fonts.as_ref(), shm.as_ref()) else { return };
@@ -839,23 +849,29 @@ impl AppState {
                 // and niri drops the layer with it: without this a reopened
                 // panel can land under windows.
                 layer.set_layer(Layer::Overlay);
-                // No anchors: layer-shell centres it.
-                layer.set_anchor(Anchor::empty());
+                // Hung from the top edge alone it is centred across, and how
+                // far down it hangs is a margin: it rises without a new picture.
+                layer.set_anchor(Anchor::Top);
                 layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
                 // Focused as it opens: Escape / Q close it straight away.
                 layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
                 layer.set_size(up(W + 2 * m, d.surf.sc()), up(h + 2 * m, d.surf.sc()));
             }
-            d.geom = Some(g);
+            (d.geom, d.pos) = (Some(g), None);
             d.surf.change = Change::Full;
+        }
+        // Opening: fades in, rising the last few px; closing: the reverse.
+        let open = settings_anim.peek(KEY_OPEN).unwrap_or(1.0);
+        let pos = (0, hang(screen_h, h + 2 * m, open, d.surf.sc()));
+        let moved = d.pos != Some(pos);
+        if let Some(layer) = d.surf.layer.as_ref().filter(|_| moved) {
+            layer.set_margin(pos.1, 0, 0, 0);
+            d.pos = Some(pos);
         }
         if d.surf.request_map() {
             return;
         }
         let hover = drop_hover_target.filter(|t| matches!(t, Target::Setting(..)));
-        // Opening: fades in, rising the last few px; closing: the reverse.
-        let open = settings_anim.peek(KEY_OPEN).unwrap_or(1.0);
-        let rise = ((1.0 - open) * 10.0).round() as u32;
         let drawn = layout(&view, hover, fonts, settings_anim, self.settings_scroll);
         self.settings_scroll = drawn.scroll;
         self.settings_page_h = drawn.content_h;
@@ -872,16 +888,16 @@ impl AppState {
         if open < 1.0 && fade_mgr.is_none() {
             fade(&mut items, open);
         }
-        crate::ui::scene::translate_items(&mut items, m, m + rise);
+        crate::ui::scene::translate_items(&mut items, m, m);
         let shift = |r: Rect| Rect::new(r.x + m, r.y + m, r.w, r.h);
         d.hits = drawn.hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
         // The page's rows draw clipped to their viewport (they scroll).
-        let page_clip = Rect::new(SIDE_W + m, PAD + TITLE_H + m + rise, W - SIDE_W, h - 2 * PAD - TITLE_H);
+        let page_clip = Rect::new(SIDE_W + m, PAD + TITLE_H + m, W - SIDE_W, h - 2 * PAD - TITLE_H);
         let input = vec![[m as i32, m as i32, W as i32, h as i32]];
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
-                match veiled {
+                match veiled || moved {
                     true => d.surf.recommit(qh, sid(i, Kind::Settings)),
                     false => d.surf.change = Change::Nothing,
                 }
@@ -889,7 +905,7 @@ impl AppState {
             }
             None => None,
         };
-        let frost = frosted.then(|| crate::app::rounded_rects(m as i32, (m + rise) as i32, W as i32, h as i32, 20.0, 20.0));
+        let frost = frosted.then(|| crate::app::rounded_rects(m as i32, m as i32, W as i32, h as i32, 20.0, 20.0));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let deco = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();

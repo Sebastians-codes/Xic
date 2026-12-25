@@ -487,3 +487,13 @@ fn settings_preview() {
     }
     std::fs::write(path, out).unwrap();
 }
+
+#[test]
+fn the_panel_hangs_in_the_middle_and_a_little_lower_until_it_is_open() {
+    assert_eq!(hang(1080, 720, 1.0, 1.0), 180);
+    assert_eq!(hang(1080, 720, 0.0, 1.0), 180 + RISE as i32);
+    assert_eq!(hang(1080, 720, 1.0, 1.5), 270);
+    assert!(hang(1080, 720, 0.4, 1.0) > hang(1080, 720, 0.8, 1.0));
+    // On a screen it is too high for, as much is missing above as below.
+    assert_eq!(hang(600, 720, 1.0, 1.0), -60);
+}

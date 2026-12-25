@@ -251,8 +251,8 @@ on the desktop fades in, one taken off rises as it fades out
 
 Where the compositor has `wp_alpha_modifier_v1`, a fade is its work: `Surf::veil`
 sends a factor and `Surf::recommit` commits it without a new picture, so that a
-large panel fades at every refresh without being drawn once more. xic fades the
-blur behind it as well. Elsewhere Settings fades as it is drawn, and menus and
+large panel fades at every refresh without being drawn once more. Settings rises
+by its margin alone, so it is drawn once. xic fades the blur behind it as well. Elsewhere Settings fades as it is drawn, and menus and
 applets go at once. One on its way out keeps the picture it had, takes no input
 (`Surf::let_through`), and is unmapped at the end. It is never made quite
 invisible before that: a compositor may hold back the frame callbacks of what
