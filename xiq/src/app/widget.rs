@@ -902,7 +902,11 @@ impl AppState {
         let w = self.widgets.get(wk, &self.outs[i].name).cloned();
         let w = w.filter(|_| self.outs[i].screen_w > 0);
         let Some(w) = w else {
-            // Not here (or nothing to show): unmap if it was shown.
+            // Not here (or nothing to show): unmap if it was shown, once it
+            // has faded out.
+            if self.applet_goes(i, wk, qh) {
+                return;
+            }
             let d = self.outs[i].drop_mut(wk);
             if d.drawn_h.is_some() {
                 d.surf.unmap();
@@ -984,6 +988,9 @@ impl AppState {
         let (dx, dy) = room.inset(pos);
         self.outs[i].drop_mut(wk).room = room;
         self.place_widget(i, wk, surf_g, pos, p.is_some() || w.top, qh);
+        // (One coming off the bar is there at once, where the panel was.)
+        let peels = p.is_some() && !w_kind.is_backdrop() && w_kind != W::Ws;
+        let shows = if peels { 1.0 } else { self.applet_shows(i, wk) };
 
         // Hover belongs to the widget under the pointer — not its mirror on
         // another monitor (the target is shared).
@@ -1035,7 +1042,7 @@ impl AppState {
         let scale_rect = |r: Rect| Rect::new(sz(r.x), sz(r.y), sz(r.w), sz(r.h));
         let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: scale_rect(h.area), track: scale_rect(h.track), target: h.target }).collect();
         let blur = self.blur();
-        let AppState { fonts, outs, shm, comp, .. } = self;
+        let AppState { fonts, outs, shm, comp, fade_mgr, .. } = self;
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let d = outs[i].drop_mut(wk);
         // Traced from the card itself (the detach morph's fillets too).
@@ -1051,12 +1058,16 @@ impl AppState {
         // (Sent first: a blur switched on / off changes nothing drawn, but
         // still needs a commit to apply.)
         let new_blur = d.surf.set_blur(blur.as_ref(), comp, qh, frost);
+        let veiled = d.surf.veil(fade_mgr.as_ref(), qh, shows);
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             _ if new_deco => None,
             Some(r) => Some(r), // (`present` covers the shadow's reach around it)
             None if new_blur => Some(Rect::new(0, 0, 0, 0)),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
-                d.surf.change = Change::Nothing;
+                match veiled {
+                    true => d.surf.recommit(qh, sid(i, wk)),
+                    false => d.surf.change = Change::Nothing,
+                }
                 return;
             }
             None => None,
@@ -1121,7 +1132,7 @@ impl AppState {
 
     /// Create / (re)configure widget `wk`'s surface on output `i` and move
     /// it to `pos` (margins; a move needs only a commit, no redraw).
-    fn place_widget(
+    pub(super) fn place_widget(
         &mut self,
         i: usize,
         wk: Kind,

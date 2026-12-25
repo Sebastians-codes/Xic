@@ -64,6 +64,9 @@ impl AppState {
             "ext_background_effect_manager_v1" => {
                 self.blur_mgr = Some(registry.bind(name, 1, qh, ()));
             }
+            "wp_alpha_modifier_v1" => {
+                self.fade_mgr = Some(registry.bind(name, 1, qh, ()));
+            }
             "zwp_relative_pointer_manager_v1" => {
                 self.rel_mgr = Some(registry.bind(name, 1, qh, ()));
             }

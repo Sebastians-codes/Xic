@@ -195,3 +195,21 @@ fn what_the_bars_show_is_asked_for_and_no_more() {
     app.bar_prefs.monitors.get_mut("A").unwrap().parts = Some(parts);
     assert_eq!(app.bar_topics(), Topics::NET);
 }
+
+#[test]
+fn the_bars_own_menu_has_the_place_of_what_hangs_there() {
+    let mut app = at_the_bar();
+    point(&mut app, Part::Net);
+    assert_eq!(open(&app), Some(Popup::Net));
+    app.show_menu(menu::Menu { widget: Kind::Bar, tray: false, picker: false, out: 0, x: 0, y: 0, out_of: 0 });
+    assert_eq!(open(&app), None, "though the pointer is there, and at once");
+    assert!(app.sys_hold_until.is_none());
+    assert!(app.bar_wants, "the bar stays under its menu");
+    app.close_menu();
+    point(&mut app, Part::Sound);
+    assert_eq!(open(&app), Some(Popup::Sound));
+    // One that was pinned is there for longer than a menu.
+    click(&mut app, Part::Sound);
+    app.show_menu(menu::Menu { widget: Kind::Bar, tray: false, picker: false, out: 0, x: 0, y: 0, out_of: 0 });
+    assert_eq!(open(&app), Some(Popup::Sound));
+}

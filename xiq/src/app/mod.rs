@@ -70,6 +70,9 @@ mod recording;
 mod notifs;
 mod wallpaper;
 mod carousel;
+mod fold;
+mod passing;
+mod veil;
 mod xlip;
 mod titles;
 mod dock;
@@ -104,6 +107,9 @@ pub struct AppState {
     /// whether it currently offers blur.
     pub blur_mgr: Option<wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1>,
     pub blur_ok: bool,
+    /// Shows surfaces fainter as a whole, where the compositor can (see
+    /// `veil`).
+    pub fade_mgr: Option<wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1>,
     /// Relative pointer, alive only during a widget drag.
     rel_ptr: Option<wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1>,
     /// Queue handle (to create the relative pointer when a drag starts).
@@ -233,6 +239,9 @@ pub struct AppState {
     w_drag: Option<widget::WidgetDrag>,
     /// A panel detaching into its widget: which widget, progress 0..1.
     w_anim: Option<(Kind, usize, crate::ui::anim::Tween)>,
+    /// Applets on their way in or out, and menus.
+    passing: Vec<passing::Passing>,
+    folds: fold::Folds,
     menu: Option<menu::Menu>,
     wdata: wdata::WData,
     /// The theme picker's state while open.
@@ -775,7 +784,7 @@ impl AppState {
         }
         let launcher = self.step_launcher(dt);
         let sys = self.step_sys(dt) | self.step_tuck(dt);
-        let widgets = self.step_widgets(dt) | self.step_wdata(dt) | self.step_notes(dt) | self.step_wallpaper_anim(dt);
+        let widgets = self.step_widgets(dt) | self.step_passing(dt) | self.step_menu(dt) | self.step_wdata(dt) | self.step_notes(dt) | self.step_wallpaper_anim(dt);
         if bar {
             self.dirty();
         }
@@ -870,6 +879,8 @@ impl AppState {
                 || self.launcher_active()
                 || self.sys_active()
                 || self.w_anim.is_some()
+                || !self.passing.is_empty()
+                || self.folds.active()
                 || self.notes_active()
                 || self.drag.is_some()
                 || self.w_drag.is_some())
@@ -889,6 +900,8 @@ impl AppState {
             || self.launcher_active()
             || self.sys_active()
             || self.w_anim.is_some()
+            || !self.passing.is_empty()
+            || self.folds.active()
             || self.wdata.active()
             || self.notes_active()
             || self.wallpaper_active()
@@ -922,6 +935,8 @@ impl AppState {
             ("launcher", self.launcher_active()),
             ("sys", self.sys_active()),
             ("w_anim", self.w_anim.is_some()),
+            ("passing", !self.passing.is_empty()),
+            ("menu", self.folds.active()),
             ("wdata", self.wdata.active()),
             ("frames_pending", self.frames_pending()),
         ];

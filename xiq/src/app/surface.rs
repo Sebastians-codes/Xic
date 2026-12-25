@@ -231,6 +231,9 @@ pub struct Surf {
     /// wl_surface for its lifetime), and the region last sent.
     pub(super) blur: Option<wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
     pub(super) blur_sent: Option<Vec<[i32; 4]>>,
+    /// What shows it fainter as a whole, and the factor it was given last (see
+    /// `veil`).
+    pub(super) veiled: Option<(wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1, u32)>,
     /// The shapes the blur region was last traced from, and that region.
     blur_shapes: Vec<crate::ui::scene::Item>,
     blur_traced: Vec<[i32; 4]>,
@@ -399,9 +402,10 @@ impl Surf {
             s.attach(None, 0, 0);
             s.commit();
         }
-        let (surface, layer, blur, scale) = (self.surface.take(), self.layer.take(), self.blur.take(), self.scale);
-        // (The blur object lives as long as the wl_surface: keep it.)
-        *self = Surf { surface, layer, blur, scale, change: Change::Nothing, ..Default::default() };
+        let (surface, layer, blur, veiled, scale) = (self.surface.take(), self.layer.take(), self.blur.take(), self.veiled.take(), self.scale);
+        // (The blur object lives as long as the wl_surface, and so do the
+        // fading one and its factor: keep them.)
+        *self = Surf { surface, layer, blur, veiled, scale, change: Change::Nothing, ..Default::default() };
     }
 
     /// Unmapped and about to show: commit without a buffer once so the
@@ -519,6 +523,23 @@ impl Surf {
         if self.scale > 0.0 { self.scale } else { 1.0 }
     }
 
+    /// Where it takes input, from its next commit on.
+    fn take_input(&mut self, comp: &WlCompositor, qh: &QueueHandle<AppState>, input: Vec<[i32; 4]>) {
+        let Some(surface) = self.surface.as_ref().filter(|_| self.input.as_ref() != Some(&input)) else { return };
+        let region = comp.create_region(qh, ());
+        for r in input.iter().filter(|r| r[2] > 0 && r[3] > 0) {
+            region.add(r[0], r[1], r[2], r[3]);
+        }
+        surface.set_input_region(Some(&region));
+        region.destroy();
+        self.input = Some(input);
+    }
+
+    /// Nowhere: clicks go to what is under it.
+    pub(super) fn let_through(&mut self, comp: &WlCompositor, qh: &QueueHandle<AppState>) {
+        self.take_input(comp, qh, Vec::new());
+    }
+
     /// Draw and commit a frame. `changed` is the region that differs from
     /// the previous frame (`None` = everything). `draw` gets the region it
     /// must repaint in this buffer — `changed` plus whatever this slot missed
@@ -581,15 +602,7 @@ impl Surf {
         draw(&mut buffers.view(slot).with_scale(s), clip);
         let wl = buffers.buffer(slot).clone();
 
-        if self.input.as_ref() != Some(&input) {
-            let region = comp.create_region(qh, ());
-            for r in input.iter().filter(|r| r[2] > 0 && r[3] > 0) {
-                region.add(r[0], r[1], r[2], r[3]);
-            }
-            surface.set_input_region(Some(&region));
-            region.destroy();
-            self.input = Some(input);
-        }
+        self.take_input(comp, qh, input);
         surface.attach(Some(&wl), 0, 0);
         surface.damage(changed.x as i32, changed.y as i32, changed.w as i32, changed.h as i32);
         if self.frame_cb.is_none() {

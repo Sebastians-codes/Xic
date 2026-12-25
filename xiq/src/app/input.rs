@@ -110,8 +110,14 @@ impl AppState {
         // Only the active output's surfaces open things (the pointer can be
         // on another output while this one's panels roll up).
         let on_active = self.pointer.is_none_or(|p| !p.kind.follows_bar() || p.out == self.active_out);
-        let sys_src = self.popup_wanted() && on_active;
-        let free = |app: &Self, kind| on_active && !app.popup_in_the_way(kind);
+        // The bar's own menu keeps it open, and has the place of its panels.
+        let menu = self.menu.is_some_and(|m| m.widget == Kind::Bar && m.out == self.active_out);
+        if menu {
+            (self.np_hold_until, self.cal_hold_until, self.sys_hold_until) = (None, None, None);
+            (self.np_src_was, self.cal_src_was, self.sys_src_was) = (false, false, false);
+        }
+        let sys_src = self.popup_wanted() && on_active && !menu;
+        let free = |app: &Self, kind| on_active && !menu && !app.popup_in_the_way(kind);
         let np_src = (self.np_zone_hover() || self.hover[Kind::Np.code()]) && free(self, Kind::Np);
         let cal_src = (self.date_hover() || self.hover[Kind::Cal.code()]) && free(self, Kind::Cal);
         // Hovering one droplet's trigger drops the others' grace holds.
@@ -135,7 +141,7 @@ impl AppState {
         // the rest of it — and the strip a tucked pill leaves — just shows
         // the pill. Once open, anywhere on the bar keeps it open.
         let bar_opens = self.hover[Kind::Bar.code()] && self.bar_hover_opens();
-        let any = on_active && (bar_opens || [Kind::Np, Kind::Cal, Kind::Sys].iter().any(|k| self.hover[k.code()]));
+        let any = menu || on_active && (bar_opens || [Kind::Np, Kind::Cal, Kind::Sys].iter().any(|k| self.hover[k.code()]));
         if any {
             self.latch_until = None;
         } else if self.any_was {
@@ -312,7 +318,7 @@ impl AppState {
             self.pointer = None;
         }
         let picking = self.drag.is_some_and(|d| matches!(d.target, Target::PickWheel | Target::PickValue | Target::PickAlpha));
-        if kind == Some(Kind::Menu) && self.w_drag.is_none() && !picking {
+        if kind == Some(Kind::Menu) && self.w_drag.is_none() && !picking && self.menu_up() {
             self.close_menu(); // moved off the menu
         }
         self.scroll_acc = 0.0;

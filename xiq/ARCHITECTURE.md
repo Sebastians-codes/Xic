@@ -40,6 +40,8 @@ app/          orchestration
   sources.rs  the services' fds in the main poll(); an ended one is dropped
   needs.rs    what the widgets on present monitors need; tick rate
   surface.rs  Kind/sid, Surf (buffers, frame pacing, damage), Out
+  veil.rs     a surface shown fainter as a whole, by the compositor
+  fold.rs     menus unrolling and rolling up; passing.rs: applets coming, going
   render.rs   surface creation, frames for every surface
   input.rs    pointer + the hover state machine
   control.rs  IPC command handling
@@ -239,6 +241,22 @@ compositor reports; a missing output falls back to the first connected
 one. Data flows only while a widget needs it: 2 s samples feed the
 graphs, the sys worker refreshes the network/BT/audio/power lists, and
 `parec` on the default monitor drives the audio level meter.
+
+## Coming and going
+
+Nothing appears or goes in one step. Panels unroll from what they hang from;
+menus unroll from the point they were opened at (`app/fold.rs`); an applet put
+on the desktop fades in, one taken off rises as it fades out
+(`app/passing.rs`).
+
+Where the compositor has `wp_alpha_modifier_v1`, a fade is its work: `Surf::veil`
+sends a factor and `Surf::recommit` commits it without a new picture, so that a
+large panel fades at every refresh without being drawn once more. xic fades the
+blur behind it as well. Elsewhere Settings fades as it is drawn, and menus and
+applets go at once. One on its way out keeps the picture it had, takes no input
+(`Surf::let_through`), and is unmapped at the end. It is never made quite
+invisible before that: a compositor may hold back the frame callbacks of what
+cannot be seen.
 
 ## Rendering: partial redraws
 

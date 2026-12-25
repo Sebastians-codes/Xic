@@ -822,7 +822,7 @@ impl AppState {
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let (blur, frosted) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, shm, drop_hover_target, settings_anim, .. } = self;
+        let AppState { fonts, outs, shm, drop_hover_target, settings_anim, fade_mgr, .. } = self;
         let (Some(fonts), Some(shm)) = (fonts.as_ref(), shm.as_ref()) else { return };
         let d = outs[i].drop_mut(Kind::Settings);
         if d.surf.surface.is_none() {
@@ -867,7 +867,9 @@ impl AppState {
             fade(&mut items[page_start..], turned);
             crate::ui::scene::translate_items(&mut items[page_start..], 0, ((1.0 - turned) * 14.0) as u32);
         }
-        if open < 1.0 {
+        // (By the compositor, blur and all; else as it is drawn.)
+        let veiled = d.surf.veil(fade_mgr.as_ref(), qh, open);
+        if open < 1.0 && fade_mgr.is_none() {
             fade(&mut items, open);
         }
         crate::ui::scene::translate_items(&mut items, m, m + rise);
@@ -879,12 +881,15 @@ impl AppState {
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
-                d.surf.change = Change::Nothing;
+                match veiled {
+                    true => d.surf.recommit(qh, sid(i, Kind::Settings)),
+                    false => d.surf.change = Change::Nothing,
+                }
                 return;
             }
             None => None,
         };
-        let frost = frosted.then(|| crate::app::rounded_rects(m as i32, m as i32, W as i32, h as i32, 20.0, 20.0));
+        let frost = frosted.then(|| crate::app::rounded_rects(m as i32, (m + rise) as i32, W as i32, h as i32, 20.0, 20.0));
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let deco = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();

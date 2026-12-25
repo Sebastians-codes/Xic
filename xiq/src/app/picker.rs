@@ -458,9 +458,7 @@ impl AppState {
         };
         let x = (cx - W as i32 / 2).clamp(0, (sw - W as i32).max(0));
         let y = (cy - 24).clamp(0, (sh - H as i32).max(0));
-        self.outs[m.out].drop_mut(Kind::Menu).pos = None; // new size
-        self.menu = Some(menu::Menu { picker: true, tray: false, x, y, ..m });
-        self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
+        self.show_menu(menu::Menu { picker: true, tray: false, x, y, out_of: fold::from(cy, y, H), ..m });
     }
 
     /// A press / drag on the picker at (x, y).

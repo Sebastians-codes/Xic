@@ -3,6 +3,7 @@
 //! opens under the pointer; it closes on a choice or when the pointer
 //! leaves it.
 
+use super::fold::from;
 use super::widget::{Preset, Widget};
 use super::*;
 use crate::ui::scene::{Align, HAlign, Item, Style};
@@ -414,6 +415,8 @@ pub struct Menu {
     pub out: usize,
     pub x: i32,
     pub y: i32,
+    /// How far down it, it was opened from: it unrolls from there.
+    pub out_of: u32,
 }
 
 impl AppState {
@@ -426,10 +429,7 @@ impl AppState {
         let sh = o.screen().1 as i32;
         let x = (x0 + px as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
         let y = (y0 + py as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
-        self.close_menu();
-        self.outs[out].drop_mut(Kind::Menu).pos = None; // re-send size (menus differ)
-        self.menu = Some(Menu { widget: wk, tray: false, picker: false, out, x, y });
-        self.outs[out].drop_mut(Kind::Menu).surf.change = Change::Full;
+        self.show_menu(Menu { widget: wk, tray: false, picker: false, out, x, y, out_of: from(y0 + py as i32, y, mh) });
     }
 
     /// A menu open while the pointer is on none of xiq's surfaces (on a
@@ -461,28 +461,16 @@ impl AppState {
         self.menu_away.map(|t| (t + wait).saturating_duration_since(Instant::now()))
     }
 
-    pub(super) fn close_menu(&mut self) {
-        if let Some(m) = self.menu.take() {
-            if let Some(o) = self.outs.get_mut(m.out) {
-                o.drop_mut(Kind::Menu).surf.change = Change::Full; // unmap
-            }
-        }
-    }
-
     /// Right-click on the bar of output `out` at bar-surface point (px, py).
     pub(super) fn open_bar_menu(&mut self, out: usize, px: f64, py: f64) {
         let Some(o) = self.outs.get(out) else { return };
-        let (mw, mh) = size(&Content::Bar, self.fonts.as_ref().unwrap());
+        let (mw, _) = size(&Content::Bar, self.fonts.as_ref().unwrap());
         // The bar surface is centred on the screen.
         let bar_w = o.bar.conf.map_or(o.screen_w, |(w, _)| w) as i32;
         let left = (o.screen_w as i32 - bar_w) / 2;
         let x = (left + px as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
         let y = (py as i32 + 8).max(0);
-        let _ = mh;
-        self.close_menu();
-        self.outs[out].drop_mut(Kind::Menu).pos = None;
-        self.menu = Some(Menu { widget: Kind::Bar, tray: false, picker: false, out, x, y });
-        self.outs[out].drop_mut(Kind::Menu).surf.change = Change::Full;
+        self.show_menu(Menu { widget: Kind::Bar, tray: false, picker: false, out, x, y, out_of: 0 });
     }
 
     /// An app's menu arrived (after a right-click on its tray icon): open
@@ -495,11 +483,8 @@ impl AppState {
         let sh = o.screen().1 as i32;
         let x = (sx as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
         let y = (sy as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
-        self.close_menu();
-        self.outs[out].drop_mut(Kind::Menu).pos = None;
         self.tray_menu = Some((key, entries));
-        self.menu = Some(Menu { widget: Kind::Sys, tray: true, picker: false, out, x, y });
-        self.outs[out].drop_mut(Kind::Menu).surf.change = Change::Full;
+        self.show_menu(Menu { widget: Kind::Sys, tray: true, picker: false, out, x, y, out_of: from(sy as i32, y, mh) });
     }
 
     /// Right-click on dock icon `k` (output `out`, surface point px, py).
@@ -532,11 +517,8 @@ impl AppState {
         }
         let x = x.clamp(0, (sw - mw as i32).max(0));
         let y = y.clamp(0, (sh - mh as i32).max(0));
-        self.close_menu();
         self.dock_menu_key = key.map(|(k, _)| k);
-        self.outs[out].drop_mut(Kind::Menu).pos = None;
-        self.menu = Some(Menu { widget: Kind::Dock, tray: false, picker: false, out, x, y });
-        self.outs[out].drop_mut(Kind::Menu).surf.change = Change::Full;
+        self.show_menu(Menu { widget: Kind::Dock, tray: false, picker: false, out, x, y, out_of: from(oy + py as i32, y, mh) });
     }
 
     /// Right-click on launcher row `row` (launcher-surface point px, py):
@@ -556,11 +538,8 @@ impl AppState {
         let x = (ox + px as i32 - NUDGE).clamp(0, (sw - mw as i32).max(0));
         let y = (oy + py as i32 - mh as i32 + NUDGE).clamp(0, (sh - mh as i32).max(0));
         let _ = pinned;
-        self.close_menu();
         self.dock_menu_key = Some(id);
-        self.outs[out].drop_mut(Kind::Menu).pos = None;
-        self.menu = Some(Menu { widget: Kind::Dock, tray: false, picker: false, out, x, y });
-        self.outs[out].drop_mut(Kind::Menu).surf.change = Change::Full;
+        self.show_menu(Menu { widget: Kind::Dock, tray: false, picker: false, out, x, y, out_of: from(oy + py as i32, y, mh) });
     }
 
     /// The open (or opening) dock menu's subject on monitor `out`.
@@ -801,6 +780,9 @@ impl AppState {
         let dock = self.dock.clone();
         let dock_menu = self.dock_menu(i);
         let Some(m) = shown else {
+            if self.menu_going(i, qh) {
+                return;
+            }
             let d = self.outs[i].drop_mut(Kind::Menu);
             if d.drawn_h.is_some() {
                 d.surf.unmap();
@@ -832,10 +814,15 @@ impl AppState {
         let wall_opts = self.wall_accent_options(i);
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
-        let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, shm, drop_hover_target, .. } = self;
-        let (Some(fonts), Some(shm)) = (fonts.as_ref(), shm.as_ref()) else { return };
+        let AppState { fonts, outs, drop_hover_target, .. } = self;
+        let Some(fonts) = fonts.as_ref() else { return };
         let d = outs[i].drop_mut(Kind::Menu);
+        // Another than the one that is there, elsewhere: that goes first, or
+        // it would show where this one is to be until this one is drawn.
+        if d.pos.is_none() && d.drawn_h.is_some() {
+            d.surf.unmap();
+            (d.drawn_h, d.geom) = (None, None);
+        }
         if d.surf.surface.is_none() {
             let id = sid(i, Kind::Menu);
             let surface = comp.create_surface(qh, id);
@@ -869,28 +856,7 @@ impl AppState {
         crate::ui::scene::translate_items(&mut items, dx, dy);
         let shift = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
         d.hits = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
-        let input = vec![[dx as i32, dy as i32, mw as i32, mh as i32]];
-        let changed = crate::ui::scene::damage(&d.surf.prev_items, &items, fonts);
-        if changed.is_none() && d.drawn_h.is_some() {
-            d.surf.change = Change::Nothing;
-            return;
-        }
-        let frost = frost_theme.then(|| crate::app::rounded_rects(dx as i32, dy as i32, mw as i32, mh as i32, 13.0, 13.0));
-        d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
-        // The theme's outline / shadow / glass rim, like the rest of xiq.
-        let deco = N::chrome_deco();
-        let mut dc = d.surf.deco.take_out();
-        let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Menu), input, changed, |b, clip| {
-            b.clipped(clip).fill(0);
-            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::NONE, fonts);
-            crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
-            dc.over(&mut b.clipped(clip), deco);
-        });
-        d.surf.deco = dc;
-        if committed {
-            d.drawn_h = Some(mh);
-            d.surf.prev_items = items;
-        }
+        self.menu_open(super::fold::Shown { out: i, items, card: Rect::new(dx, dy, mw, mh), out_of: m.out_of }, qh);
     }
 }
 
@@ -912,7 +878,7 @@ mod tests {
             let w = Widget { output: "A".into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 2, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
             app.widgets.0.insert((k, "A".into()), w.clone());
             let i = choices(&Content::Widget(wk, &w)).iter().position(|c| *c == Choice::Outline(0)).unwrap();
-            app.menu = Some(Menu { widget: wk, tray: false, picker: false, out: 0, x: 0, y: 0 });
+            app.menu = Some(Menu { widget: wk, tray: false, picker: false, out: 0, x: 0, y: 0, out_of: 0 });
             app.menu_choose(i as u8);
             assert_eq!(app.widgets.get(wk, "A").map(|w| w.outline), Some(0), "{k:?}: No outline");
         }
