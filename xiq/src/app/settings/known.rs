@@ -3,6 +3,7 @@
 //! is not here is shown under xic's own name on the Advanced page.
 
 use super::*;
+use crate::services::compositor::xic::theme::{BORDER, FADE};
 
 /// How a number is said.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,7 +42,7 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 12] = [
+const GROUPS: [Group; 11] = [
     (PAGE_WINDOWS, "Widths and space", &[
         number("default-width", "Width of a new window", "a share of the screen", Unit::Share, "column size"),
         row("presets", "Widths to switch between", "Mod+R goes through these", "column size presets"),
@@ -61,15 +62,7 @@ const GROUPS: [Group; 12] = [
         row("animations", "Animations", "windows glide, open and close softly", "motion"),
         number("animation-ms", "Opening and closing takes", "", MS, "animation speed duration"),
         number("spring-stiffness", "Speed of gliding", "higher arrives sooner", Unit::None, "spring stiffness animation scroll"),
-    ]),
-    (PAGE_LOOKS, "Frame around windows", &[
-        number("focus-ring-width", "Width", "around the window you are in", PX, "focus ring border frame"),
-        row("focus-ring", "Colour", "", "focus ring border frame accent"),
-        row("focus-ring-end", "Second colour", "the frame runs into this one", "focus ring gradient frame"),
-        number("focus-ring-angle", "Direction of the two", "", Unit::Of("\u{b0}"), "focus ring gradient frame angle"),
-        number("focus-ring-opacity", "Strength", "", Unit::Share, "focus ring opacity frame"),
-        number("focus-fade-ms", "Moves to another window in", "", MS, "focus ring fade frame"),
-        number("client-ring-width", "Width around the others", "", PX, "client ring border frame"),
+        number("focus-fade-ms", "The border comes along in", "to the window you go to, the shadow with it", MS, "focus ring fade frame"),
     ]),
     (PAGE_LOOKS, "Corners", &[
         number("corner-radius", "Round corners of windows", "", PX, "radius"),
@@ -112,11 +105,18 @@ const GROUPS: [Group; 12] = [
     (PAGE_XIC, "Drawing", &[
         row("overlay", "Let the screen's hardware help", "it mixes a video or a game in by itself, which saves power", "overlay plane"),
         row("direct-scanout", "Straight to the screen", "a full-screen window skips the drawing of the rest", "direct scanout"),
+        // (Apps have the border, which is not here.)
+        number("focus-ring-width", "Frame of xic's own test windows", "", PX, "focus ring border demo"),
     ]),
 ];
 
-/// Those that other pages see to: the night light and the screens.
+/// Those that other pages see to: the night light, the screens, and
+/// Settings → Theme with the one border, whose colours turn as xiq's do.
 const ELSEWHERE: [&str; 9] = ["night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "primary", "workspaces"];
+
+fn elsewhere(name: &str) -> bool {
+    ELSEWHERE.contains(&name) || BORDER.contains(&name) || name == FADE
+}
 
 /// A setting by its place in what xic told of, and what is known of it.
 pub type Told = (usize, Option<&'static Known>);
@@ -131,7 +131,7 @@ pub fn on(page: u8, told: &[crate::services::compositor::Setting]) -> Vec<(&'sta
         .map(|(_, name, all)| (*name, all.iter().filter_map(|k| Some((find(k.name)?, Some(k)))).collect()))
         .collect();
     if page == PAGE_XIC {
-        let known = |name: &str| ELSEWHERE.contains(&name) || GROUPS.iter().any(|(_, _, all)| all.iter().any(|k| k.name == name));
+        let known = |name: &str| elsewhere(name) || GROUPS.iter().any(|(_, _, all)| all.iter().any(|k| k.name == name));
         groups.push(("Everything else", (0..told.len()).filter(|&i| !known(&told[i].name)).map(|i| (i, None)).collect()));
     }
     groups.retain(|(_, rows)| !rows.is_empty());
@@ -144,12 +144,12 @@ mod tests {
 
     #[test]
     fn a_setting_is_on_one_page_and_an_unknown_one_on_the_advanced() {
-        let mut names: Vec<&str> = GROUPS.iter().flat_map(|(_, _, all)| all.iter().map(|k| k.name)).chain(ELSEWHERE).collect();
+        let mut names: Vec<&str> = GROUPS.iter().flat_map(|(_, _, all)| all.iter().map(|k| k.name)).chain(ELSEWHERE).chain(BORDER).collect();
         let all = names.len();
         names.sort();
         names.dedup();
         assert_eq!(names.len(), all);
-        let told = ["blur", "something-new", "scale", "gaps"].map(|name| crate::services::compositor::Setting { name: name.into(), value: "1".into(), takes: String::new(), shape: String::new(), default: None, kept: false });
+        let told = ["blur", "something-new", "scale", "gaps", "client-ring-width", FADE].map(|name| crate::services::compositor::Setting { name: name.into(), value: "1".into(), takes: String::new(), shape: String::new(), default: None, kept: false });
         let rows = |page| on(page, &told).into_iter().flat_map(|(_, rows)| rows.into_iter().map(|(i, _)| i)).collect::<Vec<_>>();
         assert_eq!((rows(PAGE_LOOKS), rows(PAGE_WINDOWS), rows(PAGE_XIC), rows(PAGE_GAMES)), (vec![0], vec![3], vec![1], vec![]));
     }

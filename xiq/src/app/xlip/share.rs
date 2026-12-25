@@ -74,7 +74,7 @@ fn heading(page: &mut Page, p: &Panel, clip: &Kept, days: Option<u64>, r: Rect) 
     }
     page.text(Rect::new(r.x, r.y, r.w - 40, 24), &shown, N::fg(), 18.0, HAlign::Left);
     let star = Rect::new(r.right() - 26, r.y - 1, 26, 26);
-    let color = if clip.starred { N::accent_solid() } else if page.over(Act::Star) { N::fg() } else { N::dot() };
+    let color = if clip.starred { N::accent() } else if page.over(Act::Star) { N::fg() } else { N::dot() };
     page.items.push(Item::Icon { rect: Rect::new(star.x + 4, star.y + 4, 18, 18), icon: Icon::Star, color });
     page.hit(star, star, Act::Star);
     let mut about: Vec<String> = when.into_iter().collect();

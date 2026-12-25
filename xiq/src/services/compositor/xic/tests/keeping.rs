@@ -103,25 +103,22 @@ fn accepts_a_focused_window_as_fullscreen_and_rejects_one_without_the_focus() {
     assert!(!fake.app.model.comp.fullscreen);
 }
 
-/// The length of each name set, its NUL counted.
-const THEMED: [(u16, Option<u32>); 3] = [(9, Some(11)), (9, Some(15)), (9, Some(14))];
-
 #[test]
 fn the_theme_is_set_once_and_again_when_it_changes() {
     let mut fake = two_windows();
     let backend = fake.app.backend.take().unwrap();
     let (ink, rose) = ([0x1c, 0x1c, 0x24, 0xff], [0xd8, 0x64, 0x7e, 0xff]);
-    backend.theme(rose, ink);
+    backend.theme(with_accent(rose), TURNS);
     assert_eq!(fake.asked(), [], "before xic has told its settings");
     fake.app.backend = Some(backend);
     fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done()]);
     fake.asked();
     let backend = fake.app.backend.take().unwrap();
-    backend.theme(ink, ink);
+    backend.theme(with_accent(ink), TURNS);
     assert_eq!(fake.asked(), THEMED);
-    backend.theme(ink, ink);
+    backend.theme(with_accent(ink), TURNS);
     assert_eq!(fake.asked(), []);
-    backend.theme(rose, ink);
+    backend.theme(with_accent(rose), TURNS);
     assert_eq!(fake.asked(), THEMED);
 }
 
@@ -132,12 +129,12 @@ fn a_theme_changed_while_locked_is_set_once_unlocked() {
     fake.asked();
     let backend = fake.app.backend.take().unwrap();
     let ink = [0x1c, 0x1c, 0x24, 0xff];
-    backend.theme(ink, ink);
+    backend.theme(with_accent(ink), TURNS);
     assert_eq!(fake.asked(), [], "xic takes no settings while locked");
     fake.app.backend = Some(backend);
     fake.tell(&[locked(0)]);
     fake.asked();
-    fake.app.backend.take().unwrap().theme(ink, ink);
+    fake.app.backend.take().unwrap().theme(with_accent(ink), TURNS);
     assert_eq!(fake.asked(), THEMED);
 }
 
@@ -183,21 +180,34 @@ fn what_is_saved_is_sent_again_once_unlocked() {
 }
 
 #[test]
-fn a_saved_colour_wins_over_the_theme_and_the_theme_is_never_saved() {
+fn a_saved_shadow_wins_over_the_theme_and_the_theme_is_never_saved() {
     let store = Store::new("themed");
     std::fs::create_dir_all(store.0.join("xiq")).unwrap();
-    std::fs::write(store.file(), r#"{"focus-ring":"ff0000"}"#).unwrap();
+    std::fs::write(store.file(), r#"{"shadow-colour":"ff0000"}"#).unwrap();
     let mut fake = store.start();
     let ink = [0x1c, 0x1c, 0x24, 0xff];
-    fake.tell(&[setting("focus-ring", "ff0000", "colour"), done()]);
-    // The saved ring, which is both ends, and the theme's shadows.
-    assert_eq!(fake.asked(), [THEMED[0], THEMED[2]]);
-    assert_eq!(store.held(), r#"{"focus-ring":"ff0000"}"#);
+    fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), setting("shadow-colour", "ff0000", "colour"), done()]);
+    // The saved one stands in the theme's place.
+    assert_eq!(fake.asked(), THEMED);
+    assert_eq!(store.held(), r#"{"shadow-colour":"ff0000"}"#);
     let mut backend = fake.app.backend.take().unwrap();
-    backend.forget_setting("focus-ring");
-    backend.theme(ink, ink);
+    backend.forget_setting("shadow-colour");
+    backend.theme(with_accent(ink), TURNS);
     assert_eq!(store.held(), "{}");
-    assert!(fake.asked().ends_with(&THEMED), "the theme has the ring again");
+    assert!(fake.asked().ends_with(&THEMED), "the theme has the shadow again");
+}
+
+/// The windows' border was a setting of xic's own once: what is left of that
+/// in the file is not to make it another than the bar's.
+#[test]
+fn an_earlier_border_that_was_saved_for_windows_alone_is_not_sent() {
+    let store = Store::new("border");
+    std::fs::create_dir_all(store.0.join("xiq")).unwrap();
+    std::fs::write(store.file(), r#"{"client-ring-width":"0","focus-ring":"ff0000","gaps":"6"}"#).unwrap();
+    let fake = store.start();
+    assert_eq!(fake.sent, [(SET, Some(5))], "the gaps alone");
+    assert!(!fake.app.backend.as_ref().unwrap().keeps("client-ring-width"));
+    assert_eq!(sent_on_connect(&store), [("gaps".to_string(), "6".to_string())]);
 }
 
 /// Sent again it would undo what `xic set` tried out since.

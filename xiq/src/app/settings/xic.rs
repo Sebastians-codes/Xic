@@ -139,6 +139,11 @@ fn said(value: &str, unit: Unit) -> String {
 
 fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let told = v.xic.as_deref().unwrap_or(&[]);
+    if c.page == PAGE_LOOKS {
+        c.group("Border");
+        c.push("Border of windows", "one with the bar's and the panels'", ("Theme\u{2026}", 90), Act::Page(PAGE_THEME));
+        c.also("focus ring frame outline line");
+    }
     for (group, rows) in known::on(c.page, told) {
         c.group(group);
         for (i, k) in rows {
@@ -217,7 +222,7 @@ fn row(c: &mut Ctx, v: &View, i: u8, s: &Setting, known: Option<&Known>) {
 /// A few colours to take one of, the one it has first where it is another.
 fn colours(c: &mut Ctx, i: u8, s: &Setting, reset: &dyn Fn(&mut Ctx, u32)) {
     let (y, now) = (c.y, bare(&s.value));
-    let themed = theme::NAMES.contains(&s.name.as_str());
+    let themed = s.name == theme::SHADOW;
     let (own, by_theme) = (!COLOURS.contains(&now.as_str()), themed && !s.kept);
     let mut x = X1 - COLOURS.len() as u32 * DOTS + (DOTS - DOT) - own as u32 * DOTS;
     let dots = own.then_some((None, now.as_str())).into_iter().chain(COLOURS.iter().enumerate().map(|(k, c)| (Some(k as u8), *c)));

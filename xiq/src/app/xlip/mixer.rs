@@ -102,7 +102,7 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         let bars = waves.as_ref().and_then(|w| w.get(k)).map_or(&[][..], |w| w.as_slice());
         let span = shape.span(of);
         let each = r.w as f32 / BARS as f32;
-        let color = if voice.on { N::accent_solid() } else { N::dot() };
+        let color = if voice.on { N::accent() } else { N::dot() };
         for n in (0..BARS).filter(|_| !bars.is_empty()) {
             let from = span.0 + n as f64 / BARS as f64 * span.length();
             let wide = span.length() / BARS as f64;
@@ -152,7 +152,7 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
 fn picked(page: &mut Page, part: Rect, (start, end): (bool, bool), fades: Option<[(bool, u32); 2]>, r: Rect) {
     // An end out of sight is not there to be pulled.
     let ends = [(start, part.x, Act::PartStart), (end, part.right(), Act::PartEnd)].into_iter().filter(|e| e.0).map(|e| (e.1, e.2));
-    let mut tint = N::accent_solid();
+    let mut tint = N::accent();
     tint[3] = 60;
     page.panel(Rect::new(part.x, r.y, part.w, r.h), tint, 4.0);
     for (k, (there, x)) in fades.into_iter().flatten().enumerate() {
@@ -168,7 +168,7 @@ fn picked(page: &mut Page, part: Rect, (start, end): (bool, bool), fades: Option
     }
     for (at, act) in ends {
         let wide = if page.over(act) { 6 } else { 4 };
-        page.panel(Rect::new(at.saturating_sub(wide / 2), r.y - 1, wide, r.h + 2), N::accent_solid(), 2.0);
+        page.panel(Rect::new(at.saturating_sub(wide / 2), r.y - 1, wide, r.h + 2), N::accent(), 2.0);
         page.hit(Rect::new(at.saturating_sub(6), r.y, 12, r.h), r, act);
     }
 }
@@ -186,7 +186,7 @@ fn head(page: &mut Page, name: &str, voice: &Voice, k: u8, r: Rect) {
     let track = Rect::new(switch.right() + 8, r.y, SLIDER, r.h);
     let (x, mid) = (track.x as f32, r.y as f32 + r.h as f32 / 2.0);
     let far = voice.volume as f32 / LOUDEST as f32 * track.w as f32;
-    let (fill, knob) = if voice.on { (N::accent_solid(), N::fg()) } else { (N::dot(), N::dim()) };
+    let (fill, knob) = if voice.on { (N::accent(), N::fg()) } else { (N::dot(), N::dim()) };
     page.items.push(Item::Pill { x, y: mid - 2.0, w: track.w as f32, h: 4.0, color: N::track() });
     // As it was recorded.
     page.panel(Rect::new(track.x + track.w / 2, r.y + r.h / 2 - 4, 1, 8), N::dot(), 0.0);

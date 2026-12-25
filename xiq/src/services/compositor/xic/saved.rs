@@ -9,9 +9,10 @@ use serde_json::{Map, Value};
 
 /// Whether `name` is kept here. The night light's are not: it saves its own
 /// (`nightlight.json`) and takes over what the page sets, and two owners would
-/// undo each other.
+/// undo each other. Nor is the border, which is the theme's; what an earlier
+/// xiq kept of it stays in the file, unused.
 pub(super) fn ours(name: &str) -> bool {
-    !name.starts_with("night-")
+    !name.starts_with("night-") && !super::theme::BORDER.contains(&name) && name != super::theme::FADE
 }
 
 /// The saved settings, and where. With no path nothing is read or written.

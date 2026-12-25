@@ -882,6 +882,8 @@ impl AppState {
                 || !self.passing.is_empty()
                 || self.folds.active()
                 || self.notes_active()
+                || self.tucking()
+                || self.wallpaper_active()
                 || self.drag.is_some()
                 || self.w_drag.is_some())
     }

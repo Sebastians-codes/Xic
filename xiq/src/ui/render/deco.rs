@@ -1,24 +1,26 @@
-//! Outline and drop shadow around a surface's background shape(s) — the
+//! Border and drop shadow around a surface's background shape(s) — the
 //! bar's notch and droplets, a card, the dock — whatever its silhouette.
 //!
 //! Both come from one coverage mask of the shapes, rendered at the buffer's
 //! pixel size (cached until the shapes, size or settings change):
-//! - outline: a ~1 px line just inside the silhouette's edge (the mask minus
-//!   its 1 px erosion), drawn over the content. Sides that sit on the
-//!   screen edge (`open`) get none: the shape continues off-screen.
+//! - border: a line just inside the silhouette's edge, drawn over the
+//!   content, in one colour or running from one to another across the
+//!   shapes. Sides that sit on the screen edge (`open`) get none: the shape
+//!   continues off-screen.
 //! - shadow: the mask moved down and blurred. It is put under the drawn
 //!   frame afterwards ([`Cache::over`]), by as much as each pixel's alpha
 //!   says the shapes leave of it, so it ends exactly at their edges. The
 //!   surface needs room for it ([`SHADOW_MARGIN`]).
 
-use super::fb::{premul, Buf};
+use super::fb::{premul, Buf, Rect};
 use super::font::FontSet;
+use crate::config::border::{Line, ANGLE};
 use crate::ui::scene::Item;
 
-/// How a surface is decorated: outline colour (straight RGBA) and shadow.
+/// How a surface is decorated: its border and its shadow.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Deco {
-    pub outline: Option<[u8; 4]>,
+    pub line: Option<Line>,
     pub shadow: bool,
     /// Frosted glass: a soft light rim inside the edge, brightest where the
     /// edge faces up (lit from above).
@@ -26,8 +28,16 @@ pub struct Deco {
 }
 
 impl Deco {
+    /// What is traced for one is right for the other: they differ in the
+    /// line's colours at most, which turn with each picture for a while as
+    /// the wallpaper changes.
+    fn traced_like(&self, other: &Deco) -> bool {
+        let width = |d: &Deco| d.line.map(|l| l.width);
+        (width(self), self.shadow, self.sheen) == (width(other), other.shadow, other.sheen)
+    }
+
     pub fn is_none(&self) -> bool {
-        self.outline.is_none() && !self.shadow && !self.sheen
+        self.line.is_none() && !self.shadow && !self.sheen
     }
 }
 
@@ -75,6 +85,8 @@ pub struct Cache {
     deco: Deco,
     open: Open,
     edge: Vec<(u32, u8)>,
+    /// What the shapes cover, which two colours run across.
+    bounds: Option<BBox>,
     shade: Vec<(u32, u8)>,
     sheen: Vec<(u32, u8)>,
     /// Reused scratch: the shapes' render and their coverage.
@@ -115,14 +127,14 @@ impl Cache {
             return;
         }
         let (w, h) = (b.stride, (b.px.len() as u32) / b.stride.max(1));
-        if self.key.as_slice() != shapes || self.size != (w, h) || self.scale != b.s || self.deco != deco || self.open != open {
+        if self.key.as_slice() != shapes || self.size != (w, h) || self.scale != b.s || !self.deco.traced_like(&deco) || self.open != open {
             self.edge.clear();
             self.shade.clear();
             self.sheen.clear();
             // The outline / glass rim: read the shapes back from the frame
             // once it's drawn (see `over`) — drawing them a second time cost
             // a frame's worth.
-            self.edge_pending = deco.outline.is_some() || deco.sheen;
+            self.edge_pending = deco.line.is_some() || deco.sheen;
             self.bg_alpha = shape_alpha(shapes);
             if deco.shadow {
                 // The shadow needs the shapes alone: a quarter-size render of
@@ -144,9 +156,9 @@ impl Cache {
             self.key = shapes.to_vec();
             self.size = (w, h);
             self.scale = b.s;
-            self.deco = deco;
             self.open = open;
         }
+        self.deco = deco;
     }
 
     /// The decoration last drawn with (a change needs a full redraw).
@@ -175,16 +187,29 @@ impl Cache {
             if let Some(bb) = cover_from_frame(b, w, h, self.bg_alpha, &mut self.cover) {
                 let sheen = deco.sheen.then_some(&mut self.sheen);
                 edge(&self.cover, w, h, self.open, bb, &mut self.edge, sheen);
+                // (Whole pixels: a line of one and a half is a blurred one.)
+                let wide = deco.line.map_or(1.0, |l| (l.width * self.scale).round());
+                if wide > 1.0 {
+                    self.edge.clear();
+                    band(&self.cover, (w, h), self.open, bb, wide, &mut self.edge);
+                }
+                self.bounds = Some(bb);
             }
         }
         if deco.shadow {
             shade_under(b, &self.shade, self.bg_alpha);
         }
         if deco.sheen {
-            paint(b, &self.sheen, premul([255, 255, 255, 255]));
+            let white = premul([255, 255, 255, 255]);
+            paint(b, &self.sheen, |_, _| white);
         }
-        if let Some(c) = deco.outline {
-            paint(b, &self.edge, premul(c));
+        if let (Some(line), Some(bb)) = (deco.line, self.bounds) {
+            if line.from == line.to {
+                let one = premul(line.from);
+                paint(b, &self.edge, |_, _| one);
+            } else {
+                paint(b, &self.edge, running(line, bb));
+            }
         }
     }
 }
@@ -236,22 +261,71 @@ impl Cache {
             self.text_key = texts.to_vec();
             self.text_size = key;
         }
-        paint(b, &self.text, premul([0, 0, 0, 255]));
+        let black = premul([0, 0, 0, 255]);
+        paint(b, &self.text, |_, _| black);
     }
 }
 
 /// The text shadow's darkness at full glyph coverage (after the blur).
 const TEXT_SHADOW_A: f32 = 0.9;
 
-/// `src` at each listed pixel's coverage, inside the buffer's drawable
-/// bounds.
-fn paint(b: &mut Buf, px: &[(u32, u8)], src: u32) {
+/// The colour that `src` has for a pixel at each listed one's coverage,
+/// inside the buffer's drawable bounds.
+fn paint(b: &mut Buf, px: &[(u32, u8)], src: impl Fn(u32, u32) -> u32) {
     let stride = b.stride.max(1);
     let mut u = b.unscaled();
     for &(i, c) in px {
         let (x, y) = (i % stride, i / stride);
         if x >= u.x0 && x < u.w && y >= u.y0 && y < u.h {
-            u.blend_cov(x, y, src, c);
+            u.blend_cov(x, y, src(x, y), c);
+        }
+    }
+}
+
+/// A line's colour at a pixel, running along [`ANGLE`] across `bb` as xic has
+/// it run across a window.
+fn running(line: Line, bb: BBox) -> impl Fn(u32, u32) -> u32 {
+    const STEPS: usize = 64;
+    let (sin, cos) = (ANGLE as f32).to_radians().sin_cos();
+    let (w, h) = ((bb.x1 - bb.x0 + 1) as f32, (bb.y1 - bb.y0 + 1) as f32);
+    let (cx, cy) = (bb.x0 as f32 + w / 2.0, bb.y0 as f32 + h / 2.0);
+    let reach = (cos.abs() * w + sin.abs() * h).max(1.0);
+    let colours: [u32; STEPS + 1] = std::array::from_fn(|k| {
+        let t = k as f32 / STEPS as f32;
+        let mixed = std::array::from_fn(|c| (f32::from(line.from[c]) * (1.0 - t) + f32::from(line.to[c]) * t).round() as u8);
+        premul(mixed)
+    });
+    move |x, y| {
+        let t = (cos * (x as f32 + 0.5 - cx) + sin * (y as f32 + 0.5 - cy)) / reach + 0.5;
+        colours[(t.clamp(0.0, 1.0) * STEPS as f32).round() as usize]
+    }
+}
+
+/// A line just inside the rounded rect `r`, over what is drawn there: for
+/// one that lies on a picture, where nothing tells its pixels from that.
+pub fn ring(b: &mut Buf, r: Rect, radius: f32, line: Line) {
+    let mut u = b.unscaled();
+    let (hw, hh) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
+    let radius = radius.min(hw).min(hh);
+    let (cx, cy) = (r.x as f32 + hw, r.y as f32 + hh);
+    let colour = running(line, BBox { x0: r.x, y0: r.y, x1: r.right().max(1) - 1, y1: r.bottom().max(1) - 1 });
+    let near = line.width.max(radius).ceil() as u32 + 1;
+    for y in r.y.max(u.y0)..r.bottom().min(u.h) {
+        let mut x = r.x.max(u.x0);
+        while x < r.right().min(u.w) {
+            // Straight across the middle, where no line is.
+            if x == r.x + near && y >= r.y + near && y + near < r.bottom() && r.w > 2 * near {
+                x = r.right() - near;
+                continue;
+            }
+            let (dx, dy) = (((x as f32 + 0.5 - cx).abs() - hw + radius), ((y as f32 + 0.5 - cy).abs() - hh + radius));
+            // How deep in it, below 0 outside.
+            let deep = radius - (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0));
+            let cover = (deep + 0.5).clamp(0.0, 1.0) * (line.width - deep + 0.5).clamp(0.0, 1.0);
+            if cover > 0.0 {
+                u.blend_cov(x, y, colour(x, y), (cover * 255.0) as u8);
+            }
+            x += 1;
         }
     }
 }
@@ -381,51 +455,25 @@ fn mask(shapes: &[Item], w: u32, h: u32, s: f32, fonts: &FontSet, px: &mut Vec<u
     bbox_of(m, w, h)
 }
 
-/// The inner edge, an even ~1 px line: how steeply coverage changes across
-/// each pixel (its gradient), kept inside the shape. Unlike "minus its
-/// erosion", it's as thick on curves and diagonals as on straight sides.
-/// Off the surface counts as outside, except on `open` sides (the shape
-/// goes on there) and above an open top's `top_row`.
-/// With `sheen`, also the glass rim: the same line, a little brighter where
-/// the edge faces up.
-fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>, mut sheen: Option<&mut Vec<(u32, u8)>>) {
+/// The mask, going on off an open side of the surface as it meets that edge
+/// (its row / column there extended outward), and nothing off a closed one:
+/// so a gap that narrows to the screen edge — between two droplets — is
+/// outlined right up to it, while a solid edge row gets no line.
+fn beyond(m: &[u8], (w, h): (u32, u32), open: Open) -> impl Fn(i64, i64) -> u8 + '_ {
     let (wi, hi) = (w as i64, h as i64);
     let top_row = (open.top_row as i64).min(hi - 1).max(0);
-    // Off an open side the shape carries on as it meets that edge (its
-    // row / column there extended outward); off a closed side, nothing. So
-    // a gap that narrows to the screen edge — between two droplets — is
-    // outlined right up to it, while a solid edge row gets no line.
-    let at = |x: i64, y: i64| -> f32 {
-        let (mut x, mut y) = (x, y);
+    move |x, mut y| {
         if open.top && y < top_row {
             y = top_row;
         }
-        if y < 0 {
-            if !open.top {
-                return 0.0;
-            }
-            y = 0;
-        }
-        if y >= hi {
-            if !open.bottom {
-                return 0.0;
-            }
-            y = hi - 1;
-        }
-        if x < 0 {
-            if !open.left {
-                return 0.0;
-            }
-            x = 0;
-        }
-        if x >= wi {
-            if !open.right {
-                return 0.0;
-            }
-            x = wi - 1;
-        }
-        m[(y * wi + x) as usize] as f32
-    };
+        let off = (y < 0 && !open.top) || (y >= hi && !open.bottom) || (x < 0 && !open.left) || (x >= wi && !open.right);
+        if off { 0 } else { m[(y.clamp(0, hi - 1) * wi + x.clamp(0, wi - 1)) as usize] }
+    }
+}
+
+/// Calls `f` for each pixel of `bb` that the shapes cover, but for what is
+/// solid all around.
+fn along_the_edge(m: &[u8], (w, h): (u32, u32), bb: BBox, mut f: impl FnMut(u32, u32, u8)) {
     let wu = w as usize;
     let full8 = |row: &[u8], x: usize| row.len() >= x + 8 && u64::from_ne_bytes(row[x..x + 8].try_into().unwrap()) == u64::MAX;
     for y in bb.y0..=bb.y1 {
@@ -446,26 +494,97 @@ fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>
             // gradient.
             let inside = c == 255 && x > 0 && y > 0 && x + 1 < w && y + 1 < h && m[i - 1] == 255 && m[i + 1] == 255 && m[i - wu] == 255 && m[i + wu] == 255;
             if c > 0 && !inside {
-                let (xi, yi) = (x as i64, y as i64);
-                let gx = (at(xi + 1, yi) - at(xi - 1, yi)) / 2.0;
-                let gy = (at(xi, yi + 1) - at(xi, yi - 1)) / 2.0;
-                let g = (gx * gx + gy * gy).sqrt();
-                let e = (2.0 * g * c as f32 / 255.0).min(255.0) as u8;
-                if e > 0 {
-                    out.push((i as u32, e));
-                    if let Some(sh) = sheen.as_deref_mut() {
-                        // Up-facing (the shape below, nothing above): gy > 0.
-                        let up = if g > 0.0 { (gy / g).max(0.0) } else { 0.0 };
-                        let v = (e as f32 * SHEEN_A * (0.35 + 0.65 * up)).round() as u8;
-                        if v > 0 {
-                            sh.push((i as u32, v));
-                        }
-                    }
-                }
+                f(x, y, c);
             }
             x += 1;
         }
     }
+}
+
+/// A line `wide` px just inside the shapes' edge, as wide round a corner as
+/// along a side: from each pixel the edge runs through inwards, to the
+/// pixels beside, as long as they are near enough to it.
+fn band(m: &[u8], (w, h): (u32, u32), open: Open, bb: BBox, wide: f32, out: &mut Vec<(u32, u8)>) {
+    /// Depths are kept in sixteenths of a pixel, one more than they are: 0
+    /// is a pixel not come to.
+    const FINE: f32 = 16.0;
+    let at = beyond(m, (w, h), open);
+    // (Only the pages that the line runs over are ever touched.)
+    let mut depth = vec![0u8; m.len()];
+    let mut found: Vec<u32> = Vec::new();
+    // Pixels to go on from, with the edge pixel each is measured from.
+    let mut front: Vec<(u32, u32, u32, u32, f32)> = Vec::new();
+    along_the_edge(m, (w, h), bb, |x, y, c| {
+        let (xi, yi) = (x as i64, y as i64);
+        let edge = c < 255 || [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|(dx, dy)| at(xi + dx, yi + dy) == 0);
+        if edge {
+            // How deep its middle lies in the shape.
+            let own = f32::from(c) / 255.0 - 0.5;
+            let i = y * w + x;
+            depth[i as usize] = (own.max(0.0) * FINE) as u8 + 1;
+            found.push(i);
+            front.push((x, y, x, y, own));
+        }
+    });
+    while !front.is_empty() {
+        let mut next = Vec::new();
+        for (x, y, ex, ey, own) in front {
+            for (nx, ny) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)].map(|(dx, dy)| (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))) {
+                if nx >= w || ny >= h || m[(ny * w + nx) as usize] == 0 {
+                    continue;
+                }
+                let (dx, dy) = (nx as f32 - ex as f32, ny as f32 - ey as f32);
+                let deep = (dx * dx + dy * dy).sqrt() + own;
+                let (i, kept) = (ny * w + nx, (deep.max(0.0) * FINE) as u8 + 1);
+                let had = depth[i as usize];
+                if deep < wide + 0.5 && (had == 0 || kept < had) {
+                    if had == 0 {
+                        found.push(i);
+                    }
+                    depth[i as usize] = kept;
+                    next.push((nx, ny, ex, ey, own));
+                }
+            }
+        }
+        front = next;
+    }
+    for i in found {
+        let deep = f32::from(depth[i as usize] - 1) / FINE;
+        let c = f32::from(m[i as usize]) * (wide + 0.5 - deep).clamp(0.0, 1.0);
+        if c >= 1.0 {
+            out.push((i, c as u8));
+        }
+    }
+}
+
+/// The inner edge, an even ~1 px line: how steeply coverage changes across
+/// each pixel (its gradient), kept inside the shape. Unlike "minus its
+/// erosion", it's as thick on curves and diagonals as on straight sides.
+/// Off the surface counts as outside, except on `open` sides (the shape
+/// goes on there) and above an open top's `top_row`.
+/// With `sheen`, also the glass rim: the same line, a little brighter where
+/// the edge faces up.
+fn edge(m: &[u8], w: u32, h: u32, open: Open, bb: BBox, out: &mut Vec<(u32, u8)>, mut sheen: Option<&mut Vec<(u32, u8)>>) {
+    let beyond = beyond(m, (w, h), open);
+    let at = |x: i64, y: i64| f32::from(beyond(x, y));
+    along_the_edge(m, (w, h), bb, |x, y, c| {
+        let (xi, yi) = (x as i64, y as i64);
+        let gx = (at(xi + 1, yi) - at(xi - 1, yi)) / 2.0;
+        let gy = (at(xi, yi + 1) - at(xi, yi - 1)) / 2.0;
+        let g = (gx * gx + gy * gy).sqrt();
+        let e = (2.0 * g * c as f32 / 255.0).min(255.0) as u8;
+        if e > 0 {
+            out.push((y * w + x, e));
+            if let Some(sh) = sheen.as_deref_mut() {
+                // Up-facing (the shape below, nothing above): gy > 0.
+                let up = if g > 0.0 { (gy / g).max(0.0) } else { 0.0 };
+                let v = (e as f32 * SHEEN_A * (0.35 + 0.65 * up)).round() as u8;
+                if v > 0 {
+                    sh.push((y * w + x, v));
+                }
+            }
+        }
+    });
 }
 
 /// The drop shadow from a 1/`Q` mask (`m`, `w4`×`h4`): moved down, blurred
@@ -582,8 +701,6 @@ fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horiz: b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::render::fb::Rect;
-
     /// The sparse list as a full w×h coverage map.
     fn dense(px: &[(u32, u8)], n: usize) -> Vec<u8> {
         let mut v = vec![0u8; n];
@@ -616,6 +733,70 @@ mod tests {
         assert_eq!(e[3], 0, "no line along the open top");
         assert_eq!(e[7 * 8 + 3], 255, "closed bottom outlined");
         assert_eq!(e[4 * 8 + 3], 0, "inside stays clear");
+    }
+
+    /// How much of a disc's pixels each step from its middle to its rim has.
+    #[test]
+    fn a_wide_line_is_as_wide_round_a_curve_as_along_a_side() {
+        let (w, h) = (120u32, 120u32);
+        let r = 40.0f32;
+        let from_middle = |i: usize| (((i as u32 % w) as f32 - 59.5).powi(2) + ((i as u32 / w) as f32 - 59.5).powi(2)).sqrt();
+        let disc: Vec<u8> = (0..(w * h) as usize).map(|i| ((r + 0.5 - from_middle(i)).clamp(0.0, 1.0) * 255.0) as u8).collect();
+        for wide in [2.0f32, 3.0, 6.0] {
+            let mut out = Vec::new();
+            band(&disc, (w, h), Open::NONE, bbox(&disc, w), wide, &mut out);
+            let line = dense(&out, disc.len());
+            for (i, &c) in line.iter().enumerate() {
+                let d = r - from_middle(i);
+                match c {
+                    _ if d > 0.7 && d < wide - 0.9 => assert!(c >= 240, "full {d} px in, of {wide}: {c}"),
+                    _ if d < -0.6 || d > wide + 0.9 => assert_eq!(c, 0, "none {d} px in, of {wide}"),
+                    _ => {}
+                }
+            }
+            // All of it together: a ring of that width.
+            let area: f32 = line.iter().map(|&c| f32::from(c) / 255.0).sum();
+            let ring = std::f32::consts::PI * (r * r - (r - wide) * (r - wide));
+            assert!((area / ring - 1.0).abs() < 0.06, "{area} for {ring}");
+        }
+    }
+
+    #[test]
+    fn a_wide_line_leaves_out_the_side_on_the_screens_edge() {
+        let (w, h) = (20u32, 20u32);
+        // A block from the top edge down, clear of the other sides.
+        let m: Vec<u8> = (0..400u32).map(|i| if (4..16).contains(&(i % 20)) && i / 20 < 15 { 255 } else { 0 }).collect();
+        let mut out = Vec::new();
+        band(&m, (w, h), Open::TOP, bbox(&m, w), 3.0, &mut out);
+        let line = dense(&out, 400);
+        let row = |y: usize| line[y * 20 + 4..y * 20 + 16].to_vec();
+        let sides = [255, 255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255];
+        assert_eq!((row(0), row(8), row(11)), (sides.to_vec(), sides.to_vec(), sides.to_vec()));
+        assert_eq!((row(12), row(14)), (vec![255; 12], vec![255; 12]), "three rows at the bottom");
+    }
+
+    #[test]
+    fn a_ring_lies_just_inside_a_rounded_rect_on_whatever_is_there() {
+        let mut px = vec![0xff000000u32; 100 * 60];
+        let white = Line { from: [255; 4], to: [255; 4], width: 2.0 };
+        ring(&mut Buf::new(&mut px, 100, 60, 100), Rect::new(10, 10, 80, 40), 16.0, white);
+        let at = |x: usize, y: usize| px[y * 100 + x] & 255;
+        assert_eq!([9, 10, 11, 12].map(|y| at(50, y)), [0, 255, 255, 0], "along the top");
+        assert_eq!([9, 10, 11, 12].map(|x| at(x, 30)), [0, 255, 255, 0], "down the left");
+        assert_eq!([47, 48, 49, 50].map(|y| at(50, y)), [0, 255, 255, 0], "along the bottom");
+        assert_eq!((at(10, 10), at(89, 49), at(50, 30)), (0, 0, 0), "not in the corners, nor the middle");
+        // The line's middle a pixel in from the arc, at 45 degrees.
+        let on_arc = 26.0 - 15.0 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!(at(on_arc as usize, on_arc as usize) > 200);
+    }
+
+    #[test]
+    fn two_colours_run_from_the_top_right_to_the_bottom_left() {
+        let line = Line { from: [255, 0, 0, 255], to: [0, 0, 255, 255], width: 1.0 };
+        let colour = running(line, BBox { x0: 10, y0: 10, x1: 109, y1: 59 });
+        assert_eq!((colour(109, 10), colour(10, 59)), (0xffff0000, 0xff0000ff));
+        let middle = colour(60, 35).to_be_bytes();
+        assert!(middle[1].abs_diff(middle[3]) < 12, "{middle:?}");
     }
 
     #[test]
@@ -661,7 +842,7 @@ mod tests {
         (0..110).map(|y| (px[y * 200 + 100] >> 24) as u8).collect()
     }
 
-    const SHADOW: Deco = Deco { outline: None, shadow: true, sheen: false };
+    const SHADOW: Deco = Deco { line: None, shadow: true, sheen: false };
 
     fn fonts() -> FontSet {
         let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
@@ -685,13 +866,14 @@ mod tests {
 
     #[test]
     fn redrawing_part_of_a_decorated_frame_gives_the_same_frame() {
-        let deco = Deco { outline: Some([255, 255, 255, 80]), shadow: true, sheen: true };
-        for alpha in [179, 80] {
+        let line = |width| Line { from: [255, 255, 255, 80], to: [255, 0, 0, 200], width };
+        for (alpha, width) in [(179, 1.0), (80, 1.0), (179, 4.0), (80, 4.0)] {
+            let deco = Deco { line: Some(line(width)), shadow: true, sheen: true };
             let (mut c, mut px) = (Cache::default(), vec![0u32; 200 * 110]);
             draw_card(&mut c, &mut px, alpha, deco, Rect::new(0, 0, 200, 110));
             let whole = px.clone();
             draw_card(&mut c, &mut px, alpha, deco, Rect::new(90, 30, 60, 60));
-            assert!(px == whole, "alpha {alpha}");
+            assert!(px == whole, "alpha {alpha}, a line of {width}");
         }
     }
 

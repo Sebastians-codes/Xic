@@ -162,6 +162,11 @@ impl Tween {
         self.to
     }
 
+    /// Seconds until it is there.
+    pub fn left(&self) -> f32 {
+        (1.0 - self.t) * self.dur
+    }
+
     pub fn to(&mut self, target: f32) {
         if target != self.to {
             self.from = self.value;

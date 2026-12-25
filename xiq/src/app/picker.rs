@@ -7,7 +7,8 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::config::Role;
+use crate::config::{border::Line, Role};
+use crate::services::compositor::Theme;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
 pub const W: u32 = 304;
@@ -246,6 +247,10 @@ pub fn wheel_at(x: f64, y: f64) -> (f32, f32) {
 }
 
 fn theme_file() -> Option<PathBuf> {
+    // (No test is to read or write the user's.)
+    if cfg!(test) {
+        return None;
+    }
     let base = std::env::var_os("XDG_STATE_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -280,7 +285,8 @@ pub fn load_theme() {
         }
     }
     N::set_bar_look(v["bar_look"].as_u64().unwrap_or(0) as u8);
-    N::set_outline_mode(v["outline"].as_u64().unwrap_or(0) as u8);
+    N::border::set_style(v["outline"].as_u64().unwrap_or(0) as u8);
+    N::border::set_width(v["border_width"].as_u64().map_or(1, |w| w.min(255) as u8));
     N::set_shadows(v["shadow"].as_bool().unwrap_or(false));
     N::set_frost_accents(v["frost_accents"].as_bool().unwrap_or(false));
     N::set_frost_contents(v["frost_contents"].as_bool().unwrap_or(false));
@@ -297,7 +303,8 @@ pub fn save_theme() {
     }
     let mut m: serde_json::Map<String, serde_json::Value> = Role::ALL.iter().map(|r| (r.key().to_string(), hex(r.get()).into())).collect();
     m.insert("bar_look".into(), N::bar_look().into());
-    m.insert("outline".into(), N::outline_mode().into());
+    m.insert("outline".into(), N::border::style().into());
+    m.insert("border_width".into(), N::border::width().into());
     m.insert("shadow".into(), N::shadows().into());
     m.insert("frost_accents".into(), N::frost_accents().into());
     m.insert("frost_contents".into(), N::frost_contents().into());
@@ -315,27 +322,27 @@ pub fn save_theme() {
 // writes a small file each includes (`~/.config/niri/xiq.kdl`,
 // `~/.config/hypr/xiq.lua`, both git-ignored), and has them reload it.
 
-/// The window border xiq's outline asks for: (active, inactive) colours as
-/// RRGGBBAA hex, or `None` for off. xiq's own outline (`deco_for`: the
-/// text colour at 22%, or the accent as drawn at 90%) at a little less, on
-/// every window alike: xiq draws its line just inside the edge, over its
-/// dark card, where it reads soft; the compositor draws a window's just
-/// outside, over the wallpaper, where the same colour stood out far more.
-fn border_colours(outline: u8, fg: Rgba, accent: Rgba) -> Option<(String, String)> {
-    let h = |c: Rgba, a: f32| format!("{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], (c[3] as f32 * a) as u8);
-    let c = match outline {
-        1 => h(fg, 0.2),
-        2 => h(accent, 0.8),
-        _ => return None,
-    };
-    Some((c.clone(), c))
+/// The border as a compositor draws it round every window: a little fainter,
+/// as it lies outside them on the wallpaper, where the same colour stands out
+/// more than inside xiq's dark cards.
+fn round_windows(line: Line) -> [String; 2] {
+    [line.from, line.to].map(|[r, g, b, a]| format!("{r:02x}{g:02x}{b:02x}{:02x}", (f32::from(a) * 0.89) as u8))
 }
 
-/// niri: the window border follows xiq's outline (off / subtle / accent),
-/// the window shadows its shadow switch.
-fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
-    let ring = match border_colours(outline, fg, accent) {
-        Some((a, i)) => format!("    focus-ring {{ off; }}\n    border {{\n        on\n        width 1\n        active-color \"#{a}\"\n        inactive-color \"#{i}\"\n    }}\n"),
+/// niri: the windows' border is the theme's, their shadows go by its shadow
+/// switch.
+fn niri_theme(line: Option<Line>, shadow: bool) -> String {
+    let ring = match line {
+        Some(line) => {
+            let [from, to] = round_windows(line);
+            let two = |which: &str| match from == to {
+                true => String::new(),
+                // (niri's 0 degrees are up, not to the right.)
+                false => format!("        {which}-gradient from=\"#{from}\" to=\"#{to}\" angle={}\n", N::border::ANGLE + 90),
+            };
+            let (width, active, inactive) = (line.width, two("active"), two("inactive"));
+            format!("    focus-ring {{ off; }}\n    border {{\n        on\n        width {width}\n        active-color \"#{from}\"\n        inactive-color \"#{from}\"\n{active}{inactive}    }}\n")
+        }
         None => "    focus-ring { off; }\n    border { off; }\n".to_string(),
     };
     let shadow = if shadow {
@@ -343,19 +350,18 @@ fn niri_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
     } else {
         "    shadow { off; }\n"
     };
-    format!("// Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; config.kdl includes it.\nlayout {{\n{ring}{shadow}}}\n")
+    format!("// Written by xiq (Settings → Theme: border, shadow, accent) — don't edit; config.kdl includes it.\nlayout {{\n{ring}{shadow}}}\n")
 }
 
-/// Hyprland: the same as niri — the active border from the outline, window
-/// shadows from the shadow switch.
-fn hypr_theme(outline: u8, shadow: bool, fg: Rgba, accent: Rgba) -> String {
-    let (size, active, inactive) = match border_colours(outline, fg, accent) {
-        Some((a, i)) => (1, format!("rgba({a})"), format!("rgba({i})")),
-        None => (0, "rgba(00000000)".to_string(), "rgba(00000000)".to_string()),
+/// Hyprland: the same as niri, in the first of two colours.
+fn hypr_theme(line: Option<Line>, shadow: bool) -> String {
+    let (size, colour) = match line {
+        Some(line) => (line.width, format!("rgba({})", round_windows(line)[0])),
+        None => (0.0, "rgba(00000000)".to_string()),
     };
     format!(
-        "-- Written by xiq (Settings → Theme: outline, shadow, accent) — don't edit; hyprland.lua loads it.\n\
-         hl.config({{\n    general = {{\n        border_size = {size},\n        col = {{ active_border = \"{active}\", inactive_border = \"{inactive}\" }},\n    }},\n\
+        "-- Written by xiq (Settings → Theme: border, shadow, accent) — don't edit; hyprland.lua loads it.\n\
+         hl.config({{\n    general = {{\n        border_size = {size},\n        col = {{ active_border = \"{colour}\", inactive_border = \"{colour}\" }},\n    }},\n\
          \x20   decoration = {{ shadow = {{ enabled = {shadow} }} }},\n}})\n"
     )
 }
@@ -376,19 +382,20 @@ impl AppState {
     pub(super) fn export_theme(&mut self) {
         self.theme_backend();
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
-        let accent = self.theme_accent();
-        // As xiq draws it: frosted with Settings → Theme's frosted accents.
-        let accent = if N::frost_accents() || N::frost_contents() { N::frosted(accent) } else { accent };
-        let fg = Role::Text.get();
+        // (No test is to write the user's.)
+        if cfg!(test) {
+            return;
+        }
+        let line = N::border::line_in(self.theme_accent());
         let hdir = home.join(".config/hypr");
-        if hdir.is_dir() && write_if_changed(&hdir.join("xiq.lua"), &hypr_theme(N::outline_mode(), N::shadows(), fg, accent)) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        if hdir.is_dir() && write_if_changed(&hdir.join("xiq.lua"), &hypr_theme(line, N::shadows())) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             let _ = std::process::Command::new("hyprctl").arg("reload").stdout(std::process::Stdio::null()).status();
         }
         let ndir = home.join(".config/niri");
         // (niri watches its included files: it reloads by itself — asking it
         // to as well popped a "Reloaded the configuration" toast each time.)
         if ndir.is_dir() {
-            write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(N::outline_mode(), N::shadows(), fg, accent));
+            write_if_changed(&ndir.join("xiq.kdl"), &niri_theme(line, N::shadows()));
         }
     }
 
@@ -406,7 +413,7 @@ impl AppState {
         if let Some(backend) = &self.backend {
             let wall = self.wall_colours(self.focused_out());
             let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
-            backend.theme(accent, Role::Background.get());
+            backend.theme(Theme::of(accent), self.colours_take(self.focused_out()));
         }
     }
 
@@ -525,6 +532,32 @@ mod tests {
     }
 
     #[test]
+    fn the_windows_of_niri_and_hyprland_have_the_themes_border() {
+        let (rose, sand) = ([0xd8, 0x64, 0x7e, 0xff], [0xd8, 0xa6, 0x64, 0xff]);
+        let one = Line { from: rose, to: rose, width: 3.0 };
+        let niri = niri_theme(Some(one), false);
+        assert!(niri.contains("width 3\n") && niri.contains("active-color \"#d8647ee2\"") && !niri.contains("gradient"), "{niri}");
+        let two = niri_theme(Some(Line { to: sand, ..one }), false);
+        for which in ["active", "inactive"] {
+            let line = format!("{which}-gradient from=\"#d8647ee2\" to=\"#d8a664e2\" angle=225\n");
+            assert!(two.contains(&line), "{two}");
+        }
+        assert!(niri_theme(None, false).contains("border { off; }"));
+        assert!(hypr_theme(Some(one), false).contains("border_size = 3,"));
+        assert!(hypr_theme(None, false).contains("border_size = 0,"));
+    }
+
+    /// `XIQ_NIRI_THEME=/path.kdl cargo test niri_reads -- --ignored`, then
+    /// `niri validate -c /path.kdl`.
+    #[test]
+    #[ignore]
+    fn niri_reads_the_theme() {
+        let Ok(path) = std::env::var("XIQ_NIRI_THEME") else { return };
+        let line = Line { from: [0xd8, 0x64, 0x7e, 0xff], to: [0xd8, 0xa6, 0x64, 0xff], width: 3.0 };
+        std::fs::write(path, niri_theme(Some(line), true)).unwrap();
+    }
+
+    #[test]
     fn layout_fits_and_has_all_controls() {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
         let fonts = FontSet::new(p(), p());
@@ -568,8 +601,9 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use wayland_client::protocol::wl_output::WlOutput;
 
-        /// What the compositor was told: a colour, or `None` for "again".
-        type Told = Arc<Mutex<Vec<Option<Rgba>>>>;
+        /// What the compositor was told to mark things with and how long to
+        /// take over it, or `None` for "again".
+        type Told = Arc<Mutex<Vec<Option<([Rgba; 2], u128)>>>>;
 
         #[derive(Default)]
         struct Recorder(Told, CompState);
@@ -590,8 +624,8 @@ mod tests {
             fn focus_workspace(&self, _: i64) {}
             fn focus_window(&self, _: &str) {}
             fn window_action(&self, _: &str, _: WinAction) {}
-            fn theme(&self, accent: Rgba, _: Rgba) {
-                self.0.lock().unwrap().push(Some(accent));
+            fn theme(&self, theme: Theme, over: std::time::Duration) {
+                self.0.lock().unwrap().push(Some((theme.marks, over.as_millis())));
             }
             fn theme_again(&self) {
                 self.0.lock().unwrap().push(None);
@@ -617,26 +651,27 @@ mod tests {
         #[test]
         fn a_new_wallpaper_colour_is_sent_once_at_the_start_of_its_fade() {
             let (mut app, told) = matched();
-            let end = app.wall_colours(0).unwrap().0;
+            let end = N::border::marks_in(app.wall_colours(0).unwrap().0);
             app.outs[0].wall.col_shown = Some(([1, 2, 3, 255], [1, 2, 3, 255]));
             app.step_colours(0.01);
             app.theme_backend();
             app.step_colours(10.0);
             app.theme_backend();
             let sent = told.lock().unwrap().clone();
-            assert!(sent.len() >= 2 && sent.iter().all(|c| *c == Some(end)), "{sent:?}, end {end:?}");
+            assert!(sent.iter().all(|c| c.is_some_and(|(c, _)| c == end)), "{sent:?}, end {end:?}");
             assert_eq!(sent.len(), 3, "once as the colours turn, without waiting for a tick");
+            assert!((330..=350).contains(&sent[0].unwrap().1), "over as long as xiq's own take: {sent:?}");
         }
 
         #[test]
         fn picking_an_accent_by_hand_sends_it_again() {
             let (mut app, told) = matched();
             app.pick_wall_accent(0, 1);
-            let second = app.wall_colours(0).unwrap().0;
-            assert_eq!(*told.lock().unwrap(), [None, Some(second)]);
+            let second = N::border::marks_in(app.wall_colours(0).unwrap().0);
+            assert_eq!(*told.lock().unwrap(), [None, Some((second, 150))]);
             told.lock().unwrap().clear();
             app.apply_color(Role::Primary, Role::Primary.get());
-            assert_eq!(*told.lock().unwrap(), [None, Some(second)]);
+            assert_eq!(*told.lock().unwrap(), [None, Some((second, 150))]);
         }
     }
 }

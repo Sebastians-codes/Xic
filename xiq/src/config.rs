@@ -238,10 +238,16 @@ pub const NIGHT_MAX: u32 = 6500;
 static ACCENT_RT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_be_bytes(FG));
 
 /// The accent as drawn: frosted (see-through, a touch lighter) when
-/// Settings → Theme's "Frosted accents" is on.
+/// Settings → Theme's "Frosted" has the accents in it.
 pub fn accent() -> Rgba {
     let c = accent_solid();
-    if frost_accents() || frost_contents() { frosted(c) } else { c }
+    if frosts_accents() { frosted(c) } else { c }
+}
+
+/// Accents are frosted wherever they are: the bar, the panels, the applets
+/// and the border, the windows' too. (Frosted contents have them in it.)
+pub fn frosts_accents() -> bool {
+    frost_accents() || frost_contents()
 }
 
 /// The theme's accent itself (never frosted).
@@ -285,31 +291,24 @@ pub fn set_snap(on: bool) {
     SNAP.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A frosted colour back to the plain one ([`frosted`] undone).
-pub fn unfrosted(c: Rgba) -> Rgba {
-    let drop = |v: u8| ((v as f32 - 255.0 * 0.32) / 0.68).round().clamp(0.0, 255.0) as u8;
-    [drop(c[0]), drop(c[1]), drop(c[2]), (c[3] as f32 / FROST_ALPHA).round().min(255.0) as u8]
-}
-
 /// Frosted contents: text, marks and accents frosted everywhere (whatever
 /// the background look).
 static FROST_CONTENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn frost_contents() -> bool {
-    FROST_CONTENTS.load(std::sync::atomic::Ordering::Relaxed) && !FROST_OFF.load(std::sync::atomic::Ordering::Relaxed)
+    FROST_CONTENTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Theme frosting doesn't apply to applets (they have their own, in their
-/// menu): off while one is drawn.
-static FROST_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// An applet is being drawn: its text lies on its own card.
+static ON_APPLET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Holds the theme's frosting off until dropped (an applet being drawn).
-pub struct ThemeFrostOff;
+/// Held while an applet is drawn.
+pub struct OnApplet;
 
-impl ThemeFrostOff {
+impl OnApplet {
     pub fn new() -> Self {
-        FROST_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
-        ThemeFrostOff
+        ON_APPLET.store(true, std::sync::atomic::Ordering::Relaxed);
+        OnApplet
     }
 
     /// The card the applet's secondary text lies on, as [`card_alpha`] has
@@ -323,10 +322,10 @@ impl ThemeFrostOff {
 /// whether it asks for blur.
 static APPLET_CARD: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
-impl Drop for ThemeFrostOff {
+impl Drop for OnApplet {
     fn drop(&mut self) {
         APPLET_CARD.store(0, std::sync::atomic::Ordering::Relaxed);
-        FROST_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+        ON_APPLET.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 pub fn set_frost_contents(on: bool) {
@@ -336,7 +335,7 @@ pub fn set_frost_contents(on: bool) {
 static FROST_ACCENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn frost_accents() -> bool {
-    FROST_ACCENTS.load(std::sync::atomic::Ordering::Relaxed) && !FROST_OFF.load(std::sync::atomic::Ordering::Relaxed)
+    FROST_ACCENTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn set_frost_accents(on: bool) {
     FROST_ACCENTS.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -434,7 +433,7 @@ pub fn dim() -> Rgba {
 /// What text is being drawn on: its alpha, and whether it asks for blur. An
 /// applet's card while one is drawn, else the bar family's background.
 fn text_ground() -> (u8, bool) {
-    if FROST_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+    if ON_APPLET.load(std::sync::atomic::Ordering::Relaxed) {
         let card = APPLET_CARD.load(std::sync::atomic::Ordering::Relaxed);
         ((card >> 1) as u8, card & 1 == 1)
     } else {
@@ -654,19 +653,11 @@ pub fn set_bar_look(l: u8) {
     BAR_LOOK.store(l.min(3), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Outline around xiq's own surfaces (bar, launcher, dock, wallpapers,
-/// settings): 0 off, 1 subtle (a faint line of the text colour), 2 accent.
-static OUTLINE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-/// Drop shadows under them.
-static SHADOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub const OUTLINES: [&str; 3] = ["Off", "Subtle", "Accent"];
+pub mod border;
 
-pub fn outline_mode() -> u8 {
-    OUTLINE.load(std::sync::atomic::Ordering::Relaxed)
-}
-pub fn set_outline_mode(m: u8) {
-    OUTLINE.store(m.min(2), std::sync::atomic::Ordering::Relaxed);
-}
+/// Drop shadows under xiq's own surfaces.
+static SHADOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn shadows() -> bool {
     SHADOWS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -674,24 +665,10 @@ pub fn set_shadows(on: bool) {
     SHADOWS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// An outline mode + shadow as drawn (the colours from the theme now).
-pub fn deco_for(outline: u8, shadow: bool, sheen: bool) -> crate::ui::render::deco::Deco {
-    let outline = match outline {
-        1 => Some(fg_alpha(0.22)),
-        2 => {
-            let mut c = accent();
-            c[3] = (c[3] as f32 * 0.9) as u8;
-            Some(c)
-        }
-        _ => None,
-    };
-    crate::ui::render::deco::Deco { outline, shadow, sheen }
-}
-
 /// How xiq's own surfaces are decorated (Settings → Theme).
 pub fn chrome_deco() -> crate::ui::render::deco::Deco {
     // (The glass rim comes with the Frosted look.)
-    deco_for(outline_mode(), shadows(), bar_look() == 3)
+    crate::ui::render::deco::Deco { line: border::line(), shadow: shadows(), sheen: bar_look() == 3 }
 }
 
 /// Frost where the compositor blurs (Settings → Theme).
@@ -780,7 +757,7 @@ fn through_look(look: u8, alpha: u8) -> u8 {
 /// The blur's frost makes the bar family's background thinner than the theme
 /// and look have it. Not under an applet, which is not of that family.
 fn blur_thins() -> bool {
-    blur_frosting() && look_alpha() > BLUR_ALPHA && !FROST_OFF.load(std::sync::atomic::Ordering::Relaxed)
+    blur_frosting() && look_alpha() > BLUR_ALPHA && !ON_APPLET.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The background the bar family is drawn with: the theme background

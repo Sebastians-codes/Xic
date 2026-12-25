@@ -660,7 +660,8 @@ mod bench {
         // only around what turned.
         use crate::ui::render::deco::{Cache, Open};
         const S: f32 = 1.45;
-        let deco = N::deco_for(1, false, true);
+        let line = N::border::Line { from: [225, 225, 225, 56], to: [225, 225, 225, 56], width: 1.0 };
+        let deco = crate::ui::render::deco::Deco { line: Some(line), shadow: false, sheen: true };
         let (mut dc, mut prev) = (Cache::default(), Vec::new());
         let mut steps = [std::time::Duration::ZERO; 7];
         let (w, h) = (354u32, 365u32);

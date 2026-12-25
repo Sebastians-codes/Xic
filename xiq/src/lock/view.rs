@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::config as N;
+use crate::config::border::Line;
 use crate::ui::render::fb::{Buf, Rect};
 use crate::ui::render::font::{Family, FontSet};
 use crate::ui::render::path::Icon;
@@ -122,11 +123,10 @@ fn blur_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horiz: 
 
 /// A frosted glass panel: a translucent fill, a faint rim and a brighter
 /// highlight along its top edge.
-fn glass(items: &mut Vec<Item>, r: Rect, radius: f32, k: f32, rim: [u8; 4]) {
+fn glass(items: &mut Vec<Item>, r: Rect, radius: f32, k: f32) {
     let mut fill = N::bg();
     fill[3] = 120;
     items.push(Item::Panel { rect: r, style: Style::default().bg(fill).radius(radius), tag: None });
-    items.extend(rim_ring(r, radius, rim, 1.2 * k));
     // The top highlight: a short bright line inset from the corners.
     let (x0, x1, y) = (r.x as f32 + radius, r.right() as f32 - radius, r.y as f32 + 1.0 * k);
     items.push(Item::Line { x0, y0: y, x1, y1: y, width: 1.0 * k, color: [255, 255, 255, 46] });
@@ -148,6 +148,8 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
     let px = |v: f32| (v * k).round() as u32;
     let cx = w / 2;
     let mut items: Vec<Item> = Vec::new();
+    // What has an edge, and the colour that tells of something there.
+    let mut rims: Vec<(Rect, f32, Option<[u8; 4]>)> = Vec::new();
     let text = |items: &mut Vec<Item>, r: Rect, s: &str, c: [u8; 4], size: f32, fam: Family, track: f32, ha: HAlign| {
         items.push(Item::Text { rect: r, text: s.to_string(), color: c, size, family: fam, tracking: track, halign: ha, valign: Align::Center, clip: true, tag: None });
     };
@@ -155,7 +157,7 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
 
     // Date over the clock.
     let top = (h as f32 * 0.22) as u32;
-    text(&mut items, Rect::new(0, top, w, px(30.0)), v.date, soft(N::accent_solid(), 0.9), 17.0 * k, Family::Sans, 4.0 * k, HAlign::Center);
+    text(&mut items, Rect::new(0, top, w, px(30.0)), v.date, soft(N::accent(), 0.9), 17.0 * k, Family::Sans, 4.0 * k, HAlign::Center);
     text(&mut items, Rect::new(0, top + px(26.0), w, px(190.0)), v.clock, N::fg(), 168.0 * k, Family::Sans, -2.0 * k, HAlign::Center);
 
     // The password pill, shaking sideways after a wrong one.
@@ -164,11 +166,12 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
     let shake = (v.shake * k).round() as i32;
     let pill = Rect::new((cx as i32 - pw as i32 / 2 + shake).max(0) as u32, py, pw, ph);
     let rim = match v.status {
-        Status::Wrong => soft(N::ERROR, 0.9),
-        Status::Checking => soft(N::accent_solid(), 0.8),
-        Status::Idle => [255, 255, 255, 34],
+        Status::Wrong => Some(soft(N::ERROR, 0.9)),
+        Status::Checking => Some(soft(N::accent(), 0.8)),
+        Status::Idle => None,
     };
-    glass(&mut items, pill, ph as f32 / 2.0, k, rim);
+    glass(&mut items, pill, ph as f32 / 2.0, k);
+    rims.push((pill, ph as f32 / 2.0, rim));
     if v.typed == 0 {
         let hint = if v.status == Status::Checking { "checking…" } else { "enter password" };
         text(&mut items, pill, hint, soft(N::fg(), 0.45), 16.0 * k, Family::Sans, 0.5 * k, HAlign::Center);
@@ -178,7 +181,7 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
         let row = shown * d + (shown - 1) * gap;
         let mut x = pill.x + pill.w.saturating_sub(row) / 2;
         let y = pill.y + (pill.h - d) / 2;
-        let c = if v.status == Status::Checking { soft(N::fg(), 0.5) } else { N::accent_solid() };
+        let c = if v.status == Status::Checking { soft(N::fg(), 0.5) } else { N::accent() };
         for _ in 0..shown {
             items.push(Item::Pill { x: x as f32, y: y as f32, w: d as f32, h: d as f32, color: c });
             x += d + gap;
@@ -186,7 +189,7 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
     }
     let note = match (v.status, v.caps) {
         (Status::Wrong, _) => Some(("wrong password — try again", soft(N::ERROR, 0.95))),
-        (_, true) => Some(("caps lock is on", soft(N::accent_solid(), 0.95))),
+        (_, true) => Some(("caps lock is on", soft(N::accent(), 0.95))),
         _ => None,
     };
     if let Some((s, c)) = note {
@@ -197,7 +200,8 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
     if let Some(song) = &v.song {
         let (cw, chh) = (px(440.0), px(88.0));
         let card = Rect::new(cx - cw / 2, h - px(150.0), cw, chh);
-        glass(&mut items, card, px(20.0) as f32, k, [255, 255, 255, 30]);
+        glass(&mut items, card, px(20.0) as f32, k);
+        rims.push((card, px(20.0) as f32, None));
         let a = px(60.0);
         let art = Rect::new(card.x + px(14.0), card.y + (chh - a) / 2, a, a);
         match song.art {
@@ -231,32 +235,42 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
         let below = (v.sessions.len() - 1 - at) as u32 * (bh + px(12.0));
         let r = Rect::new(w - bw - px(32.0), h - bh - px(32.0) - below, bw, bh);
         let hit = Hit::Session(at as u8);
-        let rim = if v.hover == Some(hit) { soft(N::accent_solid(), 0.8) } else { [255, 255, 255, 30] };
-        glass(&mut items, r, bh as f32 / 2.0, k, rim);
+        glass(&mut items, r, bh as f32 / 2.0, k);
+        rims.push((r, bh as f32 / 2.0, (v.hover == Some(hit)).then(|| soft(N::accent(), 0.8))));
         text(&mut items, r, label, soft(N::fg(), 0.8), 13.0 * k, Family::Sans, 0.5 * k, HAlign::Center);
         hits.push((r, hit));
     }
     crate::ui::scene::CpuRenderer::new(fonts).render(&items, b);
+    // The border everything has, or where that is off a thin line of light.
+    let light = [255, 255, 255, 32];
+    let line = N::border::line().unwrap_or(Line { from: light, to: light, width: 1.2 * k });
+    for (r, radius, told) in rims {
+        let line = told.map_or(line, |c| Line { from: c, to: c, ..line });
+        crate::ui::render::deco::ring(b, r, radius, line);
+    }
     hits
 }
 
-/// A thin ring around a pill / rounded rect: four straight sides and four
-/// quarter-circle corners.
-fn rim_ring(r: Rect, radius: f32, c: [u8; 4], width: f32) -> Vec<Item> {
-    let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
-    let rr = radius.min(r.h as f32 / 2.0).min(r.w as f32 / 2.0);
-    let hw = width / 2.0;
-    let pi = std::f32::consts::PI;
-    let h2 = pi / 2.0;
-    vec![
-        Item::Line { x0: x0 + rr, y0: y0 + hw, x1: x1 - rr, y1: y0 + hw, width, color: c },
-        Item::Line { x0: x0 + rr, y0: y1 - hw, x1: x1 - rr, y1: y1 - hw, width, color: c },
-        Item::Line { x0: x0 + hw, y0: y0 + rr, x1: x0 + hw, y1: y1 - rr, width, color: c },
-        Item::Line { x0: x1 - hw, y0: y0 + rr, x1: x1 - hw, y1: y1 - rr, width, color: c },
-        // Corners (0 = 12 o'clock, clockwise).
-        Item::Arc { cx: x0 + rr, cy: y0 + rr, r: rr - hw, width, start: -h2, sweep: h2, color: c },
-        Item::Arc { cx: x1 - rr, cy: y0 + rr, r: rr - hw, width, start: 0.0, sweep: h2, color: c },
-        Item::Arc { cx: x1 - rr, cy: y1 - rr, r: rr - hw, width, start: h2, sweep: h2, color: c },
-        Item::Arc { cx: x0 + rr, cy: y1 - rr, r: rr - hw, width, start: pi, sweep: h2, color: c },
-    ]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pixel in the middle of the password pill's upper edge.
+    fn edge(status: Status) -> [u32; 3] {
+        let (w, h) = (1920, 1080);
+        let v = View { main: true, clock: "12:00", date: "FRIDAY", typed: 0, status, caps: false, shake: 0.0, song: None, sessions: &["Switch to niri"], hover: None };
+        let mut px = vec![0u32; (w * h) as usize];
+        let hits = frame(&mut Buf::new(&mut px, w, h, w), &vec![0xff000000; (w * h) as usize], w, h, &v, &crate::widgets::tests::fonts());
+        assert_eq!(hits.len(), 1);
+        let p = px[((h as f32 * 0.56) as u32 * w + w / 2) as usize];
+        [p >> 16 & 255, p >> 8 & 255, p & 255]
+    }
+
+    #[test]
+    fn the_password_s_edge_is_the_border_and_red_after_a_wrong_one() {
+        let [r, g, b] = edge(Status::Idle);
+        assert!(r > 0 && r.abs_diff(g) < 24 && g.abs_diff(b) < 24, "{r} {g} {b}");
+        let [r, g, b] = edge(Status::Wrong);
+        assert!(r > 150 && r > g + 60 && r > b + 60, "{r} {g} {b}");
+    }
 }

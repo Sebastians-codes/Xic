@@ -321,6 +321,23 @@ trait Renderer {
 
 Swapping backends touches only `app.rs`/`shm.rs`, never the scene or DSL.
 
+## One border, one accent
+
+A line round something is `config::border`: a style and a width for the bar,
+panels, dock, launcher, applets, notifications, xlip, the lock and, through the
+`Backend` trait's `theme`, the windows. `chrome_deco()` has it for a surface,
+`border::line()` for anything else. Its width is in the screen's pixels whatever
+size the monitor's UI has. xic's settings for its ring are therefore not among
+its pages, and ones an older xiq saved are not sent. An applet can only be
+without the border, not have one of its own.
+
+Accents are drawn in `N::accent()`, which is frosted if the theme says so and is
+the monitor's own while it takes its wallpaper's colours. `accent_solid()` is for
+working out other colours. When a wallpaper changes, `step_colours` turns them
+over as long as it arrives, and xic is told that time (`colour-fade-ms`) with the
+colours. Both use the same curve (`Tween`'s sine, xic's `fades/tint.rs`): change
+one, change the other.
+
 ## Blur reality (Wayland constraint)
 
 A client cannot sample what's composited behind its surface. Frosted-glass
@@ -373,8 +390,8 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
   trusts; no fd of its own. Window order by focus is kept here. Locking is
   asked of xic (`lock`), since a locker xiq started would not be trusted, and
   `locked` is what the suspend waits for. Logging out is its `quit`. The
-  theme's accent and background set the colours of its ring and shadows
-  (`xic/theme.rs`), sent again after a restart of either and after unlock. xic's
+  theme's border and background set its ring and the colour of its shadows
+  (`xic/theme.rs`; see One border), sent again after a restart of either and after unlock. xic's
   live settings come over the same protocol and are pages of the settings
   panel (`app/settings/xic.rs`; see Settings). What was changed there is kept in `xic.json` (`xic/saved.rs`) and sent again like the theme,
   over which it wins.

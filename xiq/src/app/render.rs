@@ -126,6 +126,7 @@ impl AppState {
             N::set_wall_colours(self.outs[i].wall.col_shown);
             N::set_monitor_look(self.bar_prefs.of(&self.outs[i].name).look);
             let s = self.outs[i].ui_scale();
+            N::border::set_size(s);
             self.outs[i].bar.scale = s;
             let wall = Kind::Wall.drop_idx();
             for (k, d) in self.outs[i].drops.iter_mut().enumerate() {
@@ -177,6 +178,7 @@ impl AppState {
         }
         N::set_wall_colours(None);
         N::set_monitor_look(None);
+        N::border::set_size(1.0);
     }
 
     /// Panel `kind`'s background on monitor `i` as it is now (unrolled so

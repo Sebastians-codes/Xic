@@ -471,7 +471,7 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
         page.panel(at, if page.over(act) && !picked { [0, 0, 0, 120] } else { out }, 0.0);
         if picked {
             for x in [at.x, at.right().saturating_sub(2)] {
-                page.panel(Rect::new(x, r.y - 3, 2, r.h + 6), N::accent_solid(), 1.0);
+                page.panel(Rect::new(x, r.y - 3, 2, r.h + 6), N::accent(), 1.0);
             }
         }
         // How its sides meet, by name where there is room.
@@ -479,7 +479,7 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
         let set = cut.way != Way::Cut;
         let tag = if set && at.w >= 64 { (56, 20) } else { (14, 14) };
         let tag = Rect::new((at.x + at.w / 2).saturating_sub(tag.0 / 2), r.y + (r.h - tag.1) / 2, tag.0, tag.1);
-        page.panel(tag, if set || page.over(act) { N::accent_solid() } else { [255, 255, 255, 110] }, tag.h as f32 / 2.0);
+        page.panel(tag, if set || page.over(act) { N::accent() } else { [255, 255, 255, 110] }, tag.h as f32 / 2.0);
         if tag.w > 14 {
             page.text(tag, name, N::on_accent(), 11.0, HAlign::Center);
         }
@@ -488,7 +488,7 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     }
     for pace in &edit.paces {
         let at = Rect::intersect(part(pace.from, pace.to), part(edit.start, edit.end));
-        page.panel(Rect::new(at.x, r.bottom() - 5, at.w, 5), N::accent_solid(), 0.0);
+        page.panel(Rect::new(at.x, r.bottom() - 5, at.w, 5), N::accent(), 0.0);
         if at.w > 44 {
             let tag = Rect::new(at.x + (at.w - 40) / 2, r.y + (r.h - 18) / 2, 40, 18);
             page.panel(tag, [0, 0, 0, 170], 9.0);
@@ -496,12 +496,12 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
         }
     }
     if let Some((a, b)) = p.mark {
-        let mut tint = N::accent_solid();
+        let mut tint = N::accent();
         tint[3] = 110;
         page.panel(part(a.min(b), a.max(b)), tint, 0.0);
     }
     for at in [edit.start, edit.end].into_iter().filter(|at| span.holds(*at)) {
-        page.panel(Rect::new(x(at) - 3, r.y - 4, 6, r.h + 8), N::accent_solid(), 3.0);
+        page.panel(Rect::new(x(at) - 3, r.y - 4, 6, r.h + 8), N::accent(), 3.0);
     }
     if span.holds(p.at) {
         page.panel(Rect::new(x(p.at) - 1, r.y - 2, 2, r.h + 4), [255, 255, 255, 240], 1.0);
@@ -511,7 +511,7 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
         let far = |t: f64| (t / of.length * r.w as f64).round() as u32;
         let y = r.bottom() + 7;
         page.panel(Rect::new(r.x, y, r.w, 3), N::track(), 1.5);
-        page.panel(Rect::new(r.x + far(span.0), y, (far(span.1) - far(span.0)).max(6), 3), N::accent_solid(), 1.5);
+        page.panel(Rect::new(r.x + far(span.0), y, (far(span.1) - far(span.0)).max(6), 3), N::accent(), 1.5);
     }
     page.hit(r, r, Act::Strip);
 }

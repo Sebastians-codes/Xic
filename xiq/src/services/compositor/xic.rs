@@ -16,9 +16,8 @@ use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
-use super::{Backend, Cards, CompState, SessionAct, Setting, WinAction};
+use super::{Backend, Cards, CompState, SessionAct, Setting, Theme, WinAction};
 use crate::app::AppState;
-use crate::config::Rgba;
 use protocol::xic_shell_v1::{self, Event, XicShellV1};
 use saved::Saved;
 
@@ -68,8 +67,8 @@ struct Heard {
     locked: bool,
     /// The screen was unlocked: news for the backend, though no state changed.
     unlocked: bool,
-    /// The accent and background xic was last given colours of.
-    themed: Option<(Rgba, Rgba)>,
+    /// The theme xic was last given.
+    themed: Option<Theme>,
 }
 
 /// What the shell object hears, shared with whoever asks: the backend, and
@@ -327,11 +326,11 @@ impl Backend for Xic {
 
     fn forget_setting(&mut self, name: &str) {
         let default = self.settings.iter().find(|s| s.name == name).and_then(|s| s.default.clone());
-        let themed = theme::NAMES.contains(&name);
+        let themed = name == theme::SHADOW;
         match default {
             Some(value) => {
                 self.set_setting(name, &value);
-                // The theme, not the default, is to stand for its colours.
+                // The theme, not the default, is to stand for its colour.
                 match themed {
                     true => drop(self.untaken.remove(name)),
                     false => self.await_taken(name, &value),
@@ -340,30 +339,25 @@ impl Backend for Xic {
             None => drop(self.untaken.remove(name)),
         }
         self.saved.remove(name);
-        // The theme's colours take over again once xic has told of this.
+        // The theme's takes over again once xic has told of this.
         if themed {
             self.link.heard().themed = None;
         }
     }
 
-    fn theme(&self, accent: Rgba, background: Rgba) {
+    fn theme(&self, theme: Theme, over: Duration) {
         let mut heard = self.link.heard();
         // One that tells no ring cannot be set one, and a locked one drops
         // what is set: both are asked again later.
         let ring = heard.model.settings.iter().any(|s| s.name == "focus-ring");
-        if !ring || heard.locked || heard.themed == Some((accent, background)) {
+        if !ring || heard.locked || heard.themed == Some(theme) {
             return;
         }
-        heard.themed = Some((accent, background));
-        let colours = theme::colours(accent, background);
-        // What the user saved wins over the theme. The ring's colour is both
-        // its ends on xic, so a saved one leaves the far end alone too.
-        for (name, colour) in theme::NAMES.into_iter().zip(colours) {
-            let value = match self.saved.get(name) {
-                Some(saved) => saved.to_string(),
-                None if name == "focus-ring-end" && self.saved.get("focus-ring").is_some() => continue,
-                None => format!("{colour:06x}"),
-            };
+        heard.themed = Some(theme);
+        self.shell.set(theme::FADE.to_string(), over.as_millis().to_string());
+        for (name, value) in theme::settings(&theme) {
+            // What the user saved wins over the theme.
+            let value = self.saved.get(name).map_or(value, str::to_string);
             self.shell.set(name.to_string(), value);
         }
     }

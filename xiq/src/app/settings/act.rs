@@ -29,16 +29,14 @@ pub enum Act {
     BarLook(u8),
     Colours,
     Wallpapers,
-    /// Outline around xiq's surfaces: off / subtle / accent.
-    Outline(u8),
+    /// The border round everything, by its style.
+    Border(u8),
+    /// And how wide it is.
+    BorderWidth(u8),
     /// Drop shadows under them.
     Shadow,
-    /// Frosted (see-through) accents everywhere.
-    FrostAccents,
     /// Frame-rate cap: index into `N::FPS_CHOICES`.
     Fps(u8),
-    /// Frosted contents (text, marks, accents) everywhere.
-    FrostContents,
     /// Frost the bar family where the compositor blurs.
     FrostOnBlur,
     /// Lock after idle: index into `idle::LOCK_CHOICES`.
@@ -49,6 +47,8 @@ pub enum Act {
     BarStyle(u8),
     /// Show monitor k's page p (the sidebar).
     Nav(u8, u8),
+    /// Another page, from a row that says where something is.
+    Page(u8),
     /// Dragged applets snap (edges, the bar, each other).
     Snap,
     /// Frosting everywhere: off / accents / everything (contents).
@@ -225,15 +225,15 @@ impl Act {
             Act::Colours => (11, 0, 0),
             Act::Wallpapers => (12, 0, 0),
             Act::BarWs => (13, 0, 0),
-            Act::Outline(m) => (14, m, 0),
+            Act::Border(s) => (14, s, 0),
             Act::Shadow => (15, 0, 0),
-            Act::FrostAccents => (16, 0, 0),
+            Act::BorderWidth(w) => (16, w, 0),
             Act::Fps(k) => (17, k, 0),
-            Act::FrostContents => (18, 0, 0),
             Act::LockAfter(k) => (19, k, 0),
             Act::ScreensOff(k) => (20, k, 0),
             Act::BarStyle(s) => (21, s, 0),
             Act::Nav(k, p) => (24, k, p),
+            Act::Page(p) => (18, p, 0),
             Act::Snap => (25, 0, 0),
             Act::FrostOnBlur => (23, 0, 0),
             Act::Night => (26, 0, 0),
@@ -334,15 +334,15 @@ impl Act {
             11 => Act::Colours,
             12 => Act::Wallpapers,
             13 => Act::BarWs,
-            14 => Act::Outline(a),
+            14 => Act::Border(a),
             15 => Act::Shadow,
-            16 => Act::FrostAccents,
+            16 => Act::BorderWidth(a),
             17 => Act::Fps(a),
-            18 => Act::FrostContents,
             19 => Act::LockAfter(a),
             20 => Act::ScreensOff(a),
             21 => Act::BarStyle(a),
             24 => Act::Nav(a, b),
+            18 => Act::Page(a),
             25 => Act::Snap,
             23 => Act::FrostOnBlur,
             26 => Act::Night,

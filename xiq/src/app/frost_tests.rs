@@ -96,7 +96,7 @@ fn the_bar_frosts_while_the_compositor_offers_blur() {
     assert_eq!(N::menu_bg()[3], N::BLUR_ALPHA);
     assert_eq!(muted(), strength(N::MUTED_FROSTED));
     {
-        let _applet = N::ThemeFrostOff::new();
+        let _applet = N::OnApplet::new();
         assert_eq!(muted(), strength(N::MUTED), "an applet is not frosted");
     }
     // (Only this test turns the setting: it is every thread's.)

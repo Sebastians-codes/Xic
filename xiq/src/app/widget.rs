@@ -35,17 +35,14 @@ pub struct Widget {
     pub size: Option<(u32, u32)>,
     /// Background look: `LOOK_CARD`, `LOOK_GLASS` or `LOOK_CLEAR`.
     pub look: u8,
-    /// Outline: 0 off, 1 subtle, 2 accent (as Settings → Theme's).
-    pub outline: u8,
+    /// It has the border that everything has (Settings → Theme), where that
+    /// is on and there is a card for it.
+    pub border: bool,
     /// A drop shadow under the card.
     pub shadow: bool,
     /// Soft shadows behind the text; `None` = automatic (on where there's
     /// no card behind it: the Clear look, the Wave player).
     pub text_shadow: Option<bool>,
-    /// Frosted accents here (`None`: off — the theme's frosting is the shell's).
-    pub frost_accent: Option<bool>,
-    /// Frosted contents (all text and marks) here (`None`: off).
-    pub frost_contents: Option<bool>,
     /// Grouped applets (the same id, on the same monitor) move as one.
     pub group: Option<u32>,
     /// The compositor's blur behind the card; `None` = with the Frosted
@@ -235,11 +232,9 @@ impl Widgets {
                         mirror: w["mirror"].as_bool().unwrap_or(false),
                         scale: (w["scale"].as_f64().unwrap_or(1.0) as f32).clamp(SCALE_MIN, SCALE_MAX),
                         size: w["size"].as_array().and_then(|a| Some((a.first()?.as_u64()? as u32, a.get(1)?.as_u64()? as u32))),
-                        outline: w["outline"].as_u64().unwrap_or(0).min(2) as u8,
+                        border: w["border"].as_bool().unwrap_or(true),
                         shadow: w["shadow"].as_bool().unwrap_or(false),
                         text_shadow: w["text_shadow"].as_bool(),
-                        frost_accent: w["frost_accent"].as_bool(),
-                        frost_contents: w["frost_contents"].as_bool(),
                         group: w["group"].as_u64().map(|g| g as u32),
                         blur: w["blur"].as_bool(),
                     };
@@ -259,7 +254,7 @@ impl Widgets {
                     let v = serde_json::json!({
                         "output": w.output, "x": w.x, "y": w.y, "locked": w.locked, "top": w.top,
                         "style": w.style, "look": w.look, "mirror": w.mirror, "scale": w.scale, "size": w.size.map(|(a, b)| [a, b]),
-                        "outline": w.outline, "shadow": w.shadow, "text_shadow": w.text_shadow, "frost_accent": w.frost_accent, "frost_contents": w.frost_contents,
+                        "border": w.border, "shadow": w.shadow, "text_shadow": w.text_shadow,
                         "group": w.group, "blur": w.blur,
                     });
                     (format!("{}@{out}", k.key()), v)
@@ -464,7 +459,7 @@ impl AppState {
     /// before the drop, and start the detach animation.
     fn add_widget(&mut self, w: W, out: usize, x: i32, y: i32) {
         let name = self.outs[out].name.clone();
-        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+        let fresh = Widget { output: name.clone(), x, y: y + DETACH_DROP as i32, locked: false, top: false, style: 0, look: LOOK_CARD, mirror: false, scale: 1.0, size: None, border: true, shadow: false, text_shadow: None, group: None, blur: None };
         // Detached on this monitor before: everything as it was (design,
         // look, place, lock, layer).
         let widget = self.widgets.1.remove(&(w, name.clone())).map(|old| Widget { mirror: false, ..old }).unwrap_or(fresh);
@@ -894,9 +889,7 @@ impl AppState {
 
     pub(super) fn render_widget(&mut self, i: usize, wk: Kind, qh: &QueueHandle<AppState>) {
         let Kind::W(w_kind) = wk else { return };
-        // (Settings → Theme's frosting is for xiq's shell, not applets: they
-        // frost by their own menu options only.)
-        let frost_off = N::ThemeFrostOff::new();
+        let on_applet = N::OnApplet::new();
         // This monitor's own widget of this kind (a monitor that's gone
         // keeps its widgets for when it's back).
         let w = self.widgets.get(wk, &self.outs[i].name).cloned();
@@ -974,14 +967,14 @@ impl AppState {
         // (A see-through card of any look can have the blur too.)
         let frosted = w.blurred() && w.look != LOOK_CLEAR;
         // What its secondary text is made to read on.
-        frost_off.on_card(N::card_alpha(w.look, N::bg()[3], frosted), frosted);
+        on_applet.on_card(N::card_alpha(w.look, N::bg()[3], frosted), frosted);
         let p = self.w_anim.as_ref().filter(|(k, o, _)| *k == wk && *o == i).map(|(_, _, t)| t.value());
         let pos = (w.x, w.y - detach_lift(p.unwrap_or(1.0)));
         // Detaching happens in front (it peels off the bar), then it
         // settles onto its layer.
-        // Outline / drop shadow (its right-click menu); the shadow needs room
-        // around the card.
-        let deco = N::deco_for(w.outline, w.shadow, w.look == LOOK_FROST);
+        // The border, unless its right-click menu has it off, and its own
+        // drop shadow, which needs room around the card.
+        let deco = crate::ui::render::deco::Deco { line: N::border::line().filter(|_| w.border), shadow: w.shadow, sheen: w.look == LOOK_FROST };
         let margin = if w.shadow { sz(crate::ui::render::deco::SHADOW_MARGIN) } else { 0 };
         let surf_g = crate::bar::nowplaying::Geom { h: gs.h + margin, ..gs };
         let room = Room::of(gs.w, gs.h, sz(F), w.shadow);
@@ -1014,24 +1007,6 @@ impl AppState {
                 crate::widgets::build(w_kind, w.style, g.body_w, g.h, &crate::widgets::Ctx { hover: hov, ws: &ws, ..self.widget_ctx() })
             }
         };
-        // Frosted contents here when this applet differs from the theme's
-        // setting: every mark frosted (or back to plain), background aside.
-        let contents = w.frost_contents.unwrap_or(N::frost_contents());
-        if contents != N::frost_contents() {
-            crate::ui::scene::map_colors(&mut items, |c| if contents { N::frosted(c) } else { N::unfrosted(c) });
-        }
-        // Frosted accents here when this applet differs from the theme's
-        // setting: swap the accent (any alpha) for its frosted version, or
-        // back.
-        let frost = w.frost_accent.unwrap_or(N::frost_accents());
-        if frost != N::frost_accents() {
-            let solid = N::accent_solid();
-            let fro = N::frosted(solid);
-            let (from, to, k) = if frost { (solid, fro, N::FROST_ALPHA) } else { (fro, solid, 1.0 / N::FROST_ALPHA) };
-            crate::ui::scene::map_colors(&mut items, |c| {
-                if c[..3] == from[..3] { [to[0], to[1], to[2], (c[3] as f32 * k).round().min(255.0) as u8] } else { c }
-            });
-        }
         card(&mut items, p.unwrap_or(1.0));
         // Text shadow: as set, else wherever no card sits behind the text.
         let text_shadow = w.text_shadow.unwrap_or(crate::app::menu::text_shadow_auto(w_kind, &w));
@@ -1225,7 +1200,7 @@ mod tests {
         let mut o = Out::new(<wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade()));
         (o.name, o.screen_w, o.geom_w, o.geom_h) = ("A".into(), 1920, 1920, 1080);
         app.outs.push(o);
-        let w = |x, y| Widget { output: "A".into(), x, y, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+        let w = |x, y| Widget { output: "A".into(), x, y, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, border: true, shadow: false, text_shadow: None, group: None, blur: None };
         // Two cards one above the other (touching), one far away.
         for (k, (x, y)) in [(W::Clock, (100, 100)), (W::Cal, (100, 306)), (W::Stats, (900, 600))] {
             app.widgets.0.insert((k, "A".into()), w(x, y));
@@ -1251,7 +1226,7 @@ mod tests {
 
     #[test]
     fn widgets_round_trip_json() {
-        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+        let w = |out: &str, x, style, mirror| Widget { output: out.into(), x, y: 20, locked: false, top: false, style, look: 1, mirror, scale: 1.0, size: None, border: true, shadow: false, text_shadow: None, group: None, blur: None };
         let ws = Widgets(
             [((W::Np, "OUT-A".into()), Widget { group: Some(7), blur: Some(true), ..w("OUT-A", -12, 3, false) }), ((W::Np, "OUT-B".into()), w("OUT-B", 40, 5, false))].into_iter().collect(),
             [((W::Cal, "OUT-A".into()), w("OUT-A", 5, 1, false))].into_iter().collect(),
@@ -1265,7 +1240,7 @@ mod tests {
 
     #[test]
     fn mirrored_edits_follow_but_others_dont() {
-        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+        let w = |out: &str, mirror| Widget { output: out.into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror, scale: 1.0, size: None, border: true, shadow: false, text_shadow: None, group: None, blur: None };
         let mut ws = Widgets::default();
         ws.0.insert((W::Stats, "A".into()), w("A", true));
         ws.0.insert((W::Stats, "B".into()), w("B", true));

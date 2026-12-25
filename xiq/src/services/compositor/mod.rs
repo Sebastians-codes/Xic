@@ -155,6 +155,24 @@ pub enum Style {
     Hint,
 }
 
+/// What a compositor takes from xiq's theme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme {
+    /// Round its windows (`None`: off).
+    pub border: Option<crate::config::border::Line>,
+    /// What it marks things with, from one side to the other.
+    pub marks: [Rgba; 2],
+    pub background: Rgba,
+}
+
+impl Theme {
+    /// The theme now, with this accent (the wallpaper's, where it is).
+    pub fn of(accent: Rgba) -> Self {
+        use crate::config::{bg, border};
+        Theme { border: border::line_in(accent), marks: border::marks_in(accent), background: bg() }
+    }
+}
+
 pub trait Backend {
     /// Short name for logs.
     fn name(&self) -> &'static str;
@@ -216,9 +234,10 @@ pub trait Backend {
     }
     /// Forgets what was saved for `name` and puts it back to its default.
     fn forget_setting(&mut self, _name: &str) {}
-    /// Gives a compositor drawn over the shell's own protocol the theme's
-    /// colours; the others read a file (`export_theme`).
-    fn theme(&self, _accent: Rgba, _background: Rgba) {}
+    /// Gives the theme to a compositor that is asked over a protocol; the
+    /// others read a file (`export_theme`). Its colours are to turn over that
+    /// long, as xiq's do.
+    fn theme(&self, _: Theme, _over: std::time::Duration) {}
     /// The theme's colours were picked by hand: the next `theme` sends them
     /// though they were sent before.
     fn theme_again(&self) {}

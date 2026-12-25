@@ -729,4 +729,23 @@ mod tests {
         }
         assert_eq!((d.live.scroll, d.live.power_sel), (1.0, 2.0));
     }
+
+    /// Nothing that moves by itself waits for an applet's slower beat.
+    #[test]
+    fn a_wallpaper_arriving_is_not_held_to_a_record_s_beat() {
+        let mut app = AppState::default();
+        let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::mem::forget(peer);
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        app.outs.push(Out::new(<wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade())));
+        app.wdata.spin_vel = 1.0;
+        for _ in 0..60 {
+            app.step_colours(0.05); // (until it rests on the theme's)
+        }
+        assert!(app.only_visualizer());
+        app.wall.match_colours = true;
+        app.outs[0].wall.colours = crate::services::wallpaper::palette(&[0xffe06020; 1000]);
+        app.step_colours(0.0);
+        assert!(!app.only_visualizer(), "its colours turn");
+    }
 }

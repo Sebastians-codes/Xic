@@ -41,16 +41,12 @@ pub enum Choice {
     LookAll,
     /// The compositor's blur behind it.
     Blur,
-    /// Outline: off / subtle / accent.
-    Outline(u8),
+    /// It has the border that everything has, or none.
+    Border,
     /// A drop shadow under the card.
     Shadow,
     /// Soft shadows behind the text.
     TextShadow,
-    /// Frosted (see-through) accents.
-    FrostAccent,
-    /// Frosted contents: all text and marks.
-    FrostContents,
     /// Show on every monitor (mirrored) / just this one.
     Mirror,
     /// Group with the applets it touches (they move as one) / ungroup.
@@ -200,8 +196,7 @@ fn rows(c: &Content) -> Vec<Row> {
             v.extend((0..super::widget::LOOKS.len() as u8).map(|l| Row::Item(Choice::Look(l))));
             v.extend([Row::Item(Choice::Blur), Row::Item(Choice::LookAll), Row::Item(Choice::Accent), Row::Sep]);
             v.push(head("edges"));
-            v.extend((0..3).map(|o| Row::Item(Choice::Outline(o))));
-            v.extend([Row::Item(Choice::Shadow), Row::Item(Choice::TextShadow), Row::Item(Choice::FrostAccent), Row::Item(Choice::FrostContents), Row::Sep]);
+            v.extend([Row::Item(Choice::Border), Row::Item(Choice::Shadow), Row::Item(Choice::TextShadow), Row::Sep]);
             v.extend([Row::Item(Choice::Lock), Row::Item(Choice::Group), Row::Item(Choice::Mirror)]);
             if let Content::Widget(_, w) = c {
                 if (w.scale - 1.0).abs() > 0.01 || w.size.is_some() {
@@ -290,10 +285,8 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
         }
         (Choice::Look(l), Some(w)) => (super::widget::LOOKS[l as usize], w.look == l),
         (Choice::LookAll, _) => ("Use this style everywhere", false),
-        (Choice::Outline(o), Some(w)) => (["No outline", "Subtle outline", "Accent outline"][o as usize % 3], w.outline == o),
+        (Choice::Border, Some(w)) => ("Border", w.border),
         (Choice::Shadow, Some(w)) => ("Drop shadow", w.shadow),
-        (Choice::FrostAccent, Some(w)) => ("Frosted accents", w.frost_accent.unwrap_or(false)),
-        (Choice::FrostContents, Some(w)) => ("Frosted contents", w.frost_contents.unwrap_or(false)),
         (Choice::TextShadow, Some(w)) => {
             let auto = match c {
                 Content::Widget(Kind::W(k), _) => text_shadow_auto(*k, w),
@@ -708,18 +701,13 @@ impl AppState {
             Choice::Place(p) => self.place_preset(wk, out, p),
             Choice::Style(s) => self.edit_widget(wk, out, |w| w.style = s),
             Choice::Look(l) => self.edit_widget(wk, out, |w| w.look = l),
-            Choice::Outline(o) => self.edit_widget(wk, out, |w| w.outline = o),
+            Choice::Border => {
+                let on = !w.border;
+                self.edit_widget(wk, out, |w| w.border = on)
+            }
             Choice::Shadow => {
                 let on = !w.shadow;
                 self.edit_widget(wk, out, |w| w.shadow = on)
-            }
-            Choice::FrostContents => {
-                let on = !w.frost_contents.unwrap_or(false);
-                self.edit_widget(wk, out, |w| w.frost_contents = Some(on))
-            }
-            Choice::FrostAccent => {
-                let on = !w.frost_accent.unwrap_or(false);
-                self.edit_widget(wk, out, |w| w.frost_accent = Some(on))
             }
             Choice::TextShadow => {
                 let Kind::W(k) = wk else { return };
@@ -744,15 +732,13 @@ impl AppState {
             }
             Choice::LookAll => {
                 // This applet's whole style on every applet: background,
-                // blur, outline, shadows, frosting (so their edges match).
+                // blur, border, shadows (so their edges match).
                 let src = w.clone();
                 for w in self.widgets.0.values_mut().chain(self.widgets.1.values_mut()) {
                     w.look = src.look;
-                    w.outline = src.outline;
+                    w.border = src.border;
                     w.shadow = src.shadow;
                     w.text_shadow = src.text_shadow;
-                    w.frost_accent = src.frost_accent;
-                    w.frost_contents = src.frost_contents;
                     w.blur = src.blur;
                 }
                 self.widgets.save();
@@ -875,12 +861,12 @@ mod tests {
         app.outs.push(o);
         for k in W::ALL {
             let wk = Kind::W(k);
-            let w = Widget { output: "A".into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, outline: 2, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+            let w = Widget { output: "A".into(), x: 0, y: 0, locked: false, top: false, style: 0, look: 0, mirror: false, scale: 1.0, size: None, border: true, shadow: false, text_shadow: None, group: None, blur: None };
             app.widgets.0.insert((k, "A".into()), w.clone());
-            let i = choices(&Content::Widget(wk, &w)).iter().position(|c| *c == Choice::Outline(0)).unwrap();
+            let i = choices(&Content::Widget(wk, &w)).iter().position(|c| *c == Choice::Border).unwrap();
             app.menu = Some(Menu { widget: wk, tray: false, picker: false, out: 0, x: 0, y: 0, out_of: 0 });
             app.menu_choose(i as u8);
-            assert_eq!(app.widgets.get(wk, "A").map(|w| w.outline), Some(0), "{k:?}: No outline");
+            assert_eq!(app.widgets.get(wk, "A").map(|w| w.border), Some(false), "{k:?}: no border");
         }
     }
 
@@ -911,7 +897,7 @@ mod tests {
     fn every_choice_has_a_row_target() {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
         let fonts = FontSet::new(p(), p());
-        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, outline: 0, shadow: false, text_shadow: None, frost_accent: None, frost_contents: None, group: None, blur: None };
+        let w = Widget { output: "A".into(), x: 0, y: 0, locked: true, top: false, style: 2, look: 1, mirror: false, scale: 1.5, size: None, border: true, shadow: false, text_shadow: None, group: None, blur: None };
         for k in [Kind::W(W::Np), Kind::W(W::Cal), Kind::W(W::Stats)] {
             let c = Content::Widget(k, &w);
             let (_, hits) = layout(&c, None, &fonts);

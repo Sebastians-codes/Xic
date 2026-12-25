@@ -276,6 +276,15 @@ fn decode(path: &Path) -> Option<crate::bar::art::Image> {
     crate::bar::art::decode(&std::fs::read(path).ok()?)
 }
 
+impl Palette {
+    /// The accent and the secondary xiq takes on with this wallpaper: the
+    /// one that was picked for it, else the first, as light as `bg` asks for.
+    pub fn taken(&self, picked: Option<u8>, bg: [u8; 3]) -> Option<([u8; 3], [u8; 3])> {
+        let accent = self.accents.get(usize::from(picked.unwrap_or(0))).or(self.accents.first())?;
+        Some(tones(*accent, self.secondary, bg))
+    }
+}
+
 /// It small (`THUMB_W` by `THUMB_H`), if it was ever made so.
 pub fn small(path: &Path) -> Option<Arc<Vec<u32>>> {
     let bytes = std::fs::read(thumb_cache(path)?).ok()?;
@@ -410,6 +419,17 @@ mod tests {
         assert!(near(p.accents[0].h, (hue([0xE0, 0x60, 0x20]) + 180.0) % 360.0), "then its complement: {p:?}");
         // All grey: nothing.
         assert!(palette(&vec![0xFF60_6060u32; 1000]).is_none());
+    }
+
+    #[test]
+    fn a_wallpaper_s_picked_accent_is_taken_or_else_its_first() {
+        let hue = |h| HueChroma { h, c: 0.15 };
+        let palette = Palette { accents: vec![hue(30.0), hue(150.0), hue(260.0)], secondary: hue(30.0) };
+        let dark = [0x1c, 0x1c, 0x22];
+        let taken = |k: usize| Some(tones(palette.accents[k], palette.secondary, dark));
+        assert_eq!(palette.taken(None, dark), taken(0));
+        assert_eq!(palette.taken(Some(2), dark), taken(2));
+        assert_eq!(palette.taken(Some(9), dark), taken(0), "one it no longer offers");
     }
 
     #[test]

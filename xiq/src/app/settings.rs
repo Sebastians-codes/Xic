@@ -665,6 +665,7 @@ impl AppState {
                 self.settings_tab = Some(k as usize);
                 self.settings_show(p);
             }
+            Act::Page(p) => self.settings_show(p),
             _ => {
                 let page = self.settings_page_now();
                 if !(PAGES[page as usize].mods.press)(self, act, i, &name) {

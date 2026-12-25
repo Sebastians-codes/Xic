@@ -328,29 +328,35 @@ impl Drop for Store {
     }
 }
 
-/// The length of each name set, its NUL counted.
-const THEMED: [(u16, Option<u32>); 3] = [(9, Some(11)), (9, Some(15)), (9, Some(14))];
+/// The length of each name the theme sets, its NUL counted.
+const THEMED: [(u16, Option<u32>); 8] = [(9, Some(15)), (9, Some(11)), (9, Some(15)), (9, Some(17)), (9, Some(19)), (9, Some(12)), (9, Some(18)), (9, Some(14))];
+
+const TURNS: Duration = Duration::from_millis(350);
+
+fn with_accent(accent: [u8; 4]) -> Theme {
+    Theme { border: None, marks: [accent; 2], background: [0x1c, 0x1c, 0x24, 0xff] }
+}
 
 #[test]
 fn the_theme_is_set_once_and_again_when_it_changes() {
     let mut fake = two_windows();
     let backend = fake.app.backend.take().unwrap();
     let (ink, rose) = ([0x1c, 0x1c, 0x24, 0xff], [0xd8, 0x64, 0x7e, 0xff]);
-    backend.theme(rose, ink);
+    backend.theme(with_accent(rose), TURNS);
     assert_eq!(fake.asked(), [], "before xic has told its settings");
     fake.app.backend = Some(backend);
     fake.tell(&[setting("focus-ring", "8fb0e8", "colour"), done()]);
     fake.asked();
     let backend = fake.app.backend.take().unwrap();
-    backend.theme(ink, ink);
+    backend.theme(with_accent(ink), TURNS);
     assert_eq!(fake.asked(), THEMED);
-    backend.theme(ink, ink);
+    backend.theme(with_accent(ink), TURNS);
     assert_eq!(fake.asked(), []);
-    backend.theme(rose, ink);
+    backend.theme(with_accent(rose), TURNS);
     assert_eq!(fake.asked(), THEMED);
     // Picked again by hand: over whatever was set on xic since.
     backend.theme_again();
-    backend.theme(rose, ink);
+    backend.theme(with_accent(rose), TURNS);
     assert_eq!(fake.asked(), THEMED);
 }
 

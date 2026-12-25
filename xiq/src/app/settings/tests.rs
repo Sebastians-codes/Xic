@@ -128,7 +128,7 @@ pub(super) fn one_monitor() -> AppState {
 
 #[test]
 fn codes_round_trip() {
-    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
         assert_eq!(Act::from_code(a.code()), Some(a));
     }
     // Autostart stays in 50–59 and Input in 60–69.
@@ -257,7 +257,7 @@ fn each_of_xics_settings_can_be_changed_and_put_back() {
     for (i, s) in told().iter().enumerate() {
         let i = i as u8;
         let number = s.shape.starts_with("number");
-        let of_others = ["night", "scale"].iter().any(|n| s.name.starts_with(n));
+        let of_others = ["night", "scale"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::BORDER.contains(&s.name.as_str());
         let once = usize::from(!of_others);
         if number {
             assert_eq!([has(Act::XicStep(i, 0)), has(Act::XicStep(i, 1)), has(Act::XicSlide(i)), has(Act::XicReset(i))], [once; 4], "{}", s.name);
@@ -326,6 +326,21 @@ fn the_arrows_go_through_the_pages_and_stop_at_the_ends() {
         app.settings_key(Key::Down);
         assert_eq!(app.settings_page, *p);
     }
+}
+
+/// There is one border: xic's pages have none of their own, and say where it
+/// is.
+#[test]
+fn the_border_of_windows_is_on_the_page_of_the_bars() {
+    let f = fonts();
+    let v = View { xic: Some(told()), ..view(1) };
+    let theirs = |p: u8| whole(&v, p, &f).2.into_iter().filter(|n| n.name.to_lowercase().contains("border")).map(|n| n.name).collect::<Vec<_>>();
+    assert_eq!(theirs(PAGE_THEME)[0], "Border");
+    assert_eq!(theirs(PAGE_LOOKS), ["Border of windows", "The border comes along in"]);
+    let mut app = one_monitor();
+    (app.settings, app.settings_page) = (Some(0), PAGE_LOOKS);
+    app.settings_press(Act::Page(PAGE_THEME).target());
+    assert_eq!(app.settings_page, PAGE_THEME);
 }
 
 #[test]

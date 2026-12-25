@@ -1,4 +1,4 @@
-//! The Look page: colours and wallpapers, outline, shadow and frosting, how
+//! The Look page: colours and wallpapers, border, shadow and frosting, how
 //! things move — the look of every xiq surface — and how large it all is on
 //! each monitor.
 
@@ -13,16 +13,24 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     c.push("Wallpaper", "colours can follow it", ("Choose\u{2026}", 110), Act::Wallpapers);
     c.also("background picture");
 
-    // Outline / shadow: the bar, launcher, dock, wallpapers and this panel
-    // (applets have their own, in their right-click menu).
+    // One for all there is; an applet can only be without it.
+    c.group("Border");
+    let style = N::border::style();
+    c.choose("Border", "round the bar, panels and windows", &N::border::STYLES, Some(style as usize), &|k| Act::Border(k as u8));
+    c.also("outline focus ring frame line windows applets dock accent gradient");
+    if style != N::border::OFF {
+        let widths: Vec<String> = (1..=N::border::WIDEST).map(|w| w.to_string()).collect();
+        let widths: Vec<&str> = widths.iter().map(String::as_str).collect();
+        c.choose("Border width", "in pixels, the same everywhere", &widths, Some(N::border::width() as usize - 1), &|k| Act::BorderWidth(k as u8 + 1));
+        c.also("outline focus ring frame line thickness size");
+    }
+
     c.group("Panels");
-    c.choose("Outline", "a line around the bar, dock and panels", &N::OUTLINES, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
-    c.also("border");
     c.toggle("Shadow", "a soft one under the bar, dock and panels", N::shadows(), Act::Shadow);
-    // (Everything frosted includes the accents.)
+    // (Frosted text has the accents with it.)
     let on = if N::frost_contents() { 2 } else if N::frost_accents() { 1 } else { 0 };
-    c.choose("Frosted", "what lets some of the colour behind it through", &["Nothing", "Accents", "Everything"], Some(on), &|k| Act::Frost(k as u8));
-    c.also("glass transparent see-through blur");
+    c.choose("Frosted", "on the bar, applets and borders", &["Nothing", "Accents", "Accents and text"], Some(on), &|k| Act::Frost(k as u8));
+    c.also("glass transparent see-through blur everything contents");
     c.toggle("Frosted glass where there is blur", "the bar and panels let blurred windows shine through", N::frost_on_blur(), Act::FrostOnBlur);
     c.also("transparent see-through");
 
@@ -66,16 +74,16 @@ fn press(app: &mut AppState, act: Act, i: usize, name: &str) -> bool {
             N::set_snap(!N::snap_on());
             crate::app::picker::save_theme();
         }
-        Act::Outline(m) => {
-            N::set_outline_mode(m);
+        Act::Border(style) => {
+            N::border::set_style(style);
+            drawn_anew(app);
+        }
+        Act::BorderWidth(width) => {
+            N::border::set_width(width);
             drawn_anew(app);
         }
         Act::Shadow => {
             N::set_shadows(!N::shadows());
-            drawn_anew(app);
-        }
-        Act::FrostAccents => {
-            N::set_frost_accents(!N::frost_accents());
             drawn_anew(app);
         }
         Act::Frost(k) => {
@@ -91,10 +99,6 @@ fn press(app: &mut AppState, act: Act, i: usize, name: &str) -> bool {
         Act::Fps(k) => {
             N::set_fps_cap(N::FPS_CHOICES.get(k as usize).copied().unwrap_or(0));
             crate::app::picker::save_theme();
-        }
-        Act::FrostContents => {
-            N::set_frost_contents(!N::frost_contents());
-            drawn_anew(app);
         }
         Act::Colours => {
             // The colour picker opens over the bar's menu spot.
@@ -117,4 +121,6 @@ fn drawn_anew(app: &mut AppState) {
     crate::app::picker::save_theme();
     app.forget_frames();
     app.dirty_dock();
+    // The windows' borders with the rest, not at the next tick.
+    app.export_theme();
 }

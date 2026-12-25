@@ -20,6 +20,9 @@ use crate::ui::anim::Tween;
 const ARRIVE_S: f32 = 1.2;
 /// A colour you changed eases over this.
 const COLOUR_S: f32 = 0.35;
+/// The same on a compositor whose window with the focus is on another
+/// monitor now, one with colours of its own.
+const REFOCUS_S: f32 = 0.15;
 /// Auto-rotate choices (minutes).
 pub const INTERVALS: [u32; 5] = [1, 3, 5, 15, 30];
 
@@ -159,6 +162,14 @@ pub struct WallOut {
     col_from: Option<([u8; 4], [u8; 4])>,
     col_to: Option<([u8; 4], [u8; 4])>,
     col_t: Option<Tween>,
+}
+
+impl WallOut {
+    /// How long its colours take to turn: with a wallpaper that arrives, as
+    /// long as that does.
+    fn turn_s(&self) -> f32 {
+        if self.fade.as_ref().is_some_and(|t| t.is_active()) { ARRIVE_S } else { COLOUR_S }
+    }
 }
 
 impl WallOut {
@@ -411,12 +422,9 @@ impl AppState {
         }
         let o = &self.outs.get(i)?.wall;
         let pal = o.colours.as_ref()?;
-        // Your pick for this wallpaper, else the first candidate.
-        let k = o.colours_of.as_ref().and_then(|p| self.wall.accent_picks.get(&p.to_string_lossy().to_string())).copied().unwrap_or(0) as usize;
-        let accent = pal.accents.get(k).or(pal.accents.first())?;
-        // Lightness set against the background (same contrast for every hue).
+        let picked = o.colours_of.as_ref().and_then(|p| self.wall.accent_picks.get(&p.to_string_lossy().to_string())).copied();
         let bg = N::bg();
-        let (p, s) = crate::services::wallpaper::tones(*accent, pal.secondary, [bg[0], bg[1], bg[2]]);
+        let (p, s) = pal.taken(picked, [bg[0], bg[1], bg[2]])?;
         let a = N::theme_track()[3];
         Some(([p[0], p[1], p[2], 255], [s[0], s[1], s[2], a]))
     }
@@ -424,26 +432,24 @@ impl AppState {
     /// Per frame: ease each monitor's colours towards what they should be
     /// (its wallpaper's when matching, else the theme's).
     pub(super) fn step_colours(&mut self, dt: f32) -> bool {
-        let theme = (N::accent(), N::track()); // (no override outside drawing)
         let mut moved = false;
         let mut turned = false;
         for i in 0..self.outs.len() {
-            let target = self.wall_colours(i).unwrap_or(theme);
-            let fading = self.outs[i].wall.fade.as_ref().is_some_and(|t| t.is_active());
+            let target = self.colours_of(i);
             let o = &mut self.outs[i].wall;
             if o.col_to != Some(target) {
                 turned = true;
                 // Start from what's on screen now (mid-ease included).
                 o.col_from = Some(o.col_shown.unwrap_or(target));
                 o.col_to = Some(target);
-                let mut t = Tween::new(0.0, if fading { ARRIVE_S } else { COLOUR_S });
+                let mut t = Tween::new(0.0, o.turn_s());
                 t.to(1.0);
                 o.col_t = Some(t);
             }
             let Some(t) = o.col_t.as_mut() else { continue };
             t.step(dt);
+            // (xic turns the windows' along the same curve.)
             let k = t.value().clamp(0.0, 1.0);
-            let k = k * k * (3.0 - 2.0 * k);
             let (Some(a), Some(b)) = (o.col_from, o.col_to) else { continue };
             let mix = |x: [u8; 4], y: [u8; 4]| std::array::from_fn(|j| (x[j] as f32 + (y[j] as f32 - x[j] as f32) * k).round() as u8);
             let shown = (mix(a.0, b.0), mix(a.1, b.1));
@@ -461,6 +467,23 @@ impl AppState {
             self.theme_backend();
         }
         moved
+    }
+
+    /// How long monitor `i`'s colours are still on their way.
+    pub(super) fn colours_take(&self, i: usize) -> std::time::Duration {
+        let Some(o) = self.outs.get(i).map(|o| &o.wall) else { return Default::default() };
+        let left = match o.col_to {
+            // They set out with the next picture.
+            Some(to) if to != self.colours_of(i) => o.turn_s(),
+            _ => o.col_t.as_ref().map(Tween::left).filter(|s| *s > 0.0).unwrap_or(REFOCUS_S),
+        };
+        std::time::Duration::from_secs_f32(left)
+    }
+
+    /// What monitor `i` is to be drawn in: its wallpaper's or the theme's.
+    fn colours_of(&self, i: usize) -> ([u8; 4], [u8; 4]) {
+        // (No override outside drawing. Frosted only as it is drawn.)
+        self.wall_colours(i).unwrap_or((N::accent_solid(), N::track()))
     }
 
     /// Monitor `i`'s wallpaper accent candidates as they'd look (on the

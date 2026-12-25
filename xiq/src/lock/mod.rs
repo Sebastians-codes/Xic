@@ -53,6 +53,8 @@ struct Screen {
     lock_surface: Option<ExtSessionLockSurfaceV1>,
     size: Option<(u32, u32)>,
     bg: Vec<u32>,
+    /// Its wallpaper's accent and secondary, where xiq goes by them.
+    colours: Option<(crate::config::Rgba, crate::config::Rgba)>,
     /// Its buffers (two: one shown, one to draw) and which are free.
     pool: Option<Pool>,
     dirty: bool,
@@ -115,6 +117,21 @@ fn state_dir() -> Option<PathBuf> {
 fn wallpaper_for(w: &serde_json::Value, name: &str) -> Option<PathBuf> {
     let per = if w["per_monitor"].as_bool().unwrap_or(false) { w["monitors"][name].as_str() } else { None };
     per.or_else(|| w["current"].as_str()).map(PathBuf::from).filter(|p| p.is_file())
+}
+
+/// The accent and secondary xiq has with this wallpaper, if it goes by it.
+fn colours_for(w: &serde_json::Value, path: &std::path::Path) -> Option<(crate::config::Rgba, crate::config::Rgba)> {
+    use crate::services::wallpaper as walls;
+    if !w["match_colours"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    // (It was made small when it was put up.)
+    let palette = walls::palette(&walls::small(path)?)?;
+    let picked = w["accent_picks"][path.to_string_lossy().as_ref()].as_u64().map(|k| k.min(255) as u8);
+    let [r, g, b, _] = crate::config::bg();
+    let (accent, second) = palette.taken(picked, [r, g, b])?;
+    let solid = |[r, g, b]: [u8; 3], a| [r, g, b, a];
+    Some((solid(accent, 255), solid(second, crate::config::theme_track()[3])))
 }
 
 /// "Only one of us" for this compositor: the lock file `name`, held for the
@@ -301,7 +318,7 @@ impl State {
             "wl_seat" if self.seat.is_none() => self.seat = Some(reg.bind(name, version.min(7), qh, ())),
             "wl_output" => {
                 let output: WlOutput = reg.bind(name, version.min(4), qh, name);
-                self.screens.push(Screen { output, name: String::new(), surface: None, lock_surface: None, size: None, bg: Vec::new(), pool: None, dirty: true, hits: Vec::new() });
+                self.screens.push(Screen { output, name: String::new(), surface: None, lock_surface: None, size: None, bg: Vec::new(), colours: None, pool: None, dirty: true, hits: Vec::new() });
             }
             "ext_session_lock_manager_v1" => self.manager = Some(reg.bind(name, 1, qh, ())),
             _ => {}
@@ -486,7 +503,9 @@ impl State {
                 s.pool = Pool::new(shm, w, h, qh, i);
             }
             if s.bg.len() != (w * h) as usize {
-                s.bg = view::background(wallpaper_for(&self.wallpapers, &s.name).as_deref(), w, h);
+                let wallpaper = wallpaper_for(&self.wallpapers, &s.name);
+                s.bg = view::background(wallpaper.as_deref(), w, h);
+                s.colours = wallpaper.and_then(|path| colours_for(&self.wallpapers, &path));
             }
             let Some(pool) = s.pool.as_mut() else { continue };
             let Some(slot) = pool.busy.iter().position(|b| !b) else { continue };
@@ -511,7 +530,9 @@ impl State {
             let n = (w * h) as usize;
             let px = unsafe { std::slice::from_raw_parts_mut(pool.map.as_mut_ptr().add(slot * n * 4) as *mut u32, n) };
             let mut b = Buf::new(px, w, h, w);
+            crate::config::set_wall_colours(s.colours);
             s.hits = view::frame(&mut b, &s.bg, w, h, &v, &self.fonts);
+            crate::config::set_wall_colours(None);
             pool.busy[slot] = true;
             surface.attach(Some(&pool.bufs[slot]), 0, 0);
             surface.damage_buffer(0, 0, w as i32, h as i32);
