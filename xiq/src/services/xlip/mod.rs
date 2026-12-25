@@ -7,6 +7,7 @@ pub mod film;
 pub mod frame;
 pub mod join;
 pub mod keep;
+pub mod pasted;
 mod pulled;
 pub mod shots;
 pub mod song;
@@ -70,7 +71,7 @@ pub fn folder() -> Option<PathBuf> {
     Some(videos.join("Clips"))
 }
 
-/// Copies go beside the clips, in a folder of their own.
+/// Copies that are saved go beside the clips, in a folder of their own.
 pub const COPIES: &str = "Shared";
 
 /// What a recording is called until it is whole (`backend/clip/file.rs`).

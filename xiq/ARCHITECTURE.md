@@ -84,7 +84,8 @@ services/     talking to the system
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
                 the user's rules delete), voice.rs (how loud a track is where),
                 sound.rs (waveforms, playing), pulled.rs (parts and cuts that
-                are pulled), store.rs, the worker running ffmpeg
+                are pulled), pasted.rs (copies that are only pasted),
+                store.rs, the worker running ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -583,7 +584,11 @@ early brings the other along, to wait in memory. The timeline's pictures and
 waveforms are kept for each file, so nothing is made anew for a part that moves.
 
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
-a copy in `Videos/Clips/Shared`. A clip that many are heard in, or whose sound
+a copy. Copied or dragged, that is only a file for whoever takes the link:
+it lies in `~/.cache/xiq/pasted` and goes an hour after it was last copied, but
+for the one on the clipboard (`pasted.rs`). Never put one among the user's files
+unless they press Save: that makes it in `Videos/Clips/Shared`, or gives the
+one just copied a second name there. A clip that many are heard in, or whose sound
 is as it was recorded (PCM, which browsers do not play), is never shared
 itself: a copy with the voices that are on is made, its pictures as they are if
 nothing else is asked. Each `Voice` has a volume and `Part`s with their own,

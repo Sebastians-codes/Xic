@@ -37,6 +37,7 @@ impl std::ops::Drop for Dragged {
 
 /// A clip on the clipboard, until something else is.
 pub struct Copied {
+    pub path: PathBuf,
     device: ExtDataControlDeviceV1,
     source: ExtDataControlSourceV1,
 }
@@ -104,7 +105,7 @@ impl AppState {
         source.offer(URIS.into());
         let device = manager.get_data_device(seat, &qh, ());
         device.set_selection(Some(&source));
-        self.xlip.copied = Some(Copied { device, source });
+        self.xlip.copied = Some(Copied { path: path.into(), device, source });
         true
     }
 

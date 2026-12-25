@@ -50,7 +50,7 @@ use crate::services::xlip::store::Store;
 use crate::services::xlip::title::Text;
 use crate::services::xlip::voice::{Part, Voice, FADES, LEVELS, LOUDEST};
 use crate::services::xlip::sound::Waves;
-use crate::services::xlip::{folder, list, Done, Pixels, Play, Worker, COPIES, STILL};
+use crate::services::xlip::{folder, list, pasted, Done, Pixels, Play, Worker, COPIES, STILL};
 use crate::app::stand::Clips;
 use crate::ui::anim::{Anim, Tween};
 use blade::Skim;
@@ -70,6 +70,7 @@ const READY_WAIT: Duration = Duration::from_millis(250);
 const READY_SPAN: usize = 8;
 /// How often the rules for deleting are looked at.
 const SWEEP: Duration = Duration::from_secs(600);
+const SAVED: &str = "Saved in Videos/Clips/Shared";
 /// A picture asked for while a handle is dragged that has not come by then
 /// is given up for the next.
 const SEEK_WAIT: Duration = Duration::from_millis(400);
@@ -498,6 +499,14 @@ struct Made {
     to: PathBuf,
 }
 
+/// What a copy is made for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Goal {
+    Paste,
+    Drag,
+    Save,
+}
+
 /// xlip, open or not.
 #[derive(Default)]
 pub struct Xlip {
@@ -506,8 +515,8 @@ pub struct Xlip {
     worker: Option<Worker>,
     /// Kept while the shell runs.
     edits: HashMap<PathBuf, Edit>,
-    /// The copy under way, and whether it is to be copied once it is made.
-    making: Option<(Made, bool)>,
+    /// The copy under way, and what it is for.
+    making: Option<(Made, Goal)>,
     made: Option<Made>,
     swept: Option<Instant>,
     /// A key asked of xic, to be kept once it took it.
@@ -515,6 +524,8 @@ pub struct Xlip {
     /// To put a clip on the clipboard, wherever the keyboard is.
     pub clipboard: Option<ExtDataControlManagerV1>,
     copied: Option<drag::Copied>,
+    /// Where copies lie that are only pasted or dragged somewhere.
+    pasted: Option<PathBuf>,
     pub manager: Option<WlDataDeviceManager>,
     device: Option<WlDataDevice>,
     dragged: Option<drag::Dragged>,
@@ -524,7 +535,7 @@ pub struct Xlip {
 
 impl Xlip {
     pub fn load() -> Self {
-        Xlip { store: Store::load(), ..Default::default() }
+        Xlip { store: Store::load(), pasted: pasted::folder(), ..Default::default() }
     }
 
     pub fn is_open(&self) -> bool {
@@ -556,6 +567,22 @@ impl Xlip {
         }
         let made = self.made.as_ref().filter(|m| m.clip == *path && m.edit == edit)?;
         made.to.exists().then(|| made.to.clone())
+    }
+
+    /// The folder for a copy: only one that is saved lies among the clips.
+    fn place(&self, goal: Goal) -> Option<PathBuf> {
+        let saved = self.panel.as_ref()?.dir.join(COPIES);
+        Some(self.pasted.clone().filter(|_| goal != Goal::Save).unwrap_or(saved))
+    }
+
+    /// Lets go of the copies nobody pastes any more.
+    fn tidy(&self) {
+        let Some(dir) = self.pasted.clone() else { return };
+        // (Without a clipboard of ours nobody tells what is on it.)
+        let last = self.made.as_ref().filter(|_| self.clipboard.is_none()).map(|m| m.to.clone());
+        let held = self.copied.as_ref().map(|c| c.path.clone()).or(last);
+        let tidy = move || pasted::tidy(&dir, held.as_deref(), SystemTime::now());
+        let _ = std::thread::Builder::new().name("xiq-xlip-tidy".into()).spawn(tidy);
     }
 }
 
@@ -934,15 +961,20 @@ impl AppState {
         if let Some(w) = self.xlip.worker.as_mut() {
             w.made();
         }
-        let Some((made, copy)) = self.xlip.making.take() else { return };
+        let Some((made, goal)) = self.xlip.making.take() else { return };
         let note = match result {
             Ok(to) => {
                 self.xlip.made = Some(Made { to: to.clone(), ..made });
-                if copy {
+                if goal == Goal::Paste {
                     self.copy_file(&to);
                 }
+                self.xlip.tidy();
                 let bytes = std::fs::metadata(&to).map_or(0, |m| m.len());
-                let what = if copy { "Copied, ready to paste" } else { "Saved in Videos/Clips/Shared, ready to drag" };
+                let what = match goal {
+                    Goal::Paste => "Copied, ready to paste",
+                    Goal::Drag => "Ready to drag",
+                    Goal::Save => SAVED,
+                };
                 format!("{what}: {}", view::size(bytes))
             }
             Err(why) if why == "stopped" => String::new(),
@@ -964,6 +996,9 @@ impl AppState {
     }
 
     fn copy_file(&mut self, path: &Path) {
+        if self.xlip.pasted.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+            pasted::renew(path, SystemTime::now());
+        }
         if self.offer_file(path) {
             return;
         }
@@ -972,16 +1007,17 @@ impl AppState {
         self.spawn_detached(&["wl-copy".into(), "-t".into(), "text/uri-list".into(), "--".into(), drag::uri(path)]);
     }
 
-    /// Makes what was set up of the open clip; `copy`: to be pasted then.
-    fn make(&mut self, copy: bool) {
+    /// Makes what was set up of the open clip.
+    fn make(&mut self, goal: Goal) {
+        let Some(dir) = self.xlip.place(goal) else { return };
         let Some(p) = self.xlip.panel.as_ref() else { return };
         let (Some(clip), Some(of)) = (p.path().cloned(), p.source()) else { return };
         let edit = p.edit(&of).asked();
         let name = clip.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let to = free_name(&p.dir.join(COPIES), &edit::name(&name, &edit, &of));
+        let to = free_name(&dir, &edit::name(&name, &edit, &of));
         let started = self.xlip.worker.as_mut().is_some_and(|w| w.make(clip.clone(), edit.clone(), of, to.clone()));
         if started {
-            self.xlip.making = Some((Made { clip, edit, to }, copy));
+            self.xlip.making = Some((Made { clip, edit, to }, goal));
         }
         if let Some(p) = self.xlip.panel.as_mut().filter(|_| started) {
             p.making = Some(0.0);
@@ -995,8 +1031,33 @@ impl AppState {
                 self.copy_file(&path);
                 self.xlip_note("Copied, ready to paste");
             }
-            None => self.make(true),
+            None => self.make(Goal::Paste),
         }
+    }
+
+    /// Puts the open clip, as it was set up, among the user's files.
+    fn save_clip(&mut self) {
+        let Some(there) = self.xlip.shared() else { return self.make(Goal::Save) };
+        let Some(dir) = self.xlip.place(Goal::Save) else { return };
+        if self.xlip.panel.as_ref().is_some_and(|p| p.path() == Some(&there)) {
+            return self.xlip_note("Nothing to save: this is the clip as it was recorded");
+        }
+        if there.starts_with(&dir) {
+            return self.xlip_note("It is in Videos/Clips/Shared already");
+        }
+        // Made to be pasted, and good to be kept as it is.
+        let to = free_name(&dir, &there.file_stem().unwrap_or_default().to_string_lossy());
+        if pasted::keep(&there, &to).is_err() {
+            return self.make(Goal::Save);
+        }
+        let bytes = std::fs::metadata(&to).map_or(0, |m| m.len());
+        if let Some(made) = self.xlip.made.as_mut() {
+            made.to = to;
+        }
+        if let Some(p) = self.xlip.panel.as_mut() {
+            p.list(&self.xlip.store.stars);
+        }
+        self.xlip_note(&format!("{SAVED}: {}", view::size(bytes)));
     }
 
     fn xlip_note(&mut self, note: &str) {
@@ -1148,10 +1209,14 @@ impl AppState {
     pub(super) fn xlip_tick(&mut self) {
         let x = &mut self.xlip;
         let due = x.swept.is_none_or(|t| t.elapsed() >= SWEEP);
-        if x.store.rules == Rules::default() || x.panel.is_some() || x.making.is_some() || !due {
+        if x.panel.is_some() || x.making.is_some() || !due {
             return;
         }
         x.swept = Some(Instant::now());
+        x.tidy();
+        if x.store.rules == Rules::default() {
+            return;
+        }
         let (Some(dir), store) = (folder(), x.store.clone()) else { return };
         // Freeing a few hundred MB can keep the disk busy.
         let _ = std::thread::Builder::new().name("xiq-xlip-sweep".into()).spawn(move || sweep(&dir, &store.stars, store.rules));
@@ -1551,7 +1616,7 @@ impl AppState {
         }
         let Some(path) = self.xlip.shared() else {
             if self.xlip.making.is_none() {
-                self.make(false);
+                self.make(Goal::Drag);
                 self.xlip_note("Being made: drag it once it is done");
             }
             return;
@@ -1581,10 +1646,7 @@ impl AppState {
                 false => self.play(),
             },
             Act::Copy => self.copy_clip(),
-            Act::Make => match self.xlip.shared() {
-                Some(_) => self.xlip_note("Nothing to make: this is the clip as it is saved"),
-                None => self.make(false),
-            },
+            Act::Make => self.save_clip(),
             Act::Stop => self.xlip.worker.iter().for_each(|w| w.cancel()),
             Act::Star => self.star(),
             Act::Yes => self.answer(true),

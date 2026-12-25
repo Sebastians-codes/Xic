@@ -28,7 +28,7 @@ def at(x, y):
 
 
 PLAYER, TERMINAL = at(1030, 200), (700, 168)
-STAR, YES = at(1215, 346), at(1130, 672)
+STAR, YES, SAVE = at(1215, 346), at(1130, 672), at(978, 717)
 # Beside the editor's player: with nothing picked, with a cut, and with the
 # frame of the whole.
 TWICE_AS_FAST, FADE, TALL = at(1168, 138), at(1032, 138), at(1088, 138)
@@ -163,7 +163,8 @@ class Xlip:
     def __init__(self, session, keys, keep, folder, xic):
         self.xic = xic
         self.session, self.keys, self.keep, self.folder = session, keys, keep, folder
-        self.pasted = f"{folder}/Shared"
+        # What is copied lies in the cache, what is saved beside the clips.
+        self.pasted, self.saved = f"{os.environ['XDG_CACHE_HOME']}/xiq/pasted", f"{folder}/Shared"
         self.env = dict(os.environ, WAYLAND_DISPLAY="wayland-0")
 
     def shot(self, name):
@@ -236,7 +237,16 @@ class Xlip:
         e2e.until("the copy on the clipboard", lambda: self.paste().strip() == link)
         time.sleep(0.5)
         self.shot("made")
-        self.session.done(f"a copy of {size / 1e6:.1f} MB was made and copied")
+        if os.path.exists(self.saved):
+            raise e2e.Failed(f"what was only copied is saved: {os.listdir(self.saved)}")
+        self.session.done(f"a copy of {size / 1e6:.1f} MB was made and copied, and nothing saved")
+
+        self.click(SAVE)
+        kept = e2e.until("the saved one", lambda: glob.glob(f"{self.saved}/*.mp4"), 5)
+        self.shot("saved-too")
+        if [os.path.basename(path) for path in kept] != [os.path.basename(made)] or not os.path.samefile(kept[0], made):
+            raise e2e.Failed(f"saved is {kept}, copied {made}")
+        self.session.done("and saved once that was asked for, as the same file")
 
         # Onto a terminal, which writes down what is dropped on it.
         self.drag(PLAYER, TERMINAL)

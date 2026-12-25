@@ -655,6 +655,42 @@ fn xlip_preview() {
     std::fs::write(to, out).unwrap();
 }
 
+/// What is pasted is out of the user's sight, and what is saved is not.
+#[test]
+fn only_a_copy_that_is_saved_lies_among_the_clips() {
+    let dir = std::env::temp_dir().join(format!("xiq-xlip-saved-{}", std::process::id()));
+    let (clips, hidden) = (dir.join("Clips"), dir.join("pasted"));
+    [&clips, &hidden].into_iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+    let clip = clips.join("Overwatch 2026-12-24 09-05-00.mp4");
+    std::fs::write(&clip, b"a clip").unwrap();
+    let mut app = app(1);
+    app.xlip.pasted = Some(hidden.clone());
+    let p = app.xlip.panel.as_mut().unwrap();
+    let known = p.found.values().next().unwrap().clone();
+    (p.dir, p.clips[0].path) = (clips.clone(), clip.clone());
+    p.found.insert(clip.clone(), known);
+    assert_eq!([Goal::Paste, Goal::Drag, Goal::Save].map(|g| app.xlip.place(g).unwrap()), [hidden.clone(), hidden.clone(), clips.join(COPIES)]);
+
+    // As it was recorded there is nothing to save.
+    app.xlip_act(Act::Make);
+    assert!(!clips.join(COPIES).exists() && app.xlip.panel.as_ref().unwrap().note.starts_with("Nothing to save"));
+    // Made to be pasted, then saved: that very file, and only once.
+    app.xlip_act(Act::Height(2));
+    let copy = hidden.join("Overwatch 2026-12-24 09-05-00 1080p.mp4");
+    std::fs::write(&copy, b"a copy").unwrap();
+    app.xlip.made = Some(Made { clip: clip.clone(), edit: edit_of(&app).asked(), to: copy.clone() });
+    for said in ["Saved in Videos/Clips/Shared: ", "It is in Videos/Clips/Shared already"] {
+        app.xlip_act(Act::Make);
+        let note = &app.xlip.panel.as_ref().unwrap().note;
+        assert!(note.starts_with(said), "{note}");
+    }
+    let saved = clips.join(COPIES).join(copy.file_name().unwrap());
+    assert_eq!(app.xlip.shared(), Some(saved.clone()));
+    std::fs::remove_file(&copy).unwrap();
+    assert_eq!((std::fs::read(&saved).unwrap(), std::fs::read_dir(clips.join(COPIES)).unwrap().count()), (b"a copy".to_vec(), 1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Where it is on the surface of a body there.
 fn moved(r: Rect, body: Rect) -> Rect {
     Rect { x: r.x + body.x, y: r.y + body.y, ..r }
