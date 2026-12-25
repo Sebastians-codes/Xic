@@ -73,6 +73,20 @@ pub fn place(pieces: &[Piece], shown: f64) -> Option<f64> {
     None
 }
 
+/// When the clip's `t` is seen, the other way round; of what is left out, when
+/// what comes after it is.
+pub fn shown(pieces: &[Piece], t: f64) -> f64 {
+    let mut start = 0.0;
+    for piece in pieces {
+        start -= piece.over;
+        if t < piece.pace.to {
+            return start + (t - piece.pace.from).max(0.0) / piece.pace.speed;
+        }
+        start += piece.lasts();
+    }
+    start
+}
+
 /// The part of the graph that puts together `[v0]`, `[v1]`... into `[j]`,
 /// `rate` pictures a second.
 pub fn pictures(pieces: &[Piece], rate: u32) -> String {

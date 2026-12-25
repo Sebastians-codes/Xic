@@ -6,6 +6,7 @@ use std::path::Path;
 use super::frame::{Frame, Zoom, SHAPES};
 use super::join::{self, Piece, Way};
 use super::shots::{Input, Shot};
+use super::song::Song;
 use super::title::{Text, Title};
 use super::voice::Voice;
 
@@ -145,6 +146,8 @@ pub struct Edit {
     pub quality: Quality,
     /// For each of the clip's tracks.
     pub voices: Vec<Voice>,
+    /// Music under them, in order and apart.
+    pub songs: Vec<Song>,
 }
 
 impl Edit {
@@ -153,7 +156,7 @@ impl Edit {
     /// in a clip.
     pub fn none(of: &Source) -> Self {
         let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0 || of.all, ..Voice::default() }).collect();
-        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
+        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices, songs: Vec::new() }
     }
 
     /// The clip's file will do as it is: nothing is asked for, and all in it
@@ -173,7 +176,7 @@ impl Edit {
 
     /// The pictures are the clip's own.
     fn keeps_pictures(&self, of: &Source) -> bool {
-        Edit { voices: Vec::new(), ..self.asked() } == Edit { voices: Vec::new(), ..Edit::none(of) }
+        Edit { voices: Vec::new(), songs: Vec::new(), ..self.asked() } == Edit { voices: Vec::new(), ..Edit::none(of) }
     }
 
     /// The tracks to be heard, and how loud.
@@ -181,9 +184,14 @@ impl Edit {
         self.voices.iter().enumerate().filter(|(_, v)| v.on && v.volume > 0).collect()
     }
 
+    /// Something is heard in the copy.
+    fn sounds(&self) -> bool {
+        !self.heard().is_empty() || !self.songs.is_empty()
+    }
+
     /// Bits a second the sound takes.
     fn sound(&self) -> f64 {
-        if self.heard().is_empty() { 0.0 } else { SOUND }
+        if self.sounds() { SOUND } else { 0.0 }
     }
 
     /// Nothing is asked for: the clip itself will do.
@@ -307,7 +315,7 @@ impl Edit {
     }
 
     /// The same, and how each follows the one before.
-    fn joined(&self) -> Vec<Piece> {
+    pub(super) fn joined(&self) -> Vec<Piece> {
         let mut joined: Vec<Piece> = Vec::new();
         for pace in self.pieces() {
             let mut piece = Piece { pace, way: Way::Cut, over: 0.0 };
@@ -451,8 +459,11 @@ impl Edit {
         let canvas = Canvas { of, since: 0.0, size: self.size(of), how: "lanczos", rate: self.rate, from: from.collect(), titles: (titles, inputs.len()) };
         graph += &self.put_together(&pieces, Some(canvas), sound);
         let length = join::length(&pieces);
-        if sound {
-            graph += &format!(";[k]anull{}[a]", self.ends("afade", length, true));
+        let ends = self.ends("afade", length, true);
+        if !self.songs.is_empty() {
+            graph += &format!(";{}", self.with_songs(inputs.len() + titles.len(), sound.then_some("k"), length, &ends));
+        } else if sound {
+            graph += &format!(";[k]anull{ends}[a]");
         }
         graph + &format!(";[j]null{},format=yuv420p[v]", self.ends("fade", length, true))
     }
@@ -465,16 +476,22 @@ impl Edit {
         let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-y"].map(String::from).into();
         let inputs = self.inputs(from, 0.0, &spans(&self.joined()));
         args.extend(inputs.iter().flat_map(Input::arguments));
-        let sound = !self.heard().is_empty();
+        let sound = self.sounds();
         let encoded = ["-c:a", "aac", "-b:a", "160k"].map(String::from);
         let file = ["-movflags", "+faststart", "-f", "mp4"].map(String::from);
         let written = !self.keeps_pictures(of);
         args.extend(titles.iter().filter(|_| written).flat_map(Title::arguments));
+        args.extend(self.song_inputs(0.0));
         if !written {
             // Only the sound is made anew: that takes no time to speak of.
             args.extend(["-map", "0:v:0", "-c:v", "copy"].map(String::from));
             if sound {
-                args.extend(["-filter_complex".into(), self.mixed(of, &inputs), "-map".into(), "[m]".into()]);
+                let (voices, name) = if self.heard().is_empty() { (String::new(), None) } else { (self.mixed(of, &inputs), Some("m")) };
+                let (graph, out) = match self.songs.is_empty() {
+                    true => (voices, "[m]"),
+                    false => (format!("{voices}{}{}", if name.is_some() { ";" } else { "" }, self.with_songs(inputs.len(), name, of.length, "")), "[a]"),
+                };
+                args.extend(["-filter_complex".into(), graph, "-map".into(), out.into()]);
                 args.extend(encoded);
             }
             args.extend(file);
@@ -547,7 +564,7 @@ impl Edit {
     }
 
     /// What ffmpeg is told to play the sound of the edit from `at`: all
-    /// `tracks` side by side, two channels each, for whoever plays them to
+    /// `tracks`, then the songs, side by side, two channels each, for whoever plays them to
     /// make each as loud as it is wanted at the moment.
     pub fn hearing(&self, clip: &Path, at: f64, tracks: usize) -> Vec<String> {
         let mut graph = String::new();
@@ -559,10 +576,18 @@ impl Edit {
             side += &format!("[s{k}]");
         }
         let merge = if tracks > 1 { format!("amerge=inputs={tracks}") } else { "anull".into() };
-        graph += &format!("{side}{merge}[m];{}", self.put_together(&pieces, None, true));
-        graph += &format!(";[k]anull{}[a]", self.ends("afade", join::length(&pieces), self.whole(at)));
+        if tracks > 0 {
+            graph += &format!("{side}{merge}[m];{};", self.put_together(&pieces, None, true));
+        }
+        let left = join::length(&pieces);
+        let (ends, now) = (self.ends("afade", left, self.whole(at)), self.course().shown(at));
+        graph += &match self.songs.is_empty() {
+            true => format!("[k]anull{ends}[a]"),
+            false => self.beside_songs(inputs.len(), (tracks > 0).then_some("k"), now, left, &ends),
+        };
         let mut args: Vec<String> = ["-nostdin", "-loglevel", "error"].map(String::from).into();
         args.extend(inputs.iter().flat_map(Input::arguments));
+        args.extend(self.song_inputs(now));
         args.extend(["-filter_complex".into(), graph]);
         args.extend(["-map", "[a]", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"].map(String::from));
         args

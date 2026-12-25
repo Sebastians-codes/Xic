@@ -14,6 +14,7 @@ mod framing;
 mod gallery;
 mod joining;
 mod mixer;
+mod music;
 mod nav;
 mod recorder;
 mod reel;
@@ -226,6 +227,7 @@ pub struct Panel {
     heard: joining::Heard,
     /// Other clips are picked to come after this one.
     adding: Option<joining::Adding>,
+    choosing: Option<music::Choosing>,
     hold: Option<(Hold, Rect)>,
     /// The file size being typed.
     typed: String,
@@ -294,6 +296,7 @@ impl Panel {
             lane: 0,
             heard: Default::default(),
             adding: None,
+            choosing: None,
             hold: None,
             typed: String::new(),
             typing: false,
@@ -870,6 +873,8 @@ impl AppState {
             }
             Done::Stills { turn } => p.reels.over(turn),
             Done::Waves { path, waves } => p.heard.put(path, waves),
+            Done::Songs(all) => p.songs_found(all),
+            Done::Song { path, length } => p.song_known(&path, length),
             Done::Frame { turn, at, px } if turn == p.turn => {
                 if p.playing {
                     p.plays_on(at);
@@ -983,6 +988,7 @@ impl AppState {
         (p.part, p.lane, p.snap) = (None, 0, None);
         p.skim.leave();
         (p.roll, p.pull, p.cut, p.block, p.writing) = (Roll::default(), None, None, None, None);
+        p.choosing = None;
         p.typing = false;
         p.typed.clear();
         p.note.clear();
@@ -1014,6 +1020,7 @@ impl AppState {
         }
         p.end_writing();
         (p.tab, p.part, p.cut, p.block, p.keying, p.snap, p.adding) = (tab, None, None, None, None, None, None);
+        p.choosing = None;
         if tab.sort().is_some() {
             p.mark = None;
         }
@@ -1249,7 +1256,7 @@ impl AppState {
             Act::Blocks => Some(Hold::Blocks(p.second(hit.track, x))),
             Act::Block(k) => {
                 let (at, of) = (p.second(hit.track, x), p.source());
-                p.block = Some(k as usize);
+                (p.block, p.part) = (Some(k as usize), None);
                 let from = of.and_then(|of| p.picked_span(&of)).map_or(at, |(_, s)| s.0);
                 Some(Hold::Block { k, grip: at - from, at, moved: false })
             }
@@ -1423,6 +1430,9 @@ impl AppState {
         }
         if let (Hold::Blocks(at), Some(p)) = (hold, self.xlip.panel.as_mut().filter(|p| p.block.is_none())) {
             p.add_block(at, None);
+            if p.tab == Tab::Sound && p.block.is_none() {
+                self.choose_song(at);
+            }
         }
         if let Some(p) = self.xlip.panel.as_mut().filter(|p| p.tab == Tab::Text) {
             // What is new is to be written, and a click on one that is picked
@@ -1565,6 +1575,7 @@ impl AppState {
             Act::Shape(_) | Act::Whole | Act::FrameBy(_) | Act::Ease(_) | Act::BlockGone => self.frame_act(act),
             Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice => self.join_act(act),
             Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) => self.text_act(act),
+            Act::AddMusic | Act::NoMusic | Act::Song(_) | Act::SongLevel(_) | Act::SongSkip(_) | Act::SongFade(_) => self.song_act(act),
             other => self.edit_clip(other),
         }
         self.dirty_xlip();
@@ -1579,7 +1590,7 @@ impl AppState {
             }
         });
         if let (Some(of), Some(w)) = (p.source(), &self.xlip.worker) {
-            w.gains.set(&p.edit(&of).voices);
+            w.gains.set(&p.edit(&of).gains());
         }
     }
 
@@ -1661,7 +1672,7 @@ impl AppState {
             return self.xlip_note(if back { "Nothing to undo" } else { "Nothing to redo" });
         }
         if let (Some(of), Some(w)) = (p.source(), &self.xlip.worker) {
-            w.gains.set(&p.edit(&of).voices);
+            w.gains.set(&p.edit(&of).gains());
         }
         // What is seen may have another shape now.
         self.fit_player();
@@ -1699,6 +1710,7 @@ impl AppState {
                 p.block = Some(k as usize);
                 self.text_act(Act::TextSize(steps < 0));
             }
+            Some(Target::Clip(Act::Song(_))) => p.choosing.iter_mut().for_each(|c| c.go(3 * steps as isize)),
             _ if p.tab == Tab::Clips && !p.large => {
                 let rows = p.rows();
                 p.pos.to((p.pos.target() + steps as f32 * rows.row() / 2.0).clamp(0.0, rows.most(p.grid.1)));
@@ -1716,6 +1728,7 @@ impl AppState {
         match key {
             Key::Up => (p.lane, p.part) = (p.lane.saturating_sub(1), None),
             Key::Down => (p.lane, p.part) = ((p.lane + 1).min(last), None),
+            Key::Left | Key::Right if p.block.is_some() => self.xlip_act(Act::SongLevel(*key == Key::Right)),
             Key::Left | Key::Right if p.part.is_some() => self.xlip_act(Act::PartLevel(*key == Key::Right)),
             Key::Left => self.louder(lane, -5),
             Key::Right => self.louder(lane, 5),
@@ -1857,7 +1870,7 @@ impl AppState {
             self.answer(key == Key::Enter);
             return self.dirty_xlip();
         }
-        if self.writing_key(&key) || self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
+        if self.writing_key(&key) || self.choosing_key(&key) || self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
             return self.dirty_xlip();
         }
         let Some(p) = self.xlip.panel.as_mut() else { return };

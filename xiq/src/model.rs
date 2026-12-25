@@ -217,6 +217,14 @@ pub enum ClipAct {
     /// One of them on the player's picture, and its corner.
     Title(u8),
     TitleCorner(u8),
+    /// A song is chosen, that is `k` in the list, or none; the one that is
+    /// picked is louder, begins later in it, comes and goes slower.
+    AddMusic,
+    NoMusic,
+    Song(u16),
+    SongLevel(bool),
+    SongSkip(bool),
+    SongFade(bool),
     /// What comes and goes, on its lane: a free place there, one of them, its
     /// start or end, and the one picked taken out.
     Blocks,

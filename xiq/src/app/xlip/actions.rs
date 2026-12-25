@@ -103,6 +103,9 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         let x = row(page, vec![button(96, "Add text", Act::AddText, true)], inner);
         return page.text(Rect::new(x + 6, r.y, r.right() - x - 6, r.h), "or click below where it is to begin", N::dim(), 13.0, HAlign::Left);
     }
+    if let (Tab::Sound, Some((k, (from, to)))) = (p.tab, p.picked_span(of)) {
+        return over(page, music::things(&edit.songs[k]), shape.part(of, from, to), r);
+    }
     if let Some(q) = p.part.filter(|_| p.tab == Tab::Sound) {
         return over(page, lane(p, &edit, of, q), shape.part(of, q.from, q.to), r);
     }

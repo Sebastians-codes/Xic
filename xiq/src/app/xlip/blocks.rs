@@ -1,5 +1,5 @@
 //! What comes and goes on a lane under the strip: parts in which the picture
-//! is closer, and what is written on it. One is put there with a click or
+//! is closer, what is written on it, and music. One is put there with a click or
 //! drawn with a drag, and pulled along or by an end.
 
 use super::view::{Page, Shape};
@@ -19,6 +19,7 @@ const NEW_MOST: f64 = 3.0;
 pub enum Sort {
     Zooms,
     Texts,
+    Songs,
 }
 
 impl Tab {
@@ -26,6 +27,7 @@ impl Tab {
         match self {
             Tab::Picture => Some(Sort::Zooms),
             Tab::Text => Some(Sort::Texts),
+            Tab::Sound => Some(Sort::Songs),
             _ => None,
         }
     }
@@ -37,13 +39,15 @@ impl Sort {
         match self {
             Sort::Zooms => edit.zooms.iter().map(|z| (z.from, z.to)).collect(),
             Sort::Texts => edit.texts.iter().map(|t| (t.from, t.to)).collect(),
+            Sort::Songs => edit.songs.iter().map(|s| (s.from, s.to)).collect(),
         }
     }
 
-    fn set(self, edit: &mut Edit, k: usize, (from, to): (f64, f64)) {
+    fn set(self, edit: &mut Edit, k: usize, (from, to): (f64, f64), length: f64) {
         match self {
             Sort::Zooms => edit.zooms.get_mut(k).into_iter().for_each(|z| (z.from, z.to) = (from, to)),
             Sort::Texts => edit.texts.get_mut(k).into_iter().for_each(|t| (t.from, t.to) = (from, to)),
+            Sort::Songs => edit.set_song(k, (from, to), length),
         }
     }
 
@@ -62,6 +66,8 @@ impl Sort {
                 edit.texts.push(Text { from, to, y, ..Text::default() });
                 edit.texts.len() - 1
             }
+            // (That is chosen first: `choose_song`.)
+            Sort::Songs => 0,
         }
     }
 
@@ -69,6 +75,7 @@ impl Sort {
         match self {
             Sort::Zooms if k < edit.zooms.len() => drop(edit.zooms.remove(k)),
             Sort::Texts if k < edit.texts.len() => drop(edit.texts.remove(k)),
+            Sort::Songs if k < edit.songs.len() => drop(edit.songs.remove(k)),
             _ => {}
         }
     }
@@ -86,7 +93,7 @@ impl Sort {
 
     /// There can be several at a time.
     fn stack(self) -> bool {
-        self != Sort::Zooms
+        self == Sort::Texts
     }
 
     /// How high its lane is.
@@ -98,6 +105,7 @@ impl Sort {
         match self {
             Sort::Zooms => edit.zooms.get(k).map_or(String::new(), |z| format!("{:.4}", z.by).trim_end_matches('0').trim_end_matches('.').to_string() + "\u{d7}"),
             Sort::Texts => edit.texts.get(k).map_or(String::new(), |t| t.text.replace('\n', " ")),
+            Sort::Songs => edit.songs.get(k).map_or(String::new(), |s| s.name()),
         }
     }
 
@@ -105,6 +113,7 @@ impl Sort {
         match self {
             Sort::Zooms => "Click here, or drag over a part, to go closer for a moment",
             Sort::Texts => "Click here, or drag over a part, to write something",
+            Sort::Songs => "Click here to add a song of your own from there on",
         }
     }
 }
@@ -123,7 +132,7 @@ impl Panel {
             let room = sort.room(&sort.spans(e), k, of.length);
             let (from, to) = (from.max(room.0), to.min(room.1));
             if to - from >= LEAST - 1e-9 {
-                sort.set(e, k, (from, to));
+                sort.set(e, k, (from, to), of.length);
             }
         });
     }
@@ -160,6 +169,9 @@ impl Panel {
         let spans = sort.spans(&self.edit(&of));
         if let (Some(k), None, false) = (spans.iter().position(|s| (s.0..s.1).contains(&from)), to, sort.stack()) {
             self.block = Some(k);
+            return;
+        }
+        if sort == Sort::Songs {
             return;
         }
         let usual = (self.shown(&of).length() * NEW).clamp(LEAST.max(0.5), NEW_MOST);
@@ -240,6 +252,9 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         let fill = if picked { N::accent() } else if over { N::dot() } else { N::press_tint() };
         page.panel(at, fill, 6.0);
         let ink = if picked { N::on_accent() } else { N::fg_on(&[fill]) };
+        if sort == Sort::Songs {
+            music::wave(page, p, of, shape, k, at, ink);
+        }
         if at.w >= 44 {
             page.text(Rect::new(at.x + 12, at.y, at.w - 24, at.h), &sort.name(&edit, k), ink, if at.h < 16 { 10.0 } else { 12.0 }, HAlign::Center);
         }
@@ -262,7 +277,7 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{app, drag, edit_of, OF};
+    use super::super::tests::{app, edit_of, pull};
     use super::*;
 
     fn framing() -> AppState {
@@ -274,11 +289,6 @@ mod tests {
     fn spans(app: &AppState) -> Vec<(f64, f64)> {
         let round = |t: f64| (t * 10.0).round() / 10.0;
         Sort::Zooms.spans(&edit_of(app)).into_iter().map(|(a, b)| (round(a), round(b))).collect()
-    }
-
-    /// Presses at a second on what `act` is on, and lets go at another.
-    fn pull(app: &mut AppState, act: Act, from: f64, to: f64) {
-        drag(app, act, from / OF.length, to / OF.length);
     }
 
     #[test]

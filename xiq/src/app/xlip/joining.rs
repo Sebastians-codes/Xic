@@ -31,6 +31,7 @@ pub struct Heard {
     /// The clip that is about, and what it is put together of.
     clip: PathBuf,
     shots: Vec<Shot>,
+    songs: Vec<PathBuf>,
     asked: HashSet<PathBuf>,
     of: HashMap<PathBuf, Waves>,
     /// Of all of them together.
@@ -38,6 +39,10 @@ pub struct Heard {
 }
 
 impl Heard {
+    pub fn of_song(&self, path: &Path) -> Option<&Waves> {
+        self.of.get(path)
+    }
+
     pub fn put(&mut self, path: PathBuf, waves: Waves) {
         self.of.insert(path, waves);
         self.joined = None;
@@ -104,14 +109,20 @@ impl Panel {
     pub(super) fn renew(&mut self, worker: Option<&Worker>) {
         let Some((path, own)) = self.own() else { return };
         let shots = self.shots().to_vec();
-        if self.heard.clip != path || self.heard.shots != shots {
-            let needed = |p: &PathBuf| *p == path || shots.iter().any(|s| s.path == *p);
+        let songs: Vec<(PathBuf, f64)> = self.path().and_then(|p| self.edits.get(p)).into_iter().flat_map(|e| &e.songs).map(|s| (s.path.clone(), s.length)).collect();
+        let names: Vec<PathBuf> = songs.iter().map(|s| s.0.clone()).collect();
+        if self.heard.clip != path || self.heard.shots != shots || self.heard.songs != names {
+            let needed = |p: &PathBuf| *p == path || shots.iter().any(|s| s.path == *p) || names.contains(p);
             self.reels.keep(needed);
             self.heard.of.retain(|p, _| needed(p));
             self.heard.asked.retain(needed);
             (self.heard.clip, self.heard.shots, self.heard.joined) = (path.clone(), shots.clone(), None);
+            self.heard.songs = names;
         }
-        let all = std::iter::once((path, own)).chain(shots.iter().map(|s| (s.path.clone(), (*s.of).clone())));
+        let all = std::iter::once((path, own.clone())).chain(shots.iter().map(|s| (s.path.clone(), (*s.of).clone())));
+        // (Of a song only how long it is matters.)
+        let song = |(path, length)| (path, Source { length, tracks: vec!["Music".into()], ..own.clone() });
+        let all = all.chain(songs.into_iter().map(song));
         for (path, of) in all.filter(|a| !a.1.tracks.is_empty()) {
             if let Some(w) = worker.filter(|_| self.heard.asked.insert(path.clone())) {
                 w.waves(path, of);
@@ -130,7 +141,9 @@ impl Panel {
             for shot in &edit.shots {
                 there.entry(shot.path.clone()).or_insert_with(|| shot.path.exists());
             }
-            if edit.without(clip, |p| there.get(p) == Some(&false)) {
+            let songs = edit.songs.len();
+            edit.songs.retain(|s| *there.entry(s.path.clone()).or_insert_with(|| s.path.exists()));
+            if edit.without(clip, |p| there.get(p) == Some(&false)) || edit.songs.len() != songs {
                 self.past.remove(clip);
             }
         }

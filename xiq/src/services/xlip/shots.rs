@@ -164,6 +164,7 @@ impl Edit {
         self.shots.push(Shot::whole(new, of, lanes));
         self.end = was + of.length;
         self.settle(clip);
+        self.refit_songs(was, was + of.length);
         true
     }
 
@@ -304,6 +305,7 @@ impl Edit {
         new.meet(b, Cut { from: b, to: b, way: Way::Cut, takes: 5 });
         new.end = self.end + b - a;
         new.settle(clip);
+        new.refit_songs(length, length + b - a);
         if new.shots.len() > MOST {
             return None;
         }
@@ -336,6 +338,7 @@ impl Edit {
             *lane = lanes.iter().position(|k| k == lane).unwrap_or(0);
         }
         self.settle(clip);
+        self.refit_songs(start, all);
         true
     }
 

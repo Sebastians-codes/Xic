@@ -125,6 +125,8 @@ impl Shape {
             }
         };
         let lane = match tab.sort() {
+            // (Under the tracks, once it is known how many there are.)
+            Some(sort) if tab == Tab::Sound => Rect::new(strip.x, lanes.bottom() - sort.high(), strip.w, sort.high()),
             Some(sort) => Rect::new(x, strip.bottom() + 6, inner, sort.high()),
             None => Rect::new(x, strip.bottom(), inner, 0),
         };
@@ -145,11 +147,11 @@ impl Shape {
         };
         let content = match tab {
             Tab::Clips => Rect::new(x, TOP, player.x - 24 - x, body.h),
-            Tab::Sound => lanes,
+            Tab::Sound => Rect { h: LANES - music::HIGH, ..lanes },
             _ => body,
         };
         let below = if tab == Tab::Sound { lanes.y } else { tools.y };
-        let last = if lane.h > 0 { lane } else { strip };
+        let last = if lane.h > 0 && tab != Tab::Sound { lane } else { strip };
         Shape { w, h, player, column, actions, ruler, strip, lane, roll: under(last, below), tools, content, span: None }
     }
 
@@ -356,7 +358,10 @@ impl Page<'_> {
 
 /// What is in xlip, and its targets.
 pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
-    let shape = Shape { span: p.roll.part(), ..shape };
+    let mut shape = Shape { span: p.roll.part(), ..shape };
+    if let (Tab::Sound, Some(of)) = (p.tab, p.source()) {
+        shape.lane.y = mixer::end(&of, (shape.content.y, shape.content.bottom())) + 2;
+    }
     let mut page = Page { items: Vec::new(), hits: Vec::new(), hover, fonts };
     if p.large && p.source().is_some() {
         player(&mut page, p, &shape);
@@ -383,7 +388,10 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
     player(&mut page, p, &shape);
     match p.adding.as_ref().filter(|_| p.tab == Tab::Clips) {
         Some(adding) => joining::column(&mut page, p, adding, shape.column),
-        None => share::column(&mut page, p, rules, shape.column, now),
+        None => match &p.choosing {
+            Some(choosing) => music::column(&mut page, choosing, &p.note, shape.column),
+            None => share::column(&mut page, p, rules, shape.column, now),
+        },
     }
     if p.tab == Tab::Clips {
         return (page.items, page.hits);
@@ -397,6 +405,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
     }
     if p.tab == Tab::Sound {
         let r = shape.content;
+        music::head(&mut page, Rect::new(r.x, shape.lane.y, mixer::HEAD, shape.lane.h));
         if of.tracks.is_empty() {
             page.text(Rect { h: 40, ..r }, "No sound was recorded in this clip", N::dim(), 13.0, HAlign::Left);
             return (page.items, page.hits);
@@ -407,7 +416,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
         page.choices(at, &all, Some(mixer::chosen(&p.edit(&of))).filter(|&k| k < 2));
         mixer::lanes(&mut page, p, &of, &shape, (r.y, r.bottom()));
     }
-    let bottom = if p.tab == Tab::Sound { shape.content.bottom() } else { shape.strip.bottom().max(shape.lane.bottom()) + 4 };
+    let bottom = shape.strip.bottom().max(shape.lane.bottom()) + 4;
     if let Some(at) = p.skim.at().filter(|at| shape.span(&of).holds(*at)) {
         skimmed(&mut page, at, &of, &shape, bottom);
     }
@@ -616,7 +625,8 @@ fn roll(page: &mut Page, of: &Source, shape: &Shape, now: f64) {
     let far = |t: f64| r.x + (t / of.length * r.w as f64).round() as u32;
     // All the room there is: a bar so thin is hard to hit. (Clear of what is
     // pulled on the strip.)
-    let room = r.y - shape.strip.bottom().max(shape.lane.bottom()) - 4;
+    let above = if shape.lane.y < r.y { shape.strip.bottom().max(shape.lane.bottom()) } else { shape.strip.bottom() };
+    let room = r.y - above - 4;
     let area = |x: u32, w: u32| Rect::new(x, r.y - room, w, r.h + 2 * room);
     page.panel(r, N::track(), r.h as f32 / 2.0);
     // Never too small to be taken hold of.

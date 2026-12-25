@@ -522,6 +522,14 @@ over the clip and fades it. So both look the same, whatever fonts ffmpeg knows.
 Where it stands and how large it is are shares of the picture that is made, and
 when it is there is in the clip's own time.
 
+Music (`services/xlip/song.rs`, `app/xlip/music.rs`) begins at a moment of the
+clip but goes on at its own speed over whatever is cut, slowed or joined, so
+where it is heard is worked out in the time of what is made (`Course`, the
+other way round from `Edit::place`). It is mixed in after the parts are put
+together. Playing, each song is two more channels beside the tracks, so that its
+volume, too, is heard at once. Songs are looked for in the Music and Downloads
+folders when one is to be chosen, and only read.
+
 A clip can be put together of several (`services/xlip/shots.rs`): its `Edit`
 then has `Shot`s, parts of files one after the other, and everything else in it
 is in the time of the whole, whose `Source` is `Edit::together`. A part goes

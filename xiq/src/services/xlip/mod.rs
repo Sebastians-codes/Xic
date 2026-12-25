@@ -8,6 +8,7 @@ pub mod frame;
 pub mod join;
 pub mod keep;
 pub mod shots;
+pub mod song;
 pub mod sound;
 mod stage;
 pub mod store;
@@ -46,6 +47,10 @@ pub enum Done {
     Stills { turn: u64 },
     /// What its tracks sound like.
     Waves { path: PathBuf, waves: Waves },
+    /// The user's songs,
+    Songs(Vec<song::File>),
+    /// and how long one of them is, if it is one.
+    Song { path: PathBuf, length: Option<f64> },
     /// A picture of the player `turn` at `at` seconds into the clip.
     Frame { turn: u64, at: f64, px: Pixels },
     /// The player `turn` has come to its end.
@@ -369,6 +374,22 @@ impl Worker {
         let _ = self.jobs.send(Job::Waves(path, of));
     }
 
+    /// Looks for the user's songs.
+    pub fn songs(&self) {
+        self.aside(|| Done::Songs(song::list(&song::folders())));
+    }
+
+    /// Looks how long the one at `path` is.
+    pub fn song(&self, path: PathBuf) {
+        self.aside(move || Done::Song { length: song::length(&path), path });
+    }
+
+    /// Beside what else is to be done, as someone waits for it.
+    fn aside(&self, work: impl FnOnce() -> Done + Send + 'static) {
+        let tell = self.tell.clone();
+        let _ = std::thread::Builder::new().name("xiq-xlip-song".into()).spawn(move || tell.say(work()));
+    }
+
     /// Looks for these pictures, in place of those asked for before. Returns
     /// the turn they are of.
     pub fn film(&self, what: Stills) -> u64 {
@@ -383,7 +404,7 @@ impl Worker {
     /// Plays it, or shows only the picture there, in place of what was asked
     /// for before. Returns the turn its pictures are of.
     pub fn play(&self, what: Play, only_one: bool) -> u64 {
-        self.gains.set(&what.edit.voices);
+        self.gains.set(&what.edit.gains());
         self.stage.ask(Wanted { what, only_one })
     }
 

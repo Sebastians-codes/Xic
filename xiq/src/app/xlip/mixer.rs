@@ -92,12 +92,22 @@ pub fn hushed(edit: &Edit, a: f64, b: f64) -> bool {
     edit.voices.iter().all(|v| v.part(a, b).is_some_and(|p| p.percent == 0))
 }
 
+/// How high each of the clip's lanes is, with `room` for all.
+fn step(of: &Source, room: u32) -> u32 {
+    (room / (of.tracks.len().min(MOST) as u32).max(1)).min(LANE)
+}
+
+/// Where they end that begin at `top`; without any, there is a line of text.
+pub fn end(of: &Source, (top, bottom): (u32, u32)) -> u32 {
+    top + if of.tracks.is_empty() { LANE } else { of.tracks.len().min(MOST) as u32 * step(of, bottom - top) }
+}
+
 /// The lanes, from `top` to `bottom`; the strip above them is `strip`.
 pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, bottom): (u32, u32)) {
     let edit = p.edit(of);
     let strip = shape.strip;
     let count = of.tracks.len().min(MOST) as u32;
-    let step = ((bottom - top) / count.max(1)).min(LANE);
+    let step = step(of, bottom - top);
     let waves = p.waves();
     for (k, (name, voice)) in of.tracks.iter().zip(&edit.voices).take(MOST).enumerate() {
         let r = Rect::new(strip.x, top + k as u32 * step, strip.w, step - 4);

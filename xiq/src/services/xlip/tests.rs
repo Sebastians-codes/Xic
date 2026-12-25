@@ -420,6 +420,71 @@ fn what_is_written_is_in_the_copy_where_and_when_it_was_seen() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// How often each of `heard`, two channels a sample, goes up through nothing
+/// in the second it would at `t`.
+fn hertz(heard: &[i16], channels: usize, first: usize, t: f64) -> usize {
+    let one: Vec<i16> = heard[(t * 48_000.0) as usize * channels..].iter().skip(first).step_by(channels).take(4800).copied().collect();
+    one.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() * 10
+}
+
+fn samples(ask: Command) -> Vec<i16> {
+    output(ask).unwrap().as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect()
+}
+
+#[test]
+fn a_song_is_heard_where_it_was_put_in_the_copy_and_while_it_plays() {
+    let dir = dir("song");
+    // 600 Hz in its first second, 1600 in the next, and so on.
+    let song = dir.join("song.flac");
+    let mut ask = command("ffmpeg");
+    ask.args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "aevalsrc='0.4*sin(2*PI*t*(600+1000*floor(t)))':d=6:s=44100"]).arg(&song);
+    output(ask).unwrap();
+    let length = song::length(&song).unwrap();
+    assert!((length - 6.0).abs() < 0.05);
+    for tracks in [0, 1] {
+        let path = dir.join(format!("clip{tracks}.mp4"));
+        let of = plain(&path, "blue", "320x200", 60, tracks * 300);
+        for cut in [false, true] {
+            let mut edit = Edit::none(&of);
+            // Between 0.5 and 1 nothing is left: the clip's 1.5 is at 1.
+            if cut {
+                edit.cut(0.5, 1.0);
+            }
+            let begins = if cut { 1.0 } else { 1.5 };
+            edit.add_song(&song, length, 1.5, &of);
+            edit.skip_song(0, 1.0);
+            (edit.songs[0].fade, edit.songs[0].volume) = (0, 200);
+            edit.voices.iter_mut().for_each(|v| v.volume = 5);
+            let to = dir.join(format!("copy{tracks}{cut}.mp4"));
+            let made = make(&path, &edit, &to);
+            assert!((made.length - edit.length()).abs() < 0.1 && made.tracks.len() == 1, "{made:?}");
+            let mut ask = command("ffmpeg");
+            ask.args(["-nostdin", "-loglevel", "error", "-i"]).arg(&to).args(["-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
+            let copy = samples(ask);
+            // From the beginning, and from the middle of the song on.
+            let own = tracks as usize;
+            for from in [0.0, begins + 0.3] {
+                let mut ask = command("ffmpeg");
+                ask.args(edit.hearing(&path, edit.place(0.0, from).unwrap(), own));
+                let play = samples(ask);
+                let channels = 2 * (own + 1);
+                assert!((play.len() as f64 / channels as f64 / 48_000.0 - (edit.length() - from)).abs() < 0.05);
+                for (t, wanted) in [(0.2, 0), (begins + 0.4, 1600)] {
+                    if t >= from {
+                        assert!(hertz(&play, channels, channels - 1, t - from).abs_diff(wanted) <= 20, "{tracks} {cut} {from} {t}: {}", hertz(&play, channels, channels - 1, t - from));
+                    }
+                    let clip = if wanted == 0 { tracks as usize * 300 } else { wanted };
+                    assert!(hertz(&copy, 2, 0, t).abs_diff(clip) <= 20, "{tracks} {cut} {t}: {}", hertz(&copy, 2, 0, t));
+                }
+                if tracks > 0 {
+                    assert!(hertz(&play, channels, 0, 0.1).abs_diff(300) <= 10);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_clip_of_one_key_picture_has_them_for_its_timeline_too() {
     let dir = dir("few");

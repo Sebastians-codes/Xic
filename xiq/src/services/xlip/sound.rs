@@ -72,7 +72,7 @@ pub fn joined(shots: &[Shot], tracks: usize, of: impl Fn(&Path) -> Option<Waves>
     all
 }
 
-/// How loud each track is played, changed while it plays.
+/// How loud each track is played, and each song, changed while it plays.
 #[derive(Clone, Default)]
 pub struct Gains(Arc<Mutex<Vec<Voice>>>);
 
@@ -120,12 +120,13 @@ impl Player {
     /// Ready to play `edit` from `at` on: what comes first is read. `None`
     /// where there is no sound, none can be played, or `turn` is over.
     pub fn new(stage: &Arc<Stage<Wanted>>, turn: u64, clip: &Path, edit: &Edit, of: &Source, at: f64) -> Option<Self> {
-        let tracks = of.tracks.len().min(MOST);
+        let own = of.tracks.len().min(MOST);
+        let tracks = own + edit.songs.len();
         if tracks == 0 {
             return None;
         }
         let mut read = command("ffmpeg");
-        read.args(edit.hearing(clip, at, tracks)).stdout(Stdio::piped());
+        read.args(edit.hearing(clip, at, own)).stdout(Stdio::piped());
         let mut heard = command("pw-cat");
         heard.args(["--playback", "--raw", "--format", "s16", "--rate", "48000", "--channels", "2", "--latency", "20ms"]);
         heard.args(["-P", "{ node.name = xlip application.name = xlip media.name = Clip }", "-"]);

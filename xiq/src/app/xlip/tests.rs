@@ -567,6 +567,30 @@ fn xlip_preview() {
         p.writing = Some(false);
         p.write_on();
     }
+    // XIQ_SONGS: files that are put one after the other, or `choose`.
+    let songs = std::env::var("XIQ_SONGS").unwrap_or_default();
+    if songs == "choose" {
+        app.choose_song(2.0);
+        let names = ["Night Drive", "Sunrise over the very long and winding road (extended mix)", "Untitled 3"];
+        let all = (0..40).map(|k| crate::services::xlip::song::File { path: format!("/{k}").into(), name: names[k % 3].into(), folder: ["Music", "Downloads"][k % 2].into(), saved: 0 });
+        app.xlip.panel.as_mut().unwrap().songs_found(all.collect());
+    } else if !songs.is_empty() {
+        let p = app.xlip.panel.as_mut().unwrap();
+        for song in songs.split(':') {
+            let long = crate::services::xlip::song::length(Path::new(song)).unwrap();
+            p.change(|e, of| {
+                e.add_song(Path::new(song), long, length * 0.2, of);
+            });
+        }
+        p.block = Some(0);
+        p.renew(app.xlip.worker.as_ref());
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) && app.xlip.panel.as_ref().is_some_and(|p| p.heard.waits()) {
+            app.on_xlip_readable();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let p = app.xlip.panel.as_mut().unwrap();
     if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
         p.pos.set(down);
     }
@@ -611,6 +635,11 @@ pub(super) fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
 
 pub(super) fn hit(app: &AppState, act: Act) -> Hit {
     drawn(app, 1600).into_iter().find(|h| h.target == Target::Clip(act)).unwrap_or_else(|| panic!("no {act:?}"))
+}
+
+/// Presses at a second on what `act` is on, and lets go at another.
+pub(super) fn pull(app: &mut AppState, act: Act, from: f64, to: f64) {
+    drag(app, act, from / OF.length, to / OF.length);
 }
 
 #[test]
