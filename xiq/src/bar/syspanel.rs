@@ -67,6 +67,8 @@ pub struct View<'a> {
     pub page: usize,
     /// The network among them whose password is asked for.
     pub asking: Option<Asking<'a>>,
+    /// New Bluetooth devices, while they are searched for.
+    pub adding: Option<Adding<'a>>,
 }
 
 /// A network's password as it is asked for.
@@ -85,15 +87,45 @@ pub struct Asking<'a> {
     pub open: bool,
 }
 
-/// How many times [`NETS_SHOWN`] networks there are.
-pub fn pages(nets: &[Net]) -> usize {
-    nets.len().div_ceil(NETS_SHOWN).max(1)
+/// The Bluetooth devices that are found, and the one of them that is paired.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Adding<'a> {
+    /// Which few of them are shown ([`pages`]).
+    pub page: usize,
+    pub pairing: Option<Pairing<'a>>,
 }
 
-/// The first network of a page. The last page is as full as the others: a
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pairing<'a> {
+    pub mac: &'a str,
+    pub name: &'a str,
+    /// Its row among those shown, which it keeps.
+    pub row: usize,
+    pub field: Field<'a>,
+}
+
+/// What is below the device that is being paired.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Field<'a> {
+    Says(&'a str),
+    /// A code that the device is to show too.
+    Compare(&'a str),
+    /// A code to be typed on the device, and how much of it is.
+    Type { code: &'a str, typed: usize },
+    /// A code that is typed here; what the field says while it is empty, and
+    /// whether it can be all of it.
+    Enter { typed: &'a str, says: &'a str, ready: bool },
+}
+
+/// How many times [`NETS_SHOWN`] networks, or devices, there are.
+pub fn pages(count: usize) -> usize {
+    count.div_ceil(NETS_SHOWN).max(1)
+}
+
+/// The first of `count` on a page. The last page is as full as the others: a
 /// lower panel would have what turns the pages move from under the pointer.
-pub fn first(nets: &[Net], page: usize) -> usize {
-    (page * NETS_SHOWN).min(nets.len().saturating_sub(NETS_SHOWN))
+pub fn first(count: usize, page: usize) -> usize {
+    (page * NETS_SHOWN).min(count.saturating_sub(NETS_SHOWN))
 }
 
 /// A tray item as the panel shows it.
@@ -232,10 +264,8 @@ impl B<'_> {
         const DOT: u32 = 6;
         const STEP: u32 = 10;
         const DONE_W: u32 = 64;
-        let y = self.next(ROW);
-        let (x, w) = (self.x, self.w);
-        self.rect(Rect::new(x, y, w, ROW), N::track(), 6.0);
-        let inner = Rect::new(x + 22, y, w - 22 - 8, ROW);
+        let inner = self.field();
+        let y = inner.y;
         let mut end = inner.x;
         if a.typed == 0 {
             let c = N::dim_on(&[N::track()]);
@@ -249,16 +279,121 @@ impl B<'_> {
             }
         }
         if a.open {
-            self.rect(Rect::new(end.saturating_sub(if a.typed == 0 { 4 } else { 0 }), y + 5, 2, ROW - 10), N::accent(), 0.0);
+            self.caret(end, y, a.typed == 0);
         }
-        let done = Rect::new(x + w - DONE_W, y, DONE_W, ROW);
         if let Some(wrong) = a.wrong.filter(|_| a.typed > 0) {
+            let done = Rect::new(self.x + self.w - DONE_W, y, DONE_W, ROW);
             self.text(done, wrong, N::dim_on(&[N::track()]), SMALL, Family::Sans, 0.0, HAlign::Center);
         } else if a.typed > 0 {
-            let hover = self.hover == Some(Target::SysNetJoin);
-            self.rect(done, if hover { N::hover_tint() } else { N::accent() }, 6.0);
-            self.text(done, "connect", if hover { N::fg() } else { N::on_accent() }, 12.0, Family::Sans, 0.0, HAlign::Center);
-            self.hit(done, done, Target::SysNetJoin);
+            self.button(0, DONE_W, y, "connect", true, Target::SysNetJoin);
+        }
+    }
+
+    /// The box below a network or a device in which something is asked; where
+    /// its text goes.
+    fn field(&mut self) -> Rect {
+        let y = self.next(ROW);
+        let (x, w) = (self.x, self.w);
+        self.rect(Rect::new(x, y, w, ROW), N::track(), 6.0);
+        Rect::new(x + 22, y, w - 22 - 8, ROW)
+    }
+
+    /// Where typing goes on: behind what ends at `end`, before the text of an
+    /// empty field.
+    fn caret(&mut self, end: u32, y: u32, empty: bool) {
+        self.rect(Rect::new(if empty { end.saturating_sub(4) } else { end }, y + 5, 2, ROW - 10), N::accent(), 0.0);
+    }
+
+    /// A button in a field, `right` from its end.
+    fn button(&mut self, right: u32, w: u32, y: u32, label: &str, main: bool, target: Target) {
+        let r = Rect::new(self.x + self.w - right - w, y, w, ROW);
+        let (bg, fg) = match (self.hover == Some(target), main) {
+            (true, _) => (N::hover_tint(), N::fg()),
+            (false, true) => (N::accent(), N::on_accent()),
+            (false, false) => (N::sel_tint(), N::fg()),
+        };
+        self.rect(r, bg, 6.0);
+        self.text(r, label, fg, 12.0, Family::Sans, 0.0, HAlign::Center);
+        self.hit(r, r, target);
+    }
+
+    /// `text` in the field from `r` on; where it ends.
+    fn code(&mut self, r: Rect, text: &str, color: [u8; 4]) -> u32 {
+        self.text(r, text, color, TEXT, Family::Mono, 0.0, HAlign::Left);
+        r.x + self.fonts.measure(Family::Mono, text, TEXT, 0.0)
+    }
+
+    /// The field of a device that is being paired.
+    fn pairing(&mut self, field: &Field) {
+        const YES_W: u32 = 44;
+        const PAIR_W: u32 = 52;
+        let r = self.field();
+        let after = |x: u32, right: u32| Rect::new(x + 10, r.y, (r.x + r.w).saturating_sub(x + 10 + right), ROW);
+        let (fg, dim) = (N::fg_on(&[N::track()]), N::dim_on(&[N::track()]));
+        match *field {
+            Field::Says(says) => self.text(r, says, dim, TEXT, Family::Sans, 0.0, HAlign::Left),
+            Field::Compare(code) => {
+                let end = self.code(r, code, fg);
+                self.text(after(end, 2 * YES_W), "the same there?", dim, TEXT, Family::Sans, 0.0, HAlign::Left);
+                self.button(YES_W + 4, YES_W, r.y, "no", false, Target::SysBtNo);
+                self.button(0, YES_W, r.y, "yes", true, Target::SysBtYes);
+            }
+            Field::Type { code, typed } => {
+                // (What is typed already steps back for what is left.)
+                let typed = code.char_indices().nth(typed).map_or(code.len(), |(i, _)| i);
+                let left = self.code(r, &code[..typed], dim);
+                let end = self.code(Rect::new(left, r.y, r.w, ROW), &code[typed..], fg);
+                self.text(after(end, 0), "type it there, then Enter", dim, TEXT, Family::Sans, 0.0, HAlign::Left);
+            }
+            Field::Enter { typed: "", says, .. } => {
+                self.text(r, says, dim, TEXT, Family::Sans, 0.0, HAlign::Left);
+                self.caret(r.x, r.y, true);
+            }
+            Field::Enter { typed, ready, .. } => {
+                let end = self.code(r, typed, fg);
+                self.caret(end + 1, r.y, false);
+                if ready {
+                    self.button(0, PAIR_W, r.y, "pair", true, Target::SysBtYes);
+                }
+            }
+        }
+    }
+
+    /// The search for new Bluetooth devices: what begins it, or what is found,
+    /// as the networks are shown. It is as high whatever is found: else the
+    /// panel could shrink from under the pointer, and close.
+    fn new_devices(&mut self, snap: &Snapshot, adding: Option<&Adding>) {
+        let Some(a) = adding else { return self.item("add a device", "", false, Target::SysBtSearch) };
+        self.item("new devices", if snap.searching { "searching" } else { "" }, true, Target::SysBtSearch);
+        let (found, pages) = (&snap.found, pages(snap.found.len()));
+        let page = a.page.min(pages - 1);
+        let shown = found.iter().enumerate().skip(first(found.len(), page)).take(NETS_SHOWN);
+        let mut rows = 0;
+        let mut row = |b: &mut Self, (i, name): (usize, &str)| {
+            b.item(name, "", false, Target::SysBtFound(i as u8));
+            rows += 1;
+        };
+        if let Some(p) = &a.pairing {
+            let others: Vec<_> = shown.filter(|(_, f)| f.mac != p.mac).map(|(i, f)| (i, f.name.as_str())).take(NETS_SHOWN - 1).collect();
+            let (above, below) = others.split_at(p.row.min(others.len()));
+            above.iter().for_each(|o| row(self, *o));
+            self.item(p.name, "", false, Target::SysBtBack);
+            self.pairing(&p.field);
+            below.iter().for_each(|o| row(self, *o));
+            rows += 2;
+        } else if found.is_empty() {
+            let y = self.next(ROW);
+            self.text(Rect::new(self.x + 22, y, self.w - 22, ROW), "put it in pairing mode", N::dim(), TEXT, Family::Sans, 0.0, HAlign::Left);
+            rows += 1;
+        } else {
+            shown.for_each(|(i, f)| row(self, (i, &f.name)));
+            if pages > 1 {
+                self.item("other devices", &format!("{}/{pages}", page + 1), false, Target::SysBtMore);
+                rows += 1;
+            }
+        }
+        for _ in rows..=NETS_SHOWN {
+            self.next(ROW);
         }
     }
 
@@ -266,9 +401,9 @@ impl B<'_> {
     /// the one whose password is asked for, with its field below. Neither
     /// changes how high the panel is where there are more than a few.
     fn networks(&mut self, nets: &[Net], page: usize, asking: Option<&Asking>) {
-        let pages = pages(nets);
+        let pages = pages(nets.len());
         let page = page.min(pages - 1);
-        let shown = nets.iter().enumerate().skip(first(nets, page)).take(NETS_SHOWN);
+        let shown = nets.iter().enumerate().skip(first(nets.len(), page)).take(NETS_SHOWN);
         let Some(a) = asking else {
             shown.for_each(|(i, n)| self.network(i, n));
             if pages > 1 {
@@ -390,6 +525,7 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
                 let bat = d.battery.map(|p| format!("{p}%")).unwrap_or_default();
                 b.item(&d.name, &bat, d.connected, Target::SysBtDev(i as u8));
             }
+            b.new_devices(snap, v.adding.as_ref());
         }
         sections.push((W::Bt, y0, b.y));
     }
@@ -519,7 +655,7 @@ pub fn slider_temp(track: Rect, x: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::sys::{AudioDev, Net, Vpn};
+    use crate::services::sys::{Found, AudioDev, Net, Vpn};
 
     fn fonts() -> FontSet {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).unwrap();
@@ -541,7 +677,7 @@ mod tests {
         let stats = Stats { cpu: 0.5, ram: 0.25, disk: 0.75, battery: Some((1.0, false)), route: "enp2s0".into() };
         let nl = NightLight::fixed(true, 4500);
         let empty = Snapshot { wifi_on: true, profile: "balanced".into(), ..Default::default() };
-        let small = layout(420, &View { stats: &stats, snap: &empty, night: &nl, hover: None, tray: &[], page: 0, asking: None }, &f);
+        let small = layout(420, &View { stats: &stats, snap: &empty, night: &nl, hover: None, tray: &[], page: 0, asking: None, adding: None }, &f);
         let full = Snapshot {
             wifi_on: true,
             nets: vec![Net { ssid: "Home".into(), signal: 90, connected: true, ..Default::default() }, Net { ssid: "Cafe".into(), signal: 40, ..Default::default() }],
@@ -552,7 +688,7 @@ mod tests {
             profile: "balanced".into(),
             ..Default::default()
         };
-        let big = layout(420, &View { stats: &stats, snap: &full, night: &nl, hover: None, tray: &[], page: 0, asking: None }, &f);
+        let big = layout(420, &View { stats: &stats, snap: &full, night: &nl, hover: None, tray: &[], page: 0, asking: None, adding: None }, &f);
         assert!(big.content_h > small.content_h, "lists add rows");
         let targets: Vec<Target> = big.hits.iter().map(|h| h.target).collect();
         for t in [Target::SysWifi, Target::SysNet(1), Target::SysVpn(0), Target::SysBt, Target::SysSink(0), Target::SysNight, Target::SysNightSlider, Target::SysProfile(2)] {
@@ -567,7 +703,7 @@ mod tests {
 
     fn laid(snap: &Snapshot, page: usize, asking: Option<Asking>) -> Layout {
         let (stats, night) = (Stats::default(), NightLight::fixed(false, 4500));
-        layout(420, &View { stats: &stats, snap, night: &night, hover: None, tray: &[], page, asking }, &fonts())
+        layout(420, &View { stats: &stats, snap, night: &night, hover: None, tray: &[], page, asking, adding: None }, &fonts())
     }
 
     fn wifi(l: &Layout) -> Vec<Target> {
@@ -638,6 +774,78 @@ mod tests {
         assert!(full.items.iter().all(|i| if let Item::Panel { rect, .. } = i { rect.right() <= right } else { true }));
     }
 
+    fn found(count: usize) -> Snapshot {
+        let device = |i| Found { mac: format!("{i}:{i}"), name: format!("Device {i}") };
+        Snapshot { bt_on: Some(true), searching: true, found: (0..count).map(device).collect(), ..Default::default() }
+    }
+
+    fn laid_bt(snap: &Snapshot, adding: Option<Adding>) -> Layout {
+        let (stats, night) = (Stats::default(), NightLight::fixed(false, 4500));
+        layout(420, &View { stats: &stats, snap, night: &night, hover: None, tray: &[], page: 0, asking: None, adding }, &fonts())
+    }
+
+    fn bt(l: &Layout) -> Vec<Target> {
+        use Target::*;
+        let ours = |t: &Target| matches!(t, SysBtSearch | SysBtFound(_) | SysBtMore | SysBtBack | SysBtYes | SysBtNo);
+        l.hits.iter().map(|h| h.target).filter(ours).collect()
+    }
+
+    fn pairing(row: usize, field: Field<'_>) -> Option<Adding<'_>> {
+        Some(Adding { page: 0, pairing: Some(Pairing { mac: "1:1", name: "Device 1", row, field }) })
+    }
+
+    #[test]
+    fn found_devices_are_shown_a_few_at_a_time() {
+        use Target::{SysBtFound as Row, SysBtMore as More, SysBtSearch as Search};
+        let on = |page| Some(Adding { page, pairing: None });
+        assert_eq!(bt(&laid_bt(&found(9), None)), [Search], "until they are searched for");
+        assert_eq!(bt(&laid_bt(&found(2), on(0))), [Search, Row(0), Row(1)]);
+        assert_eq!(bt(&laid_bt(&found(9), on(0))), [Search, Row(0), Row(1), Row(2), Row(3), More]);
+        assert_eq!(bt(&laid_bt(&found(9), on(2))), [Search, Row(5), Row(6), Row(7), Row(8), More]);
+        let none = laid_bt(&found(0), on(0));
+        assert_eq!(bt(&none), [Search]);
+        assert!(texts(&none).contains(&"put it in pairing mode"));
+        let off = Snapshot { bt_on: Some(false), ..Default::default() };
+        assert_eq!(bt(&laid_bt(&off, None)), []);
+    }
+
+    /// Devices come and go all the time while they are searched for.
+    #[test]
+    fn the_panel_stays_as_high_whatever_is_found_or_paired() {
+        let high = |count, adding| laid_bt(&found(count), adding).content_h;
+        let all = high(0, Some(Adding { page: 0, pairing: None }));
+        for count in [1, 4, 5, 9] {
+            assert_eq!(high(count, Some(Adding { page: 1, pairing: None })), all, "{count}");
+            assert_eq!(high(count, pairing(0, Field::Says("x"))), all, "{count}");
+        }
+        assert_eq!(high(0, pairing(3, Field::Compare("004213"))), all);
+    }
+
+    #[test]
+    fn a_device_is_paired_where_it_was_clicked() {
+        use Target::{SysBtBack as Back, SysBtFound as Row, SysBtNo as No, SysBtSearch as Search, SysBtYes as Yes};
+        let list = laid_bt(&found(4), Some(Adding { page: 0, pairing: None }));
+        let of = |field| laid_bt(&found(4), pairing(1, field));
+        let asked = of(Field::Compare("004213"));
+        assert_eq!(at(&asked, Back), at(&list, Row(1)));
+        assert_eq!(bt(&asked), [Search, Row(0), Back, No, Yes, Row(2), Row(3)]);
+        assert!(texts(&asked).contains(&"004213"));
+        assert_eq!(bt(&laid_bt(&found(0), pairing(1, Field::Says("x")))), [Search, Back], "out of reach meanwhile");
+    }
+
+    #[test]
+    fn a_code_is_shown_as_far_as_it_is_typed_and_sent_once_it_is_whole() {
+        let of = |field| laid_bt(&found(2), pairing(1, field));
+        let has = |l: &Layout, all: &[&str]| all.iter().all(|t| texts(l).contains(t));
+        assert!(has(&of(Field::Type { code: "004213", typed: 2 }), &["00", "4213"]));
+        assert!(has(&of(Field::Type { code: "004213", typed: 9 }), &["004213"]), "Enter counts as one");
+        let enter = |typed, ready| of(Field::Enter { typed, says: "the code it shows", ready });
+        assert!(has(&enter("", false), &["the code it shows"]));
+        let (part, whole) = (enter("12", false), enter("123456", true));
+        assert!(has(&part, &["12"]) && !bt(&part).contains(&Target::SysBtYes));
+        assert!(has(&whole, &["123456", "pair"]) && bt(&whole).contains(&Target::SysBtYes));
+    }
+
     #[test]
     fn slider_maps_to_temperature() {
         let t = Rect::new(100, 0, 200, 6);
@@ -671,9 +879,9 @@ mod tests {
         };
         let nl = NightLight::fixed(false, 4500);
         let hover = Some(Target::SysSink(1));
-        let probe = layout(420, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[], page: 0, asking: None }, &f);
+        let probe = layout(420, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[], page: 0, asking: None, adding: None }, &f);
         let g = geom(1920, 1050, 103, panel_h(probe.content_h)).unwrap();
-        let lay = layout(g.body_w, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[], page: 0, asking: None }, &f);
+        let lay = layout(g.body_w, &View { stats: &stats, snap: &snap, night: &nl, hover, tray: &[], page: 0, asking: None, adding: None }, &f);
         let items = items(&g, &lay, g.h);
         let mut fb = crate::ui::render::fb::Framebuf::new(g.w, g.h + 10);
         {

@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use agenda::Agenda;
 use bus::Bus;
+use pairing::Step;
 
 use crate::lock::secret::Secret;
 
@@ -34,7 +35,10 @@ mod fakes;
 mod heard_tests;
 mod joining;
 mod network;
+mod pairing;
 mod power;
+
+pub use pairing::{Answer, Code, Paired};
 
 // ------------------------------------------------------------------ stats --
 
@@ -196,6 +200,23 @@ pub struct BtDevice {
     pub battery: Option<u8>,
 }
 
+/// A Bluetooth device that is in reach and not paired.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub mac: String,
+    pub name: String,
+}
+
+/// What is asked of the user to pair a device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// The attempt it is for ([`SysWorker::pair`]).
+    pub attempt: u32,
+    /// Each time something is asked it has another number.
+    pub turn: u32,
+    pub code: Code,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioDev {
     pub name: String,
@@ -220,6 +241,9 @@ pub struct Snapshot {
     pub vpns: Vec<Vpn>,
     pub bt_on: Option<bool>,
     pub bt: Vec<BtDevice>,
+    /// The adapter searches for us, and what it found.
+    pub searching: bool,
+    pub found: Vec<Found>,
     pub sinks: Vec<AudioDev>,
     pub sink: String,
     pub sources: Vec<AudioDev>,
@@ -230,6 +254,10 @@ pub struct Snapshot {
     pub fedup: Option<Fedup>,
     /// The last attempt that ended, by its number ([`SysWorker::join`]).
     pub joined: Option<(u32, Attempt)>,
+    /// What is asked to pair a device.
+    pub asked: Option<Asked>,
+    /// The last device's pairing that ended, by its number.
+    pub paired: Option<(u32, Paired)>,
 }
 
 /// The default sink and source (`pactl -f json info`).
@@ -302,6 +330,13 @@ enum Msg {
     Act(SysAction),
     /// Connect to that network with a password; the attempt's number.
     Join(u32, String, Secret),
+    /// Search for Bluetooth devices, or stop.
+    Search(bool),
+    /// Pair the device of that address; the attempt's number.
+    Pair(u32, String),
+    /// What the user says to what was asked, by its number.
+    Answer(u32, Answer),
+    StopPairing,
 }
 
 /// Rows of networks shown at a time, and networks known of.
@@ -421,8 +456,8 @@ pub struct SysWorker {
     done: Receiver<Snapshot>,
     wake: OwnedFd,
     wanted: Arc<Mutex<Wanted>>,
-    /// The number of the last attempt to connect with a password.
-    joins: std::cell::Cell<u32>,
+    /// The number of the last attempt to connect with a password, or to pair.
+    attempts: std::cell::Cell<u32>,
 }
 
 fn run(argv: &[&str]) -> String {
@@ -449,6 +484,10 @@ struct Worker {
     fedup: Option<Instant>,
     /// The attempt to connect with a password that has not ended.
     joining: Option<u32>,
+    /// The attempt to pair a device that has not ended.
+    pairing: Option<u32>,
+    /// How often something was asked to pair one.
+    turns: u32,
 }
 
 impl Worker {
@@ -483,6 +522,28 @@ impl Worker {
                         self.joined(Attempt::Failed);
                     }
                 }
+                Ok(Msg::Search(on)) => {
+                    // What is shown changes with it, if there is no answer.
+                    if self.bus().and_then(|bus| bus.search(on)).is_none() {
+                        self.agenda.ask(Topics::BLUETOOTH);
+                    }
+                }
+                Ok(Msg::Pair(attempt, mac)) => {
+                    self.pairing = Some(attempt);
+                    if self.bus().and_then(|bus| bluetooth::pair(bus, &mac)).is_none() {
+                        self.pairs(Step::Ended(Paired::Failed));
+                    }
+                }
+                Ok(Msg::Answer(turn, answer)) => {
+                    if self.snap.asked.as_ref().is_some_and(|a| a.turn == turn) {
+                        self.snap.asked = None;
+                        self.bus().into_iter().for_each(|bus| bus.answer(&answer));
+                    }
+                }
+                Ok(Msg::StopPairing) => {
+                    self.bus().into_iter().for_each(Bus::stop_pairing);
+                    self.pairs(Step::Ended(Paired::Failed));
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -500,10 +561,14 @@ impl Worker {
                     if let Some(end) = news.joined {
                         self.joined(end);
                     }
+                    if let Some(step) = news.pairing {
+                        self.pairs(step);
+                    }
                 }
                 None => {
                     self.bus = None;
                     self.joined(Attempt::Failed);
+                    self.pairs(Step::Ended(Paired::Failed));
                 }
             }
         }
@@ -516,6 +581,24 @@ impl Worker {
             self.snap.joined = Some((attempt, end));
             self.agenda.ask(Topics::NET);
         }
+    }
+
+    /// Pairing went on, if there is any: to be shown at once.
+    fn pairs(&mut self, step: Step) {
+        let Some(attempt) = self.pairing else { return };
+        self.snap.asked = None;
+        match step {
+            Step::Asks(code) => {
+                self.turns += 1;
+                self.snap.asked = Some(Asked { attempt, turn: self.turns, code });
+            }
+            Step::AsksNothing => {}
+            Step::Ended(end) => {
+                self.snap.paired = Some((attempt, end));
+                self.pairing = None;
+            }
+        }
+        self.agenda.ask(Topics::BLUETOOTH);
     }
 
     fn act(&mut self, a: &SysAction) {
@@ -575,7 +658,8 @@ impl Worker {
             (snap.wifi_on, snap.nets, snap.vpns) = (net.wifi_on, net.nets, net.vpns);
         }
         if topics.has(Topics::BLUETOOTH) {
-            (snap.bt_on, snap.bt) = bt.take().unwrap_or_default();
+            let bt: bluetooth::Bluetooth = bt.take().unwrap_or_default();
+            (snap.bt_on, snap.bt, snap.searching, snap.found) = (bt.on, bt.paired, bt.searching, bt.found);
         }
         if topics.has(Topics::POWER) {
             snap.profile = profile.take().unwrap_or_default();
@@ -653,9 +737,11 @@ impl SysWorker {
             snap: Snapshot::default(),
             fedup: None,
             joining: None,
+            pairing: None,
+            turns: 0,
         };
         std::thread::spawn(move || worker.run(done_tx, wake_w));
-        Some(Self { tx, bell, done, wake, wanted, joins: Default::default() })
+        Some(Self { tx, bell, done, wake, wanted, attempts: Default::default() })
     }
 
     /// One that nobody works for, and what it is asked.
@@ -663,7 +749,7 @@ impl SysWorker {
     fn nowhere() -> (Self, Receiver<Msg>) {
         let (tx, asked) = channel();
         let wake = std::fs::File::open("/dev/null").unwrap().into();
-        (Self { tx, bell: pipe().unwrap().1, done: channel().1, wake, wanted: Arc::default(), joins: Default::default() }, asked)
+        (Self { tx, bell: pipe().unwrap().1, done: channel().1, wake, wanted: Arc::default(), attempts: Default::default() }, asked)
     }
 
     /// The same for the tests of others: `asked` gives the next network that
@@ -675,7 +761,11 @@ impl SysWorker {
             asked.try_iter().find_map(|msg| match msg {
                 Msg::Join(attempt, ssid, password) => Some((attempt, ssid, password.as_str().to_string())),
                 Msg::Act(SysAction::WifiConnect(ssid)) => Some((0, ssid, String::new())),
-                _ => None,
+                Msg::Search(on) => Some((0, "search".into(), on.to_string())),
+                Msg::Pair(attempt, mac) => Some((attempt, "pair".into(), mac)),
+                Msg::Answer(turn, answer) => Some((turn, "answer".into(), format!("{answer:?}"))),
+                Msg::StopPairing => Some((0, "stop pairing".into(), String::new())),
+                Msg::Act(_) | Msg::Look(_) => None,
             })
         };
         (worker, next)
@@ -716,9 +806,37 @@ impl SysWorker {
     /// Connects to a network that needs a password, for the first time. How
     /// that ended a snapshot says ([`Snapshot::joined`]), by this number.
     pub fn join(&self, ssid: String, password: Secret) -> u32 {
-        self.joins.set(self.joins.get() + 1);
-        self.send(Msg::Join(self.joins.get(), ssid, password));
-        self.joins.get()
+        let attempt = self.attempt();
+        self.send(Msg::Join(attempt, ssid, password));
+        attempt
+    }
+
+    fn attempt(&self) -> u32 {
+        self.attempts.set(self.attempts.get() + 1);
+        self.attempts.get()
+    }
+
+    /// Searches for Bluetooth devices, or stops: snapshots have what is found.
+    pub fn search(&self, on: bool) {
+        self.send(Msg::Search(on));
+    }
+
+    /// Pairs the device of that address. What is asked for it, and how that
+    /// ended, a snapshot says ([`Snapshot::asked`], [`Snapshot::paired`]), by
+    /// this number.
+    pub fn pair(&self, mac: String) -> u32 {
+        let attempt = self.attempt();
+        self.send(Msg::Pair(attempt, mac));
+        attempt
+    }
+
+    /// Says something to what was asked, by its number.
+    pub fn answer(&self, turn: u32, answer: Answer) {
+        self.send(Msg::Answer(turn, answer));
+    }
+
+    pub fn stop_pairing(&self) {
+        self.send(Msg::StopPairing);
     }
 
     pub fn fd(&self) -> RawFd {
@@ -792,7 +910,7 @@ mod tests {
     fn looks(asked: &Receiver<Msg>) -> Topics {
         asked.try_iter().fold(Topics::NONE, |all, msg| match msg {
             Msg::Look(topics) => all | topics,
-            Msg::Act(_) | Msg::Join(..) => all,
+            _ => all,
         })
     }
 

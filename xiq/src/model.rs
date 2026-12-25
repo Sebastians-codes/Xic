@@ -53,6 +53,15 @@ pub enum Target {
     /// Sys panel: Bluetooth power toggle, and a paired device row.
     SysBt,
     SysBtDev(u8),
+    /// Sys panel: searching for new Bluetooth devices, a found one, the next
+    /// few, and the one that is being paired (back to the others).
+    SysBtSearch,
+    SysBtFound(u8),
+    SysBtMore,
+    SysBtBack,
+    /// Sys panel: yes and no to the code of a device that is being paired.
+    SysBtYes,
+    SysBtNo,
     /// Sys panel: audio output / input rows (click makes it the default).
     SysSink(u8),
     SysSource(u8),

@@ -126,7 +126,7 @@ impl AppState {
         }
         let np_open = Self::grace(np_src, &mut self.np_src_was, &mut self.np_hold_until, now);
         let cal_open = Self::grace(cal_src, &mut self.cal_src_was, &mut self.cal_hold_until, now);
-        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now) || self.password_holds();
+        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now) || self.password_holds() || self.pairing_holds();
 
         // The launcher (bottom edge) doesn't hold the bar open.
         // The closed bar opens from the clock pill's tip only (its last 30%):
@@ -286,7 +286,7 @@ impl AppState {
         self.xlip_left();
         let from = self.keys_on.take().map(|id| unsid(id).1);
         if from == Some(Kind::Sys) && !std::mem::take(&mut self.sys_gives_keys) {
-            self.password_left(true);
+            self.sys_keys_left();
         }
     }
 

@@ -3,11 +3,12 @@
 use dbus::Path;
 
 use super::bus::{message, prop, set, Bus, Objects, Service, Watched, When};
-use super::{BtDevice, Topics, MAX_BT};
+use super::pairing::{self, Pairing};
+use super::{BtDevice, Found, Topics, MAX_BT};
 
-const NAME: &str = "org.bluez";
-const ADAPTER: &str = "org.bluez.Adapter1";
-const DEVICE: &str = "org.bluez.Device1";
+pub const NAME: &str = "org.bluez";
+pub const ADAPTER: &str = "org.bluez.Adapter1";
+pub const DEVICE: &str = "org.bluez.Device1";
 const BATTERY: &str = "org.bluez.Battery1";
 
 pub const SERVICE: Service = Service {
@@ -15,31 +16,45 @@ pub const SERVICE: Service = Service {
     topic: Topics::BLUETOOTH,
     root: Some("/"),
     watched: &[
-        Watched { interface: ADAPTER, soon: &["Powered"], later: &[], comes: Some(When::Soon) },
+        Watched { interface: ADAPTER, soon: &["Powered", "Discovering"], later: &[], comes: Some(When::Soon) },
         // (While something searches, devices nobody paired come and go.)
-        Watched { interface: DEVICE, soon: &["Connected", "Paired", "Alias"], later: &[], comes: Some(When::Later) },
+        Watched { interface: DEVICE, soon: &["Connected", "Paired", "Alias"], later: &["RSSI"], comes: Some(When::Later) },
         Watched { interface: BATTERY, soon: &["Percentage"], later: &[], comes: Some(When::Soon) },
     ],
     signals: &[],
 };
+
+/// Found devices that are listed.
+const MAX_FOUND: usize = 24;
 
 /// The adapter that is used: the first.
 fn adapter(objects: &Objects) -> Option<&Path<'static>> {
     objects.iter().find(|(_, has)| has.contains_key(ADAPTER)).map(|(path, _)| path)
 }
 
-/// Whether Bluetooth is on (`None` without an adapter) and the paired devices,
-/// connected ones first, then by name, at most `max`. Switched off, none is
-/// connected and none is listed.
-fn read(objects: &Objects, max: usize) -> (Option<bool>, Vec<BtDevice>) {
-    let Some(adapter) = adapter(objects) else { return (None, Vec::new()) };
+#[derive(Debug, Default, PartialEq)]
+pub struct Bluetooth {
+    /// `None` without an adapter.
+    pub on: Option<bool>,
+    /// The paired devices, connected ones first, then by name.
+    pub paired: Vec<BtDevice>,
+    pub searching: bool,
+    /// Those that are found, the nearest first.
+    pub found: Vec<Found>,
+}
+
+/// What there is, with at most `max` paired devices. Switched off, none is
+/// connected and none is listed. What is `found` matters only to who searches.
+fn read(objects: &Objects, max: usize, search: bool) -> Bluetooth {
+    let Some(adapter) = adapter(objects) else { return Bluetooth::default() };
     if prop::<bool>(objects, adapter, ADAPTER, "Powered") != Some(&true) {
-        return (Some(false), Vec::new());
+        return Bluetooth { on: Some(false), ..Default::default() };
     }
     let is = |path: &Path<'static>, key: &str| prop::<bool>(objects, path, DEVICE, key) == Some(&true);
     let text = |path: &Path<'static>, key: &str| prop::<String>(objects, path, DEVICE, key).cloned();
-    let ours = objects.keys().filter(|path| is(path, "Paired") && prop(objects, path, DEVICE, "Adapter") == Some(adapter));
-    let mut all: Vec<BtDevice> = ours
+    let ours = || objects.keys().filter(|path| prop(objects, path, DEVICE, "Adapter") == Some(adapter));
+    let mut all: Vec<BtDevice> = ours()
+        .filter(|path| is(path, "Paired"))
         .filter_map(|path| {
             Some(BtDevice {
                 mac: text(path, "Address")?,
@@ -51,12 +66,56 @@ fn read(objects: &Objects, max: usize) -> (Option<bool>, Vec<BtDevice>) {
         .collect();
     all.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
     all.truncate(max);
-    (Some(true), all)
+    let searching = search && prop::<bool>(objects, adapter, ADAPTER, "Discovering") == Some(&true);
+    // (One with a signal is in reach now, and one without a name is nothing
+    // that anybody could choose: beacons, and phones that pass by.)
+    let mut found: Vec<(i16, Found)> = ours()
+        .filter(|path| search && !is(path, "Paired"))
+        .filter_map(|path| Some((*prop::<i16>(objects, path, DEVICE, "RSSI")?, Found { mac: text(path, "Address")?, name: text(path, "Name")? })))
+        .filter(|(_, found)| !found.name.trim().is_empty())
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.mac.cmp(&b.1.mac)));
+    let found = found.into_iter().map(|(_, found)| found).take(MAX_FOUND).collect();
+    Bluetooth { on: Some(true), paired: all, searching, found }
 }
 
 /// What there is; nothing if BlueZ does not run.
-pub fn look(bus: &Bus) -> (Option<bool>, Vec<BtDevice>) {
-    bus.objects(&SERVICE).map(|objects| read(&objects, MAX_BT)).unwrap_or_default()
+pub fn look(bus: &Bus) -> Bluetooth {
+    bus.objects(&SERVICE).map(|objects| read(&objects, MAX_BT, bus.searches())).unwrap_or_default()
+}
+
+/// Has the adapter look for devices, or stop. BlueZ ends it by itself with
+/// our connection to the bus.
+pub fn search(bus: &mut Bus, on: bool) -> Option<u32> {
+    let objects = bus.objects(&SERVICE)?;
+    let member = if on { "StartDiscovery" } else { "StopDiscovery" };
+    bus.tell(Topics::BLUETOOTH, "searching for devices", message(NAME, adapter(&objects)?, ADAPTER, member))
+}
+
+/// Pairs the device of that address; what BlueZ asks and how it went is heard
+/// of later ([`super::bus::News::pairing`]).
+pub fn pair(bus: &mut Bus, mac: &str) -> Option<u32> {
+    let objects = bus.objects(&SERVICE)?;
+    let device = device(&objects, mac)?;
+    let adapter = prop::<Path<'static>>(&objects, device, DEVICE, "Adapter")?;
+    // With nobody to ask, BlueZ would pair without any code.
+    bus.ask::<()>(pairing::register()).ok()?;
+    // Else the pairing is lost as soon as the device disconnects.
+    let lent = prop::<bool>(&objects, adapter, ADAPTER, "Pairable") == Some(&false);
+    if lent && bus.ask::<()>(set(NAME, adapter, ADAPTER, "Pairable", true)).is_err() {
+        eprintln!("xiq: the adapter does not keep what it pairs");
+    }
+    let asked = bus.tell(Topics::BLUETOOTH, format!("pairing {}", name(&objects, device, mac)), message(NAME, device, DEVICE, "Pair"))?;
+    bus.follow_pairing(Pairing::new(adapter.clone(), device.clone(), asked, lent));
+    Some(asked)
+}
+
+fn device<'a>(objects: &'a Objects, mac: &str) -> Option<&'a Path<'static>> {
+    objects.keys().find(|path| prop::<String>(objects, path, DEVICE, "Address").is_some_and(|a| a == mac))
+}
+
+fn name<'a>(objects: &'a Objects, device: &Path<'static>, mac: &'a str) -> &'a str {
+    prop::<String>(objects, device, DEVICE, "Alias").map_or(mac, String::as_str)
 }
 
 pub fn power(bus: &mut Bus, on: bool) -> Option<u32> {
@@ -67,9 +126,8 @@ pub fn power(bus: &mut Bus, on: bool) -> Option<u32> {
 /// Connects the device of that address, or disconnects it.
 pub fn connect(bus: &mut Bus, mac: &str, on: bool) -> Option<u32> {
     let objects = bus.objects(&SERVICE)?;
-    let is = |path: &&Path<'static>| prop::<String>(&objects, path, DEVICE, "Address").is_some_and(|a| a == mac);
-    let device = objects.keys().find(is)?;
-    let name = prop::<String>(&objects, device, DEVICE, "Alias").map_or(mac, String::as_str);
+    let device = device(&objects, mac)?;
+    let name = name(&objects, device, mac);
     let (what, member) = if on { ("connecting", "Connect") } else { ("disconnecting", "Disconnect") };
     bus.tell(Topics::BLUETOOTH, format!("{what} {name}"), message(NAME, device, DEVICE, member))
 }
@@ -107,17 +165,41 @@ mod tests {
                 given("/org/bluez/hci0/dev_3", BATTERY, vec![("Percentage", Box::new(85u8))]),
             ],
         );
-        let (on, listed) = read(&all, 3);
-        assert_eq!(on, Some(true));
-        let seen: Vec<_> = listed.iter().map(|d| (d.mac.as_str(), d.name.as_str(), d.connected, d.battery)).collect();
+        let all = &all;
+        let there = read(all, 3, false);
+        assert_eq!(there.on, Some(true));
+        let seen: Vec<_> = there.paired.iter().map(|d| (d.mac.as_str(), d.name.as_str(), d.connected, d.battery)).collect();
         assert_eq!(seen, [("33:33", "WH-1000XM4", true, Some(85)), ("44:44", "Keyboard", false, None), ("11:11", "Mouse", false, None)]);
-        assert_eq!(read(&all, 1).1.len(), 1);
+        assert_eq!(read(all, 1, false).paired.len(), 1);
+    }
+
+    #[test]
+    fn found_devices_are_those_in_reach_that_say_what_they_are() {
+        let found = |path, mac: &str, name: Option<&str>, signal: Option<i16>, paired| {
+            let mut one = device(path, mac, "11-22-33", paired, false);
+            one.more(name.map(|n| ("Name", own(n))).into_iter().chain(signal.map(|s| ("RSSI", Box::new(s) as _))));
+            one
+        };
+        let all = objects(
+            true,
+            vec![
+                found("/org/bluez/hci0/dev_1", "11:11", Some("Radio"), Some(-80), false),
+                found("/org/bluez/hci0/dev_2", "22:22", Some("Phone"), Some(-40), false),
+                found("/org/bluez/hci0/dev_3", "33:33", None, Some(-30), false),
+                found("/org/bluez/hci0/dev_4", "44:44", Some("Went away"), None, false),
+                found("/org/bluez/hci0/dev_5", "55:55", Some("Mouse"), Some(-20), true),
+                found("/org/bluez/hci0/dev_6", "66:66", Some("  "), Some(-20), false),
+            ],
+        );
+        let names = |search| read(&all, 3, search).found.into_iter().map(|f| f.name).collect::<Vec<_>>();
+        assert_eq!(names(true), ["Phone", "Radio"]);
+        assert!(names(false).is_empty(), "another program searches");
     }
 
     #[test]
     fn switched_off_nothing_is_listed_and_without_an_adapter_there_is_no_bluetooth() {
         let mouse = device("/org/bluez/hci0/dev_1", "11:11", "Mouse", true, false);
-        assert_eq!(read(&objects(false, vec![mouse]), 3), (Some(false), Vec::new()));
-        assert_eq!(read(&Objects::new(), 3), (None, Vec::new()));
+        assert_eq!(read(&objects(false, vec![mouse]), 3, true), Bluetooth { on: Some(false), ..Default::default() });
+        assert_eq!(read(&Objects::new(), 3, true), Bluetooth::default());
     }
 }

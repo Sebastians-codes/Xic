@@ -218,6 +218,193 @@ fn connecting_that_cannot_be_asked_for_has_failed() {
     assert_eq!(ended(&worker, attempt), Attempt::Failed, "no bus");
 }
 
+const PHONE: &str = "/org/bluez/hci0/dev_44_44";
+const RADIO: &str = "/org/bluez/hci0/dev_66_66";
+
+fn near(path: &'static str, mac: &str, name: &str) -> Given {
+    let adapter = Path::from("/org/bluez/hci0");
+    given(
+        path,
+        "org.bluez.Device1",
+        vec![
+            ("Address", own(mac)),
+            ("Alias", own(name)),
+            ("Name", own(name)),
+            ("Adapter", Box::new(adapter)),
+            ("RSSI", Box::new(-50i16)),
+            ("Paired", Box::new(false)),
+            ("Connected", Box::new(false)),
+        ],
+    )
+}
+
+/// The machine, whose adapter by itself keeps no pairing, searching for
+/// devices, with a phone found.
+fn searching() -> (Fakes, SysWorker) {
+    let (fakes, worker, first) = started();
+    assert!(!first.searching && first.found.is_empty());
+    fakes.change("/org/bluez/hci0", "org.bluez.Adapter1", "Pairable", Box::new(false));
+    worker.search(true);
+    until("the search", || worker.take().filter(|s| s.searching));
+    fakes.add(near(PHONE, "44:44", "Phone"));
+    let found = until("the phone", || worker.take().filter(|s| !s.found.is_empty())).found;
+    assert_eq!(found, [Found { mac: "44:44".into(), name: "Phone".into() }]);
+    // By the clock, it would take 15 seconds.
+    fakes.add(near(RADIO, "66:66", "Radio"));
+    until("the radio", || worker.take().filter(|s| s.found.len() == 2));
+    (fakes, worker)
+}
+
+fn next_question(worker: &SysWorker, attempt: u32) -> (u32, Code) {
+    let asked = until("a question", || worker.take()?.asked);
+    assert_eq!(asked.attempt, attempt);
+    (asked.turn, asked.code)
+}
+
+fn pairing_ends(worker: &SysWorker, attempt: u32) -> Paired {
+    until("the pairing to end", || worker.take()?.paired.filter(|(number, _)| *number == attempt)).1
+}
+
+/// What is asked of BlueZ to pair the phone, and what after it.
+fn pairs_it(after: &[&str]) -> Vec<String> {
+    let before = ["StartDiscovery", "RegisterAgent KeyboardDisplay", "Pairable = true", "Pair /org/bluez/hci0/dev_44_44"];
+    before.iter().chain(after).map(|c| c.to_string()).collect()
+}
+
+#[test]
+fn devices_are_searched_for_until_told_to_stop() {
+    let (fakes, worker) = searching();
+    worker.search(true);
+    worker.search(false);
+    let after = until("the end of it", || worker.take().filter(|s| !s.searching));
+    assert_eq!((after.found, fakes.calls()), (Vec::new(), vec!["StartDiscovery".to_string(), "StopDiscovery".to_string()]));
+}
+
+#[test]
+fn a_device_is_paired_once_the_user_says_its_code_is_the_same() {
+    let (fakes, worker) = searching();
+    let attempt = worker.pair("44:44".into());
+    fakes.ask("RequestConfirmation", PHONE, &[Box::new(4_213u32)]);
+    let (turn, code) = next_question(&worker, attempt);
+    assert_eq!(code, Code::Compare("004213".into()));
+    worker.answer(turn + 1, Answer::No); // (to another question)
+    worker.answer(turn, Answer::Same);
+    assert_eq!(fakes.answer(), "yes");
+    fakes.end_pairing(PHONE, None);
+    assert_eq!(pairing_ends(&worker, attempt), Paired::Yes);
+    let calls = pairs_it(&["Trusted = true", &format!("Connect {PHONE}"), "UnregisterAgent", "Pairable = false"]);
+    until("all to be put back", || (fakes.calls() == calls).then_some(()));
+    let after = until("it to be connected", || worker.take().filter(|s| s.bt[0].connected));
+    assert_eq!((after.bt[0].name.as_str(), after.asked), ("Phone", None));
+    assert_eq!(after.found, [Found { mac: "66:66".into(), name: "Radio".into() }], "it is no new one any more");
+}
+
+#[test]
+fn a_code_to_type_on_the_device_is_shown_as_far_as_it_is_typed() {
+    let (fakes, worker) = searching();
+    let attempt = worker.pair("44:44".into());
+    for typed in [0u16, 1, 6] {
+        fakes.ask("DisplayPasskey", PHONE, &[Box::new(4_213u32), Box::new(typed)]);
+        assert_eq!(next_question(&worker, attempt).1, Code::Type { code: "004213".into(), typed: typed.into() });
+    }
+    fakes.ask("Cancel", PHONE, &[]);
+    until("no question", || worker.take().filter(|s| s.asked.is_none()));
+}
+
+#[test]
+fn a_code_the_device_shows_is_given_to_it() {
+    let (fakes, worker) = searching();
+    let attempt = worker.pair("44:44".into());
+    for (member, code) in [("RequestPasskey", "004213"), ("RequestPinCode", "0000")] {
+        fakes.ask(member, PHONE, &[]);
+        let (turn, asked) = next_question(&worker, attempt);
+        assert!(asked.takes(code));
+        worker.answer(turn, Answer::Entered(code.into()));
+    }
+    assert_eq!((fakes.answer(), fakes.answer()), ("4213".to_string(), "0000".to_string()));
+}
+
+#[test]
+fn a_device_that_refuses_or_is_away_is_told_and_nothing_is_left_behind() {
+    let (fakes, worker) = searching();
+    for (error, end) in [("AuthenticationFailed", Paired::Refused), ("ConnectionAttemptFailed", Paired::NoAnswer)] {
+        let attempt = worker.pair("44:44".into());
+        fakes.end_pairing(PHONE, Some(error));
+        assert_eq!(pairing_ends(&worker, attempt), end);
+        until("all to be put back", || fakes.calls().ends_with(&["UnregisterAgent".into(), "Pairable = false".into()]).then_some(()));
+    }
+    assert!(!fakes.calls().iter().any(|c| c.starts_with("Trusted") || c.starts_with("Connect")));
+}
+
+#[test]
+fn pairing_that_is_given_up_ends_at_once() {
+    let (fakes, worker) = searching();
+    let attempt = worker.pair("44:44".into());
+    fakes.ask("RequestConfirmation", PHONE, &[Box::new(4_213u32)]);
+    next_question(&worker, attempt);
+    worker.stop_pairing();
+    assert_eq!((pairing_ends(&worker, attempt), fakes.answer()), (Paired::Failed, "refused".to_string()));
+    let calls = pairs_it(&[&format!("CancelPairing {PHONE}"), "UnregisterAgent", "Pairable = false"]);
+    until("all to be put back", || (fakes.calls() == calls).then_some(()));
+    worker.stop_pairing();
+    worker.search(false);
+    until("the end of the search", || worker.take().filter(|s| !s.searching));
+    assert_eq!(fakes.calls().last().unwrap(), "StopDiscovery", "nothing was left to give up");
+}
+
+/// While the adapter takes pairings, anyone near may ask for one.
+#[test]
+fn rejects_another_device_that_wants_to_pair_meanwhile() {
+    let (fakes, worker) = searching();
+    worker.pair("44:44".into());
+    fakes.ask("RequestConfirmation", RADIO, &[Box::new(1u32)]);
+    fakes.ask("RequestAuthorization", RADIO, &[]);
+    assert_eq!((fakes.answer(), fakes.answer()), ("refused".to_string(), "refused".to_string()));
+}
+
+/// Without an answer, BlueZ would wait for one for a minute.
+#[test]
+fn a_question_that_comes_too_late_is_refused() {
+    let (fakes, worker) = searching();
+    let attempt = worker.pair("44:44".into());
+    let agent = fakes.agent();
+    worker.stop_pairing();
+    assert_eq!(pairing_ends(&worker, attempt), Paired::Failed);
+    fakes.ask_of(agent, "RequestConfirmation", PHONE, &[Box::new(4_213u32)]);
+    assert_eq!(fakes.answer(), "refused");
+}
+
+#[test]
+fn nothing_is_paired_without_its_code_being_asked_about() {
+    let (fakes, worker) = searching();
+    fakes.refuse_to("RegisterAgent");
+    let attempt = worker.pair("44:44".into());
+    assert_eq!(pairing_ends(&worker, attempt), Paired::Failed);
+    assert_eq!(fakes.calls(), ["StartDiscovery", "RegisterAgent"]);
+}
+
+#[test]
+fn pairing_that_cannot_be_asked_for_has_failed() {
+    let (mut fakes, worker) = searching();
+    let fails = |mac: &str| pairing_ends(&worker, worker.pair(mac.into()));
+    assert_eq!(fails("99:99"), Paired::Failed, "out of reach");
+    fakes.refuse();
+    assert_eq!(fails("44:44"), Paired::Failed, "refused");
+    fakes.end();
+    assert_eq!(fails("44:44"), Paired::Failed, "no bus");
+}
+
+#[test]
+fn pairing_has_failed_when_the_bus_goes() {
+    let (mut fakes, worker) = searching();
+    let attempt = worker.pair("44:44".into());
+    fakes.ask("RequestPasskey", PHONE, &[]);
+    next_question(&worker, attempt);
+    fakes.end();
+    let after = until("the pairing to end", || worker.take().filter(|s| s.paired.is_some()));
+    assert_eq!((after.paired, after.asked), (Some((attempt, Paired::Failed)), None));
+}
+
 /// Nobody is told then, and nobody answers.
 #[test]
 fn what_cannot_be_asked_for_is_looked_at_again_too() {
@@ -279,7 +466,7 @@ fn without_the_bus_nothing_is_heard_of() {
     let (_tx, asked) = channel();
     let wanted = Arc::new(Mutex::new(widgets(Topics::NET)));
     let bell = pipe().unwrap().0;
-    let mut worker = Worker { asked, bell, wanted, address: Some(fakes.address.clone()), bus: Some(bus), agenda: Agenda::default(), snap: Snapshot::default(), fedup: None, joining: None };
+    let mut worker = Worker { asked, bell, wanted, address: Some(fakes.address.clone()), bus: Some(bus), agenda: Agenda::default(), snap: Snapshot::default(), fedup: None, joining: None, pairing: None, turns: 0 };
     let now = Instant::now();
     worker.agenda.ask(Topics::NET);
     worker.agenda.take(worker.wanted(), worker.heard(), now);

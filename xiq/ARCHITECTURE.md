@@ -119,6 +119,15 @@ network would be a known one that is never asked about. The panel is as high
 with the field, and on every page of networks, as without: else it could shrink
 from under the pointer and close.
 
+New Bluetooth devices are searched for only while the panel lists them
+(`app/pairing.rs`): the adapter shares its time with whatever is connected. To
+pair one xiq is BlueZ's agent for just that long (`services/sys/pairing.rs`),
+and answers for the device that was clicked and no other. The panel stays open
+meanwhile, as a code may be asked about at any moment, and has the keyboard
+only for one that is typed here. An adapter that is not "pairable" forgets a
+pairing as the device disconnects, so it is made so for as long as it takes. A
+paired device is trusted: it may connect by itself.
+
 While a fullscreen window has
 the focus (`CompState::fullscreen`, told by xic only) widgets get none, no
 sound is captured, nothing moves for show (`Needs::resting`), and the second

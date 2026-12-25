@@ -2,6 +2,7 @@
 //! carrying out its actions, and drawing it. The layout lives in
 //! `crate::bar::syspanel` (pure), the data sources in `crate::services::sys`.
 
+use super::pairing::Adding;
 use super::password::Password;
 use super::*;
 use crate::bar::syspanel::{self, View};
@@ -94,8 +95,8 @@ impl AppState {
     fn sys_panel_h(&mut self) -> u32 {
         let tray = self.tray_icons();
         let (Some(fonts), Some(night)) = (self.fonts.as_ref(), self.night.as_ref()) else { return 0 };
-        let asking = self.password.as_ref().map(Password::shown);
-        let v = View { stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking };
+        let (asking, adding) = (self.password.as_ref().map(Password::shown), self.adding.as_ref().map(Adding::shown));
+        let v = View { stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding };
         syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
     }
 
@@ -130,8 +131,12 @@ impl AppState {
             } else {
                 self.sys_body.to(h);
             }
-        } else if self.sys_body.target() != 0.0 {
-            self.sys_body.set(0.0);
+        } else {
+            // Nobody sees what is found.
+            self.stop_search();
+            if self.sys_body.target() != 0.0 {
+                self.sys_body.set(0.0);
+            }
         }
         if let Some(n) = self.night.as_mut() {
             n.tick(); // a debounced apply that's due (sys_active keeps us awake)
@@ -179,16 +184,44 @@ impl AppState {
 
     /// The worker has a fresh snapshot.
     pub fn on_sys_readable(&mut self) {
-        if let Some(snap) = self.sys_worker.as_ref().and_then(|w| w.take()) {
+        if let Some(mut snap) = self.sys_worker.as_ref().and_then(|w| w.take()) {
+            snap.found = self.settle_found(snap.found);
             if snap != self.sys_snap {
                 self.sys_snap = snap;
                 self.dirty_drop(Kind::Sys);
             }
-            let note = self.sys_snap.joined.and_then(|(attempt, end)| self.password_joined(attempt, end));
-            if let Some(note) = note {
-                self.spawn_detached(&["notify-send".into(), "-a".into(), "Wi-Fi".into(), "--".into(), note]);
+            let joined = self.sys_snap.joined.and_then(|(attempt, end)| self.password_joined(attempt, end));
+            for (from, note) in [("Wi-Fi", joined), ("Bluetooth", self.pairing_told())] {
+                if let Some(note) = note {
+                    self.spawn_detached(&["notify-send".into(), "-a".into(), from.into(), "--".into(), note]);
+                }
             }
         }
+    }
+
+    /// Whether the panel is to have the keyboard: something is typed into it.
+    pub(super) fn sys_wants_keys(&self) -> bool {
+        self.pairing_wants_keys() || self.password_wants_keys()
+    }
+
+    pub(super) fn sys_has_keys(&self) -> bool {
+        self.sys_wants_keys() && self.keys_on.is_some_and(|id| unsid(id).1 == Kind::Sys)
+    }
+
+    pub(super) fn sys_key(&mut self, k: crate::launcher::Key) {
+        if self.pairing_wants_keys() {
+            self.pairing_key(k);
+        } else {
+            self.password_key(k);
+        }
+    }
+
+    /// The keyboard went elsewhere, with what was typed unfinished.
+    pub(super) fn sys_keys_left(&mut self) {
+        if self.pairing_wants_keys() {
+            self.leave_pairing();
+        }
+        self.password_left(true);
     }
 
     fn sys_act(&mut self, a: SysAction) {
@@ -224,7 +257,7 @@ impl AppState {
                 }
             }
             Target::SysMoreNets => {
-                self.net_page = (self.net_page + 1) % syspanel::pages(&snap.nets);
+                self.net_page = (self.net_page + 1) % syspanel::pages(snap.nets.len());
                 self.dirty_drop(Kind::Sys);
             }
             Target::SysNetBack => self.drop_password(),
@@ -240,6 +273,7 @@ impl AppState {
                 if let Some(on) = snap.bt_on.as_mut() {
                     *on = !*on;
                     let a = SysAction::BtPower(*on);
+                    self.stop_search();
                     self.sys_act(a);
                 }
             }
@@ -249,6 +283,12 @@ impl AppState {
                     self.sys_act(a);
                 }
             }
+            Target::SysBtSearch => self.toggle_search(),
+            Target::SysBtFound(i) => self.begin_pairing(i as usize),
+            Target::SysBtMore => self.more_found(),
+            Target::SysBtBack => self.leave_pairing(),
+            Target::SysBtYes => self.answer_code(true),
+            Target::SysBtNo => self.answer_code(false),
             Target::SysSink(i) => {
                 if let Some(d) = snap.sinks.get(i as usize) {
                     snap.sink = d.name.clone();
@@ -333,9 +373,9 @@ impl AppState {
         let ext = if i == self.active_out { self.sys_ext.value() } else { 0.0 };
         let body = self.sys_body.value();
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let keys = i == self.active_out && self.password_wants_keys();
+        let keys = i == self.active_out && self.sys_wants_keys();
         let has_keys = self.keys_on == Some(sid(i, Kind::Sys));
-        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, sys_gives_keys, .. } = self;
+        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, sys_gives_keys, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
         else {
             return;
@@ -364,8 +404,8 @@ impl AppState {
             layer.set_keyboard_interactivity(super::render::keyboard(keys));
         }
         let hover = drop_hover_target.filter(|_| ext >= 0.99);
-        let asking = password.as_ref().map(Password::shown);
-        let lay = syspanel::layout(g.body_w, &View { stats: sys_stats, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking }, fonts);
+        let (asking, adding) = (password.as_ref().map(Password::shown), adding.as_ref().map(Adding::shown));
+        let lay = syspanel::layout(g.body_w, &View { stats: sys_stats, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding }, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
         // (The background is drawn — and frosted — by the bar.)
         if let Some(crate::ui::scene::Item::Droplet { color, .. }) = items.first_mut() {

@@ -231,4 +231,7 @@ fn the_other_networks_come_a_few_at_a_time_and_then_the_first_again() {
         })
         .collect();
     assert_eq!(pages, [1, 2, 0, 1]);
+    app.sys_snap.nets[5].needs = Needs::Password { least: 8 };
+    click(&mut app, Target::SysNet(5));
+    assert_eq!(app.password.as_ref().unwrap().shown().row, 1, "of those shown");
 }

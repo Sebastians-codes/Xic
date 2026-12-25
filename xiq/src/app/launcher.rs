@@ -70,8 +70,8 @@ impl AppState {
         if self.xlip_has_keys() {
             return self.xlip_key(k);
         }
-        if self.password_has_keys() {
-            return self.password_key(k);
+        if self.sys_has_keys() {
+            return self.sys_key(k);
         }
         if self.settings.is_some() && !self.launcher.open {
             return self.settings_key(k);

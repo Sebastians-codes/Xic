@@ -62,8 +62,12 @@ impl AppState {
         if self.sys_ext.target() == 0.0 {
             self.net_page = 0; // (clicked on a widget, which shows the first)
         }
-        self.password = Password::of(net, i.saturating_sub(syspanel::first(&self.sys_snap.nets, self.net_page)));
+        self.password = Password::of(net, i.saturating_sub(syspanel::first(self.sys_snap.nets.len(), self.net_page)));
         if self.password.is_some() {
+            // Only one thing is asked for in the panel.
+            if self.pairing_holds() {
+                self.leave_pairing();
+            }
             // (Asked for on a widget, the panel is not open yet.)
             self.bar_to(out);
             if self.active_out != out {
@@ -91,11 +95,6 @@ impl AppState {
     /// Whether the panel is to have the keyboard.
     pub(super) fn password_wants_keys(&self) -> bool {
         self.sys_ext.target() > 0.0 && self.password.as_ref().is_some_and(Password::typing)
-    }
-
-    /// Whether what is typed is for it.
-    pub(super) fn password_has_keys(&self) -> bool {
-        self.password_wants_keys() && self.keys_on.is_some_and(|id| unsid(id).1 == Kind::Sys)
     }
 
     /// The pointer or the keyboard went elsewhere: from the pointer only a

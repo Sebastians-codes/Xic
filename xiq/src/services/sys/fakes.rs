@@ -45,6 +45,10 @@ pub fn given(path: &'static str, interface: &'static str, properties: Vec<(&str,
 }
 
 impl Given {
+    pub fn more<'a>(&mut self, properties: impl IntoIterator<Item = (&'a str, Value)>) {
+        self.properties.extend(properties.into_iter().map(|(key, value)| (key.to_string(), Variant(value))));
+    }
+
     pub fn put(self, objects: &mut Objects) {
         objects.entry(self.path).or_default().insert(self.interface.into(), self.properties);
     }
@@ -72,8 +76,15 @@ struct State {
     looks: usize,
     /// Refuses whatever is to be done.
     refuses: bool,
+    /// Refuses only that.
+    refuses_to: Option<&'static str>,
     /// Says nothing of how connecting with a password ended.
     slow: bool,
+    /// Who is asked about a pairing, and the call that asked for one.
+    agent: Option<String>,
+    pair: Option<Message>,
+    /// What the agent answered.
+    answers: Vec<String>,
 }
 
 pub struct Fakes {
@@ -137,6 +148,10 @@ impl Fakes {
         self.state().refuses = true;
     }
 
+    pub fn refuse_to(&self, member: &'static str) {
+        self.state().refuses_to = Some(member);
+    }
+
     /// Connecting with a password goes on until the test ends it.
     pub fn take_time(&self) {
         self.state().slow = true;
@@ -159,6 +174,52 @@ impl Fakes {
     /// Something says it changed.
     pub fn say(&self, message: Message) {
         self.says.as_ref().unwrap().send(message).unwrap();
+    }
+
+    /// A device comes into reach.
+    pub fn add(&self, device: Given) {
+        let (path, mut state) = (device.path.clone(), self.state());
+        device.put(&mut state.objects);
+        let said = Message::new_signal("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded").unwrap().append2(&path, &state.objects[&path]);
+        self.say(said);
+    }
+
+    /// Who is asked about the pairing, once somebody wants one.
+    pub fn agent(&self) -> String {
+        until("a pairing to be asked for", || {
+            let state = self.state();
+            state.pair.as_ref().and(state.agent.clone())
+        })
+    }
+
+    /// BlueZ asks the agent, once somebody wants to pair; `rest` is what it
+    /// says beside the device.
+    pub fn ask(&self, member: &str, device: &'static str, rest: &[Value]) {
+        self.ask_of(self.agent(), member, device, rest);
+    }
+
+    pub fn ask_of(&self, agent: String, member: &str, device: &'static str, rest: &[Value]) {
+        let call = Message::new_method_call(agent, "/xiq/agent", "org.bluez.Agent1", member).unwrap();
+        let call = if member == "Cancel" { call } else { call.append1(Path::from(device)) };
+        self.say(call.append_ref(rest));
+    }
+
+    /// The pairing ends, with that error or well.
+    pub fn end_pairing(&self, device: &'static str, error: Option<&str>) {
+        let call = until("a pairing to be asked for", || self.state().pair.take());
+        if let Some(error) = error {
+            return self.say(call.error(&format!("org.bluez.Error.{error}").into(), c"as told"));
+        }
+        self.change(device, "org.bluez.Device1", "Paired", Box::new(true));
+        self.say(call.method_return());
+    }
+
+    /// The agent's next answer.
+    pub fn answer(&self) -> String {
+        until("the agent's answer", || {
+            let mut state = self.state();
+            (!state.answers.is_empty()).then(|| state.answers.remove(0))
+        })
     }
 
     /// The bus itself ends.
@@ -206,8 +267,18 @@ fn serve(channel: &Channel, state: &Mutex<State>, said: &Receiver<Message>) {
             return;
         }
         while let Some(message) = channel.pop_message() {
-            if message.msg_type() == MessageType::MethodCall {
-                answer(channel, &mut state.lock().unwrap(), &message);
+            let mut state = state.lock().unwrap();
+            let said = Iterator::next(&mut message.iter_init()).and_then(|a| a.as_str().map(str::to_string).or(a.as_u64().map(|n| n.to_string())));
+            match message.msg_type() {
+                MessageType::MethodCall => {
+                    answer(channel, &mut state, &message);
+                    if message.member().is_some_and(|m| &*m == "Pair") && !state.refuses {
+                        state.pair = Some(message); // (answered later)
+                    }
+                }
+                MessageType::MethodReturn => state.answers.push(said.unwrap_or_else(|| "yes".into())),
+                MessageType::Error => state.answers.push("refused".into()),
+                MessageType::Signal => {}
             }
         }
     }
@@ -270,7 +341,7 @@ fn answer(channel: &Channel, state: &mut State, call: &Message) {
             let (of, key): (String, String) = call.read2().unwrap();
             let _ = channel.send(call.method_return().append1(&state.objects[&path][&of][&key]));
         }
-        _ if state.refuses => {
+        _ if state.refuses || state.refuses_to == Some(&member) => {
             state.calls.push(member);
             let _ = channel.send(call.error(&"org.test.Refused".into(), c"not today"));
         }
@@ -278,6 +349,27 @@ fn answer(channel: &Channel, state: &mut State, call: &Message) {
             let (of, key, value): (String, String, Variant<Value>) = call.read3().unwrap();
             state.calls.push(format!("{key} = {}", value.0.as_str().map_or_else(|| (value.0.as_i64() == Some(1)).to_string(), str::to_string)));
             done(vec![change(state, &path, &of, &key, value.0)]);
+        }
+        "RegisterAgent" => {
+            state.agent = call.sender().map(|s| s.to_string());
+            state.calls.push(format!("{member} {}", call.read2::<Path, &str>().unwrap().1));
+            done(Vec::new());
+        }
+        "UnregisterAgent" => {
+            state.agent = None;
+            state.calls.push(member);
+            done(Vec::new());
+        }
+        "StartDiscovery" | "StopDiscovery" => {
+            let on = member == "StartDiscovery";
+            state.calls.push(member);
+            done(vec![change(state, &path, &interface, "Discovering", Box::new(on))]);
+        }
+        "Pair" => state.calls.push(format!("{member} {path}")),
+        "CancelPairing" => {
+            state.calls.push(format!("{member} {path}"));
+            let canceled = state.pair.take().map(|pair| pair.error(&"org.bluez.Error.AuthenticationCanceled".into(), c"as told"));
+            done(canceled.into_iter().collect());
         }
         "Connect" | "Disconnect" => {
             state.calls.push(format!("{member} {path}"));

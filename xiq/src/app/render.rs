@@ -66,7 +66,7 @@ impl AppState {
             return;
         };
         if self.outs[i].gone { return; }
-        let keys = kind == Kind::Sys && i == self.active_out && self.password_wants_keys();
+        let keys = kind == Kind::Sys && i == self.active_out && self.sys_wants_keys();
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(kind);
         if d.surf.surface.is_none() {

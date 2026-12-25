@@ -43,6 +43,7 @@ mod screen;
 mod surface;
 mod sys;
 mod password;
+mod pairing;
 mod fullbar;
 mod wdata;
 mod sources;
@@ -210,6 +211,8 @@ pub struct AppState {
     net_page: usize,
     /// The network whose password is asked for.
     password: Option<password::Password>,
+    /// New Bluetooth devices are searched for.
+    adding: Option<pairing::Adding>,
     /// The panel gave the keyboard back: it is about to be told so.
     sys_gives_keys: bool,
     sys_stats: crate::services::sys::Stats,
