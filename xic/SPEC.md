@@ -46,8 +46,10 @@ the M2 layout spec and the default `config.rs`.
   overlay layer with the keyboard on demand, as xlip) has the keyboard as it
   opens, or as it becomes one, as a popup of the bar's that is pinned. From then
   on it is turned to as a window is: with the mouse, a click, or away from it
-  with a key or a window that opens. What takes the keyboard on demand on the
-  other layers, as a widget, gets it of a click alone.
+  with a key or a window that opens. One that closes gives it back to the panel
+  that had it before, unless the user turned to something else since. What takes
+  the keyboard on demand on the other layers, as a widget, gets it of a click
+  alone.
 - View scrolling: a stiff spring (niri: damping 1.0, stiffness 2500), fast
   and without overshoot.
 

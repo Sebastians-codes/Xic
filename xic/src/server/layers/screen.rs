@@ -49,6 +49,8 @@ pub struct Layers {
     pub(super) usable: Vec<(u32, Rect)>,
     /// The one the user turned to, to type into.
     pub(super) chosen: Option<(ClientId, u32)>,
+    /// The one that was as a panel opened: it is again once that closes.
+    earlier: Option<(ClientId, u32)>,
     /// What the user last moved the mouse over; `None` until they do.
     pub(super) under: Option<Under>,
 }
@@ -76,11 +78,38 @@ impl Layers {
 
     /// A client is gone.
     pub fn gone(&mut self, client: ClientId) {
+        for panel in [self.earlier, self.chosen].into_iter().flatten() {
+            if panel.0 == client {
+                self.went(panel);
+            }
+        }
         if self.list.iter().any(|i| i.key.client == client) {
             self.titles_changes += 1;
             self.list.retain(|i| i.key.client != client);
             self.dirty = true;
         }
+    }
+
+    /// The user asked for a panel to work beside: it has the keyboard as it
+    /// opens, or as it is pinned.
+    pub(super) fn opened(&mut self, panel: (ClientId, u32)) {
+        let before = self.chosen.replace(panel);
+        self.earlier = before.filter(|b| *b != panel);
+        self.under = None;
+    }
+
+    /// A surface is shown no more, or is no panel any longer: the panel that
+    /// had the keyboard as it opened has it again.
+    pub(super) fn went(&mut self, gone: (ClientId, u32)) {
+        self.earlier = self.earlier.filter(|e| *e != gone);
+        if self.chosen == Some(gone) {
+            self.chosen = self.earlier.take();
+        }
+    }
+
+    /// The user turned to that one, or to none.
+    fn turn_to(&mut self, chosen: Option<(ClientId, u32)>) {
+        (self.chosen, self.earlier) = (chosen, None);
     }
 
     fn on(&self, plane: Plane) -> impl DoubleEndedIterator<Item = &Item<Key>> {
@@ -353,7 +382,7 @@ impl Server {
             return;
         }
         match under {
-            Under::Panel(panel) => layers.chosen = Some(panel),
+            Under::Panel(panel) => layers.turn_to(Some(panel)),
             Under::Window => self.leave_panel(),
             Under::Neither => {}
         }
@@ -369,7 +398,7 @@ impl Server {
         let layers = &mut self.shared.layers;
         let mut all = layers.list.iter();
         if all.any(|i| Some(name(i)) == layers.chosen && beside(&i.wanted)) {
-            layers.chosen = None;
+            layers.turn_to(None);
         }
     }
 
@@ -406,6 +435,6 @@ impl Server {
         }
         let found = hit.and_then(|hit| self.layer_of(hit.client, hit.surface));
         let found = found.filter(|i| i.wanted.keyboard != 0);
-        self.shared.layers.chosen = found.as_ref().map(name);
+        self.shared.layers.turn_to(found.as_ref().map(name));
     }
 }

@@ -256,17 +256,17 @@ impl Cx<'_> {
                 l.mapped = true;
                 news |= !mapped;
                 let was = mapped && screen::beside(&before);
-                if !was && screen::beside(&l.current) {
-                    // The user asked for it: it has the keyboard as it opens,
-                    // or as it is pinned.
-                    let layers = &mut self.shared.layers;
-                    layers.chosen = Some((self.client, l.wl_surface));
-                    layers.under = None;
+                let panel = (self.client, l.wl_surface);
+                match (was, screen::beside(&l.current)) {
+                    (false, true) => self.shared.layers.opened(panel),
+                    (true, false) => self.shared.layers.went(panel),
+                    _ => {}
                 }
             }
             (false, true) => {
                 l.reset();
                 gone = Some(Parent::Layer(l.object));
+                self.shared.layers.went((self.client, l.wl_surface));
                 news = true;
             }
             (false, false) => news |= !std::mem::replace(&mut l.asked, true),
@@ -289,6 +289,7 @@ impl Cx<'_> {
             s.shown = false;
         }
         self.shared.layers.titles_changes += u64::from(removed.titles);
+        self.shared.layers.went((self.client, removed.wl_surface));
         self.shared.layers.dirty = true;
         self.shared.changed = true;
         dismiss_popups(self, Parent::Layer(removed.object))

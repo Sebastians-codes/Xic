@@ -10,7 +10,7 @@ use client::{Scenario, Shell, Window};
 use menus::*;
 use panel::{CORNER, WHITE};
 use wire::proto::zwlr_layer_shell_v1::layer;
-use wire::proto::{wl_data_device, wl_surface, xdg_surface, xdg_toplevel};
+use wire::proto::{wl_data_device, wl_surface, xdg_surface, xdg_toplevel, zwlr_layer_surface_v1};
 use xic::event_loop::Input;
 use xic::input::bindings::key;
 
@@ -154,6 +154,29 @@ fn a_key_that_goes_to_another_window_takes_the_keyboard_there() {
         .input(modifiers(0));
     let s = s.expect_keyboard(&[(true, first.surface)]);
     s.client("shell").expect_keyboard(&[(false, panel)]);
+}
+
+/// The soundboard, opened from xlip.
+#[test]
+fn a_panel_that_closes_gives_the_keyboard_back_to_the_one_before_it() {
+    let gone = |s: Scenario, (surface, layered): (u32, u32)| {
+        s.run(|c| {
+            c.send(|out| zwlr_layer_surface_v1::req::destroy(out, layered));
+            c.send(|out| wl_surface::req::destroy(out, surface));
+        })
+    };
+    let (mut s, _, window, shell, panel) = beside(layer::OVERLAY);
+    let over = opened_with(&mut s, shell, layer::OVERLAY, ON_DEMAND);
+    let [first, second] = [panel, over.0];
+    let s = s.expect_keyboard(&[(true, first), (false, first), (true, second)]);
+    let mut s = gone(s, over).expect_keyboard(&[(true, first)]);
+    // Not once the user turned to a window.
+    let over = opened_with(&mut s, shell, layer::OVERLAY, ON_DEMAND);
+    let s = to(to(s, PANEL), WINDOW);
+    let s = s.expect_keyboard(&[(false, first), (true, over.0), (false, over.0)]);
+    let s = gone(s, over).expect_keyboard(&[]).client("a");
+    let [has, lost] = [true, false].map(|on| (on, window.surface));
+    s.expect_keyboard(&[lost, has]);
 }
 
 /// Nobody turned to the window that is next.
