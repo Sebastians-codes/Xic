@@ -2,10 +2,11 @@
 # xlip as it is used: the xiq of these sources under this xic, nested in a
 # headless KWin as e2e.sh has it, with clips made for the run. Opens it, plays
 # a clip, makes one no larger than 10 MB and finds it on the clipboard, drags
-# one onto a terminal, deletes one, lets a rule delete, and records a stand-in
-# for a game, a screen, an area and a window. Nothing appears on the current
-# desktop and no clip of the user's
-# is touched. Takes about three minutes after the build.
+# one onto a terminal, deletes one, lets a rule delete, has two in one that is
+# cut, framed, written on and put under music, and records a stand-in for a
+# game, a screen, an area and a window. Nothing appears on the current desktop
+# and no clip of the user's is touched. Takes about three minutes after the
+# build.
 #   xlip.sh
 # XLIP_PARTS names some of its parts; "odd" needs "game" before it, "rules" the
 # star "edits" gives.

@@ -42,6 +42,10 @@ TILE = (800, 700)
 NEXT_CARD = at(360, 165)
 CTRL = 29
 F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
+B, J, P, T = 48, 36, 25, 20
+# On the row over the timeline of the Picture tab, the lane of the Text tab,
+# and before that of the Sound tab with one track or none.
+TALL, WRITTEN, ADD_MUSIC = at(211, 528), at(300, 656), at(246, 539)
 
 
 def lane(k, share=None):
@@ -576,6 +580,75 @@ class Xlip:
         time.sleep(0.8)
         self.session.done("the strip was looked at closer, and gone along")
 
+    def settings(self):
+        """The last of the tabs."""
+        for _ in range(5):
+            self.keys.tap(TAB)
+        time.sleep(0.4)
+
+    def tools(self):
+        """Half of a clip taken out by its split, the rest made tall, written
+        on, joined with another and put under music: all of it in one copy."""
+        for path in glob.glob(f"{self.folder}/Shared/*"):
+            os.remove(path)
+        music = f"{os.environ['HOME']}/Music"
+        os.makedirs(music, exist_ok=True)
+        song = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=500:d=20", f"{music}/a song.flac"]
+        subprocess.run(song, check=True, timeout=20)
+        mine = again(self.folder, 23)
+        self.open()
+        self.keys.tap(E)
+        time.sleep(0.5)
+        self.click(strip(0.5))
+        self.keys.tap(B)
+        self.click(strip(0.75))
+        self.shot("split")
+        self.keys.tap(DELETE)
+        time.sleep(0.3)
+        self.shot("half")
+        self.keys.tap(P)
+        time.sleep(0.4)
+        self.click(TALL)
+        self.shot("tall")
+        self.keys.tap(T)
+        time.sleep(0.4)
+        self.click(WRITTEN)
+        self.keys.type("abba\n")
+        time.sleep(0.3)
+        self.shot("written")
+        self.keys.tap(J)
+        time.sleep(0.5)
+        self.keys.tap(RIGHT)
+        self.keys.tap(e2e.ENTER)
+        time.sleep(1.5)
+        self.shot("joined")
+        self.keys.tap(A)
+        time.sleep(0.4)
+        self.click(ADD_MUSIC)
+        time.sleep(0.6)
+        self.shot("songs")
+        self.keys.tap(e2e.ENTER)
+        time.sleep(1.5)
+        still = self.shot("music")
+        self.keys.tap(e2e.SPACE)
+        time.sleep(1.5)
+        if self.shot("all-playing")[3] == still[3]:
+            raise e2e.Failed("nothing plays")
+        self.keys.tap(e2e.SPACE)
+        self.keys.tap(e2e.ENTER)
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*.mp4"), 60)[0]
+        width, height, seconds, count = probe(made)
+        heard = streams(made)
+        shutil.copy(made, f"{self.keep}/tools.mp4")
+        if (width, height) != (900, 1600) or abs(seconds - 9) > 0.12 or abs(count - 540) > 6 or heard != [("h264", 900), ("aac", None)]:
+            raise e2e.Failed(f"the copy is {width}x{height}, {seconds} s, {count} pictures, {heard}")
+        self.session.done(f"split, framed, written on, joined and put under music: {seconds:.2f} s of two clips")
+        for _ in range(4):
+            self.keys.tap(ESCAPE)
+        time.sleep(0.8)
+        for path in [*mine, made]:
+            os.remove(path)
+
     def rules(self):
         """Clips go by the rule, once it is said, and not the starred one."""
         old = time.time() - 40 * 86400
@@ -587,9 +660,7 @@ class Xlip:
         os.utime(mine, (old, old))
         before = set(glob.glob(f"{self.folder}/*.mp4"))
         self.open()
-        for _ in range(3):
-            self.keys.tap(TAB)
-        time.sleep(0.4)
+        self.settings()
         self.click(MORE_DAYS)
         self.shot("rule-asked")
         if set(glob.glob(f"{self.folder}/*.mp4")) != before or self.state("xlip").get("days"):
@@ -610,9 +681,7 @@ class Xlip:
         """Recording turned on and its key picked in xlip, a game played, its
         last seconds saved with that key and found in xlip."""
         self.open()
-        for _ in range(3):
-            self.keys.tap(TAB)
-        time.sleep(0.4)
+        self.settings()
         self.click(RECORD)
         self.click(KEY)
         self.keys.tap(F9)
@@ -842,9 +911,8 @@ class Xlip:
         self.shot("rescued")
         self.session.done("a window was recorded, and is kept though the recorder was killed")
 
-        for _ in range(3):
-            self.keys.tap(TAB)
-        time.sleep(0.6)
+        self.settings()
+        time.sleep(0.2)
         self.shot("recording-settings")
         self.click(RECORD_NOW)
         time.sleep(1.5)
@@ -922,7 +990,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()
