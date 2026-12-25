@@ -9,8 +9,7 @@ use layout::{Placement, Tune, WindowId};
 use super::Desktop;
 use super::fades::Gone;
 use crate::config;
-use crate::render::scene::Look;
-use crate::render::scene::Paint;
+use crate::render::scene::{Look, Own, Paint};
 use crate::server::{Order, WindowRef};
 
 /// A client that waited for a frame this recently is taken to be drawing: a
@@ -23,15 +22,9 @@ pub struct Aside(bool, Option<Duration>, bool);
 impl Desktop {
     /// How a window is painted: a client's shows what it drew, a demo
     /// window its colour and number.
-    pub(super) fn paint(
-        &self,
-        window: WindowId,
-        opacity: &impl Fn(WindowRef) -> Option<f32>,
-    ) -> Paint {
+    pub(super) fn paint(&self, window: WindowId, own: &impl Fn(WindowRef) -> Own) -> Paint {
         if let Some(client) = self.clients.of(window) {
-            return Paint::Client {
-                opacity: opacity(client),
-            };
+            return Paint::Client(own(client));
         }
         let found = self.numbers.iter().find(|&&(w, _)| w == window);
         let number = found.map_or(0, |&(_, n)| n);
@@ -94,8 +87,8 @@ impl Desktop {
             return false;
         }
         let look = &self.look;
-        let ring = match self.paint(window, &|_| None) {
-            Paint::Client { .. } => look.client_ring_width,
+        let ring = match self.paint(window, &|_| Own::default()) {
+            Paint::Client(_) => look.client_ring_width,
             Paint::Demo { .. } => look.focus_ring_width,
         };
         let shadow = look.shadow;
@@ -124,10 +117,10 @@ impl Desktop {
     pub(super) fn fade_out(&mut self, window: WindowId, client: Option<WindowRef>) {
         let placement = self.layout.placement(window).filter(|p| p.on_screen);
         let drawn = self.layout.drawn(window);
-        let gone = match (client, self.paint(window, &|_| None)) {
+        let gone = match (client, self.paint(window, &|_| Own::default())) {
             (Some(client), _) => Gone::Client(client),
             (None, Paint::Demo { colour, number }) => Gone::Demo { colour, number },
-            (None, Paint::Client { .. }) => return,
+            (None, Paint::Client(_)) => return,
         };
         match (placement, drawn) {
             (Some(placement), Some(drawn)) if self.animate && !self.locked => {

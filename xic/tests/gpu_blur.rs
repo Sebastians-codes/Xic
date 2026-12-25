@@ -11,7 +11,7 @@ use validated::Validated;
 use xic::backend::gpu_choice;
 use xic::render::blur::{Blur, Spread};
 use xic::render::cpu::{self, NoPixels};
-use xic::render::scene::{Backdrop, Content, Element, Scene, SurfaceKey};
+use xic::render::scene::{Backdrop, Content, Element, Frosted, Scene, SurfaceKey};
 use xic::render::vulkan::Renderer;
 use xic::server::Handle;
 
@@ -49,6 +49,7 @@ fn backdrop(area: Rect, radius: i32) -> Element {
 fn scene(edge: i32, mark: u32, radius: i32) -> Scene {
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: SIZE,
         elements: vec![
             fill(Rect::new(0, 0, SIZE.w, SIZE.h), 0),
@@ -222,4 +223,55 @@ fn each_monitor_keeps_its_own_pictures_while_another_is_drawn() {
             .unwrap();
     }
     assert_eq!(renderer.blurred(), 2, "nothing changed on either");
+}
+
+/// The black and white of [`scene`] as a wallpaper, a red window all over it
+/// and two pieces that are seen through to the wallpaper, the second drawn
+/// half as large.
+fn seen_through() -> Scene {
+    let monitor = Rect::new(0, 0, SIZE.w, SIZE.h);
+    let piece = |rect: Rect, drawn: Rect| {
+        let of = Frosted {
+            monitor,
+            drawn,
+            blur: BLUR,
+        };
+        Element::new(Content::Frosted(of), rect, 0)
+    };
+    let half = Rect::new(320, 180, SIZE.w / 2, SIZE.h / 2);
+    let mut scene = scene(300, 0, 0);
+    scene.elements.truncate(2);
+    scene.wallpaper = 2;
+    scene.elements.extend([
+        fill(monitor, 0xff_0000),
+        piece(Rect::new(100, 20, 400, 100), monitor),
+        piece(half, half),
+    ]);
+    scene
+}
+
+#[test]
+fn the_wallpaper_is_blurred_once_for_all_and_shown_as_large_as_it_is_drawn() {
+    let _validated = Validated::ask();
+    let mut renderer = renderer();
+    let got = drawn(&mut renderer, &seen_through());
+    assert_eq!(renderer.blurred(), 1);
+    // The window between is in neither piece, and as it is beside them.
+    assert_eq!(got[(10 * SIZE.w + 10) as usize] & 0xff_ffff, 0xff_0000);
+    let grey = |x: i32, y: i32| {
+        let pixel = got[(y * SIZE.w + x) as usize];
+        ((pixel >> 16) & 0xff).abs_diff(pixel & 0xff) <= 8
+    };
+    for (left, edge, right, y) in [(110, 300, 490, 70), (330, 470, 630, 270)] {
+        assert!([left, edge, right].iter().all(|&x| grey(x, y)));
+        assert!(at(&got, left, y) <= 8, "{}", at(&got, left, y));
+        assert!(at(&got, right, y) >= 247, "{}", at(&got, right, y));
+        let middle = at(&got, edge, y);
+        assert!((60..196).contains(&middle), "{edge}: {middle}");
+    }
+    // Another window between them changes no picture.
+    let mut moved = seen_through();
+    moved.elements[2].colour = 0x00_ff00;
+    drawn(&mut renderer, &moved);
+    assert_eq!(renderer.blurred(), 1);
 }

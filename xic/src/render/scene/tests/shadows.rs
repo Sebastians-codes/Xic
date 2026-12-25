@@ -81,6 +81,7 @@ fn painted(
         look: *look,
         fades,
         now,
+        wallpaper: 0,
     };
     let sources = Sources {
         paint: |window: WindowId| Paint::Demo {
@@ -90,7 +91,7 @@ fn painted(
         contents: |_, _, _, _: &mut Vec<Element>| {},
         layers: |_, _: &mut Vec<Element>| {},
         kept: |_, _, _: &mut Vec<Element>| {},
-        opacity: |_| None,
+        own: |_| Own::default(),
     };
     build(&mut scene, stage, sources);
     scene

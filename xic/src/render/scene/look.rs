@@ -1,5 +1,6 @@
 //! The colours and sizes windows are drawn with.
 
+use super::xray::Xray;
 use crate::config;
 use crate::render::blur::Blur;
 
@@ -17,6 +18,8 @@ pub struct Look {
     pub client_ring_width: i32,
     /// Behind the surfaces that ask for it.
     pub blur: Blur,
+    /// Which surfaces are seen through to the wallpaper alone.
+    pub xray: Xray,
     /// Of windows' corners, and of layer surfaces'.
     pub corner_radius: i32,
     pub layer_corner_radius: i32,
@@ -75,6 +78,10 @@ impl Default for Look {
             focus_ring_width: config::FOCUS_RING_WIDTH,
             client_ring_width: config::CLIENT_RING_WIDTH,
             blur: Blur::default(),
+            xray: Xray {
+                windows: config::XRAY.0,
+                panels: config::XRAY.1,
+            },
             corner_radius: config::CORNER_RADIUS,
             layer_corner_radius: config::LAYER_CORNER_RADIUS,
             active_opacity: config::ACTIVE_OPACITY,

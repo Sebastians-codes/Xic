@@ -10,7 +10,7 @@ use super::paint::{surface_elements, window_elements};
 use super::popups::Going;
 use super::{Client, ClientId, Cx, Fault, Resources, Server, Slots, WindowRef, Wish};
 use crate::backend::mapping::Mapping;
-use crate::render::scene::{Content, Element, SurfaceKey, shift};
+use crate::render::scene::{Content, Element, Own, SurfaceKey, shift};
 use crate::shell::{Kind, XdgId};
 use crate::surface::shm::{Buffer, Shm};
 use crate::surface::{BufferId, Effect, SurfaceId};
@@ -49,7 +49,7 @@ struct Remain {
 /// How a toplevel is to be shown, whatever windows are.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Shownness {
-    pub opacity: Option<f32>,
+    pub own: Own,
     pub hidden_from_shares: bool,
 }
 

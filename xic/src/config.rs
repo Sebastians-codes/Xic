@@ -337,6 +337,8 @@ pub const BLUR_OFFSET: i32 = 4;
 /// The brightest the blurred picture gets, in percent of white, so that light
 /// text on a dark panel over it reads (SPEC.md; xiq's test counts on it).
 pub const BLUR_CEILING: i32 = 42;
+/// Whether windows, and layer surfaces, are seen through to the wallpaper only.
+pub const XRAY: (bool, bool) = (true, false);
 /// What the blurred picture's colours are deepened by, and the grain put on
 /// it (SPEC.md).
 pub const BLUR_SATURATION: f32 = 1.2;

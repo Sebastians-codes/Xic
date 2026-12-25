@@ -69,6 +69,7 @@ pub fn build(
 ) {
     let whole = Rect::new(0, 0, frozen.size.w, frozen.size.h);
     (scene.size, scene.fullscreen) = (frozen.size, frozen.fullscreen);
+    scene.wallpaper = 0;
     scene.elements.clear();
     let picture = Element::new(Content::Surface(frozen.shown), whole, 0);
     scene.elements.push(picture);

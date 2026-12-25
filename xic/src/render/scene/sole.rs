@@ -115,7 +115,10 @@ pub fn beneath(
     let filling = |e: &Element| matches!(e.content, Content::Surface(_)) && covers(e.rect, size);
     let top = elements.iter().rposition(filling)?;
     let mut over = elements[top + 1..].iter().filter(|e| on(e, size));
-    let clients = |e: &Element| matches!(e.content, Content::Surface(_) | Content::Backdrop(_));
+    let clients = |e: &Element| {
+        use Content::{Backdrop, Frosted, Surface};
+        matches!(e.content, Surface(_) | Backdrop(_) | Frosted(_))
+    };
     let apart = scene.fullscreen && over.clone().all(clients) && over.next().is_some();
     let key = apart.then(|| whole(scene, top, image).ok()).flatten()?;
     Some((top + 1, key))

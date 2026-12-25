@@ -328,8 +328,11 @@ impl Desktop {
         let size = placed.map_or(size, |p| p.rect.size);
         let whole = Rect::new(0, 0, size.w, size.h);
         let from = out.len();
-        match (self.paint(window, &|_| None), self.clients.of(window)) {
-            (Paint::Client { .. }, Some(client)) => {
+        match (
+            self.paint(window, &|_| scene::Own::default()),
+            self.clients.of(window),
+        ) {
+            (Paint::Client(_), Some(client)) => {
                 if placed.is_some_and(|p| p.fullscreen) {
                     let black = crate::config::WINDOW_BACKGROUND;
                     out.push(Element::new(Content::Fill, whole, black));

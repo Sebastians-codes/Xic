@@ -37,7 +37,7 @@ impl Desktop {
         cover: impl FnOnce(&str, Rect, &mut Vec<Element>),
     ) {
         scene.elements.clear();
-        scene.fullscreen = false;
+        (scene.fullscreen, scene.wallpaper) = (false, 0);
         let Some(monitor) = self.monitors.get(number) else {
             scene.size = Default::default();
             return;

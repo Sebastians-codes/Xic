@@ -46,6 +46,7 @@ const fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
 fn scene(window: Rect, colour: u32, own: u32) -> Scene {
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: Size { w: 400, h: 300 },
         elements: vec![
             fill(rect(0, 0, 400, 300), 1),
@@ -192,4 +193,79 @@ fn a_picture_no_longer_held_is_made_anew() {
     let mut work = Vec::new();
     blurs.plan(&scene(LOW, 2, 3), |_| false, &mut work);
     assert_eq!(work.len(), 1);
+}
+
+/// Two pieces cut from the wallpaper's picture, over a window of `window`,
+/// which lies on a wallpaper of `paper`.
+fn frosted(paper: u32, window: u32, pieces: [Rect; 2]) -> Scene {
+    let monitor = rect(0, 0, 400, 300);
+    let content = Content::Frosted(Frosted {
+        monitor,
+        drawn: monitor,
+        blur: BLUR,
+    });
+    let mut elements = vec![fill(monitor, paper), fill(rect(0, 0, 200, 200), window)];
+    elements.extend(pieces.map(|piece| Element::new(content, piece, 0)));
+    Scene {
+        fullscreen: false,
+        wallpaper: 1,
+        size: monitor.size,
+        elements,
+    }
+}
+
+const PIECES: [Rect; 2] = [rect(10, 10, 50, 50), rect(300, 200, 40, 40)];
+
+#[test]
+fn one_picture_of_the_wallpaper_serves_all_that_are_seen_through_to_it() {
+    let mut blurs = Blurs::default();
+    let mut work = Vec::new();
+    blurs.plan(&frosted(1, 2, PIECES), |_| true, &mut work);
+    let [only] = work[..] else {
+        panic!("{work:?}");
+    };
+    assert_eq!((only.backdrop.key, only.at), (wallpaper(), 1));
+    assert_eq!(only.backdrop.area, rect(0, 0, 400, 300));
+    // What lies between changes, or they move: it is the same picture.
+    assert_eq!(made(&mut blurs, &frosted(1, 9, PIECES)), []);
+    let moved = [rect(20, 10, 50, 50), PIECES[1]];
+    assert_eq!(made(&mut blurs, &frosted(1, 9, moved)), []);
+    assert_eq!(made(&mut blurs, &frosted(7, 9, moved)).len(), 1);
+}
+
+#[test]
+fn a_wallpaper_that_changes_changes_only_the_pieces_seen_of_it() {
+    let small = |colour| {
+        let mut scene = frosted(1, 2, PIECES);
+        // A corner of the wallpaper, far from the pieces.
+        scene.elements.insert(1, fill(rect(390, 0, 10, 10), colour));
+        scene.wallpaper = 2;
+        scene
+    };
+    let damage = spread(&small(5), &small(6));
+    assert_eq!(damage, [rect(390, 0, 10, 10), PIECES[0], PIECES[1]]);
+    // Nothing of what lies over the wallpaper is in it.
+    let under = spread(&frosted(1, 2, PIECES), &frosted(1, 9, PIECES));
+    assert_eq!(under, [rect(0, 0, 200, 200)]);
+}
+
+#[test]
+fn accepts_a_blur_over_a_changed_piece_and_rejects_one_beside_it() {
+    let with = |paper, area| {
+        let mut scene = frosted(paper, 2, PIECES);
+        scene.wallpaper = 0;
+        // Where nothing but the pieces changes.
+        scene.elements[0].colour = 1;
+        scene.elements.insert(0, fill(rect(390, 0, 10, 10), paper));
+        scene.wallpaper = 1;
+        scene.elements.push(backdrop(1, area));
+        scene
+    };
+    let over = rect(300, 230, 40, 40);
+    let mut blurs = Blurs::default();
+    assert_eq!(made(&mut blurs, &with(3, over)).len(), 2);
+    assert_eq!(made(&mut blurs, &with(4, over)).len(), 2);
+    let beside = rect(100, 100, 40, 40);
+    assert_eq!(made(&mut blurs, &with(4, beside)), [beside]);
+    assert_eq!(made(&mut blurs, &with(5, beside)).len(), 1);
 }

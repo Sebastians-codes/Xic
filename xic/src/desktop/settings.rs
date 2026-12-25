@@ -84,7 +84,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(clips::KEYS.iter())
 }
 
-const KEYS: [Key; 28] = [
+const KEYS: [Key; 30] = [
     Key {
         name: "focus-follows-mouse",
         shape: "choice off on",
@@ -233,6 +233,20 @@ const KEYS: [Key; 28] = [
         takes: "a percent of white, 0 to 100",
         read: |v| whole(v, 100).map(Change::BlurCeiling),
         show: |now| now.look.blur.ceiling.to_string(),
+    },
+    Key {
+        name: "xray",
+        shape: "choice off on",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::Xray),
+        show: |now| on_off(now.look.xray.windows),
+    },
+    Key {
+        name: "xray-panels",
+        shape: "choice off on",
+        takes: "on or off",
+        read: |v| switch(v).map(Change::XrayPanels),
+        show: |now| on_off(now.look.xray.panels),
     },
     Key {
         name: "corner-radius",
@@ -421,6 +435,8 @@ impl Desktop {
             Change::BlurPasses(passes) => self.look.blur.passes = passes,
             Change::BlurOffset(offset) => self.look.blur.offset = offset,
             Change::BlurCeiling(ceiling) => self.look.blur.ceiling = ceiling,
+            Change::Xray(on) => self.look.xray.windows = on,
+            Change::XrayPanels(on) => self.look.xray.panels = on,
             Change::CornerRadius(radius) => self.look.corner_radius = radius,
             Change::LayerCornerRadius(radius) => self.look.layer_corner_radius = radius,
             Change::ActiveOpacity(opacity) => self.look.active_opacity = opacity,

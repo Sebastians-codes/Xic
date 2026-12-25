@@ -78,10 +78,12 @@ const GROUPS: [Group; 12] = [
     (PAGE_LOOKS, "See-through windows", &[
         number("active-opacity", "The window you are in", "100% lets nothing through", Unit::Share, "opacity transparent"),
         number("inactive-opacity", "The others", "", Unit::Share, "opacity transparent inactive"),
+        row("xray", "See through to the wallpaper", "not to the windows behind", "xray transparent glass"),
         row("blur", "Blur what is behind", "", "glass frosted"),
         number("blur-passes", "Strength of the blur", "", Unit::None, "passes glass"),
         number("blur-offset", "Spread of the blur", "", PX, "offset glass"),
         number("blur-ceiling", "Brightest it may be behind", "keeps text readable", Unit::Of("%"), "blur ceiling white"),
+        row("xray-panels", "Panels blur only the wallpaper", "not the windows behind them", "xray transparent glass bar"),
     ]),
     (PAGE_LOOKS, "Shadow", &[
         row("shadow", "Shadow under windows", "", "drop"),

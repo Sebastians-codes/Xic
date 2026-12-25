@@ -96,7 +96,10 @@ impl EventLoop {
         over.or_else(|| layer(Plane::Top))
             .or_else(window)
             // What lies beneath the windows is faded out of the overview.
-            .or_else(|| layer(Plane::Beneath).filter(|_| !self.desktop.zoomed_at(point)))
+            .or_else(|| {
+                let beneath = || layer(Plane::Beneath).or_else(|| layer(Plane::Wallpaper));
+                (!self.desktop.zoomed_at(point)).then(beneath)?
+            })
     }
 
     /// The pointer moved, or left: the desktop and the server hear of it.

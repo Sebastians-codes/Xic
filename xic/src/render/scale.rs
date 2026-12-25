@@ -111,6 +111,9 @@ pub fn elements(elements: &mut [Element], scale: u32) {
                 });
             }
             Content::Backdrop(backdrop) => backdrop.area = rect(backdrop.area, scale),
+            Content::Frosted(of) => {
+                (of.monitor, of.drawn) = (rect(of.monitor, scale), rect(of.drawn, scale));
+            }
             Content::Fill | Content::Number(_) => {}
         }
     }
@@ -136,6 +139,7 @@ mod tests {
     fn neighbours_stay_neighbours_and_a_ring_never_vanishes() {
         let mut drawn = Scene {
             fullscreen: false,
+            wallpaper: 0,
             size: Size { w: 100, h: 100 },
             elements: vec![
                 Element::new(Content::Fill, Rect::new(1, 0, 3, 5), 0),
@@ -149,6 +153,7 @@ mod tests {
         assert_eq!(drawn.elements[1].content, Content::Border(1));
         let mut same = Scene {
             fullscreen: false,
+            wallpaper: 0,
             size: window,
             elements: drawn.elements.clone(),
         };

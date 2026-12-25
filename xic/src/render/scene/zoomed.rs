@@ -6,8 +6,8 @@ use layout::Zoom;
 use super::{Content, Element};
 
 /// Draws the elements from `from` on as `zoom` has them. Their corners and
-/// borders shrink with them; what was blurred behind them is left out, as the
-/// blurred picture cannot be shrunk.
+/// borders shrink with them; what was blurred behind them is left out, as a
+/// blurred picture of what lies there cannot be shrunk. The wallpaper's can.
 pub fn zoomed(elements: &mut Vec<Element>, from: usize, zoom: Zoom) {
     let mut at = 0;
     elements.retain(|e| {
@@ -26,6 +26,7 @@ pub fn zoomed(elements: &mut Vec<Element>, from: usize, zoom: Zoom) {
                 (*blur, *offset) = (zoom.length(*blur), zoom.length(*offset));
             }
             Content::Surface(_) => element.smooth = zoom.scale < 1.0,
+            Content::Frosted(of) => of.drawn = zoom.rect(of.drawn),
             _ => {}
         }
     }

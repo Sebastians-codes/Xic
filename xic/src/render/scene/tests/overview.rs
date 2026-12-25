@@ -39,6 +39,7 @@ fn painted(layout: &Layout) -> Scene {
         look: Look::default(),
         fades: &Fades::default(),
         now: Duration::ZERO,
+        wallpaper: 0,
     };
     let sources = Sources {
         paint: |_| Paint::Demo {
@@ -48,7 +49,7 @@ fn painted(layout: &Layout) -> Scene {
         contents: |_, _, _, _: &mut Vec<Element>| {},
         layers: |_, _: &mut Vec<Element>| {},
         kept: |_, _, _: &mut Vec<Element>| {},
-        opacity: |_| None,
+        own: |_| Own::default(),
     };
     build(&mut scene, stage, sources);
     scene
@@ -175,6 +176,7 @@ fn beneath(layout: &Layout) -> Scene {
         look: Look::default(),
         fades: &Fades::default(),
         now: Duration::ZERO,
+        wallpaper: 0,
     };
     let sources = Sources {
         paint: |_| Paint::Demo {
@@ -190,7 +192,7 @@ fn beneath(layout: &Layout) -> Scene {
             }
         },
         kept: |_, _, _: &mut Vec<Element>| {},
-        opacity: |_| None,
+        own: |_| Own::default(),
     };
     build(&mut scene, stage, sources);
     scene

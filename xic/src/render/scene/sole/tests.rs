@@ -31,6 +31,7 @@ fn fill(rect: Rect, colour: u32) -> Element {
 /// What a fullscreen window's monitor shows.
 fn fullscreen() -> Scene {
     Scene {
+        wallpaper: 0,
         size: SIZE,
         fullscreen: true,
         elements: vec![

@@ -148,6 +148,7 @@ fn scene(version: u64, damage: Rect) -> Scene {
     let place = Rect::new(30, 20, SIDE, SIDE);
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: SIZE,
         elements: vec![Element::new(Content::Surface(shown), place, 0)],
     }

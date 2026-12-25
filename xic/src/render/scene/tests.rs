@@ -78,13 +78,14 @@ fn scene(layout: &Layout, name: &str, place: Rect) -> (Scene, Vec<(WindowId, Rec
         look,
         fades: &Fades::default(),
         now: Duration::ZERO,
+        wallpaper: 0,
     };
     let sources = Sources {
-        paint: |_| Paint::Client { opacity: None },
+        paint: |_| Paint::Client(Own::default()),
         contents: |window, rect, popups, _: &mut Vec<Element>| asked.push((window, rect, popups)),
         layers: |_, _: &mut Vec<Element>| {},
         kept: |_, _, _: &mut Vec<Element>| {},
-        opacity: |_| None,
+        own: |_| Own::default(),
     };
     build(&mut scene, stage, sources);
     (scene, asked)
@@ -139,11 +140,12 @@ fn what_is_asked_for_among_the_monitors_is_brought_to_the_one_drawn() {
         look,
         fades: &Fades::default(),
         now: Duration::ZERO,
+        wallpaper: 0,
     };
     let mut scene = Scene::default();
     let global = layout.placement(windows[1]).expect("placed").rect;
     let sources = Sources {
-        paint: |_| Paint::Client { opacity: None },
+        paint: |_| Paint::Client(Own::default()),
         contents: |_, rect, popups: bool, out: &mut Vec<Element>| {
             if !popups {
                 out.push(Element::new(Content::Fill, rect, 7));
@@ -155,7 +157,7 @@ fn what_is_asked_for_among_the_monitors_is_brought_to_the_one_drawn() {
             }
         },
         kept: |_, _, _: &mut Vec<Element>| {},
-        opacity: |_| None,
+        own: |_| Own::default(),
     };
     build(&mut scene, stage, sources);
     let at = |colour| {
@@ -180,10 +182,11 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
         look: *look,
         fades: &Fades::default(),
         now: Duration::ZERO,
+        wallpaper: 0,
     };
     let marked = |colour| Element::new(Content::Fill, Rect::new(1, 1, 2, 2), colour);
     let sources = Sources {
-        paint: |_| Paint::Client { opacity: None },
+        paint: |_| Paint::Client(Own::default()),
         contents: |_, _, popups, out: &mut Vec<Element>| {
             out.push(marked(if popups { 3 } else { 1 }));
         },
@@ -193,7 +196,7 @@ fn looked(layout: &Layout, look: &Look) -> Scene {
             out.push(marked(if other { 4 } else { 2 }));
         },
         kept: |_, _, _: &mut Vec<Element>| {},
-        opacity: |_| None,
+        own: |_| Own::default(),
     };
     build(&mut scene, stage, sources);
     scene
@@ -216,7 +219,7 @@ fn windows_and_layers_get_their_corners_and_popups_stay_as_they_are() {
     // The focus is on the other monitor's window.
     let scene = looked(&layout, &look);
     assert_eq!(effects_of(&scene, 1), [(10, 0.5)]);
-    assert_eq!(effects_of(&scene, 2), [(6, 1.0); 3]);
+    assert_eq!(effects_of(&scene, 2), [(6, 1.0); 4], "one on each layer");
     // The popups of both monitors' windows.
     assert_eq!(effects_of(&scene, 3), [(0, 1.0); 2]);
     assert_eq!(effects_of(&scene, 4), [(0, 1.0); 2]);
@@ -312,8 +315,9 @@ fn hidden(layout: &Layout, fades: &Fades, now: Duration) -> Cover {
         look,
         fades,
         now,
+        wallpaper: 0,
     };
-    cover(stage, |_| Paint::Client { opacity: None })
+    cover(stage, |_| Paint::Client(Own::default()))
 }
 
 #[test]

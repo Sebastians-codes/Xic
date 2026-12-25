@@ -51,6 +51,11 @@ fn started() -> (Scenario, Blurred) {
     let screen = Input::Backend(Event::Resized(size));
     let mut s = Scenario::new().input(screen);
     s.server.renderer_blurs(true);
+    // These look at the blur of what really lies behind.
+    s.server.input(Input::Set {
+        key: "xray".to_owned(),
+        value: "off".to_owned(),
+    });
     let mut s = s.client("bar");
     let blurred = s.make(open);
     (s, blurred)
@@ -197,7 +202,7 @@ fn switching_blur_off_says_so_and_blurs_nothing_until_it_is_on_again() {
 fn rejects_offering_blur_that_the_renderer_cannot_draw() {
     let size = layout::Size { w: 2560, h: 1600 };
     let screen = Input::Backend(Event::Resized(size));
-    let mut s = Scenario::new().input(screen).client("bar");
+    let mut s = set(Scenario::new().input(screen), "xray", "off").client("bar");
     let b = s.make(open);
     s = s.run(|c| {
         assert!(c.seen.contains(&Seen::Effects(0)), "{:?}", c.seen);

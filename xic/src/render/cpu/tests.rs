@@ -9,6 +9,7 @@ const H: i32 = 6;
 fn scene(elements: Vec<Element>) -> Scene {
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: Size { w: W, h: H },
         elements,
     }
@@ -270,6 +271,7 @@ fn a_shadow_that_moved_or_came_leaves_a_still_window_alone() {
         elements.extend([window(moving, 1), window(100, 2)]);
         Scene {
             fullscreen: false,
+            wallpaper: 0,
             size: Size { w: 200, h: 40 },
             elements,
         }

@@ -4,9 +4,10 @@
 use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
 
 use super::fading::fade;
+use super::xray::{self, One};
 use super::{
-    Content, Element, Paint, Scene, Stage, append_window, effects, focus_ring, intersection, local,
-    ring_content, shadow, shift,
+    Content, Element, Own, Paint, Scene, Stage, append_window, effects, focus_ring, intersection,
+    local, ring_content, shadow, shift,
 };
 use crate::config;
 use crate::desktop::fades;
@@ -25,7 +26,7 @@ pub(super) fn covering(
         found = found
             || fullscreen
                 && local(drawn, stage.origin) == whole
-                && matches!(paint(window), Paint::Client { .. });
+                && matches!(paint(window), Paint::Client(_));
     });
     found
 }
@@ -130,8 +131,10 @@ fn apart(elements: &mut [Element], from: usize, stage: Stage<'_>, window: Window
     for element in &mut elements[from..] {
         element.rect = to.rect(element.rect);
         element.clip = element.clip.map(|c| to.rect(c));
-        if matches!(element.content, Content::Surface(_)) {
-            element.smooth = true;
+        match &mut element.content {
+            Content::Surface(_) => element.smooth = true,
+            Content::Frosted(of) => of.drawn = to.rect(of.drawn),
+            _ => {}
         }
     }
 }
@@ -215,23 +218,34 @@ pub(super) fn append(
     };
     let painted = paint(window);
     let focused = layout.focus() == Some(window);
-    let mut how = effects(look, focused, fullscreen);
-    if let Paint::Client { opacity: Some(own) } = painted {
-        how.1 = own;
+    let (corner_radius, mut opacity) = effects(look, focused, fullscreen);
+    if let Paint::Client(Own {
+        opacity: Some(own), ..
+    }) = painted
+    {
+        opacity = own;
     }
     // What the pointer carries shows where it may land through it.
-    if layout.carried() == Some(window) {
-        how.1 *= config::CARRIED_OPACITY;
+    let carried = layout.carried() == Some(window);
+    if carried {
+        opacity *= config::CARRIED_OPACITY;
     }
+    let opening = stage.fades.opening(window, stage.now);
+    let one = One {
+        rect,
+        painted,
+        corner_radius,
+        opacity,
+        fullscreen,
+        come: opening.map_or((1.0, 1.0), fades::look),
+        carried,
+    };
     let from = elements.len();
-    append_window(elements, rect, painted, how, fullscreen, |out| {
+    xray::window(elements, stage, &one, |out| {
         let from = out.len();
         contents(window, drawn, false, out);
         shift(&mut out[from..], stage.origin);
     });
-    if let Some(shown) = stage.fades.opening(window, stage.now) {
-        fade(&mut elements[from..], rect, fades::look(shown));
-    }
     apart(elements, from, stage, window, rect);
 }
 
@@ -263,7 +277,7 @@ fn ring(
     let Some(rect) = seen(stage, drawn, |rect| rect) else {
         return;
     };
-    let around = matches!(paint(window), Paint::Client { .. });
+    let around = matches!(paint(window), Paint::Client(_));
     let from = elements.len();
     elements.extend(focus_ring(&stage.look, rect, around, lit));
     if let Some(shown) = stage.fades.opening(window, stage.now) {
@@ -283,7 +297,7 @@ pub fn alone(
     contents: impl FnOnce(&mut Vec<Element>),
 ) {
     scene.elements.clear();
-    (scene.size, scene.fullscreen) = (rect.size, false);
+    (scene.size, scene.fullscreen, scene.wallpaper) = (rect.size, false, 0);
     let how = (radius, 1.0);
     append_window(
         &mut scene.elements,

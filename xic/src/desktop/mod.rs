@@ -409,7 +409,9 @@ impl Desktop {
     pub fn cover(&self, connector: &str) -> Cover {
         let found = self.monitors.named(connector);
         found.map_or(Cover::Nothing, |m| {
-            scene::cover(self.stage(m), |window| self.paint(window, &|_| None))
+            scene::cover(self.stage(m), |window| {
+                self.paint(window, &|_| scene::Own::default())
+            })
         })
     }
 
@@ -424,6 +426,7 @@ impl Desktop {
             look: self.fades.tinted(self.look, self.now),
             fades: &self.fades,
             now: self.now,
+            wallpaper: 0,
         }
     }
 

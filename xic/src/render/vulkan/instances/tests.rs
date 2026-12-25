@@ -9,6 +9,7 @@ const WHOLE: Rect = Rect::new(0, 0, 100, 60);
 fn list(elements: Vec<Element>, areas: &[Rect]) -> Vec<Instance> {
     let scene = Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: Size { w: 100, h: 60 },
         elements,
     };
@@ -231,6 +232,7 @@ fn what_shows_through_or_around_an_element_is_still_drawn() {
     // A buffer with alpha, or one that is not there yet.
     let scene = Scene {
         fullscreen: true,
+        wallpaper: 0,
         size: Size { w: 100, h: 60 },
         elements: vec![fill(0, 0, 100, 60), covers],
     };
@@ -248,4 +250,49 @@ fn what_shows_through_or_around_an_element_is_still_drawn() {
         each(&scene, &[WHOLE], |_| texture, |_| count += 1);
         assert_eq!(count, drawn, "{texture:?}");
     }
+}
+
+/// What a piece of the wallpaper's picture at `piece` samples, as whole
+/// pixels, and how far apart, in 16.16.
+fn cut(piece: Rect, monitor: Rect, drawn: Rect) -> ([u32; 2], [u32; 2]) {
+    let blur = Default::default();
+    let of = Frosted {
+        monitor,
+        drawn,
+        blur,
+    };
+    let element = Element::new(Content::Frosted(of), piece, 0);
+    let scene = Scene {
+        fullscreen: false,
+        wallpaper: 0,
+        size: Size { w: 100, h: 60 },
+        elements: vec![element],
+    };
+    let mut found = None;
+    let slot = |key| (key == wallpaper()).then_some(9);
+    each_below(
+        &scene,
+        (1, false),
+        &[WHOLE],
+        |_| None,
+        slot,
+        |i| {
+            assert_eq!((i.texture, i.mode), (9, OPAQUE));
+            found = Some((i.source.map(|v| v >> 16), i.step));
+        },
+    );
+    found.expect("drawn")
+}
+
+#[test]
+fn a_piece_of_the_wallpaper_is_what_lies_there_or_as_small_as_it_is_drawn() {
+    let one = [1 << 16; 2];
+    let piece = Rect::new(10, 20, 30, 10);
+    assert_eq!(cut(piece, WHOLE, WHOLE), ([10, 20], one));
+    // Half as large about another place: every second pixel.
+    let half = Rect::new(5, 10, 50, 30);
+    assert_eq!(cut(piece, WHOLE, half), ([10, 20], [2 << 16; 2]));
+    // Of a scene that is a part of the monitor: the picture has only that.
+    let part = Rect::new(-40, -10, 400, 300);
+    assert_eq!(cut(piece, part, part), ([10, 20], one));
 }

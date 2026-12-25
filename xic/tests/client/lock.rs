@@ -74,13 +74,19 @@ impl TestClient {
     }
 
     /// A buffer of one colour.
-    pub fn painted(&mut self, g: Graphics, (w, h): (i32, i32), colour: u32) -> u32 {
+    pub fn painted(&mut self, g: Graphics, size: (i32, i32), colour: u32) -> u32 {
+        self.painted_as(g, size, colour, format::XRGB8888)
+    }
+
+    /// The same of a format: `ARGB8888` lets through, its colour already
+    /// multiplied by the alpha.
+    pub fn painted_as(&mut self, g: Graphics, (w, h): (i32, i32), colour: u32, format: u32) -> u32 {
         let len = w * h * 4;
         let file = std::fs::File::from(pool_file(len as u64));
         let row: Vec<u8> = (0..w * h).flat_map(|_| colour.to_ne_bytes()).collect();
         std::os::unix::fs::FileExt::write_all_at(&file, &row, 0).unwrap();
         let pool = self.pool(g, file.into(), len);
-        let buffer = self.buffer_in(pool, [0, w, h, w * 4], format::XRGB8888);
+        let buffer = self.buffer_in(pool, [0, w, h, w * 4], format);
         self.send(|out| wl_shm_pool::req::destroy(out, pool));
         buffer
     }

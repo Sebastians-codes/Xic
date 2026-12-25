@@ -34,6 +34,7 @@ fn scene(shown: &[(u32, u64, Rect)]) -> Scene {
     };
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: Size { w: 100, h: 100 },
         elements: shown.iter().map(element).collect(),
     }

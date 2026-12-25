@@ -129,6 +129,7 @@ fn effects() -> Scene {
     add(ring(3, 0), Rect::new(20, 100, 40, 30), 0x8f_b0e8, 0, 1.0);
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: SIZE,
         elements,
     }

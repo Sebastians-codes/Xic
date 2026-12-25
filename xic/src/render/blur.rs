@@ -1,14 +1,15 @@
 //! Blur behind surfaces that ask for it: its settings, and which blurred
 //! pictures a frame has to make anew. Each surface's blur is of the area
 //! around what it asked for, made once and kept until something that lies
-//! under it, or the area itself, changes. Pure; the pictures are the GPU
-//! renderer's.
+//! under it, or the area itself, changes. Those seen through to the wallpaper
+//! share one picture of that. Pure; the pictures are the GPU renderer's.
 
 use layout::Rect;
 
 use super::cpu;
-use super::scene::{Backdrop, Content, Element, Scene, intersection};
+use super::scene::{Backdrop, Content, Element, Frosted, Scene, SurfaceKey, intersection};
 use crate::config;
+use crate::server::Handle;
 
 /// How strong the blur is, and whether there is one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +62,35 @@ pub struct Blurs {
     under: Vec<Rect>,
 }
 
-/// Each surface's backdrop in a scene, and where its first element is.
+/// What the wallpaper's picture is kept under: a name no client's surface
+/// has.
+pub fn wallpaper() -> SurfaceKey {
+    SurfaceKey {
+        client: Handle::made(u32::MAX),
+        surface: Handle::made(u32::MAX - 1),
+    }
+}
+
+/// The backdrops in a scene, bottom first: the wallpaper's, if a piece is cut
+/// from it, then each surface's; and how many elements lie under each.
 pub fn backdrops(scene: &Scene) -> impl Iterator<Item = (usize, Backdrop)> {
+    let of_wallpaper = frosted(scene).next().map(|(of, _)| {
+        let (key, area) = (wallpaper(), of.monitor);
+        let (count, blur) = (scene.wallpaper.min(scene.elements.len()), of.blur);
+        (count, Backdrop { key, area, blur })
+    });
+    of_wallpaper.into_iter().chain(of_surfaces(scene))
+}
+
+/// The pieces cut from the wallpaper's picture, and where they show.
+fn frosted(scene: &Scene) -> impl Iterator<Item = (Frosted, Rect)> {
+    scene.elements.iter().filter_map(|e| match e.content {
+        Content::Frosted(of) => Some((of, e.bounds())),
+        _ => None,
+    })
+}
+
+fn of_surfaces(scene: &Scene) -> impl Iterator<Item = (usize, Backdrop)> {
     let elements = scene.elements.iter().enumerate();
     elements.filter_map(|(at, element)| {
         let Content::Backdrop(backdrop) = element.content else {
@@ -82,6 +110,14 @@ pub fn grown(area: Rect, by: i32) -> Rect {
         area.size.w.saturating_add(by.saturating_mul(2)),
         area.size.h.saturating_add(by.saturating_mul(2)),
     )
+}
+
+/// Where a backdrop's picture is seen.
+fn shows(scene: &Scene, of: Backdrop, mut at: impl FnMut(Rect)) {
+    match of.key == wallpaper() {
+        true => frosted(scene).for_each(|(_, area)| at(area)),
+        false => at(of.area),
+    }
 }
 
 fn meet(a: Rect, b: Rect) -> bool {
@@ -120,8 +156,11 @@ impl Spread {
                 below || changed(old, new, screen, reached, &mut self.under)
             });
             if stale {
-                self.remade.push(backdrop.area);
-                cpu::add(damage, intersection(backdrop.area, screen));
+                let from = self.remade.len();
+                shows(scene, backdrop, |area| self.remade.push(area));
+                for &area in &self.remade[from..] {
+                    cpu::add(damage, intersection(area, screen));
+                }
             }
         }
     }
@@ -143,7 +182,10 @@ impl Blurs {
                 None => true,
                 Some((was, _)) => {
                     // A picture below made anew changes what this one saw.
-                    let below = work.iter().any(|w| meet(w.backdrop.area, reached));
+                    let mut below = false;
+                    for made in work.iter() {
+                        shows(scene, made.backdrop, |area| below |= meet(area, reached));
+                    }
                     let (old, new) = (&self.last.elements[..was], &scene.elements[..at]);
                     below || changed(old, new, screen, reached, &mut self.under)
                 }

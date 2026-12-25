@@ -420,5 +420,7 @@ fn keep_part(scene: &mut Scene, part: Rect) {
     (scene.size, scene.fullscreen) = (part.size, false);
     let whole = Rect::new(0, 0, part.size.w, part.size.h);
     let seen = |e: &Element| e.rect.intersects(&whole);
+    let wallpaper = scene.elements.iter().take(scene.wallpaper);
+    scene.wallpaper = wallpaper.filter(|e| seen(e)).count();
     scene.elements.retain(seen);
 }

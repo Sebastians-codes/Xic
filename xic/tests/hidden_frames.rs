@@ -101,7 +101,9 @@ fn beneath(server: &EventLoop) -> usize {
     let server = server.server();
     let output = server.output_global("nested").expect("told of it");
     let mut out = Vec::new();
-    server.compose_layers(Plane::Beneath, output, &mut out);
+    for plane in [Plane::Wallpaper, Plane::Beneath] {
+        server.compose_layers(plane, output, &mut out);
+    }
     out.len()
 }
 

@@ -203,7 +203,7 @@ impl Desktop {
         let Some(monitor) = on.and_then(|on| self.monitors.named(&on.connector)) else {
             return false;
         };
-        let painted = self.paint(window, &|_| Some(1.0));
+        let painted = self.paint(window, &|_| scene::Own::default());
         let (radius, fullscreen) = self.corners(window);
         // In a video there is nothing for them to be round against.
         let how = (if within.is_some() { 0 } else { radius }, fullscreen);

@@ -3,7 +3,8 @@
 
 use layout::Rect;
 
-use super::{Content, Element, Paint, Stage, append_window, effects, local, shadow, shift};
+use super::xray::{self, One};
+use super::{Content, Element, Own, Paint, Stage, effects, local, shadow, shift};
 use crate::desktop::fades::{self, Gone};
 use crate::server::WindowRef;
 
@@ -65,35 +66,46 @@ pub(super) fn closing(
     elements: &mut Vec<Element>,
     stage: Stage<'_>,
     kept: &mut impl FnMut(WindowRef, Rect, &mut Vec<Element>),
-    opacity: &impl Fn(WindowRef) -> Option<f32>,
+    own: &impl Fn(WindowRef) -> Own,
     of: impl Fn(&fades::Closing) -> bool,
 ) {
     for (closing, shown) in here(stage).filter(|(c, _)| of(c)) {
         let rect = local(closing.rect, stage.origin);
         let painted = match closing.gone {
-            Gone::Client(window) => Paint::Client {
-                opacity: opacity(window),
-            },
+            Gone::Client(window) => Paint::Client(own(window)),
             Gone::Demo { colour, number } => Paint::Demo { colour, number },
         };
-        let mut how = effects(&stage.look, false, closing.fullscreen);
-        if let Paint::Client { opacity: Some(own) } = painted {
-            how.1 = own;
+        let (corner_radius, mut opacity) = effects(&stage.look, false, closing.fullscreen);
+        if let Paint::Client(Own {
+            opacity: Some(own), ..
+        }) = painted
+        {
+            opacity = own;
         }
+        let come = fades::look(shown);
         let from = elements.len();
         // A float's shadow falls on the windows beneath it.
         if closing.floating && !closing.fullscreen {
             let strength = stage.look.shadow.floating_at(closing.lit);
             elements.extend(shadow(&stage.look, rect, strength));
+            fade(&mut elements[from..], rect, come);
         }
-        append_window(elements, rect, painted, how, closing.fullscreen, |out| {
+        let one = One {
+            rect,
+            painted,
+            corner_radius,
+            opacity,
+            fullscreen: closing.fullscreen,
+            come,
+            carried: false,
+        };
+        xray::window(elements, stage, &one, |out| {
             if let Gone::Client(window) = closing.gone {
                 let from = out.len();
                 kept(window, closing.rect, out);
                 shift(&mut out[from..], stage.origin);
             }
         });
-        fade(&mut elements[from..], rect, fades::look(shown));
     }
 }
 

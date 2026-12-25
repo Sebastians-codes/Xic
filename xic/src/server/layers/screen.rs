@@ -85,7 +85,8 @@ impl Layers {
 
     fn on(&self, plane: Plane) -> impl DoubleEndedIterator<Item = &Item<Key>> {
         let of = move |layer| match plane {
-            Plane::Beneath => layer < 2,
+            Plane::Wallpaper => layer == 0,
+            Plane::Beneath => layer == 1,
             Plane::Top => layer == 2,
             Plane::Overlay => layer == 3,
             // Their popups lie over every plane.

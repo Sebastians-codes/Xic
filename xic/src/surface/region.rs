@@ -126,6 +126,20 @@ impl Region {
         }
     }
 
+    /// Whether all of `rect` is in it, as far as its latest rectangles tell
+    /// one by one: not where only several together cover it.
+    pub fn holds(&self, rect: Rect) -> bool {
+        for &(add, one) in self.ops.iter().rev() {
+            match one.overlap(&rect) {
+                None => {}
+                Some(both) if both == rect => return add,
+                Some(_) if !add => return false,
+                Some(_) => {}
+            }
+        }
+        self.everything
+    }
+
     pub fn contains(&self, x: i32, y: i32) -> bool {
         let last = self.ops.iter().rev().find(|(_, r)| r.contains(x, y));
         last.map_or(self.everything, |&(add, _)| add)
@@ -221,6 +235,22 @@ mod tests {
         assert!(!region.contains(5, 9));
         assert!(!region.contains(10, 0));
         assert!(Region::everything().contains(i32::MIN, i32::MAX));
+    }
+
+    #[test]
+    fn holds_accepts_a_rectangle_within_one_and_rejects_what_may_have_a_hole() {
+        let mut region = Region::default();
+        let inner = Rect::new(2, 2, 6, 6);
+        assert!(!region.holds(inner), "nothing in it");
+        assert!(region.apply(true, Rect::new(0, 0, 10, 10)));
+        assert!(region.holds(inner) && region.holds(Rect::new(0, 0, 10, 10)));
+        assert!(!region.holds(Rect::new(5, 0, 6, 10)), "past its edge");
+        assert!(region.apply(false, Rect::new(7, 7, 1, 1)));
+        assert!(!region.holds(inner), "a hole");
+        assert!(region.holds(Rect::new(0, 0, 5, 5)), "beside the hole");
+        assert!(region.apply(true, Rect::new(1, 1, 8, 8)));
+        assert!(region.holds(inner), "filled again");
+        assert!(Region::everything().holds(inner));
     }
 
     #[test]

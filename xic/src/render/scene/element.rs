@@ -32,6 +32,8 @@ pub enum Content {
     /// A piece of what a surface asked to have blurred behind it, over the
     /// element's rectangle. The CPU renderer draws no blur.
     Backdrop(Backdrop),
+    /// The same, cut from the blurred picture of the wallpaper.
+    Frosted(Frosted),
 }
 
 /// The blurred picture a piece is cut from: the surface's, of all of `area`.
@@ -40,6 +42,17 @@ pub struct Backdrop {
     pub key: SurfaceKey,
     pub area: Rect,
     /// How strong, as the look has it: another strength, another picture.
+    pub blur: Blur,
+}
+
+/// A piece of the wallpaper's blurred picture, which is one for the monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frosted {
+    /// All of the monitor: what the picture is of.
+    pub monitor: Rect,
+    /// Where that lies as this piece is drawn: elsewhere, and smaller, for a
+    /// window the overview shows.
+    pub drawn: Rect,
     pub blur: Blur,
 }
 

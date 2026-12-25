@@ -159,6 +159,7 @@ fn crowd(count: i32) -> Scene {
     let colour = |n: i32| (n.wrapping_mul(2_654_435_761_u32 as i32) as u32) & 0x00ff_ffff;
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: SIZE,
         elements: (0..count)
             .map(|n| Element::new(Content::Fill, at(n), colour(n)))

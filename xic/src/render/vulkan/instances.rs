@@ -7,9 +7,12 @@
 
 use layout::Rect;
 
+use crate::render::blur::wallpaper;
 use crate::render::cpu::{digits, sides};
 use crate::render::round;
-use crate::render::scene::{Backdrop, Content, Element, Scene, Shown, SurfaceKey, intersection};
+use crate::render::scene::{
+    Backdrop, Content, Element, Frosted, Scene, Shown, SurfaceKey, intersection,
+};
 
 /// `Instance::texture` for a rectangle of one colour.
 pub const NO_TEXTURE: u32 = u32::MAX;
@@ -137,6 +140,10 @@ pub fn each_below(
                     .and_then(|slot| backdrop(element, of, intersection(seen, screen), slot))
                     .into_iter()
                     .for_each(&mut emit),
+                Content::Frosted(of) => blurred(wallpaper())
+                    .and_then(|slot| frosted(element, of, intersection(seen, screen), slot))
+                    .into_iter()
+                    .for_each(&mut emit),
                 _ => solid(element, seen, &mut emit),
             }
         }
@@ -168,6 +175,37 @@ fn backdrop(element: &Element, of: Backdrop, seen: Rect, slot: u32) -> Option<In
     ];
     instance.source = from.map(|v| u32::try_from(v).unwrap_or(0) << 16);
     instance.step = [1 << 16; 2];
+    instance.texture = slot;
+    instance.mode = OPAQUE;
+    Some(rounded(instance, element, 0))
+}
+
+/// The part `seen` of a piece of the wallpaper's picture, which is drawn as
+/// large as `of` has it there.
+fn frosted(element: &Element, of: Frosted, seen: Rect, slot: u32) -> Option<Instance> {
+    let opacity = alpha(element);
+    let mut instance = flat(seen, [0, 0, 0, opacity]).filter(|_| opacity > 0)?;
+    let axis = |seen: i32, (drawn, across): (i32, i32), (from, length): (i32, i32)| {
+        let (length, across) = (i64::from(length.max(1)), i64::from(across.max(1)));
+        let step = (length << 16) / across;
+        // The picture starts at the monitor's corner, or the scene's edge.
+        let left = i64::from(from.min(0)) << 16;
+        let at = i64::from(seen - drawn) * step + left;
+        let word = |v: i64| u32::try_from(v.max(0)).unwrap_or(u32::MAX);
+        (word(at), word(step))
+    };
+    let (drawn, whole) = (of.drawn, of.monitor);
+    let x = axis(
+        seen.loc.x,
+        (drawn.loc.x, drawn.size.w),
+        (whole.loc.x, whole.size.w),
+    );
+    let y = axis(
+        seen.loc.y,
+        (drawn.loc.y, drawn.size.h),
+        (whole.loc.y, whole.size.h),
+    );
+    (instance.source, instance.step) = ([x.0, y.0], [x.1, y.1]);
     instance.texture = slot;
     instance.mode = OPAQUE;
     Some(rounded(instance, element, 0))
@@ -213,7 +251,7 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
                 .for_each(&mut *emit);
         }),
         // Both sample a texture.
-        Content::Surface(_) | Content::Backdrop(_) => {}
+        Content::Surface(_) | Content::Backdrop(_) | Content::Frosted(_) => {}
     }
 }
 

@@ -33,7 +33,7 @@ impl Screen {
         let over = &mut self.over;
         over.clear();
         // The blur would be of the client's picture, which nothing reads.
-        let blurs = |e: &Element| matches!(e.content, Content::Backdrop(_));
+        let blurs = |e: &Element| matches!(e.content, Content::Backdrop(_) | Content::Frosted(_));
         over.extend(scene.elements[count..].iter().filter(|e| !blurs(e)));
         let placed = above.sprite.draw(over, pixels)?;
         above.cursor.want(Some(placed.at), placed.redrawn);

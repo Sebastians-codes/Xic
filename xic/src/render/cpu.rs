@@ -167,7 +167,7 @@ impl Canvas<'_> {
             }
             Content::Shadow { blur, offset } => self.shadow(element, (blur, offset), area),
             // Drawn by `surface`, which fetches its pixels; and no blur.
-            Content::Surface(_) | Content::Backdrop(_) => {}
+            Content::Surface(_) | Content::Backdrop(_) | Content::Frosted(_) => {}
         }
     }
 

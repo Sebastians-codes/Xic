@@ -501,6 +501,14 @@ window in the scratchpad, where a click on it brings the window.
   way to white is pressed into what's left, so light text on a panel tinted
   dark reads over any window. xiq counts on the setting it is told and
   covers more where the panel would not read without it.
+- A window that is seen through shows the wallpaper, blurred where it asks for
+  blur, whatever other windows lie behind it (`xray`, on). It shows all there
+  is with that off, and while the pointer carries it, to see where it lands.
+  Layer surfaces keep the blur of what's really behind them unless
+  `xray-panels` is on; popups always do: they lie on what they belong to. The
+  blurred wallpaper is one picture for the monitor, made again only when the
+  wallpaper changes. A fullscreen window has black behind it, and what lies
+  on the bottom layer (applets) is not wallpaper.
 - Focus ring: a gradient of two colours along an angle, rounded with the
   window, which moves to the newly focused window over 150 ms. A soft shadow
   around windows, stronger under the focused one, and stronger again under a

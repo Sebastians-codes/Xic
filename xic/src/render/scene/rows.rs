@@ -7,7 +7,8 @@ use layout::{Rect, WindowId, Workspace, WorkspaceId, Zoom};
 use super::fading::{closing, closing_shadows};
 use super::windows::{append as append_window, cast, drop_hint, floats, rings, shadows, tiles};
 use super::{
-    Content, Element, Paint, Plane, Sources, Stage, local, ring_content, shift, windows, zoomed,
+    Content, Element, Own, Paint, Plane, Sources, Stage, local, ring_content, shift, windows,
+    zoomed,
 };
 use crate::config;
 use crate::desktop::fades::Closing;
@@ -27,7 +28,7 @@ where
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     L: FnMut(Plane, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> Option<f32>,
+    O: Fn(WindowRef) -> Own,
 {
     let layout = stage.layout;
     let found = |id| Some((id, layout.workspace(id)?));
@@ -70,13 +71,13 @@ fn current<P, C, L, K, O>(
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> Option<f32>,
+    O: Fn(WindowRef) -> Own,
 {
     let Sources {
         paint,
         contents,
         kept,
-        opacity,
+        own,
         ..
     } = sources;
     if let Some((id, _)) = workspace {
@@ -85,7 +86,7 @@ fn current<P, C, L, K, O>(
     // Closing tiles and the tiles' rings lie beneath the floats; what closes
     // of the floats, and of a fullscreen window over them, lies above.
     let under = |c: &Closing| !c.floating && !c.fullscreen;
-    closing(elements, stage, kept, opacity, under);
+    closing(elements, stage, kept, own, under);
     // The hint of what is carried across the overview goes with it, on top.
     let in_row = stage.layout.carried_small().is_none();
     let mut hint = in_row.then(|| drop_hint(stage)).flatten();
@@ -93,7 +94,7 @@ fn current<P, C, L, K, O>(
         rings(elements, stage, workspace.0, paint);
         floats(elements, stage, workspace, paint, contents, true, &mut hint);
     }
-    closing(elements, stage, kept, opacity, |c| !under(c));
+    closing(elements, stage, kept, own, |c| !under(c));
     // A hint on a monitor the carried window is not of goes here.
     elements.extend(hint.into_iter().flatten());
 }
@@ -110,7 +111,7 @@ fn overview<P, C, L, K, O>(
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> Option<f32>,
+    O: Fn(WindowRef) -> Own,
 {
     let layout = stage.layout;
     let whole = Rect::new(0, 0, stage.size.w, stage.size.h);
@@ -222,7 +223,7 @@ pub(super) fn lifted<P, C, L, K, O>(
     P: Fn(WindowId) -> Paint,
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> Option<f32>,
+    O: Fn(WindowRef) -> Own,
 {
     let Some((window, full, drawn)) = stage.layout.carried_small() else {
         return;

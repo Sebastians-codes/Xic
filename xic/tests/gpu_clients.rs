@@ -152,6 +152,7 @@ fn scene(left: i32, versions: [(u64, Rect); 2]) -> Scene {
     );
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: SIZE,
         elements: vec![background, window, popup],
     }

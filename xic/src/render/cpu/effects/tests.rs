@@ -24,6 +24,7 @@ fn drawn(element: Element, pixels: &mut impl Pixels) -> Vec<u32> {
     let under = Element::new(Content::Fill, whole, BLUE);
     let scene = Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: Size { w: W, h: H },
         elements: vec![under, element],
     };
@@ -118,6 +119,7 @@ fn a_surface_wider_than_one_fetch_is_mixed_all_the_way() {
     element.opacity = 0.5;
     let scene = Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: Size { w: WIDE, h: 1 },
         elements: vec![element],
     };
@@ -164,6 +166,7 @@ fn a_shadow_filled_in_runs_is_the_shadow_worked_out_pixel_by_pixel() {
         let draw = |elements| {
             let scene = Scene {
                 fullscreen: false,
+                wallpaper: 0,
                 size,
                 elements,
             };

@@ -10,6 +10,7 @@ pub mod picking;
 mod rows;
 mod sole;
 mod windows;
+mod xray;
 mod zoomed;
 
 use std::fmt::Write;
@@ -17,12 +18,13 @@ use std::time::Duration;
 
 use decor::{effects, focus_ring, ring_content};
 pub use decor::{ring, shadow};
-pub use element::{Backdrop, Content, Element, Sampling, Shown, SurfaceKey, intersection};
+pub use element::{Backdrop, Content, Element, Frosted, Sampling, Shown, SurfaceKey, intersection};
 pub use fading::fade_about;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};
 pub use windows::{Cover, alone, cover};
+pub use xray::Xray;
 pub use zoomed::zoomed;
 
 use crate::config;
@@ -35,6 +37,9 @@ pub struct Scene {
     pub elements: Vec<Element>,
     /// A client's fullscreen window covers all of the monitor.
     pub fullscreen: bool,
+    /// How many of the first elements are the wallpaper: the background and
+    /// what lies on its layer.
+    pub wallpaper: usize,
 }
 
 impl Scene {
@@ -42,6 +47,7 @@ impl Scene {
     pub fn copy_from(&mut self, other: &Scene) {
         self.size = other.size;
         self.fullscreen = other.fullscreen;
+        self.wallpaper = other.wallpaper;
         self.elements.clone_from(&other.elements);
     }
 
@@ -79,7 +85,9 @@ impl Scene {
 /// Where layer surfaces lie among the windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plane {
-    /// The background and bottom layers.
+    /// The background layer.
+    Wallpaper,
+    /// The bottom layer: over the wallpaper, beneath the windows.
     Beneath,
     /// The top layer: above the windows, but not a fullscreen one.
     Top,
@@ -97,9 +105,16 @@ pub enum Plane {
 pub enum Paint {
     /// A demo window.
     Demo { colour: u32, number: u32 },
-    /// A client's: what it shows is asked for. One with an `opacity` has that
-    /// whatever windows' is.
-    Client { opacity: Option<f32> },
+    /// A client's: what it shows is asked for.
+    Client(Own),
+}
+
+/// What a client's window has of its own, whatever windows have.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Own {
+    pub opacity: Option<f32>,
+    /// What lies behind it may show through what it draws.
+    pub see_through: bool,
 }
 
 /// Whether the window a monitor's workspace has focused is fullscreen, and so
@@ -126,6 +141,8 @@ pub struct Stage<'a> {
     /// Windows growing in and shrinking out, at this time.
     pub fades: &'a Fades,
     pub now: Duration,
+    /// As the scene's; `build` counts it.
+    pub wallpaper: usize,
 }
 
 /// A rectangle among all monitors as it lies on the one at `origin`.
@@ -145,8 +162,12 @@ pub fn shift(elements: &mut [Element], origin: Point) {
     for element in elements {
         element.rect = local(element.rect, origin);
         element.clip = element.clip.map(|c| local(c, origin));
-        if let Content::Backdrop(backdrop) = &mut element.content {
-            backdrop.area = local(backdrop.area, origin);
+        match &mut element.content {
+            Content::Backdrop(backdrop) => backdrop.area = local(backdrop.area, origin),
+            Content::Frosted(of) => {
+                (of.monitor, of.drawn) = (local(of.monitor, origin), local(of.drawn, origin));
+            }
+            _ => {}
         }
     }
 }
@@ -167,7 +188,7 @@ fn append_window(
             let number = Content::Number(number);
             elements.push(Element::new(number, rect, config::WINDOW_NUMBER));
         }
-        Paint::Client { .. } => {
+        Paint::Client(_) => {
             // A fullscreen window hides all there is behind it. Elsewhere
             // that shows wherever the client draws nothing or lets through.
             if fullscreen {
@@ -179,22 +200,28 @@ fn append_window(
     }
     for element in &mut elements[from..] {
         element.corner_radius = radius;
-        element.opacity *= opacity;
+        // Seen through a faint window, the wallpaper is blurred as strongly.
+        if !matches!(element.content, Content::Frosted(_)) {
+            element.opacity *= opacity;
+        }
     }
 }
 
 /// Appends a plane of layer surfaces, each surface with the layers' corners.
 fn plane(
     elements: &mut Vec<Element>,
-    look: &Look,
-    (which, origin): (Plane, Point),
+    stage: Stage<'_>,
+    which: Plane,
     layers: &mut impl FnMut(Plane, &mut Vec<Element>),
 ) {
     let from = elements.len();
     layers(which, elements);
-    shift(&mut elements[from..], origin);
+    shift(&mut elements[from..], stage.origin);
+    if stage.look.xray.panels && which != Plane::Wallpaper {
+        xray::frost(&mut elements[from..], stage.size);
+    }
     for element in &mut elements[from..] {
-        element.corner_radius = look.layer_corner_radius;
+        element.corner_radius = stage.look.layer_corner_radius;
     }
 }
 
@@ -206,8 +233,8 @@ pub struct Sources<P, C, L, K, O> {
     pub contents: C,
     pub layers: L,
     pub kept: K,
-    /// The strength a client window has of its own.
-    pub opacity: O,
+    /// What a client window has of its own.
+    pub own: O,
 }
 
 /// Rebuilds `scene` with what the stage's monitor shows; popups and what is
@@ -218,7 +245,7 @@ where
     C: FnMut(WindowId, Rect, bool, &mut Vec<Element>),
     L: FnMut(Plane, &mut Vec<Element>),
     K: FnMut(WindowRef, Rect, &mut Vec<Element>),
-    O: Fn(WindowRef) -> Option<f32>,
+    O: Fn(WindowRef) -> Own,
 {
     let mut sources = sources;
     let Stage {
@@ -240,27 +267,36 @@ where
         elements.push(Element::new(number, whole, config::WORKSPACE_NUMBER));
     }
     let layers = &mut sources.layers;
-    let from = elements.len();
-    plane(elements, &look, (Plane::Beneath, origin), layers);
-    rows::fade_applets(elements, stage, from);
+    for which in [Plane::Wallpaper, Plane::Beneath] {
+        let from = elements.len();
+        plane(elements, stage, which, layers);
+        rows::fade_applets(elements, stage, from);
+        if which == Plane::Wallpaper {
+            scene.wallpaper = elements.len();
+        }
+    }
+    let wallpaper = scene.wallpaper;
+    let stage = Stage { wallpaper, ..stage };
     let covered = covers_top(layout, monitor);
     if covered {
-        plane(elements, &look, (Plane::Top, origin), layers);
+        plane(elements, stage, Plane::Top, layers);
     }
     scene.fullscreen = rows::append(elements, stage, &mut sources);
     let (layers, contents) = (&mut sources.layers, &mut sources.contents);
     if !covered {
-        plane(elements, &look, (Plane::Top, origin), layers);
+        plane(elements, stage, Plane::Top, layers);
     }
-    plane(elements, &look, (Plane::Overlay, origin), layers);
+    plane(elements, stage, Plane::Overlay, layers);
     let from = elements.len();
     popups(layout, elements, contents);
     layers(Plane::Popups, elements);
     layers(Plane::Drag, elements);
     shift(&mut elements[from..], origin);
     for element in elements {
-        if let Content::Backdrop(backdrop) = &mut element.content {
-            backdrop.blur = look.blur;
+        match &mut element.content {
+            Content::Backdrop(backdrop) => backdrop.blur = look.blur,
+            Content::Frosted(of) => of.blur = look.blur,
+            _ => {}
         }
     }
 }

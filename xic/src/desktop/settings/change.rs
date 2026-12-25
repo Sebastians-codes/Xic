@@ -35,6 +35,9 @@ pub enum Change {
     BlurPasses(i32),
     BlurOffset(i32),
     BlurCeiling(i32),
+    /// Windows are seen through to the wallpaper alone, and panels.
+    Xray(bool),
+    XrayPanels(bool),
     /// Of every monitor with none of its own, in 120ths.
     Scale(u32),
     /// Of the monitor on this connector alone.

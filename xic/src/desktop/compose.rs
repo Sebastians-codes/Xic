@@ -5,7 +5,7 @@ use layout::Rect;
 
 use super::{Desktop, OWN};
 use crate::render::scale;
-use crate::render::scene::{self, Element, Plane, Scene};
+use crate::render::scene::{self, Element, Own, Plane, Scene};
 use crate::server::WindowRef;
 
 impl Desktop {
@@ -17,12 +17,18 @@ impl Desktop {
         scene: &mut Scene,
         contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) {
-        self.compose_with(OWN, scene, contents, |_, _| {}, |_| None, |_, _, _| {});
+        self.compose_with(
+            OWN,
+            scene,
+            contents,
+            |_, _| {},
+            |_| Own::default(),
+            |_, _, _| {},
+        );
     }
 
     /// The same with `layers` appending what lies on each plane, among the
-    /// monitors too, `opacity` giving the windows that have their own strength,
-    /// and `kept` appending what a closed client window last showed. A monitor
+    /// monitors too, `own` giving what windows have of their own, and `kept` appending what a closed client window last showed. A monitor
     /// that is not there has an empty scene.
     pub fn compose_with(
         &mut self,
@@ -30,14 +36,14 @@ impl Desktop {
         scene: &mut Scene,
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
         mut layers: impl FnMut(Plane, &mut Vec<Element>),
-        opacity: impl Fn(WindowRef) -> Option<f32>,
+        own: impl Fn(WindowRef) -> Own,
         kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     ) {
         let clients = &self.clients;
         let Some(monitor) = self.monitors.get(number) else {
             scene.size = Default::default();
             scene.elements.clear();
-            scene.fullscreen = false;
+            (scene.fullscreen, scene.wallpaper) = (false, 0);
             return;
         };
         let stage = self.stage(monitor);
@@ -55,7 +61,7 @@ impl Desktop {
             }
         };
         let sources = scene::Sources {
-            paint: |window| self.paint(window, &opacity),
+            paint: |window| self.paint(window, &own),
             contents: |window, rect, popups, out: &mut Vec<Element>| {
                 if let Some(client) = clients.of(window) {
                     contents(client, rect, popups, out);
@@ -63,7 +69,7 @@ impl Desktop {
             },
             layers: &mut planes,
             kept,
-            opacity: &opacity,
+            own: &own,
         };
         scene::build(scene, stage, sources);
         let under = under.unwrap_or(scene.elements.len());

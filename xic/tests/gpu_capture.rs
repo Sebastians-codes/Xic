@@ -32,6 +32,7 @@ fn picture(shade: u32) -> Scene {
     let fill = |x, y, w, h, colour| Element::new(Content::Fill, Rect::new(x, y, w, h), colour);
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: INSIDE,
         elements: vec![
             fill(0, 0, INSIDE.w, INSIDE.h, 0x10_2030 + shade),
@@ -130,6 +131,7 @@ fn window(left: i32, version: u64) -> Scene {
     let place = Rect::new(left, 40, INSIDE.w, INSIDE.h);
     Scene {
         fullscreen: false,
+        wallpaper: 0,
         size: SIZE,
         elements: vec![
             Element::new(Content::Fill, Rect::new(0, 0, SIZE.w, SIZE.h), 0x20_2020),

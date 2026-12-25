@@ -158,7 +158,7 @@ fn painted(desktop: &mut Desktop) -> Scene {
             Plane::Titles => out.push(marked(9)),
             _ => {}
         },
-        |_| None,
+        |_| crate::render::scene::Own::default(),
         |_, _, _| {},
     );
     scene

@@ -7,19 +7,26 @@ use super::remains::Shownness;
 use super::{Client, ClientId, Hit, Resources, Server, WindowRef};
 use crate::config;
 use crate::render::blur::Blur;
-use crate::render::scene::{Backdrop, Content, Element, Shown, SurfaceKey, intersection};
-use crate::shell::{Kind, Parent, XdgId};
-use crate::surface::shm::Memory;
+use crate::render::scene::{Backdrop, Content, Element, Own, Shown, SurfaceKey, intersection};
+use crate::shell::{self, Kind, Parent, XdgId};
+use crate::surface::region;
+use crate::surface::shm::{Memory, XRGB8888};
 use crate::surface::{HISTORY, Surface, SurfaceId};
 
 impl Shownness {
     pub(super) fn of(resources: &Resources, xdg: XdgId) -> Self {
-        let Some(Kind::Toplevel(t)) = resources.shell.get(xdg).map(|x| &x.kind) else {
+        let Some(x) = resources.shell.get(xdg) else {
+            return Shownness::default();
+        };
+        let Kind::Toplevel(t) = &x.kind else {
             return Shownness::default();
         };
         let ruled = t.ruled.set.opacity.map(|o| f32::from(o.min(100)) / 100.0);
         Shownness {
-            opacity: ruled.or_else(|| always_opaque(&t.app_id).then_some(1.0)),
+            own: Own {
+                opacity: ruled.or_else(|| always_opaque(&t.app_id).then_some(1.0)),
+                see_through: !solid(resources, x),
+            },
             hidden_from_shares: t.ruled.set.hidden_from_shares == Some(true),
         }
     }
@@ -29,6 +36,29 @@ impl Shownness {
 fn always_opaque(app_id: &str) -> bool {
     let family = |f: &&str| app_id.starts_with(f);
     config::ALWAYS_OPAQUE.contains(&app_id) || config::ALWAYS_OPAQUE_FAMILIES.iter().any(family)
+}
+
+/// Whether nothing shows through what a window draws, as far as its own
+/// surface tells: by the format of its buffer, or the region it says is
+/// opaque.
+fn solid(resources: &Resources, x: &shell::XSurface) -> bool {
+    let Some(surface) = resources.surfaces.get(x.surface) else {
+        return false;
+    };
+    let now = &surface.current;
+    let buffer = now.buffer.and_then(|b| resources.shm.buffer(b.buffer));
+    let (Some(buffer), Some((w, h))) = (buffer, now.size()) else {
+        return false;
+    };
+    let whole = region::Rect::new(0, 0, w, h);
+    let place = x.geometry.unwrap_or(whole);
+    let opaque = match buffer.memory {
+        Memory::Pixel(pixel) => pixel.opacity >= 1.0,
+        _ => buffer.layout.format == XRGB8888,
+    };
+    now.opacity >= 1.0
+        && whole.overlap(&place) == Some(place)
+        && (opaque || now.opaque.holds(place))
 }
 
 /// A surface and where its top left corner is.
@@ -222,10 +252,11 @@ pub(super) fn append(
 }
 
 impl Server {
-    /// The strength the window is shown at whatever windows' is: a rule's,
-    /// else all for an app that is never seen through.
-    pub fn opacity(&self, at: WindowRef) -> Option<f32> {
-        self.shown_as(at).opacity
+    /// What the window has of its own whatever windows have: its strength, a
+    /// rule's, else all for an app that is never seen through; and whether
+    /// what it draws is.
+    pub fn own(&self, at: WindowRef) -> Own {
+        self.shown_as(at).own
     }
 
     /// Whether screen shares and screenshots see black in its place.
