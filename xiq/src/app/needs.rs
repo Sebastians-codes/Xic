@@ -23,7 +23,7 @@ pub(super) struct Needs {
     pub second_hand: bool,
     /// The stats rings, which pulse while charging.
     pub stats: bool,
-    /// Of the sys worker's snapshot (nmcli, bluetoothctl, pactl, ...).
+    /// Of the sys worker's snapshot (networks, Bluetooth, sound, ...).
     pub snapshot: Topics,
     /// The 2 s samples behind the graphs.
     pub samples: bool,

@@ -91,8 +91,8 @@ impl W {
         W::ALL.into_iter().find(|w| w.key() == k)
     }
 
-    /// What it shows of the sys worker's snapshot (nmcli, bluetoothctl,
-    /// pactl, ...).
+    /// What it shows of the sys worker's snapshot (networks, Bluetooth,
+    /// sound, ...).
     pub fn topics(self) -> Topics {
         match self {
             W::Net => Topics::NET,

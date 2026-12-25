@@ -109,7 +109,7 @@ impl AppState {
         // Widgets showing network / Bluetooth / audio / power keep it on.
         let widgets = self.widget_needs().snapshot;
         if let Some(w) = self.sys_worker.as_ref() {
-            // Sound says when it changes; the rest has to be looked at.
+            // (Of what the system bus tells of, the worker knows itself.)
             let heard = if self.vol_events.is_some() { Topics::SOUND } else { Topics::NONE };
             w.want(Wanted::of(open, widgets, self.model.comp.fullscreen, heard));
         }

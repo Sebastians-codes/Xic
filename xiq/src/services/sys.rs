@@ -4,18 +4,34 @@
 //! Costs nothing while the panel is closed. Cheap stats come straight from
 //! the kernel on the main thread (`/proc/stat`, `/proc/meminfo`, `statvfs`,
 //! sysfs battery, `/proc/net/route` — no subprocesses). Everything slower
-//! (`nmcli`, `bluetoothctl`, `pactl`, the power profile, fedup's HTTP API)
-//! runs on a worker thread, only while something shows it and as often as
-//! that needs ([`Pace`], [`Topics`]), and wakes the main `poll()` through a pipe when a
-//! fresh snapshot is ready. Actions
-//! (connect, toggle, set default) go through the same worker, which then
-//! refreshes immediately so the panel shows the result.
+//! runs on a worker thread, only while something shows it ([`Topics`]), and
+//! wakes the main `poll()` through a pipe when a fresh snapshot is ready.
+//!
+//! NetworkManager, BlueZ and the power profiles' daemon are asked over the
+//! system bus ([`bus`]) and say themselves when something changes; sound does
+//! too (`pactl subscribe`). Only what nobody tells of (fedup's HTTP API) or
+//! what drifts (a signal's strength) goes by the clock ([`Pace`],
+//! [`agenda`]). Actions (connect, toggle, set default) go through the same
+//! worker; what comes of them is looked at once they are answered.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use agenda::Agenda;
+use bus::Bus;
+
+mod agenda;
+mod bluetooth;
+mod bus;
+#[cfg(test)]
+mod fakes;
+#[cfg(test)]
+mod heard_tests;
+mod network;
+mod power;
 
 // ------------------------------------------------------------------ stats --
 
@@ -174,84 +190,6 @@ pub struct Snapshot {
     pub fedup: Option<Fedup>,
 }
 
-/// Visible networks: one row per SSID (the strongest access point / band;
-/// connected if any of them is), hidden SSIDs dropped, connected first then
-/// by signal, at most `max`.
-pub fn parse_wifi(out: &str, max: usize) -> Vec<Net> {
-    let mut by: Vec<Net> = Vec::new();
-    for l in out.lines() {
-        // IN-USE:SSID:SIGNAL:SECURITY — SSID may contain escaped colons.
-        let f = split_terse(l);
-        if f.len() < 3 || f[1].is_empty() {
-            continue;
-        }
-        let (inuse, ssid, signal) = (f[0] == "*", f[1].clone(), f[2].parse::<u8>().unwrap_or(0));
-        match by.iter_mut().find(|n| n.ssid == ssid) {
-            Some(n) => {
-                n.signal = n.signal.max(signal);
-                n.connected |= inuse;
-            }
-            None => by.push(Net { ssid, signal, connected: inuse }),
-        }
-    }
-    by.sort_by(|a, b| b.connected.cmp(&a.connected).then(b.signal.cmp(&a.signal)));
-    by.truncate(max);
-    by
-}
-
-/// nmcli `-t` fields: `:` separates, `\:` and `\\` are escapes.
-fn split_terse(l: &str) -> Vec<String> {
-    let mut out = vec![String::new()];
-    let mut it = l.chars();
-    while let Some(c) = it.next() {
-        match c {
-            '\\' => {
-                if let Some(n) = it.next() {
-                    out.last_mut().unwrap().push(n);
-                }
-            }
-            ':' => out.push(String::new()),
-            c => out.last_mut().unwrap().push(c),
-        }
-    }
-    out
-}
-
-/// VPN / WireGuard connections from `nmcli -t -f NAME,TYPE,ACTIVE con show`,
-/// active first, then by name.
-pub fn parse_vpns(out: &str) -> Vec<Vpn> {
-    let mut v: Vec<Vpn> = out
-        .lines()
-        .filter_map(|l| {
-            let f = split_terse(l);
-            (f.len() >= 3 && (f[1] == "vpn" || f[1] == "wireguard")).then(|| Vpn { name: f[0].clone(), active: f[2] == "yes" })
-        })
-        .collect();
-    v.sort_by(|a, b| b.active.cmp(&a.active).then(a.name.cmp(&b.name)));
-    v
-}
-
-/// `bluetoothctl devices Paired` -> (mac, name).
-pub fn parse_bt_devices(out: &str) -> Vec<(String, String)> {
-    out.lines()
-        .filter_map(|l| {
-            let mut it = l.strip_prefix("Device ")?.splitn(2, ' ');
-            Some((it.next()?.to_string(), it.next().unwrap_or("").to_string()))
-        })
-        .collect()
-}
-
-/// `bluetoothctl info MAC` -> (connected, battery %).
-pub fn parse_bt_info(out: &str) -> (bool, Option<u8>) {
-    let connected = out.lines().any(|l| l.trim() == "Connected: yes");
-    // "Battery Percentage: 0x55 (85)"
-    let battery = out
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("Battery Percentage:"))
-        .and_then(|v| v.rsplit('(').next()?.trim_end_matches(')').trim().parse().ok());
-    (connected, battery)
-}
-
 /// The default sink and source (`pactl -f json info`).
 fn parse_pactl_defaults(json: &str) -> (String, String) {
     let info: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
@@ -325,7 +263,7 @@ enum Msg {
 /// Rows of networks / Bluetooth devices shown (SysContent.qml).
 const MAX_NETS: usize = 4;
 const MAX_BT: usize = 3;
-/// What of a snapshot is wanted: each costs programs of its own.
+/// What of a snapshot is wanted: each is asked of somebody else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Topics(u8);
 
@@ -345,6 +283,10 @@ impl Topics {
     pub fn without(self, other: Topics) -> Topics {
         Topics(self.0 & !other.0)
     }
+
+    pub fn only(self, other: Topics) -> Topics {
+        Topics(self.0 & other.0)
+    }
 }
 
 impl std::ops::BitOr for Topics {
@@ -355,7 +297,7 @@ impl std::ops::BitOr for Topics {
     }
 }
 
-/// How often a snapshot is taken.
+/// How often what goes by the clock is looked at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Pace {
     /// Nothing shows it.
@@ -403,10 +345,16 @@ impl Wanted {
         Self { pace, topics, heard }
     }
 
-    /// How often time alone is a reason to look, and at what.
-    fn timed(self) -> Option<(Duration, Topics)> {
-        let topics = self.topics.without(self.heard);
-        self.pace.period().filter(|_| topics != Topics::NONE).map(|period| (period, topics))
+    /// What of this has to be looked at to know whether it changed, `heard`
+    /// being what the worker itself is told of.
+    fn untold(self, heard: Topics) -> Topics {
+        self.topics.without(self.heard | heard)
+    }
+
+    /// How often `topics` are looked at by the clock.
+    fn period(self, topics: Topics) -> Option<Duration> {
+        let period = self.pace.period().filter(|_| topics != Topics::NONE)?;
+        Some(if topics == Topics::FEDUP { period.max(FEDUP_PERIOD) } else { period })
     }
 
     /// What is to be looked at now that this is wanted instead of `was`.
@@ -422,6 +370,8 @@ const FEDUP_PERIOD: Duration = Duration::from_secs(60);
 
 pub struct SysWorker {
     tx: Sender<Msg>,
+    /// Wakes the worker for what was sent.
+    bell: OwnedFd,
     done: Receiver<Snapshot>,
     wake: OwnedFd,
     wanted: Arc<Mutex<Wanted>>,
@@ -437,130 +387,209 @@ fn run(argv: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-fn act(a: &SysAction) {
-    let onoff = |b: bool| if b { "on" } else { "off" };
-    match a {
-        SysAction::WifiPower(on) => drop(run(&["nmcli", "radio", "wifi", onoff(*on)])),
-        SysAction::WifiConnect(ssid) => drop(run(&["nmcli", "device", "wifi", "connect", ssid])),
-        SysAction::Vpn(name, up) => drop(run(&["nmcli", "connection", if *up { "up" } else { "down" }, "id", name])),
-        SysAction::BtPower(on) => drop(run(&["bluetoothctl", "power", onoff(*on)])),
-        SysAction::Bt(mac, c) => drop(run(&["bluetoothctl", if *c { "connect" } else { "disconnect" }, mac])),
-        SysAction::DefaultSink(n) => drop(run(&["pactl", "set-default-sink", n])),
-        SysAction::DefaultSource(n) => drop(run(&["pactl", "set-default-source", n])),
-        SysAction::Profile(p) => drop(run(&["powerprofilesctl", "set", p])),
-    }
+/// The thread behind a [`SysWorker`].
+struct Worker {
+    asked: Receiver<Msg>,
+    bell: OwnedFd,
+    wanted: Arc<Mutex<Wanted>>,
+    /// Where the system bus is, if not where it always is.
+    address: Option<String>,
+    bus: Option<Bus>,
+    agenda: Agenda,
+    snap: Snapshot,
+    /// When fedup was last asked.
+    fedup: Option<Instant>,
 }
 
-/// The power profile, asked of its daemon: `powerprofilesctl` starts a Python
-/// for it.
-fn profile() -> Option<String> {
-    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
-    const NAME: &str = "org.freedesktop.UPower.PowerProfiles";
-    let bus = dbus::blocking::Connection::new_system().ok()?;
-    let daemon = bus.with_proxy(NAME, "/org/freedesktop/UPower/PowerProfiles", Duration::from_secs(2));
-    daemon.get(NAME, "ActiveProfile").ok()
-}
+impl Worker {
+    fn wanted(&self) -> Wanted {
+        *self.wanted.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
 
-/// Looks at `topics` anew; the rest of `snap` stays as it was.
-fn gather(snap: &mut Snapshot, topics: Topics, fedup: &mut Option<Instant>) {
-    if topics.has(Topics::NET) {
-        snap.wifi_on = run(&["nmcli", "radio", "wifi"]).trim() == "enabled";
-        snap.nets = parse_wifi(&run(&["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"]), MAX_NETS);
-        snap.vpns = parse_vpns(&run(&["nmcli", "-t", "-f", "NAME,TYPE,ACTIVE", "connection", "show"]));
+    /// The topics the bus tells us of.
+    fn heard(&self) -> Topics {
+        self.bus.as_ref().map_or(Topics::NONE, Bus::heard)
     }
-    if topics.has(Topics::BLUETOOTH) {
-        gather_bluetooth(snap);
-    }
-    if topics.has(Topics::SOUND) {
-        snap.sinks = parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sinks"]));
-        snap.sources = parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sources"]));
-        (snap.sink, snap.source) = parse_pactl_defaults(&run(&["pactl", "-f", "json", "info"]));
-    }
-    if topics.has(Topics::POWER) {
-        snap.profile = profile().unwrap_or_default();
-    }
-    if topics.has(Topics::FEDUP) && fedup.is_none_or(|t| t.elapsed() >= FEDUP_PERIOD) {
-        let info = run(&["curl", "-sm", "3", "http://localhost:8641/v1/info"]);
-        let updates = if info.is_empty() { String::new() } else { run(&["curl", "-sm", "10", "http://localhost:8641/v1/updates"]) };
-        (*fedup, snap.fedup) = (Some(Instant::now()), parse_fedup(&info, &updates));
-    }
-}
 
-fn gather_bluetooth(snap: &mut Snapshot) {
-    let show = run(&["bluetoothctl", "show"]);
-    snap.bt_on = (!show.is_empty()).then(|| show.lines().any(|l| l.trim() == "Powered: yes"));
-    // Switched off, no device is connected and none is listed.
-    if snap.bt_on != Some(true) {
-        snap.bt.clear();
-        return;
+    /// The system bus, connected to if it is not yet.
+    fn bus(&mut self) -> Option<&mut Bus> {
+        if self.bus.is_none() {
+            self.bus = Bus::open(self.address.as_deref());
+        }
+        self.bus.as_mut()
     }
-    snap.bt = parse_bt_devices(&run(&["bluetoothctl", "devices", "Paired"]))
-        .into_iter()
-        .map(|(mac, name)| {
-            let (connected, battery) = parse_bt_info(&run(&["bluetoothctl", "info", &mac]));
-            BtDevice { mac, name, connected, battery }
-        })
-        .collect();
-    snap.bt.sort_by_key(|d| std::cmp::Reverse(d.connected));
-    snap.bt.truncate(MAX_BT);
-}
 
-/// What the worker is to look at next; `None` once nobody asks any more.
-fn next(asked: &Receiver<Msg>, wanted: &Mutex<Wanted>) -> Option<Topics> {
-    let want = || *wanted.lock().unwrap_or_else(|broken| broken.into_inner());
-    // Idle: block until asked.
-    let first = match want().timed() {
-        None => Some(asked.recv().ok()?),
-        Some((period, _)) => match asked.recv_timeout(period) {
-            Ok(msg) => Some(msg),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return None,
-        },
-    };
-    let Some(first) = first else {
-        // (Nothing, if nothing shows it any more.)
-        return Some(want().timed().map_or(Topics::NONE, |(_, topics)| topics));
-    };
-    // Collapse a burst of requests into one look.
-    let mut topics = Topics::NONE;
-    for msg in std::iter::once(first).chain(asked.try_iter()) {
-        topics = topics
-            | match msg {
-                Msg::Look(at) => at,
-                Msg::Act(a) => {
-                    act(&a);
-                    want().topics
+    /// Takes in what was asked for and what the bus had to say; false once
+    /// nobody asks any more.
+    fn listen(&mut self) -> bool {
+        drain(&self.bell);
+        loop {
+            match self.asked.try_recv() {
+                Ok(Msg::Look(topics)) => self.agenda.ask(topics),
+                Ok(Msg::Act(a)) => self.act(&a),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+        let topics = self.wanted().topics;
+        if let Some(bus) = self.bus.as_mut() {
+            bus.hear(topics.only(bus::topics()));
+            match bus.news() {
+                Some(news) => {
+                    let now = Instant::now();
+                    // With no network in sight, any that comes is news.
+                    let first = if self.snap.nets.is_empty() { news.later.only(Topics::NET) } else { Topics::NONE };
+                    self.agenda.changed(news.soon | first, now);
+                    self.agenda.drifted(news.later.without(first), now);
                 }
-            };
+                None => self.bus = None,
+            }
+        }
+        true
     }
-    Some(topics)
+
+    fn act(&mut self, a: &SysAction) {
+        // Waited for: nobody answers.
+        let done = |argv: &[&str]| {
+            run(argv);
+            None
+        };
+        let (topic, told) = match a {
+            SysAction::DefaultSink(n) => (Topics::SOUND, done(&["pactl", "set-default-sink", n])),
+            SysAction::DefaultSource(n) => (Topics::SOUND, done(&["pactl", "set-default-source", n])),
+            SysAction::WifiPower(on) => (Topics::NET, self.bus().and_then(|bus| network::power(bus, *on))),
+            SysAction::WifiConnect(ssid) => (Topics::NET, self.bus().and_then(|bus| network::connect(bus, ssid))),
+            SysAction::Vpn(name, up) => (Topics::NET, self.bus().and_then(|bus| network::vpn(bus, name, *up))),
+            SysAction::BtPower(on) => (Topics::BLUETOOTH, self.bus().and_then(|bus| bluetooth::power(bus, *on))),
+            SysAction::Bt(mac, on) => (Topics::BLUETOOTH, self.bus().and_then(|bus| bluetooth::connect(bus, mac, *on))),
+            SysAction::Profile(p) => (Topics::POWER, self.bus().and_then(|bus| power::choose(bus, p))),
+        };
+        // What a service was told of, it answers. The rest is done, or cannot
+        // be, and what is shown may be what was hoped for.
+        if told.is_none() {
+            self.agenda.ask(topic);
+        }
+    }
+
+    /// Looks at `topics` anew; the rest of the snapshot stays as it was.
+    fn look(&mut self, topics: Topics, now: Instant) {
+        if topics.only(bus::topics()) != Topics::NONE {
+            self.ask_bus(topics);
+        }
+        let snap = &mut self.snap;
+        if topics.has(Topics::SOUND) {
+            snap.sinks = parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sinks"]));
+            snap.sources = parse_pactl_devices(&run(&["pactl", "-f", "json", "list", "sources"]));
+            (snap.sink, snap.source) = parse_pactl_defaults(&run(&["pactl", "-f", "json", "info"]));
+        }
+        if topics.has(Topics::FEDUP) && self.fedup.is_none_or(|t| now.duration_since(t) >= FEDUP_PERIOD) {
+            let info = run(&["curl", "-sm", "3", "http://localhost:8641/v1/info"]);
+            let updates = if info.is_empty() { String::new() } else { run(&["curl", "-sm", "10", "http://localhost:8641/v1/updates"]) };
+            (self.fedup, snap.fedup) = (Some(now), parse_fedup(&info, &updates));
+        }
+    }
+
+    fn ask_bus(&mut self, topics: Topics) {
+        let wanted = self.wanted().topics.only(bus::topics());
+        let (mut net, mut bt, mut profile) = Default::default();
+        if let Some(bus) = self.bus() {
+            // Told of changes from here on, none is missed.
+            bus.hear(wanted);
+            net = topics.has(Topics::NET).then(|| network::look(bus));
+            bt = topics.has(Topics::BLUETOOTH).then(|| bluetooth::look(bus));
+            profile = topics.has(Topics::POWER).then(|| power::look(bus));
+        }
+        let snap = &mut self.snap;
+        if topics.has(Topics::NET) {
+            let net: network::Network = net.take().unwrap_or_default();
+            (snap.wifi_on, snap.nets, snap.vpns) = (net.wifi_on, net.nets, net.vpns);
+        }
+        if topics.has(Topics::BLUETOOTH) {
+            (snap.bt_on, snap.bt) = bt.take().unwrap_or_default();
+        }
+        if topics.has(Topics::POWER) {
+            snap.profile = profile.take().unwrap_or_default();
+        }
+    }
+
+    /// Sleeps until something is asked for or heard of, or is due.
+    fn rest(&self, now: Instant) {
+        let until = self.agenda.due(self.wanted(), self.heard(), now);
+        // A part of a millisecond too long, or it would wake too early.
+        let wait = until.map_or(-1, |due| due.saturating_duration_since(now).as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
+        let on = |fd: RawFd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // (A descriptor below zero is passed over.)
+        let mut fds = [on(self.bell.as_raw_fd()), on(self.bus.as_ref().map_or(-1, Bus::fd))];
+        // SAFETY: `fds` is as long as said and outlives the call.
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
+    }
+
+    fn run(mut self, done: Sender<Snapshot>, wake: OwnedFd) {
+        while self.listen() {
+            let now = Instant::now();
+            let topics = self.agenda.take(self.wanted(), self.heard(), now);
+            if topics == Topics::NONE {
+                self.rest(now);
+                continue;
+            }
+            self.look(topics, now);
+            if done.send(self.snap.clone()).is_err() {
+                return;
+            }
+            ring(&wake);
+        }
+    }
+}
+
+/// A pipe to wake a `poll()` with: its reading end and its writing end.
+fn pipe() -> Option<(OwnedFd, OwnedFd)> {
+    let mut fds = [0i32; 2];
+    // SAFETY: `fds` has room for the two descriptors, which are ours alone.
+    unsafe {
+        (libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) == 0).then(|| (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])))
+    }
+}
+
+fn ring(bell: &OwnedFd) {
+    // SAFETY: writes the one byte given. A full pipe wakes as well.
+    unsafe { libc::write(bell.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+}
+
+fn drain(bell: &OwnedFd) {
+    let mut sink = [0u8; 64];
+    // SAFETY: reads no more than `sink` has room for.
+    while unsafe { libc::read(bell.as_raw_fd(), sink.as_mut_ptr().cast(), sink.len()) } > 0 {}
 }
 
 impl SysWorker {
     pub fn spawn() -> Option<Self> {
-        let mut fds = [0i32; 2];
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
-            return None;
-        }
-        let (wake, wake_w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-        let (tx, rx) = channel::<Msg>();
+        Self::on(None)
+    }
+
+    /// One that asks the bus at `address` instead of the system's.
+    fn on(address: Option<String>) -> Option<Self> {
+        let (wake, wake_w) = pipe()?;
+        let (bell_r, bell) = pipe()?;
+        let (tx, asked) = channel();
         let (done_tx, done) = channel();
         let wanted = Arc::new(Mutex::new(Wanted::default()));
-        let want = wanted.clone();
-        std::thread::spawn(move || {
-            let (mut snap, mut fedup) = (Snapshot::default(), None);
-            while let Some(topics) = next(&rx, &want) {
-                if topics == Topics::NONE {
-                    continue;
-                }
-                gather(&mut snap, topics, &mut fedup);
-                if done_tx.send(snap.clone()).is_err() {
-                    break;
-                }
-                unsafe { libc::write(wake_w.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
-            }
-        });
-        Some(Self { tx, done, wake, wanted })
+        let worker = Worker {
+            asked,
+            bell: bell_r,
+            wanted: wanted.clone(),
+            address,
+            bus: None,
+            agenda: Agenda::default(),
+            snap: Snapshot::default(),
+            fedup: None,
+        };
+        std::thread::spawn(move || worker.run(done_tx, wake_w));
+        Some(Self { tx, bell, done, wake, wanted })
+    }
+
+    fn send(&self, msg: Msg) {
+        let _ = self.tx.send(msg);
+        ring(&self.bell);
     }
 
     /// From now on this is wanted; what is new in it is looked at right away.
@@ -568,8 +597,8 @@ impl SysWorker {
         let was = std::mem::replace(&mut *self.wanted.lock().unwrap_or_else(|broken| broken.into_inner()), now);
         self.look(now.news(was));
         // The worker sleeps by the old pace: it is to take the new one.
-        if now.timed() != was.timed() && now.news(was) == Topics::NONE {
-            let _ = self.tx.send(Msg::Look(Topics::NONE));
+        if now != was && now.news(was) == Topics::NONE {
+            self.send(Msg::Look(Topics::NONE));
         }
     }
 
@@ -582,12 +611,12 @@ impl SysWorker {
 
     fn look(&self, topics: Topics) {
         if topics != Topics::NONE {
-            let _ = self.tx.send(Msg::Look(topics));
+            self.send(Msg::Look(topics));
         }
     }
 
     pub fn act(&self, a: SysAction) {
-        let _ = self.tx.send(Msg::Act(a));
+        self.send(Msg::Act(a));
     }
 
     pub fn fd(&self) -> RawFd {
@@ -596,8 +625,7 @@ impl SysWorker {
 
     /// The newest snapshot, if one arrived.
     pub fn take(&self) -> Option<Snapshot> {
-        let mut sink = [0u8; 64];
-        while unsafe { libc::read(self.wake.as_raw_fd(), sink.as_mut_ptr().cast(), sink.len()) } > 0 {}
+        drain(&self.wake);
         self.done.try_iter().last()
     }
 }
@@ -616,28 +644,31 @@ mod tests {
 
     #[test]
     fn the_panel_wants_all_often_widgets_what_they_show_seldom_and_nothing_nothing() {
-        let panel = Wanted::of(true, NET, true, Topics::NONE);
-        assert_eq!(panel.timed(), Some((Duration::from_secs(3), Topics::ALL)));
-        assert_eq!(widgets(NET).timed(), Some((Duration::from_secs(15), NET)));
-        assert_eq!(widgets(Topics::NONE).timed(), None);
+        let timed = |w: Wanted| w.period(w.untold(Topics::NONE)).map(|p| (p.as_secs(), w.untold(Topics::NONE)));
+        assert_eq!(timed(Wanted::of(true, NET, true, Topics::NONE)), Some((3, Topics::ALL)));
+        assert_eq!(timed(widgets(NET)), Some((15, NET)));
+        assert_eq!(timed(widgets(Topics::NONE)), None);
         // Behind a game nobody glances at them, but on the other screen.
-        let covered = Wanted::of(false, NET, true, Topics::NONE);
-        assert_eq!(covered.timed(), Some((Duration::from_secs(60), NET)));
+        assert_eq!(timed(Wanted::of(false, NET, true, Topics::NONE)), Some((60, NET)));
     }
 
     #[test]
     fn what_is_heard_of_is_not_looked_at_for_the_time_alone() {
-        assert_eq!(widgets(SOUND).timed(), None);
-        assert_eq!(widgets(SOUND | NET).timed().map(|t| t.1), Some(NET));
+        assert_eq!(widgets(SOUND).untold(NET), Topics::NONE);
+        assert_eq!(widgets(SOUND | NET).untold(Topics::NONE), NET);
         // Unless nothing says when it changes.
-        assert!(Wanted::of(false, SOUND, false, Topics::NONE).timed().is_some());
+        assert_eq!(Wanted::of(false, SOUND, false, Topics::NONE).untold(NET), SOUND);
+        // The open panel is then left with fedup, which is asked seldom.
+        let panel = Wanted::of(true, NET, false, SOUND);
+        let left = panel.untold(bus::topics());
+        assert_eq!((left, panel.period(left)), (Topics::FEDUP, Some(FEDUP_PERIOD)));
     }
 
     /// A worker without its thread: what it would be asked to look at.
     fn idle() -> (SysWorker, Receiver<Msg>) {
         let (tx, asked) = channel();
         let wake = std::fs::File::open("/dev/null").unwrap().into();
-        (SysWorker { tx, done: channel().1, wake, wanted: Arc::default() }, asked)
+        (SysWorker { tx, bell: pipe().unwrap().1, done: channel().1, wake, wanted: Arc::default() }, asked)
     }
 
     fn looks(asked: &Receiver<Msg>) -> Topics {
@@ -674,18 +705,6 @@ mod tests {
     }
 
     #[test]
-    fn a_burst_is_one_look_and_the_end_of_whoever_asks_is_the_end() {
-        let (worker, asked) = idle();
-        let wanted = worker.wanted.clone();
-        worker.want(widgets(NET));
-        worker.changed(NET);
-        worker.look(SOUND);
-        assert_eq!(next(&asked, &wanted), Some(NET | SOUND));
-        drop(worker);
-        assert_eq!(next(&asked, &wanted), None);
-    }
-
-    #[test]
     fn the_default_devices_are_read_from_one_answer() {
         let info = r#"{"server_name":"x","default_sink_name":"out","default_source_name":"in"}"#;
         assert_eq!(parse_pactl_defaults(info), ("out".into(), "in".into()));
@@ -704,34 +723,6 @@ mod tests {
                      enp2s0\t0044A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\n";
         assert_eq!(parse_route(route), "enp2s0", "lowest-metric default route");
         assert_eq!(parse_route("Iface\tDestination\n"), "");
-    }
-
-    #[test]
-    fn wifi_merges_access_points_and_drops_hidden() {
-        // Real shape: one SSID per AP/band, a hidden SSID, an escaped colon.
-        let out = " :Thedvall:100:WPA2\n :Thedvall_IoT:100:WPA1 WPA2\n*:Thedvall:96:WPA2\n :Thedvall:84:WPA2\n ::84:WPA2\n :Cafe\\:Guest:40:\n";
-        let nets = parse_wifi(out, 4);
-        let names: Vec<_> = nets.iter().map(|n| (n.ssid.as_str(), n.signal, n.connected)).collect();
-        assert_eq!(names, [("Thedvall", 100, true), ("Thedvall_IoT", 100, false), ("Cafe:Guest", 40, false)]);
-        assert_eq!(parse_wifi(out, 1).len(), 1);
-    }
-
-    #[test]
-    fn vpns_only_vpn_types_active_first() {
-        let out = "Wired connection 1:802-3-ethernet:yes\npvpn-killswitch-ipv6:dummy:yes\nZ Office:vpn:no\nProtonVPN SE#458:wireguard:yes\n";
-        let v = parse_vpns(out);
-        assert_eq!(v, [Vpn { name: "ProtonVPN SE#458".into(), active: true }, Vpn { name: "Z Office".into(), active: false }]);
-    }
-
-    #[test]
-    fn bluetooth() {
-        assert_eq!(
-            parse_bt_devices("Device 11:22:33:44:55:66 WH-1000XM4\nDevice AA:BB:CC:DD:EE:FF Mouse\n"),
-            [("11:22:33:44:55:66".into(), "WH-1000XM4".into()), ("AA:BB:CC:DD:EE:FF".into(), "Mouse".into())]
-        );
-        let info = "Device 11:22\n\tConnected: yes\n\tBattery Percentage: 0x55 (85)\n";
-        assert_eq!(parse_bt_info(info), (true, Some(85)));
-        assert_eq!(parse_bt_info("\tConnected: no\n"), (false, None));
     }
 
     #[test]

@@ -98,11 +98,17 @@ where their event source is missing.
 The sys panel (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) costs
 nothing while closed. Open, it reads stats straight from the kernel every
 2 s (`/proc/stat`, `/proc/meminfo`, `statvfs`, sysfs battery,
-`/proc/net/route`), and a worker thread refreshes the slower sources every
-3 s (`nmcli`, `bluetoothctl`, `pactl`, the power profile over D-Bus, fedup's
-HTTP API every 60 s), waking the loop through a pipe. Each such reading starts
-about ten programs, so widgets alone get one every 15 s (`Pace`), and one at
-once when a sound device or the default changes. While a fullscreen window has
+`/proc/net/route`), and a worker thread looks at the slower sources, waking the
+loop through a pipe. It waits for news rather than looking by the clock:
+NetworkManager, BlueZ and the power profiles' daemon say over the system bus
+when something changes (`services/sys/bus.rs`, told only of what is shown and
+only of the properties that matter), and `pactl subscribe` says so of sound. A
+burst of changes is one look (`services/sys/agenda.rs`). By the clock go
+fedup's HTTP API (60 s), networks that merely got stronger, weaker or came into
+sight (3 s with the panel open, 15 s for widgets: `Pace`), and everything if
+there is no bus. What is asked of a service is not waited for: its answer, a
+refusal too, is a reason to look again. The tests have services of their own on
+a bus of their own (`services/sys/fakes.rs`, needs `dbus-daemon`). While a fullscreen window has
 the focus (`CompState::fullscreen`, told by xic only) widgets get none, no
 sound is captured, nothing moves for show (`Needs::resting`), and the second
 hand, rings and graphs step instead of gliding (`WData::still`). Its clicks go through that
