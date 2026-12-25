@@ -325,6 +325,94 @@ fn a_copy_shows_what_is_in_the_frame_and_goes_closer_as_it_plays() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Two seconds of one colour and one tone, `size` large.
+fn plain(path: &Path, colour: &str, size: &str, rate: u32, hertz: u32) -> Source {
+    let mut make_it = command("ffmpeg");
+    make_it.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("color={colour}:s={size}:r={rate}:d=2")]);
+    if hertz > 0 {
+        make_it.args(["-f", "lavfi", "-i", &format!("sine=f={hertz}:d=2:r=44100")]);
+    }
+    make_it.args(["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]).arg(path);
+    assert!(make_it.status().unwrap().success());
+    probe(path).unwrap()
+}
+
+#[test]
+fn clips_of_any_size_and_rate_are_one_video_that_plays_as_it_is_made() {
+    let dir = dir("shots");
+    let files = ["red", "blue", "lime"].map(|c| dir.join(format!("{c}.mp4")));
+    let own = plain(&files[0], "red", "320x200", 60, 400);
+    let mut edit = Edit::none(&own);
+    // One of another shape and rate, and one with no sound.
+    assert!(edit.append((&files[0], &own), &files[1], &plain(&files[1], "blue", "200x200", 30, 1000)));
+    assert!(edit.append((&files[0], &own), &files[2], &plain(&files[2], "lime", "320x200", 60, 0)));
+    // The end of the first comes last, slowly; the others fade.
+    assert!(edit.swap((&files[0], &own), (1.0, 2.0), true).is_some() && edit.swap((&files[0], &own), (3.0, 4.0), true).is_some());
+    let of = edit.together(&own);
+    edit.pace(5.0, 6.0, 0.5);
+    let fades = edit.split_at(3.0).unwrap();
+    (edit.cuts[fades].way, edit.cuts[fades].takes) = (join::Way::Fade, 5);
+    let to = dir.join("all.mp4");
+    let made = make(&files[0], &edit, &to);
+    assert!((edit.length() - 6.5).abs() < 0.01 && (made.length - 6.5).abs() < 0.12 && (made.w, made.h) == (320, 200), "{made:?}");
+    // What is in the middle of a picture, and at its side.
+    let said = |px: &[u8]| {
+        let name = |at: usize| match px[at * 4..][..3].iter().map(|&c| c > 100).collect::<Vec<_>>()[..] {
+            [false, false, true] => 'r',
+            [true, false, false] => 'b',
+            [false, true, false] => 'g',
+            [false, false, false] => '-',
+            _ => '?',
+        };
+        [name(10 * 32 + 16), name(10 * 32 + 1)]
+    };
+    let mut play = command("ffmpeg");
+    play.args(edit.playing(&files[0], &of, 0.5, (32, 20), PLAY_RATE));
+    let played = output(play).unwrap();
+    for (shown, wanted) in [(0.6, ['r', 'r']), (0.9, ['r', 'r']), (1.1, ['b', '-']), (2.3, ['b', '-']), (3.1, ['g', 'g']), (4.4, ['g', 'g']), (4.6, ['r', 'r']), (6.4, ['r', 'r'])] {
+        let copy = said(&still(&to, shown, (32, 20)).unwrap());
+        let play = said(&played[((shown - 0.5) * PLAY_RATE as f64) as usize * 32 * 20 * 4..]);
+        let (path, at, alike) = edit.seen_in(&files[0], &of, edit.place(0.0, shown).unwrap());
+        let one = said(&output(one_picture(path, at, &format!("{alike}scale=32:20"))).unwrap());
+        assert_eq!((copy, play, one), (wanted, wanted, wanted), "{shown}");
+    }
+    // Its sound is as long, with each where its pictures are.
+    let mut hear = command("ffmpeg");
+    hear.args(edit.hearing(&files[0], 0.5, of.tracks.len()));
+    let heard: Vec<i16> = output(hear).unwrap().as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+    assert!((heard.len() as f64 / 96_000.0 - 6.0).abs() < 0.12, "{}", heard.len());
+    // How often it goes up through nothing in a tenth of a second.
+    let hertz = |t: f64| heard[(t * 48_000.0) as usize * 2..][..9600].as_chunks::<2>().0.iter().map(|c| c[0]).collect::<Vec<_>>().windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() * 10;
+    for (shown, wanted) in [(0.7, 400), (1.5, 1000), (3.5, 0), (5.0, 400)] {
+        assert!(hertz(shown - 0.5).abs_diff(wanted) <= 20, "{shown}: {}", hertz(shown - 0.5));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_clip_of_one_key_picture_has_them_for_its_timeline_too() {
+    let dir = dir("few");
+    let path = dir.join("few.mp4");
+    let mut make_it = command("ffmpeg");
+    make_it.args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x200:r=30:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-g", "999"]).arg(&path);
+    assert!(make_it.status().unwrap().success());
+    let worker = Worker::spawn().unwrap();
+    let turn = worker.film(Stills { path, apart: 1.0, first: 2, count: 2 });
+    let (start, mut there, mut over) = (Instant::now(), Vec::new(), false);
+    while !over && start.elapsed() < Duration::from_secs(5) {
+        for done in worker.take() {
+            match done {
+                Done::Still { n, .. } => there.push(n),
+                Done::Stills { turn: of } => over = of == turn,
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(there, [2, 3]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The ffmpegs that have something of `dir` open, by what they were told.
 fn at_work(dir: &Path) -> usize {
     let dir = dir.to_str().unwrap();

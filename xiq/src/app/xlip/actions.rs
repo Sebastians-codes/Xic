@@ -130,6 +130,13 @@ fn part<'a>(edit: &Edit, of: &Source, (a, b): (f64, f64)) -> Vec<Thing<'a>> {
     if !of.tracks.is_empty() {
         things.push(button(60, "Mute", Act::Hush, mixer::hushed(edit, a, b)));
     }
+    if edit.beside((a, b), false).is_some() {
+        things.push(button(64, "Earlier", Act::Swap(false), false));
+    }
+    if edit.beside((a, b), true).is_some() {
+        things.push(button(54, "Later", Act::Swap(true), false));
+    }
+    things.push(button(54, "Twice", Act::Twice, false));
     things.push(button(104, "Keep only this", Act::KeepOnly, false));
     things.push(button(78, "Cut out", Act::CutOut, true));
     things

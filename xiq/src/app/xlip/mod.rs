@@ -12,6 +12,7 @@ mod blocks;
 mod drag;
 mod framing;
 mod gallery;
+mod joining;
 mod mixer;
 mod nav;
 mod recorder;
@@ -49,7 +50,7 @@ use blade::Skim;
 use gallery::Grid;
 use mixer::Picked;
 use nav::Head;
-use reel::Reel;
+use reel::Reels;
 use span::{Roll, Span};
 use tabs::{Tab, TABS};
 use undo::Past;
@@ -162,7 +163,7 @@ pub struct Panel {
     /// Each clip looked at; `None` for one that is no video.
     found: HashMap<PathBuf, Option<(Source, Pixels)>>,
     /// The pictures on the strip, and how large that is.
-    reel: Reel,
+    reels: Reels,
     strip: (u32, u32),
     /// What of the clip the strip and the lanes show.
     roll: Roll,
@@ -210,7 +211,9 @@ pub struct Panel {
     tab: Tab,
     /// The lane the keys are for.
     lane: usize,
-    waves: Option<(PathBuf, Waves)>,
+    heard: joining::Heard,
+    /// Other clips are picked to come after this one.
+    adding: Option<joining::Adding>,
     hold: Option<(Hold, Rect)>,
     /// The file size being typed.
     typed: String,
@@ -247,7 +250,7 @@ impl Panel {
             opened: Instant::now(),
             ready: false,
             found: HashMap::new(),
-            reel: Reel::default(),
+            reels: Reels::default(),
             strip: view::STRIP,
             roll: Roll::default(),
             pull: None,
@@ -275,7 +278,8 @@ impl Panel {
             before: None,
             tab: Tab::Clips,
             lane: 0,
-            waves: None,
+            heard: Default::default(),
+            adding: None,
             hold: None,
             typed: String::new(),
             typing: false,
@@ -321,9 +325,11 @@ impl Panel {
         self.clips.get(self.sel).map(|c| &c.path)
     }
 
-    /// What the open clip is, once it was looked at.
+    /// What the open clip is, once it was looked at, with what is joined to it.
     fn source(&self) -> Option<Source> {
-        self.found.get(self.path()?)?.as_ref().map(|f| f.0.clone())
+        let path = self.path()?;
+        let own = &self.found.get(path)?.as_ref()?.0;
+        Some(self.edits.get(path).map_or_else(|| own.clone(), |e| e.together(own)))
     }
 
     fn edit(&self, of: &Source) -> Edit {
@@ -339,14 +345,19 @@ impl Panel {
         let before = self.edit(&of);
         if edit != before {
             self.past.entry(path.clone()).or_default().note(before, self.deed);
-            self.set_edit(path, edit, &of);
+            self.set_edit(path, edit);
         }
     }
 
-    fn set_edit(&mut self, path: PathBuf, edit: Edit, of: &Source) {
-        match edit.is_none(of) {
+    fn set_edit(&mut self, path: PathBuf, edit: Edit) {
+        let (Some((_, own)), Some(was)) = (self.own(), self.source()) else { return };
+        match edit.is_none(&own) {
             true => drop(self.edits.remove(&path)),
             false => drop(self.edits.insert(path, edit)),
+        }
+        // There is more of it now, or less.
+        if let Some(of) = self.source().filter(|of| of.length != was.length) {
+            (self.roll, self.at) = (Roll::default(), self.at.min(of.length));
         }
     }
 
@@ -359,7 +370,7 @@ impl Panel {
         let (Some(path), Some(of)) = (self.path().cloned(), self.source()) else { return false };
         let now = self.edit(&of);
         let Some(there) = self.past.get_mut(&path).and_then(|p| p.go(back, now)) else { return false };
-        self.set_edit(path, there, &of);
+        self.set_edit(path, there);
         (self.mark, self.part, self.cut, self.block) = (None, None, None, None);
         self.typed.clear();
         self.typing = false;
@@ -390,7 +401,8 @@ impl Panel {
 
     /// Scrolls to where the selected clip is seen.
     fn show_selected(&mut self, at_once: bool) {
-        let to = self.rows().showing(self.sel, self.pos.target(), self.grid.1);
+        let here = self.adding.as_ref().map_or(self.sel, |a| a.at);
+        let to = self.rows().showing(here, self.pos.target(), self.grid.1);
         if at_once { self.pos.set(to) } else { self.pos.to(to) }
     }
 
@@ -421,6 +433,7 @@ impl Panel {
         let same = open.and_then(|p| self.clips.iter().position(|c| c.path == p));
         self.sel = same.unwrap_or(self.sel).min(self.clips.len().saturating_sub(1));
         self.glance = None;
+        self.let_go_of_gone();
         self.show_selected(true);
     }
 
@@ -836,12 +849,12 @@ impl AppState {
             }
             Done::Still { turn, n, px } => {
                 if let Some(of) = p.source() {
-                    let to = p.roll.to(of.length);
-                    p.reel.put(turn, n, px, to, of.length);
+                    let seen = p.seen_of(p.roll.to(of.length), p.strip.0);
+                    p.reels.put(turn, n, px, &seen);
                 }
             }
-            Done::Stills { turn } => p.reel.over(turn),
-            Done::Waves { path, waves } => p.waves = Some((path, waves)),
+            Done::Stills { turn } => p.reels.over(turn),
+            Done::Waves { path, waves } => p.heard.put(path, waves),
             Done::Frame { turn, at, px } if turn == p.turn => {
                 if p.playing {
                     p.plays_on(at);
@@ -865,14 +878,9 @@ impl AppState {
     /// The clip now selected is known: what is looked for in it.
     fn opened_clip(&mut self) {
         let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) else { return };
-        let (Some(path), Some(of)) = (p.path().cloned(), p.source()) else { return };
+        let Some(of) = p.source() else { return };
         p.at = p.edit(&of).start;
-        if p.reel.of != path {
-            p.reel = Reel::new(path.clone());
-            if !of.tracks.is_empty() {
-                w.waves(path, of);
-            }
-        }
+        p.renew(Some(w));
     }
 
     fn on_made(&mut self, result: Result<PathBuf, String>) {
@@ -986,9 +994,10 @@ impl AppState {
     fn show_tab(&mut self, tab: Tab) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         if p.tab == tab {
+            p.adding = None;
             return;
         }
-        (p.tab, p.part, p.cut, p.block, p.keying, p.snap) = (tab, None, None, None, None, None);
+        (p.tab, p.part, p.cut, p.block, p.keying, p.snap, p.adding) = (tab, None, None, None, None, None, None);
         if tab.sort().is_some() {
             p.mark = None;
         }
@@ -1188,11 +1197,12 @@ impl AppState {
         if let Some(found) = p.found.remove(&from) {
             p.found.insert(to.clone(), found);
         }
-        if p.reel.of == from {
-            p.reel.of = to.clone();
-        }
-        if let Some(w) = p.waves.as_mut().filter(|w| w.0 == from) {
-            w.0 = to.clone();
+        p.reels.renamed(&from, &to);
+        p.heard.renamed(&from, &to);
+        // It may be in others, too, now or before.
+        let before = p.past.values_mut().flat_map(|p| p.all());
+        for edit in p.edits.values_mut().chain(before) {
+            edit.renamed(&from, &to);
         }
         p.clips[p.sel].path = to;
         p.list(&self.xlip.store.stars);
@@ -1344,7 +1354,7 @@ impl AppState {
                 p.mark = (far(pressed) || p.mark.is_some()).then_some((pressed.min(at), pressed.max(at)));
             }
             Hold::Take { act, x: x0, y: y0 } => {
-                if (x - x0).hypot(y - y0) >= DRAG_PX {
+                if p.adding.is_none() && (x - x0).hypot(y - y0) >= DRAG_PX {
                     p.hold = None;
                     self.take_out(act);
                 }
@@ -1399,6 +1409,9 @@ impl AppState {
         };
         if let Some(act) = clicked {
             match act {
+                Act::Card(i) if self.xlip.panel.as_ref().is_some_and(|p| p.adding.is_some()) => {
+                    self.xlip.panel.iter_mut().for_each(|p| p.pick_added(i as usize));
+                }
                 Act::Card(i) => {
                     // The second of two clicks opens it to be edited.
                     let Some(p) = self.xlip.panel.as_mut() else { return true };
@@ -1516,6 +1529,7 @@ impl AppState {
             Act::Days(up) => self.set_rules(Rules { days: stepped(&DAYS, rules.days, up), ..rules }),
             Act::Gigabytes(up) => self.set_rules(Rules { gigabytes: stepped(&GIGABYTES, rules.gigabytes, up), ..rules }),
             Act::Shape(_) | Act::Whole | Act::FrameBy(_) | Act::Ease(_) | Act::BlockGone => self.frame_act(act),
+            Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice => self.join_act(act),
             other => self.edit_clip(other),
         }
         self.dirty_xlip();
@@ -1759,7 +1773,9 @@ impl AppState {
             }
             Act::Reset => {
                 (p.mark, p.part, p.cut, p.block) = (None, None, None, None);
-                p.change(|e, of| *e = Edit::none(of));
+                if let Some((_, own)) = p.own() {
+                    p.change(|e, _| *e = Edit::none(&own));
+                }
                 self.fit_player();
             }
             _ => {}
@@ -1800,7 +1816,7 @@ impl AppState {
             self.answer(key == Key::Enter);
             return self.dirty_xlip();
         }
-        if self.nav_key(&key) || self.lane_key(&key) {
+        if self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
             return self.dirty_xlip();
         }
         let Some(p) = self.xlip.panel.as_mut() else { return };
@@ -1850,6 +1866,9 @@ impl AppState {
                 "o" => self.trim_here(false),
                 "b" => self.xlip_act(Act::Split),
                 "x" => self.xlip_act(Act::CutOut),
+                "j" => self.xlip_act(Act::AddClips),
+                "<" | ">" => self.xlip_act(Act::Swap(t == ">")),
+                "d" => self.xlip_act(Act::Twice),
                 "a" => {
                     let to = if p.tab == Tab::Sound { Tab::Edit } else { Tab::Sound };
                     self.show_tab(to);

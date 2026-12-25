@@ -179,7 +179,7 @@ pub fn draw(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
         if let Some((y, 0, 0)) = seen(y + grid.h + 6, 18) {
             let (name, when) = title(&p.clips[i].path);
             let time = when.as_deref().and_then(|w| w.rsplit_once(' ')).map(|(_, time)| time.to_string());
-            let color = if i == p.sel { N::fg() } else { N::dim() };
+            let color = if chosen(p, i) { N::fg() } else { N::dim() };
             let w = if time.is_some() { grid.w - 48 } else { grid.w };
             page.text(Rect::new(r.x + x + 2, y, w, 18), &name, color, 12.0, HAlign::Left);
             page.text(Rect::new(r.x + x + grid.w - 46, y, 44, 18), &time.unwrap_or_default(), N::dim(), 12.0, HAlign::Right);
@@ -193,12 +193,24 @@ pub fn draw(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
     }
 }
 
+/// Whether the keys are at the clip `i`.
+fn chosen(p: &Panel, i: usize) -> bool {
+    i == p.adding.as_ref().map_or(p.sel, |a| a.at)
+}
+
+/// Which of those to be added it is, on its picture at `r`.
+fn added(page: &mut Page, p: &Panel, path: &Path, r: Rect) {
+    if let Some(k) = p.adding.as_ref().and_then(|a| a.number(path)) {
+        joining::number(page, (r.x + 8, r.y + 8), k);
+    }
+}
+
 /// The clip `i` as a line of the list, of which `r` is seen: all but `cut` px
 /// at its top and bottom.
 fn line(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u32) {
     let clip = &p.clips[i];
     let act = Act::Card(i as u16);
-    let (chosen, over) = (i == p.sel, page.over(act));
+    let (chosen, over) = (chosen(p, i), page.over(act));
     let fill = if chosen { N::accent() } else if over { N::press_tint() } else { N::hover_tint() };
     page.panel(r, fill, 10.0);
     let found = p.found.get(&clip.path).and_then(|f| f.as_ref());
@@ -209,6 +221,9 @@ fn line(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
         let whole = cut == (0, 0);
         let (px, sh) = if whole { (px.clone(), sh) } else { cropped(px, (sw, sh), cut.0.saturating_sub(4), cut.1.saturating_sub(4), full - 8) };
         page.items.push(Item::Cover { rect: still, radius: 7.0, sw, sh, px, dim: 0.0, there: 1.0, fade: None });
+    }
+    if r.h >= 36 {
+        added(page, p, &clip.path, r);
     }
     if r.h >= 24 {
         let (name, when) = title(&clip.path);
@@ -235,7 +250,7 @@ fn card(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
     let clip = &p.clips[i];
     let act = Act::Card(i as u16);
     let whole = cut == (0, 0);
-    if i == p.sel {
+    if chosen(p, i) {
         let up = if cut.0 == 0 { 3 } else { 0 };
         let down = if cut.1 == 0 { 3 } else { 0 };
         page.panel(Rect::new(r.x - 3, r.y - up, r.w + 6, r.h + up + down), N::accent(), 13.0);
@@ -254,6 +269,7 @@ fn card(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
         }
     }
     if whole {
+        added(page, p, &clip.path, r);
         let white = [255, 255, 255, 235];
         if clip.starred {
             page.items.push(Item::Icon { rect: Rect::new(r.right() - 24, r.y + 9, 15, 15), icon: Icon::Star, color: white });

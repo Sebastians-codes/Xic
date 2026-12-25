@@ -37,6 +37,11 @@ impl Past {
         Some(there)
     }
 
+    /// All that is remembered.
+    pub fn all(&mut self) -> impl Iterator<Item = &mut Edit> {
+        self.before.iter_mut().chain(&mut self.after)
+    }
+
     pub fn can(&self, back: bool) -> bool {
         !if back { &self.before } else { &self.after }.is_empty()
     }

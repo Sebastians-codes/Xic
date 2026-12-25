@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use super::command;
 use super::edit::{Edit, Source};
+use super::shots::Shot;
 use super::stage::{Program, Stage};
 use super::voice::Voice;
 use super::Wanted;
@@ -45,6 +46,30 @@ pub fn waves(clip: &Path, of: &Source) -> Vec<Vec<f32>> {
         bars(&bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect::<Vec<_>>(), count)
     };
     (0..of.tracks.len().min(MOST)).map(track).collect()
+}
+
+/// The same for a clip of several files, each `of` which has its own.
+pub fn joined(shots: &[Shot], tracks: usize, of: impl Fn(&Path) -> Option<Waves>) -> Vec<Vec<f32>> {
+    let length: f64 = shots.iter().map(Shot::lasts).sum();
+    let count = ((length * FINE) as usize).clamp(1, PARTS);
+    let mut all = vec![vec![0.0f32; count]; tracks.min(MOST)];
+    let mut start = 0.0;
+    for shot in shots {
+        let there = |t: f64| ((t / length * count as f64) as usize).min(count);
+        for (own, lane) in shot.lanes.iter().enumerate() {
+            let waves = of(&shot.path);
+            let Some((from, to)) = waves.as_ref().and_then(|w| w.get(own)).zip(all.get_mut(*lane)) else { continue };
+            let place = |n: usize| ((n as f64 / count as f64 * length - start + shot.from) / shot.of.length * from.len() as f64).max(0.0) as usize;
+            let (first, last) = (there(start), there(start + shot.lasts()));
+            for (n, bar) in to[first..last].iter_mut().enumerate() {
+                let (a, b) = (place(first + n), place(first + n + 1));
+                let part = from.get(a..b.max(a + 1).min(from.len())).unwrap_or(&[]);
+                *bar = part.iter().copied().fold(0.0, f32::max);
+            }
+        }
+        start += shot.lasts();
+    }
+    all
 }
 
 /// How loud each track is played, changed while it plays.

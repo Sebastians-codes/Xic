@@ -188,6 +188,15 @@ pub enum ClipAct {
     Zoom(bool),
     Closer,
     All,
+    /// Other clips to come after this one: to be picked, those picked added,
+    /// or none after all.
+    AddClips,
+    Added,
+    AddNone,
+    /// The part that is picked goes before the one before it, or (true) after
+    /// the next; or it comes twice.
+    Swap(bool),
+    Twice,
     /// The shape of the copy, one of `frame::SHAPES`; all of the picture in
     /// it; the frame closer, and how long a part takes to get there.
     Shape(u8),

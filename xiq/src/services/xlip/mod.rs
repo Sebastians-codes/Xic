@@ -7,6 +7,7 @@ pub mod film;
 pub mod frame;
 pub mod join;
 pub mod keep;
+pub mod shots;
 pub mod sound;
 mod stage;
 pub mod store;
@@ -434,7 +435,8 @@ fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains,
         // Of what is seen then, in the shape of `size`.
         let seen = edit.show(&of, (at, at), size, "bilinear", "n");
         let seen = if seen.is_empty() { ",null".into() } else { seen };
-        if let Some(px) = stage.output(turn, one_picture(&path, at, &seen[1..])).filter(whole) {
+        let (from, place, alike) = edit.seen_in(&path, &of, at);
+        if let Some(px) = stage.output(turn, one_picture(from, place, &format!("{alike}{}", &seen[1..]))).filter(whole) {
             tell.say(Done::Frame { turn, at, px: Arc::new(pixels(&px)) });
         }
         return;

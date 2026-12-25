@@ -514,6 +514,17 @@ picture with the frame on it, elsewhere what the copy will show
 (`app/xlip/blocks.rs`), whose `Sort` says what that is; the lane knows only
 from where to where each is.
 
+A clip can be put together of several (`services/xlip/shots.rs`): its `Edit`
+then has `Shot`s, parts of files one after the other, and everything else in it
+is in the time of the whole, whose `Source` is `Edit::together`. A part goes
+somewhere else, or comes twice, by putting the whole together anew
+(`Edit::rebuild`), with all that is done to it going along; files that go on
+where they were left become one again. Each part that is made is of one file.
+ffmpeg reads only the files, and only as much of each, as is seen; all of them
+are open at once, which is why there are no more than twelve (about 1 GB with
+pictures of 2560x1600, however long they are). The timeline's pictures and
+waveforms are kept for each file, so nothing is made anew for a part that moves.
+
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
 a copy in `Videos/Clips/Shared`. A clip that many are heard in, or whose sound
 is as it was recorded (PCM, which browsers do not play), is never shared

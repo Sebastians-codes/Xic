@@ -30,8 +30,6 @@ pub struct Batch {
 
 #[derive(Default)]
 pub struct Reel {
-    /// The clip they are of.
-    pub of: PathBuf,
     kept: HashMap<Place, Pixels>,
     /// Asked for, and none could be made.
     lacking: HashSet<Place>,
@@ -60,13 +58,15 @@ fn in_sight(level: u8, span: Span, length: f64) -> (u32, u32) {
 }
 
 impl Reel {
-    pub fn new(of: PathBuf) -> Self {
-        Reel { of, ..Default::default() }
-    }
-
     /// What to look for next, for a strip of `size` that shows `span`: what is
     /// in sight, then what is beside it. `None` while that is on its way.
+    #[cfg(test)]
     pub fn due(&self, span: Span, length: f64, size: (u32, u32)) -> Option<Batch> {
+        self.lacks(span, length, size, false).or_else(|| self.lacks(span, length, size, true))
+    }
+
+    /// The same of what is in sight, or what is `beside` it.
+    fn lacks(&self, span: Span, length: f64, size: (u32, u32), beside: bool) -> Option<Batch> {
         let level = level(span, length, size);
         let (a, b) = in_sight(level, span, length);
         let last = 1u32 << level;
@@ -84,7 +84,10 @@ impl Reel {
         let (wide, near) = (b - a, (b - a).div_ceil(2));
         let after = || (b..(b + near).min(last)).find(lacks);
         let on = |first: u32| (first..last.min(first + BATCH.max(wide))).take_while(lacks).count() as u32;
-        if let Some(first) = seen.or_else(after) {
+        if seen.is_some() || !beside {
+            return seen.map(|first| Batch { level, first, count: on(first) });
+        }
+        if let Some(first) = after() {
             return Some(Batch { level, first, count: on(first) });
         }
         let end = (a.saturating_sub(near)..a).rev().find(lacks)? + 1;
@@ -97,12 +100,12 @@ impl Reel {
     }
 
     /// The picture `n` came; those far from `span` are let go for it.
-    pub fn put(&mut self, turn: u64, n: u32, px: Pixels, span: Span, length: f64) {
+    pub fn put(&mut self, turn: u64, n: u32, px: Pixels, span: Span, length: f64, most: usize) {
         let Some((_, batch, came)) = self.asked.as_mut().filter(|a| a.0 == turn) else { return };
         *came = n + 1 - batch.first;
         let level = batch.level;
         self.kept.insert((level, n), px);
-        if self.kept.len() > MOST {
+        if self.kept.len() > most {
             let middle = (span.0 + span.1) / 2.0;
             let far = |&(l, n): &Place| ((n as f64 + 0.5) * apart(l, length) - middle).abs() + if l == level { 0.0 } else { length };
             let gone = self.kept.keys().filter(|p| p.0 > FEW).max_by(|a, b| far(a).total_cmp(&far(b))).copied();
@@ -142,9 +145,146 @@ impl Reel {
     }
 }
 
+/// A part of a file on the strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub path: PathBuf,
+    /// All of the file, and what of it is seen.
+    pub length: f64,
+    pub span: Span,
+    /// Where on the strip, and how wide.
+    pub x: u32,
+    pub w: u32,
+}
+
+/// The pictures of every file the clip is put together of. Each keeps its
+/// own, whatever comes before it and however often it is there.
+#[derive(Default)]
+pub struct Reels {
+    of: HashMap<PathBuf, Reel>,
+    /// Whose are on their way.
+    asked: Option<PathBuf>,
+}
+
+impl Reels {
+    /// Those of no other files.
+    pub fn keep(&mut self, needed: impl Fn(&PathBuf) -> bool) {
+        self.of.retain(|p, _| needed(p));
+    }
+
+    pub fn renamed(&mut self, from: &Path, to: &Path) {
+        if let Some(reel) = self.of.remove(from) {
+            self.of.insert(to.into(), reel);
+        }
+        if self.asked.as_deref() == Some(from) {
+            self.asked = Some(to.into());
+        }
+    }
+
+    /// What to look for next on a strip `h` high, and of what file: all that
+    /// is in sight, then what is beside it. One is on its way at a time.
+    pub fn due(&mut self, seen: &[Seen], h: u32) -> Option<(PathBuf, f64, Batch)> {
+        let lacks = |reels: &Self, s: &Seen, beside: bool| {
+            let reel = reels.of.get(&s.path);
+            let batch = match reel {
+                Some(reel) => reel.lacks(s.span, s.length, (s.w, h), beside),
+                None => Reel::default().lacks(s.span, s.length, (s.w, h), beside),
+            };
+            batch.map(|b| (s.path.clone(), s.length, b))
+        };
+        if let Some(asked) = &self.asked {
+            let mut its = seen.iter().filter(|s| s.path == *asked).peekable();
+            let gone = its.peek().is_none();
+            // Any part that still waits for some of it is worth it.
+            if !gone && its.any(|s| lacks(self, s, false).is_none()) {
+                return None;
+            }
+            if let Some(reel) = self.of.get_mut(asked) {
+                reel.asked = None;
+            }
+            self.asked = None;
+        }
+        [false, true].into_iter().find_map(|beside| seen.iter().find_map(|s| lacks(self, s, beside)))
+    }
+
+    pub fn asked(&mut self, path: PathBuf, turn: u64, batch: Batch) {
+        self.of.entry(path.clone()).or_default().asked(turn, batch);
+        self.asked = Some(path);
+    }
+
+    pub fn put(&mut self, turn: u64, n: u32, px: Pixels, seen: &[Seen]) {
+        let most = (MOST / self.of.len().max(1)).max(MOST / 6);
+        let Some(path) = &self.asked else { return };
+        let (Some(reel), Some(s)) = (self.of.get_mut(path), seen.iter().find(|s| s.path == *path)) else { return };
+        reel.put(turn, n, px, s.span, s.length, most);
+    }
+
+    pub fn over(&mut self, turn: u64) {
+        let Some(reel) = self.asked.as_ref().and_then(|p| self.of.get_mut(p)) else { return };
+        reel.over(turn);
+        if reel.asked.is_none() {
+            self.asked = None;
+        }
+    }
+
+    /// That part as the strip shows it.
+    pub fn film(&self, s: &Seen, h: u32) -> Option<Film> {
+        Some(self.of.get(&s.path)?.film(s.span, s.length, (s.w, h)))
+    }
+
+    #[cfg(test)]
+    pub fn whole(&self, seen: &[Seen], h: u32) -> bool {
+        seen.iter().all(|s| self.of.get(&s.path).is_some_and(|r| r.whole(s.span, s.length, (s.w, h))))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seen(name: &str, span: Span, x: u32, w: u32) -> Seen {
+        Seen { path: name.into(), length: LONG, span, x, w }
+    }
+
+    #[test]
+    fn every_file_in_sight_gets_its_pictures_and_keeps_them_elsewhere() {
+        let (mut reels, mut turn) = (Reels::default(), 0);
+        let mut make = |reels: &mut Reels, seen: &[Seen]| {
+            let mut all = Vec::new();
+            while let Some((path, _, batch)) = reels.due(seen, 100) {
+                turn += 1;
+                reels.asked(path.clone(), turn, batch);
+                assert_eq!(reels.due(seen, 100), None, "one at a time");
+                for n in batch.first..batch.first + batch.count {
+                    reels.put(turn, n, some(n), seen);
+                }
+                reels.over(turn);
+                all.push((path.to_string_lossy().to_string(), batch));
+            }
+            all
+        };
+        let two = [seen("a", Span(0.0, 8.0), 0, 252), seen("b", Span(0.0, 24.0), 252, 756)];
+        let first = make(&mut reels, &two);
+        // What is in sight of both, before what is beside the first.
+        assert_eq!(first.iter().map(|f| f.0.as_str()).collect::<Vec<_>>()[..2], ["a", "b"]);
+        assert!(reels.whole(&two, 100));
+        // They change places: all of it is there already.
+        let swapped = [seen("b", Span(0.0, 24.0), 0, 756), seen("a", Span(0.0, 8.0), 756, 252)];
+        assert_eq!(make(&mut reels, &swapped), []);
+        assert_eq!(reels.film(&swapped[1], 100), reels.film(&two[0], 100));
+    }
+
+    #[test]
+    fn a_file_that_is_out_of_sight_holds_up_no_other() {
+        let mut reels = Reels::default();
+        let (path, _, batch) = reels.due(&[seen("a", Span(0.0, LONG), 0, 1008)], 100).unwrap();
+        reels.asked(path, 1, batch);
+        let other = [seen("b", Span(0.0, LONG), 0, 1008)];
+        assert_eq!(reels.due(&other, 100).unwrap().0, PathBuf::from("b"));
+        reels.keep(|p| p.ends_with("b"));
+        reels.put(1, 0, some(1), &other);
+        assert!(reels.of.is_empty());
+    }
 
     const SIZE: (u32, u32) = (1008, 100);
     const LONG: f64 = 32.0;
@@ -160,7 +300,7 @@ mod tests {
             *turn += 1;
             reel.asked(*turn, batch);
             for n in batch.first..batch.first + batch.count {
-                reel.put(*turn, n, some(batch.level as u32 * 1000 + n), span, LONG);
+                reel.put(*turn, n, some(batch.level as u32 * 1000 + n), span, LONG, MOST);
             }
             reel.over(*turn);
             all.push(batch);
@@ -213,7 +353,7 @@ mod tests {
         assert_eq!(reel.due(all, LONG, SIZE), Some(batch));
         reel.asked(1, batch);
         assert_eq!(reel.due(all, LONG, SIZE), None, "it is on its way");
-        reel.put(1, 0, some(1), all, LONG);
+        reel.put(1, 0, some(1), all, LONG, MOST);
         reel.over(7);
         assert!(!reel.whole(all, LONG, SIZE), "that was another turn's end");
         reel.over(1);

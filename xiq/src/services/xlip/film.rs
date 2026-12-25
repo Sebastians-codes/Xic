@@ -18,14 +18,14 @@ pub struct Stills {
 }
 
 impl Stills {
-    /// Far enough apart, only the pictures that need no other are read, so
-    /// that it takes no longer for a longer clip's others.
-    fn command(&self) -> Command {
+    /// With `keys` only the pictures that need no other are read, so that it
+    /// takes no longer for a longer clip's others.
+    fn command(&self, keys: bool) -> Command {
         let (w, h) = SMALL;
         let length = self.apart * self.count as f64;
         let mut ask = command("ffmpeg");
         ask.args(["-nostdin", "-loglevel", "error"]);
-        if self.apart >= KEYS_DO {
+        if keys {
             ask.args(["-skip_frame", "nokey"]);
         }
         ask.args(["-ss", &format!("{:.3}", self.apart * self.first as f64), "-t", &format!("{length:.3}"), "-i"]).arg(&self.path);
@@ -39,14 +39,23 @@ impl Stills {
 
 /// Reads what is asked for, for as long as that is the last thing asked for.
 pub(super) fn perform(stage: &Arc<Stage<Stills>>, turn: u64, wanted: &Stills, tell: &Tell) {
-    if let Some(mut from) = stage.start(turn, wanted.command()) {
-        let mut bytes = vec![0u8; (SMALL.0 * SMALL.1 * 4) as usize];
-        if let Some(mut out) = from.stdout.take() {
-            for n in wanted.first..wanted.first + wanted.count {
-                if out.read_exact(&mut bytes).is_err() || !tell.say(Done::Still { turn, n, px: Arc::new(pixels(&bytes)) }) {
-                    break;
-                }
+    let mut bytes = vec![0u8; (SMALL.0 * SMALL.1 * 4) as usize];
+    // A clip of few that need no other may have none there: then all are read.
+    for keys in [true, false] {
+        if keys && wanted.apart < KEYS_DO {
+            continue;
+        }
+        let Some(mut from) = stage.start(turn, wanted.command(keys)) else { break };
+        let Some(mut out) = from.stdout.take() else { break };
+        let mut any = false;
+        for n in wanted.first..wanted.first + wanted.count {
+            if out.read_exact(&mut bytes).is_err() || !tell.say(Done::Still { turn, n, px: Arc::new(pixels(&bytes)) }) {
+                break;
             }
+            any = true;
+        }
+        if any {
+            break;
         }
     }
     if stage.wants(turn) {

@@ -439,7 +439,7 @@ fn xlip_preview() {
     (p.ready, p.ext) = (true, Tween::new(1.0, 0.1));
     app.xlip.panel = Some(p);
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) && app.xlip.panel.as_ref().is_some_and(|p| p.waves.is_none() || !p.seen()) {
+    while start.elapsed() < Duration::from_secs(20) && app.xlip.panel.as_ref().is_some_and(|p| p.waves().is_none() || !p.seen()) {
         std::thread::sleep(Duration::from_millis(20));
         app.on_xlip_readable();
     }
@@ -484,6 +484,27 @@ fn xlip_preview() {
             p.change_cut(|c| (c.way, c.to) = (Way::Fade, length * 0.5));
         }
     }
+    if std::env::var_os("XIQ_JOIN").is_some() {
+        // The others after it, the first of them at the front.
+        let (path, own) = p.own().unwrap();
+        let known = |c: &Kept| Some((c.path.clone(), p.found.get(&c.path)?.as_ref()?.0.clone()));
+        let others: Vec<_> = p.clips.iter().filter(|c| c.path != path).filter_map(known).collect();
+        p.change(|e, _| {
+            (*e).clone_from(&Edit::none(&own));
+            for (other, of) in &others {
+                e.append((&path, &own), other, of);
+            }
+        });
+        p.mark = Some((own.length, own.length * 2.0));
+        p.change(|e, _| {
+            e.swap((&path, &own), (own.length, own.length * 2.0), false);
+        });
+    }
+    let length = p.source().unwrap().length;
+    if std::env::var_os("XIQ_ADDING").is_some() {
+        p.adding = Some(Default::default());
+        [2, 1].into_iter().for_each(|k| p.pick_added(k));
+    }
     if p.tab == Tab::Picture {
         // XIQ_SHAPE: one of the shapes; XIQ_PICK: the part that is closer is picked.
         let shape = std::env::var("XIQ_SHAPE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -513,21 +534,25 @@ fn xlip_preview() {
     if let Some((a, b)) = std::env::var("XIQ_SPAN").ok().and_then(|v| v.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
         p.roll.put(Span(a, b), length);
     }
-    while let Some(batch) = p.reel.due(p.roll.to(length), length, (shape.strip.w, shape.strip.h)).filter(|_| start.elapsed() < Duration::from_secs(20)) {
-        let w = app.xlip.worker.as_ref().unwrap();
-        let turn = w.film(crate::services::xlip::film::Stills { path: p.reel.of.clone(), apart: reel::apart(batch.level, length), first: batch.first, count: batch.count });
-        p.reel.asked(turn, batch);
-        while p.reel.due(p.roll.to(length), length, (shape.strip.w, shape.strip.h)).is_none() && !p.reel.whole(p.roll.to(length), length, (shape.strip.w, shape.strip.h)) && start.elapsed() < Duration::from_secs(20) {
-            std::thread::sleep(Duration::from_millis(10));
-            for done in w.take() {
-                match done {
-                    Done::Still { turn, n, px } => p.reel.put(turn, n, px, p.roll.to(length), length),
-                    Done::Stills { turn } => p.reel.over(turn),
-                    _ => {}
-                }
+    let (w, size) = (app.xlip.worker.as_ref().unwrap(), (shape.strip.w, shape.strip.h));
+    p.renew(Some(w));
+    let seen = p.seen_of(p.roll.to(length), size.0);
+    while (p.heard.waits() || !p.reels.whole(&seen, size.1)) && start.elapsed() < Duration::from_secs(20) {
+        if let Some((path, length, batch)) = p.reels.due(&seen, size.1) {
+            let turn = w.film(crate::services::xlip::film::Stills { path: path.clone(), apart: reel::apart(batch.level, length), first: batch.first, count: batch.count });
+            p.reels.asked(path, turn, batch);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        for done in w.take() {
+            match done {
+                Done::Still { turn, n, px } => p.reels.put(turn, n, px, &seen),
+                Done::Stills { turn } => p.reels.over(turn),
+                Done::Waves { path, waves } => p.heard.put(path, waves),
+                _ => {}
             }
         }
     }
+    p.renew(None);
     if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
         p.pos.set(down);
     }
@@ -560,7 +585,7 @@ fn mixing(tracks: usize) -> (AppState, Source) {
     let path = p.path().unwrap().clone();
     let still = p.found[&path].as_ref().unwrap().1.clone();
     p.found.insert(path.clone(), Some((of.clone(), still)));
-    p.waves = Some((path, Arc::new(vec![vec![0.5; 600]; tracks])));
+    p.heard.put(path, Arc::new(vec![vec![0.5; 600]; tracks]));
     app.xlip_act(Tab::Sound.act());
     (app, of)
 }

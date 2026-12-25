@@ -383,7 +383,10 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
         return (page.items, page.hits);
     }
     player(&mut page, p, &shape);
-    share::column(&mut page, p, rules, shape.column, now);
+    match p.adding.as_ref().filter(|_| p.tab == Tab::Clips) {
+        Some(adding) => joining::column(&mut page, p, adding, shape.column),
+        None => share::column(&mut page, p, rules, shape.column, now),
+    }
     if p.tab == Tab::Clips {
         return (page.items, page.hits);
     }
@@ -496,14 +499,18 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     if !p.large {
         ruler(page, &of, shape);
     }
-    let path = &p.clips[p.sel].path;
     let span = shape.span(&of);
     page.panel(r, N::hover_tint(), 8.0);
-    if p.reel.of == *path {
-        page.items.push(Item::Film { rect: r, radius: 8.0, film: p.reel.film(span, of.length, (r.w, r.h)) });
+    let seen = p.seen_of(span, r.w);
+    for s in &seen {
+        if let Some(film) = p.reels.film(s, r.h) {
+            let radius = if seen.len() == 1 { 8.0 } else { 0.0 };
+            page.items.push(Item::Film { rect: Rect::new(r.x + s.x, r.y, s.w, r.h), radius, film });
+        }
     }
     let edit = p.edit(&of);
     let part = |a: f64, b: f64| shape.part(&of, a, b);
+    joining::names(page, &edit, part);
     let x = |t: f64| part(t, t).x;
     let out = [0, 0, 0, 175];
     page.panel(part(0.0, edit.start), out, 0.0);

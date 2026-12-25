@@ -111,6 +111,9 @@ pub fn tools(page: &mut Page, p: &Panel, r: Rect) {
         page.button(place(80), "End here", Act::EndHere, false);
         let split = p.edit(&of).split_at(p.looked_at()).is_some();
         page.button(place(60), if split { "Join" } else { "Split" }, Act::Split, false);
+        if p.tab == Tab::Edit {
+            page.button(place(86), "Add clip", Act::AddClips, false);
+        }
     }
     let mut right = r.right() + 8;
     let mut place = |w: u32| {

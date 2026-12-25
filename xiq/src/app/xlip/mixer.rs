@@ -98,7 +98,7 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
     let strip = shape.strip;
     let count = of.tracks.len().min(MOST) as u32;
     let step = ((bottom - top) / count.max(1)).min(LANE);
-    let waves = p.waves.as_ref().filter(|w| Some(&w.0) == p.path()).map(|w| w.1.clone());
+    let waves = p.waves();
     for (k, (name, voice)) in of.tracks.iter().zip(&edit.voices).take(MOST).enumerate() {
         let r = Rect::new(strip.x, top + k as u32 * step, strip.w, step - 4);
         if k == p.lane {

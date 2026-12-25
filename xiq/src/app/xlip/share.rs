@@ -84,6 +84,10 @@ fn heading(page: &mut Page, p: &Panel, clip: &Kept, days: Option<u64>, r: Rect) 
         Some(d) => about.push(format!("deleted in {d} days")),
         None => about.push(size(clip.bytes)),
     }
+    let others = p.edits.get(&clip.path).map_or(0, |e| e.others(&clip.path));
+    if others > 0 {
+        about.push(format!("and {others} more"));
+    }
     page.text(Rect::new(r.x, r.y + 26, r.w, 18), &about.join("  \u{b7}  "), N::dim(), 12.0, HAlign::Left);
     r.y + 26 + 18 + 12
 }
