@@ -361,11 +361,12 @@ impl AppState {
             // Out of the dock's face, or the screen edge.
             let edge = if on_dock[j] { WIN_W } else { win_w };
             let lead = edge - ext_w;
+            let past = if on_dock[j] { 0.0 } else { crate::ui::render::deco::PAST };
             let shape = Item::SideDrop {
-                edge: edge as f32,
+                edge: edge as f32 + past,
                 top: top as f32,
                 h: c.h as f32,
-                ext: ext_w as f32,
+                ext: ext_w as f32 + past,
                 fillet: F as f32,
                 radius: card::RADIUS,
                 color: bg,

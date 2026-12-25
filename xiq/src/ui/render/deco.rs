@@ -69,6 +69,11 @@ pub struct Open {
     pub top_row: u32,
 }
 
+/// How far a shape goes on past the surface's end at the right or the bottom
+/// of the screen. Drawn at a size like 125 % a body may end within the last
+/// pixel, which would be thinner than the rest, and an edge with a line.
+pub const PAST: f32 = 1.0;
+
 impl Open {
     pub const NONE: Open = Open { top: false, right: false, bottom: false, left: false, top_row: 0 };
     pub const TOP: Open = Open { top: true, right: false, bottom: false, left: false, top_row: 0 };

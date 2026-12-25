@@ -136,13 +136,13 @@ impl Stand {
         let (fillet, radius) = (FLARE as f32, ROUND);
         let card = |radius| Item::Card { x, y, w, h, fillet: 0.0, top_radius: radius, radius, color };
         match self.spot.place {
-            Place::Full => card(0.0),
+            Place::Full => Item::Card { x, y, w: w + deco::PAST, h: h + deco::PAST, fillet: 0.0, top_radius: 0.0, radius: 0.0, color },
             Place::Middle => card(radius),
             _ if self.spot.off => card(radius),
-            Place::Bottom => Item::Rise { x, bottom: y + h, w, ext: h, fillet, radius, color },
+            Place::Bottom => Item::Rise { x, bottom: y + h + deco::PAST, w, ext: h + deco::PAST, fillet, radius, color },
             Place::Top => Item::Droplet { x, y, w, ext: h, fillet, radius, color },
             Place::Left => Item::SideDrop { edge: x, top: y, h, ext: w, fillet, radius, color, left: true },
-            Place::Right => Item::SideDrop { edge: x + w, top: y, h, ext: w, fillet, radius, color, left: false },
+            Place::Right => Item::SideDrop { edge: x + w + deco::PAST, top: y, h, ext: w + deco::PAST, fillet, radius, color, left: false },
         }
     }
 
@@ -411,6 +411,37 @@ mod tests {
             }
             let [x, y, w, h] = s.input(500, 0.5)[0];
             assert_eq!((x as u32, y as u32, w as u32, h as u32), (half.x, half.y, half.w, half.h));
+        }
+    }
+
+    /// Whatever size it is drawn at, its last pixels at the screen's edge are
+    /// as those further in: no line, and nothing thinner.
+    #[test]
+    fn a_panel_runs_into_its_edge_at_any_size() {
+        use crate::app::up;
+        use crate::config::border::Line;
+        use crate::ui::render::deco::{Cache, Deco};
+        use crate::ui::render::fb::Buf;
+        let fonts = crate::widgets::tests::fonts();
+        let deco = Deco { line: Some(Line { from: [255; 4], to: [255; 4], width: 2.0 }), ..Default::default() };
+        for (place, scale, more) in [Place::Bottom, Place::Right, Place::Full].into_iter().flat_map(|p| [1.0f32, 1.1, 1.25, 1.5, 1.75].map(|s| (p, s))).flat_map(|(p, s)| (0..4).map(move |m| (p, s, m))) {
+            let s = Stand::new(place, 200 + more, 160 + more);
+            let (w, h) = (up(s.surface().0, scale), up(s.surface().1, scale));
+            let mut px = vec![0u32; (w * h) as usize];
+            let mut b = Buf::new(&mut px, w, h, w).with_scale(scale);
+            let (shape, mut cache) = ([s.shape(s.h, 1.0)], Cache::default());
+            cache.under(&mut b, &shape, deco, s.open(), &fonts);
+            crate::ui::scene::CpuRenderer::new(&fonts).render(&shape, &mut b);
+            cache.over(&mut b, deco);
+            let at = |x: u32, y: u32| px[(y * w + x) as usize];
+            let inside = at(w / 2, h / 2);
+            assert!(inside != 0);
+            if place != Place::Right {
+                assert_eq!([1, 2, 3].map(|n| at(w / 2, h - n)), [inside; 3], "{place:?} at {scale}, {more} more: bottom");
+            }
+            if place != Place::Bottom {
+                assert_eq!([1, 2, 3].map(|n| at(w - n, h / 2)), [inside; 3], "{place:?} at {scale}, {more} more: right");
+            }
         }
     }
 

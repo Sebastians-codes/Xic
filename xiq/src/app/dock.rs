@@ -766,10 +766,10 @@ impl AppState {
         // launcher and notifications.
         let bg = N::bar_bg();
         let shape = match edge {
-            Edge::Bottom => Item::Rise { x: F as f32, bottom: h as f32, w: len as f32, ext: ext_px, fillet: F as f32, radius: 18.0, color: bg },
+            Edge::Bottom => Item::Rise { x: F as f32, bottom: h as f32 + crate::ui::render::deco::PAST, w: len as f32, ext: ext_px + crate::ui::render::deco::PAST, fillet: F as f32, radius: 18.0, color: bg },
             Edge::Top => Item::Droplet { x: F as f32, y: 0.0, w: len as f32, ext: ext_px, fillet: F as f32, radius: 18.0, color: bg },
             Edge::Left => Item::SideDrop { edge: 0.0, top: F as f32, h: len as f32, ext: ext_px, fillet: F as f32, radius: 18.0, color: bg, left: true },
-            Edge::Right => Item::SideDrop { edge: w as f32, top: F as f32, h: len as f32, ext: ext_px, fillet: F as f32, radius: 18.0, color: bg, left: false },
+            Edge::Right => Item::SideDrop { edge: w as f32 + crate::ui::render::deco::PAST, top: F as f32, h: len as f32, ext: ext_px + crate::ui::render::deco::PAST, fillet: F as f32, radius: 18.0, color: bg, left: false },
         };
         // Icons at their final places (uncovered by the roll).
         let mut items = vec![shape];
