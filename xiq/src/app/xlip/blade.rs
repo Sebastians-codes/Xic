@@ -109,7 +109,8 @@ impl AppState {
     pub(super) fn split_here(&mut self) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let Some(of) = p.source() else { return };
-        let (at, edit) = (p.looked_at(), p.edit(&of));
+        let edit = p.edit(&of);
+        let at = p.on_beat(&edit, p.looked_at());
         if matches!(p.pick, Pick::Part(..) | Pick::Cut(_)) {
             p.pick = Pick::Nothing;
         }

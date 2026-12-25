@@ -3,7 +3,7 @@
 
 use super::view::{Page, Shape};
 use super::*;
-use crate::services::xlip::song::{File, FADES, MOST};
+use crate::services::xlip::song::{File, BEATS, FADES, MOST};
 use crate::ui::render::film::Bars;
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{HAlign, Item};
@@ -155,6 +155,7 @@ impl AppState {
                 p.change_song(|e, k| e.songs[k].fade = stepped(&FADES, Some(e.songs[k].fade), up).unwrap_or(0));
                 self.replay();
             }
+            Act::SongBeats(k) => p.change_song(|e, n| e.songs[n].beats = k.min(BEATS.len() as u8 - 1)),
             _ => {}
         }
     }

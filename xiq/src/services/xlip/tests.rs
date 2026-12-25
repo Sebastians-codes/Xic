@@ -186,7 +186,7 @@ fn a_copy_has_the_voices_that_are_on_each_as_loud_as_it_is_set() {
     assert!(make_it.status().unwrap().success());
     let of = probe(&path).unwrap();
     assert!(of.plain && of.tracks.len() == 3, "{of:?}");
-    let waves = sound::listen(&path, &of).waves;
+    let waves = sound::listen(&path, &of, false).waves;
     // An eighth of the loudest there is, in every part.
     assert!(waves.len() == 3 && waves.iter().flatten().all(|w| (0.4..0.7).contains(w)), "{waves:?}");
     let mut edit = Edit::none(&of);
@@ -249,7 +249,7 @@ fn joined_clips_are_equally_loud_in_the_copy_and_while_it_plays() {
     edit.listen();
     let loud: Vec<f32> = edit.shots.iter().map(|s| s.loud.as_ref().unwrap()[0]).collect();
     assert!((loud[0] - loud[1] - 20.0).abs() < 1.0, "{loud:?}");
-    assert_eq!(sound::listen(&files[1], &own).loud[..], loud[1..]);
+    assert_eq!(sound::listen(&files[1], &own, false).loud[..], loud[1..]);
     for (even, apart) in [(true, 0.0), (false, 20.0)] {
         edit.even = even;
         let to = dir.join("made.mp4");
@@ -531,6 +531,20 @@ fn a_song_is_heard_where_it_was_put_in_the_copy_and_while_it_plays() {
 }
 
 #[test]
+fn a_song_is_listened_to_for_its_beats_and_a_clip_is_not() {
+    let dir = dir("beats");
+    let song = dir.join("a song.flac");
+    let mut make_it = command("ffmpeg");
+    make_it.args(["-loglevel", "error", "-f", "lavfi", "-i", "aevalsrc='0.7*sin(120*PI*t)*exp(-20*mod(t,0.5))':s=44100:d=20"]).arg(&song);
+    assert!(make_it.status().unwrap().success());
+    let (of, _) = song::alone(&song).unwrap();
+    let beats = sound::listen(&song, &of, true).beats;
+    assert!(beats.len() == 40 && beats.iter().enumerate().all(|(k, b)| (b - k as f32 / 2.0).abs() < 0.02), "{beats:?}");
+    assert!(sound::listen(&song, &of, false).beats.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn songs_that_overlap_are_as_loud_together_as_one() {
     let dir = dir("crossfade");
     let path = dir.join("clip.mp4");
@@ -541,7 +555,7 @@ fn songs_that_overlap_are_as_loud_together_as_one() {
         let mut ask = command("ffmpeg");
         ask.args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", &format!("aevalsrc='0.4*sin(2*PI*t*{hertz})':d=6:s=48000")]).arg(&song);
         output(ask).unwrap();
-        edit.songs.push(song::Song { path: song, length: 6.0, from, to, skip: 0.0, volume: 100, fade: 0 });
+        edit.songs.push(song::Song { path: song, length: 6.0, from, to, skip: 0.0, volume: 100, fade: 0, beats: 2 });
     }
     let to = dir.join("copy.mp4");
     make(&path, &edit, &to);

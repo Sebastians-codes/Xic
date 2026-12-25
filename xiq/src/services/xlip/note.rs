@@ -152,7 +152,7 @@ impl Note {
             && e.texts.iter().all(|t| within(t.from, t.to) && share(t.x) && share(t.y) && (t.look as usize) < LOOKS.len() && (t.colour as usize) < COLOURS.len() && title::SIZES.contains(&t.size))
             && RATES.contains(&e.rate)
             && e.songs.len() <= song::MOST
-            && e.songs.iter().all(|s| s.length > 0.0 && s.skip >= 0.0 && 0.0 <= s.from && s.from < s.to)
+            && e.songs.iter().all(|s| (s.beats as usize) < song::BEATS.len() && s.length > 0.0 && s.skip >= 0.0 && 0.0 <= s.from && s.from < s.to)
     }
 }
 
@@ -184,11 +184,11 @@ fn to_voice(v: &Value) -> Option<Voice> {
 }
 
 fn song(s: &Song) -> Option<Value> {
-    Some(json!({ "path": s.path.to_str()?, "length": s.length, "from": s.from, "to": s.to, "skip": s.skip, "volume": s.volume, "fade": s.fade }))
+    Some(json!({ "path": s.path.to_str()?, "length": s.length, "from": s.from, "to": s.to, "skip": s.skip, "volume": s.volume, "fade": s.fade, "beats": s.beats }))
 }
 
 fn to_song(v: &Value) -> Option<Song> {
-    Some(Song { path: v["path"].as_str()?.into(), length: number(v, "length")?, from: number(v, "from")?, to: number(v, "to")?, skip: number(v, "skip")?, volume: count(v, "volume")?, fade: count(v, "fade")? })
+    Some(Song { path: v["path"].as_str()?.into(), length: number(v, "length")?, from: number(v, "from")?, to: number(v, "to")?, skip: number(v, "skip")?, volume: count(v, "volume")?, fade: count(v, "fade")?, beats: small(v, "beats")? })
 }
 
 /// All of a list, or nothing if one of it cannot be read.

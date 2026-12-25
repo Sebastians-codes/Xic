@@ -86,7 +86,8 @@ services/     talking to the system
                 sound.rs (waveforms, playing), pulled.rs (parts and cuts that
                 are pulled), pasted.rs (copies that are only pasted),
                 note.rs (an edit as a file), level.rs (joined clips made
-                equally loud), store.rs, the worker running ffmpeg
+                equally loud), beat.rs (where a song's beats are),
+                store.rs, the worker running ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -590,6 +591,13 @@ together. How loud they are is measured as the file is listened to for its
 waveform, and is kept with the shot; what a copy still lacks is measured before
 it is made. The player and a copy get it from the same graph (`Edit::track`).
 
+A song is also listened to for its beats (`beat.rs`), which are drawn on its
+lane where they can be told apart, and which what is pulled keeps to where no
+edge is near (`app/xlip/beats.rs`). The song goes on at its own pace: only what
+comes before a cut says when that is heard, so the end of what is cut out keeps
+to none. B pressed as it plays splits on the beat. A song that goes very fast is
+often counted at half of that: `Song::beats` says how many are kept to.
+
 What was done is written down as it changes, once the button is let go
 (`Panel::keep_works`): a file for each clip and each project under
 `~/.local/state/xiq/xlip` (`services/xlip/note.rs`), by a thread that is there
@@ -601,7 +609,8 @@ which stands where a clip's path does: as a card, for what was done and can be
 undone. What video that is about only `Panel::own` and `by_itself` say, so
 never open `Panel::path` as one. Left with a single clip it ends, and what was
 done is the clip's. A file that is gone is left out of what is shown, but not of
-what is written: its disk may be back tomorrow. No rule deletes a clip that a
+what is written (`Works::lacking`): its disk may be back tomorrow. Only what the
+user changes in such a project is written over it. No rule deletes a clip that a
 project needs, nor any at all while a project cannot be read (`Works::needed`).
 
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to

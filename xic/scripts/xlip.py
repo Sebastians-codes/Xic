@@ -40,7 +40,7 @@ DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
 TILE = (800, 700)
 NEXT_CARD = at(420, 165)
-CTRL = 29
+CTRL, SHIFT = 29, 42
 F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 B, J, P, T = 48, 36, 25, 20
 # Before the lane of the music, with one track or none.
@@ -760,6 +760,48 @@ class Xlip:
         for path in [*mine, *made]:
             os.remove(path)
 
+    def beats(self):
+        """A cut made by key as a song plays is on its beat, and the keys go
+        from one to the next."""
+        music = f"{os.environ['HOME']}/Music"
+        os.makedirs(music, exist_ok=True)
+        beat = "aevalsrc='0.7*sin(120*PI*t)*exp(-20*mod(t,0.5))':d=20"
+        song = f"{music}/a beat.flac"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", beat, song], check=True, timeout=20)
+        mine = again(self.folder, 18)
+        self.open()
+        for key in (E, HOME):
+            self.keys.tap(key)
+            time.sleep(0.5)
+        self.click(ADD_MUSIC)
+        time.sleep(0.6)
+        for key in (B, E, A, T, e2e.ENTER):
+            self.keys.tap(key)
+        time.sleep(1.5)
+        self.shot("beats")
+        self.keys.tap(e2e.SPACE)
+        time.sleep(1.9)
+        self.keys.tap(B)
+        time.sleep(0.6)
+        self.keys.tap(e2e.SPACE)
+        self.keys.tap(HOME)
+        self.keys.key(SHIFT, 1)
+        for _ in range(2):
+            self.keys.tap(DOWN)
+        self.keys.key(SHIFT, 0)
+        self.keys.tap(B)
+        time.sleep(0.5)
+        self.shot("beats-cut")
+        note = f"{os.environ['XDG_STATE_HOME']}/xiq/xlip/clips/{os.path.basename(mine[-1])}.json"
+        cuts = [cut["from"] for cut in json.load(open(note))["cuts"]]
+        print(f"      cut at {cuts}")
+        if len(cuts) != 2 or abs(cuts[0] - 1) > 0.03 or cuts[1] < 1.2 or any(abs(at * 2 - round(at * 2)) > 0.06 for at in cuts):
+            raise e2e.Failed(f"cut at {cuts}")
+        self.session.done("cut on the beat, as it played and by the keys")
+        self.leave()
+        for path in [*mine, song]:
+            os.remove(path)
+
     def kept(self):
         """Two clips joined are there, and as they were, after the shell was
         killed, one as loud as the other; and deleting that leaves the clips."""
@@ -1143,7 +1185,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "moved", "kept", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "kept", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

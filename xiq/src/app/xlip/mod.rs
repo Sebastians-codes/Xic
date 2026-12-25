@@ -6,6 +6,7 @@
 //! Closed, it is a few settings in memory, and the rules for deleting looked
 //! at now and then if the user has set any.
 
+mod beats;
 mod blade;
 mod blocks;
 mod drag;
@@ -429,7 +430,8 @@ impl Panel {
     }
 
     /// `at`, or the edge of something near it on a `track`: of the clip, of a
-    /// part of it, or where it was being looked at. Not `but`, which moves.
+    /// part of it, or where it was being looked at; else a beat of the music.
+    /// Not `but`, which moves.
     fn snapped(&self, at: f64, track: Rect, but: &[f64]) -> Option<f64> {
         let of = self.source()?;
         let edit = self.edit(&of);
@@ -442,7 +444,7 @@ impl Panel {
         }
         edges.retain(|e| !but.iter().any(|b| (b - e).abs() < 1e-9));
         let nearest = edges.into_iter().min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))?;
-        ((nearest - at).abs() <= near).then_some(nearest)
+        if (nearest - at).abs() <= near { Some(nearest) } else { self.beat_near(&edit, &of, at, track) }
     }
 
     fn rows(&self) -> Grid {
@@ -1763,7 +1765,7 @@ impl AppState {
             Act::Crop | Act::AddZoom | Act::Shape(_) | Act::Whole | Act::FrameBy(_) | Act::Ease(_) | Act::BlockGone => self.frame_act(act),
             Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice | Act::Even => self.join_act(act),
             Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) => self.text_act(act),
-            Act::AddMusic | Act::NoMusic | Act::Song(_) | Act::Listen(_) | Act::SongLevel(_) | Act::SongSkip(_) | Act::SongFade(_) => self.song_act(act),
+            Act::AddMusic | Act::NoMusic | Act::Song(_) | Act::Listen(_) | Act::SongLevel(_) | Act::SongSkip(_) | Act::SongFade(_) | Act::SongBeats(_) => self.song_act(act),
             other => self.edit_clip(other),
         }
         self.picked();

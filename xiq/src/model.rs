@@ -255,6 +255,8 @@ pub enum ClipAct {
     SongLevel(bool),
     SongSkip(bool),
     SongFade(bool),
+    /// Which of its beats cuts keep to.
+    SongBeats(u8),
     /// What comes and goes, on its lane: a free place there, one of them, its
     /// start or end, and the one picked taken out.
     Blocks(ClipLane),

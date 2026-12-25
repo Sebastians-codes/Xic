@@ -122,13 +122,13 @@ impl Panel {
             (self.heard.clip, self.heard.shots, self.heard.joined) = (path.clone(), shots.clone(), None);
             self.heard.songs = names;
         }
-        let all = std::iter::once((path, own.clone())).chain(shots.iter().map(|s| (s.path.clone(), (*s.of).clone())));
+        let all = std::iter::once((path, own.clone(), false)).chain(shots.iter().map(|s| (s.path.clone(), (*s.of).clone(), false)));
         // (Of a song only how long it is matters.)
-        let song = |(path, length)| (path, Source { length, tracks: vec!["Music".into()], ..own.clone() });
+        let song = |(path, length)| (path, Source { length, tracks: vec!["Music".into()], ..own.clone() }, true);
         let all = all.chain(songs.into_iter().map(song));
-        for (path, of) in all.filter(|a| !a.1.tracks.is_empty()) {
+        for (path, of, song) in all.filter(|a| !a.1.tracks.is_empty()) {
             if let Some(w) = worker.filter(|_| self.heard.asked.insert(path.clone())) {
-                w.hear(path, of);
+                w.hear(path, of, song);
             }
         }
         let edit = self.path().and_then(|p| self.works.edits.get(p)).filter(|_| !shots.is_empty());
@@ -419,7 +419,7 @@ mod tests {
         p.change(|e, _| {
             e.append((&path, &own), &other, &own);
         });
-        let sound = |high: f32, loud: f32| Sound { waves: Arc::new(vec![vec![high; 6000]]), loud: [loud].into() };
+        let sound = |high: f32, loud: f32| Sound { waves: Arc::new(vec![vec![high; 6000]]), loud: [loud].into(), beats: [].into() };
         p.heard.put(path.clone(), sound(0.25, -16.0));
         p.heard.put(other, sound(0.75, -16.0));
         assert!(p.renew(None), "how loud they are is new");

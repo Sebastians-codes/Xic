@@ -15,6 +15,10 @@ use super::voice::Voice;
 pub const MOST: usize = 6;
 /// How long it can take to come and to go, in tenths of a second.
 pub const FADES: [u32; 7] = [0, 2, 5, 10, 20, 30, 50];
+/// None of a song's beats, every second, each, or one more between any two:
+/// what goes very fast is often counted at half of that, and the other way
+/// round.
+pub const BEATS: [&str; 4] = ["Off", "\u{bd}\u{d7}", "1\u{d7}", "2\u{d7}"];
 /// No shorter, in seconds.
 const LEAST: f64 = 0.2;
 /// How long one gives way to the next that is put there, in seconds.
@@ -41,6 +45,8 @@ pub struct Song {
     pub volume: u32,
     /// In tenths of a second, at either end.
     pub fade: u32,
+    /// Which of its beats cuts keep to, one of `BEATS`.
+    pub beats: u8,
 }
 
 /// Where the moments of a clip are in what is made of it.
@@ -167,6 +173,21 @@ impl Edit {
         Slopes { comes: comes.unwrap_or(own), goes: goes.unwrap_or(own), lasts: end - start }
     }
 
+    /// Where in the clip those beats of the song `k` are heard that are to be
+    /// kept to, of those `found` in its file.
+    pub fn beats(&self, course: &Course, k: usize, found: &[f32]) -> Vec<f64> {
+        let (song, (start, end)) = (&self.songs[k], self.songs[k].span(course));
+        let between = |n: usize| Some((found[n] + found.get(n + 1)?) / 2.0);
+        let all: Vec<f32> = match song.beats {
+            0 => Vec::new(),
+            1 => found.iter().copied().step_by(2).collect(),
+            2 => found.to_vec(),
+            _ => (0..found.len()).flat_map(|n| std::iter::once(found[n]).chain(between(n))).collect(),
+        };
+        let heard = all.into_iter().map(|b| start + b as f64 - song.skip).filter(|t| (start..end).contains(t));
+        heard.filter_map(|t| course.place(t)).collect()
+    }
+
     /// Puts the song at `path` where the clip is at `from`, for as long as it
     /// is and there is room; another that is heard there gives way to it, and
     /// it to one that comes. Where that one has only just begun, it comes
@@ -200,7 +221,7 @@ impl Edit {
                 }
             }
         }
-        let mut song = Song { path: path.into(), length, from, to: of.length, skip: 0.0, volume: 60, fade: 10 };
+        let mut song = Song { path: path.into(), length, from, to: of.length, skip: 0.0, volume: 60, fade: 10, beats: 2 };
         song.to = song.over(&course, from).unwrap_or(of.length);
         if let Some(next) = self.songs.iter().filter(|s| s.from > from && s.from < song.to).min_by(|a, b| a.from.total_cmp(&b.from)) {
             let (start, end) = next.span(&course);

@@ -273,6 +273,7 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (sort, r): (
         let ink = if picked { N::on_accent() } else { N::fg_on(&[fill]) };
         if sort == Sort::Songs {
             music::wave(page, p, of, shape, k, at, ink);
+            beats::draw(page, p, of, shape, k, at, ink);
         }
         if at.w >= 44 {
             page.text(Rect::new(at.x + 12, at.y, at.w - 24, at.h), &sort.name(&edit, k), ink, if at.h < 16 { 10.0 } else { 12.0 }, HAlign::Center);

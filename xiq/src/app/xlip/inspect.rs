@@ -6,6 +6,7 @@ use super::mixer::Picked;
 use super::view::{size, title, Page};
 use super::*;
 use crate::services::xlip::frame::SHAPES;
+use crate::services::xlip::song::BEATS;
 use crate::ui::scene::HAlign;
 
 /// How high what is set on one line is.
@@ -118,7 +119,7 @@ pub fn column(page: &mut Page, p: &Panel, r: Rect) {
         Pick::Frame => frame(l, &edit),
         Pick::Block(Sort::Zooms, k) => zoom(l, &edit, k),
         Pick::Block(Sort::Texts, k) => edit.texts.get(k).into_iter().for_each(|text| written(l, p, text)),
-        Pick::Block(Sort::Songs, k) => song(l, &edit, k),
+        Pick::Block(Sort::Songs, k) => song(l, p, &edit, k),
         Pick::Sound(q) => sound(l, p, &edit, &of, q),
         Pick::Track(k) => track(l, &edit, &of, k),
     }
@@ -232,13 +233,17 @@ fn zoom(l: &mut Lines, edit: &Edit, k: usize) {
     l.hint("or a corner of it to go closer.");
 }
 
-fn song(l: &mut Lines, edit: &Edit, k: usize) {
+fn song(l: &mut Lines, p: &Panel, edit: &Edit, k: usize) {
     let Some(song) = edit.songs.get(k) else { return };
     let skip = song.skip.round() as u64;
     l.head(&song.name(), &format!("Music, {:.1} s", song.to - song.from));
     l.stepper("Volume", &format!("{}%", song.volume), Act::SongLevel);
     l.stepper("Starts at", &format!("{}:{:02}", skip / 60, skip % 60), Act::SongSkip);
     l.stepper("Fades in and out", &tenths(song.fade), Act::SongFade);
+    if p.found_in(song).is_some_and(|b| !b.is_empty()) {
+        let at = l.labelled("Snap to its beats", 160);
+        l.page.choices(at, &choices(BEATS.iter().map(|b| b.to_string()), Act::SongBeats), Some(song.beats as usize));
+    }
     l.buttons(&[("Remove", Act::BlockGone, false)]);
     l.hint("Drag it over another song and");
     l.hint("one fades into the other.");

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use super::command;
+use super::{beat, command};
 use super::edit::{Edit, Source};
 use super::level::{self, Loud};
 use super::shots::Shot;
@@ -44,21 +44,27 @@ fn bars(samples: &[i16], count: usize) -> Vec<f32> {
 pub struct Sound {
     pub waves: Waves,
     pub loud: Loud,
+    /// Where the beats of a song are, in seconds.
+    pub beats: Arc<[f32]>,
 }
 
-/// Listens to all of the file at `clip`.
-pub fn listen(clip: &Path, of: &Source) -> Sound {
+/// Listens to all of the file at `clip`, and for the beats of a `song`.
+pub fn listen(clip: &Path, of: &Source, song: bool) -> Sound {
+    let mut beats = Vec::new();
     let count = ((of.length * FINE) as usize).clamp(1, PARTS);
-    let track = |k: usize| {
+    let mut track = |k: usize| {
         let mut ask = command("ffmpeg");
         ask.args(["-nostdin", "-hide_banner", "-nostats", "-i"]).arg(clip);
-        ask.args(["-map", &format!("0:a:{k}"), "-af", "ebur128=framelog=quiet", "-ac", "1", "-ar", "12000", "-f", "s16le", "pipe:1"]).stderr(Stdio::piped());
+        ask.args(["-map", &format!("0:a:{k}"), "-af", "ebur128=framelog=quiet", "-ac", "1", "-ar", &beat::RATE.to_string(), "-f", "s16le", "pipe:1"]).stderr(Stdio::piped());
         let (bytes, said) = ask.output().map(|done| (done.stdout, done.stderr)).unwrap_or_default();
         let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+        if song && k == 0 {
+            beats = beat::beats(&samples);
+        }
         (bars(&samples, count), level::told(&String::from_utf8_lossy(&said)))
     };
-    let (waves, loud): (Vec<_>, Vec<_>) = (0..of.tracks.len().min(MOST)).map(track).unzip();
-    Sound { waves: Arc::new(waves), loud: loud.into() }
+    let (waves, loud): (Vec<_>, Vec<_>) = (0..of.tracks.len().min(MOST)).map(&mut track).unzip();
+    Sound { waves: Arc::new(waves), loud: loud.into(), beats: beats.into() }
 }
 
 /// The waves of a clip of several files, each `of` which has its own, and is

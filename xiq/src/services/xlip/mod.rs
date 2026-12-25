@@ -2,6 +2,7 @@
 //! of it, playing it and making copies. ffmpeg, run as a program, reads and
 //! writes the video. There while xlip is open or a copy is being made.
 
+pub mod beat;
 pub mod edit;
 pub mod film;
 pub mod frame;
@@ -273,7 +274,8 @@ impl Tell {
 
 enum Job {
     Look(Vec<PathBuf>),
-    Listen(PathBuf, Source),
+    /// To what is a song, or not.
+    Listen(PathBuf, Source, bool),
 }
 
 /// What is to be played: of the clip at `path`, from `at` on.
@@ -336,8 +338,8 @@ impl Worker {
                             }
                         }
                     }
-                    Job::Listen(path, of) => {
-                        let sound = sound::listen(&path, &of);
+                    Job::Listen(path, of, song) => {
+                        let sound = sound::listen(&path, &of, song);
                         telling.say(Done::Heard { path, sound });
                     }
                 }
@@ -378,8 +380,9 @@ impl Worker {
         let _ = self.jobs.send(Job::Look(paths));
     }
 
-    pub fn hear(&self, path: PathBuf, of: Source) {
-        let _ = self.jobs.send(Job::Listen(path, of));
+    /// Finds out all about the sound of a file, which may be a `song`.
+    pub fn hear(&self, path: PathBuf, of: Source, song: bool) {
+        let _ = self.jobs.send(Job::Listen(path, of, song));
     }
 
     /// Looks for the user's songs.
