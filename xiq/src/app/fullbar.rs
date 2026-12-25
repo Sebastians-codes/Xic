@@ -99,7 +99,7 @@ impl AppState {
         self.place_popup(i, icon, room, qh);
     }
 
-    pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, h: u32, style: u8) {
+    pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, style: u8) {
         let sw = if self.outs[i].screen_w > 0 { self.outs[i].screen_w } else { w };
         let name = self.outs[i].name.clone();
         let prefs = self.bar_prefs.of(&name);
@@ -192,7 +192,7 @@ impl AppState {
         let changed = if shift == 0 && out.bar.prev_slide == Some(0) {
             match crate::ui::scene::damage(&out.bar.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if out.bar.input.as_ref() == Some(&input) && out.bar.settled() => {
+                None if out.bar.input.as_ref() == Some(&input) => {
                     out.bar.change = Change::Nothing; // identical frame: skip
                     return;
                 }
@@ -202,15 +202,7 @@ impl AppState {
             None
         };
         // (Blur behind the shapes, slid up with them.)
-        let frost = out.bar.frost(frost_theme, &shapes, w, h, fonts).map(|traced| {
-            traced
-                .into_iter()
-                .filter_map(|[x, y, rw, rh]| {
-                    let (y0, y1) = ((y - shift as i32).max(0), y + rh - shift as i32);
-                    (y1 > y0).then_some([x, y0, rw, y1 - y0])
-                })
-                .collect::<Vec<_>>()
-        });
+        let frost = out.bar.frost_slid(frost_theme, &shapes, shift, fonts);
         out.bar.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline / shadow: the top and the ends of a bar that doesn't float
         // lie on the screen edge.

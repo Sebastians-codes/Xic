@@ -900,7 +900,7 @@ impl AppState {
         let input = vec![[m as i32, m as i32, W as i32, h as i32]];
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
                 match veiled || moved {
                     true => d.surf.recommit(qh, sid(i, Kind::Settings)),
                     false => d.surf.change = Change::Nothing,
@@ -909,7 +909,7 @@ impl AppState {
             }
             None => None,
         };
-        let frost = frosted.then(|| crate::app::rounded_rects(m as i32, m as i32, W as i32, h as i32, 20.0, 20.0));
+        let frost = d.surf.frost(frosted, &items[..1], fonts);
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let deco = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();

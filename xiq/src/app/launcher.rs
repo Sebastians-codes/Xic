@@ -275,7 +275,6 @@ impl AppState {
             return;
         }
         let g = view::Geom::for_screen(self.outs[i].screen(), &self.panels);
-        let (w, h) = g.stand.surface();
         self.place_launcher(i, g, qh);
         let (rolled, shows) = g.stand.comes(self.l_ext.value(), self.fade_mgr.is_some());
         let anim = view::Anim { ext: rolled, body_h: self.l_body.value(), sel: self.l_sel.value() };
@@ -326,7 +325,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.surf.settled() => {
+                None if d.surf.input.as_ref() == Some(&input) => {
                     match veiled || kb_change {
                         true => d.surf.recommit(qh, sid(i, Kind::Launcher)),
                         false => d.surf.change = Change::Nothing,
@@ -338,7 +337,7 @@ impl AppState {
             }
         };
         // Frosted with the bar's look: blur behind the risen body.
-        let frost = d.surf.frost(frost_theme, &items[..1.min(items.len())], w, h, fonts);
+        let frost = d.surf.frost(frost_theme, &items[..1.min(items.len())], fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline / shadow (Settings → Theme); the shadow goes under the panel.
         let deco = N::chrome_deco();

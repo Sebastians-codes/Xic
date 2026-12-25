@@ -483,7 +483,7 @@ impl AppState {
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             _ if keys_change => None, // (it rides on this commit)
             Some(r) => Some(r),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
                 d.surf.change = Change::Nothing;
                 return;
             }

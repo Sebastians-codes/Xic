@@ -515,7 +515,6 @@ impl AppState {
             return;
         }
         let Some(stand) = self.carousel.as_ref().map(|c| c.stand(self.panels.spot(Which::Picker), self.outs[i].screen())) else { return };
-        let (w, h) = stand.surface();
         let body = stand.body();
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
@@ -594,7 +593,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.surf.settled() => {
+                None if d.surf.input.as_ref() == Some(&input) => {
                     match veiled {
                         true => d.surf.recommit(qh, sid(i, Kind::Carousel)),
                         false => d.surf.change = Change::Nothing,
@@ -604,7 +603,7 @@ impl AppState {
                 None => None,
             }
         };
-        let frost = d.surf.frost(frost_theme, &items[..1], w, h, fonts);
+        let frost = d.surf.frost(frost_theme, &items[..1], fonts);
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         let inner = Rect::new(body.x + PAD - 4, body.y, body.w - 2 * PAD + 8, body.h);
         let bg = crate::ui::render::fb::premul(N::bar_bg());

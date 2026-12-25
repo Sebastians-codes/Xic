@@ -1014,7 +1014,7 @@ impl AppState {
         let (Some(fonts), Some(shm), Some(comp)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref()) else { return };
         let d = outs[i].drop_mut(wk);
         // Traced from the card itself (the detach morph's fillets too).
-        let frost = d.surf.frost(frosted, &items[..1.min(items.len())], room.w, room.h, fonts);
+        let frost = d.surf.frost(frosted, &items[..1.min(items.len())], fonts);
         if d.surf.request_map() {
             return;
         }
@@ -1031,7 +1031,7 @@ impl AppState {
             _ if new_deco => None,
             Some(r) => Some(r), // (`present` covers the shadow's reach around it)
             None if new_blur => Some(Rect::new(0, 0, 0, 0)),
-            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
+            None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
                 match veiled {
                     true => d.surf.recommit(qh, sid(i, wk)),
                     false => d.surf.change = Change::Nothing,

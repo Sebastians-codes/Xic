@@ -436,7 +436,7 @@ impl AppState {
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &flat, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
+                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
                     d.surf.change = Change::Nothing;
                     return;
                 }
@@ -448,7 +448,7 @@ impl AppState {
         // (Over the whole surface: the shapes sit one shadow margin right —
         // traced over the cards' width alone, their last `m` px along the
         // screen edge went unblurred.)
-        let frost = d.surf.frost(frosted, &shapes, g.w, g.h, fonts);
+        let frost = d.surf.frost(frosted, &shapes, fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline (Settings → Theme); the cards grow out of the screen's
         // right edge: none along it.

@@ -430,31 +430,32 @@ fn bbox_of(m: &[u8], w: u32, h: u32) -> Option<BBox> {
     bb
 }
 
+/// The shapes, see-through or not, as solid ones: to tell what they cover.
+pub fn opaque(shapes: &[Item]) -> Vec<Item> {
+    let mut shapes = shapes.to_vec();
+    for it in &mut shapes {
+        match it {
+            Item::Notch { color, .. }
+            | Item::Droplet { color, .. }
+            | Item::Card { color, .. }
+            | Item::Rise { color, .. }
+            | Item::Hang { color, .. }
+            | Item::SideDrop { color, .. }
+            | Item::Curved { color, .. } => *color = [255, 255, 255, 255],
+            Item::Panel { style, .. } => style.bg = Some([255, 255, 255, 255]),
+            _ => {}
+        }
+    }
+    shapes
+}
+
 /// The shapes' coverage (0..255) into `m`, `w`×`h` pixels at scale `s`
 /// (`px`: scratch); the box it covers, if any.
 fn mask(shapes: &[Item], w: u32, h: u32, s: f32, fonts: &FontSet, px: &mut Vec<u32>, m: &mut Vec<u8>) -> Option<BBox> {
-    let opaque: Vec<Item> = shapes
-        .iter()
-        .cloned()
-        .map(|mut it| {
-            match &mut it {
-                Item::Notch { color, .. }
-                | Item::Droplet { color, .. }
-                | Item::Card { color, .. }
-                | Item::Rise { color, .. }
-                | Item::Hang { color, .. }
-                | Item::SideDrop { color, .. }
-                | Item::Curved { color, .. } => *color = [255, 255, 255, 255],
-                Item::Panel { style, .. } => style.bg = Some([255, 255, 255, 255]),
-                _ => {}
-            }
-            it
-        })
-        .collect();
     let n = (w * h) as usize;
     px.clear();
     px.resize(n, 0);
-    crate::ui::scene::CpuRenderer::new(fonts).render(&opaque, &mut Buf::new(px, w, h, w).with_scale(s));
+    crate::ui::scene::CpuRenderer::new(fonts).render(&opaque(shapes), &mut Buf::new(px, w, h, w).with_scale(s));
     m.clear();
     m.extend(px.iter().map(|p| (p >> 24) as u8));
     bbox_of(m, w, h)

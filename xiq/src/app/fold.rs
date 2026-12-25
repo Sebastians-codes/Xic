@@ -167,8 +167,7 @@ impl AppState {
             }
             return;
         }
-        let r = [unrolled.x as i32, unrolled.y as i32, unrolled.w as i32, unrolled.h as i32];
-        let frost = frosted.then(|| rounded_rects(r[0], r[1], r[2], r[3], RADIUS + 1.0, RADIUS + 1.0));
+        let frost = d.surf.frost(frosted, &items[..1.min(items.len())], fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // The theme's outline / shadow / glass rim, like the rest of xiq.
         let deco = N::chrome_deco();

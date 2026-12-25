@@ -234,13 +234,11 @@ pub struct Surf {
     /// What shows it fainter as a whole, and the factor it was given last (see
     /// `veil`).
     pub(super) veiled: Option<(wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1, u32)>,
-    /// The shapes the blur region was last traced from, and that region.
+    /// The shapes the blur region was last traced from, the size it was, and
+    /// that region.
     blur_shapes: Vec<crate::ui::scene::Item>,
+    blur_size: (u32, u32),
     blur_traced: Vec<[i32; 4]>,
-    /// The region above was traced quickly (coarse: mid-animation), and
-    /// when the shapes last changed.
-    blur_coarse: bool,
-    blur_at: Option<Instant>,
     /// Outline / shadow coverage around its shapes (see `ui::render::deco`).
     pub(super) deco: crate::ui::render::deco::Cache,
 }
@@ -265,117 +263,42 @@ fn up_rects(rs: &[[i32; 4]], s: f32) -> Vec<[i32; 4]> {
         .collect()
 }
 
-/// Rasterize `shapes` (opaque) into a coverage mask and turn each row's
-/// covered spans (≥ half coverage) into rectangles, merging rows whose spans
-/// are the same.
-/// [`trace`] at a quarter of the size — only cells the shapes fill
-/// completely, so the blur never shows outside them (it may stop up to 4 px
-/// short of the edges: fine for the few frames of an animation).
-pub fn trace_coarse(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
-    const Q: u32 = 4;
-    let (w4, h4) = (w / Q, h / Q);
-    if w4 == 0 || h4 == 0 {
-        return Vec::new();
-    }
-    let scaled: Vec<crate::ui::scene::Item> = {
-        let mut v = shapes.to_vec();
-        crate::ui::scene::scale_items(&mut v, 1.0 / Q as f32);
-        v
-    };
-    trace_at(&scaled, w4, h4, fonts, 250).into_iter().map(|[x, y, rw, rh]| [x * Q as i32, y * Q as i32, rw * Q as i32, rh * Q as i32]).collect()
-}
-
-pub fn trace(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
-    trace_at(shapes, w, h, fonts, 128)
-}
-
-/// Rows of the shapes' coverage (≥ `min` alpha) merged into rectangles.
-fn trace_at(shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet, min: u32) -> Vec<[i32; 4]> {
-    use crate::ui::scene::Item;
+/// What `shapes` cover wholly of a surface of `w`×`h` pixels at scale `s`, as
+/// rectangles in pixels; rows that are alike are one. (A pixel they cover in
+/// part is left out: a region has whole ones only, and there it would show as
+/// steps outside their smooth edge.)
+pub fn trace(shapes: &[crate::ui::scene::Item], (w, h): (u32, u32), s: f32, fonts: &FontSet) -> Vec<[i32; 4]> {
     if w == 0 || h == 0 || shapes.is_empty() {
         return Vec::new();
     }
-    let opaque: Vec<Item> = shapes
-        .iter()
-        .cloned()
-        .map(|mut it| {
-            match &mut it {
-                Item::Notch { color, .. }
-                | Item::Droplet { color, .. }
-                | Item::Card { color, .. }
-                | Item::Rise { color, .. }
-                | Item::Hang { color, .. }
-                | Item::SideDrop { color, .. } => *color = [255, 255, 255, 255],
-                Item::Panel { style, .. } => style.bg = Some([255, 255, 255, 255]),
-                _ => {}
-            }
-            it
-        })
-        .collect();
     let mut px = vec![0u32; (w * h) as usize];
-    crate::ui::scene::CpuRenderer::new(fonts).render(&opaque, &mut Buf::new(&mut px, w, h, w));
+    crate::ui::scene::CpuRenderer::new(fonts).render(&crate::ui::render::deco::opaque(shapes), &mut Buf::new(&mut px, w, h, w).with_scale(s));
     let mut out: Vec<[i32; 4]> = Vec::new();
-    let mut prev: Vec<(i32, i32)> = Vec::new();
-    let mut start = 0i32;
-    for y in 0..=h as i32 {
-        let spans: Vec<(i32, i32)> = if y == h as i32 {
-            Vec::new()
-        } else {
-            let row = &px[(y as u32 * w) as usize..((y as u32 + 1) * w) as usize];
-            let mut v = Vec::new();
-            let mut x = 0usize;
-            while x < row.len() {
-                if row[x] >> 24 >= min {
-                    let s = x;
-                    while x < row.len() && row[x] >> 24 >= min {
-                        x += 1;
-                    }
-                    v.push((s as i32, x as i32));
-                } else {
-                    x += 1;
-                }
-            }
-            v
-        };
-        if spans != prev {
-            for (a, b) in &prev {
-                out.push([*a, start, b - a, y - start]);
-            }
-            prev = spans;
-            start = y;
+    let (mut spans, mut start) = (Vec::new(), 0);
+    let row = |y: usize| &px[y * w as usize..(y + 1) * w as usize];
+    for y in 0..=h as usize {
+        if y > 0 && y < h as usize && row(y) == row(y - 1) {
+            continue;
+        }
+        let now = if y < h as usize { covered(row(y)) } else { Vec::new() };
+        if now != spans {
+            out.extend(spans.iter().map(|&(x0, x1)| [x0, start, x1 - x0, y as i32 - start]));
+            (spans, start) = (now, y as i32);
         }
     }
     out
 }
 
-/// A rounded rectangle as a union of rectangles (what a `wl_region` can
-/// hold): the corners stepped row by row, `rt` / `rb` the top / bottom
-/// corner radii.
-pub fn rounded_rects(x: i32, y: i32, w: i32, h: i32, rt: f32, rb: f32) -> Vec<[i32; 4]> {
-    if w <= 0 || h <= 0 {
-        return Vec::new();
+/// Where a row is covered: from, to.
+fn covered(row: &[u32]) -> Vec<(i32, i32)> {
+    let full = |px: &u32| px >> 24 >= 250;
+    let mut spans = Vec::new();
+    let mut x = 0;
+    while let Some(from) = row[x..].iter().position(full).map(|n| x + n) {
+        x = row[from..].iter().position(|px| !full(px)).map_or(row.len(), |n| from + n);
+        spans.push((from as i32, x as i32));
     }
-    let inset = |r: f32, row: i32| -> i32 {
-        // Horizontal inset of a circle of radius r at `row` from its top.
-        let dy = r - (row as f32 + 0.5);
-        (r - (r * r - dy * dy).max(0.0).sqrt()).ceil() as i32
-    };
-    let (rt, rb) = (rt.min(h as f32 / 2.0).max(0.0), rb.min(h as f32 / 2.0).max(0.0));
-    let (nt, nb) = (rt.ceil() as i32, rb.ceil() as i32);
-    let mut v = Vec::new();
-    for row in 0..nt {
-        let i = inset(rt, row);
-        v.push([x + i, y + row, w - 2 * i, 1]);
-    }
-    if h - nt - nb > 0 {
-        v.push([x, y + nt, w, h - nt - nb]);
-    }
-    for row in 0..nb {
-        let i = inset(rb, nb - 1 - row);
-        v.push([x + i, y + h - nb + row, w - 2 * i, 1]);
-    }
-    v.retain(|r| r[2] > 0);
-    v
+    spans
 }
 
 /// If the compositor withholds a frame callback this long (e.g. the output
@@ -448,46 +371,27 @@ impl Surf {
         }
     }
 
-    /// The blur region for `shapes` drawn on a `w`×`h` surface: traced from
-    /// their real coverage (fillets and flares included), so the frost
-    /// follows the silhouette exactly. Cached until the shapes change.
-    fn trace_region(&mut self, shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Vec<[i32; 4]> {
-        if self.blur_shapes.as_slice() != shapes {
-            // Changing frame after frame (an unroll, a slide): a quick
-            // quarter-size trace — a full one is a whole frame's work. The
-            // exact one follows once it holds still (see `present`).
-            let animating = self.blur_at.is_some_and(|t| t.elapsed() < Duration::from_millis(80));
-            self.blur_traced = if animating { trace_coarse(shapes, w, h, fonts) } else { trace(shapes, w, h, fonts) };
-            self.blur_coarse = animating;
-            self.blur_at = Some(Instant::now());
+    /// The region to blur behind `shapes`, in pixels, while they frost: just
+    /// what they cover, fillets and flares included, at every moment of an
+    /// animation. Kept until they change.
+    pub(super) fn frost(&mut self, on: bool, shapes: &[crate::ui::scene::Item], fonts: &FontSet) -> Option<Vec<[i32; 4]>> {
+        let size = self.conf_px.filter(|_| on)?;
+        if self.blur_size != size || self.blur_shapes.as_slice() != shapes {
+            self.blur_traced = trace(shapes, size, self.sc(), fonts);
             self.blur_shapes = shapes.to_vec();
-        } else if self.blur_coarse {
-            self.blur_traced = trace(shapes, w, h, fonts);
-            self.blur_coarse = false;
+            self.blur_size = size;
         }
-        self.blur_traced.clone()
+        Some(self.blur_traced.clone())
     }
 
-    /// The blur region for `shapes` while they frost, or none; without one
-    /// there is nothing left to refine either: a panel hidden as its coarse
-    /// region was out would else be drawn again at every refresh.
-    pub(super) fn frost(&mut self, on: bool, shapes: &[crate::ui::scene::Item], w: u32, h: u32, fonts: &FontSet) -> Option<Vec<[i32; 4]>> {
-        if on {
-            return Some(self.trace_region(shapes, w, h, fonts));
-        }
-        if std::mem::take(&mut self.blur_coarse) {
-            self.blur_shapes.clear();
-        }
-        None
+    /// The same for a bar that is drawn `shift` lower than it shows.
+    pub(super) fn frost_slid(&mut self, on: bool, shapes: &[crate::ui::scene::Item], shift: u32, fonts: &FontSet) -> Option<Vec<[i32; 4]>> {
+        let up = up(shift, self.sc()) as i32;
+        let slid = |[x, y, w, h]: [i32; 4]| (y + h > up).then(|| [x, (y - up).max(0), w, y + h - up.max(y)]);
+        Some(self.frost(on, shapes, fonts)?.into_iter().filter_map(slid).collect())
     }
 
-    /// Nothing left to refine (no coarse blur region on screen): a frame
-    /// identical to the last may be skipped.
-    pub(super) fn settled(&self) -> bool {
-        !self.blur_coarse
-    }
-
-    /// Ask the compositor to blur `rects` (surface coordinates) behind this
+    /// Ask the compositor to blur `rects` (in pixels) behind this
     /// surface — `None` for no blur. Applies with the next commit.
     pub(super) fn set_blur(
         &mut self,
@@ -496,7 +400,6 @@ impl Surf {
         qh: &QueueHandle<AppState>,
         rects: Option<Vec<[i32; 4]>>,
     ) -> bool {
-        let rects = rects.map(|r| up_rects(&r, self.sc()));
         if self.blur_sent == rects {
             return false;
         }
@@ -620,8 +523,7 @@ impl Surf {
         }
         self.frame_at = Some(Instant::now());
         surface.commit();
-        // (A coarse blur region: one more frame, for the exact one.)
-        self.change = if self.blur_coarse { Change::Full } else { Change::Nothing };
+        self.change = Change::Nothing;
         true
     }
 }
@@ -803,44 +705,64 @@ mod tests {
         assert!(hidden.change == Change::Nothing);
     }
 
+    /// What tracing costs: `cargo test --release trace_cost -- --ignored --nocapture`.
     #[test]
-    fn rounded_regions_follow_the_corners() {
-        let v = rounded_rects(10, 0, 100, 60, 0.0, 12.0);
-        let area: i32 = v.iter().map(|r| r[2] * r[3]).sum();
-        let ideal = 100.0 * 60.0 - (4.0 - std::f32::consts::PI) * 144.0 / 2.0;
-        assert!((area as f32 - ideal).abs() < 60.0, "area {area} vs {ideal}");
-        assert_eq!(v[0], [10, 0, 100, 48], "square top, straight middle");
-        let last = v.last().unwrap();
-        assert!(last[0] > 10 + 5 && last[1] == 59, "the bottom row is inset: {last:?}");
-        assert!(v.iter().all(|r| r[0] >= 10 && r[0] + r[2] <= 110 && r[1] + r[3] <= 60));
-        assert!(rounded_rects(0, 0, 0, 10, 4.0, 4.0).is_empty());
-    }
-
-    /// A dock halfway out, `ext` pixels of it.
-    fn rising(ext: f32) -> [crate::ui::scene::Item; 1] {
-        [crate::ui::scene::Item::Rise { x: 12.0, bottom: 68.0, w: 100.0, ext, fillet: 12.0, radius: 18.0, color: [0, 0, 0, 200] }]
-    }
-
-    #[test]
-    fn accepts_a_panel_hidden_while_its_blur_was_coarse_as_settled() {
+    #[ignore]
+    fn trace_cost() {
+        use crate::ui::scene::Item;
         let fonts = crate::ui::scene::test_fonts();
-        let mut s = Surf::default();
-        s.frost(true, &rising(40.0), 124, 68, &fonts);
-        s.frost(true, &rising(20.0), 124, 68, &fonts);
-        assert!(!s.settled(), "still moving");
-        assert_eq!(s.frost(false, &rising(0.0), 124, 68, &fonts), None);
-        assert!(s.settled(), "hidden: nothing to refine");
+        let color = [0, 0, 0, 90];
+        let card = |x, y, w, h| Item::Card { x, y, w, h, fillet: 0.0, top_radius: 18.0, radius: 18.0, color };
+        let bar = vec![card(384.0, 6.0, 768.0, 38.0), card(900.0, 52.0, 380.0, 240.0)];
+        let launcher = vec![Item::Rise { x: 52.0, bottom: 580.0, w: 1048.0, ext: 530.0, fillet: 14.0, radius: 18.0, color }];
+        for (name, shapes, (w, h)) in [("bar and popup", bar, (1920, 440)), ("launcher", launcher, (1440, 724)), ("small", vec![card(20.0, 20.0, 300.0, 160.0)], (440, 260))] {
+            let mut took: Vec<f32> = (0..60).map(|_| { let t = Instant::now(); std::hint::black_box(trace(&shapes, (w, h), 1.25, &fonts)); t.elapsed().as_secs_f32() * 1e3 }).collect();
+            took.sort_by(f32::total_cmp);
+            println!("{name:14} {:.2} ms, at most {:.2}, {} rectangles", took[30], took[59], trace(&shapes, (w, h), 1.25, &fonts).len());
+        }
+    }
+
+    /// A popup half out over a bar's end, on a surface of 200 by 120.
+    fn half_out(ext: f32) -> [crate::ui::scene::Item; 2] {
+        let card = |x, y, w, h| crate::ui::scene::Item::Card { x, y, w, h, fillet: 0.0, top_radius: 18.0, radius: 18.0, color: [0, 0, 0, 90] };
+        [card(10.0, 6.0, 180.0, 38.0), card(100.0, 52.0, 80.0, ext)]
+    }
+
+    /// Whatever moves on it, and at any size, what is frosted is all that the
+    /// shapes cover, and not a pixel beside them.
+    #[test]
+    fn what_is_frosted_follows_the_shapes_to_the_pixel_as_they_move() {
+        let fonts = crate::ui::scene::test_fonts();
+        for scale in [1.0f32, 1.25, 1.5] {
+            let (w, h) = (up(200, scale), up(120, scale));
+            let mut s = Surf { conf_px: Some((w, h)), scale, ..Default::default() };
+            for ext in [20.0, 23.0, 40.0, 60.0] {
+                let shapes = half_out(ext);
+                let mut px = vec![0u32; (w * h) as usize];
+                crate::ui::scene::CpuRenderer::new(&fonts).render(&crate::ui::render::deco::opaque(&shapes), &mut Buf::new(&mut px, w, h, w).with_scale(scale));
+                let mut frosted = vec![0u8; px.len()];
+                for [x, y, rw, rh] in s.frost(true, &shapes, &fonts).unwrap() {
+                    for y in y..y + rh {
+                        frosted[(y * w as i32 + x) as usize..][..rw as usize].iter_mut().for_each(|n| *n += 1);
+                    }
+                }
+                let wrong = px.iter().zip(&frosted).filter(|(px, n)| u8::from(**px >> 24 >= 250) != **n).count();
+                assert_eq!(wrong, 0, "at {scale}, {ext} out");
+            }
+        }
     }
 
     #[test]
-    fn rejects_a_panel_that_stopped_with_a_coarse_blur_as_settled() {
+    fn what_is_frosted_slides_up_with_the_bar_and_ends_with_the_frost() {
         let fonts = crate::ui::scene::test_fonts();
-        let mut s = Surf::default();
-        s.frost(true, &rising(40.0), 124, 68, &fonts);
-        s.frost(true, &rising(68.0), 124, 68, &fonts);
-        assert!(!s.settled());
-        s.frost(true, &rising(68.0), 124, 68, &fonts);
-        assert!(s.settled(), "traced exactly");
+        let mut s = Surf { conf_px: Some((250, 150)), scale: 1.25, ..Default::default() };
+        let area = |r: Vec<[i32; 4]>| r.iter().map(|r| r[2] * r[3]).sum::<i32>();
+        let all = s.frost(true, &half_out(40.0), &fonts).unwrap();
+        assert_eq!(s.frost_slid(true, &half_out(40.0), 0, &fonts), Some(all.clone()));
+        let slid = s.frost_slid(true, &half_out(40.0), 20, &fonts).unwrap();
+        assert!(slid.iter().all(|r| r[1] >= 0 && r[3] > 0) && area(slid) < area(all));
+        assert_eq!(s.frost_slid(true, &half_out(40.0), 200, &fonts), Some(vec![]));
+        assert_eq!(s.frost(false, &half_out(40.0), &fonts), None);
     }
 
     #[test]

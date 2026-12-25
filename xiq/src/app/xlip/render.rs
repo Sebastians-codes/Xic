@@ -62,7 +62,7 @@ impl AppState {
         let Some(tab) = self.xlip.panel.as_ref().map(|p| p.tab) else { return };
         let shape = Shape::on(self.outs[i].screen(), &self.panels, tab);
         let stand = Stand::new(self.panels.spot(Which::Xlip), shape.w, shape.h);
-        let ((w, h), body) = (stand.surface(), stand.body());
+        let body = stand.body();
         if !self.place_xlip(i, stand, qh) {
             return;
         }
@@ -89,14 +89,14 @@ impl AppState {
         let input = stand.input(shape.h, ext);
         let all = rolls || d.drawn_h.is_none();
         let changed = if all { None } else { damage(&d.surf.prev_items, &items, fonts) };
-        if changed.is_none() && !all && d.surf.input.as_ref() == Some(&input) && d.surf.settled() {
+        if changed.is_none() && !all && d.surf.input.as_ref() == Some(&input) {
             match veiled {
                 true => d.surf.recommit(qh, sid(i, Kind::Xlip)),
                 false => d.surf.change = Change::Nothing,
             }
             return;
         }
-        let frost = d.surf.frost(frost_theme, &items[..1], w, h, fonts);
+        let frost = d.surf.frost(frost_theme, &items[..1], fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         // (Clear of its round corners, wherever those are.)
         let flat = Rect::new(body.x, body.y + PAD - 8, body.w, body.h - 2 * (PAD - 8));

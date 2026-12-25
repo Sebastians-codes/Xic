@@ -47,7 +47,7 @@ impl Surf {
         }
         self.frame_at = Some(Instant::now());
         surface.commit();
-        self.change = if self.settled() { Change::Nothing } else { Change::Full };
+        self.change = Change::Nothing;
     }
 }
 
