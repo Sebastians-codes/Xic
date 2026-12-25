@@ -57,10 +57,14 @@ pub enum Item {
     Graph { rect: Rect, values: std::sync::Arc<Vec<f32>>, step: f32, shift: f32, line: Rgba, fill: Rgba },
     /// Image `px` (`sw`×`sh`) cover-cropped into `rect` — centred, scaled
     /// to fill, the overflow cut (a slim slice of a wide picture).
-    /// `dim` darkens it (0..1); `fade` = (left, right, width): opacity
+    /// `dim` darkens it (0..1), `there` is how much of it shows (0..1);
+    /// `fade` = (left, right, width): opacity
     /// ramps to 0 over `width` px towards x = left and x = right (cards
     /// drifting in and out at the edges of a row).
-    Cover { rect: Rect, radius: f32, sw: u32, sh: u32, px: std::sync::Arc<Vec<u32>>, dim: f32, fade: Option<(u32, u32, u32)> },
+    Cover { rect: Rect, radius: f32, sw: u32, sh: u32, px: std::sync::Arc<Vec<u32>>, dim: f32, there: f32, fade: Option<(u32, u32, u32)> },
+    /// The light of a picture `size` px large, over all of `rect`, so much of
+    /// it at most; it comes up from the sides over `soft`.
+    Glow { rect: Rect, px: std::sync::Arc<Vec<u32>>, size: (u32, u32), most: f32, soft: (f32, f32) },
     /// Square image `px` (`size`²) as a disc of radius `r` at (cx, cy),
     /// turned by `angle` radians (the spinning record), at `alpha` (0..1:
     /// the new art fading in over the old on a track change).
@@ -80,6 +84,11 @@ pub enum Item {
     /// A bar across the screen's top edge, `rect`, whose ends run on down the
     /// screen's sides for `drop` px, curving away from it.
     Curved { rect: Rect, drop: f32, color: Rgba },
+    /// A picture or a colour on a card turned or tilted in space, whose left
+    /// top, right top, right bottom and left bottom corners are at `at`,
+    /// rounded by `radius`, a rim so wide in that colour along its inside; what
+    /// of it lies `within` shows, but for what a later one lies `over`.
+    Quad { at: [(f32, f32); 4], radius: f32, paint: crate::ui::render::quad::Paint, rim: (f32, Rgba), within: crate::ui::render::quad::Within, over: Option<crate::ui::render::quad::Over> },
     /// A straight stroke with round ends (a clock hand).
     Line { x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Rgba },
     /// A ring segment centred at (cx, cy): radius `r` (to the stroke's

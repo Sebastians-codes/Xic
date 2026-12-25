@@ -5,13 +5,13 @@ use super::*;
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{HAlign, Item};
 
-/// How many side by side.
-pub const COLUMNS: usize = 3;
 const GAP: u32 = 12;
 /// What a group is called, above it.
 const HEAD: u32 = 30;
 /// The time under a clip, and what is between it and the next row.
 const FOOT: u32 = 32;
+/// In a list: how high a line is, and what is between two.
+const LINE: (u32, u32) = (44, 6);
 
 /// The day a clip is of, if its name says, and what it is of.
 fn of(clip: &Kept) -> (Option<String>, String) {
@@ -51,13 +51,23 @@ pub struct Grid {
     pub w: u32,
     pub h: u32,
     pub all: u32,
+    /// How many side by side, and what is under each.
+    pub columns: usize,
+    foot: u32,
 }
 
 impl Grid {
-    pub fn new(clips: &[Kept], width: u32) -> Self {
-        let w = (width - (COLUMNS as u32 - 1) * GAP) / COLUMNS as u32;
-        let h = w * 5 / 8;
-        let mut grid = Grid { at: Vec::new(), heads: Vec::new(), w, h, all: 0 };
+    pub fn new(clips: &[Kept], width: u32, look: Clips) -> Self {
+        let columns = match look {
+            Clips::Pictures => (width / 205).max(3),
+            Clips::Small => (width / 125).max(4),
+            Clips::Large => (width / 320).max(2),
+            Clips::List => 1,
+        };
+        let w = (width - (columns - 1) * GAP) / columns;
+        let (h, foot) = if look == Clips::List { LINE } else { (w * 5 / 8, FOOT) };
+        let columns = columns as usize;
+        let mut grid = Grid { at: Vec::new(), heads: Vec::new(), w, h, all: 0, columns, foot };
         let same = |a: &Kept, b: &Kept| a.starred == b.starred && (a.starred || of(a).0 == of(b).0);
         // Small groups share a row: the columns taken of it.
         let mut taken = 0;
@@ -71,23 +81,23 @@ impl Grid {
                 _ => "Other videos".into(),
             };
             let about = if one && !group[0].starred { name } else { String::new() };
-            if taken > 0 && taken + group.len() > COLUMNS {
-                (taken, grid.all) = (0, grid.all + HEAD + h + FOOT + 6);
+            if taken > 0 && taken + group.len() > columns {
+                (taken, grid.all) = (0, grid.all + HEAD + h + foot + 6);
             }
-            let wide = across(group.len().min(COLUMNS)) - GAP;
+            let wide = across(group.len().min(columns)) - GAP;
             grid.heads.push((Rect::new(across(taken), grid.all, wide, 22), head, about));
             for k in 0..group.len() {
-                let row = (k / COLUMNS) as u32;
-                grid.at.push((across(taken + k % COLUMNS), grid.all + HEAD + row * (h + FOOT)));
+                let row = (k / columns) as u32;
+                grid.at.push((across(taken + k % columns), grid.all + HEAD + row * (h + foot)));
             }
             taken += group.len();
-            if taken >= COLUMNS {
-                grid.all += HEAD + taken.div_ceil(COLUMNS) as u32 * (h + FOOT) + 6;
+            if taken >= columns {
+                grid.all += HEAD + taken.div_ceil(columns) as u32 * (h + foot) + 6;
                 taken = 0;
             }
         }
         if taken > 0 {
-            grid.all += HEAD + h + FOOT + 6;
+            grid.all += HEAD + h + foot + 6;
         }
         grid.all = grid.all.saturating_sub(6);
         grid
@@ -99,14 +109,14 @@ impl Grid {
     }
 
     pub fn row(&self) -> f32 {
-        (self.h + FOOT) as f32
+        (self.h + self.foot) as f32
     }
 
     /// Scrolled from `now` no further than needed to see clip `i` and what is
     /// written about it.
     pub fn showing(&self, i: usize, now: f32, view: u32) -> f32 {
         let Some(&(_, y)) = self.at.get(i) else { return 0.0 };
-        let (top, bottom) = (y.saturating_sub(HEAD) as f32, (y + self.h + FOOT) as f32);
+        let (top, bottom) = (y.saturating_sub(HEAD) as f32, (y + self.h + self.foot) as f32);
         now.min(top).max(bottom - view as f32).clamp(0.0, self.most(view))
     }
 
@@ -137,7 +147,7 @@ pub fn draw(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
         page.text(Rect::new(r.x, r.y + r.h / 2 - 40, r.w, 26), "No clips yet", N::fg(), 18.0, HAlign::Center);
         return page.text(Rect::new(r.x, r.y + r.h / 2 - 8, r.w, 20), &how, N::dim(), 13.0, HAlign::Center);
     }
-    let grid = Grid::new(&p.clips, r.w);
+    let grid = Grid::new(&p.clips, r.w, p.look);
     let down = p.pos.value().clamp(0.0, grid.most(r.h)).round() as i64;
     // Where something `h` high at `y` is seen: how much of its top and its
     // bottom is not.
@@ -156,6 +166,12 @@ pub fn draw(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
         }
     }
     for (i, &(x, y)) in grid.at.iter().enumerate() {
+        if p.look == Clips::List {
+            if let Some((top, over, under)) = seen(y, grid.h) {
+                line(page, p, i, Rect::new(r.x, top, grid.w, grid.h - over - under), (over, under), grid.h);
+            }
+            continue;
+        }
         if let Some((top, over, under)) = seen(y, grid.h) {
             let whole = Rect::new(r.x + x, top, grid.w, grid.h - over - under);
             card(page, p, i, whole, (over, under), grid.h);
@@ -177,6 +193,43 @@ pub fn draw(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
     }
 }
 
+/// The clip `i` as a line of the list, of which `r` is seen: all but `cut` px
+/// at its top and bottom.
+fn line(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u32) {
+    let clip = &p.clips[i];
+    let act = Act::Card(i as u16);
+    let (chosen, over) = (i == p.sel, page.over(act));
+    let fill = if chosen { N::accent() } else if over { N::press_tint() } else { N::hover_tint() };
+    page.panel(r, fill, 10.0);
+    let found = p.found.get(&clip.path).and_then(|f| f.as_ref());
+    let playing = p.glance.as_ref().filter(|g| g.clip == i).and_then(|g| g.frame.as_ref().map(|f| (f, g.size)));
+    let still = Rect::new(r.x + 4, r.y + if cut.0 == 0 { 4 } else { 0 }, (full - 8) * 8 / 5, 0);
+    let still = Rect { h: (r.bottom() - if cut.1 == 0 { 4 } else { 0 }).saturating_sub(still.y), ..still };
+    if let Some((px, (sw, sh))) = playing.or(found.map(|f| (&f.1, STILL))) {
+        let whole = cut == (0, 0);
+        let (px, sh) = if whole { (px.clone(), sh) } else { cropped(px, (sw, sh), cut.0.saturating_sub(4), cut.1.saturating_sub(4), full - 8) };
+        page.items.push(Item::Cover { rect: still, radius: 7.0, sw, sh, px, dim: 0.0, there: 1.0, fade: None });
+    }
+    if r.h >= 24 {
+        let (name, when) = title(&clip.path);
+        let (ink, quiet) = if chosen { (N::on_accent(), N::on_accent()) } else { (N::fg(), N::dim()) };
+        let length = found.map_or(String::new(), |(of, _)| format!("{}:{:02}", of.length.round() as u64 / 60, of.length.round() as u64 % 60));
+        // From the right: how large, how long, when; the name has the rest.
+        let mut x = r.right() - 14;
+        for (text, w) in [(size(clip.bytes), 62), (length, 44), (when.unwrap_or_default(), 92)] {
+            x -= w;
+            page.text(Rect::new(x, r.y, w, r.h), &text, quiet, 12.0, HAlign::Right);
+        }
+        let mut left = still.right() + 12;
+        if clip.starred {
+            page.items.push(Item::Icon { rect: Rect::new(left, r.y + (r.h - 14) / 2, 14, 14), icon: Icon::Star, color: ink });
+            left += 22;
+        }
+        page.text(Rect::new(left, r.y, x.saturating_sub(left + 10), r.h), &name, ink, 13.0, HAlign::Left);
+    }
+    page.hit(r, r, act);
+}
+
 /// The clip `i`, of which `r` is seen: all but `cut` px at its top and bottom.
 fn card(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u32) {
     let clip = &p.clips[i];
@@ -192,7 +245,7 @@ fn card(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
     match playing.or(found.map(|f| (&f.1, STILL))) {
         Some((px, (sw, sh))) => {
             let (px, sh) = if whole { (px.clone(), sh) } else { cropped(px, (sw, sh), cut.0, cut.1, full) };
-            page.items.push(Item::Cover { rect: r, radius: 10.0, sw, sh, px, dim: 0.0, fade: None });
+            page.items.push(Item::Cover { rect: r, radius: 10.0, sw, sh, px, dim: 0.0, there: 1.0, fade: None });
         }
         None => {
             // Not see-through to the rim behind it.
@@ -245,14 +298,14 @@ mod tests {
     fn favourites_come_first_then_each_day_with_a_game_s_together() {
         let names: Vec<_> = some().iter().map(|c| title(&c.path)).map(|(n, w)| format!("{n} {}", w.unwrap_or_default())).collect();
         assert_eq!(names, ["Overwatch 23 Dec 10:00", "Overwatch 24 Dec 12:00", "Overwatch 24 Dec 10:00", "Portal 24 Dec 11:00", "holiday ", "Portal 23 Dec 09:00"]);
-        let grid = Grid::new(&some(), 648);
+        let grid = Grid::new(&some(), 648, Clips::Pictures);
         let heads: Vec<_> = grid.heads.iter().map(|h| (h.1.as_str(), h.2.as_str())).collect();
         assert_eq!(heads, [("Favourites", ""), ("24 Dec", ""), ("Other videos", "holiday"), ("23 Dec", "Portal")]);
     }
 
     #[test]
     fn up_and_down_go_to_the_nearest_in_the_next_row_and_stop_at_the_ends() {
-        let grid = Grid::new(&some(), 648);
+        let grid = Grid::new(&some(), 648, Clips::Pictures);
         // One favourite, three of a day, and two groups of one in a row.
         assert_eq!([0, 1, 2, 3, 5].map(|i| grid.beside(i, true)), [1, 4, 5, 5, 5]);
         assert_eq!([0, 3, 4, 5].map(|i| grid.beside(i, false)), [0, 0, 1, 2]);
@@ -263,20 +316,34 @@ mod tests {
         for days in [vec![1, 1, 1, 1], vec![2, 1, 2, 2], vec![1, 3, 1, 7, 1, 1], vec![4, 2]] {
             let of_day = |(d, n): (usize, &usize)| (0..*n).map(move |k| clip(&format!("A 2026-12-{:02} 12-00-{k:02}", 28 - d), false)).collect::<Vec<_>>();
             let clips: Vec<Kept> = days.iter().enumerate().flat_map(of_day).collect();
-            let grid = Grid::new(&clips, 648);
+            let grid = Grid::new(&clips, 648, Clips::Pictures);
             let mut order = grid.at.iter().map(|&(x, y)| (y, x)).collect::<Vec<_>>();
             order.dedup();
             assert!(order.len() == clips.len() && order.is_sorted(), "{days:?}: {order:?}");
             assert!(grid.at.iter().all(|&(x, y)| x + grid.w <= 648 && y + grid.h <= grid.all), "{days:?}");
             assert_eq!(grid.heads.len(), days.len());
         }
-        assert_eq!(Grid::new(&some()[4..], 648).at.iter().map(|a| a.1).collect::<Vec<_>>(), [HEAD, HEAD]);
+        assert_eq!(Grid::new(&some()[4..], 648, Clips::Pictures).at.iter().map(|a| a.1).collect::<Vec<_>>(), [HEAD, HEAD]);
+    }
+
+    #[test]
+    fn however_they_are_shown_they_fit_and_a_page_is_some_rows() {
+        let clips: Vec<Kept> = (0..60).map(|i| clip(&format!("A 2026-12-24 12-00-{i:02}"), i < 4)).collect();
+        for width in [504, 648, 1400] {
+            let columns = [Clips::Small, Clips::Pictures, Clips::Large, Clips::List].map(|look| {
+                let grid = Grid::new(&clips, width, look);
+                assert!(grid.at.iter().all(|&(x, y)| x + grid.w <= width && y + grid.h <= grid.all), "{width} {look:?}");
+                assert!(grid.at.windows(2).all(|p| p[0].1 < p[1].1 || p[0].0 + grid.w < p[1].0), "{width} {look:?}");
+                grid.columns
+            });
+            assert!(columns.windows(2).all(|c| c[0] > c[1]), "{width}: {columns:?}");
+        }
     }
 
     #[test]
     fn it_scrolls_no_further_than_needed_and_never_past_its_end() {
         let clips: Vec<Kept> = (0..60).map(|i| clip(&format!("A 2026-12-24 12-00-{i:02}"), false)).collect();
-        let grid = Grid::new(&clips, 648);
+        let grid = Grid::new(&clips, 648, Clips::Pictures);
         assert_eq!(grid.showing(4, 0.0, 600), 0.0);
         let down = grid.showing(30, 0.0, 600);
         assert!(down > 0.0 && grid.showing(30, down, 600) == down);

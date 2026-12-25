@@ -629,9 +629,9 @@ pub struct Out {
     pub drops: [Drop; KINDS - 1],
     /// Wallpaper state, and the carousel's last sent size.
     pub wall: super::wallpaper::WallOut,
-    pub carousel_geom: Option<(u32, u32)>,
+    pub carousel_geom: Option<super::stand::Stand>,
     /// xlip's last sent size.
-    pub xlip_geom: Option<(u32, u32)>,
+    pub xlip_geom: Option<super::stand::Stand>,
     /// The bar surface's height last asked for (taller while a panel is
     /// open: it draws their backgrounds).
     pub bar_req_h: u32,
@@ -660,6 +660,12 @@ pub struct Out {
 }
 
 impl Out {
+    /// How large its screen is, in what xiq draws in there.
+    pub fn screen(&self) -> (u32, u32) {
+        let h = if self.geom_w > 0 { self.geom_h * self.screen_w / self.geom_w } else { self.geom_h };
+        (self.screen_w, h)
+    }
+
     pub fn bar_h(&self) -> u32 {
         self.bar_size.h()
     }

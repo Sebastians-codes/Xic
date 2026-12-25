@@ -238,7 +238,7 @@ impl<'a> Buf<'a> {
     /// `px` (`sw`×`sh`) cover-cropped into `r` with rounded corners
     /// (bilinear, so slices and enlargements stay smooth).
     #[allow(clippy::too_many_arguments)]
-    pub fn blit_cover(&mut self, r: Rect, radius: f32, px: &[u32], sw: u32, sh: u32, dim: f32, fade: Option<(u32, u32, u32)>) {
+    pub fn blit_cover(&mut self, r: Rect, radius: f32, px: &[u32], sw: u32, sh: u32, dim: f32, there: f32, fade: Option<(u32, u32, u32)>) {
         if r.w == 0 || r.h == 0 || sw == 0 || sh == 0 || px.len() < (sw * sh) as usize {
             return;
         }
@@ -259,15 +259,16 @@ impl<'a> Buf<'a> {
         let cols = taps(r.w, ox, sw - 1);
         let rows = taps(r.h, oy, sh - 1);
         // Per-column opacity (edge fade, smoothstepped) — also worked out once.
+        let there = there.clamp(0.0, 1.0) * 256.0;
         let alpha: Vec<u32> = (0..r.w)
             .map(|x| match fade {
                 Some((l, rr, w)) if w > 0 => {
                     let ax = (r.x + x) as f32 + 0.5;
                     let d = (ax - l as f32).min(rr as f32 - ax) / w as f32;
                     let t = d.clamp(0.0, 1.0);
-                    (t * t * (3.0 - 2.0 * t) * 256.0) as u32
+                    (t * t * (3.0 - 2.0 * t) * there) as u32
                 }
-                _ => 256,
+                _ => there as u32,
             })
             .collect();
         let keep = ((1.0 - dim.clamp(0.0, 1.0)) * 256.0) as u32;

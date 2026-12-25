@@ -43,6 +43,9 @@ app/          orchestration
   render.rs   surface creation, frames for every surface
   input.rs    pointer + the hover state machine
   control.rs  IPC command handling
+  stand.rs    where the launcher, the picker and xlip stand, and their looks
+  wallpaper.rs  each monitor's wallpaper, and how the next one comes
+  carousel.rs   the wallpaper picker; carousel/: its looks (pure)
 
   xlip/       the clips xic keeps of games (`xiq xlip`, or the launcher)
     mod.rs      its state and what each key and press does
@@ -70,6 +73,7 @@ launcher/     the app launcher
 services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
   mpris.rs      native MPRIS over D-Bus (libdbus)
+  arrival.rs    the ways a new wallpaper comes to the screen (pure)
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
                 the user's rules delete), voice.rs (how loud a track is where),
                 sound.rs (waveforms, playing), store.rs, the worker running ffmpeg
@@ -78,7 +82,8 @@ services/     talking to the system
 ui/           the toolkit (pure, tested)
   anim.rs       springs + tweens
   scene/        scene graph, builder DSL, CPU renderer, damage diff
-  render/       framebuffer, fonts, path rasterizer
+  render/       framebuffer, fonts, path rasterizer; quad.rs: a card turned in
+                space; glow.rs: a picture's light
 
 wl/           Wayland plumbing
   dispatch.rs   Dispatch impls: compositor events -> state changes
@@ -363,10 +368,33 @@ zero runtime cost, change = recompile (decided 2026-11-24).
 - GPU path will use surface damage for partial present; per-region CPU damage is
   deferred (negligible at 1 Hz) until it earns its complexity.
 
+## The launcher, the wallpaper picker and xlip
+
+Each stands where the user put it (`app/stand.rs`, `Place`: at one of the four
+edges, joined to it or a little off, in the middle, or on the whole screen) and
+has a look of its own; `Panels` holds that and is kept in `panels.json`. A
+`Stand` says what follows from a place: the surface and its margins, what shows
+while it unrolls, its shape, where it takes the pointer. Content is laid out
+from the body's corner and knows nothing of the place but the room it has.
+
+The picker's looks are in `app/carousel/`: `grid.rs`, the row of slices, and
+`cards.rs`, where a look is a function from how many places a card is from the
+chosen one to its four corners (`pose`). All follows from the sprung selection,
+so a look has no animation of its own. A card is an `Item::Quad`
+(`ui/render/quad.rs`); its middle is gone through quickly, and what a nearer one
+hides (`over`) is not drawn, which is what makes a deck of them affordable:
+`bench_glide` says what a frame costs. Behind the cards is the chosen one's
+light (`glow.rs`), which passes into the next one's.
+
+A new wallpaper comes in one of the ways of `services/arrival.rs`. A way is only
+the moment at which each point of the screen changes (`Field`): the worker works
+it out once, and a frame looks up how far each point is, for the rows that move.
+Picked in the picker, it comes out of its card.
+
 ## xlip
 
-`app/xlip/view.rs` places everything for a tab (`Shape::new(width, tab)`), the
-panel being as high for each: Clips (`gallery.rs`: starred ones, then by day,
+`app/xlip/view.rs` places everything for a tab (`Shape::on(screen, panels,
+tab)`), the panel being as high for each: Clips (`gallery.rs`: starred ones, then by day,
 small days sharing a row; a clip plays silently under a resting pointer, which
 is `Glance`), Edit, Sound (`mixer.rs`'s lanes), and under the gear the settings
 (`recorder.rs`). `actions.rs` is the bar over whatever is picked on the

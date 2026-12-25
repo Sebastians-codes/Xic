@@ -52,8 +52,14 @@ pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
         Item::Droplet { x, y, w, ext, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + ext),
         Item::Card { x, y, w, h, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + h),
         Item::Curved { rect, drop, .. } => Rect::new(rect.x, rect.y, rect.w, rect.h + drop.ceil() as u32),
+        Item::Quad { at, within, .. } => {
+            let ends = |of: fn(&(f32, f32)) -> f32| at.iter().map(of).fold((f32::MAX, f32::MIN), |(l, m), v| (l.min(v), m.max(v)));
+            let ((x0, x1), (y0, y1)) = (ends(|p| p.0), ends(|p| p.1));
+            let (from, to) = (within.from, within.to);
+            rect_f(x0.max(from.0), y0.max(from.1), x1.min(to.0).max(from.0), y1.min(to.1).max(from.1))
+        }
         Item::Graph { rect, .. } => *rect,
-        Item::Cover { rect, .. } => *rect,
+        Item::Cover { rect, .. } | Item::Glow { rect, .. } => *rect,
         Item::SideDrop { edge, top, h, ext, fillet, left, .. } => {
             if *left {
                 rect_f(*edge, top - fillet, edge + ext, top + h + fillet)
@@ -181,13 +187,15 @@ impl<'a> CpuRenderer<'a> {
                 Item::Card { x, y, w, h, fillet, top_radius, radius, color } => {
                     crate::ui::render::path::fill_card(buf, *x, *y, *w, *h, *fillet, *top_radius, *radius, *color)
                 }
+                Item::Quad { at, radius, paint, rim, within, over } => crate::ui::render::quad::fill_quad(buf, *at, *radius, paint, *rim, within, over.as_ref()),
                 Item::Curved { rect, drop, color } => crate::ui::render::path::fill_curved(buf, *rect, *drop, *color),
                 Item::Disc { cx, cy, r, angle, size, px, alpha } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size, *alpha),
                 Item::Rays { cx, cy, r0, width, lens, color } => {
                     crate::ui::render::path::fill_rays(buf, *cx, *cy, *r0, *width, lens, *color)
                 }
                 Item::Wheel { cx, cy, r, value } => buf.wheel(*cx, *cy, *r, *value),
-                Item::Cover { rect, radius, sw, sh, px, dim, fade } => buf.blit_cover(*rect, *radius, px, *sw, *sh, *dim, *fade),
+                Item::Cover { rect, radius, sw, sh, px, dim, there, fade } => buf.blit_cover(*rect, *radius, px, *sw, *sh, *dim, *there, *fade),
+                Item::Glow { rect, px, size, most, soft } => crate::ui::render::glow::fill_glow(buf, *rect, px, *size, *most, *soft),
                 Item::SideDrop { edge, top, h, ext, fillet, radius, color, left } => {
                     crate::ui::render::path::fill_side_drop(buf, *edge, *top, *h, *ext, *fillet, *radius, *color, *left)
                 }
@@ -316,6 +324,12 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
                 *y0 += fy;
                 *y1 += fy;
             }
+            Item::Quad { at, within, over, .. } => {
+                for (x, y) in at.iter_mut().chain(over.iter_mut().flat_map(|o| &mut o.at)).chain([&mut within.from, &mut within.to]) {
+                    *x += fx;
+                    *y += fy;
+                }
+            }
             Item::Hang { x, edge, .. } => {
                 *x += fx;
                 *edge += fy;
@@ -328,6 +342,7 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
                 *edge += fx;
                 *top += fy;
             }
+            Item::Glow { rect, .. } => r(rect),
             Item::Cover { rect, fade, .. } => {
                 r(rect);
                 if let Some((l, rr, _)) = fade {
@@ -379,6 +394,17 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                     *v *= s;
                 }
             }
+            Item::Quad { at, radius, rim, within, over, .. } => {
+                if let Some(o) = over {
+                    o.radius *= s;
+                }
+                for (x, y) in at.iter_mut().chain(over.iter_mut().flat_map(|o| &mut o.at)).chain([&mut within.from, &mut within.to, &mut within.soft]) {
+                    *x *= s;
+                    *y *= s;
+                }
+                *radius *= s;
+                rim.0 *= s;
+            }
             Item::Curved { rect, drop, .. } => {
                 r(rect);
                 *drop *= s;
@@ -429,6 +455,10 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 }
             }
             Item::Icon { rect, .. } => r(rect),
+            Item::Glow { rect, soft, .. } => {
+                r(rect);
+                *soft = (soft.0 * s, soft.1 * s);
+            }
             Item::Cover { rect, radius, fade, .. } => {
                 r(rect);
                 *radius *= s;

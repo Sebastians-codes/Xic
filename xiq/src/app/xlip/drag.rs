@@ -114,7 +114,7 @@ impl AppState {
         let mut buffers = ShmBuffers::alloc_n(self.shm.as_ref()?, ICON.0, ICON.1, qh, id, 1, true).ok()?;
         let mut view = buffers.view(0);
         view.fill(0);
-        view.blit_cover(Rect::new(0, 0, ICON.0, ICON.1), 10.0, px, STILL.0, STILL.1, 0.0, None);
+        view.blit_cover(Rect::new(0, 0, ICON.0, ICON.1), 10.0, px, STILL.0, STILL.1, 0.0, 1.0, None);
         Some((self.comp.as_ref()?.create_surface(qh, id), buffers))
     }
 }

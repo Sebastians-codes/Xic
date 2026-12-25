@@ -423,7 +423,7 @@ impl AppState {
         let Some(w) = self.widgets.get(wk, &self.outs[out].name) else { return };
         let o = &self.outs[out];
         let (mw, mh) = size(&Content::Widget(wk, w), self.fonts.as_ref().unwrap());
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sh = o.screen().1 as i32;
         let x = (x0 + px as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
         let y = (y0 + py as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
         self.close_menu();
@@ -492,7 +492,7 @@ impl AppState {
         let Some((out, sx, sy)) = self.tray_click else { return };
         let Some(o) = self.outs.get(out) else { return };
         let (mw, mh) = size(&Content::Tray(&entries), self.fonts.as_ref().unwrap());
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sh = o.screen().1 as i32;
         let x = (sx as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
         let y = (sy as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
         self.close_menu();
@@ -510,7 +510,7 @@ impl AppState {
         let dm = self.dock_menu(out);
         let o = &self.outs[out];
         let (mw, mh) = size(&Content::Dock(&dm, &self.dock), self.fonts.as_ref().unwrap());
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sh = o.screen().1 as i32;
         let sw = o.screen_w as i32;
         use super::dock::Edge;
         // Dock surface origin on screen.
@@ -549,11 +549,10 @@ impl AppState {
         let dm = self.dock_menu(out);
         let (mw, mh) = size(&Content::Dock(&dm, &self.dock), self.fonts.as_ref().unwrap());
         let o = &self.outs[out];
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sh = o.screen().1 as i32;
         let sw = o.screen_w as i32;
-        // The launcher hangs from the bottom edge, centred; the menu opens
-        // above the pointer.
-        let (ox, oy) = ((sw - g.w as i32) / 2, sh - g.h as i32);
+        // (The menu opens above the pointer.)
+        let (ox, oy) = g.stand.origin((sw, sh));
         let x = (ox + px as i32 - NUDGE).clamp(0, (sw - mw as i32).max(0));
         let y = (oy + py as i32 - mh as i32 + NUDGE).clamp(0, (sh - mh as i32).max(0));
         let _ = pinned;

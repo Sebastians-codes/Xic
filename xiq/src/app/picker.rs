@@ -445,7 +445,7 @@ impl AppState {
         // Open around the pointer (it starts inside: never stranded beside
         // a bigger panel), or centred if the pointer isn't on the menu.
         let o = &self.outs[m.out];
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sh = o.screen().1 as i32;
         let sw = o.screen_w as i32;
         let (cx, cy) = match self.pointer.filter(|p| p.kind == Kind::Menu && p.out == m.out) {
             // (The menu's surface starts up-left of it by its shadow room.)

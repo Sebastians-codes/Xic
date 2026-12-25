@@ -37,6 +37,7 @@ use crate::services::xlip::store::Store;
 use crate::services::xlip::voice::{Part, Voice, FADES, LEVELS, LOUDEST};
 use crate::services::xlip::sound::Waves;
 use crate::services::xlip::{folder, list, Done, Pixels, Play, Worker, COPIES, STILL, STRIP, STRIP_STILL};
+use crate::app::stand::Clips;
 use crate::ui::anim::{Anim, Tween};
 use gallery::Grid;
 use mixer::Picked;
@@ -124,8 +125,9 @@ pub struct Panel {
     sel: usize,
     /// How far the clips are scrolled, sprung.
     pos: Anim,
-    /// How large they are shown.
+    /// How much room they have, and how they are shown.
     grid: (u32, u32),
+    look: Clips,
     glance: Option<Glance>,
     /// How far it has risen.
     ext: Tween,
@@ -206,6 +208,7 @@ impl Panel {
             sel: 0,
             pos: Anim::spring(0.0, 220.0, 1.0).with_eps(0.3),
             grid: (648, 662),
+            look: Clips::default(),
             glance: None,
             ext,
             away: false,
@@ -348,7 +351,7 @@ impl Panel {
     }
 
     fn rows(&self) -> Grid {
-        Grid::new(&self.clips, self.grid.0)
+        Grid::new(&self.clips, self.grid.0, self.look)
     }
 
     /// Scrolls to where the selected clip is seen.
@@ -930,6 +933,12 @@ impl AppState {
         }
     }
 
+    /// Three rows of clips up or down.
+    fn xlip_page(&mut self, down: bool) {
+        let Some(rows) = self.xlip.panel.as_ref().map(|p| 3 * p.rows().columns as i32) else { return };
+        self.xlip_move(if down { rows } else { -rows });
+    }
+
     /// Shows `tab`, its player with pictures of its own size.
     fn show_tab(&mut self, tab: Tab) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
@@ -952,7 +961,7 @@ impl AppState {
     fn fit_player(&mut self) {
         let Some(p) = self.xlip.panel.as_mut().filter(|p| p.source().is_some()) else { return };
         if let Some(o) = self.outs.get(p.out) {
-            p.fit_frames(&Shape::new(o.screen_w, p.tab), o.drop(Kind::Xlip).surf.sc());
+            p.fit_frames(&Shape::on(o.screen(), &self.panels, p.tab), o.drop(Kind::Xlip).surf.sc());
         }
         let at = p.at;
         self.seek(at);
@@ -1721,8 +1730,8 @@ impl AppState {
             }
             Key::Up => self.xlip_move(-1),
             Key::Down => self.xlip_move(1),
-            Key::PageUp => self.xlip_move(-3 * gallery::COLUMNS as i32),
-            Key::PageDown => self.xlip_move(3 * gallery::COLUMNS as i32),
+            Key::PageUp => self.xlip_page(false),
+            Key::PageDown => self.xlip_page(true),
             Key::Home => self.select_clip(0),
             Key::End => self.select_clip(usize::MAX),
             Key::Enter => self.xlip_act(Act::Copy),

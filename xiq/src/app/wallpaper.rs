@@ -1,25 +1,27 @@
 //! Wallpapers (niri; Hyprland keeps hyprpaper): one background surface per
-//! monitor, crossfading when the wallpaper changes, auto-rotating on a timer
-//! if you like — and the carousel to pick one (`xiq wallpaper picker`, or the
-//! bar's right-click menu): a cover-flow band of every wallpaper in the
-//! folder with the auto-rotate settings beneath.
+//! monitor, to which a new wallpaper comes in one of many ways
+//! (`services::arrival`), auto-rotating on a timer if you like — and the picker (`xiq wallpaper picker`, or the
+//! bar's right-click menu): every wallpaper in the folder with the
+//! auto-rotate settings beneath (`carousel`).
 //!
 //! A wallpaper at rest costs no memory here: the pixels exist only while a
-//! frame is drawn or a crossfade runs (the old image is decoded again for
-//! it), then the buffers are released — the compositor keeps the picture.
+//! frame is drawn or a new one arrives (the old image is decoded again for
+//! that), then the buffers are released — the compositor keeps the picture.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::*;
+use crate::services::arrival::{Arrival, Field};
 use crate::services::wallpaper::{list, Done, Job};
 use crate::ui::anim::Tween;
 
-const FADE_S: f32 = 0.9;
+/// How long a new one takes to arrive.
+const ARRIVE_S: f32 = 1.2;
 /// A colour you changed eases over this.
 const COLOUR_S: f32 = 0.35;
-/// Fade frames are full-screen blends: 30 fps is plenty for a fade.
-const FADE_FRAME: Duration = Duration::from_millis(33);
+/// No more of its frames than this apart need: each is as large as the screen.
+const ARRIVE_FRAME: Duration = Duration::from_millis(11);
 /// Auto-rotate choices (minutes).
 pub const INTERVALS: [u32; 5] = [1, 3, 5, 15, 30];
 
@@ -132,12 +134,16 @@ impl WallSettings {
 pub struct WallOut {
     /// What's on screen.
     shown: Option<PathBuf>,
-    /// The change in progress: decoded old / new pictures, and the fade.
+    /// The change in progress: decoded old / new pictures, how the new one
+    /// comes, and how far it is.
     want: Option<PathBuf>,
     old_px: Option<Arc<Vec<u32>>>,
     new_px: Option<Arc<Vec<u32>>>,
     need_old: bool,
+    field: Option<Arc<Field>>,
     fade: Option<Tween>,
+    /// How far it was in the frame before.
+    drawn: Option<f32>,
     fade_frame: Option<Instant>,
     /// Release the buffers once the last frame is shown.
     drop_at: Option<Instant>,
@@ -176,13 +182,6 @@ fn pick_other(n: usize, not: Option<usize>, salt: u64) -> usize {
     i
 }
 
-/// Packed lerp of opaque premultiplied pixels, t in 0..=256.
-fn lerp_px(a: u32, b: u32, t: u32) -> u32 {
-    let rb = ((a & 0x00ff00ff) * (256 - t) + (b & 0x00ff00ff) * t) >> 8 & 0x00ff00ff;
-    let g = (((a >> 8) & 0xff) * (256 - t) + ((b >> 8) & 0xff) * t) >> 8 & 0xff;
-    0xFF00_0000 | rb | g << 8
-}
-
 /// Whether wallpapers are xiq's job: wherever it can put a surface behind
 /// the windows (niri, xic, ...), except under Hyprland, which runs hyprpaper.
 fn draws_wallpapers(layer_shell: bool, compositor: Option<&str>) -> bool {
@@ -218,10 +217,13 @@ impl AppState {
         }
         // A change (by hand or by rotation) restarts the countdown.
         self.restart_wall_timer();
+        // One way for all monitors, out of the card that was picked if one was.
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let how = (self.panels.arrival.this_time(seed), self.wall_from.take().unwrap_or((0.5, 0.5)), seed);
         for i in targets {
             if i < self.outs.len() {
                 self.outs[i].wall.want = Some(path.clone());
-                self.request_wall(i);
+                self.request_wall(i, how);
             }
         }
         self.dirty_carousel();
@@ -273,17 +275,20 @@ impl AppState {
         }
     }
 
-    /// Ask the worker for what output `i` needs (once its size is known).
-    fn request_wall(&mut self, i: usize) {
+    /// Ask the worker for what output `i` needs (once its size is known), the
+    /// new picture coming that way, from there.
+    fn request_wall(&mut self, i: usize, (way, from, seed): (Arrival, (f32, f32), u32)) {
         let Some((w, h)) = self.outs[i].drop(Kind::Wall).surf.conf else { return };
         let (Some(loader), Some(want)) = (self.wall_loader.as_ref(), self.outs[i].wall.want.clone()) else { return };
         let o = &mut self.outs[i].wall;
         o.size = (w, h);
         o.new_px = None;
         o.old_px = None;
-        // Crossfade from what's shown (decoded again: nothing is kept).
+        (o.field, o.drawn) = (None, None);
+        // It takes the place of what's shown (decoded again: nothing is kept).
         o.need_old = o.shown.as_ref().is_some_and(|s| *s != want);
         if o.need_old {
+            loader.send(Job::Field { way, w, h, out: i, from, seed });
             loader.send(Job::Full { path: o.shown.clone().unwrap(), w, h, out: i });
         }
         loader.send(Job::Full { path: want, w, h, out: i });
@@ -308,9 +313,10 @@ impl AppState {
                     } else if o.shown.as_ref() == Some(&path) && o.need_old {
                         o.old_px = px;
                     }
+                    // (How it comes was worked out before both.)
                     let ready = o.new_px.is_some() && (!o.need_old || o.old_px.is_some());
                     if ready {
-                        let mut t = Tween::new(0.0, FADE_S);
+                        let mut t = Tween::new(0.0, ARRIVE_S);
                         t.to(1.0);
                         o.fade = if o.need_old { Some(t) } else { None };
                         let colours_changed = o.colours != o.next_colours || o.colours_of != o.want;
@@ -321,6 +327,11 @@ impl AppState {
                             // Its xiq takes on the new wallpaper's colours.
                             self.outs[out].dirty_all();
                         }
+                    }
+                }
+                Done::Field { out, w, h, field } => {
+                    if let Some(o) = self.outs.get_mut(out).map(|o| &mut o.wall).filter(|o| o.size == (w, h)) {
+                        o.field = Some(field);
                     }
                 }
                 Done::Thumb { path, px } => self.on_thumb(path, px),
@@ -337,7 +348,7 @@ impl AppState {
             let mut redraw = false;
             if let Some(t) = o.fade.as_mut() {
                 moved |= t.step(dt);
-                if o.fade_frame.is_none_or(|f| now.duration_since(f) >= FADE_FRAME) || !t.is_active() {
+                if o.fade_frame.is_none_or(|f| now.duration_since(f) >= ARRIVE_FRAME) || !t.is_active() {
                     o.fade_frame = Some(now);
                     redraw = true;
                 }
@@ -427,7 +438,7 @@ impl AppState {
                 // Start from what's on screen now (mid-ease included).
                 o.col_from = Some(o.col_shown.unwrap_or(target));
                 o.col_to = Some(target);
-                let mut t = Tween::new(0.0, if fading { FADE_S } else { COLOUR_S });
+                let mut t = Tween::new(0.0, if fading { ARRIVE_S } else { COLOUR_S });
                 t.to(1.0);
                 o.col_t = Some(t);
             }
@@ -509,7 +520,7 @@ impl AppState {
     }
 
     /// Output `i`'s background surface: create, keep sized to the output,
-    /// draw the picture (or the crossfade).
+    /// draw the picture (or how far the new one is).
     pub(super) fn render_wall(&mut self, i: usize, qh: &QueueHandle<AppState>) {
         if !self.wallpaper_enabled() {
             self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Nothing;
@@ -548,7 +559,7 @@ impl AppState {
                 Some(p) => {
                     self.outs[i].wall.shown = None; // no fade into a new size
                     self.outs[i].wall.want = Some(p);
-                    self.request_wall(i);
+                    self.request_wall(i, (Arrival::Fade, (0.5, 0.5), 0));
                 }
                 None => {
                     if !list(&self.wall.dir).is_empty() {
@@ -566,27 +577,37 @@ impl AppState {
         };
         let old = o.old_px.clone();
         let t = o.fade.as_ref().map_or(1.0, |f| f.value());
-        let tt = (t.clamp(0.0, 1.0) * 256.0).round() as u32;
         let done = o.fade.as_ref().is_none_or(|f| !f.is_active());
+        let n = (w * h) as usize;
+        let coming = o.field.clone().filter(|_| !done && old.as_ref().is_some_and(|o| o.len() >= n));
+        // Only the rows that move on, once the first frame is there.
+        let changed = coming.as_ref().zip(o.drawn).map(|(f, was)| {
+            let rows = f.changed(was, t);
+            Rect::new(0, rows.start, w, rows.end - rows.start)
+        });
+        let glow = N::accent_solid();
         let AppState { outs, shm, .. } = self;
         let Some(shm) = shm.as_ref() else { return };
+        if changed.is_some_and(|r| r.h == 0) {
+            outs[i].wall.drawn = Some(t);
+            outs[i].drop_mut(Kind::Wall).surf.change = Change::Nothing;
+            return;
+        }
         let d = outs[i].drop_mut(Kind::Wall);
-        let n = (w * h) as usize;
         if new.len() < n {
             d.surf.change = Change::Nothing;
             return;
         }
-        let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Wall), vec![], None, |b, _clip| {
+        let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Wall), vec![], changed, |b, clip| {
             let px = &mut b.px[..n];
-            match (&old, done) {
-                (Some(old), false) if old.len() >= n => {
-                    for (k, p) in px.iter_mut().enumerate() {
-                        *p = lerp_px(old[k], new[k], tt);
-                    }
-                }
+            match (&coming, &old) {
+                (Some(field), Some(old)) => field.draw(t, clip.y..clip.bottom(), (old, &new), px, glow),
                 _ => px.copy_from_slice(&new[..n]),
             }
         });
+        if committed {
+            outs[i].wall.drawn = Some(t);
+        }
         if std::env::var_os("XIQ_DEBUG_WALL").is_some() {
             eprintln!("wall[{i}] {w}x{h} present committed={committed} done={done} t={t:.2}");
         }
@@ -595,7 +616,7 @@ impl AppState {
             o.shown = o.want.take();
             o.old_px = None;
             o.new_px = None;
-            o.fade = None;
+            (o.fade, o.field, o.drawn) = (None, None, None);
             o.need_old = false;
             o.drop_at = Some(Instant::now() + Duration::from_millis(800));
             self.trim_due = true;
@@ -654,14 +675,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn fade_lerps_opaque_pixels() {
-        assert_eq!(lerp_px(0xFF000000, 0xFFFFFFFF, 0), 0xFF000000);
-        assert_eq!(lerp_px(0xFF000000, 0xFFFFFFFF, 256), 0xFFFFFFFF);
-        let mid = lerp_px(0xFF000000, 0xFFFFFFFF, 128);
-        assert!(((mid >> 16) & 255).abs_diff(128) <= 1 && (mid >> 24) == 255);
-    }
 
     #[test]
     fn shuffle_never_repeats_the_current_one() {

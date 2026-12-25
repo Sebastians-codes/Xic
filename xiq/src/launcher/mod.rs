@@ -147,6 +147,13 @@ pub struct Launcher {
     pub sel: usize,
     /// First visible row.
     pub scroll: usize,
+    /// How many rows are shown at most, if not [`MAX_ROWS`].
+    pub most: Option<usize>,
+    /// How many apps a line of their grid holds, and how many lines are seen;
+    /// `None`: they are a list.
+    pub grid: Option<(usize, usize)>,
+    /// Nothing but the field shows until something is typed or asked for.
+    pub bare: bool,
     apps: Vec<App>,
     terminal: Vec<String>,
     windows: Vec<Window>,
@@ -580,14 +587,19 @@ impl Launcher {
                 q.replace_range(a..b, "");
                 self.set_query(q, self.cursor);
             }
+            // (What isn't seen is not to be started.)
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown if self.is_bare() => self.bare = false,
+            Key::Enter if self.is_bare() => {}
+            Key::Left if self.in_grid() => self.move_sel(-1),
+            Key::Right if self.in_grid() => self.move_sel(1),
             Key::Left => self.cursor = self.cursor.saturating_sub(1),
             Key::Right => self.cursor = (self.cursor + 1).min(len),
             Key::Home => self.cursor = 0,
             Key::End => self.cursor = len,
-            Key::Up => self.move_sel(-1),
-            Key::Down => self.move_sel(1),
-            Key::PageUp => self.move_sel(-(MAX_ROWS as isize)),
-            Key::PageDown => self.move_sel(MAX_ROWS as isize),
+            Key::Up => self.move_line(false),
+            Key::Down => self.move_line(true),
+            Key::PageUp => self.move_sel(-(self.shown() as isize)),
+            Key::PageDown => self.move_sel(self.shown() as isize),
             Key::Tab | Key::BackTab => {
                 // Apps <-> windows (power is opened directly, as before).
                 self.mode = if self.mode == Mode::Windows { Mode::Apps } else { Mode::Windows };
@@ -613,11 +625,55 @@ impl Launcher {
         } else {
             next.rem_euclid(n as isize) as usize
         };
-        if self.sel < self.scroll {
-            self.scroll = self.sel;
-        } else if self.sel >= self.scroll + MAX_ROWS {
-            self.scroll = self.sel + 1 - MAX_ROWS;
+        self.reveal();
+    }
+
+    /// The row above or below; in the grid the app there, and at its first and
+    /// last line nothing.
+    fn move_line(&mut self, down: bool) {
+        let (across, _) = self.fits();
+        if across == 1 {
+            return self.move_sel(if down { 1 } else { -1 });
         }
+        let last = self.rows.len().saturating_sub(1);
+        if down && self.sel / across < last / across {
+            self.sel = (self.sel + across).min(last);
+        } else if !down && self.sel >= across {
+            self.sel -= across;
+        }
+        self.reveal();
+    }
+
+    /// Scrolls to where the selection is seen.
+    fn reveal(&mut self) {
+        let (across, down) = self.fits();
+        let (line, first) = (self.sel / across, self.scroll / across);
+        self.scroll = first.clamp((line + 1).saturating_sub(down), line) * across;
+    }
+
+    /// Whether the apps are shown as a grid: until something is typed, as what
+    /// is found has more to it than an icon and a name.
+    pub fn in_grid(&self) -> bool {
+        self.grid.is_some() && self.mode == Mode::Apps && self.query.is_empty()
+    }
+
+    /// Whether there is nothing but the field to type in.
+    pub fn is_bare(&self) -> bool {
+        self.bare && self.mode == Mode::Apps && self.query.is_empty()
+    }
+
+    /// How many there are in a line, and how many lines are seen at once.
+    pub fn fits(&self) -> (usize, usize) {
+        match self.grid.filter(|_| self.in_grid()) {
+            Some((across, down)) => (across.max(1), down.max(1)),
+            None => (1, self.most.unwrap_or(MAX_ROWS)),
+        }
+    }
+
+    /// How many rows are seen at once.
+    pub fn shown(&self) -> usize {
+        let (across, down) = self.fits();
+        across * down
     }
 
     /// Select row `i` (pointer hover).
@@ -629,9 +685,10 @@ impl Launcher {
 
     /// Scroll the list by `d` rows (wheel), keeping the selection visible.
     pub fn scroll_by(&mut self, d: isize) {
-        let max = self.rows.len().saturating_sub(MAX_ROWS) as isize;
-        self.scroll = (self.scroll as isize + d).clamp(0, max) as usize;
-        let last = (self.scroll + MAX_ROWS - 1).min(self.rows.len().saturating_sub(1));
+        let (across, down) = self.fits();
+        let max = self.rows.len().div_ceil(across).saturating_sub(down) as isize;
+        self.scroll = ((self.scroll / across) as isize + d).clamp(0, max) as usize * across;
+        let last = (self.scroll + self.shown() - 1).min(self.rows.len().saturating_sub(1));
         self.sel = self.sel.clamp(self.scroll, last);
     }
 
@@ -900,6 +957,65 @@ mod tests {
         assert_eq!(l.sel, 29, "page keys clamp");
         l.key(Key::Down);
         assert_eq!((l.sel, l.scroll), (0, 0));
+    }
+
+    #[test]
+    fn in_the_grid_the_arrows_go_to_the_app_that_is_there() {
+        let mut l = launcher();
+        l.grid = Some((5, 4));
+        l.rows = (0..33)
+            .map(|i| Row { title: i.to_string(), sub: String::new(), icon: String::new(), hl: vec![], action: Action::Nothing })
+            .collect();
+        let mut go = |k: Key| {
+            l.key(k);
+            (l.sel, l.scroll)
+        };
+        assert_eq!(go(Key::Up), (0, 0), "nothing above");
+        assert_eq!(go(Key::Right), (1, 0));
+        assert_eq!(go(Key::Down), (6, 0));
+        assert_eq!(go(Key::PageDown), (26, 10), "four lines on, and in sight");
+        assert_eq!(go(Key::Right), (27, 10));
+        assert_eq!(go(Key::Right), (28, 10));
+        assert_eq!(go(Key::Down), (32, 15), "the last, as nothing is right below");
+        assert_eq!(go(Key::Down), (32, 15));
+        assert_eq!(go(Key::Right), (0, 0), "around the end");
+        l.scroll_by(2);
+        assert_eq!((l.sel, l.scroll), (10, 10));
+        l.scroll_by(50);
+        assert_eq!(l.scroll, 15, "no further than its last line");
+    }
+
+    #[test]
+    fn what_is_typed_is_found_in_a_list_also_from_the_grid() {
+        let mut l = launcher();
+        l.grid = Some((5, 4));
+        l.rebuild();
+        assert!(l.in_grid());
+        typed(&mut l, "fire");
+        assert_eq!((l.in_grid(), l.fits()), (false, (1, MAX_ROWS)));
+        l.key(Key::Left);
+        assert_eq!(l.cursor, 3, "the arrows are the text's again");
+        l.most = Some(6);
+        assert_eq!(l.fits(), (1, 6));
+        l.query.clear();
+        l.mode = Mode::Windows;
+        assert!(!l.in_grid());
+    }
+
+    #[test]
+    fn what_a_bare_field_hides_is_not_started() {
+        let mut l = launcher();
+        l.bare = true;
+        l.rebuild();
+        assert!(l.is_bare() && !l.rows.is_empty());
+        assert!(l.key(Key::Enter).is_none() && l.open);
+        typed(&mut l, "fire");
+        assert!(!l.is_bare() && l.key(Key::Enter).is_some());
+        let mut l = launcher();
+        l.bare = true;
+        l.rebuild();
+        l.key(Key::Down);
+        assert_eq!((l.is_bare(), l.sel), (false, 0), "asked for, they show from the first");
     }
 
     #[test]

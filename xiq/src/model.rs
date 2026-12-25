@@ -92,6 +92,8 @@ pub enum Target {
     WallAuto,
     WallInterval(u8),
     WallShuffle,
+    /// How a wallpaper comes to the screen: the next way.
+    WallArrival,
     /// Each monitor its own wallpaper.
     WallPerMonitor,
     /// Accent colours from the wallpaper.

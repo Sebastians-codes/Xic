@@ -267,6 +267,10 @@ impl AppState {
     }
 
     pub(super) fn clock_tucked(&self, i: usize) -> bool {
+        // (What hangs from the top edge would be on top of it.)
+        if self.panel_at(i, super::stand::Place::Top) {
+            return true;
+        }
         if self.bar_style(i) != STYLE_NOTCH {
             return self.classic_tucked(i);
         }

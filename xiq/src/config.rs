@@ -512,6 +512,17 @@ pub fn field_tint() -> Rgba {
     fg_alpha(0.10)
 }
 
+/// Looks to choose from, in the order they are shown.
+pub trait Look: Copy + PartialEq + Default + 'static {
+    const ALL: &'static [Self];
+    /// What it is called, and saved as.
+    fn name(self) -> &'static str;
+
+    fn read(v: &serde_json::Value) -> Self {
+        Self::ALL.iter().copied().find(|l| v == l.name()).unwrap_or_default()
+    }
+}
+
 /// The four theme roles the picker edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {

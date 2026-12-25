@@ -7,7 +7,7 @@ use crate::services::xlip::join::{self, Way};
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
-pub const F: u32 = 12; // fillets into the screen edge
+use crate::app::stand::{Panels, Place, Which};
 pub const PAD: u32 = 24;
 pub const ROW: u32 = 28;
 /// The names of the tabs, and what is on the timeline's tools.
@@ -65,14 +65,45 @@ pub struct Shape {
     pub span: Option<Span>,
 }
 
+/// How high it is with the smallest player to edit with, which is 420.
+const LEAST_H: u32 = 420 + 336;
+
 impl Shape {
-    pub fn new(sw: u32, tab: Tab) -> Self {
-        let inner = sw.saturating_sub(40 + 2 * PAD).clamp(840, STRIP * STRIP_STILL.0);
-        let x = F + PAD;
+    /// As it is put on a screen of that size.
+    pub fn on((sw, sh): (u32, u32), panels: &Panels, tab: Tab) -> Self {
+        let place = panels.place(Which::Xlip);
+        let least = sw.saturating_sub(40 + 2 * PAD);
+        let inner = match place {
+            // (No wider than one can look over.)
+            Place::Full => sw.saturating_sub(4 * PAD).clamp(840, 1680),
+            _ if place.aside() => 840,
+            _ => least.clamp(840, STRIP * STRIP_STILL.0),
+        };
+        let shape = if place == Place::Full {
+            Self::sized(inner, sw, (sh.max(LEAST_H), sh), tab)
+        } else {
+            Self::sized(inner, inner + 2 * PAD, (LEAST_H, sh.saturating_sub(40)), tab)
+        };
+        if panels.mirrored { shape.mirrored() } else { shape }
+    }
+
+    /// The other way round: the player where the clips are, and they there.
+    fn mirrored(mut self) -> Self {
+        let ends = self.tools.x + self.tools.right();
+        for r in [&mut self.player, &mut self.column, &mut self.content] {
+            r.x = ends - r.right();
+        }
+        self
+    }
+
+    /// With all in it `inner` wide, on a body `w` wide and as high as that
+    /// takes, within those two.
+    fn sized(inner: u32, w: u32, (least, most): (u32, u32), tab: Tab) -> Self {
+        let x = w.saturating_sub(inner) / 2;
         let wide = |w: u32| (w * 5 / 8).max(1);
         let edit_w = inner - COLUMN - 24;
         // As high as the editor needs with its player as large as it goes.
-        let h = wide(edit_w).max(420) + 336;
+        let h = (wide(edit_w) + LEAST_H - 420).min(most).max(least);
         let tools = Rect::new(x, h - PAD - BAR, inner, BAR);
         let lanes = Rect::new(x, tools.y - 12 - LANES, inner, LANES);
         let strip = match tab {
@@ -103,7 +134,7 @@ impl Shape {
             Tab::Sound => lanes,
             _ => body,
         };
-        Shape { w: inner + 2 * PAD, h, player, column, actions, ruler, strip, tools, content, span: None }
+        Shape { w, h, player, column, actions, ruler, strip, tools, content, span: None }
     }
 
     /// Where the player is to watch in: above the strip, which goes down.
@@ -293,11 +324,10 @@ impl Page<'_> {
     }
 }
 
-/// xlip's items (the droplet first) and targets, risen `ext_h` px.
-pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, ext_h: u32, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
-    let body = Item::Rise { x: F as f32, bottom: shape.h as f32, w: shape.w as f32, ext: ext_h as f32, fillet: F as f32, radius: 18.0, color: N::bar_bg() };
+/// What is in xlip, and its targets.
+pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
     let shape = Shape { span: p.span, ..shape };
-    let mut page = Page { items: vec![body], hits: Vec::new(), hover, fonts };
+    let mut page = Page { items: Vec::new(), hits: Vec::new(), hover, fonts };
     if p.large && p.source().is_some() {
         player(&mut page, p, &shape);
         strip(&mut page, p, &Shape { strip: shape.low_strip(), ..shape });
@@ -388,8 +418,8 @@ fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     let r = source.as_ref().map_or(shape.player, |of| shape.picture(of, p.large));
     let still = p.clips.get(p.sel).and_then(|c| p.found.get(&c.path)).and_then(|f| f.as_ref());
     match (&p.frame, still) {
-        (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: *w, sh: *h, px: px.clone(), dim: 0.0, fade: None }),
-        (None, Some((_, px))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, fade: None }),
+        (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: *w, sh: *h, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
+        (None, Some((_, px))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         _ => page.panel(r, N::hover_tint(), 12.0),
     }
     if source.is_none() {
@@ -416,7 +446,7 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     let path = &p.clips[p.sel].path;
     let span = shape.span(&of);
     match p.strip.as_ref().filter(|s| s.0 == *path) {
-        Some((_, px, was)) => page.items.push(Item::Cover { rect: r, radius: 8.0, sw: STRIP * STRIP_STILL.0, sh: STRIP_STILL.1, px: stretched(px, *was, span), dim: 0.0, fade: None }),
+        Some((_, px, was)) => page.items.push(Item::Cover { rect: r, radius: 8.0, sw: STRIP * STRIP_STILL.0, sh: STRIP_STILL.1, px: stretched(px, *was, span), dim: 0.0, there: 1.0, fade: None }),
         None => page.panel(r, N::hover_tint(), 8.0),
     }
     let edit = p.edit(&of);

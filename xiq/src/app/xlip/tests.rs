@@ -1,11 +1,18 @@
 use std::sync::Arc;
 
-use super::view::{date_at, fit, layout, title, F, PAD};
+use super::view::{date_at, fit, layout, title, PAD};
 use super::*;
+use crate::app::stand::{Clips, Panels, Place, Which};
+use crate::config::Look;
 use crate::services::xlip::edit::Cut;
 use crate::services::xlip::join::Way;
 
 const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, bytes: 225_000_000 };
+
+/// As it is in the middle of a screen so wide.
+fn shape(sw: u32, tab: Tab) -> Shape {
+    Shape::on((sw, 1200), &Panels::default(), tab)
+}
 
 fn fonts() -> FontSet {
     let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
@@ -52,11 +59,11 @@ fn everything_is_inside_and_can_be_reached() {
             let rec = recorder();
             for tab in TABS {
                 p.tab = tab;
-                let shape = Shape::new(sw, tab);
+                let shape = shape(sw, tab);
                 p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
-                let (_, hits) = layout(&p, Rules::default(), Some(&rec), shape, shape.h, None, &fonts, 1_000_000);
+                let (_, hits) = layout(&p, Rules::default(), Some(&rec), shape, None, &fonts, 1_000_000);
                 for h in &hits {
-                    assert!(h.area.x + 8 >= F + PAD && h.area.right() <= F + shape.w - PAD + 8 && h.area.bottom() <= shape.h, "{sw} {n}: {h:?}");
+                    assert!(h.area.x + 8 >= PAD && h.area.right() <= shape.w - PAD + 8 && h.area.bottom() <= shape.h, "{sw} {n}: {h:?}");
                 }
                 let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
                 assert!((0..4).all(|k| has(Act::Tab(k))));
@@ -80,14 +87,39 @@ fn nothing_that_is_pressed_overlaps_another() {
     let mut p = panel(3);
     for tab in TABS {
         p.tab = tab;
-        let shape = Shape::new(1600, tab);
+        let shape = shape(1600, tab);
         for (mark, cut) in [(None, None), (Some((3.0, 5.0)), None), (Some((0.0, 0.2)), None), (None, Some(0)), (Some((29.8, 30.0)), None)] {
             (p.mark, p.cut) = (mark, cut);
             p.change(|e, _| {
                 e.cut(20.0, 21.0);
             });
-            let (_, hits) = layout(&p, rules, Some(&recorder()), shape, shape.h, None, &fonts, 0);
+            let (_, hits) = layout(&p, rules, Some(&recorder()), shape, None, &fonts, 0);
             apart(&shape, &hits);
+        }
+    }
+}
+
+/// Wherever it stands, either way round and however the clips are shown.
+#[test]
+fn it_fits_every_place_and_its_mirror_image() {
+    let fonts = fonts();
+    let mut p = panel(40);
+    p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
+    for (place, mirrored, screen) in Place::ALL.into_iter().flat_map(|p| [(p, false, (1920, 1080)), (p, true, (1366, 768)), (p, true, (2560, 1440))]) {
+        let mut panels = Panels { mirrored, ..Default::default() };
+        panels.spots[Which::Xlip as usize] = place.into();
+        for (tab, &look) in TABS.into_iter().flat_map(|t| Clips::ALL.iter().map(move |l| (t, l))) {
+            let at = format!("{place:?} {screen:?} {mirrored} {tab:?} {look:?}");
+            let shape = Shape::on(screen, &panels, tab);
+            assert!(shape.w <= screen.0 && shape.h <= screen.1, "{at}: {} by {}", shape.w, shape.h);
+            (p.tab, p.look, p.grid) = (tab, look, (shape.content.w, shape.content.h));
+            p.show_selected(true);
+            let (_, hits) = layout(&p, Rules::default(), Some(&recorder()), shape, None, &fonts, 1_000_000);
+            assert!(hits.iter().all(|h| h.area.x + 8 >= PAD && h.area.right() <= shape.w - PAD + 8 && h.area.bottom() <= shape.h), "{at}");
+            apart(&shape, &hits);
+            let clip = hits.iter().find(|h| h.target == Target::Clip(Act::Card(p.sel as u16)));
+            assert_eq!(clip.is_some(), tab == Tab::Clips, "{at}");
+            assert!(clip.is_none_or(|c| (c.area.x > shape.player.x) == mirrored), "{at}");
         }
     }
 }
@@ -106,9 +138,9 @@ fn apart(shape: &Shape, hits: &[Hit]) {
 fn the_large_view_fills_the_panel_and_escape_goes_back_first() {
     let mut app = app(1);
     app.xlip_key(Key::Text("f".into()));
-    let shape = Shape::new(1600, Tab::Clips);
+    let shape = shape(1600, Tab::Clips);
     let p = app.xlip.panel.as_ref().unwrap();
-    let (_, hits) = layout(p, Rules::default(), None, shape, shape.h, None, &fonts(), 0);
+    let (_, hits) = layout(p, Rules::default(), None, shape, None, &fonts(), 0);
     let r = hits.iter().find(|h| h.target == Target::Clip(Act::Player)).unwrap().area;
     assert!(r.w > shape.player.w * 4 / 3 && r.bottom() < shape.h, "{r:?}");
     assert!(!hits.iter().any(|h| h.target == Target::Clip(Act::Delete)));
@@ -121,11 +153,11 @@ fn the_large_view_fills_the_panel_and_escape_goes_back_first() {
 #[test]
 fn a_size_the_clip_does_not_have_cannot_be_picked() {
     let fonts = fonts();
-    let shape = Shape::new(1600, Tab::Edit);
+    let shape = shape(1600, Tab::Edit);
     let mut p = panel(1);
     p.tab = Tab::Edit;
     p.found.values_mut().for_each(|f| f.as_mut().unwrap().0.h = 1080);
-    let (_, hits) = layout(&p, Rules::default(), None, shape, shape.h, None, &fonts, 0);
+    let (_, hits) = layout(&p, Rules::default(), None, shape, None, &fonts, 0);
     let has = |k| hits.iter().any(|h| h.target == Target::Clip(Act::Height(k)));
     assert_eq!([has(0), has(1), has(2), has(3)], [true, false, false, true]);
 }
@@ -426,11 +458,7 @@ fn xlip_preview() {
     }
     p.clips.iter_mut().skip(1).step_by(6).for_each(|c| c.starred = true);
     gallery::arrange(&mut p.clips);
-    (p.sel, p.grid) = (p.newest(), (Shape::new(1600, Tab::Clips).content.w, Shape::new(1600, Tab::Clips).content.h));
-    p.show_selected(true);
-    if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
-        p.pos.set(down);
-    }
+    p.sel = p.newest();
     if p.tab == Tab::Edit {
         p.change(|e, _| (e.speed, e.paces) = (1.0, Vec::new()));
         p.change(|e, of| e.pace(of.length * 0.6, of.length * 0.8, 0.25));
@@ -449,9 +477,23 @@ fn xlip_preview() {
         });
         (p.part, p.lane) = (Some(Picked { track: 1, from: 1.0, to: 2.5 }), 1);
     }
-    let shape = Shape::new(1600, p.tab);
-    let (items, _) = layout(p, Rules { days: Some(14), gigabytes: None }, Some(&recorder()), shape, shape.h, None, &fonts, wallpaper::unix_now());
-    let (lw, lh) = (shape.w + 2 * F, shape.h);
+    // XIQ_PLACE and XIQ_LOOK: numbers of `Place` and `Clips`.
+    let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
+    let mut panels = Panels { mirrored: std::env::var_os("XIQ_MIRRORED").is_some(), ..Default::default() };
+    panels.spots[Which::Xlip as usize] = Place::ALL[number("XIQ_PLACE").unwrap_or(2)].into();
+    p.look = Clips::ALL[number("XIQ_LOOK").unwrap_or(0)];
+    let shape = Shape::on((1600, 1000), &panels, p.tab);
+    p.grid = (shape.content.w, shape.content.h);
+    p.show_selected(true);
+    if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
+        p.pos.set(down);
+    }
+    let (content, _) = layout(p, Rules { days: Some(14), gigabytes: None }, Some(&recorder()), shape, None, &fonts, wallpaper::unix_now());
+    let stand = crate::app::stand::Stand::new(panels.spot(Which::Xlip), shape.w, shape.h);
+    let ((lw, lh), body) = (stand.surface(), stand.body());
+    let mut items = vec![stand.shape(shape.h, 1.0)];
+    items.extend(content);
+    crate::ui::scene::translate_items(&mut items[1..], body.x, body.y);
     let (w, h) = (crate::app::up(lw, sc), crate::app::up(lh, sc));
     let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
     fb.view().fill(0xFF_44_50_60);
@@ -481,8 +523,8 @@ fn mixing(tracks: usize) -> (AppState, Source) {
 }
 
 fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
-    let shape = Shape::new(sw, app.xlip.panel.as_ref().unwrap().tab);
-    layout(app.xlip.panel.as_ref().unwrap(), Rules::default(), Some(&recorder()), shape, shape.h, None, &fonts(), 0).1
+    let shape = shape(sw, app.xlip.panel.as_ref().unwrap().tab);
+    layout(app.xlip.panel.as_ref().unwrap(), Rules::default(), Some(&recorder()), shape, None, &fonts(), 0).1
 }
 
 fn hit(app: &AppState, act: Act) -> Hit {
@@ -495,12 +537,12 @@ fn every_track_has_a_lane_that_can_be_reached_and_is_inside() {
         for tracks in [1, 3, 8] {
             let (app, _) = mixing(tracks);
             let hits = drawn(&app, sw);
-            let shape = Shape::new(sw, Tab::Sound);
+            let shape = shape(sw, Tab::Sound);
             for k in 0..tracks as u8 {
                 let mut before = Vec::new();
                 for act in [Act::Voice(k), Act::Volume(k), Act::Level(k), Act::Lane(k)] {
                     let h = hits.iter().find(|h| h.target == Target::Clip(act)).unwrap();
-                    assert!(h.area.h >= 14 && h.area.x >= F && h.area.right() <= F + shape.w && h.area.bottom() <= shape.h - PAD, "{sw} {tracks}: {h:?}");
+                    assert!(h.area.h >= 14 && h.area.right() <= shape.w && h.area.bottom() <= shape.h - PAD, "{sw} {tracks}: {h:?}");
                     assert!(before.iter().all(|b: &Rect| Rect::intersect(*b, h.area).w == 0), "{act:?}");
                     before.push(h.area);
                 }
@@ -962,8 +1004,8 @@ fn what_a_copy_comes_to_is_written_clear_of_the_button() {
     for sw in [1024, 1280, 1600] {
         for tab in TABS.into_iter().filter(|t| *t != Tab::Recorder) {
             p.tab = tab;
-            let shape = Shape::new(sw, tab);
-            let (items, _) = layout(&p, Rules::default(), None, shape, shape.h, None, &fonts, 0);
+            let shape = shape(sw, tab);
+            let (items, _) = layout(&p, Rules::default(), None, shape, None, &fonts, 0);
             let at = |what: &str| {
                 let place = |i: &crate::ui::scene::Item| match i {
                     crate::ui::scene::Item::Text { text, rect, .. } if text.contains(what) => Some(*rect),

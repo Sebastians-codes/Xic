@@ -62,7 +62,6 @@ pub struct Open {
 impl Open {
     pub const NONE: Open = Open { top: false, right: false, bottom: false, left: false, top_row: 0 };
     pub const TOP: Open = Open { top: true, right: false, bottom: false, left: false, top_row: 0 };
-    pub const BOTTOM: Open = Open { top: false, right: false, bottom: true, left: false, top_row: 0 };
 }
 
 /// A surface's cached outline / shadow: the pixels each one touches (index

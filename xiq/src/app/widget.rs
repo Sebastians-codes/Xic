@@ -440,7 +440,7 @@ impl AppState {
         let Some(o) = self.outs.get(out) else { return false };
         let Some(&w) = W::BACKDROPS.iter().find(|b| !self.widgets.has_on(**b, &o.name)) else { return false };
         let (bw, bh) = crate::widgets::BACKDROP_SIZE;
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
+        let sh = o.screen().1;
         let x = o.screen_w as i32 / 2 - bw as i32 / 2 - F as i32;
         let y = (sh as i32 / 2 - bh as i32 / 2).max(0) - DETACH_DROP as i32;
         self.add_widget(w, out, x, y);
@@ -503,7 +503,7 @@ impl AppState {
     /// other widgets there.
     pub(super) fn place_preset(&mut self, wk: Kind, i: usize, preset: Preset) {
         let Some(o) = self.outs.get(i) else { return };
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
+        let sh = o.screen().1;
         // This card (its group: all of it) and the others on this output,
         // in screen coordinates.
         let members = self.group_members(wk, i);
@@ -767,7 +767,7 @@ impl AppState {
         let Some(o) = self.outs.get(out) else { return };
         let Some(cur) = self.widgets.get(kind, &o.name).map(|w| (w.x, w.y)) else { return };
         let Some(b) = self.group_box(out, members) else { return };
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+        let sh = o.screen().1 as i32;
         let sw = o.screen_w as i32;
         let (bx, by, br, bb) = (b.x as i32, b.y as i32, b.right() as i32, b.bottom() as i32);
         let dx = (x.round() as i32 - cur.0).clamp(-bx, (sw - br).max(-bx));
@@ -853,7 +853,7 @@ impl AppState {
         }
         let Some(o) = self.outs.get(out) else { return };
         let Some(g) = o.drop(kind).geom else { return };
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
+        let sh = o.screen().1;
         let (fx, sw) = (F as i32, o.screen_w as i32);
         let mut nx = (x.round() as i32).clamp(-fx, (sw - g.w as i32 + fx).max(-fx));
         let mut ny = (y.round() as i32).clamp(0, (sh as i32 - g.h as i32).max(0));
@@ -953,7 +953,7 @@ impl AppState {
         // come from another resolution.
         let w = {
             let o = &self.outs[i];
-            let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h } as i32;
+            let sh = o.screen().1 as i32;
             let fx = F as i32;
             let x = w.x.clamp(-fx, (o.screen_w as i32 - gs.w as i32 + fx).max(-fx));
             let y = w.y.clamp(0, (sh - gs.h as i32).max(0));

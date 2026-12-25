@@ -13,6 +13,7 @@
 //! so a fast drag's `set-volume 40%`, `41%`, ... can never land out of order.
 //! Parsers are pure and unit-tested.
 
+pub mod arrival;
 pub mod capture;
 pub mod compositor;
 pub mod mpris;

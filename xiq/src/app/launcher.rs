@@ -44,11 +44,13 @@ impl AppState {
             self.l_ext.set(0.0);
         }
         let comp = self.backend.as_ref().map_or("", |b| b.name());
+        let g = view::Geom::for_screen(self.outs[out].screen(), &self.panels);
+        g.fit(&mut self.launcher);
         self.launcher.open(mode, self.model.comp.windows.clone(), comp);
         self.l_out = Some(out);
         self.l_ext.to(1.0);
         // Open at the right height for the results (no initial resize).
-        self.l_body.set(view::body_h(self.launcher.rows.len()));
+        self.l_body.set(g.body_h(&self.launcher));
         self.l_sel.set(0.0);
         self.dirty_launcher();
     }
@@ -187,17 +189,19 @@ impl AppState {
                 b.focus_window(&id);
             }
         }
-        self.l_body.to(view::body_h(self.launcher.rows.len()));
+        if let Some(o) = self.l_out.and_then(|i| self.outs.get(i)) {
+            self.l_body.to(view::Geom::for_screen(o.screen(), &self.panels).body_h(&self.launcher));
+        }
         let sel = self.launcher.sel as f32;
         if (sel - self.l_sel.target()).abs() > 1.5 {
             self.l_sel.set(sel); // wraps / page jumps: no long glide
         } else {
             self.l_sel.to(sel);
         }
-        // A bottom dock dives first; the launcher rises once it's gone.
+        // A dock at its edge dives first; the launcher comes once it's gone.
         let wait = self.l_ext.target() > 0.5
             && self.l_ext.value() < 0.001
-            && self.l_out.is_some_and(|o| self.dock_in_the_way(o, super::dock::Edge::Bottom));
+            && self.l_out.zip(self.panels.place(stand::Which::Launcher).edge()).is_some_and(|(o, edge)| self.dock_in_the_way(o, edge));
         let ext = !wait && self.l_ext.step(dt);
         let moved = [ext, self.l_body.step(dt), self.l_sel.step(dt)].contains(&true) || wait;
         if moved {
@@ -230,8 +234,8 @@ impl AppState {
         }
     }
 
-    /// Create (or resize) the launcher surface on output `i`: an overlay
-    /// anchored to the bottom edge, centered, bar-wide.
+    /// Create (or resize) the launcher surface on output `i`: an overlay where
+    /// it is to stand.
     fn place_launcher(&mut self, i: usize, g: view::Geom, qh: &QueueHandle<AppState>) {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
@@ -252,11 +256,8 @@ impl AppState {
             if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
                 // The layer too: niri resets an unmapped surface's layer to
                 // Background, which put the reopened launcher behind windows.
-                layer.set_layer(Layer::Overlay);
-                layer.set_anchor(Anchor::Bottom);
-                layer.set_exclusive_zone(-1); // ignore reserved space (bar / dock): stay on the screen edge
+                g.stand.put(layer, d.surf.sc());
                 layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
                 if d.drawn_h.is_none() {
                     surface.commit(); // unmapped: ask for a Configure now
                 }
@@ -273,10 +274,12 @@ impl AppState {
             self.outs[i].drop_mut(Kind::Launcher).surf.change = Change::Nothing;
             return;
         }
-        let g = view::Geom::for_screen(sw);
+        let g = view::Geom::for_screen(self.outs[i].screen(), &self.panels);
+        let (w, h) = g.stand.surface();
         self.place_launcher(i, g, qh);
         let anim = view::Anim { ext: self.l_ext.value(), body_h: self.l_body.value(), sel: self.l_sel.value() };
-        let ext_h = anim.ext_h();
+        let seen = anim.seen(&g);
+        let ext = seen.w.min(seen.h);
         let want_kb = self.launcher.open && self.l_out == Some(i);
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, shm, comp, launcher, icons, trim_due, .. } = self;
@@ -284,7 +287,7 @@ impl AppState {
         let o = &mut outs[i];
         let kb_change = o.launcher_kb != want_kb;
         let d = &mut o.drops[Kind::Launcher.drop_idx()];
-        if ext_h == 0 && d.drawn_h.is_none_or(|h| h == 0) && !kb_change {
+        if ext == 0 && d.drawn_h.is_none_or(|h| h == 0) && !kb_change {
             // Rolled away and the blank frame is on screen: free the buffers
             // (4.6 MB for a 1080p-wide launcher) until it's opened again.
             if d.drawn_h == Some(0) {
@@ -312,14 +315,10 @@ impl AppState {
             return; // (re)opening: the keyboard mode rides on this commit
         }
         // Icons at the pixels they'll take (crisp at any UI scale).
-        let icon_px = crate::app::up(view::ICON, d.surf.sc());
+        let icon_px = crate::app::up(g.icon(launcher), d.surf.sc());
         let (items, hits) = view::items(&g, launcher, &anim, fonts, |name| icons.as_mut().and_then(|ic| ic.get_px(name, icon_px)));
         d.hits = hits;
-        let input = if anim.ext > 0.05 {
-            vec![[g.body_x as i32, g.h.saturating_sub(ext_h) as i32, g.body_w as i32, ext_h as i32]]
-        } else {
-            vec![]
-        };
+        let input = if anim.ext > 0.05 { g.stand.input(anim.body_h.round() as u32, anim.ext) } else { vec![] };
         let changed = if kb_change {
             None
         } else {
@@ -333,24 +332,23 @@ impl AppState {
             }
         };
         // Frosted with the bar's look: blur behind the risen body.
-        let frost = d.surf.frost(frost_theme, &items[..1.min(items.len())], g.w, g.h, fonts);
+        let frost = d.surf.frost(frost_theme, &items[..1.min(items.len())], w, h, fonts);
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
-        // Outline / shadow (Settings → Theme); it rises from the screen's
-        // bottom edge (no line there). The shadow goes under the panel.
+        // Outline / shadow (Settings → Theme); the shadow goes under the panel.
         let deco = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Launcher), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
-            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, crate::ui::render::deco::Open::BOTTOM, fonts);
-            view::draw_content(b, &items, &g, ext_h, clip, fonts);
+            dc.under(&mut b.clipped(clip), &items[..1.min(items.len())], deco, g.stand.open(), fonts);
+            view::draw_content(b, &items, seen, clip, fonts);
             dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;
         if committed {
-            d.drawn_h = Some(ext_h);
+            d.drawn_h = Some(ext);
             d.surf.prev_items = items;
             o.launcher_kb = want_kb;
-            if ext_h == 0 {
+            if ext == 0 {
                 d.surf.change = Change::Full; // come back to unmap
             }
         }

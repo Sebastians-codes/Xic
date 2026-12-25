@@ -40,6 +40,7 @@ mod launcher;
 mod input;
 mod render;
 mod screen;
+pub mod stand;
 mod surface;
 mod sys;
 mod password;
@@ -239,6 +240,8 @@ pub struct AppState {
     wall: wallpaper::WallSettings,
     pub wall_loader: Option<crate::services::wallpaper::Loader>,
     wall_next_at: Option<Instant>,
+    /// Where on its screen the card is that was just taken, in shares of it.
+    wall_from: Option<(f32, f32)>,
     carousel: Option<carousel::Carousel>,
     /// The clips of games.
     pub xlip: xlip::Xlip,
@@ -257,6 +260,8 @@ pub struct AppState {
     bar_wants: bool,
     /// Per-monitor bar parts switched off (now playing, clock).
     pub bar_prefs: scale::BarPrefs,
+    /// Where the launcher, the picker and xlip stand.
+    pub panels: stand::Panels,
     /// The monitor the settings panel is open on.
     settings: Option<usize>,
     /// The monitor tab it shows (None: its own monitor's).
@@ -344,6 +349,7 @@ impl AppState {
             launcher: crate::launcher::Launcher::new(),
             dock: dock::DockSettings::load(),
             bar_prefs: scale::BarPrefs::load(),
+            panels: stand::Panels::load(),
             l_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             l_body: crate::ui::anim::Tween::new(0.0, 0.22),
             l_sel: crate::ui::anim::Tween::out_cubic(0.0, 0.06),

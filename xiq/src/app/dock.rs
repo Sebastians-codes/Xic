@@ -416,7 +416,7 @@ impl AppState {
     /// The dock's screen rect on output `i` (fully out), for `n` icons.
     fn dock_screen_rect(&self, i: usize, n: usize) -> Rect {
         let o = &self.outs[i];
-        let sh = if o.geom_w > 0 { o.geom_h * o.screen_w / o.geom_w } else { o.geom_h };
+        let sh = o.screen().1;
         let len = body_len(n);
         match self.dock_edge(i) {
             Edge::Bottom => Rect::new((o.screen_w.saturating_sub(len)) / 2, sh.saturating_sub(THICK), len, THICK),
@@ -429,18 +429,15 @@ impl AppState {
     /// Does the dock on output `i` have to make way for xiq itself?
     fn dock_blocked(&self, i: usize) -> bool {
         match self.dock_edge(i) {
-            // The launcher rises from the bottom edge.
-            Edge::Bottom => {
-                (self.l_out == Some(i) && (self.launcher.open || self.l_ext.value() > 0.001))
-                    || self.carousel.as_ref().is_some_and(|c| c.out == i)
-                    || self.xlip.on(i)
-            }
+            Edge::Bottom => self.panel_at(i, stand::Place::Bottom),
             // The bar (and its panels) unroll from the top edge.
             Edge::Top => {
                 i == self.active_out
                     && (self.bar_wants || self.reveal_of(i) > 0.001)
+                    || self.panel_at(i, stand::Place::Top)
             }
-            _ => false,
+            Edge::Left => self.panel_at(i, stand::Place::Left),
+            Edge::Right => self.panel_at(i, stand::Place::Right),
         }
     }
 
