@@ -20,12 +20,18 @@ const WINDOW: (i32, i32) = (50, 80);
 
 /// A panel in the corner, mapped, of the client whose turn it is.
 fn opened(s: &mut Scenario, shell: Shell, layer: u32) -> u32 {
+    opened_with(s, shell, layer, ON_DEMAND).0
+}
+
+/// Such a panel with that wish for the keyboard: its surface, and what that
+/// is as a panel.
+fn opened_with(s: &mut Scenario, shell: Shell, layer: u32, keys: u32) -> (u32, u32) {
     s.make(|server, c| {
         let surface = c.surface(shell.graphics);
         let layers = c.bound("zwlr_layer_shell_v1");
         let layered = c.layer_surface(layers, surface, layer);
         c.anchor(layered, CORNER, (100, 30));
-        c.interactivity(layered, ON_DEMAND);
+        c.interactivity(layered, keys);
         c.commit(surface);
         c.roundtrip(server);
         let (serial, size) = c.cover(layered);
@@ -34,7 +40,7 @@ fn opened(s: &mut Scenario, shell: Shell, layer: u32) -> u32 {
         c.attach(surface, Some(buffer));
         c.commit(surface);
         c.roundtrip(server);
-        surface
+        (surface, layered)
     })
 }
 
@@ -79,6 +85,32 @@ fn a_panel_has_the_keyboard_as_it_opens() {
     let (s, _, window, _, panel) = beside(layer::OVERLAY);
     let s = s.expect_keyboard(&[(true, panel)]);
     s.client("a").expect_keyboard(&[(false, window.surface)]);
+}
+
+/// A popup of the bar's that the user pins.
+#[test]
+fn a_panel_that_comes_to_be_one_to_work_beside_has_the_keyboard_from_then_on() {
+    let (s, _, window) = windowed(screen().client("a"));
+    let (mut s, shell) = shell(to(s, WINDOW));
+    let (panel, layered) = opened_with(&mut s, shell, layer::TOP, 0);
+    let turn = |s: Scenario, layer, keys| {
+        s.run(|c| {
+            c.layer(layered, layer);
+            c.interactivity(layered, keys);
+            c.commit(panel);
+        })
+    };
+    let s = turn(s.expect_keyboard(&[]), layer::OVERLAY, ON_DEMAND);
+    let s = to(to(s.expect_keyboard(&[(true, panel)]), PANEL), WINDOW);
+    let s = s.expect_keyboard(&[(false, panel)]);
+    // It is that already: what it draws takes nothing from the window.
+    let s = turn(s, layer::OVERLAY, ON_DEMAND).expect_keyboard(&[]);
+    // And pinned no more, with the keyboard on it.
+    let s = to(s, PANEL).expect_keyboard(&[(true, panel)]);
+    let s = turn(s, layer::TOP, 0).expect_keyboard(&[(false, panel)]);
+    let [has, lost] = [true, false].map(|on| (on, window.surface));
+    let s = s.client("a").run(|_| {});
+    s.expect_keyboard(&[lost, has, lost, has]);
 }
 
 #[test]

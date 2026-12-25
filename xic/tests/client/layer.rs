@@ -54,6 +54,10 @@ impl TestClient {
         self.send(|out| layered::req::set_keyboard_interactivity(out, layered_id, wanted));
     }
 
+    pub fn layer(&mut self, layered_id: u32, layer: u32) {
+        self.send(|out| layered::req::set_layer(out, layered_id, layer));
+    }
+
     pub fn ack_layer(&mut self, layered_id: u32, serial: u32) {
         self.send(|out| layered::req::ack_configure(out, layered_id, serial));
     }

@@ -249,13 +249,16 @@ impl Cx<'_> {
         let anew = l.fence == Fence::No;
         self.shared.layers.titles_changes += u64::from(l.titles && anew);
         let mut gone = None;
-        let mut news = std::mem::replace(&mut l.current, l.pending) != l.pending;
+        let before = std::mem::replace(&mut l.current, l.pending);
+        let mut news = before != l.pending;
         match (content, l.mapped) {
             (true, mapped) => {
                 l.mapped = true;
                 news |= !mapped;
-                if !mapped && screen::beside(&l.current) {
-                    // The user asked for it: it has the keyboard as it opens.
+                let was = mapped && screen::beside(&before);
+                if !was && screen::beside(&l.current) {
+                    // The user asked for it: it has the keyboard as it opens,
+                    // or as it is pinned.
                     let layers = &mut self.shared.layers;
                     layers.chosen = Some((self.client, l.wl_surface));
                     layers.under = None;
