@@ -470,6 +470,10 @@ pub enum Icon {
     /// Wi-Fi (arcs over a dot), and a wired network (three linked boxes).
     Wifi,
     Ethernet,
+    /// Bluetooth's rune.
+    Bluetooth,
+    /// Two rows of dots to hold something by (dragging it).
+    Grip,
     /// A lightning bolt (charging).
     Bolt,
     /// A five-pointed star (a clip that is kept).
@@ -608,6 +612,17 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
             rect_poly(x + s * 0.03, y + s * 0.66, s * 0.31, s * 0.28),
             rect_poly(x + s * 0.66, y + s * 0.66, s * 0.31, s * 0.28),
         ],
+        Icon::Bluetooth => {
+            let p = |a: f32, b: f32| (x + s * a, y + s * b);
+            // The stave, then the line that goes from one arm over the top,
+            // the middle and the foot to the other.
+            let line = [p(0.24, 0.28), p(0.72, 0.70), p(0.49, 0.95), p(0.49, 0.05), p(0.72, 0.30), p(0.24, 0.72)];
+            line.windows(2).map(|ends| stroke(ends[0], ends[1], s * 0.095)).collect()
+        }
+        Icon::Grip => {
+            let dot = |i: usize| circle(x + s * (0.34 + 0.32 * (i % 2) as f32), y + s * (0.2 + 0.3 * (i / 2) as f32), s * 0.09);
+            (0..6).map(dot).collect()
+        }
         Icon::Bolt => {
             let p = |a: f32, b: f32| (x + s * a, y + s * b);
             vec![vec![p(0.62, 0.0), p(0.14, 0.58), p(0.46, 0.58), p(0.36, 1.0), p(0.86, 0.4), p(0.54, 0.4)]]
@@ -819,7 +834,7 @@ mod tests {
 
     #[test]
     fn icons_draw_inside_their_box() {
-        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell] {
+        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip] {
             let mut fb = Framebuf::new(40, 40);
             fill_icon(&mut fb.view(), icon, 10.0, 10.0, 20.0, [255, 255, 255, 255]);
             assert!(fb.count_where(|p| p != 0) > 40, "{icon:?} has ink");

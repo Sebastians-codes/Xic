@@ -483,10 +483,6 @@ impl Pad {
     pub fn new<N: Into<Node>>(child: N) -> Self {
         Self { insets: Insets::default(), child: Box::new(child.into()) }
     }
-    pub fn xh(mut self, x: u32, y: u32) -> Self {
-        self.insets = Insets::xh(x, y);
-        self
-    }
 }
 
 // Conversions: builders -> Node, so `.child(builder)` works and `.build()` is

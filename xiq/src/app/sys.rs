@@ -1,10 +1,12 @@
-//! Driving the system panel: opening it from the sys dot, feeding it data,
-//! carrying out its actions, and drawing it. The layout lives in
+//! Driving the popups (`app::popups` says which one is open): feeding them
+//! data, carrying out their actions, and drawing them. The layout lives in
 //! `crate::bar::syspanel` (pure), the data sources in `crate::services::sys`.
 
 use super::pairing::Adding;
 use super::password::Password;
+use super::popups::Keys;
 use super::*;
+use crate::bar::parts::{Part, Popup};
 use crate::bar::syspanel::{self, View};
 use crate::services::nightlight::{NightLight, Told};
 use crate::services::sys::{SysAction, Topics, Wanted};
@@ -12,6 +14,16 @@ use crate::services::sys::{SysAction, Topics, Wanted};
 /// The surface height is the panel height rounded up to this, so a list
 /// growing by a row doesn't resize (reallocate) the surface every time.
 const SURF_STEP: u32 = 96;
+
+/// What a popup shows of the worker's snapshot.
+fn topics(popup: Popup) -> Topics {
+    match popup {
+        Popup::Net => Topics::NET,
+        Popup::Bluetooth => Topics::BLUETOOTH,
+        Popup::Sound => Topics::SOUND,
+        Popup::System => Topics::POWER | Topics::FEDUP,
+    }
+}
 
 impl AppState {
     /// The visible tray items, in order (`Target::Tray(i)` indexes this).
@@ -57,13 +69,16 @@ impl AppState {
         let Some(key) = self.tray_visible().nth(i as usize).map(|t| t.key.clone()) else { return };
         // Screen point: the panel hangs at its margin under the bar; the
         // bar spans the screen (its menu opens just under it).
+        // (The notch's surface is narrower, and centred.)
+        let Some(o) = self.outs.get(out) else { return };
+        let bar_h = o.bar_h() as i32;
         let (x, y) = if kind == Kind::Sys {
-            let ml = self.outs.get(out).and_then(|o| o.drop(Kind::Sys).geom).map_or(0, |g| g.margin_left);
-            (ml + px as i32, N::BAR_H as i32 + py as i32)
+            let ml = o.drop(Kind::Sys).geom.map_or(0, |g| g.margin_left);
+            (ml + px as i32, bar_h + py as i32)
         } else {
-            (px as i32, N::BAR_H as i32 + super::menu::NUDGE)
+            let left = o.bar.conf.map_or(0, |(w, _)| (o.screen_w as i32 - w as i32) / 2);
+            (left + px as i32, bar_h + super::menu::NUDGE)
         };
-        let _ = py;
         self.tray_click = Some((out, x as f64, y as f64));
         if let Some(t) = self.tray.as_ref() {
             use crate::services::tray::Cmd;
@@ -78,13 +93,6 @@ impl AppState {
         }
     }
 
-    /// Pointer over the sys dot in the open bar (Notch.qml `sysDotMa`).
-    pub(super) fn sys_dot_hover(&self) -> bool {
-        self.pointer.is_some_and(|p| p.kind == Kind::Bar)
-            && self.ptr_reveal() >= 0.99
-            && self.hit_at().is_some_and(|h| h.target == Target::SysDot)
-    }
-
     /// Showing, opening or rolling up.
     fn sys_visible(&self) -> bool {
         self.sys_ext.target() > 0.0 || self.sys_ext.value() > 0.001
@@ -96,7 +104,8 @@ impl AppState {
         let tray = self.tray_icons();
         let (Some(fonts), Some(night)) = (self.fonts.as_ref(), self.night.as_ref()) else { return 0 };
         let (asking, adding) = (self.password.as_ref().map(Password::shown), self.adding.as_ref().map(Adding::shown));
-        let v = View { stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding };
+        let (popup, vol, muted) = (self.popups.shown(), self.vol_disp.value(), self.model.muted);
+        let v = View { popup, vol, muted, stats: &self.sys_stats, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding };
         syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
     }
 
@@ -106,21 +115,48 @@ impl AppState {
         h.div_ceil(SURF_STEP).max(1) * SURF_STEP
     }
 
+    /// A bar that shows its parts: a classic one, or the notch while it is
+    /// open.
+    pub(super) fn bar_shows(&self, i: usize) -> bool {
+        let there = self.outs.get(i).is_some_and(|o| !o.gone);
+        there && (self.bar_style(i) != STYLE_NOTCH || i == self.active_out && self.bar_wants)
+    }
+
+    /// What the icons on the bars tell of the worker's snapshot.
+    pub(super) fn bar_topics(&self) -> Topics {
+        let shows = |part| (0..self.outs.len()).any(|i| self.bar_shows(i) && self.bar_prefs.of(&self.outs[i].name).arranged().shows(part));
+        let of = |part, topics| if shows(part) { topics } else { Topics::NONE };
+        of(Part::Net, Topics::NET) | of(Part::Bluetooth, Topics::BLUETOOTH)
+    }
+
+    /// The machine's stats anew, unless they are only just taken: the load is
+    /// that since the last time.
+    pub(super) fn fresh_stats(&mut self) {
+        let now = Instant::now();
+        if self.sampled_at.is_none_or(|at| now.duration_since(at) > Duration::from_secs(1)) {
+            self.sampled_at = Some(now);
+            self.sys_stats = self.sampler.sample();
+            self.dirty();
+        }
+    }
+
     /// Per-frame: data only flows while it's open; the height eases to fit.
     pub(super) fn step_sys(&mut self, dt: f32) -> bool {
         let open = self.sys_ext.target() > 0.0;
-        // Widgets showing network / Bluetooth / audio / power keep it on.
-        let widgets = self.widget_needs().snapshot;
+        // Widgets and icons showing network / Bluetooth / audio / power keep
+        // it on.
+        let shown = self.widget_needs().snapshot | self.bar_topics();
         if let Some(w) = self.sys_worker.as_ref() {
             // (Of what the system bus tells of, the worker knows itself.)
             let heard = if self.vol_events.is_some() { Topics::SOUND } else { Topics::NONE };
-            w.want(Wanted::of(open, widgets, self.model.comp.fullscreen, heard));
+            let popup = if open { topics(self.popups.shown()) } else { Topics::NONE };
+            w.want(Wanted::of(popup, shown, self.model.comp.fullscreen, heard));
         }
         if open && self.sys_ext.value() < 0.001 && self.sys_body.target() == 0.0 {
             // Opening: fresh stats, the nearest networks, and start at the
             // right height.
             self.net_page = 0;
-            self.sys_stats = self.sampler.sample();
+            self.fresh_stats();
             let h = self.sys_panel_h() as f32;
             self.sys_body.set(h);
         }
@@ -164,8 +200,8 @@ impl AppState {
     /// graphs them.
     pub(super) fn sys_tick(&mut self) {
         let graphs = self.widget_needs().samples;
-        // (A classic bar shows the battery and network: every 5 s.)
-        let bar = self.classic_bar_any() && self.ticks.is_multiple_of(5);
+        // (The bar shows the battery and network: every 5 s.)
+        let bar = (0..self.outs.len()).any(|i| self.bar_shows(i)) && self.ticks.is_multiple_of(5);
         if ((self.sys_ext.target() > 0.0 || graphs) && self.ticks.is_multiple_of(2)) || bar {
             let s = self.sampler.sample();
             if s.battery != self.sys_stats.battery || s.route != self.sys_stats.route {
@@ -189,6 +225,7 @@ impl AppState {
             if snap != self.sys_snap {
                 self.sys_snap = snap;
                 self.dirty_drop(Kind::Sys);
+                self.dirty(); // (the bar's icons)
             }
             let joined = self.sys_snap.joined.and_then(|(attempt, end)| self.password_joined(attempt, end));
             for (from, note) in [("Wi-Fi", joined), ("Bluetooth", self.pairing_told())] {
@@ -205,14 +242,16 @@ impl AppState {
     }
 
     pub(super) fn sys_has_keys(&self) -> bool {
-        self.sys_wants_keys() && self.keys_on.is_some_and(|id| unsid(id).1 == Kind::Sys)
+        self.popup_keys() != Keys::None && self.keys_on.is_some_and(|id| unsid(id).1 == Kind::Sys)
     }
 
     pub(super) fn sys_key(&mut self, k: crate::launcher::Key) {
         if self.pairing_wants_keys() {
             self.pairing_key(k);
-        } else {
+        } else if self.password_wants_keys() {
             self.password_key(k);
+        } else if k == crate::launcher::Key::Escape {
+            self.close_popup();
         }
     }
 
@@ -289,6 +328,11 @@ impl AppState {
             Target::SysBtBack => self.leave_pairing(),
             Target::SysBtYes => self.answer_code(true),
             Target::SysBtNo => self.answer_code(false),
+            Target::SysVolume => {
+                self.drag = Some(Drag { target: t, track, press_x: x, dragged: true, left: true });
+                self.set_level(Target::Volume, slider_frac(track, x));
+            }
+            Target::SysMute => self.toggle_mute(),
             Target::SysSink(i) => {
                 if let Some(d) = snap.sinks.get(i as usize) {
                     snap.sink = d.name.clone();
@@ -373,9 +417,9 @@ impl AppState {
         let ext = if i == self.active_out { self.sys_ext.value() } else { 0.0 };
         let body = self.sys_body.value();
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let keys = i == self.active_out && self.sys_wants_keys();
+        let keys = if i == self.active_out { self.popup_keys() } else { Keys::None };
         let has_keys = self.keys_on == Some(sid(i, Kind::Sys));
-        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, sys_gives_keys, .. } = self;
+        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, sys_gives_keys, popups, vol_disp, model, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
         else {
             return;
@@ -401,11 +445,13 @@ impl AppState {
         }
         let keys_change = d.keys != keys;
         if let Some(layer) = d.surf.layer.as_ref().filter(|_| keys_change) {
-            layer.set_keyboard_interactivity(super::render::keyboard(keys));
+            super::render::keyboard(layer, keys);
         }
         let hover = drop_hover_target.filter(|_| ext >= 0.99);
         let (asking, adding) = (password.as_ref().map(Password::shown), adding.as_ref().map(Adding::shown));
-        let lay = syspanel::layout(g.body_w, &View { stats: sys_stats, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding }, fonts);
+        let (popup, vol, muted) = (popups.shown(), vol_disp.value(), model.muted);
+        let view = View { popup, vol, muted, stats: sys_stats, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding };
+        let lay = syspanel::layout(g.body_w, &view, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
         // (The background is drawn — and frosted — by the bar.)
         if let Some(crate::ui::scene::Item::Droplet { color, .. }) = items.first_mut() {
@@ -431,7 +477,7 @@ impl AppState {
         if committed {
             d.drawn_h = Some(ext_h);
             d.keys = keys;
-            *sys_gives_keys |= keys_change && !keys && has_keys;
+            *sys_gives_keys |= keys_change && keys == Keys::None && has_keys;
             d.surf.prev_items = items;
             if ext_h == 0 {
                 d.surf.change = Change::Full;

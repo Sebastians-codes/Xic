@@ -1,12 +1,15 @@
 //! Creating surfaces and turning state into frames: the bar and the
 //! droplet panels.
 
+use super::popups::Keys;
 use super::*;
+use crate::bar::parts::Side;
+use crate::bar::status::{hangs_at, Place, Show};
 
 /// Where the notch bar takes the pointer, slid up by `shift`: its body and
 /// the clock pill's bump.
-pub(super) fn notch_input(w: u32, bar_w: u32, bump_w: u32, shift: u32) -> [[i32; 4]; 2] {
-    let mut k = input_key(w, bar_w, bump_w, shift);
+pub(super) fn notch_input(w: u32, bar_w: u32, bar_h: u32, bump_w: u32, shift: u32) -> [[i32; 4]; 2] {
+    let mut k = input_key(w, bar_w, bar_h, bump_w, shift);
     if k[7] < 4 {
         // Tucked away: a thin strip at the screen edge peeks it out.
         k[5] = 0;
@@ -15,10 +18,16 @@ pub(super) fn notch_input(w: u32, bar_w: u32, bump_w: u32, shift: u32) -> [[i32;
     [[k[0], k[1], k[2], k[3]], [k[4], k[5], k[6], k[7]]]
 }
 
-/// For a panel that has the keyboard to itself, as something is typed into
-/// it, or none.
-pub(super) fn keyboard(keys: bool) -> KeyboardInteractivity {
-    if keys { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None }
+/// Asks for a panel's part of the keyboard, and the layer that goes with it: a
+/// window over the panel is not to come in the way of one that stays open.
+pub(super) fn keyboard(layer: &ZwlrLayerSurfaceV1, keys: Keys) {
+    let (on, how) = match keys {
+        Keys::None => (Layer::Top, KeyboardInteractivity::None),
+        Keys::Beside => (Layer::Overlay, KeyboardInteractivity::OnDemand),
+        Keys::All => (Layer::Top, KeyboardInteractivity::Exclusive),
+    };
+    layer.set_layer(on);
+    layer.set_keyboard_interactivity(how);
 }
 
 impl AppState {
@@ -41,7 +50,7 @@ impl AppState {
             // known, render_bar switches to a top-only anchor with an explicit
             // width: layer-shell then centers the surface horizontally itself.
             layer.set_anchor(Anchor::Left | Anchor::Right | Anchor::Top);
-            layer.set_size(0, up(N::SURFACE_H, self.outs[i].ui_scale()));
+            layer.set_size(0, up(self.outs[i].surface_h(), self.outs[i].ui_scale()));
             // No exclusive zone: the notch floats on top of everything and
             // reserves no screen space (windows use the full output).
             layer.set_exclusive_zone(-1); // (unless reserving: see render_bar)
@@ -66,8 +75,8 @@ impl AppState {
             return;
         };
         if self.outs[i].gone { return; }
-        let keys = kind == Kind::Sys && i == self.active_out && self.sys_wants_keys();
-        let output = self.outs[i].output.clone();
+        let keys = if kind == Kind::Sys && i == self.active_out { self.popup_keys() } else { Keys::None };
+        let (output, bar_h) = (self.outs[i].output.clone(), self.outs[i].bar_h());
         let d = self.outs[i].drop_mut(kind);
         if d.surf.surface.is_none() {
             let id = sid(i, kind);
@@ -87,12 +96,11 @@ impl AppState {
         // its just-created state (anchor, size, margins all forgotten).
         if d.geom != Some(g) {
             if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
-                layer.set_layer(Layer::Top); // reset too after an unmap
                 layer.set_anchor(Anchor::Top | Anchor::Left);
                 layer.set_exclusive_zone(-1); // ignore reserved space: hang right under the bar
-                layer.set_keyboard_interactivity(keyboard(keys));
+                keyboard(layer, keys); // reset too after an unmap
                 layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
-                layer.set_margin(crate::app::upi(N::BAR_H as i32, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(g.margin_left, d.surf.sc()));
+                layer.set_margin(crate::app::upi(bar_h as i32, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(g.margin_left, d.surf.sc()));
                 // Unmapped: commit now to get a Configure. Mapped: the next
                 // frame's commit carries it.
                 if d.drawn_h.is_none() {
@@ -190,7 +198,7 @@ impl AppState {
         let f = crate::bar::nowplaying::F as f32;
         Some(crate::ui::scene::Item::Droplet {
             x: g.margin_left as f32 + f,
-            y: N::BAR_H as f32,
+            y: self.outs[i].bar_h() as f32,
             w: g.body_w as f32,
             ext: ext_h as f32,
             fillet: f,
@@ -202,13 +210,13 @@ impl AppState {
     /// How tall the bar surface must be now: its own height, or down to the
     /// bottom of any panel that is (or is about to be) open.
     pub(super) fn bar_surface_h(&self, i: usize) -> u32 {
-        let mut h = N::SURFACE_H;
+        let mut h = self.outs[i].surface_h();
         if i == self.active_out {
             let open = [(Kind::Np, self.np_ext.target().max(self.np_ext.value())), (Kind::Cal, self.cal_ext.target().max(self.cal_ext.value())), (Kind::Sys, self.sys_ext.target().max(self.sys_ext.value()))];
             for (k, e) in open {
                 if e > 0.0 {
                     if let Some(g) = self.outs[i].drop(k).geom {
-                        h = h.max(N::BAR_H + g.h + 2);
+                        h = h.max(self.outs[i].bar_h() + g.h + 2);
                     }
                 }
             }
@@ -226,10 +234,12 @@ impl AppState {
             return;
         };
         // The bar's style (Settings → Bar): the notch below, or a classic bar.
-        let style = self.bar_style(i);
-        if self.outs[i].bar_style != style {
-            self.bar_style_switch(i, style);
+        let prefs = self.bar_prefs.of(&self.outs[i].name);
+        let (style, size) = (prefs.style, prefs.size);
+        if (self.outs[i].bar_style, self.outs[i].bar_size) != (style, size) {
+            self.bar_switch(i, style, size);
         }
+        let (bar_h, rest_h) = (size.h(), self.outs[i].surface_h());
         if style != STYLE_NOTCH {
             return self.render_classic_bar(i, qh, w, h, style);
         }
@@ -246,31 +256,47 @@ impl AppState {
                 if let Some(layer) = &o.bar.layer {
                     layer.set_anchor(Anchor::Top);
                     let sc = o.ui_scale();
-                    layer.set_size(up(Geom::for_screen(sw).win_w, sc), up(N::SURFACE_H, sc));
-                    o.bar_req_h = N::SURFACE_H;
+                    layer.set_size(up(Geom::sized(sw, size).win_w, sc), up(rest_h, sc));
+                    o.bar_req_h = rest_h;
                 }
-                o.shrunk(Geom::for_screen(sw).win_w);
+                o.shrunk(Geom::sized(sw, size).win_w);
             }
         }
 
         let fonts = self.fonts.as_ref().unwrap();
         let sw = if self.outs[i].screen_w > 0 { self.outs[i].screen_w } else { w };
-        let g = Geom::for_screen(sw);
+        let g = Geom::sized(sw, size);
         let bar_w = g.bar_w.min(w);
         let bump_w = bump_width(&self.model, bar_w, fonts);
         let (_, line_h) = fonts.metrics(Family::Sans, 13.0);
         if self.outs[i].sized {
-            if let Some(pg) = crate::bar::nowplaying::Geom::new(sw, bar_w, bump_w, line_h) {
+            // (Its art is as wide as it is: a wider bar makes it no larger.)
+            let np_bar = bar_w.min(Geom::for_screen(sw).bar_w);
+            if let Some(pg) = crate::bar::nowplaying::Geom::new(sw, np_bar, bump_w, line_h) {
                 self.place_drop(i, Kind::Np, pg, qh);
             }
             if let Some(cg) = crate::bar::calendar::geom(sw, bump_w).filter(|_| N::CALENDAR) {
                 self.place_drop(i, Kind::Cal, cg, qh);
             }
-            if self.sys_body.target() > 0.0 || self.outs[i].drop(Kind::Sys).drawn_h.is_some() {
-                if let Some(sg) = crate::bar::syspanel::geom(sw, bar_w, bump_w, self.sys_surf_h()) {
-                    self.place_drop(i, Kind::Sys, sg, qh);
-                }
-            }
+        }
+
+        let reveal = self.reveal_of(i);
+        let clock_out = !self.clock_shown(&self.outs[i].name);
+        let drop_reveal = if prefs.np { self.drop_reveal.value() } else { 0.0 };
+        // What is at the open bar's sides, and the song, which makes way for
+        // it as the bar opens.
+        let (sides, song_w) = self.notch_sides(i, w, bar_w, bump_w, reveal, drop_reveal);
+        if self.outs[i].sized {
+            // Beside the bump, or anywhere along a bar without one.
+            let (mid, half) = (sw as i32 / 2, bar_w as i32 / 2 - (N::PAD_H + N::FILLET + 8) as i32);
+            let past = bump_w as i32 / 2 + 2 * N::FILLET as i32;
+            let middle = hangs_at(&sides, self.popups.from()).map(|x| x as i32 + (sw as i32 - w as i32) / 2);
+            let room = match middle {
+                _ if clock_out => (mid - half, mid + half),
+                Some(x) if x < mid => (mid - half, mid - past),
+                _ => (mid + past, mid + half),
+            };
+            self.place_popup(i, middle, room, qh);
         }
 
         // Taller while a panel is open (it draws their backgrounds); back to
@@ -289,19 +315,18 @@ impl AppState {
         // floats over windows: no resizing them on every hover.)
         // (Reserving only with the pill always visible; else -1: ignore other
         // reserved space too, staying on the screen edge.)
-        let bm = self.bar_prefs.of(&self.outs[i].name);
-        let zone = if !bm.reserve || bm.clock_mode != 0 || !self.outs[i].sized {
+        let zone = if !prefs.reserve || prefs.clock_mode != 0 || !self.outs[i].sized {
             -1
         } else if self.pinned {
-            N::SURFACE_H.min(N::BAR_H + N::BUMP_H) as i32
+            rest_h as i32
         } else {
             // What hangs from the top at rest: the clock pill, else (clock
             // off) the workspaces droplet in its place. (Not the song: it
             // comes and goes with playback — windows would jump.)
-            let pill = bm.clock && !self.clock_tucked(i);
+            let pill = prefs.clock && !self.clock_tucked(i);
             if pill {
                 N::BUMP_H as i32
-            } else if !bm.clock && bm.ws_drop {
+            } else if !prefs.clock && prefs.ws_drop {
                 N::DROP_H as i32
             } else {
                 -1
@@ -318,38 +343,21 @@ impl AppState {
         let panel_shapes: Vec<crate::ui::scene::Item> =
             [Kind::Np, Kind::Cal, Kind::Sys].iter().filter_map(|k| self.panel_shape(i, *k)).collect();
 
-        let reveal = self.reveal_of(i);
-        // A now-playing widget on this monitor replaces the song droplet.
-        // (Or switched off for this monitor in Settings.)
-        let name = &self.outs[i].name;
-        let np_widget = !self.bar_prefs.np(name);
-        let clock_out = !self.clock_shown(name);
         // A tucked clock pill slides further up, out of the surface.
         // (With the clock off, the workspaces droplet in its place tucks
         // away as the pill would: autohide / dodge.)
-        let ws_in_clock = clock_out && self.bar_prefs.of(name).ws_drop;
+        let ws_in_clock = clock_out && prefs.ws_drop;
         let tuck = if clock_out && !ws_in_clock { 0.0 } else { self.tuck_of(i) };
-        let drop_reveal = if np_widget { 0.0 } else { self.drop_reveal.value() };
-        let ws_drop = self.bar_prefs.of(name).ws_drop;
+        let ws_drop = prefs.ws_drop;
         let ws_drop_reveal = self.ws_drop.value();
-        let drop_w = self.drop_w.value();
-        let slide = ((1.0 - reveal) * N::BAR_H as f32).round().max(0.0) as u32;
+        let slide = ((1.0 - reveal) * bar_h as f32).round().max(0.0) as u32;
         // Everything shifts up by `shift`: the bar's slide plus the pill's tuck.
         let shift = slide + super::input::pill_rise(tuck).round() as u32;
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, model, shm, comp, ws_anim, ws_ind, vol_disp, bright_disp, mute_disp, night_disp, sys_dot_disp, .. } =
-            self;
+        let AppState { fonts, outs, model, shm, comp, ws_anim, ws_ind, .. } = self;
         let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
         let out = &mut outs[i];
-        let look = Look {
-            alpha: reveal.clamp(0.0, 1.0),
-            ws: ws_anim,
-            vol: vol_disp.value(),
-            bright: bright_disp.value(),
-            mute: mute_disp.value(),
-            night: night_disp.value(),
-            sys: sys_dot_disp.value(),
-        };
+        let alpha = reveal.clamp(0.0, 1.0);
 
         // The workspaces droplet: this output's dots, the bar's animations.
         use crate::bar::notch::{ws_droplet_items, DropAt, WsDot};
@@ -370,10 +378,11 @@ impl AppState {
         let ind = ws_ind.get(&out.name).map(|i| (i.left.value(), i.right.value()));
 
         // model -> scene tree -> display list -> pixels.
-        let root = notch_scene(model, &look, &out.name, bar_w, bump_w, g.side_f, slide, clock_out);
+        let root = notch_scene(model, alpha, size, prefs.date, bar_w, bump_w, g.side_f, slide, clock_out);
         // (Laid out in the bar's own height: the surface may be taller while
         // a panel is open — that part only holds the panels' backgrounds.)
-        let mut items = crate::ui::scene::layout(&root, w, h.min(N::SURFACE_H), fonts);
+        let mut items = crate::ui::scene::layout(&root, w, h.min(rest_h), fonts);
+        items.extend(sides);
         // The open panels' backgrounds, under everything (the surface is
         // centred on the screen: screen x -> surface x).
         let left = (out.screen_w as f32 - w as f32) / 2.0;
@@ -388,7 +397,7 @@ impl AppState {
         // nothing shows — the bump's input region stays, so hovering the top
         // centre still opens the bar.
         let hidden = clock_out && reveal < 0.02;
-        out.hits = hit_targets(&items);
+        out.hits = hit_targets(&items, bar_h);
         // The sliding indicator rides on top of the dots, positioned from the
         // row's start (the first workspace slot never moves).
         let row_start = out
@@ -404,7 +413,7 @@ impl AppState {
                 y: t.y as f32,
                 w: (r - l).max(N::WS_H as f32),
                 h: N::WS_H as f32,
-                color: fade(N::accent(), look.alpha),
+                color: fade(N::accent(), alpha),
             });
         }
         if hidden {
@@ -415,16 +424,16 @@ impl AppState {
             // (tucking away with it: autohide / dodge), or in its place with
             // the clock off. Both roll up into the bar like the song.
             let (anchor, out_of_sight) = if clock_out { (DropAt::InClock, tuck) } else { (DropAt::RightOfClock, tuck) };
-            ws_droplet_items(&mut items, &dots, w, bump_w, reveal, slide, ws_drop_reveal * (1.0 - out_of_sight), anchor, ind);
+            ws_droplet_items(&mut items, &dots, bar_h, w, bump_w, reveal, slide, ws_drop_reveal * (1.0 - out_of_sight), anchor, ind);
         }
         // The song where it always hangs, left of the clock pill (or where
         // it would be: it shows with the clock off too).
-        out.np_zone = droplet_items(&mut items, &model.np.song, w, bump_w, reveal, slide, drop_reveal, drop_w);
+        out.np_zone = droplet_items(&mut items, &model.np.song, bar_h, w, bump_w, reveal, slide, drop_reveal, song_w);
         // Input region = exactly what is painted: the visible part of the bar
         // body plus the bump. Without this the whole rectangular surface
         // (transparent area beside the bump, the hidden bar while collapsed)
         // catches the pointer and opens the bar.
-        let input = notch_input(w, bar_w, bump_w, shift).to_vec();
+        let input = notch_input(w, bar_w, bar_h, bump_w, shift).to_vec();
         // Partial redraw: while the bar rests (no slide), only the region
         // whose items changed is redrawn — hover tints, the indicator, a
         // level, the clock. A sliding bar moves every pixel: full frame.
@@ -484,6 +493,55 @@ impl AppState {
         if committed {
             out.bar.prev_items = items;
             out.bar.prev_slide = Some(shift);
+        }
+    }
+
+    /// The parts at the open notch's sides, on a surface `w` wide, and how
+    /// wide the song beside them is.
+    fn notch_sides(&mut self, i: usize, w: u32, bar_w: u32, bump_w: u32, reveal: f32, drop_reveal: f32) -> (Vec<crate::ui::scene::Item>, f32) {
+        let song = self.drop_w.value();
+        if reveal < 0.001 {
+            return (Vec::new(), song);
+        }
+        let tray = self.tray_icons();
+        let Some(fonts) = self.fonts.as_ref() else { return (Vec::new(), song) };
+        let prefs = self.bar_prefs.of(&self.outs[i].name);
+        let (size, parts) = (prefs.size, prefs.arranged());
+        let look = self.look(reveal.clamp(0.0, 1.0));
+        let show = Show {
+            model: &self.model,
+            look: &look,
+            output: &self.outs[i].name,
+            stats: &self.sys_stats,
+            snap: &self.sys_snap,
+            tray: &tray,
+            title: None,
+            style: STYLE_NOTCH,
+            size,
+            pinned: self.popups.pinned().filter(|_| i == self.active_out),
+            fonts,
+        };
+        let middle = crate::bar::notch::middle_half(&self.model, size, prefs.date, fonts);
+        let there = (drop_reveal > 0.01).then_some(song);
+        let ([left, right], short) = crate::bar::notch::sides(bar_w, bump_w, middle, there, show.whole(&parts, Side::Left));
+        let x = (w - bar_w) / 2;
+        let place = |outer, room| Place { y: 0, h: size.h(), outer, room };
+        let mut items = show.lay(&parts, Side::Left, place(x + N::PAD_H, left)).0;
+        items.extend(show.lay(&parts, Side::Right, place((x + bar_w).saturating_sub(N::PAD_H), right)).0);
+        let song = if there.is_some() { song + (short - song) * reveal.clamp(0.0, 1.0) } else { song };
+        (items, song)
+    }
+
+    /// What the bar's parts are drawn with now.
+    pub(super) fn look(&self, alpha: f32) -> Look<'_> {
+        Look {
+            alpha,
+            ws: &self.ws_anim,
+            vol: self.vol_disp.value(),
+            bright: self.bright_disp.value(),
+            mute: self.mute_disp.value(),
+            night: self.night_disp.value(),
+            lit: self.popups.lit(),
         }
     }
 

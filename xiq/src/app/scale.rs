@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::*;
+use crate::bar::parts::Parts;
+use crate::bar::size::Size;
 
 /// The steps offered (settings panel, `xiq scale`).
 pub const STEPS: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -60,6 +62,49 @@ pub struct BarMon {
     pub look: Option<u8>,
     /// The bar's style ([`BAR_STYLES`]): the notch, or a classic bar.
     pub style: u8,
+    /// The date in the middle of the open bar.
+    pub date: bool,
+    /// What is at the bar's sides; `None` = as usual for its style.
+    pub parts: Option<Parts>,
+    pub size: Size,
+}
+
+impl BarMon {
+    pub fn arranged(&self) -> Parts {
+        self.parts.unwrap_or_else(|| Parts::usual(self.style))
+    }
+
+    /// What the file says of a monitor, on top of what holds for all.
+    fn read(m: &serde_json::Value, fallback: &BarMon) -> Self {
+        let style = m["style"].as_u64().map_or(STYLE_NOTCH, |s| s.min(2) as u8);
+        Self {
+            np: m["now_playing"].as_bool().unwrap_or(true),
+            ws_drop: m["ws_droplet"].as_bool().unwrap_or(false),
+            clock: m["clock"].as_bool().unwrap_or(true),
+            clock_mode: m["clock_mode"].as_u64().map_or(fallback.clock_mode, |x| x.min(2) as u8),
+            reserve: m["reserve"].as_bool().unwrap_or(fallback.reserve),
+            look: m["look"].as_u64().map(|l| l.min(3) as u8),
+            style,
+            date: m["date"].as_bool().unwrap_or(true),
+            parts: Parts::from_json(&m["parts"], style),
+            size: Size::read(&m["size"]),
+        }
+    }
+
+    fn kept(&self) -> serde_json::Value {
+        serde_json::json!({
+            "now_playing": self.np,
+            "ws_droplet": self.ws_drop,
+            "clock": self.clock,
+            "clock_mode": self.clock_mode,
+            "reserve": self.reserve,
+            "look": self.look,
+            "style": self.style,
+            "date": self.date,
+            "parts": self.parts.map(Parts::to_json),
+            "size": self.size.kept(),
+        })
+    }
 }
 
 /// Bar styles: the notch (hides, the clock pill hanging), a full-width bar
@@ -71,7 +116,7 @@ pub const STYLE_FLOAT: u8 = 2;
 
 impl Default for BarMon {
     fn default() -> Self {
-        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: false, look: None, style: STYLE_NOTCH }
+        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: false, look: None, style: STYLE_NOTCH, date: true, parts: None, size: Size::default() }
     }
 }
 
@@ -88,7 +133,11 @@ impl BarPrefs {
     fn file() -> Option<PathBuf> {
         state_file().map(|p| p.with_file_name("bar.json"))
     }
+    /// (A test neither depends on the user's own bar nor changes it.)
     pub fn load() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
         let v: serde_json::Value =
             Self::file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (Older files: a flat map, or shared clock_mode / reserve.)
@@ -104,31 +153,20 @@ impl BarPrefs {
                 .into_iter()
                 .flatten()
                 .filter(|(_, m)| m.is_object())
-                .map(|(k, m)| {
-                    (k.clone(), BarMon {
-                        np: m["now_playing"].as_bool().unwrap_or(true),
-                        ws_drop: m["ws_droplet"].as_bool().unwrap_or(false),
-                        clock: m["clock"].as_bool().unwrap_or(true),
-                        clock_mode: m["clock_mode"].as_u64().map_or(fallback.clock_mode, |x| x.min(2) as u8),
-                        reserve: m["reserve"].as_bool().unwrap_or(fallback.reserve),
-                        look: m["look"].as_u64().map(|l| l.min(3) as u8),
-                        style: m["style"].as_u64().map_or(STYLE_NOTCH, |s| s.min(2) as u8),
-                    })
-                })
+                .map(|(k, m)| (k.clone(), BarMon::read(m, &fallback)))
                 .collect(),
             fallback,
         }
     }
     pub fn save(&self) {
+        if cfg!(test) {
+            return;
+        }
         let Some(path) = Self::file() else { return };
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let m: serde_json::Map<String, serde_json::Value> = self
-            .monitors
-            .iter()
-            .map(|(k, b)| (k.clone(), serde_json::json!({"now_playing": b.np, "ws_droplet": b.ws_drop, "clock": b.clock, "clock_mode": b.clock_mode, "reserve": b.reserve, "look": b.look, "style": b.style})))
-            .collect();
+        let m: serde_json::Map<String, serde_json::Value> = self.monitors.iter().map(|(k, b)| (k.clone(), b.kept())).collect();
         let v = serde_json::json!({ "monitors": m, "clock_mode": self.fallback.clock_mode, "reserve": self.fallback.reserve });
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, v.to_string()).is_ok() {
@@ -323,6 +361,20 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_monitors_bar_is_read_back_as_it_was_kept() {
+        use crate::bar::parts::{Part, Side};
+        let mut parts = Parts::usual(STYLE_FLOAT);
+        parts.put(Part::Net, Side::Left, None);
+        let size = Size { width: 60, height: 52, zoom: 120 };
+        let bar = BarMon { style: STYLE_FLOAT, date: false, parts: Some(parts), size, clock_mode: 2, ..Default::default() };
+        assert_eq!(BarMon::read(&bar.kept(), &BarMon::default()), bar);
+        // One kept before there was anything to arrange.
+        let old = BarMon::read(&serde_json::json!({"style": 1, "clock_mode": 2}), &BarMon::default());
+        assert_eq!(old, BarMon { style: STYLE_FULL, clock_mode: 2, ..Default::default() });
+        assert_eq!(old.arranged(), Parts::usual(STYLE_FULL));
+    }
 
     #[test]
     fn steps_snap_and_clamp() {

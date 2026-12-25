@@ -1,9 +1,10 @@
-//! The password of a network never connected to before, typed into the system
-//! panel: the panel stays open for it and has the keyboard, until it is sent,
+//! The password of a network never connected to before, typed into the
+//! network popup: that stays open for it and has the keyboard, until it is sent,
 //! given up (Escape, the network clicked again, the pointer away with nothing
 //! typed) or something else gets the keyboard.
 
 use super::*;
+use crate::bar::parts::{Part, Popup};
 use crate::bar::syspanel;
 use crate::launcher::Key;
 use crate::lock::secret::Secret;
@@ -59,25 +60,27 @@ impl AppState {
     /// Asks for what `net`, the network of that number, needs, in the panel
     /// on output `out`; false if it needs nothing.
     pub(super) fn ask_password(&mut self, i: usize, net: &Net, out: usize) -> bool {
-        if self.sys_ext.target() == 0.0 {
+        if !self.popup_open(Popup::Net) {
             self.net_page = 0; // (clicked on a widget, which shows the first)
         }
-        self.password = Password::of(net, i.saturating_sub(syspanel::first(self.sys_snap.nets.len(), self.net_page)));
-        if self.password.is_some() {
-            // Only one thing is asked for in the panel.
-            if self.pairing_holds() {
-                self.leave_pairing();
-            }
-            // (Asked for on a widget, the panel is not open yet.)
-            self.bar_to(out);
-            if self.active_out != out {
-                // Another monitor's panel is still rolling up.
-                self.password = None;
-            }
-            self.update_open();
-            return true;
+        let password = Password::of(net, i.saturating_sub(syspanel::first(self.sys_snap.nets.len(), self.net_page)));
+        if password.is_none() {
+            self.password = None;
+            return false;
         }
-        false
+        // (Asked for on a widget, the popup is not open yet, or another is.)
+        if self.popups.shown() != Popup::Net {
+            self.unpin_popup();
+            self.show_popup(Part::Net);
+        }
+        self.password = password;
+        self.bar_to(out);
+        if self.active_out != out {
+            // Another monitor's panel is still rolling up.
+            self.password = None;
+        }
+        self.update_open();
+        true
     }
 
     pub(super) fn drop_password(&mut self) {
@@ -94,7 +97,7 @@ impl AppState {
 
     /// Whether the panel is to have the keyboard.
     pub(super) fn password_wants_keys(&self) -> bool {
-        self.sys_ext.target() > 0.0 && self.password.as_ref().is_some_and(Password::typing)
+        self.popup_open(Popup::Net) && self.password.as_ref().is_some_and(Password::typing)
     }
 
     /// The pointer or the keyboard went elsewhere: from the pointer only a
@@ -135,7 +138,7 @@ impl AppState {
     /// panel that was closed meanwhile the password is not asked for again:
     /// that would take the keyboard from what the user does now.
     pub(super) fn password_joined(&mut self, attempt: u32, end: Attempt) -> Option<String> {
-        let open = self.sys_ext.target() > 0.0;
+        let open = self.popup_open(Popup::Net);
         let p = self.password.as_mut().filter(|p| p.state == State::Connecting(attempt))?;
         if end != Attempt::Connected && open {
             p.state = State::Typing(Some(end));

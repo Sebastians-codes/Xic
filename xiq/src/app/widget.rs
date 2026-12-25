@@ -406,7 +406,7 @@ impl AppState {
         let (Some(&w), Some(g)) = (kind.widgets().first(), self.outs.get(out).and_then(|o| o.drop(kind).geom)) else {
             return;
         };
-        self.add_widget(w, out, g.margin_left, N::BAR_H as i32);
+        self.add_widget(w, out, g.margin_left, self.outs[out].bar_h() as i32);
         // Peeled off the bar: the song droplet goes with it (Settings can
         // put it back; the applet doesn't hide it by itself).
         if w == W::Np {
@@ -419,7 +419,7 @@ impl AppState {
     /// sys panel coordinates) into its widget, at that spot.
     pub(super) fn detach_section(&mut self, w: W, out: usize, area: Rect) {
         let Some(g) = self.outs.get(out).and_then(|o| o.drop(Kind::Sys).geom) else { return };
-        self.add_widget(w, out, g.margin_left + area.x as i32 - F as i32, N::BAR_H as i32 + area.y as i32);
+        self.add_widget(w, out, g.margin_left + area.x as i32 - F as i32, self.outs[out].bar_h() as i32 + area.y as i32);
     }
 
     /// A new backdrop on output `out`, in the middle of the screen (the
@@ -432,7 +432,7 @@ impl AppState {
         }
         let (bw, _) = crate::widgets::body_size(W::Ws, 0, &crate::widgets::Ctx { ws: &[], ..self.widget_ctx() });
         let x = o.screen_w as i32 / 2 - bw as i32 / 2 - F as i32;
-        self.add_widget(W::Ws, out, x, (N::BAR_H + 40) as i32);
+        self.add_widget(W::Ws, out, x, o.bar_h() as i32 + 40);
         true
     }
 
@@ -453,7 +453,7 @@ impl AppState {
         let Some(o) = self.outs.get(out) else { return };
         let (bw, _) = crate::widgets::clock::size(0, &self.widget_ctx());
         let x = o.screen_w as i32 / 2 - bw as i32 / 2 - F as i32;
-        self.add_widget(W::Clock, out, x, N::BAR_H as i32);
+        self.add_widget(W::Clock, out, x, o.bar_h() as i32);
         // The pill moved out to the desktop: off in the bar (Settings can
         // turn it back on alongside the applet).
         let name = self.outs[out].name.clone();

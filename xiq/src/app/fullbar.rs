@@ -1,13 +1,13 @@
 //! Drawing the classic bars (`crate::bar::full`): Full and Floating, chosen
 //! per monitor in Settings → Bar. They're always there and reserve their
-//! space; the panels (now playing, calendar, system) hang from their bottom
-//! edge under what opens them.
+//! space; the panels (now playing, calendar, the popups) hang from their
+//! bottom edge under what opens them.
 
 use super::*;
-use crate::bar::full::{self, Laid, View};
+use crate::bar::full::{self, Laid, Middle};
+use crate::bar::size::Size;
+use crate::bar::status::{hangs_at, Show};
 
-/// The system panel's body width under a classic bar.
-const SYS_W: i32 = 440;
 /// The now-playing panel's body width (its art is this wide, less padding).
 const NP_W: i32 = 380;
 
@@ -17,8 +17,8 @@ const NP_W: i32 = 380;
 /// the bar that comes out has to hold that too, or it would leave the pointer
 /// behind and tuck again. A click there does what the bar's edge does (the hit
 /// areas start at the screen edge).
-pub(super) fn classic_input(style: u8, w: u32, shift: u32, tucks: bool) -> [i32; 4] {
-    let (bar, _) = full::frame(style, w);
+pub(super) fn classic_input(style: u8, w: u32, size: Size, shift: u32, tucks: bool) -> [i32; 4] {
+    let (bar, _) = full::frame(style, w, size);
     let vis = (bar.bottom() as i32 - shift as i32).max(0);
     let top = (bar.y as i32 - shift as i32).max(0);
     // (Tucked all the way, a thin strip along the screen edge peeks it out.)
@@ -35,11 +35,6 @@ impl AppState {
         self.outs.get(i).map_or(STYLE_NOTCH, |o| self.bar_prefs.of(&o.name).style)
     }
 
-    /// Any monitor has a classic bar (they show live stats: battery, network).
-    pub(super) fn classic_bar_any(&self) -> bool {
-        (0..self.outs.len()).any(|i| self.bar_style(i) != STYLE_NOTCH)
-    }
-
     /// A classic bar on monitor `i` slides away (the clock pill's setting:
     /// autohide, or dodge while a window covers it) — never while one of
     /// its panels or its menu is open.
@@ -52,16 +47,16 @@ impl AppState {
         }
         match self.bar_prefs.of(&o.name).clock_mode {
             1 => true,
-            2 => self.dock_covered(i, Rect::new(0, 0, o.screen_w.max(1), N::BAR_H), self.tuck_wanted(i)),
+            2 => self.dock_covered(i, Rect::new(0, 0, o.screen_w.max(1), o.bar_h()), self.tuck_wanted(i)),
             _ => false,
         }
     }
 
-    /// The style changed: set the surface up afresh (anchors, size, the
-    /// reserved space and where the panels hang are all re-sent).
-    pub(super) fn bar_style_switch(&mut self, i: usize, style: u8) {
+    /// The style or the size changed: set the surface up afresh (anchors, size,
+    /// the reserved space and where the panels hang are all re-sent).
+    pub(super) fn bar_switch(&mut self, i: usize, style: u8, size: Size) {
         let o = &mut self.outs[i];
-        o.bar_style = style;
+        (o.bar_style, o.bar_size) = (style, size);
         o.sized = false;
         o.bar_req_h = 0;
         o.bar_zone = i32::MIN;
@@ -71,19 +66,17 @@ impl AppState {
         for k in [Kind::Np, Kind::Cal, Kind::Sys] {
             o.drop_mut(k).geom = None;
         }
+        o.drop_mut(Kind::Notifs).surf.change = Change::Full; // (below the bar)
         if style != STYLE_NOTCH {
             self.sys_stats = self.sampler.sample(); // battery / network right away
             full::refresh_gaps();
         }
     }
 
-    /// Where the panels hang under a classic bar on a screen `sw` wide.
-    fn place_classic_panels(&mut self, i: usize, sw: u32, style: u8, qh: &QueueHandle<AppState>) {
-        let (cw, line_h) = {
-            let fonts = self.fonts.as_ref().unwrap();
-            let clock = self.bar_prefs.clock(&self.outs[i].name);
-            (full::center_w(&self.model, clock, fonts), fonts.metrics(Family::Sans, 13.0).1)
-        };
+    /// Where the panels hang under a classic bar on a screen `sw` wide, its
+    /// middle `cw` wide and the open popup's icon at `icon`.
+    fn place_classic_panels(&mut self, i: usize, sw: u32, cw: u32, icon: Option<i32>, qh: &QueueHandle<AppState>) {
+        let line_h = self.fonts.as_ref().unwrap().metrics(Family::Sans, 13.0).1;
         let mid = sw as i32 / 2;
         let f = crate::bar::nowplaying::F as i32;
         // Now playing: under the song, ending short of the clock.
@@ -99,26 +92,45 @@ impl AppState {
                 self.place_drop(i, Kind::Cal, g, qh);
             }
         }
-        // The system panel: at the bar's right end, under its dot.
-        if self.sys_body.target() > 0.0 || self.outs[i].drop(Kind::Sys).drawn_h.is_some() {
-            let (bar, _) = full::frame(style, sw);
-            let right = bar.right() as i32 - 12;
-            if let Some(g) = crate::bar::syspanel::geom_span((right - SYS_W).max(f), right, self.sys_surf_h()) {
-                self.place_drop(i, Kind::Sys, g, qh);
-            }
-        }
+        // The popups: under their icons.
+        let (bar, _) = full::frame(self.outs[i].bar_style, sw, self.outs[i].bar_size);
+        self.place_popup(i, icon, (bar.x as i32 + f, bar.right() as i32 - f), qh);
     }
 
     pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, h: u32, style: u8) {
         let sw = if self.outs[i].screen_w > 0 { self.outs[i].screen_w } else { w };
-        let (prefs_mode, prefs_reserve) = {
-            let b = self.bar_prefs.of(&self.outs[i].name);
-            (b.clock_mode, b.reserve)
-        };
+        let name = self.outs[i].name.clone();
+        let prefs = self.bar_prefs.of(&name);
+        let size = prefs.size;
         // Slid up out of sight by this much (autohide / dodge): the shadow
         // under it goes too.
-        let away = crate::ui::render::deco::tucked_away(N::BAR_H, N::shadows());
+        let away = crate::ui::render::deco::tucked_away(size.h(), N::shadows());
         let shift = (self.tuck_of(i) * away as f32).round() as u32;
+        let tray = self.tray_icons();
+        let Laid { mut items, shape, np_zone } = {
+            let look = self.look(1.0);
+            let focused = self.model.comp.focused_output == name || self.model.comp.focused_output.is_empty();
+            let show = Show {
+                model: &self.model,
+                look: &look,
+                output: &name,
+                stats: &self.sys_stats,
+                snap: &self.sys_snap,
+                tray: &tray,
+                title: focused.then_some(self.model.comp.title.as_str()),
+                style,
+                size,
+                pinned: self.popups.pinned().filter(|_| i == self.active_out),
+                fonts: self.fonts.as_ref().unwrap(),
+            };
+            let song = (self.model.np.song.as_str(), if prefs.np { self.drop_reveal.value() } else { 0.0 });
+            full::layout(&show, &prefs.arranged(), Middle { clock: prefs.clock, date: prefs.date, song: Some(song) }, w)
+        };
+        let left = (sw as f32 - w as f32) / 2.0;
+        let icon = hangs_at(&items, self.popups.from()).map(|x| x as i32 + left as i32);
+        let middle = Middle { clock: prefs.clock, date: prefs.date, song: None };
+        let cw = middle.width(&self.model, size, self.fonts.as_ref().unwrap());
+        self.place_classic_panels(i, sw, cw, icon, qh);
         // Across the top edge (the compositor gives it the screen's width),
         // taller while a panel is open: it draws their backgrounds.
         let want_h = self.bar_surface_h(i);
@@ -135,7 +147,7 @@ impl AppState {
             }
             // Reserving (Settings, while always visible): windows tile
             // below it. Else it floats over them, on the screen edge.
-            let zone = if prefs_mode == 0 && prefs_reserve { N::BAR_H as i32 } else { -1 };
+            let zone = if prefs.clock_mode == 0 && prefs.reserve { size.h() as i32 } else { -1 };
             if o.bar_zone != zone {
                 if let Some(layer) = &o.bar.layer {
                     layer.set_exclusive_zone(if zone < 0 { -1 } else { upi(zone, o.ui_scale()) });
@@ -144,44 +156,14 @@ impl AppState {
                 o.bar.change = Change::Full;
             }
         }
-        self.place_classic_panels(i, sw, style, qh);
         let panel_shapes: Vec<crate::ui::scene::Item> =
             [Kind::Np, Kind::Cal, Kind::Sys].iter().filter_map(|k| self.panel_shape(i, *k)).collect();
-        let tray = self.tray_icons();
-        let name = self.outs[i].name.clone();
-        let prefs = self.bar_prefs.of(&name);
-        let song_shown = if prefs.np { self.drop_reveal.value() } else { 0.0 };
-        let focused = self.model.comp.focused_output == name || self.model.comp.focused_output.is_empty();
-        let net = full::net_kind(&self.sys_stats.route);
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, model, shm, comp, ws_anim, ws_ind, vol_disp, bright_disp, mute_disp, night_disp, sys_dot_disp, sys_stats, .. } = self;
+        let AppState { fonts, outs, shm, comp, ws_ind, .. } = self;
         let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
         let out = &mut outs[i];
-        let look = Look {
-            alpha: 1.0,
-            ws: ws_anim,
-            vol: vol_disp.value(),
-            bright: bright_disp.value(),
-            mute: mute_disp.value(),
-            night: night_disp.value(),
-            sys: sys_dot_disp.value(),
-        };
-        let view = View {
-            model,
-            look: &look,
-            output: &out.name,
-            style,
-            clock: prefs.clock,
-            song: Some((model.np.song.as_str(), song_shown)),
-            title: focused.then_some(model.comp.title.as_str()),
-            tray: &tray,
-            stats: sys_stats,
-            net,
-        };
-        let Laid { mut items, shape, np_zone } = full::layout(&view, w, fonts);
         // The open panels' backgrounds, under everything (screen x ->
         // surface x: the surface spans the screen).
-        let left = (out.screen_w as f32 - w as f32) / 2.0;
         let mut shapes = panel_shapes;
         for s in &mut shapes {
             if let crate::ui::scene::Item::Droplet { x, .. } = s {
@@ -190,7 +172,7 @@ impl AppState {
         }
         items.splice(0..0, shapes.iter().cloned());
         shapes.push(shape);
-        out.hits = hit_targets(&items);
+        out.hits = hit_targets(&items, size.h());
         out.np_zone = np_zone;
         // The accent pill sliding over the workspace dots (from the row's start).
         let row_start = out.hits.iter().filter(|h| matches!(h.target, Target::Workspace(_))).map(|h| h.track).min_by_key(|t| t.x);
@@ -204,7 +186,7 @@ impl AppState {
                 color: N::accent(),
             });
         }
-        let input = vec![classic_input(style, w, shift, prefs_mode != 0)];
+        let input = vec![classic_input(style, w, size, shift, prefs.clock_mode != 0)];
         // Partial redraw: only what changed (a level, the clock, a hover).
         // A sliding bar moves every pixel: full frames.
         let changed = if shift == 0 && out.bar.prev_slide == Some(0) {

@@ -94,7 +94,6 @@ pub const PAD_H: u32 = 20;
 pub const SHADOW_PAD: u32 = 10;
 /// barW = min(screen - 20, BAR_W_MAX) * 1.05 (Notch.qml).
 pub const BAR_W_MAX: u32 = 1000;
-pub const SURFACE_H: u32 = BAR_H + BUMP_H;
 
 // Workspaces.
 pub const WS_H: u32 = 6;

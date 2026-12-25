@@ -1,10 +1,14 @@
-//! The notch bar: the bar itself (`notch`), its droplet panels (now
-//! playing, calendar) and album art.
+//! The bar: the notch (`notch`) or a classic one (`full`), what both show at
+//! their sides (`parts`, `status`) and how large they are (`size`), its droplet
+//! panels (now playing, calendar, the popups) and album art.
 
 pub mod art;
 pub mod calendar;
 pub mod full;
 pub mod notch;
 pub mod nowplaying;
+pub mod parts;
+pub mod size;
+pub mod status;
 pub mod syspanel;
 pub mod notifs;

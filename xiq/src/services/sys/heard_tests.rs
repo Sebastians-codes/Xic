@@ -22,7 +22,7 @@ fn shown() -> Topics {
 }
 
 fn widgets(topics: Topics) -> Wanted {
-    Wanted::of(false, topics, false, Topics::NONE)
+    Wanted::of(Topics::NONE, topics, false, Topics::NONE)
 }
 
 fn machine() -> Vec<Given> {

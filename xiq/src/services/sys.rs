@@ -388,7 +388,7 @@ enum Pace {
     Rare,
     /// Widgets do, which are glanced at.
     Slow,
-    /// The panel is open.
+    /// A popup is open.
     Fast,
 }
 
@@ -414,14 +414,16 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    /// What the open panel, or without it widgets that show `widgets`, ask
-    /// for; `covered` says a window is over a whole screen.
-    pub fn of(panel: bool, widgets: Topics, covered: bool, heard: Topics) -> Self {
-        let (pace, topics) = match (panel, covered) {
-            (true, _) => (Pace::Fast, Topics::ALL),
-            (false, _) if widgets == Topics::NONE => (Pace::Never, Topics::NONE),
-            (false, true) => (Pace::Rare, widgets),
-            (false, false) => (Pace::Slow, widgets),
+    /// What the open popup, which shows `open`, and what is glanced at, as
+    /// widgets and the bar's icons, which show `shown`, ask for; `covered`
+    /// says a window is over a whole screen.
+    pub fn of(open: Topics, shown: Topics, covered: bool, heard: Topics) -> Self {
+        let topics = open | shown;
+        let pace = match covered {
+            _ if open != Topics::NONE => Pace::Fast,
+            _ if shown == Topics::NONE => Pace::Never,
+            true => Pace::Rare,
+            false => Pace::Slow,
         };
         Self { pace, topics, heard }
     }
@@ -859,17 +861,17 @@ mod tests {
 
     /// What widgets that show `topics` want, sound's changes being heard of.
     fn widgets(topics: Topics) -> Wanted {
-        Wanted::of(false, topics, false, SOUND)
+        Wanted::of(Topics::NONE, topics, false, SOUND)
     }
 
     #[test]
     fn the_panel_wants_all_often_widgets_what_they_show_seldom_and_nothing_nothing() {
         let timed = |w: Wanted| w.period(w.untold(Topics::NONE)).map(|p| (p.as_secs(), w.untold(Topics::NONE)));
-        assert_eq!(timed(Wanted::of(true, NET, true, Topics::NONE)), Some((3, Topics::ALL)));
+        assert_eq!(timed(Wanted::of(SOUND, NET, true, Topics::NONE)), Some((3, SOUND | NET)));
         assert_eq!(timed(widgets(NET)), Some((15, NET)));
         assert_eq!(timed(widgets(Topics::NONE)), None);
         // Behind a game nobody glances at them, but on the other screen.
-        assert_eq!(timed(Wanted::of(false, NET, true, Topics::NONE)), Some((60, NET)));
+        assert_eq!(timed(Wanted::of(Topics::NONE, NET, true, Topics::NONE)), Some((60, NET)));
     }
 
     #[test]
@@ -877,9 +879,9 @@ mod tests {
         assert_eq!(widgets(SOUND).untold(NET), Topics::NONE);
         assert_eq!(widgets(SOUND | NET).untold(Topics::NONE), NET);
         // Unless nothing says when it changes.
-        assert_eq!(Wanted::of(false, SOUND, false, Topics::NONE).untold(NET), SOUND);
+        assert_eq!(Wanted::of(Topics::NONE, SOUND, false, Topics::NONE).untold(NET), SOUND);
         // The open panel is then left with fedup, which is asked seldom.
-        let panel = Wanted::of(true, NET, false, SOUND);
+        let panel = Wanted::of(Topics::ALL, NET, false, SOUND);
         let left = panel.untold(bus::topics());
         assert_eq!((left, panel.period(left)), (Topics::FEDUP, Some(FEDUP_PERIOD)));
     }
@@ -923,7 +925,7 @@ mod tests {
         assert_eq!(looks(&asked), NET, "sound is there already");
         worker.changed(SOUND);
         assert_eq!(looks(&asked), SOUND);
-        worker.want(Wanted::of(true, SOUND, false, SOUND));
+        worker.want(Wanted::of(Topics::ALL, SOUND, false, SOUND));
         assert_eq!(looks(&asked), Topics::ALL);
     }
 
@@ -933,7 +935,7 @@ mod tests {
         worker.changed(SOUND);
         worker.want(widgets(NET));
         looks(&asked);
-        for now in [widgets(NET), Wanted::of(false, NET, true, SOUND), widgets(Topics::NONE)] {
+        for now in [widgets(NET), Wanted::of(Topics::NONE, NET, true, SOUND), widgets(Topics::NONE)] {
             worker.want(now);
             worker.changed(SOUND);
             assert_eq!(looks(&asked), Topics::NONE, "{now:?}");

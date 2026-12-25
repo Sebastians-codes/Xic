@@ -35,8 +35,8 @@ pub enum Target {
     CalDay(u8),
     /// A launcher result row (index into its rows).
     LauncherRow(u16),
-    /// The sys dot at the bar's right end: hovering it opens the sys panel.
-    SysDot,
+    /// An icon on the bar: hovering it opens its popup, a click keeps that open.
+    Open(crate::bar::parts::Part),
     /// Sys panel: fedup's updates pill (opens `fedup update` in a terminal).
     SysUpdates,
     /// Sys panel: Wi-Fi radio toggle, and a network row (index).
@@ -62,7 +62,10 @@ pub enum Target {
     /// Sys panel: yes and no to the code of a device that is being paired.
     SysBtYes,
     SysBtNo,
-    /// Sys panel: audio output / input rows (click makes it the default).
+    /// Sound popup: the volume, and the speaker that mutes.
+    SysVolume,
+    SysMute,
+    /// Sound popup: audio output / input rows (click makes it the default).
     SysSink(u8),
     SysSource(u8),
     /// Sys panel: night light toggle and temperature slider.

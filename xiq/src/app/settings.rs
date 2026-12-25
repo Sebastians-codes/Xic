@@ -19,6 +19,7 @@ use crate::ui::scene::{Align, HAlign, Item, Style};
 use crate::widgets::mix;
 
 mod display;
+pub(super) mod arrange;
 mod bar;
 mod dock;
 mod lock;
@@ -59,8 +60,8 @@ const PAGE_INPUT: u8 = 8;
 const PAGE_EFFECTS: u8 = 9;
 const PAGE_LAYOUT: u8 = 10;
 const PAGE_XIC: u8 = 11;
-/// The most rows a page has (the bar's).
-const PAGE_ROWS: u32 = 6;
+/// So many rows of a page show without scrolling.
+const PAGE_ROWS: u32 = 9;
 const ROW_H: u32 = 40;
 const SEG_H: u32 = 28;
 /// Row arithmetic in the pages' signed (scrolled) coordinates.
@@ -199,6 +200,18 @@ pub enum Act {
     XicChoose(u8, u8),
     /// Put setting `a` back to its default.
     XicReset(u8),
+    // ---- the Bar page's size and parts (kind bytes 93–100) ----
+    BarDate,
+    /// Its width, height and icons: index into `bar::size`'s choices.
+    BarWidth(u8),
+    BarHeight(u8),
+    BarZoom(u8),
+    /// Part `a` (of `Part::ALL`): shown, with its text, and dragged about.
+    PartShown(u8),
+    PartText(u8),
+    PartMove(u8),
+    /// All of them as they usually are.
+    PartsUsual,
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -289,6 +302,14 @@ impl Act {
             Act::XicStep(i, up) => (90, i, up),
             Act::XicChoose(i, k) => (91, i, k),
             Act::XicReset(i) => (92, i, 0),
+            Act::BarDate => (93, 0, 0),
+            Act::BarWidth(k) => (94, k, 0),
+            Act::BarHeight(k) => (95, k, 0),
+            Act::BarZoom(k) => (96, k, 0),
+            Act::PartShown(p) => (97, p, 0),
+            Act::PartText(p) => (98, p, 0),
+            Act::PartMove(p) => (99, p, 0),
+            Act::PartsUsual => (100, 0, 0),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -376,6 +397,14 @@ impl Act {
             90 => Act::XicStep(a, b),
             91 => Act::XicChoose(a, b),
             92 => Act::XicReset(a),
+            93 => Act::BarDate,
+            94 => Act::BarWidth(a),
+            95 => Act::BarHeight(a),
+            96 => Act::BarZoom(a),
+            97 => Act::PartShown(a),
+            98 => Act::PartText(a),
+            99 => Act::PartMove(a),
+            100 => Act::PartsUsual,
             _ => return None,
         })
     }
@@ -409,6 +438,10 @@ pub struct View {
     pub sel: usize,
     /// The page shown (`PAGES`).
     pub page: u8,
+    /// The part of its bar that is being dragged, and those that this machine
+    /// has nothing to show for.
+    pub carry: Option<arrange::Carry>,
+    pub missing: Vec<crate::bar::parts::Part>,
     pub bar_look: u8,
     pub idle: super::idle::IdlePrefs,
     pub night: crate::services::nightlight::Kept,
@@ -506,6 +539,7 @@ fn key_switch(t: Target) -> u32 {
     }
 }
 const KEY_OPEN: u32 = 3 << 24;
+const KEY_PART: u32 = 4 << 24;
 
 // ---- the page seam -------------------------------------------------------
 
@@ -889,6 +923,12 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
     let scroll = scroll.min(content_h.saturating_sub(vp.h));
     let mut c = Ctx { items: &mut items, hits: &mut hits, hover, anim, fonts, vp, x0, x1, y: vp.y as i32 - scroll as i32, scroll };
     (pm.layout)(&mut c, v, m);
+    if content_h > vp.h {
+        // How much there is, and which part of it shows.
+        let (whole, seen) = (content_h as f32, vp.h as f32);
+        let (y, h) = (vp.y as f32 + scroll as f32 / whole * seen, seen * seen / whole);
+        items.push(Item::Pill { x: (W - 11) as f32, y, w: 4.0, h, color: N::track() });
+    }
     Drawn { items, hits, page_start, content_h, scroll }
 }
 
@@ -917,6 +957,12 @@ impl AppState {
             here: here_k,
             sel: self.settings_tab.unwrap_or(here_k).min(named.len().saturating_sub(1)),
             page: self.settings_page_now(),
+            carry: self.settings_carry,
+            missing: {
+                use crate::bar::parts::Part;
+                let none = [(Part::Battery, self.sys_stats.battery.is_none()), (Part::Brightness, !self.model.has_backlight)];
+                none.into_iter().filter(|(_, none)| *none).map(|(part, _)| part).collect()
+            },
             bar_look: N::bar_look(),
             idle: self.idle_prefs,
             night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
@@ -988,7 +1034,7 @@ impl AppState {
             if !self.settings_anim.closing {
                 self.settings_anim.close();
                 self.settings_capture = None;
-                self.settings_drag = None;
+                (self.settings_drag, self.settings_carry) = (None, None);
                 self.dirty_settings();
             }
             return;
@@ -1006,7 +1052,7 @@ impl AppState {
         self.settings_tab = None; // opens on its own monitor's tab
         self.settings_scroll = 0;
         self.settings_capture = None;
-        self.settings_drag = None;
+        (self.settings_drag, self.settings_carry) = (None, None);
         let p = self.settings_page_now();
         self.settings_page_opened(p);
         self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
@@ -1016,7 +1062,7 @@ impl AppState {
     pub(super) fn finish_settings_close(&mut self) {
         self.settings_anim.closing = false;
         self.settings_capture = None;
-        self.settings_drag = None;
+        (self.settings_drag, self.settings_carry) = (None, None);
         if let Some(i) = self.settings.take() {
             if let Some(o) = self.outs.get_mut(i) {
                 o.drop_mut(Kind::Settings).surf.change = Change::Full;
@@ -1320,6 +1366,8 @@ mod tests {
             here: 0,
             sel: 0,
             page: std::env::var("XIQ_PAGE").ok().and_then(|p| p.parse().ok()).unwrap_or(PAGE_BAR),
+            carry: None,
+            missing: Vec::new(),
             bar_look: 0,
             xic: std::env::var_os("XIQ_XIC").map(|_| Vec::new()),
             idle: Default::default(),
@@ -1351,7 +1399,7 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+        for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
             assert_eq!(Act::from_code(a.code()), Some(a));
         }
         // Autostart stays in 50–59 and Input in 60–69.
@@ -1427,7 +1475,8 @@ mod tests {
         let settings: Vec<_> = (0..15).map(|i| setting(&format!("n{i}"), "4", "number 0 8 1")).chain([setting("mode", "snap", "choice snap center")]).collect();
         let plain = view(1);
         let v = View { page: PAGE_XIC, xic: Some(settings), ..plain.clone() };
-        assert!(height(&v) > height(&plain));
+        let many = view(4); // (so that the sidebar is the longer)
+        assert!(height(&View { xic: v.xic.clone(), ..many.clone() }) > height(&many));
         let mut scroll = 0;
         let (mut steps, mut choices) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let mut resets = std::collections::BTreeSet::new();
@@ -1522,7 +1571,7 @@ mod tests {
         let f = fonts();
         let v = view(1);
         let d = layout(&v, None, &f, &SetAnim::default(), 9999);
-        let max = (6 * ROW_H).saturating_sub(viewport(&v).h);
+        let max = (PAGE_MODS[v.page as usize].measure)(&v, &v.mons[0]) - viewport(&v).h;
         assert_eq!(d.scroll, max, "never past the last row");
         // Wheel steps clamp the same way (against the last laid-out height).
         let mut app = one_monitor();

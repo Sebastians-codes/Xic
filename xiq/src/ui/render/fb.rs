@@ -501,6 +501,15 @@ impl Framebuf {
         self.data[(y * self.stride + x) as usize]
     }
 
+    /// Writes it as a picture, to look at what a test drew.
+    #[cfg(test)]
+    pub fn save_ppm(&self, path: &str) {
+        let rgb = |x, y| self.pixel(x, y).to_be_bytes().into_iter().skip(1);
+        let mut out = format!("P6 {} {} 255\n", self.w, self.h).into_bytes();
+        out.extend((0..self.h).flat_map(|y| (0..self.w).map(move |x| (x, y))).flat_map(|(x, y)| rgb(x, y)));
+        std::fs::write(path, out).unwrap();
+    }
+
     /// Count pixels matching a predicate — handy for "did anything draw here".
     pub fn count_where(&self, f: impl Fn(Premul) -> bool) -> u32 {
         self.data.iter().copied().filter(|p| f(*p)).count() as u32

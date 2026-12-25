@@ -17,6 +17,7 @@ fn at_the_hotel() -> (AppState, impl FnMut() -> Option<(u32, String, String)>) {
     app.sys_worker = Some(worker);
     app.sys_snap.wifi_on = true;
     app.sys_snap.nets = vec![net("Home", Needs::Nothing), net("Hotel", Needs::Password { least: 8 }), net("Office", Needs::More)];
+    app.show_popup(Part::Net);
     app.on_enter(sid(PANEL as usize, Kind::Sys), 10.0, 10.0);
     assert_eq!(app.sys_ext.target(), 1.0);
     (app, asked)

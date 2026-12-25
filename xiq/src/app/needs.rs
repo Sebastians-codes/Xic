@@ -67,7 +67,7 @@ struct Seconds {
     polled_levels: bool,
     /// A read-back or a memory trim is owed.
     owed: bool,
-    /// Machine stats are sampled: a panel, graphs or a classic bar.
+    /// Machine stats are sampled: a popup, graphs or a bar that shows them.
     sampling: bool,
     /// A track's position moves where it shows.
     position: bool,
@@ -105,7 +105,7 @@ impl AppState {
             compositor_files: self.backend.as_ref().is_some_and(|b| matches!(b.name(), "niri" | "hyprland")),
             polled_levels: self.vol_events.is_none() || (self.backlight_watch.is_none() && self.backlight.is_some()),
             owed: self.resync_pending || self.trim_due,
-            sampling: needs.samples || self.sys_ext.target() > 0.0 || self.classic_bar_any(),
+            sampling: needs.samples || self.sys_ext.target() > 0.0 || (0..self.outs.len()).any(|i| self.bar_shows(i)),
             position: (self.np_ext.target() > 0.0 || needs.player) && self.model.np.playing,
             capture: needs.capture && self.wdata.peak.is_none(),
             recording: self.recording.is_some(),

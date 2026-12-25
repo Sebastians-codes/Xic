@@ -44,6 +44,7 @@ mod surface;
 mod sys;
 mod password;
 mod pairing;
+mod popups;
 mod fullbar;
 mod wdata;
 mod sources;
@@ -219,7 +220,12 @@ pub struct AppState {
     sampler: crate::services::sys::Sampler,
     pub night: Option<crate::services::nightlight::NightLight>,
     night_disp: crate::ui::anim::Tween,
-    sys_dot_disp: crate::ui::anim::Tween,
+    /// The part of the bar dragged about on its page.
+    settings_carry: Option<settings::arrange::Carry>,
+    // ---- the popups
+    popups: popups::Popups,
+    /// When the machine's stats were last taken.
+    sampled_at: Option<Instant>,
     // ---- desktop widgets
     pub widgets: widget::Widgets,
     w_drag: Option<widget::WidgetDrag>,
@@ -347,7 +353,6 @@ impl AppState {
             sys_worker: crate::services::sys::SysWorker::spawn(),
             night: Some(crate::services::nightlight::NightLight::load()),
             night_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
-            sys_dot_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
             widgets: widget::Widgets::load(),
             tray: crate::services::tray::Tray::spawn(),
             notifier: crate::services::notify::Notifier::spawn(),
@@ -519,6 +524,20 @@ impl AppState {
     }
 
     /// Apply a slider value locally (instant feedback) and send it out.
+    fn toggle_mute(&mut self) {
+        let muted = !self.model.muted;
+        if let Some(r) = self.runner.as_ref() {
+            crate::services::set_muted(r, muted);
+        }
+        self.hold_until = Some(Instant::now() + POLL_HOLD);
+        self.resync_pending = true;
+        let v = self.model.vol;
+        if self.model.set_volume(v, muted) {
+            self.dirty();
+            self.dirty_drop(Kind::Sys);
+        }
+    }
+
     fn set_level(&mut self, target: Target, frac: f32) {
         let Some(r) = self.runner.as_ref() else { return };
         self.hold_until = Some(Instant::now() + POLL_HOLD);
@@ -636,7 +655,7 @@ impl AppState {
         let dragging = self.drag.map(|d| d.target);
         let vol = self.model.vol.clamp(0.0, 1.0);
         // While dragging, the fill tracks the pointer exactly (no lag).
-        if dragging == Some(Target::Volume) {
+        if matches!(dragging, Some(Target::Volume | Target::SysVolume)) {
             self.vol_disp.set(vol);
         } else {
             self.vol_disp.to(vol);
@@ -648,7 +667,6 @@ impl AppState {
         }
         self.mute_disp.to(self.model.muted as u8 as f32);
         self.night_disp.to(self.night.as_ref().is_some_and(|n| n.enabled) as u8 as f32);
-        self.sys_dot_disp.to((self.sys_dot_hover() || self.sys_ext.target() > 0.0) as u8 as f32);
 
         let hover = self.ws_hover;
         let live: Vec<(i64, bool)> = self.model.comp.workspaces.iter().map(|w| (w.id, w.active)).collect();
@@ -681,7 +699,7 @@ impl AppState {
             || self.bright_disp.is_active()
             || self.mute_disp.is_active()
             || self.night_disp.is_active()
-            || self.sys_dot_disp.is_active()
+            || self.popups.is_active()
             || self.ws_anim.values().any(|a| a.active.is_active() || a.hover.is_active())
             || self.ws_ind.values().any(|i| i.is_active())
     }
@@ -692,8 +710,12 @@ impl AppState {
         self.update_open();
         self.menu_away_check();
         self.sync_looks();
+        let vol = self.vol_disp.step(dt);
+        if vol && self.popup_open(crate::bar::parts::Popup::Sound) {
+            self.dirty_drop(Kind::Sys);
+        }
         let mut looks =
-            [self.vol_disp.step(dt), self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.sys_dot_disp.step(dt)]
+            [vol, self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.step_popups(dt)]
                 .contains(&true);
         let mut ws_moving = false;
         for a in self.ws_anim.values_mut() {
@@ -929,7 +951,7 @@ impl AppState {
         }
         self.sys_tick();
         // (A floating bar lines up with the compositor's gaps: they may change.)
-        if self.ticks.is_multiple_of(10) && self.classic_bar_any() && crate::bar::full::refresh_gaps() {
+        if self.ticks.is_multiple_of(10) && (0..self.outs.len()).any(|i| self.bar_style(i) != STYLE_NOTCH) && crate::bar::full::refresh_gaps() {
             self.dirty();
         }
         if (self.np_ext.target() > 0.0 || self.widget_needs().player) && self.model.np.playing {

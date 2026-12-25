@@ -1,9 +1,10 @@
-//! New Bluetooth devices: searched for while the system panel lists them, and
-//! paired there with the codes that show it is the right one. The panel stays
+//! New Bluetooth devices: searched for while their popup lists them, and
+//! paired there with the codes that show it is the right one. The popup stays
 //! open while one is being paired, as a code may be asked for at any moment.
 //! It has the keyboard only while one is typed into it.
 
 use super::*;
+use crate::bar::parts::Popup;
 use crate::bar::syspanel::{self, Field};
 use crate::launcher::Key;
 use crate::services::sys::{Answer, Asked, Code, Found, Paired};
@@ -134,10 +135,6 @@ impl AppState {
         if self.adding.as_ref().is_none_or(|a| a.going().is_some()) {
             return;
         }
-        // Only one thing is asked for in the panel.
-        if self.password_holds() {
-            self.drop_password();
-        }
         let found = &self.sys_snap.found;
         let (Some(adding), Some(device), Some(worker)) = (self.adding.as_mut(), found.get(i), self.sys_worker.as_ref()) else { return };
         let (name, row) = (device.name.clone(), i.saturating_sub(syspanel::first(found.len(), adding.page)));
@@ -185,7 +182,7 @@ impl AppState {
     /// Whether a code is to be typed into the panel.
     pub(super) fn pairing_wants_keys(&self) -> bool {
         let code = self.adding.as_ref().and_then(|a| a.pairing.as_ref()?.code());
-        self.sys_ext.target() > 0.0 && matches!(code, Some((_, Code::Enter { .. })))
+        self.popup_open(Popup::Bluetooth) && matches!(code, Some((_, Code::Enter { .. })))
     }
 
     pub(super) fn pairing_key(&mut self, k: Key) {
@@ -232,7 +229,7 @@ impl AppState {
                 let note = format!("Not paired with {}: {}", p.name, failed(why));
                 self.update_open();
                 self.dirty_drop(Kind::Sys);
-                (self.sys_ext.target() == 0.0).then_some(note)
+                (!self.popup_open(Popup::Bluetooth)).then_some(note)
             }
             None => {
                 // (A snapshot can be older than the answer to what it asks.)

@@ -267,7 +267,7 @@ mod tests {
         st.e.exclusions = vec!["^flow$".into()];
         let v = View {
             mons: vec![Mon { name: "A".into(), look: 0, size: (1920, 1080), scale: 1.0, bar: Default::default(), dock_on: false, dock_edge: Edge::Bottom, dock_mode: Mode::Dodge, dock_reserve: false }],
-            here: 0, sel: 0, page: PAGE_EFFECTS, bar_look: 0, idle: Default::default(), night: Default::default(), niri: true, xic: None,
+            here: 0, sel: 0, page: PAGE_EFFECTS, carry: None, missing: Vec::new(), bar_look: 0, idle: Default::default(), night: Default::default(), niri: true, xic: None,
             monitors: Default::default(), kb: Default::default(), effects: st, layout: Default::default(), autostart: Default::default(), input: Default::default(),
         };
         let d = super::super::layout(&v, None, &f, &SetAnim::default(), 0);

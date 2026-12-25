@@ -27,10 +27,8 @@ const MAX: usize = 10;
 const DEFAULT_MS: u32 = 5000;
 /// Roll in / out (Quickshell: 320 ms InOutCubic).
 const ROLL_S: f32 = 0.32;
-/// Body top of the first card, under the bar.
-fn top_y() -> u32 {
-    N::BAR_H + 12
-}
+/// The first card's body starts this far below the bar.
+const BELOW_BAR: u32 = 12;
 
 pub struct NCard {
     pub note: Note,
@@ -306,7 +304,8 @@ impl AppState {
         // can't fit there, skips past the dock back to the screen edge. Never
         // half on, half off.
         let face = self.dock_face(i);
-        let base = top_y() - F; // surface top, screen y
+        let first = self.outs[i].bar_h() + BELOW_BAR;
+        let base = first - F; // surface top, screen y
         let dock_px = face.map_or(0, |f| f.2);
         let win_w = WIN_W + dock_px;
         let mut tops = Vec::new();
@@ -341,9 +340,9 @@ impl AppState {
         // hangs off the top-right corner, so it grows left and down), and
         // above them as far as the screen goes (`e`, past the fillet's `F`).
         let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
-        let e = m.saturating_sub(F).min(top_y().saturating_sub(F));
+        let e = m.saturating_sub(F).min(first.saturating_sub(F));
         let g = crate::bar::nowplaying::Geom { margin_left: 0, w: win_w + m, h: total_h + m + e, body_w: CARD_W };
-        self.place_notes(i, g, e, qh);
+        self.place_notes(i, g, (first - F - e) as i32, qh);
 
         // Per card: shape, content (card-relative -> surface), its clip.
         let bg = N::bar_bg();
@@ -477,12 +476,12 @@ impl AppState {
 
     /// Create / resize output `i`'s notification surface: an overlay pinned
     /// to the top-right corner, flush with the right edge, under the bar
-    /// (`above` px higher than the first card's fillet, for its shadow).
-    fn place_notes(&mut self, i: usize, g: crate::bar::nowplaying::Geom, above: u32, qh: &QueueHandle<AppState>) {
+    /// (`top` px below the screen's edge).
+    fn place_notes(&mut self, i: usize, g: crate::bar::nowplaying::Geom, top: i32, qh: &QueueHandle<AppState>) {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         // (Always at the screen edge under the bar; the surface widens over
         // a right dock so cards can climb onto it.)
-        let (right, top) = (0, (top_y() - F - above) as i32);
+        let right = 0;
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
         let d = self.outs[i].drop_mut(Kind::Notifs);

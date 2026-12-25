@@ -1,0 +1,269 @@
+//! What the bar shows beside its middle, as the user arranged it (Settings →
+//! Bar): each part's side, its place in the order, whether it is shown and
+//! whether its text is beside its icon. Kept per monitor.
+//!
+//! Pure: `bar::status` draws them, `app::scale` keeps them.
+
+use crate::app::{STYLE_NOTCH, STYLE_FULL};
+
+/// A popup of the bar's, and the icon it hangs under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Popup {
+    /// Wi-Fi and VPN.
+    Net,
+    Bluetooth,
+    /// Volume, and what is heard and spoken through.
+    Sound,
+    /// The machine: its load, updates, night light, power and the tray.
+    System,
+}
+
+impl Popup {
+    #[cfg(test)]
+    pub const ALL: [Popup; 4] = [Popup::Net, Popup::Bluetooth, Popup::Sound, Popup::System];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Workspaces,
+    /// The focused window's title (not on the notch, where the song is).
+    Title,
+    Tray,
+    Sound,
+    Volume,
+    Brightness,
+    Net,
+    Bluetooth,
+    Battery,
+    System,
+}
+
+impl Part {
+    pub const ALL: [Part; 10] = [
+        Part::Workspaces,
+        Part::Title,
+        Part::Tray,
+        Part::Sound,
+        Part::Volume,
+        Part::Brightness,
+        Part::Net,
+        Part::Bluetooth,
+        Part::Battery,
+        Part::System,
+    ];
+
+    /// As it is called in the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Part::Workspaces => "workspaces",
+            Part::Title => "title",
+            Part::Tray => "tray",
+            Part::Sound => "sound",
+            Part::Volume => "volume",
+            Part::Brightness => "brightness",
+            Part::Net => "network",
+            Part::Bluetooth => "bluetooth",
+            Part::Battery => "battery",
+            Part::System => "system",
+        }
+    }
+
+    /// As it is called on the screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Workspaces => "Workspaces",
+            Part::Title => "Window title",
+            Part::Tray => "Tray",
+            Part::Sound => "Sound",
+            Part::Volume => "Volume level",
+            Part::Brightness => "Brightness level",
+            Part::Net => "Network",
+            Part::Bluetooth => "Bluetooth",
+            Part::Battery => "Battery",
+            Part::System => "System",
+        }
+    }
+
+    /// Whether it can have a text beside its icon.
+    pub fn has_text(self) -> bool {
+        matches!(self, Part::Sound | Part::Net | Part::Bluetooth | Part::Battery)
+    }
+
+    /// The popup it opens.
+    pub fn popup(self) -> Option<Popup> {
+        match self {
+            Part::Net => Some(Popup::Net),
+            Part::Bluetooth => Some(Popup::Bluetooth),
+            Part::Sound => Some(Popup::Sound),
+            Part::Battery | Part::System => Some(Popup::System),
+            Part::Workspaces | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
+        }
+    }
+
+    /// Whether a bar of that style can show it.
+    pub fn fits(self, style: u8) -> bool {
+        self != Part::Title || style != STYLE_NOTCH
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub const BOTH: [Side; 2] = [Side::Left, Side::Right];
+
+    fn key(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Right => "right",
+        }
+    }
+}
+
+/// One part, as it is arranged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub part: Part,
+    pub side: Side,
+    pub shown: bool,
+    pub text: bool,
+}
+
+/// Every part, each side's from left to right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts([Slot; Part::ALL.len()]);
+
+impl Parts {
+    /// How a bar of that style is before the user arranges it.
+    pub fn usual(style: u8) -> Self {
+        Self(Part::ALL.map(|part| Slot {
+            part,
+            side: if matches!(part, Part::Workspaces | Part::Title) { Side::Left } else { Side::Right },
+            // (On the notch the tray is in the system popup.)
+            shown: part != Part::Tray || style >= STYLE_FULL,
+            text: part == Part::Battery,
+        }))
+    }
+
+    /// A side's parts, those that are not shown too.
+    pub fn on(&self, side: Side) -> impl Iterator<Item = Slot> + '_ {
+        self.0.iter().copied().filter(move |s| s.side == side)
+    }
+
+    pub fn of(&self, part: Part) -> Slot {
+        self.0.into_iter().find(|s| s.part == part).expect("every part is among them")
+    }
+
+    pub fn shows(&self, part: Part) -> bool {
+        self.of(part).shown
+    }
+
+    /// Changes one part's slot, where it is.
+    pub fn change(&mut self, part: Part, how: impl FnOnce(&mut Slot)) {
+        if let Some(slot) = self.0.iter_mut().find(|s| s.part == part) {
+            how(slot);
+            slot.part = part;
+        }
+    }
+
+    /// Puts `part` on that side before another one there, or at its end.
+    pub fn put(&mut self, part: Part, side: Side, before: Option<Part>) {
+        if before == Some(part) {
+            return;
+        }
+        let slot = Slot { side, ..self.of(part) };
+        let mut rest: Vec<Slot> = self.0.into_iter().filter(|s| s.part != part).collect();
+        let at = rest.iter().position(|s| Some(s.part) == before && s.side == side);
+        rest.insert(at.unwrap_or(rest.len()), slot);
+        self.0.copy_from_slice(&rest);
+    }
+
+    pub fn to_json(self) -> serde_json::Value {
+        let slot = |s: &Slot| serde_json::json!({"part": s.part.key(), "side": s.side.key(), "shown": s.shown, "text": s.text});
+        self.0.iter().map(slot).collect()
+    }
+
+    /// What the file says; a part it does not know of yet is where it usually
+    /// is, and what it says twice or of no part of ours counts for nothing.
+    pub fn from_json(kept: &serde_json::Value, style: u8) -> Option<Self> {
+        let usual = Self::usual(style);
+        let mut slots: Vec<Slot> = Vec::new();
+        for s in kept.as_array()? {
+            let Some(part) = Part::ALL.into_iter().find(|p| Some(p.key()) == s["part"].as_str()) else { continue };
+            if slots.iter().any(|had| had.part == part) {
+                continue;
+            }
+            let of = usual.of(part);
+            slots.push(Slot {
+                part,
+                side: Side::BOTH.into_iter().find(|x| Some(x.key()) == s["side"].as_str()).unwrap_or(of.side),
+                shown: s["shown"].as_bool().unwrap_or(of.shown),
+                text: s["text"].as_bool().unwrap_or(of.text),
+            });
+        }
+        slots.extend(usual.0.into_iter().filter(|u| !slots.iter().any(|s| s.part == u.part)).collect::<Vec<_>>());
+        Some(Self(slots.try_into().ok()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on(parts: &Parts, side: Side) -> Vec<Part> {
+        parts.on(side).map(|s| s.part).collect()
+    }
+
+    #[test]
+    fn a_part_is_put_before_another_or_at_a_sides_end() {
+        let mut p = Parts::usual(STYLE_NOTCH);
+        assert_eq!(on(&p, Side::Left), [Part::Workspaces, Part::Title]);
+        p.put(Part::Battery, Side::Left, Some(Part::Workspaces));
+        p.put(Part::Net, Side::Left, None);
+        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Workspaces, Part::Title, Part::Net]);
+        p.put(Part::System, Side::Right, Some(Part::Sound));
+        assert_eq!(on(&p, Side::Right), [Part::Tray, Part::System, Part::Sound, Part::Volume, Part::Brightness, Part::Bluetooth]);
+        let before = p;
+        p.put(Part::System, Side::Right, Some(Part::System));
+        assert_eq!(p, before, "before itself is where it is");
+        // Before one that is on the other side: at the end.
+        p.put(Part::System, Side::Right, Some(Part::Net));
+        assert_eq!(on(&p, Side::Right).last(), Some(&Part::System));
+    }
+
+    #[test]
+    fn an_arrangement_is_read_back_as_it_was_kept() {
+        let mut p = Parts::usual(STYLE_FULL);
+        p.put(Part::Bluetooth, Side::Left, Some(Part::Title));
+        p.change(Part::Bluetooth, |s| s.text = true);
+        p.change(Part::Volume, |s| s.shown = false);
+        assert_eq!(Parts::from_json(&p.to_json(), STYLE_FULL), Some(p));
+        assert!(!p.shows(Part::Volume) && p.of(Part::Bluetooth).text);
+    }
+
+    #[test]
+    fn rejects_what_a_file_says_twice_or_of_no_part_and_adds_what_it_misses() {
+        let kept = serde_json::json!([
+            {"part": "battery", "side": "left", "shown": false},
+            {"part": "teapot", "side": "left"},
+            {"part": "battery", "side": "right", "shown": true},
+            {"part": "title", "side": "above"},
+            7,
+        ]);
+        let p = Parts::from_json(&kept, STYLE_NOTCH).unwrap();
+        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Title, Part::Workspaces]);
+        assert!(!p.shows(Part::Battery) && p.of(Part::Battery).text);
+        assert_eq!(on(&p, Side::Right).len(), 7);
+        assert_eq!(Parts::from_json(&serde_json::json!(null), STYLE_NOTCH), None, "never arranged");
+        assert_eq!(Parts::from_json(&serde_json::json!([]), STYLE_NOTCH), Some(Parts::usual(STYLE_NOTCH)));
+    }
+
+    #[test]
+    fn the_tray_is_on_a_classic_bar_and_in_the_notchs_popup() {
+        assert!(!Parts::usual(STYLE_NOTCH).shows(Part::Tray) && Parts::usual(STYLE_FULL).shows(Part::Tray));
+        assert!(!Part::Title.fits(STYLE_NOTCH) && Part::Title.fits(STYLE_FULL) && Part::Net.fits(STYLE_NOTCH));
+    }
+}

@@ -89,7 +89,7 @@ mod tests {
 
     /// What widgets that show `topics` want, sound's changes being heard of.
     fn widgets(topics: Topics) -> Wanted {
-        Wanted::of(false, topics, false, SOUND)
+        Wanted::of(Topics::NONE, topics, false, SOUND)
     }
 
     #[test]

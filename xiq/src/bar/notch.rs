@@ -1,7 +1,10 @@
 //! The bar itself: notch geometry, the scene (builder DSL), the sliding
-//! workspace indicator, the now-playing droplet shape, hit targets.
+//! workspace indicator, the now-playing droplet shape, hit targets. What is at
+//! its sides is drawn by `bar::status`.
 
 use crate::app::Hit;
+use crate::bar::parts::Part;
+use crate::bar::size::{Size, NOTCH_WIDTHS};
 use crate::config as N;
 use crate::model::{BarModel, Target};
 use crate::ui::render::fb::Rect;
@@ -9,7 +12,7 @@ use crate::ui::render::font::{Family, FontSet};
 use crate::ui::scene::{Align, Column, HAlign, Node, Notch, Pad, Panel, Row, Stack, Text};
 
 /// Notch geometry for one output, mirroring Notch.qml:
-/// `barW = min(screen-20, 1000) * 1.05`,
+/// `barW = min(screen-20, 1000) * 1.05` (or as much of it as the user chose),
 /// `sideF = min(12, max(0, floor((screen-barW)/2) - shadowPad))`,
 /// window width = `barW + 2 * (sideF + shadowPad)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,7 +24,13 @@ pub struct Geom {
 
 impl Geom {
     pub fn for_screen(screen_w: u32) -> Self {
-        let base = screen_w.saturating_sub(20).min(N::BAR_W_MAX);
+        Self::sized(screen_w, Size::default())
+    }
+
+    pub fn sized(screen_w: u32, size: Size) -> Self {
+        // (One chosen for a floating bar may be less than the notch can be.)
+        let most = N::BAR_W_MAX * size.width.max(NOTCH_WIDTHS[0]) as u32 / 100;
+        let base = screen_w.saturating_sub(20).min(most);
         let bar_w = ((base as f32 * 1.05).round() as u32).min(screen_w).max(1);
         let room = (screen_w as i64 - bar_w as i64) / 2 - N::SHADOW_PAD as i64;
         let side_f = room.clamp(0, N::SIDE_F as i64) as u32;
@@ -122,8 +131,8 @@ pub struct Look<'a> {
     pub mute: f32,
     /// 0 = normal brightness fill, 1 = night light on (warm tint).
     pub night: f32,
-    /// Sys dot: 0 = resting dot, 1 = white (hovered or its panel open).
-    pub sys: f32,
+    /// Of each part (`Part as usize`): 0 = at rest, 1 = its popup is open.
+    pub lit: [f32; Part::ALL.len()],
 }
 
 /// Bump width: clock text + horizontal padding (Notch.qml `bumpW`).
@@ -146,7 +155,8 @@ pub(crate) fn recorded_w(model: &BarModel, fonts: &FontSet) -> u32 {
 }
 
 /// The now-playing droplet (Notch.qml `dropBox`), appended on top of the
-/// laid-out bar. Geometry in surface coordinates *before* the reveal slide:
+/// laid-out bar, which is `bar_h` high. Geometry in surface coordinates
+/// *before* the reveal slide:
 ///
 /// - `ext = dropH * dropReveal` — how far the pill has rolled out.
 /// - hanging (bar collapsed): top edge at `barH - dropH + ext`; after the slide
@@ -168,6 +178,7 @@ pub(crate) fn recorded_w(model: &BarModel, fonts: &FontSet) -> u32 {
 pub(crate) fn droplet_items(
     items: &mut Vec<crate::ui::scene::Item>,
     song: &str,
+    bar_h: u32,
     surf_w: u32,
     bump_w: u32,
     reveal: f32,
@@ -175,7 +186,7 @@ pub(crate) fn droplet_items(
     drop_reveal: f32,
     drop_w: f32,
 ) -> Option<Rect> {
-    let (x, pill_top, y_open) = hang(items, surf_w, bump_w, reveal, slide, drop_reveal, drop_w, DropAt::LeftOfClock)?;
+    let (x, pill_top, y_open) = hang(items, bar_h, surf_w, bump_w, reveal, slide, drop_reveal, drop_w, DropAt::LeftOfClock)?;
     let drop_w = drop_w.round();
     let dr = drop_reveal.clamp(0.0, 1.0);
     // The text rides inside the (whole) pill and fades in over the first half
@@ -242,6 +253,7 @@ pub enum DropAt {
 pub(crate) fn ws_droplet_items(
     items: &mut Vec<crate::ui::scene::Item>,
     dots: &[WsDot],
+    bar_h: u32,
     surf_w: u32,
     bump_w: u32,
     reveal: f32,
@@ -254,7 +266,7 @@ pub(crate) fn ws_droplet_items(
         return;
     }
     let w = ws_droplet_w(dots).round();
-    let Some((x, pill_top, _)) = hang(items, surf_w, bump_w, reveal, slide, ws_reveal, w, anchor) else { return };
+    let Some((x, pill_top, _)) = hang(items, bar_h, surf_w, bump_w, reveal, slide, ws_reveal, w, anchor) else { return };
     let fade = (ws_reveal.clamp(0.0, 1.0) * 2.0).min(1.0) * (1.0 - reveal.clamp(0.0, 1.0));
     let cy = pill_top + N::DROP_H as f32 / 2.0;
     ws_dot_row(items, dots, x + WSD_PAD, cy, x + w, fade, ind);
@@ -303,12 +315,13 @@ fn ws_dot_row(items: &mut Vec<crate::ui::scene::Item>, dots: &[WsDot], row: f32,
 /// The droplet shape hanging off the bar's bottom edge at `anchor`:
 /// pushes it and returns (x, pill top, its y when open), or `None` while
 /// it's up / there's no room.
-fn hang(items: &mut Vec<crate::ui::scene::Item>, surf_w: u32, bump_w: u32, reveal: f32, slide: u32, drop_reveal: f32, drop_w: f32, anchor: DropAt) -> Option<(f32, f32, f32)> {
+#[allow(clippy::too_many_arguments)]
+fn hang(items: &mut Vec<crate::ui::scene::Item>, bar_h: u32, surf_w: u32, bump_w: u32, reveal: f32, slide: u32, drop_reveal: f32, drop_w: f32, anchor: DropAt) -> Option<(f32, f32, f32)> {
     let dr = drop_reveal.clamp(0.0, 1.0);
     if dr < 0.001 {
         return None;
     }
-    let (bar_h, drop_h) = (N::BAR_H as f32, N::DROP_H as f32);
+    let (bar_h, drop_h) = (bar_h as f32, N::DROP_H as f32);
     let ext = (drop_h * dr).round();
     let y_hang = bar_h - drop_h + ext;
     let y_open = (bar_h - drop_h) / 2.0;
@@ -357,9 +370,9 @@ fn hang(items: &mut Vec<crate::ui::scene::Item>, surf_w: u32, bump_w: u32, revea
 }
 
 /// Pointer targets from a laid-out frame. The dots and tracks are only 6px
-/// tall, so each input area spans the full bar height and half the gap on
-/// either side (sliders: a few px past each end, so 0% and 100% are easy).
-pub(crate) fn hit_targets(items: &[crate::ui::scene::Item]) -> Vec<Hit> {
+/// tall, so each input area spans the full bar height (`bar_h`) and half the
+/// gap on either side (sliders: a few px past each end, so 0% and 100% are easy).
+pub(crate) fn hit_targets(items: &[crate::ui::scene::Item], bar_h: u32) -> Vec<Hit> {
     items
         .iter()
         .filter_map(|it| match it {
@@ -374,7 +387,7 @@ pub(crate) fn hit_targets(items: &[crate::ui::scene::Item]) -> Vec<Hit> {
                 let area = if matches!(target, Target::Clock | Target::Recording) {
                     *rect
                 } else {
-                    Rect::new(rect.x.saturating_sub(pad), 0, rect.w + pad * 2, N::BAR_H)
+                    Rect::new(rect.x.saturating_sub(pad), 0, rect.w + pad * 2, bar_h)
                 };
                 Some(Hit { area, track: *rect, target: *target })
             }
@@ -386,9 +399,9 @@ pub(crate) fn hit_targets(items: &[crate::ui::scene::Item]) -> Vec<Hit> {
 /// Two rects `[x, y, w, h]` (bar body, bump) in surface coordinates after the
 /// reveal slide, clipped to the surface top. Both are horizontally centered,
 /// matching how the scene lays them out.
-pub(crate) fn input_key(surf_w: u32, bar_w: u32, bump_w: u32, slide: u32) -> [i32; 8] {
+pub(crate) fn input_key(surf_w: u32, bar_w: u32, bar_h: u32, bump_w: u32, slide: u32) -> [i32; 8] {
     let (sw, bw, pw) = (surf_w as i32, bar_w as i32, bump_w as i32);
-    let (bar_h, bump_h, s) = (N::BAR_H as i32, N::BUMP_H as i32, slide as i32);
+    let (bar_h, bump_h, s) = (bar_h as i32, N::BUMP_H as i32, slide as i32);
     let bar_vis = (bar_h - s).max(0);
     let bump_y = bar_h - s;
     [(sw - bw) / 2, 0, bw, bar_vis, (sw - pw) / 2, bump_y.max(0), pw, bump_h + bump_y.min(0)]
@@ -404,8 +417,9 @@ pub(crate) fn input_key(surf_w: u32, bar_w: u32, bump_w: u32, slide: u32) -> [i3
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn notch_scene(
     model: &BarModel,
-    look: &Look,
-    output: &str,
+    alpha: f32,
+    size: Size,
+    date: bool,
     pill_w: u32,
     bump_w: u32,
     side_f: u32,
@@ -418,7 +432,7 @@ pub(crate) fn notch_scene(
     Stack::new()
         // background: the smooth notch shape
         .child(
-            Notch::new(pill_w, bump_w, N::BAR_H, bump_h)
+            Notch::new(pill_w, bump_w, size.h(), bump_h)
                 .radius(N::WIN_R as f32)
                 .fillet(fillet)
                 .side(side_f as f32)
@@ -429,7 +443,7 @@ pub(crate) fn notch_scene(
         .child(
             Column::new()
                 .align(Align::Center)
-                .child(centered(pill_area(model, look, output, pill_w)))
+                .child(centered(pill_area(model, alpha, size, date, pill_w)))
                 .child(centered(if clock_out { Panel::new().size(bump_w, 0).into() } else { bump_area(model, bump_w) })),
         )
         .into()
@@ -441,14 +455,15 @@ pub(crate) fn centered(node: Node) -> Node {
     Row::new().spacer().child(node).spacer().into()
 }
 
-/// The bar content region: a transparent sizing panel fixes the width so the
-/// left/center/right clusters hug the pill edges. The visible background comes
-/// from the `Notch` silhouette, not here.
-pub(crate) fn pill_area(model: &BarModel, look: &Look, output: &str, pill_w: u32) -> Node {
-    Stack::new()
-        .child(Panel::new().size(pill_w, N::BAR_H))
-        .child(Pad::new(pill_content(model, look, output)).xh(N::PAD_H, 0))
-        .into()
+/// The bar's middle: the date (its sides are `bar::status`). A transparent
+/// sizing panel fixes the width. The visible background comes from the
+/// `Notch` silhouette, not here.
+pub(crate) fn pill_area(model: &BarModel, alpha: f32, size: Size, date: bool, pill_w: u32) -> Node {
+    let area = Stack::new().child(Panel::new().size(pill_w, size.h()));
+    match center_date(model, alpha, size, date) {
+        Some(middle) => area.child(middle).into(),
+        None => area.into(),
+    }
 }
 
 /// The bump's clock text, centered in a transparent sizing panel.
@@ -493,17 +508,6 @@ fn recorded_area(clock: &str, told: &str, bump_w: u32) -> Node {
     Stack::new().child(Panel::new().size(bump_w, N::BUMP_H).tag(Target::Recording)).child(inner).into()
 }
 
-/// Left: this output's workspace dots; center: date; right: levels + dot.
-/// Overlaid in the pill via `Stack` so each hugs its own edge — mirroring the
-/// QML's independent anchoring. (Notch.qml shows no window title.)
-pub(crate) fn pill_content(model: &BarModel, look: &Look, output: &str) -> Node {
-    Stack::new()
-        .child(Row::new().align(Align::Center).child(ws_dots(model, look, output)).spacer())
-        .child(center_date(model, look))
-        .child(right_cluster(model, look))
-        .into()
-}
-
 /// Mix two plain RGBA colors (`t` = 0 -> `a`, 1 -> `b`).
 pub(crate) fn mix(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
     let t = t.clamp(0.0, 1.0);
@@ -516,91 +520,55 @@ pub(crate) fn fade(mut c: [u8; 4], a: f32) -> [u8; 4] {
     c
 }
 
-/// One dot per workspace on `output`: the active one is a wide pill, urgent
-/// ones are red. Each dot is tagged with its workspace id for clicks.
-/// Slot widths and the hover tint animate (`look.ws`). Slots are always
-/// drawn dim: the bright active pill is the sliding indicator drawn on top
-/// (see `render_bar`), so a switch reads as one pill travelling across.
-pub(crate) fn ws_dots(model: &BarModel, look: &Look, output: &str) -> Node {
-    let mut row = Row::new().gap(N::WS_GAP).align(Align::Center);
-    for ws in model.comp.on_output_named(output) {
-        let (act, hov) = look
-            .ws
-            .get(&ws.id)
-            .map(|a| (a.active.value(), a.hover.value()))
-            .unwrap_or((ws.active as u8 as f32, 0.0));
-        let width = (N::WS_DOT as f32 + (N::WS_ACTIVE - N::WS_DOT) as f32 * act).round() as u32;
-        let color = if ws.urgent { N::ERROR } else { mix(N::dot(), N::HOVER, hov) };
-        let color = fade(color, look.alpha);
-        row = row.child(
-            Panel::new()
-                .size(width, N::WS_H)
-                .bg(color)
-                .radius((N::WS_H / 2) as f32)
-                .tag(Target::Workspace(ws.id)),
-        );
-    }
-    row.into()
-}
-
-pub(crate) fn center_date(model: &BarModel, look: &Look) -> Node {
+fn center_date(model: &BarModel, alpha: f32, size: Size, date: bool) -> Option<Node> {
     if model.recording.is_some() {
         // Where the closed bar has the red dot: it is still under a pointer
         // that opened the bar on its way there.
-        let stop = Text::new("Stop recording".to_string()).family(Family::Sans).size(N::DATE_SIZE);
-        let stop = stop.color(fade(N::fg(), look.alpha)).halign(HAlign::Center).valign(Align::Center);
-        return centered(Stack::new().child(Panel::new().size(STOP_W, N::BAR_H).tag(Target::Recording)).child(stop).into());
+        let stop = Text::new("Stop recording".to_string()).family(Family::Sans).size(size.scaled(N::DATE_SIZE));
+        let stop = stop.color(fade(N::fg(), alpha)).halign(HAlign::Center).valign(Align::Center);
+        return Some(centered(Stack::new().child(Panel::new().size(STOP_W, size.h()).tag(Target::Recording)).child(stop).into()));
+    }
+    if !date {
+        return None;
     }
     let mut date = Text::new(model.date.clone())
         .family(Family::Sans)
-        .size(N::DATE_SIZE)
+        .size(size.scaled(N::DATE_SIZE))
         .tracking(N::DATE_TRACK)
-        .color(fade(N::dim(), look.alpha));
+        .color(fade(N::dim(), alpha));
     if N::CALENDAR {
         date = date.tag(Target::Date); // hovering it opens the calendar
     }
-    Row::new().spacer().child(date).spacer().into()
+    Some(Row::new().spacer().child(date).spacer().into())
 }
 
-pub(crate) fn right_cluster(model: &BarModel, look: &Look) -> Node {
-    let a = look.alpha;
-    let mut row = Row::new().gap(N::LVL_GAP).align(Align::Center).spacer();
-    // Muted keeps the level visible but turns it red (so "muted" and "0%"
-    // look different), as in Notch.qml; the color change fades.
-    let vol_fill = fade(mix(N::accent(), N::ERROR, look.mute), a);
-    row = row.child(level(look.vol, vol_fill, fade(N::dot(), a), Target::Volume));
-    if model.has_backlight {
-        // Night light on tints the brightness level warm.
-        let fill = fade(mix(N::accent(), N::NIGHT_TINT, look.night), a);
-        row = row.child(level(look.bright, fill, fade(N::dot(), a), Target::Brightness));
-    }
-    row = row.child(
-        Panel::new()
-            .size(N::SYS_DOT, N::SYS_DOT)
-            .bg(fade(mix(N::dot(), N::accent(), look.sys), a))
-            .radius((N::SYS_DOT / 2) as f32)
-            .tag(Target::SysDot), // hovering it opens the sys panel
-    );
-    row.into()
+/// How far the middle of the open bar reaches to either side.
+pub(crate) fn middle_half(model: &BarModel, size: Size, date: bool, fonts: &FontSet) -> u32 {
+    let w = match (&model.recording, date) {
+        (Some(_), _) => STOP_W,
+        (None, true) => fonts.measure(Family::Sans, &model.date, size.scaled(N::DATE_SIZE), N::DATE_TRACK),
+        (None, false) => 0,
+    };
+    w.div_ceil(2)
 }
 
-/// A level slider: translucent track with a solid fill of `frac` width,
-/// left-aligned; the track is the pointer target for `target`.
-pub(crate) fn level(frac: f32, fill: [u8; 4], track: [u8; 4], target: Target) -> Node {
-    let frac = frac.clamp(0.0, 1.0);
-    let fillw = ((N::LVL_W as f32 * frac) as u32).min(N::LVL_W);
-    Stack::new()
-        // The track carries the tag: its rect is the slider's 0..100% span.
-        .child(
-            Row::new()
-                .child(Panel::new().size(N::LVL_W, N::WS_H).bg(track).radius((N::WS_H / 2) as f32).tag(target))
-                .spacer(),
-        )
-        .child(Row::new().child(Panel::new().size(fillw, N::WS_H).bg(fill).radius((N::WS_H / 2) as f32)).spacer())
-        .into()
+/// Room for what is at the bar's sides: how far each may reach from its end,
+/// and how wide the song's droplet is then. The song is cut shorter for the
+/// left side, down to a point: from there on the left side is.
+pub(crate) fn sides(bar_w: u32, bump_w: u32, middle: u32, song: Option<f32>, left: u32) -> ([u32; 2], f32) {
+    let half = (bar_w / 2).saturating_sub(N::PAD_H);
+    let free = half.saturating_sub(middle + SIDE_GAP);
+    let Some(song) = song else { return ([free, free], 0.0) };
+    // (The droplet is beside the bump, below the date.)
+    let beside = half.saturating_sub(bump_w / 2 + 2 * N::FILLET + SIDE_GAP);
+    let song = song.min((beside.saturating_sub(left) as f32).max(SONG_LEAST));
+    ([beside.saturating_sub(song.ceil() as u32).min(free), free], song)
 }
 
-
+/// Between what is at a side and what is in the middle.
+const SIDE_GAP: u32 = 24;
+/// The song is not cut shorter than this for the parts left of it.
+const SONG_LEAST: f32 = 120.0;
 
 #[cfg(test)]
 mod tests {
@@ -630,12 +598,10 @@ mod tests {
         model.recording = Some("1:02:07".into());
         let bump_w = bump_width(&model, 1050, &fonts);
         assert!(plain < bump_w && bump_w <= STOP_W);
-        let ws = std::collections::HashMap::new();
         for (alpha, slide) in [(0.0, N::BAR_H), (1.0, 0)] {
-            let look = Look { alpha, ws: &ws, vol: 0.0, bright: 0.0, mute: 0.0, night: 0.0, sys: 0.0 };
-            let root = notch_scene(&model, &look, "A", 1050, bump_w, 12, slide, false);
-            let items = crate::ui::scene::layout(&root, 1094, N::SURFACE_H, &fonts);
-            let hits = hit_targets(&items);
+            let root = notch_scene(&model, alpha, Size::default(), true, 1050, bump_w, 12, slide, false);
+            let items = crate::ui::scene::layout(&root, 1094, N::BAR_H + N::BUMP_H, &fonts);
+            let hits = hit_targets(&items, N::BAR_H);
             // Over all of the closed bar's pill, wherever the bar is.
             for x in [547 - bump_w / 2 + 1, 547, 547 + bump_w / 2 - 1] {
                 let hit = hits.iter().find(|h| x >= h.area.x && x < h.area.right() && 12 >= h.area.y && 12 < h.area.bottom());
@@ -645,18 +611,22 @@ mod tests {
     }
 
     #[test]
-    fn level_tracks_are_hit_targets_with_track_rect() {
-        let root: Node = Row::new().child(level(0.3, N::fg(), N::dot(), Target::Volume)).into();
-        let fonts = crate::ui::render::font::FontSet::new(
-            crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).or_else(|_| crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[2])).unwrap(),
-            crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).or_else(|_| crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[2])).unwrap(),
-        );
-        let items = crate::ui::scene::layout(&root, 200, N::BAR_H, &fonts);
-        let hits = hit_targets(&items);
-        assert_eq!(hits.len(), 1, "only the track is tagged, not the fill");
-        assert_eq!(hits[0].target, Target::Volume);
-        assert_eq!(hits[0].track.w, N::LVL_W);
-        assert_eq!(hits[0].area.h, N::BAR_H, "input spans the bar height");
+    fn the_song_makes_way_for_the_left_side_down_to_a_point() {
+        // 1050 wide: 505 to either side of the middle, the bump takes 100.
+        let of = |song, left| sides(1050, 200, 90, song, left);
+        assert_eq!(of(None, 80), ([391, 391], 0.0));
+        assert_eq!(of(Some(200.0), 80), ([157, 391], 200.0), "as long as it is");
+        assert_eq!(of(Some(380.0), 80), ([80, 391], 277.0), "cut shorter");
+        assert_eq!(of(Some(380.0), 300), ([237, 391], 120.0), "but not to nothing");
+        assert_eq!(sides(300, 200, 90, Some(380.0), 80), ([0, 16], 120.0), "a bar with no room");
+    }
+
+    #[test]
+    fn a_bar_is_as_wide_as_chosen_and_never_wider_than_the_screen() {
+        let of = |screen, width| Geom::sized(screen, Size { width, ..Size::default() }).bar_w;
+        assert_eq!((of(1920, 80), of(1920, 100), of(1920, 140)), (840, 1050, 1470));
+        assert_eq!(of(1920, 40), 840, "chosen for a floating one");
+        assert_eq!((of(1280, 80), of(1280, 140)), (840, 1280));
     }
 
     #[test]
@@ -668,7 +638,7 @@ mod tests {
             let reveal = i as f32 / 100.0;
             let slide = ((1.0 - reveal) * N::BAR_H as f32).round() as u32;
             let mut items = Vec::new();
-            droplet_items(&mut items, "song", 1094, 103, reveal, slide, 1.0, 120.0);
+            droplet_items(&mut items, "song", N::BAR_H, 1094, 103, reveal, slide, 1.0, 120.0);
             // The moving part is the song text (the shape stays on the bar edge).
             let Some(crate::ui::scene::Item::Text { rect, .. }) =
                 items.iter().find(|it| matches!(it, crate::ui::scene::Item::Text { .. }))
@@ -725,7 +695,7 @@ mod tests {
             let reveal = i as f32 / 100.0;
             let slide = ((1.0 - reveal) * N::BAR_H as f32).round() as u32;
             let mut items = Vec::new();
-            droplet_items(&mut items, "song", 1094, 103, reveal, slide, 1.0, 120.0);
+            droplet_items(&mut items, "song", N::BAR_H, 1094, 103, reveal, slide, 1.0, 120.0);
             let shape = items.iter().find_map(|it| match it {
                 crate::ui::scene::Item::Hang { edge, h, .. } => Some((*edge, *h)),
                 _ => None,
@@ -748,15 +718,13 @@ mod tests {
     #[test]
     fn sliding_bar_is_trimmed_to_its_visible_rows() {
         let model = BarModel::default();
-        let ws = std::collections::HashMap::new();
-        let look = Look { alpha: 1.0, ws: &ws, vol: 0.0, bright: 0.0, mute: 0.0, night: 0.0, sys: 0.0 };
         let fonts = crate::ui::render::font::FontSet::new(
             crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap(),
             crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap(),
         );
         for slide in [0, 10, 30, N::BAR_H] {
-            let root = notch_scene(&model, &look, "A", 1050, 103, 12, slide, false);
-            let items = crate::ui::scene::layout(&root, 1094, N::SURFACE_H, &fonts);
+            let root = notch_scene(&model, 1.0, Size::default(), true, 1050, 103, 12, slide, false);
+            let items = crate::ui::scene::layout(&root, 1094, N::BAR_H + N::BUMP_H, &fonts);
             let Some(crate::ui::scene::Item::Notch { bar, bump, .. }) = items.first() else { panic!() };
             assert_eq!(bar.y, slide, "top edge sits on the screen edge after the slide");
             assert_eq!(bar.bottom(), N::BAR_H, "bottom edge never moves");
@@ -767,12 +735,10 @@ mod tests {
     #[test]
     fn clock_out_bar_has_no_bump_or_slivers() {
         let model = BarModel { clock: "21:30".into(), ..Default::default() };
-        let ws = std::collections::HashMap::new();
-        let look = Look { alpha: 1.0, ws: &ws, vol: 0.0, bright: 0.0, mute: 0.0, night: 0.0, sys: 0.0 };
         let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
         let fonts = crate::ui::render::font::FontSet::new(p(), p());
-        let (w, h) = (1094, N::SURFACE_H);
-        let root = notch_scene(&model, &look, "A", 1050, 103, 12, 0, true);
+        let (w, h) = (1094, N::BAR_H + N::BUMP_H);
+        let root = notch_scene(&model, 1.0, Size::default(), true, 1050, 103, 12, 0, true);
         let items = crate::ui::scene::layout(&root, w, h, &fonts);
         assert!(!items.iter().any(|it| matches!(it, crate::ui::scene::Item::Text { text, .. } if text == "21:30")), "no clock");
         let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
@@ -785,10 +751,10 @@ mod tests {
 
     #[test]
     fn collapsed_input_is_only_the_bump() {
-        let k = input_key(1094, 1050, 100, N::BAR_H);
+        let k = input_key(1094, 1050, N::BAR_H, 100, N::BAR_H);
         assert_eq!(k[3], 0, "hidden bar takes no input");
         assert_eq!(&k[4..], &[497, 0, 100, N::BUMP_H as i32]);
-        let open = input_key(1094, 1050, 100, 0);
+        let open = input_key(1094, 1050, N::BAR_H, 100, 0);
         assert_eq!(&open[..4], &[22, 0, 1050, N::BAR_H as i32]);
     }
 }

@@ -52,8 +52,13 @@ app/          orchestration
     mixer.rs    the same for the sound: a lane for each program (pure)
     render.rs   its surface; drag.rs: a clip dragged out or copied
 
-bar/          the notch bar
+bar/          the notch bar and the classic ones
   notch.rs      geometry, scene builder, workspace indicator, droplet, hits
+  full.rs       the classic bars: their frame, clock and song (pure)
+  parts.rs      what is at a bar's sides, as the user arranged it (pure)
+  status.rs     draws those parts, and leaves out what has no room (pure)
+  size.rs       how wide and high a bar is, and how large its icons are
+  syspanel.rs   what the icons' popups show (pure)
   nowplaying.rs now-playing droplet panel (pure)
   calendar.rs   calendar droplet panel (pure)
   art.rs        album-art fetch (curl) + decode (zune) worker
@@ -95,8 +100,14 @@ subscribe` (volume), the backlight's `actual_brightness` (sysfs notify,
 locally between MPRIS events. Volume/brightness fall back to a 2 s poll only
 where their event source is missing.
 
-The sys panel (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) costs
-nothing while closed. Open, it reads stats straight from the kernel every
+The bar's icons have a popup each: network, Bluetooth, sound and the machine.
+There is one panel for them (`Kind::Sys`), as one shows at a time; it glides to
+where the next hangs. `app/popups.rs` says which one is open: hovering an icon
+opens it, a click keeps it (then it has the keyboard as a window does, and
+Escape closes it), and so does what is typed or asked in it.
+
+The popups (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) cost
+nothing while closed. Open, one reads stats straight from the kernel every
 2 s (`/proc/stat`, `/proc/meminfo`, `statvfs`, sysfs battery,
 `/proc/net/route`), and a worker thread looks at the slower sources, waking the
 loop through a pipe. It waits for news rather than looking by the clock:
@@ -105,7 +116,8 @@ when something changes (`services/sys/bus.rs`, told only of what is shown and
 only of the properties that matter), and `pactl subscribe` says so of sound. A
 burst of changes is one look (`services/sys/agenda.rs`). By the clock go
 fedup's HTTP API (60 s), networks that merely got stronger, weaker or came into
-sight (3 s with the panel open, 15 s for widgets: `Pace`), and everything if
+sight (3 s in an open popup, 15 s for widgets and the icons of a bar that
+shows: `Pace`), and everything if
 there is no bus. What is asked of a service is not waited for: its answer, a
 refusal too, is a reason to look again. The tests have services of their own on
 a bus of their own (`services/sys/fakes.rs`, needs `dbus-daemon`).
@@ -167,10 +179,18 @@ killed. Apps and the lock screen are never tied: they must outlive it.
 unit is in none. With none, only the lock signal is missing. Under a nested
 xic (`XIC_NESTED`) nothing of this starts: the host's session sleeps.
 
+## A bar's settings
+
+`scale::BarMon`, per monitor in `$XDG_STATE_HOME/xiq/bar.json`: style, size,
+the parts at its sides, and what hangs from it. `Out::bar_size` is what its
+surface is set up for; everything that hangs from the bar's lower edge goes by
+`Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
+dragged about in `arrange.rs`). Tests neither read nor write that file.
+
 ## Desktop widgets
 
-Click a panel's background (now playing, calendar) or a sys panel
-section's background (stats, network, Bluetooth, audio, night light,
+Click a panel's background (now playing, calendar) or the background of a
+popup's section (stats, network, Bluetooth, audio, night light,
 power) and it detaches into a desktop widget (`widgets/` draws them,
 `app/widget.rs` hosts them). The card peels off: its fillets retract, its
 top corners round, and it drops away (`Item::Card`). It then sits on the

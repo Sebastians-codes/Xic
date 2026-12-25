@@ -24,9 +24,6 @@ pub struct Insets {
 }
 
 impl Insets {
-    pub const fn xh(x: u32, y: u32) -> Self {
-        Self { l: x, r: x, t: y, b: y }
-    }
 }
 
 /// Visual styling for a panel: an optional fill and a corner radius.

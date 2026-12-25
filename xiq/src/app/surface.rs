@@ -126,8 +126,8 @@ pub struct Drop {
     pub hits: Vec<Hit>,
     /// Unrolled height of the last frame (skip redrawing 0 -> 0).
     pub(super) drawn_h: Option<u32>,
-    /// It has the keyboard to itself, as last told to the compositor.
-    pub(super) keys: bool,
+    /// Its part of the keyboard, as last told to the compositor.
+    pub(super) keys: super::popups::Keys,
     /// Widgets: margins (left, top) last committed, and whether the surface
     /// is on the Top layer (while detaching) rather than Bottom.
     pub(super) pos: Option<(i32, i32)>,
@@ -655,9 +655,20 @@ pub struct Out {
     pub np_zone: Option<Rect>,
     /// The bar style the bar surface is set up for (`scale::BAR_STYLES`).
     pub bar_style: u8,
+    /// The size it is set up for.
+    pub bar_size: crate::bar::size::Size,
 }
 
 impl Out {
+    pub fn bar_h(&self) -> u32 {
+        self.bar_size.h()
+    }
+
+    /// The bar's surface at rest: the bar, and what hangs from it.
+    pub fn surface_h(&self) -> u32 {
+        self.bar_h() + crate::config::BUMP_H
+    }
+
     pub fn new(output: WlOutput) -> Self {
         Self {
             name: String::new(),
@@ -688,6 +699,7 @@ impl Out {
             hits: Vec::new(),
             np_zone: None,
             bar_style: 0,
+            bar_size: Default::default(),
         }
     }
 

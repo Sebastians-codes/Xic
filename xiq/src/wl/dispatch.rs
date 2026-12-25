@@ -205,7 +205,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for AppState {
                 let s = if kind == Kind::Wall { 1.0 } else { out.ui_scale() };
                 let fallback_w = if panel { 0 } else { out.geom_w };
                 let w = if width > 0 { width } else { fallback_w };
-                let h = if height > 0 { height } else if panel { 0 } else { crate::app::up(crate::config::SURFACE_H, s) };
+                let h = if height > 0 { height } else if panel { 0 } else { crate::app::up(out.surface_h(), s) };
                 if w == 0 || h == 0 {
                     return; // wait for geometry
                 }

@@ -568,6 +568,8 @@ mod tests {
             here: 0,
             sel: 0,
             page: PAGE_MONITORS,
+            carry: None,
+            missing: Vec::new(),
             bar_look: 0,
             idle: Default::default(),
             night: Default::default(),

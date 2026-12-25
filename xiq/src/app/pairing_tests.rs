@@ -1,4 +1,5 @@
 use super::*;
+use crate::bar::parts::Part;
 use crate::services::sys::{Snapshot, SysWorker};
 use crate::ui::render::fb::Rect;
 
@@ -42,6 +43,7 @@ fn searching() -> (AppState, impl FnMut() -> Told) {
     let (worker, mut asked) = SysWorker::nobody();
     app.sys_worker = Some(worker);
     app.sys_snap.bt_on = Some(true);
+    app.show_popup(Part::Bluetooth);
     app.on_enter(sid(0, Kind::Sys), 10.0, 10.0);
     click(&mut app, Target::SysBtSearch);
     assert_eq!(asked(), told(0, "search", "true"));
@@ -220,11 +222,13 @@ fn a_password_and_a_code_are_not_asked_for_at_once() {
     use crate::services::sys::{Needs, Net};
     let (mut app, mut asked) = pairing();
     app.sys_snap.nets = vec![Net { ssid: "Hotel".into(), needs: Needs::Password { least: 8 }, ..Default::default() }];
+    // (On a widget: the popup that opens is another one.)
     click(&mut app, Target::SysNet(0));
     assert_eq!((asked(), field(&app)), (told(0, "stop pairing", ""), None));
-    assert!(app.sys_wants_keys());
-    click(&mut app, Target::SysBtFound(0));
-    assert!(!app.sys_wants_keys() && field(&app).is_some());
+    assert_eq!(asked(), told(0, "search", "false"));
+    assert!(app.password_wants_keys() && !app.pairing_wants_keys());
+    app.show_popup(Part::Bluetooth);
+    assert!(!app.sys_wants_keys() && app.password.is_none(), "nor is it out of sight");
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! closes as the pointer moves, presses, drags and scrolls.
 
 use super::*;
+use crate::bar::parts::Part;
 
 /// A laid-out pointer target: `area` receives input (generous); `track` is
 /// the drawn element (the slider/seek track, or the icon box).
@@ -109,9 +110,10 @@ impl AppState {
         // Only the active output's surfaces open things (the pointer can be
         // on another output while this one's panels roll up).
         let on_active = self.pointer.is_none_or(|p| !p.kind.follows_bar() || p.out == self.active_out);
-        let np_src = on_active && (self.np_zone_hover() || self.hover[Kind::Np.code()]);
-        let cal_src = on_active && (self.date_hover() || self.hover[Kind::Cal.code()]);
-        let sys_src = on_active && (self.sys_dot_hover() || self.hover[Kind::Sys.code()]);
+        let sys_src = self.popup_wanted() && on_active;
+        let free = |app: &Self, kind| on_active && !app.popup_in_the_way(kind);
+        let np_src = (self.np_zone_hover() || self.hover[Kind::Np.code()]) && free(self, Kind::Np);
+        let cal_src = (self.date_hover() || self.hover[Kind::Cal.code()]) && free(self, Kind::Cal);
         // Hovering one droplet's trigger drops the others' grace holds.
         if np_src || cal_src || sys_src {
             if !np_src {
@@ -126,7 +128,7 @@ impl AppState {
         }
         let np_open = Self::grace(np_src, &mut self.np_src_was, &mut self.np_hold_until, now);
         let cal_open = Self::grace(cal_src, &mut self.cal_src_was, &mut self.cal_hold_until, now);
-        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now) || self.password_holds() || self.pairing_holds();
+        let sys_open = Self::grace(sys_src, &mut self.sys_src_was, &mut self.sys_hold_until, now) || self.popup_held();
 
         // The launcher (bottom edge) doesn't hold the bar open.
         // The closed bar opens from the clock pill's tip only (its last 30%):
@@ -145,7 +147,10 @@ impl AppState {
         let expanded = any || latch || np_open || cal_open || sys_open || self.pinned;
         let retracted = |t: &crate::ui::anim::Tween| t.value() < 0.001 && t.target() == 0.0;
         let panels_retracted = retracted(&self.np_ext) && retracted(&self.cal_ext) && retracted(&self.sys_ext);
-        self.bar_wants = expanded || !panels_retracted;
+        let had = std::mem::replace(&mut self.bar_wants, expanded || !panels_retracted);
+        if self.bar_wants && !had {
+            self.fresh_stats(); // the bar tells of the battery and the network
+        }
         self.reveal.to(if self.bar_wants { 1.0 } else { 0.0 });
 
         let show_bar = expanded || self.reveal_of(self.active_out) > 0.001;
@@ -215,6 +220,7 @@ impl AppState {
         if po == self.active_out {
             return;
         }
+        self.unpin_popup();
         self.np_hold_until = None;
         self.cal_hold_until = None;
         self.sys_hold_until = None;
@@ -463,6 +469,7 @@ impl AppState {
             Target::LauncherRow(i) if left => self.launcher_activate(i as usize),
             Target::LauncherRow(i) => self.open_launcher_menu(p.out, i as usize, p.x, p.y),
             Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
+            Target::Open(part) if left => self.popup_press(part),
             Target::CalPrev if left => self.cal_shift(-1),
             Target::CalNext if left => self.cal_shift(1),
             Target::Tray(i) if matches!(p.kind, Kind::Sys | Kind::Bar) => self.tray_press(i, left, p.out, p.kind, p.x, p.y),
@@ -536,7 +543,8 @@ impl AppState {
         }
         d.dragged = true;
         self.drag = Some(d);
-        self.set_level(d.target, slider_frac(d.track, x));
+        let level = if d.target == Target::SysVolume { Target::Volume } else { d.target };
+        self.set_level(level, slider_frac(d.track, x));
     }
 
     /// Button released: a press that never became a drag is a click —
@@ -567,18 +575,7 @@ impl AppState {
             return;
         }
         match d.target {
-            Target::Volume => {
-                let muted = !self.model.muted;
-                if let Some(r) = self.runner.as_ref() {
-                    crate::services::set_muted(r, muted);
-                }
-                self.hold_until = Some(Instant::now() + POLL_HOLD);
-                self.resync_pending = true;
-                let v = self.model.vol;
-                if self.model.set_volume(v, muted) {
-                    self.dirty();
-                }
-            }
+            Target::Volume => self.toggle_mute(),
             Target::Brightness => self.toggle_night(),
             _ => {}
         }
@@ -657,11 +654,14 @@ impl AppState {
             }
             return;
         }
-        if self.ptr_reveal() < 0.99 || self.pointer.is_some_and(|p| p.kind != Kind::Bar) {
-            return;
-        }
-        let Some(hit) = self.hit_at() else { return };
-        if !matches!(hit.target, Target::Volume | Target::Brightness) {
+        let Some((p, hit)) = self.pointer.zip(self.hit_at()) else { return };
+        let level = match (p.kind, hit.target) {
+            (Kind::Bar, Target::Volume | Target::Open(Part::Sound)) => Target::Volume,
+            (Kind::Bar, Target::Brightness) => Target::Brightness,
+            (Kind::Sys, Target::SysVolume | Target::SysMute) => Target::Volume,
+            _ => return,
+        };
+        if p.kind == Kind::Bar && self.ptr_reveal() < 0.99 {
             return;
         }
         self.scroll_acc += value;
@@ -670,8 +670,8 @@ impl AppState {
             return;
         }
         self.scroll_acc -= steps * SCROLL_STEP;
-        let cur = if hit.target == Target::Volume { self.model.vol.min(1.0) } else { self.model.bright };
-        self.set_level(hit.target, (cur - steps as f32 * 0.05).clamp(0.0, 1.0));
+        let cur = if level == Target::Volume { self.model.vol.min(1.0) } else { self.model.bright };
+        self.set_level(level, (cur - steps as f32 * 0.05).clamp(0.0, 1.0));
     }
 }
 
@@ -689,7 +689,7 @@ fn tip_opens(y: f64, tuck: f32) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -797,7 +797,7 @@ mod tests {
     /// An app with monitors "A" (a classic bar of `style`, behaving as
     /// `mode`: always / autohide / dodge) and "B" (the notch), on inert
     /// output objects (a socket pair, no server).
-    fn two_monitors(style: u8, mode: u8) -> AppState {
+    pub(in crate::app) fn two_monitors(style: u8, mode: u8) -> AppState {
         let mut app = AppState { runner: None, ..Default::default() };
         let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
         std::mem::forget(peer);
@@ -944,7 +944,7 @@ mod tests {
         let away = crate::ui::render::deco::tucked_away(N::BAR_H, N::shadows());
         let holds = |app: &AppState, x: i32, y: i32| {
             let shift = (app.tuck_of(0) * away as f32).round() as u32;
-            let [rx, ry, rw, rh] = super::super::fullbar::classic_input(STYLE_FLOAT, w, shift, true);
+            let [rx, ry, rw, rh] = super::super::fullbar::classic_input(STYLE_FLOAT, w, Default::default(), shift, true);
             x >= rx && x < rx + rw && y >= ry && y < ry + rh
         };
         for x in [0, 2, 40, 960, 1917, 1919] {
@@ -971,7 +971,7 @@ mod tests {
     #[test]
     fn a_pill_coming_out_keeps_the_strip_that_called_it() {
         let (w, bar_w, bump_w) = (1920, 900, 220);
-        let at = |shift| super::super::render::notch_input(w, bar_w, bump_w, shift);
+        let at = |shift| super::super::render::notch_input(w, bar_w, N::BAR_H, bump_w, shift);
         let most = N::BAR_H + pill_rise(1.0) as u32;
         let [_, [sx, sy, sw, sh]] = at(most);
         assert_eq!((sy, sh), (0, 4), "tucked away: the strip");
@@ -995,12 +995,12 @@ mod tests {
     }
 
     #[test]
-    fn classic_bar_is_open_and_its_dot_opens_the_sys_panel() {
+    fn classic_bar_is_open_and_its_dot_opens_the_system_popup() {
         let mut app = two_monitors(STYLE_FULL, 0);
         assert_eq!(app.reveal_of(0), 1.0, "a classic bar is always there");
         assert_eq!(app.reveal_of(1), 0.0, "the notch on the other monitor stays closed");
         let dot = Rect::new(1800, 0, 20, N::BAR_H);
-        app.outs[0].hits = vec![Hit { area: dot, track: dot, target: Target::SysDot }];
+        app.outs[0].hits = vec![Hit { area: dot, track: dot, target: Target::Open(Part::System) }];
         app.on_enter(sid(0, Kind::Bar), 1805.0, 20.0);
         assert_eq!(app.sys_ext.target(), 1.0, "hovering its dot opens the system panel");
     }

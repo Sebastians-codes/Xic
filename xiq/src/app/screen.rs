@@ -5,7 +5,6 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Ancho
 
 use super::scale::STYLE_NOTCH;
 use super::*;
-use crate::config as N;
 
 /// What of the notch bar's width tells how wide its output is: while it is
 /// as narrow as the notch, nothing does.
@@ -63,7 +62,7 @@ impl Out {
             self.sized = false;
             if let Some(layer) = &self.bar.layer {
                 layer.set_anchor(Anchor::Top | Anchor::Left | Anchor::Right);
-                layer.set_size(0, up(N::SURFACE_H, self.ui_scale()));
+                layer.set_size(0, up(self.surface_h(), self.ui_scale()));
             }
             if let Some(surface) = &self.bar.surface {
                 surface.commit();
