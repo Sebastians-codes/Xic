@@ -4,6 +4,7 @@ use layout::Tune;
 
 use crate::desktop::fades::Ring;
 use crate::desktop::monitors::screens::{Homes, Put};
+use crate::input::shortcut::Shortcut;
 use crate::{game as game_mode, night as light};
 
 /// A setting with a value it can take.
@@ -68,6 +69,8 @@ pub enum Change {
     Night(light::Tune),
     Game(game_mode::Tune),
     Clips(crate::desktop::clips::Tune),
+    /// The keys that are the shell's.
+    ShellKeys(Vec<Shortcut>),
     /// Windows are opened again after a restart.
     Reopen(bool),
 }

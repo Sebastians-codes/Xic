@@ -28,6 +28,8 @@ const RECORDING_SINCE: u32 = 10;
 const SHARE_SINCE: u32 = 11;
 /// And of recording sound alone; before, that has no name.
 const SOUND_SINCE: u32 = 12;
+/// And of keys of the shell's own.
+const KEY_SINCE: u32 = 13;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
@@ -456,6 +458,19 @@ impl Server {
             self.on_client(client, |cx| tell(cx, object, snapshot, since));
         }
         self.shared.ipc.told = std::mem::replace(snapshot, old);
+    }
+
+    /// Tells the listeners that this key of theirs was pressed.
+    pub fn tell_key(&mut self, key: &str) {
+        for Listener { client, object, .. } in self.shared.ipc.listeners.clone() {
+            self.on_client(client, |cx| {
+                let version = cx.objects.get(object).map_or(0, |o| o.version);
+                match version >= KEY_SINCE {
+                    true => cx.send(object, |out| ev::key(out, object, key)),
+                    false => Ok(()),
+                }
+            });
+        }
     }
 
     /// Tells a shell that what it set means nothing.

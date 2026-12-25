@@ -10,6 +10,9 @@ use crate::log::Level;
 
 impl EventLoop {
     pub(super) fn tell_shell(&mut self) {
+        for key in self.desktop.take_shell_keys() {
+            self.server.tell_key(&key.to_string());
+        }
         let layout = self.desktop.take_changed();
         let server = self.server.shared.ipc.take_dirty() || self.server.lock_news();
         if (layout || server) && self.server.shared.ipc.listened() {

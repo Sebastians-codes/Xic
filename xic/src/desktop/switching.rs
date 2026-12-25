@@ -21,6 +21,8 @@ impl Desktop {
         let command = command.or(sound.then_some(Command::SaveSound));
         let record = self.clips.set.record_key.is(code, self.held);
         let command = command.or(record.then_some(Command::Record));
+        let shell = self.shell_keys.takes(code, self.held);
+        let command = command.or(shell.map(Command::Shell));
         command.or_else(|| bindings::press(code, self.held, self.options.alt_is_mod))
     }
 

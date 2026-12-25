@@ -10,6 +10,7 @@ use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
 use crate::game as game_mode;
+use crate::input::shortcut::Shortcut;
 use crate::night::Night;
 use crate::render::scale;
 use crate::render::scene::Look;
@@ -22,6 +23,7 @@ mod reopen;
 mod scales;
 mod screens;
 mod shadow;
+mod shell;
 mod told;
 
 pub use change::Change;
@@ -67,6 +69,7 @@ struct Now<'a> {
     reopens: bool,
     game: &'a game_mode::Settings,
     clips: super::clips::Settings,
+    shell_keys: &'a [Shortcut],
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -84,6 +87,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(reopen::KEYS.iter())
         .chain(game::KEYS.iter())
         .chain(clips::KEYS.iter())
+        .chain(shell::KEYS.iter())
 }
 
 const KEYS: [Key; 30] = [
@@ -468,6 +472,7 @@ impl Desktop {
             Change::Reopen(on) => return self.reopens = on,
             Change::Game(tune) => return self.game.tune(tune),
             Change::Clips(tune) => return self.clips.tune(tune),
+            Change::ShellKeys(all) => return self.shell_keys.set(all),
         }
         self.recoloured(&before, &shown);
         self.dirty = true;

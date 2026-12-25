@@ -117,6 +117,7 @@ impl Desktop {
             Command::SaveClip => self.clips.asked = true,
             Command::SaveSound => self.clips.sound_asked = true,
             Command::Record => self.toggle_recording(),
+            Command::Shell(key) => self.shell_keys.press(key),
             Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),
         }

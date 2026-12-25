@@ -1,6 +1,6 @@
 //! The globals table and who may see what in it. One line per protocol.
 
-use wire::proto::Iface;
+use wire::proto::{Iface, xic_shell_v1};
 
 use super::{Cx, Fault};
 use crate::{config, handlers};
@@ -179,7 +179,8 @@ pub const GLOBALS: &[Global] = &[
     // xic's shell's own.
     Global {
         iface: Iface::XicShellV1,
-        version: 12,
+        // All of it: nobody else writes it.
+        version: xic_shell_v1::VERSION,
         privileged: true,
         enabled: config::SHELL_PROTOCOL,
         bind: handlers::xic_shell_v1::bind,

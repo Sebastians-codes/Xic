@@ -14,7 +14,7 @@ pub struct Shortcut {
 
 /// Keys by the names a settings page gives them. The letters and digits are
 /// those of a US keyboard's places.
-const NAMES: [(&str, u32); 76] = [
+const NAMES: [(&str, u32); 92] = [
     ("A", 30),
     ("B", 48),
     ("C", 46),
@@ -91,7 +91,26 @@ const NAMES: [(&str, u32); 76] = [
     ("Pause", 119),
     ("ScrollLock", 70),
     ("Menu", 127),
+    ("Num0", 82),
+    ("Num1", 79),
+    ("Num2", 80),
+    ("Num3", 81),
+    ("Num4", 75),
+    ("Num5", 76),
+    ("Num6", 77),
+    ("Num7", 71),
+    ("Num8", 72),
+    ("Num9", 73),
+    ("NumDot", 83),
+    ("NumEnter", 96),
+    ("NumPlus", 78),
+    ("NumMinus", 74),
+    ("NumTimes", 55),
+    ("NumDivide", 98),
 ];
+/// The keys of the number pad: who gives one of them a meaning of its own has
+/// the same on the rest of the keyboard.
+const PAD: &str = "Num";
 
 /// Those that write nothing and move no text cursor: a bind of one alone
 /// takes nothing from a program that is typed in.
@@ -170,7 +189,8 @@ impl Shortcut {
         let &(name, code) = named?;
         let modified = held.logo || held.ctrl || held.alt;
         let free = bindings::press(code, held, false).is_none();
-        ((modified || ALONE.contains(&name)) && free).then_some(Shortcut { code, held })
+        let alone = ALONE.contains(&name) || name.starts_with(PAD);
+        ((modified || alone) && free).then_some(Shortcut { code, held })
     }
 
     pub fn is(&self, code: u32, held: Held) -> bool {
@@ -215,6 +235,8 @@ mod tests {
             "Mod+Shift+R",
             "Mod+Shift+A",
             "Mod+G",
+            "Num5",
+            "Ctrl+NumPlus",
         ] {
             let read = Shortcut::parse(text).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(read.to_string(), text);

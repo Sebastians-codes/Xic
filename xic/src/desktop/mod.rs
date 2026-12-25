@@ -33,6 +33,7 @@ mod ruled;
 pub mod settings;
 mod settling;
 pub mod sharing;
+mod shell_keys;
 mod switcher;
 mod switching;
 
@@ -151,6 +152,7 @@ pub struct Desktop {
     night: Night,
     game: Game,
     clips: clips::Clips,
+    shell_keys: shell_keys::ShellKeys,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -227,6 +229,7 @@ impl Desktop {
             night: Night::default(),
             game: Game::default(),
             clips: Default::default(),
+            shell_keys: Default::default(),
             frame_hold: None,
             drawn_at: None,
         };

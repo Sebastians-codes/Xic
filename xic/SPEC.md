@@ -135,8 +135,9 @@ the M2 layout spec and the default `config.rs`.
   and the time, and says so, also while notifications are quiet.
 - Choosing a key for clips in xlip switches them on.
 - `clip-key` is any key xic does not use: one that types needs Mod, Ctrl or Alt
-  with it, one that does not (F9, Insert) can stand alone. The key is not the
-  game's while clips are on.
+  with it, one that does not (F9, Insert) can stand alone, and so can those of
+  the number pad (`Num5`), whose signs are on the rest of the keyboard too. The
+  key is not the game's while clips are on.
 - Another window in front, or a locked screen: nothing new is kept, and what
   was can still be saved. The game closed: all is let go of.
 - What plays meanwhile is kept with it, each program's sound on a track of its
@@ -171,6 +172,15 @@ the M2 layout spec and the default `config.rs`.
   saved, and a message says so. No sound server, or a new one: it is tried
   again every five seconds.
 - While nothing plays, nothing runs.
+
+## Keys of the shell's own
+
+- `shell-keys` names keys, each as `clip-key` can be, that are the shell's
+  wherever the user is: pressed, no window gets them and the shell is told
+  (`xic_shell_v1.key`). A game keeps the pointer meanwhile. xiq has the keys of
+  its soundboard there.
+- A key that is xic's, or one of the clips', stays that. None are the shell's
+  behind the lock.
 
 ## Sharing the screen
 
@@ -353,6 +363,7 @@ window in the scratchpad, where a click on it brings the window.
 | Mod+Shift+P (`clip-key`) | save a clip of the game's last seconds |
 | Mod+Shift+R (`record-key`) | record a window, an area, a monitor or only sound; again ends it |
 | Mod+Shift+A (`sound-key`) | save the last seconds of all sound, with `sound-clips` on |
+| `shell-keys` (none) | what the shell has them for: xiq's soundboard |
 | Mod+P | pin a live preview of the focused window, or let it go |
 | Mod+Q | close window |
 | Mod+V | float the focused window, or put it back |

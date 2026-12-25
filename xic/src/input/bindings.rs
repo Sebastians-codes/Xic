@@ -4,6 +4,8 @@
 
 use layout::{Action, Horizontal, Vertical, WorkspaceId};
 
+use super::shortcut::Shortcut;
+
 mod switch;
 
 pub use switch::{Switch, switching};
@@ -105,6 +107,8 @@ pub enum Command {
     SaveSound,
     /// Record something, or end that, on the key the user chose.
     Record,
+    /// One of the shell's own keys: it is told.
+    Shell(Shortcut),
     /// Choose among the windows: Alt+Tab.
     Switch(Switch),
     /// Leave xic (the emergency exit).
@@ -286,6 +290,7 @@ pub fn while_locked(command: &Command) -> bool {
         | Command::SaveClip
         | Command::SaveSound
         | Command::Record
+        | Command::Shell(_)
         | Command::ShootMonitor
         | Command::Switch(_) => false,
     }
@@ -305,6 +310,7 @@ pub fn modded(code: u32, command: &Command) -> bool {
             | Command::SaveClip
             | Command::SaveSound
             | Command::Record
+            | Command::Shell(_)
     );
     !own && !stays
 }

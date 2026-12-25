@@ -40,6 +40,7 @@ impl Desktop {
             reopens: self.reopens,
             game: &self.game.set,
             clips: self.clips.set,
+            shell_keys: self.shell_keys.all(),
         }
     }
 

@@ -263,6 +263,7 @@ pub enum Seen {
     /// The shell protocol said whether notifications are to stay quiet.
     ShellQuiet(u32),
     ShellRecording(u32, u32),
+    ShellKey(String),
     /// The shell is to write what the user is asked to record, and one text.
     Choice(String),
     Label {
