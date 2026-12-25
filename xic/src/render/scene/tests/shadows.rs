@@ -50,6 +50,32 @@ fn a_fullscreen_window_has_neither_shadow_nor_ring() {
 }
 
 #[test]
+fn a_client_s_ring_may_have_a_colour_of_its_own_and_marks_keep_the_ring_s() {
+    let mut look = Look {
+        client_ring_width: 4,
+        focus_ring_end: 0x11_2233,
+        ..Look::default()
+    };
+    let window = Rect::new(10, 10, 100, 60);
+    let ring = |look: &Look, around| focus_ring(look, window, around, 0.5).unwrap();
+    let gradient = ring(&look, true);
+    assert!(matches!(
+        gradient.content,
+        Content::Gradient { width: 4, .. }
+    ));
+    look.client_ring = Some(0xe1_e2_e3_33);
+    let own = ring(&look, true);
+    assert_eq!((own.content, own.colour), (Content::Border(4), 0xe1_e2e3));
+    assert_eq!(own.rect, gradient.rect);
+    // A fifth, and half of that while the focus is half way there.
+    assert!((own.opacity - 0.1).abs() < 0.001, "{}", own.opacity);
+    for mark in [ring(&look, false), decor::ring(&look, window, 0, 3)] {
+        assert_eq!(mark.colour, look.focus_ring);
+        assert!(matches!(mark.content, Content::Gradient { .. }));
+    }
+}
+
+#[test]
 fn shadows_off_leave_the_picture_as_it_was() {
     let (layout, _) = on_a();
     let mut look = shadowed();

@@ -63,10 +63,12 @@ pub struct Fades {
     pub duration: Duration,
     /// Of the focus moving from one window to another; zero switches at once.
     pub focus: Duration,
+    /// Of the colours turning to others; zero likewise.
+    pub colours: Duration,
     opening: Vec<(WindowId, Duration)>,
     closing: Vec<Closing>,
     glows: Vec<Glow>,
-    /// Colours on their way to new ones, over as long as the focus takes.
+    /// Colours on their way to new ones.
     tint: Option<Tint>,
 }
 
@@ -97,6 +99,7 @@ impl Fades {
         Fades {
             duration,
             focus: Duration::from_millis(crate::config::FOCUS_FADE_MS),
+            colours: Duration::from_millis(crate::config::FOCUS_FADE_MS),
             glows: Vec::new(),
             tint: None,
             opening: Vec::new(),
@@ -111,13 +114,12 @@ impl Fades {
 
     /// The colours of `to` were asked for while `shown` was drawn.
     pub fn retint(&mut self, shown: &Look, to: &Look, now: Duration) {
-        self.tint = Tint::between(shown, to, now).filter(|_| !self.focus.is_zero());
+        self.tint = Tint::between(shown, to, (now, self.colours));
     }
 
     /// `look` with its colours as they are drawn now.
     pub fn tinted(&self, look: Look, now: Duration) -> Look {
-        self.tint
-            .map_or(look, |tint| tint.on(look, self.focus, now))
+        self.tint.map_or(look, |tint| tint.on(look, now))
     }
 
     /// The focus went from one window to another.
@@ -198,7 +200,7 @@ impl Fades {
         self.opening.retain(|o| !over(o.1));
         let focus = self.focus;
         self.glows.retain(|g| now.saturating_sub(g.started) < focus);
-        self.tint = self.tint.filter(|t| now.saturating_sub(t.started) < focus);
+        self.tint = self.tint.filter(|t| !t.is_done(now));
         self.closing.retain(|c| match (over(c.started), c.gone) {
             (true, Gone::Client(window)) => {
                 done.push(window);

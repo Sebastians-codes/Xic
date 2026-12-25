@@ -73,6 +73,8 @@ fn rejects_unknown_settings_and_values_out_of_range() {
         ("background", "+12345"),
         ("focus-ring", "gggggg"),
         ("focus-ring-width", "65"),
+        ("client-ring", "e1e1e1"),
+        ("client-ring", "none"),
         ("overlay", "1"),
         ("corner-radius", "-1"),
         ("corner-radius", "129"),
@@ -295,7 +297,7 @@ fn ring_at(desktop: &mut Desktop, ms: u64) -> (u32, u32) {
 /// A ring of one colour, black, on a desktop that animates, at rest.
 fn black_ring() -> Desktop {
     let mut desktop = desktop();
-    desktop.change(Change::FocusFadeMs(100));
+    desktop.change(Change::ColourFadeMs(100));
     desktop.change(Change::FocusRing(0));
     desktop.change(Change::Animations(true));
     desktop.handle(Event::Frame, Duration::from_secs(10));

@@ -528,11 +528,18 @@ window in the scratchpad, where a click on it brings the window.
   waits for that goes on, only once each monitor showed the lock with nothing
   else in sight. Should it die on the way, the screen is blank at once.
   Unlocked, the desktop is in use while a picture of the lock goes.
-- No border. xiq's theme sets the ring's colours and the shadow's (niri's
-  through `xiq.kdl`; xic's through `focus-ring`, `focus-ring-end` and
-  `shadow-colour`), from the accent and the background, light enough for the
-  ring to be seen on light and on dark wallpapers. A change of colours fades
-  over in the focus fade's time.
+- No border but the ring, which is xiq's one border setting: the bar, its
+  panels and the windows have the same line, as wide and in the same colours
+  (niri's through `xiq.kdl`). xiq's theme sets `client-ring-width`,
+  `focus-ring`, `focus-ring-end`, `focus-ring-opacity` and `shadow-colour`
+  from the accent, which may be the wallpaper's, and the background. An accent
+  that is not frosted is seen on light and on dark wallpapers. A change of
+  colours fades over in `colour-fade-ms`, which xiq sets to the time its own
+  colours take, along the same curve: with a new wallpaper the bar, the
+  applets and the windows' borders turn as one.
+- `client-ring` gives clients' rings one colour of their own, for a border as
+  faint as a line of the text's colour: the focus ring's colours also mark the
+  chosen card, workspace and tile, which stay clear to see.
 - No client-side decorations (`prefer-no-csd`).
 
 ## Session

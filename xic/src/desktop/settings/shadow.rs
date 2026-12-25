@@ -1,4 +1,4 @@
-//! The settings of shadows and of the focus ring's gradient and fade.
+//! The settings of shadows and of the focus ring's colours and fade.
 
 use super::{
     COLOUR, Change, Key, MOST_FADE_MS, MOST_RADIUS, colour, on_off, opacity, switch, whole,
@@ -19,7 +19,21 @@ fn hang(value: &str) -> Option<i32> {
 
 const STRENGTH: &str = "0 to 1";
 
-pub(super) const KEYS: [Key; 10] = [
+/// The focus ring's colours, or one as RRGGBBAA.
+fn own_ring(value: &str) -> Option<Option<u32>> {
+    if value == "auto" {
+        return Some(None);
+    }
+    let digits = value.strip_prefix('#').unwrap_or(value);
+    let hex = digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    Some(Some(u32::from_str_radix(digits, 16).ok().filter(|_| hex)?))
+}
+
+fn fade_ms(value: &str) -> Option<u64> {
+    value.parse().ok().filter(|&ms| ms <= MOST_FADE_MS)
+}
+
+pub(super) const KEYS: [Key; 12] = [
     Key {
         name: "focus-ring-end",
         shape: "colour",
@@ -42,14 +56,28 @@ pub(super) const KEYS: [Key; 10] = [
         show: |now| now.look.ring_opacity.to_string(),
     },
     Key {
+        name: "client-ring",
+        shape: "text",
+        takes: "auto (the focus ring's colours), or one colour as RRGGBBAA",
+        read: |v| own_ring(v).map(Change::ClientRing),
+        show: |now| match now.look.client_ring {
+            Some(colour) => format!("{colour:08x}"),
+            None => "auto".into(),
+        },
+    },
+    Key {
         name: "focus-fade-ms",
         shape: "number 0 500 25",
         takes: "milliseconds the ring takes to move to another window, 0 to 2000",
-        read: |v| {
-            let ms = v.parse().ok().filter(|&ms| ms <= MOST_FADE_MS)?;
-            Some(Change::FocusFadeMs(ms))
-        },
+        read: |v| fade_ms(v).map(Change::FocusFadeMs),
         show: |now| now.focus_fade.as_millis().to_string(),
+    },
+    Key {
+        name: "colour-fade-ms",
+        shape: "number 0 2000 50",
+        takes: "milliseconds a change of the ring's and shadows' colours takes, 0 to 2000",
+        read: |v| fade_ms(v).map(Change::ColourFadeMs),
+        show: |now| now.colour_fade.as_millis().to_string(),
     },
     Key {
         name: "shadow",

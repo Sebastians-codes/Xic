@@ -51,8 +51,20 @@ pub(super) fn focus_ring(look: &Look, rect: Rect, around: bool, lit: f32) -> Opt
         rect.size.w + 2 * out,
         rect.size.h + 2 * out,
     );
-    let mut ring = Element::new(ring_content(look, width), ring, look.focus_ring);
-    ring.opacity = look.ring_opacity * lit;
+    let mut ring = match look.client_ring.filter(|_| around).map(u32::to_be_bytes) {
+        Some([r, g, b, a]) => {
+            let colour = u32::from_be_bytes([0, r, g, b]);
+            let mut ring = Element::new(Content::Border(width), ring, colour);
+            ring.opacity = f32::from(a) / 255.0;
+            ring
+        }
+        None => {
+            let mut ring = Element::new(ring_content(look, width), ring, look.focus_ring);
+            ring.opacity = look.ring_opacity;
+            ring
+        }
+    };
+    ring.opacity *= lit;
     if look.corner_radius > 0 {
         // Around the corners, as far from them as from the sides.
         ring.corner_radius = look.corner_radius + out;

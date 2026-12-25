@@ -13,6 +13,9 @@ pub struct Look {
     pub focus_ring_end: u32,
     pub ring_angle: i32,
     pub ring_opacity: f32,
+    /// A client's ring is of this one colour, RRGGBBAA, not of those above:
+    /// they mark other things too, which are to be seen however faint it is.
+    pub client_ring: Option<u32>,
     /// Of a demo window's ring, and of a client's; 0 for none.
     pub focus_ring_width: i32,
     pub client_ring_width: i32,
@@ -75,6 +78,7 @@ impl Default for Look {
             focus_ring_end: config::FOCUS_RING_END,
             ring_angle: config::RING_ANGLE,
             ring_opacity: config::RING_OPACITY,
+            client_ring: None,
             focus_ring_width: config::FOCUS_RING_WIDTH,
             client_ring_width: config::CLIENT_RING_WIDTH,
             blur: Blur::default(),

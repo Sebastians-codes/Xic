@@ -193,3 +193,35 @@ fn the_focus_switches_at_once_where_it_takes_no_time() {
     assert!(!fades.active());
     assert_eq!(fades.lit(b, true, ms(10)), 1.0);
 }
+
+#[test]
+fn colours_turn_in_the_time_they_are_given_and_slowly_at_both_ends() {
+    let mut fades = Fades {
+        colours: Duration::from_millis(1000),
+        ..Fades::default()
+    };
+    let old = Look {
+        focus_ring: 0x00_0000,
+        focus_ring_end: 0x00_0000,
+        ..Look::default()
+    };
+    let new = Look {
+        focus_ring: 0xc8_c8c8,
+        focus_ring_end: 0xc8_0000,
+        ..old
+    };
+    let at = |ms| Duration::from_secs(9) + Duration::from_millis(ms);
+    fades.retint(&old, &new, at(0));
+    let red = |fades: &Fades, ms| fades.tinted(new, at(ms)).focus_ring >> 16;
+    // 200 of the way along half a wave: 0, 29, 100, 171, 200.
+    let way = [0, 250, 500, 750, 1000].map(|ms| red(&fades, ms));
+    assert_eq!(way, [0, 29, 100, 171, 200]);
+    assert_eq!(fades.tinted(new, at(500)).focus_ring_end, 0x64_0000);
+    fades.settle(at(999), &mut Vec::new());
+    assert!(fades.active());
+    fades.settle(at(1000), &mut Vec::new());
+    assert!(!fades.active());
+    fades.colours = Duration::ZERO;
+    fades.retint(&old, &new, at(2000));
+    assert!(!fades.active(), "at once");
+}

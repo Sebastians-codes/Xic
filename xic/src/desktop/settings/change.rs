@@ -17,6 +17,8 @@ pub enum Change {
     FocusRingAngle(i32),
     FocusRingOpacity(f32),
     FocusFadeMs(u64),
+    /// Milliseconds the ring's and the shadows' colours take to turn.
+    ColourFadeMs(u64),
     Shadow(bool),
     ShadowRadius(i32),
     ShadowOffset(i32),
@@ -26,6 +28,8 @@ pub enum Change {
     ShadowInactive(f32),
     FocusRingWidth(i32),
     ClientRingWidth(i32),
+    /// RRGGBBAA for clients' rings alone; none is the focus ring's colours.
+    ClientRing(Option<u32>),
     CornerRadius(i32),
     LayerCornerRadius(i32),
     ActiveOpacity(f32),
