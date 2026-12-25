@@ -1,22 +1,22 @@
-//! The clip's sound to be mixed: a lane for each program under the strip and
-//! on its time, with a switch and how loud it is before it. Pure.
+//! The clip's sound to be mixed: a lane for each program under the others and
+//! on their time, with a switch and how loud it is before it. Pure.
 
 use super::view::{Page, Shape};
 use super::*;
-use crate::services::xlip::voice::{Part, Voice, LOUDEST};
+use super::timeline::HEAD;
 use crate::services::xlip::sound::MOST;
-
-/// Bars on a lane, or up to as many again.
-const BARS: usize = 136;
+use crate::services::xlip::voice::{Part, Voice, LOUDEST};
 use crate::ui::render::film::Bars;
 use crate::ui::scene::{HAlign, Item};
 
-/// What is before the lanes.
-pub const HEAD: u32 = 276;
-const NAME: u32 = 106;
-const SLIDER: u32 = 78;
-/// No lane is higher.
-const LANE: u32 = 34;
+/// Bars on a lane, or up to as many again.
+const BARS: usize = 136;
+/// Before a lane: its switch, whose it is, and how loud.
+const SWITCH: u32 = 26;
+const NAME: u32 = 78;
+const SLIDER: u32 = 50;
+/// How far a lane is from the next.
+const GAP: u32 = 3;
 /// This close to as it was recorded, a slider is there.
 const NEAR: u32 = 6;
 
@@ -24,8 +24,8 @@ const NEAR: u32 = 6;
 pub fn quick(of: &Source) -> [&'static str; 2] {
     match of.tracks.len() {
         0 | 1 => ["On", "Off"],
-        _ if of.all => ["First only", "Everything"],
-        _ => ["Own sound", "Everything"],
+        _ if of.all => ["First only", "All of it"],
+        _ => ["Game only", "All of it"],
     }
 }
 
@@ -92,29 +92,24 @@ pub fn hushed(edit: &Edit, a: f64, b: f64) -> bool {
     edit.voices.iter().all(|v| v.part(a, b).is_some_and(|p| p.percent == 0))
 }
 
-/// How high each of the clip's lanes is, with `room` for all.
-fn step(of: &Source, room: u32) -> u32 {
-    (room / (of.tracks.len().min(MOST) as u32).max(1)).min(LANE)
-}
-
-/// Where they end that begin at `top`; without any, there is a line of text.
-pub fn end(of: &Source, (top, bottom): (u32, u32)) -> u32 {
-    top + if of.tracks.is_empty() { LANE } else { of.tracks.len().min(MOST) as u32 * step(of, bottom - top) }
-}
-
-/// The lanes, from `top` to `bottom`; the strip above them is `strip`.
-pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, bottom): (u32, u32)) {
+/// The lanes, the first at `top` and each `step` further down.
+pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, step): (u32, u32)) {
     let edit = p.edit(of);
     let strip = shape.strip;
-    let count = of.tracks.len().min(MOST) as u32;
-    let step = step(of, bottom - top);
+    if of.tracks.is_empty() {
+        let r = Rect::new(strip.x, top, strip.w, step);
+        page.text(Rect { x: r.x - HEAD, w: HEAD - 12, ..r }, "Sound", N::fg(), 12.5, HAlign::Left);
+        return page.text(Rect { x: r.x + 10, ..r }, "None was recorded in this clip", N::dot(), 11.5, HAlign::Left);
+    }
     let waves = p.waves();
+    let high = step.saturating_sub(GAP).max(3);
     for (k, (name, voice)) in of.tracks.iter().zip(&edit.voices).take(MOST).enumerate() {
-        let r = Rect::new(strip.x, top + k as u32 * step, strip.w, step - 4);
-        if k == p.lane {
-            page.panel(Rect::new(strip.x - HEAD - 6, r.y, HEAD, r.h), N::hover_tint(), 6.0);
+        let r = Rect::new(strip.x, top + k as u32 * step, strip.w, high);
+        let before = Rect::new(strip.x - HEAD, r.y, HEAD - 12, r.h);
+        if p.track() == Some(k) {
+            page.panel(Rect::new(before.x - 6, r.y, before.w + 10, r.h), N::press_tint(), 6.0);
         }
-        head(page, name, voice, k as u8, Rect::new(strip.x - HEAD, r.y, HEAD, r.h));
+        head(page, name, voice, k as u8, before);
         page.panel(r, N::hover_tint(), 6.0);
         let bars = waves.as_ref().and_then(|w| w.get(k)).map_or(&[][..], |w| w.as_slice());
         let span = shape.span(of);
@@ -129,14 +124,13 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         });
         let each = each.collect();
         let px = |seconds: f64| (seconds / span.length() * r.w as f64) as f32;
-        let inner = Rect::new(r.x, r.y + 2, r.w, r.h - 4);
+        let inner = Rect::new(r.x, r.y + 1, r.w, r.h - 2);
         page.items.push(Item::Bars { rect: inner, bars: Bars { from: px(first * wide - span.0), wide: px(wide), each } });
-        for other in voice.parts.iter().filter(|o| p.part.is_none_or(|q| (q.track, q.from) != (k, o.from))) {
+        for other in voice.parts.iter().filter(|o| p.part().is_none_or(|q| (q.track, q.from) != (k, o.from))) {
             let part = shape.part(of, other.from, other.to);
             page.panel(Rect::new(part.x, r.y, part.w, r.h), N::press_tint(), 4.0);
         }
-        if let Some(q) = p.part.filter(|q| q.track == k) {
-            let span = shape.span(of);
+        if let Some(q) = p.part().filter(|q| q.track == k) {
             // Its corners are for fading what is not as loud as the rest.
             let part = voice.part(q.from, q.to).copied();
             let fades = part.map(|part| {
@@ -148,20 +142,12 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, botto
         }
         page.hit(r, r, Act::Lane(k as u8));
     }
-    let end = top + count * step - 4;
+    let end = top + (of.tracks.len().min(MOST) as u32 - 1) * step + high;
     // What is not in the copy is not heard in it either.
-    let out = [0, 0, 0, 150];
-    let gone = [(0.0, edit.start), (edit.end, of.length)];
-    for (a, b) in gone.into_iter().chain(edit.cuts.iter().map(|c| (c.from, c.to))) {
+    for (a, b) in blocks::left_out(&edit, of) {
         let part = shape.part(of, a, b);
-        page.panel(Rect::new(part.x, top, part.w, end - top), out, 0.0);
+        page.panel(Rect::new(part.x, top, part.w, end - top), [0, 0, 0, 150], 0.0);
     }
-    let now = p.place();
-    if !shape.span(of).holds(now) {
-        return;
-    }
-    let at = shape.part(of, 0.0, now).right();
-    page.panel(Rect::new(at.max(1) - 1, top - 2, 2, end - top + 4), [255, 255, 255, 240], 1.0);
 }
 
 /// The part picked out in the lane `r`, with an edge to pull at each end, and
@@ -190,17 +176,21 @@ fn picked(page: &mut Page, part: Rect, (start, end): (bool, bool), fades: Option
     }
 }
 
-/// The switch, the name and how loud.
+/// The switch, whose it is and how loud. A press on the name picks it.
 fn head(page: &mut Page, name: &str, voice: &Voice, k: u8, r: Rect) {
-    let switch = Rect::new(r.x, r.y, 30 + NAME, r.h);
+    let switch = Rect::new(r.x, r.y, SWITCH, r.h);
     let over = page.over(Act::Voice(k));
     let color = if voice.on { N::accent() } else if over { N::dot() } else { N::track() };
-    page.panel(Rect::new(r.x, r.y + (r.h - 6) / 2, 22, 6), color, 3.0);
-    let color = if voice.on || over { N::fg() } else { N::dim() };
-    page.text(Rect::new(r.x + 30, r.y, NAME - 8, r.h), name, color, 12.0, HAlign::Left);
+    page.panel(Rect::new(r.x, r.y + r.h / 2 - 3, 20, 6), color, 3.0);
     page.hit(switch, switch, Act::Voice(k));
+    let named = Rect::new(switch.right(), r.y, NAME, r.h);
+    let color = if voice.on || page.over(Act::Track(k)) { N::fg() } else { N::dim() };
+    // (A thin lane is lower than its letters.)
+    let roomy = |at: Rect| Rect { y: at.y.saturating_sub(4), h: at.h + 8, ..at };
+    page.text(roomy(Rect { w: NAME - 4, ..named }), name, color, if r.h < 13 { 10.0 } else { 12.0 }, HAlign::Left);
+    page.hit(named, named, Act::Track(k));
 
-    let track = Rect::new(switch.right() + 8, r.y, SLIDER, r.h);
+    let track = Rect::new(named.right() + 6, r.y, SLIDER, r.h);
     let (x, mid) = (track.x as f32, r.y as f32 + r.h as f32 / 2.0);
     let far = voice.volume as f32 / LOUDEST as f32 * track.w as f32;
     let (fill, knob) = if voice.on { (N::accent(), N::fg()) } else { (N::dot(), N::dim()) };
@@ -212,8 +202,8 @@ fn head(page: &mut Page, name: &str, voice: &Voice, k: u8, r: Rect) {
     page.items.push(Item::Pill { x: x + far - d / 2.0, y: mid - d / 2.0, w: d, h: d, color: knob });
     page.hit(Rect::new(track.x - 6, r.y, track.w + 12, r.h), track, Act::Volume(k));
 
-    let level = Rect::new(track.right() + 6, r.y, 38, r.h);
+    let level = Rect::new(track.right() + 6, r.y, r.right() - track.right() - 6, r.h);
     let color = if page.over(Act::Level(k)) { N::fg() } else { N::dim() };
-    page.text(level, &format!("{}%", voice.volume), color, 11.0, HAlign::Right);
+    page.text(roomy(level), &format!("{}%", voice.volume), color, 10.5, HAlign::Right);
     page.hit(level, level, Act::Level(k));
 }

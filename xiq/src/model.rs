@@ -114,6 +114,15 @@ pub enum Target {
     SysSection(crate::widgets::W),
 }
 
+/// What a lane of xlip's timeline has on it: parts in which the picture is
+/// closer, what is written on it, or music.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClipLane {
+    Texts,
+    Zooms,
+    Songs,
+}
+
 /// What can be pressed in xlip. A `bool` is one step up, or down.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ClipAct {
@@ -124,9 +133,21 @@ pub enum ClipAct {
     Start,
     End,
     Strip,
-    /// A part cut out: picked, or put back.
+    /// What one of its parts is held by, to be put somewhere else.
+    Piece(u8),
+    /// A part cut out: picked, or put back; and where it starts or ends.
     PickCut(u8),
     PutBack(u8),
+    CutEdge(u8, bool),
+    /// The line where two parts meet with nothing missing: pulled, there is.
+    Seam(u8),
+    /// How long the two sides of a cut are seen together: the knob between
+    /// them, and where that begins or ends.
+    Meet(u8),
+    MeetEnd(u8, bool),
+    /// How long the clip takes to come out of black, or to go into it, by its
+    /// corner.
+    Opening(bool),
     /// How the two sides of it meet, one of `join::WAYS`, and for how long.
     Way(u8),
     Takes(bool),
@@ -155,6 +176,8 @@ pub enum ClipAct {
     Exact(bool),
     TypeSize,
     Bits(bool),
+    /// How large the copy is to be is shown, or no longer.
+    Share,
     Copy,
     Make,
     Stop,
@@ -197,8 +220,10 @@ pub enum ClipAct {
     /// the next; or it comes twice.
     Swap(bool),
     Twice,
-    /// The shape of the copy, one of `frame::SHAPES`; all of the picture in
-    /// it; the frame closer, and how long a part takes to get there.
+    /// What of the picture is seen is set, or no longer: its shape, one of
+    /// `frame::SHAPES`; all of the picture in it; the frame closer, and how
+    /// long a part takes to get there.
+    Crop,
     Shape(u8),
     Whole,
     FrameBy(bool),
@@ -209,6 +234,7 @@ pub enum ClipAct {
     /// Something is written on the picture; what is picked of that is typed,
     /// larger, in another look or colour, and comes faster or slower.
     AddText,
+    AddZoom,
     Write,
     TextSize(bool),
     TextLook(u8),
@@ -217,19 +243,21 @@ pub enum ClipAct {
     /// One of them on the player's picture, and its corner.
     Title(u8),
     TitleCorner(u8),
-    /// A song is chosen, that is `k` in the list, or none; the one that is
-    /// picked is louder, begins later in it, comes and goes slower.
+    /// A song is chosen, that is `k` in the list, or listened to first, or
+    /// none; the one that is picked is louder, begins later in it, comes and
+    /// goes slower.
     AddMusic,
     NoMusic,
     Song(u16),
+    Listen(u16),
     SongLevel(bool),
     SongSkip(bool),
     SongFade(bool),
     /// What comes and goes, on its lane: a free place there, one of them, its
     /// start or end, and the one picked taken out.
-    Blocks,
-    Block(u8),
-    BlockEnd(u8, bool),
+    Blocks(ClipLane),
+    Block(ClipLane, u8),
+    BlockEnd(ClipLane, u8, bool),
     BlockGone,
     /// The bar under the strip: the part that is shown, and its start or end.
     Roll,
@@ -238,11 +266,13 @@ pub enum ClipAct {
     Tab(u8),
     /// One of `mixer::quick`'s choices of the sound.
     Quick(u8),
-    /// A track, on or off.
+    /// A track, on or off; and picked.
     Voice(u8),
+    Track(u8),
     /// How loud a track is, on its slider.
     Volume(u8),
-    /// As loud as it was recorded.
+    /// A step louder, or quieter; and as loud as it was recorded.
+    Louder(u8, bool),
     Level(u8),
     /// A track's lane.
     Lane(u8),

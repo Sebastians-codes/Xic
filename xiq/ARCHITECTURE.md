@@ -51,10 +51,15 @@ app/          orchestration
 
   xlip/       the clips xic keeps of games (`xiq xlip`, or the launcher)
     mod.rs      its state and what each key and press does
-    view.rs     the player, the strip and the rest's places (pure)
-    share.rs    beside the player: how large a copy is to be, and Copy (pure)
-    tabs.rs     under the strip, one at a time: clips, speed, quality, recorder
-    mixer.rs    the same for the sound: a lane for each program (pure)
+    view.rs     the player, the timeline and the rest's places (pure)
+    timeline.rs the strip with its parts, cuts and fades (pure); under it
+                blocks.rs, lanes for text, zooms and music, and mixer.rs, one
+                for the sound of each program
+    pick.rs     the one thing that is picked; inspect.rs: what can be done to
+                it, beside the player (pure)
+    moving.rs   what is pulled on the strip: parts, cuts, how long two meet
+    share.rs    how large a copy is to be (pure)
+    tabs.rs     the bar over all of it, and the tools under the player (pure)
     render.rs   its surface; drag.rs: a clip dragged out or copied
 
 bar/          the notch bar and the classic ones
@@ -78,7 +83,8 @@ services/     talking to the system
   arrival.rs    the ways a new wallpaper comes to the screen (pure)
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
                 the user's rules delete), voice.rs (how loud a track is where),
-                sound.rs (waveforms, playing), store.rs, the worker running ffmpeg
+                sound.rs (waveforms, playing), pulled.rs (parts and cuts that
+                are pulled), store.rs, the worker running ffmpeg
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -465,14 +471,37 @@ Picked in the picker, it comes out of its card.
 ## xlip
 
 `app/xlip/view.rs` places everything for a tab (`Shape::on(screen, panels,
-tab)`), the panel being as high for each: Clips (`gallery.rs`: starred ones, then by day,
-small days sharing a row; a clip plays silently under a resting pointer, which
-is `Glance`), Edit, Sound (`mixer.rs`'s lanes), and under the gear the settings
-(`recorder.rs`). `actions.rs` is the bar over whatever is picked on the
-timeline, `share.rs` the column that says how the copy is to be. A press, a key
-or a turn of the wheel over one thing is one `deed`, and all it changes is one
-step of undo (`undo.rs`, kept while the panel is open). What is dragged keeps to
-edges near it (`Panel::snapped`), never to the one that moves.
+tab, tracks)`), the panel being as high for each: Clips (`gallery.rs`: starred
+ones, then by day, small days sharing a row; a clip plays silently under a
+resting pointer, which is `Glance`), Edit, and under the gear the settings
+(`recorder.rs`). A press, a key or a turn of the wheel over one thing is one
+`deed`, and all it changes is one step of undo (`undo.rs`, kept while the panel
+is open). What is dragged keeps to edges near it (`Panel::snapped`), never to
+the one that moves.
+
+The editor is one page: the player as large as it can be, and under it one
+timeline (`timeline.rs`) with the strip, lanes for text, zooms and music, and one
+for each program's sound. The player gives way only to more than four of those
+(`Shape::sized`), and the lanes grow thinner before one is left out
+(`Shape::stack`). One thing is picked at a time (`Pick`): a part, a cut, a text, a zoom,
+a song, a track or a part of it, or the frame of the whole. The column beside
+the player shows what can be done to that and nothing else (`inspect.rs`), and
+how large a copy is to be only when asked (`Panel::sharing`), as it is under the
+clips (`share.rs`). So a new thing on the timeline is a `Pick`, a column for it,
+and its hits; Escape lets go of the pick before it leaves the editor, and what
+changes the clip under a pick (undo) has to clear it. After every press, motion,
+release and key `AppState::picked` sees whether the player is to show the whole
+picture now, for a frame, or what the copy will show.
+
+What can be pulled on the strip is in `moving.rs`, and what that does to the
+`Edit` in `services/xlip/pulled.rs`, which is pure. A part goes by its handle, or
+by its pictures once it is picked, and changes places as it is let go, so that
+the strip stays still under it. The knob where two parts meet, and the ends of
+the shade beside it, say how long both are seen (`Edit::overlap`): from nothing
+it becomes a fade, and to nothing a straight cut, but while it is held it is
+still known what it was. The line of a split pulled away from its place cuts
+that much out. Hits are looked through in order, so what is small comes before
+what lies under it: knobs, edges, handles, then the strip.
 
 The strip and the lanes show one `Span` of the clip, and `Roll`
 (`app/xlip/span.rs`) takes that to where it is to be, gently or, under a hand,
@@ -496,7 +525,7 @@ parts to be picked, can have a transition as any cut, and without one changes
 nothing in the copy (`Edit::asked`). What the pointer is over is looked at
 without going there (`app/xlip/blade.rs`, `Skim`), and what is done by a key is
 done there (`Panel::looked_at`): always to the picture that is seen.
-The Edit tab gives a part a speed
+A part can have a speed
 of its own (`Pace`), and a cut (`Cut`) a way for its two sides to meet:
 `services/xlip/join.rs` makes ffmpeg's graph for that and says where in the clip
 a moment of the edit is from. The player, the copy and the length shown all go
@@ -506,10 +535,10 @@ shorter side, as each part may have one at either end.
 What of the picture is seen is worked out in one place (`services/xlip/
 frame.rs`, `Edit::seen`): a `Frame` for all of the clip, its shape among that,
 and `Zoom`s, parts that go closer to a place and back. The same sums draw the
-frame on the Picture tab, make the player's pictures and tell ffmpeg; its graph
+frame in the player, make the player's pictures and tell ffmpeg; its graph
 works out each picture only where the frame moves. Everything there is in the
-clip's own time, before cuts and speeds. On that tab the player has the whole
-picture with the frame on it, elsewhere what the copy will show
+clip's own time, before cuts and speeds. While the frame or a zoom is picked the
+player has the whole picture with the frame on it, else what the copy will show
 (`Panel::to_play`). What comes and goes stands on a lane under the strip
 (`app/xlip/blocks.rs`), whose `Sort` says what that is; the lane knows only
 from where to where each is.
@@ -528,7 +557,8 @@ where it is heard is worked out in the time of what is made (`Course`, the
 other way round from `Edit::place`). It is mixed in after the parts are put
 together. Playing, each song is two more channels beside the tracks, so that its
 volume, too, is heard at once. Songs are looked for in the Music and Downloads
-folders when one is to be chosen, and only read. Two may overlap: over just as
+folders when one is to be chosen, and only read; one can be heard there first,
+by the same player (`Worker::listen`), so in place of the clip. Two may overlap: over just as
 long as they do the one that ends goes and the other comes, as loud together as
 one (`Edit::slopes`), which ffmpeg does and the lane draws.
 

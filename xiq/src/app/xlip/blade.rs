@@ -80,7 +80,7 @@ impl AppState {
         let over = self.hit_at().and_then(|h| if let Target::Clip(act) = h.target { Some((act, h.track)) } else { None });
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let on_it = over.filter(|o| nav::is_timeline(o.0) && !matches!(o.0, Act::Roll | Act::RollEnd(_)));
-        let at = on_it.filter(|_| !p.playing && p.ext.target() > 0.0).map(|(_, track)| p.second(track, x));
+        let at = on_it.filter(|_| !p.playing && !p.listens() && p.ext.target() > 0.0).map(|(_, track)| p.second(track, x));
         if p.skim.to(at) {
             self.dirty_xlip();
         }
@@ -110,7 +110,9 @@ impl AppState {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let Some(of) = p.source() else { return };
         let (at, edit) = (p.looked_at(), p.edit(&of));
-        (p.mark, p.cut) = (None, None);
+        if matches!(p.pick, Pick::Part(..) | Pick::Cut(_)) {
+            p.pick = Pick::Nothing;
+        }
         match edit.split_at(at) {
             Some(k) => {
                 p.change(|e, _| {
@@ -138,13 +140,13 @@ impl AppState {
     /// Takes out what is picked on the timeline.
     pub(super) fn take_away(&mut self) {
         let Some(p) = self.xlip.panel.as_ref() else { return };
-        let picked = p.source().and_then(|of| p.edit(&of).cuts.get(p.cut?).copied());
-        match (p.mark, p.cut.zip(picked)) {
-            _ if p.block.is_some() => self.xlip_act(Act::BlockGone),
-            (Some(_), _) => self.xlip_act(Act::CutOut),
-            (None, Some((k, cut))) if cut.is_split() => self.xlip_act(Act::PutBack(k as u8)),
-            (None, Some(_)) => self.xlip_note("That is cut out already"),
-            (None, None) => self.xlip_note("Click a part first, or drag over one"),
+        let split = |k: usize| p.source().is_some_and(|of| p.edit(&of).cuts.get(k).is_some_and(|c| c.is_split()));
+        match p.pick {
+            Pick::Block(..) => self.xlip_act(Act::BlockGone),
+            Pick::Part(..) => self.xlip_act(Act::CutOut),
+            Pick::Cut(k) if split(k) => self.xlip_act(Act::PutBack(k as u8)),
+            Pick::Cut(_) => self.xlip_note("That is cut out already"),
+            _ => self.xlip_note("Click a part first, or drag over one"),
         }
     }
 
@@ -154,7 +156,7 @@ impl AppState {
         let Some(of) = p.source() else { return };
         let edit = p.edit(&of);
         let (at, mut edges) = (p.place(), edit.edges());
-        edges.extend(p.tab.sort().into_iter().flat_map(|s| s.spans(&edit)).flat_map(|(a, b)| [a, b]));
+        edges.extend(Sort::ALL.into_iter().flat_map(|s| s.spans(&edit)).flat_map(|(a, b)| [a, b]));
         edges.sort_by(f64::total_cmp);
         let there = match next {
             true => edges.into_iter().find(|e| *e > at + FRAME / 2.0),
@@ -217,7 +219,7 @@ mod tests {
         let x = |t: f64| strip.track.x as f64 + strip.track.w as f64 * t / OF.length;
         app.xlip_press(strip, x(15.0), 5.0);
         app.xlip_release();
-        assert_eq!(panel(&mut app).mark, Some((10.0, 20.0)));
+        assert_eq!(panel(&mut app).mark(), Some((10.0, 20.0)));
         app.xlip_key(Key::Delete);
         assert_eq!(edit_of(&app).kept(), [(0.0, 10.0), (20.0, 30.0)]);
         // Pressed again it asks for nothing, least of all for the file.
@@ -247,8 +249,9 @@ mod tests {
         let mut app = editing();
         panel(&mut app).at = 10.0;
         key(&mut app, "b");
-        let split = hit(&app, Act::PickCut(0));
+        let split = hit(&app, Act::Seam(0));
         app.xlip_press(split, split.area.x as f64 + 5.0, 5.0);
+        app.xlip_release();
         app.xlip_act(Act::Way(1));
         assert!((edit_of(&app).length() - 29.5).abs() < 1e-9);
         app.xlip_key(Key::Delete);
@@ -308,5 +311,21 @@ mod tests {
         app.play();
         point(&mut app, Act::Strip, 0.5);
         assert!(panel(&mut app).skim.at().is_none());
+    }
+
+    /// The player is one: a picture would end the song.
+    #[test]
+    fn while_a_song_is_listened_to_nothing_is_looked_at() {
+        let mut app = on_a_monitor();
+        app.xlip_act(Act::AddMusic);
+        let turn = panel(&mut app).turn;
+        panel(&mut app).choosing.as_mut().unwrap().listened("/m/a.mp3", turn);
+        assert!(panel(&mut app).listens());
+        point(&mut app, Act::Strip, 0.5);
+        assert!(panel(&mut app).skim.at().is_none());
+        // Something else is played or shown since.
+        panel(&mut app).turn += 1;
+        point(&mut app, Act::Strip, 0.6);
+        assert!(!panel(&mut app).listens() && panel(&mut app).skim.at().is_some());
     }
 }

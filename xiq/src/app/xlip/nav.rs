@@ -35,7 +35,8 @@ impl Head {
 
 /// Whether that is on the timeline.
 pub fn is_timeline(act: Act) -> bool {
-    matches!(act, Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_) | Act::Lane(_) | Act::Corner(_) | Act::PartStart | Act::PartEnd | Act::Blocks | Act::Block(_) | Act::BlockEnd(..) | Act::Roll | Act::RollEnd(_))
+    let of_strip = matches!(act, Act::Strip | Act::Ruler | Act::Start | Act::End | Act::Piece(_) | Act::PickCut(_) | Act::CutEdge(..) | Act::Seam(_) | Act::Meet(_) | Act::MeetEnd(..) | Act::Opening(_));
+    of_strip || matches!(act, Act::Lane(_) | Act::Corner(_) | Act::PartStart | Act::PartEnd | Act::Blocks(_) | Act::Block(..) | Act::BlockEnd(..) | Act::Roll | Act::RollEnd(_))
 }
 
 impl Panel {
@@ -78,7 +79,7 @@ impl Panel {
     /// the picture shown.
     pub(super) fn all_or_close(&mut self) {
         let Some(of) = self.source() else { return };
-        let picked = self.mark.or(self.part.map(|q| (q.from, q.to)));
+        let picked = self.mark().or(self.part().map(|q| (q.from, q.to))).or(self.picked_span(&of));
         let to = match (self.roll.is_all(), picked) {
             (false, _) => Span::all(&of),
             (true, Some((a, b))) => Span::about(((a + b) / 2.0, 0.5), (b - a) * 1.25, of.length),
@@ -222,8 +223,8 @@ impl AppState {
     pub(super) fn film(&mut self) {
         let Xlip { panel: Some(p), worker: Some(w), .. } = &mut self.xlip else { return };
         let Some(o) = self.outs.get(p.out).filter(|o| o.screen_w != 0 && p.tab != Tab::Recorder) else { return };
-        let shape = Shape::on(o.screen(), &self.panels, p.tab);
-        let r = if p.large { shape.large_strip().0 } else { shape.strip };
+        let shape = p.shape(o.screen(), &self.panels);
+        let r = if p.large { shape.large().strip } else { shape.strip };
         p.strip = (r.w, r.h);
         p.renew(Some(w));
         let Some(of) = p.source() else { return };
@@ -240,12 +241,12 @@ impl AppState {
         let Some(p) = self.xlip.panel.as_mut().filter(|p| p.has_timeline()) else { return false };
         let Some(of) = p.source() else { return false };
         let edit = p.edit(&of);
-        let sound = p.tab == Tab::Sound && !p.large;
+        let (mixes, tracks) = (p.mixes(), p.mixes() && p.track().is_some());
         match key {
             Key::Left | Key::Right if far => self.go_to(self.xlip_at() + if *key == Key::Right { 1.0 } else { -1.0 }),
             // (There they are how loud a track is.)
-            Key::Left | Key::Right if !sound => self.step_picture(*key == Key::Right),
-            Key::Up | Key::Down if !sound => self.go_to_edge(*key == Key::Down),
+            Key::Left | Key::Right if !mixes => self.step_picture(*key == Key::Right),
+            Key::Up | Key::Down if !tracks => self.go_to_edge(*key == Key::Down),
             Key::Home => self.go_to(edit.start),
             Key::End => self.go_to(edit.end),
             Key::PageUp | Key::PageDown => {
@@ -420,7 +421,7 @@ mod tests {
         assert!((to(&mut app).0 - was.0 - 5.4).abs() < 1e-6);
         app.xlip_key(Key::Text("z".into()));
         assert!(panel(&mut app).roll.is_all());
-        panel(&mut app).mark = Some((4.0, 8.0));
+        panel(&mut app).pick = Pick::Part(4.0, 8.0);
         app.xlip_key(Key::Text("z".into()));
         assert!(near(to(&mut app), Span(3.5, 8.5)));
         assert_eq!(panel(&mut app).sel, 0);

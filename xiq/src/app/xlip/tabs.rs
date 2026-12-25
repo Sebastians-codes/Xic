@@ -1,6 +1,6 @@
 //! The tabs, and what the timeline is worked with. Pure.
 
-use super::view::{clock, fine_clock, Page};
+use super::view::{clock, fine_clock, title, Page};
 use super::*;
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{HAlign, Item};
@@ -9,17 +9,13 @@ use crate::ui::scene::{HAlign, Item};
 pub enum Tab {
     #[default]
     Clips,
+    /// The open one on its timeline.
     Edit,
-    /// What of the picture is seen, and where it goes closer.
-    Picture,
-    /// What is written on it.
-    Text,
-    Sound,
     /// Under the gear: about no clip.
     Recorder,
 }
 
-pub const TABS: [Tab; 6] = [Tab::Clips, Tab::Edit, Tab::Picture, Tab::Text, Tab::Sound, Tab::Recorder];
+pub const TABS: [Tab; 3] = [Tab::Clips, Tab::Edit, Tab::Recorder];
 
 impl Tab {
     fn place(self) -> usize {
@@ -33,7 +29,7 @@ impl Tab {
 
     /// A clip is edited there, on its timeline.
     pub fn edits(self) -> bool {
-        !matches!(self, Tab::Clips | Tab::Recorder)
+        self == Tab::Edit
     }
 
     /// The one `by` further, round and round.
@@ -46,16 +42,13 @@ impl Tab {
             Tab::Clips if p.clips.len() > 1 => format!("Clips  {}", p.clips.len()),
             Tab::Clips => "Clips".into(),
             Tab::Edit => "Edit".into(),
-            Tab::Picture => "Picture".into(),
-            Tab::Text => "Text".into(),
-            Tab::Sound => "Sound".into(),
             Tab::Recorder => "Settings".into(),
         }
     }
 }
 
-/// The names side by side; the gear at the end, and before it what takes
-/// changes back.
+/// The names side by side, and that of the clip that is edited; the gear at
+/// the end, and before it what takes changes back.
 pub fn bar(page: &mut Page, p: &Panel, r: Rect) {
     let mut x = r.x;
     for tab in TABS.into_iter().filter(|t| *t != Tab::Recorder) {
@@ -80,18 +73,38 @@ pub fn bar(page: &mut Page, p: &Panel, r: Rect) {
     let color = if on || page.over(act) { N::fg() } else { N::dim() };
     page.items.push(Item::Icon { rect: Rect::new(gear.x + 8, gear.y + 8, 16, 16), icon: Icon::Gear, color });
     page.hit(gear, gear, act);
-    if !p.tab.edits() {
+    if !p.tab.edits() || p.clips.is_empty() {
         return;
     }
-    let mut x = gear.x - 8;
+    let mut end = gear.x - 8;
     let edited = p.source().is_some_and(|of| !p.edit(&of).is_none(&of));
     for (label, w, act, can) in [("Start over", 92, Act::Reset, edited), ("Redo", 64, Act::Redo, p.can_undo(false)), ("Undo", 64, Act::Undo, p.can_undo(true))] {
-        x -= w + 6;
-        let at = Rect::new(x, r.y + 2, w, r.h - 4);
+        end -= w + 6;
+        let at = Rect::new(end, r.y + 2, w, r.h - 4);
         match can {
             true => page.button(at, label, act, false),
             false => page.text(at, label, N::dot(), 12.0, HAlign::Center),
         }
+    }
+    let name = Rect::new(x + 14, r.y + 2, (end - 14).saturating_sub(x + 14), r.h - 4);
+    named(page, p, name);
+}
+
+/// What the clip that is edited is called; a press changes that.
+fn named(page: &mut Page, p: &Panel, r: Rect) {
+    let Some(path) = p.path() else { return };
+    let (name, when) = title(path);
+    let shown = p.naming.as_ref().map_or(name, |n| format!("{n}\u{2502}"));
+    let w = (page.fonts.measure(Family::Sans, &shown, 14.0, 0.0) + 24).clamp(60, r.w.max(60));
+    let at = Rect { w, ..r };
+    if p.naming.is_some() || page.over(Act::Rename) {
+        page.panel(at, if p.naming.is_some() { N::field_tint() } else { N::hover_tint() }, 8.0);
+    }
+    page.text(Rect::new(at.x + 10, at.y, at.w - 14, at.h), &shown, N::fg(), 14.0, HAlign::Left);
+    page.hit(at, at, Act::Rename);
+    let rest = Rect::new(at.right() + 4, r.y, r.right().saturating_sub(at.right() + 4), r.h);
+    if rest.w > 80 {
+        page.text(rest, &when.unwrap_or_default(), N::dim(), 12.0, HAlign::Left);
     }
 }
 
@@ -104,19 +117,16 @@ pub fn tools(page: &mut Page, p: &Panel, r: Rect) {
         Rect::new(x - w - 8, r.y, w, r.h)
     };
     page.button(place(40), "\u{2039}", Act::Step(false), false);
-    page.button(place(76), if p.playing { "Pause" } else { "Play" }, Act::Player, false);
+    page.button(place(76), if p.playing { "Pause" } else { "Play" }, Act::Player, true);
     page.button(place(40), "\u{203a}", Act::Step(true), false);
     let _ = place(4);
     let now = if p.roll.part().is_some() { fine_clock(p.at) } else { clock(p.at) };
     page.text(place(130), &format!("{now} / {}", clock(of.length)), N::fg(), 13.0, HAlign::Left);
     if !p.large {
-        page.button(place(86), "Start here", Act::StartHere, false);
-        page.button(place(80), "End here", Act::EndHere, false);
         let split = p.edit(&of).split_at(p.looked_at()).is_some();
         page.button(place(60), if split { "Join" } else { "Split" }, Act::Split, false);
-        if p.tab == Tab::Edit {
-            page.button(place(86), "Add clip", Act::AddClips, false);
-        }
+        page.button(place(86), "Start here", Act::StartHere, false);
+        page.button(place(80), "End here", Act::EndHere, false);
     }
     let mut right = r.right() + 8;
     let mut place = |w: u32| {

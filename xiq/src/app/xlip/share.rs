@@ -1,4 +1,4 @@
-//! The column beside the player: what the clip is, how large its copy is to
+//! The column beside the clips: what the open one is, how large its copy is to
 //! be, and the button that makes and copies it. What xlip asks or says is
 //! there too, where the eye is. Pure.
 
@@ -42,9 +42,7 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
     if p.ask.is_some() {
         return;
     }
-    // From the clips it is a press to the editor.
-    let edits = (p.tab == Tab::Clips).then_some(("Edit", Tab::Edit.act()));
-    let all: Vec<_> = edits.into_iter().chain([("Save file", Act::Make), ("Rename", Act::Rename), ("Delete", Act::Delete)]).collect();
+    let all = [("Edit", Tab::Edit.act()), ("Save file", Act::Make), ("Rename", Act::Rename), ("Delete", Act::Delete)];
     let each = (foot.w + 8) / all.len() as u32;
     for (k, (label, act)) in all.into_iter().enumerate() {
         page.button(Rect::new(foot.x + k as u32 * each, foot.y, each - 8, foot.h), label, act, false);
@@ -130,7 +128,7 @@ fn comes_to(m: u32, edit: &Edit, of: &Source) -> String {
 }
 
 /// How large the copy is to be, in all that means.
-fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: bool) {
+pub fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: bool) {
     let on = match edit.quality {
         Quality::Best => Some(0),
         Quality::Megabytes(m) => SIZES.iter().position(|s| *s == m).map(|k| k + 1),
@@ -190,6 +188,10 @@ fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: 
             y + 30
         }
     };
+    if p.tab.edits() {
+        // It is said over the button there.
+        return;
+    }
     let (w, h) = edit.size(of);
     if !tall && p.typing {
         return page.text(Rect::new(r.x, y + 2, r.w, 18), &whom, N::dim(), 12.0, HAlign::Left);
@@ -199,7 +201,7 @@ fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: 
 }
 
 /// The button while a copy is made: how far it is, and a way to stop.
-fn making(page: &mut Page, r: Rect, far: f32) {
+pub fn making(page: &mut Page, r: Rect, far: f32) {
     page.panel(r, N::track(), 14.0);
     let w = (r.w as f32 * far) as u32;
     page.panel(Rect::new(r.x, r.y, w.max(28), r.h), N::press_tint(), 14.0);

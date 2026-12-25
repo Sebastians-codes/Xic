@@ -1,6 +1,6 @@
-//! What comes and goes on a lane under the strip: parts in which the picture
-//! is closer, what is written on it, and music. One is put there with a click or
-//! drawn with a drag, and pulled along or by an end.
+//! What comes and goes on a lane under the strip: what is written on the
+//! picture, parts in which that is closer, and music. One is put there with a
+//! click or drawn with a drag, and pulled along or by an end.
 
 use super::view::{Page, Shape};
 use super::*;
@@ -14,26 +14,10 @@ const MOST_ROWS: usize = 3;
 const NEW: f64 = 0.15;
 const NEW_MOST: f64 = 3.0;
 
-/// What a lane has on it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sort {
-    Zooms,
-    Texts,
-    Songs,
-}
-
-impl Tab {
-    pub fn sort(self) -> Option<Sort> {
-        match self {
-            Tab::Picture => Some(Sort::Zooms),
-            Tab::Text => Some(Sort::Texts),
-            Tab::Sound => Some(Sort::Songs),
-            _ => None,
-        }
-    }
-}
-
 impl Sort {
+    /// As their lanes are under each other.
+    pub const ALL: [Sort; 3] = [Sort::Texts, Sort::Zooms, Sort::Songs];
+
     /// From where to where each is.
     pub fn spans(self, edit: &Edit) -> Vec<(f64, f64)> {
         match self {
@@ -96,14 +80,9 @@ impl Sort {
         self != Sort::Zooms
     }
 
-    /// How high its lane is.
-    pub fn high(self) -> u32 {
-        if self == Sort::Texts { 44 } else { 30 }
-    }
-
-    /// The same with what is on it now: two songs need room for both.
-    pub fn high_with(self, edit: &Edit) -> u32 {
-        if self == Sort::Songs && rows(&self.spans(edit)).1 > 1 { 52 } else { self.high() }
+    /// How many rows its lane has with what is on it now.
+    pub fn rows(self, edit: &Edit) -> u32 {
+        rows(&self.spans(edit)).1 as u32
     }
 
     fn name(self, edit: &Edit, k: usize) -> String {
@@ -116,23 +95,31 @@ impl Sort {
 
     fn hint(self) -> &'static str {
         match self {
-            Sort::Zooms => "Click here, or drag over a part, to go closer for a moment",
-            Sort::Texts => "Click here, or drag over a part, to write something",
-            Sort::Songs => "Click here to add a song of your own from there on",
+            Sort::Zooms => "Click to go closer for a moment",
+            Sort::Texts => "Click to write something on the picture",
+            Sort::Songs => "Click to add a song of your own",
+        }
+    }
+
+    /// What it is called, and what puts one there where one looks.
+    fn called(self) -> (&'static str, Act) {
+        match self {
+            Sort::Zooms => ("Zoom in", Act::AddZoom),
+            Sort::Texts => ("Text", Act::AddText),
+            Sort::Songs => ("Music", Act::AddMusic),
         }
     }
 }
 
 impl Panel {
-    /// The one that is picked, as it is now.
-    pub(super) fn picked_span(&self, of: &Source) -> Option<(usize, (f64, f64))> {
-        let k = self.block?;
-        Some((k, *self.tab.sort()?.spans(&self.edit(of)).get(k)?))
+    /// The one on a lane that is picked, as it is now.
+    pub(super) fn picked_span(&self, of: &Source) -> Option<(f64, f64)> {
+        let Pick::Block(sort, k) = self.pick else { return None };
+        sort.spans(&self.edit(of)).get(k).copied()
     }
 
-    /// Lets it be from `from` to `to`, as far as there is room.
-    fn set_span(&mut self, k: usize, from: f64, to: f64) {
-        let Some(sort) = self.tab.sort() else { return };
+    /// Lets the one that is `k` be from `from` to `to`, as far as there is room.
+    fn set_span(&mut self, (sort, k): (Sort, usize), from: f64, to: f64) {
         self.change(|e, of| {
             let room = sort.room(&sort.spans(e), k, of.length);
             let (from, to) = (from.max(room.0), to.min(room.1));
@@ -144,8 +131,8 @@ impl Panel {
 
     /// Moves it to begin at `from`, as long as it is; its ends keep to edges
     /// near them.
-    pub(super) fn move_block(&mut self, k: usize, from: f64, track: Rect) {
-        let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
+    pub(super) fn move_block(&mut self, (sort, k): (Sort, usize), from: f64, track: Rect) {
+        let Some(of) = self.source() else { return };
         let spans = sort.spans(&self.edit(&of));
         let Some(&(a, b)) = spans.get(k) else { return };
         let (long, room) = (b - a, sort.room(&spans, k, of.length));
@@ -154,37 +141,36 @@ impl Panel {
         self.snap = start.or(end);
         let from = start.or(end.map(|e| e - long)).unwrap_or(from);
         let from = from.min(room.1 - long).max(room.0);
-        self.set_span(k, from, from + long);
+        self.set_span((sort, k), from, from + long);
     }
 
     /// Pulls its start, or its end, to `at`.
-    pub(super) fn pull_block(&mut self, k: usize, start: bool, at: f64) {
-        let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
+    pub(super) fn pull_block(&mut self, (sort, k): (Sort, usize), start: bool, at: f64) {
+        let Some(of) = self.source() else { return };
         let Some(&(a, b)) = sort.spans(&self.edit(&of)).get(k) else { return };
         match start {
-            true => self.set_span(k, at.min(b - LEAST), b),
-            false => self.set_span(k, a, at.max(a + LEAST)),
+            true => self.set_span((sort, k), at.min(b - LEAST), b),
+            false => self.set_span((sort, k), a, at.max(a + LEAST)),
         }
     }
 
     /// Puts a new one at `from`, up to `to` or as long as is usual, and picks
     /// it; the one that is there is picked instead.
-    pub(super) fn add_block(&mut self, from: f64, to: Option<f64>) {
-        let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
+    pub(super) fn add_block(&mut self, sort: Sort, from: f64, to: Option<f64>) {
+        let Some(of) = self.source() else { return };
         let spans = sort.spans(&self.edit(&of));
         if let (Some(k), None, false) = (spans.iter().position(|s| (s.0..s.1).contains(&from)), to, sort.stack()) {
-            self.block = Some(k);
+            self.pick = Pick::Block(sort, k);
             return;
         }
         if sort == Sort::Songs {
             return;
         }
-        let usual = (self.shown(&of).length() * NEW).clamp(LEAST.max(0.5), NEW_MOST);
         let k = if sort.stack() { spans.len() } else { spans.iter().take_while(|s| s.0 < from).count() };
         // Before the one that comes after, as that is not there yet.
         let after = spans.get(k).map_or(of.length, |s| s.0);
         let before = k.checked_sub(1).filter(|_| !sort.stack()).map_or(0.0, |k| spans[k].1);
-        let to = to.unwrap_or(from + usual).min(after);
+        let to = to.unwrap_or(from + usual(self.shown(&of).length())).min(after);
         let from = from.min(to - LEAST).max(before);
         if to - from < LEAST - 1e-9 {
             self.note = "There is no room for another".into();
@@ -192,22 +178,23 @@ impl Panel {
         }
         let mut new = 0;
         self.change(|e, _| new = sort.add(e, (from, to)));
-        self.block = Some(new);
+        self.pick = Pick::Block(sort, new);
     }
 
     /// One is drawn from `from` to `to`: a new one, once it is long enough,
     /// then that.
-    pub(super) fn draw_block(&mut self, from: f64, to: f64) {
-        match self.block {
-            Some(k) => self.set_span(k, from, to),
-            None if to - from >= LEAST => self.add_block(from, Some(to)),
+    pub(super) fn draw_block(&mut self, sort: Sort, from: f64, to: f64) {
+        match self.block(sort) {
+            Some(k) => self.set_span((sort, k), from, to),
+            None if to - from >= LEAST => self.add_block(sort, from, Some(to)),
             None => {}
         }
     }
 
     /// Takes out the one that is picked.
     pub(super) fn remove_block(&mut self) {
-        if let (Some(k), Some(sort)) = (self.block.take(), self.tab.sort()) {
+        if let Pick::Block(sort, k) = self.pick {
+            self.pick = Pick::Nothing;
             self.change(|e, _| sort.remove(e, k));
         }
     }
@@ -228,32 +215,59 @@ fn rows(spans: &[(f64, f64)]) -> (Vec<usize>, usize) {
     (all, count)
 }
 
-/// The lane, and what is on it.
-pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
-    let (Some(sort), r) = (p.tab.sort(), shape.lane) else { return };
+/// How long a new one is where so much is shown.
+fn usual(shown: f64) -> f64 {
+    (shown * NEW).clamp(LEAST.max(0.5), NEW_MOST)
+}
+
+/// Which part of the timeline is not in the copy.
+pub fn left_out(edit: &Edit, of: &Source) -> Vec<(f64, f64)> {
+    let ends = [(0.0, edit.start), (edit.end, of.length)];
+    ends.into_iter().chain(edit.cuts.iter().map(|c| (c.from, c.to))).filter(|s| s.1 > s.0).collect()
+}
+
+/// What is before a lane: its name, and a way to put something there.
+pub fn head(page: &mut Page, sort: Sort, r: Rect) {
+    let (name, act) = sort.called();
+    let add = Rect::new(r.right() - 44, r.y, 44, r.h.min(22));
+    page.text(Rect { w: r.w - 50, h: r.h.min(22), ..r }, name, N::fg(), 12.5, HAlign::Left);
+    page.button(add, "+", act, false);
+}
+
+/// The lane of `sort` at `r`, and what is on it.
+pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (sort, r): (Sort, Rect)) {
     let edit = p.edit(of);
-    page.panel(r, N::hover_tint(), 8.0);
-    let spans = sort.spans(&edit);
-    if spans.is_empty() {
-        let color = if page.over(Act::Blocks) { N::fg() } else { N::dim() };
-        page.text(r, sort.hint(), color, 12.0, HAlign::Center);
+    page.panel(r, N::hover_tint(), 6.0);
+    for (a, b) in left_out(&edit, of) {
+        page.panel(Rect { y: r.y, h: r.h, ..shape.part(of, a, b) }, [0, 0, 0, 90], 0.0);
     }
+    let spans = sort.spans(&edit);
     let span = shape.span(of);
+    let new = p.skim.at().filter(|_| page.over(Act::Blocks(sort)) && p.hold.is_none());
+    if let Some(at) = new {
+        // What a click puts there.
+        let to = (at + usual(span.length())).min(of.length);
+        let to = spans.iter().map(|s| s.0).filter(|from| *from > at && !sort.stack()).fold(to, f64::min);
+        let part = shape.part(of, at, to);
+        page.panel(Rect::new(part.x, r.y, part.w.max(4), r.h), N::press_tint(), 6.0);
+        page.text(Rect::new(part.x + 6, r.y, (part.w.max(70)).min(r.right() - part.x) - 6, r.h), &format!("+ {}", sort.called().0), N::fg(), 11.5, HAlign::Left);
+    } else if spans.is_empty() {
+        page.text(Rect { x: r.x + 10, w: r.w - 20, ..r }, sort.hint(), N::dot(), 11.5, HAlign::Left);
+    }
     let (row, count) = rows(&spans);
-    let high = ((r.h - 4) / count as u32).min(26);
-    let top = r.y + (r.h - high * count as u32) / 2;
+    let high = r.h / count as u32;
     // The one that is picked is on top of others.
     let mut order: Vec<usize> = (0..spans.len().min(255)).collect();
-    order.sort_by_key(|k| p.block != Some(*k));
+    order.sort_by_key(|k| p.block(sort) != Some(*k));
     for (k, (from, to)) in order.into_iter().map(|k| (k, spans[k])) {
         let part = shape.part(of, from, to);
         if part.w == 0 {
             continue;
         }
-        let at = Rect::new(part.x, top + row[k] as u32 * high, part.w, if count > 1 { high - 1 } else { high });
-        let (act, picked) = (Act::Block(k as u8), p.block == Some(k));
+        let at = Rect::new(part.x, r.y + row[k] as u32 * high, part.w, if count > 1 { high - 1 } else { high });
+        let (act, picked) = (Act::Block(sort, k as u8), p.block(sort) == Some(k));
         let ends = [(true, from, at.x), (false, to, at.right().saturating_sub(10))];
-        let over = page.over(act) || ends.iter().any(|e| page.over(Act::BlockEnd(k as u8, e.0)));
+        let over = page.over(act) || ends.iter().any(|e| page.over(Act::BlockEnd(sort, k as u8, e.0)));
         let fill = if picked { N::accent() } else if over { N::dot() } else { N::press_tint() };
         page.panel(at, fill, 6.0);
         let ink = if picked { N::on_accent() } else { N::fg_on(&[fill]) };
@@ -267,17 +281,12 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
             // An end out of sight is not there to be pulled.
             if span.holds(t) && at.w >= 24 {
                 page.panel(Rect::new(x + 4, at.y + at.h / 4, 2, at.h - 2 * (at.h / 4)), ink, 1.0);
-                page.hit(Rect::new(x, at.y, 10, at.h), r, Act::BlockEnd(k as u8, start));
+                page.hit(Rect::new(x, at.y, 10, at.h), r, Act::BlockEnd(sort, k as u8, start));
             }
         }
         page.hit(at, r, act);
     }
-    let now = p.place();
-    if span.holds(now) {
-        let x = shape.part(of, now, now).x;
-        page.panel(Rect::new(x.max(1) - 1, r.y - 6, 2, r.h + 8), [255, 255, 255, 240], 1.0);
-    }
-    page.hit(r, r, Act::Blocks);
+    page.hit(r, r, Act::Blocks(sort));
 }
 
 #[cfg(test)]
@@ -287,7 +296,7 @@ mod tests {
 
     fn framing() -> AppState {
         let mut app = app(1);
-        app.xlip_act(Tab::Picture.act());
+        app.xlip_act(Tab::Edit.act());
         app
     }
 
@@ -299,12 +308,12 @@ mod tests {
     #[test]
     fn one_is_put_there_with_a_click_and_drawn_with_a_drag() {
         let mut app = framing();
-        pull(&mut app, Act::Blocks, 6.0, 6.0);
-        assert_eq!((spans(&app), app.xlip.panel.as_ref().unwrap().block), (vec![(6.0, 9.0)], Some(0)));
-        pull(&mut app, Act::Blocks, 20.0, 15.0);
-        assert_eq!((spans(&app), app.xlip.panel.as_ref().unwrap().block), (vec![(6.0, 9.0), (15.0, 20.0)], Some(1)));
+        pull(&mut app, Act::Blocks(Sort::Zooms), 6.0, 6.0);
+        assert_eq!((spans(&app), app.xlip.panel.as_ref().unwrap().pick), (vec![(6.0, 9.0)], Pick::Block(Sort::Zooms, 0)));
+        pull(&mut app, Act::Blocks(Sort::Zooms), 20.0, 15.0);
+        assert_eq!((spans(&app), app.xlip.panel.as_ref().unwrap().pick), (vec![(6.0, 9.0), (15.0, 20.0)], Pick::Block(Sort::Zooms, 1)));
         // Between two there is only so much room.
-        pull(&mut app, Act::Blocks, 13.0, 13.0);
+        pull(&mut app, Act::Blocks(Sort::Zooms), 13.0, 13.0);
         assert_eq!(spans(&app), [(6.0, 9.0), (13.0, 15.0), (15.0, 20.0)]);
         // Each was one thing done.
         app.xlip_key(Key::Undo);
@@ -316,17 +325,17 @@ mod tests {
     fn it_is_pulled_along_and_by_its_ends_and_never_over_another() {
         let mut app = framing();
         for at in [6.0, 15.0] {
-            pull(&mut app, Act::Blocks, at, at);
+            pull(&mut app, Act::Blocks(Sort::Zooms), at, at);
         }
-        pull(&mut app, Act::Block(0), 7.0, 9.0);
+        pull(&mut app, Act::Block(Sort::Zooms, 0), 7.0, 9.0);
         assert_eq!(spans(&app), [(8.0, 11.0), (15.0, 18.0)]);
-        pull(&mut app, Act::Block(0), 9.0, 25.0);
+        pull(&mut app, Act::Block(Sort::Zooms, 0), 9.0, 25.0);
         assert_eq!(spans(&app), [(12.0, 15.0), (15.0, 18.0)]);
-        pull(&mut app, Act::BlockEnd(0, true), 12.0, 3.0);
-        pull(&mut app, Act::BlockEnd(1, false), 18.0, 40.0);
+        pull(&mut app, Act::BlockEnd(Sort::Zooms, 0, true), 12.0, 3.0);
+        pull(&mut app, Act::BlockEnd(Sort::Zooms, 1, false), 18.0, 40.0);
         assert_eq!(spans(&app), [(3.0, 15.0), (15.0, 30.0)]);
         // An end stops short of the other.
-        pull(&mut app, Act::BlockEnd(0, false), 15.0, 0.0);
+        pull(&mut app, Act::BlockEnd(Sort::Zooms, 0, false), 15.0, 0.0);
         assert_eq!(spans(&app), [(3.0, 3.2), (15.0, 30.0)]);
         app.xlip_key(Key::Delete);
         assert_eq!(spans(&app), [(15.0, 30.0)]);
@@ -342,11 +351,11 @@ mod tests {
     #[test]
     fn texts_go_over_each_other_and_a_click_beside_one_is_another() {
         let mut app = app(1);
-        app.xlip_act(Tab::Text.act());
+        app.xlip_act(Tab::Edit.act());
         for (from, to) in [(5.0, 5.0), (15.0, 20.0)] {
-            pull(&mut app, Act::Blocks, from, to);
+            pull(&mut app, Act::Blocks(Sort::Texts), from, to);
         }
-        pull(&mut app, Act::Block(0), 6.0, 17.0);
+        pull(&mut app, Act::Block(Sort::Texts, 0), 6.0, 17.0);
         let texts: Vec<_> = Sort::Texts.spans(&edit_of(&app)).into_iter().map(|(a, b)| (a.round(), b.round())).collect();
         assert_eq!(texts, [(16.0, 19.0), (15.0, 20.0)]);
         app.xlip_key(Key::Delete);
@@ -359,8 +368,8 @@ mod tests {
         app.xlip.panel.as_mut().unwrap().change(|e, _| {
             e.cut(10.0, 12.0);
         });
-        pull(&mut app, Act::Blocks, 3.0, 3.0);
-        pull(&mut app, Act::Block(0), 4.0, 7.95);
+        pull(&mut app, Act::Blocks(Sort::Zooms), 3.0, 3.0);
+        pull(&mut app, Act::Block(Sort::Zooms, 0), 4.0, 7.95);
         assert_eq!(edit_of(&app).zooms[0].to, 10.0);
     }
 }

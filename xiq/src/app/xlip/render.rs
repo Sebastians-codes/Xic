@@ -59,8 +59,7 @@ impl AppState {
         if self.outs[i].screen_w == 0 {
             return;
         }
-        let Some(tab) = self.xlip.panel.as_ref().map(|p| p.tab) else { return };
-        let shape = Shape::on(self.outs[i].screen(), &self.panels, tab);
+        let Some(shape) = self.xlip.panel.as_ref().map(|p| p.shape(self.outs[i].screen(), &self.panels)) else { return };
         let stand = Stand::new(self.panels.spot(Which::Xlip), shape.w, shape.h);
         let body = stand.body();
         if !self.place_xlip(i, stand, qh) {

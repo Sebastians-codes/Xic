@@ -646,7 +646,7 @@ fn a_compilation_is_measured() {
     for at in [0.0, own.length * 1.5 - 4.0] {
         let start = Instant::now();
         let what = Play { path: files[0].clone(), of: of.clone(), edit: edit.clone(), at, size: (1280, 800), quiet: true };
-        let turn = stage.ask(Wanted { what, only_one: false });
+        let turn = stage.ask(Wanted::Clip(what));
         let (_, wanted) = stage.next().unwrap();
         let mut late = Vec::new();
         std::thread::scope(|threads| {

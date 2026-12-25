@@ -11,7 +11,7 @@ pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: V
 
 /// As it is in the middle of a screen so wide.
 fn shape(sw: u32, tab: Tab) -> Shape {
-    Shape::on((sw, 1200), &Panels::default(), tab)
+    Shape::on((sw, 1200), &Panels::default(), tab, 1)
 }
 
 fn fonts() -> FontSet {
@@ -47,96 +47,163 @@ fn recorder() -> Recorder {
     Recorder { on: true, key: "Mod+Shift+P".into(), record: Some("Mod+Shift+R".into()), recording: false, seconds: "30".into(), megabits: "60".into(), sound: "all".into(), microphone: false }
 }
 
+/// Something of everything that can be on the timeline.
+fn full(p: &mut Panel, tracks: usize) {
+    let names = ["Overwatch", "Discord", "Spotify", "A browser with quite a long name", "Microphone", "mpv", "Steam", "Others"];
+    p.found.values_mut().flatten().for_each(|f| f.0.tracks = names[..tracks].iter().map(|n| n.to_string()).collect());
+    p.change(|e, of| {
+        e.cut(20.0, 21.0);
+        e.split(9.0);
+        e.cuts[0].way = Way::Fade;
+        e.pace(12.0, 14.0, 0.5);
+        e.zooms.push(Zoom { from: 2.0, to: 6.0, ..Zoom::default() });
+        e.texts.push(Text { from: 1.0, to: 5.0, ..Text::default() });
+        e.texts.push(Text { from: 4.0, to: 8.0, ..Text::default() });
+        e.add_song(Path::new("/m/Night Drive.mp3"), 200.0, 3.0, of);
+        e.voices.iter_mut().take(1).for_each(|v| v.put(Part { from: 3.0, to: 6.0, percent: 0, fade: 5 }));
+    });
+}
+
+/// All that can be picked of that, and what the column then has.
+fn picks() -> Vec<(Pick, Vec<Act>)> {
+    vec![
+        (Pick::Nothing, vec![Act::Speed(6), Act::Opens(true), Act::Closes(false), Act::Quick(1), Act::Crop]),
+        (Pick::Part(3.0, 5.0), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Twice]),
+        (Pick::Part(21.0, 30.0), vec![Act::CutOut, Act::Swap(false)]),
+        (Pick::Cut(0), vec![Act::Way(1), Act::Takes(true), Act::PutBack(0)]),
+        (Pick::Cut(1), vec![Act::Way(4), Act::Takes(false), Act::PutBack(1)]),
+        (Pick::Frame, vec![Act::Shape(2), Act::FrameBy(true), Act::Frame, Act::Crop]),
+        (Pick::Block(Sort::Zooms, 0), vec![Act::FrameBy(false), Act::Ease(true), Act::BlockGone, Act::Frame, Act::FrameCorner(3)]),
+        (Pick::Block(Sort::Texts, 1), vec![Act::Write, Act::TextSize(true), Act::TextLook(3), Act::TextColour(6), Act::TextFade(true), Act::BlockGone]),
+        (Pick::Block(Sort::Songs, 0), vec![Act::SongLevel(true), Act::SongSkip(true), Act::SongFade(false), Act::BlockGone]),
+        (Pick::Sound(Picked { track: 0, from: 3.0, to: 6.0 }), vec![Act::Mute, Act::Alone, Act::PartLevel(true), Act::PartFade(true), Act::FadeIn, Act::FadeOut, Act::PartStart, Act::Corner(true)]),
+        (Pick::Track(1), vec![Act::Voice(1), Act::Louder(1, true), Act::Louder(1, false)]),
+    ]
+}
+
+/// Nothing sticks out of the body, and there is room to press each thing: of
+/// two at one place it is the first that is meant.
+fn reached(shape: &Shape, hits: &[Hit], at: &str) {
+    for (k, h) in hits.iter().enumerate() {
+        let a = h.area;
+        assert!(a.x + 8 >= PAD && a.right() <= shape.w - PAD + 8 && a.bottom() <= shape.h, "{at}: {h:?}");
+        let on = |r: Rect, x: u32, y: u32| (r.x..r.right()).contains(&x) && (r.y..r.bottom()).contains(&y);
+        let free = |x: u32, y: u32| !hits[..k].iter().any(|o| on(o.area, x, y));
+        let points = (0..a.h).step_by(2).flat_map(|y| (0..a.w).step_by(2).map(move |x| (a.x + x, a.y + y)));
+        let room = points.filter(|&(x, y)| free(x, y)).count() * 4;
+        assert!(room >= 40, "{at}: {room} px of {h:?}");
+    }
+}
+
+/// Those that are pressed on the strip are over each other, what matters most
+/// first; none else is over another but what is on it.
+fn apart(hits: &[Hit], at: &str) {
+    let strip = |h: &Hit| matches!(h.target, Target::Clip(Act::Strip | Act::Ruler | Act::Start | Act::End | Act::Piece(_) | Act::PickCut(_) | Act::CutEdge(..) | Act::Seam(_) | Act::Meet(_) | Act::MeetEnd(..) | Act::Opening(_)));
+    for (i, a) in hits.iter().enumerate() {
+        for b in &hits[i + 1..] {
+            let both = Rect::intersect(a.area, b.area);
+            let on = matches!(b.target, Target::Clip(Act::Frame | Act::Blocks(_) | Act::Block(..) | Act::Lane(_) | Act::Player | Act::Title(_)));
+            assert!(both.w == 0 || both.h == 0 || (strip(a) && strip(b)) || on, "{at}: {a:?} {b:?}");
+        }
+    }
+}
+
 #[test]
 fn everything_is_inside_and_can_be_reached() {
     let fonts = fonts();
     for sw in [1280, 1600, 2560] {
         for n in [0, 1, 40] {
             let mut p = panel(n);
-            p.mark = Some((3.0, 5.0));
             p.sel = n / 2;
-            p.show_selected(true);
-            let rec = recorder();
+            full(&mut p, 2);
             for tab in TABS {
                 p.tab = tab;
-                let shape = shape(sw, tab);
-                p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
-                let (_, hits) = layout(&p, Rules::default(), Some(&rec), shape, None, &fonts, 1_000_000);
-                for h in &hits {
-                    assert!(h.area.x + 8 >= PAD && h.area.right() <= shape.w - PAD + 8 && h.area.bottom() <= shape.h, "{sw} {n}: {h:?}");
-                }
+                let shape = p.shape((sw, 1200), &Panels::default());
+                p.grid = (shape.content.w, shape.content.h);
+                p.show_selected(true);
+                let (_, hits) = layout(&p, Rules::default(), Some(&recorder()), shape, None, &fonts, 1_000_000);
+                let at = format!("{sw} {n} {tab:?}");
+                reached(&shape, &hits, &at);
+                apart(&hits, &at);
                 let has = |a: Act| hits.iter().any(|h| h.target == Target::Clip(a));
-                assert!(TABS.into_iter().all(|t| has(t.act())));
-                let settings = [Act::Record, Act::Key(false), Act::Key(true), Act::RecordNow, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)];
-                assert!(settings.into_iter().all(|a| has(a) == (tab == Tab::Recorder)), "{tab:?}");
-                let shares = [Act::Player, Act::Copy, Act::Make, Act::Rename, Act::Delete, Act::Size(1), Act::Size(3), Act::Exact(true), Act::TypeSize, Act::Height(1), Act::Rate(1), Act::Star];
-                assert!(shares.into_iter().all(|a| has(a) == (n > 0 && tab != Tab::Recorder)), "{sw} {n} {tab:?}");
-                let edits = [Act::Start, Act::End, Act::Ruler, Act::StartHere, Act::Step(true), Act::Zoom(true), Act::Split];
-                assert!(edits.into_iter().all(|a| has(a) == (n > 0 && tab.edits())), "{sw} {n} {tab:?}");
-                let cutting = [Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(6)];
-                assert!(cutting.into_iter().all(|a| has(a) == (n > 0 && matches!(tab, Tab::Edit | Tab::Sound))), "{sw} {n} {tab:?}");
-                assert_eq!((has(Act::Blocks), has(Act::AddText)), (n > 0 && tab.sort().is_some(), n > 0 && tab == Tab::Text));
-                let framing = [Act::Shape(2), Act::FrameBy(true), Act::Frame, Act::FrameCorner(3)];
-                assert!(framing.into_iter().all(|a| has(a) == (n > 0 && tab == Tab::Picture)), "{sw} {n} {tab:?}");
-                assert_eq!(has(Act::Card(p.sel as u16)), n > 0 && tab == Tab::Clips);
-                assert_eq!(has(Act::Quick(1)), n > 0 && tab == Tab::Sound);
+                assert!(TABS.into_iter().all(|t| has(t.act())), "{at}");
+                let only = |acts: &[Act], there: bool| acts.iter().for_each(|a| assert_eq!(has(*a), there, "{at} {a:?}"));
+                only(&[Act::Record, Act::Key(false), Act::Key(true), Act::RecordNow, Act::Microphone, Act::Whose(2), Act::Days(true), Act::Gigabytes(false)], tab == Tab::Recorder);
+                only(&[Act::Player, Act::Copy, Act::Make, Act::Rename], n > 0 && tab != Tab::Recorder);
+                only(&[Act::Delete, Act::Size(1), Act::Size(3), Act::Exact(true), Act::TypeSize, Act::Height(1), Act::Rate(1), Act::Star, Act::Card(p.sel as u16)], n > 0 && tab == Tab::Clips);
+                only(&[Act::Start, Act::End, Act::Ruler, Act::StartHere, Act::Step(true), Act::Zoom(true), Act::Split, Act::Share, Act::Undo], n > 0 && tab == Tab::Edit);
+                // All that is on it, whatever it is, and a way to put more there.
+                only(&[Act::AddClips, Act::AddText, Act::AddZoom, Act::AddMusic, Act::Voice(1), Act::Volume(1), Act::Track(0), Act::Lane(1)], n > 0 && tab == Tab::Edit);
+                only(&[Act::Piece(0), Act::Piece(2), Act::PickCut(1), Act::CutEdge(1, true), Act::Seam(0), Act::Meet(0), Act::MeetEnd(0, true), Act::Opening(true)], n > 0 && tab == Tab::Edit);
+                only(&[Act::Blocks(Sort::Zooms), Act::Block(Sort::Texts, 1), Act::BlockEnd(Sort::Songs, 0, true), Act::Block(Sort::Zooms, 0)], n > 0 && tab == Tab::Edit);
             }
         }
     }
 }
 
-#[test]
-fn nothing_that_is_pressed_overlaps_another() {
-    let fonts = fonts();
-    let rules = Rules { days: Some(14), gigabytes: Some(100) };
-    let mut p = panel(3);
-    for tab in TABS {
-        p.tab = tab;
-        let shape = shape(1600, tab);
-        for (mark, cut) in [(None, None), (Some((3.0, 5.0)), None), (Some((0.0, 0.2)), None), (None, Some(0)), (Some((29.8, 30.0)), None)] {
-            (p.mark, p.cut) = (mark, cut);
-            p.change(|e, _| {
-                e.cut(20.0, 21.0);
-            });
-            let (_, hits) = layout(&p, rules, Some(&recorder()), shape, None, &fonts, 0);
-            apart(&shape, &hits);
-        }
-    }
-}
-
-/// Wherever it stands, either way round and however the clips are shown.
+/// Wherever it stands, either way round, however the clips are shown and
+/// whatever is picked of one.
 #[test]
 fn it_fits_every_place_and_its_mirror_image() {
     let fonts = fonts();
     let mut p = panel(40);
-    p.found.values_mut().flatten().for_each(|f| f.0.tracks = vec!["Overwatch".into(), "Discord".into()]);
+    full(&mut p, 2);
     for (place, mirrored, screen) in Place::ALL.into_iter().flat_map(|p| [(p, false, (1920, 1080)), (p, true, (1366, 768)), (p, true, (2560, 1440))]) {
         let mut panels = Panels { mirrored, ..Default::default() };
         panels.spots[Which::Xlip as usize] = place.into();
-        for (tab, &look) in TABS.into_iter().flat_map(|t| Clips::ALL.iter().map(move |l| (t, l))) {
-            let at = format!("{place:?} {screen:?} {mirrored} {tab:?} {look:?}");
-            let shape = Shape::on(screen, &panels, tab);
+        for &look in Clips::ALL.iter() {
+            let at = format!("{place:?} {screen:?} {mirrored} {look:?}");
+            (p.tab, p.look) = (Tab::Clips, look);
+            let shape = p.shape(screen, &panels);
             assert!(shape.w <= screen.0 && shape.h <= screen.1, "{at}: {} by {}", shape.w, shape.h);
-            (p.tab, p.look, p.grid) = (tab, look, (shape.content.w, shape.content.h));
+            p.grid = (shape.content.w, shape.content.h);
             p.show_selected(true);
             let (_, hits) = layout(&p, Rules::default(), Some(&recorder()), shape, None, &fonts, 1_000_000);
-            assert!(hits.iter().all(|h| h.area.x + 8 >= PAD && h.area.right() <= shape.w - PAD + 8 && h.area.bottom() <= shape.h), "{at}");
-            apart(&shape, &hits);
-            let clip = hits.iter().find(|h| h.target == Target::Clip(Act::Card(p.sel as u16)));
-            assert_eq!(clip.is_some(), tab == Tab::Clips, "{at}");
-            assert!(clip.is_none_or(|c| (c.area.x > shape.player.x) == mirrored), "{at}");
+            reached(&shape, &hits, &at);
+            apart(&hits, &at);
+            let clip = hits.iter().find(|h| h.target == Target::Clip(Act::Card(p.sel as u16))).unwrap();
+            assert_eq!(clip.area.x > shape.player.x, mirrored, "{at}");
+        }
+        p.tab = Tab::Edit;
+        for (tracks, (pick, acts)) in [0, 2, 8].into_iter().flat_map(|n| picks().into_iter().map(move |p| (n, p))) {
+            p.found.values_mut().flatten().for_each(|f| f.0.tracks = (0..tracks).map(|k| format!("Program {k}")).collect());
+            if matches!(pick, Pick::Sound(_) | Pick::Track(_)) && tracks == 0 {
+                continue;
+            }
+            p.pick = pick;
+            let at = format!("{place:?} {screen:?} {mirrored} {tracks} {pick:?}");
+            let shape = p.shape(screen, &panels);
+            assert!(shape.w <= screen.0 && shape.h <= screen.1, "{at}: {} by {}", shape.w, shape.h);
+            let (_, hits) = layout(&p, Rules::default(), None, shape, None, &fonts, 1_000_000);
+            reached(&shape, &hits, &at);
+            apart(&hits, &at);
+            let there = |a: &Act| tracks > 0 && a == &Act::Alone || tracks == 0 && matches!(a, Act::Quick(_) | Act::Hush) || hits.iter().any(|h| h.target == Target::Clip(*a));
+            assert!(acts.iter().all(there), "{at}: {acts:?}");
+            // What is set beside the player is not in the way of the copy.
+            let copy = hits.iter().find(|h| h.target == Target::Clip(Act::Share)).unwrap().area;
+            let beside = |h: &&Hit| h.area.x >= shape.column.x && h.area.right() <= shape.column.right() && h.area.y >= shape.column.y && h.area.bottom() <= shape.column.bottom();
+            assert!(hits.iter().filter(beside).all(|h| h.area.bottom() <= copy.y || h.area.y >= copy.y), "{at}");
+            assert_eq!(shape.column.x < shape.player.x, mirrored, "{at}");
         }
     }
 }
 
-fn apart(shape: &Shape, hits: &[Hit]) {
-    for (i, a) in hits.iter().enumerate() {
-        for b in &hits[i + 1..] {
-            let both = Rect::intersect(a.area, b.area);
-            let strip = |h: &Hit| h.area.y < shape.strip.bottom() + 5 && h.area.bottom() + 5 >= shape.strip.y && h.area.x >= shape.strip.x.saturating_sub(8) && matches!(h.target, Target::Clip(Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_)));
-            // Of those that are on something, they come before it.
-            let on = matches!(b.target, Target::Clip(Act::Frame | Act::Blocks | Act::Block(_) | Act::Player | Act::Title(_)));
-            assert!(both.w == 0 || both.h == 0 || (strip(a) && strip(b)) || on, "{a:?} {b:?}");
+/// However many tracks there are, the strip can be worked on and the player is
+/// larger than anything else.
+#[test]
+fn the_player_has_most_of_the_room_and_no_lane_is_lost() {
+    for (screen, tracks) in [(1366, 768), (1920, 1080), (2560, 1600)].into_iter().flat_map(|s| (0..=8).map(move |t| (s, t))) {
+        let shape = Shape::on(screen, &Panels::default(), Tab::Edit, tracks);
+        let at = format!("{screen:?} {tracks}: {shape:?}");
+        assert!(shape.h == Shape::on(screen, &Panels::default(), Tab::Clips, 1).h, "{at}");
+        let picture = shape.picture((2560, 1600));
+        assert!(picture.w * picture.h > shape.column.w * shape.column.h && picture.h >= shape.h * 4 / 10, "{at}");
+        assert!(shape.strip.h >= 44, "{at}");
+        for rows in [[1, 1, 1], [3, 1, 3]] {
+            let stack = shape.stack(rows, tracks);
+            assert!(stack.step >= 9 && stack.blocks.iter().zip(rows).all(|(b, n)| b.h >= 9 * n), "{at} {stack:?}");
+            assert!(stack.blocks.windows(2).all(|b| b[0].bottom() < b[1].y), "{at} {stack:?}");
+            assert!(stack.blocks[0].y > shape.strip.bottom() && stack.tracks + stack.step * tracks.max(1) as u32 <= shape.roll.y, "{at} {stack:?}");
         }
     }
 }
@@ -162,7 +229,7 @@ fn a_size_the_clip_does_not_have_cannot_be_picked() {
     let fonts = fonts();
     let shape = shape(1600, Tab::Edit);
     let mut p = panel(1);
-    p.tab = Tab::Edit;
+    (p.tab, p.sharing) = (Tab::Edit, true);
     p.found.values_mut().for_each(|f| f.as_mut().unwrap().0.h = 1080);
     let (_, hits) = layout(&p, Rules::default(), None, shape, None, &fonts, 0);
     let has = |k| hits.iter().any(|h| h.target == Target::Clip(Act::Height(k)));
@@ -176,7 +243,7 @@ fn a_part_marked_on_the_strip_is_cut_out_and_put_back() {
     let hit = Hit { area: track, track, target: Target::Clip(Act::Strip) };
     app.xlip_press(hit, 150.0, 5.0);
     assert!(app.xlip_motion(250.0, 5.0) && app.xlip_release());
-    assert_eq!(app.xlip.panel.as_ref().unwrap().mark, Some((5.0, 15.0)));
+    assert_eq!(app.xlip.panel.as_ref().unwrap().mark(), Some((5.0, 15.0)));
     app.xlip_key(Key::Text("x".into()));
     assert!(matches!(edit_of(&app).cuts[..], [Cut { from: 5.0, to: 15.0, way: Way::Cut, .. }]));
     app.xlip_act(Act::PutBack(0));
@@ -191,7 +258,7 @@ fn a_click_on_the_strip_marks_nothing() {
     app.xlip_motion(252.0, 5.0);
     app.xlip_release();
     let p = app.xlip.panel.as_ref().unwrap();
-    assert!(p.mark.is_none() && (p.at - 15.0).abs() < 0.3);
+    assert!(p.pick == Pick::Nothing && (p.at - 15.0).abs() < 0.3);
 }
 
 /// Each step of it once started a player of its own.
@@ -427,10 +494,19 @@ fn a_file_is_named_as_other_programs_read_it() {
 }
 
 /// `XIQ_PREVIEW=/x.ppm XIQ_CLIPS=/dir cargo test xlip_preview -- --ignored`
+///
+/// XIQ_TAB: 0 the clips, 1 the editor, 2 the settings. XIQ_PICK: `part`, `cut`,
+/// `split`, `frame`, `zoom`, `text`, `song`, `sound`, `track`, `size`, `carry`.
+/// XIQ_BARE: with nothing done to the clip; XIQ_JOIN: the others come after it.
+/// XIQ_SPAN=from-to: what of it the timeline shows, in seconds. XIQ_SKIM: where
+/// the pointer is, over what XIQ_OVER says (`text`, `zoom`, `music`, `meet`).
+/// XIQ_PLACES: say where all is that can be pressed, for `xic/scripts/xlip.py`.
 #[test]
 #[ignore]
 fn xlip_preview() {
     let (Ok(to), Ok(dir)) = (std::env::var("XIQ_PREVIEW"), std::env::var("XIQ_CLIPS")) else { return };
+    let set = |name: &str| std::env::var(name).ok();
+    let number = |name: &str| set(name).and_then(|v| v.parse::<usize>().ok());
     let fonts = fonts();
     let mut app = AppState::default();
     app.xlip.worker = Worker::spawn();
@@ -444,101 +520,81 @@ fn xlip_preview() {
         std::thread::sleep(Duration::from_millis(20));
         app.on_xlip_readable();
     }
-    let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+    let sc = set("XIQ_SCALE").and_then(|v| v.parse().ok()).unwrap_or(1.0);
     let p = app.xlip.panel.as_mut().unwrap();
-    let tab = std::env::var("XIQ_TAB").ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
-    p.tab = TABS[tab % TABS.len()];
-    p.change(|e, of| {
-        e.set_start(of.length * 0.1);
-        e.cut(of.length * 0.4, of.length * 0.5);
-        e.speed = 0.5;
-        e.height = Some(1080);
-        e.quality = Quality::Megabytes(50);
-    });
-    let length = p.source().unwrap().length;
-    p.at = length * 0.3;
-    if let Some(m) = std::env::var("XIQ_MB").ok().and_then(|m| m.parse().ok()) {
-        p.change(|e, _| e.quality = Quality::Megabytes(m));
-    }
-    if std::env::var_os("XIQ_TYPING").is_some() {
-        (p.typing, p.typed) = (true, "3".into());
-    }
+    p.tab = TABS[number("XIQ_TAB").unwrap_or(0) % TABS.len()];
     p.clips.iter_mut().skip(1).step_by(6).for_each(|c| c.starred = true);
     gallery::arrange(&mut p.clips);
     p.sel = p.newest();
-    if p.tab == Tab::Edit {
-        p.change(|e, _| (e.speed, e.paces) = (1.0, Vec::new()));
-        p.change(|e, of| e.pace(of.length * 0.6, of.length * 0.8, 0.25));
-        p.mark = Some((length * 0.6, length * 0.8));
-        if std::env::var_os("XIQ_SPLIT").is_some() {
-            p.change(|e, of| {
-                for share in [0.2, 0.55, 0.7] {
-                    e.split(of.length * share);
-                }
-                e.cuts[2].way = Way::Fade;
-            });
-            (p.mark, p.cut) = (None, Some(2));
-            p.skim.look(length * 0.3);
-        }
-        if std::env::var_os("XIQ_CUT").is_some() {
-            (p.mark, p.cut) = (None, Some(0));
-            p.change_cut(|c| (c.way, c.to) = (Way::Fade, length * 0.5));
-        }
-    }
-    if std::env::var_os("XIQ_JOIN").is_some() {
-        // The others after it, the first of them at the front.
+    if set("XIQ_JOIN").is_some() {
         let (path, own) = p.own().unwrap();
         let known = |c: &Kept| Some((c.path.clone(), p.found.get(&c.path)?.as_ref()?.0.clone()));
         let others: Vec<_> = p.clips.iter().filter(|c| c.path != path).filter_map(known).collect();
         p.change(|e, _| {
-            (*e).clone_from(&Edit::none(&own));
             for (other, of) in &others {
                 e.append_edited((&path, &own), other, of, None);
             }
         });
-        p.mark = Some((own.length, own.length * 2.0));
-        p.change(|e, _| {
-            e.swap((&path, &own), (own.length, own.length * 2.0), false);
-        });
     }
     let length = p.source().unwrap().length;
-    if std::env::var_os("XIQ_ADDING").is_some() {
+    p.at = length * 0.3;
+    if set("XIQ_BARE").is_none() && p.tab == Tab::Edit {
+        edited(p, length);
+    }
+    if let Some(m) = set("XIQ_MB").and_then(|m| m.parse().ok()) {
+        p.change(|e, _| e.quality = Quality::Megabytes(m));
+    }
+    if set("XIQ_TYPING").is_some() {
+        (p.typing, p.typed) = (true, "3".into());
+    }
+    if set("XIQ_ADDING").is_some() {
         p.adding = Some(Default::default());
         [2, 1].into_iter().for_each(|k| p.pick_added(k));
     }
-    if p.tab == Tab::Picture {
-        // XIQ_SHAPE: one of the shapes; XIQ_PICK: the part that is closer is picked.
-        let shape = std::env::var("XIQ_SHAPE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        p.change(|e, _| (e.frame.shape, e.frame.x) = (shape, 0.4));
-        p.add_block(length * 0.25, Some(length * 0.45));
-        p.add_block(length * 0.7, None);
-        p.block = std::env::var_os("XIQ_PICK").map(|_| 0);
-    }
-    if p.tab == Tab::Sound && p.source().unwrap().tracks.len() > 2 {
+    for song in set("XIQ_SONGS").iter().flat_map(|s| s.split(':')).filter(|s| s.starts_with('/')) {
+        let long = crate::services::xlip::song::length(Path::new(song)).unwrap();
         p.change(|e, of| {
-            e.voices[1].put(Part { from: 1.0, to: 2.5, percent: 250, fade: 2 });
-            e.voices[1].on = true;
-            e.voices[2] = Voice { volume: 60, ..Voice::default() };
-            e.voices[2].put(Part { from: of.length * 0.5, to: of.length, percent: 0, fade: 20 });
+            e.add_song(Path::new(song), long, length * 0.2, of);
         });
-        (p.part, p.lane) = (Some(Picked { track: 1, from: 1.0, to: 2.5 }), 1);
     }
     // XIQ_PLACE and XIQ_LOOK: numbers of `Place` and `Clips`.
-    let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
-    let mut panels = Panels { mirrored: std::env::var_os("XIQ_MIRRORED").is_some(), ..Default::default() };
+    let mut panels = Panels { mirrored: set("XIQ_MIRRORED").is_some(), ..Default::default() };
     panels.spots[Which::Xlip as usize] = Place::ALL[number("XIQ_PLACE").unwrap_or(2)].into();
     p.look = Clips::ALL[number("XIQ_LOOK").unwrap_or(0)];
-    let shape = Shape::on((1600, 1000), &panels, p.tab);
+    let screen = set("XIQ_SCREEN").and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((2560, 1600));
+    p.pick = match set("XIQ_PICK").as_deref() {
+        Some("part" | "carry") => p.edit(&p.source().unwrap()).parts().last().map_or(Pick::Nothing, |l| Pick::Part(l.0, l.1)),
+        Some("mark") => Pick::Part(length * 0.32, length * 0.38),
+        Some("cut") => Pick::Cut(1),
+        Some("split") => Pick::Cut(0),
+        Some("frame") => Pick::Frame,
+        Some("zoom") => Pick::Block(Sort::Zooms, 0),
+        Some("text") => Pick::Block(Sort::Texts, 0),
+        Some("song") => Pick::Block(Sort::Songs, 0),
+        Some("sound") => Pick::Sound(Picked { track: 0, from: length * 0.1, to: length * 0.25 }),
+        Some("track") => Pick::Track(1),
+        _ => Pick::Nothing,
+    };
+    p.sharing = set("XIQ_PICK").as_deref() == Some("size");
+    if let (Some("carry"), Some((from, to))) = (set("XIQ_PICK").as_deref(), p.mark()) {
+        p.hold = Some((Hold::Carry { from, to, grip: 1.0, at: length * 0.33, moved: true }, Rect::new(0, 0, 9, 9)));
+        p.landing = p.edit(&p.source().unwrap()).place_near((from, to), length * 0.33);
+    }
+    let shape = p.shape(screen, &panels);
     p.grid = (shape.content.w, shape.content.h);
     p.show_selected(true);
-    // XIQ_SPAN=from-to: what of the clip the timeline shows, in seconds.
-    if let Some((a, b)) = std::env::var("XIQ_SPAN").ok().and_then(|v| v.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
+    if let Some((a, b)) = set("XIQ_SPAN").and_then(|v| v.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
         p.roll.put(Span(a, b), length);
     }
+    if let Some(at) = set("XIQ_SKIM").and_then(|v| v.parse().ok()) {
+        p.skim.look(at);
+    }
     let (w, size) = (app.xlip.worker.as_ref().unwrap(), (shape.strip.w, shape.strip.h));
+    p.fit_frames(&shape, sc);
     p.renew(Some(w));
+    p.turn = p.to_play(p.at).map_or(0, |what| w.play(what, true));
     let seen = p.seen_of(p.roll.to(length), size.0);
-    while (p.heard.waits() || !p.reels.whole(&seen, size.1)) && start.elapsed() < Duration::from_secs(20) {
+    while (p.frame.is_none() || p.heard.waits() || !p.reels.whole(&seen, size.1)) && start.elapsed() < Duration::from_secs(20) {
         if let Some((path, length, batch)) = p.reels.due(&seen, size.1) {
             let turn = w.film(crate::services::xlip::film::Stills { path: path.clone(), apart: reel::apart(batch.level, length), first: batch.first, count: batch.count });
             p.reels.asked(path, turn, batch);
@@ -549,54 +605,39 @@ fn xlip_preview() {
                 Done::Still { turn, n, px } => p.reels.put(turn, n, px, &seen),
                 Done::Stills { turn } => p.reels.over(turn),
                 Done::Waves { path, waves } => p.heard.put(path, waves),
+                Done::Frame { px, .. } => p.frame = Some((px, p.frame_size)),
                 _ => {}
             }
         }
     }
     p.renew(None);
-    if p.tab == Tab::Text {
-        // XIQ_WRITE: what is written, in one look after the other.
-        let size = p.frame_size;
-        p.fit_frames(&shape, sc);
-        let black = |(w, h): (u32, u32)| Arc::new((0..w * h).map(|k| 0xFF20_3040 + (k % w / 4)).collect::<Vec<u32>>());
-        p.frame = (size.0 > 0).then(|| (black(p.frame_size), p.frame_size));
-        for (k, words) in std::env::var("XIQ_WRITE").unwrap_or("Wait for it...|WHAT A SHOT|two in one|yes".into()).split('|').enumerate() {
-            p.add_block(length * 0.28, Some(length * (0.4 + 0.1 * k as f64)));
-            p.change_text(|t| (t.text, t.look, t.colour, t.size, t.y) = (words.into(), k as u8 % 4, k as u8, 10, 0.15 + 0.23 * k as f64));
-        }
-        p.writing = Some(false);
-        p.write_on();
-    }
-    // XIQ_SONGS: files that are put one after the other, or `choose`.
-    let songs = std::env::var("XIQ_SONGS").unwrap_or_default();
-    if songs == "choose" {
+    p.write_on();
+    // XIQ_SONGS: files that are put one over the other, or `choose`.
+    if set("XIQ_SONGS").as_deref() == Some("choose") {
         app.choose_song(2.0);
         let names = ["Night Drive", "Sunrise over the very long and winding road (extended mix)", "Untitled 3"];
         let all = (0..40).map(|k| crate::services::xlip::song::File { path: format!("/{k}").into(), name: names[k % 3].into(), folder: ["Music", "Downloads"][k % 2].into(), saved: 0 });
         app.xlip.panel.as_mut().unwrap().songs_found(all.collect());
-    } else if !songs.is_empty() {
-        let p = app.xlip.panel.as_mut().unwrap();
-        for song in songs.split(':') {
-            let long = crate::services::xlip::song::length(Path::new(song)).unwrap();
-            p.change(|e, of| {
-                e.add_song(Path::new(song), long, length * 0.2, of);
-            });
-        }
-        p.block = Some(0);
-        p.renew(app.xlip.worker.as_ref());
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(10) && app.xlip.panel.as_ref().is_some_and(|p| p.heard.waits()) {
-            app.on_xlip_readable();
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
     let p = app.xlip.panel.as_mut().unwrap();
-    if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
+    if let Some(down) = set("XIQ_DOWN").and_then(|v| v.parse().ok()) {
         p.pos.set(down);
     }
-    let (content, _) = layout(p, Rules { days: Some(14), gigabytes: None }, Some(&recorder()), shape, None, &fonts, wallpaper::unix_now());
+    p.large = set("XIQ_LARGE").is_some();
+    let over = match set("XIQ_OVER").as_deref() {
+        Some("text") => Some(Act::Blocks(Sort::Texts)),
+        Some("zoom") => Some(Act::Blocks(Sort::Zooms)),
+        Some("music") => Some(Act::Blocks(Sort::Songs)),
+        Some("meet") => Some(Act::Meet(1)),
+        _ => None,
+    };
+    let (content, hits) = layout(p, Rules { days: Some(14), gigabytes: None }, Some(&recorder()), shape, over.map(Target::Clip), &fonts, wallpaper::unix_now());
     let stand = crate::app::stand::Stand::new(panels.spot(Which::Xlip), shape.w, shape.h);
     let ((lw, lh), body) = (stand.surface(), stand.body());
+    if set("XIQ_PLACES").is_some() {
+        println!("all of it is {lw}x{lh}, in it the strip {:?} and the lanes {:?}", moved(shape.strip, body), moved(shape.lanes, body));
+        hits.iter().for_each(|h| println!("{:?} at {:?}", h.target, moved(h.area, body)));
+    }
     let mut items = vec![stand.shape(shape.h, 1.0)];
     items.extend(content);
     crate::ui::scene::translate_items(&mut items[1..], body.x, body.y);
@@ -614,8 +655,38 @@ fn xlip_preview() {
     std::fs::write(to, out).unwrap();
 }
 
+/// Where it is on the surface of a body there.
+fn moved(r: Rect, body: Rect) -> Rect {
+    Rect { x: r.x + body.x, y: r.y + body.y, ..r }
+}
+
+/// Some of all that can be done, for the preview.
+fn edited(p: &mut Panel, length: f64) {
+    p.change(|e, of| {
+        e.set_start(length * 0.03);
+        for share in [0.3, 0.7] {
+            e.split(length * share);
+        }
+        e.cut(length * 0.45, length * 0.55);
+        (e.cuts[0].way, e.cuts[0].takes) = (Way::Fade, 10);
+        e.pace(length * 0.55, length * 0.7, 0.5);
+        (e.opens, e.closes) = (5, 0);
+        e.frame.x = 0.4;
+        e.zooms.push(Zoom { from: length * 0.22, to: length * 0.36, ..Zoom::default() });
+        e.zooms.push(Zoom { from: length * 0.75, to: length * 0.85, by: 1.5, ..Zoom::default() });
+        for (k, words) in ["Wait for it...", "WHAT A SHOT"].into_iter().enumerate() {
+            let from = length * (0.24 + 0.5 * k as f64);
+            e.texts.push(Text { from, to: from + length * 0.15, text: words.into(), look: k as u8, colour: k as u8, size: 10, y: 0.2 + 0.6 * k as f64, ..Text::default() });
+        }
+        e.voices.iter_mut().for_each(|v| v.on = true);
+        e.voices.iter_mut().take(1).for_each(|v| v.put(Part { from: length * 0.1, to: length * 0.25, percent: 25, fade: 5 }));
+        e.voices.iter_mut().skip(1).for_each(|v| v.volume = 60);
+        e.set_end(length * 0.97, of);
+    });
+}
+
 /// An app with a clip open that `tracks` programs are heard in, its lanes shown.
-fn mixing(tracks: usize) -> (AppState, Source) {
+pub(super) fn mixing(tracks: usize) -> (AppState, Source) {
     let names = ["Overwatch", "Discord", "Spotify", "A browser with quite a long name", "Microphone", "mpv", "Steam", "Others"];
     let of = Source { tracks: names[..tracks].iter().map(|n| n.to_string()).collect(), plain: true, ..OF };
     let mut app = app(3);
@@ -624,13 +695,13 @@ fn mixing(tracks: usize) -> (AppState, Source) {
     let still = p.found[&path].as_ref().unwrap().1.clone();
     p.found.insert(path.clone(), Some((of.clone(), still)));
     p.heard.put(path, Arc::new(vec![vec![0.5; 600]; tracks]));
-    app.xlip_act(Tab::Sound.act());
+    app.xlip_act(Tab::Edit.act());
     (app, of)
 }
 
 pub(super) fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
-    let shape = shape(sw, app.xlip.panel.as_ref().unwrap().tab);
-    layout(app.xlip.panel.as_ref().unwrap(), Rules::default(), Some(&recorder()), shape, None, &fonts(), 0).1
+    let p = app.xlip.panel.as_ref().unwrap();
+    layout(p, Rules::default(), Some(&recorder()), p.shape((sw, 1200), &Panels::default()), None, &fonts(), 0).1
 }
 
 pub(super) fn hit(app: &AppState, act: Act) -> Hit {
@@ -648,10 +719,10 @@ fn every_track_has_a_lane_that_can_be_reached_and_is_inside() {
         for tracks in [1, 3, 8] {
             let (app, _) = mixing(tracks);
             let hits = drawn(&app, sw);
-            let shape = shape(sw, Tab::Sound);
+            let shape = app.xlip.panel.as_ref().unwrap().shape((sw, 1200), &Panels::default());
             for k in 0..tracks as u8 {
                 let mut before = Vec::new();
-                for act in [Act::Voice(k), Act::Volume(k), Act::Level(k), Act::Lane(k)] {
+                for act in [Act::Voice(k), Act::Track(k), Act::Volume(k), Act::Level(k), Act::Lane(k)] {
                     let h = hits.iter().find(|h| h.target == Target::Clip(act)).unwrap();
                     assert!(h.area.h >= 14 && h.area.right() <= shape.w && h.area.bottom() <= shape.h - PAD, "{sw} {tracks}: {h:?}");
                     assert!(before.iter().all(|b: &Rect| Rect::intersect(*b, h.area).w == 0), "{act:?}");
@@ -705,7 +776,7 @@ fn a_part_of_one_lane_is_muted_changed_and_put_back() {
     let (mut app, of) = mixing(3);
     // A click where nothing is picks nothing.
     pick(&mut app, 1, 0.25, 0.25);
-    assert_eq!(app.xlip.panel.as_ref().unwrap().part, None);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().pick, Pick::Nothing);
     pick(&mut app, 1, 0.25, 0.5);
     app.xlip_act(Act::Mute);
     let part = |app: &AppState| voices(app, &of)[1].parts.clone();
@@ -780,7 +851,7 @@ fn a_clip_without_sound_is_shared_as_it_is_and_one_with_more_is_not_shared_as_it
 fn the_lanes_are_mixed_with_the_keys_alone() {
     let (mut app, of) = mixing(3);
     let press = |app: &mut AppState, keys: &[Key]| keys.iter().for_each(|k| app.xlip_key(k.clone()));
-    press(&mut app, &[Key::Down, Key::Down, Key::Down, Key::Text("m".into()), Key::Left, Key::Left, Key::Up, Key::Right]);
+    press(&mut app, &[Key::Text("a".into()), Key::Down, Key::Down, Key::Down, Key::Text("m".into()), Key::Left, Key::Left, Key::Up, Key::Right]);
     let voices = app.xlip.panel.as_ref().unwrap().edit(&of).voices;
     let as_set: Vec<_> = voices.iter().map(|v| (v.on, v.volume)).collect();
     assert_eq!(as_set, [(true, 100), (false, 105), (true, 90)]);
@@ -789,7 +860,10 @@ fn the_lanes_are_mixed_with_the_keys_alone() {
     assert_eq!(app.xlip.panel.as_ref().unwrap().edit(&of).voices[1].volume, 200);
     press(&mut app, &vec![Key::Left; 50]);
     assert_eq!(app.xlip.panel.as_ref().unwrap().edit(&of).voices[1].volume, 0);
-    // Without the lanes they are for the clips again.
+    // With no track picked they go along the clip again, and then to others.
+    press(&mut app, &[Key::Text("a".into()), Key::Right]);
+    let p = app.xlip.panel.as_ref().unwrap();
+    assert!(p.pick == Pick::Nothing && (p.at - FRAME).abs() < 1e-9 && p.sel == 0);
     press(&mut app, &[Key::Escape, Key::Right]);
     assert_eq!(app.xlip.panel.as_ref().unwrap().sel, 1);
 }
@@ -813,7 +887,7 @@ fn closer_a_part_is_picked_to_the_picture_and_what_is_out_of_sight_is_not_in_the
     app.xlip_press(strip, strip.track.x as f64 + 400.0, 5.0);
     app.xlip_motion(strip.track.x as f64 + 420.0, 5.0);
     app.xlip_release();
-    let (a, b) = app.xlip.panel.as_ref().unwrap().mark.unwrap();
+    let (a, b) = app.xlip.panel.as_ref().unwrap().mark().unwrap();
     assert!((b - a - 0.005).abs() < 0.001, "{a} {b}");
     for _ in 0..12 {
         app.xlip_key(Key::Text("-".into()));
@@ -844,7 +918,7 @@ fn a_mark_pulled_past_the_edge_brings_more_of_the_clip() {
         app.step_xlip(1.0 / 60.0);
     }
     let p = app.xlip.panel.as_ref().unwrap();
-    let (now, mark) = (p.shown(&OF), p.mark.unwrap());
+    let (now, mark) = (p.shown(&OF), p.mark().unwrap());
     let gone = (now.0 - before.0) / now.length();
     assert!((gone - 0.35).abs() < 0.01 && (mark.1 - now.1).abs() < 0.01, "{gone} {now:?} {mark:?}");
     assert!(app.xlip_active());
@@ -852,7 +926,7 @@ fn a_mark_pulled_past_the_edge_brings_more_of_the_clip() {
         app.step_xlip(1.0 / 60.0);
     }
     let p = app.xlip.panel.as_ref().unwrap();
-    assert!(p.pull.is_none() && (p.mark.unwrap().1 - OF.length).abs() < 1e-6);
+    assert!(p.pull.is_none() && (p.mark().unwrap().1 - OF.length).abs() < 1e-6);
 }
 
 #[test]
@@ -882,7 +956,7 @@ fn a_part_picked_is_slowed_alone_and_picked_again_by_a_click() {
     assert!((edit_of(&app).length() - 33.0).abs() < 0.1 && edit_of(&app).speed == 1.0);
     // A click picks the part that is there.
     drag(&mut app, 0.2, 0.2);
-    assert_eq!(app.xlip.panel.as_ref().unwrap().mark, Some((0.0, 15.0)));
+    assert_eq!(app.xlip.panel.as_ref().unwrap().mark(), Some((0.0, 15.0)));
     drag(&mut app, 0.55, 0.55);
     app.xlip_act(Act::KeepOnly);
     let edit = edit_of(&app);
@@ -992,10 +1066,10 @@ fn an_edge_close_to_another_is_kept_to_and_one_further_off_is_not() {
     });
     // Seven of the strip's 1008 px are a fifth of a second.
     drag(&mut app, Act::Strip, 0.3, (15.0 - 0.15) / 30.0);
-    let mark = app.xlip.panel.as_ref().unwrap().mark.unwrap();
+    let mark = app.xlip.panel.as_ref().unwrap().mark().unwrap();
     assert!(mark.1 == 15.0 && (mark.0 - 9.0).abs() < 1e-6, "{mark:?}");
     drag(&mut app, Act::Strip, 0.3, (15.0 - 0.4) / 30.0);
-    let mark = app.xlip.panel.as_ref().unwrap().mark.unwrap();
+    let mark = app.xlip.panel.as_ref().unwrap().mark().unwrap();
     assert!((mark.1 - 14.6).abs() < 1e-6, "{mark:?}");
     // The picture looked at is one, and a handle does not keep to itself.
     app.xlip.panel.as_mut().unwrap().at = 6.0;
@@ -1011,10 +1085,10 @@ fn the_ruler_goes_somewhere_and_picks_nothing() {
     let mut app = app(1);
     app.xlip_act(Tab::Edit.act());
     drag(&mut app, Act::Strip, 0.2, 0.4);
-    let mark = app.xlip.panel.as_ref().unwrap().mark;
+    let mark = app.xlip.panel.as_ref().unwrap().mark();
     drag(&mut app, Act::Ruler, 0.6, 0.8);
     let p = app.xlip.panel.as_ref().unwrap();
-    assert!((p.at - 24.0).abs() < 1e-6 && p.mark == mark && mark.is_some());
+    assert!((p.at - 24.0).abs() < 1e-6 && p.mark() == mark && mark.is_some());
 }
 
 #[test]
@@ -1070,15 +1144,17 @@ fn a_clip_is_opened_to_edit_by_two_clicks_and_the_gear_closes_what_it_opened() {
 #[test]
 fn the_selected_clip_is_always_in_sight() {
     let mut app = app(60);
+    let content = shape(1600, Tab::Clips).content;
+    app.xlip.panel.as_mut().unwrap().grid = (content.w, content.h);
     for (key, n) in [(Key::Down, 12), (Key::Up, 5), (Key::End, 1), (Key::Up, 3), (Key::Home, 1)] {
         for _ in 0..n {
             app.xlip_key(key.clone());
         }
         let p = app.xlip.panel.as_mut().unwrap();
         p.pos.set(p.pos.target());
-        let sel = p.sel as u16;
+        let (sel, whole) = (p.sel as u16, p.rows().h);
         let card = hit(&app, Act::Card(sel));
-        assert_eq!(card.area.h, 130, "{key:?} {sel}");
+        assert_eq!(card.area.h, whole, "{key:?} {sel}");
     }
 }
 
@@ -1128,12 +1204,12 @@ fn the_exact_size_goes_up_to_the_clip_s_own_and_down_to_one() {
 fn what_a_copy_comes_to_is_written_clear_of_the_button() {
     let fonts = fonts();
     let mut p = panel(1);
-    p.note = "Copied".into();
+    p.sharing = true;
     for sw in [1024, 1280, 1600] {
-        for tab in TABS.into_iter().filter(|t| *t != Tab::Recorder) {
-            p.tab = tab;
+        for (tab, note) in [(Tab::Clips, "Copied"), (Tab::Edit, "Copied"), (Tab::Edit, "")] {
+            (p.tab, p.note) = (tab, note.into());
             let shape = shape(sw, tab);
-            let (items, _) = layout(&p, Rules::default(), None, shape, None, &fonts, 0);
+            let (items, hits) = layout(&p, Rules::default(), None, shape, None, &fonts, 0);
             let at = |what: &str| {
                 let place = |i: &crate::ui::scene::Item| match i {
                     crate::ui::scene::Item::Text { text, rect, .. } if text.contains(what) => Some(*rect),
@@ -1141,7 +1217,12 @@ fn what_a_copy_comes_to_is_written_clear_of_the_button() {
                 };
                 items.iter().find_map(place).unwrap()
             };
-            assert!(at("about ").bottom() <= at("Copied").y, "{sw} {tab:?}: {:?} {:?}", at("about "), at("Copied"));
+            let copy = hits.iter().find(|h| h.target == Target::Clip(Act::Copy)).unwrap().area;
+            if tab == Tab::Clips {
+                assert!(at("about ").bottom() <= at(note).y, "{sw}: {:?} {:?}", at("about "), at(note));
+            }
+            let said = at(if note.is_empty() { "about " } else { note });
+            assert!(said.bottom() <= copy.y, "{sw} {tab:?}: {said:?} {copy:?}");
         }
     }
 }

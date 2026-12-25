@@ -11,42 +11,28 @@ const STEPS: [f64; 12] = [1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.
 const MIDDLE_PX: f64 = 8.0;
 
 impl Panel {
-    /// All of the picture is shown, with the frame on it.
-    pub(super) fn frames(&self) -> bool {
-        self.tab == Tab::Picture && !self.large
-    }
-
     /// The size of what the player shows.
     pub(super) fn pictured(&self, of: &Source) -> (u32, u32) {
         if self.frames() { (of.w, of.h) } else { self.edit(of).size(of) }
     }
 
-    /// The part whose frame is set: the one picked, or the one that is there.
-    fn zoom_here_is(&self, edit: &Edit) -> Option<usize> {
-        let at = self.looked_at();
-        let picked = self.block.filter(|&k| k < edit.zooms.len());
-        picked.or_else(|| edit.zooms.iter().position(|z| (z.from..z.to).contains(&at)))
+    /// The part whose frame is set, where it is not all of the clip's.
+    fn zoomed(&self, edit: &Edit) -> Option<Zoom> {
+        edit.zooms.get(self.block(Sort::Zooms)?).copied()
     }
 
     /// The frame to be seen now.
     fn framed(&self, edit: &Edit, of: &Source) -> Area {
-        match self.block.and_then(|k| edit.zooms.get(k)).filter(|_| !self.playing) {
-            Some(zoom) => edit.area(zoom, of),
-            None => edit.seen(of, self.looked_at()),
-        }
-    }
-
-    /// The part that is seen is the one meant.
-    fn pick_here(&mut self) {
-        if let Some(of) = self.source().filter(|_| self.block.is_none()) {
-            self.block = self.zoom_here_is(&self.edit(&of));
+        match self.zoomed(edit) {
+            _ if self.playing => edit.seen(of, self.looked_at()),
+            Some(zoom) => edit.area(&zoom, of),
+            None => edit.base(of),
         }
     }
 
     /// What is held of it.
     pub(super) fn grab_frame(&mut self, act: Act, x: f64, y: f64) -> Option<Hold> {
         let of = self.source()?;
-        self.pick_here();
         let edit = self.edit(&of);
         let area = self.framed(&edit, &of);
         Some(match act {
@@ -65,7 +51,7 @@ impl Panel {
 
     /// Puts it about `middle`, `by` closer than the largest.
     fn put_frame(&mut self, middle: (f64, f64), by: f64) {
-        let block = self.block;
+        let block = self.block(Sort::Zooms);
         self.change(|e, of| {
             let all = (of.w as f64, of.h as f64);
             let by = by.clamp(1.0, CLOSEST);
@@ -86,7 +72,7 @@ impl Panel {
     /// How much closer it is, and the size it has at once.
     fn closeness(&self, of: &Source) -> (f64, (f64, f64)) {
         let edit = self.edit(of);
-        let by = self.block.and_then(|k| edit.zooms.get(k)).map_or(edit.frame.by, |z| z.by);
+        let by = self.zoomed(&edit).map_or(edit.frame.by, |z| z.by);
         let area = self.framed(&edit, of);
         (by, (area.w * by, area.h * by))
     }
@@ -119,7 +105,6 @@ impl Panel {
     /// Closer, or further away, by so many steps of the wheel.
     pub(super) fn wheel_frame(&mut self, steps: i32) {
         let Some(of) = self.source() else { return };
-        self.pick_here();
         let (by, _) = self.closeness(&of);
         let middle = self.framed(&self.edit(&of), &of).middle();
         self.put_frame(middle, by * 1.08f64.powi(steps));
@@ -154,28 +139,29 @@ impl AppState {
         let Some(of) = p.source() else { return };
         match act {
             Act::Shape(k) => {
-                p.block = None;
+                p.pick = Pick::Frame;
                 p.change(|e, _| e.frame.shape = k);
             }
             Act::Whole => {
-                p.block = None;
+                p.pick = Pick::Frame;
                 p.change(|e, _| e.frame.whole = !e.frame.whole);
             }
             Act::FrameBy(up) => {
-                p.pick_here();
                 let (by, _) = p.closeness(&of);
                 let to = if up { STEPS.into_iter().find(|s| *s > by + 1e-6) } else { STEPS.into_iter().rev().find(|s| *s < by - 1e-6) };
                 let middle = p.framed(&p.edit(&of), &of).middle();
                 p.put_frame(middle, to.unwrap_or(by));
             }
             Act::Ease(up) => {
-                let k = p.block;
+                let k = p.block(Sort::Zooms);
                 p.change(|e, _| {
                     if let Some(zoom) = k.and_then(|k| e.zooms.get_mut(k)) {
                         zoom.ease = stepped(&EASES, Some(zoom.ease), up).unwrap_or(0);
                     }
                 });
             }
+            Act::Crop => p.pick = if p.pick == Pick::Frame { Pick::Nothing } else { Pick::Frame },
+            Act::AddZoom => p.add_block(Sort::Zooms, p.at, None),
             Act::BlockGone => p.remove_block(),
             _ => {}
         }
@@ -209,7 +195,7 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
         }
     }
     // All of it is seen: there is nothing to be pulled.
-    if !(edit.is_whole() && p.zoom_here_is(&edit).is_none()) {
+    if !(edit.is_whole() && p.zoomed(&edit).is_none()) {
         for (k, (cx, cy)) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].into_iter().enumerate() {
             let act = Act::FrameCorner(k as u8);
             let d = if page.over(act) { 14 } else { 10 };
@@ -228,7 +214,8 @@ mod tests {
 
     fn framing(shape: u8) -> AppState {
         let mut app = app(1);
-        app.xlip_act(Tab::Picture.act());
+        app.xlip_act(Tab::Edit.act());
+        app.xlip_act(Act::Crop);
         app.xlip_act(Act::Shape(shape));
         app
     }
@@ -276,18 +263,20 @@ mod tests {
     #[test]
     fn a_part_has_a_frame_of_its_own() {
         let mut app = framing(0);
-        app.xlip.panel.as_mut().unwrap().add_block(5.0, Some(10.0));
+        app.xlip.panel.as_mut().unwrap().add_block(Sort::Zooms, 5.0, Some(10.0));
         pull(&mut app, Act::Frame, -0.25, 0.0);
         app.xlip_act(Act::FrameBy(true));
         let edit = edit_of(&app);
         assert!(edit.frame == Default::default() && edit.zooms[0].x < 0.4 && edit.zooms[0].by == 2.5, "{edit:?}");
         app.xlip_key(Key::Escape);
-        assert!(app.xlip.panel.as_ref().unwrap().block.is_none() && app.xlip.panel.as_ref().unwrap().tab == Tab::Picture);
-        // A press on its frame, while it is seen, picks it again.
+        assert!(!app.xlip.panel.as_ref().unwrap().frames(), "the player shows what is made again");
+        // That of all of it is another, wherever one looks.
         app.xlip.panel.as_mut().unwrap().at = 7.0;
-        pull(&mut app, Act::Frame, 0.0, 0.1);
-        assert_eq!(app.xlip.panel.as_ref().unwrap().block, Some(0));
-        assert!(edit_of(&app).zooms[0].y > 0.55 && edit_of(&app).frame == Default::default());
+        app.xlip_act(Act::Crop);
+        app.xlip_act(Act::Shape(3));
+        pull(&mut app, Act::Frame, 0.1, 0.0);
+        let now = edit_of(&app);
+        assert!(now.zooms == edit.zooms && now.frame.x > 0.55, "{now:?}");
     }
 
     #[test]
@@ -303,7 +292,7 @@ mod tests {
         let mut app = framing(2);
         let of = OF;
         assert_eq!(app.xlip.panel.as_ref().unwrap().pictured(&of), (2560, 1600));
-        app.xlip_act(Tab::Edit.act());
+        app.xlip_act(Act::Crop);
         assert_eq!(app.xlip.panel.as_ref().unwrap().pictured(&of), (900, 1600));
         let r = hit(&app, Act::Player).area;
         assert!((r.w as f64 / r.h as f64 - 0.5625).abs() < 0.02, "{r:?}");

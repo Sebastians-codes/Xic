@@ -204,7 +204,7 @@ impl AppState {
     /// next, or comes once more.
     fn put_part(&mut self, act: Act) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
-        let (Some((path, own)), Some(of), Some(mark)) = (p.own(), p.source(), p.mark) else {
+        let (Some((path, own)), Some(of), Some(mark)) = (p.own(), p.source(), p.mark()) else {
             return self.xlip_note("Click a part first, or drag over one");
         };
         let edit = p.edit(&of);
@@ -219,7 +219,7 @@ impl AppState {
         let first = matches!(act, Act::Swap(later) if edit.beside(mark, later).is_none());
         match there {
             Some((a, b)) => {
-                (p.mark, p.cut) = (Some((a, b)), None);
+                p.pick = Pick::Part(a, b);
                 self.go_to(a);
             }
             None if first => self.xlip_note("There is nothing to change places with"),
@@ -294,27 +294,6 @@ pub fn number(page: &mut Page, (x, y): (u32, u32), k: usize) {
     page.text(at, &k.to_string(), N::on_accent(), 12.0, HAlign::Center);
 }
 
-/// On the strip, whose each part is; nothing where all are of one clip.
-pub fn names(page: &mut Page, edit: &Edit, part: impl Fn(f64, f64) -> Rect) {
-    if edit.shots.windows(2).all(|s| s[0].path == s[1].path) {
-        return;
-    }
-    let mut start = 0.0;
-    for shot in &edit.shots {
-        let at = part(start, start + shot.lasts());
-        start += shot.lasts();
-        // Clear of the mark where they meet.
-        let room = at.w.saturating_sub(24);
-        let name = title(&shot.path).0;
-        let w = (page.fonts.measure(Family::Sans, &name, 11.0, 0.0) + 14).min(room);
-        if w >= 34 {
-            let tag = Rect::new(at.x + 12, at.y + 5, w, 17);
-            page.panel(tag, [0, 0, 0, 170], 8.0);
-            page.text(Rect::new(tag.x + 6, tag.y, tag.w - 10, tag.h), &name, [255, 255, 255, 225], 11.0, HAlign::Center);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::{app, hit, OF};
@@ -384,15 +363,15 @@ mod tests {
         let on = hit(&app, Act::Strip);
         app.xlip_press(on, on.track.x as f64 + on.track.w as f64 * 0.5, on.area.y as f64 + 40.0);
         app.xlip_release();
-        assert_eq!(app.xlip.panel.as_ref().unwrap().mark, Some((30.0, 60.0)));
+        assert_eq!(app.xlip.panel.as_ref().unwrap().mark(), Some((30.0, 60.0)));
         app.xlip_act(Act::Swap(false));
         let (p, edit, _) = now(&app);
-        assert_eq!((p.mark, p.at, &edit.shots[0].path), (Some((0.0, 30.0)), 0.0, &p.clips[1].path));
+        assert_eq!((p.mark(), p.at, &edit.shots[0].path), (Some((0.0, 30.0)), 0.0, &p.clips[1].path));
         app.xlip_key(Key::Text("<".into()));
         assert!(app.xlip.panel.as_ref().unwrap().note.contains("nothing to change places"));
         app.xlip_key(Key::Text("d".into()));
         let (p, edit, of) = now(&app);
-        assert_eq!((p.mark, edit.shots.len(), of.length), (Some((30.0, 60.0)), 4, 120.0));
+        assert_eq!((p.mark(), edit.shots.len(), of.length), (Some((30.0, 60.0)), 4, 120.0));
     }
 
     #[test]

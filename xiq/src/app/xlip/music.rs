@@ -1,16 +1,14 @@
-//! Music under the clip: a lane for it below the tracks, and the user's songs
-//! to choose one from, beside the player.
+//! Music under the clip: the user's songs to choose one from, beside the
+//! player, each to be listened to first, and what one sounds like on its lane.
 
-use super::actions::{button, stepper, tenths, Thing};
 use super::view::{Page, Shape};
 use super::*;
-use crate::services::xlip::song::{File, Song, FADES, MOST};
+use crate::services::xlip::song::{File, FADES, MOST};
 use crate::ui::render::film::Bars;
+use crate::ui::render::path::Icon;
 use crate::ui::scene::{HAlign, Item};
 
 const ROW: u32 = 30;
-/// A lane of music at its highest, with what is around it.
-pub const HIGH: u32 = 56;
 
 /// The songs, while one is chosen.
 #[derive(Debug, Default)]
@@ -23,6 +21,8 @@ pub struct Choosing {
     at: usize,
     /// It is being looked at, to be put there.
     asked: Option<PathBuf>,
+    /// The one that is listened to, and whose turn at the player that is.
+    heard: Option<(PathBuf, u64)>,
 }
 
 impl Choosing {
@@ -49,13 +49,18 @@ impl Choosing {
 
 impl Panel {
     fn change_song(&mut self, change: impl FnOnce(&mut Edit, usize)) {
-        if let Some(k) = self.block.filter(|_| self.tab == Tab::Sound) {
+        if let Some(k) = self.block(Sort::Songs) {
             self.change(|e, _| {
                 if k < e.songs.len() {
                     change(e, k);
                 }
             });
         }
+    }
+
+    /// Whether a song is listened to before it is chosen.
+    pub(super) fn listens(&self) -> bool {
+        self.choosing.as_ref().is_some_and(|c| c.heard.as_ref().is_some_and(|h| h.1 == self.turn))
     }
 
     /// The user's songs were looked for.
@@ -74,7 +79,7 @@ impl Panel {
             self.change(|e, of| put = e.add_song(path, length, place, of));
         }
         match put {
-            Some(_) => (self.block, self.part, self.choosing) = (put, None, None),
+            Some(k) => (self.pick, self.choosing) = (Pick::Block(Sort::Songs, k), None),
             None => {
                 self.note = if length.is_none() { "That file cannot be played" } else { "There is no room for another song" }.into();
                 self.choosing.iter_mut().for_each(|c| c.asked = None);
@@ -86,14 +91,14 @@ impl Panel {
 impl AppState {
     /// One is to be chosen, to begin at `place` in the clip.
     pub(super) fn choose_song(&mut self, place: f64) {
-        self.show_tab(Tab::Sound);
+        self.show_tab(Tab::Edit);
         self.pause();
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let Some(of) = p.source() else { return };
         if p.edit(&of).songs.len() >= MOST {
             return self.xlip_note(&format!("No more than {MOST} songs fit under one clip"));
         }
-        (p.block, p.part) = (None, None);
+        p.pick = Pick::Nothing;
         p.note.clear();
         p.choosing = Some(Choosing { place, ..Default::default() });
         if let Some(w) = &self.xlip.worker {
@@ -102,6 +107,10 @@ impl AppState {
     }
 
     pub(super) fn song_act(&mut self, act: Act) {
+        if matches!(act, Act::NoMusic | Act::Song(_)) {
+            // What was listened to is over.
+            self.pause();
+        }
         if act == Act::AddMusic {
             let at = self.xlip.panel.as_ref().map_or(0.0, |p| p.at);
             return self.choose_song(at);
@@ -115,6 +124,20 @@ impl AppState {
                 (choosing.at, choosing.asked) = (k as usize, Some(path.clone()));
                 if let Some(w) = &self.xlip.worker {
                     w.song(path);
+                }
+            }
+            Act::Listen(k) => {
+                let Some(choosing) = p.choosing.as_mut() else { return };
+                let Some(path) = choosing.shown().get(k as usize).map(|f| f.path.clone()) else { return };
+                let again = choosing.heard.take_if(|h| h.0 == path && h.1 == p.turn).is_some();
+                choosing.at = k as usize;
+                if again {
+                    return self.pause();
+                }
+                if let Some(w) = &self.xlip.worker {
+                    p.turn = w.listen(path.clone());
+                    choosing.heard = Some((path, p.turn));
+                    (p.seek, p.seeking) = (None, None);
                 }
             }
             Act::SongLevel(up) => {
@@ -151,6 +174,10 @@ impl AppState {
             Key::BackAll => choosing.write(String::clear),
             Key::Up => choosing.go(-1),
             Key::Down => choosing.go(1),
+            Key::Right => {
+                let k = choosing.at.min(u16::MAX as usize) as u16;
+                self.xlip_act(Act::Listen(k));
+            }
             Key::PageUp => choosing.go(-8),
             Key::PageDown => choosing.go(8),
             Key::Enter => {
@@ -165,7 +192,7 @@ impl AppState {
 }
 
 /// The songs, in the column beside the player.
-pub fn column(page: &mut Page, choosing: &Choosing, note: &str, r: Rect) {
+pub fn column(page: &mut Page, choosing: &Choosing, (note, turn): (&str, u64), r: Rect) {
     page.text(Rect::new(r.x, r.y, r.w - 90, 28), "Add music", N::fg(), 18.0, HAlign::Left);
     page.button(Rect::new(r.right() - 80, r.y, 80, 28), "Cancel", Act::NoMusic, false);
     let field = Rect::new(r.x, r.y + 38, r.w, 32);
@@ -197,30 +224,18 @@ pub fn column(page: &mut Page, choosing: &Choosing, note: &str, r: Rect) {
         let from = if asked { "Reading\u{2026}" } else { &file.folder };
         let w = (page.fonts.measure(Family::Sans, from, 11.0, 0.0) + 4).min(line.w / 3);
         page.text(Rect::new(line.right() - 10 - w, line.y, w, line.h), from, soft, 11.0, HAlign::Right);
-        page.text(Rect::new(line.x + 10, line.y, line.w - 30 - w, line.h), &file.name, ink, 13.0, HAlign::Left);
-        page.hit(line, line, act);
+        // To hear it before it is taken.
+        let listen = Act::Listen(k.min(u16::MAX as usize) as u16);
+        let ear = Rect::new(line.x, line.y, 30, line.h);
+        let heard = choosing.heard.as_ref().is_some_and(|h| h.0 == file.path && h.1 == turn);
+        let icon = if heard { Icon::Pause } else { Icon::Play };
+        page.items.push(Item::Icon { rect: Rect::new(ear.x + 10, ear.y + 8, 12, 12), icon, color: if page.over(listen) || heard { ink } else { soft } });
+        page.hit(ear, ear, listen);
+        page.text(Rect::new(ear.right(), line.y, line.w - 50 - w, line.h), &file.name, ink, 13.0, HAlign::Left);
+        page.hit(Rect::new(ear.right(), line.y, line.w - ear.w, line.h), line, act);
     }
-    let count = if shown.len() > room { format!("{} songs, newest first", shown.len()) } else { String::new() };
+    let count = if shown.is_empty() { String::new() } else { "\u{25b6} or the right arrow plays one first".into() };
     page.text(Rect::new(r.x, r.bottom() - 20, r.w, 20), if note.is_empty() { &count } else { note }, N::dim(), 12.0, HAlign::Left);
-}
-
-/// What is before the lane, in `r`.
-pub fn head(page: &mut Page, r: Rect) {
-    page.text(Rect::new(r.x + 30, r.y, 100, r.h), "Music", N::fg(), 12.0, HAlign::Left);
-    page.button(Rect::new(r.right() - 116, r.y + (r.h - 24) / 2, 100, 24), "Add music", Act::AddMusic, false);
-}
-
-/// What the picked `song` sounds like, and what can be done about it.
-pub fn things<'a>(song: &Song) -> Vec<Thing<'a>> {
-    let name = song.name();
-    let skip = song.skip.round() as u64;
-    vec![
-        (170, Box::new(move |page, r| page.text(Rect::new(r.x + 8, r.y, r.w - 8, r.h), &name, N::fg(), 13.0, HAlign::Left))),
-        stepper(168, "VOLUME", format!("{}%", song.volume), Act::SongLevel),
-        stepper(176, "STARTS AT", format!("{}:{:02}", skip / 60, skip % 60), Act::SongSkip),
-        stepper(136, "FADE", tenths(song.fade), Act::SongFade),
-        button(80, "Remove", Act::BlockGone, false),
-    ]
 }
 
 /// What the song `k` sounds like, on its block `at`.
@@ -247,6 +262,14 @@ pub fn wave(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, k: usize, at
     });
     let bars = Bars { from: 0.0, wide: WIDE as f32, each: each.collect() };
     page.items.push(Item::Bars { rect: Rect::new(at.x, at.y + 2, at.w, at.h - 4), bars });
+}
+
+#[cfg(test)]
+impl Choosing {
+    /// As if that song were listened to.
+    pub(super) fn listened(&mut self, path: &str, turn: u64) {
+        self.heard = Some((path.into(), turn));
+    }
 }
 
 #[cfg(test)]
@@ -291,8 +314,25 @@ mod tests {
         let songs = edit_of(&app).songs;
         assert_eq!((songs.len(), songs[0].name().as_str(), songs[0].from, songs[0].to), (1, "Drive Home", 10.0, 18.0));
         let p = app.xlip.panel.as_ref().unwrap();
-        assert!(p.choosing.is_none() && p.block == Some(0) && p.tab == Tab::Sound);
+        assert!(p.choosing.is_none() && p.pick == Pick::Block(Sort::Songs, 0) && p.tab == Tab::Edit);
         app.xlip_key(Key::Undo);
+        assert!(edit_of(&app).songs.is_empty());
+    }
+
+    #[test]
+    fn one_is_listened_to_until_it_is_pressed_again() {
+        let mut app = choosing();
+        let turn = app.xlip.panel.as_ref().unwrap().turn;
+        app.xlip.panel.as_mut().unwrap().choosing.as_mut().unwrap().listened("/Downloads/Drive Home.mp3", turn);
+        let hears = |app: &AppState| app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().heard.is_some();
+        // (Without a worker no other begins.)
+        app.xlip_act(Act::Listen(0));
+        assert!(hears(&app));
+        let at = |app: &AppState| app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().shown().iter().position(|f| f.name == "Drive Home").unwrap() as u16;
+        let there = at(&app);
+        app.xlip_act(Act::Listen(there));
+        assert!(!hears(&app) && !app.xlip.panel.as_ref().unwrap().listens());
+        // Nothing was chosen by that.
         assert!(edit_of(&app).songs.is_empty());
     }
 
@@ -304,14 +344,14 @@ mod tests {
         let p = app.xlip.panel.as_ref().unwrap();
         assert!(!p.note.is_empty() && p.choosing.as_ref().is_some_and(|c| c.asked.is_none()));
         app.xlip_key(Key::Escape);
-        assert!(app.xlip.panel.as_ref().is_some_and(|p| p.choosing.is_none() && p.tab == Tab::Sound));
+        assert!(app.xlip.panel.as_ref().is_some_and(|p| p.choosing.is_none() && p.tab == Tab::Edit));
     }
 
     #[test]
     fn a_click_on_its_lane_asks_for_one_there_and_one_that_is_there_is_picked() {
         let mut app = app(1);
-        app.xlip_act(Tab::Sound.act());
-        pull(&mut app, Act::Blocks, 5.0, 5.0);
+        app.xlip_act(Tab::Edit.act());
+        pull(&mut app, Act::Blocks(Sort::Songs), 5.0, 5.0);
         let place = app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().place;
         assert!((place - 5.0).abs() < 0.1, "{place}");
         app.xlip.panel.as_mut().unwrap().songs_found(vec![file("a", "Music")]);
@@ -323,11 +363,11 @@ mod tests {
         app.xlip_act(Act::SongFade(false));
         let song = edit_of(&app).songs[0].clone();
         assert_eq!((song.volume, song.skip, song.fade), (65, 1.0, 5));
-        pull(&mut app, Act::BlockEnd(0, false), song.to, 15.0);
-        pull(&mut app, Act::Block(0), 8.0, 11.0);
+        pull(&mut app, Act::BlockEnd(Sort::Songs, 0, false), song.to, 15.0);
+        pull(&mut app, Act::Block(Sort::Songs, 0), 8.0, 11.0);
         let moved = edit_of(&app).songs[0].clone();
         assert!((moved.from - 8.0).abs() < 0.2 && (moved.to - 18.0).abs() < 0.2 && moved.skip == 1.0, "{moved:?}");
-        pull(&mut app, Act::BlockEnd(0, true), moved.from, 10.0);
+        pull(&mut app, Act::BlockEnd(Sort::Songs, 0, true), moved.from, 10.0);
         assert!((edit_of(&app).songs[0].skip - 3.0).abs() < 0.2);
         app.xlip_key(Key::Delete);
         assert!(edit_of(&app).songs.is_empty());

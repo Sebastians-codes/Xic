@@ -7,6 +7,7 @@ pub mod film;
 pub mod frame;
 pub mod join;
 pub mod keep;
+mod pulled;
 pub mod shots;
 pub mod song;
 pub mod sound;
@@ -31,6 +32,7 @@ use film::Stills;
 use keep::Kept;
 use sound::{Gains, Player, Waves};
 use stage::{Program, Stage};
+use voice::Voice;
 
 /// A clip's still, in the shape of most screens.
 pub const STILL: (u32, u32) = (512, 320);
@@ -284,10 +286,12 @@ pub struct Play {
 }
 
 /// What the player is asked for.
-pub struct Wanted {
-    what: Play,
+pub enum Wanted {
+    Clip(Play),
     /// The picture there and nothing more.
-    only_one: bool,
+    Picture(Play),
+    /// A song, by itself.
+    Song(PathBuf),
 }
 
 pub struct Worker {
@@ -406,7 +410,13 @@ impl Worker {
     /// for before. Returns the turn its pictures are of.
     pub fn play(&self, what: Play, only_one: bool) -> u64 {
         self.gains.set(&what.edit.gains());
-        self.stage.ask(Wanted { what, only_one })
+        self.stage.ask(if only_one { Wanted::Picture(what) } else { Wanted::Clip(what) })
+    }
+
+    /// The song at `path` is heard in place of what plays.
+    pub fn listen(&self, path: PathBuf) -> u64 {
+        self.gains.set(&[Voice::default()]);
+        self.stage.ask(Wanted::Song(path))
     }
 
     /// Makes a copy of `path` as `edit` says; one at a time.
@@ -451,8 +461,18 @@ const LAG: Duration = Duration::from_millis(60);
 
 /// Plays what is `wanted`, until it is over or something else is.
 fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains, tell: &Tell) {
-    let Wanted { what: Play { path, of, edit, at, size, quiet }, only_one } = wanted;
     let still_wanted = || stage.wants(turn);
+    let only_one = matches!(wanted, Wanted::Picture(_));
+    let Play { path, of, edit, at, size, quiet } = match wanted {
+        Wanted::Clip(what) | Wanted::Picture(what) => what,
+        Wanted::Song(path) => {
+            if let Some(player) = song::alone(&path).and_then(|(of, edit)| Player::new(stage, turn, &path, &edit, &of, 0.0)) {
+                player.play(gains, Some, still_wanted);
+            }
+            tell.say(Done::Played { turn });
+            return;
+        }
+    };
     if only_one {
         let whole = |b: &Vec<u8>| b.len() == (size.0 * size.1 * 4) as usize;
         // Of what is seen then, in the shape of `size`.

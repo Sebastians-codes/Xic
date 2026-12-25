@@ -3,10 +3,9 @@
 
 use std::sync::Arc;
 
-use super::actions::{button, stepper, tenths, Thing};
 use super::view::Page;
 use super::*;
-use crate::services::xlip::title::{self, Drawn, Looks, Text, COLOURS, LONGEST, LOOKS, SIZES};
+use crate::services::xlip::title::{self, Drawn, Looks, Text, COLOURS, LONGEST, SIZES};
 use crate::ui::scene::HAlign;
 
 /// Its middle this near to the picture's is meant to be there.
@@ -70,7 +69,7 @@ impl Panel {
         let mut puts = Vec::new();
         for (k, (text, looks)) in edit.texts.iter().zip(all).enumerate() {
             // The one worked on is there, however little of it is just now.
-            let works = self.tab == Tab::Text && self.block == Some(k) && !self.playing;
+            let works = self.tab == Tab::Edit && self.block(Sort::Texts) == Some(k) && !self.playing;
             let there = if works && (text.from..=text.to).contains(&at) { 1.0 } else { text.there(at) };
             if there <= 0.0 {
                 continue;
@@ -110,7 +109,7 @@ impl Panel {
 
     /// Changes the text that is picked.
     pub(super) fn change_text(&mut self, change: impl FnOnce(&mut Text)) {
-        let k = self.block.filter(|_| self.tab == Tab::Text);
+        let k = self.block(Sort::Texts);
         self.change(|e, _| {
             if let Some(text) = k.and_then(|k| e.texts.get_mut(k)) {
                 change(text);
@@ -120,7 +119,7 @@ impl Panel {
 
     pub(super) fn text(&self) -> Option<Text> {
         let of = self.source()?;
-        self.edit(&of).texts.get(self.block.filter(|_| self.tab == Tab::Text)?).cloned()
+        self.edit(&of).texts.get(self.block(Sort::Texts)?).cloned()
     }
 
     /// No more is written; nothing is left of one with nothing in it.
@@ -130,17 +129,39 @@ impl Panel {
         }
     }
 
+    /// With something else than what is written pressed, that is done, and what
+    /// is pressed may be called something else for it.
+    pub(super) fn wrote(&mut self, act: Act) -> Act {
+        let of_text = matches!(act, Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) | Act::Title(_) | Act::TitleCorner(_));
+        let (Some(_), Some(now), false) = (self.writing, self.block(Sort::Texts), of_text) else { return act };
+        let on_lane = match act {
+            Act::Block(Sort::Texts, k) | Act::BlockEnd(Sort::Texts, k, _) => Some(k as usize),
+            _ => None,
+        };
+        if on_lane == Some(now) {
+            return act;
+        }
+        let gone = self.text().is_some_and(|t| t.is_blank());
+        self.end_writing();
+        let less = |k: u8| if gone && k as usize > now { k - 1 } else { k };
+        match act {
+            Act::Block(Sort::Texts, k) => Act::Block(Sort::Texts, less(k)),
+            Act::BlockEnd(Sort::Texts, k, start) => Act::BlockEnd(Sort::Texts, less(k), start),
+            _ => act,
+        }
+    }
+
     /// The text `k` is taken hold of, or its corner.
     pub(super) fn grab_title(&mut self, act: Act, r: Rect, x: f64, y: f64) -> Option<Hold> {
         let (Act::Title(k) | Act::TitleCorner(k)) = act else { return None };
-        let (mut k, was) = (k as usize, self.block);
+        let (mut k, was) = (k as usize, self.block(Sort::Texts));
         let again = was == Some(k);
         if !again {
             let before = self.text().is_some_and(|t| t.is_blank()) && self.writing.is_some();
             self.end_writing();
             k -= usize::from(before && was.is_some_and(|was| was < k));
         }
-        self.block = Some(k);
+        self.pick = Pick::Block(Sort::Texts, k);
         let text = self.text()?;
         let (mx, my) = (r.x as f64 + text.x * r.w as f64, r.y as f64 + text.y * r.h as f64);
         Some(match act {
@@ -180,15 +201,15 @@ impl AppState {
 
     pub(super) fn text_act(&mut self, act: Act) {
         if act == Act::AddText {
-            self.show_tab(Tab::Text);
+            self.show_tab(Tab::Edit);
             self.xlip.panel.iter_mut().for_each(Panel::end_writing);
         }
         let Some(p) = self.xlip.panel.as_mut() else { return };
         match act {
             Act::AddText => {
-                p.block = None;
-                p.add_block(p.at, None);
-                p.writing = p.block.map(|_| true);
+                p.pick = Pick::Nothing;
+                p.add_block(Sort::Texts, p.at, None);
+                p.writing = p.block(Sort::Texts).map(|_| true);
             }
             Act::Write => p.writing = if p.writing.is_some() { None } else { Some(false) },
             Act::TextSize(up) => p.change_text(|t| t.size = stepped(&SIZES, Some(t.size), up).unwrap_or(SIZES[0])),
@@ -243,38 +264,22 @@ impl AppState {
     }
 }
 
-/// What can be done to `text`.
-pub fn things<'a>(p: &Panel, text: &Text) -> Vec<Thing<'a>> {
-    let written = text.text.replace('\n', " ");
-    let shown = if p.writing.is_some() { format!("{written}\u{2502}") } else { written };
-    let writes = p.writing.is_some();
-    let field: Thing = (
-        150,
-        Box::new(move |page, r| {
-            page.panel(r, if writes { N::field_tint() } else if page.over(Act::Write) { N::press_tint() } else { N::track() }, 8.0);
-            // The end of it is where one writes.
-            let mut end = shown.as_str();
-            while page.fonts.measure(Family::Sans, end, 13.0, 0.0) > r.w - 16 {
-                let Some((k, _)) = end.char_indices().nth(1) else { break };
-                end = &end[k..];
-            }
-            page.text(Rect::new(r.x + 8, r.y, r.w - 12, r.h), if writes { end } else { &shown }, N::fg(), 13.0, HAlign::Left);
-            page.hit(r, r, Act::Write);
-        }),
-    );
-    let looks: Vec<_> = LOOKS.iter().enumerate().map(|(k, l)| (l.to_string(), Some(Act::TextLook(k as u8)))).collect();
-    let (look, colour) = (text.look as usize, text.colour);
-    vec![
-        field,
-        stepper(124, "SIZE", text.size.to_string(), Act::TextSize),
-        (LOOKS.len() as u32 * 60, Box::new(move |page, r| page.choices(r, &looks, Some(look)))),
-        (COLOURS.len() as u32 * 24, Box::new(move |page, r| colours(page, r, colour))),
-        stepper(130, "FADE", tenths(text.fade), Act::TextFade),
-        button(72, "Remove", Act::BlockGone, false),
-    ]
+/// What `text` says, to be changed by a press.
+pub fn field(page: &mut Page, p: &Panel, text: &Text, r: Rect) {
+    let (written, writes) = (text.text.replace('\n', " "), p.writing.is_some());
+    let shown = if writes { format!("{written}\u{2502}") } else { written };
+    page.panel(r, if writes { N::field_tint() } else if page.over(Act::Write) { N::press_tint() } else { N::track() }, 8.0);
+    // The end of it is where one writes.
+    let mut end = shown.as_str();
+    while page.fonts.measure(Family::Sans, end, 13.0, 0.0) > r.w - 16 {
+        let Some((k, _)) = end.char_indices().nth(1) else { break };
+        end = &end[k..];
+    }
+    page.text(Rect::new(r.x + 8, r.y, r.w - 12, r.h), if writes { end } else { &shown }, N::fg(), 13.0, HAlign::Left);
+    page.hit(r, r, Act::Write);
 }
 
-fn colours(page: &mut Page, r: Rect, now: u8) {
+pub fn colours(page: &mut Page, r: Rect, now: u8) {
     let each = r.w / COLOURS.len() as u32;
     for (k, [red, green, blue]) in COLOURS.into_iter().enumerate() {
         let act = Act::TextColour(k as u8);
@@ -305,7 +310,7 @@ pub fn draw(page: &mut Page, p: &Panel, r: Rect) {
     // The last one is on top: it is the one that is hit.
     for (k, at) in boxes.into_iter().rev() {
         let (act, corner) = (Act::Title(k as u8), Act::TitleCorner(k as u8));
-        let picked = p.block == Some(k);
+        let picked = p.block(Sort::Texts) == Some(k);
         if picked || page.over(act) || page.over(corner) {
             let color = if picked { N::accent() } else { [255, 255, 255, 150] };
             for side in [Rect::new(at.x, at.y, at.w, 1), Rect::new(at.x, at.bottom() - 1, at.w, 1), Rect::new(at.x, at.y, 1, at.h), Rect::new(at.right() - 1, at.y, 1, at.h)] {
@@ -375,7 +380,7 @@ mod tests {
             app.xlip_key(Key::BackAll);
             assert_eq!(edit_of(&app).texts.len(), 1);
             app.xlip_key(leave);
-            assert!(edit_of(&app).texts.is_empty() && app.xlip.panel.as_ref().unwrap().tab == Tab::Text);
+            assert!(edit_of(&app).texts.is_empty() && app.xlip.panel.as_ref().unwrap().tab == Tab::Edit);
         }
     }
 
@@ -390,9 +395,9 @@ mod tests {
             assert_eq!(seen(&mut app) != dark, there, "{at}");
         }
         let p = app.xlip.panel.as_mut().unwrap();
-        (p.at, p.tab, p.block) = (12.0, Tab::Picture, None);
+        (p.at, p.pick) = (12.0, Pick::Frame);
         assert!(seen(&mut app) == dark);
-        app.xlip.panel.as_mut().unwrap().tab = Tab::Edit;
+        app.xlip.panel.as_mut().unwrap().pick = Pick::Nothing;
         assert!(seen(&mut app) != dark);
     }
 

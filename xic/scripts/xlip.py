@@ -18,44 +18,49 @@ import e2e  # noqa: E402
 REPO = os.path.realpath(f"{os.path.dirname(os.path.abspath(__file__))}/../..")
 XIQ = os.environ.get("XLIP_XIQ") or f"{REPO}/xiq/target/release/xiq"
 ESCAPE, DELETE, HOME, ONE, ZERO, F = 1, 111, 102, 2, 11, 33
-# The panel's top left on KWin's screen; its places are the tests' of xiq, at
-# the size KWin's window of xic gives it.
-PANEL = (420, 192)
+# The panel's top left on KWin's screen, and its places, which the preview of
+# xiq's tests says with XIQ_PLACES=1 XIQ_SCREEN=1280x800 XIQ_PLACE=0.
+PANEL = (328, 198)
 
 
 def at(x, y):
     return PANEL[0] + x, PANEL[1] + y
 
 
-PLAYER, TERMINAL = at(876, 234), (700, 168)
-STAR, YES = at(1031, 308), at(962, 672)
-# On the row over the timeline: with nothing picked, and with a cut in the
-# middle picked.
-TWICE_AS_FAST, FADE = at(364, 528), at(425, 528)
-UNDO, REDO = at(798, 40), at(867, 40)
+PLAYER, TERMINAL = at(1030, 200), (700, 168)
+STAR, YES = at(1215, 346), at(1130, 672)
+# Beside the editor's player: with nothing picked, with a cut, and with the
+# frame of the whole.
+TWICE_AS_FAST, FADE, TALL = at(1168, 138), at(1032, 138), at(1088, 138)
+UNDO, REDO = at(982, 40), at(1052, 40)
 # Under the gear.
-RECORD, KEY, MORE_DAYS, YES_RULE = at(820, 133), at(755, 179), at(828, 517), at(627, 644)
-RECORD_NOW = at(580, 409)
+RECORD, KEY, MORE_DAYS, YES_RULE = at(912, 133), at(847, 179), at(920, 517), at(719, 644)
+RECORD_NOW = at(672, 409)
 DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
 TILE = (800, 700)
-NEXT_CARD = at(360, 165)
+NEXT_CARD = at(420, 165)
 CTRL = 29
 F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 B, J, P, T = 48, 36, 25, 20
-# On the row over the timeline of the Picture tab, the lane of the Text tab,
-# and before that of the Sound tab with one track or none.
-TALL, WRITTEN, ADD_MUSIC = at(211, 528), at(300, 656), at(246, 539)
+# Before the lane of the music, with one track or none.
+ADD_MUSIC = at(210, 677)
 
 
 def lane(k, share=None):
-    """The switch of a track, or a place on its lane, that far along it."""
-    return at(48 if share is None else 312 + 732 * share, 500 + 28 * k)
+    """The switch of one of seven tracks, or a place on its lane, that far
+    along it."""
+    return at(48 if share is None else 244 + 984 * share, 625 + 14 * k)
 
 
-def strip(share):
+def strip(share, y=574):
     """A place on the strip, that far along it."""
-    return at(36 + 1008 * share, 628)
+    return at(244 + 984 * share, y)
+
+
+# How high the strip is over seven tracks, where the handles of its parts are
+# over one, and the bar under the lanes.
+OVER_SEVEN, HANDLES, ROLL = 517, 550, 729
 
 
 def probe(path):
@@ -87,7 +92,10 @@ def clips(folder):
 
 def again(folder, hour):
     """The three clips once more, later in the day: a part that looks at them
-    is then not shown what another part did to the first ones."""
+    is then not shown what another part did to the first ones. The one with
+    many voices goes: its lanes put all in another place."""
+    for path in glob.glob(f"{folder}/*12-00-00.mp4"):
+        os.remove(path)
     made = []
     for i, path in enumerate(sorted(glob.glob(f"{folder}/../made/*.mp4"))):
         made.append(f"{folder}/{os.path.basename(path).replace(' 21-', f' {hour}-')}")
@@ -128,6 +136,13 @@ def tone(path, hertz, at):
     return float(said.split("mean_volume:")[1].split()[0])
 
 
+def picture(path, at):
+    """What a file shows then, very small."""
+    ask = ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(at), "-i", path, "-frames:v", "1"]
+    ask += ["-vf", "scale=16:10", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    return subprocess.run(ask, capture_output=True, timeout=20, check=True).stdout
+
+
 def streams(path):
     ask = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width", "-of", "json", path]
     said = json.loads(subprocess.run(ask, capture_output=True, text=True, timeout=30).stdout)
@@ -148,6 +163,7 @@ class Xlip:
     def __init__(self, session, keys, keep, folder, xic):
         self.xic = xic
         self.session, self.keys, self.keep, self.folder = session, keys, keep, folder
+        self.pasted = f"{folder}/Shared"
         self.env = dict(os.environ, WAYLAND_DISPLAY="wayland-0")
 
     def shot(self, name):
@@ -212,7 +228,7 @@ class Xlip:
         self.keys.tap(ONE)
         self.keys.tap(ZERO)
         self.keys.tap(e2e.ENTER)
-        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*.mp4"), 40)[0]
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp4"), 40)[0]
         size = os.path.getsize(made)
         if not 1_000_000 < size <= 10_000_000:
             raise e2e.Failed(f"the copy is {size} bytes")
@@ -334,6 +350,15 @@ class Xlip:
                 shell.wait(5)
         time.sleep(1)
 
+    def leave(self):
+        """Out of what is picked, of the editor and of xlip."""
+        for _ in range(6):
+            self.keys.tap(ESCAPE)
+            time.sleep(0.6)
+            if not self.up():
+                return
+        raise e2e.Failed("Escape does not close xlip")
+
     def click(self, at):
         self.keys.click(*(int(a) for a in at))
         time.sleep(0.3)
@@ -344,7 +369,7 @@ class Xlip:
 
     def edits(self):
         """Every kind of change by hand, on a clip that then is as asked."""
-        for path in glob.glob(f"{self.folder}/Shared/*"):
+        for path in glob.glob(f"{self.pasted}/*"):
             os.remove(path)
         with open(f"{self.folder}/broken 2026-12-23 10-00-00.mp4", "wb") as out:
             out.write(b"no video at all" * 1000)
@@ -381,7 +406,7 @@ class Xlip:
         self.click(TWICE_AS_FAST)
         self.shot("edited")
         self.keys.tap(e2e.ENTER)
-        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*.mp4"), 40)[0]
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp4"), 40)[0]
         width, height, seconds, count = probe(made)
         if (width, height) != (2560, 1600) or abs(seconds - 2.1) > 0.08 or abs(count - 126) > 4:
             raise e2e.Failed(f"the copy is {width}x{height}, {seconds} s, {count} pictures")
@@ -390,12 +415,13 @@ class Xlip:
         # Closed while one is made: it is finished, and said.
         self.keys.tap(ONE)
         self.keys.tap(e2e.ENTER)
-        self.keys.tap(ESCAPE)
-        self.keys.tap(ESCAPE)
-        e2e.until("the second copy", lambda: len(glob.glob(f"{self.folder}/Shared/*.mp4")) == 2, 40)
+        self.shot("sizes")
+        for _ in range(3):
+            self.keys.tap(ESCAPE)
+        e2e.until("the second copy", lambda: len(glob.glob(f"{self.pasted}/*.mp4")) == 2, 40)
         time.sleep(1)
         self.shot("closed-early")
-        newest = max(glob.glob(f"{self.folder}/Shared/*.mp4"), key=os.path.getmtime)
+        newest = max(glob.glob(f"{self.pasted}/*.mp4"), key=os.path.getmtime)
         link = "file://" + urllib.parse.quote(newest)
         e2e.until("it on the clipboard", lambda: self.paste().strip() == link, 5)
         self.session.done("closed while a copy was made, it was still made")
@@ -403,7 +429,7 @@ class Xlip:
     def ways(self):
         """A clip plays under the pointer; a cut fades, is undone, and done
         again; what is copied is as long as that makes it."""
-        for path in glob.glob(f"{self.folder}/Shared/*"):
+        for path in glob.glob(f"{self.pasted}/*"):
             os.remove(path)
         mine = again(self.folder, 22)
         self.open()
@@ -436,14 +462,12 @@ class Xlip:
             self.click(REDO)
         self.shot("redone")
         self.keys.tap(e2e.ENTER)
-        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*.mp4"), 30)[0]
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp4"), 30)[0]
         seconds = probe(made)[2]
         if abs(seconds - 4.3) > 0.08:
             raise e2e.Failed(f"the copy is {seconds} s")
         self.session.done(f"a cut that fades was undone and done again: {seconds:.2f} s of the 6")
-        for _ in range(3):
-            self.keys.tap(ESCAPE)
-        time.sleep(0.8)
+        self.leave()
         for path in [*mine, made]:
             os.remove(path)
 
@@ -459,7 +483,7 @@ class Xlip:
         # keys, on and quieter; the browser silent for a part of it.
         self.click(lane(1))
         x, y = lane(1)
-        self.drag((x + 171, y), (x + 230, y), hold=0)
+        self.drag((x + 122, y), (x + 150, y), hold=0)
         self.keys.tap(DOWN)
         self.keys.tap(M)
         for _ in range(10):
@@ -473,16 +497,20 @@ class Xlip:
         self.shot("mixing")
         self.keys.tap(e2e.SPACE)
         self.keys.tap(e2e.ENTER)
-        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*12-00-00*.mp4"), 20)[0]
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*12-00-00*.mp4"), 20)[0]
         heard = streams(made)
         if heard != [("h264", 2560), ("aac", None)]:
             raise e2e.Failed(f"the copy has {heard}")
+        # Beside what is only noise: Discord, Spotify and the browser as they
+        # begin, of which two have the same tone.
+        loud = {hertz: tone(made, hertz, 0.05) for hertz in (300, 375, 440)}
+        print(f"      in the copy: {loud} dB")
+        if min(loud[300], loud[440]) - loud[375] < 6:
+            raise e2e.Failed(f"not all that were on are heard: {loud} dB")
         time.sleep(0.5)
         self.shot("mixed")
         self.session.done("four of seven programs were mixed on their lanes into one sound")
-        self.keys.tap(ESCAPE)
-        self.keys.tap(ESCAPE)
-        time.sleep(0.8)
+        self.leave()
 
     def dragged(self):
         """Along the timeline while it plays, there and back at a mouse's pace:
@@ -495,7 +523,7 @@ class Xlip:
         self.keys.tap(e2e.SPACE)
         time.sleep(1)
         before, most = self.shot("dragged-from")[3], 0
-        move = lambda share: self.keys.send(self.keys.fake, 9, struct.pack("ii", *(int(a * 256) for a in strip(share))))
+        move = lambda share: self.keys.send(self.keys.fake, 9, struct.pack("ii", *(int(a * 256) for a in strip(share, OVER_SEVEN))))
         move(0.1)
         self.keys.send(self.keys.fake, 2, struct.pack("II", e2e.LEFT_BUTTON, 1))
         self.keys.roundtrip()
@@ -517,8 +545,7 @@ class Xlip:
         if on == before or self.shot("dragged-on")[3] == on:
             raise e2e.Failed("it does not play on")
         self.keys.tap(e2e.SPACE)
-        self.keys.tap(ESCAPE)
-        self.keys.tap(ESCAPE)
+        self.leave()
         e2e.until("the players to end", lambda: not self.players(), 3)
         time.sleep(0.8)
         self.session.done("dragged along while it plays, there is one player, which goes on from there")
@@ -541,10 +568,10 @@ class Xlip:
         self.open()
         self.keys.tap(E)
         time.sleep(0.5)
-        self.keys.click(*(int(a) for a in strip(0.6)))
+        self.keys.click(*(int(a) for a in strip(0.6, OVER_SEVEN)))
         time.sleep(0.6)
-        x0, y0 = (int(a) for a in strip(0.02))
-        x1, y1 = (int(a) for a in strip(0.98))
+        x0, y0 = (int(a) for a in strip(0.02, OVER_SEVEN))
+        x1, y1 = (int(a) for a in strip(0.98, OVER_SEVEN))
 
         def seen(name):
             """The strip alone: anything may be said elsewhere."""
@@ -576,21 +603,19 @@ class Xlip:
         if along == close or seen("back") != close:
             raise e2e.Failed("the wheel does not go along it and back")
         # The bar below, from its middle, where the part shown is.
-        x, y = strip(0.6)
-        self.drag((x, y + 66), (x - 200, y + 66), hold=0)
+        x, y = strip(0.6, ROLL)
+        self.drag((x, y), (x - 200, y), hold=0)
         if seen("pulled") == close:
             raise e2e.Failed("the bar pulls nothing")
         self.keys.tap(A)
         time.sleep(0.6)
         self.shot("close-sound")
-        self.keys.tap(ESCAPE)
-        self.keys.tap(ESCAPE)
-        time.sleep(0.8)
+        self.leave()
         self.session.done("the strip was looked at closer, and gone along")
 
     def settings(self):
         """The last of the tabs."""
-        for _ in range(5):
+        for _ in range(2):
             self.keys.tap(TAB)
         time.sleep(0.4)
 
@@ -598,7 +623,7 @@ class Xlip:
         """Half of a clip taken out by its split, the rest made tall, written
         on, joined with two that fade in and put under two songs: all of it in
         one copy."""
-        for path in glob.glob(f"{self.folder}/Shared/*"):
+        for path in glob.glob(f"{self.pasted}/*"):
             os.remove(path)
         music = f"{os.environ['HOME']}/Music"
         os.makedirs(music, exist_ok=True)
@@ -621,7 +646,6 @@ class Xlip:
         self.shot("tall")
         self.keys.tap(T)
         time.sleep(0.4)
-        self.click(WRITTEN)
         self.keys.type("abba\n")
         time.sleep(0.3)
         self.shot("written")
@@ -633,7 +657,6 @@ class Xlip:
             self.keys.tap(e2e.ENTER)
             time.sleep(1.5)
         self.shot("joined")
-        self.keys.tap(A)
         self.keys.tap(HOME)
         time.sleep(0.4)
         self.click(ADD_MUSIC)
@@ -653,7 +676,7 @@ class Xlip:
             raise e2e.Failed("nothing plays")
         self.keys.tap(e2e.SPACE)
         self.keys.tap(e2e.ENTER)
-        made = e2e.until("a copy", lambda: glob.glob(f"{self.folder}/Shared/*.mp4"), 60)[0]
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp4"), 60)[0]
         width, height, seconds, count = probe(made)
         heard = streams(made)
         shutil.copy(made, f"{self.keep}/tools.mp4")
@@ -664,10 +687,54 @@ class Xlip:
         if (width, height) != (900, 1600) or abs(seconds - 13.4) > 0.12 or abs(count - 804) > 6 or heard != [("h264", 900), ("aac", None)]:
             raise e2e.Failed(f"the copy is {width}x{height}, {seconds} s, {count} pictures, {heard}")
         self.session.done(f"split, framed, written on, joined and put under music: {seconds:.2f} s of three clips")
-        for _ in range(4):
-            self.keys.tap(ESCAPE)
-        time.sleep(0.8)
+        self.leave()
         for path in [*mine, made]:
+            os.remove(path)
+
+    def moved(self):
+        """Three clips on one timeline: the last pulled before the others by its
+        handle, a fade made longer by its knob, and the first picture shown
+        made to come slowly by its corner."""
+        for path in glob.glob(f"{self.pasted}/*"):
+            os.remove(path)
+        mine = again(self.folder, 20)
+        self.open()
+        self.keys.tap(E)
+        time.sleep(0.5)
+        # (Each day has two of the same picture.)
+        for days in (1, 2):
+            self.keys.tap(J)
+            time.sleep(0.5)
+            for _ in range(2 * days):
+                self.keys.tap(RIGHT)
+            self.keys.tap(e2e.ENTER)
+            time.sleep(1.5)
+        self.shot("in-a-row")
+        self.drag(strip(0.85, HANDLES), strip(0.02, HANDLES))
+        time.sleep(0.5)
+        self.shot("carried")
+        made = []
+        for name, pulled in (("as-they-come", None), ("faded", 1.0)):
+            if pulled:
+                # A second of the 18, which the two then have in common too.
+                self.drag(strip(1 / 3), strip(1 / 3 + pulled / 18), hold=0)
+                self.shot("pulled-knob")
+            self.keys.tap(e2e.ENTER)
+            new = e2e.until("a copy", lambda: set(glob.glob(f"{self.pasted}/*.mp4")) - set(made), 60).pop()
+            made.append(new)
+            time.sleep(0.5)
+            self.shot(name)
+        lengths = [probe(path)[2] for path in made]
+        print(f"      as they come {lengths[0]:.2f} s, faded for longer {lengths[1]:.2f} s")
+        if abs(lengths[0] - lengths[1] - 1.0) > 0.15:
+            raise e2e.Failed(f"the copies are {lengths} s")
+        seen = picture(made[0], 2)
+        near = min(mine, key=lambda path: sum(abs(a - b) for a, b in zip(seen, picture(path, 2))))
+        if near != mine[0]:
+            raise e2e.Failed(f"first comes {near}")
+        self.session.done("the last of three clips was pulled to the front, and a fade was made longer")
+        self.leave()
+        for path in [*mine, *made]:
             os.remove(path)
 
     def rules(self):
@@ -693,9 +760,7 @@ class Xlip:
         stars = set(self.state("xlip")["stars"])
         if left != stars | {"holiday.mp4"}:
             raise e2e.Failed(f"left are {left}")
-        self.keys.tap(ESCAPE)
-        self.keys.tap(ESCAPE)
-        time.sleep(0.8)
+        self.leave()
         self.session.done("a rule deleted the old clips, not the starred one nor the user's own file")
 
     def game(self):
@@ -711,9 +776,7 @@ class Xlip:
         kept = self.state("xic")
         if kept.get("clips") != "on" or kept.get("clip-key") != "F9":
             raise e2e.Failed(f"xic was set {kept}")
-        self.keys.tap(ESCAPE)
-        self.keys.tap(ESCAPE)
-        time.sleep(0.8)
+        self.leave()
         script = 'i=0; while :; do i=$((i+1)); printf "\\033[4%dm\\033[2J\\033[H frame %d" $((i%8)) $i; sleep 0.02; done'
         game = ["foot", "--fullscreen", "--app-id=gamescope", "--title=Test: a/game", "sh", "-c", script]
         played = subprocess.Popen(game, env=self.env, stderr=subprocess.DEVNULL)
@@ -1011,7 +1074,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "moved", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

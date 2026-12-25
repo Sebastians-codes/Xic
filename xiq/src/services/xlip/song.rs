@@ -361,6 +361,13 @@ pub fn length(path: &Path) -> Option<f64> {
     (heard && length.is_finite() && length >= LEAST).then_some(length)
 }
 
+/// It by itself, to be listened to.
+pub fn alone(path: &Path) -> Option<(Source, Edit)> {
+    let of = Source { length: length(path)?, w: 0, h: 0, tracks: vec!["Song".into()], all: true, plain: true, bytes: 0 };
+    let edit = Edit::none(&of);
+    Some((of, edit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
