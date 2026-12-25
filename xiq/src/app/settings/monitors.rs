@@ -168,28 +168,10 @@ impl PageView {
 
 /// The canvas box in unscrolled panel coordinates (drag maps through it).
 fn canvas_box() -> Rect {
-    Rect::new(SIDE_W + PAD, PAD + TITLE_H, W - SIDE_W - 2 * PAD, CANVAS_H)
+    Rect::new(X0, PAD + TITLE_H + CARD_PAD as u32, X1 - X0, CANVAS_H)
 }
 
-fn content_h(pv: &PageView) -> u32 {
-    let mut h = CANVAS_H + GAP + ROW_H; // canvas + header
-    if pv.loaded && !pv.outs.is_empty() {
-        let modes = pv.outs[pv.sel.min(pv.outs.len() - 1)].modes.len().min(254) as u32;
-        h += (modes + 1) * ROW_H + 5 * ROW_H; // mode list + scale/transform(2)/on/buttons
-        if pv.err.is_some() {
-            h += ROW_H;
-        }
-    } else {
-        h += 2 * ROW_H; // message + refresh
-    }
-    h
-}
-
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag, capture: super::no_capture };
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    content_h(&v.monitors)
-}
+pub(super) const PAGE: PageMod = PageMod { layout, press, key: super::no_key, drag, capture: super::no_capture };
 
 fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let pv = &v.monitors;
@@ -553,35 +535,7 @@ mod tests {
     }
 
     fn base_view() -> View {
-        View {
-            mons: vec![Mon {
-                name: "OUT-0".into(),
-                look: 0,
-                size: (1920, 1080),
-                scale: 1.0,
-                bar: Default::default(),
-                dock_on: false,
-                dock_edge: Edge::Bottom,
-                dock_mode: Mode::Dodge,
-                dock_reserve: false,
-            }],
-            here: 0,
-            sel: 0,
-            page: PAGE_MONITORS,
-            carry: None,
-            missing: Vec::new(),
-            bar_look: 0,
-            idle: Default::default(),
-            night: Default::default(),
-            niri: true,
-            xic: None,
-            monitors: Default::default(),
-            kb: Default::default(),
-            effects: Default::default(),
-            layout: Default::default(),
-            autostart: Default::default(),
-            input: Default::default(),
-        }
+        View { page: PAGE_MONITORS, niri: true, ..super::super::tests::view(1) }
     }
 
     fn outs() -> Vec<OutputInfo> {
@@ -665,8 +619,7 @@ mod tests {
         let pv = PageView { draft: o.iter().map(draft_from).collect(), sel: 1, loaded: true, outs: o, err: None };
         let v = View { monitors: pv.clone(), ..base_view() };
         let d = super::super::layout(&v, None, &f, &SetAnim::default(), 0);
-        assert_eq!(measure(&v, &v.mons[0]), content_h(&pv));
-        assert!(d.content_h == content_h(&pv));
+        assert!(d.content_h > CANVAS_H + (pv.outs[pv.sel].modes.len() as u32 + 6) * ROW_H);
         // Canvas hits exist for both monitors and sit in the canvas box.
         let drags: Vec<_> = d.hits.iter().filter(|h| matches!(h.target, Target::Setting(30, ..))).collect();
         assert_eq!(drags.len(), 2);

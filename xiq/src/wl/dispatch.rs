@@ -172,6 +172,7 @@ impl Dispatch<WlOutput, u32> for AppState {
                     out.geom_h = height.max(0) as u32;
                 }
             }
+            wl_output::Event::Geometry { model, .. } => out.model = model.trim().to_string(),
             wl_output::Event::Name { name } => {
                 out.name = name;
                 out.dirty_all(); // widgets are per monitor (by name)

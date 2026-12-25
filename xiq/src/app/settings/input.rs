@@ -148,10 +148,6 @@ impl State {
         }
         std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/niri"))
     }
-    fn row_count(&self) -> u32 {
-        // head + status + mouse3 + touchpad4 + keyboard2 + focus1 + cursor3 + actions1
-        16 + if self.edit.is_some() { 2 } else { 0 }
-    }
     fn mouse(&self) -> Section {
         child(&self.input, "mouse").cloned().unwrap_or_else(|| empty("mouse"))
     }
@@ -163,11 +159,7 @@ impl State {
     }
 }
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key, drag: super::no_drag, capture: super::no_capture };
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    v.input.row_count() * ROW_H
-}
+pub(super) const PAGE: PageMod = PageMod { layout, press, key, drag: super::no_drag, capture: super::no_capture };
 
 fn seg_idx<T: PartialEq>(cur: Option<T>, choices: &[T]) -> Option<usize> {
     cur.and_then(|c| choices.iter().position(|x| *x == c))
@@ -553,14 +545,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn row_count_grows_with_the_editor() {
-        let mut st = State::default();
-        let base = st.row_count();
-        st.edit = Some(0);
-        assert_eq!(st.row_count(), base + 2);
-    }
-
     /// `XIQ_PREVIEW=/path.ppm cargo test input_preview -- --ignored`
     #[test]
     #[ignore]
@@ -574,25 +558,7 @@ mod tests {
         let st = State { input, cursor, loaded: true, message: None, edit: None, text: String::new(), dir_override: None };
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
-        let v = View {
-            mons: vec![Mon { name: "OUT-0".into(), look: 0, size: (1920, 1080), scale: 1.0, bar: Default::default(), dock_on: false, dock_edge: Edge::Bottom, dock_mode: Mode::Dodge, dock_reserve: false }],
-            here: 0,
-            sel: 0,
-            page: PAGE_INPUT,
-            carry: None,
-            missing: Vec::new(),
-            bar_look: 0,
-            idle: Default::default(),
-            night: Default::default(),
-            niri: true,
-            xic: None,
-            monitors: Default::default(),
-            kb: Default::default(),
-            autostart: Default::default(),
-            input: st,
-            effects: Default::default(),
-            layout: Default::default(),
-        };
+        let v = View { page: PAGE_INPUT, niri: true, input: st, ..super::super::tests::view(1) };
         let d = super::super::layout(&v, None, &fonts, &SetAnim::default(), 0);
         let h = super::super::height(&v);
         let (w, hh) = (up(W, 1.0), up(h, 1.0));

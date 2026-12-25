@@ -1,5 +1,5 @@
 //! Where the launcher, the wallpaper picker and xlip stand on the screen, as
-//! chosen in Settings → Panels: each comes out of an edge of the screen or
+//! chosen in Settings → Launcher & pickers: each comes out of an edge of the screen or
 //! floats a little off it, is a card in the middle, or takes the whole screen.
 //! A [`Stand`] is one of them for a body of a certain size: its surface, its
 //! shape as it unrolls, and what of it takes the pointer.

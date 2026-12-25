@@ -172,7 +172,7 @@ fn rows(c: &Content) -> Vec<Row> {
             v.extend((0..4u8).map(|e| Row::Item(Choice::DockEdge(e))));
             v.extend([Row::Sep, head("behaviour")]);
             v.extend((0..3u8).map(|m| Row::Item(Choice::DockMode(m))));
-            // (Its background follows Settings → Background.)
+            // (Its background follows Settings → Theme's.)
             v.extend([Row::Sep, Row::Item(Choice::Settings), Row::Item(Choice::DockHide)]);
         }
         Content::Tray(entries) => {

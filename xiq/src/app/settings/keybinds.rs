@@ -14,12 +14,7 @@ use crate::launcher::Key;
 use crate::services::niri_binds::{self, ArgKind, BindEntry, ACTIONS};
 use crate::services::niri_cfg::{Bind, BindAction, Value};
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key, drag: super::no_drag, capture };
-
-/// Rows the edit form draws.
-const EDIT_ROWS: u32 = 9;
-/// Rows above the list (search + status).
-const LIST_HEAD: u32 = 2;
+pub(super) const PAGE: PageMod = PageMod { layout, press, key, drag: super::no_drag, capture };
 
 /// Which text field the keyboard edits.
 const FIELD_SEARCH: u8 = 0;
@@ -99,18 +94,6 @@ impl State {
         niri_binds::filter(&self.entries, &self.query)
     }
 
-    /// Rows the page draws (for `measure`).
-    pub fn row_count(&self) -> u32 {
-        if self.edit.is_some() {
-            EDIT_ROWS
-        } else {
-            LIST_HEAD + self.filtered().len() as u32
-        }
-    }
-}
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    v.kb.row_count() * ROW_H
 }
 
 // ------------------------------------------------------------------ layout --
@@ -128,7 +111,7 @@ fn layout_list(c: &mut Ctx, kb: &State) {
     // Search field + Add button.
     let y = c.y;
     let add_w = 72;
-    field(c, c.x0, c.mid(y), c.x1 - c.x0 - add_w - 8, &kb.query, "Search binds…", kb.field == FIELD_SEARCH, Act::KbField(FIELD_SEARCH));
+    c.field(c.x0, c.mid(y), c.x1 - c.x0 - add_w - 8, &kb.query, "Search binds…", kb.field == FIELD_SEARCH, Act::KbField(FIELD_SEARCH));
     c.button(c.x1 - add_w, c.mid(y), add_w, SEG_H, "Add", Act::KbAdd);
     c.y += ROW_I;
     // Status line.
@@ -156,7 +139,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     c.label(y, "Key", if kb.capturing { "press the combo… (Esc cancels)" } else { "the hotkey" });
     let rec_w = 96;
     let shown = if e.key.is_empty() { "(none)" } else { &e.key };
-    field(c, c.x1 - 220 - rec_w - 8, c.mid(y), 220, shown, "", false, Act::KbRecord);
+    c.field(c.x1 - 220 - rec_w - 8, c.mid(y), 220, shown, "", false, Act::KbRecord);
     c.button(c.x1 - rec_w, c.mid(y), rec_w, SEG_H, if kb.capturing { "…" } else { "Record" }, Act::KbRecord);
     c.y += ROW_I;
     // Action picker (cycle the catalog).
@@ -176,11 +159,11 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     match spec.args {
         ArgKind::Command | ArgKind::Shell => {
             c.label(y, "Command", if spec.args == ArgKind::Shell { "one shell string" } else { "program and args" });
-            field(c, c.x0 + 120, c.mid(y), c.x1 - c.x0 - 120, &e.command, "command…", kb.field == FIELD_COMMAND, Act::KbField(FIELD_COMMAND));
+            c.field(c.x0 + 120, c.mid(y), c.x1 - c.x0 - 120, &e.command, "command…", kb.field == FIELD_COMMAND, Act::KbField(FIELD_COMMAND));
         }
         ArgKind::Text => {
             c.label(y, "Argument", "name / index / size");
-            field(c, c.x0 + 120, c.mid(y), c.x1 - c.x0 - 120, &e.arg, "argument…", kb.field == FIELD_ARG, Act::KbField(FIELD_ARG));
+            c.field(c.x0 + 120, c.mid(y), c.x1 - c.x0 - 120, &e.arg, "argument…", kb.field == FIELD_ARG, Act::KbField(FIELD_ARG));
         }
         ArgKind::None => {
             c.label(y, "Argument", "this action takes none");
@@ -190,7 +173,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     // Options: repeat.
     let y = c.y;
     c.label(y, "Repeat", "fire again while held");
-    c.switch(c.x1 - 46, c.mid(y), e.repeat, Act::KbRepeat.target());
+    c.switch(c.x1 - SWITCH_W, y, e.repeat, Act::KbRepeat.target());
     c.y += ROW_I;
     // Options: allow when locked (spawn only).
     let y = c.y;
@@ -201,7 +184,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     // Cooldown.
     let y = c.y;
     c.label(y, "Cooldown", "ms between fires (0 = none)");
-    field(c, c.x1 - 160, c.mid(y), 120, &e.cooldown, "0", kb.field == FIELD_COOLDOWN, Act::KbField(FIELD_COOLDOWN));
+    c.field(c.x1 - 160, c.mid(y), 120, &e.cooldown, "0", kb.field == FIELD_COOLDOWN, Act::KbField(FIELD_COOLDOWN));
     c.y += ROW_I;
     // Conflict note.
     let y = c.y;
@@ -239,21 +222,6 @@ fn conflict_note(kb: &State, e: &Edit) -> Option<String> {
         return None;
     }
     Some(format!("Conflicts with {} ({})", hit.bind.key, hit.source.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()))
-}
-
-/// A text field: panel + text + a press target that focuses it.
-fn field(c: &mut Ctx, x: u32, y: i32, w: u32, text: &str, placeholder: &str, focused: bool, act: Act) {
-    let Some(r) = c.vr(x, y, w, SEG_H) else { return };
-    let bg = if focused { N::sel_tint() } else { N::hover_tint() };
-    c.items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius((SEG_H / 2) as f32), tag: None });
-    let empty = text.is_empty();
-    let shown = if empty { placeholder } else { text };
-    c.text(r, shown, if empty { N::dim() } else { N::fg() }, 12.0, 0.0, HAlign::Left);
-    let hy = r.y.max(c.vp.y);
-    let hb = r.bottom().min(c.vp.bottom());
-    let hr = Rect::new(r.x, hy, r.w, hb.saturating_sub(hy));
-    let t = act.target();
-    c.hits.push(Hit { area: hr, track: hr, target: t });
 }
 
 /// One bind row: key, action summary, source tag; the whole row is a target.
@@ -595,16 +563,6 @@ mod tests {
     }
 
     #[test]
-    fn row_count_tracks_list_and_edit() {
-        let mut kb = state_with(vec![entry("Mod+Q", "close-window", "config.kdl"), entry("Mod+W", "screenshot", "config.kdl")]);
-        assert_eq!(kb.row_count(), LIST_HEAD + 2);
-        kb.query = "screenshot".into();
-        assert_eq!(kb.row_count(), LIST_HEAD + 1);
-        kb.edit = Some(bind_to_edit(&kb.entries[0].bind));
-        assert_eq!(kb.row_count(), EDIT_ROWS);
-    }
-
-    #[test]
     fn key_edits_the_focused_field() {
         let mut app = AppState::default();
         app.keybinds = state_with(vec![]);
@@ -689,25 +647,7 @@ mod tests {
     }
 
     fn view_with(kb: State) -> View {
-        View {
-            mons: vec![Mon { name: "A".into(), look: 0, size: (1920, 1080), scale: 1.0, bar: Default::default(), dock_on: false, dock_edge: Edge::Bottom, dock_mode: Mode::Dodge, dock_reserve: false }],
-            here: 0,
-            sel: 0,
-            page: PAGE_KEYBINDS,
-            carry: None,
-            missing: Vec::new(),
-            bar_look: 0,
-            idle: Default::default(),
-            night: Default::default(),
-            niri: true,
-            xic: None,
-            monitors: Default::default(),
-            kb,
-            effects: Default::default(),
-            layout: Default::default(),
-            autostart: Default::default(),
-            input: Default::default(),
-        }
+        View { page: PAGE_KEYBINDS, niri: true, kb, ..super::super::tests::view(1) }
     }
 
     #[test]
@@ -720,11 +660,8 @@ mod tests {
         let h = super::super::height(&v);
         assert!(d.hits.iter().any(|hit| hit.target == Act::KbAdd.target()));
         assert!(d.hits.iter().any(|hit| hit.target == Act::KbSelect(0).target()));
-        for hit in &d.hits {
-            if matches!(hit.target, Target::Setting(24, ..)) {
-                continue; // sidebar navigation
-            }
-            assert!(hit.area.x >= SIDE_W + PAD && hit.area.right() <= W - PAD, "{:?} outside the page box", hit.area);
+        for hit in d.hits.iter().filter(|h| h.area.x >= SIDE_W && h.area.y >= PAD + TITLE_H) {
+            assert!(hit.area.x >= X0 && hit.area.right() <= X1, "{:?} outside the page box", hit.area);
             assert!(hit.area.bottom() <= h - PAD + 1, "{:?} below the panel", hit.area);
         }
         // Edit mode: Save/Delete/Cancel/Record targets present and in bounds.
@@ -734,11 +671,8 @@ mod tests {
         for act in [Act::KbSave, Act::KbDelete, Act::KbCancel, Act::KbRecord, Act::KbRepeat] {
             assert!(d.hits.iter().any(|hit| hit.target == act.target()), "{act:?} missing");
         }
-        for hit in &d.hits {
-            if matches!(hit.target, Target::Setting(24, ..)) {
-                continue;
-            }
-            assert!(hit.area.x >= SIDE_W + PAD && hit.area.right() <= W - PAD);
+        for hit in d.hits.iter().filter(|h| h.area.x >= SIDE_W && h.area.y >= PAD + TITLE_H) {
+            assert!(hit.area.x >= X0 && hit.area.right() <= X1);
             assert!(hit.area.bottom() <= h - PAD + 1);
         }
     }
@@ -816,7 +750,7 @@ mod tests {
         let mut b = fb.view().with_scale(sc);
         let r = crate::ui::scene::CpuRenderer::new(&f);
         r.render(&d.items[..d.page_start], &mut b.clipped(Rect::new(0, 0, W, h)));
-        r.render(&d.items[d.page_start..], &mut b.clipped(Rect::new(0, 0, W, h)).clipped(super::super::viewport(&v)));
+        r.render(&d.items[d.page_start..], &mut b.clipped(Rect::new(0, 0, W, h)).clipped(super::super::shell::viewport(&v)));
         let mut out = format!("P6 {w} {hpx} 255\n").into_bytes();
         for y in 0..hpx {
             for x in 0..w {

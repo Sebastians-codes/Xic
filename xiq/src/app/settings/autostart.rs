@@ -48,20 +48,12 @@ impl State {
         }
         std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/niri"))
     }
-    fn row_count(&self) -> u32 {
-        // head + status + list + controls (+ editor while open)
-        3 + self.entries.len() as u32 + if self.edit.is_some() { 2 } else { 0 }
-    }
     fn selected(&self) -> Option<&Entry> {
         self.entries.get(self.sel)
     }
 }
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key, drag: super::no_drag, capture: super::no_capture };
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    v.autostart.row_count() * ROW_H
-}
+pub(super) const PAGE: PageMod = PageMod { layout, press, key, drag: super::no_drag, capture: super::no_capture };
 
 fn join(cmd: &[String]) -> String {
     super::keybinds::join_words(cmd)
@@ -360,8 +352,6 @@ mod tests {
         let st = state();
         assert!(st.entries[0].managed && st.entries[1].managed);
         assert!(!st.entries[2].managed);
-        // row_count: head + status + 3 list + controls = 6.
-        assert_eq!(st.row_count(), 6);
     }
 
     #[test]
@@ -403,14 +393,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn row_count_grows_with_the_editor() {
-        let mut st = state();
-        let base = st.row_count();
-        st.edit = Some(Edit::default());
-        assert_eq!(st.row_count(), base + 2);
-    }
-
     /// `XIQ_PREVIEW=/path.ppm cargo test autostart_preview -- --ignored`
     #[test]
     #[ignore]
@@ -422,25 +404,7 @@ mod tests {
     }
 
     fn base_view() -> View {
-        View {
-            mons: vec![Mon { name: "OUT-0".into(), look: 0, size: (1920, 1080), scale: 1.0, bar: Default::default(), dock_on: false, dock_edge: Edge::Bottom, dock_mode: Mode::Dodge, dock_reserve: false }],
-            here: 0,
-            sel: 0,
-            page: PAGE_AUTOSTART,
-            carry: None,
-            missing: Vec::new(),
-            bar_look: 0,
-            idle: Default::default(),
-            night: Default::default(),
-            niri: true,
-            xic: None,
-            monitors: Default::default(),
-            kb: Default::default(),
-            autostart: Default::default(),
-            input: Default::default(),
-            effects: Default::default(),
-            layout: Default::default(),
-        }
+        View { page: PAGE_AUTOSTART, niri: true, ..super::super::tests::view(1) }
     }
 
     fn fonts() -> FontSet {

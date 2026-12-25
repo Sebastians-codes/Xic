@@ -25,7 +25,7 @@ use saved::Saved;
 mod model;
 pub mod saved;
 
-mod theme;
+pub mod theme;
 pub use model::Model;
 
 /// The client bindings, generated from xic's own copy of the protocol.

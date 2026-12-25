@@ -8,7 +8,7 @@ use super::*;
 use crate::launcher::Key;
 use crate::services::niri_effects::{self, Layout, Width};
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key, drag: super::no_drag, capture: super::no_capture };
+pub(super) const PAGE: PageMod = PageMod { layout, press, key, drag: super::no_drag, capture: super::no_capture };
 
 const GAPS: [f64; 6] = [0.0, 2.0, 4.0, 8.0, 12.0, 16.0];
 const DEFAULT_LABELS: [&str; 5] = ["Auto", "1/3", "1/2", "2/3", "Full"];
@@ -46,13 +46,6 @@ impl State {
         self.loaded = false;
         self.ensure_loaded();
     }
-    fn row_count(&self) -> u32 {
-        4 + self.l.presets.len() as u32
-    }
-}
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    v.layout.row_count() * ROW_H
 }
 
 fn width_label(w: &Width) -> String {
@@ -85,7 +78,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let y = c.y;
     c.label(y, "Preset widths", "Mod+R cycles these");
     let add_w = 64;
-    field(c, c.x0 + 150, c.mid(y), c.x1 - c.x0 - 150 - add_w - 8, &st.preset_text, "0.5", Act::LayPresetAdd);
+    c.field(c.x0 + 150, c.mid(y), c.x1 - c.x0 - 150 - add_w - 8, &st.preset_text, "0.5", false, Act::LayPresetAdd);
     c.button(c.x1 - add_w, c.mid(y), add_w, SEG_H, "Add", Act::LayPresetAdd);
     c.y += ROW_I;
     for (i, w) in l.presets.iter().enumerate() {
@@ -103,18 +96,6 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
         }
     }
     c.y += ROW_I;
-}
-
-fn field(c: &mut Ctx, x: u32, y: i32, w: u32, text: &str, placeholder: &str, act: Act) {
-    let Some(r) = c.vr(x, y, w, SEG_H) else { return };
-    c.items.push(Item::Panel { rect: r, style: Style::default().bg(N::hover_tint()).radius((SEG_H / 2) as f32), tag: None });
-    let empty = text.is_empty();
-    c.text(r, if empty { placeholder } else { text }, if empty { N::dim() } else { N::fg() }, 12.0, 0.0, HAlign::Left);
-    let hy = r.y.max(c.vp.y);
-    let hb = r.bottom().min(c.vp.bottom());
-    let hr = Rect::new(r.x, hy, r.w, hb.saturating_sub(hy));
-    let t = act.target();
-    c.hits.push(Hit { area: hr, track: hr, target: t });
 }
 
 fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
@@ -241,20 +222,16 @@ mod tests {
             let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
             FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS))
         };
-        let v = View {
-            mons: vec![Mon { name: "A".into(), look: 0, size: (1920, 1080), scale: 1.0, bar: Default::default(), dock_on: false, dock_edge: Edge::Bottom, dock_mode: Mode::Dodge, dock_reserve: false }],
-            here: 0, sel: 0, page: PAGE_LAYOUT, carry: None, missing: Vec::new(), bar_look: 0, idle: Default::default(), night: Default::default(), niri: true, xic: None,
-            monitors: Default::default(), kb: Default::default(), effects: Default::default(), layout: state(), autostart: Default::default(), input: Default::default(),
-        };
+        let v = View { page: PAGE_LAYOUT, niri: true, layout: state(), ..super::super::tests::view(1) };
         let d = super::super::layout(&v, None, &f, &SetAnim::default(), 0);
         let h = super::super::height(&v);
         assert!(d.hits.iter().any(|hit| hit.target == Act::LayGaps(2).target()));
         assert!(d.hits.iter().any(|hit| hit.target == Act::LayPresetRemove(0).target()));
         for hit in &d.hits {
-            if matches!(hit.target, Target::Setting(24, ..)) {
-                continue;
+            if hit.area.x < SIDE_W || hit.area.y < PAD + TITLE_H {
+                continue; // (not the page's)
             }
-            assert!(hit.area.x >= SIDE_W + PAD && hit.area.right() <= W - PAD, "{:?} outside", hit.area);
+            assert!(hit.area.x >= X0 && hit.area.right() <= X1, "{:?} outside", hit.area);
             assert!(hit.area.bottom() <= h - PAD + 1, "{:?} below", hit.area);
         }
     }

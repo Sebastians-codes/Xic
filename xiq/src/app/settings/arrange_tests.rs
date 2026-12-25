@@ -1,8 +1,9 @@
+use super::super::shell::Drawn;
 use super::super::tests::{fonts, one_monitor, view};
 use super::*;
 
 /// Past the pictures of the styles.
-const SCROLL: u32 = tiles::height(crate::app::BAR_STYLES.len());
+const SCROLL: u32 = bar::ABOVE - 60;
 
 /// The Bar page of the only monitor, as laid out, scrolled to the parts.
 fn open() -> AppState {

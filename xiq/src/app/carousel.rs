@@ -1,4 +1,4 @@
-//! The wallpaper picker: it stands where Settings → Panels says (`stand`) and
+//! The wallpaper picker: it stands where Settings → Launcher & pickers says (`stand`) and
 //! shows the wallpapers as chosen there: a grid (`grid`), cards standing in
 //! space (`cards`), or a row of slim ones — a centre slice of each wallpaper —
 //! where the selected one opens up into a full preview. The selection rides a

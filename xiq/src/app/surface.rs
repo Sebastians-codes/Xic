@@ -605,6 +605,8 @@ impl Surf {
 
 pub struct Out {
     pub name: String,
+    /// What its maker calls it.
+    pub model: String,
     pub output: WlOutput,
     /// Registry name of the `wl_output` global, and whether it has been
     /// unplugged. The slot stays (indices are surface ids); a gone output
@@ -683,6 +685,7 @@ impl Out {
     pub fn new(output: WlOutput) -> Self {
         Self {
             name: String::new(),
+            model: String::new(),
             output,
             global: 0,
             gone: false,

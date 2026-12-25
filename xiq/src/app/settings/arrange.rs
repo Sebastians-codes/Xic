@@ -10,7 +10,6 @@ const PART_H: u32 = 36;
 const HEAD_H: u32 = 24;
 /// Between the two columns.
 const APART: u32 = 16;
-const SWITCH_W: u32 = 46;
 const TEXT_W: u32 = 34;
 
 /// A part that is being dragged: where the pointer is on the panel, and where
@@ -36,9 +35,8 @@ struct Columns {
 impl Columns {
     /// Below `above` px of the page.
     fn below(above: u32) -> Self {
-        let (x0, x1) = (SIDE_W + PAD, W - PAD);
-        let w = (x1 - x0 - APART) / 2;
-        Self { x: [x0, x0 + w + APART], w, top: above + ROW_H + HEAD_H }
+        let w = (X1 - X0 - APART) / 2;
+        Self { x: [X0, X0 + w + APART], w, top: above + ROW_H + HEAD_H }
     }
 
     /// The side and the row there that a point is on, `y` on the unscrolled
@@ -75,7 +73,7 @@ fn now(m: &Mon, carry: Option<&Carry>, scroll: u32, above: u32) -> Parts {
     moved(parts, c.part, Columns::below(above).at(x, y), m.bar.style)
 }
 
-pub(super) fn measure(v: &View, m: &Mon) -> u32 {
+fn height(v: &View, m: &Mon) -> u32 {
     let rows = longest(&m.bar.arranged(), m.bar.style).max(v.carry.map_or(0, |c| c.rows));
     ROW_H + HEAD_H + rows * PART_H + 8
 }
@@ -83,7 +81,8 @@ pub(super) fn measure(v: &View, m: &Mon) -> u32 {
 /// Draws it, `above` px down the page.
 pub(super) fn layout(c: &mut Ctx, v: &View, m: &Mon, above: u32) {
     let y = c.y;
-    c.label(y, "What it shows", "drag a part to its place; Aa: its text beside it");
+    c.label(y, "Parts", "drag one to where you want it; Aa shows its text too");
+    c.also("arrange order icons battery volume network tray");
     if m.bar.parts.is_some() {
         c.button(c.x1 - 96, c.mid(y), 96, SEG_H, "As usual", Act::PartsUsual);
     }
@@ -119,7 +118,7 @@ pub(super) fn layout(c: &mut Ctx, v: &View, m: &Mon, above: u32) {
         }
         part_row(c, v, m, carry.part, at, columns.w);
     }
-    c.y += measure(v, m) as i32;
+    c.y += height(v, m) as i32;
 }
 
 fn part_row(c: &mut Ctx, v: &View, m: &Mon, part: Part, (x, y): (u32, i32), w: u32) {

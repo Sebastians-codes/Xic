@@ -1,47 +1,36 @@
-//! The Lock & idle page: when the session locks and the screens go off.
+//! The Lock & sleep page: when the session locks and the screens go off.
 
 use super::*;
+use crate::app::idle::{IdlePrefs, LOCK_CHOICES, OFF_CHOICES};
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    if screens_off_works(v) { 2 * ROW_H } else { ROW_H }
-}
-
-/// xiq cannot turn xic's screens off, so the row isn't offered there.
-fn screens_off_works(v: &View) -> bool {
-    v.xic.is_none()
-}
+pub(super) const PAGE: PageMod = PageMod { layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
 
 fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
-    let mins = |m: &u32, never: &str| if *m == 0 { never.to_string() } else { format!("{m} min") };
-    let lock_labels: Vec<String> = crate::app::idle::LOCK_CHOICES.iter().map(|m| mins(m, "Never")).collect();
-    let on = crate::app::idle::LOCK_CHOICES.iter().position(|m| *m == v.idle.lock_min);
-    let y = c.y;
-    c.label(y, "Lock after", "idle this long (it also locks before suspend)");
-    c.seg(c.x1 - 62 * 6, c.mid(y), 62, &lock_labels, on, &|k| Act::LockAfter(k as u8));
-    c.y += ROW_I;
-    if !screens_off_works(v) {
-        return;
+    c.group("When nobody is there");
+    let after = |m: u32, plus: &str| if m == 0 { "Never".to_string() } else { format!("{plus}{m} min") };
+    let labels = LOCK_CHOICES.map(|m| after(m, ""));
+    let on = LOCK_CHOICES.iter().position(|m| *m == v.idle.lock_min);
+    c.choose("Lock after", "and always before it sleeps", &labels.each_ref().map(String::as_str), on, &|k| Act::LockAfter(k as u8));
+    c.also("screen saver idle password");
+    // (xiq cannot turn xic's screens off: the row isn't offered there.)
+    if v.xic.is_none() {
+        let labels = OFF_CHOICES.map(|m| after(m, "+"));
+        let on = OFF_CHOICES.iter().position(|m| *m == v.idle.off_min);
+        let why = if v.idle.lock_min == 0 { "only while it locks by itself" } else { "so long after it has locked" };
+        c.choose("Screens off", why, &labels.each_ref().map(String::as_str), on, &|k| Act::ScreensOff(k as u8));
+        c.also("power blank dark");
     }
-    let off_labels: Vec<String> = crate::app::idle::OFF_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("+{m} min") }).collect();
-    let on = crate::app::idle::OFF_CHOICES.iter().position(|m| *m == v.idle.off_min);
-    let y = c.y;
-    let why = if v.idle.lock_min == 0 { "off while it never locks" } else { "screens off this long after the lock" };
-    c.label(y, "Screens off", why);
-    c.seg(c.x1 - 72 * 4, c.mid(y), 72, &off_labels, on, &|k| Act::ScreensOff(k as u8));
-    c.y += ROW_I;
 }
 
 fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
     match act {
         Act::LockAfter(k) => {
-            let m = crate::app::idle::LOCK_CHOICES.get(k as usize).copied().unwrap_or(5);
-            app.set_idle_prefs(crate::app::idle::IdlePrefs { lock_min: m, ..app.idle_prefs });
+            let m = LOCK_CHOICES.get(k as usize).copied().unwrap_or(5);
+            app.set_idle_prefs(IdlePrefs { lock_min: m, ..app.idle_prefs });
         }
         Act::ScreensOff(k) => {
-            let m = crate::app::idle::OFF_CHOICES.get(k as usize).copied().unwrap_or(1);
-            app.set_idle_prefs(crate::app::idle::IdlePrefs { off_min: m, ..app.idle_prefs });
+            let m = OFF_CHOICES.get(k as usize).copied().unwrap_or(1);
+            app.set_idle_prefs(IdlePrefs { off_min: m, ..app.idle_prefs });
         }
         _ => return false,
     }

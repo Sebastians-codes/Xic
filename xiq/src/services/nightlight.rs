@@ -303,6 +303,11 @@ impl NightLight {
         })
     }
 
+    /// Whether a fullscreen window keeps it.
+    pub fn toggle_fullscreen(&mut self) -> Vec<(&'static str, String)> {
+        self.change(DEBOUNCE, |k| k.fullscreen = !k.fullscreen)
+    }
+
     /// An apply is waiting for its debounce.
     pub fn pending(&self) -> bool {
         self.apply_at.is_some()

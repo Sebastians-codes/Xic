@@ -195,6 +195,25 @@ surface is set up for; everything that hangs from the bar's lower edge goes by
 `Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
 dragged about in `arrange.rs`). Tests neither read nor write that file.
 
+## Settings
+
+One panel (`app/settings.rs`), whose pages are the rows of one table: `PAGES`,
+each with what it is about (the sidebar's headings), its icon, the compositor it
+is for and its module. A page says nothing of its size: it calls for groups and
+rows on a `Ctx` (`settings/rows.rs`), which puts a card under each group, gives a
+name the room that its controls leave and hides what is scrolled away. A row's
+name is told as it is drawn, so the search (`settings/find.rs`) knows every row
+of every page without a list of them: it lays the pages out unseen. Words that
+are not on the row but that somebody may type go with it (`Ctx::also`).
+
+xic's settings are xic's own list. `settings/known.rs` has what each is called
+for a person, on which page and under which heading; one that is missing there is
+on the Advanced page under xic's name, so a newer xic loses nothing. The control
+comes from the shape that xic tells.
+
+Tests lay out every page on each compositor: nothing may be cut short, lie under
+a control or outside the panel.
+
 ## Desktop widgets
 
 Click a panel's background (now playing, calendar) or the background of a
@@ -323,9 +342,8 @@ the `Backend` trait, and expose one non-blocking fd that joins the main
   `locked` is what the suspend waits for. Logging out is its `quit`. The
   theme's accent and background set the colours of its ring and shadows
   (`xic/theme.rs`), sent again after a restart of either and after unlock. xic's
-  live settings come over the same protocol and are the settings panel's xic
-  page (`app/settings/xic.rs`), which names none of them. What was changed
-  there is kept in `xic.json` (`xic/saved.rs`) and sent again like the theme,
+  live settings come over the same protocol and are pages of the settings
+  panel (`app/settings/xic.rs`; see Settings). What was changed there is kept in `xic.json` (`xic/saved.rs`) and sent again like the theme,
   over which it wins.
 - niri: one `$NIRI_SOCKET` connection in `"EventStream"` mode; full state is
   pushed up front, incremental events after. Actions (`FocusWorkspace` by id)

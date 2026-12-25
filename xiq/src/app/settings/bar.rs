@@ -5,14 +5,12 @@
 use super::*;
 use crate::bar::size::{FLOAT_WIDTHS, HEIGHTS, NOTCH_WIDTHS, ZOOMS};
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag, capture: super::no_capture };
+pub(super) const PAGE: PageMod = PageMod { layout, press, key: super::no_key, drag, capture: super::no_capture };
 
-/// What is over the parts' columns: the style's row.
-const ABOVE: u32 = ROW_H + tiles::height(BAR_STYLES.len());
-
-fn measure(v: &View, m: &Mon) -> u32 {
-    ABOVE + arrange::measure(v, m) + 9 * ROW_H
-}
+/// Four of the styles in a row.
+const ACROSS: usize = 4;
+/// What is over the parts' own card: that of the styles, and both headings.
+pub(super) const ABOVE: u32 = 2 * GROUP_H + 3 * CARD_PAD as u32 + GROUP_GAP as u32 + ROW_H + tiles::height(BAR_STYLES.len(), ACROSS);
 
 fn widths(style: u8) -> Option<[u8; 4]> {
     match style {
@@ -36,85 +34,66 @@ const LOOKS: [(&str, &[tiles::Piece]); BAR_STYLES.len()] = [
 fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     let notch = m.bar.style == STYLE_NOTCH;
     let style = (m.bar.style as usize).min(LOOKS.len() - 1);
-    let y = c.y;
-    c.label(y, "Style", LOOKS[style].0);
+    c.group("Style");
+    c.label(c.y, BAR_STYLES[style], LOOKS[style].0);
+    c.also("style look shape");
     c.y += ROW_I;
-    let pictures: Vec<_> = BAR_STYLES.iter().zip(LOOKS).map(|(name, (_, picture))| (*name, picture)).collect();
-    c.tiles(&pictures, style, &Act::BarStyle);
+    let pictures: Vec<_> = BAR_STYLES.iter().zip(LOOKS).map(|(name, (_, picture))| (*name, tiles::Picture::Pieces(picture))).collect();
+    c.tiles(ACROSS, &pictures, style, &Act::BarStyle);
 
+    c.group("What is on it");
     arrange::layout(c, v, m, ABOVE);
 
-    let y = c.y;
-    if let Some(widths) = widths(m.bar.style) {
-        c.label(y, "Width", if notch { "" } else { "of the screen" });
-        let labels = widths.map(|w| format!("{w}%"));
-        let on = widths.iter().position(|w| *w == m.bar.size.width.clamp(widths[0], widths[3]));
-        c.seg(c.x1 - 84 * 4, c.mid(y), 84, &labels, on, &|k| Act::BarWidth(k as u8));
-    } else {
-        c.label(y, "Width", if m.bar.style == STYLE_COMPACT { "as wide as what is in it" } else { "as wide as the screen" });
+    c.group("Size");
+    let names = ["Small", "Normal", "Large", "Largest"];
+    c.choose("Height", "", &names, HEIGHTS.iter().position(|h| *h == m.bar.size.height), &|k| Act::BarHeight(k as u8));
+    c.choose("Icons and text", "", &names, ZOOMS.iter().position(|z| *z == m.bar.size.zoom), &|k| Act::BarZoom(k as u8));
+    c.also("scale font larger smaller");
+    match widths(m.bar.style) {
+        Some(widths) => {
+            let labels = widths.map(|w| format!("{w}%"));
+            let on = widths.iter().position(|w| *w == m.bar.size.width.clamp(widths[0], widths[3]));
+            c.choose("Width", "a share of the screen's", &labels.each_ref().map(String::as_str), on, &|k| Act::BarWidth(k as u8));
+        }
+        None => {
+            c.label(c.y, "Width", if m.bar.style == STYLE_COMPACT { "this style is as wide as what is in it" } else { "this style is as wide as the screen" });
+            c.y += ROW_I;
+        }
     }
-    c.y += ROW_I;
-    let names = ["Small", "Normal", "Large", "Largest"].map(String::from);
-    let y = c.y;
-    c.label(y, "Height", "");
-    c.seg(c.x1 - 84 * 4, c.mid(y), 84, &names, HEIGHTS.iter().position(|h| *h == m.bar.size.height), &|k| Act::BarHeight(k as u8));
-    c.y += ROW_I;
-    let y = c.y;
-    c.label(y, "Icons and text", "");
-    c.seg(c.x1 - 84 * 4, c.mid(y), 84, &names, ZOOMS.iter().position(|z| *z == m.bar.size.zoom), &|k| Act::BarZoom(k as u8));
-    c.y += ROW_I;
 
-    let y = c.y;
-    c.label(y, "Clock", "");
-    c.switch(c.x1 - 46, y, m.bar.clock, Act::BarClock.target());
-    c.y += ROW_I;
-    let y = c.y;
-    c.label(y, "Date", if notch { "in the middle of the open bar" } else { "beside the clock" });
-    c.switch(c.x1 - 46, y, m.bar.date, Act::BarDate.target());
-    c.y += ROW_I;
-    let y = c.y;
-    let sub = if notch { "the song droplet under the clock" } else { "the song beside the clock" };
-    c.label(y, "Now playing", sub);
-    c.switch(c.x1 - 46, y, m.bar.np, Act::BarNp.target());
-    c.y += ROW_I;
-    // (Same spot as the song droplet: they share it, the song cut shorter.)
-    let y = c.y;
-    let shared = m.bar.np;
-    let why = if !notch {
-        "notch only"
-    } else if shared {
-        "workspace dots beside the song while the bar is in"
-    } else {
-        "workspace dots beside the clock while the bar is in"
-    };
-    c.label(y, "Workspaces droplet", why);
-    c.switch_if(c.x1 - 46, y, m.bar.ws_drop && notch, Act::BarWs.target(), notch);
-    c.y += ROW_I;
-    let clock_labels: Vec<String> = ["Always visible", "Autohide", "Dodge windows"].iter().map(|s| s.to_string()).collect();
-    // (The notch's clock pill, or a classic bar itself: how it hides.)
-    // (The clock off, the workspaces droplet in its place goes by it.)
-    let y = c.y;
-    let what = if !notch { "Behaviour" } else if !m.bar.clock && m.bar.ws_drop { "Droplet" } else { "Clock pill" };
-    c.label(y, what, "");
-    c.seg(c.x1 - 120 * 3, c.mid(y), 120, &clock_labels, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
-    c.y += ROW_I;
-    // (Only for an always-visible pill: a hiding one reserves nothing. A
-    // classic bar always reserves its space.)
-    let y = c.y;
+    c.group("Clock and song");
+    c.toggle("Clock", "", m.bar.clock, Act::BarClock);
+    c.also("time");
+    c.toggle("Date", if notch { "in the middle of the open bar" } else { "beside the clock" }, m.bar.date, Act::BarDate);
+    c.also("day calendar");
+    let sub = if notch { "the song hangs under the clock" } else { "the song beside the clock" };
+    c.toggle("Now playing", sub, m.bar.np, Act::BarNp);
+    c.also("music song media");
+    if notch {
+        // (Same spot as the song droplet: they share it, the song cut shorter.)
+        let why = if m.bar.np { "beside the song while the bar is hidden" } else { "by the clock while the bar is hidden" };
+        c.toggle("Workspace dots", why, m.bar.ws_drop, Act::BarWs);
+        c.also("droplet desktops");
+    }
+
+    c.group("When windows are near");
+    // (The notch's clock pill, or a classic bar itself: how it hides. The
+    // clock off, the workspaces droplet in its place goes by it.)
+    let what = if !notch { "The bar" } else if !m.bar.clock && m.bar.ws_drop { "The workspace dots" } else { "The clock" };
+    c.choose(what, "", &dock::HIDES, Some(m.bar.clock_mode as usize), &|k| Act::ClockMode(k as u8));
+    c.also("behaviour autohide dodge always visible");
+    // (Only for an always-visible pill: a hiding one reserves nothing.)
     let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock || m.bar.ws_drop);
     let why = match (notch, m.bar.clock, m.bar.clock_mode) {
-        (false, _, 0) => "windows stay below the bar".to_string(),
-        (false, _, 1) => "off while the bar is set to Autohide".to_string(),
-        (false, _, _) => "off while the bar is set to Dodge windows".to_string(),
-        (_, false, _) if !m.bar.ws_drop => "off while the clock and workspaces droplet are off".to_string(),
-        (_, false, 0) => "windows stay below the workspaces droplet".to_string(),
-        (_, _, 1) => "off while the clock pill is set to Autohide".to_string(),
-        (_, _, 2) => "off while the clock pill is set to Dodge windows".to_string(),
-        _ => "windows stay below the clock pill (the bar when pinned)".to_string(),
+        (_, _, 1..) => "only while it stays",
+        (false, ..) => "windows stay below the bar",
+        (_, false, _) if !m.bar.ws_drop => "only with the clock or the workspace dots",
+        (_, false, _) => "windows stay below the workspace dots",
+        _ => "windows stay below the clock",
     };
-    c.label(y, "Reserve space", &why);
-    c.switch_if(c.x1 - 46, y, m.bar.reserve && can, Act::Reserve.target(), can);
-    c.y += ROW_I;
+    c.toggle_if("Keep its space free", why, m.bar.reserve && can, Act::Reserve, can);
+    c.also("reserve space");
+    dock::everywhere(c, v, "bar");
 }
 
 fn drag(app: &mut AppState, target: Target, phase: DragPhase) -> bool {
@@ -145,6 +124,13 @@ fn press(app: &mut AppState, act: Act, _i: usize, name: &str) -> bool {
         Act::BarHeight(k) => app.bar_prefs.edit(name, |b| b.size.height = of(HEIGHTS, k)),
         Act::BarZoom(k) => app.bar_prefs.edit(name, |b| b.size.zoom = of(ZOOMS, k)),
         Act::Reserve => app.bar_prefs.edit(name, |b| b.reserve = !b.reserve),
+        Act::Everywhere => {
+            let this = app.bar_prefs.of(name);
+            let others: Vec<String> = app.outs.iter().map(|o| o.name.clone()).filter(|n| !n.is_empty() && n != name).collect();
+            for n in others {
+                app.bar_prefs.edit(&n, |b| *b = crate::app::scale::BarMon { look: b.look, ..this });
+            }
+        }
         _ => return arrange::press(app, act, name),
     }
     app.redraw_all();

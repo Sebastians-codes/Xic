@@ -1,85 +1,87 @@
-//! The Theme page: colours and wallpapers, outline, shadow, frosting,
-//! frame rate and applet snapping — the look of every xiq surface.
+//! The Look page: colours and wallpapers, outline, shadow and frosting, how
+//! things move — the look of every xiq surface — and how large it all is on
+//! each monitor.
 
 use super::*;
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
+pub(super) const PAGE: PageMod = PageMod { layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
 
-fn measure(_v: &View, _m: &Mon) -> u32 {
-    7 * ROW_H
-}
+fn layout(c: &mut Ctx, v: &View, m: &Mon) {
+    c.group("Colours");
+    c.push("Colours", "the accent and the background", ("Choose\u{2026}", 110), Act::Colours);
+    c.also("theme accent background");
+    c.push("Wallpaper", "colours can follow it", ("Choose\u{2026}", 110), Act::Wallpapers);
+    c.also("background picture");
 
-fn layout(c: &mut Ctx, _v: &View, _m: &Mon) {
-    let bw = 150;
-    let y = c.y;
-    c.button(c.x1 - 2 * bw - 10, c.mid(y), bw, SEG_H, "Colours\u{2026}", Act::Colours);
-    c.button(c.x1 - bw, c.mid(y), bw, SEG_H, "Wallpapers\u{2026}", Act::Wallpapers);
-    c.label(y, "Colours & wallpapers", "");
-    c.y += ROW_I;
     // Outline / shadow: the bar, launcher, dock, wallpapers and this panel
     // (applets have their own, in their right-click menu).
-    let outline_labels: Vec<String> = N::OUTLINES.iter().map(|s| s.to_string()).collect();
-    let y = c.y;
-    c.label(y, "Outline", "bar, launcher, dock, wallpapers, settings");
-    c.seg(c.x1 - 90 * 3, c.mid(y), 90, &outline_labels, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
-    c.y += ROW_I;
-    let y = c.y;
-    c.label(y, "Shadow", "a soft drop shadow under the same");
-    c.switch(c.x1 - 46, y, N::shadows(), Act::Shadow.target());
-    c.y += ROW_I;
+    c.group("Panels");
+    c.choose("Outline", "a line around the bar, dock and panels", &N::OUTLINES, Some(N::outline_mode() as usize), &|k| Act::Outline(k as u8));
+    c.also("border");
+    c.toggle("Shadow", "a soft one under the bar, dock and panels", N::shadows(), Act::Shadow);
     // (Everything frosted includes the accents.)
-    let frost_labels: Vec<String> = ["Off", "Accents", "Everything"].iter().map(|s| s.to_string()).collect();
     let on = if N::frost_contents() { 2 } else if N::frost_accents() { 1 } else { 0 };
-    let y = c.y;
-    c.label(y, "Frosted", "see-through accents, or all text too");
-    c.seg(c.x1 - 96 * 3, c.mid(y), 96, &frost_labels, Some(on), &|k| Act::Frost(k as u8));
-    c.y += ROW_I;
-    let y = c.y;
-    c.label(y, "Frost when blurred", "see-through bar and panels where the compositor blurs");
-    c.switch(c.x1 - 46, y, N::frost_on_blur(), Act::FrostOnBlur.target());
-    c.y += ROW_I;
-    let fps_labels: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
+    c.choose("Frosted", "what lets some of the colour behind it through", &["Nothing", "Accents", "Everything"], Some(on), &|k| Act::Frost(k as u8));
+    c.also("glass transparent see-through blur");
+    c.toggle("Frosted glass where there is blur", "the bar and panels let blurred windows shine through", N::frost_on_blur(), Act::FrostOnBlur);
+    c.also("transparent see-through");
+
+    c.group("Motion");
+    let rates: Vec<String> = N::FPS_CHOICES.iter().map(|f| if *f == 0 { "Auto".to_string() } else { f.to_string() }).collect();
+    let rates: Vec<&str> = rates.iter().map(String::as_str).collect();
     let on = N::FPS_CHOICES.iter().position(|f| *f == N::fps_cap());
-    let y = c.y;
-    c.label(y, "Frame rate", "animations and redraws (Auto: the display's)");
-    c.seg(c.x1 - 64 * 5, c.mid(y), 64, &fps_labels, on, &|k| Act::Fps(k as u8));
-    c.y += ROW_I;
-    let y = c.y;
-    c.label(y, "Snap applets", "one gap from edges, the bar and other applets");
-    c.switch(c.x1 - 46, y, N::snap_on(), Act::Snap.target());
-    c.y += ROW_I;
+    c.choose("Most pictures a second", "Auto: as many as the screen shows", &rates, on, &|k| Act::Fps(k as u8));
+    c.also("frame rate fps animations hz");
+    c.toggle("Applets snap into place", "to the edges, the bar and each other", N::snap_on(), Act::Snap);
+    c.also("widgets grid");
+
+    if v.mons.len() > 1 {
+        c.group("On one screen");
+        let names: Vec<&str> = v.mons.iter().map(|m| m.called.as_str()).collect();
+        c.choose("Screen", "the two below are for this one", &names, Some(v.sel), &|k| Act::Tab(k as u8));
+    } else {
+        c.group("On this screen");
+    }
+    let sizes: Vec<String> = STEPS.iter().map(|s| format!("{}%", (s * 100.0).round())).collect();
+    let sizes: Vec<&str> = sizes.iter().map(String::as_str).collect();
+    let on = STEPS.iter().position(|s| (s - m.scale).abs() < 0.01);
+    c.choose("Size", "of the bar, dock and panels", &sizes, on, &|s| Act::Scale(s as u8));
+    c.also("scale zoom larger smaller");
+    // (Everything of xiq's except the applets, which have their own looks.)
+    c.choose("Background", "of the bar, dock and panels", &crate::app::widget::LOOKS, Some(m.look as usize), &|l| Act::BarLook(l as u8));
 }
 
-fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
+fn press(app: &mut AppState, act: Act, i: usize, name: &str) -> bool {
     match act {
+        Act::Scale(s) => {
+            if let Some(&v) = STEPS.get(s as usize) {
+                app.set_ui_scale(i, v);
+            }
+        }
+        Act::BarLook(l) => {
+            app.bar_prefs.edit(name, |b| b.look = Some(l));
+            app.redraw_all();
+        }
         Act::Snap => {
             N::set_snap(!N::snap_on());
             crate::app::picker::save_theme();
         }
         Act::Outline(m) => {
             N::set_outline_mode(m);
-            crate::app::picker::save_theme();
-            app.forget_frames();
-            app.dirty_dock();
+            drawn_anew(app);
         }
         Act::Shadow => {
             N::set_shadows(!N::shadows());
-            crate::app::picker::save_theme();
-            app.forget_frames();
-            app.dirty_dock();
+            drawn_anew(app);
         }
         Act::FrostAccents => {
             N::set_frost_accents(!N::frost_accents());
-            crate::app::picker::save_theme();
-            app.forget_frames();
-            app.dirty_dock();
+            drawn_anew(app);
         }
         Act::Frost(k) => {
             N::set_frost_accents(k >= 1);
             N::set_frost_contents(k >= 2);
-            crate::app::picker::save_theme();
-            app.forget_frames();
-            app.dirty_dock();
+            drawn_anew(app);
         }
         Act::FrostOnBlur => {
             N::set_frost_on_blur(!N::frost_on_blur());
@@ -92,9 +94,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
         }
         Act::FrostContents => {
             N::set_frost_contents(!N::frost_contents());
-            crate::app::picker::save_theme();
-            app.forget_frames();
-            app.dirty_dock();
+            drawn_anew(app);
         }
         Act::Colours => {
             // The colour picker opens over the bar's menu spot.
@@ -111,4 +111,10 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+fn drawn_anew(app: &mut AppState) {
+    crate::app::picker::save_theme();
+    app.forget_frames();
+    app.dirty_dock();
 }

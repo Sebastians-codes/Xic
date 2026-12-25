@@ -8,7 +8,7 @@ use super::*;
 use crate::launcher::Key;
 use crate::services::niri_effects::{self, Effects};
 
-pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key, drag: super::no_drag, capture: super::no_capture };
+pub(super) const PAGE: PageMod = PageMod { layout, press, key, drag: super::no_drag, capture: super::no_capture };
 
 const PASSES: [u32; 6] = [0, 1, 2, 3, 4, 5];
 const OFFSET: [f64; 5] = [0.0, 2.0, 4.0, 6.0, 8.0];
@@ -49,15 +49,6 @@ impl State {
         self.loaded = false;
         self.ensure_loaded();
     }
-    fn row_count(&self) -> u32 {
-        // blur + 4 blur params + 2 opacity + radius + add-row + status = 10,
-        // plus one row per exclusion.
-        10 + self.e.exclusions.len() as u32
-    }
-}
-
-fn measure(v: &View, _m: &Mon) -> u32 {
-    v.effects.row_count() * ROW_H
 }
 
 fn pos<T: PartialEq>(choices: &[T], v: &T) -> Option<usize> {
@@ -82,7 +73,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let e = &st.e;
     let y = c.y;
     c.label(y, "Blur", "frosted background behind windows");
-    c.switch(c.x1 - 46, c.mid(y), e.blur_on, Act::EffBlur.target());
+    c.switch(c.x1 - SWITCH_W, y, e.blur_on, Act::EffBlur.target());
     c.y += ROW_I;
     seg_row(c, c.y, "Passes", "blur strength", &PASSES, &e.passes, &|i| Act::EffPasses(i as u8));
     seg_row(c, c.y, "Offset", "blur spread", &OFFSET, &e.offset, &|i| Act::EffOffset(i as u8));
@@ -95,7 +86,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let y = c.y;
     c.label(y, "Keep opaque", "app-id regexes kept opaque");
     let add_w = 64;
-    field(c, c.x0 + 260, c.mid(y), c.x1 - c.x0 - 260 - add_w - 8, &st.excl_text, "^app-id$", Act::EffExclAdd);
+    c.field(c.x0 + 260, c.mid(y), c.x1 - c.x0 - 260 - add_w - 8, &st.excl_text, "^app-id$", false, Act::EffExclAdd);
     c.button(c.x1 - add_w, c.mid(y), add_w, SEG_H, "Add", Act::EffExclAdd);
     c.y += ROW_I;
     for (i, pat) in e.exclusions.iter().enumerate() {
@@ -113,19 +104,6 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
         }
     }
     c.y += ROW_I;
-}
-
-/// A text field (panel + text + a press target).
-fn field(c: &mut Ctx, x: u32, y: i32, w: u32, text: &str, placeholder: &str, act: Act) {
-    let Some(r) = c.vr(x, y, w, SEG_H) else { return };
-    c.items.push(Item::Panel { rect: r, style: Style::default().bg(N::hover_tint()).radius((SEG_H / 2) as f32), tag: None });
-    let empty = text.is_empty();
-    c.text(r, if empty { placeholder } else { text }, if empty { N::dim() } else { N::fg() }, 12.0, 0.0, HAlign::Left);
-    let hy = r.y.max(c.vp.y);
-    let hb = r.bottom().min(c.vp.bottom());
-    let hr = Rect::new(r.x, hy, r.w, hb.saturating_sub(hy));
-    let t = act.target();
-    c.hits.push(Hit { area: hr, track: hr, target: t });
 }
 
 fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
@@ -250,14 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn row_count_includes_the_status_row() {
-        let mut st = state();
-        st.e.exclusions = (0..5).map(|i| format!("^app{i}$")).collect();
-        // 10 fixed rows + 5 exclusions; the status row must be scrollable.
-        assert_eq!(st.row_count(), 15);
-    }
-
-    #[test]
     fn layout_fits_the_page_box() {
         let f = {
             let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
@@ -265,20 +235,16 @@ mod tests {
         };
         let mut st = state();
         st.e.exclusions = vec!["^flow$".into()];
-        let v = View {
-            mons: vec![Mon { name: "A".into(), look: 0, size: (1920, 1080), scale: 1.0, bar: Default::default(), dock_on: false, dock_edge: Edge::Bottom, dock_mode: Mode::Dodge, dock_reserve: false }],
-            here: 0, sel: 0, page: PAGE_EFFECTS, carry: None, missing: Vec::new(), bar_look: 0, idle: Default::default(), night: Default::default(), niri: true, xic: None,
-            monitors: Default::default(), kb: Default::default(), effects: st, layout: Default::default(), autostart: Default::default(), input: Default::default(),
-        };
+        let v = View { page: PAGE_EFFECTS, niri: true, effects: st, ..super::super::tests::view(1) };
         let d = super::super::layout(&v, None, &f, &SetAnim::default(), 0);
         let h = super::super::height(&v);
         assert!(d.hits.iter().any(|hit| hit.target == Act::EffBlur.target()));
         assert!(d.hits.iter().any(|hit| hit.target == Act::EffExclRemove(0).target()));
         for hit in &d.hits {
-            if matches!(hit.target, Target::Setting(24, ..)) {
-                continue;
+            if hit.area.x < SIDE_W || hit.area.y < PAD + TITLE_H {
+                continue; // (not the page's)
             }
-            assert!(hit.area.x >= SIDE_W + PAD && hit.area.right() <= W - PAD, "{:?} outside", hit.area);
+            assert!(hit.area.x >= X0 && hit.area.right() <= X1, "{:?} outside", hit.area);
             assert!(hit.area.bottom() <= h - PAD + 1, "{:?} below", hit.area);
         }
     }

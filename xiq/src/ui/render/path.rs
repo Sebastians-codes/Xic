@@ -503,6 +503,23 @@ pub enum Icon {
     Backdrop,
     /// A crescent (the night light).
     Moon,
+    /// A magnifying glass (looking for something), and a cross (closing it).
+    Search,
+    Cross,
+    /// A drop of paint (colours and the like).
+    Drop,
+    /// A screen with a bar at its top (the bar), and one on its foot.
+    Bar,
+    Screen,
+    /// A padlock.
+    Lock,
+    /// Windows beside each other.
+    Columns,
+    /// What games are played with.
+    Pad,
+    /// A keyboard, and a mouse.
+    Keys,
+    Mouse,
 }
 
 /// The four sides of a frame `t` thick, which do not lie over each other.
@@ -700,6 +717,82 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 })
             };
             vec![arc(0.48, 0.52, 0.46, 0.12, 4.59).chain(arc(0.66, 0.34, 0.363, 4.01, 0.70)).collect()]
+        }
+        Icon::Search => {
+            let (cx, cy, half) = (x + s * 0.42, y + s * 0.42, std::f32::consts::PI);
+            let ring = |from: f32| arc_band(cx, cy, s * 0.28, s * 0.4, from, from + half);
+            vec![ring(0.0), ring(half), stroke((x + s * 0.7, y + s * 0.7), (x + s * 0.96, y + s * 0.96), s * 0.14)]
+        }
+        Icon::Cross => {
+            // (One polygon: two strokes over each other would be darker there.)
+            let t = 0.075;
+            let arms = [(t, -0.62), (t, -t), (0.62, -t), (0.62, t), (t, t), (t, 0.62), (-t, 0.62), (-t, t), (-0.62, t), (-0.62, -t), (-t, -t), (-t, -0.62)];
+            let k = std::f32::consts::FRAC_1_SQRT_2;
+            vec![arms.map(|(a, b)| (x + s * (0.5 + (a - b) * k), y + s * (0.5 + (a + b) * k))).to_vec()]
+        }
+        Icon::Drop => {
+            // Its tip, then round below from one side to the other.
+            let (cx, cy, r) = (0.5, 0.62, 0.36);
+            let round = (0..=20).map(|i| {
+                let a = -0.45 + (std::f32::consts::PI + 0.9) * i as f32 / 20.0;
+                (x + s * (cx + r * a.cos()), y + s * (cy + r * a.sin()))
+            });
+            vec![std::iter::once((x + s * cx, y)).chain(round).collect()]
+        }
+        Icon::Bar => {
+            let mut v = frame(x, y + s * 0.08, s, s * 0.84, s * 0.1);
+            v.push(rect_poly(x + s * 0.1, y + s * 0.18, s * 0.8, s * 0.16));
+            v
+        }
+        Icon::Screen => {
+            let mut v = frame(x, y + s * 0.06, s, s * 0.66, s * 0.1);
+            v.push(rect_poly(x + s * 0.43, y + s * 0.72, s * 0.14, s * 0.12));
+            v.push(rect_poly(x + s * 0.26, y + s * 0.84, s * 0.48, s * 0.1));
+            v
+        }
+        Icon::Lock => {
+            let half = std::f32::consts::PI;
+            vec![
+                rect_poly(x + s * 0.14, y + s * 0.44, s * 0.72, s * 0.52),
+                arc_band(x + s * 0.5, y + s * 0.3, s * 0.17, s * 0.28, half, 2.0 * half),
+                rect_poly(x + s * 0.22, y + s * 0.3, s * 0.11, s * 0.14),
+                rect_poly(x + s * 0.67, y + s * 0.3, s * 0.11, s * 0.14),
+            ]
+        }
+        Icon::Columns => vec![
+            rect_poly(x, y + s * 0.1, s * 0.27, s * 0.8),
+            rect_poly(x + s * 0.36, y + s * 0.1, s * 0.27, s * 0.8),
+            rect_poly(x + s * 0.72, y + s * 0.1, s * 0.27, s * 0.36),
+            rect_poly(x + s * 0.72, y + s * 0.54, s * 0.27, s * 0.36),
+        ],
+        Icon::Pad => {
+            // Its outline with the cross cut out of the one half, and the
+            // buttons between the two others.
+            let mut v = frame(x, y + s * 0.2, s, s * 0.6, s * 0.1);
+            v.push(rect_poly(x + s * 0.2, y + s * 0.455, s * 0.27, s * 0.09));
+            v.push(rect_poly(x + s * 0.29, y + s * 0.365, s * 0.09, s * 0.09));
+            v.push(rect_poly(x + s * 0.29, y + s * 0.545, s * 0.09, s * 0.09));
+            v.push(circle(x + s * 0.65, y + s * 0.58, s * 0.07));
+            v.push(circle(x + s * 0.78, y + s * 0.42, s * 0.07));
+            v
+        }
+        Icon::Keys => {
+            let mut v = frame(x, y + s * 0.18, s, s * 0.64, s * 0.09);
+            let key = |k: usize| rect_poly(x + s * (0.19 + 0.18 * (k % 4) as f32), y + s * (0.35 + 0.14 * (k / 4) as f32), s * 0.09, s * 0.08);
+            v.extend((0..4).map(key));
+            v.push(rect_poly(x + s * 0.26, y + s * 0.56, s * 0.48, s * 0.09));
+            v
+        }
+        Icon::Mouse => {
+            let (cx, half) = (x + s * 0.5, std::f32::consts::PI);
+            let (top, foot) = (y + s * 0.32, y + s * 0.68);
+            vec![
+                arc_band(cx, top, s * 0.22, s * 0.31, half, 2.0 * half),
+                arc_band(cx, foot, s * 0.22, s * 0.31, 0.0, half),
+                rect_poly(x + s * 0.19, top, s * 0.09, foot - top),
+                rect_poly(x + s * 0.72, top, s * 0.09, foot - top),
+                rect_poly(x + s * 0.46, y + s * 0.2, s * 0.08, s * 0.2),
+            ]
         }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.

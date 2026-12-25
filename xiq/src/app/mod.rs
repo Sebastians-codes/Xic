@@ -268,6 +268,10 @@ pub struct AppState {
     settings_tab: Option<usize>,
     /// Its page (Settings' sidebar): kept between openings.
     settings_page: u8,
+    /// What is being looked for on the settings panel.
+    settings_find: settings::find::Find,
+    /// xic's setting that the next key pressed is for.
+    settings_key_for: Option<String>,
     /// The settings panel's motion (switches, rows, opening).
     settings_anim: settings::SetAnim,
     /// The shown page's scroll offset (its rows may exceed the viewport).
