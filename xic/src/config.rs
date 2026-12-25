@@ -274,6 +274,10 @@ pub const LOOK: [(&str, &str); 11] = [
 ];
 /// How long a window takes to grow in or shrink out, in milliseconds.
 pub const FADE_MS: u64 = 200;
+/// The part of that popups take, which are smaller, and the size they grow
+/// from against their own.
+pub const POPUP_FADE: f32 = 0.7;
+pub const POPUP_SMALLEST: f32 = 0.92;
 /// How long a new X11 window waits before it is taken into the layout: one
 /// gone by then never moves the others.
 pub const X11_SETTLE: Duration = Duration::from_millis(200);

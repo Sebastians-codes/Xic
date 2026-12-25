@@ -92,7 +92,7 @@ fn tree(client: &Resources, id: SurfaceId, origin: (i32, i32), visit: &mut Visit
 }
 
 /// The tree of an `xdg_surface` whose window geometry starts at `corner`.
-fn window(client: &Resources, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
+pub(super) fn window(client: &Resources, xdg: XdgId, corner: (i32, i32), visit: &mut Visit<'_>) {
     let Some(x) = client.shell.get(xdg).filter(|x| x.mapped) else {
         return;
     };
@@ -157,49 +157,71 @@ fn shown(client: ClientId, id: SurfaceId, surface: &Surface) -> Shown {
     }
 }
 
-impl Server {
-    /// Appends the blur asked for behind a surface shown at `place`: the
-    /// pieces of its region on it, all cut from one picture around them.
-    fn behind(
-        &self,
-        key: SurfaceKey,
-        surface: &Surface,
-        place: Rect,
-        clip: Option<Rect>,
-        out: &mut Vec<Element>,
-    ) {
-        let current = &surface.current;
-        // Faded out altogether, it has nothing to be behind of.
-        let seen = current.opacity > 0.0 && !current.blur.is_empty();
-        if !seen || !self.shared.effects.blur() {
-            return;
-        }
-        let seen = clip.map_or(place, |clip| intersection(place, clip));
-        let pieces = || {
-            surface.current.blur.iter().filter_map(move |r| {
-                let (x, y) = (
-                    place.loc.x.saturating_add(r.x),
-                    place.loc.y.saturating_add(r.y),
-                );
-                let piece = intersection(Rect::new(x, y, r.width, r.height), seen);
-                (piece.size.w > 0 && piece.size.h > 0).then_some(piece)
-            })
-        };
-        let Some(area) = pieces().reduce(around) else {
-            return;
-        };
-        // The scene's look gives it its strength.
-        let blur = Blur::default();
-        let content = Content::Backdrop(Backdrop { key, area, blur });
-        // Rounded, if the surface is, by what the surface is rounded of.
-        let shape = clip.unwrap_or(place);
-        out.extend(pieces().map(|piece| {
-            let mut element = Element::new(content, piece, 0);
-            element.clip = Some(shape);
-            element
-        }));
+/// Appends the blur asked for behind a surface shown at `place`: the pieces of
+/// its region on it, all cut from one picture around them.
+fn behind(
+    key: SurfaceKey,
+    surface: &Surface,
+    place: Rect,
+    clip: Option<Rect>,
+    out: &mut Vec<Element>,
+) {
+    let current = &surface.current;
+    // Faded out altogether, it has nothing to be behind of.
+    if current.opacity <= 0.0 || current.blur.is_empty() {
+        return;
     }
+    let seen = clip.map_or(place, |clip| intersection(place, clip));
+    let pieces = || {
+        current.blur.iter().filter_map(move |r| {
+            let (x, y) = (
+                place.loc.x.saturating_add(r.x),
+                place.loc.y.saturating_add(r.y),
+            );
+            let piece = intersection(Rect::new(x, y, r.width, r.height), seen);
+            (piece.size.w > 0 && piece.size.h > 0).then_some(piece)
+        })
+    };
+    let Some(area) = pieces().reduce(around) else {
+        return;
+    };
+    // The scene's look gives it its strength.
+    let blur = Blur::default();
+    let content = Content::Backdrop(Backdrop { key, area, blur });
+    // Rounded, if the surface is, by what the surface is rounded of.
+    let shape = clip.unwrap_or(place);
+    out.extend(pieces().map(|piece| {
+        let mut element = Element::new(content, piece, 0);
+        element.clip = Some(shape);
+        // It comes and goes with the surface.
+        element.opacity = current.opacity;
+        element
+    }));
+}
 
+/// Appends a client's surface, its corner at `origin`, over the `blur` it
+/// asked for behind it, if there is any.
+pub(super) fn append(
+    resources: &Resources,
+    (client, id, surface): (ClientId, SurfaceId, &Surface),
+    origin: (i32, i32),
+    clip: Option<Rect>,
+    blur: bool,
+    out: &mut Vec<Element>,
+) {
+    let Some((w, h)) = extent(resources, surface) else {
+        return;
+    };
+    let shown = shown(client, id, surface);
+    let place = Rect::new(origin.0, origin.1, w, h);
+    if blur {
+        behind(shown.key, surface, place, clip, out);
+    }
+    let element = drawn(resources, shown, surface, place);
+    out.extend(element.map(|e| Element { clip, ..e }));
+}
+
+impl Server {
     /// The strength the window is shown at whatever windows' is: a rule's,
     /// else all for an app that is never seen through.
     pub fn opacity(&self, at: WindowRef) -> Option<f32> {
@@ -238,23 +260,15 @@ impl Server {
         let Some(client) = self.client(at.client) else {
             return;
         };
-        layers(
-            &client.resources,
-            at,
-            rect,
-            popup,
-            &mut |id, surface, origin| {
-                let Some((w, h)) = extent(&client.resources, surface) else {
-                    return;
-                };
-                let shown = shown(at.client, id, surface);
-                let place = Rect::new(origin.0, origin.1, w, h);
-                let clip = (!popup).then_some(rect);
-                self.behind(shown.key, surface, place, clip, out);
-                let element = drawn(&client.resources, shown, surface, place);
-                out.extend(element.map(|e| Element { clip, ..e }));
-            },
-        );
+        let corner = (rect.loc.x, rect.loc.y);
+        if popup {
+            return self.compose_popups(at.client, client, Parent::Xdg(at.xdg), corner, out);
+        }
+        let (resources, blur) = (&client.resources, self.offers_blur());
+        window(resources, at.xdg, corner, &mut |id, surface, origin| {
+            let piece = (at.client, id, surface);
+            append(resources, piece, origin, Some(rect), blur, out);
+        });
     }
 
     /// Appends a surface and its subsurfaces, at `origin`.
@@ -266,20 +280,10 @@ impl Server {
         origin: (i32, i32),
         out: &mut Vec<Element>,
     ) {
-        tree(
-            &client.resources,
-            surface,
-            origin,
-            &mut |surface, state, origin| {
-                let Some((w, h)) = extent(&client.resources, state) else {
-                    return;
-                };
-                let shown = shown(id, surface, state);
-                let place = Rect::new(origin.0, origin.1, w, h);
-                self.behind(shown.key, state, place, None, out);
-                out.extend(drawn(&client.resources, shown, state, place));
-            },
-        );
+        let (resources, blur) = (&client.resources, self.offers_blur());
+        tree(resources, surface, origin, &mut |surface, state, origin| {
+            append(resources, (id, surface, state), origin, None, blur, out);
+        });
     }
 
     /// The topmost of a surface at `origin` and its subsurfaces that takes
@@ -309,30 +313,6 @@ impl Server {
             },
         );
         found
-    }
-
-    /// Appends the popups on something whose corner is at `corner`.
-    pub(super) fn compose_popups(
-        &self,
-        id: ClientId,
-        client: &Client,
-        parent: Parent,
-        corner: (i32, i32),
-        out: &mut Vec<Element>,
-    ) {
-        popups(
-            &client.resources,
-            parent,
-            corner,
-            &mut |surface, state, origin| {
-                if let Some((w, h)) = extent(&client.resources, state) {
-                    let shown = shown(id, surface, state);
-                    let place = Rect::new(origin.0, origin.1, w, h);
-                    self.behind(shown.key, state, place, None, out);
-                    out.extend(drawn(&client.resources, shown, state, place));
-                }
-            },
-        );
     }
 
     /// The topmost popup surface on something that takes input at `point`.
@@ -388,18 +368,16 @@ impl Server {
     }
 }
 
-/// Appends the surfaces of a client's window, its corner at `(0, 0)`.
+/// Appends the surfaces of a client's window, its corner at `(0, 0)`, over the
+/// `blur` behind them.
 pub(super) fn window_elements(
     resources: &Resources,
     client: ClientId,
     xdg: XdgId,
+    blur: bool,
     out: &mut Vec<Element>,
 ) {
     window(resources, xdg, (0, 0), &mut |id, surface, origin| {
-        if let Some((w, h)) = extent(resources, surface) {
-            let place = Rect::new(origin.0, origin.1, w, h);
-            let shown = shown(client, id, surface);
-            out.extend(drawn(resources, shown, surface, place));
-        }
+        append(resources, (client, id, surface), origin, None, blur, out);
     });
 }

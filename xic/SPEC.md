@@ -507,6 +507,12 @@ window in the scratchpad, where a click on it brings the window.
   floating one, whose shadow falls on the windows beneath it (a tile's falls on
   no window). Both are settings, both can be off, and at rest neither wakes xic.
   A fullscreen window has neither.
+- What a surface asked to have blurred behind it comes and goes with it, as
+  faint as the surface is made (`wp_alpha_modifier_v1`) or its window fades.
+- Popups (an app's menus and dropdowns) grow out of the point they were
+  opened from, from 0.92 of their size, in 0.7 of the time windows take, and
+  go back into it. A closed one is a picture only: clicks go to what is under
+  it, and the app is not kept waiting.
 - No border. xiq's theme sets the ring's colours and the shadow's (niri's
   through `xiq.kdl`; xic's through `focus-ring`, `focus-ring-end` and
   `shadow-colour`), from the accent and the background, light enough for the

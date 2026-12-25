@@ -136,7 +136,44 @@ fn a_surface_faded_out_blurs_nothing_until_it_is_seen_again() {
         });
         assert_eq!(pieces(&mut s).len(), seen, "{factor}");
     }
+    // Half there, so is its blur: neither goes before the other.
+    let [strength] = strengths(&mut s)[..] else {
+        panic!("one piece");
+    };
+    assert!((strength - 0.5).abs() < 0.01, "{strength}");
     s.expect_alive();
+}
+
+/// How strongly each piece of blur is drawn.
+fn strengths(s: &mut Scenario) -> Vec<f32> {
+    s.server.with_pixels(|scene, _| {
+        let blurred = scene.elements.iter();
+        let blurred = blurred.filter(|e| matches!(e.content, Content::Backdrop(_)));
+        blurred.map(|e| e.opacity).collect()
+    })
+}
+
+#[test]
+fn a_closing_window_keeps_its_blur_until_both_are_gone() {
+    let (s, b) = started();
+    let s = set(s, "animations", "on");
+    let mut s = s.run(|c| {
+        ask(c, (b.s, b.effect), &[[0, 0, 4, 4]]);
+        c.commit(b.window.surface);
+    });
+    assert_eq!(pieces(&mut s).len(), 1);
+    let mut s = s.run(|c| c.destroy_toplevel(b.window));
+    let mut seen = Vec::new();
+    while s.server.desktop().animating() && seen.len() < 100 {
+        seen.extend(strengths(&mut s));
+        s.server.advance(std::time::Duration::from_millis(16));
+        s.server.frame();
+    }
+    assert!(
+        seen.len() > 3 && seen.is_sorted_by(|a, b| a > b),
+        "{seen:?}"
+    );
+    assert_eq!(pieces(&mut s), NONE);
 }
 
 #[test]

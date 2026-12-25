@@ -179,6 +179,9 @@ impl EventLoop {
         self.desktop.set_locked(self.server.locked());
         // Windows closing from now on are kept to fade out.
         self.server.shared.remains.keep = self.desktop.animations();
+        self.server.shared.popup_fades.duration = self.desktop.popup_fade();
+        self.server.settle_popups();
+        self.desktop.heed_popups(self.server.popups_moving());
         std::mem::swap(&mut self.wishes, &mut self.server.shared.wishes);
         let mut news = !self.wishes.is_empty();
         for wish in self.wishes.drain(..) {

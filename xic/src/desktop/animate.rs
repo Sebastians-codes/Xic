@@ -49,6 +49,21 @@ impl Desktop {
             || self.grab.wants_frame()
             || self.picking.animating()
             || self.shown.coming()
+            || self.popups_moving
+    }
+
+    /// How long popups, which are the server's, take to come and go; nothing
+    /// if they do so at once.
+    pub fn popup_fade(&self) -> Duration {
+        match self.animate {
+            true => self.fades.duration.mul_f32(config::POPUP_FADE),
+            false => Duration::ZERO,
+        }
+    }
+
+    /// Whether some do so now.
+    pub fn heed_popups(&mut self, moving: bool) {
+        self.popups_moving = moving;
     }
 
     /// Whether windows grow in, shrink out and slide.

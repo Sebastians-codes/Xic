@@ -3,21 +3,27 @@
 
 use layout::Rect;
 
-use super::{Element, Paint, Stage, append_window, effects, local, shadow, shift};
+use super::{Content, Element, Paint, Stage, append_window, effects, local, shadow, shift};
 use crate::desktop::fades::{self, Gone};
 use crate::server::WindowRef;
 
-/// Draws what was appended from `from` on `scale` times as large about the
-/// centre of `rect`, and `opacity` times as opaque.
-pub(super) fn fade(elements: &mut [Element], rect: Rect, (scale, opacity): (f32, f32)) {
-    if (scale, opacity) == (1.0, 1.0) {
-        return;
-    }
+/// Draws the elements of a window `scale` times as large about the centre of
+/// `rect`, and `opacity` times as opaque.
+pub(super) fn fade(elements: &mut [Element], rect: Rect, how: (f32, f32)) {
     let centre = |at: i32, length: i32| at as f32 + length as f32 / 2.0;
-    let (cx, cy) = (
+    let about = (
         centre(rect.loc.x, rect.size.w),
         centre(rect.loc.y, rect.size.h),
     );
+    fade_about(elements, about, how);
+}
+
+/// The same about any point. What was blurred for them stays the picture it
+/// is: they are cut from another part of it.
+pub fn fade_about(elements: &mut [Element], (cx, cy): (f32, f32), (scale, opacity): (f32, f32)) {
+    if (scale, opacity) == (1.0, 1.0) {
+        return;
+    }
     let to = |at: i32, c: f32| (c + (at as f32 - c) * scale).round() as i32;
     let shrink = |r: Rect| {
         let (x, y) = (to(r.loc.x, cx), to(r.loc.y, cy));
@@ -27,6 +33,8 @@ pub(super) fn fade(elements: &mut [Element], rect: Rect, (scale, opacity): (f32,
         element.rect = shrink(element.rect);
         element.clip = element.clip.map(shrink);
         element.opacity *= opacity;
+        // Its pixels would come and go from one frame to the next.
+        element.smooth |= scale < 1.0 && matches!(element.content, Content::Surface(_));
     }
 }
 

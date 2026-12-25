@@ -38,6 +38,7 @@ mod paint;
 mod pinned;
 mod pixels;
 mod places;
+mod popups;
 mod power;
 mod presentation;
 mod queue;
@@ -204,6 +205,7 @@ impl Server {
                 composed: 0,
                 clocks: Default::default(),
                 remains: Remains::default(),
+                popup_fades: popups::PopupFades::default(),
             },
             line: Vec::new(),
         }
@@ -315,7 +317,9 @@ impl Server {
         };
         self.departed.push(client.number);
         let wishes = &mut self.shared.wishes;
-        self.shared.remains.client_gone(id, &mut client, wishes);
+        let blur = self.shared.effects.blur();
+        let remains = &mut self.shared.remains;
+        remains.client_gone(id, &mut client, blur, wishes);
         if self.shared.focus.is_some_and(|f| f.client == id) {
             self.shared.focus = None;
         }

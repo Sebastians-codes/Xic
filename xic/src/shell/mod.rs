@@ -9,6 +9,8 @@ mod shape;
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 use crate::handles::{Handle, Slots};
 use crate::surface::{Rect, SurfaceId};
 
@@ -107,6 +109,10 @@ pub struct Popup {
     pub parent: Parent,
     /// Relative to the parent's window geometry.
     pub place: Rect,
+    /// The point in it that it grows out of as it opens.
+    pub out_of: (i32, i32),
+    /// When it mapped, if it grows.
+    pub since: Option<Duration>,
     pub grab: Grab,
 }
 
@@ -300,7 +306,7 @@ impl XSurface {
         self.serials = Serials::default();
         match &mut self.kind {
             Kind::Toplevel(t) => t.told = None,
-            Kind::Popup(p) => p.grab = Grab::Never,
+            Kind::Popup(p) => (p.grab, p.since) = (Grab::Never, None),
             Kind::Bare => {}
         }
     }

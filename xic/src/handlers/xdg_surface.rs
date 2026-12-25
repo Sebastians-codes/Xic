@@ -168,6 +168,8 @@ fn get_popup(
             object: new,
             parent,
             place,
+            out_of: positioner.out_of(place),
+            since: None,
             grab: Grab::Never,
         });
     }

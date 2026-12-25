@@ -299,8 +299,11 @@ fn shell_commit(
     let xdg_object = x.object;
     let acks = acks.unwrap_or(x.serials.acks());
     // A window closing by losing its buffer: what it showed is kept first.
-    if x.mapped && !content && matches!(x.kind, Kind::Toplevel(_)) {
-        cx.keep_window(xdg);
+    if x.mapped && !content {
+        match x.kind {
+            Kind::Toplevel(_) => cx.keep_window(xdg),
+            _ => cx.keep_popup(xdg),
+        }
     }
     let happened = cx.resources.shell.commit(xdg, content, acks).map_err(|_| {
         let code = xdg_surface::error::UNCONFIGURED_BUFFER;
@@ -339,7 +342,7 @@ fn shell_follow(cx: &mut Cx<'_>, xdg: XdgId, happened: Commit) -> Result<(), Fau
         (Commit::Configure, None) => first_configure(cx, xdg),
         (Commit::Map, Some(parent)) => {
             show_popup(cx, xdg, parent);
-            Ok(())
+            cx.popup_opened(xdg)
         }
         (Commit::Map, None) => {
             cx.forget_window(xdg)?;

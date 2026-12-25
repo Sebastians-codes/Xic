@@ -46,6 +46,7 @@ fn destroy(cx: &mut Cx<'_>, xdg: XdgId) -> Result<(), Fault> {
             "popups open on it",
         ));
     }
+    cx.keep_popup(xdg);
     if let Some(x) = cx.resources.shell.get_mut(xdg) {
         x.reset();
         x.kind = Kind::Bare;
@@ -68,7 +69,7 @@ fn reposition(
     let parent = popup(cx, xdg).map(|p| p.parent);
     let bounds = parent.and_then(|p| cx.screen_around(p));
     let place = match cx.resources.data(positioner) {
-        Data::Positioner(p) => p.place(bounds),
+        Data::Positioner(p) => p.place(bounds).map(|at| (at, p.out_of(at))),
         _ => None,
     };
     let base = cx.resources.shell.get(xdg).map_or(id, |x| x.base);
@@ -78,7 +79,7 @@ fn reposition(
         "incomplete positioner",
     ))?;
     if let Some(p) = popup(cx, xdg) {
-        p.place = place;
+        (p.place, p.out_of) = place;
     }
     cx.send(id, |out| xdg_popup::ev::repositioned(out, id, token))?;
     match cx.resources.shell.get(xdg).is_some_and(|x| x.configured) {

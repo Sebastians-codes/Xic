@@ -117,6 +117,7 @@ pub struct Shared {
     pub clocks: super::Clocks,
     /// What is kept of closed windows while they fade out.
     pub remains: super::Remains,
+    pub popup_fades: super::popups::PopupFades,
 }
 
 impl Shared {

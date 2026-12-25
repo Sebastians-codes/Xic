@@ -18,6 +18,7 @@ use std::time::Duration;
 use decor::{effects, focus_ring, ring_content};
 pub use decor::{ring, shadow};
 pub use element::{Backdrop, Content, Element, Sampling, Shown, SurfaceKey, intersection};
+pub use fading::fade_about;
 use layout::{Layout, MonitorName, Point, Rect, Size, WindowId};
 pub use look::{Look, ShadowLook};
 pub use sole::{Refused, beneath, sole, why_not};

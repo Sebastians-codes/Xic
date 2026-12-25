@@ -3,12 +3,13 @@
 //! the elements that drew them. Kept only while windows animate; let go when
 //! whatever arranges windows says so, or when the window maps again.
 
-use layout::Rect;
+use layout::{Point, Rect};
 
 use super::paint::window_elements;
+use super::popups::Going;
 use super::{Client, ClientId, Cx, Fault, Resources, Server, Slots, WindowRef, Wish};
 use crate::backend::mapping::Mapping;
-use crate::render::scene::{Content, Element, SurfaceKey};
+use crate::render::scene::{Content, Element, SurfaceKey, shift};
 use crate::shell::{Kind, XdgId};
 use crate::surface::shm::{Buffer, Shm};
 use crate::surface::{BufferId, Effect};
@@ -23,6 +24,8 @@ struct Remain {
     /// What was asked of how it is shown, which goes on as it fades: its
     /// toplevel is gone by then.
     shown: Shownness,
+    /// It is a popup, which the server itself lets go of.
+    going: Option<Going>,
 }
 
 /// How a toplevel is to be shown, whatever windows are.
@@ -42,15 +45,21 @@ pub struct Remains {
 }
 
 impl Remains {
-    /// Keeps what an `xdg_surface` of a client shows now, if windows are
-    /// kept and it shows anything.
-    pub fn keep(&mut self, resources: &mut Resources, client: ClientId, xdg: XdgId) {
-        let window = WindowRef { client, xdg };
+    /// Keeps what an `xdg_surface` of a client shows now, over its `blur`, if
+    /// windows are kept and it shows anything.
+    pub(super) fn keep(
+        &mut self,
+        resources: &mut Resources,
+        window: WindowRef,
+        blur: bool,
+        going: Option<Going>,
+    ) {
         if !self.keep || self.list.iter().any(|r| r.window == window) {
             return;
         }
+        let WindowRef { client, xdg } = window;
         let mut elements = Vec::new();
-        window_elements(resources, client, xdg, &mut elements);
+        window_elements(resources, client, xdg, blur, &mut elements);
         let mut held = Vec::new();
         for element in &elements {
             let Content::Surface(shown) = element.content else {
@@ -68,6 +77,7 @@ impl Remains {
                 held,
                 elements,
                 shown: Shownness::of(resources, xdg),
+                going,
             });
         }
     }
@@ -78,14 +88,34 @@ impl Remains {
         found.map(|r| r.shown)
     }
 
+    /// The popups on their way out, each with what draws it.
+    pub(super) fn going(&self) -> impl Iterator<Item = (WindowRef, &Going, &[Element])> {
+        let popups = self.list.iter();
+        popups.filter_map(|r| Some((r.window, r.going.as_ref()?, &r.elements[..])))
+    }
+
+    /// What is kept that a surface showed.
+    fn of_surface(&self, key: SurfaceKey) -> Option<WindowRef> {
+        let holds = |r: &&Remain| r.held.iter().any(|(k, _)| *k == key);
+        self.list.iter().find(holds).map(|r| r.window)
+    }
+
     /// Whether anything of this client's is kept.
     fn keeps_of(&self, client: ClientId) -> bool {
         self.list.iter().any(|r| r.window.client == client)
     }
 
-    /// A client left: its windows are gone, what they showed is kept with
-    /// the memory behind it.
-    pub fn client_gone(&mut self, id: ClientId, client: &mut Client, wishes: &mut Vec<Wish>) {
+    /// A client left: its windows are gone, what they showed over their `blur`
+    /// is kept with the memory behind it. Of its popups nothing is.
+    pub(super) fn client_gone(
+        &mut self,
+        id: ClientId,
+        client: &mut Client,
+        blur: bool,
+        wishes: &mut Vec<Wish>,
+    ) {
+        self.list
+            .retain(|r| r.going.is_none() || r.window.client != id);
         let shell = &client.resources.shell;
         let toplevel = |x: &crate::shell::XSurface| x.mapped && matches!(x.kind, Kind::Toplevel(_));
         let windows: Vec<XdgId> = shell
@@ -94,8 +124,9 @@ impl Remains {
             .map(|(xdg, _)| xdg)
             .collect();
         for xdg in windows {
-            self.keep(&mut client.resources, id, xdg);
-            wishes.push(Wish::Unmapped(WindowRef { client: id, xdg }));
+            let window = WindowRef { client: id, xdg };
+            self.keep(&mut client.resources, window, blur, None);
+            wishes.push(Wish::Unmapped(window));
         }
         if self.keeps_of(id) {
             self.orphans
@@ -175,18 +206,32 @@ pub(super) fn shown_id(
 impl Cx<'_> {
     /// Keeps what a toplevel shows as it closes.
     pub fn keep_window(&mut self, xdg: XdgId) {
-        self.shared.remains.keep(self.resources, self.client, xdg);
+        self.keep(xdg, None);
     }
 
-    /// The window maps again: what was kept of it goes.
-    pub fn forget_window(&mut self, xdg: XdgId) -> Result<(), Fault> {
+    pub(super) fn keep(&mut self, xdg: XdgId, going: Option<Going>) {
         let window = WindowRef {
             client: self.client,
             xdg,
         };
-        let held = self.shared.remains.take(window).unwrap_or_default();
-        held.into_iter()
-            .try_for_each(|buffer| self.surface_effect(Effect::Drop(buffer, None)))
+        let (blur, remains) = (self.shared.effects.blur(), &mut self.shared.remains);
+        remains.keep(self.resources, window, blur, going);
+    }
+
+    /// The window maps again: what was kept of it goes, and of any other that
+    /// showed in the same surface.
+    pub fn forget_window(&mut self, xdg: XdgId) -> Result<(), Fault> {
+        let client = self.client;
+        let surface = self.resources.shell.get(xdg).map(|x| x.surface);
+        let key = surface.map(|surface| SurfaceKey { client, surface });
+        let other = key.and_then(|key| self.shared.remains.of_surface(key));
+        for window in [Some(WindowRef { client, xdg }), other] {
+            let taken = window.and_then(|w| self.shared.remains.take(w));
+            for buffer in taken.unwrap_or_default() {
+                self.surface_effect(Effect::Drop(buffer, None))?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -207,12 +252,12 @@ impl Server {
         let Some(remain) = list.iter().find(|r| r.window == window) else {
             return;
         };
-        for element in &remain.elements {
-            let mut placed = *element;
-            placed.rect.loc.x = placed.rect.loc.x.saturating_add(rect.loc.x);
-            placed.rect.loc.y = placed.rect.loc.y.saturating_add(rect.loc.y);
-            placed.clip = Some(rect);
-            out.push(placed);
+        let from = out.len();
+        out.extend(&remain.elements);
+        let (x, y) = (rect.loc.x.saturating_neg(), rect.loc.y.saturating_neg());
+        shift(&mut out[from..], Point { x, y });
+        for element in &mut out[from..] {
+            element.clip = Some(rect);
         }
     }
 

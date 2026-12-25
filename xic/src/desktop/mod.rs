@@ -144,6 +144,8 @@ pub struct Desktop {
     /// Windows grow in, shrink out and slide.
     animate: bool,
     fades: Fades,
+    /// Popups come or go.
+    popups_moving: bool,
     /// What may be shown straight from a client's buffer.
     direct: direct::Direct,
     night: Night,
@@ -220,6 +222,7 @@ impl Desktop {
             // Off until whoever runs it says: the xic binary turns them on.
             animate: false,
             fades: Fades::default(),
+            popups_moving: false,
             direct: Default::default(),
             night: Night::default(),
             game: Game::default(),
@@ -375,7 +378,8 @@ impl Desktop {
                 self.held_frame(number);
                 self.drag_frame(number);
                 self.cards_frame();
-                if self.layout.animating() || self.fades.active() || self.picking.animating() {
+                let moving = self.layout.animating() || self.fades.active() || self.popups_moving;
+                if moving || self.picking.animating() {
                     self.picking.settle(now);
                     self.apply(Action::Tick);
                     self.hold_frame();

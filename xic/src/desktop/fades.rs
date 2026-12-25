@@ -77,7 +77,7 @@ impl Default for Fades {
 }
 
 /// How far along a fade begun at `started` is: 0 to 1, fast at first.
-fn eased(started: Duration, duration: Duration, now: Duration) -> f32 {
+pub fn eased(started: Duration, duration: Duration, now: Duration) -> f32 {
     if duration.is_zero() {
         return 1.0;
     }
