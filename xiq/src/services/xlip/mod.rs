@@ -12,6 +12,7 @@ pub mod song;
 pub mod sound;
 mod stage;
 pub mod store;
+mod stretch;
 pub mod title;
 pub mod voice;
 
@@ -19,10 +20,10 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use edit::{Edit, Source};
@@ -463,9 +464,14 @@ fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains,
         }
         return;
     }
-    let mut command = command("ffmpeg");
-    command.args(edit.playing(&path, &of, at, size, PLAY_RATE)).stdout(Stdio::piped());
-    if let Some(pictures) = stage.start(turn, command) {
+    let start = |args: Vec<String>| {
+        let mut command = command("ffmpeg");
+        command.args(args).stdout(Stdio::piped());
+        stage.start(turn, command)
+    };
+    let mut programs = edit.playing(&path, &of, at, size, PLAY_RATE).into_iter();
+    let first = programs.next().and_then(|(args, count)| Some((start(args)?, count)));
+    if let Some(first) = first {
         let player = if quiet { None } else { Player::new(stage, turn, &path, &edit, &of, at) };
         std::thread::scope(|threads| {
             // With the first picture, so that both begin together.
@@ -475,30 +481,46 @@ fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains,
                     threads.spawn(|| player.play(gains, |s| edit.place(at, s), still_wanted));
                 }
             };
-            show(pictures, &edit, at, size, still_wanted, begin, |at, px| tell.say(Done::Frame { turn, at, px }));
+            let next = || programs.next().and_then(|(args, count)| Some((start(args)?, count)));
+            show((first, next), &edit, at, size, still_wanted, begin, |at, px| tell.say(Done::Frame { turn, at, px }));
         });
     }
     tell.say(Done::Played { turn });
 }
 
-/// Hands on each picture `from` writes when it is due, for as long as it is
-/// wanted.
-fn show(mut from: Program<Wanted>, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut begin: impl FnMut(), mut say: impl FnMut(f64, Pixels) -> bool) {
+/// So many pictures before one stretch is over the program for the next is
+/// started, to have its first ones ready.
+const AHEAD: u64 = 3 * PLAY_RATE as u64;
+
+/// A program that shows a stretch, and how many pictures that has.
+type Showing = (Program<Wanted>, Option<u64>);
+
+/// Hands on each picture that the first program writes, and those that `next`
+/// starts, when it is due, for as long as it is wanted.
+fn show((first, mut next): (Showing, impl FnMut() -> Option<Showing>), edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut begin: impl FnMut(), mut say: impl FnMut(f64, Pixels) -> bool) {
     let mut bytes = vec![0u8; (w * h * 4) as usize];
     let mut start = None;
-    if let Some(mut out) = from.stdout.take() {
-        for n in 0u32.. {
+    let mut n = 0u64;
+    let mut now = Some(first);
+    while let Some((mut from, count)) = now.take() {
+        let Some(mut out) = from.stdout.take() else { break };
+        let until = count.map(|c| n + c);
+        while until != Some(n) {
+            if now.is_none() && until.is_some_and(|u| u - n <= AHEAD) {
+                now = next();
+            }
             if !wanted() || out.read_exact(&mut bytes).is_err() {
-                break;
+                return;
             }
             let shown = n as f64 / PLAY_RATE as f64;
             begin();
             let due = *start.get_or_insert_with(|| Instant::now() + LAG) + Duration::from_secs_f64(shown);
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
-            let Some(place) = edit.place(at, shown) else { break };
+            let Some(place) = edit.place(at, shown) else { return };
             if !wanted() || !say(place, Arc::new(pixels(&bytes))) {
-                break;
+                return;
             }
+            n += 1;
         }
     }
 }
@@ -512,11 +534,14 @@ fn copy(from: &Path, edit: &Edit, of: &Source, to: &Path, stop: &AtomicBool, say
     let part = to.with_extension("part");
     // There for as long as ffmpeg may read them.
     let titles = edit.titles(of);
+    let feeds = edit.feeds(of, from, &titles);
+    let colours = if feeds.is_empty() { Vec::new() } else { colours(from) };
     let mut less = 1.0;
     let mut gpu = true;
     let made = loop {
-        let args = edit.arguments(of, from, &part, gpu, less, &titles);
-        match run(args, edit.length(), stop, &say) {
+        // (What is said of its first input comes first.)
+        let args = [colours.clone(), edit.arguments(of, from, &part, gpu, less, &titles)].concat();
+        match run(args, &feeds, edit.length(), stop, &say) {
             Ok(()) => {}
             Err(_) if gpu && !stop.load(Ordering::Relaxed) => {
                 gpu = false;
@@ -537,25 +562,56 @@ fn copy(from: &Path, edit: &Edit, of: &Source, to: &Path, stop: &AtomicBool, say
     made
 }
 
-fn run(args: Vec<String>, length: f64, stop: &AtomicBool, say: &impl Fn(f32)) -> Result<(), String> {
+/// How the colours of `path` are written down, for a reader of its raw
+/// pictures, which do not say.
+fn colours(path: &Path) -> Vec<String> {
+    let mut ask = command("ffprobe");
+    ask.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_range,color_space,color_transfer,color_primaries", "-of", "default=nw=1"]).arg(path);
+    let said = output(ask).and_then(|s| String::from_utf8(s).ok()).unwrap_or_default();
+    let names = [("color_range", "-color_range"), ("color_space", "-colorspace"), ("color_transfer", "-color_trc"), ("color_primaries", "-color_primaries")];
+    let said = said.lines().filter_map(|l| l.split_once('=')).filter(|(_, value)| !["unknown", "N/A", "reserved"].contains(value));
+    said.filter_map(|(name, value)| Some([names.iter().find(|n| n.0 == name)?.1.to_string(), value.to_string()])).flatten().collect()
+}
+
+/// Runs each of `feeds` in turn, all writing to `to`.
+fn feed(feeds: &[Vec<String>], to: ChildStdin, stop: &AtomicBool) -> Result<(), String> {
+    let to = OwnedFd::from(to);
+    // Room for a part of a picture, not for a few lines of one.
+    // SAFETY: a number for a pipe of ours.
+    unsafe { libc::fcntl(to.as_raw_fd(), libc::F_SETPIPE_SZ, 1 << 20) };
+    for args in feeds {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        let mut command = command("ffmpeg");
+        command.args(args).stdout(to.try_clone().map_err(|e| e.to_string())?).stderr(Stdio::piped());
+        let done = command.output().map_err(|e| format!("ffmpeg: {e}"))?;
+        if !done.status.success() {
+            return Err(String::from_utf8_lossy(&done.stderr).lines().last().unwrap_or("ffmpeg failed").into());
+        }
+    }
+    Ok(())
+}
+
+/// Runs the ffmpeg that makes a copy, with the pictures that `feeds` hand it,
+/// if there are any.
+fn run(args: Vec<String>, feeds: &[Vec<String>], length: f64, stop: &AtomicBool, say: &impl Fn(f32)) -> Result<(), String> {
     let mut command = command("ffmpeg");
     command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if !feeds.is_empty() {
+        command.stdin(Stdio::piped());
+    }
     let mut child = command.spawn().map_err(|e| format!("ffmpeg: {e}"))?;
-    let mut said = child.stderr.take();
-    // Read beside its progress: with a full pipe it would wait for us.
-    let why = Arc::new(Mutex::new(String::new()));
-    let reader = {
-        let why = why.clone();
-        std::thread::spawn(move || {
+    let (to, said, out) = (child.stdin.take(), child.stderr.take(), child.stdout.take());
+    std::thread::scope(|threads| {
+        let fed = to.map(|to| threads.spawn(|| feed(feeds, to, stop)));
+        // Read beside its progress: with a full pipe it would wait for us.
+        let why = threads.spawn(|| {
             let mut text = String::new();
-            let _ = said.as_mut().map(|s| s.read_to_string(&mut text));
-            if let Ok(mut why) = why.lock() {
-                *why = text;
-            }
-        })
-    };
-    if let Some(out) = child.stdout.take() {
-        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = said.map(|mut s| s.read_to_string(&mut text));
+            text
+        });
+        for line in out.into_iter().flat_map(|out| BufReader::new(out).lines().map_while(Result::ok)) {
             if stop.load(Ordering::Relaxed) {
                 let _ = child.kill();
                 break;
@@ -565,17 +621,18 @@ fn run(args: Vec<String>, length: f64, stop: &AtomicBool, say: &impl Fn(f32)) ->
                 say((at / 1e6 / length.max(edit::LEAST)).clamp(0.0, 1.0) as f32);
             }
         }
-    }
-    let ended = child.wait().map_err(|e| e.to_string())?;
-    let _ = reader.join();
-    if stop.load(Ordering::Relaxed) {
-        return Err("stopped".into());
-    }
-    if ended.success() {
-        return Ok(());
-    }
-    let why = why.lock().map(|w| w.lines().last().unwrap_or("ffmpeg failed").to_string());
-    Err(why.unwrap_or_else(|_| "ffmpeg failed".into()))
+        let ended = child.wait().map_err(|e| e.to_string())?;
+        let why = why.join().unwrap_or_default();
+        let fed = fed.map_or(Ok(()), |f| f.join().unwrap_or_else(|_| Err("ffmpeg failed".into())));
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        if !ended.success() {
+            return Err(why.lines().last().unwrap_or("ffmpeg failed").to_string());
+        }
+        // Without all of its pictures it ends well, but too soon.
+        fed
+    })
 }
 
 #[cfg(test)]

@@ -5,8 +5,9 @@ use std::path::Path;
 
 use super::frame::{Frame, Zoom, SHAPES};
 use super::join::{self, Piece, Way};
-use super::shots::{Input, Shot};
+use super::shots::{Input, Shot, THREADS};
 use super::song::Song;
+use super::stretch::{self, Stretch};
 use super::title::{Text, Title};
 use super::voice::Voice;
 
@@ -146,7 +147,7 @@ pub struct Edit {
     pub quality: Quality,
     /// For each of the clip's tracks.
     pub voices: Vec<Voice>,
-    /// Music under them, in order and apart.
+    /// Music under them; two that overlap give way to each other.
     pub songs: Vec<Song>,
 }
 
@@ -380,14 +381,15 @@ impl Edit {
         ((self.bits(of) + self.sound()) * self.length() / 8.0) as u64
     }
 
-    /// The voices wanted as one sound, `[m]`.
-    fn mixed(&self, of: &Source, inputs: &[Input]) -> String {
+    /// The voices wanted as one sound, `[m]`, from `inputs`, the first of which
+    /// is ffmpeg's `first`.
+    fn mixed(&self, of: &Source, inputs: &[Input], first: usize) -> String {
         let heard = self.heard();
         let mut graph = String::new();
         let mut together = String::new();
         for (n, (k, voice)) in heard.iter().enumerate() {
-            let own = format!("[0:a:{k}]");
-            let from = if self.shots.is_empty() { own } else { format!("{}[l{k}]", self.track(inputs, 0.0, *k, &format!("l{k}"))) };
+            let own = format!("[{first}:a:{k}]");
+            let from = if self.shots.is_empty() { own } else { format!("{}[l{k}]", self.track(inputs, first, 0.0, *k, &format!("l{k}"))) };
             graph += &format!("{from}{}[s{n}];", voice.filter(of.length));
             together += &format!("[s{n}]");
         }
@@ -443,29 +445,70 @@ impl Edit {
         ends
     }
 
-    /// All that is asked for but the encoding: `[v]`, and `[a]` if there is
-    /// sound.
-    fn filter(&self, of: &Source, inputs: &[Input], titles: &[Title]) -> String {
-        let pieces = self.joined();
-        let sound = !self.heard().is_empty();
-        let mut graph = String::new();
-        if sound {
-            graph = self.mixed(of, inputs) + ";";
-        }
-        let from = pieces.iter().map(|p| {
+    /// The stretches of `pieces`, which are counted from `since` on: one,
+    /// unless there are more than two files.
+    fn stretches(&self, clip: &Path, since: f64, pieces: &[Piece], rate: u32) -> Vec<Stretch> {
+        let inputs = self.inputs(clip, since, &spans(pieces));
+        stretch::stretches(pieces, rate, |p| Edit::input_at(&inputs, since + middle(p)))
+    }
+
+    /// How all of what is made begins and ends, `length` long, as far as that
+    /// is in `stretch`, whose pictures `[j]` are.
+    fn ends_in(&self, stretch: &Stretch, length: f64, whole: bool) -> String {
+        let ends = self.ends("fade", length, whole);
+        let first = stretch.first;
+        let ends = if first == 0 || ends.is_empty() { ends } else { format!(",setpts=PTS+{first}{ends},setpts=PTS-{first}") };
+        // As many as it is to have, should its last be missing.
+        let filled = if stretch.count.is_some() { ",tpad=stop_mode=clone:stop_duration=1" } else { "" };
+        ends + filled
+    }
+
+    /// All that is asked for of the pictures of `stretch` but the encoding:
+    /// `[v]`.
+    fn seen_graph(&self, of: &Source, inputs: &[Input], titles: &[Title], stretch: &Stretch) -> String {
+        let from = stretch.pieces.iter().map(|p| {
             let k = Edit::input_at(inputs, middle(p));
             (format!("[{k}:v]{}", inputs[k].alike(of, RATES[RATES.len() - 1])), inputs[k].begins)
         });
         let canvas = Canvas { of, since: 0.0, size: self.size(of), how: "lanczos", rate: self.rate, from: from.collect(), titles: (titles, inputs.len()) };
-        graph += &self.put_together(&pieces, Some(canvas), sound);
+        let graph = self.put_together(&stretch.pieces, Some(canvas), false);
+        graph + &format!(";[j]null{},format=yuv420p[v]", self.ends_in(stretch, self.length(), true))
+    }
+
+    /// What ffmpegs are told that hand the pictures of a copy to the one that
+    /// makes it, one after the other; none if it reads the files itself.
+    pub fn feeds(&self, of: &Source, from: &Path, titles: &[Title]) -> Vec<Vec<String>> {
+        let stretches = self.stretches(from, 0.0, &self.joined(), self.rate);
+        if stretches.len() == 1 {
+            return Vec::new();
+        }
+        let feed = |stretch: &Stretch| {
+            let inputs = self.inputs(from, 0.0, &spans(&stretch.pieces));
+            let mut args: Vec<String> = ["-nostdin", "-loglevel", "error"].map(String::from).into();
+            args.extend(inputs.iter().flat_map(|i| i.one_of(true)));
+            args.extend(titles.iter().flat_map(Title::arguments));
+            args.extend(["-filter_complex_threads".into(), THREADS.into(), "-filter_complex".into(), self.seen_graph(of, &inputs, titles, stretch), "-map".into(), "[v]".into()]);
+            args.extend(stretch.count.iter().flat_map(|n| ["-frames:v".into(), n.to_string()]));
+            args.extend(["-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"].map(String::from));
+            args
+        };
+        stretches.iter().map(feed).collect()
+    }
+
+    /// The same of the sound, if there is any: `[a]`. Its files are ffmpeg's
+    /// inputs from `first` on, then come the songs.
+    fn heard_graph(&self, of: &Source, inputs: &[Input], first: usize) -> String {
+        let pieces = self.joined();
         let length = join::length(&pieces);
         let ends = self.ends("afade", length, true);
-        if !self.songs.is_empty() {
-            graph += &format!(";{}", self.with_songs(inputs.len() + titles.len(), sound.then_some("k"), length, &ends));
-        } else if sound {
-            graph += &format!(";[k]anull{ends}[a]");
+        let voices = match self.heard().is_empty() {
+            true => String::new(),
+            false => format!("{};{};", self.mixed(of, inputs, first), self.put_together(&pieces, None, true)),
+        };
+        if self.songs.is_empty() {
+            return format!("{voices}[k]anull{ends}[a]");
         }
-        graph + &format!(";[j]null{},format=yuv420p[v]", self.ends("fade", length, true))
+        voices.clone() + &self.with_songs(first + inputs.len(), (!voices.is_empty()).then_some("k"), length, &ends)
     }
 
     /// What ffmpeg is told to make `to` of `from`; `less` is a share of the
@@ -475,18 +518,16 @@ impl Edit {
         let bits = (self.bits(of) * less).max(LEAST_BITS) as u64;
         let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-y"].map(String::from).into();
         let inputs = self.inputs(from, 0.0, &spans(&self.joined()));
-        args.extend(inputs.iter().flat_map(Input::arguments));
         let sound = self.sounds();
         let encoded = ["-c:a", "aac", "-b:a", "160k"].map(String::from);
         let file = ["-movflags", "+faststart", "-f", "mp4"].map(String::from);
-        let written = !self.keeps_pictures(of);
-        args.extend(titles.iter().filter(|_| written).flat_map(Title::arguments));
-        args.extend(self.song_inputs(0.0));
-        if !written {
+        if self.keeps_pictures(of) {
+            args.extend(inputs.iter().flat_map(Input::arguments));
+            args.extend(self.song_inputs(0.0));
             // Only the sound is made anew: that takes no time to speak of.
             args.extend(["-map", "0:v:0", "-c:v", "copy"].map(String::from));
             if sound {
-                let (voices, name) = if self.heard().is_empty() { (String::new(), None) } else { (self.mixed(of, &inputs), Some("m")) };
+                let (voices, name) = if self.heard().is_empty() { (String::new(), None) } else { (self.mixed(of, &inputs, 0), Some("m")) };
                 let (graph, out) = match self.songs.is_empty() {
                     true => (voices, "[m]"),
                     false => (format!("{voices}{}{}", if name.is_some() { ";" } else { "" }, self.with_songs(inputs.len(), name, of.length, "")), "[a]"),
@@ -498,7 +539,32 @@ impl Edit {
             args.push(to.to_string_lossy().into());
             return args;
         }
-        args.extend(["-filter_complex".into(), self.filter(of, &inputs, titles), "-map".into(), "[v]".into()]);
+        let heard = if self.heard().is_empty() { &[][..] } else { &inputs[..] };
+        let stretches = self.stretches(from, 0.0, &self.joined(), self.rate);
+        // Each file is read once for its pictures and once for its sound, in
+        // graphs of their own. Read together, whatever sound is wanted early
+        // brings its pictures along, to wait in memory by the hundred.
+        let first = match &stretches[..] {
+            [all] => {
+                args.extend(inputs.iter().flat_map(|i| i.one_of(true)));
+                args.extend(titles.iter().flat_map(Title::arguments));
+                args.extend(["-filter_complex_threads".into(), THREADS.into(), "-filter_complex".into(), self.seen_graph(of, &inputs, titles, all)]);
+                inputs.len() + titles.len()
+            }
+            // The pictures of all stretches come as one, see `feeds`.
+            _ => {
+                let (w, h) = self.size(of);
+                args.extend(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size"].map(String::from));
+                args.extend([format!("{w}x{h}"), "-framerate".into(), self.rate.to_string(), "-i".into(), "pipe:0".into()]);
+                1
+            }
+        };
+        args.extend(heard.iter().flat_map(|i| i.one_of(false)));
+        args.extend(self.song_inputs(0.0));
+        if sound {
+            args.extend(["-filter_complex".into(), self.heard_graph(of, heard, first)]);
+        }
+        args.extend(["-map", if stretches.len() == 1 { "[v]" } else { "0:v" }].map(String::from));
         if sound {
             args.extend(["-map".into(), "[a]".into()]);
             args.extend(encoded);
@@ -541,26 +607,33 @@ impl Edit {
         self.next_kept(0.0).is_none_or(|first| at <= first + 1e-3)
     }
 
-    /// What ffmpeg is told to play the edit from `at`: raw pictures of `size`,
-    /// `rate` a second. Pictures only.
-    pub fn playing(&self, clip: &Path, of: &Source, at: f64, size: (u32, u32), rate: u32) -> Vec<String> {
+    /// What ffmpegs are told that play the edit from `at`, one after the
+    /// other, and how many pictures each gives, if not all to the end: raw
+    /// ones of `size`, `rate` a second. Pictures only.
+    pub fn playing(&self, clip: &Path, of: &Source, at: f64, size: (u32, u32), rate: u32) -> Vec<(Vec<String>, Option<u64>)> {
         let pieces = self.from(at);
-        let inputs = self.inputs(clip, at, &spans(&pieces));
-        let of_input: Vec<usize> = pieces.iter().map(|p| Edit::input_at(&inputs, at + middle(p))).collect();
-        let mut graph = String::new();
-        for (k, input) in inputs.iter().enumerate() {
-            let named: String = of_input.iter().enumerate().filter(|(_, i)| **i == k).map(|(n, _)| format!("[i{n}]")).collect();
-            let alike = if self.shots.is_empty() { format!("fps={rate},") } else { input.alike(of, rate) };
-            graph += &format!("[{k}:v]{alike}split={}{named};", of_input.iter().filter(|i| **i == k).count());
-        }
-        let from = of_input.iter().enumerate().map(|(n, k)| (format!("[i{n}]"), inputs[*k].begins - at)).collect();
-        let put = self.put_together(&pieces, Some(Canvas { of, since: at, size, how: "bilinear", rate, from, titles: (&[], 0) }), false);
-        graph += &format!("{put};[j]null{}[v]", self.ends("fade", join::length(&pieces), self.whole(at)));
-        let mut args: Vec<String> = ["-nostdin", "-loglevel", "error"].map(String::from).into();
-        args.extend(inputs.iter().flat_map(Input::arguments));
-        args.extend(["-filter_complex".into(), graph]);
-        args.extend(["-map", "[v]", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"].map(String::from));
-        args
+        let length = join::length(&pieces);
+        let play = |stretch: &Stretch| {
+            let pieces = &stretch.pieces;
+            let inputs = self.inputs(clip, at, &spans(pieces));
+            let of_input: Vec<usize> = pieces.iter().map(|p| Edit::input_at(&inputs, at + middle(p))).collect();
+            let mut graph = String::new();
+            for (k, input) in inputs.iter().enumerate() {
+                let named: String = of_input.iter().enumerate().filter(|(_, i)| **i == k).map(|(n, _)| format!("[i{n}]")).collect();
+                let alike = if self.shots.is_empty() { format!("fps={rate},") } else { input.alike(of, rate) };
+                graph += &format!("[{k}:v]{alike}split={}{named};", of_input.iter().filter(|i| **i == k).count());
+            }
+            let from = of_input.iter().enumerate().map(|(n, k)| (format!("[i{n}]"), inputs[*k].begins - at)).collect();
+            let put = self.put_together(pieces, Some(Canvas { of, since: at, size, how: "bilinear", rate, from, titles: (&[], 0) }), false);
+            graph += &format!("{put};[j]null{}[v]", self.ends_in(stretch, length, self.whole(at)));
+            let mut args: Vec<String> = ["-nostdin", "-loglevel", "error"].map(String::from).into();
+            args.extend(inputs.iter().flat_map(|i| i.one_of(true)));
+            args.extend(["-filter_complex_threads".into(), THREADS.into(), "-filter_complex".into(), graph, "-map".into(), "[v]".into()]);
+            args.extend(stretch.count.iter().flat_map(|n| ["-frames:v".into(), n.to_string()]));
+            args.extend(["-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"].map(String::from));
+            (args, stretch.count)
+        };
+        self.stretches(clip, at, &pieces, rate).iter().map(play).collect()
     }
 
     /// What ffmpeg is told to play the sound of the edit from `at`: all
@@ -572,7 +645,7 @@ impl Edit {
         let pieces = self.from(at);
         let inputs = self.inputs(clip, at, &spans(&pieces));
         for k in 0..tracks {
-            graph += &self.track(&inputs, at, k, &format!("s{k}"));
+            graph += &self.track(&inputs, 0, at, k, &format!("s{k}"));
             side += &format!("[s{k}]");
         }
         let merge = if tracks > 1 { format!("amerge=inputs={tracks}") } else { "anull".into() };
@@ -586,7 +659,7 @@ impl Edit {
             false => self.beside_songs(inputs.len(), (tracks > 0).then_some("k"), now, left, &ends),
         };
         let mut args: Vec<String> = ["-nostdin", "-loglevel", "error"].map(String::from).into();
-        args.extend(inputs.iter().flat_map(Input::arguments));
+        args.extend(inputs.iter().flat_map(|i| i.one_of(false)));
         args.extend(self.song_inputs(now));
         args.extend(["-filter_complex".into(), graph]);
         args.extend(["-map", "[a]", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"].map(String::from));
@@ -679,7 +752,8 @@ mod tests {
         edit.voices[2] = Voice { volume: 40, ..Voice::default() };
         assert!(args(&edit).contains("[0:a:2]volume=0.40") && !args(&edit).contains("[0:a:1]"));
         edit.speed = 2.0;
-        assert!(args(&edit).contains("[0:a:2]") && !args(&edit).contains("-c:v copy"));
+        // Read once more, for its sound alone.
+        assert!(args(&edit).contains("-vn -i a") && args(&edit).contains("[1:a:2]") && !args(&edit).contains("-c:v copy"));
     }
 
     #[test]
@@ -758,7 +832,7 @@ mod tests {
         edit.cuts[0].way = Way::Fade;
         assert!(!edit.is_the_file(&OF));
         assert!((edit.length() - 29.5).abs() < 1e-9);
-        assert!(edit.filter(&OF, &edit.inputs(Path::new("a.mp4"), 0.0, &spans(&edit.joined())), &[]).contains("xfade=transition=fade:duration=0.500:offset=9.500"));
+        assert!(edit.arguments(&OF, Path::new("a.mp4"), Path::new("b.mp4"), true, 1.0, &[]).join(" ").contains("xfade=transition=fade:duration=0.500:offset=9.500"));
         // Cut into from there, it still does.
         edit.cut(10.0, 12.0);
         assert!(matches!(edit.cuts[..], [Cut { from: 10.0, to: 12.0, way: Way::Fade, .. }]), "{:?}", edit.cuts);

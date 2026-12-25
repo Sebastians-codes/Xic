@@ -493,7 +493,7 @@ fn xlip_preview() {
         p.change(|e, _| {
             (*e).clone_from(&Edit::none(&own));
             for (other, of) in &others {
-                e.append((&path, &own), other, of);
+                e.append_edited((&path, &own), other, of, None);
             }
         });
         p.mark = Some((own.length, own.length * 2.0));

@@ -12,8 +12,14 @@ use super::join::Way;
 use super::title::Text;
 use super::voice::{Part, Voice};
 
-/// No more: each is a file ffmpeg reads and holds pictures of, about 80 MB.
-pub const MOST: usize = 12;
+/// No more: each is a file that is open while the sound is read, 2 MB of
+/// memory. Their pictures are read two files at a time, see `stretch`.
+pub const MOST: usize = 40;
+/// How many threads read a file's pictures. Each keeps some of them, of 6 MB
+/// at 2560x1600, and ffmpeg would start one for every core.
+pub const THREADS: &str = "4";
+/// How long clips that are joined fade into each other, in tenths of a second.
+const FADES: u32 = 8;
 /// What is this near to something is there.
 const NEAR: f64 = 0.008;
 
@@ -165,6 +171,47 @@ impl Edit {
         self.end = was + of.length;
         self.settle(clip);
         self.refit_songs(was, was + of.length);
+        true
+    }
+
+    /// The same, with what was left out of it by itself left out here, too, at
+    /// the speeds it had, closer and written on where it was; and it and what
+    /// is before it fade into each other.
+    pub fn append_edited(&mut self, (clip, own): (&Path, &Source), new: &Path, of: &Source, theirs: Option<&Edit>) -> bool {
+        // (What the clip becomes by joining begins where it ends now.)
+        let was = if self.shots.is_empty() { own.length } else { self.together(own).length };
+        if !self.append((clip, own), new, of) {
+            return false;
+        }
+        // One that is itself of several is only its own file here.
+        if let Some(theirs) = theirs.filter(|e| e.shots.is_empty()) {
+            let kept = theirs.kept();
+            let ends = kept.first().map(|k| k.0).into_iter().chain(kept.last().map(|k| k.1));
+            if let [from, to] = ends.collect::<Vec<_>>()[..] {
+                if theirs.speed != self.speed {
+                    self.pace(was, was + of.length, theirs.speed);
+                }
+                for p in &theirs.paces {
+                    self.pace(was + p.from, was + p.to, p.speed);
+                }
+                self.zooms.extend(theirs.zooms.iter().map(|z| z.at(was + z.from, was + z.to)));
+                self.texts.extend(theirs.texts.iter().map(|t| t.at(was + t.from, was + t.to)));
+                self.cut(was, was + from);
+                for cut in &theirs.cuts {
+                    let (a, b) = (was + cut.from.max(from), was + cut.to.min(to));
+                    if cut.is_split() || !self.cut(a, b) {
+                        continue;
+                    }
+                    if let Some(new) = self.cuts.iter_mut().find(|c| (c.from - a).abs() < 1e-6) {
+                        (new.way, new.takes) = (cut.way, cut.takes);
+                    }
+                }
+                self.set_end(was + to, &self.together(own));
+            }
+        }
+        if let Some(seam) = self.cuts.iter_mut().find(|c| c.from - NEAR <= was && was <= c.to + NEAR) {
+            (seam.way, seam.takes) = (Way::Fade, FADES);
+        }
         true
     }
 
@@ -382,6 +429,12 @@ impl Input<'_> {
         args
     }
 
+    /// Its pictures alone, or its sound.
+    pub fn one_of(&self, pictures: bool) -> Vec<String> {
+        let how: &[&str] = if pictures { &["-threads", THREADS, "-an"] } else { &["-vn"] };
+        how.iter().map(|s| s.to_string()).chain(self.arguments()).collect()
+    }
+
     fn ends(&self) -> f64 {
         self.lasts.map_or(f64::MAX, |l| self.begins + l)
     }
@@ -426,10 +479,11 @@ impl Edit {
     }
 
     /// The track `k` from `since` on as `[out]`, silent where a file has none.
-    pub fn track(&self, inputs: &[Input], since: f64, k: usize, out: &str) -> String {
+    /// To ffmpeg the first of `inputs` is its input `first`.
+    pub fn track(&self, inputs: &[Input], first: usize, since: f64, k: usize, out: &str) -> String {
         const ALIKE: &str = "aformat=sample_rates=48000:sample_fmts=fltp:channel_layouts=stereo";
         if self.shots.is_empty() {
-            return format!("[0:a:{k}]aresample=48000,aformat=channel_layouts=stereo[{out}];");
+            return format!("[{first}:a:{k}]aresample=48000,aformat=channel_layouts=stereo[{out}];");
         }
         let mut graph = String::new();
         let mut names = String::new();
@@ -448,7 +502,7 @@ impl Edit {
             let lasts = input.lasts.unwrap_or(0.0);
             let own = input.shot.and_then(|s| s.lanes.iter().position(|l| *l == k));
             add(match own {
-                Some(own) => format!("[{n}:a:{own}]aresample=48000:async=1:first_pts=0,{ALIKE},apad=whole_dur={lasts:.3},atrim=end={lasts:.3},asetpts=PTS-STARTPTS"),
+                Some(own) => format!("[{}:a:{own}]aresample=48000:async=1:first_pts=0,{ALIKE},apad=whole_dur={lasts:.3},atrim=end={lasts:.3},asetpts=PTS-STARTPTS", first + n),
                 None => silence(lasts),
             });
             at = input.begins + lasts;
@@ -518,6 +572,51 @@ mod tests {
         assert_eq!(edit.kept(), [(0.0, 8.0), (10.0, 30.0)]);
         assert_eq!(edit.length(), 28.0);
         assert_eq!(seen(&edit, &[1.0, 9.99, 10.0, 29.99]), [is("a", 1.0), is("a", 9.95), is("b", 0.0), is("b", 19.95)]);
+    }
+
+    #[test]
+    fn one_that_was_worked_on_comes_as_it_was_and_fades_in() {
+        let other = source(20.0, &["Game"]);
+        let mut theirs = Edit::none(&other);
+        theirs.set_start(2.0);
+        theirs.set_end(15.0, &other);
+        theirs.cut(5.0, 6.0);
+        theirs.pace(8.0, 10.0, 0.5);
+        theirs.texts = vec![Text { from: 3.0, to: 4.0, ..Default::default() }];
+        let mut edit = Edit::none(&own());
+        edit.set_end(9.0, &own());
+        for k in 0..2 {
+            assert!(edit.append_edited((Path::new(CLIP), &own()), Path::new(&format!("/{k}.mp4")), &other, Some(&theirs)));
+        }
+        let cuts: Vec<_> = edit.cuts.iter().map(|c| (c.from, c.to, c.way)).collect();
+        assert_eq!(cuts, [(9.0, 12.0, Way::Fade), (15.0, 16.0, Way::Cut), (25.0, 32.0, Way::Fade), (35.0, 36.0, Way::Cut)]);
+        assert_eq!((edit.end, edit.paces.len(), edit.paces[1].from, edit.texts[1].from), (45.0, 2, 38.0, 33.0));
+        // 9 of the clip, 14 of each other, less where they are seen together.
+        assert!((edit.length() - (9.0 + 2.0 * 14.0 - 2.0 * 0.8)).abs() < 1e-6, "{}", edit.length());
+        // One that was not, whole.
+        let mut edit = Edit::none(&own());
+        assert!(edit.append_edited((Path::new(CLIP), &own()), Path::new("/b.mp4"), &other, None));
+        assert!((edit.length() - 29.2).abs() < 1e-6 && edit.cuts[0].way == Way::Fade);
+    }
+
+    #[test]
+    fn clips_still_fade_when_they_change_places_and_with_one_of_them_gone() {
+        let other = source(20.0, &["Game"]);
+        let mut theirs = Edit::none(&other);
+        theirs.set_start(2.0);
+        theirs.set_end(15.0, &other);
+        let mut edit = Edit::none(&own());
+        for (name, theirs) in [("/a.mp4", Some(&theirs)), ("/b.mp4", None), ("/c.mp4", Some(&theirs))] {
+            assert!(edit.append_edited((Path::new(CLIP), &own()), Path::new(name), &other, theirs));
+        }
+        let fades = |edit: &Edit| edit.joined().iter().map(|p| (p.over * 10.0).round() as u32).collect::<Vec<_>>();
+        assert_eq!(fades(&edit), [0, 8, 8, 8]);
+        // The last before the one before it, then that one away.
+        let (from, to) = edit.swap((Path::new(CLIP), &own()), (52.0, 65.0), false).unwrap();
+        assert_eq!((from, to), (30.0, 43.0));
+        assert_eq!(fades(&edit), [0, 8, 8, 8], "{:?}", edit.cuts);
+        assert!(edit.cut(from, to));
+        assert_eq!(fades(&edit), [0, 8, 8], "{:?}", edit.cuts);
     }
 
     #[test]

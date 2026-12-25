@@ -9,8 +9,8 @@ use crate::ui::render::film::Bars;
 use crate::ui::scene::{HAlign, Item};
 
 const ROW: u32 = 30;
-/// A lane of music, with what is around it.
-pub const HIGH: u32 = 38;
+/// A lane of music at its highest, with what is around it.
+pub const HIGH: u32 = 56;
 
 /// The songs, while one is chosen.
 #[derive(Debug, Default)]
@@ -229,18 +229,21 @@ pub fn wave(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, k: usize, at
     let Some((song, waves)) = edit.songs.get(k).and_then(|s| Some((s, p.heard.of_song(&s.path)?))) else { return };
     let (Some(bars), true) = (waves.first().filter(|w| !w.is_empty()), at.w > 8) else { return };
     let (span, course) = (shape.span(of), edit.course());
+    let slopes = edit.slopes(&course, k);
     let begins = course.shown(song.from);
-    // The time in the song that is `x` along the strip.
-    let place = |x: f64| {
+    // How long it has been heard `x` along the strip, and what of it that is.
+    let since = |x: f64| {
         let t = span.0 + (x - shape.strip.x as f64) / shape.strip.w as f64 * span.length();
-        let there = song.skip + (course.shown(t.max(song.from)) - begins).max(0.0);
-        ((there / song.length * bars.len() as f64) as usize).min(bars.len() - 1)
+        (course.shown(t.max(song.from)) - begins).max(0.0)
     };
+    let place = |since: f64| (((song.skip + since) / song.length * bars.len() as f64) as usize).min(bars.len() - 1);
     const WIDE: u32 = 3;
     let color = [ink[0], ink[1], ink[2], 80];
     let each = (0..at.w / WIDE).map(|n| {
-        let (a, b) = (place((at.x + n * WIDE) as f64), place((at.x + (n + 1) * WIDE) as f64));
-        (bars[a..=b.max(a)].iter().fold(0.0f32, |x, y| x.max(*y)), color)
+        let (from, to) = (since((at.x + n * WIDE) as f64), since((at.x + (n + 1) * WIDE) as f64));
+        let (a, b) = (place(from), place(to));
+        // It is seen to come and go.
+        (bars[a..=b.max(a)].iter().fold(0.0f32, |x, y| x.max(*y)) * slopes.there((from + to) / 2.0) as f32, color)
     });
     let bars = Bars { from: 0.0, wide: WIDE as f32, each: each.collect() };
     page.items.push(Item::Bars { rect: Rect::new(at.x, at.y + 2, at.w, at.h - 4), bars });

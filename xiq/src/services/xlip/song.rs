@@ -1,6 +1,7 @@
 //! Music under a clip: files of the user's own, which go on at their own speed
 //! over whatever is cut, slowed or joined. Where one begins and ends is in the
-//! clip's time; what is heard of it is worked out in that of what is made.
+//! clip's time; what is heard of it is worked out in that of what is made. Where
+//! two overlap, the one that ends gives way to the one that begins.
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -16,6 +17,10 @@ pub const MOST: usize = 6;
 pub const FADES: [u32; 7] = [0, 2, 5, 10, 20, 30, 50];
 /// No shorter, in seconds.
 const LEAST: f64 = 0.2;
+/// How long one gives way to the next that is put there, in seconds.
+const CROSS: f64 = 2.0;
+/// One comes after another only if it is heard so long after that.
+const ALONE: f64 = 0.5;
 /// What a song's file ends with.
 const KINDS: [&str; 9] = ["mp3", "flac", "ogg", "opus", "oga", "m4a", "aac", "wav", "wma"];
 /// As deep in a folder, and among as many files, is looked for them.
@@ -52,15 +57,43 @@ impl Course {
     }
 }
 
+/// How long a song takes to come, and to go, in seconds of what is made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slopes {
+    comes: f64,
+    goes: f64,
+    lasts: f64,
+}
+
+impl Slopes {
+    /// How loud it is `t` seconds after its beginning, 0 to 1. Two that give
+    /// way to each other are as loud together as one.
+    pub fn there(&self, t: f64) -> f64 {
+        let up = |far: f64, takes: f64| if takes > 0.0 { ((far / takes).clamp(0.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() } else { 1.0 };
+        up(t, self.comes) * up(self.lasts - t, self.goes)
+    }
+
+    /// The same for ffmpeg, in the song's time from its beginning.
+    fn filter(&self) -> String {
+        let mut filter = String::new();
+        if self.comes > 0.0 {
+            filter += &format!(",afade=t=in:st=0:d={:.3}:curve=qsin", self.comes);
+        }
+        if self.goes > 0.0 {
+            filter += &format!(",afade=t=out:st={:.3}:d={:.3}:curve=qsin", self.lasts - self.goes, self.goes);
+        }
+        filter
+    }
+}
+
 /// What is heard of a song by one who begins to listen some way in.
 struct Heard {
     /// Before it begins,
     after: f64,
     /// how much of it is over by then,
     into: f64,
-    /// how long it is still heard, and is in all.
+    /// how long it is still heard.
     lasts: f64,
-    all: f64,
 }
 
 impl Song {
@@ -76,10 +109,15 @@ impl Song {
     }
 
     fn heard(&self, course: &Course, now: f64) -> Heard {
-        let start = course.shown(self.from);
-        let end = course.shown(self.to).min(start + self.length - self.skip);
+        let (start, end) = self.span(course);
         let first = start.max(now);
-        Heard { after: first - now, into: first - start, lasts: (end - first).max(0.0), all: end - start }
+        Heard { after: first - now, into: first - start, lasts: (end - first).max(0.0) }
+    }
+
+    /// From when to when it is heard in what is made.
+    fn span(&self, course: &Course) -> (f64, f64) {
+        let start = course.shown(self.from);
+        (start, course.shown(self.to).min(start + self.length - self.skip))
     }
 
     /// What ffmpeg is told to read for whoever listens from `now` on.
@@ -94,11 +132,10 @@ impl Song {
     }
 
     /// What is done to the input `k`, which that is: `[name]` at its time.
-    fn filter(&self, course: &Course, now: f64, k: usize, name: &str) -> String {
-        let Heard { after, into, lasts, all } = self.heard(course, now);
-        let fade = (self.fade as f64 / 10.0).min(all / 2.0);
+    fn filter(&self, slopes: Slopes, course: &Course, now: f64, k: usize, name: &str) -> String {
+        let Heard { after, into, lasts } = self.heard(course, now);
         // Its fades are where they are, wherever one begins to listen.
-        let fades = if fade > 0.0 && lasts > 0.0 { format!(",afade=t=in:st=0:d={fade:.3}:curve=qsin,afade=t=out:st={:.3}:d={fade:.3}:curve=qsin", all - fade) } else { String::new() };
+        let fades = if lasts > 0.0 { slopes.filter() } else { String::new() };
         let begins = (after * 48_000.0).round() as u64;
         format!("[{k}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS+{into:.4}/TB{fades},asetpts=PTS-STARTPTS,adelay={begins}S:all=1[{name}]")
     }
@@ -109,22 +146,67 @@ impl Edit {
         Course(self.joined())
     }
 
-    /// Puts the song at `path` where the clip is at `from` or, where another
-    /// is, after that, for as long as it is and there is room. Returns which
-    /// it is.
+    /// How the song `k` comes and goes: as it is told to, but where it and
+    /// another overlap, over just as long as they do.
+    pub fn slopes(&self, course: &Course, k: usize) -> Slopes {
+        let (start, end) = self.songs[k].span(course);
+        let own = (self.songs[k].fade as f64 / 10.0).min((end - start) / 2.0);
+        let (mut comes, mut goes) = (None, None);
+        for (n, other) in self.songs.iter().enumerate() {
+            let (a, b) = other.span(course);
+            if n == k {
+                continue;
+            }
+            if a < start && start < b && b < end {
+                comes = Some((b - start).max(comes.unwrap_or(0.0)));
+            }
+            if start < a && a < end && end < b {
+                goes = Some((end - a).max(goes.unwrap_or(0.0)));
+            }
+        }
+        Slopes { comes: comes.unwrap_or(own), goes: goes.unwrap_or(own), lasts: end - start }
+    }
+
+    /// Puts the song at `path` where the clip is at `from`, for as long as it
+    /// is and there is room; another that is heard there gives way to it, and
+    /// it to one that comes. Where that one has only just begun, it comes
+    /// after it, or in the middle of it if that goes on to the end. Returns
+    /// which it is.
     pub fn add_song(&mut self, path: &Path, length: f64, from: f64, of: &Source) -> Option<usize> {
-        let free = |at: &f64| {
-            let next = self.songs.iter().map(|s| s.from).filter(|f| f > at).fold(of.length, f64::min);
-            next - at >= LEAST && !self.songs.iter().any(|s| (s.from..s.to).contains(at))
-        };
-        let from = std::iter::once(from).chain(self.songs.iter().map(|s| s.to).filter(|t| *t > from)).chain([0.0]).find(free)?;
-        if self.songs.len() >= MOST || length < LEAST {
+        if self.songs.len() >= MOST || length < LEAST || of.length - from < LEAST {
             return None;
         }
+        let (course, mut from) = (self.course(), from);
+        // The one that is heard there the longest; after that, the next.
+        while let Some(there) = self.songs.iter_mut().filter(|s| (s.from..s.to).contains(&from)).max_by(|a, b| a.to.total_cmp(&b.to)) {
+            let ((start, end), here) = (there.span(&course), course.shown(from));
+            if here - start > CROSS {
+                if end - here > CROSS {
+                    there.to = course.place(here + CROSS).unwrap_or(there.to);
+                }
+                break;
+            }
+            let after = course.place(end - CROSS.min((end - start) / 2.0));
+            match after.filter(|a| *a > from && of.length - there.to > ALONE) {
+                Some(after) => from = after,
+                // It goes on to the end: they share what is left.
+                None => {
+                    let (middle, half) = ((here + end) / 2.0, CROSS.min((end - here) / 4.0) / 2.0);
+                    if middle - half - here > LEAST {
+                        there.to = course.place(middle + half).unwrap_or(there.to);
+                        from = course.place(middle - half).unwrap_or(from);
+                    }
+                    break;
+                }
+            }
+        }
+        let mut song = Song { path: path.into(), length, from, to: of.length, skip: 0.0, volume: 60, fade: 10 };
+        song.to = song.over(&course, from).unwrap_or(of.length);
+        if let Some(next) = self.songs.iter().filter(|s| s.from > from && s.from < song.to).min_by(|a, b| a.from.total_cmp(&b.from)) {
+            let (start, end) = next.span(&course);
+            song.to = song.to.min(course.place(start + CROSS.min((end - start) / 2.0)).unwrap_or(of.length));
+        }
         let k = self.songs.iter().take_while(|s| s.from < from).count();
-        let room = self.songs.get(k).map_or(of.length, |s| s.from);
-        let mut song = Song { path: path.into(), length, from, to: room, skip: 0.0, volume: 60, fade: 10 };
-        song.to = room.min(song.over(&self.course(), from).unwrap_or(room));
         self.songs.insert(k, song);
         Some(k)
     }
@@ -134,7 +216,6 @@ impl Edit {
     /// moved, as much of it is heard as was. It is never longer than its file.
     pub fn set_song(&mut self, k: usize, (from, mut to): (f64, f64), length: f64) {
         let course = self.course();
-        let room = self.songs.get(k + 1).map_or(length, |s| s.from);
         let Some(song) = self.songs.get_mut(k) else { return };
         song.from = if to == song.to && from != song.from {
             let was = course.shown(song.from);
@@ -147,7 +228,7 @@ impl Edit {
             if from != song.from {
                 // Where the clip is slower, that is less of it.
                 let lasts = course.shown(song.to) - course.shown(song.from);
-                to = course.place(course.shown(from) + lasts).unwrap_or(room).min(room);
+                to = course.place(course.shown(from) + lasts).unwrap_or(length);
             }
             from
         };
@@ -197,7 +278,7 @@ impl Edit {
         };
         let mut together = "[o]".to_string();
         for (n, song) in self.songs.iter().enumerate() {
-            graph += &format!(";{};[u{n}]volume={:.2}[o{n}]", song.filter(&course, 0.0, first + n, &format!("u{n}")), song.volume as f64 / 100.0);
+            graph += &format!(";{};[u{n}]volume={:.2}[o{n}]", song.filter(self.slopes(&course, n), &course, 0.0, first + n, &format!("u{n}")), song.volume as f64 / 100.0);
             together += &format!("[o{n}]");
         }
         graph + &format!(";{together}amix=inputs={}:normalize=0:duration=first,alimiter=limit=0.97:level=0{ends}[a]", self.songs.len() + 1)
@@ -210,7 +291,7 @@ impl Edit {
         let mut graph = voices.map_or(String::new(), |v| format!("[{v}]apad=whole_dur={left:.3}[o];"));
         let mut side = if voices.is_some() { "[o]".to_string() } else { String::new() };
         for (n, song) in self.songs.iter().enumerate() {
-            graph += &format!("{};[u{n}]apad,atrim=end={left:.3}[o{n}];", song.filter(&course, now, first + n, &format!("u{n}")));
+            graph += &format!("{};[u{n}]apad,atrim=end={left:.3}[o{n}];", song.filter(self.slopes(&course, n), &course, now, first + n, &format!("u{n}")));
             side += &format!("[o{n}]");
         }
         let all = self.songs.len() + usize::from(voices.is_some());
@@ -301,15 +382,54 @@ mod tests {
     }
 
     #[test]
-    fn one_is_as_long_as_its_file_or_there_is_room() {
+    fn one_is_as_long_as_its_file_and_gives_way_to_the_next() {
+        let add = |edit: &mut Edit, name: &str, from: f64| edit.add_song(Path::new(name), 40.0, from, &of(60.0));
         let mut edit = with_song();
         assert_eq!(at(&edit, 0), (10.0, 50.0, 0.0));
-        // Where one is, the next comes after it, or before all where that is
-        // all there is.
-        assert_eq!(edit.add_song(Path::new("/b.mp3"), 40.0, 20.0, &of(60.0)), Some(1));
-        assert_eq!(edit.add_song(Path::new("/c.mp3"), 40.0, 20.0, &of(60.0)), Some(0));
-        assert_eq!([0, 1, 2].map(|k| at(&edit, k)), [(0.0, 10.0, 0.0), (10.0, 50.0, 0.0), (50.0, 60.0, 0.0)]);
-        assert_eq!(edit.add_song(Path::new("/d.mp3"), 40.0, 20.0, &of(60.0)), None);
+        // In the middle of one, that one ends; before one, the new one does.
+        assert_eq!(add(&mut edit, "/b.mp3", 30.0), Some(1));
+        assert_eq!(add(&mut edit, "/c.mp3", 0.0), Some(0));
+        assert_eq!([0, 1, 2].map(|k| at(&edit, k)), [(0.0, 12.0, 0.0), (10.0, 32.0, 0.0), (30.0, 60.0, 0.0)]);
+        // Where one has just begun, the new one comes after it, or has half of
+        // it where there is nothing after it.
+        let mut edit = with_song();
+        assert_eq!(add(&mut edit, "/b.mp3", 11.0), Some(1));
+        assert_eq!([0, 1].map(|k| at(&edit, k)), [(10.0, 50.0, 0.0), (48.0, 60.0, 0.0)]);
+        assert_eq!(add(&mut edit, "/c.mp3", 48.5), Some(2));
+        assert_eq!([1, 2].map(|k| at(&edit, k)), [(48.0, 55.25, 0.0), (53.25, 60.0, 0.0)]);
+        assert_eq!(add(&mut edit, "/d.mp3", 59.9), None);
+        // However little that is.
+        let mut edit = Edit::none(&of(60.0));
+        for _ in 0..2 {
+            add(&mut edit, "/a.mp3", 56.0);
+        }
+        assert_eq!([0, 1].map(|k| at(&edit, k)), [(56.0, 58.5, 0.0), (57.5, 60.0, 0.0)]);
+        // Asked for over and over at one place, they follow each other.
+        let mut edit = Edit::none(&of(60.0));
+        for _ in 0..3 {
+            edit.add_song(Path::new("/a.mp3"), 20.0, 1.0, &of(60.0));
+        }
+        assert_eq!([0, 1, 2].map(|k| at(&edit, k)), [(1.0, 21.0, 0.0), (19.0, 39.0, 0.0), (37.0, 57.0, 0.0)]);
+    }
+
+    #[test]
+    fn two_that_overlap_give_way_to_each_other_and_are_as_loud_as_one() {
+        let mut edit = with_song();
+        edit.add_song(Path::new("/b.mp3"), 40.0, 30.0, &of(60.0));
+        edit.set_song(0, (10.0, 36.0), 60.0);
+        let course = edit.course();
+        let (first, second) = (edit.slopes(&course, 0), edit.slopes(&course, 1));
+        assert_eq!((first.comes, first.goes, second.comes, second.goes), (1.0, 6.0, 6.0, 1.0));
+        for t in [30.0, 31.0, 33.0, 35.5, 36.0] {
+            let (a, b) = (first.there(t - 10.0), second.there(t - 30.0));
+            assert!((a * a + b * b - 1.0).abs() < 1e-9, "{t}: {a} {b}");
+        }
+        // One within the other is heard beside it, as it is told to be.
+        edit.set_song(0, (10.0, 60.0), 60.0);
+        edit.set_song(1, (30.0, 40.0), 60.0);
+        let course = edit.course();
+        assert_eq!(edit.slopes(&course, 0).goes, 1.0);
+        assert_eq!(edit.slopes(&course, 1).comes, 1.0);
     }
 
     #[test]
@@ -323,7 +443,7 @@ mod tests {
         let course = edit.course();
         assert_eq!([0.0, 10.0, 25.0, 30.0, 50.0, 60.0].map(|t| course.shown(t)), [0.0, 10.0, 20.0, 20.0, 50.0, 70.0]);
         let heard = edit.songs[0].heard(&course, 25.0);
-        assert_eq!((heard.after, heard.into, heard.lasts, heard.all), (0.0, 15.0, 25.0, 40.0));
+        assert_eq!((heard.after, heard.into, heard.lasts), (0.0, 15.0, 25.0));
         assert_eq!(edit.songs[0].heard(&course, 5.0).after, 5.0);
     }
 

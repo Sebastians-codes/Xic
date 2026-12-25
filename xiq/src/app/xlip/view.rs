@@ -361,6 +361,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
     let mut shape = Shape { span: p.roll.part(), ..shape };
     if let (Tab::Sound, Some(of)) = (p.tab, p.source()) {
         shape.lane.y = mixer::end(&of, (shape.content.y, shape.content.bottom())) + 2;
+        shape.lane.h = blocks::Sort::Songs.high_with(&p.edit(&of));
     }
     let mut page = Page { items: Vec::new(), hits: Vec::new(), hover, fonts };
     if p.large && p.source().is_some() {

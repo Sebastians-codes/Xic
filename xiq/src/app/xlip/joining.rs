@@ -188,9 +188,10 @@ impl AppState {
         let (Some(adding), Some((path, own)), Some(was)) = (p.adding.take(), p.own(), p.source()) else { return };
         let known = |path: &PathBuf| Some((path.clone(), p.found.get(path)?.as_ref()?.0.clone()));
         let new: Vec<_> = adding.picked.iter().filter_map(known).collect();
+        let theirs: Vec<Option<Edit>> = new.iter().map(|(path, _)| p.edits.get(path).cloned()).collect();
         p.change(|e, _| {
-            for (new, of) in &new {
-                e.append((&path, &own), new, of);
+            for ((new, of), theirs) in new.iter().zip(&theirs) {
+                e.append_edited((&path, &own), new, of, theirs.as_ref());
             }
         });
         self.show_tab(Tab::Edit);

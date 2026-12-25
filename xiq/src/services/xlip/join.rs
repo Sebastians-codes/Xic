@@ -17,7 +17,7 @@ pub enum Way {
 
 pub const WAYS: [(Way, &str); 5] = [(Way::Cut, "Straight"), (Way::Fade, "Fade"), (Way::Black, "Black"), (Way::Slide, "Slide"), (Way::Wipe, "Wipe")];
 /// How long one can take, in tenths of a second.
-pub const TAKES: [u32; 6] = [2, 3, 5, 8, 10, 15];
+pub const TAKES: [u32; 8] = [2, 3, 5, 8, 10, 15, 20, 30];
 
 impl Way {
     /// ffmpeg's name for it.

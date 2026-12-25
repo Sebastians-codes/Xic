@@ -93,12 +93,17 @@ impl Sort {
 
     /// There can be several at a time.
     fn stack(self) -> bool {
-        self == Sort::Texts
+        self != Sort::Zooms
     }
 
     /// How high its lane is.
     pub fn high(self) -> u32 {
-        if self.stack() { 44 } else { 30 }
+        if self == Sort::Texts { 44 } else { 30 }
+    }
+
+    /// The same with what is on it now: two songs need room for both.
+    pub fn high_with(self, edit: &Edit) -> u32 {
+        if self == Sort::Songs && rows(&self.spans(edit)).1 > 1 { 52 } else { self.high() }
     }
 
     fn name(self, edit: &Edit, k: usize) -> String {

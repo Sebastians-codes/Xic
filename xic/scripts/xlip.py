@@ -17,7 +17,7 @@ import e2e  # noqa: E402
 
 REPO = os.path.realpath(f"{os.path.dirname(os.path.abspath(__file__))}/../..")
 XIQ = os.environ.get("XLIP_XIQ") or f"{REPO}/xiq/target/release/xiq"
-ESCAPE, DELETE, ONE, ZERO, F = 1, 111, 2, 11, 33
+ESCAPE, DELETE, HOME, ONE, ZERO, F = 1, 111, 102, 2, 11, 33
 # The panel's top left on KWin's screen; its places are the tests' of xiq, at
 # the size KWin's window of xic gives it.
 PANEL = (420, 192)
@@ -118,6 +118,14 @@ def voices(path):
         make += [f"-metadata:s:a:{k}", f"handler_name={name}"]
     make += ["-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-b:v", "40M"]
     subprocess.run([*make, "-c:a", "pcm_s16le", "-ac", "2", path], check=True, timeout=60)
+
+
+def tone(path, hertz, at):
+    """How loud a tone is in half a second of a file, in dB."""
+    ask = ["ffmpeg", "-nostdin", "-hide_banner", "-ss", str(at), "-t", "0.5", "-i", path, "-vn"]
+    ask += ["-af", f"bandpass=f={hertz}:w=60,volumedetect", "-f", "null", "-"]
+    said = subprocess.run(ask, capture_output=True, text=True, timeout=20, check=True).stderr
+    return float(said.split("mean_volume:")[1].split()[0])
 
 
 def streams(path):
@@ -588,7 +596,8 @@ class Xlip:
 
     def tools(self):
         """Half of a clip taken out by its split, the rest made tall, written
-        on, joined with another and put under music: all of it in one copy."""
+        on, joined with two that fade in and put under two songs: all of it in
+        one copy."""
         for path in glob.glob(f"{self.folder}/Shared/*"):
             os.remove(path)
         music = f"{os.environ['HOME']}/Music"
@@ -616,17 +625,25 @@ class Xlip:
         self.keys.type("abba\n")
         time.sleep(0.3)
         self.shot("written")
-        self.keys.tap(J)
-        time.sleep(0.5)
-        self.keys.tap(RIGHT)
-        self.keys.tap(e2e.ENTER)
-        time.sleep(1.5)
+        # Two more, so that the copy is made by more than one program.
+        for _ in range(2):
+            self.keys.tap(J)
+            time.sleep(0.5)
+            self.keys.tap(RIGHT)
+            self.keys.tap(e2e.ENTER)
+            time.sleep(1.5)
         self.shot("joined")
         self.keys.tap(A)
+        self.keys.tap(HOME)
         time.sleep(0.4)
         self.click(ADD_MUSIC)
         time.sleep(0.6)
         self.shot("songs")
+        self.keys.tap(e2e.ENTER)
+        time.sleep(1.5)
+        # Another there gives way to the first and has the rest.
+        self.click(ADD_MUSIC)
+        time.sleep(0.6)
         self.keys.tap(e2e.ENTER)
         time.sleep(1.5)
         still = self.shot("music")
@@ -640,9 +657,13 @@ class Xlip:
         width, height, seconds, count = probe(made)
         heard = streams(made)
         shutil.copy(made, f"{self.keep}/tools.mp4")
-        if (width, height) != (900, 1600) or abs(seconds - 9) > 0.12 or abs(count - 540) > 6 or heard != [("h264", 900), ("aac", None)]:
+        # The songs are one tone, so where they overlap it is up to 3 dB more.
+        loud = [tone(made, 500, at) for at in (2.0, 5.0, 6.7, 9.0, 12.0)]
+        if max(loud) - min(loud) > 4 or min(loud) < -40:
+            raise e2e.Failed(f"the songs are heard unevenly: {loud} dB")
+        if (width, height) != (900, 1600) or abs(seconds - 13.4) > 0.12 or abs(count - 804) > 6 or heard != [("h264", 900), ("aac", None)]:
             raise e2e.Failed(f"the copy is {width}x{height}, {seconds} s, {count} pictures, {heard}")
-        self.session.done(f"split, framed, written on, joined and put under music: {seconds:.2f} s of two clips")
+        self.session.done(f"split, framed, written on, joined and put under music: {seconds:.2f} s of three clips")
         for _ in range(4):
             self.keys.tap(ESCAPE)
         time.sleep(0.8)

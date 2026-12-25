@@ -528,7 +528,9 @@ where it is heard is worked out in the time of what is made (`Course`, the
 other way round from `Edit::place`). It is mixed in after the parts are put
 together. Playing, each song is two more channels beside the tracks, so that its
 volume, too, is heard at once. Songs are looked for in the Music and Downloads
-folders when one is to be chosen, and only read.
+folders when one is to be chosen, and only read. Two may overlap: over just as
+long as they do the one that ends goes and the other comes, as loud together as
+one (`Edit::slopes`), which ffmpeg does and the lane draws.
 
 A clip can be put together of several (`services/xlip/shots.rs`): its `Edit`
 then has `Shot`s, parts of files one after the other, and everything else in it
@@ -536,9 +538,18 @@ is in the time of the whole, whose `Source` is `Edit::together`. A part goes
 somewhere else, or comes twice, by putting the whole together anew
 (`Edit::rebuild`), with all that is done to it going along; files that go on
 where they were left become one again. Each part that is made is of one file.
-ffmpeg reads only the files, and only as much of each, as is seen; all of them
-are open at once, which is why there are no more than twelve (about 1 GB with
-pictures of 2560x1600, however long they are). The timeline's pictures and
+A clip that is added comes with what was cut out of it, its speeds and its
+texts, and fades in (`append_edited`).
+ffmpeg reads only as much of each file as is seen, but opens all it is given at
+once and keeps pictures of each, 6 MB apiece at 2560x1600: twelve took 2.7 GB.
+So never give one program all of them. What is made of more than two files goes
+in stretches (`stretch.rs`), each from the middle of a file to that of the next,
+by one program after the other. Played, the next is started three seconds
+early; for a copy they all write raw pictures to the one that encodes, which
+reads the sound itself (`Edit::feeds`). That is about 0.6 GB for a copy and
+0.4 GB for the player, however many files there are. For the same reason a
+file's sound is never read along with its pictures: what is wanted of the one
+early brings the other along, to wait in memory. The timeline's pictures and
 waveforms are kept for each file, so nothing is made anew for a part that moves.
 
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to

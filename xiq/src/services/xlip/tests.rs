@@ -1,5 +1,6 @@
 use super::edit::Quality;
 use super::*;
+use std::sync::Mutex;
 
 fn dir(name: &str) -> PathBuf {
     let dir = std::env::current_exe().unwrap().with_file_name(format!("xlip-{name}-{}", std::process::id()));
@@ -25,6 +26,16 @@ fn make(path: &Path, edit: &Edit, to: &Path) -> Source {
     let of = probe(path).unwrap();
     copy(path, edit, &of, to, &AtomicBool::new(false), |_| ()).unwrap();
     probe(to).unwrap()
+}
+
+/// All that the programs of a player show, one after the other.
+fn played(programs: Vec<(Vec<String>, Option<u64>)>) -> Vec<u8> {
+    let show = |(args, _)| {
+        let mut play = command("ffmpeg");
+        play.args::<Vec<String>, _>(args);
+        output(play).unwrap()
+    };
+    programs.into_iter().flat_map(show).collect()
 }
 
 #[test]
@@ -263,9 +274,7 @@ fn sides_of_a_cut_meet_in_every_way_and_the_ends_are_black() {
         let light = |t: f64| still(&to, t, (32, 20)).unwrap().iter().map(|&b| b as u32).sum::<u32>() - 32 * 20 * 255;
         assert!(light(0.0) == 0 && light(made.length - 0.06) * 5 < light(1.0), "{way:?}");
         // Played from just before the cut, it lasts as long as it should.
-        let mut play = command("ffmpeg");
-        play.args(edit.playing(&path, &of, 1.0, (64, 40), PLAY_RATE));
-        let shown = output(play).unwrap().len() as f64 / (64.0 * 40.0 * 4.0) / PLAY_RATE as f64;
+        let shown = played(edit.playing(&path, &of, 1.0, (64, 40), PLAY_RATE)).len() as f64 / (64.0 * 40.0 * 4.0) / PLAY_RATE as f64;
         let mut hear = command("ffmpeg");
         hear.args(edit.hearing(&path, 1.0, 1));
         let heard = output(hear).unwrap().len() as f64 / (48_000.0 * 4.0);
@@ -301,9 +310,7 @@ fn a_copy_shows_what_is_in_the_frame_and_goes_closer_as_it_plays() {
     let made = make(&path, &edit, &to);
     assert_eq!((made.w, made.h), (400, 400));
     let small = (40, 40);
-    let mut play = command("ffmpeg");
-    play.args(edit.playing(&path, &of, 0.0, (40, 40), PLAY_RATE));
-    let played = output(play).unwrap();
+    let played = played(edit.playing(&path, &of, 0.0, (40, 40), PLAY_RATE));
     for shown in [0.05, 0.4, 0.6, 0.7, 0.8, 1.5, 2.5, 2.7, 2.9, 3.2] {
         let at = edit.place(0.0, shown).unwrap();
         let area = edit.seen(&of, at);
@@ -366,9 +373,7 @@ fn clips_of_any_size_and_rate_are_one_video_that_plays_as_it_is_made() {
         };
         [name(10 * 32 + 16), name(10 * 32 + 1)]
     };
-    let mut play = command("ffmpeg");
-    play.args(edit.playing(&files[0], &of, 0.5, (32, 20), PLAY_RATE));
-    let played = output(play).unwrap();
+    let played = played(edit.playing(&files[0], &of, 0.5, (32, 20), PLAY_RATE));
     for (shown, wanted) in [(0.6, ['r', 'r']), (0.9, ['r', 'r']), (1.1, ['b', '-']), (2.3, ['b', '-']), (3.1, ['g', 'g']), (4.4, ['g', 'g']), (4.6, ['r', 'r']), (6.4, ['r', 'r'])] {
         let copy = said(&still(&to, shown, (32, 20)).unwrap());
         let play = said(&played[((shown - 0.5) * PLAY_RATE as f64) as usize * 32 * 20 * 4..]);
@@ -482,6 +487,191 @@ fn a_song_is_heard_where_it_was_put_in_the_copy_and_while_it_plays() {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn songs_that_overlap_are_as_loud_together_as_one() {
+    let dir = dir("crossfade");
+    let path = dir.join("clip.mp4");
+    let of = plain(&path, "blue", "320x200", 60, 0);
+    let mut edit = Edit::none(&of);
+    for (hertz, from, to) in [(500, 0.0, of.length * 0.6), (2000, of.length * 0.4, of.length)] {
+        let song = dir.join(format!("{hertz}.flac"));
+        let mut ask = command("ffmpeg");
+        ask.args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", &format!("aevalsrc='0.4*sin(2*PI*t*{hertz})':d=6:s=48000")]).arg(&song);
+        output(ask).unwrap();
+        edit.songs.push(song::Song { path: song, length: 6.0, from, to, skip: 0.0, volume: 100, fade: 0 });
+    }
+    let to = dir.join("copy.mp4");
+    make(&path, &edit, &to);
+    let mut ask = command("ffmpeg");
+    ask.args(["-nostdin", "-loglevel", "error", "-i"]).arg(&to).args(["-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
+    let copy = samples(ask);
+    let mut ask = command("ffmpeg");
+    ask.args(edit.hearing(&path, 0.0, 0));
+    let play = samples(ask);
+    // How loud a twentieth of a second is, of what is heard together.
+    let loud = |heard: &[i16], songs: usize, share: f64| {
+        let frames = heard.as_chunks::<2>().0[(share * of.length * 48_000.0) as usize * songs..].chunks_exact(songs).take(2400);
+        let sum: f64 = frames.map(|f| f.iter().map(|c| c[0] as f64).sum::<f64>().powi(2)).sum();
+        (sum / 2400.0).sqrt()
+    };
+    let alone = loud(&copy, 1, 0.2);
+    assert!(alone > 5000.0);
+    for share in [0.42, 0.45, 0.5, 0.55, 0.58, 0.8] {
+        for (heard, songs) in [(&copy, 1), (&play, 2)] {
+            let there = loud(heard, songs, share);
+            assert!((there / alone - 1.0).abs() < 0.1, "{share} {songs}: {there} {alone}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Clips whose every picture says by how light it is which one it is.
+fn counted(dir: &Path, count: usize) -> Vec<PathBuf> {
+    let clip = |k: usize| {
+        let path = dir.join(format!("counted{k}.mp4"));
+        let mut ask = command("ffmpeg");
+        ask.args(["-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=64x40:r=60:d=2,geq=lum='20+N':cb=128:cr=128,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709", "-f", "lavfi", "-i", "sine=f=500:d=2"]);
+        ask.args(["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac"]);
+        assert!(ask.arg(&path).status().unwrap().success());
+        path
+    };
+    (0..count).map(clip).collect()
+}
+
+#[test]
+fn a_stretch_goes_on_with_the_very_picture_that_follows() {
+    let dir = dir("stretches");
+    let files = counted(&dir, 4);
+    let own = probe(&files[0]).unwrap();
+    let mut edit = Edit::none(&own);
+    for file in &files[1..] {
+        assert!(edit.append_edited((&files[0], &own), file, &own, None));
+    }
+    let of = edit.together(&own);
+    let feeds = edit.feeds(&of, &files[0], &[]);
+    assert_eq!(feeds.len(), 3);
+    assert!(feeds.iter().all(|f| f.iter().filter(|a| *a == "-i").count() <= 2));
+    let all: Vec<u8> = feeds.into_iter().flat_map(|f| played(vec![(f, None)])).collect();
+    // How light the first pixel of each is, which is what says which it was.
+    let light: Vec<f64> = all.chunks(64 * 40 * 3 / 2).map(|p| p[0] as f64 - 20.0).collect();
+    assert!((light.len() as f64 - edit.length() * 60.0).abs() <= 1.0, "{} {}", light.len(), edit.length() * 60.0);
+    let pieces = edit.joined();
+    let mut alone = 0;
+    for (n, light) in light.iter().enumerate() {
+        let shown = (n as f64 + 0.5) / 60.0;
+        let at = join::place(&pieces, shown).unwrap();
+        let (file, soon) = ((at / 2.0).floor(), join::place(&pieces, shown + 0.02));
+        // Where another is seen, too, it is a mix.
+        if (file == 0.0 || at % 2.0 > 0.82) && soon.is_none_or(|s| (s / 2.0).floor() == file) {
+            alone += 1;
+            assert!((light - (at % 2.0 * 60.0).floor()).abs() <= 1.0, "{n}: {light} {at}");
+        }
+    }
+    assert!(alone > 170, "{alone}");
+    // Made of all, it is as long, with the colours written down as they were.
+    let to = dir.join("copy.mp4");
+    let made = make(&files[0], &edit, &to);
+    assert!((made.length - edit.length()).abs() < 0.05, "{made:?}");
+    assert!(colours(&to) == colours(&files[0]) && colours(&to).len() == 8, "{:?}", colours(&to));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_copy_of_many_files_that_fails_or_is_stopped_leaves_nothing() {
+    let dir = dir("unfinished");
+    let files = counted(&dir, 4);
+    let own = probe(&files[0]).unwrap();
+    let mut edit = Edit::none(&own);
+    for file in &files[1..] {
+        assert!(edit.append_edited((&files[0], &own), file, &own, None));
+    }
+    let of = edit.together(&own);
+    let to = dir.join("copy.mp4");
+    let stop = AtomicBool::new(false);
+    let stopped = copy(&files[0], &edit, &of, &to, &stop, |_| stop.store(true, Ordering::Relaxed));
+    assert_eq!(stopped, Err("stopped".into()));
+    // The sound of one that is not there would be missed at once.
+    edit.voices.iter_mut().for_each(|v| v.on = false);
+    std::fs::remove_file(&files[3]).unwrap();
+    let failed = copy(&files[0], &edit, &of, &to, &AtomicBool::new(false), |_| ());
+    assert!(failed.as_ref().is_err_and(|why| why != "stopped"), "{failed:?}");
+    assert!(!to.exists() && !to.with_extension("part").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What the longest compilation costs: `XIQ_CLIP` as often as there can be
+/// clips, each fading into the next, with `XIQ_SONG` under it twice.
+#[test]
+#[ignore]
+fn a_compilation_is_measured() {
+    let (Some(clip), Some(song)) = (std::env::var_os("XIQ_CLIP"), std::env::var_os("XIQ_SONG")) else { return };
+    // What all programs of ours have in memory together, at the most.
+    let (most, over) = (Arc::new(Mutex::new(0)), Arc::new(AtomicBool::new(false)));
+    let watch = {
+        let (most, over) = (most.clone(), over.clone());
+        std::thread::spawn(move || {
+            while !over.load(Ordering::Relaxed) {
+                let ours = format!("/proc/{}/task", std::process::id());
+                let threads = std::fs::read_dir(ours).unwrap().filter_map(|t| std::fs::read_to_string(t.ok()?.path().join("children")).ok());
+                let pids: Vec<String> = threads.flat_map(|c| c.split_whitespace().map(String::from).collect::<Vec<_>>()).collect();
+                let rss = |pid: &String| std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?.lines().find(|l| l.starts_with("RssAnon"))?.split_whitespace().nth(1)?.parse::<u64>().ok();
+                let now = pids.iter().filter_map(rss).sum::<u64>() / 1024;
+                let mut most = most.lock().unwrap();
+                *most = now.max(*most);
+                drop(most);
+                std::thread::park_timeout(Duration::from_millis(20));
+            }
+        })
+    };
+    let taken = || std::mem::take(&mut *most.lock().unwrap());
+    let dir = dir("compilation");
+    let files: Vec<PathBuf> = (0..shots::MOST).map(|k| dir.join(format!("{k}.mp4"))).collect();
+    files.iter().for_each(|f| std::os::unix::fs::symlink(&clip, f).unwrap());
+    let own = probe(&files[0]).unwrap();
+    let mut edit = Edit::none(&own);
+    for file in &files[1..] {
+        assert!(edit.append_edited((&files[0], &own), file, &own, None));
+    }
+    let of = edit.together(&own);
+    let length = song::length(Path::new(&song)).unwrap();
+    for from in [0.0, of.length * 0.5] {
+        edit.add_song(Path::new(&song), length, from, &of);
+    }
+    let (stage, tell) = (Arc::new(Stage::default()), channel());
+    let say = Tell { done: tell.0, wake: Arc::new(std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap().into()) };
+    let gains = Gains::default();
+    for at in [0.0, own.length * 1.5 - 4.0] {
+        let start = Instant::now();
+        let what = Play { path: files[0].clone(), of: of.clone(), edit: edit.clone(), at, size: (1280, 800), quiet: true };
+        let turn = stage.ask(Wanted { what, only_one: false });
+        let (_, wanted) = stage.next().unwrap();
+        let mut late = Vec::new();
+        std::thread::scope(|threads| {
+            threads.spawn(|| perform(&stage, turn, wanted, &gains, &say));
+            for n in 0..PLAY_RATE * 8 {
+                let Ok(Done::Frame { .. }) = tell.1.recv_timeout(Duration::from_secs(20)) else { panic!("no picture") };
+                late.push((start.elapsed().as_secs_f64(), n));
+            }
+            stage.stop();
+        });
+        let first = late[0].0;
+        let worst = late.iter().map(|(t, n)| t - first - *n as f64 / PLAY_RATE as f64).fold(0.0, f64::max);
+        println!("played from {at:.0}: the first picture after {first:.2} s, none more than {:.0} ms late, {} MB", worst * 1e3, taken());
+        while tell.1.try_recv().is_ok() {}
+    }
+    let mut hear = command("ffmpeg");
+    hear.args(edit.hearing(&files[0], 0.0, of.tracks.len()));
+    let start = Instant::now();
+    let heard = output(hear).unwrap().len() as f64 / 192_000.0 / (of.tracks.len() + edit.songs.len()) as f64;
+    println!("{heard:.1} s of sound in {:.1} s, {} MB", start.elapsed().as_secs_f64(), taken());
+    let start = Instant::now();
+    let made = make(&files[0], &edit, &dir.join("made.mp4"));
+    println!("{:.1} s of video made in {:.1} s, {} MB of file, {} MB of memory", made.length, start.elapsed().as_secs_f64(), made.bytes / 1_000_000, taken());
+    over.store(true, Ordering::Relaxed);
+    watch.join().unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
 
