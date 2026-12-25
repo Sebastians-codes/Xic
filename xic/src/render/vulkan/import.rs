@@ -9,9 +9,10 @@ use ash::vk;
 use layout::Size;
 
 use super::ahead::{Driver, Handles, Order};
-use super::allocator::Allocator;
+use super::allocator::{Allocator, Copied};
 use super::device::Device;
 use super::image::{colour_range, extent};
+use super::pipeline::FORMAT;
 use super::{Error, call};
 use crate::surface::dmabuf::{ABGR, ARGB, Offered, XBGR, XRGB};
 
@@ -44,6 +45,25 @@ pub fn sampled(device: &Device) -> Vec<Offered> {
         }));
     }
     offered
+}
+
+/// What the GPU's copy engine takes of clients' buffers.
+pub fn copied(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Copied {
+    use vk::FormatFeatureFlags as Can;
+    let with = |formats: &[vk::Format], wanted| {
+        let of = |&format| {
+            let found = super::export::on(instance, physical, format, wanted);
+            found
+                .into_iter()
+                .map(move |(modifier, _)| (format, modifier))
+        };
+        formats.iter().flat_map(of).collect()
+    };
+    let sampled = [vk::Format::B8G8R8A8_UNORM, vk::Format::R8G8B8A8_UNORM];
+    Copied {
+        from: with(&sampled, Can::SAMPLED_IMAGE | Can::TRANSFER_SRC),
+        into: with(&[FORMAT], Can::COLOR_ATTACHMENT | Can::TRANSFER_DST),
+    }
 }
 
 /// Whether the planes are one dmabuf, as the single memory binding needs.
@@ -195,7 +215,8 @@ pub fn view(
 /// A client's dmabuf, ready to be sampled.
 pub fn texture(memory: &Allocator, order: &Order) -> Result<Handles, Error> {
     let format = format(order.fourcc).ok_or(Error::NoFrame)?;
-    let made = create(memory, order, vk::ImageUsageFlags::SAMPLED)?;
+    let copied = memory.copied.read(format, order.modifier);
+    let made = create(memory, order, vk::ImageUsageFlags::SAMPLED | copied)?;
     let mut handles = Handles {
         image: made.image,
         memory: made.memory,

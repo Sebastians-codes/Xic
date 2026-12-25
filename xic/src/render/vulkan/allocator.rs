@@ -12,6 +12,34 @@ pub struct Allocator {
     pub dmabufs: ash::khr::external_memory_fd::Device,
     /// The property bits of each memory type.
     types: Vec<u32>,
+    /// What of clients' buffers can be copied as it is.
+    pub copied: Copied,
+}
+
+/// The formats and modifiers the GPU copies out of, and into; none where it
+/// has no engine for it.
+#[derive(Clone, Default)]
+pub struct Copied {
+    pub from: Vec<(vk::Format, u64)>,
+    pub into: Vec<(vk::Format, u64)>,
+}
+
+impl Copied {
+    /// How a dmabuf that is read is also used.
+    pub fn read(&self, format: vk::Format, modifier: u64) -> vk::ImageUsageFlags {
+        match self.from.contains(&(format, modifier)) {
+            true => vk::ImageUsageFlags::TRANSFER_SRC,
+            false => vk::ImageUsageFlags::empty(),
+        }
+    }
+
+    /// And one that is drawn into.
+    pub fn written(&self, format: vk::Format, modifier: u64) -> vk::ImageUsageFlags {
+        match self.into.contains(&(format, modifier)) {
+            true => vk::ImageUsageFlags::TRANSFER_DST,
+            false => vk::ImageUsageFlags::empty(),
+        }
+    }
 }
 
 impl Allocator {
@@ -25,6 +53,7 @@ impl Allocator {
             raw: raw.clone(),
             dmabufs: ash::khr::external_memory_fd::Device::new(instance, raw),
             types: types.iter().map(|t| t.property_flags.as_raw()).collect(),
+            copied: Copied::default(),
         }
     }
 

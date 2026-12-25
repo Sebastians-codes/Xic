@@ -13,7 +13,7 @@ use super::loader::{LIBRARY, Loader};
 use super::select::{self, Gpu, PriorityExtension};
 use super::store;
 use super::validation::{self, Messenger};
-use super::{Error, call};
+use super::{Error, call, import};
 use crate::backend::drm_node::DrmNode;
 
 pub(super) struct Instance {
@@ -152,6 +152,7 @@ impl Instance {
             has(ash::ext::global_priority::NAME).then_some(PriorityExtension::Ext)
         };
         let export = EXPORT.iter().all(|&extension| has(extension));
+        let copies = select::copying(families.iter().map(|f| f.queue_flags));
         let host = has(ash::ext::external_memory_host::NAME);
         Ok(Gpu {
             host,
@@ -160,6 +161,7 @@ impl Instance {
             vendor: main.vendor_id,
             api: main.api_version,
             family: family.map(|f| f as u32),
+            copies: copies.filter(|_| export),
             priority_extension,
             primary: node(drm.has_primary, drm.primary_major, drm.primary_minor),
             render: node(drm.has_render, drm.render_major, drm.render_minor),
@@ -186,6 +188,9 @@ pub struct Device {
     pub raw: ash::Device,
     pub queue: vk::Queue,
     pub family: u32,
+    /// The queue that only copies and its family, if there is one and clients
+    /// share buffers.
+    pub copier: Option<(vk::Queue, u32)>,
     pub gpu: Gpu,
     /// The queue runs at high global priority.
     pub high_priority: bool,
@@ -216,8 +221,8 @@ impl Device {
         let family = gpu.family.unwrap_or(0);
         let (raw, high_priority) = create(&instance.raw, physical, family, &gpu)?;
         let imports_host = gpu.host;
-        // SAFETY: a live instance and its device; family 0 queue 0 was asked
-        // for when the device was made.
+        // SAFETY: a live instance and its device; queue 0 of both families
+        // was asked for when the device was made, here and below.
         let (queue, limits, families, memory) = unsafe {
             (
                 raw.get_device_queue(family, 0),
@@ -228,11 +233,19 @@ impl Device {
                 instance.raw.get_physical_device_memory_properties(physical),
             )
         };
+        let copier = gpu
+            .copies
+            .map(|f| (unsafe { raw.get_device_queue(f, 0) }, f));
+        let mut memory = Allocator::new(&instance.raw, &raw, &memory);
+        if copier.is_some() {
+            memory.copied = import::copied(&instance.raw, physical);
+        }
         Ok(Device {
-            memory: Allocator::new(&instance.raw, &raw, &memory),
+            memory,
             raw,
             queue,
             family,
+            copier,
             gpu,
             high_priority,
             largest_side: i32::try_from(limits.max_image_dimension2_d).unwrap_or(i32::MAX),
@@ -312,7 +325,11 @@ fn create(
         if attempt.is_some() {
             queue = queue.push_next(&mut high);
         }
-        let queues = [queue];
+        let copies = vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(gpu.copies.unwrap_or(0))
+            .queue_priorities(&priorities);
+        let queues = [queue, copies];
+        let queues = &queues[..1 + usize::from(gpu.copies.is_some())];
         let mut names = [std::ptr::null(); EXPORT.len() + 2];
         let exported = gpu.export.then_some(EXPORT).into_iter().flatten();
         let mut count = 0;
@@ -331,7 +348,7 @@ fn create(
             .descriptor_binding_sampled_image_update_after_bind(true)
             .shader_sampled_image_array_non_uniform_indexing(true);
         let info = vk::DeviceCreateInfo::default()
-            .queue_create_infos(&queues)
+            .queue_create_infos(queues)
             .enabled_extension_names(&names[..count])
             .push_next(&mut rendering)
             .push_next(&mut indexing);

@@ -4,11 +4,13 @@
 //! as a frame is, one of the two at a time, until the GPU says it is done.
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::sync::Arc;
 
 use ash::vk;
 use layout::Rect;
 
 use super::super::Error;
+use super::super::ahead::Import;
 use super::super::buffer::Buffer;
 use super::super::image::Image;
 use super::{At, Renderer};
@@ -37,12 +39,21 @@ pub(super) struct Taking {
     done: bool,
     /// What signals when it is done, where the GPU gives such fences.
     fence: Option<OwnedFd>,
+    /// What is copied from, kept until that is done: its client may let go.
+    pub holding: Option<Arc<Import>>,
+    /// How many were copied.
+    pub moved: u64,
 }
 
 impl Taking {
     /// Another picture is about to be drawn, the last one waited for.
     pub fn overtaken(&mut self) {
         self.done = self.started.is_some();
+    }
+
+    /// Nothing is in flight any more.
+    pub fn finished(&mut self) {
+        self.holding = None;
     }
 }
 
@@ -74,7 +85,14 @@ impl Renderer {
         self.taking.started = None;
         let at = match into {
             None => self.own_capture(scene)?,
-            Some(dmabuf) => self.imported_capture(scene, dmabuf)?,
+            Some(dmabuf) => {
+                let index = self.imported_capture(scene, dmabuf)?;
+                if let Some(import) = self.movable(scene, dmabuf, pixels) {
+                    pixels.unpin();
+                    return self.move_start(index, import);
+                }
+                At::Capture(index)
+            }
         };
         self.take_start(at, into.is_none(), scene, pixels)
     }
@@ -90,6 +108,11 @@ impl Renderer {
         self.taking.started = None;
         let whole = [Rect::new(0, 0, scene.size.w, scene.size.h)];
         self.draw_at(at, scene, &whole, pixels)?;
+        self.taken(read)
+    }
+
+    /// A picture aside is under way, to be `read` back or not.
+    pub(super) fn taken(&mut self, read: bool) -> Result<(), Error> {
         self.taking.started = Some(read);
         self.taking.done = false;
         self.taking.fence = self.commands.take_fence();
@@ -167,23 +190,23 @@ impl Renderer {
         let mut image = Image::offscreen(&self.device, self.commands.pool, scene.size)?;
         // A window alone doesn't cover all of it.
         image.cleared = true;
-        self.keep(Capture { of: None, image })
+        Ok(At::Capture(self.keep(Capture { of: None, image })?))
     }
 
-    fn imported_capture(&mut self, scene: &Scene, dmabuf: &Dmabuf) -> Result<At, Error> {
+    fn imported_capture(&mut self, scene: &Scene, dmabuf: &Dmabuf) -> Result<usize, Error> {
         if (dmabuf.width, dmabuf.height) != (scene.size.w, scene.size.h) {
             return Err(Error::NoFrame);
         }
         let of = Some(dmabuf.serial);
         if let Some(index) = self.captures.iter().position(|c| c.of == of) {
-            return Ok(At::Capture(index));
+            return Ok(index);
         }
         let image = Image::target(&self.device, self.commands.pool, dmabuf)?;
         self.keep(Capture { of, image })
     }
 
     /// Keeps another image, letting the oldest go if there are too many.
-    fn keep(&mut self, capture: Capture) -> Result<At, Error> {
+    fn keep(&mut self, capture: Capture) -> Result<usize, Error> {
         if self.captures.len() == KEPT {
             self.captures.remove(0);
         }
@@ -193,6 +216,6 @@ impl Renderer {
             .prepare(&capture.image, &self.frame, &self.pipeline, set);
         self.captures.push(capture);
         self.checked(prepared)?;
-        Ok(At::Capture(self.captures.len() - 1))
+        Ok(self.captures.len() - 1)
     }
 }

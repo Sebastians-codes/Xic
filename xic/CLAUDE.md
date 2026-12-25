@@ -469,7 +469,12 @@ marks `carried` (`layout/src/actions/carry.rs`), which also gives the drop hint.
 
 A capture is composed and drawn on its own (`event_loop/capture.rs`), never
 read from what a monitor shows: shared memory gets damage only, a dmabuf the
-whole picture, both before `ready`. The first of a session is made at once, a
+whole picture, both before `ready`. One that is a client's buffer just as it is
+(`scene::sole`, a fullscreen game's) into a dmabuf is not drawn but copied, on
+the GPU's copy engine where it has one (`renderer/moved.rs`): drawing held up
+each frame of the game it fell into for some 0.25 ms, though it takes 0.07 ms,
+and recording made 15 of 2044 frames late that way, none of 2060 this way
+(a stand-in for a game, xidian). The first of a session is made at once, a
 later one when the monitor was shown a picture since and it differs from the
 last, so never more of them than refreshes however fast they are asked for (an
 animation composes differently at every moment); a pointer that moved with no

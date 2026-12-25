@@ -33,6 +33,7 @@ use crate::surface::dmabuf::Offered;
 mod capture;
 mod drawn;
 mod kept;
+mod moved;
 mod rects;
 
 use capture::{Capture, Taking};
@@ -465,6 +466,7 @@ impl Renderer {
         self.checked(waited)?;
         self.textures.trim();
         self.kept.finished();
+        self.taking.finished();
         let took = Duration::from_nanos(self.commands.drawing_ns(&self.device)?);
         self.note_drawn(took);
         Ok(Some(took))

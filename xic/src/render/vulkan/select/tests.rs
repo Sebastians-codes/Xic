@@ -14,6 +14,7 @@ fn gpu(name: &str, card: u64) -> Gpu {
         render: Some(node(127 + card)),
         api: NEEDED_API,
         family: Some(0),
+        copies: None,
         host: false,
         export: false,
         priority_extension: None,
@@ -65,6 +66,33 @@ fn accepts_the_only_usable_device_without_a_node() {
 fn rejects_guessing_among_several_or_none() {
     assert_eq!(choose(&laptop(), None), Err(Refusal::Undecided));
     assert_eq!(choose(&[], None), Err(Refusal::NoneUsable));
+}
+
+/// The families as NVIDIA's driver has them, and as radv.
+#[test]
+fn accepts_the_queue_that_only_copies() {
+    use vk::QueueFlags as Does;
+    let (copies, binds) = (Does::TRANSFER, Does::SPARSE_BINDING);
+    let families = [
+        Does::GRAPHICS | Does::COMPUTE | copies | binds,
+        copies | binds,
+        Does::COMPUTE | copies | binds,
+    ];
+    assert_eq!(copying(families), Some(1));
+}
+
+#[test]
+fn rejects_queues_that_draw_shade_or_code_video_as_the_one_that_copies() {
+    use vk::QueueFlags as Does;
+    let (copies, binds) = (Does::TRANSFER, Does::SPARSE_BINDING);
+    let families = [
+        Does::GRAPHICS | Does::COMPUTE | copies | binds,
+        Does::COMPUTE | copies | binds,
+        copies | binds | Does::VIDEO_ENCODE_KHR,
+        copies | binds | Does::OPTICAL_FLOW_NV,
+        binds,
+    ];
+    assert_eq!(copying(families), None);
 }
 
 #[test]

@@ -167,11 +167,9 @@ impl Image {
         };
         let mut image = Self::empty(device, pool, size, true);
         let order = Order::of(dmabuf);
-        let made = import::create(
-            &device.memory,
-            &order,
-            vk::ImageUsageFlags::COLOR_ATTACHMENT,
-        )?;
+        let copied = device.memory.copied.written(FORMAT, dmabuf.modifier);
+        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | copied;
+        let made = import::create(&device.memory, &order, usage)?;
         (image.raw, image.memory) = (made.image, made.memory);
         image.view_and_buffers(device)?;
         Ok(image)

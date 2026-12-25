@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use ash::vk;
+
 use crate::backend::drm_node::DrmNode;
 
 /// What matters about one physical device.
@@ -18,6 +20,8 @@ pub struct Gpu {
     pub api: u32,
     /// A queue family that does graphics and counts time.
     pub family: Option<u32>,
+    /// One that only copies: an engine apart from what draws.
+    pub copies: Option<u32>,
     /// It can share the images it draws as dmabufs.
     pub export: bool,
     /// It can import host memory.
@@ -91,6 +95,17 @@ pub fn choose(gpus: &[Gpu], wanted: Option<DrmNode>) -> Result<usize, Refusal> {
             (Some(_), Some(_)) => Err(Refusal::Undecided),
         },
     }
+}
+
+/// The queue family of `families` that copies and does nothing else that
+/// other work could keep busy.
+pub fn copying(families: impl IntoIterator<Item = vk::QueueFlags>) -> Option<u32> {
+    use vk::QueueFlags as Does;
+    let only = Does::TRANSFER | Does::SPARSE_BINDING | Does::PROTECTED;
+    let copies = |f: Does| f.contains(Does::TRANSFER) && only.contains(f);
+    (0..)
+        .zip(families)
+        .find_map(|(n, f)| copies(f).then_some(n))
 }
 
 /// The queue priorities to ask for, best first; the last needs no permission.

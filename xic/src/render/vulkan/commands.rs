@@ -19,8 +19,10 @@ use crate::backend::poll::PollSet;
 use crate::backend::waiter::Waiter;
 
 mod draw;
+mod moved;
 
 use draw::Turn;
+use moved::Mover;
 
 /// Two timestamps around the draw, two around the blur.
 const QUERIES: u32 = 4;
@@ -55,6 +57,10 @@ pub struct Commands {
     spoilt: bool,
     /// The last frame made blurred pictures, and timed that.
     blurred: bool,
+    /// The last submission timed what it drew: a copy does not.
+    timed: bool,
+    /// What copies clients' buffers, where the GPU has an engine for it.
+    mover: Option<Mover>,
 }
 
 impl Drop for Commands {
@@ -66,6 +72,7 @@ impl Drop for Commands {
             self.signal = None;
             // Joined before the fence it waits on goes.
             self.waiter = None;
+            self.mover = None;
             self.device.destroy_query_pool(self.times, None);
             self.device.destroy_fence(self.fence, None);
             self.device.destroy_command_pool(self.pool, None);
@@ -92,7 +99,10 @@ impl Commands {
             watched: false,
             spoilt: false,
             blurred: false,
+            timed: false,
+            mover: None,
         };
+        commands.mover = Mover::new(device)?;
         let pool = vk::CommandPoolCreateInfo::default()
             .queue_family_index(device.family)
             .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
@@ -215,18 +225,28 @@ impl Commands {
             count += 1;
         }
         let all = &wanted[..count];
+        self.timed = true;
+        self.send(self.queue, all, image.shared || aside.is_some())
+    }
+
+    /// Submits `all` to `queue`, `fenced` for others to hear of its end.
+    fn send(
+        &mut self,
+        queue: vk::Queue,
+        all: &[vk::CommandBuffer],
+        fenced: bool,
+    ) -> Result<(), Error> {
         self.exported = None;
-        let fenced = image.shared || aside.is_some();
         let signal = self.signal.as_ref().filter(|_| fenced);
         let Some(signal) = signal else {
-            self.submit(all, &[])?;
+            self.submit(queue, all, &[])?;
             if let Some(waiter) = self.waiter.as_ref().filter(|_| fenced) {
                 // Without the thread the frame is simply waited for.
                 self.watched = waiter.start().is_ok();
             }
             return Ok(());
         };
-        self.submit(all, &[signal.semaphore])?;
+        self.submit(queue, all, &[signal.semaphore])?;
         self.exported = signal.export()?;
         Ok(())
     }
@@ -285,7 +305,7 @@ impl Commands {
     /// Submits a copy of an image of our own into `into`.
     pub fn submit_copy(&mut self, image: &Image, into: &Buffer) -> Result<(), Error> {
         self.record_copy(image, into)?;
-        self.submit(&[self.once], &[])
+        self.submit(self.queue, &[self.once], &[])
     }
 
     /// Records a copy of an image of our own, resting after its draw, into
@@ -328,6 +348,7 @@ impl Commands {
 
     fn submit(
         &self,
+        queue: vk::Queue,
         buffers: &[vk::CommandBuffer],
         signals: &[vk::Semaphore],
     ) -> Result<(), Error> {
@@ -337,7 +358,7 @@ impl Commands {
         // SAFETY: recorded buffers of this queue's family, not in flight, and
         // an unsignalled fence.
         call("vkQueueSubmit", unsafe {
-            self.device.queue_submit(self.queue, &submit, self.fence)
+            self.device.queue_submit(queue, &submit, self.fence)
         })
     }
 
@@ -366,9 +387,12 @@ impl Commands {
         }
     }
 
-    /// How long the last drawing took on the GPU, in nanoseconds. Only after
-    /// its `wait`.
+    /// How long the last drawing took on the GPU, in nanoseconds; none for a
+    /// copy. Only after its `wait`.
     pub fn drawing_ns(&self, device: &Device) -> Result<u64, Error> {
+        if !self.timed {
+            return Ok(0);
+        }
         let drawn = self.elapsed(device, 0)?;
         let blur = match self.blurred {
             true => self.elapsed(device, 2)?,

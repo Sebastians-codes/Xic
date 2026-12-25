@@ -17,7 +17,7 @@ use xic::render::scene::{Content, Element, Scene, Shown, SurfaceKey};
 use xic::render::vulkan::Renderer;
 use xic::server::Handle;
 use xic::surface::HISTORY;
-use xic::surface::dmabuf::{Dmabuf, Plane, XRGB};
+use xic::surface::dmabuf::{Dmabuf, Early, Plane, XBGR, XRGB};
 
 const SIZE: Size = Size { w: 640, h: 360 };
 const INSIDE: Size = Size { w: 256, h: 192 };
@@ -248,6 +248,100 @@ fn a_capture_into_a_dmabuf_is_all_there_when_the_call_returns() {
         let shown = read(&mut renderer(), &window(30, 0), &mut target);
         assert_eq!(differing(&shown, &reference(30, shade)), 0, "round {round}");
     }
+}
+
+/// The client's buffer over all of the picture, imported as it was made.
+fn filling(ours: &Renderer, client: &mut Client) -> Scene {
+    let importer = ours.importer();
+    for buffer in &mut client.buffers {
+        let import = importer.order(buffer);
+        importer.send();
+        if let Some(made) = import.unfinished() {
+            let mut polled = PollSet::default();
+            polled.watch(std::os::fd::AsFd::as_fd(&made), false);
+            assert_eq!(polled.wait(Some(Duration::from_secs(2))).unwrap(), 1);
+        }
+        buffer.early = Some(Early {
+            import,
+            counted: Default::default(),
+        });
+    }
+    let mut scene = window(0, 0);
+    scene.elements.remove(0);
+    scene.elements[0].rect = Rect::new(0, 0, INSIDE.w, INSIDE.h);
+    scene.size = INSIDE;
+    scene
+}
+
+/// Where the GPU has an engine that only copies.
+fn copies() -> bool {
+    let wanted = gpu_choice::from_environment().expect("asking which GPU");
+    let all = xic::render::vulkan::gpus().unwrap();
+    let ours = wanted.map_or(0, |node| {
+        let is = |g: &xic::render::vulkan::select::Gpu| [g.primary, g.render].contains(&Some(node));
+        all.iter().position(is).unwrap()
+    });
+    all[ours].copies.is_some()
+}
+
+/// As a fullscreen game's is: nothing is drawn for it.
+#[test]
+fn accepts_a_buffer_that_is_the_whole_picture_to_be_copied_as_it_is() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client, mut target) = (renderer(), Client::new(3), Client::new(2));
+    let scene = filling(&ours, &mut client);
+    // Each into one that holds another picture, and once more into the first.
+    for (round, from) in [(0, 2), (1, 1), (0, 1)] {
+        client.shown = from;
+        let into = duplicate(&target.buffers[round], 10 + round as u64);
+        take(&mut ours, &scene, Some(&into), &mut client);
+        target.shown = round;
+        let shown = read(&mut renderer(), &window(30, 0), &mut target);
+        let wanted = reference(30, from as u32 * 0x40);
+        assert_eq!(differing(&shown, &wanted), 0, "round {round}");
+    }
+    assert_eq!(ours.moved(), if copies() { 3 } else { 0 });
+}
+
+/// Something over it, or a buffer that holds its colours another way round.
+#[test]
+fn rejects_copying_what_is_not_the_picture_as_it_is() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client, mut target) = (renderer(), Client::new(2), Client::new(1));
+    client.buffers[1].fourcc = XBGR;
+    let mut scene = filling(&ours, &mut client);
+    let into = duplicate(&target.buffers[0], 10);
+    let over = Rect::new(0, 0, 9, 9);
+    let pointer = Element::new(Content::Fill, over, 0xff_ffff);
+    scene.elements.push(pointer);
+    take(&mut ours, &scene, Some(&into), &mut client);
+    scene.elements.pop();
+    let scene_of = |target: &mut Client| read(&mut renderer(), &window(0, 0), target);
+    let got = scene_of(&mut target);
+    let first = (40 * SIZE.w) as usize;
+    assert_eq!(got[first] & 0xff_ffff, 0xff_ffff, "what lies over it");
+    client.shown = 1;
+    take(&mut ours, &scene, Some(&into), &mut client);
+    let got = scene_of(&mut target);
+    assert_eq!(got[first] & 0xff_ffff, 0x70_2010, "red for blue");
+    assert_eq!(ours.moved(), 0);
+}
+
+/// The client lets go of its buffer while that is copied.
+#[test]
+fn a_buffer_let_go_while_it_is_copied_goes_once_that_is_done() {
+    let _validated = Validated::ask();
+    let (mut ours, mut client, mut target) = (renderer(), Client::new(1), Client::new(1));
+    let scene = filling(&ours, &mut client);
+    let into = duplicate(&target.buffers[0], 10);
+    ours.capture_start(&scene, Some(&into), &mut client)
+        .unwrap();
+    client.buffers[0].early = None;
+    ours.importer().send();
+    ours.finish().unwrap();
+    ours.importer().send();
+    let shown = read(&mut renderer(), &window(30, 0), &mut target);
+    assert_eq!(differing(&shown, &reference(30, 0)), 0);
 }
 
 #[test]
