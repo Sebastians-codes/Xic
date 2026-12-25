@@ -164,6 +164,13 @@ pub struct WallOut {
     col_t: Option<Tween>,
 }
 
+impl WallOut {
+    /// The picture that shows, or is on its way.
+    pub fn picture(&self) -> Option<&std::path::Path> {
+        self.want.as_deref().or(self.shown.as_deref())
+    }
+}
+
 /// Deterministic-enough pick for shuffle (no rand crate): time-seeded,
 /// `salt` keeps monitors picking at the same instant apart.
 fn pick_other(n: usize, not: Option<usize>, salt: u64) -> usize {

@@ -38,6 +38,7 @@ pub(super) mod monitors;
 mod night;
 mod panels;
 mod rows;
+pub(super) mod screens;
 mod shell;
 mod theme;
 pub(super) mod tiles;
@@ -102,15 +103,17 @@ const PAGE_EFFECTS: u8 = 12;
 const PAGE_KEYBINDS: u8 = 13;
 const PAGE_INPUT: u8 = 14;
 const PAGE_AUTOSTART: u8 = 15;
+const PAGE_SCREENS: u8 = 16;
 /// What is found, in a page's place.
 const PAGE_FOUND: u8 = u8::MAX;
 
 /// The sidebar's order.
-const ORDER: [u8; 16] = [
+const ORDER: [u8; 17] = [
     PAGE_THEME,
     PAGE_BAR,
     PAGE_DOCK,
     PAGE_PANELS,
+    PAGE_SCREENS,
     PAGE_MONITORS,
     PAGE_NIGHT,
     PAGE_LOCK,
@@ -153,6 +156,7 @@ const PAGES: [Sheet; ORDER.len()] = {
         niri(Icon::Keys, "Shortcuts", keybinds::PAGE, "keybinds keys keyboard"),
         niri(Icon::Mouse, "Mouse & keyboard", input::PAGE, "input touchpad cursor pointer"),
         niri(Icon::Play, "Autostart", autostart::PAGE, "startup programs"),
+        Sheet { on: Some("xic"), ..sheet("Screens", Icon::Screen, "Screens", screens::PAGE, "monitors display arrange primary resolution") },
     ]
 };
 
@@ -204,6 +208,8 @@ pub struct View {
     pub xic: Option<Vec<crate::services::compositor::Setting>>,
     /// The Monitors page's data (a snapshot; its layout stays pure).
     pub monitors: monitors::PageView,
+    /// The Screens page's.
+    pub screens: screens::PageView,
     /// The Keybinds page's display snapshot (T4). Layout reads this; presses
     /// mutate `AppState::keybinds` and the next render rebuilds it.
     pub kb: keybinds::State,
@@ -276,6 +282,13 @@ impl SetAnim {
             t.to(WAITS);
         }
         t.value().min(1.0)
+    }
+
+    /// It is at `at` this moment, to go on from there.
+    pub fn hold(&self, key: u32, at: f32) -> f32 {
+        let mut m = self.tweens.borrow_mut();
+        m.entry(key).or_insert_with(|| crate::ui::anim::Tween::out_cubic(at, 0.2)).set(at);
+        at
     }
 
     /// Nothing moves there any more; what it is then.
@@ -443,7 +456,7 @@ fn called(screens: &[(&str, &str)]) -> Vec<String> {
 
 impl AppState {
     fn settings_view(&self, here: usize) -> View {
-        let named: Vec<usize> = (0..self.outs.len()).filter(|&i| !self.outs[i].name.is_empty()).collect();
+        let named = self.settings_outs();
         let here_k = named.iter().position(|&i| i == here).unwrap_or(0);
         let screens: Vec<(&str, &str)> = named.iter().map(|&i| (self.outs[i].name.as_str(), self.outs[i].model.as_str())).collect();
         View {
@@ -486,6 +499,7 @@ impl AppState {
                 b.settings().iter().map(kept).collect()
             }),
             monitors: self.settings_monitors.view(),
+            screens: screens::view(self, &named),
             kb: {
                 let mut kb = self.keybinds.clone();
                 // Derive capturing from the shell so every cancel path (Escape,
@@ -536,6 +550,8 @@ impl AppState {
     fn settings_page_opened(&mut self, p: u8) {
         if p == PAGE_MONITORS {
             monitors::refresh(self);
+        } else if p == PAGE_SCREENS {
+            screens::opened(self);
         } else if p == PAGE_AUTOSTART {
             autostart::refresh(self);
         } else if p == PAGE_INPUT {
@@ -552,9 +568,14 @@ impl AppState {
         }
     }
 
-    /// Index of the `k`th named monitor (the panel lists only named ones).
+    /// The monitors that the panel lists: those that are there and have a name.
+    fn settings_outs(&self) -> Vec<usize> {
+        (0..self.outs.len()).filter(|&i| !self.outs[i].gone && !self.outs[i].name.is_empty()).collect()
+    }
+
+    /// Index of the `k`th of them.
     fn settings_out(&self, k: u8) -> Option<usize> {
-        self.outs.iter().enumerate().filter(|(_, o)| !o.name.is_empty()).nth(k as usize).map(|(i, _)| i)
+        self.settings_outs().get(k as usize).copied()
     }
 
     /// Open (on the focused monitor) or close the panel.
@@ -593,6 +614,7 @@ impl AppState {
     pub(super) fn finish_settings_close(&mut self) {
         self.settings_anim.closing = false;
         self.settings_capture = None;
+        self.settings_screens = Default::default();
         (self.settings_drag, self.settings_carry) = (None, None);
         if let Some(i) = self.settings.take() {
             if let Some(o) = self.outs.get_mut(i) {
@@ -617,9 +639,9 @@ impl AppState {
         let Some(act) = Act::from_code((k, a, b)) else { return };
         // Per-monitor settings act on the selected tab's monitor.
         let here = self.settings.unwrap_or(0);
-        let named: Vec<usize> = (0..self.outs.len()).filter(|&i| !self.outs[i].name.is_empty()).collect();
+        let named = self.settings_outs();
         let here_k = named.iter().position(|&i| i == here).unwrap_or(0);
-        let sel = self.settings_tab.unwrap_or(here_k);
+        let sel = self.settings_tab.unwrap_or(here_k).min(named.len().saturating_sub(1));
         let Some(i) = self.settings_out(sel as u8) else { return };
         let name = self.outs[i].name.clone();
         match act {

@@ -177,6 +177,15 @@ pub enum Act {
     XicKey(u8),
     /// A fullscreen window has the night light too (118).
     NightFull,
+    // ---- the Screens page on xic (119–123) ----
+    /// Drag screen `k`.
+    ScreenDrag(u8),
+    ScreenPrimary,
+    /// Its scale: index into `place::SCALES`.
+    ScreenScale(u8),
+    /// Bring workspace `k` to it.
+    ScreenWs(u8),
+    ScreensReset,
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -293,6 +302,11 @@ impl Act {
             Act::XicWidth(i, k) => (116, i, k),
             Act::XicKey(i) => (117, i, 0),
             Act::NightFull => (118, 0, 0),
+            Act::ScreenDrag(k) => (119, k, 0),
+            Act::ScreenPrimary => (120, 0, 0),
+            Act::ScreenScale(k) => (121, k, 0),
+            Act::ScreenWs(k) => (122, k, 0),
+            Act::ScreensReset => (123, 0, 0),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -406,6 +420,11 @@ impl Act {
             116 => Act::XicWidth(a, b),
             117 => Act::XicKey(a),
             118 => Act::NightFull,
+            119 => Act::ScreenDrag(a),
+            120 => Act::ScreenPrimary,
+            121 => Act::ScreenScale(a),
+            122 => Act::ScreenWs(a),
+            123 => Act::ScreensReset,
             _ => return None,
         })
     }

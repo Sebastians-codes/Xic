@@ -22,6 +22,8 @@ use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_m
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::{self, ExtBackgroundEffectManagerV1};
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{self, ZwpRelativePointerV1};
+use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
+use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
@@ -84,6 +86,13 @@ impl AppState {
                 self.idle_mgr = Some(registry.bind(name, 1, qh, ()));
                 self.setup_idle(qh);
             }
+            "zxdg_output_manager_v1" => {
+                let places: ZxdgOutputManagerV1 = registry.bind(name, bindable_ver::<ZxdgOutputManagerV1>(version), qh, ());
+                for (i, o) in self.outs.iter_mut().enumerate().filter(|(_, o)| !o.gone) {
+                    o.places = Some(places.get_xdg_output(&o.output, qh, i as u32));
+                }
+                self.places = Some(places);
+            }
             "wl_output" => {
                 let idx = self.outs.len();
                 let output: WlOutput =
@@ -91,6 +100,7 @@ impl AppState {
                 self.power.add(name, &output, qh);
                 let mut out = Out::new(output);
                 out.global = name;
+                out.places = self.places.as_ref().map(|p| p.get_xdg_output(&out.output, qh, idx as u32));
                 self.outs.push(out);
             }
             _ => {}
@@ -116,6 +126,9 @@ impl AppState {
                 surface.destroy();
             }
             s.reset();
+        }
+        if let Some(places) = o.places.take() {
+            places.destroy();
         }
         if o.output.version() >= 3 {
             o.output.release();
@@ -162,7 +175,7 @@ impl Dispatch<WlOutput, u32> for AppState {
     ) {
         let Some(out) = state.outs.get_mut(*data as usize) else { return };
         match event {
-            wl_output::Event::Mode { flags, width, height, .. } => {
+            wl_output::Event::Mode { flags, width, height, refresh } => {
                 // `Mode` is sent for every supported mode; only the current
                 // one matters. It is just a fallback — the full-width layer
                 // Configure is authoritative for the logical width.
@@ -170,15 +183,30 @@ impl Dispatch<WlOutput, u32> for AppState {
                 if current {
                     out.geom_w = width.max(0) as u32;
                     out.geom_h = height.max(0) as u32;
+                    out.rate = refresh;
                 }
             }
             wl_output::Event::Geometry { model, .. } => out.model = model.trim().to_string(),
+            wl_output::Event::Description { description } => out.identity = description,
             wl_output::Event::Name { name } => {
                 out.name = name;
                 out.dirty_all(); // widgets are per monitor (by name)
                 state.scale_for_name(*data as usize);
             }
             wl_output::Event::Done => out.output_changed(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZxdgOutputV1, u32> for AppState {
+    fn event(state: &mut Self, _: &ZxdgOutputV1, event: zxdg_output_v1::Event, data: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => state.screen_lies(*data as usize, Some((x, y)), None),
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                state.screen_lies(*data as usize, None, Some((width.max(0) as u32, height.max(0) as u32)));
+            }
+            // (Its name and what it is come from the output itself.)
             _ => {}
         }
     }
@@ -379,6 +407,10 @@ impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for AppState {
         _: &QueueHandle<Self>,
     ) {
     }
+}
+
+impl Dispatch<ZxdgOutputManagerV1, ()> for AppState {
+    fn event(_: &mut Self, _: &ZxdgOutputManagerV1, _: <ZxdgOutputManagerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
 impl Dispatch<ZwpRelativePointerManagerV1, ()> for AppState {

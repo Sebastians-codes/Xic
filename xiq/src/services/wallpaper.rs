@@ -276,13 +276,18 @@ fn decode(path: &Path) -> Option<crate::bar::art::Image> {
     crate::bar::art::decode(&std::fs::read(path).ok()?)
 }
 
+/// It small (`THUMB_W` by `THUMB_H`), if it was ever made so.
+pub fn small(path: &Path) -> Option<Arc<Vec<u32>>> {
+    let bytes = std::fs::read(thumb_cache(path)?).ok()?;
+    let whole = bytes.len() == (THUMB_W * THUMB_H * 4) as usize;
+    whole.then(|| Arc::new(bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()))
+}
+
 fn thumb(path: &Path) -> Option<Arc<Vec<u32>>> {
-    let cache = thumb_cache(path);
-    if let Some(bytes) = cache.as_ref().and_then(|c| std::fs::read(c).ok()) {
-        if bytes.len() == (THUMB_W * THUMB_H * 4) as usize {
-            return Some(Arc::new(bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()));
-        }
+    if let Some(px) = small(path) {
+        return Some(px);
     }
+    let cache = thumb_cache(path);
     let img = decode(path)?;
     let px = cover_scale(&img.rgba, img.w, img.h, THUMB_W, THUMB_H);
     if let Some(c) = cache {

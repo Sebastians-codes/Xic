@@ -114,7 +114,7 @@ const GROUPS: [Group; 12] = [
 ];
 
 /// Those that other pages see to: the night light and the screens.
-const ELSEWHERE: [&str; 6] = ["night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale"];
+const ELSEWHERE: [&str; 9] = ["night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "primary", "workspaces"];
 
 /// A setting by its place in what xic told of, and what is known of it.
 pub type Told = (usize, Option<&'static Known>);

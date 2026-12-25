@@ -211,6 +211,14 @@ for a person, on which page and under which heading; one that is missing there i
 on the Advanced page under xic's name, so a newer xic loses nothing. The control
 comes from the shape that xic tells.
 
+The Screens page on xic (`settings/screens.rs`) shows the screens where
+`xdg-output` says they lie. A screen that is let go stands beside the nearest
+other one, and what lost its neighbour comes along (`screens/place.rs`), so the
+pointer always gets from each to the next. xic is told in its settings
+`screens`, `primary` and `workspaces`, by each screen's make, model and serial
+(its `wl_output` description), with what was said of screens that are away
+left in. niri's page is another one (`settings/monitors.rs`).
+
 Tests lay out every page on each compositor: nothing may be cut short, lie under
 a control or outside the panel.
 

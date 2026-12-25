@@ -605,8 +605,16 @@ impl Surf {
 
 pub struct Out {
     pub name: String,
-    /// What its maker calls it.
+    /// What its maker calls it, and which one it is on any connector, as the
+    /// compositor describes it.
     pub model: String,
+    pub identity: String,
+    /// Refreshes a second, in thousandths.
+    pub rate: i32,
+    /// Where it lies among all, and how large it is there.
+    pub places: Option<ZxdgOutputV1>,
+    pub lies: (i32, i32),
+    pub logical: (u32, u32),
     pub output: WlOutput,
     /// Registry name of the `wl_output` global, and whether it has been
     /// unplugged. The slot stays (indices are surface ids); a gone output
@@ -686,6 +694,11 @@ impl Out {
         Self {
             name: String::new(),
             model: String::new(),
+            identity: String::new(),
+            rate: 0,
+            places: None,
+            lies: (0, 0),
+            logical: (0, 0),
             output,
             global: 0,
             gone: false,

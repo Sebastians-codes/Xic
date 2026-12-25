@@ -20,6 +20,7 @@ use wayland_client::protocol::wl_shm::WlShm;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::QueueHandle;
 
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1::ZxdgOutputV1};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
@@ -285,6 +286,10 @@ pub struct AppState {
     settings_capture: Option<u8>,
     /// The Monitors page's state (niri outputs, draft arrangement, preview).
     settings_monitors: settings::monitors::State,
+    /// The Screens page's.
+    settings_screens: settings::screens::State,
+    /// Says where outputs lie among all.
+    pub(crate) places: Option<ZxdgOutputManagerV1>,
     /// The Keybinds page's state (T4): list, search, edit form, capture.
     keybinds: settings::keybinds::State,
     /// The Effects page's state (T6): blur, opacity, exclusions, corner radius.
