@@ -108,6 +108,7 @@ impl Edit {
             length: self.shots.iter().map(Shot::lasts).sum(),
             tracks: self.tracks(),
             plain: true,
+            fast: self.shots.iter().any(|s| s.of.fast),
             bytes: self.shots.iter().map(share).sum::<f64>() as u64,
             ..own.clone()
         }

@@ -59,6 +59,50 @@ fn a_copy_is_cut_slowed_shrunk_and_leaves_the_clip_alone() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The pictures of `path` that differ from the one before.
+fn new_pictures(path: &Path) -> usize {
+    let mut ask = command("ffmpeg");
+    ask.args(["-loglevel", "error", "-i"]).arg(path).args(["-vf", "scale=64:40,format=gray", "-f", "rawvideo", "pipe:1"]);
+    let all = output(ask).unwrap();
+    let pictures = all.as_chunks::<{ 64 * 40 }>().0;
+    // One that is there twice is not quite the same once it was encoded.
+    let other = |w: &&[[u8; 64 * 40]]| w[0].iter().zip(&w[1]).any(|(a, b)| a.abs_diff(*b) > 24);
+    pictures.windows(2).filter(other).count() + 1
+}
+
+#[test]
+fn a_clip_of_120_pictures_a_second_keeps_them_and_has_twice_as_many_to_be_slow_with() {
+    let dir = dir("fast");
+    // A bar that is somewhere else in each picture.
+    let made_of = |name: &str, rate: u32| {
+        let path = dir.join(name);
+        let mut make = command("ffmpeg");
+        make.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("nullsrc=s=320x200:r={rate}:d=1,geq=lum='if(lt(mod(X+N*20,320),40),235,16)':cb=128:cr=128")]);
+        make.args(["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "8M"]).arg(&path);
+        assert!(make.status().unwrap().success());
+        (probe(&path).unwrap(), path)
+    };
+    let ((of, path), (usual, other)) = (made_of("a.mp4", 120), made_of("b.mp4", 60));
+    assert!(of.fast && !usual.fast);
+    let mut edit = Edit::none(&of);
+    assert!(edit.rate == 120 && Edit::none(&usual).rate == 60);
+    assert!(edit.cut(0.4, 0.6));
+    let made = make(&path, &edit, &dir.join("cut.mp4"));
+    assert!(made.fast && (made.length - 0.8).abs() < 0.05, "{made:?}");
+    // Joined with one of 60, half as fast and with 60 a second, each picture
+    // of the first is there once.
+    let mut edit = Edit { rate: 60, ..Edit::none(&of) };
+    assert!(edit.append((&path, &of), &other, &usual));
+    assert!(edit.together(&of).fast);
+    edit.speed = 0.5;
+    edit.end = 1.0;
+    let to = dir.join("slow.mp4");
+    let made = make(&path, &edit, &to);
+    assert!(!made.fast && (made.length - 2.0).abs() < 0.05, "{made:?}");
+    assert!(new_pictures(&to) >= 115, "{}", new_pictures(&to));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_wanted_size_is_not_gone_over() {
     let dir = dir("size");
@@ -131,7 +175,7 @@ fn pictures_for_the_timeline_come_one_by_one_from_anywhere_in_a_clip() {
 
 #[test]
 fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
-    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, plain: true, bytes: 9 };
+    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, plain: true, fast: true, bytes: 9 };
     let still = vec![7u8; (STILL.0 * STILL.1 * 4) as usize];
     let all = pack(&of, &still);
     assert_eq!(unpack(&all), Some((of, &still[..])));

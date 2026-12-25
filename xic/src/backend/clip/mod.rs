@@ -24,7 +24,7 @@ use super::cpu_time::{local, monotonic};
 use super::pipewire::connect;
 use super::poll::PollSet;
 use super::trusted;
-use crate::config::{CLIP_RATE, CLIP_TELLER};
+use crate::config::{CLIP_RATES, CLIP_TELLER};
 use crate::log::Level;
 use clip::ring::Ring;
 use file::Clip;
@@ -52,6 +52,8 @@ pub struct Wanted {
     pub connector: String,
     pub seconds: u32,
     pub megabits: u32,
+    /// Pictures a second.
+    pub rate: u32,
     /// None for pictures alone.
     pub sound: Option<Which>,
     pub game: Game,
@@ -65,6 +67,7 @@ impl Wanted {
             connector,
             seconds,
             megabits,
+            rate,
             sound,
             voice,
             app_id,
@@ -72,7 +75,7 @@ impl Wanted {
             title,
         ] = args
         else {
-            return Err("clip takes CONNECTOR SECONDS MEGABITS SOUND \
+            return Err("clip takes CONNECTOR SECONDS MEGABITS RATE SOUND \
                         MICROPHONE APP-ID PROCESS TITLE"
                 .to_owned());
         };
@@ -80,6 +83,7 @@ impl Wanted {
             connector: connector.clone(),
             seconds: number(seconds, 600)?,
             megabits: number(megabits, 200)?,
+            rate: pictures(rate)?,
             sound: which(sound, voice)?,
             game: game(app_id, process),
             title: title.clone(),
@@ -108,6 +112,12 @@ fn game(app_id: &str, process: &str) -> Game {
 fn number(text: &str, most: u32) -> Result<u32, String> {
     let number = text.parse().ok().filter(|n| (1..=most).contains(n));
     number.ok_or_else(|| format!("{text:?} is not 1 to {most}"))
+}
+
+fn pictures(rate: &str) -> Result<u32, String> {
+    let rate = number(rate, u32::MAX)?;
+    let known = CLIP_RATES.contains(&rate).then_some(rate);
+    known.ok_or_else(|| format!("no clip has {rate} pictures a second"))
 }
 
 /// Tells the user, and has the notifier collected later.
@@ -152,10 +162,10 @@ fn hearing(which: Option<Which>, game: &Game, title: &str, seconds: usize) -> Op
         .ok()
 }
 
-/// Room for `seconds` of `bits` each.
-fn ring(bits: u64, seconds: usize) -> Ring {
+/// Room for `seconds` of `bits` and `rate` pictures each.
+fn ring(bits: u64, rate: u32, seconds: usize) -> Ring {
     let bytes = bits as usize / 8 * seconds * 5 / 4;
-    Ring::new(bytes, seconds * CLIP_RATE as usize * 2)
+    Ring::new(bytes, seconds * rate as usize * 2)
 }
 
 fn save(clip: &Clip, wanted: &Wanted, told: &mut Vec<Child>) {
@@ -181,18 +191,18 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
     let mut orders = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     orders.set_nonblocking(true)?;
     let bits = u64::from(wanted.megabits) * 1_000_000;
-    let mut live = Live::open(socket, &wanted.connector, false, bits)?;
-    let mut ring = ring(bits, wanted.seconds as usize + SPARE);
-    let seconds = wanted.seconds as usize + SPARE;
+    let mut live = Live::open(socket, &wanted.connector, false, bits, wanted.rate)?;
+    let (seconds, rate) = (wanted.seconds as usize + SPARE, live.rate());
+    let mut ring = ring(bits, rate, seconds);
     let hearing = hearing(wanted.sound, &wanted.game, &wanted.title, seconds);
     crate::log!(
         Level::Info,
-        "keeping the last {} s of {}",
+        "keeping the last {} s at {rate} pictures each of {}",
         wanted.seconds,
         wanted.title
     );
     let (mut paused, mut told) = (false, Vec::new());
-    let mut pace = Pace::new(CLIP_RATE, monotonic());
+    let mut pace = Pace::new(rate, monotonic());
     let mut polled = PollSet::default();
     loop {
         let now = monotonic();
@@ -231,7 +241,7 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
                     length: Duration::from_secs(wanted.seconds.into()),
                     size: live.size(),
                     parameters: live.parameters(),
-                    rate: CLIP_RATE,
+                    rate,
                     hearing: hearing.as_ref(),
                 };
                 save(&clip, wanted, &mut told);
@@ -243,7 +253,7 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
                 if let Some(hearing) = &hearing {
                     hearing.restart();
                 }
-                pace = Pace::new(CLIP_RATE, monotonic());
+                pace = Pace::new(rate, monotonic());
             }
             _ => {}
         }
@@ -254,13 +264,15 @@ pub fn run(wanted: &Wanted) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn parse(args: [&str; 8]) -> Result<Wanted, String> {
+    fn parse(args: [&str; 9]) -> Result<Wanted, String> {
         Wanted::parse(&args.map(str::to_owned))
     }
 
     /// The usual arguments with the one at `index` as `value`.
     fn with(index: usize, value: &str) -> Result<Wanted, String> {
-        let mut args = ["eDP-1", "30", "60", "all", "off", "a", "77", "A game"];
+        let mut args = [
+            "eDP-1", "30", "60", "120", "all", "off", "a", "77", "A game",
+        ];
         args[index] = value;
         parse(args)
     }
@@ -280,7 +292,10 @@ mod tests {
     #[test]
     fn accepts_what_xic_asks_for() {
         let wanted = with(0, "eDP-1").unwrap();
-        assert_eq!((wanted.seconds, wanted.megabits), (30, 60));
+        assert_eq!(
+            (wanted.seconds, wanted.megabits, wanted.rate),
+            (30, 60, 120)
+        );
         assert_eq!((&*wanted.connector, &*wanted.title), ("eDP-1", "A game"));
         assert_eq!(wanted.game.process, Some(77));
         let sound = |index, value| {
@@ -289,17 +304,19 @@ mod tests {
                 .sound
                 .map(|w| (w.all, w.microphone))
         };
-        assert_eq!(sound(3, "off"), None);
-        assert_eq!(sound(3, "game"), Some((false, false)));
-        assert_eq!(sound(4, "on"), Some((true, true)));
-        assert_eq!(with(6, "0").unwrap().game.process, None);
+        assert_eq!(sound(4, "off"), None);
+        assert_eq!(sound(4, "game"), Some((false, false)));
+        assert_eq!(sound(5, "on"), Some((true, true)));
+        assert_eq!(with(7, "0").unwrap().game.process, None);
     }
 
     #[test]
     fn rejects_no_length_too_much_and_too_little_said() {
         assert!(with(1, "0").is_err());
         assert!(with(2, "201").is_err());
-        assert!(with(3, "loud").is_err());
+        assert!(with(3, "90").is_err());
+        assert!(with(3, "0").is_err());
+        assert!(with(4, "loud").is_err());
         assert!(Wanted::parse(&["eDP-1".to_owned()]).is_err());
     }
 }

@@ -196,6 +196,8 @@ pub enum ClipAct {
     Quality(bool),
     Days(bool),
     Gigabytes(bool),
+    /// Pictures a second that are recorded: one of `view::SMOOTH`.
+    Smooth(u8),
     /// Whose sound is recorded: one of `view::SOUNDS`.
     Whose(u8),
     Microphone,

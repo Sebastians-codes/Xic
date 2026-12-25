@@ -20,11 +20,11 @@ use super::hear::{Hearing, Which};
 use super::live::Live;
 use super::pace::Pace;
 use super::whose::{GAME, Game, MICROPHONE};
-use super::{all_told, file, game, hearing, number, tell, which};
+use super::{all_told, file, game, hearing, number, pictures, tell, which};
 use crate::backend::cpu_time::{local, monotonic};
 use crate::backend::poll::PollSet;
 use crate::backend::trusted;
-use crate::config::{CLIP_RATE, CLIP_TRACKS};
+use crate::config::CLIP_TRACKS;
 use crate::log::Level;
 use writer::Writer;
 
@@ -68,6 +68,8 @@ pub struct Wanted {
     pub kind: Kind,
     /// For a whole monitor.
     pub megabits: u32,
+    /// Pictures a second.
+    pub rate: u32,
     pub sound: Option<Which>,
     pub game: Game,
     pub title: String,
@@ -79,6 +81,7 @@ impl Wanted {
             connector,
             kind,
             megabits,
+            rate,
             sound,
             voice,
             app_id,
@@ -86,7 +89,7 @@ impl Wanted {
             title,
         ] = args
         else {
-            return Err("record takes CONNECTOR KIND MEGABITS SOUND \
+            return Err("record takes CONNECTOR KIND MEGABITS RATE SOUND \
                         MICROPHONE APP-ID PROCESS TITLE"
                 .to_owned());
         };
@@ -96,6 +99,7 @@ impl Wanted {
             connector: connector.clone(),
             kind: kind.ok_or("record: no such kind")?,
             megabits: number(megabits, 200)?,
+            rate: pictures(rate)?,
             sound: which(sound, voice)?,
             game: game(app_id, process),
             title: title.clone(),
@@ -257,7 +261,7 @@ fn track(live: &Live) -> io::Result<Track<'_>> {
         width: side(width)?,
         height: side(height)?,
         parameters: live.parameters(),
-        refresh: Duration::from_secs(1) / CLIP_RATE,
+        refresh: Duration::from_secs(1) / live.rate(),
     })
 }
 
@@ -299,7 +303,7 @@ fn take_down(
 ) -> Option<io::Error> {
     let began = monotonic();
     let mut due = began + EACH;
-    let mut pace = Pace::new(CLIP_RATE, began);
+    let mut pace = Pace::new(live.rate(), began);
     let mut polled = PollSet::default();
     let mut turn = || -> io::Result<bool> {
         let now = monotonic();
@@ -351,7 +355,7 @@ fn record(wanted: &Wanted) -> io::Result<(PathBuf, Option<io::Error>)> {
     let mut orders = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     orders.set_nonblocking(true)?;
     let bits = u64::from(wanted.megabits) * 1_000_000;
-    let mut live = Live::open(socket, &wanted.connector, true, bits)?;
+    let mut live = Live::open(socket, &wanted.connector, true, bits, wanted.rate)?;
     let hearing = hearing(wanted.sound, &wanted.game, &wanted.title, KEPT);
     let hearing = hearing.as_ref();
     let path = file::free(&file::folder()?, &wanted.title, &local())?;
@@ -373,7 +377,9 @@ mod tests {
     use super::*;
 
     fn with(index: usize, value: &str) -> Result<Wanted, String> {
-        let mut args = ["eDP-1", "screen", "60", "all", "off", "", "0", "Screen"];
+        let mut args = [
+            "eDP-1", "screen", "60", "120", "all", "off", "", "0", "Screen",
+        ];
         args[index] = value;
         Wanted::parse(&args.map(str::to_owned))
     }
@@ -384,15 +390,17 @@ mod tests {
         for kind in kinds {
             assert_eq!(with(1, kind.word()).unwrap().kind, kind);
         }
-        assert_eq!(with(6, "77").unwrap().game.process, Some(77));
-        assert_eq!(with(3, "off").unwrap().sound, None);
+        assert_eq!(with(3, "120").unwrap().rate, 120);
+        assert_eq!(with(7, "77").unwrap().game.process, Some(77));
+        assert_eq!(with(4, "off").unwrap().sound, None);
     }
 
     #[test]
     fn rejects_what_it_cannot_record() {
         assert!(with(1, "sofa").is_err());
         assert!(with(2, "0").is_err());
-        assert!(with(3, "loud").is_err());
+        assert!(with(3, "61").is_err());
+        assert!(with(4, "loud").is_err());
         assert!(Wanted::parse(&[]).is_err());
     }
 }

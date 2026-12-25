@@ -14,7 +14,7 @@ use crate::backend::drm_node::DrmNode;
 use crate::backend::poll::PollSet;
 use crate::backend::screencast::memory::Memory;
 use crate::backend::screencast::screen::{Heard, Screen, Shape};
-use crate::config::CLIP_RATE;
+use crate::config::CLIP_RATES;
 use crate::render::vulkan::ahead::{Order, Part};
 use crate::render::vulkan::video::{Encoder, Opened, group::Frame};
 use crate::surface::dmabuf::XRGB;
@@ -28,6 +28,7 @@ pub struct Live {
     buffer: u32,
     encoder: Encoder,
     frame: Frame,
+    rate: u32,
     parameters: Parameters,
     /// Reused: the picture as a file has it.
     bytes: Vec<u8>,
@@ -55,8 +56,14 @@ fn hear_until<T>(
 
 impl Live {
     /// Of the monitor on `connector`, the pointer in it or not, `bits` a
-    /// second for all of it and less for less.
-    pub fn open(socket: UnixStream, connector: &str, pointer: bool, bits: u64) -> io::Result<Self> {
+    /// second for all of it and less for less, and `rate` pictures.
+    pub fn open(
+        socket: UnixStream,
+        connector: &str,
+        pointer: bool,
+        bits: u64,
+        rate: u32,
+    ) -> io::Result<Self> {
         let mut screen = Screen::new(socket)?;
         hear_until(&mut screen, |_, heard| {
             (heard == Heard::Monitors).then_some(())
@@ -70,16 +77,17 @@ impl Live {
             _ => None,
         })?;
         let bits = share(bits, shape.size, monitor.pixels);
-        Self::of(screen, &shape, bits)
+        Self::of(screen, &shape, bits, rate)
     }
 
-    fn of(mut screen: Screen, shape: &Shape, bits: u64) -> io::Result<Self> {
+    fn of(mut screen: Screen, shape: &Shape, bits: u64, rate: u32) -> io::Result<Self> {
         let size = Size {
             w: shape.size.0,
             h: shape.size.1,
         };
-        let frame = Frame::of(size, CLIP_RATE);
-        let frame = frame.ok_or_else(|| io::Error::other("no video of this size can be made"))?;
+        let found = smoothest(size, rate);
+        let (frame, rate) =
+            found.ok_or_else(|| io::Error::other("no video of this size can be made"))?;
         let device = shape.device.map(DrmNode::from_device);
         let gpu = Opened::new(device).map_err(io::Error::other)?;
         let mut layouts = gpu.layouts();
@@ -102,7 +110,7 @@ impl Live {
             modifier,
             planes: parts.collect(),
         };
-        let encoder = gpu.encoder(&order, frame, CLIP_RATE, bits);
+        let encoder = gpu.encoder(&order, frame, rate, bits);
         let encoder = encoder.map_err(io::Error::other)?;
         let parameters = Parameters::of(encoder.head());
         let parameters = parameters.ok_or_else(|| io::Error::other("no parameter sets"))?;
@@ -111,6 +119,7 @@ impl Live {
             buffer,
             encoder,
             frame,
+            rate,
             parameters,
             bytes: Vec::new(),
         })
@@ -136,6 +145,11 @@ impl Live {
 
     pub fn size(&self) -> (u32, u32) {
         self.frame.shown
+    }
+
+    /// Pictures a second, as many as there are at most.
+    pub fn rate(&self) -> u32 {
+        self.rate
     }
 
     pub fn parameters(&self) -> &Parameters {
@@ -187,6 +201,13 @@ impl Live {
     }
 }
 
+/// A picture of `size` as videos have it, and how many a second there can be of
+/// it: the `rate` asked for, or the most below it.
+fn smoothest(size: Size, rate: u32) -> Option<(Frame, u32)> {
+    let rates = CLIP_RATES.iter().rev().filter(|&&r| r <= rate);
+    { rates }.find_map(|&r| Some((Frame::of(size, r)?, r)))
+}
+
 /// What a part of a monitor gets of the `bits` meant for all of it: small
 /// pictures need more for each pixel.
 fn share(bits: u64, part: (i32, i32), whole: (i32, i32)) -> u64 {
@@ -205,6 +226,21 @@ impl AsFd for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_the_rate_asked_for_where_a_video_can_have_it() {
+        let rate = |w, h, rate| smoothest(Size { w, h }, rate).map(|(_, r)| r);
+        assert_eq!(rate(2560, 1600, 120), Some(120));
+        assert_eq!(rate(2560, 1600, 60), Some(60));
+        assert_eq!(rate(1920, 1080, 120), Some(120));
+    }
+
+    #[test]
+    fn rejects_more_than_a_large_picture_can_have_but_not_the_picture() {
+        let rate = |w, h, rate| smoothest(Size { w, h }, rate).map(|(_, r)| r);
+        assert_eq!(rate(3840, 2160, 120), Some(60));
+        assert_eq!(rate(7680, 4320, 120), None);
+    }
 
     #[test]
     fn a_part_gets_its_share_and_a_small_one_no_less_than_it_needs() {

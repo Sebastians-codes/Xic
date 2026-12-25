@@ -13,6 +13,7 @@ pub enum Tune {
     RecordKey(Shortcut),
     Seconds(u32),
     Megabits(u32),
+    Rate(u32),
     Sound(ClipSound),
     Microphone(bool),
 }
@@ -26,6 +27,8 @@ pub struct Settings {
     pub seconds: u32,
     /// A second's worth of pictures.
     pub megabits: u32,
+    /// Pictures a second.
+    pub rate: u32,
     pub sound: ClipSound,
     /// With the user's voice.
     pub microphone: bool,
@@ -39,6 +42,7 @@ impl Default for Settings {
             record_key: Shortcut::record(),
             seconds: config::CLIP_SECONDS,
             megabits: config::CLIP_MEGABITS,
+            rate: config::CLIP_RATE,
             sound: config::CLIP_SOUND,
             microphone: config::CLIP_MICROPHONE,
         }
@@ -65,6 +69,7 @@ impl Clips {
             Tune::RecordKey(key) => self.set.record_key = key,
             Tune::Seconds(seconds) => self.set.seconds = seconds,
             Tune::Megabits(megabits) => self.set.megabits = megabits,
+            Tune::Rate(rate) => self.set.rate = rate,
             Tune::Sound(sound) => self.set.sound = sound,
             Tune::Microphone(on) => self.set.microphone = on,
         }

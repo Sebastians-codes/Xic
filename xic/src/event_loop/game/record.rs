@@ -129,7 +129,8 @@ impl EventLoop {
         let app_id = app_id.unwrap_or_default().to_owned();
         let process = client.and_then(|c| self.server.program(c));
         let process = process.and_then(|socket| peer::process(socket).ok());
-        let numbers = [set.megabits, process.unwrap_or(0)].map(|n| n.to_string());
+        let numbers = [set.megabits, set.rate, process.unwrap_or(0)];
+        let [megabits, rate, process] = numbers.map(|n| n.to_string());
         let sound = match (set.sound, order.kind) {
             // Of a screen it is everything's or none.
             (ClipSound::Game, Kind::Screen) => ClipSound::All,
@@ -137,8 +138,9 @@ impl EventLoop {
         };
         let voice = if set.microphone { "on" } else { "off" };
         let mut argv = config::RECORD.to_vec();
-        argv.extend([order.connector.as_str(), order.kind.word(), &numbers[0]]);
-        argv.extend([sound.word(), voice, &app_id, &numbers[1], &title]);
+        argv.extend([order.connector.as_str(), order.kind.word()]);
+        argv.extend([megabits.as_str(), &rate, sound.word(), voice]);
+        argv.extend([app_id.as_str(), &process, &title]);
         if let Err(error) = self.run_recorder(&argv, order) {
             crate::log!(Level::Warn, "nothing is recorded: {error}");
             self.gaming.recorder.running = None;

@@ -168,8 +168,10 @@ pub fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, ta
     let size_now = edit.height.and_then(|h| HEIGHTS.iter().position(|x| *x == h)).map_or(sizes - 1, |k| sizes - 2 - k);
     let picture = edit.height.map_or("as recorded".into(), |h| format!("{h}p"));
     let rate_now = RATES.iter().position(|r| *r == edit.rate).unwrap_or(0);
+    // No smoother than it was recorded.
+    let smooth = |k: usize| RATES[k] <= of.rate();
     let sized = |up: bool| act_of(along(size_now, up, had, sizes));
-    let rated = |up: bool| Act::Rate(along(rate_now, up, |_| true, RATES.len()) as u8);
+    let rated = |up: bool| Act::Rate(along(rate_now, up, smooth, RATES.len()) as u8);
     let rate = format!("{} fps", edit.rate);
     let y = r.y + if tall { 94 } else { 70 };
     let y = match tall {

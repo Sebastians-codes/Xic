@@ -41,6 +41,7 @@ clip-key|Alt+F10|text
 record-key|Alt+F9|text
 clip-seconds|30|number 10 120 5
 clip-megabits|40|number 10 100 10
+clip-rate|60|choice 60 120
 clip-sound|all|choice all game off
 clip-microphone|off|choice off on
 game-mode|on|choice off on

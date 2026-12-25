@@ -28,12 +28,14 @@ pub const SCREENCAST: Privileged = Privileged {
 /// the picture's size and which part of it to take, the pixels its input.
 pub const SHOT: &[&str] = &["/proc/self/exe", "shot"];
 /// Keeps a game's last seconds and saves them: this same program, told the
-/// connector, how many seconds, how many megabits each, whose sound, whether
-/// with the microphone, and the game's app id, process and title.
+/// connector, how many seconds, how many megabits each, how many pictures each,
+/// whose sound, whether with the microphone, and the game's app id, process and
+/// title.
 pub const CLIP: &[&str] = &["/proc/self/exe", "clip"];
 /// Records anything until it is told to end: this same program, told the
-/// connector, what it is of, how many megabits a second, whose sound, whether
-/// with the microphone, and the window's app id, process and title.
+/// connector, what it is of, how many megabits and pictures a second, whose
+/// sound, whether with the microphone, and the window's app id, process and
+/// title.
 pub const RECORD: &[&str] = &["/proc/self/exe", "record"];
 /// Tells the user of a clip. Critical, or it would be held back until the game
 /// is over; it goes by itself.
@@ -42,8 +44,10 @@ pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical",
 pub const CLIPS: bool = false;
 pub const CLIP_SECONDS: u32 = 30;
 pub const CLIP_MEGABITS: u32 = 60;
-/// Pictures a second.
-pub const CLIP_RATE: u32 = 60;
+/// Pictures a second, and what can be asked for; a size too large for more has
+/// the first of them.
+pub const CLIP_RATE: u32 = CLIP_RATES[0];
+pub const CLIP_RATES: [u32; 2] = [60, 120];
 /// Whether clips have every program's sound, each on a track of its own to be
 /// chosen from later, only the game's, or none; and the user's voice.
 pub const CLIP_SOUND: ClipSound = ClipSound::All;

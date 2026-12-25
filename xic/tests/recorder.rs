@@ -219,7 +219,9 @@ fn the_key_has_the_user_pick_and_pressed_again_ends_the_recording() {
     s.record();
     assert!(s.server.desktop().picking() && s.started().is_empty());
     s.key(ENTER);
-    let screen = ["nested", "screen", "60", "all", "off", "", "0", "Screen"];
+    let screen = [
+        "nested", "screen", "60", "60", "all", "off", "", "0", "Screen",
+    ];
     assert_eq!(s.started(), [screen]);
     assert!(!s.server.desktop().picking());
     assert_eq!(s.told(), [(1, 0)]);
@@ -278,17 +280,11 @@ fn a_game_played_is_recorded_at_once_and_ends_with_its_window() {
     s.key(F9);
     assert!(!s.server.desktop().picking());
     let pid = std::process::id().to_string();
-    let args = [
-        "nested",
-        "game",
-        "60",
-        "all",
-        "off",
-        "steam_app_1",
-        &pid,
-        "A title",
-    ];
-    assert_eq!(s.started(), [args]);
+    let [args] = &s.started()[..] else {
+        panic!("one recorder");
+    };
+    assert_eq!(args[..6], ["nested", "game", "60", "60", "all", "off"]);
+    assert_eq!(args[6..], ["steam_app_1", &pid, "A title"]);
     assert_eq!(s.told(), [(1, 0)]);
     s.close(game);
     assert_eq!(s.told(), [(0, 0)]);
@@ -343,7 +339,7 @@ fn the_panel_shows_what_there_is_and_a_click_records_that_window() {
     click(&mut s, &told, WINDOW);
     assert!(!s.server.desktop().picking());
     assert_eq!(s.started()[0][1], "window");
-    assert_eq!(s.started()[0][7], "A title");
+    assert_eq!(s.started()[0][8], "A title");
     assert!(labels(&mut s).is_empty());
     assert_eq!(s.server.picture().1, before, "the panel is gone");
 }

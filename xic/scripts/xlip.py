@@ -34,8 +34,8 @@ STAR, YES, SAVE = at(1215, 346), at(1130, 672), at(978, 717)
 TWICE_AS_FAST, FADE, TALL = at(1168, 138), at(1032, 138), at(1088, 138)
 UNDO, REDO = at(946, 40), at(1016, 40)
 # Under the gear.
-RECORD, KEY, MORE_DAYS, YES_RULE = at(912, 133), at(847, 179), at(920, 517), at(719, 644)
-RECORD_NOW = at(672, 409)
+RECORD, KEY, MORE_DAYS, YES_RULE = at(581, 133), at(515, 179), at(1172, 357), at(1024, 484)
+RECORD_NOW, SMOOTHER = at(953, 133), at(1141, 239)
 DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
 TILE = (800, 700)
@@ -926,9 +926,11 @@ class Xlip:
         self.click(KEY)
         self.keys.tap(F9)
         time.sleep(1)
+        self.click(SMOOTHER)
+        time.sleep(0.5)
         self.shot("recorder")
         kept = self.state("xic")
-        if kept.get("clips") != "on" or kept.get("clip-key") != "F9":
+        if [kept.get(k) for k in ("clips", "clip-key", "clip-rate")] != ["on", "F9", "120"]:
             raise e2e.Failed(f"xic was set {kept}")
         self.leave()
         script = 'i=0; while :; do i=$((i+1)); printf "\\033[4%dm\\033[2J\\033[H frame %d" $((i%8)) $i; sleep 0.02; done'

@@ -99,6 +99,7 @@ const GROUPS: [Group; 11] = [
         row("clip-key", "Key that saves a clip", "", "shortcut replay"),
         row("record-key", "Key that starts and stops a recording", "of a window, an area or a screen", "shortcut screen capture"),
         number("clip-megabits", "Quality", "more looks better and takes more room", Unit::Of("Mbit/s"), "clip megabits bitrate"),
+        Known { choices: &["60 fps", "120 fps"], ..row("clip-rate", "Smoothness", "pictures a second, from the next game on", "fps frames rate 120 clip recording") },
         Known { choices: &["Everything", "The game", "Nothing"], ..row("clip-sound", "Sound in clips", "from the next game on", "audio") },
         row("clip-microphone", "Your voice too", "on a track of its own", "clip microphone audio"),
     ]),

@@ -408,7 +408,9 @@ it with a stand-in for cargo.
 (`SAVE`, `PAUSE`, `RESUME`) and ends when that closes. One that ended by itself
 is not tried again for that game. It asks for one capture at a time and encodes
 from that one buffer (`render/vulkan/video/`, on the compute and encode queues,
-never the game's), so nothing of it runs in the compositor but the capture. The
+never the game's), so nothing of it runs in the compositor but the capture. One
+after the other these take 5 to 6 ms at 2560x1600, of the 8.3 that a picture of
+120 a second has. The
 `clip` crate is pure: the ring, the sound beside it, H.264's units and the MP4.
 Its sound is heard on a thread of its own (`clip/hear.rs`, xidian), since
 encoding holds the other for milliseconds and a turn missed is a gap. It is

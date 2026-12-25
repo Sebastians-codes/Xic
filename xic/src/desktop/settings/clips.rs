@@ -1,14 +1,14 @@
 //! The settings of games' clips.
 
 use super::{Change, Key, on_off, switch};
-use crate::config::ClipSound;
+use crate::config::{CLIP_RATES, ClipSound};
 use crate::desktop::clips::Tune;
 use crate::input::shortcut::Shortcut;
 
 const SECONDS: std::ops::RangeInclusive<u32> = 10..=120;
 const MEGABITS: std::ops::RangeInclusive<u32> = 10..=100;
 
-pub(super) const KEYS: [Key; 7] = [
+pub(super) const KEYS: [Key; 8] = [
     Key {
         name: "clips",
         shape: "choice off on",
@@ -48,6 +48,13 @@ pub(super) const KEYS: [Key; 7] = [
         show: |now| now.clips.megabits.to_string(),
     },
     Key {
+        name: "clip-rate",
+        shape: "choice 60 120",
+        takes: "60 or 120 pictures a second, from the next game on",
+        read: |v| rate(v).map(Tune::Rate).map(Change::Clips),
+        show: |now| now.clips.rate.to_string(),
+    },
+    Key {
         name: "clip-sound",
         shape: "choice all game off",
         takes: "all (every program's, each apart), game or off, from the next game on",
@@ -62,6 +69,10 @@ pub(super) const KEYS: [Key; 7] = [
         show: |now| on_off(now.clips.microphone),
     },
 ];
+
+fn rate(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|n| CLIP_RATES.contains(n))
+}
 
 fn sound(text: &str) -> Option<ClipSound> {
     let all = [ClipSound::All, ClipSound::Game, ClipSound::None];
@@ -93,6 +104,12 @@ mod tests {
             read("clip-megabits", "10"),
             Ok(Change::Clips(Tune::Megabits(10)))
         );
+        for rate in CLIP_RATES {
+            assert_eq!(
+                read("clip-rate", &rate.to_string()),
+                Ok(Change::Clips(Tune::Rate(rate)))
+            );
+        }
         assert_eq!(
             read("clip-sound", "game"),
             Ok(Change::Clips(Tune::Sound(ClipSound::Game)))
@@ -112,6 +129,8 @@ mod tests {
             ("clip-seconds", "121"),
             ("clip-seconds", "9"),
             ("clip-megabits", "101"),
+            ("clip-rate", "90"),
+            ("clip-rate", "0"),
             ("clip-sound", "on"),
             ("clip-microphone", "all"),
         ] {

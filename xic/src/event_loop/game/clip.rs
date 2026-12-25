@@ -128,12 +128,12 @@ impl EventLoop {
         let app_id = self.server.app_id(client).unwrap_or_default().to_owned();
         let process = self.server.program(client);
         let process = process.and_then(|socket| peer::process(socket).ok());
-        let numbers = [set.seconds, set.megabits, process.unwrap_or(0)];
-        let [seconds, megabits, process] = numbers.map(|n| n.to_string());
+        let numbers = [set.seconds, set.megabits, set.rate, process.unwrap_or(0)];
+        let [seconds, megabits, rate, process] = numbers.map(|n| n.to_string());
         let voice = if set.microphone { "on" } else { "off" };
         let mut argv = config::CLIP.to_vec();
-        argv.extend([connector.as_str(), &seconds, &megabits, set.sound.word()]);
-        argv.extend([voice, &app_id, &process, &title]);
+        argv.extend([connector.as_str(), &seconds, &megabits, &rate]);
+        argv.extend([set.sound.word(), voice, &app_id, &process, &title]);
         let clips = |event_loop: &mut Self, link| {
             event_loop.gaming.clips.keeping = Some(Keeping {
                 window,

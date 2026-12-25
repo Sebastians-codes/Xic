@@ -22,6 +22,9 @@ const THIN: u32 = 40;
 pub const SIZES: [u32; 3] = [10, 20, 50];
 /// Whose sound can be recorded, as xic calls it and as the user does.
 pub const SOUNDS: [(&str, &str); 3] = [("all", "All"), ("game", "Game"), ("off", "Off")];
+/// Pictures a second that can be recorded, as xic calls them and as the user
+/// does.
+pub const SMOOTH: [(&str, &str); 2] = [("60", "60 fps"), ("120", "120 fps")];
 
 /// The recorder's settings, as xic tells them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -34,6 +37,8 @@ pub struct Recorder {
     pub recording: bool,
     pub seconds: String,
     pub megabits: String,
+    /// Pictures a second, of an xic that has the choice.
+    pub rate: Option<String>,
     /// Whose sound: "all", "game" or "off".
     pub sound: String,
     pub microphone: bool,

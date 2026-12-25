@@ -130,7 +130,7 @@ the M2 layout spec and the default `config.rs`.
 
 - With `clips` on (off from the start), the last 30 s of a fullscreen game with
   the focus are kept in memory: the monitor's picture as it is captured, in its
-  own size, 60 pictures a second, H.264 at 60 Mbit/s.
+  own size, 60 pictures a second or 120 (`clip-rate`), H.264 at 60 Mbit/s.
 - The save key writes them to `~/Videos/Clips` as an MP4 named after the game
   and the time, and says so, also while notifications are quiet.
 - Choosing a key for clips in xlip switches them on.
@@ -147,8 +147,9 @@ the M2 layout spec and the default `config.rs`.
 - A program started or ended meanwhile has silence where it did not play.
   Listening keeps nobody who plays waiting, and without a sound server the
   clip has no sound.
-- `clip-seconds` (10 to 120) and `clip-megabits` (10 to 100) hold from the next
-  game on.
+- `clip-seconds` (10 to 120), `clip-megabits` (10 to 100) and `clip-rate` (60 or
+  120) hold from the next game on. A screen too large for 120 in H.264 (4K) has
+  60, and never more pictures than it shows.
 - Asked for with nothing kept, a message says why.
 
 ## Sharing the screen
@@ -191,7 +192,7 @@ the M2 layout spec and the default `config.rs`.
   it takes another, it is fitted into that, black around it. The pointer is in
   the picture. What is hidden from shares is black.
 - It lies in `~/Videos/Clips` with the clips, at `clip-megabits` for a whole
-  monitor and less for a part, with sound as clips have it. Of a screen or an
+  monitor and less for a part, at `clip-rate`, with sound as clips have it. Of a screen or an
   area all sounds are on, of a window or a game its own alone.
 - It is written as it goes: at worst its last second is lost to a crash. It ends
   by itself after 12 hours, or with less than 1 GiB free on the disk.

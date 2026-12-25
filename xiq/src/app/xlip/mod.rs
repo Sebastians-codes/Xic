@@ -1206,7 +1206,7 @@ impl AppState {
         let settings = self.backend.as_ref()?.settings();
         let value = |name: &str| settings.iter().find(|s| s.name == name).map(|s| s.value.clone());
         let on = value("clips")? == "on";
-        Some(Recorder { on, key: value("clip-key")?, record: value("record-key"), recording: self.recording.is_some(), seconds: value("clip-seconds")?, megabits: value("clip-megabits")?, sound: value("clip-sound")?, microphone: value("clip-microphone")? == "on" })
+        Some(Recorder { on, key: value("clip-key")?, record: value("record-key"), recording: self.recording.is_some(), seconds: value("clip-seconds")?, megabits: value("clip-megabits")?, rate: value("clip-rate"), sound: value("clip-sound")?, microphone: value("clip-microphone")? == "on" })
     }
 
     fn set_recorder(&mut self, name: &str, value: &str) {
@@ -1738,6 +1738,7 @@ impl AppState {
                 self.xlip.record_next = true;
                 self.close_xlip();
             }
+            Act::Smooth(k) => self.set_recorder("clip-rate", view::SMOOTH[k as usize % view::SMOOTH.len()].0),
             Act::Whose(k) => self.set_recorder("clip-sound", view::SOUNDS[k as usize % view::SOUNDS.len()].0),
             Act::Microphone => {
                 let on = self.recorder().is_some_and(|r| r.microphone);
@@ -2168,8 +2169,9 @@ impl AppState {
     /// One picture on, or back.
     fn step_picture(&mut self, on: bool) {
         self.pause();
-        let Some(at) = self.xlip.panel.as_ref().map(|p| p.at) else { return };
-        self.go_to(at + if on { FRAME } else { -FRAME });
+        let Some(p) = self.xlip.panel.as_ref() else { return };
+        let one = p.source().map_or(FRAME, |of| 1.0 / f64::from(of.rate()));
+        self.go_to(p.at + if on { one } else { -one });
     }
 
     /// The clip starts, or ends, at the picture that is shown.
