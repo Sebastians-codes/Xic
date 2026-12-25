@@ -32,6 +32,9 @@ pub struct Works {
     were: HashMap<PathBuf, Source>,
     /// Those that are not written down as they are now.
     changed: HashSet<PathBuf>,
+    /// Those that have less than what is written of them, as some of their
+    /// files are not there: that stays written until the user changes them.
+    lacking: HashSet<PathBuf>,
     /// A project cannot be read, so nobody knows which clips it needs.
     unread: bool,
 }
@@ -104,6 +107,7 @@ impl Works {
 
     /// What is made of a clip or a project is `edit` now; `None`: nothing.
     pub fn set(&mut self, path: PathBuf, edit: Option<Edit>) {
+        self.lacking.remove(&path);
         self.changed.insert(path.clone());
         match edit {
             Some(edit) => drop(self.edits.insert(path, edit)),
@@ -131,9 +135,10 @@ impl Works {
 
     /// A project of one clip alone is none: what was done to it is the
     /// clip's. Not the one that is `open`: what was taken out of it can still
-    /// be put back. True if there was one.
+    /// be put back; nor one whose others are only not there. True if there was
+    /// one.
     pub fn end_single(&mut self, open: Option<&Path>) -> bool {
-        let single = |path: &PathBuf| Some(path.as_path()) != open && self.edits.get(path).is_none_or(|e| e.shots.is_empty());
+        let single = |path: &PathBuf| Some(path.as_path()) != open && !self.lacking.contains(path) && self.edits.get(path).is_none_or(|e| e.shots.is_empty());
         // (Of those, that of a clip something else was done to stays.)
         let mine = |path: &PathBuf, base: &Base| match (self.edits.get(path), self.edits.get(&base.clip)) {
             (Some(mine), Some(theirs)) => mine == theirs,
@@ -155,7 +160,8 @@ impl Works {
     /// The clip or project is deleted, with what was done to it.
     pub fn forget(&mut self, path: &Path) {
         // (A project that had it is one without it from now on.)
-        let had: Vec<PathBuf> = self.projects.keys().filter(|p| self.edits.get(*p).is_some_and(|e| e.shots.iter().any(|s| s.path == path))).cloned().collect();
+        let whole = self.projects.keys().filter(|p| !self.lacking.contains(*p));
+        let had: Vec<PathBuf> = whole.filter(|p| self.edits.get(*p).is_some_and(|e| e.shots.iter().any(|s| s.path == path))).cloned().collect();
         self.changed.extend(had);
         self.projects.remove(path);
         self.past.remove(path);
@@ -214,6 +220,7 @@ impl Works {
             if !missing.is_empty() {
                 edit.songs.retain(|s| !missing.contains(&s.path));
                 edit.without(&clip, |p| missing.contains(p));
+                self.lacking.insert(path.clone());
                 lost.push(path.clone());
             }
             // It is of another size, if that was of the one that is gone.
@@ -243,7 +250,7 @@ impl Works {
     /// true if it is now.
     pub fn learn(&mut self, path: &Path, loud: impl Fn(&Shot) -> Option<Loud>) -> bool {
         let new = self.edits.get_mut(path).is_some_and(|e| e.learn(loud));
-        if new {
+        if new && !self.lacking.contains(path) {
             self.changed.insert(path.into());
         }
         new
@@ -343,7 +350,9 @@ mod tests {
             }
             p.list(&Default::default());
             app.xlip.panel = Some(p);
-            self.select(&mut app, &self.clip(0));
+            if self.clip(0).exists() {
+                self.select(&mut app, &self.clip(0));
+            }
             app
         }
 
@@ -543,6 +552,41 @@ mod tests {
         let mut app = shelf.again(app);
         shelf.select(&mut app, &project);
         assert_eq!(now(&mut app), edit);
+    }
+
+    #[test]
+    fn a_project_stays_as_written_while_its_clips_are_away_and_others_are_worked_on() {
+        for away in [vec![1], vec![0, 1]] {
+            let shelf = Shelf::new("others");
+            let mut app = shelf.open();
+            join(&mut app, &[shelf.clip(1)]);
+            let project = projects(&mut app)[0].clone();
+            let edit = now(&mut app);
+            drop(app);
+            let aside = |k: &usize| shelf.0.join(format!("{k}.mp4"));
+            for k in &away {
+                std::fs::rename(shelf.clip(*k), aside(k)).unwrap();
+            }
+            let mut app = shelf.open();
+            // How loud those are that are left is no change of the user's.
+            if away.len() == 1 {
+                shelf.select(&mut app, &project);
+                panel(&mut app).works.learn(&project, |_| Some([].into()));
+                panel(&mut app).keep_works();
+            }
+            shelf.select(&mut app, &shelf.clip(2));
+            app.xlip_act(Act::Speed(1));
+            app.show_tab(Tab::Edit);
+            app.show_tab(Tab::Clips);
+            app.close_xlip();
+            drop(app);
+            for k in &away {
+                std::fs::rename(aside(k), shelf.clip(*k)).unwrap();
+            }
+            let mut app = shelf.open();
+            shelf.select(&mut app, &project);
+            assert_eq!(now(&mut app), edit, "{away:?}");
+        }
     }
 
     #[test]
