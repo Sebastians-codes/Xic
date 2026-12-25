@@ -47,7 +47,8 @@ pub fn fill_glow(b: &mut Buf, r: Rect, px: &[u32], (sw, sh): (u32, u32), most: f
     let rows = taps(r.h, sh, soft.1);
     for y in y0..y1 {
         let (above, below, w, down) = rows[(y - r.y) as usize];
-        let line = &mut b.px[(y * b.stride + x0) as usize..][..n];
+        let first = b.row(y) + x0 as usize;
+        let line = &mut b.px[first..][..n];
         let ([ar, ag, ab], [br, bg, bb]) = (&wide[above], &wide[below]);
         let (ar, ag, ab, br, bg, bb) = (&ar[..n], &ag[..n], &ab[..n], &br[..n], &bg[..n], &bb[..n]);
         let (across, share) = (&across[..n], &shares[(y & 3) as usize][..n]);

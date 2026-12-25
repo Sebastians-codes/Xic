@@ -233,7 +233,7 @@ fn fill(b: &mut Buf, at: [P; 4], radius: f32, paint: &Paint, (rim, rim_color): (
                     b.blend_cov(x, y, color, (cover * 255.0) as u8);
                 }
             }
-            let first = (y * b.stride) as usize;
+            let first = b.row(y);
             let to = &mut b.px[first + inside.0 as usize..first + inside.1 as usize];
             // How much of it shows at a pixel, and where on the picture that is.
             let place = |x: u32| {

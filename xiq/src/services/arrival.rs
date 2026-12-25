@@ -3,6 +3,7 @@
 //! frame then only looks up how far each point is. Pure.
 
 use crate::config::Look;
+use crate::ui::render::shared;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Arrival {
@@ -197,18 +198,18 @@ impl Field {
             .collect();
         let glow = 0xFF00_0000 | (glow[0] as u32) << 16 | (glow[1] as u32) << 8 | glow[2] as u32;
         let w = self.w as usize;
-        for y in rows.start as usize..(rows.end as usize).min(self.rows.len()) {
+        let (first, last) = (rows.start as usize, (rows.end as usize).min(self.rows.len()));
+        let Some(out) = out.get_mut(first * w..last * w).filter(|out| !out.is_empty()) else { return };
+        let one = |y: usize, out: &mut [u32]| {
             let row = y * w..(y + 1) * w;
-            let (Some(old), Some(new), Some(out)) = (old.get(row.clone()), new.get(row.clone()), out.get_mut(row.clone())) else { return };
+            let (Some(old), Some(new)) = (old.get(row.clone()), new.get(row.clone())) else { return };
             // Most rows are all the one or the other.
             let (first, last) = self.rows[y];
             if far(last.into()) == 256 {
-                out.copy_from_slice(new);
-                continue;
+                return out.copy_from_slice(new);
             }
             if far(first.into()) == 0 {
-                out.copy_from_slice(old);
-                continue;
+                return out.copy_from_slice(old);
             }
             for (((o, n), when), to) in old.iter().zip(new).zip(&self.when[row]).zip(out) {
                 *to = match mix[*when as usize] {
@@ -218,7 +219,13 @@ impl Field {
                     (c, g) => lerp(lerp(*o, *n, c), glow, g.min(256)),
                 };
             }
-        }
+        };
+        // All of the screen may be on its way at once: by several threads.
+        let threads = shared::threads(out.len() as u64);
+        let high = shared::strip((last - first) as u32, threads) as usize;
+        shared::share(threads, out.chunks_mut(high * w).enumerate(), |(k, strip)| {
+            strip.chunks_exact_mut(w).enumerate().for_each(|(i, row)| one(first + k * high + i, row));
+        });
     }
 }
 
@@ -278,6 +285,35 @@ mod tests {
                 assert!(through[2] < all / 2 && through[8] > all / 4 && through[5] > 0, "{way:?}: {through:?}");
             }
         }
+    }
+
+    /// So large a one is drawn by several threads: that shows nowhere.
+    #[test]
+    fn a_large_one_is_the_same_as_row_by_row() {
+        let (w, h) = (700, 500);
+        let n = (w * h) as usize;
+        let old: Vec<u32> = (0..n as u32).map(|i| 0xFF00_0000 | i).collect();
+        let new: Vec<u32> = old.iter().map(|p| p ^ 0x00FF_F0F0).collect();
+        for way in [Arrival::Honeycomb, Arrival::Fade] {
+            let f = Field::new(way, (w, h), (0.3, 0.6), 7);
+            let (mut at_once, mut by_row) = (vec![1; n], vec![1; n]);
+            f.draw(0.5, 20..h - 3, (&old, &new), &mut at_once, [9, 99, 199, 255]);
+            (20..h - 3).for_each(|y| f.draw(0.5, y..y + 1, (&old, &new), &mut by_row, [9, 99, 199, 255]));
+            assert!(at_once == by_row, "{way:?}");
+            assert!(at_once[..(20 * w) as usize].iter().all(|&p| p == 1), "only the rows it is to");
+        }
+    }
+
+    #[test]
+    fn rejects_rows_and_pictures_that_are_not_there() {
+        let f = Field::new(Arrival::Wipe, SIZE, (0.5, 0.5), 1);
+        let mut out = vec![1; 160 * 90];
+        for rows in [90..95, 50..50, 200..300] {
+            f.draw(0.5, rows, (&[OLD; 160 * 90], &[NEW; 160 * 90]), &mut out, [0; 4]);
+        }
+        f.draw(0.5, 0..90, (&[OLD; 10], &[NEW; 10]), &mut out, [0; 4]);
+        f.draw(0.5, 0..90, (&[OLD; 160 * 90], &[NEW; 160 * 90]), &mut out[..500], [0; 4]);
+        assert!(out.iter().all(|&p| p == 1));
     }
 
     /// What is drawn again is all that changed: the rest is still on screen.

@@ -15,3 +15,4 @@ pub mod font;
 pub mod glow;
 pub mod path;
 pub mod quad;
+pub mod shared;

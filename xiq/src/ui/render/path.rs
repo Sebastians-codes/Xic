@@ -141,6 +141,18 @@ pub fn fill_card(buf: &mut Buf, x: f32, y: f32, w: f32, h: f32, fil: f32, top_r:
     }
     let rad = rad.min(w / 2.0).min(h / 2.0).max(0.0);
     let tr = top_r.min(w / 2.0).min(h - rad).max(0.0);
+    // With square corners on whole pixels there is no edge to work out (a
+    // panel over the whole screen).
+    if rad == 0.0 && tr == 0.0 && [x, y, w, h].iter().all(|v| *v >= 0.0 && v.fract() == 0.0) {
+        let c = premul(color);
+        let r = Rect::intersect(Rect::new(x as u32, y as u32, w as u32, h as u32), Rect::new(buf.x0, buf.y0, buf.w - buf.x0.min(buf.w), buf.h - buf.y0.min(buf.h)));
+        for y in r.y..r.bottom() {
+            for x in r.x..r.right() {
+                buf.blend_cov(x, y, c, 255);
+            }
+        }
+        return;
+    }
     let (l, r, b) = (x, x + w, y + h);
     let steps = 8;
     let mut o: Vec<P> = vec![(l + tr, y), (r - tr, y)];
@@ -855,6 +867,25 @@ mod tests {
         let mut b = whole.clipped(clip);
         fill_card(&mut b, 4.3, 6.6, 90.0, 80.0, 0.0, 14.0, 14.0, [40, 80, 120, 115]);
         fill_arc(&mut b, 50.2, 45.7, 30.0, 2.5, 0.4, 4.8, [255, 200, 90, 230]);
+    }
+
+    /// One with square corners is filled straight away: as if by its outline.
+    #[test]
+    fn a_plain_card_is_as_one_drawn_by_its_outline() {
+        use crate::ui::render::fb::Framebuf;
+        for clip in [Rect::new(0, 0, 60, 40), Rect::new(7, 9, 20, 50), Rect::new(50, 0, 10, 3)] {
+            let (mut plain, mut outline) = (Framebuf::new(60, 40), Framebuf::new(60, 40));
+            for (k, fb) in [&mut plain, &mut outline].into_iter().enumerate() {
+                fb.view().fill_rect(10, 0, 20, 40, 0xFF20_4060);
+                let (mut all, color) = (fb.view(), [200, 100, 50, 140]);
+                let b = &mut all.clipped(clip);
+                match k {
+                    0 => fill_card(b, 4.0, 6.0, 48.0, 30.0, 0.0, 0.0, 0.0, color),
+                    _ => fill_outline(b, &[(4.0, 6.0), (52.0, 6.0), (52.0, 36.0), (4.0, 36.0)], color),
+                }
+            }
+            assert_eq!(plain.pixels(), outline.pixels(), "{clip:?}");
+        }
     }
 
     #[test]

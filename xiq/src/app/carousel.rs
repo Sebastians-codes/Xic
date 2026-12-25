@@ -561,20 +561,22 @@ impl AppState {
         wall.current = self.carousel.as_ref().and_then(|c| self.outs.get(c.out)).and_then(|o| self.wall.current_for(&o.name));
         let blur = self.blur();
         let frost_theme = AppState::frost_theme();
-        let AppState { fonts, outs, shm, carousel, drop_hover_target, panels, .. } = self;
+        let AppState { fonts, outs, shm, carousel, drop_hover_target, panels, fade_mgr, .. } = self;
         let (Some(fonts), Some(shm), Some(c)) = (fonts.as_ref(), shm.as_ref(), carousel.as_ref()) else { return };
         let d = outs[i].drop_mut(Kind::Carousel);
         if d.surf.request_map() {
             return;
         }
-        let ext = c.ext.value();
+        let (ext, shows) = stand.comes(c.ext.value(), fade_mgr.is_some());
+        let veiled = d.surf.veil(fade_mgr.as_ref(), qh, shows);
+        let (rolls, drawn) = (c.ext.is_active() && shows == 1.0, d.drawn_h.is_some());
         let (content, hits) = layout(c, &wall, panels.arrival, &stand, *drop_hover_target, fonts);
         let mut items = vec![stand.shape(stand.h, ext)];
         items.extend(content);
         let (dx, dy) = (body.x, body.y);
         crate::ui::scene::translate_items(&mut items[1..], dx, dy);
         let shift = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
-        d.hits = if ext > 0.95 { hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect() } else { Vec::new() };
+        d.hits = if c.ext.value() > 0.95 { hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect() } else { Vec::new() };
         let seen = stand.seen(stand.h, ext);
         let input = stand.input(stand.h, ext);
         // At rest only what changed is repainted (hover, a thumbnail); while
@@ -584,16 +586,19 @@ impl AppState {
         // re-rasterizing the whole droplet each frame.
         let frame = c.frame(&stand);
         let band = Rect::new(body.x, body.y + frame.glow.y, body.w, frame.glow.h);
-        let glide_only = !c.ext.is_active() && ext > 0.999 && c.moves();
-        let changed = if c.ext.is_active() {
+        let glide_only = drawn && !rolls && ext > 0.999 && c.moves();
+        let changed = if rolls || !drawn {
             None
         } else if glide_only {
             Some(band)
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
-                    d.surf.change = Change::Nothing;
+                None if d.surf.input.as_ref() == Some(&input) && d.surf.settled() => {
+                    match veiled {
+                        true => d.surf.recommit(qh, sid(i, Kind::Carousel)),
+                        false => d.surf.change = Change::Nothing,
+                    }
                     return;
                 }
                 None => None,

@@ -146,6 +146,14 @@ impl Stand {
         }
     }
 
+    /// How much of it is unrolled, and how strongly all of it shows, when it is
+    /// `out` so far. One that is as large as the screen fades in, if surfaces
+    /// `can` be faded: it has no edge to come from, and to unroll it would be to
+    /// draw the whole screen again for every frame.
+    pub fn comes(&self, out: f32, can: bool) -> (f32, f32) {
+        if can && self.spot.place == Place::Full { (if out > 0.0 { 1.0 } else { 0.0 }, out) } else { (out, 1.0) }
+    }
+
     /// Where it takes the pointer.
     pub fn input(&self, h: u32, ext: f32) -> Vec<[i32; 4]> {
         let r = self.seen(h, ext);
@@ -408,6 +416,18 @@ mod tests {
             }
             let [x, y, w, h] = s.input(500, 0.5)[0];
             assert_eq!((x as u32, y as u32, w as u32, h as u32), (half.x, half.y, half.w, half.h));
+        }
+    }
+
+    /// The one over the whole screen is there at once, and all of it fades.
+    #[test]
+    fn a_panel_over_the_whole_screen_fades_and_the_others_unroll() {
+        for spot in spots() {
+            let s = Stand::new(spot, 800, 500);
+            assert_eq!(s.comes(0.4, false), (0.4, 1.0), "{spot:?}: nothing can be faded");
+            let faded = if spot.place == Place::Full { (1.0, 0.4) } else { (0.4, 1.0) };
+            assert_eq!(s.comes(0.4, true), faded, "{spot:?}");
+            assert_eq!((s.comes(0.0, true).0, s.comes(1.0, true)), (0.0, (1.0, 1.0)), "{spot:?}");
         }
     }
 

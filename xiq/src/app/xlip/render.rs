@@ -67,7 +67,7 @@ impl AppState {
             return;
         }
         let (blur, frost_theme, rec) = (self.blur(), AppState::frost_theme(), self.recorder());
-        let AppState { fonts, outs, shm, comp, xlip, drop_hover_target, panels, .. } = self;
+        let AppState { fonts, outs, shm, comp, xlip, drop_hover_target, panels, fade_mgr, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(p)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), xlip.panel.as_mut()) else { return };
         let d = outs[i].drop_mut(Kind::Xlip);
         p.look = panels.clips;
@@ -75,7 +75,9 @@ impl AppState {
         if d.surf.request_map() {
             return;
         }
-        let ext = p.ext.value();
+        let (ext, shows) = stand.comes(p.ext.value(), fade_mgr.is_some());
+        let veiled = d.surf.veil(fade_mgr.as_ref(), qh, shows);
+        let rolls = p.ext.is_active() && shows == 1.0;
         let (content, hits) = layout(p, xlip.store.rules, rec.as_ref(), shape, *drop_hover_target, fonts, wallpaper::unix_now());
         let mut items = vec![stand.shape(shape.h, ext)];
         items.extend(content);
@@ -85,9 +87,13 @@ impl AppState {
         let hits = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target });
         d.hits = if p.ext.value() > 0.95 { hits.collect() } else { Vec::new() };
         let input = stand.input(shape.h, ext);
-        let changed = if p.ext.is_active() { None } else { damage(&d.surf.prev_items, &items, fonts) };
-        if changed.is_none() && !p.ext.is_active() && d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() {
-            d.surf.change = Change::Nothing;
+        let all = rolls || d.drawn_h.is_none();
+        let changed = if all { None } else { damage(&d.surf.prev_items, &items, fonts) };
+        if changed.is_none() && !all && d.surf.input.as_ref() == Some(&input) && d.surf.settled() {
+            match veiled {
+                true => d.surf.recommit(qh, sid(i, Kind::Xlip)),
+                false => d.surf.change = Change::Nothing,
+            }
             return;
         }
         let frost = d.surf.frost(frost_theme, &items[..1], w, h, fonts);
@@ -98,7 +104,7 @@ impl AppState {
         let bg = crate::ui::render::fb::premul(N::bar_bg());
         let chrome = N::chrome_deco();
         let mut dc = d.surf.deco.take_out();
-        let (risen, still) = (p.ext.value() > 0.999, !p.ext.is_active());
+        let (risen, still) = (ext > 0.999, !rolls);
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Xlip), input, changed, |b, clip| {
             let r = CpuRenderer::new(fonts);
             let flat = still && risen && Rect::intersect(clip, flat) == clip;

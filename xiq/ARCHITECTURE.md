@@ -244,7 +244,8 @@ graphs, the sys worker refreshes the network/BT/audio/power lists, and
 
 ## Coming and going
 
-Nothing appears or goes in one step. Panels unroll from what they hang from;
+Nothing appears or goes in one step. Panels unroll from what they hang from, and
+one over the whole screen fades (`Stand::comes`);
 menus unroll from the point they were opened at (`app/fold.rs`); an applet put
 on the desktop fades in, one taken off rises as it fades out
 (`app/passing.rs`).
@@ -266,6 +267,12 @@ cleared, redrawn (into a clipped `Buf`) and reported as `wl_surface.damage`.
 `app::surface::Damage` tracks, per buffer slot, what changed while that slot
 was not on screen (double buffering). Frames where the bar slides are full.
 A test asserts partial == full redraw pixel-for-pixel.
+
+Pictures (cards, their glow, a wallpaper arriving) and the shapes of panels may
+cover the whole screen at every refresh. Those are drawn some rows at a time by up
+to six threads, which live no longer than the frame (`ui/render/shared.rs`):
+`Buf::in_strips` cuts the buffer, and what draws in one must do each row by
+itself. Text stays on the main thread; its glyphs are kept for one.
 
 ## Control API
 

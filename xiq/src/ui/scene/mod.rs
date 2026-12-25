@@ -145,6 +145,31 @@ pub fn damage(prev: &[Item], cur: &[Item], fonts: &FontSet) -> Option<Rect> {
     acc
 }
 
+/// What may be as large as the screen and needs nothing that is one thread's:
+/// pictures, and the shapes of panels.
+fn is_large(it: &Item) -> bool {
+    matches!(it, Item::Quad { .. } | Item::Cover { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. })
+}
+
+/// Draws one of those: each row by itself, so that it doesn't matter how many
+/// of them `buf` has.
+fn draw_large(buf: &mut Buf, item: &Item) {
+    use crate::ui::render::path;
+    match item {
+        // Fully transparent shapes (a clear widget's card) cost a whole
+        // rasterization for nothing.
+        Item::Card { color, .. } | Item::Droplet { color, .. } if color[3] == 0 => {}
+        Item::Card { x, y, w, h, fillet, top_radius, radius, color } => path::fill_card(buf, *x, *y, *w, *h, *fillet, *top_radius, *radius, *color),
+        Item::Droplet { x, y, w, ext, fillet, radius, color } => path::fill_droplet(buf, *x, *y, *w, *ext, *fillet, *radius, *color),
+        Item::Rise { x, bottom, w, ext, fillet, radius, color } => path::fill_rising(buf, *x, *bottom, *w, *ext, *fillet, *radius, *color),
+        Item::SideDrop { edge, top, h, ext, fillet, radius, color, left } => path::fill_side_drop(buf, *edge, *top, *h, *ext, *fillet, *radius, *color, *left),
+        Item::Quad { at, radius, paint, rim, within, over } => crate::ui::render::quad::fill_quad(buf, *at, *radius, paint, *rim, within, over.as_ref()),
+        Item::Cover { rect, radius, sw, sh, px, dim, there, fade } => buf.blit_cover(*rect, *radius, px, *sw, *sh, *dim, *there, *fade),
+        Item::Glow { rect, px, size, most, soft } => crate::ui::render::glow::fill_glow(buf, *rect, px, *size, *most, *soft),
+        _ => {}
+    }
+}
+
 /// The CPU backend: walks an [`Item`] list and rasterizes into a framebuffer.
 pub struct CpuRenderer<'a> {
     fonts: &'a FontSet,
@@ -163,12 +188,25 @@ impl<'a> CpuRenderer<'a> {
             scale_items(&mut scaled, buf.s);
             return self.render(&scaled, &mut buf.unscaled());
         }
-        for item in items {
-            // Fully transparent shapes (a clear widget's card) cost a whole
-            // rasterization for nothing.
-            let invisible = matches!(item,
-                Item::Card { color, .. } | Item::Droplet { color, .. } | Item::Arc { color, .. } | Item::Rays { color, .. }
-                if color[3] == 0);
+        let mut rest = items;
+        while let [item, after @ ..] = rest {
+            // Those on end are drawn by several threads, if they are large.
+            // (Text is not: its glyphs are kept for one.)
+            let n = rest.iter().take_while(|it| is_large(it)).count();
+            if n > 0 {
+                let (large, after) = rest.split_at(n);
+                let clip = Rect::new(buf.x0, buf.y0, buf.w.saturating_sub(buf.x0), buf.h.saturating_sub(buf.y0));
+                let pixels = |it: &Item| {
+                    let r = Rect::intersect(clip, item_bounds(it, self.fonts));
+                    u64::from(r.w) * u64::from(r.h)
+                };
+                buf.in_strips(large.iter().map(pixels).sum(), |b| large.iter().for_each(|it| draw_large(b, it)));
+                rest = after;
+                continue;
+            }
+            rest = after;
+            // (Nor do these cost anything when they are fully transparent.)
+            let invisible = matches!(item, Item::Arc { color, .. } | Item::Rays { color, .. } if color[3] == 0);
             if invisible {
                 continue;
             }
@@ -181,24 +219,12 @@ impl<'a> CpuRenderer<'a> {
                     let clip = clip.then_some(*rect);
                     self.text(buf, *rect, text, *color, *size, *family, *tracking, *halign, *valign, clip)
                 }
-                Item::Droplet { x, y, w, ext, fillet, radius, color } => {
-                    crate::ui::render::path::fill_droplet(buf, *x, *y, *w, *ext, *fillet, *radius, *color)
-                }
-                Item::Card { x, y, w, h, fillet, top_radius, radius, color } => {
-                    crate::ui::render::path::fill_card(buf, *x, *y, *w, *h, *fillet, *top_radius, *radius, *color)
-                }
-                Item::Quad { at, radius, paint, rim, within, over } => crate::ui::render::quad::fill_quad(buf, *at, *radius, paint, *rim, within, over.as_ref()),
                 Item::Curved { rect, drop, color } => crate::ui::render::path::fill_curved(buf, *rect, *drop, *color),
                 Item::Disc { cx, cy, r, angle, size, px, alpha } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size, *alpha),
                 Item::Rays { cx, cy, r0, width, lens, color } => {
                     crate::ui::render::path::fill_rays(buf, *cx, *cy, *r0, *width, lens, *color)
                 }
                 Item::Wheel { cx, cy, r, value } => buf.wheel(*cx, *cy, *r, *value),
-                Item::Cover { rect, radius, sw, sh, px, dim, there, fade } => buf.blit_cover(*rect, *radius, px, *sw, *sh, *dim, *there, *fade),
-                Item::Glow { rect, px, size, most, soft } => crate::ui::render::glow::fill_glow(buf, *rect, px, *size, *most, *soft),
-                Item::SideDrop { edge, top, h, ext, fillet, radius, color, left } => {
-                    crate::ui::render::path::fill_side_drop(buf, *edge, *top, *h, *ext, *fillet, *radius, *color, *left)
-                }
                 Item::Line { x0, y0, x1, y1, width, color } => {
                     crate::ui::render::path::fill_line(buf, *x0, *y0, *x1, *y1, *width, *color)
                 }
@@ -212,9 +238,8 @@ impl<'a> CpuRenderer<'a> {
                 Item::Hang { x, edge, w, h, pill_h, radius, fillet, color } => {
                     crate::ui::render::path::fill_hanging_pill(buf, *x, *edge, *w, *h, *pill_h, *radius, *fillet, *color)
                 }
-                Item::Rise { x, bottom, w, ext, fillet, radius, color } => {
-                    crate::ui::render::path::fill_rising(buf, *x, *bottom, *w, *ext, *fillet, *radius, *color)
-                }
+                // (Drawn above.)
+                Item::Quad { .. } | Item::Cover { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. } => {}
                 Item::Pill { x, y, w, h, color } => crate::ui::render::path::fill_pill(buf, *x, *y, *w, *h, *color),
                 Item::Icon { rect, icon, color } => crate::ui::render::path::fill_icon(
                     buf,
@@ -621,5 +646,41 @@ mod tests {
         CpuRenderer::new(&f).render(&items, &mut fb.view());
         let lit = fb.count_where(|px| px != 0);
         assert!(lit > 20, "text should produce ink, got {lit}");
+    }
+
+    /// So large they are drawn by several threads, some rows each.
+    #[test]
+    fn pictures_and_shapes_are_the_same_however_many_draw_them() {
+        use crate::ui::render::quad::{Paint, Within};
+        let f = fonts();
+        let (w, h) = (900u32, 700u32);
+        let px = std::sync::Arc::new((0..320 * 200).map(|i: u32| 0xFF00_0000 | i.wrapping_mul(7919) & 0xFF_FFFF).collect::<Vec<u32>>());
+        let within = Within { from: (0.0, 0.0), to: (w as f32, h as f32), soft: (60.0, 40.0) };
+        let quad = |x: f32, radius, paint| Item::Quad { at: [(x, 90.0), (x + 420.0, 130.5), (x + 400.0, 560.0), (x + 12.5, 610.0)], radius, paint, rim: (2.0, [255, 200, 0, 180]), within, over: None };
+        let text = Item::Text { rect: Rect::new(300, 300, 300, 40), text: "between them".into(), color: [255; 4], size: 22.0, family: Family::Sans, tracking: 0.0, halign: HAlign::Center, valign: Align::Center, clip: false, tag: None };
+        let items = [
+            Item::Card { x: 0.0, y: 0.0, w: w as f32, h: h as f32, fillet: 0.0, top_radius: 0.0, radius: 0.0, color: [30, 20, 40, 200] },
+            Item::Rise { x: 40.0, bottom: 690.0, w: 800.0, ext: 611.3, fillet: 18.0, radius: 24.0, color: [90, 90, 120, 150] },
+            Item::SideDrop { edge: 0.0, top: 50.0, h: 500.0, ext: 333.3, fillet: 18.0, radius: 24.0, color: [20, 90, 20, 150], left: true },
+            Item::Droplet { x: 300.5, y: 0.0, w: 420.0, ext: 390.5, fillet: 18.0, radius: 24.0, color: [90, 20, 20, 150] },
+            Item::Glow { rect: Rect::new(20, 30, 860, 600), px: px.clone(), size: (24, 14), most: 0.5, soft: (90.0, 70.0) },
+            quad(60.0, 14.0, Paint::Picture { px: px.clone(), sw: 320, sh: 200, part: ((0.1, 0.0), (0.9, 1.0)), dim: 0.3, seen: (1.0, 0.2) }),
+            text,
+            Item::Cover { rect: Rect::new(350, 60, 500, 580), radius: 20.0, sw: 320, sh: 200, px, dim: 0.1, there: 0.9, fade: Some((340, 860, 90)) },
+            quad(430.0, 30.0, Paint::Flat([10, 200, 90, 120])),
+        ];
+        for clip in [Rect::new(0, 0, w, h), Rect::new(33, 41, 800, 600)] {
+            let (mut fb, mut one) = (Framebuf::new(w, h), Framebuf::new(w, h));
+            CpuRenderer::new(&f).render(&items, &mut fb.view().clipped(clip));
+            // A strip as high as one row is never shared out.
+            for y in clip.y..clip.bottom() {
+                CpuRenderer::new(&f).render(&items, &mut one.view().clipped(Rect::new(clip.x, y, clip.w, 1)));
+            }
+            // (The last of a half covered pixel's 255 steps hangs on the rows
+            // that were summed up before it.)
+            let off = |a: u32, b: u32| (0..4).map(|c| (a >> (8 * c) & 0xff).abs_diff(b >> (8 * c) & 0xff)).max();
+            let most = fb.pixels().iter().zip(one.pixels()).filter_map(|(a, b)| off(*a, *b)).max();
+            assert!(most <= Some(1), "{clip:?}: {most:?}");
+        }
     }
 }

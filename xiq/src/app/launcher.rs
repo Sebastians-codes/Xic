@@ -277,12 +277,13 @@ impl AppState {
         let g = view::Geom::for_screen(self.outs[i].screen(), &self.panels);
         let (w, h) = g.stand.surface();
         self.place_launcher(i, g, qh);
-        let anim = view::Anim { ext: self.l_ext.value(), body_h: self.l_body.value(), sel: self.l_sel.value() };
+        let (rolled, shows) = g.stand.comes(self.l_ext.value(), self.fade_mgr.is_some());
+        let anim = view::Anim { ext: rolled, body_h: self.l_body.value(), sel: self.l_sel.value() };
         let seen = anim.seen(&g);
         let ext = seen.w.min(seen.h);
         let want_kb = self.launcher.open && self.l_out == Some(i);
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, shm, comp, launcher, icons, trim_due, .. } = self;
+        let AppState { fonts, outs, shm, comp, launcher, icons, trim_due, fade_mgr, .. } = self;
         let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
         let o = &mut outs[i];
         let kb_change = o.launcher_kb != want_kb;
@@ -314,18 +315,23 @@ impl AppState {
         if d.surf.request_map() {
             return; // (re)opening: the keyboard mode rides on this commit
         }
+        let veiled = d.surf.veil(fade_mgr.as_ref(), qh, shows);
         // Icons at the pixels they'll take (crisp at any UI scale).
         let icon_px = crate::app::up(g.icon(launcher), d.surf.sc());
         let (items, hits) = view::items(&g, launcher, &anim, fonts, |name| icons.as_mut().and_then(|ic| ic.get_px(name, icon_px)));
         d.hits = hits;
         let input = if anim.ext > 0.05 { g.stand.input(anim.body_h.round() as u32, anim.ext) } else { vec![] };
-        let changed = if kb_change {
+        let changed = if d.drawn_h.is_none() {
             None
         } else {
             match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
                 Some(r) => Some(r),
-                None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() && d.surf.settled() => {
-                    d.surf.change = Change::Nothing;
+                None if d.surf.input.as_ref() == Some(&input) && d.surf.settled() => {
+                    match veiled || kb_change {
+                        true => d.surf.recommit(qh, sid(i, Kind::Launcher)),
+                        false => d.surf.change = Change::Nothing,
+                    }
+                    o.launcher_kb = want_kb;
                     return;
                 }
                 None => None,

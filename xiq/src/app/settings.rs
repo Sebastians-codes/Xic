@@ -273,7 +273,7 @@ impl SetAnim {
         self.closing = false;
         let m = self.tweens.get_mut();
         m.clear();
-        let mut t = crate::ui::anim::Tween::out_cubic(0.0, 0.18);
+        let mut t = crate::ui::anim::Tween::out_cubic(0.0, OPENS_S);
         t.to(1.0);
         m.insert(KEY_OPEN, t);
     }
@@ -325,7 +325,7 @@ impl SetAnim {
         self.closing = true;
         let m = self.tweens.get_mut();
         let from = m.get(&KEY_OPEN).map_or(1.0, |t| t.value());
-        let mut t = crate::ui::anim::Tween::out_cubic(from, 0.14);
+        let mut t = crate::ui::anim::Tween::out_cubic(from, CLOSES_S);
         t.to(0.0);
         m.insert(KEY_OPEN, t);
     }
@@ -354,6 +354,9 @@ fn key_switch(t: Target) -> u32 {
         _ => 0,
     }
 }
+/// How long it takes to open and to close, as a menu does.
+const OPENS_S: f32 = 0.24;
+const CLOSES_S: f32 = 0.2;
 /// How far it rises as it opens.
 const RISE: f32 = 10.0;
 const KEY_OPEN: u32 = 3 << 24;

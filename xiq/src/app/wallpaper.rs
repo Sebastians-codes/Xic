@@ -20,8 +20,6 @@ use crate::ui::anim::Tween;
 const ARRIVE_S: f32 = 1.2;
 /// A colour you changed eases over this.
 const COLOUR_S: f32 = 0.35;
-/// No more of its frames than this apart need: each is as large as the screen.
-const ARRIVE_FRAME: Duration = Duration::from_millis(11);
 /// Auto-rotate choices (minutes).
 pub const INTERVALS: [u32; 5] = [1, 3, 5, 15, 30];
 
@@ -144,7 +142,6 @@ pub struct WallOut {
     fade: Option<Tween>,
     /// How far it was in the frame before.
     drawn: Option<f32>,
-    fade_frame: Option<Instant>,
     /// Release the buffers once the last frame is shown.
     drop_at: Option<Instant>,
     /// Size the decode was for.
@@ -352,19 +349,13 @@ impl AppState {
         let now = Instant::now();
         for i in 0..self.outs.len() {
             let o = &mut self.outs[i].wall;
-            let mut redraw = false;
-            if let Some(t) = o.fade.as_mut() {
-                moved |= t.step(dt);
-                if o.fade_frame.is_none_or(|f| now.duration_since(f) >= ARRIVE_FRAME) || !t.is_active() {
-                    o.fade_frame = Some(now);
-                    redraw = true;
-                }
-            }
+            let fading = o.fade.as_mut().map(|t| t.step(dt));
+            moved |= fading == Some(true);
             let release = o.drop_at.is_some_and(|t| now >= t);
             if release {
                 o.drop_at = None;
             }
-            if redraw {
+            if fading.is_some() {
                 self.outs[i].drop_mut(Kind::Wall).surf.change = Change::Full;
             }
             if release {
@@ -703,5 +694,22 @@ mod tests {
         assert_eq!(w.current_for("OUT-B"), Some("/w/a.jpg".into()));
     }
 
-
+    /// Whatever the screen's rate, each of its frames shows the next step.
+    #[test]
+    fn an_arrival_goes_on_at_every_refresh() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let (sock, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::mem::forget(peer);
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        app.outs.push(Out::new(<wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade())));
+        app.wall.auto = false;
+        let mut fade = crate::ui::anim::Tween::new(0.0, ARRIVE_S);
+        fade.to(1.0);
+        app.outs[0].wall.fade = Some(fade);
+        for frame in 0..100 {
+            app.outs[0].drop_mut(Kind::Wall).surf.change = Change::Nothing;
+            assert!(app.step_wallpaper_anim(1.0 / 165.0), "{frame}: under way");
+            assert!(app.outs[0].drop(Kind::Wall).surf.change == Change::Full, "{frame}: has something new to show");
+        }
+    }
 }

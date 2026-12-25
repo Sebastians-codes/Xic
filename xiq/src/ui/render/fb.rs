@@ -105,6 +105,8 @@ pub struct Buf<'a> {
     /// Inclusive left/top bound of what may be drawn (0, or a clip's origin).
     pub x0: u32,
     pub y0: u32,
+    /// The row `px` begins with: 0, but for one of several strips.
+    top: u32,
     /// UI scale: the pixels are this many times the layout's coordinates.
     /// `clipped` / `shift_up` take layout coordinates and the scene
     /// renderer scales what it draws; primitives work in pixels (the
@@ -116,7 +118,7 @@ impl<'a> Buf<'a> {
     #[inline]
     /// A view over the whole of `px` (`w`×`h`, row stride `stride`).
     pub fn new(px: &'a mut [u32], w: u32, h: u32, stride: u32) -> Self {
-        Self { px, w, h, stride, x0: 0, y0: 0, s: 1.0 }
+        Self { px, w, h, stride, x0: 0, y0: 0, top: 0, s: 1.0 }
     }
 
     /// The same view at UI scale `s`.
@@ -127,7 +129,29 @@ impl<'a> Buf<'a> {
 
     /// The same view, unscaled (pixel coordinates).
     pub fn unscaled(&mut self) -> Buf<'_> {
-        Buf { px: &mut *self.px, w: self.w, h: self.h, stride: self.stride, x0: self.x0, y0: self.y0, s: 1.0 }
+        Buf { px: &mut *self.px, w: self.w, h: self.h, stride: self.stride, x0: self.x0, y0: self.y0, top: self.top, s: 1.0 }
+    }
+
+    /// Where in `px` row `y` begins.
+    #[inline]
+    pub fn row(&self, y: u32) -> usize {
+        ((y - self.top) * self.stride) as usize
+    }
+
+    /// Has all that may be drawn on drawn by `draw`, on several threads if
+    /// `pixels` are many: each time it is given some whole rows of it.
+    pub fn in_strips(&mut self, pixels: u64, draw: impl Fn(&mut Buf) + Sync) {
+        use super::shared;
+        let threads = shared::threads(pixels);
+        if threads < 2 || self.h <= self.y0 {
+            return draw(self);
+        }
+        let (w, h, stride, x0, y0, s) = (self.w, self.h, self.stride, self.x0, self.y0, self.s);
+        let high = shared::strip(h - y0, threads);
+        let first = self.row(y0);
+        let strips = self.px[first..].chunks_mut((high * stride) as usize).take((h - y0).div_ceil(high) as usize);
+        let strips = (y0..).step_by(high as usize).zip(strips).map(|(y, px)| Buf { px, w, h: (y + high).min(h), stride, x0, y0: y, top: y, s });
+        shared::share(threads, strips, |mut strip| draw(&mut strip));
     }
 
     /// A view of the same pixels where drawing is confined to `r` (within
@@ -141,13 +165,14 @@ impl<'a> Buf<'a> {
             stride: self.stride,
             x0: r.x.max(self.x0),
             y0: r.y.max(self.y0),
+            top: self.top,
             s: self.s,
         }
     }
 
     fn idx(&self, x: u32, y: u32) -> Option<usize> {
         if x >= self.x0 && y >= self.y0 && x < self.w && y < self.h {
-            Some((y * self.stride + x) as usize)
+            Some(self.row(y) + x as usize)
         } else {
             None
         }
@@ -404,11 +429,8 @@ impl<'a> Buf<'a> {
         let x2 = (x + w).min(self.w).max(x1);
         let y2 = (y + h).min(self.h).max(y1);
         for row in y1..y2 {
-            let s = (row * self.stride + x1) as usize;
-            let e = (row * self.stride + x2) as usize;
-            for p in &mut self.px[s..e] {
-                *p = c;
-            }
+            let s = self.row(row);
+            self.px[s + x1 as usize..s + x2 as usize].fill(c);
         }
     }
 
@@ -496,6 +518,10 @@ impl Framebuf {
 
     pub fn view(&mut self) -> Buf<'_> {
         Buf::new(&mut self.data, self.w, self.h, self.stride)
+    }
+
+    pub fn pixels(&self) -> &[Premul] {
+        &self.data
     }
 
     pub fn pixel(&self, x: u32, y: u32) -> Premul {
