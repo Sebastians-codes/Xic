@@ -156,12 +156,15 @@ pub enum Style {
 }
 
 /// What a compositor takes from xiq's theme.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     /// Round its windows (`None`: off).
     pub border: Option<crate::config::border::Line>,
     /// What it marks things with, from one side to the other.
     pub marks: [Rgba; 2],
+    /// The same on each monitor by its name, for a compositor that can keep
+    /// them apart ([`Backend::rings_apart`]).
+    pub each: Vec<(String, [Rgba; 2])>,
     pub background: Rgba,
 }
 
@@ -169,7 +172,7 @@ impl Theme {
     /// The theme now, with this accent (the wallpaper's, where it is).
     pub fn of(accent: Rgba) -> Self {
         use crate::config::{bg, border};
-        Theme { border: border::line_in(accent), marks: border::marks_in(accent), background: bg() }
+        Theme { border: border::line_in(accent), marks: border::marks_in(accent), each: Vec::new(), background: bg() }
     }
 }
 
@@ -234,6 +237,10 @@ pub trait Backend {
     }
     /// Forgets what was saved for `name` and puts it back to its default.
     fn forget_setting(&mut self, _name: &str) {}
+    /// Whether every monitor's windows can have a border in its own colours.
+    fn rings_apart(&self) -> bool {
+        false
+    }
     /// Gives the theme to a compositor that is asked over a protocol; the
     /// others read a file (`export_theme`). Its colours are to turn over that
     /// long, as xiq's do.

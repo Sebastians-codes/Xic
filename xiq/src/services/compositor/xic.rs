@@ -350,16 +350,21 @@ impl Backend for Xic {
         // One that tells no ring cannot be set one, and a locked one drops
         // what is set: both are asked again later.
         let ring = heard.model.settings.iter().any(|s| s.name == "focus-ring");
-        if !ring || heard.locked || heard.themed == Some(theme) {
+        if !ring || heard.locked || heard.themed.as_ref() == Some(&theme) {
             return;
         }
-        heard.themed = Some(theme);
         self.shell.set(theme::FADE.to_string(), over.as_millis().to_string());
-        for (name, value) in theme::settings(&theme) {
+        let settings = theme::settings(&theme);
+        heard.themed = Some(theme);
+        for (name, value) in settings {
             // What the user saved wins over the theme.
             let value = self.saved.get(name).map_or(value, str::to_string);
             self.shell.set(name.to_string(), value);
         }
+    }
+
+    fn rings_apart(&self) -> bool {
+        self.link.heard().model.settings.iter().any(|s| s.name == theme::EACH)
     }
 
     fn theme_again(&self) {

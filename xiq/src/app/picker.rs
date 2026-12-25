@@ -402,11 +402,18 @@ impl AppState {
     /// is sent that it has already. It gets where the colours are headed,
     /// not a step of the way there: it fades to each colour it is sent.
     pub(super) fn theme_backend(&self) {
-        if let Some(backend) = &self.backend {
-            let wall = self.wall_colours(self.focused_out());
-            let accent = wall.map_or(N::accent_solid(), |(a, _)| a);
-            backend.theme(Theme::of(accent), self.colours_take(self.focused_out()));
+        let Some(backend) = &self.backend else { return };
+        let accent = |i| self.wall_colours(i).map_or(N::accent_solid(), |(a, _)| a);
+        if !backend.rings_apart() {
+            let on = self.focused_out();
+            return backend.theme(Theme::of(accent(on)), self.colours_take(on));
         }
+        // All of them, whichever has the focus: going from one to another
+        // is to change no colour.
+        let there = || self.outs.iter().enumerate().filter(|(_, o)| !o.gone && !o.name.is_empty());
+        let each = there().map(|(i, o)| (o.name.clone(), N::border::marks_in(accent(i)))).collect();
+        let over = there().map(|(i, _)| self.colours_take(i)).max().unwrap_or_default();
+        backend.theme(Theme { each, ..Theme::of(accent(0)) }, over);
     }
 
     /// For an accent picked by hand: sent even if it was sent before, over
@@ -596,9 +603,11 @@ mod tests {
         /// What the compositor was told to mark things with and how long to
         /// take over it, or `None` for "again".
         type Told = Arc<Mutex<Vec<Option<([Rgba; 2], u128)>>>>;
+        /// Each monitor's, as often as they were sent.
+        type Rings = std::sync::Arc<std::sync::Mutex<Vec<Vec<(String, [Rgba; 2])>>>>;
 
         #[derive(Default)]
-        struct Recorder(Told, CompState);
+        struct Recorder(Told, CompState, Option<Rings>);
 
         impl Backend for Recorder {
             fn name(&self) -> &'static str {
@@ -616,7 +625,13 @@ mod tests {
             fn focus_workspace(&self, _: i64) {}
             fn focus_window(&self, _: &str) {}
             fn window_action(&self, _: &str, _: WinAction) {}
+            fn rings_apart(&self) -> bool {
+                self.2.is_some()
+            }
             fn theme(&self, theme: Theme, over: std::time::Duration) {
+                if let Some(rings) = &self.2 {
+                    rings.lock().unwrap().push(theme.each);
+                }
                 self.0.lock().unwrap().push(Some((theme.marks, over.as_millis())));
             }
             fn theme_again(&self) {
@@ -636,7 +651,7 @@ mod tests {
             app.outs.push(out);
             app.wall.match_colours = true;
             let told = Told::default();
-            app.backend = Some(Box::new(Recorder(told.clone(), CompState::default())));
+            app.backend = Some(Box::new(Recorder(told.clone(), CompState::default(), None)));
             (app, told)
         }
 
@@ -653,6 +668,29 @@ mod tests {
             assert!(sent.iter().all(|c| c.is_some_and(|(c, _)| c == end)), "{sent:?}, end {end:?}");
             assert_eq!(sent.len(), 3, "once as the colours turn, without waiting for a tick");
             assert!((330..=350).contains(&sent[0].unwrap().1), "over as long as xiq's own take: {sent:?}");
+        }
+
+        /// Every monitor's own are sent, and going from one to another is no
+        /// news.
+        #[test]
+        fn each_monitor_s_colours_are_sent_whichever_has_the_focus() {
+            let (mut app, told) = matched();
+            let (mut one, two) = (matched().0, matched().0.outs.remove(0));
+            app.outs.push(two);
+            for (out, name) in app.outs.iter_mut().zip(["A", "B"]) {
+                out.name = name.into();
+            }
+            app.outs[1].wall.colours = one.outs.remove(0).wall.colours.map(|p| Palette { accents: vec![p.accents[1]], ..p });
+            let rings = Rings::default();
+            app.backend = Some(Box::new(Recorder(told, CompState::default(), Some(rings.clone()))));
+            for on in ["A", "B", "A"] {
+                app.model.comp.focused_output = on.into();
+                app.theme_backend();
+            }
+            let sent = rings.lock().unwrap().clone();
+            let of = |i: usize| N::border::marks_in(app.wall_colours(i).unwrap().0);
+            assert_ne!(of(0), of(1));
+            assert_eq!(sent, vec![vec![("A".to_string(), of(0)), ("B".to_string(), of(1))]; 3]);
         }
 
         #[test]
