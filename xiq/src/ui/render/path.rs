@@ -476,6 +476,28 @@ pub enum Icon {
     Star,
     /// A toothed wheel (settings).
     Gear,
+    /// A picture of a hill under the sun (wallpapers).
+    Picture,
+    /// A strip of film that plays (xlip).
+    Film,
+    /// Four squares (workspaces).
+    Grid,
+    /// A screen with a bar at its foot (the dock).
+    Dock,
+    /// A card with two others on it (a backdrop).
+    Backdrop,
+    /// A crescent (the night light).
+    Moon,
+}
+
+/// The four sides of a frame `t` thick, which do not lie over each other.
+fn frame(x: f32, y: f32, w: f32, h: f32, t: f32) -> Vec<Vec<P>> {
+    vec![
+        rect_poly(x, y, w, t),
+        rect_poly(x, y + h - t, w, t),
+        rect_poly(x, y + t, t, h - 2.0 * t),
+        rect_poly(x + w - t, y + t, t, h - 2.0 * t),
+    ]
 }
 
 /// A band of a ring (radii `r0`..`r1`) between angles `a0`..`a1` (radians,
@@ -609,6 +631,49 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
             let mut parts: Vec<Vec<P>> = (0..8).map(tooth).collect();
             parts.extend([arc_band(cx, cy, s * 0.17, s * 0.37, 0.0, half), arc_band(cx, cy, s * 0.17, s * 0.37, half, 2.0 * half)]);
             parts
+        }
+        Icon::Picture => {
+            let p = |a: f32, b: f32| (x + s * a, y + s * b);
+            let mut v = frame(x, y + s * 0.08, s, s * 0.84, s * 0.1);
+            v.push(circle(x + s * 0.32, y + s * 0.36, s * 0.1));
+            v.push(vec![p(0.1, 0.82), p(0.1, 0.72), p(0.3, 0.54), p(0.44, 0.66), p(0.66, 0.4), p(0.9, 0.64), p(0.9, 0.82)]);
+            v
+        }
+        Icon::Film => {
+            let mut v = Vec::new();
+            for side in [0.0, 0.8] {
+                // The holes are what is left between these.
+                let bar = x + s * side;
+                v.push(rect_poly(bar, y + s * 0.04, s * 0.06, s * 0.92));
+                v.push(rect_poly(bar + s * 0.14, y + s * 0.04, s * 0.06, s * 0.92));
+                v.extend((0..5).map(|k| rect_poly(bar + s * 0.06, y + s * (0.04 + 0.205 * k as f32), s * 0.08, s * 0.1)));
+            }
+            v.push(rect_poly(x + s * 0.2, y + s * 0.04, s * 0.6, s * 0.08));
+            v.push(rect_poly(x + s * 0.2, y + s * 0.88, s * 0.6, s * 0.08));
+            v.push(vec![(x + s * 0.36, y + s * 0.26), (x + s * 0.36, y + s * 0.74), (x + s * 0.72, y + s * 0.5)]);
+            v
+        }
+        Icon::Grid => [(0.04, 0.04), (0.54, 0.04), (0.04, 0.54), (0.54, 0.54)].map(|(a, b)| rect_poly(x + s * a, y + s * b, s * 0.42, s * 0.42)).to_vec(),
+        Icon::Dock => {
+            let mut v = frame(x, y + s * 0.08, s, s * 0.84, s * 0.1);
+            v.push(rect_poly(x + s * 0.22, y + s * 0.6, s * 0.56, s * 0.16));
+            v
+        }
+        Icon::Backdrop => {
+            let mut v = frame(x, y + s * 0.08, s, s * 0.84, s * 0.1);
+            v.push(rect_poly(x + s * 0.2, y + s * 0.28, s * 0.26, s * 0.44));
+            v.push(rect_poly(x + s * 0.54, y + s * 0.28, s * 0.26, s * 0.26));
+            v
+        }
+        Icon::Moon => {
+            // Round the disc from tip to tip, and back along the one over it.
+            let arc = |cx: f32, cy: f32, r: f32, from: f32, to: f32| {
+                (0..=18).map(move |i| {
+                    let t = from + (to - from) * i as f32 / 18.0;
+                    (x + s * (cx + r * t.cos()), y + s * (cy + r * t.sin()))
+                })
+            };
+            vec![arc(0.48, 0.52, 0.46, 0.12, 4.59).chain(arc(0.66, 0.34, 0.363, 4.01, 0.70)).collect()]
         }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.

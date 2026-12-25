@@ -65,7 +65,8 @@ pub struct Row {
     pub title: String,
     pub sub: String,
     /// Icon name (theme name or absolute path). Only apps and windows have
-    /// one — their own logo; action rows (power, calculator, search, run,
+    /// one — their own logo. xiq's own things have a symbol it draws
+    /// (`XiqAction::icon`); the other rows (power, calculator, search, run,
     /// files) stay text-only rather than borrow generic theme icons.
     pub icon: String,
     /// Char positions in `title` the query matched (highlighted).

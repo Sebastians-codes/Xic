@@ -9,6 +9,7 @@
 //! them at draw time.
 
 use crate::readable;
+use crate::ui::render::path::Icon;
 
 /// Plain RGBA (not premultiplied).
 pub type Rgba = [u8; 4];
@@ -809,6 +810,7 @@ pub struct XiqAction {
     pub sub: &'static str,
     pub keywords: &'static str,
     pub cmd: &'static str,
+    pub icon: Icon,
 }
 
 pub const ACTIONS: [XiqAction; 8] = [
@@ -817,48 +819,56 @@ pub const ACTIONS: [XiqAction; 8] = [
         sub: "this monitor's workspaces on the desktop",
         keywords: "workspaces applet widget desktop overview",
         cmd: "$HOME/.local/bin/xiq applet workspaces",
+        icon: Icon::Grid,
     },
     XiqAction {
         name: "Settings",
         sub: "interface scale per monitor, dock, look",
         keywords: "settings preferences config scale display monitor dock look theme",
         cmd: "$HOME/.local/bin/xiq settings",
+        icon: Icon::Gear,
     },
     XiqAction {
         name: "Dock",
         sub: "show or hide the dock",
         keywords: "dock taskbar apps pinned toggle panel",
         cmd: "$HOME/.local/bin/xiq dock toggle",
+        icon: Icon::Dock,
     },
     XiqAction {
         name: "Backdrop",
         sub: "a background to group applets on",
         keywords: "backdrop background card group cluster widget panel",
         cmd: "$HOME/.local/bin/xiq backdrop",
+        icon: Icon::Backdrop,
     },
     XiqAction {
         name: "Wallpapers",
         sub: "pick a wallpaper",
         keywords: "wallpaper background desktop picker carousel image",
         cmd: "$HOME/.local/bin/xiq wallpaper picker",
+        icon: Icon::Picture,
     },
     XiqAction {
         name: "xlip",
         sub: "clips of your games: watch, cut, share",
         keywords: "xlip clip clips video record recording replay game gallery editor share discord medal shadowplay",
         cmd: "$HOME/.local/bin/xiq xlip",
+        icon: Icon::Film,
     },
     XiqAction {
         name: "Next wallpaper",
         sub: "switch to another wallpaper",
         keywords: "wallpaper background next shuffle change",
         cmd: "$HOME/.local/bin/xiq wallpaper next",
+        icon: Icon::Next,
     },
     XiqAction {
         name: "Night light",
         sub: "toggle the warm screen filter",
         keywords: "night light nightlight warm blue filter wlsunset",
         cmd: "$HOME/.local/bin/xiq night toggle",
+        icon: Icon::Moon,
     },
 ];
 

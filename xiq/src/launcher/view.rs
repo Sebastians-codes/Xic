@@ -10,7 +10,7 @@
 //! accent colour, there's a real text cursor, and a long query scrolls to
 //! keep its end visible.
 
-use super::{Launcher, Mode, MAX_ROWS};
+use super::{Action, Launcher, Mode, MAX_ROWS};
 use crate::app::Hit;
 use crate::config as N;
 use crate::model::Target;
@@ -24,6 +24,8 @@ const GAP: u32 = 6;
 const MODE_H: u32 = 18;
 pub const ROW_H: u32 = 36;
 pub const ICON: u32 = 22;
+/// One of xiq's own symbols, on a tile as large as an icon.
+const SYMBOL: u32 = 14;
 const QUERY_SIZE: f32 = 14.0;
 const TITLE_SIZE: f32 = 13.0;
 const SUB_SIZE: f32 = 11.0;
@@ -199,8 +201,14 @@ pub fn items(
         let rect = Rect::new(cx, y, cw, ROW_H);
         hits.push(Hit { area: rect, track: rect, target: Target::LauncherRow(idx as u16) });
         let ix = cx + 10;
-        if let Some(px) = icon(&row.icon) {
-            out.push(Item::Image { rect: Rect::new(ix, y + (ROW_H - ICON) / 2, ICON, ICON), radius: 0.0, px });
+        let at = Rect::new(ix, y + (ROW_H - ICON) / 2, ICON, ICON);
+        if let Action::Xiq(i) = row.action {
+            // On a tile, as strong as the logos around it.
+            let inset = (ICON - SYMBOL) / 2;
+            out.push(Item::Panel { rect: at, style: Style::default().bg(N::accent()).radius(6.0), tag: None });
+            out.push(Item::Icon { rect: Rect::new(at.x + inset, at.y + inset, SYMBOL, SYMBOL), icon: N::ACTIONS[i].icon, color: N::on_accent() });
+        } else if let Some(px) = icon(&row.icon) {
+            out.push(Item::Image { rect: at, radius: 0.0, px });
         }
         let tx = ix + ICON + 10;
         let tw = (cx + cw).saturating_sub(tx + 10);
@@ -229,7 +237,7 @@ pub fn draw_content(b: &mut Buf, items: &[Item], g: &Geom, ext_h: u32, clip: Rec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::{Action, Row};
+    use crate::launcher::Row;
 
     fn fonts() -> FontSet {
         let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
@@ -265,6 +273,54 @@ mod tests {
         l.scroll = 5;
         let (_, hits) = items(&g, &l, &a, &f, |_| None);
         assert_eq!(hits[0].target, Target::LauncherRow(5));
+    }
+
+    /// They stand among apps, which all have one.
+    #[test]
+    fn everything_of_xiqs_own_has_an_icon_of_its_own() {
+        let f = fonts();
+        let g = Geom::for_screen(1920);
+        let mut l = launcher(0);
+        l.rows = (0..N::ACTIONS.len())
+            .map(|i| Row { title: "x".into(), sub: "sub".into(), icon: String::new(), hl: Vec::new(), action: Action::Xiq(i) })
+            .collect();
+        let a = Anim { ext: 1.0, body_h: body_h(l.rows.len()), sel: 0.0 };
+        let (out, hits) = items(&g, &l, &a, &f, |_| None);
+        let icons: Vec<_> = out
+            .iter()
+            .filter_map(|i| match i {
+                Item::Icon { rect, icon, .. } => Some((*rect, *icon)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(icons.len(), N::ACTIONS.len());
+        for (k, ((r, icon), hit)) in icons.iter().zip(&hits).enumerate() {
+            assert!(Rect::intersect(*r, hit.area) == *r, "{r:?} is not in its row");
+            assert!(icons[..k].iter().all(|i| i.1 != *icon), "{icon:?} stands for two");
+        }
+    }
+
+    /// `XIQ_PREVIEW=/x.ppm cargo test launcher_preview -- --ignored`
+    #[test]
+    #[ignore]
+    fn launcher_preview() {
+        let Ok(to) = std::env::var("XIQ_PREVIEW") else { return };
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
+        let g = Geom::for_screen(1920);
+        let mut l = launcher(0);
+        l.rows = N::ACTIONS
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Row { title: a.name.into(), sub: a.sub.into(), icon: String::new(), hl: Vec::new(), action: Action::Xiq(i) })
+            .collect();
+        let a = Anim { ext: 1.0, body_h: body_h(l.rows.len()), sel: 1.0 };
+        let (out, _) = items(&g, &l, &a, &f, |_| None);
+        let mut px = vec![0u32; (g.w * g.h) as usize];
+        draw_content(&mut Buf::new(&mut px, g.w, g.h, g.w), &out, &g, g.h, Rect::new(0, 0, g.w, g.h), &f);
+        let mut ppm = format!("P6 {} {} 255\n", g.w, g.h).into_bytes();
+        ppm.extend(px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+        std::fs::write(to, ppm).unwrap();
     }
 
     #[test]
