@@ -11,36 +11,82 @@ use super::join::{Way, TAKES};
 const NEAR: f64 = 0.008;
 
 impl Edit {
-    /// Where what is from `a` to `b` can go to, in order: before a part that
-    /// is before it, or after one that is after it.
-    pub fn places(&self, (a, b): (f64, f64)) -> Vec<f64> {
+    /// Where these parts can go to: before a part that one of them is after,
+    /// and after one that one of them is before.
+    fn ways_out(&self, these: &[(f64, f64)]) -> (Vec<f64>, Vec<f64>) {
         let mut apart = self.clone();
-        for at in [a, b] {
-            apart.split(at);
+        for (a, b) in these {
+            apart.split(*a);
+            apart.split(*b);
         }
-        let parts = apart.parts();
-        let before = parts.iter().filter(|p| p.1 <= a + NEAR).map(|p| p.0);
-        before.chain(parts.iter().filter(|p| p.0 >= b - NEAR).map(|p| p.1)).collect()
+        let mut others = apart.parts();
+        others.retain(|p| !these.iter().any(|q| q.0 - NEAR <= p.0 && p.1 <= q.1 + NEAR));
+        let before = others.iter().filter(|p| these.iter().any(|q| q.0 >= p.1 - NEAR)).map(|p| p.0);
+        let after = others.iter().filter(|p| these.iter().any(|q| q.1 <= p.0 + NEAR)).map(|p| p.1);
+        (before.collect(), after.collect())
+    }
+
+    /// All of those places, in order.
+    pub fn places(&self, these: &[(f64, f64)]) -> Vec<f64> {
+        let (mut all, after) = self.ways_out(these);
+        all.extend(after);
+        all.sort_by(f64::total_cmp);
+        all.dedup_by(|b, a| *b - *a < NEAR);
+        all
     }
 
     /// The one of those that is meant with the pointer at `at`; `None` nearer
-    /// to where it is.
-    pub fn place_near(&self, (a, b): (f64, f64), at: f64) -> Option<f64> {
+    /// to where they are.
+    pub fn place_near(&self, these: &[(f64, f64)], at: f64) -> Option<f64> {
         let far = |p: &f64| (p - at).abs();
-        let nearest = self.places((a, b)).into_iter().min_by(|p, q| far(p).total_cmp(&far(q)))?;
-        (!(a..=b).contains(&at) && far(&nearest) < far(&a).min(far(&b))).then_some(nearest)
+        let places = self.places(these);
+        let nearest = places.iter().copied().min_by(|p, q| far(p).total_cmp(&far(q)))?;
+        // (An edge of one of them may be such a place for the others.)
+        let own = these.iter().flat_map(|p| [p.0, p.1]).filter(|e| !places.iter().any(|p| (p - e).abs() < NEAR));
+        let over = these.iter().any(|p| (p.0..=p.1).contains(&at));
+        (!over && own.into_iter().all(|e| far(&nearest) < far(&e))).then_some(nearest)
     }
 
-    /// What is from `a` to `b` goes to `to`, which is one of its `places`.
-    /// How parts give way to each other at a place stays as it is. Returns
-    /// where it is then.
-    pub fn carry(&mut self, clip: (&Path, &Source), (a, b): (f64, f64), to: f64) -> Option<(f64, f64)> {
-        let (mut new, mut now, later) = (self.clone(), (a, b), to > a);
-        let on_the_way = |p: &(f64, f64)| if later { p.1 <= to + NEAR } else { p.0 >= to - NEAR };
-        while new.beside(now, later).filter(on_the_way).is_some() {
-            now = new.swap(clip, now, later)?;
+    /// The place before the part that is before all of these, or after the one
+    /// that is after them. Where there is none, but one between them, they
+    /// come together there.
+    pub fn step(&self, these: &[(f64, f64)], later: bool) -> Option<f64> {
+        let (first, last) = (these.first()?.0, these.last()?.1);
+        let (before, after) = self.ways_out(these);
+        match later {
+            true => after.iter().find(|p| **p > last + NEAR).or(after.last()).copied(),
+            false => before.iter().rfind(|p| **p < first - NEAR).or(before.first()).copied(),
         }
-        (now != (a, b)).then(|| {
+    }
+
+    /// The cuts where one of these parts follows another part or gives way to
+    /// one.
+    pub fn meetings(&self, these: &[(f64, f64)]) -> Vec<usize> {
+        let at = |cut: &Cut| these.iter().any(|p| (p.1 - cut.from).abs() < NEAR || (p.0 - cut.to).abs() < NEAR);
+        (0..self.cuts.len()).filter(|k| at(&self.cuts[*k])).collect()
+    }
+
+    /// These parts, in order, go to `to`, which is one of their `places`, one
+    /// after the other. How parts give way to each other at a place stays as
+    /// it is. Returns where they are then.
+    pub fn carry(&mut self, clip: (&Path, &Source), these: &[(f64, f64)], to: f64) -> Option<Vec<(f64, f64)>> {
+        let (mut new, mut now) = (self.clone(), these.to_vec());
+        // Those before it from the last on, each up to the one that went.
+        let mut edge = to;
+        for part in now.iter_mut().rev().filter(|p| p.1 <= to + NEAR) {
+            while new.beside(*part, true).is_some_and(|p| p.1 <= edge + NEAR) {
+                *part = new.swap(clip, *part, true)?;
+            }
+            edge = part.0;
+        }
+        let mut edge = to;
+        for part in now.iter_mut().filter(|p| p.0 >= to - NEAR) {
+            while new.beside(*part, false).is_some_and(|p| p.0 >= edge - NEAR) {
+                *part = new.swap(clip, *part, false)?;
+            }
+            edge = part.1;
+        }
+        (now != these).then(|| {
             *self = new;
             now
         })
@@ -131,23 +177,70 @@ mod tests {
         let (edit, of) = four();
         let clip = (Path::new("/a"), &of);
         let ways = |e: &Edit| e.cuts.iter().map(|c| (c.from, c.way)).collect::<Vec<_>>();
-        assert_eq!(edit.places((10.0, 20.0)), [0.0, 30.0, 40.0]);
+        assert_eq!(edit.places(&[(10.0, 20.0)]), [0.0, 30.0, 40.0]);
         for (part, to, then, now) in [(0.0, 40.0, "bcda", 30.0), (0.0, 30.0, "bcad", 20.0), (30.0, 0.0, "dabc", 0.0), (20.0, 10.0, "acbd", 10.0)] {
             let mut moved = edit.clone();
-            assert_eq!(moved.carry(clip, (part, part + 10.0), to), Some((now, now + 10.0)));
+            assert_eq!(moved.carry(clip, &[(part, part + 10.0)], to), Some(vec![(now, now + 10.0)]));
             assert_eq!((order(&moved).as_str(), ways(&moved)), (then, ways(&edit)));
         }
+    }
+
+    /// The parts by their names.
+    fn these(names: &str) -> Vec<(f64, f64)> {
+        names.bytes().map(|n| (n - b'a') as f64 * 10.0).map(|at| (at, at + 10.0)).collect()
+    }
+
+    #[test]
+    fn several_parts_go_to_a_place_together_and_the_fades_stay_where_they_are() {
+        let (edit, of) = four();
+        let ways = |e: &Edit| e.cuts.iter().map(|c| (c.from, c.way)).collect::<Vec<_>>();
+        for (names, to, then) in [("ab", 40.0, "cdab"), ("cd", 0.0, "cdab"), ("ac", 40.0, "bdac"), ("bd", 0.0, "bdac"), ("ac", 20.0, "bacd"), ("ac", 10.0, "acbd"), ("ad", 30.0, "bcad"), ("ad", 20.0, "badc"), ("bcd", 0.0, "bcda")] {
+            let mut moved = edit.clone();
+            let now = moved.carry((Path::new("/a"), &of), &these(names), to).unwrap();
+            assert_eq!((order(&moved).as_str(), ways(&moved)), (then, ways(&edit)), "{names} to {to}");
+            // Where they are said to be, they are.
+            let there: String = now.iter().map(|p| order(&moved).as_bytes()[(p.0 / 10.0).round() as usize] as char).collect();
+            assert_eq!(there, names);
+        }
+        let mut same = edit.clone();
+        assert!(same.carry((Path::new("/a"), &of), &these("bc"), 10.0).is_none() && same == edit);
+    }
+
+    #[test]
+    fn several_parts_have_places_beside_and_between_them() {
+        let (edit, _) = four();
+        for (names, places) in [("ab", vec![30.0, 40.0]), ("ac", vec![10.0, 20.0, 40.0]), ("bd", vec![0.0, 20.0, 30.0]), ("abcd", vec![])] {
+            assert_eq!(edit.places(&these(names)), places, "{names}");
+        }
+        let near = |names, at| edit.place_near(&these(names), at);
+        // Over the one between them, the nearer of its sides.
+        assert_eq!([12.0, 17.0, 5.0, 25.0, 33.0, 38.0].map(|at| near("ac", at)), [Some(10.0), Some(20.0), None, None, None, Some(40.0)]);
+        let step = |names, later| edit.step(&these(names), later);
+        assert_eq!(["ab", "bd", "cd", "ac", "abcd"].map(|n| (step(n, false), step(n, true))), [(None, Some(30.0)), (Some(0.0), Some(30.0)), (Some(10.0), None), (Some(10.0), Some(40.0)), (None, None)]);
+    }
+
+    #[test]
+    fn where_parts_begin_and_end_is_known_past_what_is_cut_out() {
+        let (mut edit, of) = four();
+        edit.cut(18.0, 23.0);
+        let parts = edit.parts();
+        assert_eq!(edit.meetings(&parts[1..2]), [0, 1]);
+        assert_eq!(edit.meetings(&[parts[0], parts[3]]), [0, 2]);
+        // What is cut out between two places stays between them.
+        let now = edit.carry((Path::new("/a"), &of), &[parts[0], parts[2]], parts[3].1).unwrap();
+        assert!((now[1].1 - 40.0).abs() < 0.01 && (now[0].1 - now[1].0).abs() < 0.01, "{now:?}");
+        assert_eq!(edit.parts().len(), 4);
     }
 
     #[test]
     fn the_place_that_is_meant_is_the_one_nearest_to_the_pointer() {
         let (edit, _) = four();
-        let near = |at| edit.place_near((10.0, 20.0), at);
+        let near = |at| edit.place_near(&[(10.0, 20.0)], at);
         assert_eq!([2.0, 27.0, 34.0, 39.0].map(near), [Some(0.0), Some(30.0), Some(30.0), Some(40.0)]);
         // Over itself, and just beside, it stays.
         assert_eq!([12.0, 9.0, 24.0].map(near), [None; 3]);
         let mut same = edit.clone();
-        assert_eq!(same.carry((Path::new("/a"), &own(10.0)), (10.0, 20.0), 10.0), None);
+        assert_eq!(same.carry((Path::new("/a"), &own(10.0)), &[(10.0, 20.0)], 10.0), None);
         assert_eq!(same, edit);
     }
 

@@ -11,7 +11,7 @@ const SLOWEST: u32 = 50;
 
 impl Panel {
     /// The parts of the clip, where there are several to change places.
-    fn parts(&self) -> Vec<(f64, f64)> {
+    pub(super) fn parts(&self) -> Vec<(f64, f64)> {
         let parts = self.source().filter(|_| !self.large).map_or(Vec::new(), |of| self.edit(&of).parts());
         if parts.len() > 1 { parts } else { Vec::new() }
     }
@@ -28,7 +28,9 @@ impl Panel {
     /// The part `k` is taken by its handle.
     pub(super) fn grab_piece(&mut self, k: u8, at: f64) -> Option<Hold> {
         let (from, to) = *self.parts().get(k as usize)?;
-        self.pick = Pick::Part(from, to);
+        if !self.marks((from, to)) {
+            self.pick = Pick::Part(from, to);
+        }
         Some(Hold::Carry { from, to, grip: at - from, at, moved: false })
     }
 
@@ -131,7 +133,7 @@ impl AppState {
             let far = (at - from - grip).abs() / p.shown(&of).length() * track.w as f64 >= DRAG_PX;
             if moved || far {
                 p.hold = Some((Hold::Carry { from, to, grip, at, moved: true }, track));
-                p.landing = p.edit(&of).place_near((from, to), at);
+                p.landing = p.edit(&of).place_near(&p.spans(), at);
             }
         } else if let Some(at) = p.pull_strip(hold, track, at) {
             self.seek(at);
@@ -139,16 +141,16 @@ impl AppState {
         self.dirty_xlip();
     }
 
-    /// The part that was carried is let go: it goes where that was shown.
-    pub(super) fn land(&mut self, part: (f64, f64)) {
+    /// What was carried is let go: it goes where that was shown.
+    pub(super) fn land(&mut self) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let (Some(to), Some((path, own))) = (p.landing.take(), p.own()) else { return };
-        let mut there = None;
-        p.change(|e, _| there = e.carry((&path, &own), part, to));
+        let (mut there, spans) = (None, p.spans());
+        p.change(|e, _| there = e.carry((&path, &own), &spans, to));
         match there {
-            Some((a, b)) => {
-                p.pick = Pick::Part(a, b);
-                self.go_to(a);
+            Some(now) => {
+                p.pick_all(&now);
+                self.go_to(now[0].0);
             }
             None => self.xlip_note(&format!("No more than {} parts fit in one", shots::MOST)),
         }

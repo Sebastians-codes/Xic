@@ -23,6 +23,7 @@ mod pick;
 mod recorder;
 mod reel;
 mod render;
+mod several;
 mod share;
 mod span;
 mod tabs;
@@ -62,6 +63,7 @@ use mixer::Picked;
 use nav::Head;
 use pick::Pick;
 use reel::Reels;
+use several::Many;
 use span::{Roll, Span};
 use tabs::{Tab, TABS};
 use undo::Past;
@@ -399,6 +401,10 @@ impl Panel {
         self.note.clear();
         let before = self.edit(&of);
         if edit != before {
+            if matches!(self.pick, Pick::Parts(_)) && edit.parts().len() != before.parts().len() {
+                // They are known by their places, and those are others'.
+                self.pick = Pick::Nothing;
+            }
             self.works.past.entry(path.clone()).or_default().note(before, self.deed);
             self.set_edit(path, edit);
         }
@@ -465,16 +471,6 @@ impl Panel {
     /// Opens on the clip that was saved last.
     fn newest(&self) -> usize {
         (0..self.clips.len()).max_by_key(|&i| (self.clips[i].saved, &self.clips[i].path)).unwrap_or(0)
-    }
-
-    /// Changes the cut that is picked.
-    fn change_cut(&mut self, change: impl FnOnce(&mut edit::Cut)) {
-        let k = self.cut();
-        self.change(|e, _| {
-            if let Some(cut) = k.and_then(|k| e.cuts.get_mut(k)) {
-                change(cut);
-            }
-        });
     }
 
     /// Reads the folder again, keeping to the clip that was open.
@@ -1408,6 +1404,10 @@ impl AppState {
         if p.naming.is_some() && act != Act::Rename {
             self.rename();
         }
+        if self.more_pressed(act, hit.track, x) {
+            self.picked();
+            return self.dirty_xlip();
+        }
         let Some(p) = self.xlip.panel.as_mut() else { return };
         let hold = match act {
             Act::Start => Some(Hold::Start),
@@ -1591,8 +1591,11 @@ impl AppState {
     /// The button was let go; true if xlip was holding on to something.
     pub(super) fn xlip_release(&mut self) -> bool {
         let Some((hold, _)) = self.xlip.panel.as_mut().and_then(|p| p.hold.take()) else { return false };
-        if let Hold::Carry { from, to, .. } = hold {
-            self.land((from, to));
+        match (hold, self.xlip.panel.as_mut()) {
+            // A click on one of several is for that one.
+            (Hold::Carry { from, to, moved: false, .. }, Some(p)) => p.pick = Pick::Part(from, to),
+            (Hold::Carry { .. }, _) => self.land(),
+            _ => {}
         }
         self.let_go(hold);
         self.picked();
@@ -1854,11 +1857,12 @@ impl AppState {
     /// Nothing at all is heard in the part marked, or all again.
     fn hush(&mut self) {
         let Some(p) = self.xlip.panel.as_ref() else { return };
-        let (Some(of), Some((from, to))) = (p.source(), p.mark()) else { return };
+        let (Some(of), spans) = (p.source(), p.spans()) else { return };
         let edit = p.edit(&of);
-        let percent = if mixer::hushed(&edit, from, to) { 100 } else { 0 };
+        let silent = !spans.is_empty() && spans.iter().all(|(a, b)| mixer::hushed(&edit, *a, *b));
+        let percent = if silent { 100 } else { 0 };
         for k in 0..edit.voices.len() {
-            self.voice(k as u8, |v| v.put(Part { from, to, percent, fade: 1 }));
+            self.voice(k as u8, |v| spans.iter().for_each(|&(from, to)| v.put(Part { from, to, percent, fade: 1 })));
         }
     }
 
@@ -1973,14 +1977,16 @@ impl AppState {
             Act::Delete => p.ask = p.path().map(|path| Ask::Delete(path.clone(), if p.works.base(path).is_some() { 0 } else { p.works.with(path) })),
             Act::Speed(k) => {
                 let speed = SPEEDS[k as usize % SPEEDS.len()];
-                match p.mark() {
-                    Some((a, b)) => p.change(|e, _| e.pace(a, b, speed)),
-                    None => p.change(|e, _| {
+                let spans = p.spans();
+                p.change(|e, _| {
+                    spans.iter().for_each(|(a, b)| e.pace(*a, *b, speed));
+                    if spans.is_empty() {
                         e.speed = speed;
                         e.paces.retain(|p| p.speed != speed);
-                    }),
-                }
+                    }
+                });
             }
+            Act::CutOut | Act::KeepOnly if matches!(p.pick, Pick::Parts(_)) => self.cut_several(act == Act::KeepOnly),
             Act::KeepOnly => {
                 if let Some((a, b)) = p.mark() {
                     p.pick = Pick::Nothing;
@@ -2020,8 +2026,8 @@ impl AppState {
                 }
             }
             Act::PickCut(k) => p.pick = Pick::Cut(k as usize),
-            Act::Way(k) => p.change_cut(|c| c.way = join::WAYS[k as usize % join::WAYS.len()].0),
-            Act::Takes(up) => p.change_cut(|c| c.takes = stepped(&join::TAKES, Some(c.takes), up).unwrap_or(join::TAKES[0])),
+            Act::Way(k) => p.change_cuts(|c, _| c.way = join::WAYS[k as usize % join::WAYS.len()].0),
+            Act::Takes(up) => p.change_cuts(|c, first| c.takes = stepped(&join::TAKES, Some(first.takes), up).unwrap_or(join::TAKES[0])),
             Act::Opens(up) => p.change(|e, _| e.opens = stepped(&FADES[1..], Some(e.opens), up).unwrap_or(0)),
             Act::Closes(up) => p.change(|e, _| e.closes = stepped(&FADES[1..], Some(e.closes), up).unwrap_or(0)),
             Act::PutBack(k) => {
@@ -2100,7 +2106,7 @@ impl AppState {
             }
             Key::Text(t) if matches!(t.as_str(), "[" | "]") && p.tab == Tab::Edit => {
                 let by = if t == "]" { 1 } else { -1 };
-                let now = p.source().map(|of| p.edit(&of)).map(|e| p.mark().map_or(e.speed, |m| e.speed_at((m.0 + m.1) / 2.0))).and_then(|s| SPEEDS.iter().position(|x| *x == s));
+                let now = p.source().map(|of| p.edit(&of)).map(|e| p.spans().first().map_or(e.speed, |m| e.speed_at((m.0 + m.1) / 2.0))).and_then(|s| SPEEDS.iter().position(|x| *x == s));
                 let to = now.unwrap_or(3).saturating_add_signed(by).min(SPEEDS.len() - 1);
                 self.xlip_act(Act::Speed(to as u8));
             }

@@ -128,7 +128,7 @@ pub fn strip(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     for (a, b) in edit.cuts.iter().filter(|c| !c.is_split()).map(|c| (c.from, c.to)) {
         page.panel(Rect::intersect(part(a, b), part(edit.start, edit.end)), OUT, 0.0);
     }
-    if let Some((a, b)) = p.mark() {
+    for (a, b) in p.spans() {
         let (at, color) = (part(a.min(b), a.max(b)), N::accent());
         page.panel(at, [color[0], color[1], color[2], 70], 0.0);
         for side in [Rect { h: 2, ..at }, Rect { y: at.bottom() - 2, h: 2, ..at }, Rect { w: 2.min(at.w), ..at }, Rect { x: at.right().saturating_sub(2), w: 2.min(at.w), ..at }] {
@@ -324,7 +324,10 @@ fn meets(page: &mut Page, p: &Panel, (edit, k, (before, after)): (&Edit, u8, (f6
 fn carried(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     let Some((Hold::Carry { from, to, grip, at, moved: true }, _)) = p.hold else { return };
     let r = shape.strip;
-    page.panel(shape.part(of, from, to), [0, 0, 0, 140], 0.0);
+    let spans = p.spans();
+    for (a, b) in &spans {
+        page.panel(shape.part(of, *a, *b), [0, 0, 0, 140], 0.0);
+    }
     let ghost = shape.part(of, at - grip, at - grip + to - from);
     let mut fill = N::accent();
     fill[3] = 150;
@@ -333,7 +336,7 @@ fn carried(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     page.panel(handle, N::accent(), 5.0);
     if handle.w >= 60 {
         page.items.push(Item::Icon { rect: Rect::new(handle.x + 5, handle.y + 3, 10, 10), icon: Icon::Grip, color: N::on_accent() });
-        page.text(Rect { w: handle.w - 5, ..handle }, &format!("{:.1} s", to - from), N::on_accent(), 10.5, HAlign::Right);
+        page.text(Rect { w: handle.w - 5, ..handle }, &if spans.len() > 1 { format!("{} parts", spans.len()) } else { format!("{:.1} s", to - from) }, N::on_accent(), 10.5, HAlign::Right);
     }
     if let Some(x) = p.landing.filter(|at| shape.span(of).holds(*at)).map(|at| shape.part(of, at, at).x) {
         page.panel(Rect::new(x.saturating_sub(4), r.y - 9, 8, r.h + 18), [0, 0, 0, 160], 4.0);

@@ -79,7 +79,8 @@ impl Panel {
     /// the picture shown.
     pub(super) fn all_or_close(&mut self) {
         let Some(of) = self.source() else { return };
-        let picked = self.mark().or(self.part().map(|q| (q.from, q.to))).or(self.picked_span(&of));
+        let all = self.spans();
+        let picked = all.first().zip(all.last()).map(|(first, last)| (first.0, last.1)).or(self.part().map(|q| (q.from, q.to))).or(self.picked_span(&of));
         let to = match (self.roll.is_all(), picked) {
             (false, _) => Span::all(&of),
             (true, Some((a, b))) => Span::about(((a + b) / 2.0, 0.5), (b - a) * 1.25, of.length),

@@ -55,8 +55,8 @@ app/          orchestration
     timeline.rs the strip with its parts, cuts and fades (pure); under it
                 blocks.rs, lanes for text, zooms and music, and mixer.rs, one
                 for the sound of each program
-    pick.rs     the one thing that is picked; inspect.rs: what can be done to
-                it, beside the player (pure)
+    pick.rs     the one thing that is picked, several.rs: or several parts;
+                inspect.rs: what can be done to it, beside the player (pure)
     moving.rs   what is pulled on the strip: parts, cuts, how long two meet
     share.rs    how large a copy is to be (pure)
     tabs.rs     the bar over all of it, and the tools under the player (pure)
@@ -487,7 +487,10 @@ timeline (`timeline.rs`) with the strip, lanes for text, zooms and music, and on
 for each program's sound. The player gives way only to more than four of those
 (`Shape::sized`), and the lanes grow thinner before one is left out
 (`Shape::stack`). One thing is picked at a time (`Pick`): a part, a cut, a text, a zoom,
-a song, a track or a part of it, or the frame of the whole. The column beside
+a song, a track or a part of it, or the frame of the whole; or several parts, by
+clicks with Ctrl or Shift held (`several.rs`), known by their places among all
+parts, so a change that leaves more or fewer lets go of them. What is done to a
+part asks `Panel::spans`, which has one or all of them. The column beside
 the player shows what can be done to that and nothing else (`inspect.rs`), and
 how large a copy is to be only when asked (`Panel::sharing`), as it is under the
 clips (`share.rs`). So a new thing on the timeline is a `Pick`, a column for it,

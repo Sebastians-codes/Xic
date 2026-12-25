@@ -111,7 +111,7 @@ impl AppState {
         let Some(of) = p.source() else { return };
         let edit = p.edit(&of);
         let at = p.on_beat(&edit, p.looked_at());
-        if matches!(p.pick, Pick::Part(..) | Pick::Cut(_)) {
+        if matches!(p.pick, Pick::Part(..) | Pick::Parts(_) | Pick::Cut(_)) {
             p.pick = Pick::Nothing;
         }
         match edit.split_at(at) {
@@ -144,7 +144,7 @@ impl AppState {
         let split = |k: usize| p.source().is_some_and(|of| p.edit(&of).cuts.get(k).is_some_and(|c| c.is_split()));
         match p.pick {
             Pick::Block(..) => self.xlip_act(Act::BlockGone),
-            Pick::Part(..) => self.xlip_act(Act::CutOut),
+            Pick::Part(..) | Pick::Parts(_) => self.xlip_act(Act::CutOut),
             Pick::Cut(k) if split(k) => self.xlip_act(Act::PutBack(k as u8)),
             Pick::Cut(_) => self.xlip_note("That is cut out already"),
             _ => self.xlip_note("Click a part first, or drag over one"),

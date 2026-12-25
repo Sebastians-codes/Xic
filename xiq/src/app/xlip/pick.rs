@@ -10,6 +10,8 @@ pub enum Pick {
     Nothing,
     /// From there to there of the clip.
     Part(f64, f64),
+    /// Several of the parts it is in.
+    Parts(Many),
     /// What was cut out, or where two parts meet.
     Cut(usize),
     /// One of those on a lane.
@@ -24,11 +26,6 @@ pub enum Pick {
 impl Panel {
     pub(super) fn mark(&self) -> Option<(f64, f64)> {
         if let Pick::Part(a, b) = self.pick { Some((a, b)) } else { None }
-    }
-
-    /// Whether it is that part which is picked.
-    pub(super) fn marks(&self, (a, b): (f64, f64)) -> bool {
-        self.mark().is_some_and(|m| (m.0 - a).abs() < 1e-6 && (m.1 - b).abs() < 1e-6)
     }
 
     pub(super) fn cut(&self) -> Option<usize> {

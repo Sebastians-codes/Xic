@@ -32,6 +32,8 @@ const COLUMNS: [&[(&str, &[Row])]; 3] = [
         ("Editing", &[
             (&["B"], "Split, or join again"),
             (&["I", "O"], "Start here, end here"),
+            (&["Ctrl", "Click"], "Pick one part more"),
+            (&["Shift", "Click"], "Pick all up to it"),
             (&["X"], "Cut out a part"),
             (&["Delete"], "Remove it"),
             (&["[", "]"], "Slower, faster"),
@@ -166,8 +168,8 @@ mod tests {
             "Tab" => Key::Tab,
             "Esc" => Key::Escape,
             "\u{2212}" => Key::Text("-".into()),
-            // (The wheel is no key, and those are held.)
-            "Wheel" | "Shift" | "Ctrl" | "\u{2013}" => return None,
+            // (The mouse has no keys, and those are held.)
+            "Wheel" | "Click" | "Shift" | "Ctrl" | "\u{2013}" => return None,
             other => Key::Text(other.to_lowercase()),
         })
     }

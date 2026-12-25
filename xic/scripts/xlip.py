@@ -802,6 +802,49 @@ class Xlip:
         for path in [*mine, song]:
             os.remove(path)
 
+    def several(self):
+        """Two of three parts are picked with Ctrl held: they are pulled
+        together, cut out together, and back with one step."""
+        for path in glob.glob(f"{self.pasted}/*"):
+            os.remove(path)
+        mine = again(self.folder, 17)
+        self.open()
+        self.keys.tap(E)
+        time.sleep(0.6)
+        for third in (1, 2):
+            self.click(strip(third / 3))
+            self.keys.tap(B)
+            time.sleep(0.4)
+        self.keys.key(CTRL, 1)
+        for middle in (1 / 6, 5 / 6):
+            self.click(strip(middle, HANDLES))
+        self.keys.key(CTRL, 0)
+        time.sleep(0.3)
+        self.shot("several")
+        self.drag(strip(5 / 6, HANDLES), strip(0.4, HANDLES))
+        time.sleep(0.6)
+        self.shot("several-moved")
+        note = f"{os.environ['XDG_STATE_HOME']}/xiq/xlip/clips/{os.path.basename(mine[-1])}.json"
+        order = [round(shot["from"]) for shot in json.load(open(note))["shots"]]
+        if order != [0, 4, 2]:
+            raise e2e.Failed(f"the parts come as {order}")
+        self.keys.tap(DELETE)
+        time.sleep(0.4)
+        self.shot("several-gone")
+        self.keys.tap(e2e.ENTER)
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp4"), 40)[0]
+        seconds = probe(made)[2]
+        if abs(seconds - 2) > 0.1:
+            raise e2e.Failed(f"{seconds} s are left")
+        self.click(UNDO)
+        time.sleep(0.6)
+        if any(cut["to"] > cut["from"] for cut in json.load(open(note))["cuts"]):
+            raise e2e.Failed("not all came back at once")
+        self.session.done("two of three parts were moved, cut out and brought back together")
+        self.leave()
+        for path in [*mine, made]:
+            os.remove(path)
+
     def kept(self):
         """Two clips joined are there, and as they were, after the shell was
         killed, one as loud as the other; and deleting that leaves the clips."""
@@ -1185,7 +1228,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "kept", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "several", "kept", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

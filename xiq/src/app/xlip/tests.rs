@@ -71,6 +71,7 @@ fn picks() -> Vec<(Pick, Vec<Act>)> {
         (Pick::Nothing, vec![Act::Speed(6), Act::Opens(true), Act::Closes(false), Act::Quick(1), Act::Crop]),
         (Pick::Part(3.0, 5.0), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Twice]),
         (Pick::Part(21.0, 30.0), vec![Act::CutOut, Act::Swap(false)]),
+        (Pick::Parts(Many::of([0, 1])), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Way(1), Act::Takes(true)]),
         (Pick::Cut(0), vec![Act::Way(1), Act::Takes(true), Act::PutBack(0)]),
         (Pick::Cut(1), vec![Act::Way(4), Act::Takes(false), Act::PutBack(1)]),
         (Pick::Frame, vec![Act::Shape(2), Act::FrameBy(true), Act::Frame, Act::Crop]),
@@ -497,7 +498,7 @@ fn a_file_is_named_as_other_programs_read_it() {
 /// `XIQ_PREVIEW=/x.ppm XIQ_CLIPS=/dir cargo test xlip_preview -- --ignored`
 ///
 /// XIQ_TAB: 0 the clips, 1 the editor, 2 the settings. XIQ_PICK: `part`, `cut`,
-/// `split`, `frame`, `zoom`, `text`, `song`, `sound`, `track`, `size`, `carry`.
+/// `several`, `split`, `frame`, `zoom`, `text`, `song`, `sound`, `track`, `size`, `carry`.
 /// XIQ_BARE: with nothing done to the clip; XIQ_JOIN: the others come after it.
 /// XIQ_SPAN=from-to: what of it the timeline shows, in seconds. XIQ_SKIM: where
 /// the pointer is, over what XIQ_OVER says (`text`, `zoom`, `music`, `meet`).
@@ -572,6 +573,7 @@ fn xlip_preview() {
     let screen = set("XIQ_SCREEN").and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((2560, 1600));
     p.pick = match set("XIQ_PICK").as_deref() {
         Some("part" | "carry") => p.edit(&p.source().unwrap()).parts().last().map_or(Pick::Nothing, |l| Pick::Part(l.0, l.1)),
+        Some("several") => Pick::Parts(Many::of([0, 2])),
         Some("mark") => Pick::Part(length * 0.32, length * 0.38),
         Some("cut") => Pick::Cut(1),
         Some("split") => Pick::Cut(0),
@@ -586,7 +588,7 @@ fn xlip_preview() {
     p.sharing = set("XIQ_PICK").as_deref() == Some("size");
     if let (Some("carry"), Some((from, to))) = (set("XIQ_PICK").as_deref(), p.mark()) {
         p.hold = Some((Hold::Carry { from, to, grip: 1.0, at: length * 0.33, moved: true }, Rect::new(0, 0, 9, 9)));
-        p.landing = p.edit(&p.source().unwrap()).place_near((from, to), length * 0.33);
+        p.landing = p.edit(&p.source().unwrap()).place_near(&[(from, to)], length * 0.33);
     }
     let shape = p.shape(screen, &panels);
     p.grid = (shape.content.w, shape.content.h);

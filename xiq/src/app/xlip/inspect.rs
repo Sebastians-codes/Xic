@@ -115,6 +115,7 @@ pub fn column(page: &mut Page, p: &Panel, r: Rect) {
     match p.pick {
         Pick::Nothing => whole(l, &edit, &of),
         Pick::Part(a, b) => part(l, &edit, &of, (a, b)),
+        Pick::Parts(_) => several(l, &edit, &of, &p.spans()),
         Pick::Cut(k) => cut(l, &edit, k),
         Pick::Frame => frame(l, &edit),
         Pick::Block(Sort::Zooms, k) => zoom(l, &edit, k),
@@ -193,16 +194,52 @@ fn part(l: &mut Lines, edit: &Edit, of: &Source, (a, b): (f64, f64)) {
     let there: Vec<_> = there.into_iter().filter(|t| edit.beside((a, b), t.1 == Act::Swap(true)).is_some()).collect();
     if !there.is_empty() {
         l.buttons(&there);
+        l.hint("Click another with Ctrl held to pick both,");
+        l.hint("or with Shift for all between them.");
     }
+}
+
+fn several(l: &mut Lines, edit: &Edit, of: &Source, spans: &[(f64, f64)]) {
+    let long: f64 = spans.iter().map(|(a, b)| b - a).sum();
+    l.head(&format!("{} parts", spans.len()), &format!("{long:.1} s together"));
+    l.buttons(&[("Cut out", Act::CutOut, true), ("Keep only these", Act::KeepOnly, false)]);
+    let speed = |s: &(f64, f64)| edit.speed_at((s.0 + s.1) / 2.0);
+    speeds(l, spans.first().map(speed).filter(|v| spans.iter().all(|s| speed(s) == *v)).unwrap_or(0.0));
+    let cuts: Vec<edit::Cut> = edit.meetings(spans).into_iter().map(|k| edit.cuts[k]).collect();
+    if let Some(first) = cuts.first() {
+        let one = cuts.iter().all(|c| (c.way, c.takes) == (first.way, first.takes));
+        ways(l, "How long", one.then_some(*first));
+    }
+    let silent = spans.iter().all(|(a, b)| mixer::hushed(edit, *a, *b));
+    if !of.tracks.is_empty() {
+        l.buttons(&[(if silent { "Hear them again" } else { "Mute" }, Act::Hush, false)]);
+    }
+    let there = [("Earlier", Act::Swap(false), false), ("Later", Act::Swap(true), false)];
+    let there: Vec<_> = there.into_iter().filter(|t| edit.step(spans, t.1 == Act::Swap(true)).is_some()).collect();
+    if !there.is_empty() {
+        l.buttons(&there);
+    }
+    l.hint("A fade is for both ends of each.");
+    l.hint("Pull one by its name to move them all.");
+}
+
+/// How parts give way to each other, and for how long; `None` if not all do
+/// it alike.
+fn ways(l: &mut Lines, label: &str, cut: Option<edit::Cut>) {
+    l.choices(&choices(join::WAYS.iter().map(|w| w.1.to_string()), Act::Way), cut.and_then(|c| join::WAYS.iter().position(|w| w.0 == c.way)));
+    let takes = match cut {
+        None => "\u{2013}".into(),
+        Some(c) if c.way == join::Way::Cut => "off".into(),
+        Some(c) => tenths(c.takes),
+    };
+    l.stepper(label, &takes, Act::Takes);
 }
 
 fn cut(l: &mut Lines, edit: &Edit, k: usize) {
     let Some(cut) = edit.cuts.get(k) else { return };
     let split = cut.is_split();
     l.head(if split { "Where two parts meet" } else { "Cut out of the video" }, &if split { "Nothing is missing between them".into() } else { format!("{:.2} s", cut.to - cut.from) });
-    l.choices(&choices(join::WAYS.iter().map(|w| w.1.to_string()), Act::Way), join::WAYS.iter().position(|w| w.0 == cut.way));
-    let takes = if cut.way == join::Way::Cut { "off".into() } else { tenths(cut.takes) };
-    l.stepper("How long", &takes, Act::Takes);
+    ways(l, "How long", Some(*cut));
     let seam = edit.seams().iter().any(|s| (s - cut.from).abs() < 0.01);
     if !(split && seam) {
         l.buttons(&[(if split { "Join them again" } else { "Put it back" }, Act::PutBack(k as u8), false)]);

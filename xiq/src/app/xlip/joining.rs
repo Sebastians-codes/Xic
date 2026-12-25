@@ -224,6 +224,11 @@ impl AppState {
     /// next, or comes once more.
     fn put_part(&mut self, act: Act) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
+        match act {
+            Act::Swap(later) if matches!(p.pick, Pick::Parts(_)) => return self.move_several(later),
+            _ if matches!(p.pick, Pick::Parts(_)) => return self.xlip_note("Pick one part alone to repeat it"),
+            _ => {}
+        }
         let (Some((path, own)), Some(of), Some(mark)) = (p.own(), p.source(), p.mark()) else {
             return self.xlip_note("Click a part first, or drag over one");
         };
