@@ -100,9 +100,8 @@ impl AppState {
         let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) else { return };
         let waits = [p.seeking, p.skim.waits].into_iter().flatten().any(|asked| asked.elapsed() <= SEEK_WAIT);
         let Some(at) = p.skim.due().filter(|_| p.seek.is_none() && !waits) else { return };
-        let (Some(path), Some(of)) = (p.path().cloned(), p.source()) else { return };
-        let there = at.min(of.length - 0.05).max(0.0);
-        let turn = w.play(Play { path, edit: p.edit(&of), of, at: there, size: p.frame_size, quiet: false }, true);
+        let Some(what) = p.to_play(at) else { return };
+        let turn = w.play(what, true);
         (p.skim.asked, p.skim.waits) = (Some((turn, at)), Some(Instant::now()));
     }
 
@@ -141,6 +140,7 @@ impl AppState {
         let Some(p) = self.xlip.panel.as_ref() else { return };
         let picked = p.source().and_then(|of| p.edit(&of).cuts.get(p.cut?).copied());
         match (p.mark, p.cut.zip(picked)) {
+            _ if p.block.is_some() => self.xlip_act(Act::BlockGone),
             (Some(_), _) => self.xlip_act(Act::CutOut),
             (None, Some((k, cut))) if cut.is_split() => self.xlip_act(Act::PutBack(k as u8)),
             (None, Some(_)) => self.xlip_note("That is cut out already"),
@@ -152,7 +152,10 @@ impl AppState {
     pub(super) fn go_to_edge(&mut self, next: bool) {
         let Some(p) = self.xlip.panel.as_ref() else { return };
         let Some(of) = p.source() else { return };
-        let (at, edges) = (p.place(), p.edit(&of).edges());
+        let edit = p.edit(&of);
+        let (at, mut edges) = (p.place(), edit.edges());
+        edges.extend(p.tab.sort().into_iter().flat_map(|s| s.spans(&edit)).flat_map(|(a, b)| [a, b]));
+        edges.sort_by(f64::total_cmp);
         let there = match next {
             true => edges.into_iter().find(|e| *e > at + FRAME / 2.0),
             false => edges.into_iter().rev().find(|e| *e < at - FRAME / 2.0),
@@ -170,7 +173,7 @@ mod tests {
 
     fn editing() -> AppState {
         let mut app = app(1);
-        app.xlip_act(Act::Tab(1));
+        app.xlip_act(Tab::Edit.act());
         app
     }
 

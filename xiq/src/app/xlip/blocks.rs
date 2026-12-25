@@ -1,0 +1,280 @@
+//! What comes and goes on a lane under the strip: parts in which the picture
+//! is closer. One is put there with a click or drawn with a drag, and pulled
+//! along or by an end.
+
+use super::view::{Page, Shape};
+use super::*;
+use crate::ui::scene::HAlign;
+
+/// No shorter, in seconds.
+const LEAST: f64 = 0.2;
+/// How long a new one is, of what the timeline shows, and at most.
+const NEW: f64 = 0.15;
+const NEW_MOST: f64 = 3.0;
+
+/// What a lane has on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Zooms,
+}
+
+impl Tab {
+    pub fn sort(self) -> Option<Sort> {
+        match self {
+            Tab::Picture => Some(Sort::Zooms),
+            _ => None,
+        }
+    }
+}
+
+impl Sort {
+    /// From where to where each is.
+    pub fn spans(self, edit: &Edit) -> Vec<(f64, f64)> {
+        match self {
+            Sort::Zooms => edit.zooms.iter().map(|z| (z.from, z.to)).collect(),
+        }
+    }
+
+    fn set(self, edit: &mut Edit, k: usize, (from, to): (f64, f64)) {
+        match self {
+            Sort::Zooms => edit.zooms.get_mut(k).into_iter().for_each(|z| (z.from, z.to) = (from, to)),
+        }
+    }
+
+    /// A new one; returns which it is.
+    fn add(self, edit: &mut Edit, (from, to): (f64, f64)) -> usize {
+        match self {
+            Sort::Zooms => {
+                let k = edit.zooms.iter().take_while(|z| z.from < from).count();
+                edit.zooms.insert(k, Zoom { from, to, ..Zoom::default() });
+                k
+            }
+        }
+    }
+
+    fn remove(self, edit: &mut Edit, k: usize) {
+        match self {
+            Sort::Zooms if k < edit.zooms.len() => drop(edit.zooms.remove(k)),
+            _ => {}
+        }
+    }
+
+    /// Between where and where the one that would be `k` can be, given that
+    /// what is there now stays: the picture cannot be closer to two places.
+    fn room(self, spans: &[(f64, f64)], k: usize, length: f64) -> (f64, f64) {
+        let before = k.checked_sub(1).and_then(|k| spans.get(k)).map_or(0.0, |s| s.1);
+        let after = spans.get(k + 1).map_or(length, |s| s.0);
+        (before, after)
+    }
+
+    fn name(self, edit: &Edit, k: usize) -> String {
+        match self {
+            Sort::Zooms => edit.zooms.get(k).map_or(String::new(), |z| format!("{:.4}", z.by).trim_end_matches('0').trim_end_matches('.').to_string() + "\u{d7}"),
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Sort::Zooms => "Click here, or drag over a part, to go closer for a moment",
+        }
+    }
+}
+
+impl Panel {
+    /// The one that is picked, as it is now.
+    pub(super) fn picked_span(&self, of: &Source) -> Option<(usize, (f64, f64))> {
+        let k = self.block?;
+        Some((k, *self.tab.sort()?.spans(&self.edit(of)).get(k)?))
+    }
+
+    /// Lets it be from `from` to `to`, as far as there is room.
+    fn set_span(&mut self, k: usize, from: f64, to: f64) {
+        let Some(sort) = self.tab.sort() else { return };
+        self.change(|e, of| {
+            let room = sort.room(&sort.spans(e), k, of.length);
+            let (from, to) = (from.max(room.0), to.min(room.1));
+            if to - from >= LEAST - 1e-9 {
+                sort.set(e, k, (from, to));
+            }
+        });
+    }
+
+    /// Moves it to begin at `from`, as long as it is; its ends keep to edges
+    /// near them.
+    pub(super) fn move_block(&mut self, k: usize, from: f64, track: Rect) {
+        let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
+        let spans = sort.spans(&self.edit(&of));
+        let Some(&(a, b)) = spans.get(k) else { return };
+        let (long, room) = (b - a, sort.room(&spans, k, of.length));
+        let start = self.snapped(from, track, &[a, b]);
+        let end = self.snapped(from + long, track, &[a, b]);
+        self.snap = start.or(end);
+        let from = start.or(end.map(|e| e - long)).unwrap_or(from);
+        let from = from.min(room.1 - long).max(room.0);
+        self.set_span(k, from, from + long);
+    }
+
+    /// Pulls its start, or its end, to `at`.
+    pub(super) fn pull_block(&mut self, k: usize, start: bool, at: f64) {
+        let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
+        let Some(&(a, b)) = sort.spans(&self.edit(&of)).get(k) else { return };
+        match start {
+            true => self.set_span(k, at.min(b - LEAST), b),
+            false => self.set_span(k, a, at.max(a + LEAST)),
+        }
+    }
+
+    /// Puts a new one at `from`, up to `to` or as long as is usual, and picks
+    /// it; the one that is there is picked instead.
+    pub(super) fn add_block(&mut self, from: f64, to: Option<f64>) {
+        let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
+        let spans = sort.spans(&self.edit(&of));
+        if let (Some(k), None) = (spans.iter().position(|s| (s.0..s.1).contains(&from)), to) {
+            self.block = Some(k);
+            return;
+        }
+        let usual = (self.shown(&of).length() * NEW).clamp(LEAST.max(0.5), NEW_MOST);
+        let k = spans.iter().take_while(|s| s.0 < from).count();
+        // Before the one that comes after, as that is not there yet.
+        let after = spans.get(k).map_or(of.length, |s| s.0);
+        let before = k.checked_sub(1).map_or(0.0, |k| spans[k].1);
+        let to = to.unwrap_or(from + usual).min(after);
+        let from = from.min(to - LEAST).max(before);
+        if to - from < LEAST - 1e-9 {
+            self.note = "There is no room for another".into();
+            return;
+        }
+        let mut new = 0;
+        self.change(|e, _| new = sort.add(e, (from, to)));
+        self.block = Some(new);
+    }
+
+    /// One is drawn from `from` to `to`: a new one, once it is long enough,
+    /// then that.
+    pub(super) fn draw_block(&mut self, from: f64, to: f64) {
+        match self.block {
+            Some(k) => self.set_span(k, from, to),
+            None if to - from >= LEAST => self.add_block(from, Some(to)),
+            None => {}
+        }
+    }
+
+    /// Takes out the one that is picked.
+    pub(super) fn remove_block(&mut self) {
+        if let (Some(k), Some(sort)) = (self.block.take(), self.tab.sort()) {
+            self.change(|e, _| sort.remove(e, k));
+        }
+    }
+}
+
+/// The lane, and what is on it.
+pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
+    let (Some(sort), r) = (p.tab.sort(), shape.lane) else { return };
+    let edit = p.edit(of);
+    page.panel(r, N::hover_tint(), 8.0);
+    let spans = sort.spans(&edit);
+    if spans.is_empty() {
+        let color = if page.over(Act::Blocks) { N::fg() } else { N::dim() };
+        page.text(r, sort.hint(), color, 12.0, HAlign::Center);
+    }
+    let span = shape.span(of);
+    for (k, &(from, to)) in spans.iter().enumerate().take(255) {
+        let part = shape.part(of, from, to);
+        if part.w == 0 {
+            continue;
+        }
+        let at = Rect::new(part.x, r.y + 2, part.w, r.h - 4);
+        let (act, picked) = (Act::Block(k as u8), p.block == Some(k));
+        let ends = [(true, from, at.x), (false, to, at.right().saturating_sub(10))];
+        let over = page.over(act) || ends.iter().any(|e| page.over(Act::BlockEnd(k as u8, e.0)));
+        let fill = if picked { N::accent() } else if over { N::dot() } else { N::press_tint() };
+        page.panel(at, fill, 6.0);
+        let ink = if picked { N::on_accent() } else { N::fg_on(&[fill]) };
+        if at.w >= 44 {
+            page.text(Rect::new(at.x + 12, at.y, at.w - 24, at.h), &sort.name(&edit, k), ink, 12.0, HAlign::Center);
+        }
+        for (start, t, x) in ends {
+            // An end out of sight is not there to be pulled.
+            if span.holds(t) && at.w >= 24 {
+                page.panel(Rect::new(x + 4, at.y + 7, 2, at.h - 14), ink, 1.0);
+                page.hit(Rect::new(x, at.y, 10, at.h), r, Act::BlockEnd(k as u8, start));
+            }
+        }
+        page.hit(at, r, act);
+    }
+    let now = p.place();
+    if span.holds(now) {
+        let x = shape.part(of, now, now).x;
+        page.panel(Rect::new(x.max(1) - 1, r.y - 6, 2, r.h + 8), [255, 255, 255, 240], 1.0);
+    }
+    page.hit(r, r, Act::Blocks);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{app, drag, edit_of, OF};
+    use super::*;
+
+    fn framing() -> AppState {
+        let mut app = app(1);
+        app.xlip_act(Tab::Picture.act());
+        app
+    }
+
+    fn spans(app: &AppState) -> Vec<(f64, f64)> {
+        let round = |t: f64| (t * 10.0).round() / 10.0;
+        Sort::Zooms.spans(&edit_of(app)).into_iter().map(|(a, b)| (round(a), round(b))).collect()
+    }
+
+    /// Presses at a second on what `act` is on, and lets go at another.
+    fn pull(app: &mut AppState, act: Act, from: f64, to: f64) {
+        drag(app, act, from / OF.length, to / OF.length);
+    }
+
+    #[test]
+    fn one_is_put_there_with_a_click_and_drawn_with_a_drag() {
+        let mut app = framing();
+        pull(&mut app, Act::Blocks, 6.0, 6.0);
+        assert_eq!((spans(&app), app.xlip.panel.as_ref().unwrap().block), (vec![(6.0, 9.0)], Some(0)));
+        pull(&mut app, Act::Blocks, 20.0, 15.0);
+        assert_eq!((spans(&app), app.xlip.panel.as_ref().unwrap().block), (vec![(6.0, 9.0), (15.0, 20.0)], Some(1)));
+        // Between two there is only so much room.
+        pull(&mut app, Act::Blocks, 13.0, 13.0);
+        assert_eq!(spans(&app), [(6.0, 9.0), (13.0, 15.0), (15.0, 20.0)]);
+        // Each was one thing done.
+        app.xlip_key(Key::Undo);
+        app.xlip_key(Key::Undo);
+        assert_eq!(spans(&app), [(6.0, 9.0)]);
+    }
+
+    #[test]
+    fn it_is_pulled_along_and_by_its_ends_and_never_over_another() {
+        let mut app = framing();
+        for at in [6.0, 15.0] {
+            pull(&mut app, Act::Blocks, at, at);
+        }
+        pull(&mut app, Act::Block(0), 7.0, 9.0);
+        assert_eq!(spans(&app), [(8.0, 11.0), (15.0, 18.0)]);
+        pull(&mut app, Act::Block(0), 9.0, 25.0);
+        assert_eq!(spans(&app), [(12.0, 15.0), (15.0, 18.0)]);
+        pull(&mut app, Act::BlockEnd(0, true), 12.0, 3.0);
+        pull(&mut app, Act::BlockEnd(1, false), 18.0, 40.0);
+        assert_eq!(spans(&app), [(3.0, 15.0), (15.0, 30.0)]);
+        // An end stops short of the other.
+        pull(&mut app, Act::BlockEnd(0, false), 15.0, 0.0);
+        assert_eq!(spans(&app), [(3.0, 3.2), (15.0, 30.0)]);
+        app.xlip_key(Key::Delete);
+        assert_eq!(spans(&app), [(15.0, 30.0)]);
+    }
+
+    #[test]
+    fn its_ends_keep_to_what_is_near() {
+        let mut app = framing();
+        app.xlip.panel.as_mut().unwrap().change(|e, _| {
+            e.cut(10.0, 12.0);
+        });
+        pull(&mut app, Act::Blocks, 3.0, 3.0);
+        pull(&mut app, Act::Block(0), 4.0, 7.95);
+        assert_eq!(edit_of(&app).zooms[0].to, 10.0);
+    }
+}

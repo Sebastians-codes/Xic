@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::frame::{Frame, Zoom, SHAPES};
 use super::join::{self, Piece, Way};
 use super::voice::Voice;
 
@@ -90,6 +91,18 @@ pub enum Quality {
     Megabytes(u32),
 }
 
+/// What the parts are drawn on.
+struct Canvas<'a> {
+    of: &'a Source,
+    /// Where in the clip they are counted from.
+    since: f64,
+    size: (u32, u32),
+    /// ffmpeg's name for how they are made that large.
+    how: &'static str,
+    /// Pictures a second.
+    rate: u32,
+}
+
 /// A part of the clip that is kept, and how fast it goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
@@ -110,7 +123,11 @@ pub struct Edit {
     pub speed: f64,
     /// Parts that go at a speed of their own, in order and apart.
     pub paces: Vec<Pace>,
-    /// `None`: the clip's own.
+    /// What of the picture is seen, and parts where that is less, in order and
+    /// apart.
+    pub frame: Frame,
+    pub zooms: Vec<Zoom>,
+    /// The lines of the copy; `None`: the clip's own.
     pub height: Option<u32>,
     pub rate: u32,
     pub quality: Quality,
@@ -124,7 +141,7 @@ impl Edit {
     /// in a clip.
     pub fn none(of: &Source) -> Self {
         let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0 || of.all, ..Voice::default() }).collect();
-        Edit { start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
+        Edit { start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
     }
 
     /// The clip's file will do as it is: nothing is asked for, and all in it
@@ -325,8 +342,8 @@ impl Edit {
             }
             Quality::Best => {
                 // As many for each pixel as the clip has.
-                let h = self.height.unwrap_or(of.h).min(of.h) as f64;
-                own * (h / of.h.max(1) as f64).powi(2)
+                let ((w, h), all) = (self.size(of), of.w as f64 * of.h as f64);
+                own * (w as f64 * h as f64 / all.max(1.0)).min(1.0)
             }
         }
     }
@@ -354,7 +371,7 @@ impl Edit {
 
     /// The parts of `pieces` as they are put together: of the pictures, and of
     /// the sound `[m]` if there is any, `[j]` and `[k]`.
-    fn put_together(&self, pieces: &[Piece], pictures: Option<u32>, sound: bool) -> String {
+    fn put_together(&self, pieces: &[Piece], pictures: Option<Canvas>, sound: bool) -> String {
         let mut parts = Vec::new();
         if sound {
             let names: String = (0..pieces.len()).map(|n| format!("[m{n}]")).collect();
@@ -362,8 +379,10 @@ impl Edit {
         }
         for (n, piece) in pieces.iter().enumerate() {
             let Pace { from, to, speed } = piece.pace;
-            if pictures.is_some() {
-                parts.push(format!("[0:v]trim={from:.3}:{to:.3},setpts=(PTS-STARTPTS)/{speed}[v{n}]"));
+            if let Some(on) = &pictures {
+                let shown = self.show(on.of, (on.since + from, on.since + to), on.size, on.how, &format!("w{n}"));
+                let slowed = if speed == 1.0 { String::new() } else { format!(",setpts=PTS/{speed}") };
+                parts.push(format!("[0:v]trim={from:.3}:{to:.3},setpts=PTS-STARTPTS{shown}{slowed}[v{n}]"));
             }
             if sound {
                 let smooth = join::smooth(piece, pieces.get(n + 1), n == 0);
@@ -371,8 +390,8 @@ impl Edit {
             }
         }
         let mut graph = parts.join(";");
-        if let Some(rate) = pictures {
-            graph += &join::pictures(pieces, rate);
+        if let Some(on) = pictures {
+            graph += &join::pictures(pieces, on.rate);
         }
         if sound {
             graph += &join::sounds(pieces);
@@ -403,17 +422,13 @@ impl Edit {
         if sound {
             graph = self.mixed(of) + ";";
         }
-        graph += &self.put_together(&pieces, Some(self.rate), sound);
+        let canvas = Canvas { of, since: 0.0, size: self.size(of), how: "lanczos", rate: self.rate };
+        graph += &self.put_together(&pieces, Some(canvas), sound);
         let length = join::length(&pieces);
         if sound {
             graph += &format!(";[k]anull{}[a]", self.ends("afade", length, true));
         }
-        graph += &format!(";[j]null{}", self.ends("fade", length, true));
-        if let Some(h) = self.height.filter(|&h| h < of.h) {
-            // Even, and in the clip's own shape.
-            graph += &format!(",scale=-2:{h}:flags=lanczos");
-        }
-        graph + ",format=yuv420p[v]"
+        graph + &format!(";[j]null{},format=yuv420p[v]", self.ends("fade", length, true))
     }
 
     /// What ffmpeg is told to make `to` of `from`; `less` is a share of the
@@ -482,13 +497,11 @@ impl Edit {
 
     /// What ffmpeg is told to play the edit from `at`: raw pictures of `size`,
     /// `rate` a second. Pictures only.
-    pub fn playing(&self, clip: &Path, at: f64, size: (u32, u32), rate: u32) -> Vec<String> {
+    pub fn playing(&self, clip: &Path, of: &Source, at: f64, size: (u32, u32), rate: u32) -> Vec<String> {
         let pieces = self.from(at);
-        let (w, h) = size;
-        let mut graph = format!("[0:v]fps={rate},scale={w}:{h}:flags=bilinear,split={}", pieces.len());
-        // Made small first: two that fade into each other are then little work.
+        let mut graph = format!("[0:v]fps={rate},split={}", pieces.len());
         graph += &(0..pieces.len()).map(|n| format!("[i{n}]")).collect::<String>();
-        let mut put = self.put_together(&pieces, Some(rate), false);
+        let mut put = self.put_together(&pieces, Some(Canvas { of, since: at, size, how: "bilinear", rate }), false);
         for n in 0..pieces.len() {
             put = put.replacen("[0:v]", &format!("[i{n}]"), 1);
         }
@@ -546,6 +559,9 @@ fn tempo(speed: f64) -> String {
 /// A name for what is made: the clip's, and what was done to it.
 pub fn name(clip: &str, edit: &Edit, of: &Source) -> String {
     let mut name = clip.to_string();
+    if edit.frame.shape != 0 {
+        name += &format!(" {}", SHAPES[edit.frame.shape as usize % SHAPES.len()].0.replace(':', "x"));
+    }
     if let Some(h) = edit.height {
         name += &format!(" {h}p");
     }

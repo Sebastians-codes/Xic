@@ -35,7 +35,7 @@ impl Head {
 
 /// Whether that is on the timeline.
 pub fn is_timeline(act: Act) -> bool {
-    matches!(act, Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_) | Act::Lane(_) | Act::Corner(_) | Act::PartStart | Act::PartEnd | Act::Roll | Act::RollEnd(_))
+    matches!(act, Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_) | Act::Lane(_) | Act::Corner(_) | Act::PartStart | Act::PartEnd | Act::Blocks | Act::Block(_) | Act::BlockEnd(..) | Act::Roll | Act::RollEnd(_))
 }
 
 impl Panel {
@@ -51,7 +51,7 @@ impl Panel {
 
     /// Whether there is a timeline to be seen.
     pub(super) fn has_timeline(&self) -> bool {
-        self.large || matches!(self.tab, Tab::Edit | Tab::Sound)
+        self.large || self.tab.edits()
     }
 
     /// `steps` closer, or further away, with `at` where it is seen now.
@@ -281,7 +281,7 @@ mod tests {
     /// On its Edit tab, showing 10 to 16 of its 30 seconds.
     fn close() -> AppState {
         let mut app = app(2);
-        app.xlip_act(Act::Tab(1));
+        app.xlip_act(Tab::Edit.act());
         let p = panel(&mut app);
         (p.at, p.seek, p.strip) = (12.0, None, (1008, 100));
         p.roll.put(Span(10.0, 16.0), OF.length);
@@ -397,7 +397,7 @@ mod tests {
         panel(&mut app).roll = Roll::default();
         assert!(!panel(&mut app).rolls());
         panel(&mut app).roll.put(Span(10.0, 16.0), OF.length);
-        app.xlip_act(Act::Tab(0));
+        app.xlip_act(Tab::Clips.act());
         assert!(!panel(&mut app).rolls(), "there is no timeline");
     }
 

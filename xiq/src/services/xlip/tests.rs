@@ -264,7 +264,7 @@ fn sides_of_a_cut_meet_in_every_way_and_the_ends_are_black() {
         assert!(light(0.0) == 0 && light(made.length - 0.06) * 5 < light(1.0), "{way:?}");
         // Played from just before the cut, it lasts as long as it should.
         let mut play = command("ffmpeg");
-        play.args(edit.playing(&path, 1.0, (64, 40), PLAY_RATE));
+        play.args(edit.playing(&path, &of, 1.0, (64, 40), PLAY_RATE));
         let shown = output(play).unwrap().len() as f64 / (64.0 * 40.0 * 4.0) / PLAY_RATE as f64;
         let mut hear = command("ffmpeg");
         hear.args(edit.hearing(&path, 1.0, 1));
@@ -272,6 +272,56 @@ fn sides_of_a_cut_meet_in_every_way_and_the_ends_are_black() {
         let left = 2.5 - if way == join::Way::Cut { 0.0 } else { join::fitting(0.5, 0.5, 0.5) };
         assert!((shown - left).abs() < 0.12 && (heard - left).abs() < 0.12, "{way:?}: {shown} {heard} {left}");
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// How much of a small picture's middle row is red, 0 to 1, where the rest is
+/// blue.
+fn red(picture: &[u8], (w, h): (usize, usize)) -> f64 {
+    let row = &picture[w * 4 * (h / 2)..][..w * 4];
+    row.as_chunks::<4>().0.iter().filter(|c| c[2] > c[0]).count() as f64 / w as f64
+}
+
+#[test]
+fn a_copy_shows_what_is_in_the_frame_and_goes_closer_as_it_plays() {
+    let dir = dir("frame");
+    let path = dir.join("two 2026-12-24 09-05-07.mp4");
+    let mut two = command("ffmpeg");
+    two.args(["-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x400:r=60:d=3", "-f", "lavfi", "-i", "color=blue:s=320x400:r=60:d=3"]);
+    two.args(["-filter_complex", "hstack", "-c:v", "libx264", "-preset", "ultrafast", "-g", "30"]).arg(&path);
+    assert!(two.status().unwrap().success());
+    let of = probe(&path).unwrap();
+    let mut edit = Edit::none(&of);
+    (edit.frame.shape, edit.frame.x) = (3, 0.6);
+    edit.zooms = vec![frame::Zoom { from: 1.0, to: 2.5, x: 0.0, y: 0.5, by: 2.0, ease: 4 }];
+    // A cut and a speed of its own do not put it out of step.
+    edit.cut(0.2, 0.7);
+    edit.pace(1.5, 2.5, 0.5);
+    let to = dir.join("a.mp4");
+    let made = make(&path, &edit, &to);
+    assert_eq!((made.w, made.h), (400, 400));
+    let small = (40, 40);
+    let mut play = command("ffmpeg");
+    play.args(edit.playing(&path, &of, 0.0, (40, 40), PLAY_RATE));
+    let played = output(play).unwrap();
+    for shown in [0.05, 0.4, 0.6, 0.7, 0.8, 1.5, 2.5, 2.7, 2.9, 3.2] {
+        let at = edit.place(0.0, shown).unwrap();
+        let area = edit.seen(&of, at);
+        let wanted = ((320.0 - area.x) / area.w).clamp(0.0, 1.0);
+        let copy = red(&still(&to, shown, (40, 40)).unwrap(), small);
+        let play = red(&played[(shown * PLAY_RATE as f64) as usize * 40 * 40 * 4..][..40 * 40 * 4], small);
+        let alone = output(one_picture(&path, at, &edit.show(&of, (at, at), (40, 40), "bilinear", "n")[1..])).unwrap();
+        // (A picture early or late while it moves.)
+        let near = |a: f64, by: f64| (a - wanted).abs() <= by;
+        assert!(near(copy, 0.1) && near(play, 0.1) && near(red(&alone, small), 0.05), "{shown}: {wanted} {copy} {play}");
+    }
+    // All of it in a tall picture: something of it above, too.
+    (edit.frame, edit.zooms) = (frame::Frame { shape: 2, whole: true, ..Default::default() }, Vec::new());
+    let tall = make(&path, &edit, &dir.join("b.mp4"));
+    assert_eq!((tall.w, tall.h), (226, 400));
+    let picture = still(&dir.join("b.mp4"), 0.1, (28, 50)).unwrap();
+    let light = |y: usize, x: usize| picture[(y * 28 + x) * 4..][..3].iter().map(|&b| b as u32).sum::<u32>();
+    assert!((red(&picture, (28, 50)) - 0.5).abs() < 0.1 && light(4, 4) > 60 && light(4, 4) < light(25, 4));
     let _ = std::fs::remove_dir_all(dir);
 }
 

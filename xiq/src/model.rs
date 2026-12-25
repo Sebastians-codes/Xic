@@ -188,6 +188,21 @@ pub enum ClipAct {
     Zoom(bool),
     Closer,
     All,
+    /// The shape of the copy, one of `frame::SHAPES`; all of the picture in
+    /// it; the frame closer, and how long a part takes to get there.
+    Shape(u8),
+    Whole,
+    FrameBy(bool),
+    Ease(bool),
+    /// The frame on the picture, and its corners, from the left top on round.
+    Frame,
+    FrameCorner(u8),
+    /// What comes and goes, on its lane: a free place there, one of them, its
+    /// start or end, and the one picked taken out.
+    Blocks,
+    Block(u8),
+    BlockEnd(u8, bool),
+    BlockGone,
     /// The bar under the strip: the part that is shown, and its start or end.
     Roll,
     RollEnd(bool),

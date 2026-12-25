@@ -10,20 +10,33 @@ pub enum Tab {
     #[default]
     Clips,
     Edit,
+    /// What of the picture is seen, and where it goes closer.
+    Picture,
     Sound,
     /// Under the gear: about no clip.
     Recorder,
 }
 
-pub const TABS: [Tab; 4] = [Tab::Clips, Tab::Edit, Tab::Sound, Tab::Recorder];
-/// What the gear shows.
-pub const GEAR: u8 = 3;
+pub const TABS: [Tab; 5] = [Tab::Clips, Tab::Edit, Tab::Picture, Tab::Sound, Tab::Recorder];
 
 impl Tab {
+    fn place(self) -> usize {
+        TABS.iter().position(|t| *t == self).unwrap_or(0)
+    }
+
+    /// What shows it.
+    pub fn act(self) -> Act {
+        Act::Tab(self.place() as u8)
+    }
+
+    /// A clip is edited there, on its timeline.
+    pub fn edits(self) -> bool {
+        !matches!(self, Tab::Clips | Tab::Recorder)
+    }
+
     /// The one `by` further, round and round.
     pub fn next(self, by: isize) -> Tab {
-        let at = TABS.iter().position(|t| *t == self).unwrap_or(0) as isize;
-        TABS[(at + by).rem_euclid(TABS.len() as isize) as usize]
+        TABS[(self.place() as isize + by).rem_euclid(TABS.len() as isize) as usize]
     }
 
     fn label(self, p: &Panel) -> String {
@@ -31,6 +44,7 @@ impl Tab {
             Tab::Clips if p.clips.len() > 1 => format!("Clips  {}", p.clips.len()),
             Tab::Clips => "Clips".into(),
             Tab::Edit => "Edit".into(),
+            Tab::Picture => "Picture".into(),
             Tab::Sound => "Sound".into(),
             Tab::Recorder => "Settings".into(),
         }
@@ -41,12 +55,12 @@ impl Tab {
 /// changes back.
 pub fn bar(page: &mut Page, p: &Panel, r: Rect) {
     let mut x = r.x;
-    for (k, tab) in TABS.into_iter().enumerate().filter(|t| t.1 != Tab::Recorder) {
+    for tab in TABS.into_iter().filter(|t| *t != Tab::Recorder) {
         let label = tab.label(p);
         let w = page.fonts.measure(Family::Sans, &label, 14.0, 0.0) + 34;
         let at = Rect::new(x, r.y, w, r.h);
         x += w + 6;
-        let act = Act::Tab(k as u8);
+        let act = tab.act();
         let on = tab == p.tab;
         if on || page.over(act) {
             page.panel(at, if on { N::press_tint() } else { N::hover_tint() }, r.h as f32 / 2.0);
@@ -55,7 +69,7 @@ pub fn bar(page: &mut Page, p: &Panel, r: Rect) {
         page.hit(at, at, act);
     }
     let gear = Rect::new(r.right() - r.h, r.y, r.h, r.h);
-    let act = Act::Tab(GEAR);
+    let act = Tab::Recorder.act();
     let on = p.tab == Tab::Recorder;
     if on || page.over(act) {
         page.panel(gear, if on { N::press_tint() } else { N::hover_tint() }, r.h as f32 / 2.0);
@@ -63,7 +77,7 @@ pub fn bar(page: &mut Page, p: &Panel, r: Rect) {
     let color = if on || page.over(act) { N::fg() } else { N::dim() };
     page.items.push(Item::Icon { rect: Rect::new(gear.x + 8, gear.y + 8, 16, 16), icon: Icon::Gear, color });
     page.hit(gear, gear, act);
-    if !matches!(p.tab, Tab::Edit | Tab::Sound) {
+    if !p.tab.edits() {
         return;
     }
     let mut x = gear.x - 8;

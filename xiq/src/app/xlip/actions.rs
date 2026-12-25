@@ -4,6 +4,7 @@
 use super::mixer::Picked;
 use super::view::{Page, Shape};
 use super::*;
+use crate::services::xlip::frame::SHAPES;
 use crate::ui::scene::HAlign;
 
 const GAP: u32 = 6;
@@ -54,9 +55,42 @@ fn row(page: &mut Page, things: Vec<Thing>, r: Rect) -> u32 {
     x
 }
 
+fn times(by: f64) -> String {
+    format!("{:.2}\u{d7}", by)
+}
+
+/// The shape of all of the clip.
+fn framed<'a>(edit: &Edit) -> Vec<Thing<'a>> {
+    let shapes: Vec<_> = SHAPES.iter().enumerate().map(|(k, s)| (s.0.to_string(), Some(Act::Shape(k as u8)))).collect();
+    let on = edit.frame.shape as usize;
+    let mut things: Vec<Thing> = vec![(shapes.len() as u32 * 70, Box::new(move |page, r| page.choices(r, &shapes, Some(on))))];
+    if on != 0 {
+        things.push(button(136, "Blur around it", Act::Whole, edit.frame.whole));
+    }
+    if !edit.is_whole() {
+        things.push(stepper(190, "CLOSER", times(edit.frame.by), Act::FrameBy));
+    }
+    things
+}
+
 pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     let edit = p.edit(of);
     let r = shape.actions;
+    let inner = Rect::new(r.x, r.y + 4, r.w, r.h - 8);
+    if p.tab == Tab::Picture {
+        if let Some((k, (from, to))) = p.picked_span(of) {
+            let zoom = edit.zooms[k];
+            let things = vec![
+                text(NAME, format!("{:.1} s closer", to - from)),
+                stepper(118, "", times(zoom.by), Act::FrameBy),
+                stepper(160, "GENTLY", tenths(zoom.ease), Act::Ease),
+                button(80, "Remove", Act::BlockGone, false),
+            ];
+            return over(page, things, shape.part(of, from, to), r);
+        }
+        row(page, framed(&edit), inner);
+        return;
+    }
     if let Some(q) = p.part.filter(|_| p.tab == Tab::Sound) {
         return over(page, lane(p, &edit, of, q), shape.part(of, q.from, q.to), r);
     }
@@ -75,7 +109,6 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         ];
         return over(page, things, shape.part(of, cut.from, cut.to), r);
     }
-    let inner = Rect::new(r.x, r.y + 4, r.w, r.h - 8);
     if p.tab == Tab::Sound {
         return page.text(inner, "Drag over a lane to mute, raise or fade just that part", N::dim(), 13.0, HAlign::Left);
     }

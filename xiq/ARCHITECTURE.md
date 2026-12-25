@@ -503,6 +503,17 @@ a moment of the edit is from. The player, the copy and the length shown all go
 by the same pieces (`Edit::joined`). A transition takes at most 45% of the
 shorter side, as each part may have one at either end.
 
+What of the picture is seen is worked out in one place (`services/xlip/
+frame.rs`, `Edit::seen`): a `Frame` for all of the clip, its shape among that,
+and `Zoom`s, parts that go closer to a place and back. The same sums draw the
+frame on the Picture tab, make the player's pictures and tell ffmpeg; its graph
+works out each picture only where the frame moves. Everything there is in the
+clip's own time, before cuts and speeds. On that tab the player has the whole
+picture with the frame on it, elsewhere what the copy will show
+(`Panel::to_play`). What comes and goes stands on a lane under the strip
+(`app/xlip/blocks.rs`), whose `Sort` says what that is; the lane knows only
+from where to where each is.
+
 A clip is never changed: what is done to it is an `Edit`, applied by ffmpeg to
 a copy in `Videos/Clips/Shared`. A clip that many are heard in, or whose sound
 is as it was recorded (PCM, which browsers do not play), is never shared

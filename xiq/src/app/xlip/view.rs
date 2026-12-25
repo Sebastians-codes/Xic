@@ -58,6 +58,9 @@ pub struct Shape {
     pub actions: Rect,
     pub ruler: Rect,
     pub strip: Rect,
+    /// Under it what comes and goes, where a tab has that; of no height
+    /// elsewhere.
+    pub lane: Rect,
     /// Which part of the clip that is, to be pulled along.
     pub roll: Rect,
     pub tools: Rect,
@@ -69,6 +72,8 @@ pub struct Shape {
 
 /// The strip at the size the clips and the editor are usually given.
 pub const STRIP: (u32, u32) = (1008, 100);
+/// And the lane under it, which it makes room for.
+const LANE: u32 = 30;
 /// How high the bar under it is that shows which part of the clip that is.
 const ROLL: u32 = 6;
 /// How high it is with the smallest player to edit with, which is 420.
@@ -117,8 +122,13 @@ impl Shape {
             Tab::Sound => Rect::new(x + mixer::HEAD, lanes.y - 14 - THIN, inner - mixer::HEAD, THIN),
             _ => {
                 let h = STRIP.1 * inner / STRIP.0;
-                Rect::new(x, tools.y - 22 - h, inner, h)
+                let lane = if tab.sort().is_some() { LANE + 6 } else { 0 };
+                Rect::new(x, tools.y - 22 - h, inner, h - lane)
             }
+        };
+        let lane = match tab.sort() {
+            Some(_) => Rect::new(x, strip.bottom() + 6, inner, LANE),
+            None => Rect::new(x, strip.bottom(), inner, 0),
         };
         let ruler = Rect::new(strip.x, strip.y - 4 - RULER, strip.w, RULER);
         let actions = Rect::new(x, ruler.y - 10 - ACTIONS, inner, ACTIONS);
@@ -129,7 +139,7 @@ impl Shape {
                 let player = Rect::new(body.right() - w, TOP, w, wide(w));
                 (player, Rect::new(player.x, player.bottom() + 16, w, body.bottom() - player.bottom() - 16))
             }
-            Tab::Edit | Tab::Sound => {
+            Tab::Edit | Tab::Picture | Tab::Sound => {
                 let high = (actions.y - 14 - TOP).min(wide(edit_w));
                 let w = (high * 8 / 5).min(edit_w);
                 (Rect::new(x, TOP, w, high), Rect::new(x + w + 24, TOP, inner - w - 24, high))
@@ -141,7 +151,8 @@ impl Shape {
             _ => body,
         };
         let below = if tab == Tab::Sound { lanes.y } else { tools.y };
-        Shape { w, h, player, column, actions, ruler, strip, roll: under(strip, below), tools, content, span: None }
+        let last = if lane.h > 0 { lane } else { strip };
+        Shape { w, h, player, column, actions, ruler, strip, lane, roll: under(last, below), tools, content, span: None }
     }
 
     /// Where the player is to watch in: above the strip, which goes down.
@@ -168,10 +179,10 @@ impl Shape {
         Rect::new(x(a), r.y, x(b).saturating_sub(x(a)), r.h)
     }
 
-    /// The clip's picture in the player, in its own shape.
-    pub fn picture(&self, of: &Source, large: bool) -> Rect {
+    /// A picture of that size in the player, in its own shape.
+    pub fn picture(&self, size: (u32, u32), large: bool) -> Rect {
         let r = if large { self.large() } else { self.player };
-        let (w, h) = fit((of.w, of.h), (r.w, r.h));
+        let (w, h) = fit(size, (r.w, r.h));
         Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
     }
 }
@@ -352,7 +363,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
     if p.large && p.source().is_some() {
         player(&mut page, p, &shape);
         let (strip_at, roll) = shape.large_strip();
-        strip(&mut page, p, &Shape { strip: strip_at, roll, ..shape });
+        strip(&mut page, p, &Shape { strip: strip_at, roll, lane: Rect { h: 0, ..shape.lane }, ..shape });
         tabs::tools(&mut page, p, shape.tools);
         return (page.items, page.hits);
     }
@@ -363,7 +374,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
             recorder::draw(&mut page, p, rules, rec, shape.content);
             return (page.items, page.hits);
         }
-        Tab::Edit | Tab::Sound => {}
+        Tab::Edit | Tab::Picture | Tab::Sound => {}
     }
     if p.clips.is_empty() {
         if p.tab != Tab::Clips {
@@ -380,6 +391,9 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
     tabs::tools(&mut page, p, shape.tools);
     let Some(of) = p.source() else { return (page.items, page.hits) };
     actions::draw(&mut page, p, &of, &shape);
+    if shape.lane.h > 0 {
+        blocks::draw(&mut page, p, &of, &shape);
+    }
     if p.tab == Tab::Sound {
         let r = shape.content;
         if of.tracks.is_empty() {
@@ -392,7 +406,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
         page.choices(at, &all, Some(mixer::chosen(&p.edit(&of))).filter(|&k| k < 2));
         mixer::lanes(&mut page, p, &of, &shape, (r.y, r.bottom()));
     }
-    let bottom = if p.tab == Tab::Sound { shape.content.bottom() } else { shape.strip.bottom() + 4 };
+    let bottom = if p.tab == Tab::Sound { shape.content.bottom() } else { shape.strip.bottom().max(shape.lane.bottom()) + 4 };
     if let Some(at) = p.skim.at().filter(|at| shape.span(&of).holds(*at)) {
         skimmed(&mut page, at, &of, &shape, bottom);
     }
@@ -453,15 +467,16 @@ fn ruler(page: &mut Page, of: &Source, shape: &Shape) {
 
 fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     let source = p.source();
-    let r = source.as_ref().map_or(shape.player, |of| shape.picture(of, p.large));
+    let r = source.as_ref().map_or(shape.player, |of| shape.picture(p.pictured(of), p.large));
     let still = p.clips.get(p.sel).and_then(|c| p.found.get(&c.path)).and_then(|f| f.as_ref());
     match (p.skim.frame().or(p.frame.as_ref()), still) {
         (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: *w, sh: *h, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         (None, Some((_, px))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         _ => page.panel(r, N::hover_tint(), 12.0),
     }
-    if source.is_none() {
-        return;
+    let Some(of) = source else { return };
+    if p.frames() {
+        return framing::draw(page, p, &of, r);
     }
     let over = page.over(Act::Player);
     if !p.playing || over {
@@ -592,7 +607,7 @@ fn roll(page: &mut Page, of: &Source, shape: &Shape, now: f64) {
     let far = |t: f64| r.x + (t / of.length * r.w as f64).round() as u32;
     // All the room there is: a bar so thin is hard to hit. (Clear of what is
     // pulled on the strip.)
-    let room = r.y - shape.strip.bottom() - 4;
+    let room = r.y - shape.strip.bottom().max(shape.lane.bottom()) - 4;
     let area = |x: u32, w: u32| Rect::new(x, r.y - room, w, r.h + 2 * room);
     page.panel(r, N::track(), r.h as f32 / 2.0);
     // Never too small to be taken hold of.

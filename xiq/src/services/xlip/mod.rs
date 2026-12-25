@@ -4,6 +4,7 @@
 
 pub mod edit;
 pub mod film;
+pub mod frame;
 pub mod join;
 pub mod keep;
 pub mod sound;
@@ -162,10 +163,14 @@ fn still(path: &Path, at: f64, size: (u32, u32)) -> Option<Vec<u8>> {
 }
 
 fn one_still(path: &Path, at: f64, (w, h): (u32, u32)) -> Command {
+    one_picture(path, at, &format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h}"))
+}
+
+/// The picture at `at` as `filter` makes it.
+fn one_picture(path: &Path, at: f64, filter: &str) -> Command {
     let mut ask = command("ffmpeg");
     ask.args(["-nostdin", "-loglevel", "error", "-ss", &format!("{at:.3}"), "-i"]).arg(path);
-    let fit = format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h}");
-    ask.args(["-frames:v", "1", "-vf", &fit, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
+    ask.args(["-frames:v", "1", "-vf", filter, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
     ask
 }
 
@@ -426,13 +431,16 @@ fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains,
     let still_wanted = || stage.wants(turn);
     if only_one {
         let whole = |b: &Vec<u8>| b.len() == (size.0 * size.1 * 4) as usize;
-        if let Some(px) = stage.output(turn, one_still(&path, at, size)).filter(whole) {
+        // Of what is seen then, in the shape of `size`.
+        let seen = edit.show(&of, (at, at), size, "bilinear", "n");
+        let seen = if seen.is_empty() { ",null".into() } else { seen };
+        if let Some(px) = stage.output(turn, one_picture(&path, at, &seen[1..])).filter(whole) {
             tell.say(Done::Frame { turn, at, px: Arc::new(pixels(&px)) });
         }
         return;
     }
     let mut command = command("ffmpeg");
-    command.args(edit.playing(&path, at, size, PLAY_RATE)).stdout(Stdio::piped());
+    command.args(edit.playing(&path, &of, at, size, PLAY_RATE)).stdout(Stdio::piped());
     if let Some(pictures) = stage.start(turn, command) {
         let player = if quiet { None } else { Player::new(stage, turn, &path, &edit, &of, at) };
         std::thread::scope(|threads| {

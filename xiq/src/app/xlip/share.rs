@@ -2,7 +2,7 @@
 //! be, and the button that makes and copies it. What xlip asks or says is
 //! there too, where the eye is. Pure.
 
-use super::view::{fit, size, title, Page};
+use super::view::{size, title, Page};
 use super::*;
 use crate::services::xlip::keep::days_left;
 use crate::ui::render::path::Icon;
@@ -43,7 +43,7 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
         return;
     }
     // From the clips it is a press to the editor.
-    let edits = (p.tab == Tab::Clips).then_some(("Edit", Act::Tab(1)));
+    let edits = (p.tab == Tab::Clips).then_some(("Edit", Tab::Edit.act()));
     let all: Vec<_> = edits.into_iter().chain([("Save file", Act::Make), ("Rename", Act::Rename), ("Delete", Act::Delete)]).collect();
     let each = (foot.w + 8) / all.len() as u32;
     for (k, (label, act)) in all.into_iter().enumerate() {
@@ -155,7 +155,7 @@ fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: 
     // From small to as it was recorded.
     let sizes = HEIGHTS.len() + 1;
     let act_of = |k: usize| Act::Height(if k + 1 == sizes { 0 } else { (sizes - 1 - k) as u8 });
-    let had = |k: usize| k + 1 == sizes || HEIGHTS[sizes - 2 - k] < of.h;
+    let had = |k: usize| k + 1 == sizes || HEIGHTS[sizes - 2 - k] < edit.lines(of);
     let size_now = edit.height.and_then(|h| HEIGHTS.iter().position(|x| *x == h)).map_or(sizes - 1, |k| sizes - 2 - k);
     let picture = edit.height.map_or("as recorded".into(), |h| format!("{h}p"));
     let rate_now = RATES.iter().position(|r| *r == edit.rate).unwrap_or(0);
@@ -186,8 +186,7 @@ fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: 
             y + 30
         }
     };
-    let height = edit.height.unwrap_or(of.h).min(of.h);
-    let (w, h) = if height == of.h { (of.w, of.h) } else { fit((of.w, of.h), (u32::MAX, height)) };
+    let (w, h) = edit.size(of);
     if !tall && p.typing {
         return page.text(Rect::new(r.x, y + 2, r.w, 18), &whom, N::dim(), 12.0, HAlign::Left);
     }
