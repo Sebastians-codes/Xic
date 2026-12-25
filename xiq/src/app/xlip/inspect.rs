@@ -175,6 +175,7 @@ fn whole(l: &mut Lines, edit: &Edit, of: &Source) {
     l.hint("Click a part, or drag over the video,");
     l.hint("to change just that. B splits it.");
     l.hint("A track's sound is changed the same way.");
+    l.hint("Press ? for all the keys.");
 }
 
 fn part(l: &mut Lines, edit: &Edit, of: &Source, (a, b): (f64, f64)) {

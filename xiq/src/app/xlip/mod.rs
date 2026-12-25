@@ -14,6 +14,7 @@ mod framing;
 mod gallery;
 mod inspect;
 mod joining;
+mod keys;
 mod mixer;
 mod moving;
 mod music;
@@ -204,6 +205,8 @@ pub struct Panel {
     works: Works,
     /// Counts what the user does: presses, keys.
     deed: u64,
+    /// What the keys do is shown, in place of all else.
+    keys: bool,
     /// What the wheel is turned over; all of that is one deed.
     wheeled: Option<Act>,
     /// The picture the player shows, and its size.
@@ -315,6 +318,7 @@ impl Panel {
             heard: Default::default(),
             adding: None,
             choosing: None,
+            keys: false,
             hold: None,
             typed: String::new(),
             typing: false,
@@ -1168,6 +1172,7 @@ impl AppState {
     /// Shows `tab`, its player with pictures of its own size.
     fn show_tab(&mut self, tab: Tab) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
+        p.keys = false;
         if p.tab == tab {
             p.adding = None;
             return;
@@ -1763,6 +1768,7 @@ impl AppState {
             Act::Days(up) => self.set_rules(Rules { days: stepped(&DAYS, rules.days, up), ..rules }),
             Act::Gigabytes(up) => self.set_rules(Rules { gigabytes: stepped(&GIGABYTES, rules.gigabytes, up), ..rules }),
             Act::Crop | Act::AddZoom | Act::Shape(_) | Act::Whole | Act::FrameBy(_) | Act::Ease(_) | Act::BlockGone => self.frame_act(act),
+            Act::Keys => self.show_keys(),
             Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice | Act::Even => self.join_act(act),
             Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) => self.text_act(act),
             Act::AddMusic | Act::NoMusic | Act::Song(_) | Act::Listen(_) | Act::SongLevel(_) | Act::SongSkip(_) | Act::SongFade(_) | Act::SongBeats(_) => self.song_act(act),
@@ -2078,7 +2084,7 @@ impl AppState {
             self.answer(key == Key::Enter);
             return self.dirty_xlip();
         }
-        if self.writing_key(&key) || self.choosing_key(&key) || self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
+        if self.writing_key(&key) || self.choosing_key(&key) || self.sheet_key(&key) || self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
             return self.dirty_xlip();
         }
         let Some(p) = self.xlip.panel.as_mut() else { return };

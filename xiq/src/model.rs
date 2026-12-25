@@ -268,6 +268,8 @@ pub enum ClipAct {
     RollEnd(bool),
     /// One of `tabs::TABS`.
     Tab(u8),
+    /// All that the keys do.
+    Keys,
     /// One of `mixer::quick`'s choices of the sound.
     Quick(u8),
     /// A track, on or off; and picked.

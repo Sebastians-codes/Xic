@@ -32,7 +32,7 @@ STAR, YES, SAVE = at(1215, 346), at(1130, 672), at(978, 717)
 # Beside the editor's player: with nothing picked, with a cut, and with the
 # frame of the whole.
 TWICE_AS_FAST, FADE, TALL = at(1168, 138), at(1032, 138), at(1088, 138)
-UNDO, REDO = at(982, 40), at(1052, 40)
+UNDO, REDO = at(946, 40), at(1016, 40)
 # Under the gear.
 RECORD, KEY, MORE_DAYS, YES_RULE = at(912, 133), at(847, 179), at(920, 517), at(719, 644)
 RECORD_NOW = at(672, 409)

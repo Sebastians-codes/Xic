@@ -647,6 +647,10 @@ and comes back after. During a drag xic leaves the keyboard with the panel: the
 window under it would else be told of the clipboard in the middle of the drag,
 at which foot crashes.
 
+What the keys do is on a page of its own (`app/xlip/keys.rs`), shown by `?` and
+the button beside the gear. A key that is added goes into its table, too: a test
+presses each that is named there and wants to see something change.
+
 A copy's exact size (`share.rs`) is stepped or typed after a press on it, which
 takes the keys (`Panel::typing`); without that press digits set it too.
 The words on xic's panel that asks what to record are `app/titles.rs`'s, as

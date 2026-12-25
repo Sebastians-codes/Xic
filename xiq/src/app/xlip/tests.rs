@@ -501,6 +501,7 @@ fn a_file_is_named_as_other_programs_read_it() {
 /// XIQ_BARE: with nothing done to the clip; XIQ_JOIN: the others come after it.
 /// XIQ_SPAN=from-to: what of it the timeline shows, in seconds. XIQ_SKIM: where
 /// the pointer is, over what XIQ_OVER says (`text`, `zoom`, `music`, `meet`).
+/// XIQ_KEYS: what the keys do.
 /// XIQ_PLACES: say where all is that can be pressed, for `xic/scripts/xlip.py`.
 #[test]
 #[ignore]
@@ -631,6 +632,7 @@ fn xlip_preview() {
         p.pos.set(down);
     }
     p.large = set("XIQ_LARGE").is_some();
+    p.keys = set("XIQ_KEYS").is_some();
     let over = match set("XIQ_OVER").as_deref() {
         Some("text") => Some(Act::Blocks(Sort::Texts)),
         Some("zoom") => Some(Act::Blocks(Sort::Zooms)),
@@ -745,6 +747,13 @@ pub(super) fn mixing(tracks: usize) -> (AppState, Source) {
 pub(super) fn drawn(app: &AppState, sw: u32) -> Vec<Hit> {
     let p = app.xlip.panel.as_ref().unwrap();
     layout(p, Rules::default(), Some(&recorder()), p.shape((sw, 1200), &Panels::default()), None, &fonts(), 0).1
+}
+
+/// All that is written on it.
+pub(super) fn texts(app: &AppState, sw: u32) -> Vec<String> {
+    let p = app.xlip.panel.as_ref().unwrap();
+    let items = layout(p, Rules::default(), Some(&recorder()), p.shape((sw, 1200), &Panels::default()), None, &fonts(), 0).0;
+    items.into_iter().filter_map(|i| if let crate::ui::scene::Item::Text { text, .. } = i { Some(text.to_string()) } else { None }).collect()
 }
 
 pub(super) fn hit(app: &AppState, act: Act) -> Hit {

@@ -73,10 +73,17 @@ pub fn bar(page: &mut Page, p: &Panel, r: Rect) {
     let color = if on || page.over(act) { N::fg() } else { N::dim() };
     page.items.push(Item::Icon { rect: Rect::new(gear.x + 8, gear.y + 8, 16, 16), icon: Icon::Gear, color });
     page.hit(gear, gear, act);
-    if !p.tab.edits() || p.clips.is_empty() {
+    let keys = Rect { x: gear.x - 4 - r.h, ..gear };
+    let on = p.keys || page.over(Act::Keys);
+    if on {
+        page.panel(keys, if p.keys { N::press_tint() } else { N::hover_tint() }, r.h as f32 / 2.0);
+    }
+    page.text(keys, "?", if on { N::fg() } else { N::dim() }, 16.0, HAlign::Center);
+    page.hit(keys, keys, Act::Keys);
+    if !p.tab.edits() || p.clips.is_empty() || p.keys {
         return;
     }
-    let mut end = gear.x - 8;
+    let mut end = keys.x - 8;
     let edited = p.source().is_some_and(|of| !p.edit(&of).is_none(&of));
     for (label, w, act, can) in [("Start over", 92, Act::Reset, edited), ("Redo", 64, Act::Redo, p.can_undo(false)), ("Undo", 64, Act::Undo, p.can_undo(true))] {
         end -= w + 6;

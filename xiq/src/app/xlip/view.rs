@@ -388,7 +388,7 @@ impl Page<'_> {
 pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
     let shape = Shape { span: p.roll.part(), ..shape };
     let mut page = Page { items: Vec::new(), hits: Vec::new(), hover, fonts };
-    if let (true, Some(of)) = (p.large, p.source()) {
+    if let (true, false, Some(of)) = (p.large, p.keys, p.source()) {
         let shape = shape.large();
         player(&mut page, p, &shape);
         timeline::strip(&mut page, p, &of, &shape);
@@ -396,6 +396,10 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
         return (page.items, page.hits);
     }
     tabs::bar(&mut page, p, Rect::new(shape.tools.x, PAD, shape.tools.w, BAR));
+    if p.keys {
+        keys::draw(&mut page, Rect::new(shape.tools.x, TOP, shape.tools.w, shape.roll.bottom() - TOP));
+        return (page.items, page.hits);
+    }
     match p.tab {
         Tab::Recorder => {
             recorder::draw(&mut page, p, rules, rec, shape.content);
