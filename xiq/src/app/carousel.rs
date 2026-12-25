@@ -586,7 +586,7 @@ impl AppState {
         // re-rasterizing the whole droplet each frame.
         let frame = c.frame(&stand);
         let band = Rect::new(body.x, body.y + frame.glow.y, body.w, frame.glow.h);
-        let glide_only = drawn && !rolls && ext > 0.999 && c.moves();
+        let glide_only = drawn && !rolls && ext > 0.999 && c.moves() && !d.surf.prev_items.is_empty();
         let changed = if rolls || !drawn {
             None
         } else if glide_only {

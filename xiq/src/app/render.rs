@@ -132,6 +132,12 @@ impl AppState {
             for (k, d) in self.outs[i].drops.iter_mut().enumerate() {
                 d.surf.scale = if k == wall { 1.0 } else { s };
             }
+            // (An applet may be without the border, and sees to it itself.)
+            let deco = N::chrome_deco();
+            self.outs[i].bar.redecorate(deco);
+            for kind in [Kind::Carousel, Kind::Xlip, Kind::Settings, Kind::Dock, Kind::Notifs, Kind::Menu, Kind::Launcher] {
+                self.outs[i].drop_mut(kind).surf.redecorate(deco);
+            }
             if self.outs[i].bar.ready() {
                 self.render_bar(i, qh);
             }

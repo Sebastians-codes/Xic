@@ -438,6 +438,16 @@ impl Surf {
         self.input = None;
     }
 
+    /// The theme's border and shadow are `deco` now. What was drawn with
+    /// others is drawn anew, all of it: they are in no display list, so that
+    /// nothing would seem to have changed.
+    pub(super) fn redecorate(&mut self, deco: crate::ui::render::deco::Deco) {
+        if !self.prev_items.is_empty() && self.deco.deco() != deco {
+            self.prev_items.clear();
+            self.change = Change::Full;
+        }
+    }
+
     /// The blur region for `shapes` drawn on a `w`×`h` surface: traced from
     /// their real coverage (fillets and flares included), so the frost
     /// follows the silhouette exactly. Cached until the shapes change.
@@ -776,6 +786,22 @@ impl Out {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_border_draws_a_surface_anew_and_the_same_one_does_not() {
+        use crate::ui::render::deco::Deco;
+        let drawn = || Surf { change: Change::Nothing, prev_items: vec![crate::ui::scene::Item::Pill { x: 0.0, y: 0.0, w: 1.0, h: 1.0, color: [0; 4] }], ..Default::default() };
+        let mut same = drawn();
+        same.redecorate(Deco::default());
+        assert!(same.change == Change::Nothing && !same.prev_items.is_empty());
+        let mut other = drawn();
+        other.redecorate(Deco { shadow: true, ..Default::default() });
+        assert!(other.change == Change::Full && other.prev_items.is_empty());
+        // One that isn't shown has nothing to draw.
+        let mut hidden = Surf { change: Change::Nothing, ..Default::default() };
+        hidden.redecorate(Deco { shadow: true, ..Default::default() });
+        assert!(hidden.change == Change::Nothing);
+    }
 
     #[test]
     fn rounded_regions_follow_the_corners() {

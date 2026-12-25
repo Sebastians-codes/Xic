@@ -336,7 +336,10 @@ the monitor's own while it takes its wallpaper's colours. `accent_solid()` is fo
 working out other colours. When a wallpaper changes, `step_colours` turns them
 over as long as it arrives, and xic is told that time (`colour-fade-ms`) with the
 colours. Both use the same curve (`Tween`'s sine, xic's `fades/tint.rs`): change
-one, change the other.
+one, change the other. The border and shadow are in no display list, so that
+`render` compares them itself (`Surf::redecorate`) and draws a surface anew
+whose border is no longer the theme's. A new kind of surface with one goes in
+the list there.
 
 ## Blur reality (Wayland constraint)
 
