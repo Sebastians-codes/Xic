@@ -76,7 +76,7 @@ impl BarMon {
 
     /// What the file says of a monitor, on top of what holds for all.
     fn read(m: &serde_json::Value, fallback: &BarMon) -> Self {
-        let style = m["style"].as_u64().map_or(STYLE_NOTCH, |s| s.min(2) as u8);
+        let style = m["style"].as_u64().map_or(STYLE_NOTCH, |s| s.min(BAR_STYLES.len() as u64 - 1) as u8);
         Self {
             np: m["now_playing"].as_bool().unwrap_or(true),
             ws_drop: m["ws_droplet"].as_bool().unwrap_or(false),
@@ -107,12 +107,18 @@ impl BarMon {
     }
 }
 
-/// Bar styles: the notch (hides, the clock pill hanging), a full-width bar
-/// and a floating one (always there, tray and status icons in it).
-pub const BAR_STYLES: [&str; 3] = ["Notch", "Full", "Floating"];
+/// Bar styles: the notch (hides, the clock pill hanging) and the classic ones,
+/// which are always there: as wide as the screen, floating, in three floating
+/// pieces, in three that hang from the top edge, with ends that curve down the
+/// screen's sides, and one floating piece as wide as what is in it.
+pub const BAR_STYLES: [&str; 7] = ["Notch", "Full", "Floating", "Islands", "Tabs", "Curved", "Compact"];
 pub const STYLE_NOTCH: u8 = 0;
 pub const STYLE_FULL: u8 = 1;
 pub const STYLE_FLOAT: u8 = 2;
+pub const STYLE_ISLANDS: u8 = 3;
+pub const STYLE_TABS: u8 = 4;
+pub const STYLE_CURVED: u8 = 5;
+pub const STYLE_COMPACT: u8 = 6;
 
 impl Default for BarMon {
     fn default() -> Self {

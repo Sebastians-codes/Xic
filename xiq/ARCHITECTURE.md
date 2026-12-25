@@ -182,7 +182,10 @@ xic (`XIC_NESTED`) nothing of this starts: the host's session sleeps.
 ## A bar's settings
 
 `scale::BarMon`, per monitor in `$XDG_STATE_HOME/xiq/bar.json`: style, size,
-the parts at its sides, and what hangs from it. `Out::bar_size` is what its
+the parts at its sides, and what hangs from it. Its styles (`BAR_STYLES`) are
+the notch and the classic bars of `bar/full.rs`; one of these can be in pieces
+(`Laid::shapes`), and then the pointer goes between them and what opens under
+it stands free below. `Out::bar_size` is what its
 surface is set up for; everything that hangs from the bar's lower edge goes by
 `Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
 dragged about in `arrange.rs`). Tests neither read nor write that file.

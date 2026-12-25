@@ -269,6 +269,17 @@ pub fn fill_side_drop(buf: &mut Buf, edge: f32, top: f32, h: f32, ext: f32, fil:
     }
 }
 
+/// A bar whose lower corners curve down into the sides `r` ends at.
+pub fn fill_curved(buf: &mut Buf, r: Rect, drop: f32, color: [u8; 4]) {
+    let (x0, x1, y0, y) = (r.x as f32, r.right() as f32, r.y as f32, r.bottom() as f32);
+    let d = drop.clamp(0.0, r.w as f32 / 2.0);
+    let mut o: Vec<P> = vec![(x0, y0), (x1, y0), (x1, y + d)];
+    arc(&mut o, (x1 - d, y + d), (x1, y + d), (x1 - d, y), 10);
+    o.push((x0 + d, y));
+    arc(&mut o, (x0 + d, y + d), (x0 + d, y), (x0, y + d), 10);
+    fill_outline(buf, &o, color);
+}
+
 fn droplet_outline(x: f32, y: f32, w: f32, ext: f32, fil: f32, rad: f32) -> Option<Vec<P>> {
     if ext < 0.5 || w < 1.0 {
         return None;

@@ -664,9 +664,14 @@ impl Out {
         self.bar_size.h()
     }
 
+    /// How far down the screen what opens under the bar begins.
+    pub fn hang_y(&self) -> u32 {
+        self.bar_h() + crate::bar::full::free(self.bar_style)
+    }
+
     /// The bar's surface at rest: the bar, and what hangs from it.
     pub fn surface_h(&self) -> u32 {
-        self.bar_h() + crate::config::BUMP_H
+        self.bar_h() + crate::config::BUMP_H.max(crate::bar::full::below(self.bar_style))
     }
 
     pub fn new(output: WlOutput) -> Self {

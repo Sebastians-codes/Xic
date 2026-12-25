@@ -51,6 +51,7 @@ pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
         }
         Item::Droplet { x, y, w, ext, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + ext),
         Item::Card { x, y, w, h, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + h),
+        Item::Curved { rect, drop, .. } => Rect::new(rect.x, rect.y, rect.w, rect.h + drop.ceil() as u32),
         Item::Graph { rect, .. } => *rect,
         Item::Cover { rect, .. } => *rect,
         Item::SideDrop { edge, top, h, ext, fillet, left, .. } => {
@@ -180,6 +181,7 @@ impl<'a> CpuRenderer<'a> {
                 Item::Card { x, y, w, h, fillet, top_radius, radius, color } => {
                     crate::ui::render::path::fill_card(buf, *x, *y, *w, *h, *fillet, *top_radius, *radius, *color)
                 }
+                Item::Curved { rect, drop, color } => crate::ui::render::path::fill_curved(buf, *rect, *drop, *color),
                 Item::Disc { cx, cy, r, angle, size, px, alpha } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size, *alpha),
                 Item::Rays { cx, cy, r0, width, lens, color } => {
                     crate::ui::render::path::fill_rays(buf, *cx, *cy, *r0, *width, lens, *color)
@@ -295,7 +297,7 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
     };
     for it in items {
         match it {
-            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } => r(rect),
+            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } | Item::Curved { rect, .. } => r(rect),
             Item::Notch { bar, bump, .. } => {
                 r(bar);
                 r(bump);
@@ -376,6 +378,10 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 for v in [x, y, w, h, fillet, top_radius, radius] {
                     *v *= s;
                 }
+            }
+            Item::Curved { rect, drop, .. } => {
+                r(rect);
+                *drop *= s;
             }
             Item::Graph { rect, step, shift, .. } => {
                 r(rect);

@@ -199,7 +199,7 @@ fn an_icon_is_lit_while_its_popup_is_open_and_marked_while_that_stays() {
 #[test]
 #[ignore]
 fn bars_preview() {
-    use crate::app::{STYLE_FLOAT, STYLE_FULL, STYLE_NOTCH};
+    use crate::app::{BAR_STYLES, STYLE_FULL, STYLE_NOTCH};
     use crate::bar::{full, notch};
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
     let (w, row) = (1600, 110);
@@ -213,7 +213,7 @@ fn bars_preview() {
     }
     texts.put(Part::Battery, Side::Left, Some(Part::Workspaces));
     let sizes = [Size::default(), Size { width: 80, height: 36, zoom: 85 }, Size { width: 140, height: 60, zoom: 140 }];
-    let rows: Vec<(u8, Size, Parts)> = [STYLE_NOTCH, STYLE_FLOAT, STYLE_FULL].into_iter().flat_map(|style| sizes.map(|s| (style, s, if s.zoom == 100 { Parts::usual(style) } else { texts }))).collect();
+    let rows: Vec<(u8, Size, Parts)> = (0..BAR_STYLES.len() as u8).flat_map(|style| sizes.map(|s| (style, s, if s.zoom == 100 { Parts::usual(style) } else { texts }))).collect();
     let mut fb = crate::ui::render::fb::Framebuf::new(w, row * rows.len() as u32);
     fb.view().fill(0xFF_50_60_70);
     let fonts = fonts();

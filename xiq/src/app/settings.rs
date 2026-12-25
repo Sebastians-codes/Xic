@@ -24,6 +24,7 @@ mod bar;
 mod dock;
 mod lock;
 mod theme;
+pub(super) mod tiles;
 pub(super) mod monitors;
 pub(super) mod keybinds;
 pub(super) mod effects;
@@ -61,7 +62,7 @@ const PAGE_EFFECTS: u8 = 9;
 const PAGE_LAYOUT: u8 = 10;
 const PAGE_XIC: u8 = 11;
 /// So many rows of a page show without scrolling.
-const PAGE_ROWS: u32 = 9;
+const PAGE_ROWS: u32 = 13;
 const ROW_H: u32 = 40;
 const SEG_H: u32 = 28;
 /// Row arithmetic in the pages' signed (scrolled) coordinates.
@@ -926,8 +927,8 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
     if content_h > vp.h {
         // How much there is, and which part of it shows.
         let (whole, seen) = (content_h as f32, vp.h as f32);
-        let (y, h) = (vp.y as f32 + scroll as f32 / whole * seen, seen * seen / whole);
-        items.push(Item::Pill { x: (W - 11) as f32, y, w: 4.0, h, color: N::track() });
+        let (y, h) = (vp.y + (scroll as f32 / whole * seen) as u32, (seen * seen / whole) as u32);
+        items.push(Item::Panel { rect: Rect::new(W - 11, y, 4, h), style: Style::default().bg(N::track()).radius(2.0), tag: None });
     }
     Drawn { items, hits, page_start, content_h, scroll }
 }

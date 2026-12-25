@@ -8,7 +8,7 @@ use crate::bar::size::{FLOAT_WIDTHS, HEIGHTS, NOTCH_WIDTHS, ZOOMS};
 pub(super) const PAGE: PageMod = PageMod { measure, layout, press, key: super::no_key, drag, capture: super::no_capture };
 
 /// What is over the parts' columns: the style's row.
-const ABOVE: u32 = ROW_H;
+const ABOVE: u32 = ROW_H + tiles::height(BAR_STYLES.len());
 
 fn measure(v: &View, m: &Mon) -> u32 {
     ABOVE + arrange::measure(v, m) + 9 * ROW_H
@@ -17,19 +17,30 @@ fn measure(v: &View, m: &Mon) -> u32 {
 fn widths(style: u8) -> Option<[u8; 4]> {
     match style {
         STYLE_NOTCH => Some(NOTCH_WIDTHS),
-        STYLE_FULL => None,
-        _ => Some(FLOAT_WIDTHS),
+        STYLE_FLOAT | STYLE_ISLANDS => Some(FLOAT_WIDTHS),
+        _ => None,
     }
 }
 
+/// What is said of each style, and its picture.
+const LOOKS: [(&str, &[tiles::Piece]); BAR_STYLES.len()] = [
+    ("hides away; the clock pill hangs from the top", &[(18.0, 0.0, 64.0, 7.0, 3.0), (42.0, 7.0, 16.0, 6.0, 3.0)]),
+    ("as wide as the screen", &[(0.0, 0.0, 100.0, 7.0, 0.0)]),
+    ("a little off the screen's edges", &[(3.0, 3.0, 94.0, 7.0, 3.0)]),
+    ("in pieces, each as wide as what is in it", &[(3.0, 3.0, 22.0, 7.0, 4.0), (38.0, 3.0, 24.0, 7.0, 4.0), (70.0, 3.0, 27.0, 7.0, 4.0)]),
+    ("pieces that hang from the top edge", &[(0.0, 0.0, 22.0, 7.0, 3.0), (38.0, 0.0, 24.0, 7.0, 3.0), (73.0, 0.0, 27.0, 7.0, 3.0)]),
+    ("its ends run down the screen's sides", &[(0.0, 0.0, 100.0, 7.0, 0.0), (0.0, 7.0, 2.0, 5.0, 0.0), (98.0, 7.0, 2.0, 5.0, 0.0)]),
+    ("one piece, as wide as what is in it", &[(20.0, 3.0, 60.0, 7.0, 4.0)]),
+];
+
 fn layout(c: &mut Ctx, v: &View, m: &Mon) {
-    let styles: Vec<String> = BAR_STYLES.iter().map(|s| s.to_string()).collect();
     let notch = m.bar.style == STYLE_NOTCH;
+    let style = (m.bar.style as usize).min(LOOKS.len() - 1);
     let y = c.y;
-    let sub = if notch { "hides away; the clock pill hangs from the top" } else { "always there" };
-    c.label(y, "Style", sub);
-    c.seg(c.x1 - 96 * 3, c.mid(y), 96, &styles, Some(m.bar.style as usize), &|k| Act::BarStyle(k as u8));
+    c.label(y, "Style", LOOKS[style].0);
     c.y += ROW_I;
+    let pictures: Vec<_> = BAR_STYLES.iter().zip(LOOKS).map(|(name, (_, picture))| (*name, picture)).collect();
+    c.tiles(&pictures, style, &Act::BarStyle);
 
     arrange::layout(c, v, m, ABOVE);
 
@@ -40,7 +51,7 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
         let on = widths.iter().position(|w| *w == m.bar.size.width.clamp(widths[0], widths[3]));
         c.seg(c.x1 - 84 * 4, c.mid(y), 84, &labels, on, &|k| Act::BarWidth(k as u8));
     } else {
-        c.label(y, "Width", "as wide as the screen");
+        c.label(y, "Width", if m.bar.style == STYLE_COMPACT { "as wide as what is in it" } else { "as wide as the screen" });
     }
     c.y += ROW_I;
     let names = ["Small", "Normal", "Large", "Largest"].map(String::from);
@@ -125,7 +136,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, name: &str) -> bool {
         Act::BarClock => app.bar_prefs.edit(name, |b| b.clock = !b.clock),
         Act::BarDate => app.bar_prefs.edit(name, |b| b.date = !b.date),
         Act::ClockMode(m) => app.bar_prefs.edit(name, |b| b.clock_mode = m.min(2)),
-        Act::BarStyle(s) => app.bar_prefs.edit(name, |b| b.style = s.min(STYLE_FLOAT)),
+        Act::BarStyle(s) => app.bar_prefs.edit(name, |b| b.style = s.min(BAR_STYLES.len() as u8 - 1)),
         Act::BarWidth(k) => {
             if let Some(widths) = widths(style) {
                 app.bar_prefs.edit(name, |b| b.size.width = of(widths, k));

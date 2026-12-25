@@ -8,6 +8,7 @@
 //! panels (now playing, calendar, the popups) hang from its bottom edge, as
 //! they do from the notch.
 
+use crate::app::{STYLE_COMPACT, STYLE_CURVED, STYLE_FLOAT, STYLE_ISLANDS, STYLE_TABS};
 use crate::bar::notch::{fade, recorded_w};
 use crate::bar::parts::{Parts, Side};
 use crate::bar::size::Size;
@@ -96,20 +97,59 @@ const APART: u32 = 24;
 const CLOCK_SIZE: f32 = 15.0;
 const TEXT: f32 = 12.0;
 const CLOCK_GAP: u32 = 12;
+/// The pieces of a bar in pieces: how far they are apart, how those at the top
+/// edge flare into it, and how round they are below.
+const BETWEEN: u32 = 8;
+const FLARE: u32 = 12;
+const TAB_R: f32 = 14.0;
+/// How far a curved bar's ends run down the screen's sides.
+pub const CURVE: u32 = 16;
+/// How far below a bar in pieces that hangs which opens under it: a piece is
+/// narrower than that, so it stands by itself.
+const FREE: u32 = 8;
 /// The longest the song gets, and the shortest that is worth showing.
 const SONG_MAX: u32 = 300;
 const SONG_MIN: u32 = 60;
 
-/// The bar's own rectangle on a surface `w` wide, and its corner radius.
+/// The bar's own rectangle on a surface `w` wide, and its corner radius; of a
+/// bar in pieces, all that they may take.
 pub fn frame(style: u8, w: u32, size: Size) -> (Rect, f32) {
-    if style == crate::app::STYLE_FLOAT {
-        let (g, r) = gaps();
-        let h = size.h() - g;
-        let most = w.saturating_sub(2 * g);
-        let bw = (most * size.width as u32 / 100).min(most);
-        (Rect::new((w - bw) / 2, g, bw, h), (r as f32).min(h as f32 / 2.0))
-    } else {
-        (Rect::new(0, 0, w, size.h()), 0.0)
+    let floats = [STYLE_FLOAT, STYLE_ISLANDS, STYLE_COMPACT].contains(&style);
+    if !floats {
+        return (Rect::new(0, 0, w, size.h()), 0.0);
+    }
+    let (g, r) = gaps();
+    let h = size.h() - g;
+    let most = w.saturating_sub(2 * g);
+    let bw = if style == STYLE_COMPACT { most } else { (most * size.width as u32 / 100).min(most) };
+    let round = h as f32 / 2.0;
+    (Rect::new((w - bw) / 2, g, bw, h), if style == STYLE_FLOAT { round.min(r as f32) } else { round })
+}
+
+/// How far below the bar hangs what opens under it: 0 where that flows out of
+/// the bar.
+pub fn free(style: u8) -> u32 {
+    if [STYLE_ISLANDS, STYLE_TABS, STYLE_COMPACT].contains(&style) { FREE } else { 0 }
+}
+
+/// How far the bar's shape reaches below the bar.
+pub fn below(style: u8) -> u32 {
+    if style == STYLE_CURVED { CURVE } else { 0 }
+}
+
+/// Where what opens under the bar may be, from left to right.
+pub fn room(style: u8, w: u32, size: Size) -> (i32, i32) {
+    let (bar, _) = frame(style, w, size);
+    let f = crate::bar::nowplaying::F + below(style);
+    (bar.x as i32 + f as i32, bar.right() as i32 - f as i32)
+}
+
+/// What is kept free between the middle and the sides.
+fn apart(style: u8) -> u32 {
+    match style {
+        STYLE_ISLANDS => 2 * PAD + BETWEEN,
+        STYLE_TABS => 2 * (PAD + FLARE),
+        _ => APART,
     }
 }
 
@@ -158,8 +198,13 @@ pub fn net_kind(route: &str) -> Net {
 /// The laid-out bar.
 pub struct Laid {
     pub items: Vec<Item>,
-    /// The bar's background shape (decorated and frosted).
-    pub shape: Item,
+    /// The bar's background, in one piece or more (decorated and frosted): the
+    /// first of the items.
+    pub shapes: Vec<Item>,
+    /// Where it takes the pointer.
+    pub holds: Vec<Rect>,
+    /// Where the clock and the date are: from where, and how wide.
+    pub middle: (u32, u32),
     /// Where the song is: hovering it opens the now-playing panel.
     pub np_zone: Option<Rect>,
 }
@@ -176,16 +221,34 @@ fn panel(rect: Rect, color: Option<[u8; 4]>, radius: f32, tag: Option<Target>) -
 
 pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
     let (model, size, fonts, a) = (v.model, v.size, v.fonts, v.look.alpha);
-    let (bar, radius) = frame(v.style, w, size);
+    let (mut bar, radius) = frame(v.style, w, size);
     let mut items = Vec::new();
-    let shape = panel(bar, Some(N::bar_bg()), radius, None);
-    items.push(shape.clone());
+    let apart = apart(v.style);
+    let cw = middle.width(model, size, fonts);
+    let mut cx0 = (w / 2).saturating_sub(cw / 2);
+    // The song, as much of it as there is room for, and how wide that is.
+    let song = |room: u32| {
+        let (song, shown) = middle.song.filter(|(s, f)| !s.is_empty() && *f > 0.01)?;
+        let room = room.min(size.px(SONG_MAX));
+        let s = (room > SONG_MIN).then(|| fonts.elide(Family::Sans, song, size.scaled(TEXT), room))?;
+        let sw = fonts.measure(Family::Sans, &s, size.scaled(TEXT), 0.0).min(room);
+        Some((s, sw, shown.clamp(0.0, 1.0)))
+    };
+    if v.style == STYLE_COMPACT {
+        // As wide as what is in it, which is in the middle of the screen.
+        let half = (bar.w.saturating_sub(cw) / 2).saturating_sub(PAD + apart);
+        let reach = |side, room| v.lay(parts, side, Place { y: bar.y, h: bar.h, outer: room, room }).1;
+        let with_gap = |w: u32| if w > 0 { w + apart } else { 0 };
+        let sw = song(half.saturating_sub(v.whole(parts, Side::Left) + apart)).map_or(0, |(_, w, _)| w);
+        let left = with_gap(sw) + with_gap(reach(Side::Left, half.saturating_sub(with_gap(sw))));
+        let whole = 2 * PAD + left + cw + with_gap(reach(Side::Right, half));
+        bar = Rect::new((w - whole.min(w)) / 2, bar.y, whole, bar.h);
+        cx0 = bar.x + PAD + left;
+    }
     let cy = bar.y + bar.h / 2;
     let row = |x: u32, w: u32| Rect::new(x, bar.y, w, bar.h);
 
     // ---- middle: the clock and date (hovering them opens the calendar).
-    let cw = middle.width(model, size, fonts);
-    let cx0 = (w / 2).saturating_sub(cw / 2);
     let [clock_w, date_w, _] = middle.widths(model, size, fonts);
     let date_tag = N::CALENDAR.then_some(Target::Date);
     let mut x = cx0;
@@ -212,26 +275,55 @@ pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
     // the room that the left side leaves. (The title makes way for it.)
     let outer = bar.x + PAD;
     let mut np_zone = None;
-    let mut inner = cx0.saturating_sub(APART);
-    if let Some((song, shown)) = middle.song.filter(|(s, f)| !s.is_empty() && *f > 0.01) {
-        let room = inner.saturating_sub(outer + v.whole(parts, Side::Left) + APART).min(size.px(SONG_MAX));
-        if room > SONG_MIN {
-            let px = size.scaled(TEXT);
-            let s = fonts.elide(Family::Sans, song, px, room);
-            let sw = fonts.measure(Family::Sans, &s, px, 0.0).min(room);
-            let r = row(inner - sw, sw + 2);
-            items.push(text(r, s, fade(N::dim(), a * shown.clamp(0.0, 1.0)), px, Family::Sans, 0.0, None));
-            np_zone = Some(Rect::new(r.x.saturating_sub(8), 0, r.w + 16, size.h()));
-            inner = r.x.saturating_sub(APART);
-        }
+    // (From where, how wide, how much of it there is.)
+    let mut pieces = vec![(cx0, cw, 1.0)];
+    let mut inner = cx0.saturating_sub(apart);
+    if let Some((s, sw, shown)) = song(inner.saturating_sub(outer + v.whole(parts, Side::Left) + apart)) {
+        let r = row(inner - sw, sw + 2);
+        items.push(text(r, s, fade(N::dim(), a * shown), size.scaled(TEXT), Family::Sans, 0.0, None));
+        np_zone = Some(Rect::new(r.x.saturating_sub(8), 0, r.w + 16, size.h()));
+        pieces.push((r.x, sw, shown));
+        inner = r.x.saturating_sub(apart);
     }
 
     // ---- the sides.
     let place = |outer, room| Place { y: bar.y, h: bar.h, outer, room };
-    items.extend(v.lay(parts, Side::Left, place(outer, inner.saturating_sub(outer))).0);
+    let (left, lw) = v.lay(parts, Side::Left, place(outer, inner.saturating_sub(outer)));
+    items.extend(left);
     let end = bar.right().saturating_sub(PAD);
-    items.extend(v.lay(parts, Side::Right, place(end, end.saturating_sub(cx0 + cw + APART))).0);
-    Laid { items, shape, np_zone }
+    let (right, rw) = v.lay(parts, Side::Right, place(end, end.saturating_sub(cx0 + cw + apart)));
+    items.extend(right);
+
+    // ---- under it all, the bar.
+    let bg = N::bar_bg();
+    let (shapes, holds) = if v.style == STYLE_ISLANDS || v.style == STYLE_TABS {
+        pieces.extend([(outer, lw, 1.0), (end - rw, rw, 1.0)]);
+        pieces.retain(|p| p.1 > 0);
+        let there: Vec<Rect> = pieces.iter().map(|(x, w, _)| row(x - PAD, w + 2 * PAD)).collect();
+        let shape = |(r, p): (&Rect, &(u32, u32, f32))| {
+            if v.style == STYLE_ISLANDS {
+                panel(*r, Some(fade(bg, p.2)), radius, None)
+            } else {
+                tab(*r, w, fade(bg, p.2))
+            }
+        };
+        (there.iter().zip(&pieces).map(shape).collect(), there)
+    } else if v.style == STYLE_CURVED {
+        (vec![Item::Curved { rect: bar, drop: CURVE as f32, color: bg }], vec![bar])
+    } else {
+        (vec![panel(bar, Some(bg), radius, None)], vec![bar])
+    };
+    items.splice(0..0, shapes.iter().cloned());
+    Laid { items, shapes, holds, middle: (cx0, cw), np_zone }
+}
+
+/// A piece that hangs from the top edge; one at the screen's side comes out of
+/// that too, so its corner there is out of sight.
+fn tab(r: Rect, w: u32, color: [u8; 4]) -> Item {
+    let hidden = 2.0 * TAB_R;
+    let from = if r.x == 0 { -hidden } else { r.x as f32 };
+    let to = if r.right() >= w { w as f32 + hidden } else { r.right() as f32 };
+    Item::Droplet { x: from, y: r.y as f32, w: to - from, ext: r.h as f32, fillet: FLARE as f32, radius: TAB_R, color }
 }
 
 #[cfg(test)]
@@ -316,22 +408,23 @@ mod tests {
         }
     }
 
-    /// Whatever the bar's size and the screen's, nothing lies on anything.
+    /// Whatever the bar's style and size and the screen's, nothing lies on
+    /// anything, and all of it is in the bar or one of its pieces.
     #[test]
     fn nothing_lies_on_anything_however_little_room_there_is() {
         let stats = Stats { battery: Some((0.84, true)), ..Default::default() };
         let icon = |title: &str| TrayIcon { px: None, title: title.into() };
         let tray = [icon("a"), icon("b"), icon("c")];
-        let mut left = Parts::usual(crate::app::STYLE_FLOAT);
+        let mut left = Parts::usual(STYLE_FLOAT);
         for part in [Part::Net, Part::Volume, Part::Battery] {
             left.put(part, Side::Left, None);
         }
-        for w in [640, 800, 1024, 1366, 1920, 2560] {
-            for width in [40, 60, 80, 100] {
-                for zoom in [85, 100, 140] {
-                    for parts in [Parts::usual(crate::app::STYLE_FLOAT), left] {
-                        let l = laid_at(&stats, &tray, crate::app::STYLE_FLOAT, w, Size { width, height: 44, zoom }, parts);
-                        let (bar, _) = frame(crate::app::STYLE_FLOAT, w, Size { width, height: 44, zoom });
+        for style in crate::app::STYLE_FULL..crate::app::BAR_STYLES.len() as u8 {
+            for w in [640, 1024, 1366, 1920] {
+                for (width, zoom) in [(40, 85), (60, 140), (100, 100), (100, 140)] {
+                    for parts in [Parts::usual(style), left] {
+                        let l = laid_at(&stats, &tray, style, w, Size { width, height: 44, zoom }, parts);
+                        let at = format!("{style} {w} {width} {zoom}");
                         let mut spans: Vec<(u32, u32)> = l
                             .items
                             .iter()
@@ -342,11 +435,34 @@ mod tests {
                             })
                             .collect();
                         spans.sort();
-                        assert!(spans.windows(2).all(|s| s[0].1 <= s[1].0), "{w} {width} {zoom}: {spans:?}");
-                        assert!(spans.iter().all(|s| s.0 >= bar.x && s.1 <= bar.right()), "{w} {width} {zoom}: {spans:?} in {bar:?}");
+                        assert!(spans.windows(2).all(|s| s[0].1 <= s[1].0), "{at}: {spans:?}");
+                        assert!(spans.iter().all(|s| l.holds.iter().any(|r| s.0 >= r.x && s.1 <= r.right())), "{at}: {spans:?} in {:?}", l.holds);
+                        assert!(l.holds.iter().all(|r| r.right() <= w), "{at}: {:?}", l.holds);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_bar_in_pieces_has_one_for_each_group_and_leaves_the_pointer_between_them() {
+        for (style, pieces) in [(STYLE_ISLANDS, 4), (STYLE_TABS, 4), (STYLE_COMPACT, 1), (STYLE_FLOAT, 1), (STYLE_CURVED, 1)] {
+            let l = laid(&Stats::default(), &[], style);
+            assert_eq!((l.shapes.len(), l.holds.len()), (pieces, pieces), "{style}");
+            assert_eq!(l.items[..pieces], l.shapes[..], "they lie under everything");
+            let mut holds = l.holds.clone();
+            holds.sort_by_key(|r| r.x);
+            assert!(holds.windows(2).all(|r| r[0].right() < r[1].x), "{style}: {holds:?}");
+        }
+    }
+
+    #[test]
+    fn a_compact_bar_is_as_wide_as_what_is_in_it_in_the_middle_of_the_screen() {
+        let l = laid(&Stats::default(), &[], STYLE_COMPACT);
+        let bar = l.holds[0];
+        assert!(bar.w < 1200 && bar.x.abs_diff(1920 - bar.right()) <= 1, "{bar:?}");
+        let more = laid(&Stats { battery: Some((0.84, true)), ..Default::default() }, &[], STYLE_COMPACT);
+        assert!(more.holds[0].w > bar.w);
+        assert_eq!(at(&l, "21:30").unwrap().0, l.middle.0);
     }
 }

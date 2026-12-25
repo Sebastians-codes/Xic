@@ -1,9 +1,13 @@
 use super::super::tests::{fonts, one_monitor, view};
 use super::*;
 
-/// The Bar page of the only monitor, as laid out.
+/// Past the pictures of the styles.
+const SCROLL: u32 = tiles::height(crate::app::BAR_STYLES.len());
+
+/// The Bar page of the only monitor, as laid out, scrolled to the parts.
 fn open() -> AppState {
     let mut app = one_monitor();
+    app.settings_scroll = SCROLL;
     app.settings = Some(0);
     app.settings_page = PAGE_BAR;
     app
@@ -97,7 +101,7 @@ fn a_part_is_switched_off_and_its_text_on() {
 fn only_what_a_bar_can_show_is_offered() {
     let mut v = view(1);
     v.page = PAGE_BAR;
-    let has = |v: &View, act: Act| super::super::layout(v, None, &fonts(), &SetAnim::default(), 0).hits.iter().any(|h| h.target == act.target());
+    let has = |v: &View, act: Act| super::super::layout(v, None, &fonts(), &SetAnim::default(), SCROLL).hits.iter().any(|h| h.target == act.target());
     assert!(!has(&v, Act::PartMove(Part::Title as u8)), "the notch has the song there");
     v.mons[0].bar.style = STYLE_FULL;
     assert!(has(&v, Act::PartMove(Part::Title as u8)));

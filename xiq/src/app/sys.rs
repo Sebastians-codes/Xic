@@ -74,7 +74,7 @@ impl AppState {
         let bar_h = o.bar_h() as i32;
         let (x, y) = if kind == Kind::Sys {
             let ml = o.drop(Kind::Sys).geom.map_or(0, |g| g.margin_left);
-            (ml + px as i32, bar_h + py as i32)
+            (ml + px as i32, o.hang_y() as i32 + py as i32)
         } else {
             let left = o.bar.conf.map_or(0, |(w, _)| (o.screen_w as i32 - w as i32) / 2);
             (left + px as i32, bar_h + super::menu::NUDGE)

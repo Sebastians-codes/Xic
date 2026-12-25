@@ -1,4 +1,4 @@
-//! Drawing the classic bars (`crate::bar::full`): Full and Floating, chosen
+//! Drawing the classic bars (`crate::bar::full`): all but the notch, chosen
 //! per monitor in Settings → Bar. They're always there and reserve their
 //! space; the panels (now playing, calendar, the popups) hang from their
 //! bottom edge under what opens them.
@@ -11,22 +11,24 @@ use crate::bar::status::{hangs_at, Show};
 /// The now-playing panel's body width (its art is this wide, less padding).
 const NP_W: i32 = 380;
 
-/// Where a classic bar takes the pointer, slid up by `shift`. One that can
+/// Where a classic bar that takes the pointer in `holds` does so slid up by
+/// `shift`, on a surface `w` wide. One that can
 /// tuck (`tucks`) takes everything from the screen's top edge down to what
 /// shows of it: the strip that calls it out lies in the floating bar's gap, so
 /// the bar that comes out has to hold that too, or it would leave the pointer
 /// behind and tuck again. A click there does what the bar's edge does (the hit
 /// areas start at the screen edge).
-pub(super) fn classic_input(style: u8, w: u32, size: Size, shift: u32, tucks: bool) -> [i32; 4] {
-    let (bar, _) = full::frame(style, w, size);
-    let vis = (bar.bottom() as i32 - shift as i32).max(0);
-    let top = (bar.y as i32 - shift as i32).max(0);
+pub(super) fn classic_input(holds: &[Rect], w: u32, shift: u32, tucks: bool) -> Vec<[i32; 4]> {
+    let vis = holds.iter().map(|r| r.bottom() as i32 - shift as i32).max().unwrap_or(0).max(0);
     // (Tucked all the way, a thin strip along the screen edge peeks it out.)
     if tucks || vis < 4 {
-        [0, 0, w as i32, vis.max(4)]
-    } else {
-        [bar.x as i32, top, bar.w as i32, vis - top]
+        return vec![[0, 0, w as i32, vis.max(4)]];
     }
+    let at = |r: &Rect| {
+        let top = (r.y as i32 - shift as i32).max(0);
+        [r.x as i32, top, r.w as i32, r.bottom() as i32 - shift as i32 - top]
+    };
+    holds.iter().map(at).collect()
 }
 
 impl AppState {
@@ -74,14 +76,14 @@ impl AppState {
     }
 
     /// Where the panels hang under a classic bar on a screen `sw` wide, its
-    /// middle `cw` wide and the open popup's icon at `icon`.
-    fn place_classic_panels(&mut self, i: usize, sw: u32, cw: u32, icon: Option<i32>, qh: &QueueHandle<AppState>) {
+    /// clock from `clock.0` and `clock.1` wide, and the open popup's icon at
+    /// `icon`.
+    fn place_classic_panels(&mut self, i: usize, sw: u32, clock: (i32, u32), icon: Option<i32>, qh: &QueueHandle<AppState>) {
         let line_h = self.fonts.as_ref().unwrap().metrics(Family::Sans, 13.0).1;
-        let mid = sw as i32 / 2;
-        let f = crate::bar::nowplaying::F as i32;
+        let mid = clock.0 + clock.1 as i32 / 2;
         // Now playing: under the song, ending short of the clock.
-        let right = mid - cw as i32 / 2 - 2 * N::FILLET as i32;
-        if right - NP_W >= f {
+        let right = clock.0 - 2 * N::FILLET as i32;
+        if right - NP_W >= crate::bar::nowplaying::F as i32 {
             if let Some(g) = crate::bar::nowplaying::Geom::span(right - NP_W, right, line_h) {
                 self.place_drop(i, Kind::Np, g, qh);
             }
@@ -93,8 +95,8 @@ impl AppState {
             }
         }
         // The popups: under their icons.
-        let (bar, _) = full::frame(self.outs[i].bar_style, sw, self.outs[i].bar_size);
-        self.place_popup(i, icon, (bar.x as i32 + f, bar.right() as i32 - f), qh);
+        let room = full::room(self.outs[i].bar_style, sw, self.outs[i].bar_size);
+        self.place_popup(i, icon, room, qh);
     }
 
     pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, h: u32, style: u8) {
@@ -104,10 +106,10 @@ impl AppState {
         let size = prefs.size;
         // Slid up out of sight by this much (autohide / dodge): the shadow
         // under it goes too.
-        let away = crate::ui::render::deco::tucked_away(size.h(), N::shadows());
+        let away = crate::ui::render::deco::tucked_away(size.h() + full::below(style), N::shadows());
         let shift = (self.tuck_of(i) * away as f32).round() as u32;
         let tray = self.tray_icons();
-        let Laid { mut items, shape, np_zone } = {
+        let Laid { mut items, shapes: bar_shapes, holds, middle, np_zone } = {
             let look = self.look(1.0);
             let focused = self.model.comp.focused_output == name || self.model.comp.focused_output.is_empty();
             let show = Show {
@@ -128,9 +130,7 @@ impl AppState {
         };
         let left = (sw as f32 - w as f32) / 2.0;
         let icon = hangs_at(&items, self.popups.from()).map(|x| x as i32 + left as i32);
-        let middle = Middle { clock: prefs.clock, date: prefs.date, song: None };
-        let cw = middle.width(&self.model, size, self.fonts.as_ref().unwrap());
-        self.place_classic_panels(i, sw, cw, icon, qh);
+        self.place_classic_panels(i, sw, (middle.0 as i32 + left as i32, middle.1), icon, qh);
         // Across the top edge (the compositor gives it the screen's width),
         // taller while a panel is open: it draws their backgrounds.
         let want_h = self.bar_surface_h(i);
@@ -166,12 +166,12 @@ impl AppState {
         // surface x: the surface spans the screen).
         let mut shapes = panel_shapes;
         for s in &mut shapes {
-            if let crate::ui::scene::Item::Droplet { x, .. } = s {
+            if let crate::ui::scene::Item::Droplet { x, .. } | crate::ui::scene::Item::Card { x, .. } = s {
                 *x -= left;
             }
         }
         items.splice(0..0, shapes.iter().cloned());
-        shapes.push(shape);
+        shapes.extend(bar_shapes);
         out.hits = hit_targets(&items, size.h());
         out.np_zone = np_zone;
         // The accent pill sliding over the workspace dots (from the row's start).
@@ -186,7 +186,7 @@ impl AppState {
                 color: N::accent(),
             });
         }
-        let input = vec![classic_input(style, w, size, shift, prefs.clock_mode != 0)];
+        let input = classic_input(&holds, w, shift, prefs.clock_mode != 0);
         // Partial redraw: only what changed (a level, the clock, a hover).
         // A sliding bar moves every pixel: full frames.
         let changed = if shift == 0 && out.bar.prev_slide == Some(0) {
@@ -212,9 +212,10 @@ impl AppState {
                 .collect::<Vec<_>>()
         });
         out.bar.set_blur(blur.as_ref(), comp, qh, frost);
-        // Outline / shadow: a full bar's top and ends lie on the screen edge.
+        // Outline / shadow: the top and the ends of a bar that doesn't float
+        // lie on the screen edge.
         let deco = N::chrome_deco();
-        let open = if style == STYLE_FULL {
+        let open = if [STYLE_FULL, STYLE_TABS, STYLE_CURVED].contains(&style) {
             crate::ui::render::deco::Open { top: true, left: true, right: true, ..crate::ui::render::deco::Open::NONE }
         } else {
             crate::ui::render::deco::Open::NONE

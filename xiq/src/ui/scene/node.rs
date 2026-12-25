@@ -77,6 +77,9 @@ pub enum Item {
     /// bite into the edge above and below, the free end rounds by `radius`.
     /// `left`: attached to a left edge instead, growing rightward.
     SideDrop { edge: f32, top: f32, h: f32, ext: f32, fillet: f32, radius: f32, color: Rgba, left: bool },
+    /// A bar across the screen's top edge, `rect`, whose ends run on down the
+    /// screen's sides for `drop` px, curving away from it.
+    Curved { rect: Rect, drop: f32, color: Rgba },
     /// A straight stroke with round ends (a clock hand).
     Line { x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Rgba },
     /// A ring segment centred at (cx, cy): radius `r` (to the stroke's

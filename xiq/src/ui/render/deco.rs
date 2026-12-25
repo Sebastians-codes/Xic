@@ -282,7 +282,8 @@ fn shape_alpha(shapes: &[Item]) -> u8 {
             | Item::Card { color, .. }
             | Item::Rise { color, .. }
             | Item::Hang { color, .. }
-            | Item::SideDrop { color, .. } => Some(color[3]),
+            | Item::SideDrop { color, .. }
+            | Item::Curved { color, .. } => Some(color[3]),
             Item::Panel { style, .. } => style.bg.map(|c| c[3]),
             _ => None,
         })
@@ -364,7 +365,8 @@ fn mask(shapes: &[Item], w: u32, h: u32, s: f32, fonts: &FontSet, px: &mut Vec<u
                 | Item::Card { color, .. }
                 | Item::Rise { color, .. }
                 | Item::Hang { color, .. }
-                | Item::SideDrop { color, .. } => *color = [255, 255, 255, 255],
+                | Item::SideDrop { color, .. }
+                | Item::Curved { color, .. } => *color = [255, 255, 255, 255],
                 Item::Panel { style, .. } => style.bg = Some([255, 255, 255, 255]),
                 _ => {}
             }

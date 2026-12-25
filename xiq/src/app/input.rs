@@ -944,8 +944,9 @@ pub(super) mod tests {
         let away = crate::ui::render::deco::tucked_away(N::BAR_H, N::shadows());
         let holds = |app: &AppState, x: i32, y: i32| {
             let shift = (app.tuck_of(0) * away as f32).round() as u32;
-            let [rx, ry, rw, rh] = super::super::fullbar::classic_input(STYLE_FLOAT, w, Default::default(), shift, true);
-            x >= rx && x < rx + rw && y >= ry && y < ry + rh
+            let (bar, _) = crate::bar::full::frame(STYLE_FLOAT, w, Default::default());
+            let holds = super::super::fullbar::classic_input(&[bar], w, shift, true);
+            holds.iter().any(|[rx, ry, rw, rh]| x >= *rx && x < rx + rw && y >= *ry && y < ry + rh)
         };
         for x in [0, 2, 40, 960, 1917, 1919] {
             for y in 0..N::BAR_H as i32 + 4 {
@@ -964,6 +965,17 @@ pub(super) mod tests {
                 assert!(!app.step_tuck(0.016), "settled at {x},{y}");
             }
         }
+    }
+
+    /// Between the pieces of a bar in pieces one can click on what is under it.
+    #[test]
+    fn a_bar_in_pieces_takes_the_pointer_on_them_alone() {
+        use super::super::fullbar::classic_input;
+        let pieces = [Rect::new(6, 6, 300, 38), Rect::new(800, 6, 200, 38)];
+        assert_eq!(classic_input(&pieces, 1920, 0, false), [[6, 6, 300, 38], [800, 6, 200, 38]]);
+        assert_eq!(classic_input(&pieces, 1920, 10, false), [[6, 0, 300, 34], [800, 0, 200, 34]]);
+        assert_eq!(classic_input(&pieces, 1920, 60, false), [[0, 0, 1920, 4]], "away: the strip that calls it out");
+        assert_eq!(classic_input(&pieces, 1920, 0, true), [[0, 0, 1920, 44]]);
     }
 
     /// The same for the notch's clock pill: the strip is its bump's, which

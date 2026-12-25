@@ -75,7 +75,7 @@ pub mod scale;
 mod settings;
 
 pub use crate::bar::notch::*;
-pub use scale::{BAR_STYLES, STYLE_FLOAT, STYLE_FULL, STYLE_NOTCH};
+pub use scale::{BAR_STYLES, STYLE_COMPACT, STYLE_CURVED, STYLE_FLOAT, STYLE_FULL, STYLE_ISLANDS, STYLE_NOTCH, STYLE_TABS};
 pub use input::*;
 pub use surface::*;
 

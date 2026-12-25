@@ -76,7 +76,7 @@ impl AppState {
         };
         if self.outs[i].gone { return; }
         let keys = if kind == Kind::Sys && i == self.active_out { self.popup_keys() } else { Keys::None };
-        let (output, bar_h) = (self.outs[i].output.clone(), self.outs[i].bar_h());
+        let (output, hang_y) = (self.outs[i].output.clone(), self.outs[i].hang_y());
         let d = self.outs[i].drop_mut(kind);
         if d.surf.surface.is_none() {
             let id = sid(i, kind);
@@ -100,7 +100,7 @@ impl AppState {
                 layer.set_exclusive_zone(-1); // ignore reserved space: hang right under the bar
                 keyboard(layer, keys); // reset too after an unmap
                 layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
-                layer.set_margin(crate::app::upi(bar_h as i32, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(g.margin_left, d.surf.sc()));
+                layer.set_margin(crate::app::upi(hang_y as i32, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(g.margin_left, d.surf.sc()));
                 // Unmapped: commit now to get a Configure. Mapped: the next
                 // frame's commit carries it.
                 if d.drawn_h.is_none() {
@@ -196,14 +196,12 @@ impl AppState {
             return None;
         }
         let f = crate::bar::nowplaying::F as f32;
-        Some(crate::ui::scene::Item::Droplet {
-            x: g.margin_left as f32 + f,
-            y: self.outs[i].bar_h() as f32,
-            w: g.body_w as f32,
-            ext: ext_h as f32,
-            fillet: f,
-            radius: 18.0,
-            color: N::bar_bg(),
+        let (o, radius, color) = (&self.outs[i], 18.0, N::bar_bg());
+        let (x, y, w, ext) = (g.margin_left as f32 + f, o.hang_y() as f32, g.body_w as f32, ext_h as f32);
+        Some(if o.hang_y() > o.bar_h() {
+            crate::ui::scene::Item::Card { x, y, w, h: ext, fillet: 0.0, top_radius: radius, radius, color }
+        } else {
+            crate::ui::scene::Item::Droplet { x, y, w, ext, fillet: f, radius, color }
         })
     }
 
@@ -216,7 +214,7 @@ impl AppState {
             for (k, e) in open {
                 if e > 0.0 {
                     if let Some(g) = self.outs[i].drop(k).geom {
-                        h = h.max(self.outs[i].bar_h() + g.h + 2);
+                        h = h.max(self.outs[i].hang_y() + g.h + 2);
                     }
                 }
             }
