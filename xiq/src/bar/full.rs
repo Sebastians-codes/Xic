@@ -329,6 +329,7 @@ fn tab(r: Rect, w: u32, color: [u8; 4]) -> Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::STYLE_FULL;
     use crate::bar::notch::Look;
     use crate::bar::parts::Part;
     use crate::bar::syspanel::TrayIcon;
@@ -453,6 +454,29 @@ mod tests {
             let mut holds = l.holds.clone();
             holds.sort_by_key(|r| r.x);
             assert!(holds.windows(2).all(|r| r[0].right() < r[1].x), "{style}: {holds:?}");
+        }
+    }
+
+    /// However see-through it is drawn: the curved one was once left out, and
+    /// what lay behind it showed sharp.
+    #[test]
+    fn every_style_s_bar_has_all_that_lies_behind_it_blurred() {
+        let fonts = fonts();
+        for style in [STYLE_FULL, STYLE_FLOAT, STYLE_ISLANDS, STYLE_TABS, STYLE_COMPACT, STYLE_CURVED] {
+            let mut l = laid(&Stats::default(), &[], style);
+            for it in &mut l.shapes {
+                match it {
+                    Item::Panel { style, .. } => style.bg = Some([0, 0, 0, 60]),
+                    Item::Droplet { color, .. } | Item::Curved { color, .. } => *color = [0, 0, 0, 60],
+                    other => panic!("{style}: {other:?}"),
+                }
+            }
+            let blurred = crate::app::trace(&l.shapes, (1920, 80), 1.0, &fonts);
+            let at = |x: i32, y: i32| blurred.iter().any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]);
+            for bar in &l.holds {
+                let middle = (bar.y + bar.h / 2) as i32;
+                assert!((bar.x as i32 + 1..bar.right() as i32 - 1).all(|x| at(x, middle)), "{style}: {bar:?} of {blurred:?}");
+            }
         }
     }
 
