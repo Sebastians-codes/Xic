@@ -35,7 +35,8 @@ pub struct Source {
 }
 
 /// A part that is left out, and how what is before it gives way to what is
-/// after it.
+/// after it. One of no length is a split: nothing is missing there, but its
+/// sides are parts of their own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cut {
     pub from: f64,
@@ -45,14 +46,34 @@ pub struct Cut {
     pub takes: u32,
 }
 
-/// Adds `new`; those that touch become one, and go as the first of them did.
+/// A split is found again this near to it, which is less than a picture.
+const NEAR: f64 = 0.008;
+
+impl Cut {
+    fn split(at: f64) -> Self {
+        Cut { from: at, to: at, way: Way::Cut, takes: 5 }
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.to <= self.from
+    }
+
+    /// Nothing is seen of it in what is made.
+    fn is_mere(&self) -> bool {
+        self.is_split() && self.way == Way::Cut
+    }
+}
+
+/// Adds `new`; those that touch become one, and go as the first of them did
+/// that went in a way of its own.
 fn join(cuts: &mut Vec<Cut>, mut new: Cut) {
     let mut joined = Vec::new();
     for &cut in cuts.iter() {
         if cut.to < new.from || cut.from > new.to {
             joined.push(cut);
         } else {
-            new = Cut { from: new.from.min(cut.from), to: new.to.max(cut.to), ..cut };
+            let how = if new.way == Way::Cut { cut } else { new };
+            new = Cut { from: new.from.min(cut.from), to: new.to.max(cut.to), ..how };
         }
     }
     joined.push(new);
@@ -109,12 +130,20 @@ impl Edit {
     /// The clip's file will do as it is: nothing is asked for, and all in it
     /// can be played anywhere and is meant to be heard.
     pub fn is_the_file(&self, of: &Source) -> bool {
-        self.is_none(of) && of.tracks.len() <= 1 && !of.plain
+        self.asked().is_none(of) && of.tracks.len() <= 1 && !of.plain
+    }
+
+    /// It without what only helps to edit it: two that are alike in this make
+    /// the same copy.
+    pub fn asked(&self) -> Edit {
+        let mut asked = self.clone();
+        asked.cuts.retain(|c| !c.is_mere());
+        asked
     }
 
     /// The pictures are the clip's own.
     fn keeps_pictures(&self, of: &Source) -> bool {
-        Edit { voices: Vec::new(), ..self.clone() } == Edit { voices: Vec::new(), ..Edit::none(of) }
+        Edit { voices: Vec::new(), ..self.asked() } == Edit { voices: Vec::new(), ..Edit::none(of) }
     }
 
     /// The tracks to be heard, and how loud.
@@ -155,6 +184,43 @@ impl Edit {
             return false;
         }
         true
+    }
+
+    /// The split at `at`, if there is one.
+    pub fn split_at(&self, at: f64) -> Option<usize> {
+        self.cuts.iter().position(|c| c.is_split() && (c.from - at).abs() < NEAR)
+    }
+
+    /// Makes two parts of what is at `at`; false where one of them would be
+    /// next to nothing, or nothing is kept.
+    pub fn split(&mut self, at: f64) -> bool {
+        let fits = self.piece(at).is_some_and(|(a, b)| at - a >= NEAR && b - at >= NEAR);
+        if fits {
+            self.cuts.push(Cut::split(at));
+            self.cuts.sort_by(|p, q| p.from.total_cmp(&q.from));
+        }
+        fits
+    }
+
+    /// Everywhere that something begins or ends, in order.
+    pub fn edges(&self) -> Vec<f64> {
+        let mut edges = vec![self.start, self.end];
+        edges.extend(self.cuts.iter().flat_map(|c| [c.from, c.to]));
+        edges.extend(self.paces.iter().flat_map(|p| [p.from, p.to]));
+        edges.retain(|e| (self.start..=self.end).contains(e));
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|a, b| (*a - *b).abs() < NEAR);
+        edges
+    }
+
+    /// The part that `at` is in, from one edge to the next; `None` where
+    /// nothing is kept.
+    pub fn piece(&self, at: f64) -> Option<(f64, f64)> {
+        let edges = self.edges();
+        let after = edges.iter().position(|e| *e > at)?;
+        let (a, b) = (*edges.get(after.checked_sub(1)?)?, edges[after]);
+        let middle = (a + b) / 2.0;
+        (!self.cuts.iter().any(|c| (c.from..c.to).contains(&middle))).then_some((a, b))
     }
 
     /// Leaves out all but what lies between `a` and `b`.
@@ -228,7 +294,7 @@ impl Edit {
     pub fn kept(&self) -> Vec<(f64, f64)> {
         let mut at = self.start;
         let mut kept = Vec::new();
-        for (a, b) in self.cuts.iter().map(|c| (c.from, c.to)).chain([(self.end, self.end)]) {
+        for (a, b) in self.cuts.iter().filter(|c| !c.is_mere()).map(|c| (c.from, c.to)).chain([(self.end, self.end)]) {
             let to = a.min(self.end);
             if to - at >= LEAST {
                 kept.push((at, to));
@@ -491,7 +557,7 @@ pub fn name(clip: &str, edit: &Edit, of: &Source) -> String {
         Quality::Megabits(m) => name += &format!(" {m}Mbit"),
         Quality::Megabytes(m) => name += &format!(" {m}MB"),
     }
-    if (edit.start, edit.end) != (0.0, of.length) || !edit.cuts.is_empty() {
+    if (edit.start, edit.end) != (0.0, of.length) || edit.cuts.iter().any(|c| !c.is_split()) {
         name += " cut";
     }
     name
@@ -579,6 +645,44 @@ mod tests {
         assert_eq!(edit.kept(), [(22.0, 25.0)]);
         assert_eq!(edit.next_kept(3.0), Some(22.0));
         assert_eq!(edit.next_kept(25.0), None);
+    }
+
+    #[test]
+    fn a_split_makes_two_parts_and_the_same_copy() {
+        let mut edit = Edit::none(&OF);
+        assert!(edit.split(10.0) && edit.split(20.0));
+        assert_eq!((edit.piece(5.0), edit.piece(10.0), edit.piece(29.0)), (Some((0.0, 10.0)), Some((10.0, 20.0)), Some((20.0, 30.0))));
+        // Nothing is asked for yet, so the clip itself will do.
+        assert!(edit.is_the_file(&OF) && !edit.is_none(&OF) && edit.asked() == Edit::none(&OF));
+        assert_eq!((edit.kept(), edit.length()), (vec![(0.0, 30.0)], 30.0));
+        assert_eq!(edit.split_at(20.001), Some(1));
+        // One part taken out leaves the others as they were.
+        assert!(edit.cut(10.0, 20.0));
+        assert_eq!(edit.kept(), [(0.0, 10.0), (20.0, 30.0)]);
+        assert_eq!((edit.cuts.len(), edit.piece(15.0)), (1, None));
+    }
+
+    #[test]
+    fn two_parts_can_fade_into_each_other_where_nothing_was_cut() {
+        let mut edit = Edit::none(&OF);
+        edit.split(10.0);
+        edit.cuts[0].way = Way::Fade;
+        assert!(!edit.is_the_file(&OF));
+        assert!((edit.length() - 29.5).abs() < 1e-9);
+        assert!(edit.filter(&OF).contains("xfade=transition=fade:duration=0.500:offset=9.500"));
+        // Cut into from there, it still does.
+        edit.cut(10.0, 12.0);
+        assert!(matches!(edit.cuts[..], [Cut { from: 10.0, to: 12.0, way: Way::Fade, .. }]), "{:?}", edit.cuts);
+    }
+
+    #[test]
+    fn rejects_a_split_at_an_edge_or_where_nothing_is_kept() {
+        let mut edit = Edit::none(&OF);
+        edit.set_start(5.0);
+        edit.cut(10.0, 12.0);
+        assert!([0.0, 3.0, 5.0, 10.0, 11.0, 12.0, 30.0, 31.0].into_iter().all(|at| !edit.split(at)));
+        assert!(edit.split(20.0) && !edit.split(20.0));
+        assert_eq!(edit.edges(), [5.0, 10.0, 12.0, 20.0, 30.0]);
     }
 
     #[test]

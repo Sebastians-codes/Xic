@@ -39,7 +39,7 @@ pub(super) fn app(n: usize) -> AppState {
     app
 }
 
-fn edit_of(app: &AppState) -> Edit {
+pub(super) fn edit_of(app: &AppState) -> Edit {
     app.xlip.panel.as_ref().unwrap().edit(&OF)
 }
 
@@ -463,6 +463,16 @@ fn xlip_preview() {
         p.change(|e, _| (e.speed, e.paces) = (1.0, Vec::new()));
         p.change(|e, of| e.pace(of.length * 0.6, of.length * 0.8, 0.25));
         p.mark = Some((length * 0.6, length * 0.8));
+        if std::env::var_os("XIQ_SPLIT").is_some() {
+            p.change(|e, of| {
+                for share in [0.2, 0.55, 0.7] {
+                    e.split(of.length * share);
+                }
+                e.cuts[2].way = Way::Fade;
+            });
+            (p.mark, p.cut) = (None, Some(2));
+            p.skim.look(length * 0.3);
+        }
         if std::env::var_os("XIQ_CUT").is_some() {
             (p.mark, p.cut) = (None, Some(0));
             p.change_cut(|c| (c.way, c.to) = (Way::Fade, length * 0.5));
@@ -788,9 +798,9 @@ fn a_part_picked_is_slowed_alone_and_picked_again_by_a_click() {
     drag(&mut app, 0.5, 0.6);
     app.xlip_act(Act::Speed(1));
     assert!((edit_of(&app).length() - 33.0).abs() < 0.1 && edit_of(&app).speed == 1.0);
-    // A click elsewhere lets go; one on the part picks it.
+    // A click picks the part that is there.
     drag(&mut app, 0.2, 0.2);
-    assert_eq!(app.xlip.panel.as_ref().unwrap().mark, None);
+    assert_eq!(app.xlip.panel.as_ref().unwrap().mark, Some((0.0, 15.0)));
     drag(&mut app, 0.55, 0.55);
     app.xlip_act(Act::KeepOnly);
     let edit = edit_of(&app);

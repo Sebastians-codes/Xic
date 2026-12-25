@@ -490,7 +490,13 @@ never black.
 Left and Right go one picture back and on, as `,` and `.` do, a second with
 Shift; Home and End go to where the clip begins and ends, Page Up and Down a
 view back and on, `+` and `-` closer and further, `z` to all of it and back, `[`
-and `]` change the speed. The Edit tab gives a part a speed
+and `]` change the speed, `b` splits where one looks and Up and Down go from
+edge to edge. A split is a cut of no length (`Cut::is_split`): it makes two
+parts to be picked, can have a transition as any cut, and without one changes
+nothing in the copy (`Edit::asked`). What the pointer is over is looked at
+without going there (`app/xlip/blade.rs`, `Skim`), and what is done by a key is
+done there (`Panel::looked_at`): always to the picture that is seen.
+The Edit tab gives a part a speed
 of its own (`Pace`), and a cut (`Cut`) a way for its two sides to meet:
 `services/xlip/join.rs` makes ffmpeg's graph for that and says where in the clip
 a moment of the edit is from. The player, the copy and the length shown all go

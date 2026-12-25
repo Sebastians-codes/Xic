@@ -134,6 +134,8 @@ pub enum ClipAct {
     Opens(bool),
     Closes(bool),
     CutOut,
+    /// Two parts of one where it is looked at, or one again.
+    Split,
     /// Everything as it was saved.
     Reset,
     /// The last change taken back, or done again.

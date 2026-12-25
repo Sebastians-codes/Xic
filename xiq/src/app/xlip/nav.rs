@@ -50,7 +50,7 @@ impl Panel {
     }
 
     /// Whether there is a timeline to be seen.
-    fn has_timeline(&self) -> bool {
+    pub(super) fn has_timeline(&self) -> bool {
         self.large || matches!(self.tab, Tab::Edit | Tab::Sound)
     }
 
@@ -246,6 +246,7 @@ impl AppState {
             Key::Left | Key::Right if far => self.go_to(self.xlip_at() + if *key == Key::Right { 1.0 } else { -1.0 }),
             // (There they are how loud a track is.)
             Key::Left | Key::Right if !sound => self.step_picture(*key == Key::Right),
+            Key::Up | Key::Down if !sound => self.go_to_edge(*key == Key::Down),
             Key::Home => self.go_to(edit.start),
             Key::End => self.go_to(edit.end),
             Key::PageUp | Key::PageDown => {

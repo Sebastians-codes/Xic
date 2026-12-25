@@ -91,10 +91,12 @@ pub fn tools(page: &mut Page, p: &Panel, r: Rect) {
     page.button(place(40), "\u{203a}", Act::Step(true), false);
     let _ = place(4);
     let now = if p.roll.part().is_some() { fine_clock(p.at) } else { clock(p.at) };
-    page.text(place(150), &format!("{now} / {}", clock(of.length)), N::fg(), 13.0, HAlign::Left);
+    page.text(place(130), &format!("{now} / {}", clock(of.length)), N::fg(), 13.0, HAlign::Left);
     if !p.large {
-        page.button(place(96), "Start here", Act::StartHere, false);
-        page.button(place(96), "End here", Act::EndHere, false);
+        page.button(place(86), "Start here", Act::StartHere, false);
+        page.button(place(80), "End here", Act::EndHere, false);
+        let split = p.edit(&of).split_at(p.looked_at()).is_some();
+        page.button(place(60), if split { "Join" } else { "Split" }, Act::Split, false);
     }
     let mut right = r.right() + 8;
     let mut place = |w: u32| {

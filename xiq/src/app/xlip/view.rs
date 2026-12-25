@@ -392,10 +392,13 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
         page.choices(at, &all, Some(mixer::chosen(&p.edit(&of))).filter(|&k| k < 2));
         mixer::lanes(&mut page, p, &of, &shape, (r.y, r.bottom()));
     }
+    let bottom = if p.tab == Tab::Sound { shape.content.bottom() } else { shape.strip.bottom() + 4 };
+    if let Some(at) = p.skim.at().filter(|at| shape.span(&of).holds(*at)) {
+        skimmed(&mut page, at, &of, &shape, bottom);
+    }
     if let Some(at) = p.snap.filter(|at| shape.span(&of).holds(*at)) {
         // What the pointer keeps to.
         let x = shape.part(&of, at, at).x;
-        let bottom = if p.tab == Tab::Sound { shape.content.bottom() } else { shape.strip.bottom() + 4 };
         page.panel(Rect::new(x.max(1) - 1, shape.ruler.y, 2, bottom - shape.ruler.y), N::accent(), 0.0);
     }
     (page.items, page.hits)
@@ -452,7 +455,7 @@ fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     let source = p.source();
     let r = source.as_ref().map_or(shape.player, |of| shape.picture(of, p.large));
     let still = p.clips.get(p.sel).and_then(|c| p.found.get(&c.path)).and_then(|f| f.as_ref());
-    match (&p.frame, still) {
+    match (p.skim.frame().or(p.frame.as_ref()), still) {
         (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: *w, sh: *h, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         (None, Some((_, px))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         _ => page.panel(r, N::hover_tint(), 12.0),
@@ -497,6 +500,12 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
         }
     }
     for (k, cut) in edit.cuts.iter().enumerate().take(255) {
+        if cut.is_split() {
+            if (edit.start..edit.end).contains(&cut.from) && span.holds(cut.from) {
+                split(page, p, (k as u8, cut), x(cut.from), r);
+            }
+            continue;
+        }
         let at = Rect::intersect(part(cut.from, cut.to), part(edit.start, edit.end));
         if at.w == 0 {
             continue;
@@ -550,6 +559,30 @@ fn strip(page: &mut Page, p: &Panel, shape: &Shape) {
     }
     page.hit(r, r, Act::Strip);
     roll(page, &of, shape, now);
+}
+
+/// Where two parts meet with nothing missing, at `x`; how, if not at once.
+fn split(page: &mut Page, p: &Panel, (k, cut): (u8, &edit::Cut), x: u32, r: Rect) {
+    let act = Act::PickCut(k);
+    let picked = p.cut == Some(k as usize) && p.tab == Tab::Edit;
+    page.panel(Rect::new(x - 1, r.y, 3, r.h), if picked { N::accent() } else { [0, 0, 0, 200] }, 0.0);
+    let set = cut.way != Way::Cut;
+    let d = if set { 16 } else { 12 };
+    // Up there it is clear of a speed's label.
+    let tag = Rect::new(x - d / 2, r.y + 13 - d / 2, d, d);
+    page.panel(tag, if set || picked || page.over(act) { N::accent() } else { [255, 255, 255, 230] }, d as f32 / 2.0);
+    page.hit(Rect::new(x - 7, tag.y.saturating_sub(4), 14, d + 8), r, act);
+}
+
+/// The place under the pointer, with its time, down to `bottom`.
+fn skimmed(page: &mut Page, at: f64, of: &Source, shape: &Shape, bottom: u32) {
+    let (r, x) = (shape.ruler, shape.part(of, at, at).x);
+    page.panel(Rect::new(x.max(1) - 1, r.bottom(), 1, bottom - r.bottom()), [255, 255, 255, 170], 0.0);
+    let said = fine_clock(at);
+    let w = page.fonts.measure(Family::Sans, &said, 11.0, 0.0) + 14;
+    let tag = Rect::new((x.saturating_sub(w / 2)).clamp(r.x, r.right() - w), r.y - 2, w, 17);
+    page.panel(tag, N::fg(), 8.0);
+    page.text(tag, &said, N::on_accent(), 11.0, HAlign::Center);
 }
 
 /// Which part of the clip the strip shows: pulled along, or by an end to show

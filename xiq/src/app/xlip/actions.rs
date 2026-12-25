@@ -68,10 +68,10 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         let takes = if cut.way == join::Way::Cut { "\u{2013}".into() } else { tenths(cut.takes) };
         let choose: Thing = (ways.len() as u32 * 66, Box::new(move |page, r| page.choices(r, &ways, join::WAYS.iter().position(|w| w.0 == cut.way))));
         let things = vec![
-            text(NAME, format!("{:.2} s cut", cut.to - cut.from)),
+            text(NAME, if cut.is_split() { "Split".into() } else { format!("{:.2} s cut", cut.to - cut.from) }),
             choose,
             stepper(112, "", takes, Act::Takes),
-            button(84, "Put back", Act::PutBack(k as u8), false),
+            button(84, if cut.is_split() { "Join" } else { "Put back" }, Act::PutBack(k as u8), false),
         ];
         return over(page, things, shape.part(of, cut.from, cut.to), r);
     }
@@ -88,7 +88,7 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         stepper(176, "FADE OUT", tenths(edit.closes), Act::Closes),
     ];
     let x = row(page, things, inner);
-    page.text(Rect::new(x, inner.y, inner.right() - x, inner.h), "Drag below to pick a part", N::dim(), 12.0, HAlign::Right);
+    page.text(Rect::new(x, inner.y, inner.right() - x, inner.h), "B splits it, a click picks a part", N::dim(), 12.0, HAlign::Right);
 }
 
 /// Of the clip from `a` to `b`.
