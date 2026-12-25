@@ -346,6 +346,12 @@ is heard at once; `pw-cat` plays that. Only files xic named (a date and time in 
 name, `keep::ours`) are ever deleted by a rule, starred ones never, and a
 rename keeps the time for that. A state file that cannot be read means no
 rules. Closed, xlip has no thread and no process unless a copy is being made.
+There is one player (`services/xlip/stage.rs`): whatever is asked for ends what
+was, at once, though that has shown nothing yet, and what never began never
+does. Never start a program for a picture or a sound past it: a drag asks a
+thousand times a second, and one ffmpeg for each once filled the memory. A drag
+along a clip that plays shows stills, and it plays on once let go. ffmpeg is
+also the first to go should memory run out (`command`).
 While a clip is dragged out the panel is out of sight but keeps the keyboard:
 the window under it would else be told of the clipboard in the middle of the
 drag, at which foot crashes. The clipboard is set by xiq itself, as `wl-copy`

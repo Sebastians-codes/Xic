@@ -155,6 +155,50 @@ fn a_click_on_the_strip_marks_nothing() {
     assert!(p.mark.is_none() && (p.at - 15.0).abs() < 0.3);
 }
 
+/// Each step of it once started a player of its own.
+#[test]
+fn dragged_along_while_it_plays_it_shows_where_it_is_and_plays_on_when_let_go() {
+    let track = Rect::new(100, 0, 300, 45);
+    for act in [Act::Strip, Act::Ruler, Act::Lane(0)] {
+        let mut app = app(1);
+        app.xlip.worker = Worker::spawn();
+        app.play();
+        let first = app.xlip.panel.as_ref().unwrap().turn;
+        app.xlip_press(Hit { area: track, track, target: Target::Clip(act) }, 110.0, 5.0);
+        for x in 111..=380 {
+            app.xlip_motion(x as f64, 5.0);
+            app.step_xlip(0.001);
+        }
+        let p = app.xlip.panel.as_ref().unwrap();
+        assert!(!p.playing && (p.at - 28.0).abs() < 0.3);
+        // Ended, a picture where it was pressed; the next once that has come.
+        assert!((2..=6).contains(&(p.turn - first)), "{act:?}: {} times", p.turn - first);
+        app.xlip_release();
+        let p = app.xlip.panel.as_ref().unwrap();
+        assert!(p.playing && p.seek.is_none() && (p.at - 28.0).abs() < 0.3, "{act:?}");
+    }
+}
+
+#[test]
+fn what_was_paused_before_or_during_a_drag_stays_so() {
+    let track = Rect::new(100, 0, 300, 45);
+    let hit = Hit { area: track, track, target: Target::Clip(Act::Strip) };
+    for during in [false, true] {
+        let mut app = app(1);
+        app.xlip.worker = Worker::spawn();
+        if during {
+            app.play();
+        }
+        app.xlip_press(hit, 110.0, 5.0);
+        app.xlip_motion(200.0, 5.0);
+        if during {
+            app.pause();
+        }
+        app.xlip_release();
+        assert!(!app.xlip.panel.as_ref().unwrap().playing);
+    }
+}
+
 #[test]
 fn a_size_is_typed_and_taken_back() {
     let mut app = app(1);

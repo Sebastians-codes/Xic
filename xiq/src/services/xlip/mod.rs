@@ -6,6 +6,7 @@ pub mod edit;
 pub mod join;
 pub mod keep;
 pub mod sound;
+mod stage;
 pub mod store;
 pub mod voice;
 
@@ -13,8 +14,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use edit::{Edit, Source};
 use keep::Kept;
 use sound::{Gains, Player, Waves};
+use stage::{Program, Stage};
 
 /// A clip's still, in the shape of most screens.
 pub const STILL: (u32, u32) = (512, 320);
@@ -94,17 +96,23 @@ pub fn list(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept>
     clips
 }
 
-/// A command that ends with the thread that started it.
+/// A command that ends with the thread that started it, and before anything
+/// else should memory run out.
 fn command(program: &str) -> Command {
     let mut command = Command::new(program);
     command.stdin(Stdio::null()).stderr(Stdio::null());
-    // SAFETY: between fork and exec only `prctl` and `setpriority` run, which
-    // are safe there.
+    // SAFETY: between fork and exec only system calls run, with nothing
+    // allocated, which is safe there.
     unsafe {
         command.pre_exec(|| {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
             // A game may be running.
             libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            let first = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if first >= 0 {
+                libc::write(first, c"1000".as_ptr().cast(), 4);
+                libc::close(first);
+            }
             Ok(())
         });
     }
@@ -148,12 +156,16 @@ fn probe(path: &Path) -> Option<Source> {
 }
 
 /// One picture of `path` at `at` seconds, cropped to `size`.
-fn still(path: &Path, at: f64, (w, h): (u32, u32)) -> Option<Vec<u8>> {
+fn still(path: &Path, at: f64, size: (u32, u32)) -> Option<Vec<u8>> {
+    output(one_still(path, at, size)).filter(|b| b.len() == (size.0 * size.1 * 4) as usize)
+}
+
+fn one_still(path: &Path, at: f64, (w, h): (u32, u32)) -> Command {
     let mut ask = command("ffmpeg");
     ask.args(["-nostdin", "-loglevel", "error", "-ss", &format!("{at:.3}"), "-i"]).arg(path);
     let fit = format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h}");
     ask.args(["-frames:v", "1", "-vf", &fit, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
-    output(ask).filter(|b| b.len() == (w * h * 4) as usize)
+    ask
 }
 
 /// This far apart, the pictures that need no other will do for the strip.
@@ -280,13 +292,20 @@ pub struct Play {
     pub quiet: bool,
 }
 
+/// What the player is asked for.
+pub struct Wanted {
+    what: Play,
+    /// The picture there and nothing more.
+    only_one: bool,
+}
+
 pub struct Worker {
     jobs: Sender<Job>,
     rx: Receiver<Done>,
     wake: OwnedFd,
     tell: Tell,
-    /// The player wanted last; the others stop.
-    turn: Arc<AtomicU64>,
+    /// The one player there is.
+    stage: Arc<Stage<Wanted>>,
     /// How loud what plays is.
     pub gains: Gains,
     /// The copy under way, to be stopped.
@@ -330,7 +349,15 @@ impl Worker {
             }
         };
         std::thread::Builder::new().name("xiq-xlip".into()).spawn(work).ok()?;
-        Some(Worker { jobs, rx, wake, tell, turn: Arc::default(), gains: Gains::default(), making: None })
+        let (stage, gains) = (Arc::<Stage<Wanted>>::default(), Gains::default());
+        let (plays, heard, telling) = (stage.clone(), gains.clone(), tell.clone());
+        let play = move || {
+            while let Some((turn, wanted)) = plays.next() {
+                perform(&plays, turn, wanted, &heard, &telling);
+            }
+        };
+        std::thread::Builder::new().name("xiq-xlip-play".into()).spawn(play).ok()?;
+        Some(Worker { jobs, rx, wake, tell, stage, gains, making: None })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -358,43 +385,14 @@ impl Worker {
 
     /// Stops the player; what it still sends is of an old turn.
     pub fn stop(&self) -> u64 {
-        self.turn.fetch_add(1, Ordering::Relaxed) + 1
+        self.stage.stop()
     }
 
-    /// Plays it, or shows only the picture there. Returns the turn its
-    /// pictures are of.
+    /// Plays it, or shows only the picture there, in place of what was asked
+    /// for before. Returns the turn its pictures are of.
     pub fn play(&self, what: Play, only_one: bool) -> u64 {
-        let turn = self.stop();
-        let (wanted, tell, gains) = (self.turn.clone(), self.tell.clone(), self.gains.clone());
-        gains.set(&what.edit.voices);
-        let play = move || {
-            let Play { path, of, edit, at, size, quiet } = what;
-            let still_wanted = || wanted.load(Ordering::Relaxed) == turn;
-            if only_one {
-                if let Some(px) = still(&path, at, size) {
-                    tell.say(Done::Frame { turn, at, px: Arc::new(pixels(&px)) });
-                }
-                return;
-            }
-            let mut command = command("ffmpeg");
-            command.args(edit.playing(&path, at, size, PLAY_RATE)).stdout(Stdio::piped());
-            if let Ok(child) = command.spawn() {
-                let player = if quiet { None } else { Player::new(&path, &edit, &of, at) };
-                std::thread::scope(|threads| {
-                    // With the first picture, so that both begin together.
-                    let mut player = player;
-                    let begin = || {
-                        if let Some(player) = player.take() {
-                            threads.spawn(|| player.play(&gains, |s| edit.place(at, s), still_wanted));
-                        }
-                    };
-                    show(child, &edit, at, size, still_wanted, begin, |at, px| tell.say(Done::Frame { turn, at, px }));
-                });
-            }
-            tell.say(Done::Played { turn });
-        };
-        let _ = std::thread::Builder::new().name("xiq-xlip-play".into()).spawn(play);
-        turn
+        self.gains.set(&what.edit.voices);
+        self.stage.ask(Wanted { what, only_one })
     }
 
     /// Makes a copy of `path` as `edit` says; one at a time.
@@ -428,7 +426,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.stop();
+        self.stage.close();
         self.cancel();
     }
 }
@@ -436,12 +434,41 @@ impl Drop for Worker {
 /// How long after it is handed over a sound is heard: the pictures wait for it.
 const LAG: Duration = Duration::from_millis(60);
 
-/// Hands on each picture `child` writes when it is due, for as long as it is
+/// Plays what is `wanted`, until it is over or something else is.
+fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains, tell: &Tell) {
+    let Wanted { what: Play { path, of, edit, at, size, quiet }, only_one } = wanted;
+    let still_wanted = || stage.wants(turn);
+    if only_one {
+        let whole = |b: &Vec<u8>| b.len() == (size.0 * size.1 * 4) as usize;
+        if let Some(px) = stage.output(turn, one_still(&path, at, size)).filter(whole) {
+            tell.say(Done::Frame { turn, at, px: Arc::new(pixels(&px)) });
+        }
+        return;
+    }
+    let mut command = command("ffmpeg");
+    command.args(edit.playing(&path, at, size, PLAY_RATE)).stdout(Stdio::piped());
+    if let Some(pictures) = stage.start(turn, command) {
+        let player = if quiet { None } else { Player::new(stage, turn, &path, &edit, &of, at) };
+        std::thread::scope(|threads| {
+            // With the first picture, so that both begin together.
+            let mut player = player;
+            let begin = || {
+                if let Some(player) = player.take() {
+                    threads.spawn(|| player.play(gains, |s| edit.place(at, s), still_wanted));
+                }
+            };
+            show(pictures, &edit, at, size, still_wanted, begin, |at, px| tell.say(Done::Frame { turn, at, px }));
+        });
+    }
+    tell.say(Done::Played { turn });
+}
+
+/// Hands on each picture `from` writes when it is due, for as long as it is
 /// wanted.
-fn show(mut child: Child, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut begin: impl FnMut(), mut say: impl FnMut(f64, Pixels) -> bool) {
+fn show(mut from: Program<Wanted>, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl Fn() -> bool, mut begin: impl FnMut(), mut say: impl FnMut(f64, Pixels) -> bool) {
     let mut bytes = vec![0u8; (w * h * 4) as usize];
     let mut start = None;
-    if let Some(mut out) = child.stdout.take() {
+    if let Some(mut out) = from.stdout.take() {
         for n in 0u32.. {
             if !wanted() || out.read_exact(&mut bytes).is_err() {
                 break;
@@ -456,8 +483,6 @@ fn show(mut child: Child, edit: &Edit, at: f64, (w, h): (u32, u32), wanted: impl
             }
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// Makes the copy under another name until it is whole: on the GPU, else on

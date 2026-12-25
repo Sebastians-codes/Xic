@@ -202,7 +202,7 @@ fn xlip_is_heard_for_as_long_as_the_edit_lasts() {
     edit.cut(1.0, 2.0);
     let gains = Gains::default();
     gains.set(&edit.voices);
-    let player = Player::new(&path, &edit, &of, 0.5).unwrap();
+    let player = Player::new(&Arc::default(), 0, &path, &edit, &of, 0.5).unwrap();
     let start = Instant::now();
     let shown = std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(700));
@@ -247,4 +247,53 @@ fn sides_of_a_cut_meet_in_every_way_and_the_ends_are_black() {
         assert!((shown - left).abs() < 0.12 && (heard - left).abs() < 0.12, "{way:?}: {shown} {heard} {left}");
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The ffmpegs that have something of `dir` open, by what they were told.
+fn at_work(dir: &Path) -> usize {
+    let dir = dir.to_str().unwrap();
+    let told = |e: std::fs::DirEntry| std::fs::read(e.path().join("cmdline")).ok();
+    let all = std::fs::read_dir("/proc").unwrap().flatten().filter_map(told);
+    all.filter(|told| told.starts_with(b"ffmpeg") && String::from_utf8_lossy(told).contains(dir)).count()
+}
+
+/// A drag along the strip asks for a player at every step: what was asked for
+/// before must not go on beside it. It once filled the memory with 270 of them.
+#[test]
+fn a_player_asked_for_over_and_over_is_one_player() {
+    let dir = dir("over");
+    let path = clip(&dir, 4, false);
+    let of = probe(&path).unwrap();
+    for only_one in [false, true] {
+        let worker = Worker::spawn().unwrap();
+        let (mut most, mut turn) = (0, 0);
+        for n in 0..40 {
+            let play = Play { path: path.clone(), edit: Edit::none(&of), of: of.clone(), at: n as f64 * 0.05, size: (64, 40), quiet: true };
+            turn = worker.play(play, only_one);
+            std::thread::sleep(Duration::from_millis(3));
+            most = most.max(at_work(&dir));
+        }
+        assert!(most <= 1, "{most} at once");
+        let start = Instant::now();
+        let shown = |d: &Done| matches!(d, Done::Frame { turn: of, .. } if *of == turn);
+        while !worker.take().iter().any(shown) {
+            assert!(start.elapsed() < Duration::from_secs(2), "the last one asked for never came");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(worker);
+        let start = Instant::now();
+        while at_work(&dir) > 0 {
+            assert!(start.elapsed() < Duration::from_secs(1), "one goes on with nobody there");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Should memory run out all the same, these go first, not the user's browser.
+#[test]
+fn what_is_started_for_a_clip_is_the_first_to_go() {
+    let mut ask = command("cat");
+    ask.arg("/proc/self/oom_score_adj");
+    assert_eq!(output(ask).unwrap(), b"1000\n");
 }

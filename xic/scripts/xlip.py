@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e  # noqa: E402
 
 REPO = os.path.realpath(f"{os.path.dirname(os.path.abspath(__file__))}/../..")
-XIQ = f"{REPO}/xiq/target/release/xiq"
+XIQ = os.environ.get("XLIP_XIQ") or f"{REPO}/xiq/target/release/xiq"
 ESCAPE, DELETE, ONE, ZERO, F = 1, 111, 2, 11, 33
 # The panel's top left on KWin's screen; its places are the tests' of xiq, at
 # the size KWin's window of xic gives it.
@@ -397,6 +397,56 @@ class Xlip:
         self.keys.tap(ESCAPE)
         time.sleep(0.8)
 
+    def dragged(self):
+        """Along the timeline while it plays, there and back at a mouse's pace:
+        one player at most, and it plays on where the button is let go."""
+        voices(f"{self.folder}/Overwatch 2026-12-24 12-00-00.mp4")
+        self.open()
+        time.sleep(1)
+        self.keys.tap(E)
+        time.sleep(0.5)
+        self.keys.tap(e2e.SPACE)
+        time.sleep(1)
+        before, most = self.shot("dragged-from")[3], 0
+        move = lambda share: self.keys.send(self.keys.fake, 9, struct.pack("ii", *(int(a * 256) for a in strip(share))))
+        move(0.1)
+        self.keys.send(self.keys.fake, 2, struct.pack("II", e2e.LEFT_BUTTON, 1))
+        self.keys.roundtrip()
+        for step in range(600):
+            far = step % 300 / 300
+            move(0.1 + 0.6 * (far if step < 300 else 1 - far))
+            self.keys.roundtrip()
+            time.sleep(0.001)
+            if step % 10 == 0:
+                most = max(most, self.players())
+        self.keys.send(self.keys.fake, 2, struct.pack("II", e2e.LEFT_BUTTON, 0))
+        self.keys.roundtrip()
+        time.sleep(1)
+        on = self.shot("dragged-to")[3]
+        time.sleep(0.4)
+        print(f"      at most {most} ffmpegs at once")
+        if most > 3:
+            raise e2e.Failed(f"{most} ffmpegs at once")
+        if on == before or self.shot("dragged-on")[3] == on:
+            raise e2e.Failed("it does not play on")
+        self.keys.tap(e2e.SPACE)
+        self.keys.tap(ESCAPE)
+        self.keys.tap(ESCAPE)
+        e2e.until("the players to end", lambda: not self.players(), 3)
+        time.sleep(0.8)
+        self.session.done("dragged along while it plays, there is one player, which goes on from there")
+
+    def players(self):
+        """The ffmpegs xlip has at work on the clips."""
+        found = 0
+        for path in glob.glob("/proc/[0-9]*/cmdline"):
+            try:
+                told = open(path, "rb").read()
+            except OSError:
+                continue
+            found += told.startswith(b"ffmpeg") and self.folder.encode() in told
+        return found
+
     def zoom(self):
         """The wheel on the strip, and the pictures of the part it shows."""
         voices(f"{self.folder}/Overwatch 2026-12-24 12-00-00.mp4")
@@ -768,7 +818,7 @@ def main():
         xlip = Xlip(session, keys, keep, folder, xic)
         # "edits" stars a clip, which then lies before those "ways" looks at,
         # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "edits", "sound", "zoom", "rules", "game", "record", "odd"]
+        parts = ["ways", "check", "edits", "sound", "dragged", "zoom", "rules", "game", "record", "odd"]
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
             getattr(xlip, part)()

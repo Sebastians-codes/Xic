@@ -4,12 +4,14 @@
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use super::command;
 use super::edit::{Edit, Source};
+use super::stage::{Program, Stage};
 use super::voice::Voice;
+use super::Wanted;
 
 /// Parts of a waveform a second, and at most.
 const FINE: f64 = 200.0;
@@ -81,8 +83,8 @@ fn mix(all: &[i16], was: &[f32], gains: &[f32], out: &mut Vec<u8>) {
 
 /// The two programs that play a clip's sound: one reads it, one is heard.
 pub struct Player {
-    read: Child,
-    heard: Child,
+    read: Program<Wanted>,
+    heard: Program<Wanted>,
     first: Vec<u8>,
     tracks: usize,
     /// The clip's, in seconds.
@@ -91,8 +93,8 @@ pub struct Player {
 
 impl Player {
     /// Ready to play `edit` from `at` on: what comes first is read. `None`
-    /// where there is no sound, or none can be played.
-    pub fn new(clip: &Path, edit: &Edit, of: &Source, at: f64) -> Option<Self> {
+    /// where there is no sound, none can be played, or `turn` is over.
+    pub fn new(stage: &Arc<Stage<Wanted>>, turn: u64, clip: &Path, edit: &Edit, of: &Source, at: f64) -> Option<Self> {
         let tracks = of.tracks.len().min(MOST);
         if tracks == 0 {
             return None;
@@ -103,9 +105,8 @@ impl Player {
         heard.args(["--playback", "--raw", "--format", "s16", "--rate", "48000", "--channels", "2", "--latency", "20ms"]);
         heard.args(["-P", "{ node.name = xlip application.name = xlip media.name = Clip }", "-"]);
         heard.stdin(Stdio::piped()).stdout(Stdio::null());
-        let read = read.spawn().ok()?;
-        let heard = heard.spawn();
-        let mut player = Player { read, heard: heard.ok()?, first: vec![0; CHUNK * tracks * 4], tracks, length: of.length };
+        let (read, heard) = (stage.start(turn, read)?, stage.start(turn, heard)?);
+        let mut player = Player { read, heard, first: vec![0; CHUNK * tracks * 4], tracks, length: of.length };
         if let Some(pipe) = &player.heard.stdin {
             // A volume that is changed is heard at once, not after what waits.
             // SAFETY: a number about our own pipe.
@@ -138,16 +139,7 @@ impl Player {
         drop(to);
         if wanted() {
             // It plays what it still has, then ends by itself.
-            let _ = self.heard.wait();
-        }
-    }
-}
-
-impl Drop for Player {
-    fn drop(&mut self) {
-        for child in [&mut self.read, &mut self.heard] {
-            let _ = child.kill();
-            let _ = child.wait();
+            self.heard.finish();
         }
     }
 }

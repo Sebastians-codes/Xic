@@ -146,6 +146,8 @@ pub struct Panel {
     /// Seconds into the clip.
     at: f64,
     playing: bool,
+    /// It played until it was dragged along, and does again once let go.
+    resumes: bool,
     /// The player the pictures wanted are of.
     turn: u64,
     /// A single picture is on its way, asked for then.
@@ -213,6 +215,7 @@ impl Panel {
             frame_size: (640, 400),
             at: 0.0,
             playing: false,
+            resumes: false,
             turn: 0,
             seeking: None,
             seek: None,
@@ -544,7 +547,7 @@ impl AppState {
     fn close_xlip(&mut self) {
         if let Some(p) = self.xlip.panel.as_mut() {
             p.ext.to(0.0);
-            (p.playing, p.hold, p.keying, p.seek, p.glance) = (false, None, None, None, None);
+            (p.playing, p.resumes, p.hold, p.keying, p.seek, p.glance) = (false, false, None, None, None, None);
         }
         if let Some(w) = &self.xlip.worker {
             w.stop();
@@ -654,13 +657,23 @@ impl AppState {
         p.turn = w.play(Play { path, of, edit, at, size: p.frame_size, quiet: false }, true);
     }
 
-    /// Shows the clip at `at`, going on from there if it plays.
+    /// Shows the clip at `at`, going on from there if it plays; dragged along,
+    /// only once it is let go: the pointer is somewhere else a thousand times a
+    /// second, and playing from each place would be a player for each.
     fn seek(&mut self, at: f64) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
         p.at = at;
-        match p.playing {
-            true => self.play(),
-            false => p.seek = Some(at),
+        let (playing, held) = (p.playing, p.hold.is_some());
+        if playing && !held {
+            self.play();
+        } else {
+            if playing {
+                self.pause();
+            }
+            if let Some(p) = self.xlip.panel.as_mut() {
+                p.resumes |= playing;
+                p.seek = Some(at);
+            }
         }
         self.dirty_xlip();
     }
@@ -673,13 +686,13 @@ impl AppState {
         let near_end = edit.kept().last().is_some_and(|k| p.at > k.1 - 0.1);
         let from = if near_end { edit.start } else { p.at };
         let Some(at) = edit.next_kept(from) else { return };
-        (p.at, p.playing, p.seek, p.seeking) = (at, true, None, None);
+        (p.at, p.playing, p.resumes, p.seek, p.seeking) = (at, true, false, None, None);
         p.turn = w.play(Play { path, of, edit, at, size: p.frame_size, quiet: false }, false);
     }
 
     fn pause(&mut self) {
         if let (Some(p), Some(w)) = (self.xlip.panel.as_mut(), self.xlip.worker.as_ref()) {
-            p.playing = false;
+            (p.playing, p.resumes) = (false, false);
             p.turn = w.stop();
         }
     }
@@ -1183,6 +1196,9 @@ impl AppState {
         let Some((hold, _)) = self.xlip.panel.as_mut().and_then(|p| p.hold.take()) else { return false };
         if let Some(p) = self.xlip.panel.as_mut() {
             p.snap = None;
+            if p.resumes {
+                self.play();
+            }
         }
         if let (Hold::Mark(at), Some(p)) = (hold, self.xlip.panel.as_mut().filter(|p| p.tab == Tab::Edit && p.mark.is_none())) {
             // A click on a part with a speed of its own picks that again.

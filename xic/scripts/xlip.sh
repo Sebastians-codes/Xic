@@ -9,6 +9,7 @@
 #   xlip.sh
 # XLIP_PARTS names some of its parts; "odd" needs "game" before it, "rules" the
 # star "edits" gives.
+# XLIP_XIQ runs another build of xiq, such as an older one to compare.
 # Needs e2e.sh's tools and ffmpeg. Screenshots and logs stay in $XIC_E2E_DIR
 # (default ~/.cache/xic/xlip).
 set -euo pipefail
