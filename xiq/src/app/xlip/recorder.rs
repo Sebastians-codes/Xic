@@ -114,7 +114,7 @@ fn sounds(page: &mut Page, p: &Panel, rec: &Recorder, alone: &Alone, to: &mut Co
     page.key(at, p, Keyed::Sound, &alone.key);
     let at = to.row(page, "Listen to my microphone too", 40);
     page.switch(at, alone.microphone, Act::OnlySoundVoice);
-    to.hint(page, "In a game or not. Saved to Music, and found under Music in the editor");
+    to.hint(page, "In a game or not. Saved in Music/Recordings, and here beside the clips");
 }
 
 /// What is recorded when it is asked for, and how good that and the clips are.

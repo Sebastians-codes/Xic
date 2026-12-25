@@ -30,7 +30,11 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
     let Some(clip) = p.clips.get(p.sel) else { return };
     let y = heading(page, p, clip, days_left(clip, rules, now), r);
     let Some(of) = p.source() else {
-        let why = if p.found.contains_key(&clip.path) { "This file cannot be read as a video." } else { "" };
+        let why = match p.found.contains_key(&clip.path) {
+            true if clip.sound => "This file cannot be read as sound.",
+            true => "This file cannot be read as a video.",
+            false => "",
+        };
         page.text(Rect::new(r.x, y, r.w, 20), why, N::dim(), 13.0, HAlign::Left);
         if p.ask.is_none() {
             page.button(Rect::new(r.x, foot.y, 90, foot.h), "Delete", Act::Delete, false);
@@ -58,7 +62,7 @@ pub fn column(page: &mut Page, p: &Panel, rules: Rules, r: Rect, now: u64) {
     page.hit(main, main, Act::Copy);
     match p.note.is_empty() {
         true if r.h < TALL => {}
-        true => page.text(said, "or drag the video where you want it", N::dim(), 12.0, HAlign::Center),
+        true => page.text(said, if of.is_sound() { "or drag it where you want it" } else { "or drag the video where you want it" }, N::dim(), 12.0, HAlign::Center),
         false => page.text(said, &p.note, N::fg(), 12.0, HAlign::Center),
     }
 }
@@ -134,8 +138,21 @@ fn comes_to(m: u32, edit: &Edit, of: &Source) -> String {
     }
 }
 
+/// What the copy of sound alone is.
+pub fn comes_out(edit: &Edit, of: &Source) -> String {
+    let kind = if edit.is_the_file(of) { "as it is" } else { "MP3" };
+    format!("{:.1} s  \u{b7}  {kind}  \u{b7}  about {}", edit.length(), size(edit.bytes(of)))
+}
+
 /// How large the copy is to be, in all that means.
 pub fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, tall: bool) {
+    if of.is_sound() {
+        page.text(Rect { h: 20, ..r }, &comes_out(edit, of), N::fg(), 13.0, HAlign::Left);
+        if edit.sounds() {
+            page.button(Rect::new(r.x, r.y + 30, r.w, 30), "To the soundboard", Act::Board, false);
+        }
+        return;
+    }
     let on = match edit.quality {
         Quality::Best => Some(0),
         Quality::Megabytes(m) => SIZES.iter().position(|s| *s == m).map(|k| k + 1),
@@ -225,6 +242,7 @@ pub fn making(page: &mut Page, r: Rect, far: f32) {
 pub fn asked(page: &mut Page, ask: &Ask, said: Rect, main: Rect) {
     let (what, yes) = match ask {
         Ask::Delete(path, _) if path.extension().is_some_and(|x| x == "json") => ("Delete this project? Its clips stay.".to_string(), "Delete"),
+        Ask::Delete(path, 0) if path.extension().is_some_and(|x| x != "mp4") => ("Delete this sound for good?".to_string(), "Delete"),
         Ask::Delete(_, 0) => ("Delete this clip for good?".to_string(), "Delete"),
         Ask::Delete(_, 1) => ("A project has it, too. Delete it?".to_string(), "Delete"),
         Ask::Delete(_, n) => (format!("{n} projects have it, too. Delete it?"), "Delete"),

@@ -355,7 +355,7 @@ mod tests {
             let works = Works::load(Some(self.0.join("notes")));
             let mut p = Panel::new(0, self.0.join("Clips"), works);
             (p.ready, p.ext) = (true, Tween::new(1.0, 0.1));
-            let still: Pixels = Arc::new(vec![0; (STILL.0 * STILL.1) as usize]);
+            let still = Look::Still(Arc::new(vec![0; (STILL.0 * STILL.1) as usize]));
             for k in 0..3 {
                 p.found.insert(self.clip(k), Some((OF, still.clone())));
             }
@@ -627,7 +627,7 @@ mod tests {
         app.xlip_act(Act::Speed(1));
         let mut app = shelf.again(app);
         let other = Source { length: 12.0, ..OF };
-        let still = Pixels::default();
+        let still = Look::Still(Pixels::default());
         app.on_shown(Done::Clip { path: shelf.clip(0), found: Some((other.clone(), still.clone())) });
         assert!(now(&mut app).is_none(&other));
         // The same file is known again, however often it is looked at.

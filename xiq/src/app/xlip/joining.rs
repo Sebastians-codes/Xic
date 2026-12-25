@@ -163,13 +163,17 @@ impl Panel {
             return;
         }
         let room = MOST - self.shots().len().max(1);
-        let known = self.found.get(&path).is_some_and(|f| f.is_some());
+        let seen = self.found.get(&path).and_then(|f| Some(f.as_ref()?.0.is_sound()));
+        let (known, sound) = (seen.is_some(), self.is_sound());
         let Some(adding) = self.adding.as_mut() else { return };
         adding.at = i;
         self.note.clear();
         match adding.number(&path) {
             Some(k) => drop(adding.picked.remove(k - 1)),
             None if !known => self.note = "That one cannot be read".into(),
+            None if seen != Some(sound) => {
+                self.note = if sound { "This is sound alone, and goes on with sound" } else { "To hear that in it, add it as music" }.into();
+            }
             None if adding.picked.len() >= room => self.note = format!("No more than {MOST} parts fit in one"),
             None => adding.picked.push(path),
         }

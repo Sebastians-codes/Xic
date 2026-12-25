@@ -198,6 +198,15 @@ impl Shape {
         Shape { w, h, player, column, tools, ruler, strip, lanes, row, step, roll, content, span: None }
     }
 
+    /// For sound alone: the strip has the room of the lanes that are about
+    /// pictures.
+    pub fn heard_only(mut self) -> Shape {
+        let more = 2 * (self.row + APART);
+        self.strip.h += more;
+        (self.lanes.y, self.lanes.h) = (self.lanes.y + more, self.lanes.h.saturating_sub(more));
+        self
+    }
+
     /// To watch in: the player over all of it, the strip and the tools at the
     /// foot.
     pub fn large(&self) -> Shape {
@@ -268,7 +277,8 @@ pub fn size(bytes: u64) -> String {
     match bytes as f64 / 1e6 {
         mb if mb >= 1000.0 => format!("{:.1} GB", mb / 1000.0),
         mb if mb >= 10.0 => format!("{mb:.0} MB"),
-        mb => format!("{mb:.1} MB"),
+        mb if mb >= 0.95 => format!("{mb:.1} MB"),
+        mb => format!("{:.0} kB", (mb * 1000.0).ceil()),
     }
 }
 
@@ -341,11 +351,13 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
 
 fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     let source = p.source();
-    let r = source.as_ref().map_or(shape.player, |of| shape.picture(p.pictured(of)));
+    let sound = source.as_ref().is_some_and(|of| of.is_sound());
+    let r = source.as_ref().filter(|_| !sound).map_or(shape.player, |of| shape.picture(p.pictured(of)));
     let still = p.clips.get(p.sel).and_then(|c| p.found.get(&c.path)).and_then(|f| f.as_ref());
     match (p.picture(), still) {
+        _ if sound => source.iter().for_each(|of| wave::player(page, p, of, r)),
         (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: w, sh: h, px, dim: 0.0, there: 1.0, fade: None }),
-        (None, Some((_, px))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
+        (None, Some((_, Look::Still(px)))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         _ => page.panel(r, N::hover_tint(), 12.0),
     }
     let Some(of) = source else { return };

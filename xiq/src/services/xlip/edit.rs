@@ -20,8 +20,9 @@ pub const RATES: [u32; 4] = [24, 30, 60, 120];
 pub const RECORDED: [u32; 3] = [60, 120, 30];
 /// Shorter is no clip.
 pub const LEAST: f64 = 0.1;
-/// Bits a second for the sound, where there is any.
+/// Bits a second for the sound, where there is any, and of sound alone.
 const SOUND: f64 = 160_000.0;
+const ALONE: f64 = 192_000.0;
 /// Of a wanted size, what the pictures may take: the rest is the file's own
 /// and what an encoder misses by.
 const SHARE: f64 = 0.94;
@@ -31,6 +32,7 @@ const LEAST_BITS: f64 = 100_000.0;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Source {
     pub length: f64,
+    /// Nothing by nothing if it is of sound alone.
     pub w: u32,
     pub h: u32,
     /// Whose sound each of its tracks is, the game's first.
@@ -42,6 +44,18 @@ pub struct Source {
     /// Pictures a second, as many as there may be: one of `RECORDED`.
     pub rate: u32,
     pub bytes: u64,
+}
+
+impl Source {
+    /// There is nothing to be seen of it.
+    pub fn is_sound(&self) -> bool {
+        self.w == 0
+    }
+
+    /// What a copy of it ends with.
+    pub fn kind(&self) -> &'static str {
+        if self.is_sound() { "mp3" } else { "mp4" }
+    }
 }
 
 /// A part that is left out, and how what is before it gives way to what is
@@ -406,6 +420,9 @@ impl Edit {
 
     /// About how large the file gets.
     pub fn bytes(&self, of: &Source) -> u64 {
+        if of.is_sound() {
+            return if self.is_the_file(of) { of.bytes } else { (ALONE * self.length() / 8.0) as u64 };
+        }
         if self.keeps_pictures(of) {
             return of.bytes;
         }
@@ -509,6 +526,9 @@ impl Edit {
     /// What ffmpegs are told that hand the pictures of a copy to the one that
     /// makes it, one after the other; none if it reads the files itself.
     pub fn feeds(&self, of: &Source, from: &Path, titles: &[Title]) -> Vec<Vec<String>> {
+        if of.is_sound() {
+            return Vec::new();
+        }
         let stretches = self.stretches(from, 0.0, &self.joined(), self.rate);
         if stretches.len() == 1 {
             return Vec::new();
@@ -556,8 +576,15 @@ impl Edit {
     /// rate, for another go at one that came out too large. On the GPU, or
     /// where that fails on the CPU. `titles` are its texts, drawn.
     pub fn arguments(&self, of: &Source, from: &Path, to: &Path, gpu: bool, less: f64, titles: &[Title]) -> Vec<String> {
-        let bits = (self.bits(of) * less).max(LEAST_BITS) as u64;
         let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-y"].map(String::from).into();
+        if of.is_sound() {
+            let (inputs, graph) = self.sound_alone(of, from);
+            args.extend(inputs);
+            args.extend(["-filter_complex", &graph, "-map", "[a]", "-c:a", "libmp3lame", "-b:a", &ALONE.to_string(), "-f", "mp3"].map(String::from));
+            args.push(to.to_string_lossy().into());
+            return args;
+        }
+        let bits = (self.bits(of) * less).max(LEAST_BITS) as u64;
         let inputs = self.inputs(from, 0.0, &spans(&self.joined()));
         let sound = self.sounds();
         let encoded = ["-c:a", "aac", "-b:a", "160k"].map(String::from);

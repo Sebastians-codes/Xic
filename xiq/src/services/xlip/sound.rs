@@ -44,6 +44,12 @@ fn bars(samples: &[i16], count: usize) -> Vec<f32> {
     bars
 }
 
+/// The same of what a program wrote of one channel.
+pub fn bars_of(raw: &[u8], count: usize) -> Vec<f32> {
+    let samples: Vec<i16> = raw.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+    bars(&samples, count)
+}
+
 /// What there is to know of a file's sound.
 #[derive(Clone)]
 pub struct Sound {

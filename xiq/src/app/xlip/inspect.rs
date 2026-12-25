@@ -118,7 +118,7 @@ pub fn column(page: &mut Page, p: &Panel, r: Rect) {
         Pick::Nothing => whole(l, &edit, &of),
         Pick::Part(a, b) => part(l, &edit, &of, (a, b)),
         Pick::Parts(_) => several(l, &edit, &of, &p.spans()),
-        Pick::Cut(k) => cut(l, &edit, k),
+        Pick::Cut(k) => cut(l, &edit, &of, k),
         Pick::Frame => frame(l, &edit),
         Pick::Block(Sort::Zooms, k) => zoom(l, &edit, k),
         Pick::Block(Sort::Texts, k) => edit.texts.get(k).into_iter().for_each(|text| written(l, p, text)),
@@ -139,7 +139,9 @@ fn copying(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect) {
         share::making(page, main, far);
         return page.text(said, "Making the copy", N::dim(), 12.0, HAlign::Center);
     }
-    if p.note.is_empty() {
+    if p.note.is_empty() && of.is_sound() {
+        page.text(said, &share::comes_out(edit, of), N::dim(), 12.0, HAlign::Left);
+    } else if p.note.is_empty() {
         let (_, h) = edit.size(of);
         let result = format!("{:.1} s \u{b7} {h}p \u{b7} about {}", edit.length(), size(edit.bytes(of)));
         page.text(Rect { w: said.w - 76, ..said }, &result, N::dim(), 12.0, HAlign::Left);
@@ -162,24 +164,27 @@ fn speeds(l: &mut Lines, now: f64) {
 
 fn whole(l: &mut Lines, edit: &Edit, of: &Source) {
     let parts = edit.parts().len();
-    l.head("The whole video", &if parts > 1 { format!("{:.1} s in {parts} parts", edit.length()) } else { format!("{:.1} s", edit.length()) });
+    l.head(if of.is_sound() { "The whole recording" } else { "The whole video" }, &if parts > 1 { format!("{:.1} s in {parts} parts", edit.length()) } else { format!("{:.1} s", edit.length()) });
     speeds(l, edit.speed);
     l.stepper("Fade in", &tenths(edit.opens), Act::Opens);
     l.stepper("Fade out", &tenths(edit.closes), Act::Closes);
-    if !of.tracks.is_empty() {
+    // (Nothing would be left of one track alone.)
+    if of.tracks.len() > usize::from(of.is_sound()) {
         let quick = choices(mixer::quick(of).iter().map(|q| q.to_string()), Act::Quick);
         let at = l.labelled("Sound", 176);
         l.page.choices(at, &quick, Some(mixer::chosen(edit)).filter(|k| *k < 2));
     }
     if !edit.shots.is_empty() && !of.tracks.is_empty() {
-        l.switch("Clips equally loud", edit.even, Act::Even);
+        l.switch(if of.is_sound() { "All equally loud" } else { "Clips equally loud" }, edit.even, Act::Even);
     }
     let crop = ("Crop and shape", Act::Crop, false);
-    match edit.sounds() {
-        true => l.buttons(&[crop, BOARD]),
-        false => l.buttons(&[crop]),
+    match (of.is_sound(), edit.sounds()) {
+        (false, true) => l.buttons(&[crop, BOARD]),
+        (false, false) => l.buttons(&[crop]),
+        (true, true) => l.buttons(&[BOARD]),
+        (true, false) => {}
     }
-    l.hint("Click a part, or drag over the video,");
+    l.hint(if of.is_sound() { "Click a part, or drag over the wave," } else { "Click a part, or drag over the video," });
     l.hint("to change just that. B splits it.");
     l.hint("A track's sound is changed the same way.");
     l.hint("Press ? for all the keys.");
@@ -187,7 +192,7 @@ fn whole(l: &mut Lines, edit: &Edit, of: &Source) {
 
 fn part(l: &mut Lines, edit: &Edit, of: &Source, (a, b): (f64, f64)) {
     let several = edit.shots.windows(2).any(|s| s[0].path != s[1].path);
-    let name = edit.shot((a + b) / 2.0).filter(|_| several).map_or("A part of the video".into(), |s| title(&s.0.path).0);
+    let name = edit.shot((a + b) / 2.0).filter(|_| several).map_or(if of.is_sound() { "A part of it" } else { "A part of the video" }.into(), |s| title(&s.0.path).0);
     l.head(&name, &format!("{:.2} s", b - a));
     l.buttons(&[("Cut out", Act::CutOut, true), ("Keep only this", Act::KeepOnly, false)]);
     speeds(l, edit.speed_at((a + b) / 2.0));
@@ -217,7 +222,7 @@ fn several(l: &mut Lines, edit: &Edit, of: &Source, spans: &[(f64, f64)]) {
     let cuts: Vec<edit::Cut> = edit.meetings(spans).into_iter().map(|k| edit.cuts[k]).collect();
     if let Some(first) = cuts.first() {
         let one = cuts.iter().all(|c| (c.way, c.takes) == (first.way, first.takes));
-        ways(l, "How long", one.then_some(*first));
+        ways(l, "How long", one.then_some(*first), of);
     }
     let silent = spans.iter().all(|(a, b)| mixer::hushed(edit, *a, *b));
     let hush = (if silent { "Hear them again" } else { "Mute" }, Act::Hush, false);
@@ -238,8 +243,10 @@ fn several(l: &mut Lines, edit: &Edit, of: &Source, spans: &[(f64, f64)]) {
 
 /// How parts give way to each other, and for how long; `None` if not all do
 /// it alike.
-fn ways(l: &mut Lines, label: &str, cut: Option<edit::Cut>) {
-    l.choices(&choices(join::WAYS.iter().map(|w| w.1.to_string()), Act::Way), cut.and_then(|c| join::WAYS.iter().position(|w| w.0 == c.way)));
+fn ways(l: &mut Lines, label: &str, cut: Option<edit::Cut>, of: &Source) {
+    // What is heard fades in any but the first.
+    let count = if of.is_sound() { 2 } else { join::WAYS.len() };
+    l.choices(&choices(join::WAYS.iter().take(count).map(|w| w.1.to_string()), Act::Way), cut.and_then(|c| join::WAYS.iter().position(|w| w.0 == c.way)));
     let takes = match cut {
         None => "\u{2013}".into(),
         Some(c) if c.way == join::Way::Cut => "off".into(),
@@ -248,11 +255,11 @@ fn ways(l: &mut Lines, label: &str, cut: Option<edit::Cut>) {
     l.stepper(label, &takes, Act::Takes);
 }
 
-fn cut(l: &mut Lines, edit: &Edit, k: usize) {
+fn cut(l: &mut Lines, edit: &Edit, of: &Source, k: usize) {
     let Some(cut) = edit.cuts.get(k) else { return };
     let split = cut.is_split();
-    l.head(if split { "Where two parts meet" } else { "Cut out of the video" }, &if split { "Nothing is missing between them".into() } else { format!("{:.2} s", cut.to - cut.from) });
-    ways(l, "How long", Some(*cut));
+    l.head(if split { "Where two parts meet" } else if of.is_sound() { "Cut out of it" } else { "Cut out of the video" }, &if split { "Nothing is missing between them".into() } else { format!("{:.2} s", cut.to - cut.from) });
+    ways(l, "How long", Some(*cut), of);
     let seam = edit.seams().iter().any(|s| (s - cut.from).abs() < 0.01);
     if !(split && seam) {
         l.buttons(&[(if split { "Join them again" } else { "Put it back" }, Act::PutBack(k as u8), false)]);
@@ -318,7 +325,7 @@ fn sound(l: &mut Lines, p: &Panel, edit: &Edit, of: &Source, q: Picked) {
 
 fn track(l: &mut Lines, edit: &Edit, of: &Source, k: usize) {
     let (Some(voice), Some(name)) = (edit.voices.get(k), of.tracks.get(k)) else { return };
-    l.head(name, "Its sound in all of the video");
+    l.head(name, if of.is_sound() { "In all of the recording" } else { "Its sound in all of the video" });
     l.switch("Heard", voice.on, Act::Voice(k as u8));
     l.stepper("Volume", &format!("{}%", voice.volume), |up| Act::Louder(k as u8, up));
     l.buttons(&[BOARD]);

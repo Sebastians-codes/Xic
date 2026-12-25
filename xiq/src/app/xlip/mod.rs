@@ -32,6 +32,7 @@ mod timeline;
 mod titling;
 mod undo;
 mod view;
+mod wave;
 mod works;
 
 use std::collections::HashMap;
@@ -56,7 +57,7 @@ use crate::services::xlip::store::Store;
 use crate::services::xlip::title::Text;
 use crate::services::xlip::voice::{Part, Voice, FADES, LEVELS, LOUDEST};
 use crate::services::xlip::sound::Waves;
-use crate::services::xlip::{folder, list, note, pasted, Done, Pixels, Play, Worker, COPIES, STILL};
+use crate::services::xlip::{folder, list, list_sounds, note, pasted, sounds, Done, Look, Pixels, Play, Worker, COPIES, STILL};
 use crate::app::stand::Clips;
 use crate::ui::anim::{Anim, Tween};
 use blade::Skim;
@@ -78,7 +79,11 @@ const READY_WAIT: Duration = Duration::from_millis(250);
 const READY_SPAN: usize = 8;
 /// How often the rules for deleting are looked at.
 const SWEEP: Duration = Duration::from_secs(600);
-const SAVED: &str = "Saved in Videos/Clips/Shared";
+/// Where copies are saved, of clips and of sound alone.
+const CLIPS_SAVED: &str = "Videos/Clips/Shared";
+const SOUNDS_SAVED: &str = "Music/Recordings/Shared";
+/// Said of what is about pictures where there are none.
+const UNSEEN: &str = "This is sound alone: there is no picture";
 /// A picture asked for while a handle is dragged that has not come by then
 /// is given up for the next.
 const SEEK_WAIT: Duration = Duration::from_millis(400);
@@ -178,10 +183,12 @@ struct Glance {
 pub struct Panel {
     pub out: usize,
     dir: PathBuf,
+    /// Where recordings of sound alone are.
+    sounds: Option<PathBuf>,
     /// The projects among them.
     clips: Vec<Kept>,
-    /// The folder's time as they were listed: another one is news.
-    listed: Option<SystemTime>,
+    /// The folders' times as they were listed: another one is news.
+    listed: [Option<SystemTime>; 2],
     /// What all of it takes, copies too.
     bytes: u64,
     /// What is free on their disk.
@@ -200,7 +207,7 @@ pub struct Panel {
     opened: Instant,
     ready: bool,
     /// Each clip looked at; `None` for one that is no video.
-    found: HashMap<PathBuf, Option<(Source, Pixels)>>,
+    found: HashMap<PathBuf, Option<(Source, Look)>>,
     /// The pictures on the strip, and how large that is.
     reels: Reels,
     strip: (u32, u32),
@@ -280,8 +287,9 @@ impl Panel {
         Panel {
             out,
             dir,
+            sounds: None,
             clips: Vec::new(),
-            listed: None,
+            listed: [None; 2],
             bytes: 0,
             room: None,
             sel: 0,
@@ -344,7 +352,7 @@ impl Panel {
         if self.tab == Tab::Clips {
             self.grid = (shape.content.w, shape.content.h);
         }
-        if let Some(of) = self.source() {
+        if let Some(of) = self.source().filter(|of| !of.is_sound()) {
             let size = self.pictured(&of);
             let r = if self.large { shape.large().picture(size) } else { shape.picture(size) };
             self.frame_size = view::fit(size, (up(r.w, sc), up(r.h, sc)));
@@ -353,7 +361,8 @@ impl Panel {
 
     /// Where everything is on a screen of that size.
     fn shape(&self, screen: (u32, u32), panels: &crate::app::stand::Panels) -> Shape {
-        Shape::on(screen, panels, self.tab, self.source().map_or(1, |of| of.tracks.len()))
+        let shape = Shape::on(screen, panels, self.tab, self.source().map_or(1, |of| of.tracks.len()));
+        if self.is_sound() { shape.heard_only() } else { shape }
     }
 
     /// The second of the clip at `x` on `track`, the strip or a lane.
@@ -482,14 +491,27 @@ impl Panel {
     fn list(&mut self, stars: &std::collections::BTreeSet<String>) {
         let open = self.path().cloned();
         // First: what is saved meanwhile is news again.
-        self.listed = changed(&self.dir);
+        self.listed = self.changed();
         self.clips = list(&self.dir, stars);
         self.works.sweep(&self.dir, &self.clips);
+        // (The rules, and what is said of the disk, are about the clips.)
+        let clips = self.clips.iter().map(|c| c.bytes).sum::<u64>();
+        if let Some(dir) = &self.sounds {
+            let sounds = list_sounds(dir, stars);
+            self.works.sweep(dir, &sounds);
+            self.clips.extend(sounds);
+            self.clips.sort_by(|a, b| b.saved.cmp(&a.saved).then_with(|| b.path.cmp(&a.path)));
+        }
         self.works.let_go_of_gone();
         let copies: u64 = list(&self.dir.join(COPIES), &Default::default()).iter().map(|c| c.bytes).sum();
-        self.bytes = self.clips.iter().map(|c| c.bytes).sum::<u64>() + copies;
+        self.bytes = clips + copies;
         self.room = crate::services::sys::disk_free(&self.dir);
         self.lay_out(open);
+    }
+
+    /// When something was last put where they are, or taken out.
+    fn changed(&self) -> [Option<SystemTime>; 2] {
+        [Some(&self.dir), self.sounds.as_ref()].map(|dir| changed(dir?))
     }
 
     /// The projects as they are now among the clips, with the one that was
@@ -625,7 +647,8 @@ impl Xlip {
 
     /// The folder for a copy: only one that is saved lies among the clips.
     fn place(&self, goal: Goal) -> Option<PathBuf> {
-        let saved = self.panel.as_ref()?.dir.join(COPIES);
+        let p = self.panel.as_ref()?;
+        let saved = p.sounds.as_ref().filter(|_| p.is_sound()).unwrap_or(&p.dir).join(COPIES);
         Some(self.pasted.clone().filter(|_| goal != Goal::Save).unwrap_or(saved))
     }
 
@@ -663,10 +686,10 @@ fn renamed(path: &Path, name: &str) -> Option<PathBuf> {
     Some(path.with_file_name(format!("{name}{time}.{}", path.extension()?.to_string_lossy())))
 }
 
-/// A free name in `dir`.
-fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let names = std::iter::once(format!("{name}.mp4")).chain((2..).map(|n| format!("{name} ({n}).mp4")));
-    names.map(|n| dir.join(n)).find(|p| !p.exists()).unwrap_or_else(|| dir.join("clip.mp4"))
+/// A free name in `dir` for what ends with `kind`.
+fn free_name(dir: &Path, name: &str, kind: &str) -> PathBuf {
+    let names = std::iter::once(format!("{name}.{kind}")).chain((2..).map(|n| format!("{name} ({n}).{kind}")));
+    names.map(|n| dir.join(n)).find(|p| !p.exists()).unwrap_or_else(|| dir.join(format!("clip.{kind}")))
 }
 
 /// xic's names for keys, by their places (`input/shortcut.rs` there).
@@ -722,6 +745,7 @@ impl AppState {
             self.xlip.worker = Worker::spawn();
         }
         let mut panel = Panel::new(out, dir, std::mem::take(&mut self.xlip.works));
+        panel.sounds = sounds();
         panel.list(&self.xlip.store.stars);
         panel.sel = panel.newest();
         if self.outs[out].screen_w != 0 {
@@ -782,7 +806,7 @@ impl AppState {
     pub(super) fn xlip_refresh(&mut self) {
         let Xlip { panel, store, worker, .. } = &mut self.xlip;
         // Not under a finger: what is held is named by its place in the list.
-        let Some(p) = panel.as_mut().filter(|p| p.hold.is_none() && changed(&p.dir) != p.listed) else { return };
+        let Some(p) = panel.as_mut().filter(|p| p.hold.is_none() && p.changed() != p.listed) else { return };
         let open = p.path().cloned();
         p.list(&store.stars);
         if let Some(w) = worker {
@@ -897,6 +921,9 @@ impl AppState {
         let path = p.clips[g.clip].path.clone();
         // (One that cannot be read is not to be played.)
         let (Some((file, _)), Some(of)) = (p.by_itself(&path), p.source_of(&path)) else { return };
+        if of.is_sound() {
+            return;
+        }
         // As it would be made: that is what is copied.
         let edit = p.works.edits.get(&path).cloned().unwrap_or_else(|| Edit::none(&of));
         let size = view::fit(edit.size(&of), STILL);
@@ -1035,6 +1062,7 @@ impl AppState {
             w.made();
         }
         let Some((made, goal)) = self.xlip.making.take() else { return };
+        let saved = format!("Saved in {}", if made.to.extension().is_some_and(|x| x == "mp3") { SOUNDS_SAVED } else { CLIPS_SAVED });
         let note = match result {
             Ok(to) => {
                 self.xlip.made = Some(Made { to: to.clone(), ..made });
@@ -1046,7 +1074,7 @@ impl AppState {
                 let what = match goal {
                     Goal::Paste => "Copied, ready to paste",
                     Goal::Drag => "Ready to drag",
-                    Goal::Save => SAVED,
+                    Goal::Save => &saved,
                 };
                 format!("{what}: {}", view::size(bytes))
             }
@@ -1086,10 +1114,13 @@ impl AppState {
         let Some(p) = self.xlip.panel.as_ref() else { return };
         let (Some(clip), Some((file, _)), Some(of)) = (p.path().cloned(), p.own(), p.source()) else { return };
         let edit = p.edit(&of).asked();
+        if of.is_sound() && !edit.sounds() {
+            return self.xlip_note("There is nothing to be heard in it");
+        }
         let name = clip.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         // (That a project is of several, and cut, goes without saying.)
         let named = if p.works.base(&clip).is_some() { edit.uncut(&of) } else { edit.clone() };
-        let to = free_name(&dir, &edit::name(&name, &named, &of));
+        let to = free_name(&dir, &edit::name(&name, &named, &of), of.kind());
         let started = self.xlip.worker.as_mut().is_some_and(|w| w.make(file, edit.clone(), of, to.clone()));
         if started {
             self.xlip.making = Some((Made { clip, edit, to }, goal));
@@ -1115,13 +1146,14 @@ impl AppState {
         let Some(there) = self.xlip.shared() else { return self.make(Goal::Save) };
         let Some(dir) = self.xlip.place(Goal::Save) else { return };
         if self.xlip.panel.as_ref().is_some_and(|p| p.own().is_some_and(|o| o.0 == there)) {
-            return self.xlip_note("Nothing to save: this is the clip as it was recorded");
+            return self.xlip_note("Nothing to save: it is as it was recorded");
         }
         if there.starts_with(&dir) {
-            return self.xlip_note("It is in Videos/Clips/Shared already");
+            return self.xlip_note(&format!("It is in {} already", self.saves_in()));
         }
         // Made to be pasted, and good to be kept as it is.
-        let to = free_name(&dir, &there.file_stem().unwrap_or_default().to_string_lossy());
+        let part = |name: Option<&std::ffi::OsStr>| name.unwrap_or_default().to_string_lossy().to_string();
+        let to = free_name(&dir, &part(there.file_stem()), &part(there.extension()));
         if pasted::keep(&there, &to).is_err() {
             return self.make(Goal::Save);
         }
@@ -1132,7 +1164,12 @@ impl AppState {
         if let Some(p) = self.xlip.panel.as_mut() {
             p.list(&self.xlip.store.stars);
         }
-        self.xlip_note(&format!("{SAVED}: {}", view::size(bytes)));
+        self.xlip_note(&format!("Saved in {}: {}", self.saves_in(), view::size(bytes)));
+    }
+
+    /// What the folder is called that copies of what is open are saved in.
+    fn saves_in(&self) -> &'static str {
+        if self.xlip.panel.as_ref().is_some_and(|p| p.is_sound()) { SOUNDS_SAVED } else { CLIPS_SAVED }
     }
 
     fn xlip_note(&mut self, note: &str) {
@@ -1714,6 +1751,7 @@ impl AppState {
             return;
         };
         let still = self.xlip.panel.as_ref().and_then(|p| p.found.get(p.path()?)?.as_ref().map(|f| f.1.clone()));
+        let still = still.and_then(|look| if let Look::Still(px) = look { Some(px) } else { None });
         if let Some(qh) = self.qh.clone() {
             if !self.drag_out(&path, still, &qh) {
                 self.xlip_note("Dragging does not work here: use Copy");
@@ -1728,6 +1766,9 @@ impl AppState {
         };
         if let Some(p) = self.xlip.panel.as_mut().filter(|_| pick::is_about_a_pick(act)) {
             p.sharing = false;
+        }
+        if wave::needs_a_picture(act) && self.xlip.panel.as_ref().is_some_and(|p| p.is_sound()) {
+            return self.xlip_note(UNSEEN);
         }
         if let (Act::Voice(k) | Act::Level(k), Some(p)) = (act, self.xlip.panel.as_mut()) {
             p.touch_track(k);
@@ -2211,6 +2252,12 @@ impl AppState {
     /// The file is to be no larger than the MB typed.
     fn type_size(&mut self, digit: &str) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
+        if p.is_sound() {
+            if !digit.is_empty() {
+                self.xlip_note(UNSEEN);
+            }
+            return;
+        }
         // It is seen as it is typed.
         p.sharing |= p.tab == Tab::Edit && !digit.is_empty();
         if p.typed.len() < 4 {

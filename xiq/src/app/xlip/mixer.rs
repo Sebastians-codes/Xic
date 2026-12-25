@@ -70,7 +70,7 @@ impl Picked {
 }
 
 /// The highest of `wave` between two shares of it.
-fn loudest(wave: &[f32], from: f64, to: f64) -> f32 {
+pub(super) fn loudest(wave: &[f32], from: f64, to: f64) -> f32 {
     let last = wave.len().saturating_sub(1);
     let place = |share: f64| ((share * wave.len() as f64).max(0.0) as usize).min(last);
     wave[place(from)..=place(to).max(place(from))].iter().fold(0.0, |a, b| a.max(*b))
@@ -78,12 +78,12 @@ fn loudest(wave: &[f32], from: f64, to: f64) -> f32 {
 
 /// How long each bar is: even parts of the clip, so that they go along with it
 /// however it is moved.
-fn bar(span: super::span::Span, length: f64) -> f64 {
+pub(super) fn bar(span: super::span::Span, length: f64) -> f64 {
     length / (length / span.length() * BARS as f64).log2().ceil().exp2()
 }
 
 /// How high a bar is of what is `wave` high and played `gain` as loud.
-fn height(wave: f32, gain: f64) -> f32 {
+pub(super) fn height(wave: f32, gain: f64) -> f32 {
     (wave * (gain as f32).powf(0.3)).min(1.0)
 }
 

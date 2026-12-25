@@ -45,9 +45,21 @@ pub const PLAY_RATE: u32 = 30;
 
 pub type Pixels = Arc<Vec<u32>>;
 
+/// What a file looks like among the others.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Look {
+    /// A still of it.
+    Still(Pixels),
+    /// How loud each part is of what is sound alone, 0 to 1.
+    Wave(Arc<[f32]>),
+}
+
+/// In how many parts that is.
+const WAVE: usize = 96;
+
 pub enum Done {
-    /// What the clip is and a still of it; `None` if it cannot be read.
-    Clip { path: PathBuf, found: Option<(Source, Pixels)> },
+    /// What the clip is and what it looks like; `None` if it cannot be read.
+    Clip { path: PathBuf, found: Option<(Source, Look)> },
     /// The picture `n` of those for the timeline that were asked for as `turn`,
     Still { turn: u64, n: u32, px: Pixels },
     /// and that there are no more.
@@ -58,7 +70,8 @@ pub enum Done {
     Songs(Vec<song::File>),
     /// and how long one of them is, if it is one.
     Song { path: PathBuf, length: Option<f64> },
-    /// A picture of the player `turn` at `at` seconds into the clip.
+    /// A picture of the player `turn` at `at` seconds into the clip; of sound
+    /// alone, that it is there and nothing to be seen.
     Frame { turn: u64, at: f64, px: Pixels },
     /// The player `turn` has come to its end.
     Played { turn: u64 },
@@ -69,9 +82,18 @@ pub enum Done {
 
 /// Where clips are; as xic says (`backend/clip/file.rs`).
 pub fn folder() -> Option<PathBuf> {
+    Some(users("XDG_VIDEOS_DIR", "Videos")?.join("Clips"))
+}
+
+/// Where what was recorded of sound alone is.
+pub fn sounds() -> Option<PathBuf> {
+    Some(users("XDG_MUSIC_DIR", "Music")?.join("Recordings"))
+}
+
+/// The user's folder that `variable` says, or the `usual` one.
+fn users(variable: &str, usual: &str) -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let videos = set("XDG_VIDEOS_DIR").or_else(|| Some(set("HOME")?.join("Videos")))?;
-    Some(videos.join("Clips"))
+    set(variable).or_else(|| Some(set("HOME")?.join(usual)))
 }
 
 /// Copies that are saved go beside the clips, in a folder of their own.
@@ -97,9 +119,19 @@ fn rescue(dir: &Path) {
 /// The clips in `dir`, newest first.
 pub fn list(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
     rescue(dir);
+    files(dir, &["mp4"], stars)
+}
+
+/// What there is of sound alone in `dir`, newest first.
+pub fn list_sounds(dir: &Path, stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
+    files(dir, &song::KINDS, stars).into_iter().map(|k| Kept { sound: true, ..k }).collect()
+}
+
+/// The files in `dir` that end with one of `kinds`, newest first.
+fn files(dir: &Path, kinds: &[&str], stars: &std::collections::BTreeSet<String>) -> Vec<Kept> {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let mut clips: Vec<Kept> = entries
-        .filter(|e| e.path().extension().is_some_and(|x| x == "mp4"))
+        .filter(|e| e.path().extension().is_some_and(|x| kinds.contains(&&*x.to_string_lossy())))
         .filter_map(|e| {
             // Not through a link: what it leads to is not ours to delete.
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
@@ -161,11 +193,15 @@ fn probed(text: &str) -> Option<Source> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let streams = v["streams"].as_array()?;
     let of = |kind: &str| streams.iter().find(|s| s["codec_type"] == kind);
-    let video = of("video")?;
-    let side = |name: &str| video[name].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+    // (The picture on a song's cover is none that goes on.)
+    let video = of("video").filter(|v| v["disposition"]["attached_pic"] != 1);
+    let side = |name: &str| video.map_or(Some(0), |v| v[name].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0));
     let number = |name: &str| v["format"][name].as_str()?.parse::<f64>().ok();
     let length = number("duration").filter(|l| l.is_finite() && *l > 0.0)?;
     let heard: Vec<_> = streams.iter().filter(|s| s["codec_type"] == "audio").collect();
+    if video.is_none() && heard.is_empty() {
+        return None;
+    }
     let named = |s: &&serde_json::Value| {
         // Other programs' files say nothing worth showing there.
         let name = s["tags"]["handler_name"].as_str().filter(|n| !n.is_empty() && !n.contains("Handler"));
@@ -173,16 +209,16 @@ fn probed(text: &str) -> Option<Source> {
     };
     let tracks = heard.iter().map(named).collect();
     let plain = heard.iter().any(|s| s["codec_name"].as_str().is_some_and(|c| c.starts_with("pcm")));
-    let rate = video["avg_frame_rate"].as_str().and_then(|r| r.split_once('/')).and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
+    let rate = video.and_then(|v| v["avg_frame_rate"].as_str()).and_then(|r| r.split_once('/')).and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
     let rate = rate.map_or(RECORDED[0], recorded_at);
     let all = heard.len() > 1 && heard.iter().all(|s| s["disposition"]["default"] == 1);
     Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, plain, rate, bytes: number("size")? as u64 })
 }
 
-/// What the file at `path` is, if it is a video.
+/// What the file at `path` is, if it is a video or sound.
 pub fn probe(path: &Path) -> Option<Source> {
     let mut ask = command("ffprobe");
-    ask.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate:stream_tags=handler_name:stream_disposition=default:format=duration,size", "-of", "json"]).arg(path);
+    ask.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate:stream_tags=handler_name:stream_disposition=default,attached_pic:format=duration,size", "-of", "json"]).arg(path);
     probed(&String::from_utf8(output(ask)?).ok()?)
 }
 
@@ -216,20 +252,20 @@ fn cache(path: &Path) -> Option<PathBuf> {
     Some(base.join(format!("xiq/xlip/{:016x}.raw", h.finish())))
 }
 
-/// A cache file: the clip's numbers, then the still, then its tracks' names, a
-/// line each.
+/// A cache file: the clip's numbers, then what it looks like, then its tracks'
+/// names, a line each.
 const NUMBERS: usize = 32;
 /// What the last number says at least; less was written by an older xiq.
 const FORM: u64 = 16;
 
-fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
-    let mut all = Vec::with_capacity(NUMBERS + still.len());
+fn pack(of: &Source, look: &[u8]) -> Vec<u8> {
+    let mut all = Vec::with_capacity(NUMBERS + look.len());
     all.extend(of.length.to_le_bytes());
     all.extend(of.bytes.to_le_bytes());
     all.extend(of.w.to_le_bytes());
     all.extend(of.h.to_le_bytes());
     all.extend((FORM + u64::from(of.plain) + 2 * u64::from(of.all) + 4 * RECORDED.iter().position(|r| *r == of.rate).unwrap_or(0) as u64).to_le_bytes());
-    all.extend(still);
+    all.extend(look);
     for name in &of.tracks {
         all.extend(name.replace('\n', " ").as_bytes());
         all.push(b'\n');
@@ -239,37 +275,57 @@ fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
 
 fn unpack(all: &[u8]) -> Option<(Source, &[u8])> {
     let (numbers, rest) = all.split_at_checked(NUMBERS)?;
-    let (still, names) = rest.split_at_checked((STILL.0 * STILL.1 * 4) as usize)?;
-    let tracks = std::str::from_utf8(names).ok()?.lines().map(String::from).collect();
     let long = |at: usize| numbers[at..at + 8].try_into().map(u64::from_le_bytes).ok();
     let sizes = long(16)?;
+    let (look, names) = rest.split_at_checked(if sizes == 0 { WAVE * 4 } else { (STILL.0 * STILL.1 * 4) as usize })?;
+    let tracks = std::str::from_utf8(names).ok()?.lines().map(String::from).collect();
     let form = long(24)?;
     let rate = *RECORDED.get((form.checked_sub(FORM)? / 4) as usize)?;
     if !(names.is_empty() || names.ends_with(b"\n")) {
         return None;
     }
     let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, all: form & 2 != 0, plain: form & 1 != 0, rate };
-    Some((of, still))
+    Some((of, look))
 }
 
-fn look(path: &Path) -> Option<(Source, Pixels)> {
+/// What was found of the look of `of`.
+fn seen(of: &Source, look: &[u8]) -> Look {
+    match of.is_sound() {
+        true => Look::Wave(look.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b).clamp(0.0, 1.0)).collect()),
+        false => Look::Still(Arc::new(pixels(look))),
+    }
+}
+
+/// How loud each part of the file at `path` is.
+fn wave(path: &Path) -> Option<Vec<u8>> {
+    let mut ask = command("ffmpeg");
+    ask.args(["-nostdin", "-loglevel", "error", "-i"]).arg(path).args(["-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]);
+    Some(sound::bars_of(&output(ask)?, WAVE).into_iter().flat_map(f32::to_le_bytes).collect())
+}
+
+fn look(path: &Path) -> Option<(Source, Look)> {
     let cache = cache(path);
     if let Some(all) = cache.as_ref().and_then(|c| std::fs::read(c).ok()) {
-        if let Some((of, still)) = unpack(&all) {
-            return Some((of, Arc::new(pixels(still))));
+        if let Some((of, look)) = unpack(&all) {
+            let look = seen(&of, look);
+            return Some((of, look));
         }
     }
     let of = probe(path)?;
     // The last seconds are what a clip is saved for.
     // (One of few pictures may have none from there on.)
-    let still = still(path, of.length * 0.7, STILL).or_else(|| still(path, 0.0, STILL))?;
+    let look = match of.is_sound() {
+        true => wave(path)?,
+        false => still(path, of.length * 0.7, STILL).or_else(|| still(path, 0.0, STILL))?,
+    };
     if let Some(cache) = cache {
         if let Some(dir) = cache.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(cache, pack(&of, &still));
+        let _ = std::fs::write(cache, pack(&of, &look));
     }
-    Some((of, Arc::new(pixels(&still))))
+    let look = seen(&of, &look);
+    Some((of, look))
 }
 
 /// Tells the main loop that something is done.
@@ -497,6 +553,23 @@ fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains,
             return;
         }
     };
+    if of.is_sound() {
+        let nothing = Pixels::default();
+        let say = |at| tell.say(Done::Frame { turn, at, px: nothing.clone() });
+        if only_one {
+            say(at);
+            return;
+        }
+        let player = if quiet { None } else { Player::new(stage, turn, &path, &edit, &of, at) };
+        std::thread::scope(|threads| {
+            if let Some(player) = player {
+                threads.spawn(|| player.play(gains, |s| edit.place(at, s), still_wanted));
+            }
+            go_along(&edit, at, still_wanted, say);
+        });
+        tell.say(Done::Played { turn });
+        return;
+    }
     if only_one {
         let whole = |b: &Vec<u8>| b.len() == (size.0 * size.1 * 4) as usize;
         // Of what is seen then, in the shape of `size`.
@@ -530,6 +603,20 @@ fn perform(stage: &Arc<Stage<Wanted>>, turn: u64, wanted: Wanted, gains: &Gains,
         });
     }
     tell.say(Done::Played { turn });
+}
+
+/// Tells where `edit` is as it plays from `at` on, as often as there would be
+/// pictures, until its end or for as long as it is wanted.
+fn go_along(edit: &Edit, at: f64, wanted: impl Fn() -> bool, say: impl Fn(f64) -> bool) {
+    let start = Instant::now() + LAG;
+    for n in 0u64.. {
+        let since = n as f64 / PLAY_RATE as f64;
+        let Some(place) = edit.place(at, since) else { return };
+        std::thread::sleep((start + Duration::from_secs_f64(since)).saturating_duration_since(Instant::now()));
+        if !wanted() || !say(place) {
+            return;
+        }
+    }
 }
 
 /// So many pictures before one stretch is over the program for the next is
@@ -577,7 +664,7 @@ fn copy(from: &Path, edit: &Edit, of: &Source, to: &Path, stop: &AtomicBool, say
     }
     let part = to.with_extension("part");
     // There for as long as ffmpeg may read them.
-    let titles = edit.titles(of);
+    let titles = if of.is_sound() { Vec::new() } else { edit.titles(of) };
     let feeds = edit.feeds(of, from, &titles);
     let colours = if feeds.is_empty() { Vec::new() } else { colours(from) };
     let mut less = 1.0;

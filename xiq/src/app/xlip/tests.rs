@@ -15,7 +15,7 @@ fn shape(sw: u32, tab: Tab) -> Shape {
     Shape::on((sw, 1200), &Panels::default(), tab, 1)
 }
 
-fn fonts() -> FontSet {
+pub(super) fn fonts() -> FontSet {
     let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
     FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS))
 }
@@ -24,13 +24,21 @@ fn panel(n: usize) -> Panel {
     let mut p = Panel::new(0, "/c".into(), Works::default());
     p.ext = Tween::new(1.0, 0.1);
     p.ready = true;
-    let still = Arc::new(vec![0xFF33_6699; (STILL.0 * STILL.1) as usize]);
+    let still = crate::services::xlip::Look::Still(Arc::new(vec![0xFF33_6699; (STILL.0 * STILL.1) as usize]));
     for i in 0..n {
         let path = PathBuf::from(format!("/c/Overwatch 2026-12-24 09-05-{i:02}.mp4"));
         p.clips.push(Kept { path: path.clone(), saved: 1_000_000, bytes: OF.bytes, ..Kept::default() });
         p.found.insert(path, Some((OF, still.clone())));
     }
     p
+}
+
+/// One more, that is ten seconds of sound alone.
+pub(super) fn recorded_sound(p: &mut Panel) {
+    let path = PathBuf::from("/m/Recordings/Sound 2026-12-24 08-00-00.wav");
+    let of = Source { length: 10.0, tracks: vec!["Sound".into()], plain: true, rate: 60, bytes: 1_920_000, ..Source::default() };
+    p.clips.push(Kept { path: path.clone(), saved: 999_999, bytes: of.bytes, sound: true, ..Kept::default() });
+    p.found.insert(path, Some((of, crate::services::xlip::Look::Wave((0..96).map(|k| (k % 12) as f32 / 12.0).collect()))));
 }
 
 /// An app with xlip open on `n` clips, and nothing outside it touched.
@@ -85,7 +93,7 @@ fn picks() -> Vec<(Pick, Vec<Act>)> {
 
 /// Nothing sticks out of the body, and there is room to press each thing: of
 /// two at one place it is the first that is meant.
-fn reached(shape: &Shape, hits: &[Hit], at: &str) {
+pub(super) fn reached(shape: &Shape, hits: &[Hit], at: &str) {
     for (k, h) in hits.iter().enumerate() {
         let a = h.area;
         assert!(a.x + 8 >= PAD && a.right() <= shape.w - PAD + 8 && a.bottom() <= shape.h, "{at}: {h:?}");
@@ -99,7 +107,7 @@ fn reached(shape: &Shape, hits: &[Hit], at: &str) {
 
 /// Those that are pressed on the strip are over each other, what matters most
 /// first; none else is over another but what is on it.
-fn apart(hits: &[Hit], at: &str) {
+pub(super) fn apart(hits: &[Hit], at: &str) {
     let strip = |h: &Hit| matches!(h.target, Target::Clip(Act::Strip | Act::Ruler | Act::Start | Act::End | Act::Piece(_) | Act::PickCut(_) | Act::CutEdge(..) | Act::Seam(_) | Act::Meet(_) | Act::MeetEnd(..) | Act::Opening(_)));
     for (i, a) in hits.iter().enumerate() {
         for b in &hits[i + 1..] {

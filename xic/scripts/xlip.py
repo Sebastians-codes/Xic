@@ -41,6 +41,7 @@ DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
 TILE = (640, 700)
 NEXT_CARD = at(420, 165)
+SAVE_EDITED = at(1184, 442)
 CTRL, SHIFT = 29, 42
 F8, F10, F9, S, R, X, A, M, LEFT, RIGHT, DOWN, TAB, E = 66, 68, 67, 31, 19, 45, 30, 50, 105, 106, 108, 15, 18
 B, J, P, T = 48, 36, 25, 20
@@ -803,6 +804,47 @@ class Xlip:
         for path in [*mine, song]:
             os.remove(path)
 
+    def spoken(self):
+        """A recording of sound alone, a second each at 440, 2200 and 440
+        hertz: its middle is cut out by the keys, and what is copied and what
+        is saved is an MP3 without it. A clip does not go on with it."""
+        for path in glob.glob(f"{self.pasted}/*"):
+            os.remove(path)
+        folder = f"{os.environ['HOME']}/Music/Recordings"
+        os.makedirs(folder, exist_ok=True)
+        path = f"{folder}/Sound 2026-12-24 23-00-00.wav"
+        wave = "0.3*sin(2*PI*if(between(t,1,2),2200,440)*t)*(0.4+0.6*abs(sin(5*t)))"
+        make = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"aevalsrc='{wave}':s=48000:d=3"]
+        subprocess.run([*make, "-ac", "2", path], check=True, timeout=20)
+        self.open()
+        self.shot("sound-listed")
+        self.keys.tap(E)
+        time.sleep(0.8)
+        self.keys.tap(e2e.SPACE)
+        time.sleep(0.6)
+        self.shot("sound-plays")
+        self.keys.tap(e2e.SPACE)
+        self.drag(strip(1 / 3), strip(2 / 3), hold=0)
+        self.keys.tap(X)
+        time.sleep(0.3)
+        self.shot("sound-cut")
+        self.keys.tap(ESCAPE)
+        # There is no picture to be cropped, and it says so.
+        self.keys.tap(P)
+        self.keys.tap(e2e.ENTER)
+        made = e2e.until("a copy", lambda: glob.glob(f"{self.pasted}/*.mp3"), 20)[0]
+        low, high = tone(made, 440, 0.2), tone(made, 2200, 0.2)
+        if [codec for codec, _ in streams(made)] != ["mp3"] or low - high < 20 or tone(made, 2200, 1.2) > low - 20:
+            raise e2e.Failed(f"the copy has {streams(made)}, {low} dB at 440 hertz and {high} at 2200")
+        e2e.until("it on the clipboard", lambda: self.paste().strip().endswith(".mp3"), 5)
+        self.click(SAVE_EDITED)
+        saved = e2e.until("it to be saved", lambda: glob.glob(f"{folder}/Shared/*.mp3"), 5)[0]
+        time.sleep(0.4)
+        self.shot("sound-saved")
+        self.session.done(f"a recording of sound was cut, copied and saved as {os.path.basename(saved)}")
+        self.leave()
+        os.remove(path)
+
     def several(self):
         """Two of three parts are picked with Ctrl held: they are pulled
         together, cut out together, and back with one step."""
@@ -1341,7 +1383,7 @@ def drive(name, made, parts, prepare):
 def main():
     # "edits" stars a clip, which then lies before those "ways" looks at,
     # and "odd" leaves xic's window smaller, everything in another place.
-    parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "several", "kept", "rules", "game", "record", "odd"]
+    parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "spoken", "several", "kept", "rules", "game", "record", "odd"]
     drive("xlip", Xlip, parts, lambda home: clips(f"{home}/Videos/Clips"))
 
 

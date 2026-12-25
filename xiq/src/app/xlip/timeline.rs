@@ -20,17 +20,22 @@ const OUT: N::Rgba = [0, 0, 0, 175];
 
 pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     let edit = p.edit(of);
-    let stack = shape.stack(Sort::ALL.map(|s| s.rows(&edit)), of.tracks.len());
+    // (Of sound alone only what is heard.)
+    let stack = match of.is_sound() {
+        true => shape.stack([0, 0, Sort::Songs.rows(&edit)], of.tracks.len()),
+        false => shape.stack(Sort::ALL.map(|s| s.rows(&edit)), of.tracks.len()),
+    };
     ruler(page, of, shape);
     strip(page, p, of, shape);
     let head = |r: Rect| Rect::new(r.x - HEAD, r.y, HEAD - 12, r.h);
     let at = head(shape.strip);
-    page.text(Rect { h: 20, y: at.y + at.h / 2 - 24, ..at }, "Video", N::fg(), 13.0, HAlign::Left);
-    page.button(Rect::new(at.x, at.y + at.h / 2, 84, 24), "Add clip", Act::AddClips, false);
+    let (what, add) = if of.is_sound() { ("Recording", "Add sound") } else { ("Video", "Add clip") };
+    page.text(Rect { h: 20, y: at.y + at.h / 2 - 24, ..at }, what, N::fg(), 13.0, HAlign::Left);
+    page.button(Rect::new(at.x, at.y + at.h / 2, 84, 24), add, Act::AddClips, false);
     if edit.parts().len() > 1 {
         page.text(Rect::new(at.x + 92, at.y + at.h / 2, at.w - 92, 24), "drag to reorder", N::dim(), 11.5, HAlign::Left);
     }
-    for (sort, r) in Sort::ALL.into_iter().zip(stack.blocks) {
+    for (sort, r) in Sort::ALL.into_iter().zip(stack.blocks).filter(|s| s.1.h > 0) {
         blocks::draw(page, p, of, shape, (sort, r));
         blocks::head(page, sort, head(r));
     }
@@ -104,7 +109,10 @@ pub fn strip(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     let r = shape.strip;
     let span = shape.span(of);
     page.panel(r, N::hover_tint(), 8.0);
-    let seen = p.seen_of(span, r.w);
+    let seen = if of.is_sound() { Vec::new() } else { p.seen_of(span, r.w) };
+    if of.is_sound() {
+        wave::strip(page, p, of, shape);
+    }
     for s in &seen {
         if let Some(film) = p.reels.film(s, r.h) {
             let radius = if seen.len() == 1 { 8.0 } else { 0.0 };

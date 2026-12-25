@@ -128,7 +128,8 @@ impl Note {
     /// can be damaged, or changed by hand.
     fn holds(&self) -> bool {
         let e = &self.edit;
-        let has = |of: &Source| of.length > 0.0 && of.w > 0 && of.h > 0;
+        // (All are pictures with sound, or all are sound alone.)
+        let has = |of: &Source| of.length > 0.0 && (of.w > 0) == (of.h > 0) && of.is_sound() == self.own.is_sound();
         let shot = |s: &Shot| has(&s.of) && 0.0 <= s.from && s.from < s.to && s.to <= s.of.length + NEAR && s.lanes.len() == s.of.tracks.len() && s.lanes.iter().all(|l| *l < 1000);
         if !has(&self.own) || e.shots.len() > MOST || !e.shots.iter().all(shot) {
             return false;

@@ -23,6 +23,8 @@ pub struct Kept {
     pub used: bool,
     /// It is one: not a video, but what is to be made of some.
     pub project: bool,
+    /// It is of sound alone, which no rule is about.
+    pub sound: bool,
 }
 
 /// Whether xic named it: `… 2026-12-24 09-05-07.mp4`, perhaps with a number.
@@ -42,7 +44,7 @@ pub fn ours(name: &str) -> bool {
 /// is made of.
 pub fn doomed(clips: &[Kept], rules: Rules, now: u64) -> Vec<PathBuf> {
     let named = |c: &Kept| c.path.file_name().is_some_and(|n| ours(&n.to_string_lossy()));
-    let mut may: Vec<&Kept> = clips.iter().filter(|c| !c.starred && !c.used && named(c)).collect();
+    let mut may: Vec<&Kept> = clips.iter().filter(|c| !c.starred && !c.used && !c.sound && named(c)).collect();
     may.sort_by_key(|c| c.saved);
     let mut total: u64 = clips.iter().map(|c| c.bytes).sum();
     let most = rules.gigabytes.map(|g| g as u64 * 1_000_000_000);
@@ -59,7 +61,7 @@ pub fn doomed(clips: &[Kept], rules: Rules, now: u64) -> Vec<PathBuf> {
 
 /// Days until the rule takes a clip: 0 today.
 pub fn days_left(clip: &Kept, rules: Rules, now: u64) -> Option<u64> {
-    let days = rules.days.filter(|_| !clip.starred && !clip.used && !clip.project)?;
+    let days = rules.days.filter(|_| !clip.starred && !clip.used && !clip.project && !clip.sound)?;
     Some((clip.saved + days as u64 * DAY).saturating_sub(now) / DAY)
 }
 

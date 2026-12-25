@@ -45,7 +45,8 @@ app/          orchestration
   render.rs   surface creation, frames for every surface
   input.rs    pointer + the hover state machine
   control.rs  IPC command handling
-  stand.rs    where the launcher, the picker and xlip stand, and their looks
+  stand.rs    where the launcher, the picker and xlip (and the soundboard, as
+              xlip) stand, and their looks
   wallpaper.rs  each monitor's wallpaper, and how the next one comes
   carousel.rs   the wallpaper picker; carousel/: its looks (pure)
 
@@ -62,6 +63,7 @@ app/          orchestration
     tabs.rs     the bar over all of it, and the tools under the player (pure)
     render.rs   its surface; drag.rs: a clip dragged out or copied
     sounding.rs what of a clip goes to the soundboard: only what is heard
+    wave.rs     sound alone, where a clip has pictures (pure)
   xsboard/    the soundboard (`xiq xsboard`, or the launcher)
     mod.rs      its state, its window and what each press does
     keys.rs     each sound's key, which xic hands to us; adding.rs: a new sound
@@ -606,6 +608,15 @@ switched off: each file as a whole, by how loud its tracks that are on are
 together. How loud they are is measured as the file is listened to for its
 waveform, and is kept with the shot; what a copy still lacks is measured before
 it is made. The player and a copy get it from the same graph (`Edit::track`).
+
+What was recorded of sound alone (`~/Music/Recordings`) is among the clips and
+edited as they are. Its `Source` has no size (`Source::is_sound`), and all that
+differs goes by that: it looks like its wave (`Look::Wave`, `app/xlip/wave.rs`),
+its player tells the time and has no pictures (`go_along`), a copy is an MP3 of
+`Edit::sound_alone`, saved in `Recordings/Shared`, and what is about pictures is
+neither offered nor done (`wave::needs_a_picture`). In the player are the two
+seconds before and after where one is, to cut between two words. It is joined
+with other sound only: under a video it goes as music. No rule is about it.
 
 A song is also listened to for its beats (`beat.rs`), which are drawn on its
 lane where they can be told apart, and which what is pulled keeps to where no

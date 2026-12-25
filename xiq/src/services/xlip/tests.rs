@@ -865,3 +865,87 @@ fn what_is_started_for_a_clip_is_the_first_to_go() {
     ask.arg("/proc/self/oom_score_adj");
     assert_eq!(output(ask).unwrap(), b"1000\n");
 }
+
+/// Sound alone: a second at 330 hertz, a second of 2200, a second of 330.
+fn three_tones(path: &Path) {
+    let mut make = command("ffmpeg");
+    make.args(["-loglevel", "error", "-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*if(between(t,1,2),2200,330)*t)':s=48000:d=3"]);
+    make.args(["-ac", "2", "-c:a", "pcm_s16le"]).arg(path);
+    assert!(make.status().unwrap().success());
+}
+
+#[test]
+fn sound_alone_is_listed_looked_at_and_copied_as_it_was_edited() {
+    let dir = dir("alone");
+    let path = dir.join("Sound 2026-12-24 08-00-00.wav");
+    three_tones(&path);
+    std::fs::write(dir.join("notes.txt"), b"no sound").unwrap();
+    let listed = list_sounds(&dir, &Default::default());
+    assert!(listed.len() == 1 && listed[0].sound && listed[0].path == path && list(&dir, &Default::default()).is_empty());
+    assert_eq!(probe(&dir.join("notes.txt")), None);
+    let of = probe(&path).unwrap();
+    assert!(of.is_sound() && of.plain && of.tracks == ["Sound"] && (of.length - 3.0).abs() < 0.01, "{of:?}");
+    let found = wave(&path).unwrap();
+    assert_eq!(unpack(&pack(&of, &found)), Some((of.clone(), &found[..])));
+    let Look::Wave(bars) = seen(&of, &found) else { panic!("a wave") };
+    assert!(bars.len() == WAVE && bars.iter().all(|b| *b > 0.5), "{bars:?}");
+
+    // What is high is cut out of it, and it goes on twice as fast.
+    let mut edit = Edit::none(&of);
+    assert!(!edit.is_the_file(&of) && edit.cut(1.0, 2.0));
+    edit.speed = 2.0;
+    let to = dir.join("Shared/cut.mp3");
+    let made = make(&path, &edit, &to);
+    assert!(made.is_sound() && !made.plain && (made.length - 1.0).abs() < 0.1, "{made:?}");
+    assert!((made.bytes as f64 / edit.bytes(&of) as f64 - 1.0).abs() < 0.15, "{} of {}", made.bytes, edit.bytes(&of));
+    assert!(loud(&to, 330) > -25.0 && loud(&to, 2200) < -45.0, "{} {}", loud(&to, 330), loud(&to, 2200));
+    // That can be pasted as it is.
+    assert!(Edit::none(&made).is_the_file(&made));
+
+    // With another after it, as clips are joined.
+    let mut edit = Edit::none(&of);
+    assert!(edit.append((&path, &of), &to, &made));
+    let joined = make(&path, &edit, &dir.join("joined.mp3"));
+    assert!((joined.length - 4.0).abs() < 0.15, "{joined:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_song_with_a_picture_on_its_cover_is_sound_alone() {
+    let v = |kind: &str| format!(r#"{{"streams":[{{"codec_type":"audio","codec_name":"mp3","disposition":{{"default":1,"attached_pic":0}}}},{{"codec_type":"video","width":600,"height":600,"avg_frame_rate":"0/0","disposition":{{"default":0,"attached_pic":{kind}}}}}],"format":{{"duration":"3.5","size":"9"}}}}"#);
+    assert!(probed(&v("1")).unwrap().is_sound());
+    assert_eq!(probed(&v("0")).unwrap().w, 600);
+    assert_eq!(probed(r#"{"streams":[{"codec_type":"subtitle"}],"format":{"duration":"3.5","size":"9"}}"#), None);
+}
+
+/// Nothing is seen, but where it is, it is told, over a cut, in time.
+#[test]
+fn sound_alone_plays_on_over_a_cut() {
+    let dir = dir("along");
+    let path = dir.join("a.wav");
+    three_tones(&path);
+    let of = probe(&path).unwrap();
+    let worker = Worker::spawn().unwrap();
+    let mut edit = Edit::none(&of);
+    edit.cut(0.2, 2.8);
+    let start = Instant::now();
+    let turn = worker.play(Play { path, of, edit, at: 0.0, size: (0, 0), quiet: true }, false);
+    let mut places = Vec::new();
+    'all: while start.elapsed() < Duration::from_secs(5) {
+        for done in worker.take() {
+            match done {
+                Done::Frame { turn: of, at, px } => {
+                    assert!(of == turn && px.is_empty());
+                    places.push(at);
+                }
+                Done::Played { .. } => break 'all,
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let took = start.elapsed().as_secs_f64();
+    assert!((12..=13).contains(&places.len()) && places[0] == 0.0 && (0.36..1.5).contains(&took), "{took} {places:?}");
+    assert!(places.windows(2).all(|w| w[0] < w[1]) && places.iter().all(|p| *p < 0.2 || *p >= 2.8));
+    let _ = std::fs::remove_dir_all(dir);
+}

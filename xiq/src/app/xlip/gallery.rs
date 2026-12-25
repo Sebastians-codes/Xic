@@ -92,7 +92,9 @@ impl Grid {
                 (0, _) => "Projects".to_string(),
                 (1, _) => "Favourites".to_string(),
                 (_, Some(day)) => day,
-                _ => "Other videos".into(),
+                _ if group.iter().all(|c| !c.sound) => "Other videos".into(),
+                _ if group.iter().all(|c| c.sound) => "Other sounds".into(),
+                _ => "Others".into(),
             };
             let about = if one && rank(&group[0]) == 2 { name } else { String::new() };
             if taken > 0 && taken + group.len() > columns {
@@ -207,6 +209,11 @@ pub fn draw(page: &mut Page, p: &Panel, rec: Option<&Recorder>, r: Rect) {
     }
 }
 
+/// The still of what has one.
+fn pictured(found: &(Source, Look)) -> Option<(&Pixels, (u32, u32))> {
+    if let Look::Still(px) = &found.1 { Some((px, STILL)) } else { None }
+}
+
 /// Whether the keys are at the clip `i`.
 fn chosen(p: &Panel, i: usize) -> bool {
     i == p.adding.as_ref().map_or(p.sel, |a| a.at)
@@ -248,7 +255,10 @@ fn line(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
     let playing = p.glance.as_ref().filter(|g| g.clip == i).and_then(|g| g.frame.as_ref().map(|f| (f, g.size)));
     let still = Rect::new(r.x + 4, r.y + if cut.0 == 0 { 4 } else { 0 }, (full - 8) * 8 / 5, 0);
     let still = Rect { h: (r.bottom() - if cut.1 == 0 { 4 } else { 0 }).saturating_sub(still.y), ..still };
-    if let Some((px, (sw, sh))) = playing.or(found.map(|f| (&f.1, STILL))) {
+    if let Some(Look::Wave(all)) = found.map(|f| &f.1) {
+        page.panel(still, N::solid(N::bg()), 7.0);
+        wave::small(page, all, Rect::new(still.x + 4, still.y, still.w - 8, still.h), 1.0);
+    } else if let Some((px, (sw, sh))) = playing.or(found.and_then(pictured)) {
         let whole = cut == (0, 0);
         let (px, sh) = if whole { (px.clone(), sh) } else { cropped(px, (sw, sh), cut.0.saturating_sub(4), cut.1.saturating_sub(4), full - 8) };
         page.items.push(Item::Cover { rect: still, radius: 7.0, sw, sh, px, dim: 0.0, there: 1.0, fade: None });
@@ -290,7 +300,12 @@ fn card(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
     }
     let found = p.found.get(&clip.path).and_then(|f| f.as_ref());
     let playing = p.glance.as_ref().filter(|g| g.clip == i).and_then(|g| g.frame.as_ref().map(|f| (f, g.size)));
-    match playing.or(found.map(|f| (&f.1, STILL))) {
+    match playing.or(found.and_then(pictured)) {
+        _ if found.is_some_and(|f| f.0.is_sound()) => {
+            if let Some(Look::Wave(all)) = found.map(|f| &f.1) {
+                wave::card(page, all, r, full);
+            }
+        }
         Some((px, (sw, sh))) => {
             let (px, sh) = if whole { (px.clone(), sh) } else { cropped(px, (sw, sh), cut.0, cut.1, full) };
             page.items.push(Item::Cover { rect: r, radius: 10.0, sw, sh, px, dim: 0.0, there: 1.0, fade: None });
