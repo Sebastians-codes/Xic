@@ -77,11 +77,7 @@ fn prefixes(q: &str) -> impl Iterator<Item = String> + '_ {
 
 impl History {
     fn default_path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-        Some(base.join("xiq/launcher.json"))
+        crate::services::state::file("launcher.json")
     }
 
     /// Load from the state dir (empty history if missing or unreadable).

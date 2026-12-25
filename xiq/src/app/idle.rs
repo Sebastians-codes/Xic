@@ -39,11 +39,7 @@ impl Default for IdlePrefs {
 }
 
 fn prefs_file() -> Option<PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-        .map(|b| b.join("xiq/idle.json"))
+    crate::services::state::file("idle.json")
 }
 
 impl IdlePrefs {

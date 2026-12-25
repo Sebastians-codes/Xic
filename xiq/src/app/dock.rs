@@ -111,11 +111,7 @@ pub struct DockSettings {
 }
 
 fn state_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(base.join("xiq/dock.json"))
+    crate::services::state::file("dock.json")
 }
 
 impl DockSettings {

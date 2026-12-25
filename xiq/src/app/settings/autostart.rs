@@ -135,12 +135,7 @@ fn state_path(override_dir: Option<&std::path::Path>) -> std::path::PathBuf {
     if let Some(d) = override_dir {
         return d.join("autostart-disabled.json");
     }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state")))
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
-    base.join("xiq/autostart.json")
+    crate::services::state::file("autostart.json").unwrap_or_else(|| std::path::PathBuf::from("xiq/autostart.json"))
 }
 
 /// Disabled managed commands, remembered outside settings.kdl.

@@ -17,11 +17,7 @@ use crate::bar::size::Size;
 pub const STEPS: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 fn state_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(base.join("xiq/scale.json"))
+    crate::services::state::file("scale.json")
 }
 
 fn load_all() -> BTreeMap<String, f32> {
@@ -165,9 +161,6 @@ impl BarPrefs {
         }
     }
     pub fn save(&self) {
-        if cfg!(test) {
-            return;
-        }
         let Some(path) = Self::file() else { return };
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);

@@ -247,15 +247,7 @@ pub fn wheel_at(x: f64, y: f64) -> (f32, f32) {
 }
 
 fn theme_file() -> Option<PathBuf> {
-    // (No test is to read or write the user's.)
-    if cfg!(test) {
-        return None;
-    }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(base.join("xiq/theme.json"))
+    crate::services::state::file("theme.json")
 }
 
 /// "#rrggbb" or "#rrggbbaa" -> colour.

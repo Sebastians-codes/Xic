@@ -349,13 +349,8 @@ impl Panels {
         v
     }
 
-    /// (Tests neither read nor write the user's.)
     fn file() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-        (!cfg!(test)).then(|| base.join("xiq/panels.json"))
+        crate::services::state::file("panels.json")
     }
 
     pub fn load() -> Self {

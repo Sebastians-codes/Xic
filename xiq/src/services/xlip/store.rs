@@ -18,9 +18,7 @@ pub struct Store {
 }
 
 fn file() -> Option<PathBuf> {
-    let set = |name| std::env::var_os(name).filter(|s| !s.is_empty()).map(PathBuf::from);
-    let base = set("XDG_STATE_HOME").or_else(|| Some(set("HOME")?.join(".local/state")))?;
-    Some(base.join("xiq/xlip.json"))
+    crate::services::state::file("xlip.json")
 }
 
 impl Store {

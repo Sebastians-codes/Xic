@@ -205,11 +205,7 @@ pub struct WidgetDrag {
 }
 
 fn state_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(base.join("xiq/widgets.json"))
+    crate::services::state::file("widgets.json")
 }
 
 impl Widgets {
@@ -271,9 +267,6 @@ impl Widgets {
     }
 
     pub fn save(&self) {
-        if cfg!(test) {
-            return; // (tests never touch the real widgets.json)
-        }
         let Some(path) = state_file() else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);

@@ -106,11 +106,7 @@ struct State {
 }
 
 fn state_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-        .map(|b| b.join("xiq"))
+    Some(crate::services::state::home()?.join("xiq"))
 }
 
 /// The wallpaper xiq shows on output `name` (its saved state).

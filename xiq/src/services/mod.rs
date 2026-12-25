@@ -25,6 +25,7 @@ pub mod notify;
 #[cfg(test)]
 pub mod orphan;
 pub mod spectrum;
+pub mod state;
 pub mod tray;
 pub mod wallpaper;
 pub mod xlip;

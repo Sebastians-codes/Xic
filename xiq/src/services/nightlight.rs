@@ -8,12 +8,12 @@
 //! `$XDG_STATE_HOME/xiq/nightlight.json`; the first time, the old Quickshell
 //! setting (`bluelight.json`) is picked up so nothing resets.
 
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::config as C;
 use crate::services::compositor::Setting;
+use crate::services::state;
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
 /// So long what we asked xic for stands against what it tells: a slider
@@ -156,13 +156,6 @@ fn connectors(value: &str) -> Vec<String> {
     value.split(',').filter(|c| !c.is_empty() && *c != "none").map(str::to_string).collect()
 }
 
-fn state_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-}
-
 /// `{"enabled": bool, "temp": n, ..}`, clamped; what is missing is as ever.
 fn parse_state(json: &str) -> Option<Kept> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -180,12 +173,12 @@ fn parse_state(json: &str) -> Option<Kept> {
 impl NightLight {
     /// Load the saved state; `start` or xic's settings have it applied.
     pub fn load() -> Self {
-        let mut saved = state_dir()
+        let mut saved = state::home()
             .and_then(|d| std::fs::read_to_string(d.join("xiq/nightlight.json")).ok())
             .and_then(|t| parse_state(&t));
         if saved.is_none() {
             // Carry over the Quickshell bar's setting once.
-            let qs = state_dir().map(|d| d.join("quickshell/by-shell"));
+            let qs = state::home().map(|d| d.join("quickshell/by-shell"));
             saved = qs
                 .and_then(|d| std::fs::read_dir(d).ok())
                 .into_iter()
@@ -346,7 +339,7 @@ impl NightLight {
     }
 
     fn save(&self) {
-        let Some(dir) = state_dir().map(|d| d.join("xiq")) else { return };
+        let Some(dir) = state::home().map(|d| d.join("xiq")) else { return };
         let _ = std::fs::create_dir_all(&dir);
         let k = &self.kept;
         let body = serde_json::json!({

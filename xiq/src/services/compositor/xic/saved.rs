@@ -25,11 +25,7 @@ pub struct Saved {
 
 /// The user's file.
 pub fn state_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
-    Some(base.join("xiq/xic.json"))
+    crate::services::state::file("xic.json")
 }
 
 /// What the file holds. None there is nothing changed yet, not a fault.
