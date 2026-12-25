@@ -24,7 +24,7 @@ pub const SIZES: [u32; 3] = [10, 20, 50];
 pub const SOUNDS: [(&str, &str); 3] = [("all", "All"), ("game", "Game"), ("off", "Off")];
 /// Pictures a second that can be recorded, as xic calls them and as the user
 /// does.
-pub const SMOOTH: [(&str, &str); 2] = [("60", "60 fps"), ("120", "120 fps")];
+pub const SMOOTH: [(&str, &str); 3] = [("30", "30 fps"), ("60", "60 fps"), ("120", "120 fps")];
 
 /// The recorder's settings, as xic tells them.
 #[derive(Clone, Debug, Default, PartialEq)]

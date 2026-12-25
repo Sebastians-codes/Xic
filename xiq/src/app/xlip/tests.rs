@@ -8,7 +8,7 @@ use crate::services::xlip::edit::Cut;
 use crate::services::xlip::join::Way;
 use crate::services::xlip::sound::Sound;
 
-pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, fast: false, bytes: 225_000_000 };
+pub(super) const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, rate: 60, bytes: 225_000_000 };
 
 /// As it is in the middle of a screen so wide.
 fn shape(sw: u32, tab: Tab) -> Shape {
@@ -902,21 +902,21 @@ fn a_clip_without_sound_is_shared_as_it_is_and_one_with_more_is_not_shared_as_it
 }
 
 /// The clip that is open was recorded so.
-fn recorded(app: &mut AppState, fast: bool) {
-    app.xlip.panel.as_mut().unwrap().found.values_mut().flatten().for_each(|f| f.0.fast = fast);
+fn recorded(app: &mut AppState, rate: u32) {
+    app.xlip.panel.as_mut().unwrap().found.values_mut().flatten().for_each(|f| f.0.rate = rate);
 }
 
 #[test]
 fn a_clip_is_as_smooth_as_it_was_recorded_and_no_smoother() {
-    for (fast, most) in [(false, 60), (true, 120)] {
+    for (most, less) in [(30, 24), (60, 30), (120, 60)] {
         let mut app = app(1);
-        recorded(&mut app, fast);
-        let of = Source { fast, ..OF };
+        recorded(&mut app, most);
+        let of = Source { rate: most, ..OF };
         let rate = |app: &AppState| app.xlip.panel.as_ref().unwrap().edit(&of).rate;
         assert_eq!(rate(&app), most);
         // The buttons on both sides of it: less, and as much as there was.
         let rated = |h: &Hit| if let Target::Clip(Act::Rate(k)) = h.target { Some(RATES[k as usize]) } else { None };
-        assert_eq!(drawn(&app, 1600).iter().filter_map(rated).collect::<Vec<_>>(), [most / 2, most]);
+        assert_eq!(drawn(&app, 1600).iter().filter_map(rated).collect::<Vec<_>>(), [less, most]);
         // And a step along it is one picture.
         app.xlip_act(Act::Step(true));
         assert!((app.xlip.panel.as_ref().unwrap().at - 1.0 / f64::from(most)).abs() < 1e-9);

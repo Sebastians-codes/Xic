@@ -44,10 +44,10 @@ pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical",
 pub const CLIPS: bool = false;
 pub const CLIP_SECONDS: u32 = 30;
 pub const CLIP_MEGABITS: u32 = 60;
-/// Pictures a second, and what can be asked for; a size too large for more has
-/// the first of them.
-pub const CLIP_RATE: u32 = CLIP_RATES[0];
-pub const CLIP_RATES: [u32; 2] = [60, 120];
+/// Pictures a second, and what can be asked for; a size too large for as many
+/// has the most it can have of them.
+pub const CLIP_RATE: u32 = 60;
+pub const CLIP_RATES: [u32; 3] = [30, 60, 120];
 /// Whether clips have every program's sound, each on a track of its own to be
 /// chosen from later, only the game's, or none; and the user's voice.
 pub const CLIP_SOUND: ClipSound = ClipSound::All;

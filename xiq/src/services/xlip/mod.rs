@@ -31,7 +31,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use edit::{Edit, Source};
+use edit::{Edit, Source, RECORDED};
 use film::Stills;
 use keep::Kept;
 use sound::{Gains, Player, Sound};
@@ -144,8 +144,17 @@ fn pixels(bytes: &[u8]) -> Vec<u32> {
     bytes.as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c) | 0xFF00_0000).collect()
 }
 
-/// A clip with more pictures a second than this was made with more than 60.
-const FASTER: f64 = 66.0;
+/// How many pictures a second a clip is taken to have that has `measured` on
+/// the whole. xic's clips have a time for each picture and no rate of their own,
+/// and one that was late is not made up for. What is neither has the usual rate,
+/// which shows all there is of 24 and 25 too.
+fn recorded_at(measured: f64) -> u32 {
+    match measured {
+        m if m.is_finite() && m > 66.0 => 120,
+        m if (28.0..=31.0).contains(&m) => 30,
+        _ => RECORDED[0],
+    }
+}
 
 /// What ffprobe says of a clip.
 fn probed(text: &str) -> Option<Source> {
@@ -164,11 +173,10 @@ fn probed(text: &str) -> Option<Source> {
     };
     let tracks = heard.iter().map(named).collect();
     let plain = heard.iter().any(|s| s["codec_name"].as_str().is_some_and(|c| c.starts_with("pcm")));
-    // (xic's clips have a time for each picture and no rate of their own.)
     let rate = video["avg_frame_rate"].as_str().and_then(|r| r.split_once('/')).and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
-    let fast = rate.is_some_and(|r| r.is_finite() && r > FASTER);
+    let rate = rate.map_or(RECORDED[0], recorded_at);
     let all = heard.len() > 1 && heard.iter().all(|s| s["disposition"]["default"] == 1);
-    Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, plain, fast, bytes: number("size")? as u64 })
+    Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, plain, rate, bytes: number("size")? as u64 })
 }
 
 fn probe(path: &Path) -> Option<Source> {
@@ -211,7 +219,7 @@ fn cache(path: &Path) -> Option<PathBuf> {
 /// line each.
 const NUMBERS: usize = 32;
 /// What the last number says at least; less was written by an older xiq.
-const FORM: u64 = 8;
+const FORM: u64 = 16;
 
 fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
     let mut all = Vec::with_capacity(NUMBERS + still.len());
@@ -219,7 +227,7 @@ fn pack(of: &Source, still: &[u8]) -> Vec<u8> {
     all.extend(of.bytes.to_le_bytes());
     all.extend(of.w.to_le_bytes());
     all.extend(of.h.to_le_bytes());
-    all.extend((FORM + u64::from(of.plain) + 2 * u64::from(of.all) + 4 * u64::from(of.fast)).to_le_bytes());
+    all.extend((FORM + u64::from(of.plain) + 2 * u64::from(of.all) + 4 * RECORDED.iter().position(|r| *r == of.rate).unwrap_or(0) as u64).to_le_bytes());
     all.extend(still);
     for name in &of.tracks {
         all.extend(name.replace('\n', " ").as_bytes());
@@ -235,10 +243,11 @@ fn unpack(all: &[u8]) -> Option<(Source, &[u8])> {
     let long = |at: usize| numbers[at..at + 8].try_into().map(u64::from_le_bytes).ok();
     let sizes = long(16)?;
     let form = long(24)?;
-    if !(FORM..=FORM + 7).contains(&form) || !(names.is_empty() || names.ends_with(b"\n")) {
+    let rate = *RECORDED.get((form.checked_sub(FORM)? / 4) as usize)?;
+    if !(names.is_empty() || names.ends_with(b"\n")) {
         return None;
     }
-    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, all: form & 2 != 0, plain: form & 1 != 0, fast: form & 4 != 0 };
+    let of = Source { length: f64::from_bits(long(0)?), bytes: long(8)?, w: sizes as u32, h: (sizes >> 32) as u32, tracks, all: form & 2 != 0, plain: form & 1 != 0, rate };
     Some((of, still))
 }
 

@@ -384,7 +384,7 @@ pub fn length(path: &Path) -> Option<f64> {
 
 /// It by itself, to be listened to.
 pub fn alone(path: &Path) -> Option<(Source, Edit)> {
-    let of = Source { length: length(path)?, w: 0, h: 0, tracks: vec!["Song".into()], all: true, plain: true, fast: false, bytes: 0 };
+    let of = Source { length: length(path)?, w: 0, h: 0, tracks: vec!["Song".into()], all: true, plain: true, rate: 60, bytes: 0 };
     let edit = Edit::none(&of);
     Some((of, edit))
 }
@@ -394,7 +394,7 @@ mod tests {
     use super::*;
 
     fn of(length: f64) -> Source {
-        Source { length, w: 1280, h: 800, tracks: vec!["Game".into()], all: false, plain: false, fast: false, bytes: 1_000_000 }
+        Source { length, w: 1280, h: 800, tracks: vec!["Game".into()], all: false, plain: false, rate: 60, bytes: 1_000_000 }
     }
 
     /// 60 seconds with a song of 40 from 10 on.

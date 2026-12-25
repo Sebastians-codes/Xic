@@ -107,7 +107,7 @@ fn recordings(page: &mut Page, p: &Panel, rec: &Recorder, to: &mut Column) {
     let at = to.row(page, "Quality", 170);
     page.stepper(at, "", &format!("{} Mbit/s", rec.megabits), Act::Quality);
     if let Some(rate) = &rec.rate {
-        let at = to.row(page, "Smoothness", 170);
+        let at = to.row(page, "Smoothness", 220);
         let rates: Vec<_> = SMOOTH.iter().enumerate().map(|(k, s)| (s.1.to_string(), Some(Act::Smooth(k as u8)))).collect();
         page.choices(at, &rates, SMOOTH.iter().position(|s| s.0 == rate));
     }

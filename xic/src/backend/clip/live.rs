@@ -232,6 +232,7 @@ mod tests {
         let rate = |w, h, rate| smoothest(Size { w, h }, rate).map(|(_, r)| r);
         assert_eq!(rate(2560, 1600, 120), Some(120));
         assert_eq!(rate(2560, 1600, 60), Some(60));
+        assert_eq!(rate(2560, 1600, 30), Some(30));
         assert_eq!(rate(1920, 1080, 120), Some(120));
     }
 

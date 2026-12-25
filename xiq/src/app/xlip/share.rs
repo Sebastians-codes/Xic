@@ -169,7 +169,7 @@ pub fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, ta
     let picture = edit.height.map_or("as recorded".into(), |h| format!("{h}p"));
     let rate_now = RATES.iter().position(|r| *r == edit.rate).unwrap_or(0);
     // No smoother than it was recorded.
-    let smooth = |k: usize| RATES[k] <= of.rate();
+    let smooth = |k: usize| RATES[k] <= of.rate;
     let sized = |up: bool| act_of(along(size_now, up, had, sizes));
     let rated = |up: bool| Act::Rate(along(rate_now, up, smooth, RATES.len()) as u8);
     let rate = format!("{} fps", edit.rate);

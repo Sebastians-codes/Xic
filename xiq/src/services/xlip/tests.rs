@@ -83,22 +83,22 @@ fn a_clip_of_120_pictures_a_second_keeps_them_and_has_twice_as_many_to_be_slow_w
         (probe(&path).unwrap(), path)
     };
     let ((of, path), (usual, other)) = (made_of("a.mp4", 120), made_of("b.mp4", 60));
-    assert!(of.fast && !usual.fast);
+    assert_eq!((of.rate, usual.rate), (120, 60));
     let mut edit = Edit::none(&of);
     assert!(edit.rate == 120 && Edit::none(&usual).rate == 60);
     assert!(edit.cut(0.4, 0.6));
     let made = make(&path, &edit, &dir.join("cut.mp4"));
-    assert!(made.fast && (made.length - 0.8).abs() < 0.05, "{made:?}");
+    assert!(made.rate == 120 && (made.length - 0.8).abs() < 0.05, "{made:?}");
     // Joined with one of 60, half as fast and with 60 a second, each picture
     // of the first is there once.
     let mut edit = Edit { rate: 60, ..Edit::none(&of) };
     assert!(edit.append((&path, &of), &other, &usual));
-    assert!(edit.together(&of).fast);
+    assert_eq!(edit.together(&of).rate, 120);
     edit.speed = 0.5;
     edit.end = 1.0;
     let to = dir.join("slow.mp4");
     let made = make(&path, &edit, &to);
-    assert!(!made.fast && (made.length - 2.0).abs() < 0.05, "{made:?}");
+    assert!(made.rate == 60 && (made.length - 2.0).abs() < 0.05, "{made:?}");
     assert!(new_pictures(&to) >= 115, "{}", new_pictures(&to));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -174,13 +174,33 @@ fn pictures_for_the_timeline_come_one_by_one_from_anywhere_in_a_clip() {
 }
 
 #[test]
+fn a_clip_of_30_pictures_a_second_is_copied_with_each_there_once() {
+    let dir = dir("slow");
+    let (path, to) = (dir.join("a.mp4"), dir.join("b.mp4"));
+    let mut make_it = command("ffmpeg");
+    make_it.args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x200:r=30:d=1", "-c:v", "libx264", "-preset", "ultrafast"]).arg(&path);
+    assert!(make_it.status().unwrap().success());
+    let of = probe(&path).unwrap();
+    let edit = Edit::none(&of);
+    assert_eq!((of.rate, edit.rate), (30, 30));
+    assert_eq!(make(&path, &edit, &to).rate, 30);
+    // Late pictures make it a little less; films and what is odd are as they were.
+    let taken = [28.9, 30.0, 24.0, 25.0, 27.0, 45.0, 59.4, 118.0, f64::NAN, f64::INFINITY].map(recorded_at);
+    assert_eq!(taken, [30, 30, 60, 60, 60, 60, 60, 120, 60, 60]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn what_is_kept_of_a_clip_comes_back_and_half_of_it_does_not() {
-    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, plain: true, fast: true, bytes: 9 };
+    let of = Source { length: 29.5, w: 2560, h: 1600, tracks: vec!["A game".into(), "Discord".into()], all: true, plain: true, rate: 120, bytes: 9 };
     let still = vec![7u8; (STILL.0 * STILL.1 * 4) as usize];
+    for (rate, plain) in RECORDED.into_iter().flat_map(|r| [(r, false), (r, true)]) {
+        let of = Source { rate, plain, ..of.clone() };
+        assert_eq!(unpack(&pack(&of, &still)), Some((of, &still[..])));
+    }
     let all = pack(&of, &still);
-    assert_eq!(unpack(&all), Some((of, &still[..])));
     // As an older xiq wrote it, whether with sound or not.
-    for old in [0u8, 1] {
+    for old in [0u8, 1, 8, 15, 28, 255] {
         let mut all = all.clone();
         all[24] = old;
         assert_eq!(unpack(&all), None);

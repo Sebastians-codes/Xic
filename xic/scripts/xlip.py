@@ -1161,7 +1161,8 @@ class Xlip:
         self.recorded(lambda: self.click(DOT), 2)
         self.session.done("xlip had a screen recorded")
 
-        script = 'while :; do date +%N; sleep 0.02; done'
+        subprocess.run([self.xic, "set", "clip-rate", "30"], env=self.env, check=True)
+        script = 'while :; do date +%N; sleep 0.012; done'
         played = subprocess.Popen(["foot", "--fullscreen", "--app-id=gamescope", "--title=Played", "sh", "-c", script], env=self.env, stderr=subprocess.DEVNULL)
         try:
             time.sleep(2)
@@ -1177,7 +1178,10 @@ class Xlip:
             played.wait(5)
         if "gamescope" not in os.path.basename(made).lower() and "played" not in os.path.basename(made).lower():
             raise e2e.Failed(f"{made} is not named after the game")
-        self.session.done("a game was recorded at once")
+        _, _, length, count = probe(made)
+        if not 25 < count / length < 32:
+            raise e2e.Failed(f"30 pictures a second were asked for: {count} in {length:.1f} s")
+        self.session.done("a game was recorded at once, with 30 pictures a second")
 
     def recorders(self, kind="clip"):
         """Those of this run, which xic starts apart from it: known by the

@@ -49,8 +49,8 @@ pub(super) const KEYS: [Key; 8] = [
     },
     Key {
         name: "clip-rate",
-        shape: "choice 60 120",
-        takes: "60 or 120 pictures a second, from the next game on",
+        shape: "choice 30 60 120",
+        takes: "30, 60 or 120 pictures a second, from the next game on",
         read: |v| rate(v).map(Tune::Rate).map(Change::Clips),
         show: |now| now.clips.rate.to_string(),
     },

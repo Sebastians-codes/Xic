@@ -16,6 +16,8 @@ pub const HEIGHTS: [u32; 3] = [1440, 1080, 720];
 pub const SPEEDS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
 /// Pictures a second a copy can have; the last only of clips that have as many.
 pub const RATES: [u32; 4] = [24, 30, 60, 120];
+/// Those a clip is taken to have, the usual one first.
+pub const RECORDED: [u32; 3] = [60, 120, 30];
 /// Shorter is no clip.
 pub const LEAST: f64 = 0.1;
 /// Bits a second for the sound, where there is any.
@@ -37,16 +39,9 @@ pub struct Source {
     pub all: bool,
     /// They are as they were recorded, which not every program plays.
     pub plain: bool,
-    /// It was recorded with more than 60 pictures a second.
-    pub fast: bool,
+    /// Pictures a second, as many as there may be: one of `RECORDED`.
+    pub rate: u32,
     pub bytes: u64,
-}
-
-impl Source {
-    /// Pictures a second, as many as there may be.
-    pub fn rate(&self) -> u32 {
-        if self.fast { 120 } else { 60 }
-    }
 }
 
 /// A part that is left out, and how what is before it gives way to what is
@@ -169,7 +164,7 @@ impl Edit {
     /// in a clip.
     pub fn none(of: &Source) -> Self {
         let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0 || of.all, ..Voice::default() }).collect();
-        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: of.rate(), quality: Quality::Best, voices, even: true, songs: Vec::new() }
+        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: of.rate, quality: Quality::Best, voices, even: true, songs: Vec::new() }
     }
 
     /// The clip's file will do as it is: nothing is asked for, and all in it
@@ -485,7 +480,7 @@ impl Edit {
     fn seen_graph(&self, of: &Source, inputs: &[Input], titles: &[Title], stretch: &Stretch) -> String {
         let from = stretch.pieces.iter().map(|p| {
             let k = Edit::input_at(inputs, middle(p));
-            (format!("[{k}:v]{}", inputs[k].alike(of, of.rate())), inputs[k].begins)
+            (format!("[{k}:v]{}", inputs[k].alike(of, of.rate)), inputs[k].begins)
         });
         let canvas = Canvas { of, since: 0.0, size: self.size(of), how: "lanczos", rate: self.rate, from: from.collect(), titles: (titles, inputs.len()) };
         let graph = self.put_together(&stretch.pieces, Some(canvas), false);
@@ -746,7 +741,7 @@ pub fn name(clip: &str, edit: &Edit, of: &Source) -> String {
 mod tests {
     use super::*;
 
-    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, fast: false, bytes: 225_000_000 };
+    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, rate: 60, bytes: 225_000_000 };
 
     fn of() -> Source {
         OF

@@ -272,7 +272,7 @@ fn fit(area: Area, size: (u32, u32)) -> (u32, u32) {
 mod tests {
     use super::*;
 
-    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, fast: false, bytes: 225_000_000 };
+    const OF: Source = Source { length: 30.0, w: 2560, h: 1600, tracks: Vec::new(), all: false, plain: false, rate: 60, bytes: 225_000_000 };
 
     fn shaped(shape: u8) -> Edit {
         let mut edit = Edit::none(&OF);

@@ -2174,7 +2174,7 @@ impl AppState {
     fn step_picture(&mut self, on: bool) {
         self.pause();
         let Some(p) = self.xlip.panel.as_ref() else { return };
-        let one = p.source().map_or(FRAME, |of| 1.0 / f64::from(of.rate()));
+        let one = p.source().map_or(FRAME, |of| 1.0 / f64::from(of.rate));
         self.go_to(p.at + if on { one } else { -one });
     }
 
