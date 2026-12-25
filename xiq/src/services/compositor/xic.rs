@@ -48,7 +48,7 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
 /// 6 on where Alt+Tab's titles go, and from 8 on where floating windows lie.
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;
@@ -391,6 +391,10 @@ impl Dispatch<XicShellV1, Link> for AppState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // No part of the state: it is to be heard at once.
+        if let Event::Key { key } = event {
+            return state.xsboard_pressed(&key);
+        }
         if link.hear(event) {
             state.on_backend_readable();
         }

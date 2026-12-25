@@ -63,6 +63,7 @@ const COLUMNS: [&[(&str, &[Row])]; 3] = [
         ("Copying", &[
             (&["Enter"], "Copy, ready to paste"),
             (&["0", "\u{2013}", "9"], "At most so many MB"),
+            (&["K"], "Its sound to a key"),
         ]),
         ("Everywhere", &[
             (&["Tab"], "The next page"),
@@ -211,7 +212,7 @@ mod tests {
         let p = app.xlip.panel.as_ref().unwrap();
         let edit = p.path().and_then(|path| p.works.edits.get(path));
         let of = p.source();
-        format!("{:?}", (p.sel, p.at, p.tab, p.pick, p.keys, (&p.note, &p.ask, p.large, p.playing), (&p.naming, p.writing, p.adding.is_some(), &p.typed), of.map(|of| p.roll.to(of.length)), edit))
+        format!("{:?}", (p.sel, p.at, p.tab, p.pick, p.keys, (&p.note, &p.ask, p.large, p.playing), (&p.naming, p.writing, p.adding.is_some(), &p.typed, app.xsboard.is_open()), of.map(|of| p.roll.to(of.length)), edit))
     }
 
     #[test]

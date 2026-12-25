@@ -12,6 +12,7 @@ use crate::services::hung_up;
 pub enum Src {
     Wayland,
     Xlip,
+    Xsboard,
     Tick,
     Compositor,
     Mpris,
@@ -43,6 +44,7 @@ impl AppState {
             (Src::Notify, self.notifier.as_ref().map(|n| n.fd())),
             (Src::Wall, self.wall_fd()),
             (Src::Xlip, self.xlip.fd()),
+            (Src::Xsboard, self.xsboard.fd()),
         ];
         let mut sources: Vec<_> = readable.into_iter().filter_map(|(s, fd)| Some((s, fd?, libc::POLLIN))).collect();
         if let Some(watch) = &self.backlight_watch {
@@ -69,6 +71,7 @@ impl AppState {
                 Src::Notify => self.on_notify_readable(),
                 Src::Wall => self.on_wall_readable(),
                 Src::Xlip => self.on_xlip_readable(),
+                Src::Xsboard => self.on_xsboard_readable(),
                 Src::Wayland | Src::Tick | Src::Control => {}
             }
         }
@@ -95,6 +98,7 @@ impl AppState {
             Src::Notify => self.notifier = None,
             Src::Wall => self.wall_loader = None,
             Src::Xlip => self.xlip.drop_worker(),
+            Src::Xsboard => self.xsboard.drop_worker(),
             Src::Wayland | Src::Tick | Src::Control => {}
         }
     }

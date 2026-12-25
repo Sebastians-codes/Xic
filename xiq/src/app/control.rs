@@ -97,6 +97,11 @@ impl AppState {
                 self.toggle_xlip(self.focused_out());
                 Ok(if self.xlip.is_open() { "open" } else { "closed" }.into())
             }
+            Cmd::Xsboard(None) => {
+                self.toggle_xsboard(self.focused_out());
+                Ok(if self.xsboard.is_open() { "open" } else { "closed" }.into())
+            }
+            Cmd::Xsboard(Some(cmd)) => self.xsboard_cmd(cmd),
             Cmd::Dock(on) => {
                 let on = match on {
                     Some(v) => {

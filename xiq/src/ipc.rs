@@ -42,6 +42,8 @@ pub enum Cmd {
     Wallpaper(WallCmd),
     /// The clips of games: open or close.
     Xlip,
+    /// The soundboard: open or close, or what it is to do.
+    Xsboard(Option<BoardCmd>),
     /// A new backdrop on the focused monitor.
     Backdrop,
     /// Open / close the settings panel.
@@ -64,6 +66,14 @@ pub enum WallCmd {
     Picker,
     Set(String),
     Auto(Option<bool>),
+}
+
+/// Of the soundboard.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoardCmd {
+    /// The sound of that name, or it is stopped.
+    Play(String),
+    Stop,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +99,10 @@ usage: xiq                      run the bar
        xiq launcher toggle|open|close|power|windows   the app launcher
        xiq night on|off|toggle  night light
        xiq accent #rrggbb       accent colour (fills, highlights)
-       xiq xlip
+       xiq xlip                 clips of your games: open / close
+       xiq xsboard              the soundboard: open / close
+       xiq xsboard play NAME    play one of its sounds, or stop it
+       xiq xsboard stop         stop all of them
        xiq wallpaper next|prev|picker|set PATH|auto on|off|toggle
        xiq backdrop             a new backdrop (group applets on it)
        xiq settings             open / close the settings panel
@@ -155,7 +168,7 @@ fn run_direct(cmd: &Cmd) -> Result<String, String> {
         Cmd::Launcher { mode: Some(crate::launcher::Mode::Power), .. } if std::env::var_os("NIRI_SOCKET").is_some() => {
             run(&["niri", "msg", "action", "quit"])?;
         }
-        Cmd::Bar(_) | Cmd::Status | Cmd::Launcher { .. } | Cmd::Night(_) | Cmd::Accent(_) | Cmd::Wallpaper(_) | Cmd::Xlip | Cmd::Backdrop | Cmd::Dock(_) | Cmd::DockPin(_) | Cmd::Settings | Cmd::Scale(_) | Cmd::Applet(_) => return Err("the bar isn't running".into()),
+        Cmd::Bar(_) | Cmd::Status | Cmd::Launcher { .. } | Cmd::Night(_) | Cmd::Accent(_) | Cmd::Wallpaper(_) | Cmd::Xlip | Cmd::Xsboard(_) | Cmd::Backdrop | Cmd::Dock(_) | Cmd::DockPin(_) | Cmd::Settings | Cmd::Scale(_) | Cmd::Applet(_) => return Err("the bar isn't running".into()),
     }
     Ok(String::new())
 }
@@ -212,6 +225,9 @@ pub fn parse(words: &[&str]) -> Result<Cmd, String> {
         ["dock", "off"] => Ok(Cmd::Dock(Some(false))),
         ["dock"] | ["dock", "toggle"] => Ok(Cmd::Dock(None)),
         ["xlip"] => Ok(Cmd::Xlip),
+        ["xsboard"] => Ok(Cmd::Xsboard(None)),
+        ["xsboard", "stop"] => Ok(Cmd::Xsboard(Some(BoardCmd::Stop))),
+        ["xsboard", "play", name @ ..] if !name.is_empty() => Ok(Cmd::Xsboard(Some(BoardCmd::Play(name.join(" "))))),
         ["wallpaper", "next"] => Ok(Cmd::Wallpaper(WallCmd::Next)),
         ["wallpaper", "prev" | "previous"] => Ok(Cmd::Wallpaper(WallCmd::Prev)),
         ["wallpaper", "picker"] => Ok(Cmd::Wallpaper(WallCmd::Picker)),

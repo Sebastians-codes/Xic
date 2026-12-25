@@ -25,6 +25,7 @@ mod reel;
 mod render;
 mod several;
 mod share;
+mod sounding;
 mod span;
 mod tabs;
 mod timeline;
@@ -669,7 +670,7 @@ fn free_name(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// xic's names for keys, by their places (`input/shortcut.rs` there).
-fn key_name(code: u32) -> Option<String> {
+pub(in crate::app) fn key_name(code: u32) -> Option<String> {
     let of = |first: u32, keys: &str| keys.chars().nth(code.checked_sub(first)? as usize).map(String::from);
     let named = match code {
         2..=11 => of(2, "1234567890"),
@@ -685,6 +686,8 @@ fn key_name(code: u32) -> Option<String> {
         (12, "Minus"), (13, "Equal"), (51, "Comma"), (52, "Period"), (53, "Slash"), (39, "Semicolon"), (41, "Grave"), (57, "Space"),
         (28, "Enter"), (14, "Backspace"), (15, "Tab"), (103, "Up"), (108, "Down"), (105, "Left"), (106, "Right"), (110, "Insert"),
         (111, "Delete"), (102, "Home"), (107, "End"), (104, "PageUp"), (109, "PageDown"), (119, "Pause"), (70, "ScrollLock"), (127, "Menu"),
+        (82, "Num0"), (79, "Num1"), (80, "Num2"), (81, "Num3"), (75, "Num4"), (76, "Num5"), (77, "Num6"), (71, "Num7"), (72, "Num8"), (73, "Num9"),
+        (83, "NumDot"), (96, "NumEnter"), (78, "NumPlus"), (74, "NumMinus"), (55, "NumTimes"), (98, "NumDivide"),
     ];
     named.or_else(|| other.iter().find(|o| o.0 == code).map(|o| o.1.to_string()))
 }
@@ -704,6 +707,13 @@ fn key_taken(which: Keyed, wanted: &str, rec: &Recorder) -> (Option<&'static str
 impl AppState {
     /// Opens xlip on monitor `out`, or closes it.
     pub(super) fn toggle_xlip(&mut self, out: usize) {
+        if self.xsboard.out() == Some(out) {
+            // It stands where xlip does, which may only wait for it to go.
+            self.close_xsboard();
+            if self.xlip.panel.is_some() {
+                return;
+            }
+        }
         if self.xlip.panel.is_some() {
             return self.close_xlip();
         }
@@ -724,7 +734,7 @@ impl AppState {
             w.look(panel.unseen());
         }
         self.xlip.panel = Some(panel);
-        self.outs[out].xlip_geom = None;
+        self.outs[out].drop_mut(Kind::Xlip).stand = None;
         self.dirty_xlip();
     }
 
@@ -752,7 +762,7 @@ impl AppState {
         let held = self.xlip.dragged.as_ref().is_some_and(|d| d.held);
         let launcher = self.launcher.open.then_some(self.l_out).flatten();
         let on = |out: Option<usize>| out.is_some_and(|out| self.xlip.on(out));
-        held || on(launcher) || on(self.settings) || on(self.carousel.as_ref().map(|c| c.out))
+        held || on(launcher) || on(self.settings) || on(self.carousel.as_ref().map(|c| c.out)) || on(self.xsboard.out())
     }
 
     /// Whether what is typed is for xlip: it stays open while the user works
@@ -826,6 +836,8 @@ impl AppState {
                 p.works.end_single(None);
                 p.keep_works();
                 p.works.rest();
+                let found = &p.found;
+                p.works.know(|path| Some(found.get(path)?.as_ref()?.0.clone()));
                 self.xlip.works = p.works;
             }
             if self.xlip.making.is_none() {
@@ -1727,6 +1739,7 @@ impl AppState {
             },
             Act::Copy => self.copy_clip(),
             Act::Make => self.save_clip(),
+            Act::Board => self.sound_to_board(),
             Act::Stop => self.xlip.worker.iter().for_each(|w| w.cancel()),
             Act::Star => self.star(),
             Act::Yes => self.answer(true),
@@ -2169,6 +2182,7 @@ impl AppState {
                 "f" => self.watch(),
                 "s" => self.xlip_act(Act::Star),
                 "c" => self.xlip_act(Act::Copy),
+                "k" => self.xlip_act(Act::Board),
                 "r" => self.xlip_act(Act::Rename),
                 digit if digit.bytes().all(|b| b.is_ascii_digit()) => self.type_size(digit),
                 _ => {}

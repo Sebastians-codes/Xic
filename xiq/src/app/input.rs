@@ -296,6 +296,7 @@ impl AppState {
     pub fn keyboard_left(&mut self) {
         self.keyboard.leave();
         self.xlip_left();
+        self.xsboard_left();
         let from = self.keys_on.take().map(|id| unsid(id).1);
         if from == Some(Kind::Sys) && !std::mem::take(&mut self.sys_gives_keys) {
             self.sys_keys_left();
@@ -343,6 +344,7 @@ impl AppState {
             self.glance();
             self.skim_left();
             self.dirty_xlip();
+            self.dirty_xsboard();
             if let Some(m) = self.menu {
                 self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
             }
@@ -368,7 +370,7 @@ impl AppState {
             Kind::Cal => self.cal_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
-            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Xlip => 1.0,
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Xlip | Kind::Xsboard => 1.0,
         } >= 0.99;
         // Before the bar has slid open too: its dot is what was aimed at.
         if left && p.kind == Kind::Bar && self.hit_at().is_some_and(|h| h.target == Target::Recording) {
@@ -405,6 +407,12 @@ impl AppState {
         if p.kind == Kind::Xlip {
             if let Some(h) = self.hit_at().filter(|_| left) {
                 self.xlip_press(h, p.x, p.y);
+            }
+            return;
+        }
+        if p.kind == Kind::Xsboard {
+            if let Some(h) = self.hit_at().filter(|_| left) {
+                self.xsboard_press(h, p.x);
             }
             return;
         }
@@ -500,7 +508,7 @@ impl AppState {
             p.x = x;
             p.y = y;
         }
-        if self.xlip_motion(x, y) {
+        if self.xlip_motion(x, y) || self.xsboard_motion(x) {
             return;
         }
         if let Some(d) = self.w_drag {
@@ -512,7 +520,7 @@ impl AppState {
         }
         let target = self.hit_at().map(|h| h.target);
         let on_panel = self.pointer.is_some_and(|p| {
-            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip)
+            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip | Kind::Xsboard)
         });
         self.set_drop_hover_target(target.filter(|_| on_panel));
         // Hovering a launcher row selects it.
@@ -557,7 +565,7 @@ impl AppState {
     /// Button released: a press that never became a drag is a click —
     /// volume toggles mute, brightness toggles the night light (any button).
     pub fn on_release(&mut self) {
-        if self.xlip_release() {
+        if self.xlip_release() || self.xsboard_release() {
             return;
         }
         if self.w_drag.is_some() {
@@ -620,6 +628,15 @@ impl AppState {
         }
         if self.pointer.is_some_and(|p| p.kind == Kind::Xlip) {
             return self.xlip_scroll(value, false);
+        }
+        if self.pointer.is_some_and(|p| p.kind == Kind::Xsboard) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            self.scroll_acc -= steps * SCROLL_STEP;
+            if steps != 0.0 {
+                self.xsboard_wheel(steps as i32);
+            }
+            return;
         }
         // Over the settings panel: scroll the page's rows.
         if self.pointer.is_some_and(|p| p.kind == Kind::Settings) {

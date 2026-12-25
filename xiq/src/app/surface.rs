@@ -33,10 +33,12 @@ pub enum Kind {
     Titles,
     /// xlip: the clips of games, and their editor.
     Xlip,
+    /// The soundboard.
+    Xsboard,
 }
 
 /// Number of distinct [`Kind`]s (`Kind::code` < this; 5 bits in `sid`).
-pub const KINDS: usize = 13 + W::ALL.len();
+pub const KINDS: usize = 14 + W::ALL.len();
 
 impl Kind {
     /// Dense code: 0 = bar, then the panels, then one per widget.
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Settings => 10 + W::ALL.len(),
             Kind::Titles => 11 + W::ALL.len(),
             Kind::Xlip => 12 + W::ALL.len(),
+            Kind::Xsboard => 13 + W::ALL.len(),
         }
     }
 
@@ -74,6 +77,7 @@ impl Kind {
             c if c == 10 + W::ALL.len() => Kind::Settings,
             c if c == 11 + W::ALL.len() => Kind::Titles,
             c if c == 12 + W::ALL.len() => Kind::Xlip,
+            c if c == 13 + W::ALL.len() => Kind::Xsboard,
             _ => Kind::Bar,
         }
     }
@@ -122,6 +126,8 @@ pub struct Drop {
     pub surf: Surf,
     /// Geometry last sent to the compositor.
     pub geom: Option<crate::bar::nowplaying::Geom>,
+    /// Where on the screen it was last put, of those that can stand anywhere.
+    pub(super) stand: Option<super::stand::Stand>,
     /// Pointer targets (panel surface coordinates).
     pub hits: Vec<Hit>,
     /// Unrolled height of the last frame (skip redrawing 0 -> 0).
@@ -565,8 +571,6 @@ pub struct Out {
     /// Wallpaper state, and the carousel's last sent size.
     pub wall: super::wallpaper::WallOut,
     pub carousel_geom: Option<super::stand::Stand>,
-    /// xlip's last sent size.
-    pub xlip_geom: Option<super::stand::Stand>,
     /// The bar surface's height last asked for (taller while a panel is
     /// open: it draws their backgrounds).
     pub bar_req_h: u32,
@@ -639,7 +643,6 @@ impl Out {
             drops: Default::default(),
             wall: Default::default(),
             carousel_geom: None,
-            xlip_geom: None,
             bar_req_h: 0,
             tuck: None,
             tuck_hold: None,
@@ -789,7 +792,9 @@ mod tests {
         assert_eq!(unsid(sid(5, Kind::Cal)), (5, Kind::Cal));
         assert_eq!(unsid(sid(0, Kind::Bar)), (0, Kind::Bar));
         assert_eq!(unsid(sid(2, Kind::Titles)), (2, Kind::Titles));
-        assert_eq!(Kind::Xlip.code() + 1, KINDS);
+        assert_eq!(unsid(sid(1, Kind::Xlip)), (1, Kind::Xlip));
+        assert_eq!(unsid(sid(1, Kind::Xsboard)), (1, Kind::Xsboard));
+        assert_eq!(Kind::Xsboard.code() + 1, KINDS);
         const { assert!(KINDS <= 32, "5 bits") };
     }
 }

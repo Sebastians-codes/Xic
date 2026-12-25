@@ -26,7 +26,7 @@ const CROSS: f64 = 2.0;
 /// One comes after another only if it is heard so long after that.
 const ALONE: f64 = 0.5;
 /// What a song's file ends with.
-const KINDS: [&str; 9] = ["mp3", "flac", "ogg", "opus", "oga", "m4a", "aac", "wav", "wma"];
+pub const KINDS: [&str; 9] = ["mp3", "flac", "ogg", "opus", "oga", "m4a", "aac", "wav", "wma"];
 /// As deep in a folder, and among as many files, is looked for them.
 const DEEP: usize = 5;
 const FILES: usize = 20_000;
@@ -339,8 +339,8 @@ pub fn folders() -> Vec<PathBuf> {
     [place("XDG_MUSIC_DIR", "Music"), place("XDG_DOWNLOAD_DIR", "Downloads")].into_iter().flatten().collect()
 }
 
-/// The songs in `folders`, newest first.
-pub fn list(folders: &[PathBuf]) -> Vec<File> {
+/// The files in `folders` that end with one of `kinds`, newest first.
+pub fn list(folders: &[PathBuf], kinds: &[&str]) -> Vec<File> {
     let mut left: Vec<(PathBuf, usize)> = folders.iter().map(|f| (f.clone(), 0)).collect();
     let (mut songs, mut looked) = (Vec::new(), 0);
     while let Some((dir, deep)) = left.pop() {
@@ -361,7 +361,7 @@ pub fn list(folders: &[PathBuf]) -> Vec<File> {
             }
             let kind = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
             // (Through a link, too: it is only read.)
-            let Some(meta) = KINDS.contains(&kind.as_str()).then(|| std::fs::metadata(&path).ok()).flatten().filter(|m| m.is_file()) else { continue };
+            let Some(meta) = kinds.contains(&kind.as_str()).then(|| std::fs::metadata(&path).ok()).flatten().filter(|m| m.is_file()) else { continue };
             let saved = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             let folder = dir.file_name().map(|f| f.to_string_lossy().into()).unwrap_or_default();
             songs.push(File { name: path.file_stem().map(|s| s.to_string_lossy().into()).unwrap_or_default(), path, folder, saved });
@@ -529,7 +529,7 @@ mod tests {
         }
         std::os::unix::fs::symlink(&dir, dir.join("Album/round.mp3")).unwrap();
         // One folder in another is not looked at twice over.
-        let found = list(&[dir.clone(), dir.join("Album")]);
+        let found = list(&[dir.clone(), dir.join("Album")], &KINDS);
         assert_eq!(found.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["new", "mid", "old"]);
         assert_eq!(found[0].folder, "Album");
         assert_eq!(length(&dir.join("old.mp3")), None);

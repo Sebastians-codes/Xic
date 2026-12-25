@@ -1281,14 +1281,16 @@ class Xlip:
         return next(iter(found.stdout.split()), None)
 
 
-def main():
+def drive(name, made, parts, prepare):
+    """A session with a terminal in it, in which what `made` has runs those
+    parts, or some that XLIP_PARTS names. `prepare` is given its home."""
     xic, run, keep, *_ = sys.argv[1:]
     runtime, home = os.environ["XDG_RUNTIME_DIR"], os.environ["HOME"]
     e2e.prepare(run)
-    for name in ("brightnessctl", "wpctl", "wlsunset", "pactl"):
-        with open(f"{run}/bin/{name}", "w") as out:
+    for tool in ("brightnessctl", "wpctl", "wlsunset", "pactl"):
+        with open(f"{run}/bin/{tool}", "w") as out:
             out.write("#!/bin/sh\nexit 1\n")
-        os.chmod(f"{run}/bin/{name}", 0o755)
+        os.chmod(f"{run}/bin/{tool}", 0o755)
     with open(f"{run}/bin/xiq", "w") as out:
         out.write(f'#!/bin/sh\nexec "{XIQ}" "$@" 2>>"{keep}/xiq.log"\n')
     os.environ.pop("XDG_VIDEOS_DIR", None)
@@ -1297,7 +1299,7 @@ def main():
     if remote := os.environ.get("XLIP_REMOTE"):
         os.environ["PIPEWIRE_REMOTE"] = remote
     folder = f"{home}/Videos/Clips"
-    clips(folder)
+    ends = prepare(home)
     command = "kwin_wayland --virtual --width 1920 --height 1080 --no-lockscreen"
     command += " --no-global-shortcuts --socket kwin"
     env = dict(os.environ, KWIN_WAYLAND_NO_PERMISSION_CHECKS="1", KWIN_SCREENSHOT_NO_PERMISSION_CHECKS="1")
@@ -1312,13 +1314,10 @@ def main():
         with open(f"{keep}/foot.log", "w") as log:
             subprocess.Popen(shell, env=dict(os.environ, WAYLAND_DISPLAY="wayland-0"), stderr=log)
         e2e.until("a terminal", lambda: session.shows("foot"))
-        xlip = Xlip(session, keys, keep, folder, xic)
-        # "edits" stars a clip, which then lies before those "ways" looks at,
-        # and "odd" leaves xic's window smaller, everything in another place.
-        parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "several", "kept", "rules", "game", "record", "odd"]
+        user = made(session, keys, keep, folder, xic)
         # Some of them alone, while one is worked on.
         for part in os.environ.get("XLIP_PARTS", "").split() or parts:
-            getattr(xlip, part)()
+            getattr(user, part)()
         if "panicked" in open(f"{keep}/xiq.log").read():
             raise e2e.Failed("xiq panicked")
     except (e2e.Failed, OSError, subprocess.SubprocessError) as error:
@@ -1332,8 +1331,18 @@ def main():
             session.end()
         kwin.kill()
         kwin.wait(5)
-    print(f"xlip: {f'FAIL {failed}' if failed else 'PASS'}, pictures in {keep}")
+        for program in ends or []:
+            program.kill()
+            program.wait(5)
+    print(f"{name}: {f'FAIL {failed}' if failed else 'PASS'}, pictures in {keep}")
     sys.exit(1 if failed else 0)
+
+
+def main():
+    # "edits" stars a clip, which then lies before those "ways" looks at,
+    # and "odd" leaves xic's window smaller, everything in another place.
+    parts = ["ways", "check", "beside", "edits", "sound", "dragged", "zoom", "tools", "beats", "moved", "several", "kept", "rules", "game", "record", "odd"]
+    drive("xlip", Xlip, parts, lambda home: clips(f"{home}/Videos/Clips"))
 
 
 if __name__ == "__main__":

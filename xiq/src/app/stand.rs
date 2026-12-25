@@ -1,4 +1,4 @@
-//! Where the launcher, the wallpaper picker and xlip stand on the screen, as
+//! Where the launcher, the wallpaper picker, xlip and the soundboard stand on the screen, as
 //! chosen in Settings → Launcher & pickers: each comes out of an edge of the screen or
 //! floats a little off it, is a card in the middle, or takes the whole screen.
 //! A [`Stand`] is one of them for a body of a certain size: its surface, its
@@ -273,13 +273,14 @@ pub enum Which {
     Launcher,
     Picker,
     Xlip,
+    Xsboard,
 }
 
 impl Which {
-    pub const ALL: [Which; 3] = [Which::Launcher, Which::Picker, Which::Xlip];
+    pub const ALL: [Which; 4] = [Which::Launcher, Which::Picker, Which::Xlip, Which::Xsboard];
 
     fn key(self) -> &'static str {
-        ["launcher", "picker", "xlip"][self as usize]
+        ["launcher", "picker", "xlip", "xsboard"][self as usize]
     }
 }
 
@@ -287,7 +288,7 @@ impl Which {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Panels {
     /// Where each is, in the order of [`Which::ALL`].
-    pub spots: [Spot; 3],
+    pub spots: [Spot; 4],
     pub apps: Apps,
     /// How many of its rows the launcher shows at most.
     pub rows: usize,
@@ -382,6 +383,7 @@ impl AppState {
         launcher && at(Which::Launcher)
             || at(Which::Picker) && self.carousel.as_ref().is_some_and(|c| c.out == i)
             || at(Which::Xlip) && self.xlip.on(i)
+            || at(Which::Xsboard) && self.xsboard.out() == Some(i)
     }
 }
 
@@ -491,7 +493,7 @@ mod tests {
     #[test]
     fn what_is_chosen_is_kept_and_nonsense_is_as_usual() {
         let spot = |place, off| Spot { place, off };
-        let p = Panels { spots: [spot(Place::Middle, true), spot(Place::Full, false), spot(Place::Left, true)], apps: Apps::Search, rows: 8, walls: Walls::Ring, arrival: Arrival::Burn, clips: Clips::List, mirrored: true };
+        let p = Panels { spots: [spot(Place::Middle, true), spot(Place::Full, false), spot(Place::Left, true), spot(Place::Top, false)], apps: Apps::Search, rows: 8, walls: Walls::Ring, arrival: Arrival::Burn, clips: Clips::List, mirrored: true };
         assert_eq!(Panels::read(&p.kept()), p);
         assert_eq!(Panels::read(&serde_json::Value::Null), Panels::default());
         let odd = serde_json::json!({"launcher": "left", "picker": {"place": 3}, "rows": 4000, "apps": 3, "walls": "Tapestry"});

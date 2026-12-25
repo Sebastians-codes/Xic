@@ -397,6 +397,7 @@ impl AppState {
         }
         moved |= self.step_carousel(dt);
         moved |= self.step_xlip(dt);
+        moved |= self.step_xsboard(dt);
         moved |= self.step_dock(dt);
         moved |= self.step_colours(dt);
         moved
@@ -406,6 +407,7 @@ impl AppState {
         self.outs.iter().any(|o| o.wall.fade.as_ref().is_some_and(|t| t.is_active()) || o.wall.drop_at.is_some())
             || self.carousel_active()
             || self.xlip_active()
+            || self.xsboard_active()
             || self.dock_active()
             || self.outs.iter().any(|o| o.wall.col_t.is_some())
     }

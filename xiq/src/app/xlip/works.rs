@@ -207,6 +207,17 @@ impl Works {
         }
     }
 
+    /// What each edited clip is, for when nobody looks at them any more.
+    pub fn know(&mut self, own: impl Fn(&Path) -> Option<Source>) {
+        let known = self.edits.keys().filter(|p| !self.projects.contains_key(*p)).filter_map(|p| Some((p.clone(), own(p)?)));
+        self.were.extend(known);
+    }
+
+    /// What the clip at `path` was when it was last looked at.
+    pub fn was(&self, path: &Path) -> Option<&Source> {
+        self.were.get(path)
+    }
+
     /// Nothing is made of a file that is gone. That is not written down: it
     /// may be on a disk that is only not there now.
     pub fn let_go_of_gone(&mut self) {

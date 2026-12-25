@@ -29,6 +29,7 @@ pub mod state;
 pub mod tray;
 pub mod wallpaper;
 pub mod xlip;
+pub mod xsboard;
 pub mod sys;
 
 use std::os::fd::{AsRawFd, RawFd};

@@ -72,6 +72,9 @@ impl AppState {
         if self.xlip_has_keys() {
             return self.xlip_key(k);
         }
+        if self.xsboard_has_keys() {
+            return self.xsboard_key(k);
+        }
         if self.sys_has_keys() {
             return self.sys_key(k);
         }

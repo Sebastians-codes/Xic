@@ -76,11 +76,11 @@ impl Out {
     fn place_anew(&mut self) {
         for (k, d) in self.drops.iter_mut().enumerate() {
             if k != Kind::Wall.drop_idx() {
-                (d.geom, d.pos) = (None, None);
+                (d.geom, d.pos, d.stand) = (None, None, None);
                 d.surf.prev_items.clear();
             }
         }
-        (self.carousel_geom, self.xlip_geom, self.launcher_geom, self.dock.geom) = (None, None, None, None);
+        (self.carousel_geom, self.launcher_geom, self.dock.geom) = (None, None, None);
         self.np_zone = None;
         self.hits.clear();
         self.bar.prev_items.clear();

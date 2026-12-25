@@ -12,6 +12,8 @@ use crate::ui::scene::HAlign;
 /// How high what is set on one line is.
 const LINE: u32 = 28;
 const GAP: u32 = 6;
+/// What has only the sound of it on the soundboard.
+const BOARD: (&str, Act, bool) = ("To soundboard", Act::Board, false);
 /// The button that copies, and what is said over it.
 const COPY: u32 = 42;
 const SAID: u32 = 22;
@@ -172,7 +174,11 @@ fn whole(l: &mut Lines, edit: &Edit, of: &Source) {
     if !edit.shots.is_empty() && !of.tracks.is_empty() {
         l.switch("Clips equally loud", edit.even, Act::Even);
     }
-    l.buttons(&[("Crop and shape", Act::Crop, false)]);
+    let crop = ("Crop and shape", Act::Crop, false);
+    match edit.sounds() {
+        true => l.buttons(&[crop, BOARD]),
+        false => l.buttons(&[crop]),
+    }
     l.hint("Click a part, or drag over the video,");
     l.hint("to change just that. B splits it.");
     l.hint("A track's sound is changed the same way.");
@@ -189,6 +195,9 @@ fn part(l: &mut Lines, edit: &Edit, of: &Source, (a, b): (f64, f64)) {
         l.buttons(&[(if mixer::hushed(edit, a, b) { "Hear it again" } else { "Mute" }, Act::Hush, false), ("Repeat it", Act::Twice, false)]);
     } else {
         l.buttons(&[("Repeat it", Act::Twice, false)]);
+    }
+    if edit.sounds() {
+        l.buttons(&[BOARD]);
     }
     let there = [("Earlier", Act::Swap(false), false), ("Later", Act::Swap(true), false)];
     let there: Vec<_> = there.into_iter().filter(|t| edit.beside((a, b), t.1 == Act::Swap(true)).is_some()).collect();
@@ -211,8 +220,12 @@ fn several(l: &mut Lines, edit: &Edit, of: &Source, spans: &[(f64, f64)]) {
         ways(l, "How long", one.then_some(*first));
     }
     let silent = spans.iter().all(|(a, b)| mixer::hushed(edit, *a, *b));
-    if !of.tracks.is_empty() {
-        l.buttons(&[(if silent { "Hear them again" } else { "Mute" }, Act::Hush, false)]);
+    let hush = (if silent { "Hear them again" } else { "Mute" }, Act::Hush, false);
+    match (of.tracks.is_empty(), edit.sounds()) {
+        (true, false) => {}
+        (true, true) => l.buttons(&[BOARD]),
+        (false, false) => l.buttons(&[hush]),
+        (false, true) => l.buttons(&[hush, BOARD]),
     }
     let there = [("Earlier", Act::Swap(false), false), ("Later", Act::Swap(true), false)];
     let there: Vec<_> = there.into_iter().filter(|t| edit.step(spans, t.1 == Act::Swap(true)).is_some()).collect();
@@ -282,7 +295,7 @@ fn song(l: &mut Lines, p: &Panel, edit: &Edit, k: usize) {
         let at = l.labelled("Snap to its beats", 160);
         l.page.choices(at, &choices(BEATS.iter().map(|b| b.to_string()), Act::SongBeats), Some(song.beats as usize));
     }
-    l.buttons(&[("Remove", Act::BlockGone, false)]);
+    l.buttons(&[("Remove", Act::BlockGone, false), BOARD]);
     l.hint("Drag it over another song and");
     l.hint("one fades into the other.");
 }
@@ -300,6 +313,7 @@ fn sound(l: &mut Lines, p: &Panel, edit: &Edit, of: &Source, q: Picked) {
     l.stepper("Volume", &format!("{}%", part.percent), Act::PartLevel);
     l.stepper("Gets there in", &tenths(part.fade), Act::PartFade);
     l.buttons(&[("Fade in", Act::FadeIn, false), ("Fade out", Act::FadeOut, false)]);
+    l.buttons(&[BOARD]);
 }
 
 fn track(l: &mut Lines, edit: &Edit, of: &Source, k: usize) {
@@ -307,6 +321,7 @@ fn track(l: &mut Lines, edit: &Edit, of: &Source, k: usize) {
     l.head(name, "Its sound in all of the video");
     l.switch("Heard", voice.on, Act::Voice(k as u8));
     l.stepper("Volume", &format!("{}%", voice.volume), |up| Act::Louder(k as u8, up));
+    l.buttons(&[BOARD]);
     l.hint("Drag over its lane to mute, raise");
     l.hint("or fade just that part.");
 }

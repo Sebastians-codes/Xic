@@ -352,7 +352,8 @@ impl Dispatch<WlKeyboard, ()> for AppState {
         _qh: &QueueHandle<Self>,
     ) {
         // We get the keyboard on the panels that ask for it while they are
-        // open. Most keep it; xlip has it only while the user works in it.
+        // open. Most keep it; xlip and the soundboard have it only while
+        // the user works in them.
         match event {
             wl_keyboard::Event::Keymap { format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1), fd, size } => {
                 state.keyboard.set_keymap(fd, size);
@@ -362,7 +363,7 @@ impl Dispatch<WlKeyboard, ()> for AppState {
                 wl_keyboard::KeyState::Pressed => {
                     // A page capturing the keyboard (Keybinds recording) takes
                     // the raw key as a combo; else it goes to the launcher path.
-                    if !state.settings_key_raw(key) && !state.xlip_key_raw(key) {
+                    if !state.settings_key_raw(key) && !state.xlip_key_raw(key) && !state.xsboard_key_raw(key) {
                         if let Some(k) = state.keyboard.press(key) {
                             state.on_key(k);
                         }

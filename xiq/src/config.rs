@@ -808,7 +808,7 @@ pub struct XiqAction {
     pub icon: Icon,
 }
 
-pub const ACTIONS: [XiqAction; 8] = [
+pub const ACTIONS: [XiqAction; 9] = [
     XiqAction {
         name: "Workspaces applet",
         sub: "this monitor's workspaces on the desktop",
@@ -850,6 +850,13 @@ pub const ACTIONS: [XiqAction; 8] = [
         keywords: "xlip clip clips video record recording replay game gallery editor share discord medal shadowplay",
         cmd: "$HOME/.local/bin/xiq xlip",
         icon: Icon::Film,
+    },
+    XiqAction {
+        name: "xsboard",
+        sub: "sounds on keys, heard through your microphone",
+        keywords: "xsboard soundboard sound board audio microphone mic voice discord meme effects keys play",
+        cmd: "$HOME/.local/bin/xiq xsboard",
+        icon: Icon::Speaker,
     },
     XiqAction {
         name: "Next wallpaper",

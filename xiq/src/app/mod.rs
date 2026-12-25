@@ -74,6 +74,10 @@ mod fold;
 mod passing;
 mod veil;
 mod xlip;
+mod xsboard;
+mod page;
+mod files;
+mod standing;
 mod titles;
 mod dock;
 pub mod scale;
@@ -258,6 +262,7 @@ pub struct AppState {
     carousel: Option<carousel::Carousel>,
     /// The clips of games.
     pub xlip: xlip::Xlip,
+    pub xsboard: xsboard::Xsboard,
     /// The pointer button pressed last, as the compositor numbers it.
     pub press_serial: u32,
     /// The surface of ours that has the keyboard, by its id.
@@ -386,6 +391,7 @@ impl AppState {
             wall: wallpaper::WallSettings::load(),
             wall_loader: crate::services::wallpaper::Loader::spawn(),
             xlip: xlip::Xlip::load(),
+            xsboard: xsboard::Xsboard::load(),
             ..Default::default()
         }
     }
@@ -652,6 +658,7 @@ impl AppState {
                 // (The xic page shows what only the backend holds.)
                 self.dirty_settings();
                 self.xlip_heard();
+                self.xsboard_heard();
                 if self.model.set_comp(&s) {
                     self.dirty();
                     // Workspaces applets and the dock follow windows and workspaces.

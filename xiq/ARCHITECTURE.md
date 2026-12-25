@@ -61,6 +61,14 @@ app/          orchestration
     share.rs    how large a copy is to be (pure)
     tabs.rs     the bar over all of it, and the tools under the player (pure)
     render.rs   its surface; drag.rs: a clip dragged out or copied
+    sounding.rs what of a clip goes to the soundboard: only what is heard
+  xsboard/    the soundboard (`xiq xsboard`, or the launcher)
+    mod.rs      its state, its window and what each press does
+    keys.rs     each sound's key, which xic hands to us; adding.rs: a new sound
+    view.rs     where everything is (pure)
+  standing.rs what xlip and the soundboard share: a panel that stands while the
+              user works beside it; page.rs: what is drawn and pressed on one;
+              files.rs: a list of the user's files to search and choose from
 
 bar/          the notch bar and the classic ones
   notch.rs      geometry, scene builder, workspace indicator, droplet, hits
@@ -88,6 +96,9 @@ services/     talking to the system
                 note.rs (an edit as a file), level.rs (joined clips made
                 equally loud), beat.rs (where a song's beats are),
                 store.rs, the worker running ffmpeg
+  xsboard/      the soundboard: take.rs (a sound out of a file or a clip, as
+                loud as the others), play.rs (playing them), who.rs (who hears
+                the microphone), store.rs (the board as a file)
   compositor/   xic, niri + Hyprland backends (workspaces, focus)
 
 ui/           the toolkit (pure, tested)
@@ -667,3 +678,34 @@ open too, and the open bar has "Stop recording" in the same place.
 A recording left by a recorder that is gone (`*.recording`, not locked) is made
 a clip as the folder is listed. `xic/scripts/xlip.sh` goes through all of it
 nested; run it after a change here.
+
+## The soundboard
+
+`app/xsboard/` is a window as xlip is (`app/standing.rs`): it stays while the
+user works beside it. The sounds are kept in `~/.local/state/xiq/xsboard`, each
+as a WAV file of its own beside `board.json`, so the file one came from may go.
+
+A sound is to be heard as if it came from the microphone, with nothing chosen
+anywhere. So there is no made-up microphone: the player's stream has no speakers
+to go to, and is linked to each program that is linked to a microphone already
+(`services/xsboard/who.rs` reads that out of `pw-dump`). Several streams into
+one input are mixed by PipeWire, so the voice goes on beside it. While something
+is heard it is looked twice a second who came or left, and with nobody left the
+player ends. A player waits for its first link, so that nothing of the start is
+lost. The user hears it by a second stream with a volume of its own. Both take
+their sounds from one thread each, that is there only while something is heard.
+
+The keys are xic's to give: its setting `shell-keys` is what the board's file
+says, and a key pressed comes as an event of `xic_shell_v1` (`key`), wherever
+the user is. A new key is kept on the board only once xic took it.
+
+What is taken out of a clip, by the button and `K` in xlip or from the list of
+files, is what is heard in its copy: `Edit::sound_alone` is the same graph
+without the pictures. With something picked it is only of that
+(`app/xlip/sounding.rs`). xlip makes way for the board, and is back once that is
+closed.
+
+`xic/scripts/xsboard.sh` goes through it nested, with a sound server of its own
+whose speakers and microphone are made up; run it after a change here. Never try
+it on the session's own sound server: whoever listens to the microphone then
+would hear it.

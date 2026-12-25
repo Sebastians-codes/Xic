@@ -4,10 +4,11 @@
 use super::*;
 use crate::model::ClipAct as Act;
 use crate::ui::render::path::Icon;
-use crate::ui::scene::{Align, HAlign, Item, Style};
+use crate::ui::scene::{HAlign, Item};
 
 use crate::app::stand::{Panels, Place, Which};
-pub const PAD: u32 = 24;
+pub use crate::app::page::Page;
+pub use crate::app::standing::PAD;
 /// The names of the tabs, and what is on the timeline's tools.
 const BAR: u32 = 32;
 /// Where what is under the tabs begins.
@@ -296,146 +297,33 @@ pub fn date_at(stem: &str) -> Option<usize> {
     (0..bytes.len()).filter(|&at| at == 0 || bytes[at - 1] == b' ').find(|&at| shape(at))
 }
 
-/// The items and targets being gathered.
-pub struct Page<'a> {
-    pub items: Vec<Item>,
-    hits: Vec<Hit>,
-    hover: Option<Target>,
-    pub fonts: &'a FontSet,
-}
-
-impl Page<'_> {
-    pub fn text(&mut self, rect: Rect, text: &str, color: N::Rgba, size: f32, halign: HAlign) {
-        let tracking: f32 = if size == 11.0 && halign == HAlign::Left { 1.5 } else { 0.0 };
-        // Spaced letters are wider than `elide` counts.
-        let room = rect.w.saturating_sub(text.chars().count() as u32 * tracking.ceil() as u32);
-        let text = self.fonts.elide(Family::Sans, text, size, room.max(1));
-        self.items.push(Item::Text { rect, text, color, size, family: Family::Sans, tracking, halign, valign: Align::Center, clip: false, tag: None });
-    }
-
-    /// Small text that `rect` cuts off at its other end.
-    pub fn cut_off(&mut self, rect: Rect, text: &str, halign: HAlign) {
-        if rect.w > 0 {
-            self.items.push(Item::Text { rect, text: text.into(), color: N::dim(), size: 10.0, family: Family::Sans, tracking: 0.0, halign, valign: Align::Center, clip: true, tag: None });
-        }
-    }
-
-    pub fn panel(&mut self, rect: Rect, color: N::Rgba, radius: f32) {
-        if rect.w > 0 && rect.h > 0 {
-            self.items.push(Item::Panel { rect, style: Style::default().bg(color).radius(radius), tag: None });
-        }
-    }
-
-    pub fn hit(&mut self, area: Rect, track: Rect, act: Act) {
-        if area.w > 0 {
-            self.hits.push(Hit { area, track, target: Target::Clip(act) });
-        }
-    }
-
-    pub fn over(&self, act: Act) -> bool {
-        self.hover == Some(Target::Clip(act))
-    }
-
-    /// Choices side by side; those with no act cannot be had.
-    pub fn choices(&mut self, r: Rect, of: &[(String, Option<Act>)], on: Option<usize>) {
-        self.panel(r, N::track(), r.h as f32 / 2.0);
-        let each = r.w / of.len().max(1) as u32;
-        for (k, (label, act)) in of.iter().enumerate() {
-            let cell = Rect::new(r.x + k as u32 * each, r.y, each, r.h);
-            if on == Some(k) {
-                self.items.push(Item::Pill { x: cell.x as f32 + 2.0, y: cell.y as f32 + 2.0, w: cell.w as f32 - 4.0, h: cell.h as f32 - 4.0, color: N::accent() });
-            }
-            let over = act.is_some_and(|a| self.over(a));
-            let color = match (on == Some(k), over, act) {
-                (true, ..) => N::on_accent(),
-                (_, true, _) => N::fg_on(&[N::track()]),
-                (_, _, Some(_)) => N::dim_on(&[N::track()]),
-                _ => N::dot(),
-            };
-            self.text(cell, label, color, 12.0, HAlign::Center);
-            if let Some(act) = *act {
-                self.hit(cell, cell, act);
-            }
-        }
-    }
-
-    pub fn button(&mut self, r: Rect, label: &str, act: Act, strong: bool) {
-        let fill = match (strong, self.over(act)) {
-            (true, _) => N::accent(),
-            (_, true) => N::press_tint(),
-            _ => N::track(),
-        };
-        self.panel(r, fill, r.h as f32 / 2.0);
-        let color = if strong { N::on_accent() } else { N::fg_on(&[fill]) };
-        self.text(r, label, color, 12.0, HAlign::Center);
-        self.hit(r, r, act);
-    }
-
-    pub fn switch(&mut self, r: Rect, on: bool, act: Act) {
-        let at = Rect::new(r.right() - 38, r.y + (r.h - 20) / 2, 38, 20);
-        let fill = if on { N::accent() } else if self.over(act) { N::dot() } else { N::track() };
-        self.panel(at, fill, 10.0);
-        let x = if on { at.right() as f32 - 17.0 } else { at.x as f32 + 3.0 };
-        self.items.push(Item::Pill { x, y: at.y as f32 + 3.0, w: 14.0, h: 14.0, color: if on { N::on_accent() } else { N::fg() } });
-        self.hit(at, at, act);
-    }
-
-    /// `label  - value +`, `w` wide in all.
-    /// A stepper whose value is typed after a press on it, `typing` now.
-    pub fn number(&mut self, r: Rect, value: &str, typing: bool, press: Act, act: impl Fn(bool) -> Act) {
-        self.stepper(r, "", value, act);
-        let middle = Rect::new(r.x + 24, r.y, r.w.saturating_sub(48), r.h);
-        if typing || self.over(press) {
-            let fill = if typing { N::field_tint() } else { N::press_tint() };
-            self.panel(middle, fill, 8.0);
-            self.text(middle, value, N::fg(), 12.0, HAlign::Center);
-        }
-        self.hit(middle, middle, press);
-    }
-
-    pub fn stepper(&mut self, r: Rect, label: &str, value: &str, act: impl Fn(bool) -> Act) {
-        let label_w = if label.is_empty() { 0 } else { self.fonts.measure(Family::Sans, label, 11.0, 1.5) + 8 };
-        self.text(Rect::new(r.x, r.y, label_w + 12, r.h), label, N::dim(), 11.0, HAlign::Left);
-        let pill = Rect::new(r.x + label_w, r.y, r.w.saturating_sub(label_w), r.h);
-        self.panel(pill, N::track(), r.h as f32 / 2.0);
-        for (up, sign, x) in [(false, "\u{2212}", pill.x), (true, "+", pill.right().saturating_sub(24))] {
-            let cell = Rect::new(x, r.y, 24, r.h);
-            let color = if self.over(act(up)) { N::fg_on(&[N::track()]) } else { N::dim_on(&[N::track()]) };
-            self.text(cell, sign, color, 14.0, HAlign::Center);
-            self.hit(cell, cell, act(up));
-        }
-        let middle = Rect::new(pill.x + 22, r.y, pill.w.saturating_sub(44), r.h);
-        self.text(middle, value, N::fg_on(&[N::track()]), 12.0, HAlign::Center);
-    }
-}
-
 /// What is in xlip, and its targets.
 pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hover: Option<Target>, fonts: &FontSet, now: u64) -> (Vec<Item>, Vec<Hit>) {
     let shape = Shape { span: p.roll.part(), ..shape };
-    let mut page = Page { items: Vec::new(), hits: Vec::new(), hover, fonts };
+    let mut page = Page::new(hover, fonts);
     if let (true, false, Some(of)) = (p.large, p.keys, p.source()) {
         let shape = shape.large();
         player(&mut page, p, &shape);
         timeline::strip(&mut page, p, &of, &shape);
         tabs::tools(&mut page, p, shape.tools);
-        return (page.items, page.hits);
+        return page.done();
     }
     tabs::bar(&mut page, p, Rect::new(shape.tools.x, PAD, shape.tools.w, BAR));
     if p.keys {
         keys::draw(&mut page, Rect::new(shape.tools.x, TOP, shape.tools.w, shape.roll.bottom() - TOP));
-        return (page.items, page.hits);
+        return page.done();
     }
     match p.tab {
         Tab::Recorder => {
             recorder::draw(&mut page, p, rules, rec, shape.content);
-            return (page.items, page.hits);
+            return page.done();
         }
         Tab::Clips => gallery::draw(&mut page, p, rec, shape.content),
         Tab::Edit if p.clips.is_empty() => page.text(Rect { h: 40, ..shape.player }, "There is no clip to edit yet", N::dim(), 13.0, HAlign::Left),
         Tab::Edit => {}
     }
     if p.clips.is_empty() {
-        return (page.items, page.hits);
+        return page.done();
     }
     player(&mut page, p, &shape);
     match (&p.adding, &p.choosing) {
@@ -448,7 +336,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
         tabs::tools(&mut page, p, shape.tools);
         timeline::draw(&mut page, p, &of, &shape);
     }
-    (page.items, page.hits)
+    page.done()
 }
 
 fn player(page: &mut Page, p: &Panel, shape: &Shape) {

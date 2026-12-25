@@ -198,7 +198,7 @@ impl Edit {
     }
 
     /// Something is heard in the copy.
-    fn sounds(&self) -> bool {
+    pub fn sounds(&self) -> bool {
         !self.heard().is_empty() || !self.songs.is_empty()
     }
 
@@ -278,6 +278,25 @@ impl Edit {
     pub fn keep_only(&mut self, a: f64, b: f64, of: &Source) {
         self.set_start(a.min(b));
         self.set_end(a.max(b), of);
+    }
+
+    /// It with nothing but what lies in `spans`, which are in order; how all of
+    /// it begins and ends is not how they do.
+    pub fn only(&self, spans: &[(f64, f64)], of: &Source) -> Edit {
+        let mut only = Edit { opens: 0, closes: 0, ..self.clone() };
+        for two in spans.windows(2) {
+            only.cut(two[0].1, two[1].0);
+        }
+        if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
+            only.keep_only(first.0, last.1, of);
+        }
+        only
+    }
+
+    /// Nothing else is heard but that track, or else but that song.
+    pub fn hear_only(&mut self, track: Option<usize>, song: Option<usize>) {
+        self.voices.iter_mut().enumerate().for_each(|(k, v)| v.on = track == Some(k));
+        self.songs = song.and_then(|k| self.songs.get(k).cloned()).into_iter().collect();
     }
 
     /// Lets what lies between `a` and `b` go at a speed of its own; where
@@ -521,6 +540,16 @@ impl Edit {
             return format!("{voices}[k]anull{ends}[a]");
         }
         voices.clone() + &self.with_songs(first + inputs.len(), (!voices.is_empty()).then_some("k"), length, &ends)
+    }
+
+    /// What ffmpeg reads for the sound of the edit by itself, and how that is
+    /// put together: `[a]`.
+    pub fn sound_alone(&self, of: &Source, from: &Path) -> (Vec<String>, String) {
+        let inputs = self.inputs(from, 0.0, &spans(&self.joined()));
+        let heard = if self.heard().is_empty() { &[][..] } else { &inputs[..] };
+        let mut args: Vec<String> = heard.iter().flat_map(|i| i.one_of(false)).collect();
+        args.extend(self.song_inputs(0.0));
+        (args, self.heard_graph(of, heard, 0))
     }
 
     /// What ffmpeg is told to make `to` of `from`; `less` is a share of the

@@ -143,7 +143,7 @@ const PAGES: [Sheet; ORDER.len()] = {
         sheet("Look", Icon::Drop, "Theme", theme::PAGE, "look appearance style colours"),
         Sheet { of_one: true, ..sheet("Look", Icon::Bar, "Bar", bar::PAGE, "panel top taskbar") },
         Sheet { of_one: true, ..sheet("Look", Icon::Dock, "Dock", dock::PAGE, "taskbar apps") },
-        sheet("Look", Icon::Grid, "Launcher & pickers", panels::PAGE, "xlip clips wallpaper menu search apps"),
+        sheet("Look", Icon::Grid, "Launcher & pickers", panels::PAGE, "xlip xsboard clips sounds wallpaper menu search apps"),
         Sheet { on: Some("niri"), ..sheet("Screens", Icon::Screen, "Screens", monitors::PAGE, "monitors display arrange resolution") },
         sheet("Screens", Icon::Moon, "Night light", night::PAGE, "warm blue light temperature"),
         sheet("Screens", Icon::Lock, "Lock & sleep", lock::PAGE, "idle password suspend"),

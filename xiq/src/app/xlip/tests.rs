@@ -68,18 +68,18 @@ fn full(p: &mut Panel, tracks: usize) {
 /// All that can be picked of that, and what the column then has.
 fn picks() -> Vec<(Pick, Vec<Act>)> {
     vec![
-        (Pick::Nothing, vec![Act::Speed(6), Act::Opens(true), Act::Closes(false), Act::Quick(1), Act::Crop]),
-        (Pick::Part(3.0, 5.0), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Twice]),
+        (Pick::Nothing, vec![Act::Speed(6), Act::Opens(true), Act::Closes(false), Act::Quick(1), Act::Crop, Act::Board]),
+        (Pick::Part(3.0, 5.0), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Twice, Act::Board]),
         (Pick::Part(21.0, 30.0), vec![Act::CutOut, Act::Swap(false)]),
-        (Pick::Parts(Many::of([0, 1])), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Way(1), Act::Takes(true)]),
+        (Pick::Parts(Many::of([0, 1])), vec![Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(0), Act::Way(1), Act::Takes(true), Act::Board]),
         (Pick::Cut(0), vec![Act::Way(1), Act::Takes(true), Act::PutBack(0)]),
         (Pick::Cut(1), vec![Act::Way(4), Act::Takes(false), Act::PutBack(1)]),
         (Pick::Frame, vec![Act::Shape(2), Act::FrameBy(true), Act::Frame, Act::Crop]),
         (Pick::Block(Sort::Zooms, 0), vec![Act::FrameBy(false), Act::Ease(true), Act::BlockGone, Act::Frame, Act::FrameCorner(3)]),
         (Pick::Block(Sort::Texts, 1), vec![Act::Write, Act::TextSize(true), Act::TextLook(3), Act::TextColour(6), Act::TextFade(true), Act::BlockGone]),
-        (Pick::Block(Sort::Songs, 0), vec![Act::SongLevel(true), Act::SongSkip(true), Act::SongFade(false), Act::BlockGone]),
-        (Pick::Sound(Picked { track: 0, from: 3.0, to: 6.0 }), vec![Act::Mute, Act::Alone, Act::PartLevel(true), Act::PartFade(true), Act::FadeIn, Act::FadeOut, Act::PartStart, Act::Corner(true)]),
-        (Pick::Track(1), vec![Act::Voice(1), Act::Louder(1, true), Act::Louder(1, false)]),
+        (Pick::Block(Sort::Songs, 0), vec![Act::SongLevel(true), Act::SongSkip(true), Act::SongFade(false), Act::BlockGone, Act::Board]),
+        (Pick::Sound(Picked { track: 0, from: 3.0, to: 6.0 }), vec![Act::Mute, Act::Alone, Act::PartLevel(true), Act::PartFade(true), Act::FadeIn, Act::FadeOut, Act::PartStart, Act::Corner(true), Act::Board]),
+        (Pick::Track(1), vec![Act::Voice(1), Act::Louder(1, true), Act::Louder(1, false), Act::Board]),
     ]
 }
 
@@ -467,7 +467,7 @@ fn a_clip_is_shown_by_its_game_and_its_time() {
 
 #[test]
 fn keys_have_the_names_xic_knows() {
-    let names = [(67, "F9"), (68, "F10"), (88, "F12"), (183, "F13"), (25, "P"), (11, "0"), (50, "M"), (127, "Menu")];
+    let names = [(67, "F9"), (68, "F10"), (88, "F12"), (183, "F13"), (25, "P"), (11, "0"), (50, "M"), (127, "Menu"), (79, "Num1"), (82, "Num0"), (98, "NumDivide")];
     for (code, name) in names {
         assert_eq!(key_name(code).as_deref(), Some(name));
     }

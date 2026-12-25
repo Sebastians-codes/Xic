@@ -179,7 +179,8 @@ fn probed(text: &str) -> Option<Source> {
     Some(Source { length, w: side("width")?, h: side("height")?, tracks, all, plain, rate, bytes: number("size")? as u64 })
 }
 
-fn probe(path: &Path) -> Option<Source> {
+/// What the file at `path` is, if it is a video.
+pub fn probe(path: &Path) -> Option<Source> {
     let mut ask = command("ffprobe");
     ask.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate:stream_tags=handler_name:stream_disposition=default:format=duration,size", "-of", "json"]).arg(path);
     probed(&String::from_utf8(output(ask)?).ok()?)
@@ -402,7 +403,7 @@ impl Worker {
 
     /// Looks for the user's songs.
     pub fn songs(&self) {
-        self.aside(|| Done::Songs(song::list(&song::folders())));
+        self.aside(|| Done::Songs(song::list(&song::folders(), &song::KINDS)));
     }
 
     /// Looks how long the one at `path` is.

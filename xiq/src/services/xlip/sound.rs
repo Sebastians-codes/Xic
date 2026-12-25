@@ -30,11 +30,16 @@ pub type Waves = Arc<Vec<Vec<f32>>>;
 /// Drawn as the ear has it: what is a tenth as strong is still half as high.
 const STEEP: f32 = 0.3;
 
+/// How high a bar is of what is so strong at its loudest.
+pub fn shown(highest: u16) -> f32 {
+    let l = (highest as f32 / 32768.0).powf(STEEP);
+    if l < 0.06 { 0.0 } else { l }
+}
+
 /// The loudest of each part.
 fn bars(samples: &[i16], count: usize) -> Vec<f32> {
     let each = samples.len().div_ceil(count).max(1);
-    let loud = |part: &[i16]| part.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0;
-    let mut bars: Vec<f32> = samples.chunks(each).map(|part| loud(part).powf(STEEP)).map(|l| if l < 0.06 { 0.0 } else { l }).collect();
+    let mut bars: Vec<f32> = samples.chunks(each).map(|part| shown(part.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0))).collect();
     bars.resize(count, 0.0);
     bars
 }

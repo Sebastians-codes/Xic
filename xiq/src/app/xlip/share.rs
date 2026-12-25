@@ -207,6 +207,10 @@ pub fn options(page: &mut Page, p: &Panel, edit: &Edit, of: &Source, r: Rect, ta
     }
     let result = format!("{:.1} s  \u{b7}  {w}\u{d7}{h}  \u{b7}  about {}", edit.length(), size(edit.bytes(of)));
     page.text(Rect::new(r.x, y + 2, r.w, 18), &result, N::fg(), 12.0, HAlign::Left);
+    let board = Rect::new(r.x, y + 28, r.w, 30);
+    if edit.sounds() && board.bottom() + 4 <= r.bottom() {
+        page.button(board, "Only its sound, to the soundboard", Act::Board, false);
+    }
 }
 
 /// The button while a copy is made: how far it is, and a way to stop.

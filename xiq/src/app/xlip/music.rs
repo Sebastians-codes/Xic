@@ -3,47 +3,24 @@
 
 use super::view::{Page, Shape};
 use super::*;
+use crate::app::files::{Files, Pressed};
 use crate::services::xlip::song::{File, BEATS, FADES, MOST};
 use crate::ui::render::film::Bars;
-use crate::ui::render::path::Icon;
-use crate::ui::scene::{HAlign, Item};
-
-const ROW: u32 = 30;
+use crate::ui::scene::Item;
 
 /// The songs, while one is chosen.
 #[derive(Debug, Default)]
 pub struct Choosing {
     /// Where in the clip it is to begin.
     place: f64,
-    /// `None` until they are found.
-    all: Option<Vec<File>>,
-    typed: String,
-    at: usize,
-    /// It is being looked at, to be put there.
-    asked: Option<PathBuf>,
+    files: Files,
     /// The one that is listened to, and whose turn at the player that is.
     heard: Option<(PathBuf, u64)>,
 }
 
 impl Choosing {
-    /// Those with every word that is typed in their name or folder's.
-    fn shown(&self) -> Vec<&File> {
-        let words: Vec<String> = self.typed.to_lowercase().split_whitespace().map(String::from).collect();
-        let fits = |f: &&File| {
-            let name = format!("{} {}", f.name, f.folder).to_lowercase();
-            words.iter().all(|w| name.contains(w))
-        };
-        self.all.iter().flatten().filter(fits).collect()
-    }
-
     pub(super) fn go(&mut self, by: isize) {
-        let last = self.shown().len().saturating_sub(1);
-        self.at = self.at.saturating_add_signed(by).min(last);
-    }
-
-    fn write(&mut self, change: impl FnOnce(&mut String)) {
-        change(&mut self.typed);
-        self.at = 0;
+        self.files.go(by);
     }
 }
 
@@ -66,14 +43,14 @@ impl Panel {
     /// The user's songs were looked for.
     pub(super) fn songs_found(&mut self, all: Vec<File>) {
         if let Some(choosing) = &mut self.choosing {
-            choosing.all = Some(all);
+            choosing.files.all = Some(all);
         }
     }
 
     /// The song at `path` is that long, if it is one: it is put where it was
     /// wanted, and picked.
     pub(super) fn song_known(&mut self, path: &Path, length: Option<f64>) {
-        let Some(place) = self.choosing.as_ref().filter(|c| c.asked.as_deref() == Some(path)).map(|c| c.place) else { return };
+        let Some(place) = self.choosing.as_ref().filter(|c| c.files.asked.as_deref() == Some(path)).map(|c| c.place) else { return };
         let mut put = None;
         if let Some(length) = length {
             self.change(|e, of| put = e.add_song(path, length, place, of));
@@ -82,7 +59,7 @@ impl Panel {
             Some(k) => (self.pick, self.choosing) = (Pick::Block(Sort::Songs, k), None),
             None => {
                 self.note = if length.is_none() { "That file cannot be played" } else { "There is no room for another song" }.into();
-                self.choosing.iter_mut().for_each(|c| c.asked = None);
+                self.choosing.iter_mut().for_each(|c| c.files.asked = None);
             }
         }
     }
@@ -120,17 +97,16 @@ impl AppState {
             Act::NoMusic => p.choosing = None,
             Act::Song(k) => {
                 let Some(choosing) = p.choosing.as_mut() else { return };
-                let Some(path) = choosing.shown().get(k as usize).map(|f| f.path.clone()) else { return };
-                (choosing.at, choosing.asked) = (k as usize, Some(path.clone()));
+                let Some(path) = choosing.files.choose(k) else { return };
+                choosing.files.asked = Some(path.clone());
                 if let Some(w) = &self.xlip.worker {
                     w.song(path);
                 }
             }
             Act::Listen(k) => {
                 let Some(choosing) = p.choosing.as_mut() else { return };
-                let Some(path) = choosing.shown().get(k as usize).map(|f| f.path.clone()) else { return };
+                let Some(path) = choosing.files.choose(k) else { return };
                 let again = choosing.heard.take_if(|h| h.0 == path && h.1 == p.turn).is_some();
-                choosing.at = k as usize;
                 if again {
                     return self.pause();
                 }
@@ -163,80 +139,25 @@ impl AppState {
     /// The keys while a song is chosen; true if one is.
     pub(super) fn choosing_key(&mut self, key: &Key) -> bool {
         let Some(choosing) = self.xlip.panel.as_mut().and_then(|p| p.choosing.as_mut()) else { return false };
-        match key {
-            Key::Text(t) => choosing.write(|w| w.push_str(t)),
-            Key::Backspace => choosing.write(|w| {
-                w.pop();
-            }),
-            Key::BackWord => choosing.write(|w| {
-                let left = w.trim_end();
-                *w = left.rfind(' ').map_or(String::new(), |at| left[..=at].into());
-            }),
-            Key::BackAll => choosing.write(String::clear),
-            Key::Up => choosing.go(-1),
-            Key::Down => choosing.go(1),
-            Key::Right => {
-                let k = choosing.at.min(u16::MAX as usize) as u16;
-                self.xlip_act(Act::Listen(k));
-            }
-            Key::PageUp => choosing.go(-8),
-            Key::PageDown => choosing.go(8),
-            Key::Enter => {
-                let k = choosing.at.min(u16::MAX as usize) as u16;
-                self.xlip_act(Act::Song(k));
-            }
-            Key::Escape => self.xlip_act(Act::NoMusic),
-            _ => {}
+        if let Some(pressed) = choosing.files.key(key) {
+            self.xlip_act(act(pressed));
         }
         true
     }
 }
 
+fn act(pressed: Pressed) -> Act {
+    match pressed {
+        Pressed::Cancel => Act::NoMusic,
+        Pressed::Listen(k) => Act::Listen(k),
+        Pressed::Take(k) => Act::Song(k),
+    }
+}
+
 /// The songs, in the column beside the player.
 pub fn column(page: &mut Page, choosing: &Choosing, (note, turn): (&str, u64), r: Rect) {
-    page.text(Rect::new(r.x, r.y, r.w - 90, 28), "Add music", N::fg(), 18.0, HAlign::Left);
-    page.button(Rect::new(r.right() - 80, r.y, 80, 28), "Cancel", Act::NoMusic, false);
-    let field = Rect::new(r.x, r.y + 38, r.w, 32);
-    page.panel(field, N::field_tint(), 10.0);
-    let (typed, color) = if choosing.typed.is_empty() { ("Type to search\u{2026}".into(), N::dim()) } else { (format!("{}\u{2502}", choosing.typed), N::fg()) };
-    page.text(Rect::new(field.x + 12, field.y, field.w - 20, field.h), &typed, color, 13.0, HAlign::Left);
-    let list = Rect::new(r.x, field.bottom() + 8, r.w, (r.bottom() - 22).saturating_sub(field.bottom() + 8));
-    let shown = choosing.shown();
-    let empty = match &choosing.all {
-        None => "Looking for songs\u{2026}",
-        Some(all) if all.is_empty() => "No songs in your Music or Downloads folder",
-        Some(_) if shown.is_empty() => "No song is called that",
-        _ => "",
-    };
-    if !empty.is_empty() {
-        page.text(Rect { h: 40, ..list }, empty, N::dim(), 13.0, HAlign::Left);
-    }
-    let room = (list.h / ROW).max(1) as usize;
-    // The one it is at is always among them.
-    let first = (choosing.at + 1).saturating_sub(room.div_ceil(2) + room / 4).min(shown.len().saturating_sub(room));
-    for (row, (k, file)) in shown.iter().enumerate().skip(first).take(room).enumerate() {
-        let act = Act::Song(k.min(u16::MAX as usize) as u16);
-        let line = Rect::new(list.x, list.y + row as u32 * ROW, list.w, ROW - 2);
-        let on = k == choosing.at;
-        let fill = if on { N::accent() } else if page.over(act) { N::press_tint() } else { N::hover_tint() };
-        page.panel(line, fill, 8.0);
-        let (ink, soft) = if on { (N::on_accent(), N::on_accent()) } else { (N::fg(), N::dim()) };
-        let asked = choosing.asked.as_ref() == Some(&file.path);
-        let from = if asked { "Reading\u{2026}" } else { &file.folder };
-        let w = (page.fonts.measure(Family::Sans, from, 11.0, 0.0) + 4).min(line.w / 3);
-        page.text(Rect::new(line.right() - 10 - w, line.y, w, line.h), from, soft, 11.0, HAlign::Right);
-        // To hear it before it is taken.
-        let listen = Act::Listen(k.min(u16::MAX as usize) as u16);
-        let ear = Rect::new(line.x, line.y, 30, line.h);
-        let heard = choosing.heard.as_ref().is_some_and(|h| h.0 == file.path && h.1 == turn);
-        let icon = if heard { Icon::Pause } else { Icon::Play };
-        page.items.push(Item::Icon { rect: Rect::new(ear.x + 10, ear.y + 8, 12, 12), icon, color: if page.over(listen) || heard { ink } else { soft } });
-        page.hit(ear, ear, listen);
-        page.text(Rect::new(ear.right(), line.y, line.w - 50 - w, line.h), &file.name, ink, 13.0, HAlign::Left);
-        page.hit(Rect::new(ear.right(), line.y, line.w - ear.w, line.h), line, act);
-    }
-    let count = if shown.is_empty() { String::new() } else { "\u{25b6} or the right arrow plays one first".into() };
-    page.text(Rect::new(r.x, r.bottom() - 20, r.w, 20), if note.is_empty() { &count } else { note }, N::dim(), 12.0, HAlign::Left);
+    let heard = choosing.heard.as_ref().filter(|h| h.1 == turn).map(|h| h.0.as_path());
+    choosing.files.draw(page, r, ("Add music", "No songs in your Music or Downloads folder", note), heard, act);
 }
 
 /// What the song `k` sounds like, on its block `at`.
@@ -302,7 +223,7 @@ mod tests {
         for key in ["d", "r", "i", "v", "e", " ", "d", "o"] {
             app.xlip_key(Key::Text(key.into()));
         }
-        let names = |app: &AppState| app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().shown().iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        let names = |app: &AppState| app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().files.shown().iter().map(|f| f.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&app), ["Drive Home"]);
         app.xlip_key(Key::BackWord);
         assert_eq!(names(&app), ["Night Drive", "Drive Home"]);
@@ -329,7 +250,7 @@ mod tests {
         // (Without a worker no other begins.)
         app.xlip_act(Act::Listen(0));
         assert!(hears(&app));
-        let at = |app: &AppState| app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().shown().iter().position(|f| f.name == "Drive Home").unwrap() as u16;
+        let at = |app: &AppState| app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().files.shown().iter().position(|f| f.name == "Drive Home").unwrap() as u16;
         let there = at(&app);
         app.xlip_act(Act::Listen(there));
         assert!(!hears(&app) && !app.xlip.panel.as_ref().unwrap().listens());
@@ -343,7 +264,7 @@ mod tests {
         app.xlip_act(Act::Song(2));
         known(&mut app, "/Music/Sunrise.mp3", None);
         let p = app.xlip.panel.as_ref().unwrap();
-        assert!(!p.note.is_empty() && p.choosing.as_ref().is_some_and(|c| c.asked.is_none()));
+        assert!(!p.note.is_empty() && p.choosing.as_ref().is_some_and(|c| c.files.asked.is_none()));
         app.xlip_key(Key::Escape);
         assert!(app.xlip.panel.as_ref().is_some_and(|p| p.choosing.is_none() && p.tab == Tab::Edit));
     }
@@ -380,7 +301,7 @@ mod tests {
         let all: Vec<File> = (0..200).map(|k| file(&format!("Song {k}"), "Music")).collect();
         app.xlip.panel.as_mut().unwrap().songs_found(all);
         for _ in 0..12 {
-            hit(&app, Act::Song(app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().at as u16));
+            hit(&app, Act::Song(app.xlip.panel.as_ref().unwrap().choosing.as_ref().unwrap().files.at as u16));
             app.xlip_key(Key::PageDown);
         }
         hit(&app, Act::Song(96));

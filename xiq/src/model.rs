@@ -104,6 +104,8 @@ pub enum Target {
     PickWall(u8),
     /// xlip's clips and its editor.
     Clip(ClipAct),
+    /// The soundboard.
+    Board(BoardAct),
     /// A notification card (index into its monitor's stack).
     Notif(u8),
     /// Button b of notification card k (as `Notif`).
@@ -112,6 +114,56 @@ pub enum Target {
     Tray(u8),
     /// Background of a sys panel section: click detaches it as a widget.
     SysSection(crate::widgets::W),
+}
+
+impl From<ClipAct> for Target {
+    fn from(act: ClipAct) -> Self {
+        Target::Clip(act)
+    }
+}
+
+impl From<BoardAct> for Target {
+    fn from(act: BoardAct) -> Self {
+        Target::Board(act)
+    }
+}
+
+/// What can be pressed on the soundboard, whose sounds go by their numbers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BoardAct {
+    /// Everyone hears a sound, or no longer.
+    Play(u32),
+    /// It is shown beside the others.
+    Pick(u32),
+    StopAll,
+    /// Whether the keys play them.
+    Keys,
+    /// How loud all are for the others, and for the user.
+    Others,
+    Own,
+    /// The key that stops them all, and to have none.
+    StopKey,
+    NoStopKey,
+    /// Files to take a sound from, and what is in the `k`th.
+    Add,
+    NoAdding,
+    Listen(u16),
+    Take(u16),
+    /// Of the sound shown: its name, its key, how loud it is.
+    Name,
+    Key,
+    NoKey,
+    Volume,
+    /// What it looks like: from there the user alone hears it.
+    Wave,
+    Start,
+    End,
+    Again(u8),
+    /// Only the user hears it.
+    Alone,
+    Delete,
+    Yes,
+    No,
 }
 
 /// What a lane of xlip's timeline has on it: parts in which the picture is
@@ -199,6 +251,8 @@ pub enum ClipAct {
     Share,
     Copy,
     Make,
+    /// Only what is heard, of what is picked or of all, on the soundboard.
+    Board,
     Stop,
     Star,
     Rename,

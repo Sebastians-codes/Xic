@@ -67,6 +67,10 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     c.also("xlip style look");
     c.toggle("The clips on the right", "and the player on the left", p.mirrored, Act::Mirrored);
     c.also("xlip mirrored side swap");
+
+    c.group("xsboard");
+    stands(c, v, Which::Xsboard, "Where the soundboard opens");
+    c.also("xsboard soundboard sounds");
 }
 
 /// Where one of them opens.
@@ -180,6 +184,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
                 Some(Which::Launcher) => app.launcher_cmd(Some(crate::launcher::Mode::Apps), false),
                 Some(Which::Picker) => app.toggle_carousel(here),
                 Some(Which::Xlip) => app.toggle_xlip(here),
+                Some(Which::Xsboard) => app.toggle_xsboard(here),
                 None => {}
             }
             return true;
