@@ -11,9 +11,9 @@ const GAP: u32 = 6;
 const NAME: u32 = 104;
 
 /// A thing in the bar: how wide it is and how it is drawn.
-type Thing<'a> = (u32, Box<dyn FnOnce(&mut Page, Rect) + 'a>);
+pub type Thing<'a> = (u32, Box<dyn FnOnce(&mut Page, Rect) + 'a>);
 
-fn button<'a>(w: u32, label: &'a str, act: Act, strong: bool) -> Thing<'a> {
+pub fn button<'a>(w: u32, label: &'a str, act: Act, strong: bool) -> Thing<'a> {
     (w, Box::new(move |page, r| page.button(r, label, act, strong)))
 }
 
@@ -21,7 +21,7 @@ fn text<'a>(w: u32, what: String) -> Thing<'a> {
     (w, Box::new(move |page, r| page.text(Rect::new(r.x + 8, r.y, r.w - 8, r.h), &what, N::fg(), 13.0, HAlign::Left)))
 }
 
-fn stepper<'a>(w: u32, label: &'a str, value: String, act: fn(bool) -> Act) -> Thing<'a> {
+pub fn stepper<'a>(w: u32, label: &'a str, value: String, act: fn(bool) -> Act) -> Thing<'a> {
     (w, Box::new(move |page, r| page.stepper(r, label, &value, act)))
 }
 
@@ -30,25 +30,30 @@ fn speeds<'a>(now: f64) -> Thing<'a> {
     (SPEEDS.len() as u32 * 44, Box::new(move |page, r| page.choices(r, &all, SPEEDS.iter().position(|s| *s == now))))
 }
 
-fn tenths(n: u32) -> String {
+pub fn tenths(n: u32) -> String {
     if n == 0 { "off".into() } else { format!("{} s", n as f64 / 10.0) }
 }
 
 /// `things` in a bar over the middle of `part`, inside `r`.
 fn over(page: &mut Page, things: Vec<Thing>, part: Rect, r: Rect) {
-    let w = things.iter().map(|t| t.0 + GAP).sum::<u32>() + GAP;
+    let w = (things.iter().map(|t| t.0 + GAP).sum::<u32>() + GAP).min(r.w);
     let x = (part.x + part.w / 2).saturating_sub(w / 2).max(r.x).min(r.right().saturating_sub(w));
     let bar = Rect::new(x, r.y, w, r.h);
     page.panel(bar, N::press_tint(), 14.0);
     // Down to what it is about.
     let at = (part.x + part.w / 2).clamp(bar.x + 14, bar.right() - 14);
     page.panel(Rect::new(at - 1, bar.bottom(), 2, 8), N::press_tint(), 0.0);
-    row(page, things, Rect::new(bar.x + GAP, bar.y + 4, w, bar.h - 8));
+    row(page, things, Rect::new(bar.x + GAP, bar.y + 4, w - GAP, bar.h - 8));
 }
 
+/// Side by side, each narrower where they do not fit.
 fn row(page: &mut Page, things: Vec<Thing>, r: Rect) -> u32 {
     let mut x = r.x;
+    let gaps = things.len() as u32 * GAP;
+    let all = things.iter().map(|t| t.0).sum::<u32>().max(1);
+    let room = r.w.saturating_sub(gaps).min(all);
     for (w, draw) in things {
+        let w = w * room / all;
         draw(page, Rect::new(x, r.y, w, r.h));
         x += w + GAP;
     }
@@ -90,6 +95,13 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         }
         row(page, framed(&edit), inner);
         return;
+    }
+    if p.tab == Tab::Text {
+        if let (Some(text), Some((_, (from, to)))) = (p.text(), p.picked_span(of)) {
+            return over(page, titling::things(p, &text), shape.part(of, from, to), r);
+        }
+        let x = row(page, vec![button(96, "Add text", Act::AddText, true)], inner);
+        return page.text(Rect::new(x + 6, r.y, r.right() - x - 6, r.h), "or click below where it is to begin", N::dim(), 13.0, HAlign::Left);
     }
     if let Some(q) = p.part.filter(|_| p.tab == Tab::Sound) {
         return over(page, lane(p, &edit, of, q), shape.part(of, q.from, q.to), r);

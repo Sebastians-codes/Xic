@@ -11,6 +11,7 @@ pub mod shots;
 pub mod sound;
 mod stage;
 pub mod store;
+pub mod title;
 pub mod voice;
 
 use std::io::{BufRead, BufReader, Read};
@@ -488,10 +489,12 @@ fn copy(from: &Path, edit: &Edit, of: &Source, to: &Path, stop: &AtomicBool, say
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let part = to.with_extension("part");
+    // There for as long as ffmpeg may read them.
+    let titles = edit.titles(of);
     let mut less = 1.0;
     let mut gpu = true;
     let made = loop {
-        let args = edit.arguments(of, from, &part, gpu, less);
+        let args = edit.arguments(of, from, &part, gpu, less, &titles);
         match run(args, edit.length(), stop, &say) {
             Ok(()) => {}
             Err(_) if gpu && !stop.load(Ordering::Relaxed) => {

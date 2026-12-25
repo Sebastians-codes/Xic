@@ -21,6 +21,7 @@ mod render;
 mod share;
 mod span;
 mod tabs;
+mod titling;
 mod undo;
 mod view;
 
@@ -41,6 +42,7 @@ use crate::services::xlip::frame::Zoom;
 use crate::services::xlip::join;
 use crate::services::xlip::keep::{self, Kept, Rules};
 use crate::services::xlip::store::Store;
+use crate::services::xlip::title::Text;
 use crate::services::xlip::voice::{Part, Voice, FADES, LEVELS, LOUDEST};
 use crate::services::xlip::sound::Waves;
 use crate::services::xlip::{folder, list, Done, Pixels, Play, Worker, COPIES, STILL};
@@ -125,6 +127,12 @@ enum Hold {
     Block { k: u8, grip: f64, at: f64, moved: bool },
     /// or on its start or end.
     BlockEnd(u8, bool),
+    /// On a text on the picture, whose middle is that far from the pointer,
+    /// pressed at that place; whether it has moved since, and was picked
+    /// before.
+    Title { dx: f64, dy: f64, x: f64, y: f64, moved: bool, again: bool },
+    /// On its corner, that far from its middle, which made it that large.
+    TitleCorner { mx: f64, my: f64, far: f64, size: u32 },
 }
 
 /// A clip that plays in its place, without a sound, while the pointer rests
@@ -202,6 +210,10 @@ pub struct Panel {
     cut: Option<usize>,
     /// One of those on the lane under the strip.
     block: Option<usize>,
+    /// That one is being written; all there is of it is there to be written
+    /// over, if true.
+    writing: Option<bool>,
+    titles: titling::Titles,
     /// And one of a track's lane, and how long a new one's fade is.
     part: Option<Picked>,
     fade: u32,
@@ -273,6 +285,8 @@ impl Panel {
             mark: None,
             cut: None,
             block: None,
+            writing: None,
+            titles: Default::default(),
             part: None,
             fade: 5,
             before: None,
@@ -614,6 +628,7 @@ impl AppState {
     /// Takes it off the screen, for good or until nothing is in its way.
     fn lower_xlip(&mut self, away: bool) {
         if let Some(p) = self.xlip.panel.as_mut() {
+            p.end_writing();
             p.away = away;
             p.ext.to(0.0);
             (p.playing, p.resumes, p.hold, p.keying, p.seek, p.glance) = (false, false, None, None, None, None);
@@ -967,7 +982,7 @@ impl AppState {
         (p.frame, p.mark, p.naming, p.ask, p.seek, p.at) = (None, None, None, None, None, 0.0);
         (p.part, p.lane, p.snap) = (None, 0, None);
         p.skim.leave();
-        (p.roll, p.pull, p.cut, p.block) = (Roll::default(), None, None, None);
+        (p.roll, p.pull, p.cut, p.block, p.writing) = (Roll::default(), None, None, None, None);
         p.typing = false;
         p.typed.clear();
         p.note.clear();
@@ -997,6 +1012,7 @@ impl AppState {
             p.adding = None;
             return;
         }
+        p.end_writing();
         (p.tab, p.part, p.cut, p.block, p.keying, p.snap, p.adding) = (tab, None, None, None, None, None, None);
         if tab.sort().is_some() {
             p.mark = None;
@@ -1216,6 +1232,10 @@ impl AppState {
         if !matches!(act, Act::Yes | Act::No | Act::Days(_) | Act::Gigabytes(_)) {
             p.ask = None;
         }
+        let of_text = matches!(act, Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) | Act::Title(_) | Act::TitleCorner(_));
+        if !of_text {
+            p.end_writing();
+        }
         if p.naming.is_some() && act != Act::Rename {
             self.rename();
         }
@@ -1238,6 +1258,7 @@ impl AppState {
                 Some(Hold::BlockEnd(k, start))
             }
             Act::Frame | Act::FrameCorner(_) => p.grab_frame(act, x, y),
+            Act::Title(_) | Act::TitleCorner(_) => p.grab_title(act, hit.track, x, y),
             Act::Lane(k) => Some(Hold::Lane(k, p.second(hit.track, x))),
             Act::Volume(k) => Some(Hold::Volume(k)),
             Act::PartStart | Act::PartEnd => Some(Hold::Edge(act == Act::PartStart)),
@@ -1264,7 +1285,7 @@ impl AppState {
             if matches!(hold, Hold::Volume(_) | Hold::Ruler | Hold::Closer) {
                 self.xlip_motion(x, y);
             }
-            if matches!(hold, Hold::Start | Hold::End | Hold::BlockEnd(..) | Hold::FrameCorner(..)) {
+            if matches!(hold, Hold::Start | Hold::End | Hold::BlockEnd(..) | Hold::FrameCorner(..) | Hold::Title { .. } | Hold::TitleCorner { .. }) {
                 self.pause();
             }
         } else {
@@ -1287,6 +1308,10 @@ impl AppState {
         }
         if let Hold::Frame { .. } | Hold::FrameCorner(..) = hold {
             self.frame_motion(hold, track, x, y);
+            return true;
+        }
+        if let Hold::Title { .. } | Hold::TitleCorner { .. } = hold {
+            self.title_motion(hold, track, x, y);
             return true;
         }
         let of = p.source();
@@ -1324,7 +1349,7 @@ impl AppState {
                 self.dirty_xlip();
                 return true;
             }
-            Hold::Ruler | Hold::Roll(_) | Hold::RollEnd(_) | Hold::Closer | Hold::Frame { .. } | Hold::FrameCorner(..) => {}
+            Hold::Ruler | Hold::Roll(_) | Hold::RollEnd(_) | Hold::Closer | Hold::Frame { .. } | Hold::FrameCorner(..) | Hold::Title { .. } | Hold::TitleCorner { .. } => {}
             Hold::Blocks(pressed) => {
                 let pressed = from(pressed);
                 p.draw_block(pressed.min(at), pressed.max(at));
@@ -1398,6 +1423,15 @@ impl AppState {
         }
         if let (Hold::Blocks(at), Some(p)) = (hold, self.xlip.panel.as_mut().filter(|p| p.block.is_none())) {
             p.add_block(at, None);
+        }
+        if let Some(p) = self.xlip.panel.as_mut().filter(|p| p.tab == Tab::Text) {
+            // What is new is to be written, and a click on one that is picked
+            // changes what it says.
+            match hold {
+                Hold::Blocks(_) if p.block.is_some() => p.writing = Some(true),
+                Hold::Title { moved: false, again: true, .. } if p.writing.is_none() => p.writing = Some(false),
+                _ => {}
+            }
         }
         if matches!(hold, Hold::Blocks(_) | Hold::Block { .. } | Hold::BlockEnd(..)) {
             self.replay();
@@ -1530,6 +1564,7 @@ impl AppState {
             Act::Gigabytes(up) => self.set_rules(Rules { gigabytes: stepped(&GIGABYTES, rules.gigabytes, up), ..rules }),
             Act::Shape(_) | Act::Whole | Act::FrameBy(_) | Act::Ease(_) | Act::BlockGone => self.frame_act(act),
             Act::AddClips | Act::Added | Act::AddNone | Act::Swap(_) | Act::Twice => self.join_act(act),
+            Act::AddText | Act::Write | Act::TextSize(_) | Act::TextLook(_) | Act::TextColour(_) | Act::TextFade(_) => self.text_act(act),
             other => self.edit_clip(other),
         }
         self.dirty_xlip();
@@ -1660,6 +1695,10 @@ impl AppState {
             Some(Target::Clip(Act::Voice(k) | Act::Volume(k) | Act::Level(k))) => self.louder(k, -5 * steps),
             Some(Target::Clip(Act::Closer | Act::Zoom(_) | Act::All)) => p.zoom_here(-steps as f64),
             Some(Target::Clip(Act::Frame | Act::FrameCorner(_))) => p.wheel_frame(-steps),
+            Some(Target::Clip(Act::Title(k) | Act::TitleCorner(k))) => {
+                p.block = Some(k as usize);
+                self.text_act(Act::TextSize(steps < 0));
+            }
             _ if p.tab == Tab::Clips && !p.large => {
                 let rows = p.rows();
                 p.pos.to((p.pos.target() + steps as f32 * rows.row() / 2.0).clamp(0.0, rows.most(p.grid.1)));
@@ -1788,7 +1827,9 @@ impl AppState {
 
     pub(super) fn xlip_key(&mut self, key: Key) {
         let Some(p) = self.xlip.panel.as_mut() else { return };
-        (p.deed, p.wheeled) = (p.deed + 1, None);
+        // All that is written in one go is one deed.
+        let goes_on = p.writing == Some(false);
+        (p.deed, p.wheeled) = (p.deed + u64::from(!goes_on), None);
         if let Some(name) = p.naming.as_mut() {
             match key {
                 Key::Text(t) if name.len() + t.len() <= 120 => name.push_str(&t),
@@ -1816,7 +1857,7 @@ impl AppState {
             self.answer(key == Key::Enter);
             return self.dirty_xlip();
         }
-        if self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
+        if self.writing_key(&key) || self.adding_key(&key) || self.nav_key(&key) || self.lane_key(&key) {
             return self.dirty_xlip();
         }
         let Some(p) = self.xlip.panel.as_mut() else { return };
@@ -1875,6 +1916,7 @@ impl AppState {
                 }
                 "e" => self.show_tab(Tab::Edit),
                 "p" => self.show_tab(Tab::Picture),
+                "t" => self.show_tab(Tab::Text),
                 "f" => self.watch(),
                 "s" => self.xlip_act(Act::Star),
                 "c" => self.xlip_act(Act::Copy),

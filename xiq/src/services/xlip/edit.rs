@@ -6,6 +6,7 @@ use std::path::Path;
 use super::frame::{Frame, Zoom, SHAPES};
 use super::join::{self, Piece, Way};
 use super::shots::{Input, Shot};
+use super::title::{Text, Title};
 use super::voice::Voice;
 
 /// Heights a copy can have; those not below the clip's own are left out.
@@ -105,6 +106,8 @@ struct Canvas<'a> {
     /// Where each part's pictures come from, as a graph begins with it, and
     /// at what time in the parts' that is.
     from: Vec<(String, f64)>,
+    /// What is written on them, and which input the first of those is.
+    titles: (&'a [Title], usize),
 }
 
 /// A part of the clip that is kept, and how fast it goes.
@@ -133,6 +136,9 @@ pub struct Edit {
     /// apart.
     pub frame: Frame,
     pub zooms: Vec<Zoom>,
+    /// What is written on it; of two at a time, the later one is over the
+    /// other.
+    pub texts: Vec<Text>,
     /// The lines of the copy; `None`: the clip's own.
     pub height: Option<u32>,
     pub rate: u32,
@@ -147,7 +153,7 @@ impl Edit {
     /// in a clip.
     pub fn none(of: &Source) -> Self {
         let voices = (0..of.tracks.len()).map(|k| Voice { on: k == 0 || of.all, ..Voice::default() }).collect();
-        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
+        Edit { shots: Vec::new(), start: 0.0, end: of.length, cuts: Vec::new(), opens: 0, closes: 0, speed: 1.0, paces: Vec::new(), frame: Frame::default(), zooms: Vec::new(), texts: Vec::new(), height: None, rate: 60, quality: Quality::Best, voices }
     }
 
     /// The clip's file will do as it is: nothing is asked for, and all in it
@@ -161,6 +167,7 @@ impl Edit {
     pub fn asked(&self) -> Edit {
         let mut asked = self.clone();
         asked.cuts.retain(|c| !c.is_mere());
+        asked.texts.retain(|t| !t.is_blank());
         asked
     }
 
@@ -392,10 +399,12 @@ impl Edit {
             let Pace { from, to, speed } = piece.pace;
             if let Some(on) = &pictures {
                 let shown = self.show(on.of, (on.since + from, on.since + to), on.size, on.how, &format!("w{n}"));
+                let part = (on.since + from, on.since + to);
+                let written: String = on.titles.0.iter().enumerate().map(|(k, t)| t.over(on.titles.1 + k, part, &format!("w{n}t{k}"))).collect();
                 let slowed = if speed == 1.0 { String::new() } else { format!(",setpts=PTS/{speed}") };
                 let (head, since) = &on.from[n];
                 let (from, to) = ((from - since).max(0.0), to - since);
-                parts.push(format!("{head}trim={from:.3}:{to:.3},setpts=PTS-STARTPTS{shown}{slowed}[v{n}]"));
+                parts.push(format!("{head}trim={from:.3}:{to:.3},setpts=PTS-STARTPTS{shown}{written}{slowed}[v{n}]"));
             }
             if sound {
                 let smooth = join::smooth(piece, pieces.get(n + 1), n == 0);
@@ -428,7 +437,7 @@ impl Edit {
 
     /// All that is asked for but the encoding: `[v]`, and `[a]` if there is
     /// sound.
-    fn filter(&self, of: &Source, inputs: &[Input]) -> String {
+    fn filter(&self, of: &Source, inputs: &[Input], titles: &[Title]) -> String {
         let pieces = self.joined();
         let sound = !self.heard().is_empty();
         let mut graph = String::new();
@@ -439,7 +448,7 @@ impl Edit {
             let k = Edit::input_at(inputs, middle(p));
             (format!("[{k}:v]{}", inputs[k].alike(of, RATES[RATES.len() - 1])), inputs[k].begins)
         });
-        let canvas = Canvas { of, since: 0.0, size: self.size(of), how: "lanczos", rate: self.rate, from: from.collect() };
+        let canvas = Canvas { of, since: 0.0, size: self.size(of), how: "lanczos", rate: self.rate, from: from.collect(), titles: (titles, inputs.len()) };
         graph += &self.put_together(&pieces, Some(canvas), sound);
         let length = join::length(&pieces);
         if sound {
@@ -450,8 +459,8 @@ impl Edit {
 
     /// What ffmpeg is told to make `to` of `from`; `less` is a share of the
     /// rate, for another go at one that came out too large. On the GPU, or
-    /// where that fails on the CPU.
-    pub fn arguments(&self, of: &Source, from: &Path, to: &Path, gpu: bool, less: f64) -> Vec<String> {
+    /// where that fails on the CPU. `titles` are its texts, drawn.
+    pub fn arguments(&self, of: &Source, from: &Path, to: &Path, gpu: bool, less: f64, titles: &[Title]) -> Vec<String> {
         let bits = (self.bits(of) * less).max(LEAST_BITS) as u64;
         let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-y"].map(String::from).into();
         let inputs = self.inputs(from, 0.0, &spans(&self.joined()));
@@ -459,7 +468,9 @@ impl Edit {
         let sound = !self.heard().is_empty();
         let encoded = ["-c:a", "aac", "-b:a", "160k"].map(String::from);
         let file = ["-movflags", "+faststart", "-f", "mp4"].map(String::from);
-        if self.keeps_pictures(of) {
+        let written = !self.keeps_pictures(of);
+        args.extend(titles.iter().filter(|_| written).flat_map(Title::arguments));
+        if !written {
             // Only the sound is made anew: that takes no time to speak of.
             args.extend(["-map", "0:v:0", "-c:v", "copy"].map(String::from));
             if sound {
@@ -470,7 +481,7 @@ impl Edit {
             args.push(to.to_string_lossy().into());
             return args;
         }
-        args.extend(["-filter_complex".into(), self.filter(of, &inputs), "-map".into(), "[v]".into()]);
+        args.extend(["-filter_complex".into(), self.filter(of, &inputs, titles), "-map".into(), "[v]".into()]);
         if sound {
             args.extend(["-map".into(), "[a]".into()]);
             args.extend(encoded);
@@ -526,7 +537,7 @@ impl Edit {
             graph += &format!("[{k}:v]{alike}split={}{named};", of_input.iter().filter(|i| **i == k).count());
         }
         let from = of_input.iter().enumerate().map(|(n, k)| (format!("[i{n}]"), inputs[*k].begins - at)).collect();
-        let put = self.put_together(&pieces, Some(Canvas { of, since: at, size, how: "bilinear", rate, from }), false);
+        let put = self.put_together(&pieces, Some(Canvas { of, since: at, size, how: "bilinear", rate, from, titles: (&[], 0) }), false);
         graph += &format!("{put};[j]null{}[v]", self.ends("fade", join::length(&pieces), self.whole(at)));
         let mut args: Vec<String> = ["-nostdin", "-loglevel", "error"].map(String::from).into();
         args.extend(inputs.iter().flat_map(Input::arguments));
@@ -637,7 +648,7 @@ mod tests {
         let mut edit = Edit::none(&of);
         // The file has the others in it, so it never goes out as it is.
         assert!(edit.is_none(&of) && !edit.is_the_file(&of));
-        let args = |edit: &Edit| edit.arguments(&of, Path::new("a"), Path::new("b"), true, 1.0).join(" ");
+        let args = |edit: &Edit| edit.arguments(&of, Path::new("a"), Path::new("b"), true, 1.0, &[]).join(" ");
         assert!(args(&edit).contains("[0:a:0]") && !args(&edit).contains("[0:a:1]"));
         assert!(args(&edit).contains("-c:v copy"));
         edit.voices[2] = Voice { volume: 40, ..Voice::default() };
@@ -671,7 +682,7 @@ mod tests {
         edit.voices.iter_mut().for_each(|v| v.on = false);
         for speed in [1.0, 2.0] {
             edit.speed = speed;
-            let args = edit.arguments(&of, Path::new("a"), Path::new("b"), true, 1.0).join(" ");
+            let args = edit.arguments(&of, Path::new("a"), Path::new("b"), true, 1.0, &[]).join(" ");
             assert!(!args.contains("0:a") && !args.contains("aac"), "{args}");
         }
     }
@@ -722,7 +733,7 @@ mod tests {
         edit.cuts[0].way = Way::Fade;
         assert!(!edit.is_the_file(&OF));
         assert!((edit.length() - 29.5).abs() < 1e-9);
-        assert!(edit.filter(&OF, &edit.inputs(Path::new("a.mp4"), 0.0, &spans(&edit.joined()))).contains("xfade=transition=fade:duration=0.500:offset=9.500"));
+        assert!(edit.filter(&OF, &edit.inputs(Path::new("a.mp4"), 0.0, &spans(&edit.joined())), &[]).contains("xfade=transition=fade:duration=0.500:offset=9.500"));
         // Cut into from there, it still does.
         edit.cut(10.0, 12.0);
         assert!(matches!(edit.cuts[..], [Cut { from: 10.0, to: 12.0, way: Way::Fade, .. }]), "{:?}", edit.cuts);

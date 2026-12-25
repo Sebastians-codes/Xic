@@ -75,7 +75,8 @@ fn everything_is_inside_and_can_be_reached() {
                 assert!(edits.into_iter().all(|a| has(a) == (n > 0 && tab.edits())), "{sw} {n} {tab:?}");
                 let cutting = [Act::CutOut, Act::KeepOnly, Act::Hush, Act::Speed(6)];
                 assert!(cutting.into_iter().all(|a| has(a) == (n > 0 && matches!(tab, Tab::Edit | Tab::Sound))), "{sw} {n} {tab:?}");
-                let framing = [Act::Shape(2), Act::FrameBy(true), Act::Frame, Act::FrameCorner(3), Act::Blocks];
+                assert_eq!((has(Act::Blocks), has(Act::AddText)), (n > 0 && tab.sort().is_some(), n > 0 && tab == Tab::Text));
+                let framing = [Act::Shape(2), Act::FrameBy(true), Act::Frame, Act::FrameCorner(3)];
                 assert!(framing.into_iter().all(|a| has(a) == (n > 0 && tab == Tab::Picture)), "{sw} {n} {tab:?}");
                 assert_eq!(has(Act::Card(p.sel as u16)), n > 0 && tab == Tab::Clips);
                 assert_eq!(has(Act::Quick(1)), n > 0 && tab == Tab::Sound);
@@ -134,7 +135,7 @@ fn apart(shape: &Shape, hits: &[Hit]) {
             let both = Rect::intersect(a.area, b.area);
             let strip = |h: &Hit| h.area.y < shape.strip.bottom() + 5 && h.area.bottom() + 5 >= shape.strip.y && h.area.x >= shape.strip.x.saturating_sub(8) && matches!(h.target, Target::Clip(Act::Strip | Act::Ruler | Act::Start | Act::End | Act::PickCut(_)));
             // Of those that are on something, they come before it.
-            let on = matches!(b.target, Target::Clip(Act::Frame | Act::Blocks | Act::Block(_)));
+            let on = matches!(b.target, Target::Clip(Act::Frame | Act::Blocks | Act::Block(_) | Act::Player | Act::Title(_)));
             assert!(both.w == 0 || both.h == 0 || (strip(a) && strip(b)) || on, "{a:?} {b:?}");
         }
     }
@@ -553,6 +554,19 @@ fn xlip_preview() {
         }
     }
     p.renew(None);
+    if p.tab == Tab::Text {
+        // XIQ_WRITE: what is written, in one look after the other.
+        let size = p.frame_size;
+        p.fit_frames(&shape, sc);
+        let black = |(w, h): (u32, u32)| Arc::new((0..w * h).map(|k| 0xFF20_3040 + (k % w / 4)).collect::<Vec<u32>>());
+        p.frame = (size.0 > 0).then(|| (black(p.frame_size), p.frame_size));
+        for (k, words) in std::env::var("XIQ_WRITE").unwrap_or("Wait for it...|WHAT A SHOT|two in one|yes".into()).split('|').enumerate() {
+            p.add_block(length * 0.28, Some(length * (0.4 + 0.1 * k as f64)));
+            p.change_text(|t| (t.text, t.look, t.colour, t.size, t.y) = (words.into(), k as u8 % 4, k as u8, 10, 0.15 + 0.23 * k as f64));
+        }
+        p.writing = Some(false);
+        p.write_on();
+    }
     if let Some(down) = std::env::var("XIQ_DOWN").ok().and_then(|v| v.parse().ok()) {
         p.pos.set(down);
     }

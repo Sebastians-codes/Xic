@@ -390,6 +390,37 @@ fn clips_of_any_size_and_rate_are_one_video_that_plays_as_it_is_made() {
 }
 
 #[test]
+fn what_is_written_is_in_the_copy_where_and_when_it_was_seen() {
+    let dir = dir("written");
+    let path = dir.join("a.mp4");
+    let of = plain(&path, "blue", "640x400", 60, 0);
+    let mut edit = Edit::none(&of);
+    let text = title::Text { from: 0.5, to: 1.5, text: "Look".into(), x: 0.3, y: 0.7, size: 28, look: 3, colour: 1, fade: 4 };
+    edit.texts = vec![text.clone(), title::Text { text: " ".into(), ..text.clone() }];
+    // Cut in the middle of it, and slow after that.
+    edit.cut(0.9, 1.1);
+    edit.pace(1.1, 2.0, 0.5);
+    let to = dir.join("b.mp4");
+    make(&path, &edit, &to);
+    let drawn = title::draw(&text.looks((640, 400))).unwrap();
+    let blue = 0xFF00_00FFu32;
+    for shown in [0.3, 0.6, 0.7, 0.8, 1.0, 1.2, 1.5, 1.8] {
+        let at = edit.place(0.0, shown).unwrap();
+        let mut wanted = vec![blue; 640 * 400];
+        title::put(&mut wanted, (640, 400), &drawn, text.place(&drawn, (640, 400)), text.there(at));
+        let made = pixels(&still(&to, shown, (640, 400)).unwrap());
+        // A picture early or late, it is a little more or less there.
+        let off = |a: &u32, b: &u32| a.to_be_bytes().iter().zip(b.to_be_bytes()).map(|(a, b)| a.abs_diff(b) as u32).sum::<u32>();
+        let far = made.iter().zip(&wanted).filter(|(a, b)| off(a, b) > 130).count();
+        assert!(far < 640 * 400 / 100, "{shown}: {far} of them, {}", text.there(at));
+        // Blue has no green in it, and what is written has.
+        let green = |all: &[u32]| all.iter().map(|p| *p >> 8 & 0xFF).sum::<u32>() as f64 / (640.0 * 400.0);
+        assert!((green(&made) - green(&wanted)).abs() < 2.5, "{shown}: {} {}", green(&made), green(&wanted));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_clip_of_one_key_picture_has_them_for_its_timeline_too() {
     let dir = dir("few");
     let path = dir.join("few.mp4");

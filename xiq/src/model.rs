@@ -206,6 +206,17 @@ pub enum ClipAct {
     /// The frame on the picture, and its corners, from the left top on round.
     Frame,
     FrameCorner(u8),
+    /// Something is written on the picture; what is picked of that is typed,
+    /// larger, in another look or colour, and comes faster or slower.
+    AddText,
+    Write,
+    TextSize(bool),
+    TextLook(u8),
+    TextColour(u8),
+    TextFade(bool),
+    /// One of them on the player's picture, and its corner.
+    Title(u8),
+    TitleCorner(u8),
     /// What comes and goes, on its lane: a free place there, one of them, its
     /// start or end, and the one picked taken out.
     Blocks,

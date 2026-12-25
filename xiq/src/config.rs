@@ -52,6 +52,14 @@ pub const MONO_FONTS: [&str; 8] = [
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
 ];
 /// Proportional candidates (date, panel text).
+/// Titles on a video: they have to be read at a glance. (Then as the rest.)
+pub const TITLE_FONTS: [&str; 5] = [
+    "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+];
 pub const SANS_FONTS: [&str; 8] = [
     "/usr/share/fonts/noto/NotoSans-Medium.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",

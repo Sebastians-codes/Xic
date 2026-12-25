@@ -12,12 +12,14 @@ pub enum Tab {
     Edit,
     /// What of the picture is seen, and where it goes closer.
     Picture,
+    /// What is written on it.
+    Text,
     Sound,
     /// Under the gear: about no clip.
     Recorder,
 }
 
-pub const TABS: [Tab; 5] = [Tab::Clips, Tab::Edit, Tab::Picture, Tab::Sound, Tab::Recorder];
+pub const TABS: [Tab; 6] = [Tab::Clips, Tab::Edit, Tab::Picture, Tab::Text, Tab::Sound, Tab::Recorder];
 
 impl Tab {
     fn place(self) -> usize {
@@ -45,6 +47,7 @@ impl Tab {
             Tab::Clips => "Clips".into(),
             Tab::Edit => "Edit".into(),
             Tab::Picture => "Picture".into(),
+            Tab::Text => "Text".into(),
             Tab::Sound => "Sound".into(),
             Tab::Recorder => "Settings".into(),
         }

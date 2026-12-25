@@ -72,8 +72,6 @@ pub struct Shape {
 
 /// The strip at the size the clips and the editor are usually given.
 pub const STRIP: (u32, u32) = (1008, 100);
-/// And the lane under it, which it makes room for.
-const LANE: u32 = 30;
 /// How high the bar under it is that shows which part of the clip that is.
 const ROLL: u32 = 6;
 /// How high it is with the smallest player to edit with, which is 420.
@@ -122,12 +120,12 @@ impl Shape {
             Tab::Sound => Rect::new(x + mixer::HEAD, lanes.y - 14 - THIN, inner - mixer::HEAD, THIN),
             _ => {
                 let h = STRIP.1 * inner / STRIP.0;
-                let lane = if tab.sort().is_some() { LANE + 6 } else { 0 };
+                let lane = tab.sort().map_or(0, |s| s.high() + 6);
                 Rect::new(x, tools.y - 22 - h, inner, h - lane)
             }
         };
         let lane = match tab.sort() {
-            Some(_) => Rect::new(x, strip.bottom() + 6, inner, LANE),
+            Some(sort) => Rect::new(x, strip.bottom() + 6, inner, sort.high()),
             None => Rect::new(x, strip.bottom(), inner, 0),
         };
         let ruler = Rect::new(strip.x, strip.y - 4 - RULER, strip.w, RULER);
@@ -139,7 +137,7 @@ impl Shape {
                 let player = Rect::new(body.right() - w, TOP, w, wide(w));
                 (player, Rect::new(player.x, player.bottom() + 16, w, body.bottom() - player.bottom() - 16))
             }
-            Tab::Edit | Tab::Picture | Tab::Sound => {
+            Tab::Edit | Tab::Picture | Tab::Text | Tab::Sound => {
                 let high = (actions.y - 14 - TOP).min(wide(edit_w));
                 let w = (high * 8 / 5).min(edit_w);
                 (Rect::new(x, TOP, w, high), Rect::new(x + w + 24, TOP, inner - w - 24, high))
@@ -374,7 +372,7 @@ pub fn layout(p: &Panel, rules: Rules, rec: Option<&Recorder>, shape: Shape, hov
             recorder::draw(&mut page, p, rules, rec, shape.content);
             return (page.items, page.hits);
         }
-        Tab::Edit | Tab::Picture | Tab::Sound => {}
+        Tab::Edit | Tab::Picture | Tab::Text | Tab::Sound => {}
     }
     if p.clips.is_empty() {
         if p.tab != Tab::Clips {
@@ -472,8 +470,8 @@ fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     let source = p.source();
     let r = source.as_ref().map_or(shape.player, |of| shape.picture(p.pictured(of), p.large));
     let still = p.clips.get(p.sel).and_then(|c| p.found.get(&c.path)).and_then(|f| f.as_ref());
-    match (p.skim.frame().or(p.frame.as_ref()), still) {
-        (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: *w, sh: *h, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
+    match (p.picture(), still) {
+        (Some((px, (w, h))), _) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: w, sh: h, px, dim: 0.0, there: 1.0, fade: None }),
         (None, Some((_, px))) => page.items.push(Item::Cover { rect: r, radius: 12.0, sw: STILL.0, sh: STILL.1, px: px.clone(), dim: 0.0, there: 1.0, fade: None }),
         _ => page.panel(r, N::hover_tint(), 12.0),
     }
@@ -481,8 +479,12 @@ fn player(page: &mut Page, p: &Panel, shape: &Shape) {
     if p.frames() {
         return framing::draw(page, p, &of, r);
     }
+    let writes = p.tab == Tab::Text && !p.large;
+    if writes {
+        titling::draw(page, p, r);
+    }
     let over = page.over(Act::Player);
-    if !p.playing || over {
+    if (!p.playing && !writes) || over {
         let d = 46;
         let at = Rect::new(r.x + (r.w - d) / 2, r.y + (r.h - d) / 2, d, d);
         page.items.push(Item::Pill { x: at.x as f32, y: at.y as f32, w: d as f32, h: d as f32, color: [0, 0, 0, 130] });

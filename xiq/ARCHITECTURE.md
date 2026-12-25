@@ -514,6 +514,14 @@ picture with the frame on it, elsewhere what the copy will show
 (`app/xlip/blocks.rs`), whose `Sort` says what that is; the lane knows only
 from where to where each is.
 
+What is written on the picture is drawn by the shell (`services/xlip/title.rs`),
+once for each size it is seen at: the player shows it over its picture
+(`app/xlip/titling.rs`), and ffmpeg gets the same drawing as a picture in memory
+(`Title`, a memfd that lives as long as the copy is being made) and only lays it
+over the clip and fades it. So both look the same, whatever fonts ffmpeg knows.
+Where it stands and how large it is are shares of the picture that is made, and
+when it is there is in the clip's own time.
+
 A clip can be put together of several (`services/xlip/shots.rs`): its `Edit`
 then has `Shot`s, parts of files one after the other, and everything else in it
 is in the time of the whole, whose `Source` is `Edit::together`. A part goes

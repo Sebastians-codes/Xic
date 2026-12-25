@@ -1,6 +1,6 @@
 //! What comes and goes on a lane under the strip: parts in which the picture
-//! is closer. One is put there with a click or drawn with a drag, and pulled
-//! along or by an end.
+//! is closer, and what is written on it. One is put there with a click or
+//! drawn with a drag, and pulled along or by an end.
 
 use super::view::{Page, Shape};
 use super::*;
@@ -8,6 +8,8 @@ use crate::ui::scene::HAlign;
 
 /// No shorter, in seconds.
 const LEAST: f64 = 0.2;
+/// More at a time are in the last row together.
+const MOST_ROWS: usize = 3;
 /// How long a new one is, of what the timeline shows, and at most.
 const NEW: f64 = 0.15;
 const NEW_MOST: f64 = 3.0;
@@ -16,12 +18,14 @@ const NEW_MOST: f64 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
     Zooms,
+    Texts,
 }
 
 impl Tab {
     pub fn sort(self) -> Option<Sort> {
         match self {
             Tab::Picture => Some(Sort::Zooms),
+            Tab::Text => Some(Sort::Texts),
             _ => None,
         }
     }
@@ -32,12 +36,14 @@ impl Sort {
     pub fn spans(self, edit: &Edit) -> Vec<(f64, f64)> {
         match self {
             Sort::Zooms => edit.zooms.iter().map(|z| (z.from, z.to)).collect(),
+            Sort::Texts => edit.texts.iter().map(|t| (t.from, t.to)).collect(),
         }
     }
 
     fn set(self, edit: &mut Edit, k: usize, (from, to): (f64, f64)) {
         match self {
             Sort::Zooms => edit.zooms.get_mut(k).into_iter().for_each(|z| (z.from, z.to) = (from, to)),
+            Sort::Texts => edit.texts.get_mut(k).into_iter().for_each(|t| (t.from, t.to) = (from, to)),
         }
     }
 
@@ -49,12 +55,20 @@ impl Sort {
                 edit.zooms.insert(k, Zoom { from, to, ..Zoom::default() });
                 k
             }
+            Sort::Texts => {
+                // Not on another that is there then.
+                let taken = |y: &f64| edit.texts.iter().any(|t| t.from < to && t.to > from && (t.y - y).abs() < 0.12);
+                let y = [0.8, 0.2, 0.5, 0.65, 0.35].into_iter().find(|y| !taken(y)).unwrap_or(0.5);
+                edit.texts.push(Text { from, to, y, ..Text::default() });
+                edit.texts.len() - 1
+            }
         }
     }
 
     fn remove(self, edit: &mut Edit, k: usize) {
         match self {
             Sort::Zooms if k < edit.zooms.len() => drop(edit.zooms.remove(k)),
+            Sort::Texts if k < edit.texts.len() => drop(edit.texts.remove(k)),
             _ => {}
         }
     }
@@ -62,20 +76,35 @@ impl Sort {
     /// Between where and where the one that would be `k` can be, given that
     /// what is there now stays: the picture cannot be closer to two places.
     fn room(self, spans: &[(f64, f64)], k: usize, length: f64) -> (f64, f64) {
+        if self.stack() {
+            return (0.0, length);
+        }
         let before = k.checked_sub(1).and_then(|k| spans.get(k)).map_or(0.0, |s| s.1);
         let after = spans.get(k + 1).map_or(length, |s| s.0);
         (before, after)
     }
 
+    /// There can be several at a time.
+    fn stack(self) -> bool {
+        self != Sort::Zooms
+    }
+
+    /// How high its lane is.
+    pub fn high(self) -> u32 {
+        if self.stack() { 44 } else { 30 }
+    }
+
     fn name(self, edit: &Edit, k: usize) -> String {
         match self {
             Sort::Zooms => edit.zooms.get(k).map_or(String::new(), |z| format!("{:.4}", z.by).trim_end_matches('0').trim_end_matches('.').to_string() + "\u{d7}"),
+            Sort::Texts => edit.texts.get(k).map_or(String::new(), |t| t.text.replace('\n', " ")),
         }
     }
 
     fn hint(self) -> &'static str {
         match self {
             Sort::Zooms => "Click here, or drag over a part, to go closer for a moment",
+            Sort::Texts => "Click here, or drag over a part, to write something",
         }
     }
 }
@@ -129,15 +158,15 @@ impl Panel {
     pub(super) fn add_block(&mut self, from: f64, to: Option<f64>) {
         let (Some(sort), Some(of)) = (self.tab.sort(), self.source()) else { return };
         let spans = sort.spans(&self.edit(&of));
-        if let (Some(k), None) = (spans.iter().position(|s| (s.0..s.1).contains(&from)), to) {
+        if let (Some(k), None, false) = (spans.iter().position(|s| (s.0..s.1).contains(&from)), to, sort.stack()) {
             self.block = Some(k);
             return;
         }
         let usual = (self.shown(&of).length() * NEW).clamp(LEAST.max(0.5), NEW_MOST);
-        let k = spans.iter().take_while(|s| s.0 < from).count();
+        let k = if sort.stack() { spans.len() } else { spans.iter().take_while(|s| s.0 < from).count() };
         // Before the one that comes after, as that is not there yet.
         let after = spans.get(k).map_or(of.length, |s| s.0);
-        let before = k.checked_sub(1).map_or(0.0, |k| spans[k].1);
+        let before = k.checked_sub(1).filter(|_| !sort.stack()).map_or(0.0, |k| spans[k].1);
         let to = to.unwrap_or(from + usual).min(after);
         let from = from.min(to - LEAST).max(before);
         if to - from < LEAST - 1e-9 {
@@ -167,6 +196,21 @@ impl Panel {
     }
 }
 
+/// In which row each is, so that none is over another, and how many there are.
+fn rows(spans: &[(f64, f64)]) -> (Vec<usize>, usize) {
+    let mut ends: Vec<Vec<(f64, f64)>> = Vec::new();
+    let place = |s: &(f64, f64)| {
+        let free = |row: &Vec<(f64, f64)>| row.iter().all(|o| o.1 <= s.0 + 1e-6 || o.0 >= s.1 - 1e-6);
+        let k = ends.iter().position(free).unwrap_or(ends.len()).min(MOST_ROWS - 1);
+        ends.resize_with(ends.len().max(k + 1), Vec::new);
+        ends[k].push(*s);
+        k
+    };
+    let all: Vec<usize> = spans.iter().map(place).collect();
+    let count = all.iter().max().map_or(1, |k| k + 1);
+    (all, count)
+}
+
 /// The lane, and what is on it.
 pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     let (Some(sort), r) = (p.tab.sort(), shape.lane) else { return };
@@ -178,12 +222,18 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         page.text(r, sort.hint(), color, 12.0, HAlign::Center);
     }
     let span = shape.span(of);
-    for (k, &(from, to)) in spans.iter().enumerate().take(255) {
+    let (row, count) = rows(&spans);
+    let high = ((r.h - 4) / count as u32).min(26);
+    let top = r.y + (r.h - high * count as u32) / 2;
+    // The one that is picked is on top of others.
+    let mut order: Vec<usize> = (0..spans.len().min(255)).collect();
+    order.sort_by_key(|k| p.block != Some(*k));
+    for (k, (from, to)) in order.into_iter().map(|k| (k, spans[k])) {
         let part = shape.part(of, from, to);
         if part.w == 0 {
             continue;
         }
-        let at = Rect::new(part.x, r.y + 2, part.w, r.h - 4);
+        let at = Rect::new(part.x, top + row[k] as u32 * high, part.w, if count > 1 { high - 1 } else { high });
         let (act, picked) = (Act::Block(k as u8), p.block == Some(k));
         let ends = [(true, from, at.x), (false, to, at.right().saturating_sub(10))];
         let over = page.over(act) || ends.iter().any(|e| page.over(Act::BlockEnd(k as u8, e.0)));
@@ -191,12 +241,12 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
         page.panel(at, fill, 6.0);
         let ink = if picked { N::on_accent() } else { N::fg_on(&[fill]) };
         if at.w >= 44 {
-            page.text(Rect::new(at.x + 12, at.y, at.w - 24, at.h), &sort.name(&edit, k), ink, 12.0, HAlign::Center);
+            page.text(Rect::new(at.x + 12, at.y, at.w - 24, at.h), &sort.name(&edit, k), ink, if at.h < 16 { 10.0 } else { 12.0 }, HAlign::Center);
         }
         for (start, t, x) in ends {
             // An end out of sight is not there to be pulled.
             if span.holds(t) && at.w >= 24 {
-                page.panel(Rect::new(x + 4, at.y + 7, 2, at.h - 14), ink, 1.0);
+                page.panel(Rect::new(x + 4, at.y + at.h / 4, 2, at.h - 2 * (at.h / 4)), ink, 1.0);
                 page.hit(Rect::new(x, at.y, 10, at.h), r, Act::BlockEnd(k as u8, start));
             }
         }
@@ -265,6 +315,27 @@ mod tests {
         assert_eq!(spans(&app), [(3.0, 3.2), (15.0, 30.0)]);
         app.xlip_key(Key::Delete);
         assert_eq!(spans(&app), [(15.0, 30.0)]);
+    }
+
+    #[test]
+    fn those_at_the_same_time_are_in_rows() {
+        assert_eq!(rows(&[(0.0, 3.0), (3.0, 5.0), (1.0, 4.0), (4.0, 6.0)]), (vec![0, 0, 1, 1], 2));
+        assert_eq!(rows(&[(0.0, 9.0); 5]), (vec![0, 1, 2, 2, 2], 3));
+        assert_eq!(rows(&[]), (vec![], 1));
+    }
+
+    #[test]
+    fn texts_go_over_each_other_and_a_click_beside_one_is_another() {
+        let mut app = app(1);
+        app.xlip_act(Tab::Text.act());
+        for (from, to) in [(5.0, 5.0), (15.0, 20.0)] {
+            pull(&mut app, Act::Blocks, from, to);
+        }
+        pull(&mut app, Act::Block(0), 6.0, 17.0);
+        let texts: Vec<_> = Sort::Texts.spans(&edit_of(&app)).into_iter().map(|(a, b)| (a.round(), b.round())).collect();
+        assert_eq!(texts, [(16.0, 19.0), (15.0, 20.0)]);
+        app.xlip_key(Key::Delete);
+        assert_eq!(edit_of(&app).texts.len(), 1);
     }
 
     #[test]

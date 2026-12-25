@@ -78,6 +78,7 @@ impl AppState {
         let (ext, shows) = stand.comes(p.ext.value(), fade_mgr.is_some());
         let veiled = d.surf.veil(fade_mgr.as_ref(), qh, shows);
         let rolls = p.ext.is_active() && shows == 1.0;
+        p.write_on();
         let (content, hits) = layout(p, xlip.store.rules, rec.as_ref(), shape, *drop_hover_target, fonts, wallpaper::unix_now());
         let mut items = vec![stand.shape(shape.h, ext)];
         items.extend(content);

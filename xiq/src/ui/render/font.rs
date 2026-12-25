@@ -119,6 +119,12 @@ impl Painter {
         g
     }
 
+    /// Keeps none of the glyphs it has drawn.
+    pub fn forget(&self) {
+        self.cache.borrow_mut().clear();
+        self.others.get().iter().flat_map(|o| o.iter()).for_each(|p| p.cache.borrow_mut().clear());
+    }
+
     /// Caches a glyph; a full cache starts over, as titles can bring any
     /// character there is.
     fn keep(&self, key: (char, u16), glyph: &Arc<Glyph>) {

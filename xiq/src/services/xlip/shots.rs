@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::edit::{join, Cut, Edit, Pace, Source, LEAST};
 use super::frame::Zoom;
 use super::join::Way;
+use super::title::Text;
 use super::voice::{Part, Voice};
 
 /// No more: each is a file ffmpeg reads and holds pictures of, about 80 MB.
@@ -56,7 +57,7 @@ macro_rules! lasts {
         }
     )*};
 }
-lasts!(Cut, Pace, Zoom, Part);
+lasts!(Cut, Pace, Zoom, Part, Text);
 
 /// `all` as they are once the whole is these `parts` of what it was: what is
 /// in two of them is there twice, what is over two that part is in two, and
@@ -222,6 +223,7 @@ impl Edit {
         }
         self.paces = moved(&self.paces, parts);
         self.zooms = moved(&self.zooms, parts);
+        self.texts = moved(&self.texts, parts);
         for voice in &mut self.voices {
             voice.parts = moved(&voice.parts, parts);
         }
@@ -531,13 +533,14 @@ mod tests {
         let mut edit = joined();
         edit.pace(2.0, 4.0, 0.5);
         edit.zooms = vec![Zoom { from: 12.0, to: 13.0, ..Default::default() }];
+        edit.texts = vec![Text { from: 12.0, to: 13.0, ..Default::default() }];
         edit.voices[0].put(Part { from: 9.0, to: 11.0, percent: 0, fade: 0 });
         edit.cuts[0].way = Way::Fade;
         let there = edit.swap((Path::new(CLIP), &own()), (10.0, 30.0), false);
         // Before the last part of the first, which is what is from 4 on.
         assert_eq!(there, Some((4.0, 24.0)));
         assert_eq!(seen(&edit, &[3.0, 5.0, 24.0, 29.0]), [is("a", 3.0), is("b", 1.0), is("a", 4.0), is("a", 9.0)]);
-        assert_eq!((edit.paces[0].from, edit.zooms[0].from), (2.0, 6.0));
+        assert_eq!((edit.paces[0].from, edit.zooms[0].from, edit.texts[0].from), (2.0, 6.0, 6.0));
         let quiet: Vec<_> = edit.voices[0].parts.iter().map(|p| (p.from, p.to)).collect();
         assert_eq!(quiet, [(4.0, 5.0), (29.0, 30.0)]);
         // They still fade into each other.
