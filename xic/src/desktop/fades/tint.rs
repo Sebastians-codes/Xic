@@ -11,7 +11,7 @@ fn colours(look: &Look) -> [u32; 3] {
 }
 
 /// `0xRRGGBB` this far (0 to 1) from one to the other.
-fn mixed(from: u32, to: u32, along: f32) -> u32 {
+pub(super) fn mixed(from: u32, to: u32, along: f32) -> u32 {
     let channel = |shift: u32| {
         let [a, b] = [from, to].map(|c| ((c >> shift) & 0xff) as f32);
         ((a + (b - a) * along).round() as u32) << shift
@@ -22,7 +22,7 @@ fn mixed(from: u32, to: u32, along: f32) -> u32 {
 /// How far a change of colours is, 0 to 1: slow at both ends. The shell's own
 /// colours turn along the same curve, so that its borders and the windows' are
 /// alike all the way.
-fn along(started: Duration, over: Duration, now: Duration) -> f32 {
+pub(super) fn along(started: Duration, over: Duration, now: Duration) -> f32 {
     let t = now.saturating_sub(started).as_secs_f32() / over.as_secs_f32();
     0.5 - (t.min(1.0) * std::f32::consts::PI).cos() / 2.0
 }

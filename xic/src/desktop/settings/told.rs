@@ -35,6 +35,7 @@ impl Desktop {
             swipe: (self.swipes.speed, self.swipes.throw),
             focus_fade: self.fades.focus,
             colour_fade: self.fades.colours,
+            fades: &self.fades,
             night: &self.night,
             reopens: self.reopens,
             game: &self.game.set,

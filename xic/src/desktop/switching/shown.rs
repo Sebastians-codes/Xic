@@ -284,7 +284,8 @@ impl Desktop {
         };
         let from = scene.elements.len();
         let out = &mut scene.elements;
-        let mut blur = self.look.blur;
+        let look = self.look_on(monitor);
+        let mut blur = look.blur;
         blur.on &= self.blur_drawn;
         panel(out, self.shown.cards.panel, blur);
         let chosen = self.switcher.chosen();
@@ -295,7 +296,7 @@ impl Desktop {
             if chosen == Some(card.window) {
                 let around = grown(picture, RING + APART);
                 out.push(scene::ring(
-                    &self.look,
+                    &look,
                     around,
                     PICTURE_RADIUS + RING + APART,
                     RING,

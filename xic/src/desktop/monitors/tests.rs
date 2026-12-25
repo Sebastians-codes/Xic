@@ -315,3 +315,38 @@ fn a_scaled_monitor_leaves_no_gap_and_a_new_one_goes_right_of_the_places() {
     // As if both were as they were placed: scaling back overlaps nothing.
     assert_eq!(desktop.free_place(2), Point { x: 1600, y: 0 });
 }
+
+fn ring(desktop: &Desktop, number: u32) -> [u32; 2] {
+    let look = desktop.look_on(desktop.monitor(number).expect("plugged in"));
+    [look.focus_ring, look.focus_ring_end]
+}
+
+#[test]
+fn a_ring_has_its_monitor_s_colours_from_the_first_moment_it_is_there() {
+    let mut desktop = two();
+    set(&mut desktop, "animations", "on");
+    set(&mut desktop, "colour-fade-ms", "1000");
+    let given = "nested@ff0000,ff8800; HDMI-A-1@0000ff,00ffff";
+    set(&mut desktop, "ring-colours", given);
+    assert!(desktop.fades.active(), "both turn to theirs");
+    let at = |s| Duration::from_secs(s);
+    desktop.handle(Event::Frame, at(2));
+    let own = [[0xff_0000, 0xff_8800], [0x00_00ff, 0x00_ffff]];
+    assert_eq!([ring(&desktop, OWN), ring(&desktop, 1)], own);
+    // Over to the other one and back.
+    for (number, connector) in [(1, "HDMI-A-1"), (OWN, "nested")] {
+        let event = desktop.in_logical(number, Event::Pointer { x: 10, y: 10 });
+        desktop.handle_on(number, event, at(2));
+        assert_eq!(focused(&desktop), connector);
+        assert_eq!([ring(&desktop, OWN), ring(&desktop, 1)], own);
+    }
+    // Sent again with one of them new, that one alone turns.
+    let other = "nested@ff0000,ff8800; HDMI-A-1@00ff00,00ff00";
+    set(&mut desktop, "ring-colours", other);
+    desktop.handle(Event::Frame, at(2) + Duration::from_millis(500));
+    assert_eq!(ring(&desktop, OWN), own[0]);
+    assert_eq!(ring(&desktop, 1), [0x00_8080, 0x00_ff80]);
+    set(&mut desktop, "ring-colours", "auto");
+    let all = [ring(&desktop, OWN), ring(&desktop, 1)];
+    assert_eq!(all, [[config::FOCUS_RING, config::FOCUS_RING_END]; 2]);
+}

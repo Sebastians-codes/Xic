@@ -3,6 +3,7 @@
 use super::{
     COLOUR, Change, Key, MOST_FADE_MS, MOST_RADIUS, colour, on_off, opacity, switch, whole,
 };
+use crate::desktop::monitors::screens;
 
 /// The farthest a shadow may hang below or above its window, in pixels.
 const MOST_HANG: i32 = 64;
@@ -33,7 +34,7 @@ fn fade_ms(value: &str) -> Option<u64> {
     value.parse().ok().filter(|&ms| ms <= MOST_FADE_MS)
 }
 
-pub(super) const KEYS: [Key; 12] = [
+pub(super) const KEYS: [Key; 13] = [
     Key {
         name: "focus-ring-end",
         shape: "colour",
@@ -64,6 +65,13 @@ pub(super) const KEYS: [Key; 12] = [
             Some(colour) => format!("{colour:08x}"),
             None => "auto".into(),
         },
+    },
+    Key {
+        name: "ring-colours",
+        shape: "text",
+        takes: "auto (the focus ring's), or CONNECTOR@RRGGBB,RRGGBB of each monitor, parted by ;",
+        read: |v| screens::read_rings(v).map(Change::Rings),
+        show: |now| screens::show_rings(now.fades.rings()),
     },
     Key {
         name: "focus-fade-ms",

@@ -423,7 +423,7 @@ impl Desktop {
             origin: monitor.origin(),
             size: monitor.size(),
             sight: None,
-            look: self.fades.tinted(self.look, self.now),
+            look: self.look_on(monitor),
             fades: &self.fades,
             now: self.now,
             wallpaper: 0,

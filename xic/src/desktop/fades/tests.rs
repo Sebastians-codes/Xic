@@ -225,3 +225,33 @@ fn colours_turn_in_the_time_they_are_given_and_slowly_at_both_ends() {
     fades.retint(&old, &new, at(2000));
     assert!(!fades.active(), "at once");
 }
+
+#[test]
+fn a_ring_told_again_goes_on_turning_as_it_was() {
+    let mut fades = Fades::default();
+    let ring = |connector: &str, colour| Ring {
+        connector: connector.to_owned(),
+        colours: [colour; 2],
+    };
+    let look = Look {
+        focus_ring: 0,
+        focus_ring_end: 0,
+        ..Look::default()
+    };
+    let (at, long) = (Duration::from_millis, Duration::from_millis(1000));
+    fades.set_rings(vec![ring("a", 0xc8_0000)], look, (at(0), long));
+    // The other one's colours come halfway into it, to take half as long.
+    let both = vec![ring("a", 0xc8_0000), ring("b", 0x00_c800)];
+    fades.set_rings(both, look, (at(500), long / 2));
+    let shown = |fades: &Fades, c, ms| fades.look_on(look, c, at(ms)).focus_ring;
+    let a = [500, 750, 1000].map(|ms| shown(&fades, "a", ms) >> 16);
+    assert_eq!(a, [100, 171, 200]);
+    let b = [500, 750, 1000].map(|ms| shown(&fades, "b", ms) >> 8);
+    assert_eq!(b, [0, 100, 200]);
+    assert_eq!(shown(&fades, "c", 700), 0, "one without colours of its own");
+    fades.settle(at(1000), &mut Vec::new());
+    assert!(!fades.active());
+    assert_eq!(shown(&fades, "a", 5000), 0xc8_0000);
+    fades.set_rings(vec![ring("a", 1)], look, (at(6000), Duration::ZERO));
+    assert!(!fades.active(), "at once");
+}

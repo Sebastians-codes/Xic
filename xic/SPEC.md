@@ -537,6 +537,11 @@ window in the scratchpad, where a click on it brings the window.
   colours fades over in `colour-fade-ms`, which xiq sets to the time its own
   colours take, along the same curve: with a new wallpaper the bar, the
   applets and the windows' borders turn as one.
+- Each monitor may have ring colours of its own (`ring-colours`), as each may
+  have a wallpaper of its own: xiq sends every monitor's at once, so that a
+  window's ring has the colours of the monitor it is on from the first moment
+  the focus is there. A monitor's colours turn by themselves, when its own
+  change; the focus going to another monitor changes none.
 - `client-ring` gives clients' rings one colour of their own, for a border as
   faint as a line of the text's colour: the focus ring's colours also mark the
   chosen card, workspace and tile, which stay clear to see.

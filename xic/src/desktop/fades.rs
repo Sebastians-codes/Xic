@@ -9,7 +9,10 @@ use layout::{MonitorKey, Rect, WindowId};
 use crate::render::scene::Look;
 use crate::server::WindowRef;
 
+mod rings;
 mod tint;
+pub use rings::Ring;
+use rings::Rings;
 use tint::Tint;
 
 /// The size a window opens from and closes to, against its own.
@@ -70,6 +73,7 @@ pub struct Fades {
     glows: Vec<Glow>,
     /// Colours on their way to new ones.
     tint: Option<Tint>,
+    rings: Rings,
 }
 
 impl Default for Fades {
@@ -102,6 +106,7 @@ impl Fades {
             colours: Duration::from_millis(crate::config::FOCUS_FADE_MS),
             glows: Vec::new(),
             tint: None,
+            rings: Rings::default(),
             opening: Vec::new(),
             closing: Vec::new(),
         }
@@ -120,6 +125,27 @@ impl Fades {
     /// `look` with its colours as they are drawn now.
     pub fn tinted(&self, look: Look, now: Duration) -> Look {
         self.tint.map_or(look, |tint| tint.on(look, now))
+    }
+
+    /// `look` as it is drawn now on the monitor of this connector: with the
+    /// ring's colours that are its own.
+    pub fn look_on(&self, look: Look, connector: &str, now: Duration) -> Look {
+        self.rings.on(self.tinted(look, now), connector, now)
+    }
+
+    /// The monitors with ring colours of their own are these from now on, in
+    /// `over` if at all.
+    pub fn set_rings(&mut self, rings: Vec<Ring>, look: Look, (now, over): (Duration, Duration)) {
+        let look = self.tinted(look, now);
+        let shown = |rings: &Rings, connector: &str| {
+            let look = rings.on(look, connector, now);
+            [look.focus_ring, look.focus_ring_end]
+        };
+        self.rings.set(rings, shown, (now, over));
+    }
+
+    pub fn rings(&self) -> impl Iterator<Item = &Ring> {
+        self.rings.all()
     }
 
     /// The focus went from one window to another.
@@ -201,6 +227,7 @@ impl Fades {
         let focus = self.focus;
         self.glows.retain(|g| now.saturating_sub(g.started) < focus);
         self.tint = self.tint.filter(|t| !t.is_done(now));
+        self.rings.settle(now);
         self.closing.retain(|c| match (over(c.started), c.gone) {
             (true, Gone::Client(window)) => {
                 done.push(window);
@@ -218,7 +245,7 @@ impl Fades {
     /// Whether anything fades.
     pub fn active(&self) -> bool {
         let windows = !self.opening.is_empty() || !self.closing.is_empty();
-        windows || !self.glows.is_empty() || self.tint.is_some()
+        windows || !self.glows.is_empty() || self.tint.is_some() || self.rings.turning()
     }
 }
 

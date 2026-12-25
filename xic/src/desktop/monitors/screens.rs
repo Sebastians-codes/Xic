@@ -6,6 +6,8 @@
 use layout::{MonitorName, Point, Rect};
 
 use crate::config;
+use crate::desktop::fades::Ring;
+use crate::desktop::settings::colour;
 use crate::render::scale;
 
 /// Further out than any monitors reach side by side.
@@ -112,6 +114,24 @@ pub fn show_places(all: &[Put]) -> String {
     }))
 }
 
+/// CONNECTOR@RRGGBB,RRGGBB: the two ends of its ring.
+pub fn read_rings(value: &str) -> Option<Vec<Ring>> {
+    each(value, |connector, what| {
+        let (from, to) = what.split_once(',')?;
+        Some(Ring {
+            connector: connector.to_owned(),
+            colours: [colour(from.trim())?, colour(to.trim())?],
+        })
+    })
+}
+
+pub fn show_rings<'a>(all: impl Iterator<Item = &'a Ring>) -> String {
+    shown(all.map(|r| {
+        let [from, to] = r.colours;
+        format!("{}@{from:06x},{to:06x}", r.connector)
+    }))
+}
+
 /// A monitor's name, or `Some(None)` for the config's.
 pub fn read_primary(value: &str) -> Option<Option<String>> {
     match value {
@@ -196,6 +216,21 @@ mod tests {
         assert_eq!(read_places(&told), Some(all));
         assert_eq!(read_places("auto"), Some(Vec::new()));
         assert_eq!(show_places(&[]), "auto");
+    }
+
+    #[test]
+    fn accepts_ring_colours_of_each_monitor_and_rejects_half_of_them() {
+        let all = read_rings("eDP-1@FF0000, 00ff00;HDMI-A-1@#0a0b0c,0a0b0c");
+        let all = all.expect("both have two");
+        assert_eq!(all[0].colours, [0xff_0000, 0x00_ff00]);
+        let told = show_rings(all.iter());
+        assert_eq!(told, "eDP-1@ff0000,00ff00; HDMI-A-1@0a0b0c,0a0b0c");
+        assert_eq!(read_rings(&told), Some(all));
+        assert_eq!(read_rings("auto"), Some(Vec::new()));
+        for value in ["", "eDP-1", "eDP-1@ff0000", "eDP-1@ff0000,red", "@0,0"] {
+            assert_eq!(read_rings(value), None, "{value:?}");
+        }
+        assert_eq!(read_rings("a@000000,000000;a@000000,000000"), None);
     }
 
     #[test]

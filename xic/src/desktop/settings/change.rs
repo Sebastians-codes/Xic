@@ -2,6 +2,7 @@
 
 use layout::Tune;
 
+use crate::desktop::fades::Ring;
 use crate::desktop::monitors::screens::{Homes, Put};
 use crate::{game as game_mode, night as light};
 
@@ -30,6 +31,8 @@ pub enum Change {
     ClientRingWidth(i32),
     /// RRGGBBAA for clients' rings alone; none is the focus ring's colours.
     ClientRing(Option<u32>),
+    /// The focus ring's colours on the monitors that have their own.
+    Rings(Vec<Ring>),
     CornerRadius(i32),
     LayerCornerRadius(i32),
     ActiveOpacity(f32),

@@ -176,7 +176,7 @@ impl Desktop {
         };
         let style = look::Style {
             dimmed: self.dimmed(),
-            look: &self.look,
+            look: &self.look_on(monitor),
             scale,
         };
         look::build(scene, frozen, digits, bright, &style);

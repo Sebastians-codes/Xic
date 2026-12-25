@@ -62,6 +62,7 @@ struct Now<'a> {
     swipe: (f64, Duration),
     focus_fade: Duration,
     colour_fade: Duration,
+    fades: &'a super::fades::Fades,
     night: &'a Night,
     reopens: bool,
     game: &'a game_mode::Settings,
@@ -361,7 +362,7 @@ fn presets(value: &str) -> Option<Vec<f64>> {
     (shares.len() <= MOST_PRESETS && rising).then_some(shares)
 }
 
-fn colour(value: &str) -> Option<u32> {
+pub(super) fn colour(value: &str) -> Option<u32> {
     let digits = value.strip_prefix('#').unwrap_or(value);
     let hex = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
     u32::from_str_radix(digits, 16).ok().filter(|_| hex)
@@ -434,6 +435,7 @@ impl Desktop {
             Change::FocusRingWidth(width) => self.look.focus_ring_width = width,
             Change::ClientRingWidth(width) => self.look.client_ring_width = width,
             Change::ClientRing(colour) => self.look.client_ring = colour,
+            Change::Rings(rings) => self.set_rings(rings),
             Change::Blur(on) => self.look.blur.on = on,
             Change::BlurPasses(passes) => self.look.blur.passes = passes,
             Change::BlurOffset(offset) => self.look.blur.offset = offset,

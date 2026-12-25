@@ -7,7 +7,8 @@ use std::time::Duration;
 use layout::{Placement, Tune, WindowId};
 
 use super::Desktop;
-use super::fades::Gone;
+use super::fades::{Gone, Ring};
+use super::monitors::Monitor;
 use crate::config;
 use crate::render::scene::{Look, Own, Paint};
 use crate::server::{Order, WindowRef};
@@ -71,6 +72,21 @@ impl Desktop {
         if colours(before) != colours(&self.look) && self.animate && !self.locked {
             self.fades.retint(shown, &self.look, self.now);
         }
+    }
+
+    /// What a monitor is drawn with now.
+    pub(super) fn look_on(&self, monitor: &Monitor) -> Look {
+        let connector = monitor.connector();
+        self.fades.look_on(self.look, connector, self.now)
+    }
+
+    /// The rings of these monitors have colours of their own, and no others.
+    pub(super) fn set_rings(&mut self, rings: Vec<Ring>) {
+        let over = match self.animate && !self.locked {
+            true => self.fades.colours,
+            false => Duration::ZERO,
+        };
+        self.fades.set_rings(rings, self.look, (self.now, over));
     }
 
     pub(super) fn fade_in(&mut self, window: WindowId) {

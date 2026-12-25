@@ -10,7 +10,7 @@ use crate::desktop::recording::Recorded;
 use crate::desktop::switching::shown::{PANEL_RADIUS, edge, panel};
 use crate::render::blur::grown;
 use crate::render::scale;
-use crate::render::scene::{self, Content, Element, Plane, Scene};
+use crate::render::scene::{self, Content, Element, Look, Plane, Scene};
 use crate::server::{ChoiceInfo, Label, WindowRef};
 
 /// How much darker the desktop is around the panel.
@@ -236,7 +236,8 @@ impl Desktop {
         let mut dim = Element::new(Content::Fill, Rect::new(0, 0, size.w, size.h), 0);
         dim.opacity = DIM;
         out.push(dim);
-        let mut blur = self.look.blur;
+        let look = self.look_on(monitor);
+        let mut blur = look.blur;
         blur.on &= self.blur_drawn;
         panel(out, choice.panel, blur);
         let mut outline = Element::new(Content::Border(1), choice.panel, AREA.0);
@@ -251,14 +252,14 @@ impl Desktop {
                 Thing::Window(window) => {
                     self.draw_small(window, ground.size, ground, out, &mut contents);
                 }
-                Thing::Area => self.area(ground, out),
+                Thing::Area => area(ground, &look, out),
                 Thing::Monitor(_) => {}
             }
         }
         if let Some(tile) = choice.marked() {
             let around = grown(tile.picture, RING + APART);
             let radius = RADIUS + RING + APART;
-            out.push(scene::ring(&self.look, around, radius, RING));
+            out.push(scene::ring(&look, around, radius, RING));
         }
         let titles = out.len();
         layers(out);
@@ -277,21 +278,6 @@ impl Desktop {
         }
         let strength = self.dimmed();
         out[from..].iter_mut().for_each(|e| e.opacity *= strength);
-    }
-
-    /// Appends the corners of an area being drawn.
-    fn area(&self, tile: Rect, out: &mut Vec<Element>) {
-        let (w, h) = (tile.size.w, tile.size.h);
-        let at = Rect::new(
-            tile.loc.x + w / INSET,
-            tile.loc.y + h / INSET,
-            w - 2 * (w / INSET),
-            h - 2 * (h / INSET),
-        );
-        let mut fill = Element::new(Content::Fill, at, AREA.0);
-        fill.opacity = AREA.1;
-        out.push(fill);
-        out.push(scene::ring(&self.look, at, 0, 2));
     }
 
     /// Appends the strip under what the shell says of drawing an area.
@@ -331,4 +317,19 @@ fn small(screen: &Scene, into: Rect, radius: i32, out: &mut Vec<Element>) {
             element.corner_radius = radius;
         }
     }
+}
+
+/// Appends the corners of an area being drawn.
+fn area(tile: Rect, look: &Look, out: &mut Vec<Element>) {
+    let (w, h) = (tile.size.w, tile.size.h);
+    let at = Rect::new(
+        tile.loc.x + w / INSET,
+        tile.loc.y + h / INSET,
+        w - 2 * (w / INSET),
+        h - 2 * (h / INSET),
+    );
+    let mut fill = Element::new(Content::Fill, at, AREA.0);
+    fill.opacity = AREA.1;
+    out.push(fill);
+    out.push(scene::ring(look, at, 0, 2));
 }
