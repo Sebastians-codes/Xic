@@ -244,6 +244,25 @@ monitor's identity, so they follow it to another port; a connector only tells
 alike monitors apart. Choices are remembered while xic runs; what is to last goes into
 `config.rs`.
 
+A monitor the config does not know (a stranger) stands in for a missing one of
+the config's and has its workspaces (`Layout::stand_in`); only
+with none does the primary take them in. It goes by which are missing, not by
+who has the workspaces now, so moving one by hand sends no other away.
+
+The setting `modes` gives a display a size and rate. The desktop only holds the
+wishes and what each display offers (`desktop/monitors/modes.rs`, told by
+`Input::Modes` before the plug, so that a recording has it); each turn the tty
+asks for them (`EventLoop::follow_modes`) and the DRM side plans anew
+(`drm/output/plugged.rs`). A display in another mode stays plugged, under its
+number and with its windows, and the kernel is asked whether it would take the
+mode before anything is let go. One it refuses is remembered
+(`Wanted::refused`) and the display goes back to its usual mode by itself
+(`drm/hopeless.rs`). A place is meant for a size (`Monitor::meant`): the
+monitors beside one follow its edge from there. `modes` is the one setting the
+shell may change while the session is locked: xiq only tries a mode and puts
+the one before back unless it is confirmed, which has to work behind the lock
+too, and saved ones hold before the unlock.
+
 A monitor is shown again with nothing new only while a surface its own refresh
 would answer waits for it (`EventLoop::wants_frames`), and what a fullscreen
 window hides waits for nothing: the top layer at once, the background and

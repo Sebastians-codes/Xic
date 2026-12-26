@@ -1,7 +1,9 @@
 use super::super::tests::{fonts, view};
 use super::*;
-use crate::services::compositor::{Backend, CompState, Setting, WinAction, Workspace};
+use crate::services::compositor::{Backend, CompState, ScreenMode, Setting, WinAction, Workspace};
 use crate::ui::render::fb::Rect;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// So many screens as the page shows them, in a row, the first the primary.
 pub(in crate::app::settings) fn sample(n: usize) -> PageView {
@@ -10,9 +12,33 @@ pub(in crate::app::settings) fn sample(n: usize) -> PageView {
     let outs = sizes[..n].iter().enumerate().map(|(k, &(px, rate))| {
         let at = MonRect { x, y: 0, w: px.0, h: px.1 };
         x += px.0 as i32;
-        One { named: Named { connector: format!("OUT-{k}"), key: format!("Make {k}") }, px, rate, at, scale: 120, primary: k == 0, shot: None }
+        One { named: Named { connector: format!("OUT-{k}"), key: format!("Make {k}") }, px, rate, at, scale: 120, primary: k == 0, modes: many(k, px, rate), shot: None }
     });
-    PageView { outs: outs.collect(), able: true, changed: true, workspaces: (0..10).map(|k| ((k + 1).to_string(), Some(k * n / 10))).collect(), held: None }
+    let trial = Some(modes::Tried { screen: 0, size: sizes[0].0, rate: sizes[0].1, left: 15, there: true });
+    PageView {
+        outs: outs.collect(),
+        able: true,
+        moded: true,
+        trial,
+        changed: true,
+        workspaces: (0..10).map(|k| ((k + 1).to_string(), Some(k * n / 10))).collect(),
+        held: None,
+    }
+}
+
+/// As much as a monitor offers: the first more sizes than go on one line, the
+/// second more rates, the third its own alone, and the last nothing.
+fn many(k: usize, own: (u32, u32), rate: i32) -> Vec<ScreenMode> {
+    let mode = |size, rate, first| ScreenMode { size, rate, current: first, usual: first };
+    let more: Vec<_> = match k {
+        0 => [(1920, 1200), (1920, 1080), (1680, 1050), (1600, 900), (1440, 900), (1280, 1024), (1280, 960), (1280, 720), (1024, 768), (800, 600), (720, 576), (640, 480)]
+            .map(|size| mode(size, 60_000, false))
+            .to_vec(),
+        1 => [239_760, 165_000, 143_981, 120_000, 119_880, 100_000, 74_973, 59_940, 50_000, 30_000, 29_970, 25_000, 24_000, 23_976].map(|rate| mode(own, rate, false)).to_vec(),
+        2 => Vec::new(),
+        _ => return Vec::new(),
+    };
+    std::iter::once(mode(own, rate, true)).chain(more).collect()
 }
 
 fn drawn(v: &View, anim: &SetAnim) -> (Vec<Item>, Vec<Hit>) {
@@ -63,6 +89,24 @@ fn a_rate_is_said_as_it_is_known() {
 }
 
 #[test]
+fn sizes_and_rates_are_offered_where_there_are_any() {
+    let offers = |v: &View| {
+        let f = fonts();
+        let rows = super::super::shell::page(v, PAGE_SCREENS, None, (&f, &SetAnim::default()), 300);
+        let has = |act: Act| rows.hits.iter().any(|h| h.target == act.target());
+        (has(Act::ScreenSize(0)), has(Act::ScreenRate(0)), has(Act::ScreenKeep))
+    };
+    let on = |sel, moded| {
+        let screens = PageView { moded, ..sample(4) };
+        View { page: PAGE_SCREENS, sel, room: 4000, screens, xic: Some(Vec::new()), ..view(4) }
+    };
+    assert_eq!(offers(&on(0, true)), (true, true, true));
+    assert_eq!(offers(&on(1, true)), (true, true, false), "the first one is on trial");
+    assert_eq!(offers(&on(3, true)), (false, false, false), "it can have no other");
+    assert_eq!(offers(&on(0, false)), (false, false, false), "an older xic");
+}
+
+#[test]
 fn an_xic_that_cannot_be_told_is_not_asked() {
     let v = View { page: PAGE_SCREENS, screens: PageView::default(), xic: Some(Vec::new()), ..view(1) };
     let (_, hits) = drawn(&v, &SetAnim::default());
@@ -75,6 +119,15 @@ struct Xic {
     settings: Vec<Setting>,
     kept: Vec<String>,
     state: CompState,
+    /// What it was sent for now only, and what HDMI-A-1 offers.
+    sent: Rc<RefCell<Vec<String>>>,
+    modes: Vec<ScreenMode>,
+}
+
+/// One that has these settings, `placed` if it keeps where the screens are.
+pub(super) fn xic(settings: Vec<Setting>, sent: Rc<RefCell<Vec<String>>>, modes: Vec<ScreenMode>, placed: bool) -> Box<dyn Backend> {
+    let kept = if placed { vec!["screens".into()] } else { Vec::new() };
+    Box::new(Xic { settings, kept, sent, modes, ..Default::default() })
 }
 
 impl Backend for Xic {
@@ -96,6 +149,12 @@ impl Backend for Xic {
     fn settings(&self) -> &[Setting] {
         &self.settings
     }
+    fn set_setting(&self, name: &str, value: &str) {
+        self.sent.borrow_mut().push(format!("{name}={value}"));
+    }
+    fn modes(&self, output: &str) -> &[ScreenMode] {
+        if output == "HDMI-A-1" { &self.modes } else { &[] }
+    }
     fn keeps(&self, name: &str) -> bool {
         self.kept.iter().any(|k| k == name)
     }
@@ -111,6 +170,11 @@ impl Backend for Xic {
 
 /// The page on a laptop with a monitor to its left.
 fn desk() -> AppState {
+    desk_with(Default::default(), Vec::new())
+}
+
+/// The same with what that monitor offers, and who hears what xic is sent.
+pub(super) fn desk_with(sent: Rc<RefCell<Vec<String>>>, modes: Vec<ScreenMode>) -> AppState {
     let mut app = super::super::tests::one_monitor();
     let two = Out::new(app.outs[0].output.clone());
     app.outs.push(two);
@@ -120,8 +184,7 @@ fn desk() -> AppState {
         (o.geom_w, o.geom_h, o.logical, o.lies, o.rate) = (px.0, px.1, px, lies, 60_000);
     }
     let auto = |name: &str| Setting { name: name.into(), value: "auto".into(), takes: String::new(), shape: "text".into(), default: Some("auto".into()), kept: false };
-    let settings = ["screens", "primary", "workspaces"].map(auto).to_vec();
-    app.backend = Some(Box::new(Xic { settings, ..Default::default() }));
+    app.backend = Some(xic(OURS.map(auto).to_vec(), sent, modes, false));
     app.model.comp.workspaces = [(1, "eDP-2"), (2, "eDP-2"), (6, "HDMI-A-1")]
         .map(|(id, output)| Workspace { id, idx: id, name: id.to_string(), output: output.into(), active: false, urgent: false })
         .to_vec();
@@ -129,7 +192,7 @@ fn desk() -> AppState {
     app
 }
 
-fn value(app: &AppState, name: &str) -> String {
+pub(super) fn value(app: &AppState, name: &str) -> String {
     app.backend.as_ref().unwrap().settings().iter().find(|s| s.name == name).unwrap().value.clone()
 }
 

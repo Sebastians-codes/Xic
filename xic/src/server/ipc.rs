@@ -1,13 +1,17 @@
 //! What xic's shell is told of the state, and what it asked that the loop
 //! must answer: the server's side of `xic_shell_v1`.
 
-use std::time::Duration;
+use layout::{Point, Size};
+use wire::proto::xic_shell_v1::{ev, label_kind, mode_state};
 
-use layout::{Point, Rect, Size};
-use wire::proto::xic_shell_v1::{ev, label_kind};
-
-use super::{ClientId, Cx, Data, Fault, Server, WindowRef};
+use super::{ClientId, Cx, Data, Fault, Server};
 use crate::shell::Kind;
+
+mod info;
+
+pub use info::{
+    CardsInfo, ChoiceInfo, Label, ModesInfo, SettingInfo, Snapshot, WindowInfo, WorkspaceInfo,
+};
 
 /// The versions of `xic_shell_v1` that tell of the lock, and of settings.
 const LOCKED_SINCE: u32 = 2;
@@ -30,43 +34,13 @@ const SHARE_SINCE: u32 = 11;
 const SOUND_SINCE: u32 = 12;
 /// And of keys of the shell's own.
 const KEY_SINCE: u32 = 13;
+/// And of the sizes and rates its outputs offer.
+const MODES_SINCE: u32 = 14;
 /// The `floating` bit of its `window_state`.
 const FLOATING: u32 = 4;
 
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
-
-/// A workspace as the shell is to see it. Its number is its place in the
-/// list, from 1.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct WorkspaceInfo {
-    pub name: String,
-    pub output: String,
-    pub state: u32,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct WindowInfo {
-    pub number: u32,
-    /// Whose, for its title; `None` for a window of xic's own.
-    pub client: Option<WindowRef>,
-    pub workspace: u32,
-    pub state: u32,
-    pub app_id: String,
-    pub title: String,
-    /// Where it lies on its output, if it floats.
-    pub place: Option<Rect>,
-}
-
-/// A setting as the shell is told of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingInfo {
-    pub name: &'static str,
-    pub value: String,
-    pub default: String,
-    pub takes: &'static str,
-    pub shape: &'static str,
-}
 
 /// A setting the shell asked to be changed.
 #[derive(Debug)]
@@ -75,66 +49,6 @@ pub struct Asked {
     pub object: u32,
     pub name: String,
     pub value: String,
-}
-
-/// Alt+Tab's cards as the shell is told of them.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct CardsInfo {
-    /// They are the windows of a resting overview, in rows, not cards.
-    pub overview: bool,
-    /// The connector of their monitor; empty while there are none.
-    pub output: String,
-    /// The number of the window chosen.
-    pub chosen: u32,
-    /// The windows, from left to right, and where on the monitor their icons
-    /// and titles go.
-    pub titles: Vec<(u32, Rect)>,
-}
-
-/// What the shell is to write on the panel that asks what to record or share.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Label {
-    Question,
-    /// The same of sharing, with the app of this id if it is known.
-    Share(String),
-    Screens,
-    Windows,
-    /// The monitor of this connector.
-    Screen(String),
-    Area,
-    /// What stands for sound alone.
-    Sound,
-    /// The window of this number.
-    Window(u32),
-    /// How an area is drawn, while one is.
-    Hint,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ChoiceInfo {
-    /// The connector of its monitor; empty while nothing is asked.
-    pub output: String,
-    pub labels: Vec<(Label, Rect)>,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Snapshot {
-    pub workspaces: Vec<WorkspaceInfo>,
-    /// Oldest first.
-    pub windows: Vec<WindowInfo>,
-    pub focused_output: String,
-    /// The screen is locked and has been seen to be.
-    pub locked: bool,
-    /// A game is played: notifications are to stay quiet.
-    pub quiet: bool,
-    /// Since when something is recorded, and the time it is.
-    pub recording: Option<Duration>,
-    pub now: Duration,
-    pub cards: CardsInfo,
-    pub choice: ChoiceInfo,
-    pub settings: Vec<SettingInfo>,
-    /// Counts the changes of the settings, as of when they were written.
-    pub settings_version: u64,
 }
 
 /// A bound `xic_shell_v1`.
@@ -309,6 +223,34 @@ fn tell_choice(
     Ok(true)
 }
 
+/// Sends what the outputs offer, of each whose modes are not `old`'s; whether
+/// there was one.
+fn tell_modes(
+    cx: &mut Cx<'_>,
+    object: u32,
+    now: &[ModesInfo],
+    old: Option<&[ModesInfo]>,
+) -> Result<bool, Fault> {
+    let known = |info: &ModesInfo| old.is_some_and(|old| old.contains(info));
+    let mut news = false;
+    for info in now.iter().filter(|info| !known(info)) {
+        news = true;
+        cx.send(object, |out| ev::modes(out, object, &info.output))?;
+        for mode in &info.modes {
+            let marks = [
+                (mode.current, mode_state::CURRENT),
+                (mode.usual, mode_state::USUAL),
+            ];
+            let state = marks.iter().filter(|m| m.0).fold(0, |all, m| all | m.1);
+            let refresh = mode.refresh.cast_signed();
+            cx.send(object, |out| {
+                ev::mode(out, object, mode.size.w, mode.size.h, refresh, state)
+            })?;
+        }
+    }
+    Ok(news)
+}
+
 /// What changed of the windows: each one's event, its place if it floats,
 /// and those that are gone. A place that changed alone is told alone, as
 /// one is at every picture of a drag.
@@ -413,6 +355,9 @@ fn tell(cx: &mut Cx<'_>, object: u32, now: &Snapshot, old: Option<&Snapshot>) ->
     }
     if version >= RECORDING_SINCE {
         news |= tell_choice(cx, (object, version), &now.choice, old.map(|o| &o.choice))?;
+    }
+    if version >= MODES_SINCE {
+        news |= tell_modes(cx, object, &now.modes, old.map(|o| &o.modes[..]))?;
     }
     match news {
         true => cx.send(object, |out| ev::done(out, object)),

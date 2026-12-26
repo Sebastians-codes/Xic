@@ -4,11 +4,14 @@
 #![cfg(feature = "hw")]
 
 use layout::Size;
+use xic::backend::drm::atomic::Request;
 use xic::backend::drm::dumb::{ARGB8888, Dumb};
-use xic::backend::drm::{Drm, XRGB8888, choose, plan, scanout, uapi};
+use xic::backend::drm::plan::Wanted;
+use xic::backend::drm::{Drm, Hotplug, XRGB8888, choose, plan, scanout, uapi};
 use xic::backend::drm_node::DrmNode;
 use xic::desktop::Options;
 use xic::event_loop::EventLoop;
+use xic::modes::Wish;
 use xic::render::vulkan::Renderer;
 use xic::server::Settings;
 
@@ -180,9 +183,82 @@ fn accepts_closing_a_framebuffer_and_rejects_closing_it_twice() {
     buffer.leave(&card);
 }
 
+/// Only asks: nothing is set.
+#[test]
+fn every_display_lists_its_modes_with_the_one_it_is_to_have_among_them() {
+    let (path, card, plans) = plan::find(None, None).expect("a card with a display");
+    for plan in &plans {
+        println!("{} on {}:", plan.id, path.display());
+        for mode in &plan.modes {
+            let hertz = f64::from(mode.refresh) / 1000.0;
+            println!("  {}x{} {hertz} {}", mode.size.w, mode.size.h, mode.usual);
+        }
+        let marked = plan.modes.iter().filter(|m| m.current && m.usual);
+        assert_eq!(marked.count(), 1, "nobody chose anything");
+        assert!(!plan.chosen());
+    }
+    // Every one listed is the one planned once it is wished for.
+    let plan = &plans[0];
+    for mode in &plan.modes {
+        let wish = Wish {
+            name: plan.id.to_string(),
+            size: mode.size,
+            refresh: Some(mode.refresh),
+        };
+        let wanted = Wanted {
+            wishes: vec![wish],
+            ..Wanted::default()
+        };
+        let found = plan::plans(&card, None, &[], &wanted, false).expect("the card answers");
+        let same = found
+            .iter()
+            .find(|p| p.name == plan.name)
+            .expect("it is there");
+        let current = same.modes.iter().find(|m| m.current).expect("it has one");
+        assert_eq!((current.size, current.refresh), (mode.size, mode.refresh));
+    }
+}
+
 #[test]
 fn rejects_a_connector_this_machine_does_not_have() {
     assert!(plan::find(None, Some("DP-99")).is_err());
+}
+
+/// While another session holds the display, whose kernel then refuses what
+/// this would commit; else nothing is tried.
+#[test]
+fn a_display_changes_its_mode_in_place_and_goes_back() {
+    let (path, card, plans) = plan::find(None, None).expect("a card with a display");
+    let asked = card.commit(&Request::default(), uapi::ATOMIC_TEST_ONLY, 0);
+    let refused = asked.err().and_then(|e| e.raw_os_error());
+    if refused != Some(libc::EACCES) {
+        println!("the display is nobody's: not tried ({refused:?})");
+        return;
+    }
+    let plan = plans[0].clone();
+    let other = plan.modes.iter().find(|m| !m.usual && m.size.w >= 640);
+    let Some(other) = other.copied() else {
+        println!("{} has one mode only", plan.name);
+        return;
+    };
+    let mut drm = Drm::new((&path, card, plans), None, None, None).expect("the displays");
+    let mut change = |wishes| drm.want_modes(wishes).expect("the card answers");
+    let shown = |changed: Vec<Hotplug>| match &changed[..] {
+        [Hotplug::Here(shown)] => (shown.number, shown.size, shown.refresh),
+        other => panic!("not one display changed: {other:?}"),
+    };
+    let wish = |refresh| Wish {
+        name: plan.name.clone(),
+        size: other.size,
+        refresh: Some(refresh),
+    };
+    let there = shown(change(vec![wish(other.refresh)]));
+    assert_eq!(there, (0, other.size, u64::from(other.refresh)));
+    assert!(change(vec![wish(other.refresh)]).is_empty(), "it has that");
+    let back = shown(change(Vec::new()));
+    let usual = plan.modes.iter().find(|m| m.usual).expect("it has one");
+    assert_eq!(back, (0, usual.size, u64::from(usual.refresh)));
+    assert!(change(vec![wish(1)]).is_empty(), "no display has that");
 }
 
 /// No turn of the loop, so nothing is ever committed.

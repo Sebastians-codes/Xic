@@ -16,7 +16,8 @@ pub struct WorkspaceDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub workspaces: Vec<WorkspaceDecl>,
-    /// Hosts the workspaces whose own monitor is missing.
+    /// Hosts the workspaces whose own monitor is missing, with no monitor
+    /// that is none of these to stand in for it.
     pub primary: Option<MonitorId>,
     /// The connector that tells it from others alike.
     pub primary_on: Option<String>,

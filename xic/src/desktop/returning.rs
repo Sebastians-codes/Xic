@@ -144,11 +144,11 @@ mod tests {
         (desktop, names)
     }
 
-    /// Workspaces 4 and 5 on this monitor, which shows 5; 1 in front.
+    /// Workspaces 4 and 6 on this monitor, which shows 6; 1 in front.
     fn session(names: &[String], on: &str) -> Session {
         Session {
-            shown: vec![(id(on), names[5].clone())],
-            homes: vec![(names[4].clone(), id(on)), (names[5].clone(), id(on))],
+            shown: vec![(id(on), names[6].clone())],
+            homes: vec![(names[4].clone(), id(on)), (names[6].clone(), id(on))],
             focus: Some(names[1].clone()),
             ..Session::default()
         }
@@ -159,10 +159,10 @@ mod tests {
         let (mut desktop, names) = two();
         desktop.reopen(&session(&names, "7"));
         let layout = &desktop.layout;
-        for at in [4, 5] {
+        for at in [4, 6] {
             assert_eq!(layout.workspace_monitor(WorkspaceId(at)), Some(&id("7")));
         }
-        assert!(layout.shown().any(|w| w == WorkspaceId(5)));
+        assert!(layout.shown().any(|w| w == WorkspaceId(6)));
         assert_eq!(layout.current_workspace(), WorkspaceId(1));
     }
 
@@ -177,7 +177,7 @@ mod tests {
         let before = homes(&desktop);
         desktop.reopen(&session(&names, "gone"));
         assert_eq!(homes(&desktop), before);
-        assert!(!desktop.layout.shown().any(|w| w == WorkspaceId(5)));
+        assert!(!desktop.layout.shown().any(|w| w == WorkspaceId(6)));
         assert_eq!(desktop.layout.current_workspace(), WorkspaceId(1));
     }
 }

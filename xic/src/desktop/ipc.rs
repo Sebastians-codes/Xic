@@ -4,6 +4,7 @@
 use layout::{Action, Rect, WindowId, WorkspaceId};
 
 use super::Desktop;
+use super::settings::Change;
 use crate::handlers::xic_shell_v1;
 use crate::input::bindings::Spawn;
 use crate::server::{Order, ShellWish, Snapshot, WindowInfo, WorkspaceInfo};
@@ -73,6 +74,7 @@ impl Desktop {
         self.write_cards(&mut into.cards);
         self.write_choice(&mut into.choice);
         self.write_settings(into);
+        self.write_modes(into);
     }
 
     /// Where a floating window rests, from its output's corner.
@@ -101,10 +103,13 @@ impl Desktop {
     }
 
     /// Does what the shell asked to have set; `Err` says why it means
-    /// nothing. A locked session is left as it is.
+    /// nothing. A locked session is left as it is, but for the sizes and rates
+    /// of its displays: one that shows nothing in what was just chosen has to
+    /// go back also behind the lock, and what was chosen for good is set as
+    /// the session starts, which is locked, and not as it is unlocked.
     pub fn shell_set(&mut self, name: &str, value: &str) -> Result<(), String> {
         let change = self.read_setting(name, value)?;
-        if !self.locked {
+        if !self.locked || matches!(change, Change::Modes(_)) {
             self.change(change);
         }
         Ok(())

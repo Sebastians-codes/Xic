@@ -117,7 +117,7 @@ const GROUPS: [Group; 11] = [
 /// Those that other pages see to: the night light, the screens, and
 /// Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 10] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "primary", "workspaces"];
+const ELSEWHERE: [&str; 11] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || BORDER.contains(&name) || name == FADE

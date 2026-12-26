@@ -2,6 +2,7 @@ use super::event::MOST_PIXELS;
 use super::*;
 use crate::desktop::Plug;
 use crate::input::touchpad::Gesture;
+use crate::modes::Mode;
 use crate::server::HostDrag;
 use crate::server::{Answer, Motion};
 use crate::surface::dmabuf::Offered;
@@ -146,6 +147,7 @@ fn every_record() -> Vec<Record<'static>> {
         },
         Record::Plug(Box::new(plugged())),
         Record::Unplug(3),
+        offered(),
         Record::Cover,
         Record::Proxy { number: 1 },
     ]);
@@ -252,6 +254,40 @@ fn damaged_files_never_panic() {
             bad[at] = value;
             let _ = parse(&bad);
         }
+    }
+}
+
+fn offered() -> Record<'static> {
+    let mode = Mode {
+        size: Size { w: 1920, h: 1080 },
+        refresh: 143_981,
+        current: true,
+        usual: false,
+    };
+    let usual = Mode {
+        refresh: 60_000,
+        current: false,
+        usual: true,
+        ..mode
+    };
+    Record::Modes {
+        monitor: 3,
+        modes: vec![mode, usual],
+    }
+}
+
+#[test]
+fn accepts_modes_a_display_can_have_and_rejects_others() {
+    assert!(parse(&file(&[offered()])).is_ok());
+    let spoiled: [fn(&mut Mode); 3] =
+        [|m| m.size.w = 0, |m| m.size.h = i32::MAX, |m| m.refresh = 0];
+    for spoil in spoiled {
+        let Record::Modes { monitor, mut modes } = offered() else {
+            unreachable!("it is of modes");
+        };
+        spoil(&mut modes[1]);
+        let bad = file(&[Record::Modes { monitor, modes }]);
+        assert_eq!(parse(&bad).err(), Some(Error::Corrupt(1)));
     }
 }
 

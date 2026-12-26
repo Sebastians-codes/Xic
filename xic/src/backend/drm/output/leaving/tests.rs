@@ -10,6 +10,8 @@ fn display(connector: u32) -> Plan {
         id: MonitorId::new("make", "model", ""),
         internal: false,
         mode: ModeInfo::default(),
+        usual: ModeInfo::default(),
+        modes: Vec::new(),
         feed: Feed {
             connector,
             crtc: 0,

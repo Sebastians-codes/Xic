@@ -459,6 +459,7 @@ impl Desktop {
                 return;
             }
             Change::Screens(places) => return self.set_places(places),
+            Change::Modes(wishes) => return self.set_modes(wishes),
             Change::Primary(name) => return self.set_primary(name),
             Change::Workspaces(homes) => return self.set_homes(homes),
             Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,

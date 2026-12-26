@@ -7,6 +7,7 @@ use layout::{Action, MonitorId, MonitorName, Point, Rect, Tune, WorkspaceId};
 use super::screens::{self, Homes, Put};
 use super::{Desktop, Monitor, Monitors};
 use crate::config;
+use crate::modes::Wish;
 
 /// What the user chose of the monitors. Nothing is as the config has it.
 #[derive(Debug, Default)]
@@ -14,6 +15,8 @@ pub(in crate::desktop) struct Screens {
     pub places: Vec<Put>,
     pub primary: Option<String>,
     pub homes: Vec<Homes>,
+    /// The sizes and rates wanted of them.
+    pub wishes: Vec<Wish>,
     /// Where `homes` last brought each workspace: one that a key takes
     /// elsewhere stays there.
     brought: [Option<MonitorName>; config::WORKSPACES.len()],
@@ -56,10 +59,22 @@ impl Desktop {
         last.map_or(Point::default(), screens::beside)
     }
 
+    /// Where the backend put monitor `number`, if it is this one.
+    pub fn given_place(&self, number: u32, name: &MonitorName) -> Option<Point> {
+        let monitor = self.monitors.get(number).filter(|m| m.there())?;
+        (monitor.name == *name).then_some(monitor.given.0)
+    }
+
     /// Puts the monitors where these say, each at its scale; those not named
     /// where their backend would have them, or beside.
     pub fn set_places(&mut self, places: Vec<Put>) {
         self.monitors.screens.places = places;
+        // For the sizes they are to have: a display may yet have to be set.
+        for at in 0..self.monitors.list.len() {
+            let wanted = self.monitors.wanted_size(self.monitors.list[at].number);
+            let monitor = &mut self.monitors.list[at];
+            monitor.said = wanted.unwrap_or(monitor.window);
+        }
         self.monitors.chosen.forget_own();
         for at in 0..self.monitors.list.len() {
             self.rescale(at);
@@ -102,12 +117,17 @@ impl Desktop {
         self.follow_screens();
     }
 
-    /// Notes where each monitor was meant to be, and for which scale.
+    /// Notes where each monitor was meant to be, and for which size and scale.
     fn put_all(&mut self) {
         let monitors = &mut self.monitors;
-        for monitor in &mut monitors.list {
+        for at in 0..monitors.list.len() {
+            let usual = monitors.usual_size(monitors.list[at].number);
+            let monitor = &mut monitors.list[at];
+            let (home, base) = monitor.given;
+            let given = (home, base, usual.unwrap_or(monitor.window));
             let put = monitors.screens.place(&monitor.name);
-            (monitor.home, monitor.base) = put.map_or(monitor.given, |p| (p.at, p.scale));
+            let put = put.map(|p| (p.at, p.scale, monitor.said));
+            (monitor.home, monitor.base, monitor.meant) = put.unwrap_or(given);
         }
         if monitors.screens.places.is_empty() {
             return;

@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="13">
+  <interface name="xic_shell_v1" version="14">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -322,6 +322,30 @@
         told at once, by itself, and never on binding.
       </description>
       <arg name="key" type="string"/>
+    </event>
+
+    <enum name="mode_state" bitfield="true" since="14">
+      <entry name="current" value="1" summary="the output has it now"/>
+      <entry name="usual" value="2" summary="the output has it while none is chosen"/>
+    </enum>
+
+    <event name="modes" since="14">
+      <description summary="what sizes and rates an output offers">
+        A mode event follows for each: these are all it offers now, whatever
+        was told before. An output that can have no other than it has, as a
+        window on another desktop, is told of with none. Told of every output
+        on binding, then of one as it comes or changes, in the batches with
+        the rest. The setting modes chooses among them.
+      </description>
+      <arg name="output" type="string"/>
+    </event>
+
+    <event name="mode" since="14">
+      <description summary="a size and rate of the output just named"/>
+      <arg name="width" type="int" summary="in its own pixels"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh" type="int" summary="in thousandths of a hertz"/>
+      <arg name="state" type="uint" enum="mode_state"/>
     </event>
   </interface>
 </protocol>

@@ -5,6 +5,7 @@ use layout::{MonitorId, Point, Size};
 use super::event::{MOST_PIXELS, event, put_event};
 use super::{Bytes, Record, put_text, put32, text};
 use crate::desktop::Plug;
+use crate::modes::{self, Mode};
 use crate::render::scale;
 
 pub(super) fn put_event_of(out: &mut Vec<u8>, monitor: u32, of: crate::backend::Event) {
@@ -65,5 +66,44 @@ pub(super) fn plug<'a>(body: &mut Bytes<'_>) -> Option<Record<'a>> {
     })))
 }
 
+pub(super) fn put_modes(out: &mut Vec<u8>, monitor: u32, modes: &[Mode]) {
+    out.push(28);
+    put32(out, monitor);
+    put32(out, modes.len() as u32);
+    for mode in modes {
+        put32(out, mode.size.w.cast_unsigned());
+        put32(out, mode.size.h.cast_unsigned());
+        put32(out, mode.refresh);
+        put32(out, u32::from(mode.current) | u32::from(mode.usual) << 1);
+    }
+}
+
+pub(super) fn modes<'a>(body: &mut Bytes<'_>) -> Option<Record<'a>> {
+    let monitor = body.u32()?;
+    let count = body.u32().filter(|&n| n as usize <= modes::MOST)?;
+    let side = |v: i32| (1..=modes::MOST_SIDE).contains(&v).then_some(v);
+    let mut all = Vec::new();
+    for _ in 0..count {
+        let size = Size {
+            w: side(body.i32()?)?,
+            h: side(body.i32()?)?,
+        };
+        let refresh = body.u32().filter(|r| (1..=MOST_RATE).contains(r))?;
+        let marks = body.u32().filter(|&m| m <= 3)?;
+        all.push(Mode {
+            size,
+            refresh,
+            current: marks & 1 != 0,
+            usual: marks & 2 != 0,
+        });
+    }
+    Some(Record::Modes {
+        monitor,
+        modes: all,
+    })
+}
+
+/// No display refreshes this often, in mHz.
+const MOST_RATE: u32 = i32::MAX.cast_unsigned();
 /// The farthest from the first monitor a recording may put one.
 const MOST_PLACE: i32 = 1 << 20;

@@ -16,7 +16,9 @@ the M2 layout spec and the default `config.rs`.
 - **Empty workspaces still exist** (so `Mod+7` always works) but the bar
   only shows them if xiq decides to.
 - **When a monitor is missing,** its workspaces live on a connected monitor
-  (the primary) and go home when it comes back, with their windows.
+  and go home when it comes back, with their windows: on one that the config
+  does not know, if there is one, so that any monitor plugged in has some, else
+  on the primary. Two missing and two unknown: each stands in for one.
 - **Moving a workspace to another monitor** is a built-in action (replaces
   `ws-move.py`). `Mod+<n>` focuses workspace n wherever it lives, moving
   keyboard focus to that monitor.
@@ -499,15 +501,23 @@ window in the scratchpad, where a click on it brings the window.
 
 ### Arranging them
 
-- Those are what xic starts with. Three settings change them, each `auto` for
-  that; xiq has a page for them and keeps them, as xic does not.
+- Those are what xic starts with; a display not listed here gets the mode it
+  prefers, and stands right of the others. Four settings change all that, each
+  `auto` for it; xiq has a page for them and keeps them, as xic does not.
 - `screens` puts each monitor somewhere at a scale, as `eDP-2@0,0*1;
   HDMI-A-1@2560,0*1`, in logical pixels. None ever lies over another: one that
   would, or that is not named, goes right of the others. The pointer stays
   where it is on its monitor.
+- `modes` gives a monitor a size and rate, as `HDMI-A-1@1920x1080:143.981`;
+  without a rate it is the fastest of that size. One the display does not
+  offer, or refuses, leaves it at its usual one. Windows and workspaces stay
+  on it, and the monitors beside it follow its edge. xiq offers what the
+  display does and only tries one: unless that is confirmed within 15 s, the
+  one before is back, also with the panel closed or the session locked.
 - `primary` names the primary monitor: it takes in the workspaces of one that
-  is missing, and a session in which nothing was opened yet starts there, the
-  pointer in its middle. If it is not there, the config's or the first is it.
+  is missing if no unknown one does, and a session in which nothing was opened
+  yet starts there, the pointer in its middle. If it is not there, the config's
+  or the first is it.
 - `workspaces` gives workspaces to monitors, as `HDMI-A-1@1,2,3`; the others
   stay where the config has them. One that a key moves stays where it went
   until the setting or its monitor changes.

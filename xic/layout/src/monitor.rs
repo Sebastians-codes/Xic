@@ -123,13 +123,48 @@ impl Layout {
             .or_else(|| (!self.monitors.is_empty()).then_some(0))
     }
 
-    /// The monitor a workspace lives on now: its home, or the primary while
-    /// that is missing. `None` only with no monitor connected.
+    /// Whether the config gives workspaces to a monitor of this identity.
+    fn declared(&self, id: &MonitorId) -> bool {
+        let mut all = self.config.workspaces.iter();
+        all.any(|w| w.monitor.as_ref() == Some(id))
+    }
+
+    /// The monitor that has the workspaces of `home` while that is missing:
+    /// one the config does not know, which would have none. The first of the
+    /// config's that is missing has the first of those stand in for it, the
+    /// primary before the others. By the config's homes, not by who hosts
+    /// what now: a workspace moved to such a monitor would else send the ones
+    /// it has away.
+    fn stand_in(&self, home: &MonitorId) -> Option<usize> {
+        let strange = |&i: &usize| !self.declared(&self.monitors[i].info.id);
+        let all = 0..self.monitors.len();
+        let first = self.primary_index().filter(strange);
+        let others = all.filter(strange).filter(|&i| Some(i) != first);
+        let mut strangers = first.into_iter().chain(others).peekable();
+        strangers.peek()?;
+        let homes = || {
+            let all = self.config.workspaces.iter();
+            all.filter_map(|w| w.monitor.as_ref())
+        };
+        let anew = |&(at, id): &(usize, &MonitorId)| !homes().take(at).any(|h| h == id);
+        let mut missing = homes()
+            .enumerate()
+            .filter(anew)
+            .filter(|(_, id)| self.sharing(id).next().is_none());
+        strangers.nth(missing.position(|(_, id)| id == home)?)
+    }
+
+    /// The monitor a workspace lives on now: its home, while that is missing
+    /// the one standing in for it, or else the primary. `None` only with no
+    /// monitor connected.
     pub(crate) fn host_index(&self, ws: WorkspaceId) -> Option<usize> {
         let strip = self.workspaces.get(ws.0)?;
         let home = strip.home.as_ref();
-        home.and_then(|id| self.preferred(id, strip.tie.as_deref()))
-            .or_else(|| self.primary_index())
+        home.and_then(|id| {
+            let there = self.preferred(id, strip.tie.as_deref());
+            there.or_else(|| self.stand_in(id))
+        })
+        .or_else(|| self.primary_index())
     }
 
     pub(crate) fn screen(&self, monitor: usize) -> Screen<'_> {

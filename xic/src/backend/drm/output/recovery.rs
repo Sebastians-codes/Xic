@@ -1,7 +1,7 @@
 //! Committing what the GPU drew, and what is done about a display whose
-//! commits the kernel refuses: tried again with a mode set, and in the end
-//! left alone, as long as another shows. With none that does, that is the
-//! end.
+//! commits the kernel refuses: tried again with a mode set, then in its usual
+//! mode if the user chose it another, and in the end left alone, as long as
+//! another shows. With none that does, that is the end.
 
 use std::io;
 use std::time::Duration;
@@ -9,6 +9,7 @@ use std::time::Duration;
 use super::{Drm, RETRY};
 use crate::backend::Event;
 use crate::backend::drm::atomic::{Pipe, Request};
+use crate::backend::drm::hopeless::{self, Display, Verdict};
 use crate::backend::drm::lit;
 use crate::backend::drm::plan::{self, Plan};
 use crate::backend::drm::screen::{Screen, failed, named};
@@ -66,15 +67,31 @@ impl Drm {
         if !self.screens.iter().any(|s| s.flips.hopeless()) {
             return Ok(());
         }
-        if self.screens.iter().all(|s| s.flips.hopeless()) {
-            return Err(failed("no display takes a picture", "commits are refused"));
-        }
-        for screen in self.screens.iter().filter(|s| s.flips.hopeless()) {
+        let seen = |s: &Screen| Display {
+            hopeless: s.flips.hopeless(),
+            chosen: s.plan.chosen(),
+        };
+        for screen in &self.screens {
             let connector = screen.plan.pipe.connector;
-            if !self.given_up.contains(&connector) {
-                crate::log!(Level::Error, "giving up on {}", screen.way());
-                self.given_up.push(connector);
-                self.replug = true;
+            match hopeless::judge(seen(screen), self.screens.iter().map(seen)) {
+                Verdict::Fine => {}
+                Verdict::End => {
+                    return Err(failed("no display takes a picture", "commits are refused"));
+                }
+                Verdict::Back => {
+                    let mode = (connector, screen.plan.mode);
+                    if !self.wanted.refused.contains(&mode) {
+                        crate::log!(Level::Error, "back to its usual mode: {}", screen.way());
+                        self.wanted.refused.push(mode);
+                        self.replug = true;
+                    }
+                }
+                Verdict::Leave if self.given_up.contains(&connector) => {}
+                Verdict::Leave => {
+                    crate::log!(Level::Error, "giving up on {}", screen.way());
+                    self.given_up.push(connector);
+                    self.replug = true;
+                }
             }
         }
         Ok(())
@@ -151,6 +168,23 @@ impl Drm {
                     }
                 }
             }
+        }
+    }
+
+    /// Asks the kernel, changing nothing, whether `screen`, made for a display
+    /// that shows in another mode, could take its place.
+    pub(super) fn would_take(&self, screen: &Screen) -> io::Result<()> {
+        // It has the way of the one it is to follow.
+        let all: Vec<Pipe> = self.screens.iter().map(|s| s.plan.pipe).collect();
+        match self.try_modesets(std::iter::once(screen), &all, false) {
+            // No answer to the question: the display was just taken from us,
+            // or a flip is on its way.
+            Err((e, _)) if matches!(e.raw_os_error(), Some(libc::EACCES | libc::EBUSY)) => Ok(()),
+            Err((error, request)) => {
+                self.explain(&error, &request);
+                Err(error)
+            }
+            Ok(()) => Ok(()),
         }
     }
 

@@ -16,7 +16,7 @@ use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
-use super::{Backend, Cards, CompState, SessionAct, Setting, Theme, WinAction};
+use super::{Backend, Cards, CompState, ScreenMode, SessionAct, Setting, Theme, WinAction};
 use crate::app::AppState;
 use protocol::xic_shell_v1::{self, Event, XicShellV1};
 use saved::Saved;
@@ -47,17 +47,28 @@ pub mod protocol {
 pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
-/// 6 on where Alt+Tab's titles go, and from 8 on where floating windows lie.
-const VERSION: u32 = 13;
+/// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, and
+/// from 14 on what sizes and rates each output offers.
+const VERSION: u32 = 14;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;
 const LOCK_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
 
-/// A whole batch: the state, the settings, the cards, and whether a game is
-/// played.
-type News = (CompState, Vec<Setting>, Cards, bool, Option<Instant>);
+/// What each output offers, by its name.
+type Modes = Vec<(String, Vec<ScreenMode>)>;
+
+/// A whole batch: the state and what else is told.
+struct News {
+    state: CompState,
+    settings: Vec<Setting>,
+    cards: Cards,
+    /// A game is played.
+    quiet: bool,
+    recording: Option<Instant>,
+    modes: Modes,
+}
 
 #[derive(Default)]
 struct Heard {
@@ -95,7 +106,15 @@ impl Link {
         }
         let done = heard.model.apply(event);
         if done {
-            heard.news = Some((heard.model.state(), heard.model.settings.clone(), heard.model.cards(), heard.model.quiet, heard.model.recording));
+            let model = &heard.model;
+            heard.news = Some(News {
+                state: model.state(),
+                settings: model.settings.clone(),
+                cards: model.cards(),
+                quiet: model.quiet,
+                recording: model.recording,
+                modes: model.modes.clone(),
+            });
         }
         done
     }
@@ -149,6 +168,7 @@ pub struct Xic {
     cards: Cards,
     quiet: bool,
     recording: Option<Instant>,
+    modes: Modes,
     saved: Saved,
     /// What was asked to be set that xic has not yet been seen to hold:
     /// sent again after an unlock. It drops what it is sent from when it
@@ -169,7 +189,7 @@ impl Xic {
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
         let untaken = saved.all().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         send_untaken(&shell, &untaken);
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), quiet: false, recording: None, saved, untaken, unlocked: false, only_moved: false }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), quiet: false, recording: None, modes: Vec::new(), saved, untaken, unlocked: false, only_moved: false }
     }
 }
 
@@ -211,7 +231,7 @@ impl Backend for Xic {
             (heard.news.take(), std::mem::take(&mut heard.unlocked))
         };
         self.unlocked |= unlocked;
-        if let Some((_, settings, ..)) = &news {
+        if let Some(News { settings, .. }) = &news {
             // Once seen it has been taken, and is not sent again: what
             // `xic set` tries out after that holds.
             for s in settings {
@@ -223,15 +243,15 @@ impl Backend for Xic {
         if unlocked {
             send_untaken(&self.shell, &self.untaken);
         }
-        let Some((state, settings, cards, quiet, recording)) = news else {
+        let Some(News { state, settings, cards, quiet, recording, modes }) = news else {
             // An unlock alone is not the news before it.
             self.only_moved = false;
             return Ok(unlocked);
         };
-        let same = settings == self.settings && cards == self.cards && quiet == self.quiet && recording == self.recording;
+        let same = settings == self.settings && cards == self.cards && quiet == self.quiet && recording == self.recording && modes == self.modes;
         let changed = state != self.state || !same;
         self.only_moved = changed && same && !unlocked && state.only_moved_from(&self.state);
-        (self.state, self.settings, self.cards, self.quiet, self.recording) = (state, settings, cards, quiet, recording);
+        (self.state, self.settings, self.cards, self.quiet, self.recording, self.modes) = (state, settings, cards, quiet, recording, modes);
         Ok(changed || unlocked)
     }
 
@@ -299,6 +319,11 @@ impl Backend for Xic {
 
     fn settings(&self) -> &[Setting] {
         &self.settings
+    }
+
+    fn modes(&self, output: &str) -> &[ScreenMode] {
+        let found = self.modes.iter().find(|(name, _)| name == output);
+        found.map_or(&[], |(_, modes)| modes)
     }
 
     fn set_setting(&self, name: &str, value: &str) {

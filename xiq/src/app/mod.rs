@@ -308,6 +308,8 @@ pub struct AppState {
     settings_monitors: settings::monitors::State,
     /// The Screens page's.
     settings_screens: settings::screens::State,
+    /// A screen's size and rate that somebody has yet to say they can see.
+    screen_trial: Option<settings::screens::trial::Trial>,
     /// Says where outputs lie among all.
     pub(crate) places: Option<ZxdgOutputManagerV1>,
     /// The Keybinds page's state (T4): list, search, edit form, capture.
@@ -746,6 +748,7 @@ impl AppState {
     pub fn step(&mut self, dt: f32) -> bool {
         self.update_open();
         self.menu_away_check();
+        self.trial_check(Instant::now());
         self.sync_looks();
         let vol = self.vol_disp.step(dt);
         if vol && self.popup_open(crate::bar::parts::Popup::Sound) {

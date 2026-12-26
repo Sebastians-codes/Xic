@@ -148,6 +148,7 @@ impl Replayed {
             Record::Event(event) => Input::Backend(event),
             Record::Monitor { monitor, event } => Input::Monitor(monitor, event),
             Record::Plug(plug) => Input::Plug(plug),
+            Record::Modes { monitor, modes } => Input::Modes(monitor, modes),
             Record::Unplug(number) => Input::Unplug(number),
             Record::HostSelection { board, types } => Input::HostSelection(of(board), types),
             Record::HostWants { board, kind } => {

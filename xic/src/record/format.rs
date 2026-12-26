@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::backend::Event;
 use crate::desktop::{self, Plug};
+use crate::modes::Mode;
 use crate::server::{Answer, HostDrag, MOST_TYPES, Trust};
 use crate::surface::dmabuf::Offered;
 
@@ -67,6 +68,11 @@ pub enum Record<'a> {
     },
     Plug(Box<Plug>),
     Unplug(u32),
+    /// What the display of a monitor offers.
+    Modes {
+        monitor: u32,
+        modes: Vec<Mode>,
+    },
     /// The screen was covered with no locker yet.
     Cover,
     Rules,
@@ -193,6 +199,7 @@ pub fn record(out: &mut Vec<u8>, record: &Record<'_>) {
         }
         Record::Monitor { monitor, event } => monitors::put_event_of(out, *monitor, *event),
         Record::Plug(plug) => monitors::put_plug(out, plug),
+        Record::Modes { monitor, modes } => monitors::put_modes(out, *monitor, modes),
         Record::Unplug(number) => {
             out.push(22);
             put32(out, *number);
@@ -377,6 +384,7 @@ fn one<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
         6 => Record::Event(event(body)?),
         20 => monitors::event_of(body)?,
         21 => monitors::plug(body)?,
+        28 => monitors::modes(body)?,
         22 => Record::Unplug(body.u32()?),
         7 => Record::Frame,
         13 => Record::Ready {

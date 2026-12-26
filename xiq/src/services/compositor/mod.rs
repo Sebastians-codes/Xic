@@ -227,6 +227,11 @@ pub trait Backend {
         &[]
     }
     fn set_setting(&self, _name: &str, _value: &str) {}
+    /// The sizes and rates that the output of this name can have, where the
+    /// compositor says; none for one that can have no other.
+    fn modes(&self, _output: &str) -> &[ScreenMode] {
+        &[]
+    }
     /// Whether `name` was changed for good.
     fn keeps(&self, _name: &str) -> bool {
         false
@@ -253,6 +258,19 @@ pub trait Backend {
     fn session(&self, _: SessionAct) -> bool {
         false
     }
+}
+
+/// A size and rate that an output can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenMode {
+    /// In its own pixels.
+    pub size: (u32, u32),
+    /// Refreshes a second, in thousandths.
+    pub rate: i32,
+    /// It has it now.
+    pub current: bool,
+    /// It has it while none is chosen.
+    pub usual: bool,
 }
 
 /// A setting of the compositor's, as it tells it.

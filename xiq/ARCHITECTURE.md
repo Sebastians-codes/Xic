@@ -239,9 +239,16 @@ The Screens page on xic (`settings/screens.rs`) shows the screens where
 `xdg-output` says they lie. A screen that is let go stands beside the nearest
 other one, and what lost its neighbour comes along (`screens/place.rs`), so the
 pointer always gets from each to the next. xic is told in its settings
-`screens`, `primary` and `workspaces`, by each screen's make, model and serial
-(its `wl_output` description), with what was said of screens that are away
-left in. niri's page is another one (`settings/monitors.rs`).
+`screens`, `modes`, `primary` and `workspaces`, by each screen's make, model and
+serial (its `wl_output` description), with what was said of screens that are
+away left in. niri's page is another one (`settings/monitors.rs`).
+
+What sizes and rates a screen offers xic tells from version 14 of its protocol
+on (`Backend::modes`); with an older one the page only says what it has. One
+that is chosen (`screens/modes.rs`) is on trial for 15 s (`screens/trial.rs`):
+xic has it, but it is not saved, and the one before is back unless the button is
+pressed, which is only there once the screen really has it. The app holds the
+trial, not the page, so that closing the panel or a dark screen changes nothing.
 
 Tests lay out every page on each compositor: nothing may be cut short, lie under
 a control or outside the panel.

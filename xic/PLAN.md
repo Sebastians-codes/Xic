@@ -914,7 +914,7 @@ is news, so no frame waits.
 Part 2 exists: `xic --backend tty` shows on every connector with a display
 (or only `XIC_CONNECTOR`'s) by atomic commits, never blocking. A built-in
 panel runs at the highest rate of its preferred size, any other display at the
-mode it prefers; each has its own CRTC and plane, two scanout images
+mode it prefers, unless the setting `modes` chooses another for it; each has its own CRTC and plane, two scanout images
 (`backend/drm/scanout.rs`, allocated by GBM) and flips of its own, which pace its monitor alone.
 The monitors are those of the desktop, named by connector and by what their
 EDID says (`devices/edid.rs`, `pnp.ids`), placed by `config::PLACES` and else
@@ -981,7 +981,8 @@ the focus takes the pointer to where that window comes to rest
 Several monitors exist too. A backend plugs them in and out besides its own (`EventLoop::plug_monitor`, `Input::Monitor` for what
 it reports of one; all recorded), each with its place, scale and rate. Each
 has its workspaces (the declared ones belong to SPEC.md's monitors, the panel
-the primary; those of a missing one move over and go home), its `wl_output`
+the primary; those of a missing one move over, first to one the config does not
+know, and go home), its `wl_output`
 and `zxdg_output_v1`, its scene, its layer surfaces (the output asked for,
 else the focused one; closed when it goes) and its lock surface, with the
 blank where there is none. Moving the pointer onto a monitor focuses it.

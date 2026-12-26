@@ -112,7 +112,7 @@ impl Drm {
         // One we switched off is as dark to the console as any.
         let shown = self.screens.iter().filter(|s| !s.flips.dark());
         let shown: Vec<u32> = shown.map(|s| s.plan.pipe.connector).collect();
-        let found = match plan::plans(&self.card, None, &kept, false) {
+        let found = match plan::plans(&self.card, None, &kept, &self.wanted, false) {
             Ok(found) => dark(found, &shown),
             Err(error) => {
                 crate::log!(Level::Warn, "the dark displays cannot be found: {error}");

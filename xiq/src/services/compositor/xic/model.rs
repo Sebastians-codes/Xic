@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::WEnum;
 
-use super::protocol::xic_shell_v1::{Event, LabelKind, WindowState, WorkspaceState};
-use crate::services::compositor::{CardTitle, Cards, CompState, Setting, Style, Window, Workspace};
+use super::protocol::xic_shell_v1::{Event, LabelKind, ModeState, WindowState, WorkspaceState};
+use crate::services::compositor::{CardTitle, Cards, CompState, ScreenMode, Setting, Style, Window, Workspace};
 
 struct Shown {
     name: String,
@@ -40,6 +40,8 @@ pub struct Model {
     pub(super) recording: Option<Instant>,
     /// In the order xic first told them.
     pub(super) settings: Vec<Setting>,
+    /// What each output offers, the one told of last at the end.
+    pub(super) modes: Vec<(String, Vec<ScreenMode>)>,
     /// Alt+Tab's cards: their output, the window chosen, and each window with
     /// its title's place.
     cards_on: String,
@@ -110,6 +112,17 @@ impl Model {
             Event::SettingDefault { name, value } => {
                 if let Some(s) = self.settings.iter_mut().find(|s| s.name == name) {
                     s.default = Some(value);
+                }
+            }
+            Event::Modes { output } => {
+                self.modes.retain(|(name, _)| *name != output);
+                self.modes.push((output, Vec::new()));
+            }
+            Event::Mode { width, height, refresh, state } => {
+                let size = (width.max(0) as u32, height.max(0) as u32);
+                let (current, usual) = (has(state, ModeState::Current), has(state, ModeState::Usual));
+                if let Some((_, modes)) = self.modes.last_mut() {
+                    modes.push(ScreenMode { size, rate: refresh, current, usual });
                 }
             }
             Event::Cards { output, chosen } => {

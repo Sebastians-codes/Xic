@@ -5,6 +5,8 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
+use layout::MonitorName;
+
 use super::sources::Source;
 use super::{Backend, EventLoop, Input};
 use crate::backend::drm::{Drm, Hotplug, Shown};
@@ -76,15 +78,21 @@ impl EventLoop {
         }
     }
 
-    /// A monitor of the display's: put where the config has it, else to the
-    /// right of what there is.
+    /// A monitor of the display's: put where the config has it, else where it
+    /// is if it only changed, or to the right of what there is.
     fn plug_display(&mut self, shown: &Shown) {
-        let placed = config::place(&shown.id);
-        let origin = placed.unwrap_or_else(|| self.desktop.free_place(shown.number));
+        self.input(Input::Modes(shown.number, shown.modes.clone()));
+        let name = MonitorName {
+            id: shown.id.clone(),
+            connector: shown.connector.clone(),
+        };
+        let origin = config::place(&shown.id)
+            .or_else(|| self.desktop.given_place(shown.number, &name))
+            .unwrap_or_else(|| self.desktop.free_place(shown.number));
         self.plug_monitor(Plug {
             number: shown.number,
-            connector: shown.connector.clone(),
-            id: shown.id.clone(),
+            connector: name.connector,
+            id: name.id,
             window: shown.size,
             origin,
             scale: config::scale(&shown.id).unwrap_or(scale::ONE),
@@ -97,7 +105,29 @@ impl EventLoop {
         let Backend::Tty(drm) = &mut self.backend else {
             return;
         };
-        let changed = match drm.hotplug() {
+        let changed = drm.hotplug();
+        self.follow_displays(changed);
+    }
+
+    /// Has the displays show in the modes the user chose, if they are others
+    /// now.
+    pub(super) fn follow_modes(&mut self) {
+        let Some(wishes) = self.desktop.take_wishes() else {
+            return;
+        };
+        let Backend::Tty(drm) = &mut self.backend else {
+            return;
+        };
+        let changed = drm.want_modes(wishes);
+        self.rest.disturb();
+        self.follow_displays(changed);
+    }
+
+    fn follow_displays(&mut self, changed: io::Result<Vec<Hotplug>>) {
+        let Backend::Tty(drm) = &self.backend else {
+            return;
+        };
+        let changed = match changed {
             Ok(changed) => changed,
             Err(error) => {
                 let said = format!("the displays cannot be read: {error}");

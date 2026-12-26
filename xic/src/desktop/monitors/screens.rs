@@ -46,7 +46,7 @@ pub fn of<'a, T>(all: &'a [T], name: impl Fn(&T) -> &str, monitor: &MonitorName)
 
 /// What a value says of each monitor, as NAME@WHAT parted by `;`; nothing of
 /// any for `auto`. `None` if it says nothing of one, or two things.
-fn each<T>(value: &str, read: impl Fn(&str, &str) -> Option<T>) -> Option<Vec<T>> {
+pub(super) fn each<T>(value: &str, read: impl Fn(&str, &str) -> Option<T>) -> Option<Vec<T>> {
     if value == AUTO {
         return Some(Vec::new());
     }
@@ -65,7 +65,7 @@ fn each<T>(value: &str, read: impl Fn(&str, &str) -> Option<T>) -> Option<Vec<T>
 }
 
 /// The same back; `auto` if nothing was chosen.
-fn shown(each: impl Iterator<Item = String>) -> String {
+pub(super) fn shown(each: impl Iterator<Item = String>) -> String {
     let all: Vec<String> = each.collect();
     if all.is_empty() {
         return AUTO.to_owned();

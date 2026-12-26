@@ -122,6 +122,16 @@ pub fn brought(was: &str, workspace: &str, to: &Named) -> String {
     write(all.into_iter().map(|(name, w)| (name, w.join(","))).collect())
 }
 
+/// The setting `was` with that screen at this size and rate, or at none that
+/// was chosen.
+pub fn moded(was: &str, screen: &Named, to: Option<((u32, u32), i32)>) -> String {
+    let mut all = read(was);
+    all.retain(|(name, _)| !names(name, screen));
+    let what = to.map(|((w, h), rate)| format!("{w}x{h}:{}", f64::from(rate) / 1000.0));
+    all.extend(what.map(|what| (screen.key.clone(), what)));
+    write(all)
+}
+
 /// Whether that setting names this screen.
 pub fn names(value: &str, screen: &Named) -> bool {
     value == screen.key || value == screen.connector
@@ -197,6 +207,17 @@ mod tests {
         assert_eq!(said, "AU 1 2@0,0*1.25; Asus 27 F9@-1920,40*1");
         let said = placed("Desk X@5,5*1; HDMI-A-1@0,0*2", &[(&all[1], r(7, 8, 1, 1), 180)]);
         assert_eq!(said, "Desk X@5,5*1; Asus 27 F9@7,8*1.5");
+    }
+
+    #[test]
+    fn a_size_and_rate_is_of_one_screen_and_the_others_keep_theirs() {
+        let all = named(&[("eDP-2", "AU 1 2"), ("HDMI-A-1", "Asus 27 F9")]);
+        let one = moded("Desk X@800x600:60", &all[1], Some(((1920, 1080), 143_981)));
+        assert_eq!(one, "Desk X@800x600:60; Asus 27 F9@1920x1080:143.981");
+        let again = moded("HDMI-A-1@1920x1080:60", &all[1], Some(((1280, 720), 60_000)));
+        assert_eq!(again, "Asus 27 F9@1280x720:60");
+        assert_eq!(moded(&again, &all[1], None), "auto");
+        assert_eq!(moded(&one, &all[0], None), one);
     }
 
     #[test]

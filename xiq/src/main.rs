@@ -185,7 +185,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             -1
         };
         // A notification expiring: wake for it.
-        let soonest = [app.next_note_deadline(), app.next_wall_deadline(), app.next_menu_deadline(), app.next_clock_deadline()].into_iter().flatten().min();
+        let soonest = [app.next_note_deadline(), app.next_wall_deadline(), app.next_menu_deadline(), app.next_clock_deadline(), app.next_trial_deadline(std::time::Instant::now())].into_iter().flatten().min();
         let timeout = match soonest {
             Some(d) => {
                 let ms = d.as_millis().min(60_000) as i32 + 1;

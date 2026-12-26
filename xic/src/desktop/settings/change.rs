@@ -5,6 +5,7 @@ use layout::Tune;
 use crate::desktop::fades::Ring;
 use crate::desktop::monitors::screens::{Homes, Put};
 use crate::input::shortcut::Shortcut;
+use crate::modes::Wish;
 use crate::{game as game_mode, night as light};
 
 /// A setting with a value it can take.
@@ -52,6 +53,8 @@ pub enum Change {
     ScaleOf(String, u32),
     /// Where the monitors lie; none is as the config has them.
     Screens(Vec<Put>),
+    /// The sizes and rates they have; none is each one's usual.
+    Modes(Vec<Wish>),
     /// The one with the workspaces whose own is missing.
     Primary(Option<String>),
     /// Which workspaces belong to which monitor.

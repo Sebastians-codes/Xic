@@ -11,10 +11,8 @@ use layout::{MonitorId, Size};
 
 use super::card::Card;
 use super::choose;
-use super::plan::{self, Plan};
+use super::plan::{Plan, Wanted};
 use super::screen::{Gpu, Screen, failed};
-use super::screens::{self, Change, Key};
-use super::uapi;
 use super::vt::{self, Switch, Terminal};
 use crate::backend::Event;
 use crate::backend::clock::Clock;
@@ -22,6 +20,7 @@ use crate::backend::drm_node::DrmNode;
 use crate::backend::gpu_heard::{self, Waiting};
 use crate::backend::nested::Presented;
 use crate::log::Level;
+use crate::modes::Mode;
 use crate::render::cpu::Pixels;
 use crate::render::scene::Scene;
 use crate::render::vulkan::Renderer;
@@ -31,6 +30,7 @@ use crate::surface::dmabuf::Offered;
 mod capture;
 mod flipped;
 mod leaving;
+mod plugged;
 mod pointer;
 mod power;
 mod recovery;
@@ -52,12 +52,15 @@ pub struct Shown {
     pub size: Size,
     /// Millihertz.
     pub refresh: u64,
+    /// What the display offers.
+    pub modes: Vec<Mode>,
 }
 
 /// What a hotplug changed.
 #[derive(Debug)]
 pub enum Hotplug {
     Gone(u32),
+    /// It is new, or in another mode.
     Here(Shown),
 }
 
@@ -71,6 +74,7 @@ pub struct Drm {
     /// The one connector to show on, if only one.
     named: Option<String>,
     screens: Vec<Screen>,
+    wanted: Wanted,
     /// Where the next screen's picture numbers start.
     base: u32,
     /// A picture waits for the GPU to be done with another.
@@ -95,6 +99,7 @@ fn describe(screen: &Screen) -> Shown {
         internal: screen.plan.internal,
         size: screen.size,
         refresh: choose::millihertz(&screen.plan.mode),
+        modes: screen.plan.modes.clone(),
     }
 }
 
@@ -128,6 +133,7 @@ impl Drm {
             node,
             named: named.map(str::to_owned),
             screens: Vec::new(),
+            wanted: Wanted::default(),
             base: 0,
             blocked: false,
             retry: None,
@@ -152,88 +158,6 @@ impl Drm {
 
     fn screen(&self, number: u32) -> Option<&Screen> {
         self.screens.iter().find(|s| s.number == number)
-    }
-
-    /// Makes the screens those of `plans`.
-    fn change_to(&mut self, plans: Vec<Plan>) -> io::Result<Vec<Hotplug>> {
-        let now: Vec<(u32, Key)> = self.screens.iter().map(|s| (s.number, s.key())).collect();
-        let found: Vec<Key> = plans
-            .iter()
-            .map(|p| Key {
-                connector: p.pipe.connector,
-                mode: p.mode,
-                id: p.id.clone(),
-            })
-            .collect();
-        let mut changed = Vec::new();
-        for change in screens::changes(&now, &found) {
-            self.gpu
-                .renderer
-                .finish()
-                .map_err(|e| failed("Vulkan", e))?;
-            match change {
-                Change::Remove(number) => {
-                    self.remove(number)?;
-                    changed.push(Hotplug::Gone(number));
-                }
-                Change::Add { number, found } => {
-                    let plan = plans[found].clone();
-                    self.base = self.base.wrapping_add(1 << 20);
-                    let screen = Screen::new(number, plan, self.base, &mut self.gpu, &self.card)?;
-                    let shown = describe(&screen);
-                    crate::log!(
-                        Level::Info,
-                        "monitor {number} on {}: {} at {}x{}@{:.3}",
-                        shown.connector,
-                        shown.id,
-                        shown.size.w,
-                        shown.size.h,
-                        shown.refresh as f64 / 1000.0
-                    );
-                    changed.push(Hotplug::Here(shown));
-                    self.screens.push(screen);
-                    self.screens.sort_by_key(|s| s.number);
-                }
-            }
-        }
-        if !changed.is_empty() {
-            self.test();
-        }
-        Ok(changed)
-    }
-
-    fn remove(&mut self, number: u32) -> io::Result<()> {
-        let Some(at) = self.screens.iter().position(|s| s.number == number) else {
-            return Ok(());
-        };
-        let mut screen = self.screens.remove(at);
-        crate::log!(
-            Level::Info,
-            "monitor {number} on {} is gone",
-            screen.plan.name
-        );
-        if !screen.flips.paused() {
-            let flags = uapi::ATOMIC_ALLOW_MODESET | uapi::ATOMIC_NONBLOCK;
-            // Refused, the next mode set darkens it with what is not ours.
-            if let Err(error) = self.card.commit(&screen.plan.pipe.off(), flags, 0) {
-                crate::log!(Level::Debug, "{} stays lit: {error}", screen.plan.name);
-            }
-        }
-        screen.flips.pause();
-        screen.flips.take_returned(&mut self.returned);
-        screen.remove(&mut self.gpu, &self.card)
-    }
-
-    /// Looks again at what is connected, as udev says that changed. While the
-    /// display is another's, nothing: coming back looks again.
-    pub fn hotplug(&mut self) -> io::Result<Vec<Hotplug>> {
-        if self.paused() {
-            return Ok(Vec::new());
-        }
-        let kept: Vec<choose::Feed> = self.screens.iter().map(|s| s.plan.feed).collect();
-        let plans = plan::plans(&self.card, self.named.as_deref(), &kept, false)?;
-        let plans = self.without_given_up(plans);
-        self.change_to(plans)
     }
 
     /// The dmabuf formats and node clients may share.

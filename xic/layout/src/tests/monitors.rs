@@ -195,6 +195,7 @@ fn accepts_another_primary_which_takes_the_guests_in() {
     desk.act(Action::DisconnectMonitor(name_a()));
     assert_eq!(connector_of(&desk, 1), "DP-4");
     // Of two alike, the one on that connector.
+    desk.act(Action::DisconnectMonitor(third.name()));
     desk.act(Action::ConnectMonitor(twin()));
     assert_eq!(guests(&mut desk, id_b(), "DP-1"), "DP-1");
     assert_eq!(guests(&mut desk, id_b(), "HDMI-A-1"), "HDMI-A-1");
@@ -207,4 +208,70 @@ fn rejects_a_primary_that_is_not_there_for_the_first_that_is() {
     desk.act(Action::Tune(Tune::Primary(gone, None)));
     desk.act(Action::DisconnectMonitor(name_a()));
     assert_eq!(connector_of(&desk, 1), "HDMI-A-1");
+}
+
+/// One the config does not name, on this connector.
+fn stranger(connector: &str, x: i32) -> MonitorInfo {
+    let id = MonitorId::new("s", "s", connector);
+    monitor(id, connector, Rect::new(x, 0, 1920, 1080))
+}
+
+#[test]
+fn accepts_a_stranger_in_the_place_of_a_missing_monitor() {
+    let mut desk = Desk::new();
+    desk.act(Action::DisconnectMonitor(name_b()));
+    assert_eq!(connector_of(&desk, 6), monitor_a().connector);
+    desk.act(Action::ConnectMonitor(stranger("DP-7", 5000)));
+    for n in 1..=10 {
+        let on = if n <= 5 {
+            monitor_a().connector
+        } else {
+            "DP-7".into()
+        };
+        assert_eq!(connector_of(&desk, n), on, "{n}");
+    }
+    assert_eq!(desk.active(&stranger("DP-7", 0).id), Some(ws(6)));
+    // The one they belong to has them again once it is back.
+    desk.act(Action::ConnectMonitor(monitor_b()));
+    assert_eq!(connector_of(&desk, 6), "HDMI-A-1");
+    desk.act(Action::DisconnectMonitor(name_b()));
+    assert_eq!(connector_of(&desk, 6), "DP-7");
+}
+
+#[test]
+fn strangers_alone_share_the_workspaces_the_primary_first() {
+    let mut desk = Desk::unplugged(config(5));
+    desk.act(Action::ConnectMonitor(stranger("DP-7", 0)));
+    assert_eq!(connector_of(&desk, 6), "DP-7", "alone it has them all");
+    desk.act(Action::ConnectMonitor(stranger("DP-8", 1920)));
+    let on = |desk: &Desk| (connector_of(desk, 1), connector_of(desk, 6));
+    assert_eq!(on(&desk), ("DP-7".into(), "DP-8".into()));
+    let second = stranger("DP-8", 0).id;
+    desk.act(Action::Tune(Tune::Primary(second.clone(), None)));
+    assert_eq!(on(&desk), ("DP-8".into(), "DP-7".into()));
+    assert!(desk.active(&second).is_some_and(|ws| ws.0 < 5));
+}
+
+#[test]
+fn rejects_a_stranger_while_no_monitor_is_missing() {
+    let mut desk = Desk::new();
+    desk.act(Action::ConnectMonitor(stranger("DP-7", 5000)));
+    for n in 1..=10 {
+        assert_ne!(connector_of(&desk, n), "DP-7", "{n}");
+    }
+}
+
+#[test]
+fn a_workspace_moved_to_a_stranger_takes_none_of_the_others_away() {
+    let mut desk = Desk::new();
+    desk.act(Action::DisconnectMonitor(name_b()));
+    desk.act(Action::ConnectMonitor(stranger("DP-7", 5000)));
+    desk.act(Action::MoveWorkspaceToMonitor {
+        workspace: ws(2),
+        monitor: stranger("DP-7", 5000).name(),
+    });
+    for n in [2, 6, 10] {
+        assert_eq!(connector_of(&desk, n), "DP-7", "{n}");
+    }
+    assert_eq!(connector_of(&desk, 1), monitor_a().connector);
 }

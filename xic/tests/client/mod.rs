@@ -240,6 +240,9 @@ pub enum Seen {
     },
     SetRefused(String),
     /// What a setting is when nobody has changed it.
+    /// An output whose modes follow: width, height, rate and `mode_state`.
+    ShellModes(String),
+    ShellMode([i32; 3], u32),
     SettingDefault {
         name: String,
         value: String,

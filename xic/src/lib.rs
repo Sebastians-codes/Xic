@@ -16,6 +16,7 @@ pub mod handles;
 pub mod input;
 pub mod latency;
 pub mod log;
+pub mod modes;
 pub mod night;
 pub mod pace;
 pub mod png;

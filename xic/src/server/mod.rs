@@ -82,7 +82,8 @@ pub use grab::{Grabs, NotGrabbed};
 pub use idle::{Idle, Inhibition, Notification};
 pub use input::{Hit, REPEAT, Seat, Under};
 pub use ipc::{
-    Asked, CardsInfo, ChoiceInfo, Ipc, Label, SettingInfo, Snapshot, WindowInfo, WorkspaceInfo,
+    Asked, CardsInfo, ChoiceInfo, Ipc, Label, ModesInfo, SettingInfo, Snapshot, WindowInfo,
+    WorkspaceInfo,
 };
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lent::Lent;

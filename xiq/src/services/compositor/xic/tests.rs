@@ -96,6 +96,14 @@ fn quiet(is: u32) -> Vec<u8> {
     message(SHELL, 13, &[Uint(is)])
 }
 
+fn modes(output: &str) -> Vec<u8> {
+    message(SHELL, 18, &[Text(output)])
+}
+
+fn mode([w, h, rate]: [u32; 3], state: u32) -> Vec<u8> {
+    message(SHELL, 19, &[Uint(w), Uint(h), Uint(rate), Uint(state)])
+}
+
 struct Fake {
     xic: UnixStream,
     conn: Connection,
@@ -461,4 +469,17 @@ fn an_unlock_after_a_window_only_moved_is_not_told_as_that() {
     assert!(moved(&fake));
     fake.tell(&[locked(0)]);
     assert!(!moved(&fake));
+}
+
+#[test]
+fn an_output_offers_what_xic_said_last() {
+    let mut fake = Fake::start();
+    let offered = |fake: &Fake, output: &str| fake.app.backend.as_ref().unwrap().modes(output).to_vec();
+    fake.tell(&[modes("DP-1"), mode([1920, 1080, 143_981], 0), mode([1920, 1080, 60_000], 3), modes("nested"), done()]);
+    let all = offered(&fake, "DP-1");
+    assert_eq!((all.len(), all[0].size, all[0].rate), (2, (1920, 1080), 143_981));
+    assert_eq!((all[0].current, all[1].current, all[1].usual), (false, true, true));
+    assert!(offered(&fake, "nested").is_empty() && offered(&fake, "DP-2").is_empty());
+    fake.tell(&[modes("DP-1"), mode([1280, 720, 60_000], 3), done()]);
+    assert_eq!(offered(&fake, "DP-1").len(), 1);
 }

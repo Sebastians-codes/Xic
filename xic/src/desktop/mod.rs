@@ -18,7 +18,7 @@ mod ipc;
 mod jump;
 mod keys;
 mod locked;
-mod monitors;
+pub mod monitors;
 mod moved;
 mod overview;
 mod overview_titles;

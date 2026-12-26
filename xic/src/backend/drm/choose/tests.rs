@@ -88,6 +88,61 @@ fn accepts_the_panels_highest_rate_but_another_displays_preference() {
     assert_eq!(millihertz(&mode_for(&c).unwrap()), 144_000);
 }
 
+fn wish(w: i32, h: i32, hertz: Option<u32>) -> Wish {
+    Wish {
+        name: "HDMI-A-1".into(),
+        size: Size { w, h },
+        refresh: hertz.map(|hz| hz * 1000),
+    }
+}
+
+/// A display that prefers 60 Hz, and offers one size twice and one interlaced.
+fn beside() -> Connector {
+    let mut interlaced = timed(1920, 1080, 50, false);
+    interlaced.flags = uapi::MODE_FLAG_INTERLACE;
+    let mut again = timed(1920, 1080, 60, false);
+    again.flags = 1;
+    let mut c = connector_of(1, 11, true);
+    c.modes = vec![
+        timed(1920, 1080, 60, true),
+        interlaced,
+        again,
+        timed(1280, 720, 60, false),
+        timed(1920, 1080, 144, false),
+    ];
+    c
+}
+
+#[test]
+fn accepts_a_mode_the_display_offers_and_says_which_there_are() {
+    let c = beside();
+    let found = offer(&c, Some(&wish(1920, 1080, Some(144))), &[]).unwrap();
+    assert_eq!((found.mode, found.usual), (c.modes[4], c.modes[0]));
+    let all: Vec<_> = found
+        .all
+        .iter()
+        .map(|m| (m.size.w, m.refresh / 1000))
+        .collect();
+    assert_eq!(all, [(1920, 144), (1920, 60), (1280, 60)]);
+    let marks: Vec<_> = found.all.iter().map(|m| (m.current, m.usual)).collect();
+    assert_eq!(marks, [(true, false), (false, true), (false, false)]);
+}
+
+#[test]
+fn rejects_a_mode_that_is_not_offered_or_was_refused_for_the_usual_one() {
+    let c = beside();
+    let set = |wish: Wish, refused: &[ModeInfo]| offer(&c, Some(&wish), refused).unwrap().mode;
+    assert_eq!(set(wish(2560, 1440, None), &[]), c.modes[0]);
+    assert_eq!(
+        set(wish(1920, 1080, Some(50)), &[]),
+        c.modes[0],
+        "interlaced"
+    );
+    assert_eq!(set(wish(1920, 1080, None), &c.modes[4..]), c.modes[0]);
+    assert_eq!(offer(&c, None, &[]).unwrap().mode, c.modes[0]);
+    assert_eq!(offer(&Connector::default(), None, &[]), None);
+}
+
 fn plane_of(id: u32, crtcs: u32, primary: bool, formats: &[u32]) -> Plane {
     Plane {
         id,

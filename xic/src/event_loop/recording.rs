@@ -65,6 +65,10 @@ impl EventLoop {
             Input::Monitor(monitor, event) => self.record(&Record::Monitor { monitor, event }),
             Input::Plug(ref plug) => self.record(&Record::Plug(plug.clone())),
             Input::Unplug(number) => self.record(&Record::Unplug(number)),
+            Input::Modes(monitor, ref modes) => {
+                let modes = modes.clone();
+                self.record(&Record::Modes { monitor, modes });
+            }
             Input::Frame => self.record(&Record::Frame),
             Input::Ready(client, surface) => {
                 if let Some(client) = self.server.client(client) {

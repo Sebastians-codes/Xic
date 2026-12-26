@@ -22,22 +22,31 @@ pub enum Change {
     Remove(u32),
     /// The one at `found` is there from now on, as `number`.
     Add { number: u32, found: usize },
+    /// The one at `found` is there already, as `number`, in another mode.
+    Mode { number: u32, found: usize },
+}
+
+impl Key {
+    /// Whether it is the same display on the same connector, in any mode.
+    fn same(&self, other: &Key) -> bool {
+        self.connector == other.connector && self.id == other.id
+    }
 }
 
 /// What turns the displays `now`, by their numbers, into those `found`;
-/// all removals first.
+/// all removals first, then the changes of a mode.
 pub fn changes(now: &[(u32, Key)], found: &[Key]) -> Vec<Change> {
-    let stays = |key: &Key| found.contains(key);
+    let stays = |key: &Key| found.iter().any(|f| f.same(key));
     let mut kept: Vec<(u32, &Key)> = now.iter().map(|(n, k)| (*n, k)).collect();
     kept.retain(|(_, key)| stays(key));
-    let fresh = |key: &&Key| kept.iter().all(|(_, k)| k != key);
+    let fresh = |key: &&Key| kept.iter().all(|(_, k)| !k.same(key));
     let mut added: Vec<usize> = (0..found.len()).filter(|&i| fresh(&&found[i])).collect();
     let mut gone: Vec<u32> = now.iter().filter(|(_, k)| !stays(k)).map(|n| n.0).collect();
     // With nobody on number 0 and nobody new for it, one that stays moves
     // there.
     if added.is_empty() && kept.iter().all(|k| k.0 != 0) {
         let first = (0..found.len()).find_map(|i| {
-            let at = kept.iter().position(|k| k.1 == &found[i])?;
+            let at = kept.iter().position(|k| k.1.same(&found[i]))?;
             Some((at, i))
         });
         if let Some((at, i)) = first {
@@ -47,6 +56,13 @@ pub fn changes(now: &[(u32, Key)], found: &[Key]) -> Vec<Change> {
     }
     let mut taken: Vec<u32> = kept.iter().map(|k| k.0).collect();
     let mut changes: Vec<Change> = gone.into_iter().map(Change::Remove).collect();
+    let moded = |&(number, key): &(u32, &Key)| {
+        let found = found
+            .iter()
+            .position(|f| f.same(key) && f.mode != key.mode)?;
+        Some(Change::Mode { number, found })
+    };
+    changes.extend(kept.iter().filter_map(moded));
     for found in added {
         let mut number = 0;
         while taken.contains(&number) {
@@ -87,12 +103,22 @@ mod tests {
     }
 
     #[test]
-    fn a_display_that_changed_its_mode_or_who_it_is_comes_anew() {
+    fn a_display_in_another_mode_stays_and_one_that_is_another_comes_anew() {
         let (panel, beside) = (key(1), key(2));
         let now = [(0, panel.clone()), (1, beside.clone())];
+        let mut faster = beside.clone();
+        faster.mode.vrefresh = 144;
+        let mode = Change::Mode {
+            number: 1,
+            found: 1,
+        };
+        assert_eq!(changes(&now, &[panel.clone(), faster.clone()]), [mode]);
         let mut other = beside.clone();
-        other.mode.vrefresh = 144;
+        other.id = key(3).id;
         assert_eq!(changes(&now, &[panel, other]), [Remove(1), add(1, 1)]);
+        // Left alone it takes number 0, in the new mode at once.
+        let all = [Remove(0), Remove(1), add(0, 0)];
+        assert_eq!(changes(&now, &[faster]), all);
     }
 
     #[test]

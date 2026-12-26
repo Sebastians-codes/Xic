@@ -1,7 +1,12 @@
 //! Which connector, mode, CRTC and plane to show on, from what the card
 //! says of itself. Pure.
 
+use std::cmp::Reverse;
+
+use layout::Size;
+
 use super::uapi::{self, ModeInfo};
+use crate::modes::{self, Mode, Wish};
 
 /// A connector as the card describes it.
 #[derive(Debug, Clone, Default)]
@@ -83,6 +88,53 @@ pub fn mode_for(connector: &Connector) -> Option<ModeInfo> {
         true => mode(&connector.modes),
         false => preferred(&connector.modes).or_else(|| mode(&connector.modes)),
     }
+}
+
+/// What a display is set to, of what it offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    pub mode: ModeInfo,
+    /// What it is set to while the user chose nothing.
+    pub usual: ModeInfo,
+    /// Each size and rate once, the largest first and of those the fastest.
+    pub all: Vec<Mode>,
+}
+
+/// The size and the rate of a mode, all that the user knows of it.
+fn seen(mode: &ModeInfo) -> (Size, u32) {
+    let size = Size {
+        w: mode.hdisplay.into(),
+        h: mode.vdisplay.into(),
+    };
+    (size, u32::try_from(millihertz(mode)).unwrap_or(0))
+}
+
+/// What to set a connector to: what the user wishes for if the display offers
+/// it and it is none of `refused`, else its usual mode. `None` if it has none.
+pub fn offer(connector: &Connector, wish: Option<&Wish>, refused: &[ModeInfo]) -> Option<Offer> {
+    let usual = mode_for(connector)?;
+    let good = |m: &&ModeInfo| m.flags & uapi::MODE_FLAG_INTERLACE == 0 && seen(m).1 > 0;
+    let modes = || connector.modes.iter().filter(good);
+    let wished = wish.and_then(|w| w.among(modes().map(seen)));
+    let wished = wished.and_then(|at| modes().nth(at).copied());
+    // One that differs in nothing the user knows of is no other mode.
+    let other = wished.filter(|m| seen(m) != seen(&usual) && !refused.contains(m));
+    let mode = other.unwrap_or(usual);
+    let mut all: Vec<Mode> = Vec::new();
+    for (size, refresh) in modes().map(seen) {
+        if all.iter().all(|m| (m.size, m.refresh) != (size, refresh)) {
+            all.push(Mode {
+                size,
+                refresh,
+                current: seen(&mode) == (size, refresh),
+                usual: seen(&usual) == (size, refresh),
+            });
+        }
+    }
+    let area = |s: Size| i64::from(s.w) * i64::from(s.h);
+    all.sort_by_key(|m| Reverse((area(m.size), m.size.w, m.refresh)));
+    all.truncate(modes::MOST);
+    Some(Offer { mode, usual, all })
 }
 
 /// The mode the display prefers, unless it is an interlaced one.

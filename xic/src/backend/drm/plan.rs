@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::XRGB8888;
-use layout::MonitorId;
+use layout::{MonitorId, MonitorName};
 
 use super::atomic::{Other, Overlay, Pipe, PlaneProps};
 use super::card::{Card, Property};
@@ -14,8 +14,10 @@ use super::choose::{self, Connector, Feed};
 use super::dumb::ARGB8888;
 use super::lit::{self, Lit};
 use super::uapi::{self, ModeInfo};
+use crate::desktop::monitors::screens;
 use crate::devices::edid;
 use crate::log::Level;
+use crate::modes::{Mode, Wish};
 
 /// The sizes a table of colours is believed to have.
 const COLOURS: std::ops::RangeInclusive<usize> = 2..=65_536;
@@ -28,6 +30,10 @@ pub struct Plan {
     pub id: MonitorId,
     pub internal: bool,
     pub mode: ModeInfo,
+    /// The one it has while the user chose none.
+    pub usual: ModeInfo,
+    /// What the display offers.
+    pub modes: Vec<Mode>,
     pub feed: Feed,
     pub pipe: Pipe,
     /// The layouts the plane scans out.
@@ -40,6 +46,21 @@ pub struct Plan {
     pub colours: Option<usize>,
     /// The card takes atomic flips that tear.
     pub tears: bool,
+}
+
+impl Plan {
+    /// Whether it is to be in a mode the user chose.
+    pub fn chosen(&self) -> bool {
+        self.mode != self.usual
+    }
+}
+
+/// The modes the user wants, and those of a connector that were tried and
+/// not taken.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    pub wishes: Vec<Wish>,
+    pub refused: Vec<(u32, ModeInfo)>,
 }
 
 fn failed(what: impl std::fmt::Display) -> io::Error {
@@ -99,12 +120,14 @@ fn overlay(card: &Card, plane: u32) -> Option<Overlay> {
 }
 
 /// What of this card to show on: every connector with a display, or only the
-/// one named, the built-in panel first. Those of `kept` stay on their CRTCs.
+/// one named, the built-in panel first, each in the mode `wanted` or else its
+/// usual one. Those of `kept` stay on their CRTCs.
 /// With `probe` the displays are looked at anew.
 pub fn plans(
     card: &Card,
     named: Option<&str>,
     kept: &[Feed],
+    wanted: &Wanted,
     probe: bool,
 ) -> io::Result<Vec<Plan>> {
     card.use_atomic()?;
@@ -123,7 +146,7 @@ pub fn plans(
         let taken: Vec<u32> = found.iter().flat_map(|p| p.pipe.small_planes()).collect();
         let cursor = choose::cursor_plane(&planes, feed.crtc, ARGB8888, &taken);
         let above = choose::overlay_plane(&planes, feed.crtc, ARGB8888, &taken);
-        let mut made = plan(card, connector, feed, crtcs[feed.crtc], &makers)?;
+        let mut made = plan(card, connector, (feed, crtcs[feed.crtc]), wanted, &makers)?;
         made.pipe.pointer = cursor.and_then(|plane| overlay(card, plane));
         made.pipe.above = above.and_then(|plane| overlay(card, plane));
         let size = made.pipe.pointer.and_then(|_| card.cursor_size());
@@ -136,11 +159,10 @@ pub fn plans(
 fn plan(
     card: &Card,
     connector: &Connector,
-    feed: Feed,
-    crtc: u32,
+    (feed, crtc): (Feed, u32),
+    wanted: &Wanted,
     makers: &str,
 ) -> io::Result<Plan> {
-    let mode = choose::mode_for(connector).ok_or_else(|| failed("no mode"))?;
     let of_connector = card.properties(connector.id, uapi::OBJECT_CONNECTOR)?;
     let of_crtc = card.properties(crtc, uapi::OBJECT_CRTC)?;
     let of_plane = card.properties(feed.plane, uapi::OBJECT_PLANE)?;
@@ -163,12 +185,22 @@ fn plan(
     };
     let capable = property(&of_connector, "vrr_capable").is_some_and(|p| p.1 != 0);
     let entries = property(&of_crtc, "GAMMA_LUT_SIZE").map(|p| p.1 as usize);
-    let name = connector.name();
+    let connector_name = connector.name();
+    let name = MonitorName {
+        id: identity(card, &of_connector, &connector_name, makers),
+        connector: connector_name,
+    };
+    let wish = screens::of(&wanted.wishes, |w| &w.name, &name);
+    let refused = wanted.refused.iter().filter(|r| r.0 == connector.id);
+    let refused: Vec<ModeInfo> = refused.map(|r| r.1).collect();
+    let offer = choose::offer(connector, wish, &refused).ok_or_else(|| failed("no mode"))?;
     Ok(Plan {
-        id: identity(card, &of_connector, &name, makers),
-        name,
+        name: name.connector,
+        id: name.id,
         internal: connector.internal(),
-        mode,
+        mode: offer.mode,
+        usual: offer.usual,
+        modes: offer.all,
         feed,
         pipe,
         modifiers,
@@ -241,7 +273,7 @@ pub fn find(
     let mut why = failed("no card");
     for path in paths {
         let found = Card::open(&path).and_then(|card| {
-            let plans = plans(&card, connector, &[], true)?;
+            let plans = plans(&card, connector, &[], &Wanted::default(), true)?;
             Ok((card, plans))
         });
         match found {

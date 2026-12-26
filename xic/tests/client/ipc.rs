@@ -59,6 +59,13 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
             value: value.to_owned(),
             shape: shape.to_owned(),
         },
+        Event::Modes { output } => Seen::ShellModes(output.to_owned()),
+        Event::Mode {
+            width,
+            height,
+            refresh,
+            state,
+        } => Seen::ShellMode([width, height, refresh], state),
         Event::SettingDefault { name, value } => Seen::SettingDefault {
             name: name.to_owned(),
             value: value.to_owned(),

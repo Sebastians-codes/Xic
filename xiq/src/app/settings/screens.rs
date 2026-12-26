@@ -1,14 +1,22 @@
 //! The Screens page on xic: every screen where it stands, to be dragged beside
 //! another, and of the one that is chosen whether it is the primary one, how
-//! large everything is on it and which workspaces it has. xic is told at once,
-//! and again whenever it starts. ([`super::monitors`] is niri's.)
+//! large everything is on it, which workspaces it has and its size and rate.
+//! xic is told at once, and again whenever it starts. ([`super::monitors`] is
+//! niri's.)
 
 use super::monitors::canvas::{fit, MonRect};
 use super::*;
+use crate::services::compositor::ScreenMode;
 use place::Named;
 use std::sync::Arc;
+use std::time::Instant;
 
+mod modes;
 pub mod place;
+pub(in crate::app) mod trial;
+
+/// xic's settings that are this page's.
+const OURS: [&str; 4] = ["screens", "modes", "primary", "workspaces"];
 
 const CANVAS: Rect = Rect { x: 0, y: 0, w: X1 - X0, h: 250 };
 const CANVAS_PAD: u32 = 16;
@@ -29,6 +37,8 @@ pub struct One {
     /// In 120ths.
     pub scale: u32,
     pub primary: bool,
+    /// What sizes and rates it offers; none if it can have no other.
+    pub modes: Vec<ScreenMode>,
     pub shot: Option<Arc<Vec<u32>>>,
 }
 
@@ -38,6 +48,9 @@ pub struct PageView {
     pub outs: Vec<One>,
     /// This xic can be told all that.
     pub able: bool,
+    /// And what size and rate a screen is to have.
+    pub moded: bool,
+    pub trial: Option<modes::Tried>,
     /// Something here was changed for good.
     pub changed: bool,
     /// Each workspace's name, and the screen it is on.
@@ -96,7 +109,7 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     let Some(one) = pv.outs.get(v.sel) else { return };
     c.group(&m.called);
     let y = c.y;
-    c.label(y, "Primary screen", "you start here, and workspaces of a missing screen come here");
+    c.label(y, "Primary screen", "you start here, and workspaces without a screen come here");
     c.also("main monitor default first");
     if one.primary {
         let w = c.fonts.measure(Family::Sans, "This is it", 13.0, 0.0) + 4;
@@ -119,16 +132,7 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
 
     workspaces(c, pv, v.sel);
 
-    let y = c.y;
-    c.label(y, "Refresh rate", "the fastest that it offers at its full size");
-    c.also("hz hertz fps frames");
-    let said = format!("{} \u{00d7} {}, {}", one.px.0, one.px.1, hertz(one.rate));
-    let w = c.fonts.measure(Family::Sans, &said, 13.0, 0.0) + 4;
-    c.beside(c.x1 - w, y, ROW_H);
-    if let Some(r) = c.vr(c.x1 - w, y, w, ROW_H) {
-        c.text(r, &said, N::fg(), 13.0, 0.0, HAlign::Right);
-    }
-    c.y += ROW_I;
+    modes::rows(c, pv, v.sel);
 }
 
 /// The workspaces, those of this screen lit.
@@ -249,7 +253,8 @@ pub(super) fn view(app: &AppState, named: &[usize]) -> PageView {
             let (w, h) = if o.logical.0 > 0 { o.logical } else { (o.geom_w.max(1), o.geom_h.max(1)) };
             let scale = (o.geom_w * 120 + w / 2) / w.max(1);
             let shot = st.shots.iter().find(|(name, _)| *name == o.name).map(|(_, px)| px.clone());
-            One { named, px: (o.geom_w, o.geom_h), rate: o.rate, at: MonRect { x: o.lies.0, y: o.lies.1, w, h }, scale, primary: k == primary, shot }
+            let (px, at) = ((o.geom_w, o.geom_h), MonRect { x: o.lies.0, y: o.lies.1, w, h });
+            One { named, px, rate: o.rate, at, scale, primary: k == primary, modes: backend.modes(&o.name).to_vec(), shot }
         })
         .collect();
     if let Some(put) = st.put.as_ref().filter(|put| put.len() == outs.len()) {
@@ -265,7 +270,9 @@ pub(super) fn view(app: &AppState, named: &[usize]) -> PageView {
     all.sort_by_key(|w| w.id);
     PageView {
         able: true,
-        changed: ["screens", "primary", "workspaces"].iter().any(|name| backend.keeps(name)),
+        moded: value("modes").is_some(),
+        trial: app.screen_trial.as_ref().and_then(|t| t.tried(&outs)),
+        changed: OURS.iter().any(|name| backend.keeps(name)),
         workspaces: all.into_iter().take(12).map(|w| (w.name.clone(), on(&w.output))).collect(),
         outs,
         held,
@@ -306,7 +313,7 @@ fn keep(app: &mut AppState, name: &str, to: impl Fn(&str) -> String) {
 
 fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
     let v = app.settings_view(app.settings.unwrap_or(0));
-    let (mut outs, sel) = (v.screens.outs, v.sel);
+    let (mut outs, sel, chosen) = (v.screens.outs.clone(), v.sel, modes::chosen(&v.screens, v.sel));
     let Some(named) = outs.get(sel).map(|o| o.named.clone()) else { return false };
     match act {
         Act::ScreenPrimary => keep(app, "primary", |_| named.key.clone()),
@@ -324,9 +331,23 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
             let Some((name, _)) = v.screens.workspaces.get(k as usize).filter(|(_, on)| *on != Some(sel)) else { return false };
             keep(app, "workspaces", |was| place::brought(was, name, &named));
         }
+        Act::ScreenSize(k) => {
+            let all = &outs[sel].modes;
+            let rate = chosen.map_or(0, |(_, rate)| rate);
+            let Some(to) = modes::sizes(all).get(k as usize).and_then(|size| modes::at_size(all, *size, rate)) else { return false };
+            trial::begin(app, &named, to, Instant::now());
+        }
+        Act::ScreenRate(k) => {
+            let Some((size, _)) = chosen else { return false };
+            let Some(&to) = modes::rates(&outs[sel].modes, size).get(k as usize) else { return false };
+            trial::begin(app, &named, to, Instant::now());
+        }
+        Act::ScreenKeep => trial::keep(app, &outs),
+        Act::ScreenBack => app.trial_over(),
         Act::ScreensReset => {
+            app.screen_trial = None;
             let Some(backend) = app.backend.as_mut() else { return false };
-            ["screens", "primary", "workspaces"].iter().for_each(|name| backend.forget_setting(name));
+            OURS.iter().for_each(|name| backend.forget_setting(name));
             app.settings_screens.put = None;
         }
         _ => return false,

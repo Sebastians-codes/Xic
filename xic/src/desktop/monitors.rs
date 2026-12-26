@@ -3,6 +3,7 @@
 //! pointer and where windows are said to be are in the coordinates of all
 //! monitors; only a monitor's scene is in its own.
 
+pub mod modes;
 mod placing;
 mod scales;
 mod scaling;
@@ -57,6 +58,10 @@ pub struct Monitor {
     /// The same of where the user did, if they did.
     home: Point,
     base: u32,
+    /// The size in its own pixels that `home` is meant for, and the one it
+    /// was to have as the user last said where it lies.
+    meant: Size,
+    said: Size,
     scale: u32,
     refresh: i32,
     /// `window` in logical pixels; nothing until the backend says.
@@ -92,6 +97,8 @@ impl Monitor {
             given: (plug.origin, base),
             home: plug.origin,
             base,
+            meant: plug.window,
+            said: plug.window,
             scale: base,
             refresh: plug.refresh.max(1),
             size: Size::default(),
@@ -147,7 +154,7 @@ impl Monitor {
 
     /// Where it was put, as large as it was meant to be there.
     fn home_bounds(&self) -> Rect {
-        let size = scale::logical_size(self.window, self.base);
+        let size = scale::logical_size(self.meant, self.base);
         Rect::new(self.home.x, self.home.y, size.w, size.h)
     }
 
@@ -203,6 +210,7 @@ pub(super) struct Monitors {
     version: u64,
     chosen: scales::Chosen,
     screens: Screens,
+    offers: modes::Offers,
     /// A monitor has been there before.
     any: bool,
 }
@@ -214,6 +222,7 @@ impl Default for Monitors {
             version: 0,
             chosen: scales::Chosen::default(),
             screens: Screens::default(),
+            offers: modes::Offers::default(),
             any: false,
         }
     }
@@ -301,7 +310,8 @@ impl Desktop {
 
     pub(super) fn resize(&mut self, number: u32, window: Size) {
         if let Some(at) = self.monitors.find(number) {
-            self.monitors.list[at].window = window;
+            let monitor = &mut self.monitors.list[at];
+            (monitor.window, monitor.said) = (window, window);
             self.fit(at);
             self.settle_monitors();
         }
@@ -348,6 +358,7 @@ impl Desktop {
         }
         self.disconnect(at);
         self.monitors.list.remove(at);
+        self.monitors.offers_none(number);
         self.settle_monitors();
     }
 

@@ -202,25 +202,33 @@ fn a_monitor_scaled_after_it_was_placed_leaves_no_gap() {
 #[test]
 fn a_session_starts_on_the_primary_monitor_which_takes_in_what_has_none() {
     let mut desktop = two();
-    // Neither is the panel: the first monitor stands in for it.
+    let mut stranger = panel();
+    (stranger.id, stranger.connector) = (MonitorId::new("a", "b", "c"), "DP-9".to_owned());
+    assert!(desktop.plug(&stranger));
+    // None is the panel: the first monitor stands in for it.
     assert_eq!(
         (host(&desktop, 1), host(&desktop, 6)),
         ("nested", "HDMI-A-1")
     );
     send(&mut desktop, OWN, Event::Pointer { x: 5, y: 5 });
-    set(&mut desktop, "primary", "HDMI-A-1");
-    assert_eq!(
-        (host(&desktop, 1), focused(&desktop)),
-        ("HDMI-A-1", "HDMI-A-1")
-    );
-    assert_eq!(desktop.pointer(), Some(Point { x: 1300, y: 150 }));
+    set(&mut desktop, "primary", "DP-9");
+    assert_eq!((host(&desktop, 1), focused(&desktop)), ("DP-9", "DP-9"));
+    assert_eq!(desktop.pointer(), Some(Point { x: 2300, y: 150 }));
     // Gone, the first is it again, until it is back.
-    desktop.unplug(1);
+    desktop.unplug(2);
     assert_eq!(host(&desktop, 1), "nested");
-    assert!(desktop.plug(&beside()));
-    assert_eq!(host(&desktop, 1), "HDMI-A-1");
+    assert!(desktop.plug(&stranger));
+    assert_eq!(host(&desktop, 1), "DP-9");
     set(&mut desktop, "primary", "auto");
     assert_eq!(host(&desktop, 1), "nested");
+}
+
+#[test]
+fn rejects_the_primary_for_workspaces_a_monitor_with_none_of_its_own_has() {
+    let mut desktop = two();
+    set(&mut desktop, "primary", "HDMI-A-1");
+    assert_eq!(focused(&desktop), "HDMI-A-1", "a session starts there");
+    assert_eq!(host(&desktop, 1), "nested", "which would be left with none");
 }
 
 #[test]
